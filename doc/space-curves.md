@@ -75,7 +75,7 @@ The planar rows stay exactly today's, with no change of results. The spatial ske
 
 A rectangle, a slot, a polygon and a full circle are not drawn in space: the first three are measured along the axes of a planar sketch, and the circle has no entity (principle 7).
 
-**A cut in space is where curves meet, not where they are seen to cross.** Split, Trim and Extend are those of the planar sketch ([sketch-spline.md](sketch-spline.md)) with the intersections in space: two curves meet where they come within the linear resolution of each other. What becomes of the relations and the points cut off is counted in equations and so holds in both. Only the pieces of an arc need more to stay on one circle, as its plane is that of its points:
+**A cut in space is where curves meet, not where they are seen to cross.** Split, Trim and Extend are those of the planar sketch ([sketch-spline.md](sketch-spline.md)) with the intersections in space: two curves meet where they come within the linear resolution of each other. How a spline runs on beyond its end is the same in both ([sketch-spline.md](sketch-spline.md), Extension). What becomes of the relations and the points cut off is counted in equations and so holds in both. Only the pieces of an arc need more to stay on one circle, as its plane is that of its points:
 
 | Pieces of an arc | In the plane | In space |
 |---|---|---|

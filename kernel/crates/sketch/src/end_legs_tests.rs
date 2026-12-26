@@ -88,14 +88,8 @@ fn assert_on(before: &Sketch, spline: EntityId, after: &Sketch, pieces: &[Entity
 
 /// The splines of a sketch.
 fn splines(s: &Sketch) -> Vec<EntityId> {
-    let is_spline = |g: &EntityGeometry<SketchPointId>| {
-        matches!(
-            g,
-            EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_)
-        )
-    };
     s.entities()
-        .filter(|(_, e)| is_spline(&e.geometry))
+        .filter(|(_, e)| e.geometry.is_spline())
         .map(|(id, _)| id)
         .collect()
 }

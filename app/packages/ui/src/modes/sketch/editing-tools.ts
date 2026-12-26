@@ -626,8 +626,9 @@ function pickedEnd(
 }
 
 /**
- * The end a click picks to extend: of a line or an arc, else of another curve with two ends, e.g. a conic, of which the
- * kernel says at the click on the curve to extend to that it stays as it is. None where `pickedEnd` finds neither.
+ * The end a click picks to extend: of a line, an arc or a spline, else of another curve with two ends, e.g. a conic, of
+ * which the kernel says at the click on the curve to extend to that it stays as it is. None where `pickedEnd` finds
+ * neither.
  *
  * # Cost
  * That of `pickedEnd`.
@@ -670,9 +671,9 @@ function extendBatch({ picked, target }: ExtendState): SketchBatch | null {
 }
 
 /**
- * Extends a line or an arc of the sketch: the first click picks the end (see `endToExtend`), the second the curve to
- * extend it to, with a preview of the kernel over every curve. A click on the picked curve picks its end there instead.
- * Escape drops the end, then the tool.
+ * Extends a line, an arc or a spline of the sketch: the first click picks the end (see `endToExtend`), the second the
+ * curve to extend it to, with a preview of the kernel over every curve. A click on the picked curve picks its end there
+ * instead. Escape drops the end, then the tool.
  */
 export const EXTEND_TOOL: SketchTool<ExtendState> = {
   id: 'extend',
@@ -707,8 +708,9 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
   marksSnap: () => false,
   prefers: ({ picked }, { lookup }) => {
     if (picked !== null) {
-      // The curve to extend to may be any. The end itself lies on it in the preview.
-      return (name) => name === picked.end || isSource(name, lookup);
+      // The curve to extend to may be any. In the preview the picked one ends on it: the end point of a line or an arc
+      // lies there and is found first, and of a spline, which gets a new one, the curve that is not the picked one.
+      return (name) => name === picked.end || (name !== picked.entity && isSource(name, lookup));
     }
     const extendable = changeable(isExtendable, lookup);
     const legs = legsOf(lookup.sketch);

@@ -435,7 +435,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.insertSplinePoint':
     'Einem Spline an der geklickten Stelle einen Punkt hinzufügen: einen Durchgangspunkt oder einen Kontrollpunkt ' +
     'mehr. Der Spline behält seine Form.',
-  'tip.tool.extend': 'Eine Linie oder einen Bogen an einem Ende bis zu einer anderen Kurve verlängern.',
+  'tip.tool.extend': 'Eine Linie, einen Bogen oder einen Spline an einem Ende bis zu einer anderen Kurve verlängern.',
   'tip.tool.fillet': 'Eine Ecke zwischen Linien, Bögen oder Kegelschnitten mit einem tangentialen Bogen abrunden.',
   'tip.tool.chamfer': 'Eine Ecke zwischen zwei Linien gerade abschneiden. Die Abstände bleiben als Bemaßungen.',
   'tip.tool.bridge':
@@ -1560,7 +1560,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.chamfer':
     'Eine Ecke anklicken, an der zwei Linien zusammentreffen. Der erste Abstand liegt auf der Linie, die dem Zeiger näher ist. Die Ecke bleibt als Punkt auf beiden Linien.',
   'hint.tool.extend':
-    'Eine Linie oder einen Bogen nahe dem Ende anklicken, das verlängert werden soll, dann die Kurve, bis zu der es reichen soll.',
+    'Eine Linie, einen Bogen oder einen Spline nahe dem Ende anklicken, das verlängert werden soll, dann die Kurve, bis zu der es reichen soll.',
   'hint.tool.bridge':
     'Anklicken, wo die Brücke eine Kurve verlässt (am Ende oder unterwegs) und wo sie die andere trifft. Stetigkeit und Spannung unten; die Spannung bleibt als Bemaßung.',
   'hint.tool.mirror':

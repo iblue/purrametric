@@ -482,9 +482,11 @@ describe('a click near the end of a conic', () => {
   });
 
   it('means the line that ends there to one that extends curves, and the corner of both to one that rounds it', () => {
-    // The start is the end of a line as well, which can be extended; at the end only curves meet that cannot. The leg
+    // The start is the end of a line as well, which can be extended; at the end only the conic and its leg meet, which
     // is a line, but where the conic is meant it is not extended in its place.
-    expect(preferred(EXTEND_TOOL)).toEqual([CONIC.start, LINE_1]);
+    expect(preferred(EXTEND_TOOL, ALONE)).toEqual([CONIC.start, LINE_1]);
+    // With a spline from either end: the start is one of two curves then, and the end that of the spline.
+    expect(preferred(EXTEND_TOOL)).toEqual([CONIC.end, LINE_1]);
     expect(preferred(FILLET_TOOL, ALONE)).toEqual([CONIC.start]);
     expect(preferred(CHAMFER_TOOL, ALONE)).toEqual([]);
   });

@@ -417,7 +417,7 @@ export const en = {
   'tip.tool.split': 'Split a curve with two ends into two pieces.',
   'tip.tool.insertSplinePoint':
     'Add a point to a spline where it is clicked: a fit point, or one control point more. The spline keeps its shape.',
-  'tip.tool.extend': 'Extend a line or an arc at one end up to another curve.',
+  'tip.tool.extend': 'Extend a line, an arc or a spline at one end up to another curve.',
   'tip.tool.fillet': 'Round a corner between lines, arcs or conics with a tangent arc.',
   'tip.tool.chamfer': 'Cut a corner between two lines straight. The distances stay as dimensions.',
   'tip.tool.bridge':
@@ -1511,7 +1511,7 @@ export const en = {
     'The original corner stays as a point on both curves.',
   'hint.tool.chamfer':
     'Click a corner where two lines meet. The first distance lies on the line nearer to the pointer. The original corner stays as a point on both lines.',
-  'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
+  'hint.tool.extend': 'Click a line, an arc or a spline near the end to extend, then the curve to extend it to.',
   'hint.tool.bridge':
     'Click where the bridge leaves a curve, at its end or along it, then where it meets another. Continuity and tension are set below; the tension stays as a dimension.',
   'hint.tool.mirror':

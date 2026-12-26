@@ -104,9 +104,9 @@ impl<P> SplitPlace<P> {
 /// `AddDerivation` the derivation, then its entities and its points in the order of what it yields; `Split` and `Trim`
 /// the pieces in the order along the entity, then the new points, then the new constraints (of a split at the nearest
 /// point the first new point is the one between the [`SPLIT_PIECES`] pieces); `AddShape` its entities, then its new
-/// points, then its constraints; `Extend` the constraint that keeps the new end on the target, if the target takes one,
-/// then for an arc whose middle something else holds its new middle and the constraint of the old one on the circle, if
-/// it stays;
+/// points, then its constraints; `Extend` for a spline its new points and its new legs, then the constraint that keeps
+/// the new end on the target, if the target takes one, then for an arc whose middle something else holds its new middle
+/// and the constraint of the old one on the circle, if it stays;
 /// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); `Chamfer`
 /// the line, its two ends and its constraints (see [`SketchEdit::Chamfer`]); `Mirror` the
 /// images, each followed by its legs, then their new points, then the constraints; `AddPattern` the pattern and its
@@ -185,11 +185,12 @@ pub enum SketchEdit {
         /// Where the user picked, in the coordinates of the sketch; z is discarded.
         pick: Vec3,
     },
-    /// Extend a line or an arc at one end up to its nearest intersection with `target`.
+    /// Extend a line, an arc or an open spline at one end up to its nearest intersection with `target`: the end point of
+    /// a line or an arc moves there, a spline goes on through its old end, which stays, to a new one.
     Extend {
         /// The entity.
         entity: SketchRef,
-        /// The end point of the entity that moves.
+        /// The end point of the entity to go on from.
         end: SketchRef,
         /// The entity it extends to.
         target: SketchRef,
@@ -706,13 +707,16 @@ impl Sketch {
         })
     }
 
-    /// Extends a line or an arc at `end` up to its nearest intersection with `target`; the new end gets
+    /// Extends a line, an arc or an open spline at `end` up to its nearest intersection with `target`; the new end gets
     /// `PointOnCurve` on `target` where the target takes that constraint: on a spline, which takes none, it is free.
+    /// A line and an arc go on along their line and their circle, and their end point moves; a spline keeps its shape
+    /// and goes on from its old end, straight from a natural one and with its curvature fading out from any other, to a
+    /// new end point.
     ///
     /// # Errors
-    /// [`SketchError::WrongEntityKind`] if the entity is no line or arc or the target no curve;
-    /// [`SketchError::Derived`] for an entity of a derivation, or with the end if that is a point of one;
-    /// [`SketchError::Origin`] if the end is the origin; [`SketchError::NotOnEntity`] if `end` is no end of the
+    /// [`SketchError::WrongEntityKind`] if the entity is none of these or the target no curve;
+    /// [`SketchError::Derived`] for an entity of a derivation, or for a line or an arc with the end if that is a point of
+    /// one; [`SketchError::Origin`] if that end is the origin; [`SketchError::NotOnEntity`] if `end` is no end of the
     /// entity; [`SketchError::NoIntersection`] if the extension meets the target nowhere; those of the solve.
     pub fn extend(&self, entity: &Name, end: &Name, target: &Name) -> Result<Sketch, SketchError> {
         self.single_without_names(SketchEdit::Extend {
@@ -1096,7 +1100,11 @@ impl Sketch {
                 // An entity of an instance that is its own target is that of the user in its place there as well.
                 let (e, target) = (own, if target == e { own } else { target });
                 self.refuse_derived(e)?;
-                let end = if self.point(end).instance.is_some() && self.entity(e).geometry.ends_at(&end) {
+                let geometry = &self.entity(e).geometry;
+                // A spline goes on from its end, which stays where it is; the end of any other entity moves.
+                let end = if geometry.is_spline() {
+                    end
+                } else if self.point(end).instance.is_some() && geometry.ends_at(&end) {
                     self.detach_end(e, end)
                 } else {
                     self.refuse_held(end)?;
