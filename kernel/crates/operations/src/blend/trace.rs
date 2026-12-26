@@ -11912,7 +11912,7 @@ impl<'w> Builder<'w> {
             &cap.segments[cap.segments.len() - 1]
         };
         let cap_end = segment.curve.eval(segment.ends()[side]);
-        let tol = point.corner_tolerance((contact_end, piece.contact_tolerance(side)), (cap_end, cap.tol));
+        let tol = point.corner_tolerance((contact_end, piece.contact_tolerance(side)), (cap_end, segment.tol));
         if matches!(segment.against, CapAgainst::Beyond(_)) {
             // The exit splits the wall. The other end lies on the foot of a new Face or on a free rim.
             return self.corners.add(point.position, tol, CornerOn::Nothing);
@@ -11945,14 +11945,7 @@ impl<'w> Builder<'w> {
     fn cap_uses(&mut self, index: usize, cap: &PieceCap, corners: [usize; 2]) -> Vec<SheetUse> {
         let mut stops = vec![corners[0]];
         for (j, joint) in cap.joints.iter().enumerate() {
-            let [before, after] = [&cap.segments[j], &cap.segments[j + 1]];
-            let gap = larger_exact(
-                joint.position.dist(before.curve.eval(before.ends()[1])),
-                joint.position.dist(after.curve.eval(after.ends()[0])),
-                "distances of the cap edges that end at a joint from it, the larger of which it encloses; a tie \
-                 changes nothing",
-            );
-            let tol = larger_tolerance(joint.tol, larger_tolerance(before.tol, after.tol)) + gap;
+            let tol = joint.corner_tolerance(&cap.segments[j], &cap.segments[j + 1]);
             let corner = match (&joint.seam, joint.on_edge) {
                 // The two Faces of the turn grow along the continuation of the Edge between them up to the cap: a
                 // continuation that ends inside the piece, a link of the paths of both.
