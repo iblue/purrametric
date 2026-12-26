@@ -74,6 +74,11 @@ export class CageKernel {
   open = false;
   /** The frame the kernel reports for a selection: at the centre of the first face, along the axes of the world. */
   frame: FrameView = { origin: [50, 50, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+  /** The shares the kernel reports for any selection with a soft selection, by the number of the vertex. */
+  influence: ReadonlyMap<number, number> = new Map([
+    [1, 1],
+    [2, 0.5],
+  ]);
   /** The matches the feature keeps with the cage: every view lists them, as the kernel's does. */
   matches: Revived<SubdMatchView>[] = [];
   /** The largest deviation the next answer to an edit or a preview reports, or none. */
@@ -161,12 +166,12 @@ export class CageKernel {
       this.open = true;
       return this.reply(this.first());
     }
-    if (body.type === 'editSubd' || body.type === 'previewSubd') {
+    if (body.type === 'editSubd' || body.type === 'replaceSubdEdit' || body.type === 'previewSubd') {
       if (this.refuse !== null) {
         return { kind: 'failed', error: { type: 'subd', error: this.refuse } };
       }
       const preview = body.type === 'previewSubd';
-      this.steps += preview ? 0 : 1;
+      this.steps += body.type === 'editSubd' ? 1 : 0;
       return this.reply(this.difference({ ...this.next, previewing: preview }), preview ? [] : this.leaves);
     }
     if (body.type === 'endSubdPreview') {
@@ -178,6 +183,14 @@ export class CageKernel {
     }
     if (body.type === 'subdFrame') {
       return { kind: 'ok', body: { type: 'subdFrame', frame: this.frame } };
+    }
+    if (body.type === 'subdInfluence') {
+      const { body: encoded, buffers } = encodedReply({
+        type: 'subdInfluence',
+        numbers: Uint32Array.from(this.influence.keys()),
+        weights: Float32Array.from(this.influence.values()),
+      });
+      return { kind: 'ok', body: encoded, buffers };
     }
     if (body.type === 'removeSubdMatch') {
       this.steps += 1;

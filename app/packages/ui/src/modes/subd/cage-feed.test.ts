@@ -162,3 +162,53 @@ describe('what is shown beside the cage', () => {
     expect(context.feed.elementOf('cageFace', 0)).toBeNull();
   });
 });
+
+describe('the influence of the selection', () => {
+  it('is given as the shares that changed, and again in full where the cage is given anew', async () => {
+    const { feed, viewer, app, kernel, sync } = await fed();
+    feed.setInfluence(new Map([[2, 0.25]]));
+    expect(viewer.cageChanges.at(-1)?.influence).toEqual({
+      indices: Uint32Array.from([1]),
+      weights: Float32Array.from([0.25]),
+    });
+    const given = viewer.cageChanges.length;
+    feed.setInfluence(new Map([[2, 0.25]]));
+    expect(viewer.cageChanges).toHaveLength(given);
+    feed.setInfluence(
+      new Map([
+        [2, 0.25],
+        [3, 0.1],
+      ]),
+    );
+    expect(viewer.cageChanges.at(-1)?.influence?.indices).toEqual(Uint32Array.from([2]));
+    // A face taken away is another cage for the viewer.
+    kernel.next = { removed: [face(2)] };
+    await app.actions.editSubd([]);
+    sync();
+    expect(viewer.cageChanges.at(-1)?.influence?.indices).toEqual(Uint32Array.from([1, 2]));
+    feed.setInfluence(null);
+    expect(viewer.cageChanges.at(-1)?.influence?.weights).toEqual(Float32Array.from([0, 0]));
+  });
+});
+
+describe('the look back', () => {
+  it('gives the viewer the shape before the last change, and the cage as it is afterwards', async () => {
+    const context = await fed();
+    context.kernel.next = {
+      vertices: {
+        numbers: Uint32Array.from([2]),
+        images: new Uint32Array(1),
+        positions: Float32Array.from([100, 0, 7]),
+        flags: Uint32Array.from([0]),
+      },
+    };
+    await edited(context);
+    context.sync();
+    context.app.actions.lookBackSubd(true);
+    context.sync();
+    expect(context.viewer.cageChanges.at(-1)?.moved?.positions).toEqual(Float32Array.from([100, 0, 0]));
+    context.app.actions.lookBackSubd(false);
+    context.sync();
+    expect(context.viewer.cageChanges.at(-1)?.moved?.positions).toEqual(Float32Array.from([100, 0, 7]));
+  });
+});

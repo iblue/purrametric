@@ -3465,7 +3465,14 @@ export const en = {
   'subd.clearTaken': 'Clear',
   'subd.fileRead': 'File read',
   'subd.hint.chooseFile': 'Choose an OBJ file.',
-  'subd.hint.chooseTool': 'Choose a tool in the SubD tab, or drag a handle of the manipulator at the selection.',
+  'subd.handle': 'Handle',
+  'subd.handle.softness': 'Softness',
+  'subd.handle.byValues': 'By values…',
+  'subd.handle.byValuesTip': 'Move, turn and scale the selection by typed values, with this space and softness.',
+  'subd.handle.hint':
+    'Drag an arrow, or the vertex, edge or face itself along the surface normal. Shift: ten times finer. A number typed after a drag makes it exactly that. Hold B to see the shape before the last change.',
+  'subd.hint.chooseTool':
+    'Click a vertex, an edge or a face and drag it, or choose a tool in the SubD tab. Hold B to see the shape before the last change.',
   'subd.hint.takeFaces': 'Select the faces of this side, then take the selection.',
   'subd.hint.takeChain': 'Select the vertices of this chain in order, then take the selection.',
   'subd.count.vertex.one': '{count} vertex',

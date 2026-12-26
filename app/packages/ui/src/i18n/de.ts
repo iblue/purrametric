@@ -3616,7 +3616,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.clearTaken': 'Leeren',
   'subd.fileRead': 'Datei gelesen',
   'subd.hint.chooseFile': 'Eine OBJ-Datei wählen.',
-  'subd.hint.chooseTool': 'Ein Werkzeug im Reiter SubD wählen oder einen Griff des Manipulators an der Auswahl ziehen.',
+  'subd.handle': 'Griff',
+  'subd.handle.softness': 'Weichheit',
+  'subd.handle.byValues': 'Nach Werten…',
+  'subd.handle.byValuesTip':
+    'Verschiebt, dreht und skaliert die Auswahl nach eingegebenen Werten, mit diesem Raum und dieser Weichheit.',
+  'subd.handle.hint':
+    'Einen Pfeil ziehen, oder den Eckpunkt, die Kante oder die Fläche selbst entlang der Flächennormalen. Umschalt: zehnmal feiner. Eine nach dem Zug getippte Zahl macht ihn genau so groß. B gedrückt halten zeigt die Form vor der letzten Änderung.',
+  'subd.hint.chooseTool':
+    'Einen Eckpunkt, eine Kante oder eine Fläche anklicken und ziehen, oder ein Werkzeug im Reiter SubD wählen. B gedrückt halten zeigt die Form vor der letzten Änderung.',
   'subd.hint.takeFaces': 'Die Flächen dieser Seite wählen, dann die Auswahl übernehmen.',
   'subd.hint.takeChain': 'Die Eckpunkte dieser Kette der Reihe nach wählen, dann die Auswahl übernehmen.',
   'subd.count.vertex.one': '{count} Eckpunkt',

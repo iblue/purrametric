@@ -50,6 +50,12 @@ export const ARC_RADIUS = 0.82;
 /** The half width of a scaling box and of the centre box, in CSS pixels. */
 export const BOX_HALF_PX = 5;
 
+/**
+ * How far from the centre the centre box stands where it is moved aside, in CSS pixels: as far as the outer corners of the
+ * squares, so that it is clear of what lies at the centre and near enough to belong to the handle.
+ */
+export const ASIDE_PX = SQUARE_TO * HANDLE_LENGTH_PX;
+
 /** How far from a line or an arc the pointer still takes it, in CSS pixels. */
 export const HIT_PX = 7;
 
@@ -231,6 +237,34 @@ export function shownHandles(project: Projection, frame: ManipulatorFrame, pixel
     }
   }
   return shown;
+}
+
+/**
+ * The handles with the centre box moved aside, away from the arrows: for a manipulator on something that is dragged itself
+ * at the centre, which the box would cover. It stands opposite to the mean direction of the arrows shown, below the centre
+ * where they have none.
+ *
+ * # Preconditions
+ * `shown` are the handles of one frame.
+ */
+export function centreBoxAside(shown: readonly ShownHandle[]): readonly ShownHandle[] {
+  let [x, y] = [0, 0];
+  for (const { handle, path } of shown) {
+    const [from, tip] = path;
+    if (handle.kind === 'move' && from !== undefined && tip !== undefined) {
+      x -= tip.x - from.x;
+      y -= tip.y - from.y;
+    }
+  }
+  const length = Math.hypot(x, y);
+  const [dx, dy] = length === 0 ? [0, ASIDE_PX] : [(x / length) * ASIDE_PX, (y / length) * ASIDE_PX];
+  return shown.map((entry) => {
+    if (entry.handle.kind !== 'scaleAll' || entry.at === null) {
+      return entry;
+    }
+    const at = { x: entry.at.x + dx, y: entry.at.y + dy };
+    return { handle: entry.handle, path: [at], at };
+  });
 }
 
 /** The distance of a point from a segment on the screen. */

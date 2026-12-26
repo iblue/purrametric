@@ -2,7 +2,9 @@ import type { ScreenPoint } from '@purrametric/viewer/api';
 import { describe, expect, it } from 'vitest';
 
 import {
+  ASIDE_PX,
   type AxisIndex,
+  centreBoxAside,
   HANDLE_LENGTH_PX,
   handleAt,
   handles,
@@ -21,6 +23,7 @@ import {
   screenAngle,
   screenPerMillimetre,
   shiftOf,
+  type ShownHandle,
   shownHandles,
   towardViewer,
   turnAbout,
@@ -106,6 +109,28 @@ describe('the handle under the pointer', () => {
       y: -Math.sin(turn) * 0.82 * HANDLE_LENGTH_PX,
     });
     expect(handleAt(shown, on(Math.PI / 4))).toEqual({ kind: 'turn', axis: 1 });
+  });
+});
+
+/** The centre box among some handles, moved aside. */
+function box(shown: readonly ShownHandle[]): ShownHandle | undefined {
+  return centreBoxAside(shown).find(({ handle }) => handle.kind === 'scaleAll');
+}
+
+describe('the centre box moved aside', () => {
+  it('stands opposite to the arrows, and every other handle stays', () => {
+    const at = { x: 10, y: 10 };
+    const shown: readonly ShownHandle[] = [
+      { handle: { kind: 'scaleAll' }, path: [at], at },
+      { handle: { kind: 'move', axis: 0 }, path: [at, { x: 100, y: 10 }], at: { x: 100, y: 10 } },
+    ];
+    expect(box(shown)).toMatchObject({ at: { x: 10 - ASIDE_PX, y: 10 }, path: [{ x: 10 - ASIDE_PX, y: 10 }] });
+    expect(centreBoxAside(shown)[1]).toBe(shown[1]);
+  });
+
+  it('stands below the centre where the arrows have no mean direction', () => {
+    const at = { x: 0, y: 0 };
+    expect(box([{ handle: { kind: 'scaleAll' }, path: [at], at }])?.at).toEqual({ x: 0, y: ASIDE_PX });
   });
 });
 

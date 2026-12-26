@@ -46,6 +46,12 @@ import type { MirrorPicks } from './modes/sketch/mirror-tool';
 import type { PatternDraft } from './modes/sketch/pattern-draft';
 import type { WorkPlane } from './modes/sketch/space';
 import {
+  DEFAULT_HANDLE_SETTINGS,
+  HANDLE_SETTINGS_KEY,
+  type HandleSettings,
+  parseHandleSettings,
+} from './modes/subd/handle-settings';
+import {
   type BridgeEndOptions,
   DEFAULT_BRIDGE_END,
   DEFAULT_FILLET_RADIUS,
@@ -361,6 +367,8 @@ export interface UiState {
   readonly evaluateSettings: EvaluateSettings;
   /** The choices of the dialog of the export as STL, kept across reloads (see `keepStlSettings`). */
   readonly stlSettings: StlSettings;
+  /** The settings of the handle on the selection of a cage, kept across reloads (see `keepHandleSettings`). */
+  readonly handleSettings: HandleSettings;
   /**
    * The analysis that colours the faces, or none: one at a time. It stays on when its tool closes, until the user
    * switches it off, and also shows while a feature's page is open.
@@ -597,10 +605,22 @@ export function initialEvaluateSettings(preferences: Preferences | null): Evalua
  * None.
  */
 export function keepEvaluateSettings(ui: StoreApi<UiState>, preferences: Preferences | null): () => void {
+  return keepPreference(ui, preferences, EVALUATE_SETTINGS_KEY, (state) => state.evaluateSettings);
+}
+
+/**
+ * Stores what `read` finds in the state under `key` whenever it changes, until the returned function is called. A storage
+ * that refuses it keeps it for this page only.
+ */
+function keepPreference(
+  ui: StoreApi<UiState>,
+  preferences: Preferences | null,
+  key: string,
+  read: (state: UiState) => unknown,
+): () => void {
   return ui.subscribe((state, previous) => {
-    if (state.evaluateSettings !== previous.evaluateSettings) {
-      // A storage that refuses them keeps the settings for this page only.
-      preferences?.write(EVALUATE_SETTINGS_KEY, JSON.stringify(state.evaluateSettings));
+    if (read(state) !== read(previous)) {
+      preferences?.write(key, JSON.stringify(read(state)));
     }
   });
 }
@@ -638,12 +658,29 @@ export function initialStlSettings(preferences: Preferences | null): StlSettings
  * None.
  */
 export function keepStlSettings(ui: StoreApi<UiState>, preferences: Preferences | null): () => void {
-  return ui.subscribe((state, previous) => {
-    if (state.stlSettings !== previous.stlSettings) {
-      // A storage that refuses them keeps the choices for this page only.
-      preferences?.write(STL_SETTINGS_KEY, JSON.stringify(state.stlSettings));
-    }
-  });
+  return keepPreference(ui, preferences, STL_SETTINGS_KEY, (state) => state.stlSettings);
+}
+
+/**
+ * The stored settings of the handle on the selection of a cage; every setting not stored, or stored invalid, is its
+ * default.
+ *
+ * # Preconditions
+ * None.
+ */
+export function initialHandleSettings(preferences: Preferences | null): HandleSettings {
+  return parseHandleSettings(preferences?.read(HANDLE_SETTINGS_KEY) ?? null);
+}
+
+/**
+ * Keeps the settings of the handle on the selection of a cage across reloads whenever they change, until the returned
+ * function is called.
+ *
+ * # Preconditions
+ * None.
+ */
+export function keepHandleSettings(ui: StoreApi<UiState>, preferences: Preferences | null): () => void {
+  return keepPreference(ui, preferences, HANDLE_SETTINGS_KEY, (state) => state.handleSettings);
 }
 
 /**
@@ -663,12 +700,7 @@ export function initialRecentCommands(preferences: Preferences | null): RecentCo
  * None.
  */
 export function keepRecentCommands(ui: StoreApi<UiState>, preferences: Preferences | null): () => void {
-  return ui.subscribe((state, previous) => {
-    if (state.recentCommands !== previous.recentCommands) {
-      // A storage that refuses them keeps the commands for this page only.
-      preferences?.write(RECENT_COMMANDS_KEY, JSON.stringify(state.recentCommands));
-    }
-  });
+  return keepPreference(ui, preferences, RECENT_COMMANDS_KEY, (state) => state.recentCommands);
 }
 
 /** The sizes of panels nobody dragged: the style's defaults. */
@@ -689,6 +721,7 @@ export function createUiStore(
   recentCommands: RecentCommands = NO_RECENT_COMMANDS,
   motion: Motion = 'full',
   stlSettings: StlSettings = DEFAULT_STL_SETTINGS,
+  handleSettings: HandleSettings = DEFAULT_HANDLE_SETTINGS,
 ): StoreApi<UiState> {
   return createStore<UiState>()(() => ({
     locale,
@@ -735,6 +768,7 @@ export function createUiStore(
     massDensity: DEFAULT_DENSITY,
     evaluateSettings,
     stlSettings,
+    handleSettings,
     faceAnalysis: null,
     section: null,
     sectionShown: false,

@@ -1,6 +1,7 @@
 // The one place that maps what the store holds of the open cage onto the viewer's cage layer: the cage as its arrays and
 // ids, the changes of positions and tags without new arrays, the meshes of the surface with the cage faces they lie on,
-// the display, the emphasis of the selected and the hovered elements. The viewer's ids are the places of the elements in
+// the display, the emphasis of the selected and the hovered elements, how much of the cage follows the selection. While the
+// user looks back it gives the viewer the shape before the last change. The viewer's ids are the places of the elements in
 // the arrays last given to it; the feed turns a hit back into the element it is.
 import type { Revived, SubdElement, SubdKind } from '@purrametric/protocol';
 import {
@@ -12,6 +13,7 @@ import {
   type HeldMesh,
   type HeldVertex,
   SHARPNESS_MAX,
+  shownSubd,
   type SubdState,
   VERTEX_FLAGS,
 } from '@purrametric/store';
@@ -346,6 +348,9 @@ export class CageFeed {
   private surface: ReadonlyMap<number, HeldMesh> | null = null;
   private state: Pick<SubdState, 'display' | 'selection' | 'hovered'> | null = null;
   private dimmed = false;
+  private influence: ReadonlyMap<number, number> | null = null;
+  /** The influence the viewer shows for each vertex, in the order of the layout. */
+  private shownInfluence = new Float32Array(0);
 
   constructor(private readonly viewer: CageViewer) {}
 
@@ -358,10 +363,15 @@ export class CageFeed {
       this.clear();
       return;
     }
-    const { cage, surface } = open.held;
+    const { cage, surface } = shownSubd(open);
     let rebuilt = false;
     if (cage !== this.cage) {
       rebuilt = this.syncCage(cage);
+    }
+    if (rebuilt) {
+      // A cage the viewer was just given has no influence.
+      this.shownInfluence = new Float32Array(cage.vertices.size);
+      this.syncInfluence();
     }
     if (rebuilt || surface !== this.surface) {
       this.syncSurface(surface, rebuilt);
@@ -385,9 +395,38 @@ export class CageFeed {
     }
   }
 
+  /**
+   * Shows how much each vertex follows the selection, by its number (every image of a vertex as much as it); a vertex that
+   * is not in it does not follow, and with none nothing does.
+   *
+   * # Cost
+   * O(vertices), and the records of those whose share changed.
+   */
+  setInfluence(influence: ReadonlyMap<number, number> | null): void {
+    this.influence = influence;
+    this.syncInfluence();
+  }
+
   /** The element a hit of the viewer is, or none for an id the cage lacks. */
   elementOf(kind: CagePickKind, id: number): Revived<SubdElement> | null {
     return this.layout?.elements[HIT_KINDS[kind]][id] ?? null;
+  }
+
+  /** Gives the viewer the influences that differ from those it shows. */
+  private syncInfluence(): void {
+    const indices: number[] = [];
+    this.layout?.elements.vertex.forEach(({ number }, i) => {
+      // As the array of the influences shown keeps it, in single precision.
+      const weight = Math.fround(this.influence?.get(number) ?? 0);
+      if (weight !== this.shownInfluence[i]) {
+        this.shownInfluence[i] = weight;
+        indices.push(i);
+      }
+    });
+    if (indices.length > 0) {
+      const weights = Float32Array.from(indices, (i) => this.shownInfluence[i] ?? 0);
+      this.viewer.updateCage({ influence: { indices: Uint32Array.from(indices), weights } });
+    }
   }
 
   /** Removes the cage and its surface from the view. */

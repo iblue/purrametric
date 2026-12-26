@@ -5,8 +5,9 @@ import { ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { renderShell, ViewerDouble } from '../../components/shell.fixture';
+import { MemoryPreferences, renderShell, ViewerDouble } from '../../components/shell.fixture';
 import { translate, type MessageKey, type MessageParams } from '../../i18n/i18n';
+import { HANDLE_SETTINGS_KEY, parseHandleSettings } from './handle-settings';
 import { CageKernel, face, vertex } from './subd.fixture';
 
 afterEach(cleanup);
@@ -20,8 +21,9 @@ function t(key: MessageKey, params?: MessageParams): string {
 function frame() {
   const kernel = new CageKernel();
   const viewer = new ViewerDouble();
-  const rendered = renderShell({ viewer, answer: kernel.answer, languages: ['en'] });
-  return { ...rendered, kernel, viewer };
+  const preferences = new MemoryPreferences();
+  const rendered = renderShell({ viewer, answer: kernel.answer, languages: ['en'], preferences });
+  return { ...rendered, kernel, viewer, preferences };
 }
 
 /**
@@ -117,6 +119,113 @@ describe('the page of the mode', () => {
       await context.app.actions.editSubd([]);
     });
     expect(context.app.store.getState().subd?.refusal).not.toBeNull();
+  });
+});
+
+/** Whether the section with a title is folded. */
+function folded(title: string): boolean {
+  const heads = [...document.querySelectorAll('.pm-sec-head')].filter((head) => head.textContent === title);
+  expect(heads).toHaveLength(1);
+  return heads[0]?.parentElement?.classList.contains('collapsed') === true;
+}
+
+/** The mode open with no tool chosen and a face selected. */
+async function withFace() {
+  const context = await opened();
+  act(() => {
+    context.app.actions.setSubdTool(null);
+    context.app.actions.setSubdSelection([face(1)]);
+  });
+  await screen.findByText(t('subd.handle'));
+  /** The settings of the handle as the browser keeps them. */
+  const settings = () => parseHandleSettings(context.preferences.read(HANDLE_SETTINGS_KEY));
+  return { ...context, settings };
+}
+
+/** The names of the options that are pressed. */
+function pressed(): readonly (string | null)[] {
+  return screen.getAllByRole('radio', { checked: true }).map((button) => button.textContent);
+}
+
+describe('the section of the handle', () => {
+  it('comes first while something is selected, with the long lists folded below it', async () => {
+    const context = await withFace();
+    const titles = [...document.querySelectorAll('.pm-sec-head')].map((head) => head.textContent);
+    expect(titles.slice(0, 2)).toEqual([t('subd.handle'), t('subd.selection')]);
+    expect(folded(t('subd.handle'))).toBe(false);
+    for (const title of [t('subd.selection'), t('subd.display'), t('subd.findings')]) {
+      expect(folded(title)).toBe(true);
+    }
+    act(() => context.app.actions.setSubdSelection([]));
+    expect(screen.queryByText(t('subd.handle'))).toBeNull();
+    expect(screen.getByText(t('subd.hint.chooseTool'))).toBeTruthy();
+  });
+
+  it('sets the space by a button for each, the normal pressed at first', async () => {
+    const { settings } = await withFace();
+    expect(pressed()).toEqual([t('subd.option.space.normal')]);
+    for (const space of ['world', 'view', 'selection', 'normal'] as const) {
+      fireEvent.click(screen.getByRole('radio', { name: t(`subd.option.space.${space}`) }));
+      expect(settings().space).toBe(space);
+      expect(pressed()).toEqual([t(`subd.option.space.${space}`)]);
+    }
+  });
+
+  it('sets the softness by one field, and shows how it is given and falls off once there is some', async () => {
+    const { settings } = await withFace();
+    const softness = () => settings().softness;
+    expect(screen.queryByLabelText(t('subd.param.falloff'))).toBeNull();
+    const enter = (value: string) => {
+      fireEvent.change(screen.getByRole('slider', { name: t('subd.handle.softness') }), { target: { value } });
+    };
+    enter('3');
+    expect(softness()).toMatchObject({ reach: 'rings', rings: 3 });
+    fireEvent.change(screen.getByLabelText(t('subd.param.falloff')), { target: { value: 'linear' } });
+    expect(softness().falloff).toBe('linear');
+    fireEvent.change(screen.getByLabelText(t('subd.param.reach')), { target: { value: 'length' } });
+    expect(softness().reach).toBe('length');
+    expect(softness().length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByLabelText(t('subd.param.reach')), { target: { value: 'rings' } });
+    expect(softness()).toMatchObject({ reach: 'rings', rings: 3 });
+    enter('0');
+    expect(screen.queryByLabelText(t('subd.param.falloff'))).toBeNull();
+  });
+
+  it('starts the tool Transform with its settings by its button', async () => {
+    const { app } = await withFace();
+    fireEvent.click(screen.getByRole('radio', { name: t('subd.option.space.view') }));
+    fireEvent.click(screen.getByRole('button', { name: t('subd.handle.byValues') }));
+    await waitFor(() => expect(app.store.getState().subd?.tool?.id).toBe('transform'));
+    expect(app.store.getState().subd?.tool?.values).toMatchObject({ space: 'view', soft: false });
+  });
+});
+
+describe('the findings', () => {
+  it('open with what a check found, and fold with the next edit', async () => {
+    const context = await withFace();
+    await act(async () => {
+      await context.app.actions.checkSubd();
+    });
+    expect(folded(t('subd.findings'))).toBe(false);
+    await act(async () => {
+      await context.app.actions.editSubd([]);
+    });
+    expect(folded(t('subd.findings'))).toBe(true);
+  });
+});
+
+describe('the key that looks back', () => {
+  it('shows the earlier shape until it is released, wherever the focus is by then, or the page loses the keyboard', async () => {
+    const { app } = await withFace();
+    const looking = () => app.store.getState().subd?.lookingBack;
+    fireEvent.keyDown(document.body, { key: 'b' });
+    expect(looking()).toBe(true);
+    fireEvent.keyDown(document.body, { key: 'b', repeat: true });
+    fireEvent.keyUp(screen.getByRole('button', { name: t('subd.handle.byValues') }), { key: 'b' });
+    expect(looking()).toBe(false);
+    fireEvent.keyDown(document.body, { key: 'b' });
+    fireEvent.blur(window);
+    expect(looking()).toBe(false);
   });
 });
 

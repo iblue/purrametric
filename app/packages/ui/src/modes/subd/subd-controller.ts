@@ -1,8 +1,9 @@
 // The controller of the open cage in the 3D view: it keeps the viewer's cage layer in step with the cage the store holds,
 // lets the pointer find the elements of the kinds that are on (hover, click, toggling click, double-click on an edge or a
-// face for its loop, rectangle on empty space), hands a press on a handle to the manipulator, keeps the preview of the
-// chosen tool in step, and ends the tool and clears the selection on Escape. Keys of the display and the tool Delete are
-// the shortcuts of their commands.
+// face for its loop, rectangle on empty space or with a key that extends the selection), hands a press on a handle and the
+// drag of an element to the manipulator, keeps the preview of the chosen tool in step, shows the shape before the last
+// change while a key is held, and ends the tool and clears the selection on Escape. Keys of the display and the tool
+// Delete are the shortcuts of their commands.
 import type { Revived, SubdElement, SubdKinds } from '@purrametric/protocol';
 import type { CagePickKind, OverlayContext, PickKind, ScreenPoint, ScreenRectangle } from '@purrametric/viewer/api';
 import { staysClick } from '@purrametric/viewer/api';
@@ -16,10 +17,11 @@ import {
   PRIMARY_BUTTON,
 } from '../controller';
 import { CageFeed, PICK_KINDS } from './cage-feed';
-import { createManipulator } from './manipulator-controller';
+import { followInfluence } from './influence';
+import { createManipulator, showsHandle } from './manipulator-controller';
 import { selectBy } from './queries';
 import { leaveFields, pickableByTool, pickIntoTool } from './tool-fields';
-import { endTool, followPreview } from './tool-run';
+import { applyTool, endTool, followPreview } from './tool-run';
 
 /** The colour of the rectangle of a box selection: the selection's own. */
 export const BOX_FILL = 'rgba(59, 130, 246, 0.12)';
@@ -27,6 +29,14 @@ export const BOX_STROKE = 'rgba(59, 130, 246, 0.9)';
 
 /** The width of the outline of the rectangle of a box selection, in CSS pixels. */
 export const BOX_LINE_WIDTH = 1;
+
+/** The key that shows the shape before the last change while it is held: B, for before. */
+export const LOOK_BACK_KEY = 'b';
+
+/** Whether a key is that of `LOOK_BACK_KEY`, whatever Shift makes of it. */
+function looksBack(key: string): boolean {
+  return key.toLowerCase() === LOOK_BACK_KEY;
+}
 
 /** The kinds of elements a click finds for the kinds that are on, nearest in the order vertices, edges, faces. */
 export function pickKindsOf(kinds: SubdKinds): readonly CagePickKind[] {
@@ -54,6 +64,8 @@ function elementsOfHits(feed: CageFeed, kind: CagePickKind, ids: readonly number
 interface Press {
   readonly at: ScreenPoint;
   readonly toggle: boolean;
+  /** The element under the press, which a drag moves; none beside the cage, and where a drag is a rectangle. */
+  readonly element: Revived<SubdElement> | null;
   /** The pointer after it left the tolerance of a click: the corner opposite the press of the rectangle. */
   rectangle: ScreenPoint | null;
 }
@@ -67,8 +79,12 @@ interface Press {
 export function subdController(dependencies: ControllerDependencies): ModeController {
   const { app, ui, viewer } = dependencies;
   const feed = new CageFeed(viewer);
-  const manipulator = createManipulator(app, viewer);
+  const manipulator = createManipulator(app, ui, viewer);
   const stopPreview = followPreview(app);
+  const stopInfluence = followInfluence(app, ui, (influence) => {
+    feed.setInfluence(influence);
+    viewer.requestPaint();
+  });
   let press: Press | null = null;
   /** The faces clicked, the last last: a double-click on a face joins the face before it. */
   const clickedFaces: Revived<SubdElement>[] = [];
@@ -117,6 +133,25 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
    */
   const pickedByField = (at: ScreenPoint) => (pickableByTool(app, ui).length === 0 ? null : viewer.pick(at));
 
+  /**
+   * The element a press at a position can drag: one of the cage where the handle can move it and no field takes picks of
+   * the model. With a key that extends the selection a drag is a rectangle, also over the cage.
+   */
+  const draggableAt = (input: PointerInput): Revived<SubdElement> | null =>
+    input.toggle || !manipulator.dragsElements() || pickableByTool(app, ui).length > 0 ? null : elementAt(input.screen);
+
+  /** Makes a clicked element the selection, or takes it into it or out of it. */
+  const select = (element: Revived<SubdElement>, toggle: boolean) => {
+    if (element.kind === 'face') {
+      clickedFaces.push(element);
+    }
+    if (toggle) {
+      app.actions.toggleSubdSelected(element);
+    } else {
+      app.actions.setSubdSelection([element]);
+    }
+  };
+
   const hover = (elements: readonly Revived<SubdElement>[]) => {
     const now = app.store.getState().subd?.hovered ?? [];
     if (elements.length !== now.length || elements.some((element, i) => element !== now[i])) {
@@ -136,7 +171,7 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
       if (hit !== null && pickIntoTool(app, ui, hit)) {
         return;
       }
-      press = { at: input.screen, toggle: input.toggle, rectangle: null };
+      press = { at: input.screen, toggle: input.toggle, element: draggableAt(input), rectangle: null };
     },
 
     pointerMove(input: PointerInput) {
@@ -145,7 +180,15 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
         return;
       }
       if (press !== null) {
-        if (press.rectangle !== null || !staysClick(press.at, input.screen)) {
+        if (press.rectangle === null && staysClick(press.at, input.screen)) {
+          return;
+        }
+        if (press.element !== null) {
+          const { element, at } = press;
+          press = null;
+          hover([]);
+          manipulator.dragElement(element, at, input);
+        } else {
           press.rectangle = input.screen;
           viewer.requestPaint();
         }
@@ -191,13 +234,11 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
         }
         return;
       }
-      if (element.kind === 'face') {
-        clickedFaces.push(element);
-      }
-      if (pressed.toggle) {
-        app.actions.toggleSubdSelected(element);
+      if (pressed.element !== null && !showsHandle(app.store.getState().subd)) {
+        // What a tool that adds a component shows is made by the click on it, which then selects as any other.
+        void applyTool(app).then(() => select(element, false));
       } else {
-        app.actions.setSubdSelection([element]);
+        select(element, pressed.toggle);
       }
     },
 
@@ -233,6 +274,10 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
     wheel: () => false,
 
     keyDown(input: KeyInput) {
+      if (looksBack(input.key)) {
+        app.actions.lookBackSubd(true);
+        return true;
+      }
       if (input.key !== 'Escape') {
         return false;
       }
@@ -256,6 +301,12 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
       return false;
     },
 
+    keyUp(input: KeyInput) {
+      if (looksBack(input.key)) {
+        app.actions.lookBackSubd(false);
+      }
+    },
+
     paint(overlay: OverlayContext) {
       manipulator.paint(overlay);
       if (press?.rectangle != null) {
@@ -274,6 +325,7 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
     dispose() {
       unsubscribe();
       stopPreview();
+      stopInfluence();
       manipulator.dispose();
       leaveFields(ui);
       app.actions.setHover(null);
