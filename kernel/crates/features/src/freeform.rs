@@ -24,7 +24,7 @@ use pm_expression::NumberKind;
 use pm_geometric_algorithms::{
     EditEntry, EditFrame, EditLayer, EditStroke, Evening, Mirror, NetSpace, freeform_frames,
 };
-use pm_geometry::{Continuity, MAX_NURBS_DEGREE};
+use pm_geometry::{Continuity, Frame, MAX_NURBS_DEGREE};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::prelude::*;
@@ -219,6 +219,8 @@ pub struct FreeformParameters {
     pub edges: Vec<FreeformCondition>,
     /// The entries, in the order they apply.
     pub edits: Vec<FreeformEntry>,
+    /// The plane about which the moves of `strokes` without a plane of their own are mirrored; none for no mirror.
+    pub symmetric: Option<PlaneChoice>,
     /// The layers, at most one per Face, after the entries.
     pub layers: Vec<FreeformLayer>,
     /// The strokes, in the order they apply, after the layers.
@@ -231,6 +233,7 @@ holds_references!(FreeformParameters {
     corners,
     edges,
     edits,
+    symmetric,
     strokes
 });
 
@@ -245,6 +248,7 @@ impl FreeformParameters {
             softness: 0.0,
             edges: Vec::new(),
             edits: Vec::new(),
+            symmetric: None,
             layers: Vec::new(),
             strokes: Vec::new(),
         }
@@ -702,9 +706,20 @@ impl FreeformFeature {
                 return Err(FeatureError::Parameter(ParameterError::InvalidLayer { layer: k }));
             }
         }
+        let mirror = parameters
+            .symmetric
+            .as_ref()
+            .map(|choice| mirror_about(ctx, &mut next, choice))
+            .transpose()?;
         for stroke in &parameters.strokes {
             let made = match stroke {
-                FreeformStroke::Move(entry) => EditStroke::Move(resolved_move(ctx, &mut next, entry)?),
+                FreeformStroke::Move(entry) => {
+                    let moved = resolved_move(ctx, &mut next, entry)?;
+                    EditStroke::Move(EditEntry {
+                        mirror: moved.mirror.or(mirror),
+                        ..moved
+                    })
+                }
                 FreeformStroke::Even {
                     space,
                     points,
@@ -799,24 +814,42 @@ fn one_edge(ctx: &mut Regeneration<'_>, index: usize) -> Result<EdgeId, FeatureE
     }
 }
 
+/// The frame of the plane `choice`, a reference resolved at the index `next` gives.
+fn frame_of(
+    ctx: &mut Regeneration<'_>,
+    next: &mut impl FnMut() -> usize,
+    choice: &PlaneChoice,
+) -> Result<Frame, FeatureError> {
+    let at = choice.reference().map(|_| next());
+    let input = ctx.input();
+    let resolve = |_: &_| ctx.resolve_among(at.expect("a plane that is a reference"), &PlaneChoice::KINDS, Need::One);
+    choice.chosen(input, resolve).map(|chosen| chosen.frame(false))
+}
+
+/// The mirror about the plane `choice`, a reference resolved at the index `next` gives.
+fn mirror_about(
+    ctx: &mut Regeneration<'_>,
+    next: &mut impl FnMut() -> usize,
+    choice: &PlaneChoice,
+) -> Result<Mirror, FeatureError> {
+    let frame = frame_of(ctx, next, choice)?;
+    Ok(Mirror {
+        origin: frame.origin(),
+        normal: frame.z(),
+    })
+}
+
 /// The input of the operation for the move `entry`, its planes resolved at the indices `next` gives.
 fn resolved_move(
     ctx: &mut Regeneration<'_>,
     next: &mut impl FnMut() -> usize,
     entry: &FreeformEntry,
 ) -> Result<EditEntry, FeatureError> {
-    let mut plane = |ctx: &mut Regeneration<'_>, choice: &PlaneChoice| {
-        let at = choice.reference().map(|_| next());
-        let input = ctx.input();
-        let resolve =
-            |_: &_| ctx.resolve_among(at.expect("a plane that is a reference"), &PlaneChoice::KINDS, Need::One);
-        choice.chosen(input, resolve).map(|chosen| chosen.frame(false))
-    };
     let frame = match &entry.frame {
         FreeformFrame::World => EditFrame::World,
         FreeformFrame::Surface => EditFrame::Surface,
         FreeformFrame::Plane(choice) => {
-            let frame = plane(ctx, choice)?;
+            let frame = frame_of(ctx, next, choice)?;
             EditFrame::Plane {
                 x: frame.x(),
                 y: frame.y(),
@@ -825,13 +858,7 @@ fn resolved_move(
         }
     };
     let mirror = match &entry.symmetric {
-        Some(choice) => {
-            let frame = plane(ctx, choice)?;
-            Some(Mirror {
-                origin: frame.origin(),
-                normal: frame.z(),
-            })
-        }
+        Some(choice) => Some(mirror_about(ctx, next, choice)?),
         None => None,
     };
     Ok(EditEntry {

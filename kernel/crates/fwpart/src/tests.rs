@@ -2269,7 +2269,8 @@ fn edges_held(translation: &Translated, at: usize, condition: Option<Continuity>
     };
     let state = translation.part.state_before(at).expect("computed");
     freeform
-        .edges()
+        .parameters()
+        .edges
         .iter()
         .filter(|e| e.condition == condition)
         .map(|e| match state.locate(e.edge.name()) {
@@ -2287,9 +2288,9 @@ fn an_old_rebuild_face_holds_every_edge_by_the_old_default_and_keeps_the_box() {
     assert!(translation.result.is_ok(), "{:?}", translation.result);
     let (freeform, _) = freeform_at(&translation, 2);
     // Four edges at right angles: every one G0, written out.
-    assert_eq!(freeform.edges().len(), 4);
+    assert_eq!(freeform.parameters().edges.len(), 4);
     assert_eq!(edges_held(&translation, 2, Some(Continuity::G0)).len(), 4);
-    assert!(freeform.direction().is_none());
+    assert!(freeform.parameters().direction.is_none());
     assert_volumes(&translation, &[1000.0]);
 }
 
@@ -2359,7 +2360,7 @@ fn an_old_entry_moves_the_control_point_it_named_on_the_old_net_along_the_old_ax
         let translation = translate(features).expect("translated");
         assert!(translation.result.is_ok(), "{net:?}: {:?}", translation.result);
         let (freeform, report) = freeform_at(&translation, 2);
-        let entry = &freeform.edits()[0];
+        let entry = &freeform.parameters().edits[0];
         let [i, j] = entry.points[0];
         let node = i * 4 + j;
         let base = &report.report.faces[0].base;
@@ -2413,7 +2414,7 @@ fn an_old_entry_in_the_frame_of_a_standard_plane_moves_along_the_old_axes_of_tha
         features.push(old_freeform(2, edits, json!([]), Some(net_corners(OLD_NETS[0]))));
         let translation = translate(features).expect("translated");
         let (freeform, report) = freeform_at(&translation, 2);
-        let offset = freeform.edits()[0].offset;
+        let offset = freeform.parameters().edits[0].offset;
         let [x, y, n] = report.axes[0].expect("the axes of a plane");
         let moved = x * offset.x + y * offset.y + n * offset.z;
         let expected = old[0] + old[1] * 2.0 + old[2] * 3.0;
@@ -2435,8 +2436,8 @@ fn the_expressions_of_an_old_entry_follow_its_axes_with_the_sign_they_take() {
     let translation = translate_with(variables, features).expect("translated");
     assert!(translation.result.is_ok(), "{:?}", translation.result);
     let (freeform, _) = freeform_at(&translation, 2);
-    assert_eq!(freeform.edits()[0].offset, Vec3::new(-1.0, 0.0, 2.0));
-    assert_eq!(freeform.edits()[0].radius, 1.5);
+    assert_eq!(freeform.parameters().edits[0].offset, Vec3::new(-1.0, 0.0, 2.0));
+    assert_eq!(freeform.parameters().edits[0].radius, 1.5);
     assert_eq!(
         drivers(&translation, 2),
         [

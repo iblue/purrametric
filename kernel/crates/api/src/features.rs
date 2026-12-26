@@ -989,6 +989,7 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
                         default: level(e.default),
                         used: level(e.used),
                         target: e.target.map(|target| id(world.edge_name(target), names)),
+                        side: e.side.map(wire_net),
                         joint: e.joint.map(|joint| FreeformJointView {
                             gap: joint.gap,
                             angle: joint.angle,
@@ -1016,8 +1017,14 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
                     .collect(),
                 layer: face.layer.as_ref().map(|layer| layer_spec(at, layer)),
                 own: face.own.map(space_view),
-                deviation: face.deviation.distance,
-                deviation_at: face.deviation.point.into(),
+                deviation: face.deviation.largest.distance,
+                deviation_at: face.deviation.largest.point.into(),
+                needles: face
+                    .deviation
+                    .needles
+                    .iter()
+                    .map(|needle| [needle.foot.into(), needle.point.into()])
+                    .collect(),
             }
         })
         .collect();

@@ -737,7 +737,9 @@ fn a_softened_net_runs_more_evenly_and_stays_within_the_softness() {
             softness,
         };
         let net = freeform_base(&input).expect("a net").surface;
-        let off = FreeformDeviation::of(&net, &surface, &|s, t| map.point(s, t)).distance;
+        let off = FreeformDeviation::of(&net, &surface, &|s, t| map.point(s, t))
+            .largest
+            .distance;
         let uneven: f64 = net
             .points()
             .windows(3)
@@ -878,7 +880,7 @@ fn a_layer_of_a_coarser_space_is_refined_and_one_that_folds_is_named() {
     let edited = apply(&layer(Vec3::Z)).expect("regular");
     // The basis function (1, 1) of one span of degree 3 is (4 / 9)² at a third.
     let at = edited.surface.eval(1.0 / 3.0, 1.0 / 3.0).z - 1.0;
-    assert!((at - (4.0f64 / 9.0).powi(2)).abs() < 1e-12, "{at}");
+    assert!((at - 16.0 / 81.0).abs() < 1e-12, "{at}");
     assert_eq!(edited.layer.expect("a layer").space, RECTANGLE_SPACE);
     assert_eq!(
         apply(&layer(Vec3::new(40.0, 0.0, 0.0))).err(),

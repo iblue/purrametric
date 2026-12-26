@@ -431,6 +431,10 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[ts(optional, as = "Option<Vec<FreeformLayerSpec>>")]
         layers: Vec<FreeformLayerSpec>,
+        /// The plane the moves among the strokes are mirrored about where they name none; none for no mirror.
+        #[serde(default = "Option::default", skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        symmetric: Option<PlaneChoice<R>>,
         /// The strokes not yet summed into the layers, in the order they apply.
         #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
         #[ts(optional, as = "Option<Vec<FreeformStrokeSpec<R>>>")]
@@ -2131,6 +2135,9 @@ pub struct FreeformFaceView {
     pub deviation: f64,
     /// The point of the new surface where it is.
     pub deviation_at: [f64; 3],
+    /// Places of an even grid over the net, each as the nearest point of the face before and the point of the net:
+    /// where and to which side the net left the face. Also beyond the trims of a face on a rectangular net.
+    pub needles: Vec<[[f64; 3]; 2]>,
 }
 
 /// The degree and the number of spans of a net per direction.
@@ -2185,6 +2192,9 @@ pub struct FreeformEdgeView {
     pub used: Option<ContinuityLevel>,
     /// The edge it is brought to; none where it stays.
     pub target: Option<NameId>,
+    /// The side of the net it lies along, from which the held rows count inward: 0 is the column 0 of V, 1 the last row
+    /// along U, 2 the last column, 3 the row 0. None for a free edge that lies on no side.
+    pub side: Option<u32>,
     /// How far the faces are from continuing each other there; none for a free edge and one held to the face before.
     pub joint: Option<FreeformJointView>,
     /// The first level up to `used` the joint misses by the tolerance of the kernel; none where it holds.

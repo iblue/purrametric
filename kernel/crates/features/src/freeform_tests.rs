@@ -1,6 +1,8 @@
 //! Tests of the Freeform feature over the part: the top of a block rebuilt with the names that stay, its entries and
 //! their warnings, and the failures a user can cause.
 
+use std::sync::Arc;
+
 use pm_geometric_algorithms::{EditLayer, Evening, NetSpace};
 use pm_geometry::{Continuity, Surface, SurfaceEval};
 use pm_naming::{EntityKind, Name, Reference, Token};
@@ -8,7 +10,9 @@ use pm_numerics::Vec3;
 use pm_operations::{FreeformError, TargetPart};
 
 use crate::prelude::*;
-use crate::tests::{block, face_reference, failure, top};
+use crate::tests::{
+    Collect, block, extrude, face_reference, failure, rectangle, region_reference, sketch_feature, top,
+};
 use crate::{
     Feature, FeatureError, FeatureWarning, FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame,
     FreeformLayer, FreeformParameters, FreeformStroke, FreeformTarget, OperationError, ParameterError, Part, State,
@@ -308,6 +312,7 @@ fn the_references_are_the_faces_the_direction_the_edges_and_the_planes_of_the_en
             corners: (1..5).map(vertex).collect(),
             edges: vec![brought, FreeformCondition::new(edge(4), None)],
             edits: vec![framed],
+            symmetric: Some(plane(13)),
             strokes: vec![FreeformStroke::Move(mirrored)],
             ..FreeformParameters::new(vec![face(1)], net)
         },
@@ -322,17 +327,19 @@ fn the_references_are_the_faces_the_direction_the_edges_and_the_planes_of_the_en
         edge(2),
         edge(3),
         edge(4),
-        plane(10).reference().cloned().expect("a reference"),
+        face(10),
+        face(13),
         face(11),
     ];
     assert_eq!(feature.references(), expected.iter().collect::<Vec<_>>());
-    feature.set_reference(10, face(12));
+    feature.set_reference(11, face(12));
     let FreeformStroke::Move(stroke) = &feature.parameters().strokes[0] else {
         panic!("a move")
     };
     assert_eq!(stroke.symmetric, Some(plane(12)));
+    // The softness, the tension and the fullness of both conditions, and the offset and the falloff of the entry.
     let feature = Feature::Freeform(feature);
-    assert_eq!(feature.parameters().len(), 8);
+    assert_eq!(feature.parameters().len(), 1 + 2 * 2 + 4);
 }
 
 /// The parameters of the Freeform at `at`.
@@ -425,6 +432,43 @@ fn strokes_become_one_layer_that_gives_the_same_net_and_turns_with_the_face() {
             "{error:?}"
         );
     }
+}
+
+#[test]
+fn the_moves_of_strokes_are_mirrored_about_the_plane_of_the_feature() {
+    // A block whose lid lies evenly about the plane x = 0.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (sketch, _, _) = sketch_feature(&mut part, &rectangle(-10.0, -5.0, 20.0, 10.0));
+    part.insert(sketch);
+    part.regenerate(0).expect("the sketch regenerates");
+    let region = region_reference(&part, 0, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    part.insert(extrude(name, vec![region], 5.0));
+    part.regenerate(1).expect("the extrusion regenerates");
+    let net = space(3, 3);
+    let one = entry(net, vec![[1, 2]], Vec3::new(0.5, 0.0, 1.0));
+    let parameters = FreeformParameters {
+        symmetric: Some(crate::PlaneChoice::Base(crate::BasePlane::Right)),
+        strokes: vec![FreeformStroke::Move(one)],
+        ..FreeformParameters::new(vec![face_reference(&part, 1, Token::End)], net)
+    };
+    let name = part.new_feature_name(Token::Freeform);
+    let at = part.insert(Feature::Freeform(FreeformFeature::new(name, parameters)));
+    part.regenerate(at).expect("a lid shaped evenly");
+    let state = part.state_after(at).expect("computed");
+    let shaped = &state.freeform().expect("a report").report.faces[0];
+    let moved: Vec<Vec3> = shaped
+        .surface
+        .points()
+        .iter()
+        .zip(shaped.base.points())
+        .map(|(after, before)| *after - *before)
+        .filter(|d| d.length() > 1e-9)
+        .collect();
+    // The point moved outwards and its image as far the other way, both up.
+    assert_eq!(moved.len(), 2, "{moved:?}");
+    assert!(moved.iter().all(|d| (d.z - 1.0).abs() < 1e-12 && d.y.abs() < 1e-12));
+    assert!((moved[0].x + moved[1].x).abs() < 1e-12 && (moved[0].x.abs() - 0.5).abs() < 1e-12);
 }
 
 #[test]

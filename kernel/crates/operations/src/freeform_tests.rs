@@ -648,8 +648,10 @@ fn a_target_a_net_cannot_follow_is_measured_and_one_that_cannot_be_is_refused() 
         .iter()
         .find(|e| e.edge == right)
         .expect("the edge");
+    // The two rows of a bilinear net lie on the target and in its tangent plane; a third to bend by is not there.
+    let curvature = 1.0 / BESIDE_RADIUS;
     assert!(
-        matches!(found.missed, Some((Continuity::G1, angle)) if angle > 1e-3),
+        matches!(found.missed, Some((Continuity::G2, missed)) if (missed - curvature).abs() < 1e-9),
         "{found:?}"
     );
     let refusal = |world: &World, asked: &FreeformSpec| match world.clone().freeform(asked) {
@@ -708,7 +710,7 @@ fn a_face_of_five_corners_is_shaped_over_four_picked_ones() {
             "a corner of the net at {point:?}"
         );
     }
-    assert!(report.faces[0].deviation.distance < 1e-9);
+    assert!(report.faces[0].deviation.largest.distance < 1e-9);
 }
 
 #[test]
@@ -729,16 +731,16 @@ fn every_face_takes_its_own_edits_and_reports_how_far_it_went() {
     // The four inner control points weigh 9/16 in the middle.
     for (face, height) in report.faces.iter().zip([0.8, 0.4]) {
         assert!(
-            (face.deviation.distance - height * 9.0 / 16.0).abs() < 1e-6,
+            (face.deviation.largest.distance - height * 9.0 / 16.0).abs() < 1e-6,
             "{:?}",
-            face.deviation
+            face.deviation.largest
         );
         assert_eq!((face.entries.len(), face.own), (1, None));
     }
     // Rebuilt once more, the Face has a net of its own, and that net is what it gives.
     let again = world.freeform(&spec(vec![top], [3, 3], [1, 1])).expect("rebuilt again");
     assert_eq!(again.faces[0].own, Some(space));
-    assert!(again.faces[0].deviation.distance < 1e-9);
+    assert!(again.faces[0].deviation.largest.distance < 1e-9);
 }
 
 #[test]

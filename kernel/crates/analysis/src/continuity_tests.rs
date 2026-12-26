@@ -189,3 +189,57 @@ fn an_edge_misses_the_kernels_continuity_where_its_mismatch_over_the_lever_excee
     let edge = &world.continuity(&[shared], Continuity::G3, &tolerances(), 8)[0];
     assert!((edge.as_ref().expect("measured").samples[4].angle - measured).abs() < 1e-15);
 }
+
+#[test]
+fn the_mismatch_of_a_joint_is_the_largest_per_level_and_is_judged_as_the_edge_itself() {
+    let fold = 1e-3;
+    let (world, shared, open) = hinge(fold);
+    let joint = world
+        .edge(shared)
+        .joint_mismatch(8)
+        .expect("measured")
+        .expect("two faces");
+    assert!(joint.gap < 1e-12);
+    assert!((joint.of(Continuity::G1) - fold).abs() < 1e-12);
+    assert_eq!((joint.curvature, joint.rate), (0.0, 0.0));
+    // The box of both squares: 10 to one side, 10·cos to the other, 10 along the edge, 10·sin up.
+    let lever = Vec3::new(10.0 + 10.0 * cos(fold), 10.0, 10.0 * sin(fold)).length();
+    assert!((joint.lever - lever).abs() < 1e-9, "{joint:?}");
+    let tol = world.edge(shared).tolerance();
+    assert_eq!(joint.missed(Continuity::G0, tol), None);
+    assert_eq!(
+        joint.missed(Continuity::G3, tol),
+        world
+            .edge(shared)
+            .missed_continuity(Continuity::G3, 8)
+            .expect("measured")
+    );
+    // An edge of one face has nothing to continue.
+    assert!(world.edge(open).joint_mismatch(8).expect("measured").is_none());
+}
+
+#[test]
+fn a_joint_between_two_edges_is_measured_between_their_faces_whichever_way_they_face() {
+    // The far edges of the two squares, 20 mm apart with the sheet flat: the squares lie on opposite sides of them, and
+    // each continues the other across the gap as well as the fold lets it.
+    let fold = 1e-3;
+    let (world, shared, open) = hinge(fold);
+    let near = world.edge(open).lanes().next().expect("one face");
+    let far = world
+        .edge(shared)
+        .lanes()
+        .find(|lane| lane.face().id() != near.face().id())
+        .map(|lane| lane.next().next())
+        .expect("the second square");
+    let apart = Vec3::new(10.0 + 10.0 * cos(fold), 0.0, 10.0 * sin(fold)).length();
+    for (one, other) in [(near, far), (far, near)] {
+        let joint = one.joint_mismatch_to(other, 4);
+        assert!((joint.gap - apart).abs() < 1e-9, "{joint:?}");
+        assert!((joint.angle - fold).abs() < 1e-12, "{joint:?}");
+        assert_eq!((joint.curvature, joint.rate), (0.0, 0.0));
+        assert!(matches!(
+            joint.missed(Continuity::G1, pm_numerics::LINEAR_RESOLUTION),
+            Some((Continuity::G1, _))
+        ));
+    }
+}

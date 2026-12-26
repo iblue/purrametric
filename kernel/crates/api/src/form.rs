@@ -628,6 +628,7 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
                     .collect(),
                 edits: p.edits.iter().map(|e| entry_spec(e, to)).collect(),
                 layers: p.layers.iter().map(|l| layer_spec(l.face, &l.layer)).collect(),
+                symmetric: p.symmetric.as_ref().map(|plane| choice_view(plane, to)),
                 strokes: p
                     .strokes
                     .iter()
@@ -2650,6 +2651,7 @@ pub(crate) fn feature_of<O: ReadObjects>(
             edges,
             edits,
             layers,
+            symmetric,
             strokes,
         } => {
             let faces = references(faces, "a Freeform rebuilds at least one face", read)?;
@@ -2696,6 +2698,7 @@ pub(crate) fn feature_of<O: ReadObjects>(
                     },
                 })
                 .collect();
+            let symmetric = symmetric.as_ref().map(|plane| kernel_choice(plane, read)).transpose()?;
             let strokes = strokes
                 .iter()
                 .map(|stroke| match stroke {
@@ -2729,6 +2732,7 @@ pub(crate) fn feature_of<O: ReadObjects>(
                     edges,
                     edits,
                     layers,
+                    symmetric,
                     strokes,
                 },
             )))

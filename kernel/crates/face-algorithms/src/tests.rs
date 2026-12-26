@@ -270,6 +270,33 @@ fn the_two_trims_of_a_holed_face_are_returned_as_separate_chains() {
 }
 
 #[test]
+fn a_face_is_cut_into_sides_at_four_picked_vertices_of_its_loop_in_any_order() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let (top, bottom) = (box_face(&world, body, 1), box_face(&world, body, 0));
+    let corners = |face: FaceId| -> [VertexId; 4] {
+        let around = world.face(face).loops().next().expect("a loop");
+        let vertices: Vec<VertexId> = around
+            .lanes()
+            .filter_map(|lane| lane.end_vertex())
+            .map(|vertex| vertex.id())
+            .collect();
+        vertices.try_into().expect("four corners")
+    };
+    let picked = corners(top);
+    let sides = world.face(top).side_lanes_at(picked);
+    assert_eq!(sides, world.face(top).side_lanes(), "the corners the loop has");
+    let [a, b, c, d] = picked;
+    assert_eq!(world.face(top).side_lanes_at([c, a, d, b]), sides);
+    // Vertices of another face, and one named twice, cut no four sides.
+    assert!(world.face(top).side_lanes_at(corners(bottom)).is_empty());
+    assert!(world.face(top).side_lanes_at([a, b, c, a]).is_empty());
+    // A loop of two chains has no four sides at all.
+    let (holed, _) = holed(&mut world, body);
+    assert!(world.face(holed).side_lanes_at(picked).is_empty());
+}
+
+#[test]
 fn a_hole_is_outside_and_the_disk_cut_out_is_inside_itself() {
     let mut world = World::new();
     let body = unit(&mut world);

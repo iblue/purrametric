@@ -54,9 +54,9 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    EditEntry, EditLayer, EditStroke, EntryReport, FoldingEdit, FreeformBase, FreeformDeviation, FreeformEditError,
-    FreeformEdits, FreeformFitError, FreeformInput, FreeformJoint, FreeformPiece, NetSpace, OtherSide, freeform_base,
-    freeform_edited, freeform_places,
+    EditEntry, EditLayer, EditStroke, EntryReport, FoldingEdit, FreeformBase, FreeformDeviation, FreeformDistance,
+    FreeformEditError, FreeformEdits, FreeformFitError, FreeformInput, FreeformJoint, FreeformPiece, NetSpace,
+    OtherSide, freeform_base, freeform_edited, freeform_places,
 };
 use pm_geometry::{
     Continuity, Curve, CurveEval, Frame2, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidePiece, SidesMap,
@@ -323,6 +323,9 @@ pub struct FreeformEdge {
     pub used: Option<Continuity>,
     /// The Edge it is brought to.
     pub target: Option<EdgeId>,
+    /// The side of the net it lies along, 0 to 3 as in [`SidesMap`]: from it the held rows count inward. None for a free
+    /// trim of a rectangular net.
+    pub side: Option<usize>,
     /// How far the Faces are from continuing each other there: at a held Edge between two Faces and at a target.
     pub joint: Option<JointMismatch>,
     /// The first order of the condition `joint` misses by the kernel's tolerance of continuity
@@ -358,7 +361,8 @@ pub struct FreeformFace {
     pub layer: Option<EditLayer>,
     /// The degree and spans of the net the Face had; none where it had another Surface.
     pub own: Option<NetSpace>,
-    /// The largest distance of the new Surface from the Face before.
+    /// How far the new Surface lies from the Face before, over the whole square: also where a rectangular net runs on
+    /// beyond the trims of the Face.
     pub deviation: FreeformDeviation,
 }
 
@@ -370,7 +374,7 @@ pub struct LightestNet {
     /// The Edge its first direction runs along.
     pub direction: EdgeId,
     /// Its largest distance from the Face.
-    pub deviation: FreeformDeviation,
+    pub deviation: FreeformDistance,
 }
 
 /// What a Freeform did.
@@ -507,6 +511,7 @@ fn boundary_piece<'a>(
         default,
         used,
         target: brought.map(|target| target.edge),
+        side: None,
         joint: None,
         missed: None,
     };
@@ -669,7 +674,10 @@ fn sides_plan(
         for (piece, &id) in side_lanes[turned(side)].iter().enumerate() {
             let lane = world.lane(id);
             let boundary = boundary_piece(world, lane, spec, rebuilt, &mut bounds)?;
-            edges.push(boundary.condition);
+            edges.push(FreeformEdge {
+                side: Some(side),
+                ..boundary.condition
+            });
             side_pieces.push(boundary.piece);
             lanes.push(PlannedLane {
                 axis: side % 2,
@@ -863,6 +871,7 @@ fn box_plan(
                 if let Some(i) = *index {
                     lanes[i].carried = map.carried(side, piece);
                     lanes[i].axis = side % 2;
+                    edges[i].side = Some(side);
                 }
             }
         }
@@ -1140,7 +1149,7 @@ pub(crate) fn lightest_net(
     // The direction the finest net takes by default is the one every other net is measured in.
     plain.direction = Some(finest.report.direction);
     let within = |plan: &Plan| {
-        let distances = [plan.report.deviation.distance, largest_gap(world, plan)];
+        let distances = [plan.report.deviation.largest.distance, largest_gap(world, plan)];
         distances
             .into_iter()
             .all(|distance| compare_with_tolerance(distance, tolerance, LINEAR_RESOLUTION) != Comparison::Greater)
@@ -1151,10 +1160,10 @@ pub(crate) fn lightest_net(
             ..plain.clone()
         };
         match plan(world, face, &tried, &rebuilt) {
-            Ok(plan) => Ok(within(&plan).then(|| LightestNet {
+            Ok(plan) => Ok(within(&plan).then_some(LightestNet {
                 space: tried.space,
                 direction: plan.report.direction,
-                deviation: plan.report.deviation,
+                deviation: plan.report.deviation.largest,
             })),
             // A net too light for its held rows folds or has no unique fit: not light enough to fail, but no net.
             Err(FreeformError::Folds { .. } | FreeformError::NotConverged { .. }) => Ok(None),

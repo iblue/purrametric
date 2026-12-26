@@ -126,7 +126,7 @@ pub use freeform::{
     FREEFORM_MAX_ORDER, FreeformBase, FreeformFitError, FreeformInput, FreeformJoint, FreeformPiece, NetSpace,
     OtherSide, freeform_base, freeform_bound, freeform_places,
 };
-pub use freeform_deviation::FreeformDeviation;
+pub use freeform_deviation::{FreeformDeviation, FreeformDistance};
 pub use freeform_edits::{
     EditEntry, EditFrame, EditLayer, EditStroke, EntryReport, Evening, FoldingEdit, FreeformEditError, FreeformEdited,
     FreeformEdits, Mirror, entry_displacements, freeform_edited, freeform_frames,

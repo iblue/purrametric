@@ -12,13 +12,14 @@ use pm_protocol::feature::{
     ChamferSet, CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
     DeleteFaceOption, Draft, EndCondition, ExtendEnd, ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, Fairing,
     FeatureParameter, FeatureSpec, FilletControl, FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition,
-    FreeformEntrySpec, FreeformFrame, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
-    InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion,
-    MotionSpace, MoveFrame, MoveTargetView, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
-    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick, PointChoice, PointDefinition,
-    ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
-    Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep,
-    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    FreeformEdgeSpec, FreeformEntrySpec, FreeformFaceView, FreeformFrame, FreeformLayerSpec, FreeformStrokeSpec,
+    FreeformTargetPart, FreeformTargetSpec, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart,
+    HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec,
+    ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, OutlinePointView, Overflow,
+    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick,
+    PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
+    RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
+    ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
@@ -15013,6 +15014,7 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
     // rest; the entry lifts the middle ones by 1.
     let middle: Vec<[u32; 2]> = (1..5).flat_map(|i| (1..5).map(move |j| [i, j])).collect();
     let lift = FreeformEntrySpec {
+        face: 0,
         degree: [3, 3],
         spans: [3, 3],
         points: middle.clone(),
@@ -15027,8 +15029,13 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
         degree: [3, 3],
         spans: [3, 3],
         direction: None,
+        corners: Vec::new(),
+        softness: 0.0,
         edges: Vec::new(),
         edits,
+        layers: Vec::new(),
+        symmetric: None,
+        strokes: Vec::new(),
     };
     let ReplyBody::Previewed { freeform, .. } = ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
@@ -15143,6 +15150,251 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
         panic!("a file")
     };
     assert_eq!(again, content, "the file reads back as it was written");
+}
+
+/// Four walls over the 20 × 10 rectangle, 10 high, and a planar surface on their upper rim, each a sheet of its own:
+/// returns the face of the lid, one of its edges along the walls, and the edge of the walls beside that one.
+fn lid_beside_walls(ui: &mut Ui) -> (NameId, NameId, NameId) {
+    let (region, _) = rectangle_on_top(ui);
+    let mut insert = |spec: FeatureSpec| {
+        let (built, views) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
+            quality: None,
+        }));
+        assert!(built.features.iter().all(|f| f.status == FeatureStatus::Ok));
+        views
+    };
+    let walls = insert(surface(vec![region], 10.0));
+    let open = |view: &ModelView| -> Vec<NameId> {
+        let edges = edges_of(view).into_iter().filter(|(_, faces)| *faces == 1);
+        edges.map(|(edge, _)| edge).collect()
+    };
+    let middle = |view: &ModelView, edge: NameId| -> [f64; 3] {
+        let found = view.faces.iter().flat_map(|face| &face.edges).find(|e| e.edge == edge);
+        found.expect("an edge of the view").middle
+    };
+    let rim: Vec<NameId> = open(&walls[0])
+        .into_iter()
+        .filter(|&edge| (middle(&walls[0], edge)[2] - 10.0).abs() < 1e-6)
+        .collect();
+    assert_eq!(rim.len(), 4);
+    let lid = insert(FeatureSpec::PlanarSurface { boundary: rim.clone() });
+    let face = lid[0]
+        .faces
+        .iter()
+        .find(|face| face.edges.iter().all(|e| !rim.contains(&e.edge)) && face.edges.len() == 4)
+        .expect("the lid");
+    let edge = face.edges[0].edge;
+    let here = middle(&lid[0], edge);
+    let beside = rim
+        .iter()
+        .copied()
+        .find(|&wall| {
+            let there = middle(&walls[0], wall);
+            here.iter().zip(there).all(|(a, b)| (a - b).abs() < 1e-6)
+        })
+        .expect("the edge of the wall beside it");
+    (face.face, edge, beside)
+}
+
+#[test]
+fn a_freeform_brings_an_edge_to_another_sheet_sums_its_strokes_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (lid, edge, wall) = lid_beside_walls(&mut ui);
+    let conditions = vec![FreeformEdgeSpec {
+        edge,
+        condition: Some(ContinuityLevel::G1),
+        target: Some(FreeformTargetSpec {
+            edge: wall,
+            part: FreeformTargetPart::Whole,
+        }),
+        tension: 1.25,
+        fullness: 0.0,
+        blend: 1,
+    }];
+    let spec = |layers: Vec<FreeformLayerSpec>, strokes: Vec<FreeformStrokeSpec>| FeatureSpec::Freeform {
+        faces: vec![lid],
+        degree: [5, 5],
+        spans: [1, 1],
+        direction: Some(edge),
+        corners: Vec::new(),
+        softness: 0.0,
+        edges: conditions.clone(),
+        edits: Vec::new(),
+        layers,
+        symmetric: None,
+        strokes,
+    };
+    let lift = FreeformStrokeSpec::Move {
+        entry: FreeformEntrySpec {
+            face: 0,
+            degree: [5, 5],
+            spans: [1, 1],
+            points: vec![[3, 3]],
+            frame: FreeformFrame::Surface,
+            offset: [0.0, 0.0, 2.0],
+            radius: 0.0,
+            symmetric: None,
+            enabled: true,
+        },
+    };
+    let mut preview = |spec: FeatureSpec| -> FreeformFaceView {
+        let ReplyBody::Previewed { freeform, .. } = ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
+            quality: None,
+        }) else {
+            panic!("a preview reply")
+        };
+        freeform.expect("the net of a Freeform").faces.remove(0)
+    };
+
+    // The lid lay at right angles to the wall; now it leaves it in its tangent plane, and the kernel says how well.
+    let stroked = preview(spec(Vec::new(), vec![lift]));
+    let brought = stroked.edges.iter().find(|e| e.edge == edge).expect("the edge");
+    assert_eq!((brought.target, brought.used), (Some(wall), Some(ContinuityLevel::G1)));
+    let joint = brought.joint.expect("measured");
+    assert!(joint.gap < 1e-9 && joint.angle < 1e-9, "{joint:?}");
+    assert_eq!(brought.missed, None);
+    let side = brought.side.expect("on a side") as usize;
+    // The two rows from that side are held: 6 of the first and 6 of the second.
+    let [nu, nv] = stroked.counts.map(|n| n as usize);
+    for along in 0..6 {
+        for row in 0..2 {
+            let (i, j) = [(along, row), (nu - 1 - row, along), (along, nv - 1 - row), (row, along)][side];
+            assert!(stroked.bound[i * nv + j], "side {side}, row {row}, place {along}");
+        }
+    }
+
+    // The stroke is reported as the layer it sums into; the layer in its place builds the same net.
+    let layer = stroked.layer.clone().expect("a stroke makes a layer");
+    assert_eq!((layer.face, layer.degree, layer.spans), (0, [5, 5], [1, 1]));
+    let moved = layer.displacements[3 * 6 + 3];
+    assert!(
+        moved.iter().zip([0.0, 0.0, 2.0]).all(|(p, q)| (p - q).abs() < 1e-12),
+        "{moved:?}"
+    );
+    let layered = preview(spec(vec![layer.clone()], Vec::new()));
+    assert_eq!(layered.layer, Some(layer.clone()));
+    for (a, b) in layered.nodes.iter().zip(&stroked.nodes) {
+        assert!(a.iter().zip(b).all(|(p, q)| (p - q).abs() < 1e-12), "{a:?} {b:?}");
+    }
+    assert!(stroked.deviation > 1.0, "the lift and the turn move it off the lid");
+
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: spec(vec![layer.clone()], Vec::new()),
+            expressions: vec![DriverView {
+                number: FeatureParameter::Tension { condition: 0 },
+                expression: "=3 / 2".to_string(),
+            }],
+        },
+        quality: None,
+    }));
+    assert_eq!(inserted.features[3].status, FeatureStatus::Ok);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    let (reopened, _) = part(fresh.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let FeatureSpec::Freeform { edges, layers, .. } = &reopened.features[3].spec else {
+        panic!("a Freeform: {:?}", reopened.features[3].spec)
+    };
+    assert_eq!((edges[0].tension, edges[0].blend), (1.5, 1), "the driven tension");
+    assert_eq!(
+        edges[0].target.map(|target| target.part),
+        Some(FreeformTargetPart::Whole)
+    );
+    assert_eq!(layers, &vec![layer]);
+    let ReplyBody::PartFile { content: again } = fresh.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert_eq!(again, content, "the file reads back as it was written");
+}
+
+#[test]
+fn a_freeform_leaves_out_of_the_file_what_it_does_not_use() {
+    // A file written before a Freeform had corners, softness, layers, strokes and targets reads as one without them.
+    let spec: FeatureSpec = serde_json::from_str(
+        r#"{"type":"freeform","faces":[7],"degree":[3,3],"spans":[1,1],"direction":null,
+            "edges":[{"edge":8,"condition":"G1"}],
+            "edits":[{"degree":[3,3],"spans":[1,1],"points":[[1,1]],"frame":{"type":"world"},"offset":[0,0,1],
+                      "radius":0,"symmetric":null,"enabled":true}]}"#,
+    )
+    .expect("a Freeform without the later fields");
+    let FeatureSpec::Freeform {
+        corners,
+        softness,
+        edges,
+        edits,
+        layers,
+        symmetric,
+        strokes,
+        ..
+    } = &spec
+    else {
+        panic!("a Freeform: {spec:?}")
+    };
+    assert!(corners.is_empty() && layers.is_empty() && strokes.is_empty() && symmetric.is_none());
+    assert_eq!(*softness, 0.0);
+    assert_eq!(
+        (edges[0].target, edges[0].tension, edges[0].fullness, edges[0].blend),
+        (None, 1.0, 0.0, 0)
+    );
+    assert_eq!(edits[0].face, 0);
+    let written = serde_json::to_value(&spec).expect("written");
+    let keys: Vec<&String> = written.as_object().expect("an object").keys().collect();
+    for later in ["corners", "softness", "layers", "symmetric", "strokes"] {
+        assert!(!keys.iter().any(|key| *key == later), "{later} is written: {written}");
+    }
+}
+
+#[test]
+fn the_lightest_net_of_a_face_is_sought_within_a_tolerance_and_changes_nothing() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = face_named(&ui, &views[0], "· End(");
+    let edit = |faces: Vec<NameId>| FeatureEdit::Insert {
+        spec: FeatureSpec::Freeform {
+            faces,
+            degree: [5, 5],
+            spans: [2, 2],
+            direction: None,
+            corners: Vec::new(),
+            softness: 0.0,
+            edges: Vec::new(),
+            edits: Vec::new(),
+            layers: Vec::new(),
+            symmetric: Some(PlaneChoice::Base {
+                plane: BasePlane::Right,
+            }),
+            strokes: Vec::new(),
+        },
+        expressions: Vec::new(),
+    };
+    let sought = ui.send(RequestBody::LightestFreeform {
+        edit: edit(vec![lid]),
+        face: 0,
+        tolerance: 0.01,
+    });
+    let ReplyBody::LightestFreeform { net: Some(net) } = sought else {
+        panic!("a net: {sought:?}")
+    };
+    // The lid is planar with straight edges: the lightest net there is follows it.
+    assert_eq!((net.space.degree, net.space.spans), ([1, 1], [1, 1]));
+    assert!(net.deviation < 1e-9, "{net:?}");
+    // The part has the features it had.
+    let (after, _) = part(ui.send(RequestBody::Undo { quality: None }));
+    assert_eq!(after.features.len(), 1);
 }
 
 #[test]
