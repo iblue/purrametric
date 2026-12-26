@@ -297,6 +297,81 @@ fn a_hole_is_outside_and_the_disk_cut_out_is_inside_itself() {
     assert!((world.face(disk).point(middle) - Vec3::new(0.5, 0.5, 1.0)).length() < 0.2);
 }
 
+/// The unit square in the plane z = 0 as a sheet of one face that looks to `facing`, run around with the face on the left
+/// seen from there. The side along y = 1 ends `past` beyond the corner (0, 1), before it if negative; the vertex there
+/// holds both ends.
+fn square_with_an_open_corner(world: &mut World, facing: Facing, past: f64) -> FaceId {
+    let plane = Surface::Plane(Plane::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+    ));
+    let body = world.add_body(BodyKind::Sheet, name(10));
+    let shell = world.add_shell(body);
+    let corners = [Vec2::ZERO, Vec2::X, Vec2::new(1.0, 1.0), Vec2::Y];
+    let place = |uv: Vec2| Vec3::new(uv.x, uv.y, 0.0);
+    let vertices = corners.map(|c| {
+        let tol = c.coincides(Vec2::Y, LINEAR_RESOLUTION).then(|| 2.0 * past.abs());
+        world.add_vertex(place(c), tol, None)
+    });
+    let direction = match facing {
+        Facing::Outward => Direction::Along,
+        Facing::Inward => Direction::Against,
+    };
+    let mut lanes: Vec<LaneSpec> = (0..corners.len())
+        .map(|i| {
+            let j = (i + 1) % corners.len();
+            let along = corners[j] - corners[i];
+            let length = if i == 2 { 1.0 + past } else { 1.0 };
+            let edge = world.add_edge(
+                Curve::Line(Line::new(place(corners[i]), place(along))),
+                0.0,
+                length,
+                Some(vertices[i]),
+                Some(vertices[j]),
+                None,
+                None,
+            );
+            LaneSpec {
+                edge,
+                direction,
+                pcurve: PCurve::Line2(Line2::new(corners[i], along)),
+            }
+        })
+        .collect();
+    if facing == Facing::Inward {
+        lanes.reverse();
+    }
+    world.add_face(shell, plane, facing, name(100), None, vec![LoopSpec { lanes }])
+}
+
+#[test]
+fn a_path_through_the_open_corner_of_a_face_counts_alike_on_both_sides_of_its_surface() {
+    // At the corner (0, 1) of the unit square the side along y = 1 ends 4·10⁻⁴ before the other side or runs as far
+    // past it, within the tolerance of the vertex: a path from the middle of a side to a place beside the corner passes
+    // between the ends of both, or crosses the end that runs past. The square divides the places around the corner,
+    // whichever way the face looks.
+    for facing in [Facing::Outward, Facing::Inward] {
+        for past in [-4e-4, 4e-4] {
+            let mut world = World::new();
+            let id = square_with_an_open_corner(&mut world, facing, past);
+            let face = world.face(id);
+            let (index, loops) = (LaneIndex::new(face), own_loops(face));
+            let offsets = [-6e-4, -3e-4, -1.5e-4, 1.5e-4, 3e-4, 6e-4];
+            for (dx, dy) in offsets.iter().flat_map(|&x| offsets.map(|y| (x, y))) {
+                let uv = Vec2::new(dx, 1.0 + dy);
+                let side = if dx > 0.0 && dy < 0.0 {
+                    Containment::Inside
+                } else {
+                    Containment::Outside
+                };
+                let case = format!("{facing:?}, {past} past the corner, at {uv:?}");
+                assert_eq!(face.classify(uv), side, "{case}");
+                assert_eq!(face.classify_with(uv, &index), side, "{case}, with the index");
+                assert_eq!(face.try_classify_against(&loops, uv), Some(side), "{case}, planned");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_path_leaving_a_sharp_tip_almost_along_it_is_retried() {
     // A thin ellipse cut into the top of the unit cube: semi-axes 0.4 and 0.004 about (0.5, 0.5), so its tips bend

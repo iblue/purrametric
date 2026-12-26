@@ -17,7 +17,7 @@ use pm_numerics::{
     compare_parameters, compare_with_tolerance, equal_exact, first_order_reach, is_tangent_within, larger_exact,
     largest_exact, parameter_resolution_at, parameter_step, sin,
 };
-use pm_topology::{Direction, LanePos};
+use pm_topology::{Direction, Facing, LanePos};
 use pm_trace::{Counter, Module, Trace};
 
 use crate::lanes::LaneIndex;
@@ -206,8 +206,9 @@ fn finest_tolerance<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> f64 {
 }
 
 /// The joint of `lane` with the next one of its loop in the parameter plane: the end of the lane and the start of the
-/// next one, in the turn of the surface in which it lies nearest to that end. Empty at a pole of the surface, where the
-/// loop jumps along the parameter that names one point.
+/// next one, in the turn of the surface in which it lies nearest to that end. They come in the order in which the loop
+/// passes them with the face on its left, as [`FaceSource::uv_tangent`] runs along the lanes: the start first on a face
+/// that looks inward. Empty at a pole of the surface, where the loop jumps along the parameter that names one point.
 ///
 /// # Cost
 /// Two evaluations of a curve in the parameter plane and a question to the poles of the surface.
@@ -226,7 +227,13 @@ fn joint<'w, S: FaceSource<'w>>(source: S, lane: LanePos) -> Option<[Vec2; 2]> {
     };
     let (end, start) = (ends(lane).1, ends(next).0);
     let surface = source.surface();
-    (!surface.is_pole(end, LINEAR_RESOLUTION)).then(|| [end, surface.unrolled(start, end)])
+    (!surface.is_pole(end, LINEAR_RESOLUTION)).then(|| {
+        let start = surface.unrolled(start, end);
+        match source.facing() {
+            Facing::Outward => [end, start],
+            Facing::Inward => [start, end],
+        }
+    })
 }
 
 /// The openings of the loops of `source` in the parameter plane that a path at [`UV_CROSSING_TOL`] may pass: the joints
