@@ -350,7 +350,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.draft':
     'Flächen eines Volumenkörpers um einen Winkel gegen eine Entformungsrichtung neigen, um die Linie, in der sie eine neutrale Ebene schneiden.',
   'tip.planarSurface':
-    'Ebene Flächen aus Kurven bauen, die sich in einer Ebene schließen: Regionen und Kurven von Skizzen und Kanten von Körpern.',
+    'Ebene Flächen aus Kurven bauen, die sich in einer Ebene schließen: Regionen und Kurven von Skizzen, Kanten von Körpern und die Stücke, in die Skizzen sie teilen.',
   'tip.meowNurbs':
     'Eine geschlossene Grenze aus Kanten und Skizzenkurven mit der glattesten NURBS-Fläche füllen, tangenten- oder krümmungsstetig zu den Nachbarflächen.',
   'tip.freeform':
@@ -1290,7 +1290,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'planarSurface.section': 'Ebene Fläche',
   'planarSurface.boundary': 'Grenze',
   'planarSurface.boundaryHint':
-    'Regionen oder Kurven von Skizzen, Konstruktionskurven und Kanten von Körpern wählen, die sich in einer Ebene schließen. Kurven einer Skizze und Kanten dürfen eine Kette gemeinsam schließen.',
+    'Regionen oder Kurven von Skizzen, Konstruktionskurven und Kanten von Körpern wählen, die sich in einer Ebene schließen. Kurven einer Skizze und Kanten dürfen eine Kette gemeinsam schließen. Wo Punkte einer Skizze auf einer Kante oder Kurve liegen, wird das Stück dazwischen gewählt.',
   'meowNurbs.section': 'meowNURBS',
   'meowNurbs.boundary': 'Grenze',
   'meowNurbs.boundaryHint':

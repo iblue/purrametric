@@ -1,6 +1,6 @@
 //! Tests of the pieces of edges in a state: the cuts a sketch makes where it pierces an edge or holds a point on a
 //! converted edge, the cases that cut nothing, finding pieces by name, the names after several sketches, and a fill
-//! bounded by pieces.
+//! and a planar surface bounded by pieces.
 
 use pm_geometry::{Continuity, Curve, CurveEval};
 use pm_naming::{EntityKind, LinkKind, Name, NameBody, Reference, Relation, Token};
@@ -9,11 +9,14 @@ use pm_sketch::{Constraint, DerivationKind, Derived, GeometricConstraint, Sketch
 use pm_topology::EdgeId;
 
 use pm_analysis::prelude::*;
+use pm_face_algorithms::prelude::*;
+use pm_oriented_geometry::prelude::*;
 
-use crate::planar_tests::new_part;
+use crate::piece_tests::lines;
+use crate::planar_tests::{new_part, planar};
 use crate::prelude::*;
 use crate::reference::{Located, Need};
-use crate::tests::{block, circle, convert, extrude_with, face_reference, sketch_on, solved_sketch};
+use crate::tests::{Block, block, circle, convert, created, extrude_with, face_reference, sketch_on, solved_sketch};
 use crate::{
     BasePlane, EndCondition, ExtrudeExtent, Feature, MeowBoundary, MeowNurbsFeature, Part, PlaneChoice, SketchFeature,
     State,
@@ -376,4 +379,103 @@ fn a_fill_bounded_by_the_pieces_of_a_rim_is_the_fill_of_the_whole_rim() {
         "{of_whole}"
     );
     assert!((of_halves - of_whole).abs() < 1e-9, "{of_halves} against {of_whole}");
+}
+
+/// The area and the outer normal of the one face of the last body of the state after the feature `at`.
+fn area_and_normal(part: &Part, at: usize) -> (f64, Vec3) {
+    let state = part.state_after(at).expect("computed");
+    let body = *state.bodies().last().expect("a body");
+    let face = state.world().body(body).faces().next().expect("a face");
+    (face.area().expect("an area"), face.normal(face.inner_point()))
+}
+
+#[test]
+fn a_planar_surface_bounded_by_the_pieces_of_a_rim_is_that_of_the_whole_rim() {
+    // The second half of the rim runs across the start of the range of the ring.
+    let mut part = new_part();
+    let solid = cylinder(&mut part);
+    let top_face = face_reference(&part, solid, Token::End);
+    let front = pierce(&mut part, BasePlane::Front, vec![top_face]);
+    let state = part.state_after(front).expect("computed");
+    let top = rim(state, HEIGHT);
+    let reference = |name: Name| Reference::new(state, name).expect("exists");
+    let halves: Vec<Name> = state.edge_pieces(top).into_iter().map(|p| p.name).collect();
+    let of_halves = halves.iter().cloned().map(reference).collect();
+    let of_whole = vec![reference(state.name_of(Located::Edge(top)))];
+    let whole = planar(&mut part, of_whole).expect("the rim closes");
+    let pieces = planar(&mut part, of_halves).expect("its halves close");
+    let ((area, normal), (area_of_pieces, normal_of_pieces)) =
+        (area_and_normal(&part, whole), area_and_normal(&part, pieces));
+    assert!((area - std::f64::consts::PI * RADIUS * RADIUS).abs() < 1e-6, "{area}");
+    assert!((area_of_pieces - area).abs() < 1e-9, "{area_of_pieces} against {area}");
+    // Without a sketch the face runs against the lane of the first edge, here the edge the first piece belongs to.
+    assert!(normal_of_pieces.coincides(normal, 1e-9));
+    // An edge per piece, named after it.
+    let state = part.state_after(pieces).expect("computed");
+    let feature = part.features()[pieces].name();
+    let body = state.world().body(*state.bodies().last().expect("a body"));
+    let mut names: Vec<Name> = body.edges().map(|e| e.name().expect("named").clone()).collect();
+    let mut expected: Vec<Name> = halves
+        .into_iter()
+        .map(|half| Name::created(feature.clone(), Token::Copy, vec![half]))
+        .collect();
+    names.sort();
+    expected.sort();
+    assert_eq!(names, expected);
+}
+
+#[test]
+fn a_line_drawn_on_a_face_and_the_pieces_of_its_edges_bound_the_half_of_the_face_beside_it() {
+    // The top of the block, 20 by 10, with a line across it at x = 6 between two of its edges, converted: the part of
+    // the top left of the line is bounded by the line, the edge at x = 0 and the pieces of the two edges it ends on.
+    const ACROSS: f64 = 6.0;
+    let Block { mut part, .. } = block();
+    let top = face_reference(&part, 1, Token::End);
+    let state = part.state_after(1).expect("computed");
+    let (near, far) = (
+        edge_at(state, Vec3::new(10.0, 0.0, 5.0)),
+        edge_at(state, Vec3::new(10.0, 10.0, 5.0)),
+    );
+    let left = Reference::new(
+        state,
+        state.name_of(Located::Edge(edge_at(state, Vec3::new(0.0, 5.0, 5.0)))),
+    )
+    .expect("the edge exists");
+    let sides = [near, far].map(|edge| state.name_of(Located::Edge(edge)));
+    let sources = sides
+        .iter()
+        .map(|name| Reference::new(state, name.clone()).expect("exists"))
+        .collect();
+    let on_top = PlaneChoice::On(top);
+    let sketch = sketch_on(&mut part, on_top.clone(), &[convert(sources, true)]);
+    // The points of the line are the edits 0 and 1.
+    let mut edits = lines(&[[ACROSS, 0.0, ACROSS, 10.0]]);
+    for (end, side) in sides.iter().enumerate() {
+        edits.push(SketchEdit::AddConstraint {
+            constraint: Constraint::Geometric(GeometricConstraint::PointOnCurve {
+                point: created(end),
+                curve: converted(&part, sketch, side),
+            }),
+        });
+    }
+    edit_sketch(&mut part, sketch, on_top, &edits);
+    let state = part.state_after(sketch).expect("computed");
+    let line = solved_sketch(&part, sketch)
+        .entities()
+        .find(|(_, e)| !e.construction)
+        .map(|(_, e)| e.name.clone())
+        .expect("the line");
+    let mut boundary = vec![Reference::new(state, line).expect("the line exists"), left];
+    for side in [near, far] {
+        let piece = state
+            .edge_pieces(side)
+            .into_iter()
+            .find(|p| at(state, side, (p.t0 + p.t1) / 2.0).x < ACROSS)
+            .expect("the piece left of the line");
+        boundary.push(Reference::new(state, piece.name).expect("the piece exists"));
+    }
+    let at = planar(&mut part, boundary).expect("closes");
+    let (area, normal) = area_and_normal(&part, at);
+    assert!((area - ACROSS * 10.0).abs() < 1e-9, "{area}");
+    assert!(normal.coincides(Vec3::Z, 1e-9), "as the sketch on the top faces");
 }

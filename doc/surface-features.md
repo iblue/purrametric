@@ -773,9 +773,13 @@ What can be selected:
 |---|---|
 | region of a sketch | its loops (outer contour and holes), as in the profile of a surface |
 | curve of a sketch (entity) | the whole entity |
+| piece of a curve of a sketch, between two neighbouring points where other curves or point entities of the sketch cut it | the curve over the range of the piece |
 | edge of a body (solid or sheet) | the curve of the edge between its vertices |
+| piece of an edge, between two neighbouring points that sketches put on it, or such a point and a vertex | the curve of the edge over the range of the piece |
 
-Curves from sketch and body may be mixed: a chain may consist of edges of a body and a line of a sketch that closes it. An open sketch alone closes nothing; it counts only together with the edges that close it.
+What the pieces are is decided as for meowNURBS ([boundary-pieces.md](boundary-pieces.md)): where the curve or the edge under the pointer is cut, the piece is picked, elsewhere the whole. A reference to a whole curve or edge stays one, also where it is cut later.
+
+Curves from sketch and body may be mixed: a chain may consist of edges of a body and a line of a sketch that closes it, also a line drawn across a face with the pieces of the edges it ends on. An open sketch alone closes nothing; it counts only together with the edges that close it.
 
 | Situation | Result |
 |---|---|
@@ -784,7 +788,7 @@ Curves from sketch and body may be mixed: a chain may consist of edges of a body
 | closed chains next to each other | one face per chain, one sheet of the same name per face |
 | a chain stays open (an end without connection) | error `NotClosed` with the curve at the open end |
 | three curves at one point | error `NotAChain`, as for `Sketch::paths` |
-| two curves cross or touch or lie on each other, elsewhere than at a common end | error `Crosses` with both; whoever wants the pieces up to the intersection points selects the regions of the sketch |
+| two curves cross or touch or lie on each other, elsewhere than at a common end | error `Crosses` with both; whoever wants the pieces up to the intersection points selects the pieces, or the regions of the sketch |
 | a chain encloses no area | error `NoArea` |
 | the curves do not lie in one plane | error `NotPlanar` with the first curve beside the plane |
 | all curves lie on a straight line, and no selected sketch gives the plane | error `NoPlane`: they do not determine a plane |
@@ -798,7 +802,7 @@ Curves from sketch and body may be mixed: a chain may consist of edges of a body
 | Selected | Plane | The face points |
 |---|---|---|
 | all curves lie in the plane of a selected sketch, also together with edges | that of the sketch | along its normal |
-| only edges | through the curves | such that its loop runs against the lane of the first selected edge: the new face continues the body there with the same orientation, like a lid |
+| only edges and pieces of edges | through the curves | such that its loop runs against the lane of the first selected edge, or of the edge the first selected piece belongs to: the new face continues the body there with the same orientation, like a lid |
 | edges and curves of sketches that do not lie in the plane of any of the sketches, e.g. an arc and its chord from a sketch on another plane | through the curves | as with edges alone: against the lane of the first selected edge |
 | only curves of sketches that do not lie in the plane of any of the sketches, e.g. lines from sketches of two planes | through the curves | along the normal of the plane through the curves |
 
@@ -808,7 +812,7 @@ Curves from sketch and body may be mixed: a chain may consist of edges of a body
 
 **In the kernel:** `OperationsWorld::planar_faces(side, loops, curves, name)` gets the loops of the regions (`Sketch::profiles`, already closed, with their corners) and the loose curves, and decides everything before it changes the World: the plane (the first of the planes of the sketches in which all curves lie, otherwise the one through the curves), the chains, the crossings (each pair of curves whose boxes meet, intersected once), the running direction of each loop by the sign of its area and the nesting with rays from points of the inner loop. The last two are geometry of a plane and are in `pm-geometric-algorithms` (`PlanarLoop::signed_area`, `winding`, `probes`); the regions of the sketch take the same functions instead of their own. A curve that provably lies in the plane (`in_plane`) gets its exact curve there, every other one a fit whose deviation goes into the tolerance of the edge. The steps are also the order of the errors: a curve that lies beside the plane at its sample points fails with `NotPlanar` before chains and areas are checked; a loop without area (`NoArea`) is then one that encloses none in its plane.
 
-**Status:** built. The feature `PlanarSurfaceFeature` (token `PlanarSurface`) holds the references of the boundary in the order of selection; in the protocol `FeatureSpec::PlanarSurface { boundary }`, in the file `planarSurface`. It consumes the sketches of its regions and curves. The errors of the operation come as `Operation.Planar.*` with the sources as objects. The page is only on the tab "Surfaces" and has one field for the boundary (regions, curves of sketches, edges); the preview is "Full", because a new body arises. Part tests under `kernel/parts/planar/`: the region of a rectangle, the lid on the rim of four walls, the plate with a hole from curves, the line of a sketch together with three edges; under `kernel/parts/bugs/` the arc at the end of a sweep with its chord from a sketch on another plane.
+**Status:** built. The feature `PlanarSurfaceFeature` (token `PlanarSurface`) holds the references of the boundary in the order of selection; in the protocol `FeatureSpec::PlanarSurface { boundary }`, in the file `planarSurface`. It consumes the sketches of its regions and curves. The errors of the operation come as `Operation.Planar.*` with the sources as objects. The page is only on the tab "Surfaces" and has one field for the boundary (regions, curves of sketches, edges, pieces of either, construction curves); the preview is "Full", because a new body arises. Part tests under `kernel/parts/planar/`: the region of a rectangle, the lid on the rim of four walls, the plate with a hole from curves, the line of a sketch together with three edges; under `kernel/parts/bugs/` the arc at the end of a sweep with its chord from a sketch on another plane.
 
 **Not built:** a single curve that crosses itself is not recognized: each curve is intersected only with the others.
 

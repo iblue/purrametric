@@ -1,13 +1,15 @@
 //! The planar surface feature: planar faces bounded by curves that close in one plane
-//! ([`OperationsWorld::planar_faces`]). What is chosen is the boundary: regions and curves of sketches and edges of
-//! bodies, also mixed. The faces lie in the plane through the boundary, whichever planes its sketches lie on. Every
-//! face is a new sheet; nothing is joined to the bodies whose edges were chosen.
+//! ([`OperationsWorld::planar_faces`]). What is chosen is the boundary: regions and curves of sketches, edges of
+//! bodies and pieces of either, also mixed. The faces lie in the plane through the boundary, whichever planes its
+//! sketches lie on. Every face is a new sheet; nothing is joined to the bodies whose edges were chosen.
 //!
 //! | Chosen | Adds to the boundary |
 //! |---|---|
 //! | a region of a sketch | the loops of the profile of the chosen regions of its sketch, adjacent ones united |
 //! | a curve of a sketch | the whole entity |
+//! | a piece of a curve of a sketch | the curve over the range of the piece |
 //! | an edge of a body | the curve of the edge between its vertices, with its tolerance |
+//! | a piece of an edge | the curve of the edge over the range of the piece, with the tolerance of the edge |
 
 use pm_geometry::Plane;
 use pm_naming::{EntityKind, Name, Reference, Token};
@@ -40,12 +42,14 @@ feature_accessors!(
 );
 
 impl PlanarSurfaceFeature {
-    /// The kinds a reference of the boundary resolves to: regions and curves of sketches, edges of bodies and
-    /// construction curves.
-    pub const KINDS: [EntityKind; 4] = [
+    /// The kinds a reference of the boundary resolves to: regions and curves of sketches, pieces of the curves, edges
+    /// of bodies, pieces of them and construction curves.
+    pub const KINDS: [EntityKind; 6] = [
         EntityKind::Region,
         EntityKind::SketchEntity,
+        EntityKind::SketchPiece,
         EntityKind::Edge,
+        EntityKind::EdgePiece,
         EntityKind::Curve,
     ];
 
@@ -53,8 +57,9 @@ impl PlanarSurfaceFeature {
     ///
     /// # Parameters
     /// - `name`: the name of the feature.
-    /// - `boundary`: references to the regions and curves of sketches and to the edges of bodies that bound the
-    ///   faces, in the order they were chosen: the first of them tells which way the faces face.
+    /// - `boundary`: references to the regions and curves of sketches, to the edges of bodies and to pieces of curves
+    ///   and edges that bound the faces, in the order they were chosen: the first of them tells which way the faces
+    ///   face.
     ///
     /// # Returns
     /// The feature; nothing is resolved or checked before it regenerates.
@@ -92,17 +97,19 @@ impl PlanarSurfaceFeature {
 
     /// Regenerates the feature:
     ///
-    /// 1. **Resolving:** every reference with [`Need::Many`] to regions and curves of sketches and to edges, double
-    ///    hits removed.
+    /// 1. **Resolving:** every reference with [`Need::Many`] to one of [`PlanarSurfaceFeature::KINDS`], double hits
+    ///    removed.
     /// 2. **The boundary:** per sketch the loops of the profiles of its chosen regions
-    ///    ([`pm_sketch::Sketch::profiles`]), carried into space; every chosen curve of a sketch as a whole, every
-    ///    chosen edge with its curve, its range and its tolerance, and every piece of a chosen construction curve
-    ///    ([`crate::State::curve_pieces`]), as curves still to be joined.
+    ///    ([`pm_sketch::Sketch::profiles`]), carried into space; every chosen curve of a sketch as a whole and every
+    ///    chosen piece of one over its range, every chosen edge or piece of one with its curve, its range and the
+    ///    tolerance of the edge, and every piece of a chosen construction curve ([`crate::State::curve_pieces`]), as
+    ///    curves still to be joined.
     /// 3. **The plane and the side** ([`PlanarSide`]): the faces lie in the plane through the boundary. Where that
     ///    is the plane of a chosen sketch, the first that holds the whole boundary, they face along its normal.
-    ///    Otherwise the loop of the new face runs against the first lane of the first chosen edge: the face continues
-    ///    the face of that lane, like a lid, e.g. on an arc of a body closed by its chord from a sketch on another
-    ///    plane. Without an edge the faces face along the normal of the plane through the curves.
+    ///    Otherwise the loop of the new face runs against the first lane of the first chosen edge, or of the edge the
+    ///    first chosen piece belongs to: the face continues the face of that lane, like a lid, e.g. on an arc of a body
+    ///    closed by its chord from a sketch on another plane. Without an edge the faces face along the normal of the
+    ///    plane through the curves.
     /// 4. **The faces** ([`OperationsWorld::planar_faces`]): the curves are joined into loops, the loops nested, and
     ///    every outer contour becomes a sheet `Body()` of one face `Face(sources of its outer contour)`; every edge is
     ///    `Copy(source)`. A stretch of the regions several entities share is a source of each
@@ -143,7 +150,7 @@ impl PlanarSurfaceFeature {
         let state = ctx.input();
         for &hit in &hits {
             let source = state.name_of(hit);
-            if let Located::Region(sketch, _) | Located::SketchEntity(sketch, _) = hit
+            if let Located::Region(sketch, _) | Located::SketchEntity(sketch, _) | Located::SketchPiece(sketch, _) = hit
                 && !sketches.contains(&sketch)
             {
                 sketches.push(sketch);
@@ -153,13 +160,14 @@ impl PlanarSurfaceFeature {
                     Some((_, names)) => names.push(source),
                     None => regions.push((sketch, vec![source])),
                 },
-                Located::SketchEntity(..) | Located::Curve(_) => {
+                Located::SketchEntity(..) | Located::SketchPiece(..) | Located::Curve(_) => {
                     let pieces = state
                         .curve_pieces(hit)?
                         .ok_or_else(|| FeatureError::Sketch(SketchError::WrongEntityKind(source.clone())))?;
                     curves.extend(pieces);
                 }
-                Located::Edge(edge) => {
+                Located::Edge(edge) | Located::EdgePiece(edge, _) => {
+                    let (curve, t0, t1) = state.curve_of(hit)?.expect("an edge and a piece of one have a curve");
                     let edge = state.world().edge(edge);
                     if against.is_none() {
                         let lane = edge.lanes().next().expect("an edge of a body has a lane");
@@ -169,16 +177,16 @@ impl PlanarSurfaceFeature {
                         });
                     }
                     curves.push(BoundaryCurve {
-                        curve: edge.curve().clone(),
-                        t0: edge.t0(),
-                        t1: edge.t1(),
+                        curve,
+                        t0,
+                        t1,
                         tol: edge.tolerance(),
                         source,
                     });
                 }
                 _ => panic!(
-                    "a reference of the boundary resolves to a region, a curve of a sketch, an edge or a construction \
-                     curve"
+                    "a reference of the boundary resolves to a region, a curve of a sketch, an edge, a piece of either \
+                     or a construction curve"
                 ),
             }
         }

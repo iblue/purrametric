@@ -335,7 +335,7 @@ export const en = {
   'tip.draft':
     'Tilt faces of a solid to a draft angle against a pull direction, about where they cross a neutral plane.',
   'tip.planarSurface':
-    'Make planar surfaces from curves that close in one plane: regions and curves of sketches and edges of bodies.',
+    'Make planar surfaces from curves that close in one plane: regions and curves of sketches, edges of bodies and the pieces sketches cut them into.',
   'tip.meowNurbs':
     'Fill a closed boundary of edges and curves of sketches with the fairest NURBS surface, tangent or curvature continuous to the faces beside it.',
   'tip.freeform':
@@ -1265,7 +1265,7 @@ export const en = {
   'planarSurface.section': 'Planar surface',
   'planarSurface.boundary': 'Boundary',
   'planarSurface.boundaryHint':
-    'Pick regions or curves of sketches, construction curves and edges of bodies that close in one plane. Curves of a sketch and edges may close a loop together.',
+    'Pick regions or curves of sketches, construction curves and edges of bodies that close in one plane. Curves of a sketch and edges may close a loop together. Where points of a sketch lie on an edge or a curve, the piece between them is picked.',
   'meowNurbs.section': 'meowNURBS',
   'meowNurbs.boundary': 'Boundary',
   'meowNurbs.boundaryHint':

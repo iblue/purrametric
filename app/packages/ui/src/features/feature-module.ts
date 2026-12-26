@@ -519,6 +519,28 @@ export function selectedEdges(state: AppState): NameId[] {
 }
 
 /**
+ * The kinds of objects a field takes that is bounded or guided by curves piece by piece (a fill, a planar surface):
+ * pieces of curves of sketches, where points of the sketch cut the curve under the pointer, else the curve; pieces of
+ * edges of bodies, where points of sketches cut the edge under the pointer, else the edge; and construction curves.
+ */
+export const CURVE_OR_PIECE_KINDS = ['sketchPiece', 'sketchCurve', 'edgePiece', 'edge', 'curve'] as const;
+
+/**
+ * The selected curves of sketches, edges and pieces of either of the input, in the order of the selection: those a new
+ * feature starts with whose field takes `CURVE_OR_PIECE_KINDS`.
+ *
+ * # Preconditions
+ * None.
+ */
+export function selectedCurvesOrPieces(state: AppState): NameId[] {
+  const objects = viewObjects(inputView(state));
+  return state.selection.filter((name) => {
+    const kind = objects.get(name)?.kind;
+    return kind === 'sketchCurve' || kind === 'sketchPiece' || kind === 'edge' || kind === 'edgePiece';
+  });
+}
+
+/**
  * The selected faces of solids of the input, in the order of the selection: those a new feature that changes faces of
  * solids starts with.
  *

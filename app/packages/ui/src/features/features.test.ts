@@ -2798,8 +2798,9 @@ describe('the planar surface feature', () => {
   // 6 is a region, 7 and 8 are curves of a sketch, 5 is an edge, 1 a face.
   const planar = { type: 'planarSurface' as const, boundary: [7, 5] };
 
-  it('starts from the selected regions, curves of sketches and edges, in the order selected', () => {
+  it('starts from the selected regions, curves of sketches, edges and pieces of either, in the order selected', () => {
     expect(newPlanarSurface(stateWithFaces([5, 1, 6, 8]))).toEqual({ type: 'planarSurface', boundary: [5, 6, 8] });
+    expect(newPlanarSurface(stateWithFaces([EDGE_PIECE, 6, LINE_PIECE])).boundary).toEqual([EDGE_PIECE, 6, LINE_PIECE]);
     expect(newPlanarSurface(stateWithFaces([1])).boundary).toEqual([]);
   });
 
@@ -2812,16 +2813,18 @@ describe('the planar surface feature', () => {
     expect(commandsOnTab('features')).not.toContain('planarSurface');
   });
 
-  it('picks regions, curves of sketches, edges and construction curves into one boundary, each toggled by a pick, and no face', () => {
+  it('picks regions, curves of sketches, edges, pieces of either and construction curves into one boundary, each toggled by a pick, and no face', () => {
     const state = stateWithFaces([]);
     const empty = { ...planar, boundary: [] };
     const [boundary] = FEATURES.planarSurface.fields(empty);
-    expect(boundary?.kinds).toEqual(['region', 'sketchCurve', 'edge', 'curve']);
+    // The pieces come before the curve and the edge they are cut from: the piece under the pointer is picked.
+    expect(boundary?.kinds).toEqual(['region', 'sketchPiece', 'sketchCurve', 'edgePiece', 'edge', 'curve']);
     const line = boundary?.pick(empty, { kind: 'sketchCurve', name: 7 }, state);
     const both = line && boundary?.pick(line, { kind: 'edge', name: 5 }, state);
     expect(both).toEqual(planar);
     expect(both && boundary?.pick(both, { kind: 'region', name: 6 }, state)?.boundary).toEqual([7, 5, 6]);
     expect(both && boundary?.pick(both, { kind: 'sketchCurve', name: 7 }, state)?.boundary).toEqual([5]);
+    expect(boundary?.pick(empty, { kind: 'edgePiece', name: EDGE_PIECE }, state)?.boundary).toEqual([EDGE_PIECE]);
     expect(boundary?.pick(empty, { kind: 'face', name: 1 }, state)).toBeNull();
   });
 
