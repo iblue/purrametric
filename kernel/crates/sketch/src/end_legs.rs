@@ -17,6 +17,8 @@
 //! leg where the spline becomes one through points, which the solver takes by its legs alone ([`crate::end_relation`]).
 //! Of a continuity the tangent is left: a spline through points has no curvature at its ends to hold.
 
+use pm_naming::Name;
+
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::entity::EntityGeometry;
 use crate::id::{ConstraintId, EntityId, SketchPointId};
@@ -67,7 +69,11 @@ impl Sketch {
     /// line stays, with what holds its direction, on its new point, and what measured its length goes (module doc).
     /// `to` is another point, or the old one after it moved along the leg. A constraint that names the two points of
     /// the leg is one of the leg, unless the old point stays where it is for another entity: it is still true of them
-    /// then. Where the leg is gone, nothing happens.
+    /// then. Where the leg is gone, nothing happens. Another spline or conic that has a leg on the two points gets one of
+    /// its own there if none is left.
+    ///
+    /// # Returns
+    /// The name of that new leg, if there is one.
     ///
     /// # Parameters
     /// - `spline`: the spline, in its old form.
@@ -79,8 +85,13 @@ impl Sketch {
     ///
     /// # Cost
     /// O(entities + constraints).
-    pub(crate) fn carry_leg(&mut self, spline: EntityId, [end, from]: [SketchPointId; 2], to: SketchPointId) {
-        let Some(leg) = self.leg([end, from]) else { return };
+    pub(crate) fn carry_leg(
+        &mut self,
+        spline: EntityId,
+        [end, from]: [SketchPointId; 2],
+        to: SketchPointId,
+    ) -> Option<Name> {
+        let leg = self.leg([end, from])?;
         let is_replaced = from != to;
         let mut on = self.constraints_on_entity(leg);
         if !(is_replaced && self.is_built_beside(spline, from)) {
@@ -101,24 +112,28 @@ impl Sketch {
         }
         let geometry = self.entity(leg).geometry.map(|&p| if p == from { to } else { p });
         self.set_geometry(leg, geometry);
+        let is_missing = self.leg([end, from]).is_none() && self.curve_with_leg([end, from], spline).is_some();
+        is_missing.then(|| self.insert_leg([end, from]).1)
     }
 
     /// Lets the legs at the ends of the spline `spline` go on as those of its form `new`, or of the piece `new` of it,
     /// where their other point is another one ([`Sketch::carry_leg`]). An end one of the two has no leg at, a natural
-    /// one or one of a closed spline, is left alone.
+    /// one or one of a closed spline, is left alone. Returns the names of the legs other curves got for them.
     ///
     /// # Preconditions
     /// `spline` has its old form, and `new` is one of the same curve, or of a part of it.
     ///
     /// # Cost
     /// O(entities + constraints) per end.
-    pub(crate) fn carry_end_legs(&mut self, spline: EntityId, new: &EntityGeometry<SketchPointId>) {
+    pub(crate) fn carry_end_legs(&mut self, spline: EntityId, new: &EntityGeometry<SketchPointId>) -> Vec<Name> {
+        let mut names = Vec::new();
         for (end, from) in end_legs(&self.entity(spline).geometry) {
             match end_legs(new).into_iter().find(|&(there, _)| there == end) {
-                Some((_, to)) if to != from => self.carry_leg(spline, [end, from], to),
+                Some((_, to)) if to != from => names.extend(self.carry_leg(spline, [end, from], to)),
                 Some(_) | None => {}
             }
         }
+        names
     }
 
     /// Whether the constraint `id` is a tangency or a continuity of the leg `leg` with a curve it meets at its point

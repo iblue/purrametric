@@ -860,7 +860,7 @@ impl Sketch {
         let mut names = Vec::with_capacity(pieces.len());
         let mut legs = Vec::new();
         for geometry in pieces.iter().cloned() {
-            self.carry_end_legs(original, &geometry);
+            legs.extend(self.carry_end_legs(original, &geometry));
             let name = self.piece_name(&e.name);
             let id = self.insert_entity(name.clone(), geometry, e.construction);
             if !self.has_curve_of_its_kind(id) {
@@ -1023,7 +1023,7 @@ impl Sketch {
             self.delete_entity(view.entity);
         }
         self.remove_entity_only(original);
-        self.retire_legs(&e.geometry, &pieces);
+        self.retire_legs(original, &e.geometry, &pieces);
         let had = e.geometry.points();
         let kept: Vec<SketchPointId> = pieces.iter().flat_map(EntityGeometry::points).collect();
         // Some went with the legs of a spline already.

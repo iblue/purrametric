@@ -178,16 +178,22 @@ impl Sketch {
         (points, names)
     }
 
-    /// Deletes the legs of the old form `old` of a spline on pairs of points that none of its new forms `new` has (the
-    /// spline itself with another form, or its pieces); nothing for an entity without legs.
-    pub(crate) fn retire_legs(&mut self, old: &EntityGeometry<SketchPointId>, new: &[EntityGeometry<SketchPointId>]) {
+    /// Deletes the legs of the old form `old` of the spline `entity` on pairs of points that none of its new forms `new`
+    /// has (the spline itself with another form, or its pieces), but for one that another curve has a leg on
+    /// ([`Sketch::delete_legs`]); nothing for an entity without legs.
+    pub(crate) fn retire_legs(
+        &mut self,
+        entity: EntityId,
+        old: &EntityGeometry<SketchPointId>,
+        new: &[EntityGeometry<SketchPointId>],
+    ) {
         let kept: Vec<[SketchPointId; 2]> = new.iter().flat_map(EntityGeometry::leg_pairs).collect();
         let gone: Vec<[SketchPointId; 2]> = old
             .leg_pairs()
             .into_iter()
             .filter(|&[a, b]| !kept.iter().any(|&k| k == [a, b] || k == [b, a]))
             .collect();
-        self.delete_legs(&gone);
+        self.delete_legs(entity, &gone);
     }
 
     /// Gives the spline or conic `entity` its new form `new` in place of `old`, of the same curve or a part of it: the
@@ -203,11 +209,11 @@ impl Sketch {
         old: &EntityGeometry<SketchPointId>,
         new: EntityGeometry<SketchPointId>,
     ) -> Result<Vec<Name>, SketchError> {
-        self.carry_end_legs(entity, &new);
+        let mut names = self.carry_end_legs(entity, &new);
         self.set_geometry(entity, new.clone());
-        let mut names = self.add_legs(entity);
+        names.extend(self.add_legs(entity));
         let kept = new.points();
-        self.retire_legs(old, &[new]);
+        self.retire_legs(entity, old, &[new]);
         let had = old.points();
         let gone = had.iter().copied().filter(|&p| self.has_point(p) && !kept.contains(&p));
         let gone: Vec<SketchPointId> = gone.collect();

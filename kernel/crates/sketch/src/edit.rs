@@ -1429,15 +1429,41 @@ impl Sketch {
         (self.insert_entity(name.clone(), geometry, true), name)
     }
 
-    /// The leg on `pair`: a construction line that joins its two points, in either direction; the first of several.
+    /// The leg on `pair`: a construction line that joins its two points, in either direction; the first of several
+    /// ([`Sketch::legs_on`]).
     ///
     /// # Cost
     /// O(points of all entities), as [`Sketch::entities_on_point`].
-    pub(crate) fn leg(&self, [a, b]: [SketchPointId; 2]) -> Option<EntityId> {
+    pub(crate) fn leg(&self, pair: [SketchPointId; 2]) -> Option<EntityId> {
+        self.legs_on(pair).next()
+    }
+
+    /// The construction lines that join the two points of `pair`, in either direction, ascending: more than one where
+    /// points of two splines with legs of their own were merged.
+    ///
+    /// # Cost
+    /// O(points of all entities), as [`Sketch::entities_on_point`].
+    fn legs_on(&self, pair: [SketchPointId; 2]) -> impl Iterator<Item = EntityId> + '_ {
+        let on = self.entities_on_point(pair[0]).into_iter();
+        on.filter(move |&e| self.entity(e).construction && self.is_line_between(e, pair))
+    }
+
+    /// Whether the entity `line` is a line between the two points of `pair`, in either direction.
+    pub(crate) fn is_line_between(&self, line: EntityId, [a, b]: [SketchPointId; 2]) -> bool {
+        match &self.entity(line).geometry {
+            EntityGeometry::Line(l) => [[a, b], [b, a]].contains(&[l.start, l.end]),
+            _ => false,
+        }
+    }
+
+    /// The first spline or conic other than `entity` that has a leg on `pair` ([`EntityGeometry::leg_pairs`]).
+    ///
+    /// # Cost
+    /// O(points of all entities).
+    pub(crate) fn curve_with_leg(&self, [a, b]: [SketchPointId; 2], entity: EntityId) -> Option<EntityId> {
         self.entities_on_point(a).into_iter().find(|&e| {
-            let entity = self.entity(e);
-            entity.construction
-                && matches!(&entity.geometry, EntityGeometry::Line(l) if (l.start, l.end) == (a, b) || (l.start, l.end) == (b, a))
+            let pairs = self.entity(e).geometry.leg_pairs();
+            e != entity && pairs.into_iter().any(|pair| pair == [a, b] || pair == [b, a])
         })
     }
 
@@ -1467,10 +1493,19 @@ impl Sketch {
         names
     }
 
-    /// Deletes the legs on `pairs` (as [`Sketch::delete_entity`] deletes an entity), each pair's first one.
-    pub(crate) fn delete_legs(&mut self, pairs: &[[SketchPointId; 2]]) {
+    /// Deletes the legs of `entity` on `pairs` (as [`Sketch::delete_entity`] deletes an entity), each pair's first one;
+    /// the last one on a pair stays for another spline or conic that has a leg there.
+    ///
+    /// # Cost
+    /// O(pairs · points of all entities), and that of the deletions.
+    pub(crate) fn delete_legs(&mut self, entity: EntityId, pairs: &[[SketchPointId; 2]]) {
         for &pair in pairs {
-            if let Some(leg) = self.leg(pair) {
+            let mut legs = self.legs_on(pair);
+            let (first, is_last) = (legs.next(), legs.next().is_none());
+            drop(legs);
+            if let Some(leg) = first
+                && !(is_last && self.curve_with_leg(pair, entity).is_some())
+            {
                 self.delete_entity(leg);
             }
         }
@@ -1536,7 +1571,7 @@ impl Sketch {
             (Some(_), _) | (_, Some(_)) => Vec::new(),
             (None, None) => self.entity(id).geometry.leg_pairs(),
         };
-        self.delete_legs(&legs);
+        self.delete_legs(id, &legs);
         for c in self.constraints_on_entity(id) {
             self.delete_constraint(c);
         }
@@ -1697,8 +1732,12 @@ impl Sketch {
             return Ok(());
         };
         for (spline, leg) in [(curve_a, curve_b), (curve_b, curve_a)] {
-            if matches!(self.entity(spline).geometry, EntityGeometry::ControlPointSpline(_))
-                && self.legs_of(spline).contains(&leg)
+            let geometry = &self.entity(spline).geometry;
+            if matches!(geometry, EntityGeometry::ControlPointSpline(_))
+                && geometry
+                    .leg_pairs()
+                    .into_iter()
+                    .any(|pair| self.entity(leg).construction && self.is_line_between(leg, pair))
             {
                 return Err(SketchError::WrongEntityKind(self.entity(leg).name.clone()));
             }

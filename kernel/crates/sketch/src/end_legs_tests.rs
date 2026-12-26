@@ -12,7 +12,7 @@ use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::pattern::PatternSpec;
 use crate::sketch::Sketch;
-use crate::test_support::{condition, constrain, created, dimension, empty, entity, line, named, point};
+use crate::test_support::{condition, constrain, created, dimension, empty, entity, entity_id, line, named, point};
 
 /// How far a place on a curve that is to be the old one may lie beside it, in mm.
 const SAME: f64 = 1e-6;
@@ -135,6 +135,104 @@ fn a_spline_takes_no_relation_with_a_leg_of_its_own() {
         for [a, b] in [pair.clone(), [pair[1].clone(), pair[0].clone()]] {
             for relation in smooth(a, b) {
                 assert_eq!(s.edit(&[condition(relation)]).err(), Some(refused.clone()));
+            }
+        }
+    }
+}
+
+/// Two splines by control points, each drawn with its legs, that share their last point, and the points before it
+/// merged: two legs join the last two points. Returns the sketch and the names of the splines.
+fn with_a_common_leg() -> (Sketch, [Name; 2]) {
+    let mut s = empty();
+    let end = point(&mut s, 0.0, 0.0);
+    let rest = [
+        [(-60.0, 10.0), (-40.0, 25.0), (-20.0, 5.0)],
+        [(-50.0, -30.0), (-35.0, -5.0), (-21.0, 4.0)],
+    ];
+    let splines = rest.map(|places| {
+        let mut points: Vec<SketchPointId> = places.iter().map(|&(x, y)| point(&mut s, x, y)).collect();
+        points.push(end);
+        let geometry = EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points,
+            degree: 3,
+            closed: false,
+            knots: None,
+        });
+        let spline = entity(&mut s, geometry);
+        s.add_legs(spline);
+        spline
+    });
+    let [keep, remove] = splines.map(|e| {
+        let points = s.entity(e).geometry.points();
+        named(&s.point(points[points.len() - 2]).name)
+    });
+    let names = splines.map(|e| s.entity(e).name.clone());
+    (
+        s.edit(&[SketchEdit::MergePoints { keep, remove }])
+            .expect("they lie close")
+            .0,
+        names,
+    )
+}
+
+/// The construction lines on the pair of points before the end of the spline `name`.
+fn last_legs(s: &Sketch, name: &Name) -> Vec<EntityId> {
+    let points = s.entity(entity_id(s, name)).geometry.points();
+    let pair = [points[points.len() - 2], points[points.len() - 1]];
+    let joins = |e: &EntityGeometry<SketchPointId>| match e {
+        EntityGeometry::Line(l) => pair == [l.start, l.end] || pair == [l.end, l.start],
+        _ => false,
+    };
+    s.entities()
+        .filter(|(_, e)| joins(&e.geometry))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+#[test]
+fn a_leg_two_splines_have_in_common_is_one_of_each_of_them() {
+    let (s, splines) = with_a_common_leg();
+    let legs = last_legs(&s, &splines[0]);
+    assert_eq!(legs.len(), 2, "each came with its own");
+    for spline in &splines {
+        for &leg in &legs {
+            let refused = SketchError::WrongEntityKind(s.entity(leg).name.clone());
+            for relation in smooth(named(spline), name(&s, leg)) {
+                assert_eq!(s.edit(&[condition(relation)]).err(), Some(refused.clone()));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_leg_stays_for_the_other_spline_that_has_it() {
+    let (s, [first, second]) = with_a_common_leg();
+    let raise = |spline: &Name| SketchEdit::RaiseSplineDegree { entity: named(spline) };
+    let split = |spline: &Name| {
+        let curve = s
+            .entity_curve(entity_id(&s, spline))
+            .expect("a curve")
+            .expect("a curve");
+        SketchEdit::Split {
+            entity: named(spline),
+            at: SplitPlace::Nearest(curve.curve.eval(0.5)),
+        }
+    };
+    let delete = |spline: &Name| SketchEdit::RemoveEntity { entity: named(spline) };
+    for (edited, other) in [(&first, &second), (&second, &first)] {
+        for edit in [raise(edited), split(edited), delete(edited)] {
+            // With a leg of each, and with one leg for both.
+            for alone in [false, true] {
+                let line = last_legs(&s, other)[0];
+                let one = SketchEdit::RemoveEntity { entity: name(&s, line) };
+                let before = if alone {
+                    s.edit(&[one]).expect("a leg is a line").0
+                } else {
+                    s.clone()
+                };
+                assert_eq!(last_legs(&before, other).len(), if alone { 1 } else { 2 });
+                let (after, _) = before.edit(std::slice::from_ref(&edit)).expect("it is done");
+                assert_eq!(last_legs(&after, other).len(), 1, "alone {alone}: {edit:?}");
             }
         }
     }
