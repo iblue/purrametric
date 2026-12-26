@@ -7,7 +7,7 @@ use pm_naming::Name;
 use pm_numerics::{Box2, Vec2};
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{Direction, EdgeRef, FaceRef, LanePos, LoopSpec};
+use pm_topology::{Direction, EdgeRef, FaceRef, Facing, LanePos, LoopSpec};
 
 /// What the face algorithms read from a face: the surface and the facing of a created face, and lanes by their place.
 pub(crate) trait FaceSource<'w>: Copy {
@@ -16,6 +16,10 @@ pub(crate) trait FaceSource<'w>: Copy {
 
     /// The surface of the face.
     fn surface(self) -> &'w Surface;
+
+    /// On which side of the surface the outside of the face lies: along the loops the face lies on the left in the
+    /// parameter plane where it is outward, and on the right where it is inward.
+    fn facing(self) -> Facing;
 
     /// The number of loops.
     fn loop_count(self) -> usize;
@@ -59,6 +63,10 @@ impl<'w> FaceSource<'w> for FaceRef<'w> {
 
     fn surface(self) -> &'w Surface {
         self.surface()
+    }
+
+    fn facing(self) -> Facing {
+        self.facing()
     }
 
     fn loop_count(self) -> usize {
@@ -126,6 +134,9 @@ impl<'w> FaceSource<'w> for Against<'w> {
     }
     fn surface(self) -> &'w Surface {
         self.plan.surface()
+    }
+    fn facing(self) -> Facing {
+        self.plan.facing()
     }
     fn loop_count(self) -> usize {
         self.plan.loops().len()

@@ -17,7 +17,7 @@ use pm_numerics::{
     compare_parameters, compare_with_tolerance, equal_exact, first_order_reach, is_tangent_within, larger_exact,
     largest_exact, parameter_resolution_at, parameter_step, sin,
 };
-use pm_topology::{Direction, LanePos};
+use pm_topology::{Direction, Facing, LanePos};
 use pm_trace::{Counter, Module, Trace};
 
 use crate::lanes::LaneIndex;
@@ -205,9 +205,10 @@ fn finest_tolerance<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> f64 {
     ))
 }
 
-/// The joint of `lane` with the next one of its loop in the parameter plane: the end of the lane and the start of the
-/// next one, in the turn of the surface in which it lies nearest to that end. Empty at a pole of the surface, where the
-/// loop jumps along the parameter that names one point.
+/// The joint of `lane` with the next one of its loop in the parameter plane: between the end of the lane and the start
+/// of the next one, in the turn of the surface in which it lies nearest to that end. It runs as the lanes do with the
+/// face on the left ([`FaceSource::uv_tangent`]), on an inward face from the start of the next one back to the end of
+/// the lane. Empty at a pole of the surface, where the loop jumps along the parameter that names one point.
 ///
 /// # Cost
 /// Two evaluations of a curve in the parameter plane and a question to the poles of the surface.
@@ -226,7 +227,14 @@ fn joint<'w, S: FaceSource<'w>>(source: S, lane: LanePos) -> Option<[Vec2; 2]> {
     };
     let (end, start) = (ends(lane).1, ends(next).0);
     let surface = source.surface();
-    (!surface.is_pole(end, LINEAR_RESOLUTION)).then(|| [end, surface.unrolled(start, end)])
+    if surface.is_pole(end, LINEAR_RESOLUTION) {
+        return None;
+    }
+    let start = surface.unrolled(start, end);
+    Some(match source.facing() {
+        Facing::Outward => [end, start],
+        Facing::Inward => [start, end],
+    })
 }
 
 /// The openings of the loops of `source` in the parameter plane that a path at [`UV_CROSSING_TOL`] may pass: the joints
@@ -276,17 +284,17 @@ fn across_openings(
     };
     openings
         .iter()
-        .flat_map(|&[end, next]| {
-            shifts(move || Box2::from_points([end, next]), reach, periods).map(move |shift| [end + shift, next + shift])
+        .flat_map(|&[a, b]| {
+            shifts(move || Box2::from_points([a, b]), reach, periods).map(move |shift| [a + shift, b + shift])
         })
-        .map(|[end, next]| {
-            let (from, to) = (direction.cross(end - start), direction.cross(next - start));
+        .map(|[a, b]| {
+            let (from, to) = (direction.cross(a - start), direction.cross(b - start));
             let to_left = match (exceeds(from, 0.0), exceeds(to, 0.0)) {
                 (true, false) => true,
                 (false, true) => false,
                 (true, true) | (false, false) => return 0,
             };
-            let along = (end - start).dot(direction) + from / (from - to) * (next - end).dot(direction);
+            let along = (a - start).dot(direction) + from / (from - to) * (b - a).dot(direction);
             match (exceeds(along, 0.0), exceeds(length, along), to_left) {
                 (true, true, true) => 1,
                 (true, true, false) => -1,
