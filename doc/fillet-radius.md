@@ -185,6 +185,24 @@ Project the midpoint of the two contacts on the continuation and check against e
 
 For the sloping rib in the regression, a triangular wedge occupies a fraction `d / h` of the width at depth `d` from its crest of height `h`. If the full width is `w`, the removed volume is `w (r² A − r³ M / h)`, where `A` and `M` are the area and first moment about the top of the removed corner at unit radius. The test checks both starting Edges up to the loss of the top Face.
 
+## An Edge that the contact crosses
+
+In the middle of a chain a contact can leave its support across a sharp Edge. Either the ball rolls along that Edge from there on and the Edge stays (a cliff), or the band runs on over it and the Faces behind it grow or are trimmed (a notch). The convexity of the Edge and the policy of the Fillet choose between the two. Before that stands a question of the shape alone: whether the strip of the band reaches over the Edge at all. It is asked at the crossing, about the cross sections that follow ([`place_of_rim`](../kernel/crates/operations/src/blend/trace.rs)).
+
+| From the crossing on the Edge lies | Example | What becomes of it |
+| --- | --- | --- |
+| Between the blended Edge and the contact | A support that gets narrower than the band; a hole or a boss whose axis lies beyond the contact | The convexity and the policy decide. |
+| In the plane of the cross section | A step square to the chain; a hole or a boss whose axis lies on the contact | A notch |
+| Behind the contact | The far side of a hole or of the foot of a boss, whose axis the contact has passed | A notch |
+
+The Edge behind the contact stays where it is whatever the band does: the support ends at the near side of the opening and goes on behind the far one, and the ball passes in between. Rolled along the far side it would leave its place and touch an Edge from behind that it does not reach. The near side of the opening lies in the strip, so the wall that stands on it grows down to the band, or the wall of the hole is trimmed by it. Where the policy keeps every Edge and allows no notch, the last two rows are refused with the name of the Edge.
+
+A Face lies to the left of its Lanes. The Lanes on the two sides of a strip therefore run against each other, that of the blended Edge and that of an Edge between it and the contact, and an Edge behind the contact runs along with the blended Edge. The angle between the two counts over the width of the band, at most over the radius of curvature of the crossed Edge, and has to exceed the linear resolution there. The question costs two derivatives of the crossed Edge and one of the blended one.
+
+At a Vertex the contact can leave its support over an Edge of another Face. That Edge has no Lane on the support, so nothing tells on which side of the contact it lies. Only the second row is asked there, of the Edge alone. Otherwise the convexity and the policy decide, as in the first.
+
+The round of 5.08 mm past [the feet of two bosses](../kernel/parts/fillet/round-past-the-foot-of-a-round-boss.test.toml) of 2 mm passes their axes by 1.396 mm. It is one Face, and both bosses stand on it.
+
 ## Which contact ends on a wall
 
 For the default overflow policy a wall can cap a chain across smooth seams. A contact can meet the rim one or more Faces beyond the guide Vertex, inside the length of the guide. The Edge there plays the same role as a terminal Edge incident to that Vertex. Decide from the cap walk before splitting the band for a change of support.

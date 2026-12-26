@@ -3270,6 +3270,41 @@ fn the_rounds_of_a_bore_notch_together_where_the_top_of_one_wall_has_no_sharp_fa
 }
 
 #[test]
+fn a_round_past_the_axis_of_a_boss_is_one_face_to_which_the_boss_grows_down() {
+    // A boss of radius 2 on the top of a block near an edge that is rounded with r = 4. The contact line, 4 from the
+    // edge, crosses the foot of the boss on its far side or through its axis: the strip reaches the foot only on the
+    // near side, and no ball rolls along the far one. The boss stands on the round there. It gains the gap between the
+    // top and the round over the part of its disc within 4 of the edge, at y = `axis` − 2·cos φ of the width 4·sin φ.
+    const R: f64 = 4.0;
+    for axis in [2.5, 3.0, 4.0] {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0));
+        let boss = column(&mut world, 2, 10.0, axis, 2.0, 10.0, 5.0);
+        world
+            .boolean(body, &[boss], BoolOp::Unite)
+            .expect("a boss on the block");
+        name_all(&mut world);
+        let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(20.0, 0.0, 10.0));
+        let result = fillet(&mut world, body, &[(vec![edge], R)]).unwrap_or_else(|error| panic!("{axis}: {error:?}"));
+        assert_eq!(result.faces.len(), 1, "{axis}");
+        assert_eq!(
+            world.body(body).faces().count(),
+            9,
+            "{axis}: the block, the boss and the round"
+        );
+        let gained = |angle: f64| {
+            let (s, c) = sin_cos(angle);
+            let from_contact = R - (axis - 2.0 * c);
+            (R - sqrt(R * R - from_contact * from_contact)) * 4.0 * s * 2.0 * s
+        };
+        let gained = Quadrature::integrate(gained, 0.0, acos((axis - R) / 2.0), VOLUME_TARGET)
+            .expect("a smooth integrand converges");
+        let lost = (1.0 - PI / 4.0) * R * R * 20.0;
+        assert_valid_with_volume(&mut world, body, 4000.0 + 20.0 * PI - lost + gained);
+    }
+}
+
+#[test]
 fn a_round_whose_contact_curve_crosses_an_edge_of_its_own_convexity_notches_over_it() {
     // A prism 10 high whose top is the trapezoid of width w(x) = 2 + x / 5 from x = 0 to 40: r = 5 on the edge of the
     // top over the face y = 0. The contact curve on the top stands on it where w > 5 and crosses its slanted edge

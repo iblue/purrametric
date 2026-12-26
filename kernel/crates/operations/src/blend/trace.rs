@@ -8893,28 +8893,93 @@ pub(super) fn growing_band(crossed: EdgeRef<'_>) -> Option<bool> {
     }
 }
 
-/// Whether `crossed` at its parameter `at` crosses the edge of `piece` at u = `t` square: it lies in the plane of the
-/// cross section there. Over such an edge the next cross section never meets it, so no ball of the blend rolls along
-/// it, and the contact curve runs on beyond it: a notch, whatever the convexity of the edge.
+/// Where an edge of a support lies from the place on where a contact curve crosses it, as the cross sections beyond
+/// that place see it ([`place_of_rim`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RimPlace {
+    /// Between the blended edge and the contact point: the strip reaches over the edge, and the table of overflows
+    /// decides what becomes of it ([`overflowed`]).
+    InStrip,
+    /// In the plane of the cross section at the crossing: the next cross section never meets the edge, so no ball of
+    /// the blend rolls along it, and the contact curve runs on beyond it: a notch, whatever the convexity of the edge.
+    Square,
+    /// Behind the contact point: the support goes on there, and the contact curve runs over an opening in it, a hole or
+    /// the foot of something that stands on the support. The strip does not reach this rim of the opening, which stays
+    /// where it is whatever the blend does. A ball that rolled along it would leave its place for an edge it does not
+    /// touch: a notch, whatever the convexity of the edge.
+    BehindStrip,
+}
+
+/// The directions of the edge `crossed` at its parameter `at` and of the edge of `piece` at u = `t`, each along its own
+/// curve, and the length over which the angle between them counts: the width of the strip, and no farther than
+/// `crossed` keeps its direction, its radius of curvature. None where one of the two has no direction there.
 ///
 /// # Preconditions
 /// t lies in the domain of the edge of `piece` as its blend reads it ([`Blended::edge_derivative`]).
 ///
 /// # Cost
-/// Two derivatives.
-fn crosses_chain_square(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_>, at: f64, t: f64) -> bool {
+/// Two derivatives of the crossed edge and one of the blended one.
+fn crossed_against_chain(
+    world: &World,
+    piece: &TracedPiece,
+    crossed: EdgeRef<'_>,
+    (at, t): (f64, f64),
+) -> Option<(Vec3, Vec3, f64)> {
+    let derivatives = crossed.curve().derivatives(at, 2);
     // The blended edge where the blend reads it: t comes from the contact curve and may lie beyond the end of the data
     // of the curve of the edge, on its continuation.
-    let (Some(across), Some(along)) = (
-        crossed.curve().derivative(at).normalized(),
-        piece
-            .blended
-            .edge_derivative(world.edge(piece.edge).curve(), t)
-            .normalized(),
-    ) else {
-        return false;
+    let chain = piece.blended.edge_derivative(world.edge(piece.edge).curve(), t);
+    let radius = derivatives
+        .curvature()
+        .map_or(f64::INFINITY, |bend| 1.0 / bend.length());
+    let size = smaller_exact(
+        piece.width,
+        radius,
+        "two lengths over which the direction of an edge counts, the shorter of which bounds it",
+    );
+    Some((derivatives.at(1).normalized()?, chain.normalized()?, size))
+}
+
+/// Whether the edge `crossed` lies in the plane of the cross section of `piece` at u = `t` from its parameter `at` on
+/// ([`RimPlace::Square`]). It is asked of the edge alone, whatever faces it bounds.
+///
+/// # Preconditions
+/// Those of [`crossed_against_chain`].
+///
+/// # Cost
+/// That of [`crossed_against_chain`].
+fn is_square_to_chain(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_>, place: (f64, f64)) -> bool {
+    crossed_against_chain(world, piece, crossed, place)
+        .is_some_and(|(along, chain, size)| along.is_perpendicular_within(chain, size, LINEAR_RESOLUTION))
+}
+
+/// Where the edge of `rim`, a lane of the support of `piece` on `side`, lies from its parameter `at` on, where the
+/// contact curve crosses it at u = `t`.
+///
+/// The face lies left of its lanes. So the lanes on both sides of a strip run against each other, that of the blended
+/// edge and that of an edge between it and the contact point, and an edge behind the contact point runs along with the
+/// blended edge. A contact curve that passes the centre of a round rim within the linear resolution crosses it square,
+/// because the ball would run around half the rim within the resolution.
+///
+/// # Preconditions
+/// Those of [`crossed_against_chain`].
+///
+/// # Cost
+/// That of [`crossed_against_chain`].
+fn place_of_rim(world: &World, piece: &TracedPiece, side: usize, rim: LaneRef<'_>, place: (f64, f64)) -> RimPlace {
+    let Some((along, chain, size)) = crossed_against_chain(world, piece, rim.edge(), place) else {
+        return RimPlace::InStrip;
     };
-    across.is_perpendicular_within(along, piece.width, LINEAR_RESOLUTION)
+    let of_lane = |direction: Direction, along: Vec3| match direction {
+        Direction::Along => along,
+        Direction::Against => -along,
+    };
+    let blended = support_lanes(world.edge(piece.edge), piece.convex)[side].direction();
+    match of_lane(rim.direction(), along).side_within(of_lane(blended, chain), size, LINEAR_RESOLUTION) {
+        Comparison::Less => RimPlace::InStrip,
+        Comparison::Within => RimPlace::Square,
+        Comparison::Greater => RimPlace::BehindStrip,
+    }
 }
 
 /// Whether `crossed` bounds a hole of a support of `piece`: it lies in another loop of that support than the outer one,
@@ -8935,46 +9000,6 @@ fn bounds_a_hole_of_a_support(piece: &TracedPiece, crossed: EdgeRef<'_>) -> bool
         })
 }
 
-/// Whether `crossed` is the rim of a hole of a support of `piece` that no ball can keep: the contact curve runs past
-/// the centre of curvature of the rim, seen from the blended edge, or within the linear resolution of it, where the
-/// ball has no foot that it could follow. Keeping such a rim fails ([`keeps_or_fails`]) where the ball would
-/// otherwise be sent along it.
-///
-/// # Cost
-/// The derivatives of the rim at its middle, a projection on the blended edge and a point of the contact curve.
-fn no_ball_keeps_the_rim(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_>) -> bool {
-    if !bounds_a_hole_of_a_support(piece, crossed) {
-        return false;
-    }
-    let Some(contact) = (0..2)
-        .find(|&side| crossed.lanes().any(|l| l.face().id() == piece.supports[side]))
-        .and_then(|side| piece.contacts[side].as_ref())
-    else {
-        return false;
-    };
-    let at = (crossed.t0() + crossed.t1()) / 2.0;
-    let d = crossed.curve().derivatives(at, 2);
-    let Some(bend) = d.curvature() else {
-        return false;
-    };
-    let reach = bend.dot(bend);
-    if !matches!(classify(reach, ANGULAR_RESOLUTION), Comparison::Greater) {
-        return false;
-    }
-    let centre = d.at(0) + bend * (1.0 / reach);
-    let e = world.edge(piece.edge);
-    let (t0, t1) = piece.edge_range(world);
-    let (u, _) = e.curve().project(centre, t0, t1);
-    let on_contact = contact.curve.eval(u);
-    let Some(towards) = (e.curve().eval(u) - on_contact).normalized() else {
-        return false;
-    };
-    !matches!(
-        classify((centre - on_contact).dot(towards), LINEAR_RESOLUTION),
-        Comparison::Less
-    )
-}
-
 /// Whether u lies on the blended edge of `piece`, beyond the parameter resolution from both its ends: not at or beyond
 /// an end of the edge, where the extension reaches beyond the chain.
 ///
@@ -8988,22 +9013,25 @@ fn on_the_blended_edge(world: &World, piece: &TracedPiece, u: f64) -> bool {
     )
 }
 
-/// Whether the ball of `piece` rolls along `edge` of its support on `side` where its rim reaches that edge: the table
-/// of overflows resolves it by a cliff edge ([`overflowed`]) in the middle of the chain, and it is no smooth edge the
-/// ball goes over ([`goes_over_smooth_edge`]), meets the chain at no vertex where the chain ends, is rounded by no
-/// chain itself, bounds no hole of a support where the options allow a notch, and is no rim a ball keeps
-/// ([`no_ball_keeps_the_rim`]). The one answer for a contact curve that crosses the edge ([`cliff_at`]) and for a ball
-/// that rolls along a cliff edge up to a vertex of it, where the support goes on along this edge ([`cliff_passage`]).
+/// Whether the ball of `piece` rolls along the edge of `rim`, a lane of its support on `side`, from the parameter `at`
+/// of the edge on, which the rim of its band reaches at u = `t`: the table of overflows resolves it by a cliff edge
+/// ([`overflowed`]) in the middle of the chain, the strip reaches over it there ([`place_of_rim`]), and it is no smooth
+/// edge the ball goes over ([`goes_over_smooth_edge`]), meets the chain at no vertex where the chain ends, is rounded
+/// by no chain itself, and bounds no hole of a support where the options allow a notch. The one answer for a contact
+/// curve that crosses the edge ([`cliff_at`]) and for a ball that rolls along a cliff edge up to a vertex of it, where
+/// the support goes on along this edge ([`cliff_passage`]).
 ///
 /// # Cost
-/// The flag and the convexity of the edge, the end vertices of the chain and the edges of all chains.
+/// The flag and the convexity of the edge, the end vertices of the chain and the edges of all chains, and the
+/// derivatives of [`place_of_rim`].
 fn is_cliff_edge(
     world: &World,
     (options, chains): (&BlendOptions, &[Chain]),
     piece: &TracedPiece,
-    (side, edge, t): (usize, EdgeRef<'_>, f64),
+    (side, rim, (at, t)): (usize, LaneRef<'_>, (f64, f64)),
     along: &Continuations,
 ) -> bool {
+    let edge = rim.edge();
     let at_chain_end = {
         let ends = chains[piece.chain].end_vertices(world);
         edge.vertices().any(|v| ends.contains(&v.id()))
@@ -9013,14 +9041,14 @@ fn is_cliff_edge(
         world,
         options,
         piece.convex,
-        (edge, smooth_for_ball(edge, t, piece.radius)),
+        (edge, smooth_for_ball(edge, at, piece.radius)),
         piece.supports[side],
         along,
     ) || at_chain_end
         || rounded
         || !rolls_along(overflowed(options, &chains[piece.chain], edge, OverflowPlace::Crossing))
         || (bounds_a_hole_of_a_support(piece, edge) && !keeps_or_fails(options))
-        || no_ball_keeps_the_rim(world, piece, edge))
+        || place_of_rim(world, piece, side, rim, (at, t)) != RimPlace::InStrip)
 }
 
 /// The change of `piece` where the ball that rolls along the cliff edge `edge` on `side` passes a vertex of it inside
@@ -9053,14 +9081,13 @@ fn cliff_passage(
         {
             return None;
         }
-        let next = world
+        let rim = world
             .face(support)
             .lanes()
-            .find(|l| l.edge().id() != edge && l.edge().vertices().any(|w| w.id() == v.id()))?
-            .partner()?
-            .edge();
+            .find(|l| l.edge().id() != edge && l.edge().vertices().any(|w| w.id() == v.id()))?;
+        let next = rim.partner()?.edge();
         let on_next = next.leaving(v.id()).0;
-        if !is_cliff_edge(world, rules, piece, (side, next, on_next), along) {
+        if !is_cliff_edge(world, rules, piece, (side, rim, (on_next, u)), along) {
             return None;
         }
         // The part beyond the vertex lies on the side of the range where the contact point has passed it, out of the
@@ -9106,10 +9133,11 @@ fn cliff_at(
     };
     // A cliff continues the contact over a boundary with two incident Faces.
     // The single Lane of a sheet rim ends the contact on this support.
-    let edge = world.face(support).lane_at(span.lane).partner()?.edge();
+    let rim = world.face(support).lane_at(span.lane);
+    let edge = rim.partner()?.edge();
     if !crossing.in_a_point()
         || !on_the_blended_edge(world, piece, t)
-        || !is_cliff_edge(world, (options, chains), piece, (side, edge, lane_t), along)
+        || !is_cliff_edge(world, (options, chains), piece, (side, rim, (lane_t, t)), along)
     {
         return None;
     }
@@ -9118,7 +9146,7 @@ fn cliff_at(
     let contact = piece.contact(side);
     let point = contact.curve.eval(t);
     let at_end = |u: f64| point.coincides(contact.curve.eval(u), MIN_FEATURE_FACTOR * LINEAR_RESOLUTION);
-    if at_end(piece.range.0) || at_end(piece.range.1) || crosses_chain_square(world, piece, edge, lane_t, t) {
+    if at_end(piece.range.0) || at_end(piece.range.1) {
         return None;
     }
     let curve = cliff_support(world, support, edge.id(), along)?;
@@ -12738,15 +12766,11 @@ impl<'w> Builder<'w> {
             // Behind an overflowed edge of the opposite convexity the face grows, also along the edges leaving its
             // vertices in the strip.
             if !along && crossing.kind != Transition::Touching {
-                self.overflow(piece, chain, crossed, at_chain_end)?;
+                let place = self.crossed_rim_place((piece, side), crossing, crossed);
+                self.overflow(piece, chain, (crossed, place), at_chain_end)?;
                 self.grow_beyond((index, piece), side, crossed)?;
-                if rolls_along(overflowed(
-                    self.options,
-                    chain,
-                    crossed,
-                    OverflowPlace::of(at_chain_end, false),
-                )) && crosses_chain_square(self.world, piece, crossed, crossing.lanes[0].lane_t0, crossing.t0)
-                {
+                let entry = overflowed(self.options, chain, crossed, OverflowPlace::of(at_chain_end, false));
+                if rolls_along(entry) && place != RimPlace::InStrip {
                     notched_at.push(crossing.t0);
                 }
             }
@@ -12859,14 +12883,15 @@ impl<'w> Builder<'w> {
             if let Some(crossed) = self.strip_crossing(piece, side, (over_edge.lo() + over_edge.hi()) / 2.0)? {
                 let crossed = self.world.edge(crossed);
                 let at_chain_end = self.is_at_chain_end(piece, chain, crossed);
-                // Beyond a crossing over an edge square to the chain the contact curve has left its support in a
-                // notch ([`crosses_chain_square`]): the edge the strip crosses beside it (the foot of the wall below
-                // that step, along the chain) only grows the face behind it, as in library part 00046776.
+                // Beyond a crossing over an edge outside the strip the contact curve has left its support in a notch
+                // ([`RimPlace`]): the edge the strip crosses beside it (the foot of the wall below a step square to
+                // the chain, the near side of a boss) only grows the face behind it, as in library part 00046776.
                 let notched = notched_at
                     .iter()
                     .any(|&t| same_parameter(t, segment.t0) || same_parameter(t, segment.t1));
                 if !notched {
-                    self.overflow(piece, chain, crossed, at_chain_end)?;
+                    let place = self.strip_rim_place(piece, crossed);
+                    self.overflow(piece, chain, (crossed, place), at_chain_end)?;
                 }
                 self.grow_beyond((index, piece), side, crossed)?;
             }
@@ -13355,7 +13380,8 @@ impl<'w> Builder<'w> {
                             let holds_edge = self.world.edge(piece.edge).lane_in(support).is_some();
                             if holds_edge && let Some(crossed) = self.strip_crossing(piece, side, (a + b) / 2.0)? {
                                 let crossed = self.world.edge(crossed);
-                                self.overflow(piece, chain, crossed, false)?;
+                                let place = self.strip_rim_place(piece, crossed);
+                                self.overflow(piece, chain, (crossed, place), false)?;
                                 self.grow_beyond((index, piece), side, crossed)?;
                             }
                             SheetCurveKind::Off(support, contact.on_support.clone())
@@ -13477,7 +13503,8 @@ impl<'w> Builder<'w> {
             // corner of it on the edge it touches.
             if crossing.kind != Transition::Touching {
                 let at_chain_end = self.is_at_chain_end(piece, chain, crossed);
-                self.overflow(piece, chain, crossed, at_chain_end)?;
+                let place = self.crossed_rim_place((piece, side), crossing, crossed);
+                self.overflow(piece, chain, (crossed, place), at_chain_end)?;
                 self.grow_beyond((index, piece), side, crossed)?;
             }
             places.push((crossing.t0, self.crossing_corner(support, contact, crossing, false)));
@@ -15944,11 +15971,62 @@ impl<'w> Builder<'w> {
             .unwrap_or(first)
     }
 
+    /// Where the edge `crossed` lies from the crossing on where the contact curve on `side` meets it
+    /// ([`place_of_rim`]). At a vertex the crossed edge may be one of another face, which the contact curve does not
+    /// meet on its support ([`Builder::crossed_edge`]). No lane tells there on which side of the contact curve the edge
+    /// lies: it is taken for one in the strip unless it is square to the chain at the vertex.
+    ///
+    /// # Cost
+    /// One pass over the lanes of the crossing and that of [`place_of_rim`] or [`is_square_to_chain`].
+    fn crossed_rim_place(
+        &self,
+        (piece, side): (&TracedPiece, usize),
+        crossing: &Crossing,
+        crossed: EdgeRef<'_>,
+    ) -> RimPlace {
+        let face = self.world.face(piece.supports[side]);
+        let met = || {
+            crossing
+                .lanes
+                .iter()
+                .map(|span| (face.lane_at(span.lane), span.lane_t0))
+        };
+        if let Some((rim, at)) = met().find(|(rim, _)| rim.edge().id() == crossed.id()) {
+            return place_of_rim(self.world, piece, side, rim, (at, crossing.t0));
+        }
+        let vertex = met().find_map(|(rim, at)| rim.edge().vertex_at(at));
+        let at = vertex
+            .filter(|&v| crossed.vertices().any(|x| x.id() == v))
+            .map(|v| crossed.leaving(v).0);
+        if at.is_some_and(|at| is_square_to_chain(self.world, piece, crossed, (at, crossing.t0))) {
+            RimPlace::Square
+        } else {
+            RimPlace::InStrip
+        }
+    }
+
+    /// Where the edge `crossed` lies that the strip of `piece` meets beside the contact curve: in the strip, unless it
+    /// is square to the chain at its middle ([`RimPlace::Square`]).
+    ///
+    /// # Cost
+    /// A projection onto the blended edge and that of [`is_square_to_chain`].
+    fn strip_rim_place(&self, piece: &TracedPiece, crossed: EdgeRef<'_>) -> RimPlace {
+        let at = (crossed.t0() + crossed.t1()) / 2.0;
+        let edge = self.world.edge(piece.edge);
+        let (t, _) = edge.curve().project(crossed.curve().eval(at), edge.t0(), edge.t1());
+        if is_square_to_chain(self.world, piece, crossed, (at, t)) {
+            RimPlace::Square
+        } else {
+            RimPlace::InStrip
+        }
+    }
+
     /// The resolution of a contact curve that crosses the sharp edge `crossed` of its support, after the table of
     /// overflows: at the end of the chain (the edge meets the vertex where the chain ends, or the crossing lies in the
     /// extension) a notch, which is a cap, unless the edge is a cliff edge; in the middle of the chain a cliff edge if
     /// the convexities are opposite and the options allow it, else a notch if they allow it, else a cliff edge if the
-    /// edge is named one.
+    /// edge is named one. Over an edge outside the strip, by its `place`, and over the rim of a hole no ball rolls: a
+    /// notch, where the options allow it.
     ///
     /// # Errors
     /// [`BlendError::Overflow`] if no resolution is allowed; [`BlendUnsupported::Overflow`] where the resolution is a
@@ -15957,16 +16035,9 @@ impl<'w> Builder<'w> {
         &self,
         piece: &TracedPiece,
         chain: &Chain,
-        crossed: EdgeRef<'_>,
+        (crossed, place): (EdgeRef<'_>, RimPlace),
         at_chain_end: bool,
     ) -> Result<(), BlendError> {
-        // Asked only of a cliff edge the options could also notch: a projection.
-        let square = || {
-            let at = (crossed.t0() + crossed.t1()) / 2.0;
-            let e = self.world.edge(piece.edge);
-            let (t, _) = e.curve().project(crossed.curve().eval(at), e.t0(), e.t1());
-            crosses_chain_square(self.world, piece, crossed, at, t)
-        };
         match overflowed(self.options, chain, crossed, OverflowPlace::of(at_chain_end, false)) {
             Overflowed::Notch => Ok(()),
             Overflowed::Kept | Overflowed::Cliff if keeps_or_fails(self.options) => {
@@ -15974,7 +16045,8 @@ impl<'w> Builder<'w> {
             }
             Overflowed::Kept => Ok(()),
             Overflowed::Cliff
-                if self.options.overflow.notch && (square() || bounds_a_hole_of_a_support(piece, crossed)) =>
+                if self.options.overflow.notch
+                    && (place != RimPlace::InStrip || bounds_a_hole_of_a_support(piece, crossed)) =>
             {
                 Ok(())
             }
@@ -17735,11 +17807,11 @@ mod tests {
 
     use super::{
         BlendError, BlendSurfaceError, BlendUnsupported, Builder, Change, Containment, Continuations, CornerOn,
-        Corners, PieceEnd, PiecePlace, PieceRim, Room, SMALLER_BALLS, SectionSearch, SheetCurveKind, Traced,
+        Corners, PieceEnd, PiecePlace, PieceRim, RimPlace, Room, SMALLER_BALLS, SectionSearch, SheetCurveKind, Traced,
         TracedPiece, Tracing, beyond_vertex, blend_of_edge, cap_reach, change_place, changes_at_one_cross_section,
-        cliff_support, closing_place, crosses_chain_square, end_beyond, end_widths, first_change, fits_nowhere,
-        is_own_end, left_along_edge, meets_the_extension, on_edge_within, parts_on_support, reported, support_change,
-        surface_failure, trace, wedge_place,
+        cliff_support, closing_place, end_beyond, end_widths, first_change, fits_nowhere, is_own_end,
+        is_square_to_chain, left_along_edge, meets_the_extension, on_edge_within, parts_on_support, place_of_rim,
+        reported, support_change, surface_failure, trace, wedge_place,
     };
     use crate::blend::BlendOptions;
     use crate::blend::definition::RunOut;
@@ -17748,7 +17820,8 @@ mod tests {
     use crate::blend::stitch::merge_extension;
     use crate::blend_tests::{CAP_EDGE_ROUND, MOUTH_ROUND, rounded_block, rounded_mouth};
     use crate::boolean_tests::{block, column, prism};
-    use crate::{BLEND_EXTENSION_LIMIT, BlendChainSpec};
+    use crate::prelude::*;
+    use crate::{BLEND_EXTENSION_LIMIT, BlendChainSpec, BoolOp};
     use pm_face_algorithms::Transition;
     use pm_face_algorithms::prelude::*;
     use pm_geometric_algorithms::prelude::*;
@@ -19972,14 +20045,108 @@ mod tests {
             .normalized()
             .expect("regular");
         let across = crossed.curve().derivative(at).normalized().expect("regular");
+        let (side, rim) = (0..2)
+            .find_map(|side| Some((side, crossed.lane_in(piece.supports[side])?)))
+            .expect("three edges at the vertex, each on a support");
         assert_eq!(
-            crosses_chain_square(&world, &piece, crossed, at, beyond),
+            place_of_rim(&world, &piece, side, rim, (at, beyond)) == RimPlace::Square,
             across.is_perpendicular_within(tangent, piece.width, LINEAR_RESOLUTION)
         );
     }
 
     /// The radius of the round of an edge of the cut of the twisted square ring, well below the sides of its square.
     const SQUARE_RING_ROUND: f64 = 0.1;
+
+    #[test]
+    fn an_edge_of_no_support_is_square_to_the_chain_where_it_lies_in_the_plane_of_the_cross_section() {
+        // The round of the top edge of the cube along x. Five edges lie on neither of its supports: the two of the
+        // bottom along y and the two vertical ones at the back are square to the chain at every place, the far one of
+        // the bottom along x nowhere.
+        let (world, body, id) = cube_with_top_edge();
+        let piece = traced(&world, body, id).pieces.remove(0);
+        let middle = (piece.range.0 + piece.range.1) / 2.0;
+        let mut square = Vec::new();
+        for edge in world.body(body).edges() {
+            if piece.supports.iter().any(|&f| edge.lane_in(f).is_some()) {
+                continue;
+            }
+            let along = edge
+                .curve()
+                .derivative(edge.t0())
+                .normalized()
+                .expect("a line has a direction");
+            for at in [edge.t0(), (edge.t0() + edge.t1()) / 2.0, edge.t1()] {
+                let held = is_square_to_chain(&world, &piece, edge, (at, middle));
+                assert_eq!(
+                    held,
+                    along.is_perpendicular_within(Vec3::X, 1.0, LINEAR_RESOLUTION),
+                    "{along:?} at {at}"
+                );
+                square.push(held);
+            }
+        }
+        assert_eq!(
+            square.iter().filter(|&&held| held).count(),
+            12,
+            "four edges at three places"
+        );
+        assert_eq!(
+            square.iter().filter(|&&held| !held).count(),
+            3,
+            "one edge at three places"
+        );
+    }
+
+    #[test]
+    fn the_foot_of_a_boss_lies_in_the_strip_before_the_axis_of_the_boss_and_behind_it_past_the_axis() {
+        // A boss on the top of a block, an edge of which is rounded. The contact line runs on the top at the distance
+        // RADIUS from the edge and crosses the foot of the boss at two places. Where the axis of the boss lies beyond
+        // that line, the strip meets the near side of the foot before the contact line. Past the axis the line comes to
+        // the far side, behind which the top goes on. Through the axis it crosses the foot square, and nearer to it
+        // than the resolution as well.
+        const FOOT: f64 = 1.2;
+        for (beyond, place) in [
+            (0.5, RimPlace::InStrip),
+            (2.0 * LINEAR_RESOLUTION, RimPlace::InStrip),
+            (0.5 * LINEAR_RESOLUTION, RimPlace::Square),
+            (0.0, RimPlace::Square),
+            (-0.5 * LINEAR_RESOLUTION, RimPlace::Square),
+            (-2.0 * LINEAR_RESOLUTION, RimPlace::BehindStrip),
+            (-0.5, RimPlace::BehindStrip),
+        ] {
+            let (mut world, body, id) = cube_with_top_edge();
+            let piece = traced(&world, body, id).pieces.remove(0);
+            let boss = column(&mut world, 2, 5.0, RADIUS + beyond, FOOT, 10.0, 5.0);
+            world.boolean(body, &[boss], BoolOp::Unite).expect("a boss on the cube");
+            let on_top = |f: FaceId| {
+                world
+                    .face(f)
+                    .lanes()
+                    .any(|l| matches!(l.edge().curve(), Curve::Circle(_)))
+            };
+            let side = (0..2)
+                .find(|&side| on_top(piece.supports[side]))
+                .expect("the boss stands on a support");
+            let half = pm_numerics::sqrt(FOOT * FOOT - beyond * beyond);
+            for x in [5.0 - half, 5.0 + half] {
+                let crossing = Vec3::new(x, RADIUS, 10.0);
+                let rim = world
+                    .face(piece.supports[side])
+                    .lanes()
+                    .find(|l| matches!(l.edge().curve(), Curve::Circle(_)))
+                    .expect("the foot on the top");
+                let foot = rim.edge();
+                let (at, _) = foot.curve().project(crossing, foot.t0(), foot.t1());
+                let edge = world.edge(id);
+                let (t, _) = edge.curve().project(crossing, edge.t0(), edge.t1());
+                assert_eq!(
+                    place_of_rim(&world, &piece, side, rim, (at, t)),
+                    place,
+                    "{beyond} at {x}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_smooth_edge_crossed_at_or_beyond_the_end_into_a_face_at_its_vertex_is_where_a_cap_may_end_the_blend() {
