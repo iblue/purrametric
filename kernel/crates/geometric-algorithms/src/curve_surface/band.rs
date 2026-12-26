@@ -21,6 +21,11 @@
 //!   ([`pm_geometry::CurveEval::derivative_bounds_to_fourth`]) and K₂, K₃ those of D²d and D³d over the box
 //!   ([`Implicit::higher_derivative_bounds`]); where the surface has them (a plane, a cylinder, a sphere, a cone, a
 //!   torus off its axis and its middle circle).
+//! - **Monotone by the second order:** g′ keeps its sign: its value at the middle, within h · sup |g″| over the piece,
+//!   with the enclosure of g″ above. Along a curve that follows the surface the gradient and C′ turn together and stay
+//!   about perpendicular, which the cone of the one and the hull of the other, taken apart, do not see: they would
+//!   need pieces as short as the slope times the radius. So a curve that leaves the band at a flat angle is decided,
+//!   also where g has an inflection there and g″ no sign.
 //!
 //! **Result.** Only the range of the job counts: the band is not followed beyond its ends (see [`pm_numerics::Band`]
 //! for the rule at an end). A crossing of the band is a point `Transversal` at the zero of g, or at the end of the
@@ -270,7 +275,11 @@ impl Gap<'_> {
         if monotone(self.implicit, &piece.segment, deviation, piece.slope_deviation) {
             return Verdict::Monotone;
         }
-        match self.curved(a, b) {
+        let Some(order) = self.second_order(a, b) else {
+            return Verdict::Open;
+        };
+        match order.bend_sign() {
+            Ordering::Equal if order.is_monotone() => Verdict::Monotone,
             Ordering::Equal => Verdict::Open,
             sign => Verdict::Curved(sign),
         }
@@ -311,36 +320,72 @@ impl Gap<'_> {
     /// bounds of the derivatives of its distance.
     ///
     /// # Cost
+    /// That of [`Gap::second_order`].
+    fn curved(&self, a: f64, b: f64) -> Ordering {
+        self.second_order(a, b)
+            .map_or(Ordering::Equal, |order| order.bend_sign())
+    }
+
+    /// What g does over [a, b] by its second order, see the module; empty over a join of the curve and where the curve
+    /// or the distance of the surface has no bounds of its derivatives there.
+    ///
+    /// # Cost
     /// The derivatives of the curve to the second order and their bounds, a distance, its second derivative and its
     /// bounds over a box.
-    fn curved(&self, a: f64, b: f64) -> Ordering {
+    fn second_order(&self, a: f64, b: f64) -> Option<SecondOrder> {
         if self.holds_joint(a, b) {
-            return Ordering::Equal;
+            return None;
         }
-        let Some([l1, l2, l3, _]) = self.curve.derivative_bounds_to_fourth(a, b) else {
-            return Ordering::Equal;
-        };
+        let [l1, l2, l3, _] = self.curve.derivative_bounds_to_fourth(a, b)?;
         let middle = a + (b - a) / 2.0;
         let h = Range::new(a, b).reach_from(middle);
         let d = self.curve.derivatives(middle, 2);
         let (p, c1, c2) = (d.at(0), d.at(1), d.at(2));
         let (_, gradient) = self.implicit.signed_distance(p);
-        let Some(hessian) = self.implicit.second_derivative(p) else {
-            return Ordering::Equal;
-        };
+        let hessian = self.implicit.second_derivative(p)?;
         let reach = l1 * h;
         let bounds = Box3::from_point(p).expanded(reach.value());
-        let Some((k2, k3)) = self.implicit.higher_derivative_bounds(&bounds) else {
-            return Ordering::Equal;
-        };
-        let value = gradient.dot(c2) + c1.dot(hessian * c1);
+        let (k2, k3) = self.implicit.higher_derivative_bounds(&bounds)?;
         let third = l3 + UpperBound::new(3.0) * l1 * l2 * k2 + l1 * l1 * l1 * k3;
-        // The value at the middle carries the rounding of its products, at most a few units in the last place of the
-        // magnitude of its terms.
-        let magnitude = UpperBound::new(c2.length()) + UpperBound::length(c1) * UpperBound::length(c1) * k2;
-        let rounding = UpperBound::new(CURVED_ROUNDINGS * f64::EPSILON / 2.0) * magnitude;
-        let spread = (third * h + rounding).value();
-        proven_sign(value - spread, value + spread)
+        // The values at the middle carry the rounding of their products, at most a few units in the last place of the
+        // magnitude of their terms.
+        let speed = UpperBound::length(c1);
+        let rounding = UpperBound::new(MIDDLE_ROUNDINGS * f64::EPSILON / 2.0);
+        let bend = gradient.dot(c2) + c1.dot(hessian * c1);
+        let bend_spread = third * h + rounding * (UpperBound::length(c2) + speed * speed * k2);
+        Some(SecondOrder {
+            slope: gradient.dot(c1),
+            slope_spread: (UpperBound::new(bend.abs()) + bend_spread) * h + rounding * speed,
+            bend,
+            bend_spread,
+        })
+    }
+}
+
+/// What the signed distance g along a curve does over a piece by its second order, with bounds rounded outward.
+/// Established by [`Gap::second_order`].
+struct SecondOrder {
+    /// g′ at the middle of the piece.
+    slope: f64,
+    /// How far g′ is from [`SecondOrder::slope`] at most over the piece.
+    slope_spread: UpperBound,
+    /// g″ at the middle of the piece.
+    bend: f64,
+    /// How far g″ is from [`SecondOrder::bend`] at most over the piece.
+    bend_spread: UpperBound,
+}
+
+impl SecondOrder {
+    /// The sign of g″ where it is proven over the piece, `Equal` where it is not.
+    fn bend_sign(&self) -> Ordering {
+        let spread = self.bend_spread.value();
+        proven_sign(self.bend - spread, self.bend + spread)
+    }
+
+    /// True if g′ is proven not to vanish over the piece.
+    fn is_monotone(&self) -> bool {
+        let spread = self.slope_spread.value();
+        proven_sign(self.slope - spread, self.slope + spread) != Ordering::Equal
     }
 }
 
@@ -349,12 +394,13 @@ impl Gap<'_> {
 /// ends distinct parameters.
 const WIDTH_RESOLUTIONS: f64 = 2.0;
 
-/// The rounding of g″ at the middle of a piece in units of half the spacing of the numbers about its magnitude: 32.
-/// Its value ∇d · C″ + C′ᵀ D²d C′ takes three products and two sums for the first term, nine products, six sums and
-/// three more of each for the quadratic form, each rounding by half a unit of its result, and the derivatives and the
-/// distance at the middle come with a few units each from their evaluators; twice the count of the operations leaves
-/// room for those. Counted at the formula, not proven per type.
-const CURVED_ROUNDINGS: f64 = 32.0;
+/// The rounding of g″ and of g′ at the middle of a piece in units of half the spacing of the numbers about their
+/// magnitude: 32. The value ∇d · C″ + C′ᵀ D²d C′ of g″ takes three products and two sums for the first term, nine
+/// products, six sums and three more of each for the quadratic form, each rounding by half a unit of its result, and
+/// the derivatives and the distance at the middle come with a few units each from their evaluators; twice the count of
+/// the operations leaves room for those, and more for g′, the three products and two sums of ∇d · C′. Counted at the
+/// formula, not proven per type.
+const MIDDLE_ROUNDINGS: f64 = 32.0;
 
 #[cfg(test)]
 mod tests {
@@ -1042,6 +1088,71 @@ mod tests {
         let short = Box2::new(Vec2::new(-200.0, -200.0), Vec2::new(10.0, 200.0));
         let x = intersect(&curve, &plane, length, short);
         assert_eq!(summary(&x), (Vec::new(), Vec::new()), "{x:?}");
+    }
+
+    /// The spans of [`spiral`] over its radian: four, over each of which the quintic Hermite interpolant misses the exact
+    /// curve by R · (¼)⁶ / 46,080 ≈ 5e-8 mm, far below the tolerance.
+    const SPIRAL_SPANS: usize = 4;
+
+    /// The curve around the axis z at the angle t ∈ [0, 1] and the distance [`RADIUS`] + a + b · t from it, as a quintic
+    /// B-spline of [`SPIRAL_SPANS`] spans, over each the Hermite interpolant of its ends to the second order. With the
+    /// step h of the triple knots, the point p and the derivatives p′, p″ at a knot, the three control points about it
+    /// are the blossoms p ∓ 2h/5 · p′ + h²/20 · p″ and, between them, p − h²/20 · p″.
+    fn spiral(a: f64, b: f64) -> Curve {
+        let h = 1.0 / SPIRAL_SPANS as f64;
+        let mut knots = vec![0.0; 3];
+        let mut points = Vec::new();
+        for k in 0..=SPIRAL_SPANS {
+            let t = k as f64 * h;
+            // The point and the first two derivatives of r(t) · e(t), e the unit vector at the angle t.
+            let (sin, cos) = pm_numerics::sin_cos(t);
+            let (e, f, r) = (Vec3::new(cos, sin, 0.0), Vec3::new(-sin, cos, 0.0), RADIUS + a + b * t);
+            let (p, p1, p2) = (e * r, e * b + f * r, f * (2.0 * b) - e * r);
+            let (along, bend) = (p1 * (2.0 * h / 5.0), p2 * (h * h / 20.0));
+            if k == 0 {
+                points.extend([p, p + p1 * (h / 5.0), p + along + bend]);
+            } else if k == SPIRAL_SPANS {
+                points.extend([p - along + bend, p - p1 * (h / 5.0), p]);
+            } else {
+                points.extend([p - along + bend, p - bend, p + along + bend]);
+            }
+            knots.extend([t; 3]);
+        }
+        knots.extend([1.0; 3]);
+        let knots = KnotVector::new(5, knots, false).expect("knots");
+        Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+        ))
+    }
+
+    /// The most parts of the band a curve takes that crosses it at a flat angle, [`spiral`] from below the band to above
+    /// it over 10 mm: 10 % above the measurement.
+    const FLAT_CROSSING_PARTS: u64 = 63;
+
+    #[test]
+    fn a_curve_crossing_the_band_at_a_flat_angle_meets_the_surface_once() {
+        // The curve follows the cylinder and rises through its band by three tolerances over a radian, 6 µrad steep:
+        // the gradient of the distance and the tangent turn by a radian on the way, against each other by nothing.
+        // Neither border of the band is decided by the cone of the one and the hull of the other, and g″ is about zero.
+        let (a, b) = (-1.4 * TOL, 3.0 * TOL);
+        for (name, a, b) in [("rising", a, b), ("falling", -a, -b)] {
+            let curve = spiral(a, b);
+            for t in [0.0, 0.1, 0.4, 0.7, 1.0] {
+                let p = curve.eval(t);
+                let distance = pm_numerics::sqrt(p.x * p.x + p.y * p.y) - RADIUS;
+                assert!((distance - a - b * t).abs() < 1e-7, "{name}: {distance} at {t}");
+            }
+            let (parts, x) = counted(&curve, &cylinder(), (0.0, 1.0), turn());
+            assert!(x.sections.is_empty(), "{name}: {x:?}");
+            assert_eq!(x.points.len(), 1, "{name}: {x:?}");
+            assert_eq!(x.points[0].contact, Contact::Transversal, "{name}: {x:?}");
+            // The interpolant misses the exact curve by less than 1e-7 mm, which moves the zero by that over the slope.
+            assert!((x.points[0].t + a / b).abs() <= 1e-7 / b.abs(), "{name}: {x:?}");
+            assert!(
+                (1..=FLAT_CROSSING_PARTS).contains(&parts),
+                "{name}: {parts} parts of the band"
+            );
+        }
     }
 
     #[test]
