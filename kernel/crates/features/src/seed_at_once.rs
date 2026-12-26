@@ -105,7 +105,10 @@ impl<'c> BuiltCopy<'c> {
 ///
 /// # Cost
 /// Per copy its tools and their copy; one boolean per body of the scope with all tools and one check, twice where a
-/// copy removes nothing; to tell that the tools lie apart a box per face of each and O(tools · log tools).
+/// copy removes nothing; to tell that the tools lie apart a box per face of each and O(tools · log tools). The
+/// conditions 4 to 6 of the module only show in the result: where one of them fails, all of this comes on top of the
+/// copies made one after the other, e.g. for notches across one ring edge, which the second of them divides. One
+/// boolean with all tools intersects the faces that theirs do together, so it is at most as much again.
 pub(crate) fn copies_at_once(
     ctx: &Regeneration<'_>,
     seed: &Feature,
