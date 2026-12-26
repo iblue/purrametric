@@ -65,9 +65,10 @@ use pm_geometry::{
     SurfaceCurve, SurfaceEval, unroll,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, SimplePaths, SolveError, Vec2, Vec3, capped_tolerance, classify,
-    compare_exact, compare_parameters, compare_with_tolerance, exceeds_local_tolerance, floored_tolerance, is_sliver,
-    larger_exact, larger_tolerance, same_parameter, simple_paths, smaller_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SimplePaths, SolveError, Vec2,
+    Vec3, capped_tolerance, classify, compare_exact, compare_parameters, compare_with_tolerance,
+    exceeds_local_tolerance, floored_tolerance, is_sliver, larger_exact, larger_tolerance, largest_tolerance,
+    same_parameter, simple_paths, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneId, LaneRef, VertexId, World};
@@ -103,7 +104,7 @@ impl CapPoint {
     /// The radius about this Point enclosing its own tolerance and both incident Curve ends.
     /// Each end contributes its distance from the Point plus that Curve's tolerance.
     pub(super) fn corner_tolerance(&self, contact: (Vec3, f64), cap: (Vec3, f64)) -> f64 {
-        pm_numerics::largest_tolerance([
+        largest_tolerance([
             self.tol,
             self.position.dist(contact.0) + contact.1,
             self.position.dist(cap.0) + cap.1,
@@ -1312,9 +1313,9 @@ struct MitreMeeting {
     /// Edge within the reach of the place where it pierces the other blend on its support, or where the curve leaves
     /// its support across that Edge before it pierces the other blend ([`PieceCap::mitred`]).
     on_edge: Option<EdgeCrossing>,
-    /// Where the curve pierces the other blend: the place, within its reach of it where it is on an Edge, or beyond
-    /// the support where the place is the end of the rim.
-    pierces: Vec3,
+    /// Where the curve pierces the other blend, with the tolerance of the curve: the place, within its reach of it
+    /// where it is on an Edge, or beyond the support where the place is the end of the rim.
+    pierces: (Vec3, f64),
 }
 
 /// The mitre of two pieces from X to Y ([`PieceCap::mitred`]): its curve over [t0, t1], running from X where
@@ -1360,6 +1361,11 @@ impl MitreCurve {
             on,
             tol,
         }))
+    }
+
+    /// Its end at Y.
+    fn end(&self) -> Vec3 {
+        self.curve.eval(if self.from_x { self.t1 } else { self.t0 })
     }
 
     /// The common cut on band `n`, directed from X to Y, with the opposite piece at `other`.
@@ -1535,12 +1541,12 @@ fn face_segment(
 /// `surface` of the blended `edge` (on the faces `supports`) with a Face runs along the boundary of that Face, on the
 /// Edge of `lane`: the stretch of that Edge between the feet of the two points on it ([`CapAgainst::Edge`]), with its
 /// curve on the blend fitted in the parameter of the Edge and its tolerance the distance of the stretch from the blend,
-/// at least that of the Edge. The mitre of two rounds that do not meet symmetrically ends on the Edge between their
-/// other supports beside the place where the contact curve of the larger round ends on it; between the two places that
-/// round touches its support within the tolerance, and its rim is the Edge. A point lies beside its foot by what its
-/// corner then has to enclose: None where that exceeds the largest local tolerance, or where both feet are one place of
-/// the Edge. None also where the Face beyond the Edge is no support of the blend: only a support ends at the Edge with
-/// its strip.
+/// at least that of the Edge; the tolerances of the two points are those of their corners. The mitre of two rounds that
+/// do not meet symmetrically ends on the Edge between their other supports beside the place where the contact curve of
+/// the larger round ends on it; between the two places that round touches its support within the tolerance, and its rim
+/// is the Edge. A point lies beside its foot by what its corner then has to enclose: None where that exceeds the
+/// largest local tolerance, or where both feet are one place of the Edge. None also where the Face beyond the Edge is
+/// no support of the blend: only a support ends at the Edge with its strip.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] where the curve of the stretch on the blend cannot be fitted.
@@ -1580,7 +1586,7 @@ fn edge_segment(
         forward,
         on_blend,
         on_face: Some(lane.pcurve().clone()),
-        tol: larger_tolerance(tol, larger_tolerance(a_tol, b_tol)) + deviation + off,
+        tol: larger_tolerance(tol, deviation + off),
     };
     Ok(Some(FaceCut {
         segment,
@@ -2035,6 +2041,16 @@ pub(super) struct CapJointPoint {
     pub seam: Option<CapSeam>,
 }
 
+impl CapJointPoint {
+    /// The radius about this Point enclosing its own tolerance and the ends of the two cap edges that meet there,
+    /// `before` to its left and `after` to its right. As at the ends of the cap ([`CapPoint::corner_tolerance`]) each
+    /// contributes its distance from the Point plus its own tolerance.
+    pub(super) fn corner_tolerance(&self, before: &CapSegment, after: &CapSegment) -> f64 {
+        let end = |segment: &CapSegment, t: f64| self.position.dist(segment.curve.eval(t)) + segment.tol;
+        largest_tolerance([self.tol, end(before, before.ends()[1]), end(after, after.ends()[0])])
+    }
+}
+
 /// A seam of two Faces of a wall off the Edges of the Body, from a Vertex of the way to a turn of the cap: the two
 /// Faces grow along it up to the cap, and it becomes the Edge between them there.
 #[derive(Clone, Debug)]
@@ -2118,7 +2134,8 @@ pub(super) struct PieceCap {
     pub segments: Vec<CapSegment>,
     /// The joints between consecutive cap edges.
     pub joints: Vec<CapJointPoint>,
-    /// The largest tolerance of the cap edges.
+    /// The largest tolerance of the cap edges and of both cap points: how far from its curves the cap can lie, the ends
+    /// that the corners at the cap points hold included.
     pub tol: f64,
     /// The cap points, left and right.
     pub points: [CapPoint; 2],
@@ -2361,7 +2378,7 @@ impl PieceCap {
         // from it is outside. A cap along the contact curve there crosses no band.
         let t = first.ends()[0];
         let uv = first.on_blend.eval(t);
-        let tol = segments.iter().fold(points[0].tol, |t, s| larger_tolerance(t, s.tol));
+        let tol = largest_tolerance(segments.iter().map(|s| s.tol).chain(points.iter().map(|p| p.tol)));
         let along = first.along(t)?;
         let normal = surface.normal(uv.x, uv.y).normalized()?;
         if !left_contact.evaluated_at(places[0]) {
@@ -2525,14 +2542,19 @@ impl PieceCap {
     /// Beyond its support the contact curve is no rim. Where it leaves its support across an Edge before it pierces
     /// the other blend (the other supports of both meet in a crease that each contact curve reaches before the other
     /// band), the rim ends on that Edge, and its end is Y where it lies on the other blend within the largest local
-    /// tolerance, a distance a Vertex holds: Y is that crossing, and its tolerance holds the distance as well. Whether
-    /// the cut of both blends or the section ends the mitre there is decided with that tolerance as above.
+    /// tolerance, a distance a Vertex holds: Y is that crossing. The cut of both blends ends where the contact curve
+    /// pierces the other blend, and the corner at Y holds that end with the tolerance of the cut, or the distance of
+    /// the crossing from the other blend where that is larger. The cap of q goes on along the Edge from Y to its cap
+    /// point, a stretch that stays an Edge only where it is longer than [`MIN_FEATURE_FACTOR`] times the tolerance of
+    /// that corner: beside a short one the corner holds that much less, and where it cannot hold how well the end of
+    /// the cut is known, the section ends the mitre at Y as above.
     ///
     /// None where the contact curves meet the other band nowhere or more than once, none meets it inside but both
     /// meet it on its rim at different places, the first face of the way of q is not the other support of p, the
     /// mitre has no branch from X to Y, or a cut or the cap of one of them fails as at an end of a chain
     /// ([`PieceCap::traced`]); with Y on an Edge also where the way of q is more than that face, its cap point lies on
-    /// another Edge, or the section lies farther from the blend of q than the largest local tolerance.
+    /// another Edge, or the corner at Y cannot hold the end of the cut, or that of the section with its distance from
+    /// the blend of q.
     ///
     /// # Preconditions
     /// Both pieces have contact curves on both sides; X lies on the contact curves of both on their common support.
@@ -2622,7 +2644,7 @@ impl PieceCap {
                     reach,
                     inside: false,
                     on_edge,
-                    pierces: h.position,
+                    pierces: (h.position, floored_tolerance(contact.tolerance())),
                 }
             };
             let mut places: Vec<(Vec2, MitreMeeting)> = Vec::new();
@@ -2704,7 +2726,7 @@ impl PieceCap {
             ([(p, h)], _, _) => (Some(*p), (h.position, h.tol), h.on_edge, h.pierces),
             ([], [y], [z]) if y.position.coincides(z.position, y.reach + z.reach) => (
                 None,
-                (y.position, larger_tolerance(y.tol, z.tol) + y.position.dist(z.position)),
+                (y.position, larger_tolerance(y.tol, y.position.dist(z.position) + z.tol)),
                 y.on_edge.or(z.on_edge),
                 y.pierces,
             ),
@@ -2714,10 +2736,23 @@ impl PieceCap {
         };
         let (x, x_tol) = meeting;
         let tol = larger_tolerance(x_tol, y_tol);
-        // The cut of both blends is known across to the tolerance over the sine of the angle between them, which at Y
-        // is that of their normals there: where that exceeds the largest local tolerance, the plane section through Y
-        // takes its place; otherwise the cut runs to where the contact curve pierces the other blend, and Y on an
-        // Edge holds that place within its reach.
+        // The stretch of the Edge of Y along which the cap of the larger blend goes on, up to its cap point there.
+        let stretch = smaller.zip(y_edge).and_then(|(s, c)| {
+            let point = &ends[1 - s].outer.point;
+            matches!(point.on, CapPointOn::Edge(edge, _) if edge == c.edge).then(|| y.dist(point.position))
+        });
+        // What the corner at Y can hold: the largest local tolerance, and beside that stretch no more than leaves it the
+        // minimum size of an Edge.
+        let holds = |corner: f64| {
+            let leaves = |length: f64| {
+                compare_with_tolerance(length, MIN_FEATURE_FACTOR * corner, LINEAR_RESOLUTION) == Comparison::Greater
+            };
+            !exceeds_local_tolerance(corner) && stretch.is_none_or(leaves)
+        };
+        // The cut of both blends is known across to the tolerance of X and Y over the sine of the angle between the
+        // blends, which at Y is that of their normals there: where the corner cannot hold that, the plane section
+        // through Y takes its place. Otherwise the cut runs to where the contact curve pierces the other blend, a place
+        // as well known as that curve however far from it Y lies on an Edge; the corner at Y holds it.
         let normal_at = |s: &Surface, band: Box2| {
             let uv = s.project(y, band).0;
             s.normal(uv.x, uv.y).normalized()
@@ -2727,21 +2762,23 @@ impl PieceCap {
             normal_at(&b.piece.blended.surface, b.piece.band()),
         ) {
             (Some(na), Some(nb)) => match classify(na.cross(nb).length(), ANGULAR_RESOLUTION) {
-                Comparison::Greater => exceeds_local_tolerance(tol / na.cross(nb).length()),
+                Comparison::Greater => !holds(tol / na.cross(nb).length()),
                 Comparison::Less | Comparison::Within => true,
             },
             (None, _) | (_, None) => return Ok(None),
         };
-        let (mitre, y_tol) = if grazing {
-            let section = Self::mitre_section([a, b], smaller.unwrap_or(0), (x, y), tol).map_err(fail(a, b))?;
-            (section, y_tol)
+        let mitre = if grazing {
+            Self::mitre_section([a, b], smaller.unwrap_or(0), (x, y), tol).map_err(fail(a, b))?
         } else {
-            let cut = Self::mitre_cut([a, b], (x, pierces), tol).map_err(fail(a, b))?;
-            (cut, y_tol + y.dist(pierces))
+            Self::mitre_cut([a, b], (x, pierces.0), larger_tolerance(x_tol, pierces.1)).map_err(fail(a, b))?
         };
         let Some(mitre) = mitre else {
             return Ok(None);
         };
+        let y_tol = larger_tolerance(y_tol, y.dist(mitre.end()) + mitre.tol);
+        if !holds(y_tol) {
+            return Ok(None);
+        }
         let mut caps: Vec<PieceCap> = Vec::with_capacity(2);
         for (n, p) in ends.iter().enumerate() {
             let q = &ends[1 - n];
@@ -3234,8 +3271,10 @@ mod tests {
     use crate::SectionCourses;
     use std::sync::Arc;
 
-    use pm_geometry::{BlendSection, CurveEval, EdgeChord, Law, Sample, SupportSide, SurfaceEval};
-    use pm_numerics::{SimplePaths, Vec3, sqrt};
+    use pm_geometry::{
+        BlendSection, Curve, CurveEval, EdgeChord, Law, Line, Line2, PCurve, Sample, SupportSide, SurfaceEval,
+    };
+    use pm_numerics::{SimplePaths, Vec2, Vec3, sqrt};
     use pm_topology::{BodyId, EdgeId, World};
 
     use super::super::trace::{
@@ -3262,6 +3301,40 @@ mod tests {
         }
         point.tol = 6.0 * tol;
         assert_eq!(point.corner_tolerance(distant, wide), point.tol);
+    }
+
+    #[test]
+    fn the_corner_of_two_cap_edges_encloses_the_end_of_each_there_with_its_own_tolerance() {
+        let tol = pm_numerics::LINEAR_RESOLUTION;
+        // A cap edge along x from one place to another, in tolerances, with its curve or against it.
+        let edge = |from: f64, to: f64, own: f64| super::CapSegment {
+            against: super::CapAgainst::Section,
+            curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+            t0: from.min(to) * tol,
+            t1: from.max(to) * tol,
+            forward: from < to,
+            on_blend: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            on_face: None,
+            tol: own * tol,
+        };
+        let mut joint = super::CapJointPoint {
+            position: Vec3::ZERO,
+            tol,
+            on_edge: None,
+            seam: None,
+        };
+        // The one ends four beside the joint and is known to one, the other ends one beside it and is known to three:
+        // the joint holds five, not the largest distance and the largest tolerance together.
+        for [before, after] in [
+            [edge(-9.0, -4.0, 1.0), edge(1.0, 9.0, 3.0)],
+            [edge(-9.0, -1.0, 3.0), edge(4.0, 9.0, 1.0)],
+            [edge(9.0, 4.0, 1.0), edge(-1.0, -9.0, 3.0)],
+        ] {
+            assert_eq!(joint.corner_tolerance(&before, &after), 5.0 * tol);
+        }
+        joint.tol = 6.0 * tol;
+        let there = [edge(-9.0, 0.0, 1.0), edge(0.0, 9.0, 1.0)];
+        assert_eq!(joint.corner_tolerance(&there[0], &there[1]), joint.tol);
     }
 
     #[test]

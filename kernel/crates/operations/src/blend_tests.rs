@@ -8536,6 +8536,120 @@ pub(crate) fn bent_bar(world: &mut World, bend: f64) -> (BodyId, EdgeId, pm_topo
     (straight, edge, vertex)
 }
 
+/// A prism over a footprint of `length` by `depth` along `up`, whose front side runs over the origin in its middle
+/// and bends there, to the given places of its left and its right end across; the two front edges of its top. The two
+/// front faces meet in a crease along `up`, hollow where the ends lie before the middle, at whose top end these edges
+/// meet in a vertex of three edges.
+fn prism_with_a_bent_front(
+    world: &mut World,
+    (length, depth): (f64, f64),
+    [left, right]: [f64; 2],
+    up: Vec3,
+) -> (BodyId, Vec<EdgeId>) {
+    let half = length / 2.0;
+    let points = [
+        Vec3::new(-half, left, 0.0),
+        Vec3::ZERO,
+        Vec3::new(half, right, 0.0),
+        Vec3::new(half, depth, 0.0),
+        Vec3::new(-half, depth, 0.0),
+    ];
+    let count = points.len();
+    let loops = [ProfileLoop {
+        segments: (0..count)
+            .map(|i| segment(points[i], points[(i + 1) % count], i as u32 + 1))
+            .collect(),
+        corners: points.to_vec(),
+    }];
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let body = boolean_tests::extruded_along(world, 1, frame, &loops, up);
+    name_all(world);
+    let front: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| {
+            let ends: Vec<Vec3> = e.vertices().map(|v| v.point()).collect();
+            ends.iter().all(|p| (p.z - up.z).abs() < 1e-9 && p.y < depth / 2.0)
+                && ends.iter().any(|p| p.coincides(up, 1e-9))
+        })
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(front.len(), 2, "the two front edges of the top");
+    (body, front)
+}
+
+/// The volume that two rounds of the radius `r` take from the two front edges of the top of a prism: its front runs
+/// from (-half, -half·tan(corner)) over the origin to (half, -half·tan(corner)), a hollow corner, and the prism goes up
+/// along (slant, 0, 1). At every depth below the top each round moves the line of its front face inwards, the two
+/// lines cross at the mitre or, below the end of one round, on the grown face of the other, and what is taken is the
+/// polygon between the lines before and after, integrated over the angle of the arc by Simpson's rule on both sides of
+/// the shallower contact.
+fn taken_at_a_hollow_crease((half, corner): (f64, f64), slant: f64, r: f64) -> f64 {
+    let up = Vec3::new(slant, 0.0, 1.0);
+    let along = [
+        Vec3::new(cos(corner), sin(corner), 0.0),
+        Vec3::new(cos(corner), -sin(corner), 0.0),
+    ];
+    // Of the front faces: the way their line moves inwards per depth, and the angle of the arc between both contacts.
+    let inwards = along.map(|d| Vec3::new(-d.y, d.x, 0.0));
+    let lean = inwards.map(|n| -up.dot(n));
+    let turn = lean.map(|m| PI / 2.0 + atan2(m, 1.0));
+    let moved = |i: usize, angle: f64| {
+        if angle >= turn[i] {
+            return 0.0;
+        }
+        // The centre lies r off the face and r below the top.
+        let centre = r * sqrt(1.0 + lean[i] * lean[i]) + lean[i] * r;
+        centre - r * sin(angle) - lean[i] * r * (1.0 - cos(angle))
+    };
+    let polygon = |angle: f64| {
+        let depth = r * (1.0 - cos(angle));
+        let origin = Vec3::new(-slant * depth, 0.0, 0.0);
+        let shift = [moved(0, angle), moved(1, angle)];
+        let line = |i: usize, s: f64, x: f64| {
+            // The point of the line i moved inwards by s at the place x.
+            let p = origin + inwards[i] * s;
+            p + along[i] * ((x - p.x) / along[i].x)
+        };
+        let (left, right) = (origin.x - half, origin.x + half);
+        let (p, q) = (origin + inwards[0] * shift[0], origin + inwards[1] * shift[1]);
+        let cross = along[0].cross(along[1]).z;
+        let at = p + along[0] * ((q - p).cross(along[1]).z / cross);
+        let ring = [
+            line(0, 0.0, left),
+            origin,
+            line(1, 0.0, right),
+            line(1, shift[1], right),
+            at,
+            line(0, shift[0], left),
+        ];
+        (0..ring.len())
+            .map(|k| ring[k].cross(ring[(k + 1) % ring.len()]).z / 2.0)
+            .sum::<f64>()
+    };
+    let simpson = |a: f64, b: f64| {
+        let n = 400;
+        let h = (b - a) / f64::from(n);
+        (0..=n)
+            .map(|k| {
+                let angle = a + h * f64::from(k);
+                let weight = if k == 0 || k == n {
+                    1.0
+                } else if k % 2 == 1 {
+                    4.0
+                } else {
+                    2.0
+                };
+                weight * polygon(angle) * r * sin(angle)
+            })
+            .sum::<f64>()
+            * h
+            / 3.0
+    };
+    let (first, last) = (turn[0].min(turn[1]), turn[0].max(turn[1]));
+    simpson(0.0, first) + simpson(first, last)
+}
+
 #[test]
 fn two_rounds_whose_other_supports_meet_in_a_slight_crease_meet_in_a_mitre_that_ends_on_it() {
     // A footprint of 40 by 10 whose front side turns by a slight corner at the origin, extruded 10 up along a direction
@@ -8556,36 +8670,8 @@ fn two_rounds_whose_other_supports_meet_in_a_slight_crease_meet_in_a_mitre_that_
         let corner = degrees.to_radians();
         let half = length / 2.0;
         let mut world = World::new();
-        let points = [
-            Vec3::new(-half, 0.0, 0.0),
-            Vec3::ZERO,
-            Vec3::new(half, half * tan(corner), 0.0),
-            Vec3::new(half, depth, 0.0),
-            Vec3::new(-half, depth, 0.0),
-        ];
-        let count = points.len();
-        let loops = [ProfileLoop {
-            segments: (0..count)
-                .map(|i| segment(points[i], points[(i + 1) % count], i as u32 + 1))
-                .collect(),
-            corners: points.to_vec(),
-        }];
-        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         let up = Vec3::new(slant * height, 0.0, height);
-        let body = boolean_tests::extruded_along(&mut world, 1, frame, &loops, up);
-        name_all(&mut world);
-        let top = slant * height;
-        let front: Vec<EdgeId> = world
-            .body(body)
-            .edges()
-            .filter(|e| {
-                let ends: Vec<Vec3> = e.vertices().map(|v| v.point()).collect();
-                ends.iter().all(|p| (p.z - height).abs() < 1e-9 && p.y < depth / 2.0)
-                    && ends.iter().any(|p| p.coincides(Vec3::new(top, 0.0, height), 1e-9))
-            })
-            .map(|e| e.id())
-            .collect();
-        assert_eq!(front.len(), 2, "the two front edges of the top at {degrees}°");
+        let (body, front) = prism_with_a_bent_front(&mut world, (length, depth), [0.0, half * tan(corner)], up);
         fillet(&mut world, body, &[(front, r)]).expect("both rounds");
         assert_eq!(
             world.body(body).faces().count(),
@@ -8628,36 +8714,9 @@ fn two_rounds_whose_other_contact_curves_reach_a_hollow_crease_before_the_other_
         let corner = degrees.to_radians();
         let half = length / 2.0;
         let mut world = World::new();
-        let points = [
-            Vec3::new(-half, -half * tan(corner), 0.0),
-            Vec3::ZERO,
-            Vec3::new(half, -half * tan(corner), 0.0),
-            Vec3::new(half, depth, 0.0),
-            Vec3::new(-half, depth, 0.0),
-        ];
-        let count = points.len();
-        let loops = [ProfileLoop {
-            segments: (0..count)
-                .map(|i| segment(points[i], points[(i + 1) % count], i as u32 + 1))
-                .collect(),
-            corners: points.to_vec(),
-        }];
-        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         let up = Vec3::new(slant * height, 0.0, height);
-        let body = boolean_tests::extruded_along(&mut world, 1, frame, &loops, up);
-        name_all(&mut world);
-        let top = slant * height;
-        let front: Vec<EdgeId> = world
-            .body(body)
-            .edges()
-            .filter(|e| {
-                let ends: Vec<Vec3> = e.vertices().map(|v| v.point()).collect();
-                ends.iter().all(|p| (p.z - height).abs() < 1e-9 && p.y < depth / 2.0)
-                    && ends.iter().any(|p| p.coincides(Vec3::new(top, 0.0, height), 1e-9))
-            })
-            .map(|e| e.id())
-            .collect();
-        assert_eq!(front.len(), 2, "the two front edges of the top at {degrees}°");
+        let front = [-half * tan(corner); 2];
+        let (body, front) = prism_with_a_bent_front(&mut world, (length, depth), front, up);
         fillet(&mut world, body, &[(front, r)]).expect("both rounds");
         assert_eq!(
             world.body(body).faces().count(),
@@ -8681,6 +8740,73 @@ fn two_rounds_whose_other_contact_curves_reach_a_hollow_crease_before_the_other_
             "at {degrees}°: {volume} against {expected}"
         );
         assert_valid_with_volume(&mut world, body, volume);
+    }
+}
+
+/// Both front edges of the top of a prism of 40 by 20 by 10 rounded with `r`, whose front bends inwards by twice
+/// `degrees` in its middle, in a hollow crease that leans by `slant` along the front. The rounded body passes the full
+/// check, has 9 Faces and the volume computed by hand within 10⁻⁵ mm³. Its count of Edges and Vertices and the largest
+/// tolerance of a Vertex.
+fn rounded_at_a_hollow_crease(slant: f64, degrees: f64, r: f64) -> ([usize; 2], f64) {
+    let what = format!("slant {slant}, corner {degrees}°, r = {r}");
+    let (length, depth, height) = (40.0, 20.0, 10.0);
+    let (half, corner) = (length / 2.0, degrees.to_radians());
+    let mut world = World::new();
+    let up = Vec3::new(slant * height, 0.0, height);
+    let (body, front) = prism_with_a_bent_front(&mut world, (length, depth), [-half * tan(corner); 2], up);
+    let taken = taken_at_a_hollow_crease((half, corner), slant, r);
+    let expected = height * (length * depth + half * half * tan(corner)) - taken;
+    fillet(&mut world, body, &[(front, r)]).unwrap_or_else(|why| panic!("both rounds, {what}: {why:?}"));
+    name_all(&mut world);
+    let wrong = world.deep_check(Some(body));
+    assert!(wrong.is_empty(), "{what}: {wrong:?}");
+    let rounded = world.body(body);
+    assert_eq!(rounded.faces().count(), 9, "the prism and two rounds, {what}");
+    let volume = rounded.mass_properties(1e-10).expect("a solid").volume;
+    assert!((volume - expected).abs() <= 1e-5, "{what}: {volume} against {expected}");
+    let widest = rounded.vertices().map(|v| v.tolerance()).fold(0.0, f64::max);
+    ([rounded.edges().count(), rounded.vertices().count()], widest)
+}
+
+#[test]
+fn a_mitre_that_ends_on_a_crease_beside_the_other_round_counts_each_distance_to_it_once() {
+    // The contact curve of the one round crosses the crease 2·10⁻⁵ to 4.5·10⁻⁴ mm beside the other round, which it
+    // pierces the given distance beyond the crease. The crossing is Y of the mitre, and its corner holds the end of the
+    // cut of both rounds at that distance, and the distance of the crossing from the other round, each with a tolerance
+    // of its own: the larger of the two, not one on top of the other, which would exceed the largest local tolerance at
+    // each of these radii.
+    for (slant, degrees, r, beyond) in [
+        (0.1, 1.0, 3.0, 5.24e-4),
+        (0.1, 1.5, 3.0, 7.86e-4),
+        (0.03, 30.0, 1.0, 5.20e-4),
+    ] {
+        let (counts, widest) = rounded_at_a_hollow_crease(slant, degrees, r);
+        let what = format!("slant {slant}, corner {degrees}°, r = {r}");
+        assert_eq!(counts, [21, 14], "one corner on the crease, {what}");
+        assert!(
+            widest <= beyond + 2.0 * LINEAR_RESOLUTION,
+            "{what}: a corner of {widest}"
+        );
+    }
+}
+
+#[test]
+fn a_mitre_ends_on_a_crease_only_where_its_corner_leaves_the_edge_beside_it_long_enough() {
+    // From the crossing the other round goes on along the crease to its own contact, 4.3·10⁻³, 2.1·10⁻³ and
+    // 6.6·10⁻³ mm away. A corner that held the end of the cut there, 4.2·10⁻⁴, 2.1·10⁻⁴ and 9.4·10⁻⁴ mm beyond the
+    // crease, would be wider than a tenth of that Edge. In the first prism the rounds cross at 4° and that end is known
+    // to 1.4·10⁻⁴ mm: they meet there, beyond the crease, in a corner of their own. In the others they cross at 0.6°
+    // and 1.2° and it is known to 9.5·10⁻⁴ and 4.8·10⁻⁴ mm only: the mitre is the plane section that ends in the
+    // crossing.
+    for (slant, degrees, r, counts) in [
+        (0.2, 2.0, 0.3, [22, 15]),
+        (0.2, 0.3, 1.0, [21, 14]),
+        (0.3, 0.6, 1.0, [21, 14]),
+    ] {
+        let what = format!("slant {slant}, corner {degrees}°, r = {r}");
+        let (found, widest) = rounded_at_a_hollow_crease(slant, degrees, r);
+        assert_eq!(found, counts, "{what}");
+        assert!(widest <= 5.0 * LINEAR_RESOLUTION, "{what}: a corner of {widest}");
     }
 }
 
