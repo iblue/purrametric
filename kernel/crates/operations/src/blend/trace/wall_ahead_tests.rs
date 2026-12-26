@@ -176,19 +176,24 @@ fn a_wall_carried_on_ends_a_blend_before_its_vertex_up_to_the_middle_of_the_edge
     }
 }
 
+/// The block with a groove along z in its front from [`END`] on, 1 deep and 6 wide. With the Edge up to [`END`].
+fn groove_in_the_front(world: &mut World) -> (BodyId, EdgeId) {
+    const HALF_WIDTH: f64 = 3.0;
+    let plate = block(world, 1, Vec3::ZERO, BLOCK);
+    let groove = column(world, 2, END.x + HALF_WIDTH, -4.0, 5.0, -1.0, 12.0);
+    let done = world.boolean(plate, &[groove], BoolOp::Subtract).expect("a groove");
+    name_all(world);
+    let body = done.bodies[0];
+    (body, edge_to_end(world, body))
+}
+
 #[test]
 fn a_wall_that_both_contacts_pass_by_ends_nothing() {
-    // A groove along z in the front, 1 deep: the contact on the front ends at its rim, the one on the top passes behind
-    // it, 2 from the Edge. Beyond the groove the front goes on, and with it the line of the Edge: the end of the block
-    // ends that part, not the one before the groove.
+    // The contact on the front ends at the rim of the groove, the one on the top passes behind it, 2 from the Edge.
+    // Beyond the groove the front goes on, and with it the line of the Edge: the end of the block ends that part, not
+    // the one before the groove.
     let mut world = World::new();
-    let plate = block(&mut world, 1, Vec3::ZERO, BLOCK);
-    let half_width = 3.0;
-    let groove = column(&mut world, 2, END.x + half_width, -4.0, 5.0, -1.0, 12.0);
-    let done = world.boolean(plate, &[groove], BoolOp::Subtract).expect("a groove");
-    name_all(&mut world);
-    let body = done.bodies[0];
-    let edge = edge_to_end(&world, body);
+    let (body, edge) = groove_in_the_front(&mut world);
     for section in &sections() {
         assert_eq!(wall_at(&world, (body, edge), section, END), None, "{section:?}");
     }
@@ -402,7 +407,7 @@ fn pin_in_a_wide_bore(world: &mut World) -> (BodyId, EdgeId, [Vec3; 2]) {
 #[test]
 fn a_flat_end_face_keeps_the_wall_beyond_it() {
     // The band of the round is laid out with its flat end Faces, and each of them names the bore: only a finished Body
-    // that holds one is refused. The sheet of a round that nothing ends names none.
+    // that holds one is refused. In front of a groove that both contacts pass by it names none.
     let mut world = World::new();
     let (body, arc, ends) = pin_in_a_wide_bore(&mut world);
     let bore = face_at(&world, body, Vec3::new(11.04, 0.0, 8.0));
@@ -421,13 +426,15 @@ fn a_flat_end_face_keeps_the_wall_beyond_it() {
     assert_eq!(traced.known_failure(), traced.end_faces[0].refusal());
 
     let mut world = World::new();
-    let (body, edge) = step_on_the_top(&mut world, 20.0);
-    let Ok(Tracing::Traced(traced)) = band_on(&world, (body, edge), &round).1 else {
-        panic!("the band has a section at its end");
-    };
-    assert!(!traced.end_faces.is_empty());
-    assert!(traced.end_faces.iter().all(|end| end.refusal().is_none()));
-    assert_eq!(traced.known_failure(), None);
+    let (body, edge) = groove_in_the_front(&mut world);
+    for section in &sections() {
+        let Ok(Tracing::Traced(traced)) = band_on(&world, (body, edge), section).1 else {
+            panic!("the band has a section at its end");
+        };
+        assert_eq!(traced.end_faces.len(), 1, "{section:?}");
+        assert_eq!(traced.end_faces[0].refusal(), None, "{section:?}");
+        assert_eq!(traced.known_failure(), None, "{section:?}");
+    }
 }
 
 #[test]
