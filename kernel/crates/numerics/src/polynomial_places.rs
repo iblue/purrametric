@@ -1,5 +1,5 @@
 //! The polynomial through values at a few places of a range, by the share each value has in it at any other place: for
-//! a function that is a polynomial there and dear to evaluate, or one that is integrated against others. E.g. how a
+//! a function that is a polynomial there and costly to evaluate, or one that is integrated against others. E.g. how a
 //! span of a spline changes with each of its points, against its tangent.
 
 use crate::quadrature::gauss_legendre;
