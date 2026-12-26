@@ -141,6 +141,7 @@ The frame that carries the profile is given by a direction d: N = (d × T)/|d ×
 | closed spline in space, over a whole round | the same from the place of the profile on, the sections repeat with every round | without end |
 | part of a closed spline | as an open spline | as an open spline |
 | spline in space that turns round within 2⁻²⁰ of its range: a cusp but for the linear resolution | none, as the frame behind it could stand either way; refused as `Folds`, since the centre of curvature lies on the path there | |
+| spline that is straight to the linear resolution and runs back on itself | none for the same reason: no plane says about which axis it turns round; refused as `Folds` | |
 
 The 45° of a section: the frame by d then turns about T at most as fast as T turns, so the bounds of that turn, which every enclosure of the side Face takes, stay of the order of the curvature. At 85° they are eleven times as large. A segment that one direction serves keeps it, with the 85° it always had, so that its sweep is the same to the last digit.
 

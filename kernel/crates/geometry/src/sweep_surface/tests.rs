@@ -1735,6 +1735,25 @@ fn a_spine_that_is_a_cusp_but_for_the_resolution_has_no_minimizing_frame() {
 }
 
 #[test]
+fn a_straight_spine_has_a_minimizing_frame_unless_it_runs_back_on_itself() {
+    let motion = |places: &[f64], range: (f64, f64)| {
+        // As far beside the line as the linear resolution does not tell.
+        let points = places.iter().enumerate();
+        let points = points.map(|(k, &x)| Vec3::new(x, 1e-9 * k as f64, 0.0));
+        let spine = Curve::Nurbs(Arc::new(NurbsCurve::bezier(points.collect()).expect("regular")));
+        SweepMotion::minimizing(spine, range, range.0, Twist::Rate(0.0))
+    };
+    // The control points go to and fro, the curve does not.
+    let there = motion(&[0.0, 10.0, 5.0, 15.0], (0.0, 1.0)).expect("one way");
+    let moved = there.transform(1.0).apply_point(Vec3::new(0.0, 2.0, 1.0));
+    assert!(moved.dist(Vec3::new(15.0, 2.0, 1.0)) < 1e-6);
+    // Ten on and forty back: it turns at a fifth of its range.
+    let back = [0.0, 10.0, -30.0];
+    assert!(motion(&back, (0.0, 1.0)).is_none(), "there and back");
+    assert!(motion(&back, (0.0, 0.19)).is_some(), "there");
+}
+
+#[test]
 fn the_frame_by_the_reference_is_the_same_on_both_sides_of_a_change() {
     for (s, _) in long_sweeps() {
         let m = s.motion();

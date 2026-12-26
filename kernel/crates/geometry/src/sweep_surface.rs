@@ -127,12 +127,6 @@ const REFERENCE_CONE: f64 = 17.0 / 36.0 * PI;
 /// a wider one bounds that grow without limit towards the right angle. Depends on nothing else.
 const SECTION_CONE: f64 = PI / 4.0;
 
-/// How often the range of a spine is halved at most to bring the tangents of a section into [`SECTION_CONE`]: 2²⁰
-/// sections are far beyond a spine whose tangent turns by a few turns. The tangent of a regular spine is continuous, so
-/// the cones narrow under halving; one that needs more turns round within a millionth of the range, as a spline does
-/// that is a cusp but for the linear resolution. Depends on nothing else.
-const SECTION_HALVINGS_MAX: usize = 20;
-
 /// How far beyond its range, in lengths of the range, a rotation-minimizing frame is kept at most
 /// ([`SweepMotion::reach`]): far enough for whoever takes the surface on beyond its ends to cut it with a neighbour.
 /// Depends on nothing else.
@@ -639,7 +633,7 @@ impl Reference {
 
 impl Sections {
     /// The sections along `spine` from `from` on up to `to`: the range halved until the tangents over each part lie in
-    /// a cone of at most [`SECTION_CONE`]; none where that takes more than [`SECTION_HALVINGS_MAX`] halvings. The first
+    /// a cone of at most [`SECTION_CONE`] ([`Curve::parts_within_cone`]); none where that has no parts. The first
     /// direction is any one across the axis of its cone. Each other one is the direction across the axis a of its cone
     /// in the plane of the tangent and the binormal B of the section before at the place where it starts, on the side
     /// of B: N × a for N the normal there, with its sign. So N is the normal of the new frame there too.
@@ -659,23 +653,12 @@ impl Sections {
                 .expect("the spine of a sweep has a tangent everywhere")
         };
         let mut sections: Vec<Section> = Vec::new();
-        let mut pending = vec![(from, to, 0)];
-        while let Some((lo, hi, halvings)) = pending.pop() {
-            let cone = spine.tangent_cone(lo, hi);
-            if !cone.is_within(SECTION_CONE) {
-                if halvings == SECTION_HALVINGS_MAX {
-                    return None;
-                }
-                let middle = lo + (hi - lo) / 2.0;
-                pending.push((middle, hi, halvings + 1));
-                pending.push((lo, middle, halvings + 1));
-                continue;
-            }
+        for (range, cone) in spine.parts_within_cone(from, to, SECTION_CONE)? {
             let axis = cone.axis();
             let direction = match sections.last() {
                 None => axis.any_perpendicular(),
                 Some(before) => {
-                    let at = tangent(lo);
+                    let at = tangent(range.lo());
                     let normal = normal_by(before.direction, at);
                     let across = normal
                         .cross(axis)
@@ -691,7 +674,10 @@ impl Sections {
                     }
                 }
             };
-            sections.push(Section { start: lo, direction });
+            sections.push(Section {
+                start: range.lo(),
+                direction,
+            });
         }
         let round = period.map(|period| {
             let at = tangent(from);
@@ -1908,8 +1894,9 @@ impl SweepMotion {
     ///   left ([`SweepMotion::rate`]).
     ///
     /// # Returns
-    /// The motion; none where the tangent of a spine in space turns round within a millionth of the range
-    /// ([`SECTION_HALVINGS_MAX`]): a cusp but for the linear resolution, behind which the frame could stand either way.
+    /// The motion; none where the tangent of a spine that lies in no plane of its own turns round within a millionth
+    /// of the range ([`Curve::parts_within_cone`]): a cusp in space but for the linear resolution, or a straight line
+    /// there and back. Behind it the frame could stand either way.
     ///
     /// # Preconditions
     /// Those of [`SweepMotion::new`] but the direction; `at` lies in the range.
@@ -1918,7 +1905,7 @@ impl SweepMotion {
     /// The tangent cone of the spine over the range and, per side of it, over the ranges beyond it that are tried, at
     /// most [`REFERENCE_HALVINGS`] + 1 where one direction serves the range; where it does not, a tangent cone per
     /// halving of the range, about one per 45° the tangent turns. ψ, like the arc length, per span on the first
-    /// evaluation there.
+    /// evaluation there. Nothing of it along a spine in a plane, and one cone along a straight one.
     ///
     /// # Examples
     /// ```
@@ -1936,6 +1923,7 @@ impl SweepMotion {
         match spine.plane(LINEAR_RESOLUTION) {
             CurvePlane::In(plane) => return Some(SweepMotion::new(spine, plane.frame().z(), at, twist)),
             CurvePlane::Straight => {
+                spine.parts_within_cone(t0, t1, SECTION_CONE)?;
                 let along = spine
                     .derivative(at)
                     .normalized()

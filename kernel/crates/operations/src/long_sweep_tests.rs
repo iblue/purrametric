@@ -459,6 +459,44 @@ fn a_spline_on_its_way_to_a_cusp_is_swept_until_the_profile_folds_on_it() {
     assert!(swept > 2 && folded > 50, "{swept} swept, {folded} folded");
 }
 
+#[test]
+fn a_straight_spline_that_runs_back_on_itself_is_refused() {
+    let along = |place: [f64; 3], aside: f64| -> Vec<Vec3> {
+        let points = place.iter().enumerate();
+        points.map(|(k, &z)| Vec3::new(aside * k as f64, 0.0, z)).collect()
+    };
+    // Exactly on a line there is no such curve: it would have no tangent where it turns.
+    assert!(NurbsCurve::bezier(along([0.0, 10.0, -30.0], 0.0)).is_err());
+    // As far beside the line as the linear resolution does not tell; back by some of the way, all of it and more.
+    for last in [6.0, 0.0, -30.0] {
+        for from in [0.0, 6.0] {
+            let points = along([from, from + 10.0, from + last], 1e-9);
+            let curve = NurbsCurve::interpolating(&centripetal_nodes(&points), &points, CubicEnds::Open([None, None]));
+            let curve = Curve::Nurbs(Arc::new(curve.expect("regular")));
+            let mut pieces = vec![ChainPiece::new(curve, 0.0, 1.0, false)];
+            if from > 0.0 {
+                pieces.insert(0, straight(Vec3::ZERO, points[0]));
+            }
+            let index = u32::try_from(pieces.len()).expect("few") - 1;
+            let free = path(pieces, false);
+            let mut planar = free.clone();
+            planar.directions.fill(Some(Vec3::Y));
+            // About the path, and to one side and the other of it, where it could swing round the end.
+            for aside in [0.0, 2.0, -2.0] {
+                let profile = circle(Vec3::X * aside, 0.5, Direction::Along);
+                for path in [&free, &planar] {
+                    let result = sweep(&profile, path).map(|(volume, ..)| volume);
+                    assert_eq!(
+                        result,
+                        Err(SweepError::Folds(index)),
+                        "back to {last}, {aside} beside it"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The sections of a convex polygon `outline` in the ground plane at places along the path `path`, which starts at the
 /// origin, so close to each other that it neither goes on by more than `step` nor turns by more than 3° between them:
 /// carried by the frame that does not turn about the path, around a closed one with the least twist that brings the
@@ -468,7 +506,7 @@ fn sections(path: &SweepPath, outline: &[Vec3], step: f64) -> Vec<Vec<Vec3>> {
     for piece in path.chain.pieces() {
         let first = place(piece, piece.t0);
         places.push(first);
-        // Halves of the piece, the first one last.
+        // The places still to reach, the next one last; halves are put in where the way to the next one is too far.
         let mut open: Vec<f64> = part_bounds(piece.t0, piece.t1, 64).skip(1).collect();
         open.reverse();
         let (mut t, mut from) = (piece.t0, first);

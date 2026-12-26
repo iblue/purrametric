@@ -30,6 +30,12 @@ use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
 
+/// How often a range of a curve is halved at most to bring the tangents over a part of it into a cone
+/// ([`Curve::parts_within_cone`]): 2²⁰ parts are far beyond a curve whose tangent turns by a few turns. The tangent of a
+/// regular curve is continuous, so that the cones narrow under halving; one that needs more turns round within a
+/// millionth of the range, as a spline does that is a cusp but for the linear resolution. Depends on nothing else.
+const CONE_HALVINGS_MAX: usize = 20;
+
 /// A curve in space. Only the variants of the types that exist are present; a new type is a new variant.
 ///
 /// Invariant: those of the variant. Cloning is cheap: procedural curves are shared behind an [`Arc`].
@@ -499,6 +505,37 @@ impl Curve {
                 _ => CurvePlane::Spatial,
             },
         }
+    }
+
+    /// The parts of [t0, t1], ascending, that halving it gives until the tangents over each lie in a cone of at most
+    /// `half_angle` ([`CurveEval::tangent_cone`]), with that cone: for a frame that is carried along the curve and has
+    /// to know about which directions its tangents lie.
+    ///
+    /// # Returns
+    /// The parts; none where the tangent turns round within a millionth of the range ([`CONE_HALVINGS_MAX`]): a cusp but
+    /// for the linear resolution, or a straight line there and back.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite and in the domain; `half_angle` > 0.
+    ///
+    /// # Cost
+    /// A tangent cone per part tried, about twice as many as there are parts.
+    pub(crate) fn parts_within_cone(&self, t0: f64, t1: f64, half_angle: f64) -> Option<Vec<(Range, NormalCone)>> {
+        let mut parts = Vec::new();
+        let mut pending = vec![(t0, t1, 0)];
+        while let Some((lo, hi, halvings)) = pending.pop() {
+            let cone = self.tangent_cone(lo, hi);
+            if cone.is_within(half_angle) {
+                parts.push((Range::new(lo, hi), cone));
+            } else if halvings == CONE_HALVINGS_MAX {
+                return None;
+            } else {
+                let middle = lo + (hi - lo) / 2.0;
+                pending.push((middle, hi, halvings + 1));
+                pending.push((lo, middle, halvings + 1));
+            }
+        }
+        Some(parts)
     }
 
     /// The unit direction the tangent of the curve turns about over [t0, t1], from which a frame carried along it
@@ -1745,6 +1782,27 @@ mod tests {
         Curve::Nurbs(Arc::new(
             NurbsCurve::new(Arc::new(knots), points.to_vec(), Vec::new()).expect("a cubic"),
         ))
+    }
+
+    #[test]
+    fn a_curve_is_divided_until_its_tangents_lie_in_a_cone() {
+        let circle = Curve::Circle(Circle::new(Frame::WORLD, 2.0));
+        let parts = circle.parts_within_cone(0.0, TAU, 0.5).expect("it turns by a round");
+        // A half angle of 0.5 holds an arc of a radian: an eighth of a round, 0.79, and not a quarter.
+        assert_eq!(parts.len(), 8);
+        assert_eq!((parts[0].0.lo(), parts[7].0.hi()), (0.0, TAU));
+        for pair in parts.windows(2) {
+            assert_eq!(pair[0].0.hi(), pair[1].0.lo(), "without a gap");
+        }
+        for (range, cone) in &parts {
+            assert!(cone.is_within(0.5));
+            let tangent = circle.derivative(range.middle()).normalized().expect("regular");
+            assert!(cone.axis().dist(tangent) < 1e-9);
+        }
+        // Ten on and forty back along a line, but for a billionth.
+        let points = vec![Vec3::ZERO, Vec3::new(10.0, 1e-9, 0.0), Vec3::new(-30.0, 2e-9, 0.0)];
+        let back = Curve::Nurbs(Arc::new(NurbsCurve::bezier(points).expect("regular")));
+        assert!(back.parts_within_cone(0.0, 1.0, 0.5).is_none());
     }
 
     #[test]

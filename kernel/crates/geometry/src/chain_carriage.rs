@@ -6,11 +6,10 @@
 //! does not turn about the tangent. The motion of a piece is the identity at its start, so that the pieces follow each
 //! other without a jump at a joint, tangent or not: what a piece carries is what the pieces before it have carried.
 //!
-//! A piece in space whose tangent turns by more than a right angle has no frame by one reference direction
-//! ([`SweepMotion::minimizing`] needs a tangent cone narrower than a right angle). Such a piece is cut into parts whose
-//! tangent cones are narrower than [`CARRIAGE_CONE_HALF_ANGLE_MAX`] and carried part by part, each from the end of the one
-//! before it. The frame that does not turn about the tangent is unique up to its start, so the parts together are the same
-//! carriage as one motion over the whole piece would give.
+//! A piece in space whose tangent turns far is cut into parts whose tangent cones are narrower than
+//! [`CARRIAGE_CONE_HALF_ANGLE_MAX`] and carried part by part, each from the end of the one before it, so that one
+//! reference direction serves each motion. The frame that does not turn about the tangent is unique up to its start, so
+//! the parts together are the same carriage as one motion over the whole piece.
 //!
 //! **The twist that closes a closed chain.** The frame that does not turn about the tangent comes back from once round a
 //! closed chain turned about the tangent at its start by the holonomy of the chain (0 for a chain in a plane).
@@ -36,17 +35,10 @@ use crate::eval::CurveEval;
 use crate::row_fit::{FitRun, RowFit};
 use crate::sweep_surface::{CarriedCurve, PlaneCrossing, SweepMotion, Twist};
 
-/// The widest half angle of the tangent cone of a part of a piece in space that is carried by one motion: a half of the
-/// right angle [`SweepMotion::minimizing`] needs the cone to stay under, so that the reference direction taken across the
-/// axis of the cone stays at least that far from every tangent and the frame by it is well conditioned. Depends on the
-/// right angle only.
+/// The widest half angle of the tangent cone of a part of a piece in space that is carried by one motion: half a right
+/// angle, so that the reference direction of [`SweepMotion::minimizing`], taken across the axis of the cone, stays at
+/// least that far from every tangent and the frame by it is well conditioned. Depends on the right angle only.
 pub const CARRIAGE_CONE_HALF_ANGLE_MAX: f64 = FRAC_PI_4;
-
-/// How many times a part of a piece is halved at most to bring its tangent cone under [`CARRIAGE_CONE_HALF_ANGLE_MAX`]:
-/// 2²⁰ parts of a piece is far beyond a curve whose tangent turns by a few turns. The curves of the kernel are regular, so
-/// their tangent is continuous and narrows under halving; a piece that needs more turns round within a millionth of its
-/// range, as a spline does that is a cusp but for the linear resolution ([`CarriageError::Turnaround`]).
-const CARRIAGE_HALVINGS_MAX: usize = 20;
 
 /// Why a chain has no carriage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,10 +206,10 @@ impl ChainCarriage {
             if p.reversed {
                 ascending.reverse();
             }
-            for (lo, hi) in ascending {
+            for (lo, hi) in ascending.into_iter().map(|part| part.ends()) {
                 let (from, to) = if p.reversed { (hi, lo) } else { (lo, hi) };
                 let motion = SweepMotion::minimizing(p.curve.clone(), (lo, hi), from, Twist::Rate(rate))
-                    .expect("one direction serves the tangents of a part");
+                    .ok_or(CarriageError::Turnaround { piece })?;
                 let next = entry.then(&motion.transform(to));
                 // The motion starts at `from`, so its signed arc length at `to` is the length of the part.
                 let run = motion.spine_length(to).abs();
@@ -511,40 +503,21 @@ impl ChainCarriage {
 }
 
 /// The parts of the range of a piece, ascending in the parameter of its curve, each narrow enough to be carried by one
-/// motion: the whole range of a curve in a plane, whose frame turns about the normal of the plane however far. None
-/// where the tangent cone of a part does not narrow within [`CARRIAGE_HALVINGS_MAX`] halvings, also of a curve that is
-/// straight to the linear resolution: one that folds back on itself has no plane in which its tangent turns round.
+/// motion: those within the cone of [`CARRIAGE_CONE_HALF_ANGLE_MAX`] of a piece in space, the whole range of one in a
+/// plane or straight, whose frame turns about one direction however far. None for a piece in space without them
+/// ([`Curve::parts_within_cone`]).
 ///
 /// # Cost
 /// The plane of the curve, and a tangent cone per part tried.
-fn parts(p: &ChainPiece) -> Option<Vec<(f64, f64)>> {
-    let plane = p.curve.plane(LINEAR_RESOLUTION);
-    if let CurvePlane::In(_) = plane {
-        return Some(vec![(p.t0, p.t1)]);
-    }
-    let mut parts = Vec::new();
-    let mut open = vec![(p.t0, p.t1, 0_usize)];
-    while let Some((lo, hi, depth)) = open.pop() {
-        let half = p.curve.tangent_cone(lo, hi).half_angle();
-        let narrow = compare_exact(
-            half,
-            CARRIAGE_CONE_HALF_ANGLE_MAX - ANGULAR_RESOLUTION,
-            "a half angle of a tangent cone against the width a part may have, grown by the angular resolution",
-        ) == Ordering::Less;
-        if narrow {
-            parts.push((lo, hi));
-        } else if depth == CARRIAGE_HALVINGS_MAX {
-            return None;
-        } else {
-            let middle = lo + (hi - lo) / 2.0;
-            open.push((middle, hi, depth + 1));
-            open.push((lo, middle, depth + 1));
+fn parts(p: &ChainPiece) -> Option<Vec<Range>> {
+    match p.curve.plane(LINEAR_RESOLUTION) {
+        CurvePlane::In(_) | CurvePlane::Straight => Some(vec![Range::new(p.t0, p.t1)]),
+        CurvePlane::Spatial => {
+            // Narrower by the angular resolution, by which a cone is grown.
+            let cone = CARRIAGE_CONE_HALF_ANGLE_MAX - ANGULAR_RESOLUTION;
+            let parts = p.curve.parts_within_cone(p.t0, p.t1, cone)?;
+            Some(parts.into_iter().map(|(range, _)| range).collect())
         }
-    }
-    match plane {
-        // A straight curve that does not turn round is carried by one motion.
-        CurvePlane::Straight | CurvePlane::In(_) => Some(vec![(p.t0, p.t1)]),
-        CurvePlane::Spatial => Some(parts),
     }
 }
 

@@ -278,8 +278,8 @@ impl SweptPath {
     /// use pm_geometry::{Circle, Curve, Frame, Line, SweepMotion, Twist};
     /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
     ///
-    /// // A circle of radius 1 carried along a line of the length 8 onto an arc about the z axis of radius 5: far
-    /// // enough around, the arc comes back to the line and crosses it.
+    /// // A circle of radius 1 carried along a line of the length 8 onto an arc about the z axis of radius 5: around by
+    /// // 5.2 the arc still keeps 0.6 off the line, around by 5.6 it has come into it.
     /// let meeting = |angle: f64| {
     ///     let profile = |centre: Vec3| {
     ///         let frame = Frame::new(centre, Vec3::Y, Vec3::X).expect("a frame");
@@ -296,8 +296,8 @@ impl SweptPath {
     ///     ];
     ///     SweptPath::new(runs, vec![true], LINEAR_RESOLUTION).meeting(|_, _, _| true)
     /// };
-    /// assert_eq!(meeting(5.2), Some([0, 1]));
-    /// assert_eq!(meeting(4.0), None);
+    /// assert_eq!(meeting(5.2), None);
+    /// assert_eq!(meeting(5.6), Some([0, 1]));
     /// ```
     pub fn meeting(&self, mut cap_is_apart: impl FnMut(PathEnd, &Surface, Box2) -> bool) -> Option<[usize; 2]> {
         let wholes: Vec<Rc<Part>> = (0..self.runs.len())
