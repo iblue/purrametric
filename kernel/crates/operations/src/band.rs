@@ -19,6 +19,7 @@
 //! | a chain edge that continues it smoothly | the offsets of both join | the end of the geodesic that leaves the vertex perpendicularly |
 //! | a chain edge at an angle | the offsets of both meet: a mitre | the point at the distance from both |
 //! | an edge not chosen, at an angle | the curve of that edge: the edge itself at a convex corner of the region, its continuation beyond the vertex at a reflex one | the point of that curve at the distance from the chain |
+//! | an edge not chosen, at a convex corner, that ends nearer to the chain than the distance | that edge and the boundary of the region beyond it, up to the first edge that reaches the distance | the point of the boundary at the distance from the chain |
 //! | an edge not chosen that continues it smoothly | the perpendicular geodesic from the vertex: a square end | its end |
 //! | nothing: a ring edge | the offset closes | none |
 //!
@@ -33,7 +34,7 @@
 //! | apart, but at its ends where they were built to lie on an edge or at a vertex | it is imprinted |
 //! | it lies on whole edges of the faces, and those cover it | those edges bound the band, nothing is imprinted there |
 //! | it crosses an edge between two faces of its region | the edge is split there, the curve passes into the face beyond |
-//! | it crosses or touches the boundary, or lies on a part of an edge | [`BandError::TooWide`] with the chain edge and the edge it meets |
+//! | it crosses or touches the boundary, or lies on a part of an edge, or the boundary beyond an end of the chain comes to a chosen edge before it reaches the distance | [`BandError::TooWide`] with the chain edge and the edge it meets |
 //! | it reaches an edge between two faces on different surfaces | [`BandError::LeavesSurface`] with that edge |
 //! | two new curves of different chains cross | both are cut there, at a new point; the bands are united (6.) |
 //! | an end inside the faces of a new curve lies on a new curve of another chain away from its ends | that curve is cut there |
@@ -57,12 +58,15 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Contact, CurveIntersection, Foot, OffsetError};
 use pm_geometry::{Curve, CurveEval, JointKind, PCurve, PCurveEval, Surface};
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_parameters, floored_tolerance, larger_tolerance,
-    largest_tolerance, smaller_exact,
+    Box2, Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_parameters, compare_with_tolerance,
+    floored_tolerance, larger_tolerance, largest_tolerance, smaller_exact,
 };
 use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, LaneId, LaneRef, VertexId, World};
 
-use crate::extend::{Chosen, Corner, ExtendError, Growths, Lateral, Run, edge_curve, moved_end, ordered};
+use crate::extend::{
+    Chosen, Corner, ExtendError, Growths, Lateral, Run, at_vertex, edge_curve, foot_past, leaves_with_distance,
+    meets_neighbour, moved_end, ordered,
+};
 use crate::imprint::{EdgeSplit, ImprintEdge};
 use crate::prelude::*;
 
@@ -75,14 +79,15 @@ pub enum BandError {
     /// edges, at the edge given second, or touches or overlaps a curve of the band of another chain or meets one of
     /// its own chain away from a vertex they share, at the chain edge given second; or, without a
     /// second edge, the distance reaches a centre of curvature of the chain edge on the side of the band or an end of
-    /// the surface, what joins the chain at an end does not reach the distance, or the curve at the distance lies
-    /// outside the faces.
+    /// the surface, or the curve at the distance lies outside the faces. Also where the boundary beyond an end of the
+    /// chain does not reach the distance: with the edge at which it turns to the other side of the chain, the edge of
+    /// another chain it comes to, or the edge that joins the chain where it comes back to that.
     TooWide(EdgeId, Option<EdgeId>),
     /// The band would cross or reach this edge between two of the faces that lie on different surfaces: the distance
     /// across them is not measured.
     LeavesSurface(EdgeId),
-    /// The curve of this edge not chosen, which joins a chain at an end, ends before the band reaches the distance
-    /// on it: a curve whose data end and that has no definition beyond them.
+    /// The curve of this edge not chosen, which joins a chain at a reflex corner, ends before the band reaches the
+    /// distance on its continuation: a curve whose data end and that has no definition beyond them.
     EndNotFound(EdgeId),
     /// The curve at the distance from this chain edge does not reach the accuracy of its fit, or it could not be
     /// intersected with the edges of its faces.
@@ -454,6 +459,11 @@ fn planned(world: &World, faces: &[FaceId], edges: &[EdgeId], propagate: bool, w
     let mut curves: Vec<PlannedCurve> = Vec::new();
     let mut growths = Growths::default();
     let grows = |_: EdgeRef<'_>| false;
+    let taken: BTreeMap<LaneId, usize> = chains
+        .iter()
+        .enumerate()
+        .flat_map(|(k, chain)| chain.lanes.iter().map(move |lane| (lane.id(), k)))
+        .collect();
     for (of, chain) in chains.iter().enumerate() {
         let n = chain.lanes.len();
         let region = regions.of[&chain.lanes[0].face().id()];
@@ -481,52 +491,48 @@ fn planned(world: &World, faces: &[FaceId], edges: &[EdgeId], propagate: bool, w
                 .expect("a corner of a chain has a chain lane")
                 .run;
             let chain_edge = at_chain.lane.edge().id();
-            let corner = moved_end([&before, &after], picked, -width, &grows, &mut growths)
-                .map_err(|error| band_failure(chain_edge, error))?;
             let vertex = before.lane.end_vertex().map(|v| v.id());
-            let point = match &corner {
-                Corner::Kept => None,
-                Corner::Moved { exit, entry, point } => match picked {
-                    [Some(_), Some(_)] => {
-                        points.push(PlannedPoint::At {
-                            point: *point,
-                            on: None,
-                        });
-                        Some(points.len() - 1)
-                    }
-                    [Some(_), None] | [None, Some(_)] => {
-                        let (other, s, at) = match picked[0] {
-                            Some(_) => (&after, *entry, 0),
-                            None => (&before, *exit, 1),
-                        };
-                        let vertex = vertex.expect("a corner that moves has a vertex");
-                        match end_on(&regions, other, at, s, (chain_edge, of), region)? {
-                            EndOn::Vertex(v) => Some(keep(&mut points, v)),
-                            EndOn::Edge(edge, s) => {
-                                points.push(PlannedPoint::At {
-                                    point: *point,
-                                    on: Some((edge, s)),
-                                });
-                                Some(points.len() - 1)
-                            }
-                            EndOn::Beyond(curve, from_vertex) => {
-                                points.push(PlannedPoint::At {
-                                    point: *point,
-                                    on: None,
-                                });
-                                let index = points.len() - 1;
-                                let from = keep(&mut points, vertex);
-                                curves.push(PlannedCurve {
-                                    ends: Some(if from_vertex { [from, index] } else { [index, from] }),
-                                    ..*curve
-                                });
-                                Some(index)
-                            }
-                        }
-                    }
-                    [None, None] => unreachable!("a corner of a chain has a chain lane"),
-                },
-                Corner::Joined { point, by, .. } => {
+            let moved = moved_end([&before, &after], picked, -width, &grows, &mut growths);
+            let end = match picked {
+                [Some(chosen), None] => Some((chosen, 1)),
+                [None, Some(chosen)] => Some((chosen, 0)),
+                [Some(_), Some(_)] | [None, None] => None,
+            };
+            let (corner, on) = match end {
+                Some(end) => open_end(&regions, end, moved, (of, region), &taken)?,
+                None => (moved.map_err(|error| band_failure(chain_edge, error))?, None),
+            };
+            let point = match (&corner, on) {
+                (Corner::Kept, _) => None,
+                (Corner::Moved { point, .. }, None) => {
+                    points.push(PlannedPoint::At {
+                        point: *point,
+                        on: None,
+                    });
+                    Some(points.len() - 1)
+                }
+                (Corner::Moved { .. }, Some(EndOn::Vertex(v))) => Some(keep(&mut points, v)),
+                (Corner::Moved { point, .. }, Some(EndOn::Edge(edge, s))) => {
+                    points.push(PlannedPoint::At {
+                        point: *point,
+                        on: Some((edge, s)),
+                    });
+                    Some(points.len() - 1)
+                }
+                (Corner::Moved { point, .. }, Some(EndOn::Beyond(curve, from_vertex))) => {
+                    points.push(PlannedPoint::At {
+                        point: *point,
+                        on: None,
+                    });
+                    let index = points.len() - 1;
+                    let from = keep(&mut points, vertex.expect("a corner that moves has a vertex"));
+                    curves.push(PlannedCurve {
+                        ends: Some(if from_vertex { [from, index] } else { [index, from] }),
+                        ..*curve
+                    });
+                    Some(index)
+                }
+                (Corner::Joined { point, by, .. }, _) => {
                     let Lateral::Path { path, range, deviation } = by else {
                         unreachable!("no edge grows along itself at a band");
                     };
@@ -638,91 +644,227 @@ fn offset_failure(chain: EdgeId, error: OffsetError) -> BandError {
     }
 }
 
-/// Where the end of a band lies on the curve of an edge not chosen that joins the chain at an angle ([`end_on`]).
+/// Where the end of a band lies on the boundary of its region at an open end of its chain ([`open_end`]).
 ///
 /// # Cost
 /// The planned curve of an end beyond the vertex is boxed: one allocation per such end, the other ends a few words.
 enum EndOn {
-    /// At the vertex at the other end of the edge: the band reaches it.
+    /// At a vertex of the boundary.
     Vertex(VertexId),
-    /// On the edge itself, at this parameter: a convex corner of the region.
+    /// On this edge of the boundary, at this parameter.
     Edge(EdgeId, f64),
-    /// On the continuation of its curve beyond the vertex of the chain, a reflex corner: the planned curve from the
-    /// vertex of the chain to the end (its ends not yet set), and whether it runs from that vertex.
+    /// On the continuation of the curve of the edge that joins the chain beyond the vertex of the chain, a reflex
+    /// corner: the planned curve from the vertex of the chain to the end (its ends not yet set), and whether it runs
+    /// from that vertex.
     Beyond(Box<PlannedCurve>, bool),
 }
 
-/// Where the end of the band of the chain edge `chain` (the edge and the number of its chain) in `region` lies on the
-/// curve of the edge of `other`, a boundary lane of the region that joins the chain with its end `at` (0 its start, 1
-/// its end, in the direction of travel), where the table of new vertices put it at the parameter `s` of that curve
-/// ([`EndOn`]).
+/// Where a parameter of the curve of a boundary lane lies against the lane, followed from its near end, at the chain,
+/// to its far one ([`place_on`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// On the continuation of the curve beyond the near end.
+    Before,
+    /// At the near end.
+    Near,
+    /// Between the ends.
+    On,
+    /// At the far end.
+    Far,
+    /// On the continuation of the curve beyond the far end.
+    Past,
+}
+
+/// The place of the parameter `s` of the curve of `lane` against the lane, whose end `near` (0 its start, 1 its end, in
+/// the direction of travel) is the near one; an end within the resolution of parameters.
+fn place_on(lane: &Run<'_>, near: usize, s: f64) -> Place {
+    let (here, far) = (lane.at(near), lane.at(1 - near));
+    let rising = compare_exact(here, far, "the two ends of an edge as stored, apart") == Ordering::Less;
+    // Whether a parameter that is not within the resolution of another lies on the side of the far end of the edge.
+    let towards_far = |c: Comparison| matches!((c, rising), (Comparison::Greater, true) | (Comparison::Less, false));
+    match (compare_parameters(s, here), compare_parameters(s, far)) {
+        (Comparison::Within, _) => Place::Near,
+        (_, Comparison::Within) => Place::Far,
+        (from_here, _) if !towards_far(from_here) => Place::Before,
+        (_, from_far) if towards_far(from_far) => Place::Past,
+        _ => Place::On,
+    }
+}
+
+/// The vertex at the end `end` (0 the start, 1 the end, in the direction of travel) of a lane that follows another one
+/// on the boundary of a region or comes before one: such a lane has a vertex at both ends.
+fn vertex_of(lane: &Run<'_>, end: usize) -> VertexId {
+    let vertex = if end == 0 {
+        lane.lane.start_vertex()
+    } else {
+        lane.lane.end_vertex()
+    };
+    vertex
+        .expect("an edge with a vertex at one end has one at the other")
+        .id()
+}
+
+/// The corner at an open end of a chain, the end `end` of its last lane `chosen`, and for one that moves where its
+/// point lies on the boundary of the region ([`EndOn`]). `moved` is the corner that the table of new vertices gives
+/// for the edge that joins the chain there ([`moved_end`]), `of` the number of the chain in `region`, `taken` the lanes
+/// of every chain with its number.
+///
+/// # Algorithm
+/// 1. A corner on the edge that joins the chain, or on its continuation beyond the vertex of the chain (a reflex
+///    corner), is the end, and so is a square end.
+/// 2. Where that edge leaves the chain with the distance and ends nearer than it, the boundary of the region is
+///    followed from there, edge by edge, with the foot of the vertex reached on the chosen lane or its continuation
+///    ([`foot_past`]): the end is the point at the distance on the first edge that has one between its ends
+///    ([`meets_neighbour`]). Every edge followed starts nearer to the chain than the distance.
+/// 3. The band has the edges followed on its boundary. That the curve at the distance passes the boundary between its
+///    ends is checked with every other curve ([`checked`]): a point of a later edge, behind a place where the boundary
+///    is at the distance already, fails there.
 ///
 /// # Errors
-/// [`BandError::TooWide`] with the edge where the end lies at the vertex of the chain or beyond the other end of the
-/// edge (the band would run past it); [`BandError::EndNotFound`] where the curve of the edge has no curve in the
-/// parameter plane beyond the vertex.
+/// [`BandError::TooWide`] with the edge where the end lies at the vertex of the chain, where the boundary turns to the
+/// other side of the chain, or where it comes to a chosen edge of another chain, and with the edge that joins the chain
+/// where the boundary comes back to the chain itself; [`BandError::EndNotFound`] where the curve of the edge
+/// that joins the chain at a reflex corner has no curve in the parameter plane beyond the vertex;
+/// [`BandError::OffsetFailed`] where an edge followed reaches the distance and the point is not found;
+/// the failures of `moved`.
 ///
 /// # Cost
-/// O(1) on the edge; beyond it the curve of the continuation in the parameter plane.
-fn end_on(
+/// O(1) for a point on the edge that joins the chain; beyond it the curve of the continuation in the parameter plane;
+/// per edge followed two point problems of a few geodesics per step of Newton.
+fn open_end<'w>(
+    regions: &Regions<'_>,
+    (chosen, end): (&Chosen<'w>, usize),
+    moved: Result<Corner, ExtendError>,
+    (of, region): (usize, usize),
+    taken: &BTreeMap<LaneId, usize>,
+) -> Result<(Corner, Option<EndOn>), BandError> {
+    let chain_edge = chosen.run.lane.edge().id();
+    let too_wide = |lane: &Run<'_>| BandError::TooWide(chain_edge, Some(lane.lane.edge().id()));
+    let beside = |lane: LaneRef<'w>| {
+        Run::of(if end == 1 {
+            regions.next(lane)
+        } else {
+            regions.previous(lane)
+        })
+    };
+    // The boundary leaves the chain at its end `end`, and every lane on the way at the same end.
+    let near = 1 - end;
+    let corner = |place: f64, s: f64, point: Vec3| match end {
+        1 => Corner::Moved {
+            exit: place,
+            entry: s,
+            point,
+        },
+        _ => Corner::Moved {
+            exit: s,
+            entry: place,
+            point,
+        },
+    };
+    let mut lane = beside(chosen.run.lane);
+    let joins = lane.lane.edge().id();
+    match moved {
+        Ok(Corner::Moved { exit, entry, point }) => {
+            let s = if end == 1 { entry } else { exit };
+            let on = match place_on(&lane, near, s) {
+                Place::Near => return Err(too_wide(&lane)),
+                Place::On => Some(EndOn::Edge(joins, s)),
+                Place::Far => Some(EndOn::Vertex(vertex_of(&lane, end))),
+                Place::Before => Some(continued(regions, &lane, near, s, (chain_edge, of), region)?),
+                Place::Past => None,
+            };
+            if on.is_some() {
+                return Ok((Corner::Moved { exit, entry, point }, on));
+            }
+        }
+        Ok(other) => return Ok((other, None)),
+        // The curve of the edge does not reach the distance, or its data end before.
+        Err(ExtendError::SidesDoNotMeet(edge) | ExtendError::EdgeEnds(edge))
+            if edge == joins && leaves_with_distance(chosen, end, &lane, near) => {}
+        Err(error) => return Err(band_failure(chain_edge, error)),
+    }
+    let mut foot = at_vertex(chosen, end);
+    loop {
+        foot = foot_past(chosen, foot, &lane, near).map_err(|_| too_wide(&lane))?;
+        match compare_with_tolerance(foot.distance.abs(), chosen.signed.abs(), LINEAR_RESOLUTION) {
+            Comparison::Less => {}
+            Comparison::Within => {
+                let vertex = vertex_of(&lane, end);
+                let point = lane.lane.edge().curve().eval(lane.at(end));
+                return Ok((corner(foot.t, lane.at(end), point), Some(EndOn::Vertex(vertex))));
+            }
+            Comparison::Greater => return Err(BandError::OffsetFailed(chain_edge)),
+        }
+        lane = beside(lane.lane);
+        match taken.get(&lane.lane.id()) {
+            None => {}
+            Some(&back) if back == of => return Err(BandError::TooWide(chain_edge, Some(joins))),
+            Some(_) => return Err(too_wide(&lane)),
+        }
+        let (place, s, point) = match meets_neighbour(chosen, foot, &lane, near) {
+            Ok(found) => found,
+            // Neither the edge nor its curve beyond it reaches the distance.
+            Err(ExtendError::SidesDoNotMeet(_) | ExtendError::EdgeEnds(_)) => continue,
+            Err(error) => return Err(band_failure(chain_edge, error)),
+        };
+        let on = match place_on(&lane, near, s) {
+            Place::Near => EndOn::Vertex(vertex_of(&lane, near)),
+            Place::On => EndOn::Edge(lane.lane.edge().id(), s),
+            Place::Far => EndOn::Vertex(vertex_of(&lane, end)),
+            // The boundary comes back to the chain along the edge, or goes on nearer than the distance.
+            Place::Before | Place::Past => continue,
+        };
+        return Ok((corner(place, s, point), Some(on)));
+    }
+}
+
+/// The end of the band of the chain edge `chain` (the edge and the number of its chain) in `region` on the continuation
+/// of the curve of `other`, the boundary lane that joins the chain with its end `near`, at the parameter `s` beyond that
+/// end ([`EndOn::Beyond`]).
+///
+/// # Errors
+/// [`BandError::EndNotFound`] where the curve of the edge has no curve in the parameter plane beyond the vertex.
+///
+/// # Cost
+/// The curve of the continuation in the parameter plane.
+fn continued(
     regions: &Regions<'_>,
     other: &Run<'_>,
-    at: usize,
+    near: usize,
     s: f64,
     chain: (EdgeId, usize),
     region: usize,
 ) -> Result<EndOn, BandError> {
-    let (chain_edge, of) = chain;
     let edge = other.lane.edge();
-    let (here, far) = (other.at(at), other.at(1 - at));
-    let rising = compare_exact(here, far, "the two ends of an edge as stored, apart") == Ordering::Less;
-    // Whether a parameter that is not within the resolution of another lies on the side of the far end of the edge.
-    let towards_far = |c: Comparison| matches!((c, rising), (Comparison::Greater, true) | (Comparison::Less, false));
-    let too_wide = BandError::TooWide(chain_edge, Some(edge.id()));
-    match (compare_parameters(s, here), compare_parameters(s, far)) {
-        (Comparison::Within, _) => Err(too_wide),
-        (_, Comparison::Within) => {
-            let far_vertex = if at == 0 {
-                other.lane.end_vertex()
-            } else {
-                other.lane.start_vertex()
-            };
-            Ok(EndOn::Vertex(
-                far_vertex
-                    .expect("an edge with a vertex at one end has one at the other")
-                    .id(),
-            ))
-        }
-        (from_here, from_far) if towards_far(from_here) => match towards_far(from_far) {
-            true => Err(too_wide),
-            false => Ok(EndOn::Edge(edge.id(), s)),
-        },
-        _ => {
-            let surface = regions.surfaces[region];
-            let (lo, hi) = ordered(here, s);
-            let (pcurve, deviation) = edge
-                .curve()
-                .continued_pcurve(surface, other.lane.pcurve(), (lo, hi), here, edge.tolerance())
-                .map_err(|_| BandError::EndNotFound(edge.id()))?;
-            let from_vertex = compare_exact(here, s, "the vertex of the chain and the end, apart") == Ordering::Less;
-            Ok(EndOn::Beyond(
-                Box::new(PlannedCurve {
-                    chain: chain_edge,
-                    of,
-                    source: BandEdge::End(edge.id()),
-                    region,
-                    curve: edge.curve().clone(),
-                    range: (lo, hi),
-                    pcurve,
-                    tol: floored_tolerance(larger_tolerance(edge.tolerance(), deviation)),
-                    ends: None,
-                    on_edges: Vec::new(),
-                    cuts: Vec::new(),
-                }),
-                from_vertex,
-            ))
-        }
-    }
+    let here = other.at(near);
+    let (lo, hi) = ordered(here, s);
+    let (pcurve, deviation) = edge
+        .curve()
+        .continued_pcurve(
+            regions.surfaces[region],
+            other.lane.pcurve(),
+            (lo, hi),
+            here,
+            edge.tolerance(),
+        )
+        .map_err(|_| BandError::EndNotFound(edge.id()))?;
+    let from_vertex = compare_exact(here, s, "the vertex of the chain and the end, apart") == Ordering::Less;
+    Ok(EndOn::Beyond(
+        Box::new(PlannedCurve {
+            chain: chain.0,
+            of: chain.1,
+            source: BandEdge::End(edge.id()),
+            region,
+            curve: edge.curve().clone(),
+            range: (lo, hi),
+            pcurve,
+            tol: floored_tolerance(larger_tolerance(edge.tolerance(), deviation)),
+            ends: None,
+            on_edges: Vec::new(),
+            cuts: Vec::new(),
+        }),
+        from_vertex,
+    ))
 }
 
 /// The end of a curve that its point at the parameter `t` lies at: 0 its start, 1 its end, where that point lies

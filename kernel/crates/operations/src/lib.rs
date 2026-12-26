@@ -3017,8 +3017,9 @@ pub trait OperationsWorld {
     /// Its ends and corners follow the table by which [`OperationsWorld::extend_edges`] moves an edge, here into the
     /// face: a mitre where two chain edges meet at an angle, the curve of an edge not chosen where it joins the chain
     /// at an angle (on the edge itself at a convex corner, on its continuation at a reflex one), a square end where it
-    /// continues the chain smoothly. With `propagate` each chosen edge continues along the boundary of the faces
-    /// through every vertex where the next edge joins it tangentially.
+    /// continues the chain smoothly. An edge at a convex corner that ends nearer to the chain than the width bounds the
+    /// band whole, and the band ends on the first edge beyond it that reaches the width. With `propagate` each chosen
+    /// edge continues along the boundary of the faces through every vertex where the next edge joins it tangentially.
     ///
     /// # Returns
     /// The faces of the band, the edges of its chains, and what every new edge of its boundary comes from
@@ -3030,9 +3031,11 @@ pub trait OperationsWorld {
     /// # Errors
     /// [`BandError::EdgeNotOnFaces`] for a chosen edge that bounds none of the faces or two; [`BandError::TooWide`]
     /// where the band reaches the rest of the boundary of its faces otherwise than along whole edges, another band, a
-    /// centre of curvature of a chain edge or an end of the surface; [`BandError::LeavesSurface`] where it reaches an
-    /// edge between two of the faces on different surfaces; [`BandError::EndNotFound`] where the curve of an edge not
-    /// chosen ends before the band does on it; [`BandError::OffsetFailed`] where an offset does not reach the accuracy
+    /// centre of curvature of a chain edge or an end of the surface, or where the boundary beyond an end of a chain
+    /// comes to a chosen edge or to the other side of the chain before it reaches the width;
+    /// [`BandError::LeavesSurface`] where it reaches an edge between two of the faces on different surfaces;
+    /// [`BandError::EndNotFound`] where the curve of an edge not chosen that joins a chain at a reflex corner ends
+    /// before the band does on its continuation; [`BandError::OffsetFailed`] where an offset does not reach the accuracy
     /// of its fit. The world is unchanged by an error.
     ///
     /// # Cost

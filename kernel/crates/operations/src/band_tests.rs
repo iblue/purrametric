@@ -3,7 +3,8 @@
 //! continuation, a square end, a closed chain and a ring edge), each relation of the band to the rest of the faces
 //! (apart, on whole edges, crossing, an edge between two faces of one surface crossed, an edge to a face on another
 //! surface reached, a hole inside the band), the union of the bands of two chains (passing each other, crossing, a
-//! ring offset through a mitre, coinciding), the exact offset of a circle, and the failures; then the
+//! ring offset through a mitre, coinciding), the exact offset of a circle, the boundary followed beyond an edge shorter
+//! than the band is wide (over one and several edges, to a vertex, back to a chain), and the failures; then the
 //! band moved as a lip or a groove moves it against the extrusion of the band and a boolean, at each vertex of the
 //! table of the skin (a closed band, an end on the boundary of the rim, an end inside it at a vertex of four faces), a
 //! round between the rim and the wall built again on the moved band, a band across a cylinder, and a step that runs
@@ -788,4 +789,180 @@ fn a_band_across_a_cylinder_ends_on_the_arcs_beside_its_ruling_and_lifts_by_the_
         "{after} against {}",
         before + 61.5
     );
+}
+
+/// The polygon with the corners `corners` as a sheet, its face and its edge from the corner `k` to the one after it.
+fn polygon_sheet(world: &mut World, corners: &[(f64, f64)], k: usize) -> (BodyId, FaceId, EdgeId) {
+    let body = sheet(world, &[polygon(corners)]);
+    let face = only_face(world, body);
+    let at = |(x, y): (f64, f64)| Vec3::new(x, y, 0.0);
+    let edge = edge_between(world, body, at(corners[k]), at(corners[(k + 1) % corners.len()]));
+    (body, face, edge)
+}
+
+#[test]
+fn a_band_wider_than_the_edge_that_joins_its_chain_ends_on_the_edge_beyond_it() {
+    // A square of 10 whose corner at (10, 0) is cut: from the end (9, 0) of the chain, the edge y = 0, the boundary
+    // rises by 0.4 to (9.8, 0.4) and then goes straight up to (9.8, 10). The band of width 1 passes the short edge and
+    // ends on the long one at (9.8, 1); at its start on x = 0. Its area is that of the trapezium up to y = 0.4, with
+    // the sides 9 and 9.8, and of the strip of 9.8 × 0.6 above it.
+    let mut world = World::new();
+    let (body, face, chain) = polygon_sheet(
+        &mut world,
+        &[(0.0, 0.0), (9.0, 0.0), (9.8, 0.4), (9.8, 10.0), (0.0, 10.0)],
+        0,
+    );
+    let band = world.split_band(&[face], &[chain], false, 1.0).expect("the band");
+    assert!((band_area(&world, &band) - (9.4 * 0.4 + 9.8 * 0.6)).abs() < 1e-9);
+    assert_eq!(band.sources.len(), 1, "the offset only");
+    assert!(has_vertex(&world, body, Vec3::new(9.8, 1.0, 0.0)));
+    assert!(has_vertex(&world, body, Vec3::new(0.0, 1.0, 0.0)));
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    // Nothing else is split: the band with five edges and one between, the rest with four.
+    assert_eq!(world.body(body).edges().count(), 8);
+}
+
+#[test]
+fn a_band_follows_the_boundary_at_the_start_of_its_chain_over_several_edges_and_past_a_dent() {
+    // The chain is y = 0 from (1, 0). Followed from its start, the boundary rises to (0.6, 0.6), falls to (0.4, 0.3),
+    // rises to (0, 0.8) and goes up x = 0 from there: its corners stay below the width 1, which it reaches on x = 0.
+    let mut world = World::new();
+    let (body, face, chain) = polygon_sheet(
+        &mut world,
+        &[
+            (1.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (0.0, 10.0),
+            (0.0, 0.8),
+            (0.4, 0.3),
+            (0.6, 0.6),
+        ],
+        0,
+    );
+    let band = world.split_band(&[face], &[chain], false, 1.0).expect("the band");
+    // The rectangle of 10 × 1 without the corner under the boundary: the polygon (0, 0), (1, 0), (0.6, 0.6), (0.4,
+    // 0.3), (0, 0.8), whose doubled area is 0.6 + (0.18 − 0.24) + 0.32.
+    assert!(
+        (band_area(&world, &band) - (10.0 - 0.43)).abs() < 1e-9,
+        "{}",
+        band_area(&world, &band)
+    );
+    assert!(has_vertex(&world, body, Vec3::new(0.0, 1.0, 0.0)));
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+}
+
+#[test]
+fn a_band_that_reaches_its_width_at_a_vertex_beyond_the_short_edge_ends_there() {
+    // From (9, 0) up to (9.5, 0.5) and on to (9.8, 1): the second edge ends at the width.
+    let mut world = World::new();
+    let (body, face, chain) = polygon_sheet(
+        &mut world,
+        &[(0.0, 0.0), (9.0, 0.0), (9.5, 0.5), (9.8, 1.0), (9.8, 10.0), (0.0, 10.0)],
+        0,
+    );
+    let vertices = world.body(body).vertices().count();
+    let band = world.split_band(&[face], &[chain], false, 1.0).expect("the band");
+    assert!((band_area(&world, &band) - (9.25 * 0.5 + 9.65 * 0.5)).abs() < 1e-9);
+    assert_eq!(
+        world.body(body).vertices().count(),
+        vertices + 1,
+        "only the one on x = 0 is new"
+    );
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+}
+
+#[test]
+fn a_band_passes_a_short_arc_that_never_reaches_its_width() {
+    // The corner of the square at (10, 0) replaced by an arc about (9.6, 0) of radius 0.4 from (9.2, 0), over the
+    // boundary: the arc leaves the chain at a right angle and its circle stays below the width 1. The band ends on
+    // x = 10 beyond it, and its area is that of the strip less the half disc.
+    let mut world = World::new();
+    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let circle = Circle::new(Frame::new(p(9.6, 0.0), Vec3::Z, Vec3::X).expect("not parallel"), 0.4);
+    let arc = ProfileSegment {
+        curve: Curve::Circle(circle),
+        t0: 0.0,
+        t1: PI,
+        direction: Direction::Against,
+        name: entity(2),
+    };
+    let corners = vec![p(0.0, 0.0), p(9.2, 0.0), p(10.0, 0.0), p(10.0, 10.0), p(0.0, 10.0)];
+    let segments = vec![
+        segment(corners[0], corners[1], 1),
+        arc,
+        segment(corners[2], corners[3], 3),
+        segment(corners[3], corners[4], 4),
+        segment(corners[4], corners[0], 5),
+    ];
+    let body = sheet(&mut world, &[ProfileLoop { segments, corners }]);
+    let face = only_face(&world, body);
+    let chain = edge_between(&world, body, Vec3::ZERO, Vec3::new(9.2, 0.0, 0.0));
+    let band = world.split_band(&[face], &[chain], false, 1.0).expect("the band");
+    assert!((band_area(&world, &band) - (10.0 - PI * 0.4 * 0.4 / 2.0)).abs() < 1e-9);
+    assert!(has_vertex(&world, body, Vec3::new(10.0, 1.0, 0.0)));
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+}
+
+#[test]
+fn a_band_whose_boundary_comes_back_to_the_chain_below_its_width_is_too_wide() {
+    // A strip of 10 × 2 with the width 3 along its long edge: the boundary beyond both ends stays at the distance 2 at
+    // most and comes back to the chain.
+    let mut world = World::new();
+    let (body, face, chain) = polygon_sheet(&mut world, &[(0.0, 0.0), (10.0, 0.0), (10.0, 2.0), (0.0, 2.0)], 0);
+    let edges = world.body(body).edges().count();
+    let failure = world.split_band(&[face], &[chain], false, 3.0).expect_err("too wide");
+    let beside = [((10.0, 0.0), (10.0, 2.0)), ((0.0, 0.0), (0.0, 2.0))]
+        .map(|(a, b)| edge_between(&world, body, Vec3::new(a.0, a.1, 0.0), Vec3::new(b.0, b.1, 0.0)));
+    assert!(
+        matches!(failure, BandError::TooWide(a, Some(b)) if a == chain && beside.contains(&b)),
+        "{failure:?}"
+    );
+    assert_eq!(world.body(body).edges().count(), edges);
+}
+
+#[test]
+fn a_band_that_would_end_on_a_chosen_edge_of_another_chain_is_too_wide() {
+    // The cut corner again, with the long edge beyond the short one chosen as well: the band of the first chain comes
+    // to it below its width.
+    let mut world = World::new();
+    let (body, face, chain) = polygon_sheet(
+        &mut world,
+        &[(0.0, 0.0), (9.0, 0.0), (9.8, 0.4), (9.8, 10.0), (0.0, 10.0)],
+        0,
+    );
+    let other = edge_between(&world, body, Vec3::new(9.8, 0.4, 0.0), Vec3::new(9.8, 10.0, 0.0));
+    let failure = world
+        .split_band(&[face], &[chain, other], false, 1.0)
+        .expect_err("too wide");
+    assert!(
+        matches!(failure, BandError::TooWide(a, Some(b)) if [(chain, other), (other, chain)].contains(&(a, b))),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn a_band_ends_where_the_boundary_first_reaches_its_width() {
+    // Beyond the short edge the boundary rises over the width and comes down below it again before it goes up for good:
+    // the end is the first point at the distance, on the way up. What lies below the width further on is more than the
+    // width away from the end of the chain.
+    let mut world = World::new();
+    let (body, face, chain) = polygon_sheet(
+        &mut world,
+        &[
+            (0.0, 0.0),
+            (8.0, 0.0),
+            (8.4, 0.4),
+            (8.4, 1.5),
+            (9.0, 1.5),
+            (9.0, 0.5),
+            (10.0, 0.5),
+            (10.0, 10.0),
+            (0.0, 10.0),
+        ],
+        0,
+    );
+    let band = world.split_band(&[face], &[chain], false, 1.0).expect("the band");
+    assert!((band_area(&world, &band) - (8.2 * 0.4 + 8.4 * 0.6)).abs() < 1e-9);
+    assert!(has_vertex(&world, body, Vec3::new(8.4, 1.0, 0.0)));
 }
