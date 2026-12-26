@@ -15,9 +15,10 @@ use pm_numerics::Vec3;
 
 use crate::analysis::analyze_stored;
 use crate::constraint::Constraint;
-use crate::derivation::{Derivation, DerivationKind};
+use crate::derivation::{Derivation, DerivationKind, OffsetSource};
 use crate::entity::{EntityGeometry, TurnCopy};
 use crate::error::SketchError;
+use crate::id::DerivationId;
 use crate::pattern::{PatternExpressions, PatternLayout, Steps};
 use crate::place::{FacesMemory, KeptPlaces, KeptTurns, PointPlace};
 use crate::sketch::{Sketch, SketchSpace};
@@ -100,8 +101,11 @@ pub struct ContentDerivation {
     pub name: Name,
     /// What it does with its sources.
     pub kind: DerivationKind,
-    /// The objects outside the sketch: at least one, none for the boundary and for a held derivation.
+    /// The objects outside the sketch: at least one, none for the boundary, for a held derivation and for one of
+    /// entities of the sketch.
     pub sources: Vec<Reference>,
+    /// The entities of the sketch it offsets instead ([`crate::Derivation::own`]); none for every other one.
+    pub own: Vec<OffsetSource<Name>>,
     /// Whether its entities are construction geometry.
     pub construction: bool,
     /// Whether it is held ([`crate::Derivation::held`]): it keeps what the points and entities of the content name it
@@ -170,6 +174,7 @@ impl Sketch {
                     name: d.name.clone(),
                     kind: d.kind,
                     sources: d.sources.clone(),
+                    own: d.own.iter().map(|s| s.map(|&e| self.entity(e).name.clone())).collect(),
                     construction: d.construction,
                     held: d.held,
                 })
@@ -300,6 +305,7 @@ impl Sketch {
     pub fn from_content_unanalysed(name: Name, frame: Frame, content: SketchContent) -> Result<Sketch, SketchError> {
         let mut sketch = Sketch::in_space(name, frame, content.space);
         sketch.restore_counters(content.counters, content.next_piece);
+        let mut offsets: Vec<(DerivationId, Vec<OffsetSource<Name>>)> = Vec::new();
         for derivation in content.derivations {
             let boundary = derivation.kind == DerivationKind::Boundary;
             assert!(
@@ -308,18 +314,30 @@ impl Sketch {
             );
             assert_eq!(
                 derivation.sources.is_empty(),
-                boundary || derivation.held,
-                "a derivation has at least one source, the boundary and a held derivation none"
+                boundary || derivation.held || !derivation.own.is_empty(),
+                "a derivation has at least one source, the boundary, a held derivation and one of entities of the \
+                 sketch none outside"
+            );
+            assert!(
+                derivation.own.is_empty()
+                    || (!derivation.held
+                        && content.space == SketchSpace::Planar
+                        && matches!(derivation.kind, DerivationKind::Offset { .. })),
+                "only an offset in a planar sketch takes entities of the sketch, and a held one takes none"
             );
             let id = sketch.insert_derivation(Derivation {
                 name: derivation.name,
                 kind: derivation.kind,
                 sources: derivation.sources,
+                own: Vec::new(),
                 construction: derivation.construction,
                 held: derivation.held,
             });
             if boundary {
                 sketch.set_boundary(id);
+            }
+            if !derivation.own.is_empty() {
+                offsets.push((id, derivation.own));
             }
         }
         assert_eq!(
@@ -387,6 +405,10 @@ impl Sketch {
                 sketch.set_entity_derivations(id, derivations, entity.construction);
             }
         }
+        for (id, own) in offsets {
+            sketch.restore_offset(id, own)?;
+        }
+        sketch.offsets_in_order()?;
         sketch.restore_copies(copied_points, copied_entities)?;
         sketch.restore_patterns(content.patterns, repeated_points, repeated_entities)?;
         let mut constraints = Vec::with_capacity(content.constraints.len());

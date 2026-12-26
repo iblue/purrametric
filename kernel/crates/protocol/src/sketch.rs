@@ -263,8 +263,9 @@ pub enum SketchOp {
     /// Take geometry from outside the sketch into it: faces (their edges), edges and vertices of the model before the
     /// sketch, entities and points of earlier sketches; while the part is edited in the context of an assembly also
     /// faces, edges and vertices of another component, by the names the sketch knows them by
-    /// ([`crate::part::RequestBody::SketchSurroundings`]). All sources are of one part. Creates the derivation, then
-    /// its entities, then its points.
+    /// ([`crate::part::RequestBody::SketchSurroundings`]). All sources are of one part. An offset takes entities of the
+    /// sketch itself as well, then all of them: it follows them as they are dragged and dimensioned. Creates the
+    /// derivation, then its entities, then its points.
     Derive {
         /// What the derivation does with its sources.
         kind: DerivationKindSpec,

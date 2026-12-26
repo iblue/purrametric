@@ -147,6 +147,8 @@ The side of an open chain used to be the left of its first curve in every case, 
 
 A normal per lane of the faces taken, and per curve of an open chain a projection of its middle and its length.
 
+The offset of what is drawn in the sketch itself, and the kinds, joints and refusals of every offset: [sketch-offset.md](sketch-offset.md).
+
 ### Pierce points
 
 The place where a curve pierces the plane anywhere along its length is given by the derivation `Intersection` (command Intersection Points) for every kind of curve: it puts one fixed point per piercing into the sketch, which then becomes coincident like any point. In one step, for one point, the relation Pierce does it.

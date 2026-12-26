@@ -80,6 +80,7 @@ impl Sketch {
             self.insert_constraint(Constraint::Geometric(equal));
         }
         self.replace_in_patterns(id, &[own]);
+        self.replace_in_offsets(id, &[own]);
         self.repeat_instead(id, own);
         self.remove_entity_only(id);
         let pattern = self.patterns_arena_mut().get_mut(instance.pattern);

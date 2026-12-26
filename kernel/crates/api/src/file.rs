@@ -57,8 +57,8 @@ use pm_protocol::sketch::ConstraintSpec;
 use pm_sketch::{
     ArcEntity, CircleEntity, ConicEntity, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces,
     ContentPoint, ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry,
-    FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity, KeptTurns, LineEntity, OffsetSides, PointEntity,
-    PointPlace, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy,
+    FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity, KeptTurns, LineEntity, OffsetSides, OffsetSource,
+    PointEntity, PointPlace, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy,
 };
 use pm_subd::{
     Cage, CageContent, EdgeContent, FaceContent, MatchContinuity, Sharpness, Symmetry, SymmetryKind, VertexContent,
@@ -782,11 +782,24 @@ struct DerivationFile {
     name: NameIndex,
     kind: DerivationKindFile,
     sources: Vec<ReferenceFile>,
+    /// The entities of the sketch an offset takes instead of objects outside. Absent in files written before an offset
+    /// could, and not written where there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    own: Vec<OffsetSourceFile>,
     construction: bool,
     /// Whether it is held: it has no sources and keeps what it yields. Absent in files written before derivations were
     /// held, and not written where it is not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     held: bool,
+}
+
+/// An entity of the sketch that an offset takes.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct OffsetSourceFile {
+    entity: NameIndex,
+    /// Whether a positive distance moves it to the left of its direction.
+    is_left: bool,
 }
 
 /// What a derivation does.
@@ -1821,6 +1834,14 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     DerivationKind::Boundary => DerivationKindFile::Boundary,
                 },
                 sources: d.sources.iter().map(|r| reference_file(r, table)).collect(),
+                own: d
+                    .own
+                    .iter()
+                    .map(|s| OffsetSourceFile {
+                        entity: table.name(&s.entity),
+                        is_left: s.is_left,
+                    })
+                    .collect(),
                 construction: d.construction,
                 held: d.held,
             })
@@ -2780,10 +2801,18 @@ impl<'f> NameReader<'f> {
             .iter()
             .map(|d| {
                 let boundary = matches!(d.kind, DerivationKindFile::Boundary);
-                if d.sources.is_empty() != (boundary || d.held) || (boundary && d.held) {
+                let takes = usize::from(!d.sources.is_empty()) + usize::from(!d.own.is_empty());
+                if takes != usize::from(!boundary && !d.held) || (boundary && d.held) {
                     return Err(Refusal::BadRequest(
-                        "a derivation without sources, a boundary or a held derivation with sources, or a held boundary"
+                        "a derivation without sources or with some outside and some of its sketch, a boundary or a \
+                         held derivation with sources, or a held boundary"
                             .to_string(),
+                    ));
+                }
+                let is_offset = matches!(d.kind, DerivationKindFile::Offset { .. });
+                if !d.own.is_empty() && !(is_offset && space == SketchSpace::Planar) {
+                    return Err(Refusal::BadRequest(
+                        "a derivation of entities of its sketch that is no offset in a plane".to_string(),
                     ));
                 }
                 let kind = match d.kind {
@@ -2808,6 +2837,16 @@ impl<'f> NameReader<'f> {
                     name: self.at(d.name)?,
                     kind,
                     sources: d.sources.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
+                    own: d
+                        .own
+                        .iter()
+                        .map(|s| {
+                            Ok(OffsetSource {
+                                entity: self.at(s.entity)?,
+                                is_left: s.is_left,
+                            })
+                        })
+                        .collect::<Result<_, Refusal>>()?,
                     construction: d.construction,
                     held: d.held,
                 })

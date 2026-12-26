@@ -1,6 +1,6 @@
 // The operations on a selection of the open sketch besides its constraints: deleting what can be deleted, showing the
-// handles of splines, raising the degree of splines and converting them, and taking objects of the model before the
-// sketch into it (Convert Entities, Offset Entities, Intersection).
+// handles of splines, raising the degree of splines and converting them, taking objects of the model before the sketch
+// into it (Convert Entities, Offset Entities, Intersection), and offsetting what is drawn in it.
 import type { DerivationKindSpec, NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
@@ -148,6 +148,25 @@ export function derivationSources(
         return false;
     }
   });
+}
+
+/**
+ * What an offset takes among the selection: the curves of the sketch, which it then follows as they are drawn on, or
+ * the objects outside it. None where the selection holds both, as one offset is of the one or of the other.
+ *
+ * # Cost
+ * O(selection).
+ */
+export function offsetSources(selection: readonly NameId[], lookup: SketchLookup): readonly NameId[] {
+  const outside = derivationSources(selection, lookup, 'offset');
+  const own = selection.filter((name) => {
+    const type = lookup.entity(name)?.geometry.type;
+    return type !== undefined && type !== 'point' && type !== 'text' && type !== 'fixedPlane';
+  });
+  if (own.length > 0) {
+    return outside.length > 0 ? [] : own;
+  }
+  return outside;
 }
 
 /**

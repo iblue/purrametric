@@ -8,7 +8,7 @@
 //! straight along the tangent there; around a closed one it goes on around.
 //!
 //! **Its change** with a point of the path. The curve moves by δC(u) at its parameter u, with the rate δC′(u)
-//! ([`PathChange`]). The way to the parameter u grows by g = ∫ T · δC′, T the unit tangent. The way to the instance is
+//! ([`CurveChange`]). The way to the parameter u grows by g = ∫ T · δC′, T the unit tangent. The way to the instance is
 //! given, a length or a share of the whole one, so its parameter moves by δu = (δs − g) / |C′|, and its place by
 //! δC + C′ δu.
 //!
@@ -19,24 +19,21 @@
 use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
-use pm_geometry::{
-    ChainCarriage, ChainPiece, Curve, CurveChain, CurveEval, InterpolationChange, KnotVector, MAX_NURBS_DEGREE,
-    NodeRule, PointChange, moved_nodes,
-};
+use pm_geometry::{ChainCarriage, ChainPiece, CurveChain, CurveEval, MAX_NURBS_DEGREE, PointChange};
 use pm_numerics::{
     MODEL_SPACING, Mat3, PolynomialPlaces, Quadrature, QuadratureTarget, Transform, Vec3, compare_exact, equal_exact,
-    sin_cos,
 };
 
-use crate::curve::{Degenerate, PlacedCurve, placed_curve, spline_nodes};
-use crate::entity::{ArcEntity, EntityGeometry, HANDLE_REACH};
+use crate::curve::{Degenerate, PlacedCurve, placed_curve};
+use crate::curve_change::{ArcChange, CurveChange, LaidCurve};
+use crate::entity::EntityGeometry;
 
 use crate::id::PatternId;
 
 use super::Steps;
-use super::motion::{Axis, Derivative, Lead, Moved};
+use super::motion::{Derivative, Moved};
 
 /// How far along the path an instance lies.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,11 +49,7 @@ pub(crate) enum Reach {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Along<K> {
     /// The curve.
-    pub path: Arc<EntityGeometry<K>>,
-    /// The places of the fit points, of a closed spline with the first repeated, that the nodes of a spline through
-    /// points belong to which has its own: they go with the points ([`pm_geometry::moved_nodes`]). None for every other
-    /// curve.
-    pub laid: Option<Arc<Vec<Vec3>>>,
+    pub path: LaidCurve<K>,
     /// How far along it.
     pub reach: Reach,
     /// From the end of the curve towards its start.
@@ -74,29 +67,11 @@ impl<K: Copy> Along<K> {
     /// The same motion with every point named by `f`.
     pub fn map<Q>(&self, f: impl Fn(K) -> Q) -> Along<Q> {
         Along {
-            path: Arc::new(self.path.map(|&k| f(k))),
-            laid: self.laid.clone(),
+            path: self.path.map(f),
             reach: self.reach,
             reverse: self.reverse,
             turned: self.turned,
         }
-    }
-
-    /// The curve with its points where they lie `at`, the nodes of its own gone along.
-    fn lying(&self, at: impl Fn(K) -> Vec3) -> EntityGeometry<Vec3> {
-        let mut path = self.path.map(|&k| at(k));
-        if let (EntityGeometry::InterpolatingSpline(spline), Some(laid)) = (&mut path, &self.laid) {
-            let there: Vec<Vec3> = spline.chain().copied().collect();
-            let stays = equal_exact(
-                &there,
-                &**laid,
-                "places against those the nodes belong to: where none moved, the nodes stay to the last digit",
-            );
-            if let (false, Some(nodes)) = (stays, &spline.nodes) {
-                spline.nodes = Some(moved_nodes(nodes, laid, &there));
-            }
-        }
-        path
     }
 
     /// The motion where its points lie `at`; none where they give no curve or one without a length.
@@ -104,7 +79,7 @@ impl<K: Copy> Along<K> {
     /// # Cost
     /// That of [`PlacedPath::new`] and [`PlacedPath::motion`].
     pub fn motion(&self, at: impl Fn(K) -> Vec3) -> Option<Transform> {
-        PlacedPath::new(&self.lying(at), self.reverse, self.turned)
+        PlacedPath::new(&self.path.lying(at), self.reverse, self.turned)
             .ok()?
             .motion(self.reach)
     }
@@ -127,7 +102,7 @@ impl<K: Copy> Along<K> {
 
     /// The path of `pattern` in `placed`, laid anew where it lies elsewhere there than with its points `at`.
     fn kept<'a>(&self, pattern: PatternId, at: impl Fn(K) -> Vec3, placed: &'a mut PlacedPaths) -> &'a mut KeptPath {
-        let geometry = self.lying(at);
+        let geometry = self.path.lying(at);
         let lies_there = |kept: &KeptPath| {
             equal_exact(
                 &kept.geometry,
@@ -232,7 +207,7 @@ struct KeptInstance {
 
 /// How a path changes with its points, as far as that is the same for all its instances.
 struct PathLead {
-    change: PathChange,
+    change: CurveChange,
     /// What the whole way adds with each point, signed along the parameter as that to an instance is.
     whole: Vec<Swept>,
     /// The tangent where the pattern begins, and how the curve changes there with each point.
@@ -380,7 +355,7 @@ impl PlacedPath {
 
     /// How the path changes with the points of `geometry`, through which it is laid; none where the curve has no tangent.
     fn lead(&self, geometry: &EntityGeometry<Vec3>) -> Option<PathLead> {
-        let change = PathChange::of(geometry, &self.curve)?;
+        let change = CurveChange::of(geometry, &self.curve)?;
         let (base, end) = self.ends();
         Some(PathLead {
             whole: self.swept(&change, base, end)?,
@@ -456,17 +431,18 @@ impl PlacedPath {
 
     /// What the way along the curve from its parameter `from` to `to`, which may lie before it, adds with each point of
     /// `change`; none where the curve has no tangent.
-    fn swept(&self, change: &PathChange, from: f64, to: f64) -> Option<Vec<Swept>> {
+    fn swept(&self, change: &CurveChange, from: f64, to: f64) -> Option<Vec<Swept>> {
         let forwards = compare_exact(from, to, "two parameters of one curve, in either order") != Ordering::Greater;
         let (lo, hi) = if forwards { (from, to) } else { (to, from) };
         let mut swept = match change {
-            PathChange::Arc(arc) => self.swept_around(arc, lo, hi),
-            PathChange::Controls { knots, .. } if knots.degree() > CUBIC => {
+            CurveChange::Arc(arc) => self.swept_around(arc, lo, hi),
+            CurveChange::Controls { knots, .. } if knots.degree() > CUBIC => {
                 self.swept_through(&*RATE_PLACES, change, lo, hi)
             }
-            PathChange::Line { .. } | PathChange::Through(_) | PathChange::Controls { .. } | PathChange::Fixed => {
+            CurveChange::Line { .. } | CurveChange::Through(_) | CurveChange::Controls { .. } | CurveChange::Fixed => {
                 self.swept_through(&*CUBIC_PLACES, change, lo, hi)
             }
+            CurveChange::Conic(_) | CurveChange::Ellipse(_) => unreachable!("no pattern goes along a conic"),
         }?;
         if !forwards {
             for swept in &mut swept {
@@ -510,7 +486,7 @@ impl PlacedPath {
     fn swept_through<const N: usize>(
         &self,
         places: &PolynomialPlaces<N>,
-        change: &PathChange,
+        change: &CurveChange,
         lo: f64,
         hi: f64,
     ) -> Option<Vec<Swept>> {
@@ -611,187 +587,17 @@ static RATE_PLACES: LazyLock<PolynomialPlaces<MAX_NURBS_DEGREE>> = LazyLock::new
 /// enough from a millimetre to the target of a solve. A smaller share would cost more places and save no step.
 const CHANGE_SHARE: f64 = 1e-6;
 
-/// How the curve of an entity changes with its points, in their order ([`EntityGeometry::points`]).
-enum PathChange {
-    /// A line of this length, by the length along it.
-    Line { length: f64 },
-    /// An arc, by its angle from its start.
-    Arc(Box<ArcChange>),
-    /// A spline through points.
-    Through(Box<InterpolationChange>),
-    /// A spline by so many control points, linear in them.
-    Controls { knots: KnotVector, count: usize },
-    /// A curve of the model, which follows from no point.
-    Fixed,
-}
-
-impl PathChange {
-    /// The changes of the curve `placed` of `geometry`; none for a kind of entity no pattern goes along.
-    fn of(geometry: &EntityGeometry<Vec3>, placed: &PlacedCurve) -> Option<PathChange> {
-        match geometry {
-            EntityGeometry::Line(line) => Some(PathChange::Line {
-                length: line.start.dist(line.end),
-            }),
-            EntityGeometry::Arc(arc) => Some(PathChange::Arc(Box::new(ArcChange::of(arc, placed.t1)?))),
-            EntityGeometry::InterpolatingSpline(spline) => {
-                let rule = match spline.nodes {
-                    None => NodeRule::Centripetal,
-                    Some(_) => NodeRule::Along,
-                };
-                let nodes = spline_nodes(spline).ok()?;
-                let ends = spline.derivatives();
-                let change = InterpolationChange::new(&nodes, &spline.points, ends, rule, HANDLE_REACH);
-                Some(PathChange::Through(Box::new(change)))
-            }
-            EntityGeometry::ControlPointSpline(spline) => Some(PathChange::Controls {
-                knots: spline.knot_vector().ok()?,
-                count: spline.points.len(),
-            }),
-            EntityGeometry::FixedCurve(_) => Some(PathChange::Fixed),
-            EntityGeometry::Point(_)
-            | EntityGeometry::Circle(_)
-            | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::Conic(_)
-            | EntityGeometry::Text(_)
-            | EntityGeometry::FixedPlane(_) => None,
-        }
-    }
-
-    /// How many points the curve follows from.
-    fn count(&self) -> usize {
-        match self {
-            PathChange::Line { .. } => 2,
-            PathChange::Arc(_) => ARC_POINTS,
-            PathChange::Through(change) => change.count(),
-            PathChange::Controls { count, .. } => *count,
-            PathChange::Fixed => 0,
-        }
-    }
-
-    /// The parameters that divide the range from `lo` to `hi` of `placed` into spans over which the curve is smooth and
-    /// which the places of a quadrature do not miss a turn of ([`CurveEval::speed_spans`]).
-    fn spans(&self, placed: &PlacedCurve, lo: f64, hi: f64) -> Vec<f64> {
-        match self {
-            PathChange::Line { .. } | PathChange::Arc(_) | PathChange::Fixed => vec![lo, hi],
-            PathChange::Through(_) | PathChange::Controls { .. } => match &placed.curve {
-                Curve::Nurbs(curve) => curve.speed_spans(lo, hi),
-                _ => unreachable!("the curve of a spline is a NURBS"),
-            },
-        }
-    }
-
-    /// The changes of the curve at its parameter `t` with each of its points.
-    fn at(&self, t: f64) -> Vec<PointChange> {
-        let alike = |place: f64, rate: f64| PointChange {
-            place: Mat3::IDENTITY * place,
-            rate: Mat3::IDENTITY * rate,
-        };
-        match self {
-            PathChange::Line { length } => {
-                let share = t / length;
-                vec![alike(1.0 - share, -1.0 / length), alike(share, 1.0 / length)]
-            }
-            PathChange::Arc(arc) => arc.at(t).to_vec(),
-            PathChange::Through(change) => change.at(t),
-            PathChange::Controls { knots, count } => {
-                let basis = knots.basis(t, 1);
-                let mut changes = vec![alike(0.0, 0.0); *count];
-                for r in 0..=knots.degree() {
-                    let index = (basis.first() + r as isize).rem_euclid(*count as isize) as usize;
-                    let more = alike(basis.at(0, r), basis.at(1, r));
-                    changes[index].place = changes[index].place + more.place;
-                    changes[index].rate = changes[index].rate + more.rate;
-                }
-                changes
-            }
-            PathChange::Fixed => Vec::new(),
-        }
-    }
-}
-
-/// The points of an arc: its centre, its start, its middle and its end, in the order of [`EntityGeometry::points`].
-const ARC_POINTS: usize = 4;
-
-/// How an arc changes with its points: by its angle θ from the start, C = c + cos θ q + sin θ (n × q), with q the way
-/// from the centre c to the start and n the unit normal of the plane through start, middle and end. A place is followed
-/// at the same share of the opening.
-struct ArcChange {
-    /// q and n × q.
-    x: Vec3,
-    y: Vec3,
-    opening: f64,
-    /// The change of c, of q, of n × q (matrices) and of the opening with each point.
-    center: [Mat3; ARC_POINTS],
-    by_x: [Mat3; ARC_POINTS],
-    by_y: [Mat3; ARC_POINTS],
-    by_opening: [Vec3; ARC_POINTS],
-}
-
-impl ArcChange {
-    /// That of `arc`, which opens by `opening`; none for one whose points give no plane.
-    fn of(arc: &ArcEntity<Vec3>, opening: f64) -> Option<ArcChange> {
-        const NONE: Mat3 = Mat3 { values: [0.0; 9] };
-        let (to_mid, to_end) = (arc.mid - arc.start, arc.end - arc.start);
-        let across = to_mid.cross(to_end);
-        let normal = across.normalized()?;
-        let in_plane = Mat3::IDENTITY - Mat3::outer_product(normal, normal);
-        // The normal by the middle and by the end; with all three alike it stays.
-        let tilt = in_plane * (1.0 / across.length());
-        let (by_mid, by_end) = (
-            tilt * Mat3::cross_product(to_end) * -1.0,
-            tilt * Mat3::cross_product(to_mid),
-        );
-        let by_normal = [NONE, NONE - by_mid - by_end, by_mid, by_end];
-        let x = arc.start - arc.center;
-        // The way to the start stays in the plane: it goes with the points of its ends, and with the tilt of the plane.
-        let ends = [NONE - in_plane, in_plane, NONE, NONE];
-        let by_x: [Mat3; ARC_POINTS] = std::array::from_fn(|k| {
-            let lean = by_normal[k].transposed() * x;
-            ends[k] - Mat3::outer_product(normal, lean)
-        });
-        let by_y =
-            std::array::from_fn(|k| Mat3::cross_product(normal) * by_x[k] - Mat3::cross_product(x) * by_normal[k]);
-        let axis = Axis::through(arc.center, normal);
-        let lead = Lead::of(&axis, arc.start, arc.end);
-        let direct = [-(lead.by_start + lead.by_end), lead.by_start, Vec3::ZERO, lead.by_end];
-        let by_opening = std::array::from_fn(|k| direct[k] + by_normal[k].transposed() * lead.by_direction);
-        Some(ArcChange {
-            x,
-            y: normal.cross(x),
-            opening,
-            center: [Mat3::IDENTITY, NONE, NONE, NONE],
-            by_x,
-            by_y,
-            by_opening,
-        })
-    }
-
-    /// The changes at the angle `t`.
-    fn at(&self, t: f64) -> [PointChange; ARC_POINTS] {
-        let (sin, cos) = sin_cos(t);
-        let onwards = self.y * cos - self.x * sin;
-        let inwards = -(self.x * cos + self.y * sin);
-        let share = t / self.opening;
-        std::array::from_fn(|k| PointChange {
-            place: self.center[k]
-                + self.by_x[k] * cos
-                + self.by_y[k] * sin
-                + Mat3::outer_product(onwards, self.by_opening[k] * share),
-            rate: self.by_y[k] * cos - self.by_x[k] * sin
-                + Mat3::outer_product(inwards * share + onwards * (1.0 / self.opening), self.by_opening[k]),
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::f64::consts::FRAC_PI_2;
+    use std::sync::Arc;
 
     use pm_geometry::CubicEnds;
+    use pm_numerics::sin_cos;
 
     use super::*;
-    use crate::entity::{ControlPointSplineEntity, InterpolatingSplineEntity, LineEntity};
+    use crate::entity::{ArcEntity, ControlPointSplineEntity, InterpolatingSplineEntity, LineEntity};
+    use crate::pattern::motion::Axis;
 
     /// A path by the places of its points, which its motions name by their index.
     struct Path {
@@ -805,8 +611,10 @@ mod tests {
     impl Path {
         fn along(&self, reach: Reach, reverse: bool, turned: bool) -> Along<usize> {
             Along {
-                path: Arc::new(self.geometry.clone()),
-                laid: self.laid.clone().map(Arc::new),
+                path: LaidCurve {
+                    geometry: Arc::new(self.geometry.clone()),
+                    laid: self.laid.clone().map(Arc::new),
+                },
                 reach,
                 reverse,
                 turned,

@@ -667,11 +667,13 @@ impl Sketch {
     }
 
     /// True if no solve moves the point: the origin, a point of a derivation, which follows the model, or a copy of one
-    /// on another turn of a Surface Sketch. A point that a constraint fixes is none: the constraint can go.
+    /// on another turn of a Surface Sketch; not that of an offset of entities of this sketch, which follows them. A
+    /// point that a constraint fixes is none: the constraint can go.
     pub(crate) fn is_fixed(&self, id: SketchPointId) -> bool {
         let point = self.point(id);
         let original = point.copy.map_or(id, |copy| copy.of);
-        original == self.origin || self.point(original).is_taken()
+        let point = self.point(original);
+        original == self.origin || (point.is_taken() && !self.follows_own(&point.derivations))
     }
 
     /// True if no solve moves the entity: one of a derivation, a copy of one on another turn of a Surface Sketch, or a
@@ -683,7 +685,8 @@ impl Sketch {
             EntityGeometry::Line(line) => self.is_fixed(line.start) && self.is_fixed(line.end),
             _ => false,
         };
-        is_between_fixed || self.entity(original).is_taken()
+        let entity = self.entity(original);
+        is_between_fixed || (entity.is_taken() && !self.follows_own(&entity.derivations))
     }
 
     /// The points that a constraint fixes where they are. No solve moves them either as long as it is there
@@ -1013,7 +1016,10 @@ impl Sketch {
         if names.is_empty() {
             return;
         }
-        names.extend(self.names_of_instances(&names));
+        names.extend(self.names_in_offsets(&names));
+        let of_instances = self.names_of_instances(&names);
+        names.extend(self.names_in_offsets(&of_instances));
+        names.extend(of_instances);
         let mut renamed: BTreeMap<Name, Name> = BTreeMap::new();
         for (object, name) in &names {
             let old = match *object {
