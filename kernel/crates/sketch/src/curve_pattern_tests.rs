@@ -349,6 +349,69 @@ fn a_dimension_between_two_instances_moves_the_curve_or_the_seed() {
 }
 
 #[test]
+fn an_instance_that_is_held_lies_along_the_curve_beside_a_continuity() {
+    for kind in ["spline", "closed spline"] {
+        let (s, [seed, path]) = drawn(SketchSpace::Spatial, kind);
+        // The path gets nodes of its own, which go with its points.
+        let more = SketchEdit::InsertSplinePoint {
+            entity: named(&s.entity(path).name),
+            near: Vec3::new(13.0, 4.0, 2.0),
+        };
+        let mut s = edited(&s, more);
+        // The continuity of two splines is solved in the lengths they have where a solve begins, and solved again from
+        // where they came to lie.
+        let at = |k: usize| created(k, 0);
+        let [first, second] = [[0, 1, 2], [2, 3, 4]].map(|points| {
+            EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+                points: points.map(at).to_vec(),
+                degree: 2,
+                closed: false,
+                knots: None,
+            })
+        });
+        let places = [(0.0, 0.0), (8.0, 5.0), (18.0, 3.0), (26.0, -4.0), (40.0, 0.0)];
+        let mut edits: Vec<SketchEdit> = places
+            .map(|(x, y)| SketchEdit::AddPoint {
+                position: Vec3::new(x, y + 40.0, 0.0),
+            })
+            .into();
+        edits.extend([first, second].map(|geometry| SketchEdit::AddEntity {
+            geometry,
+            construction: false,
+        }));
+        edits.push(SketchEdit::AddConstraint {
+            constraint: Constraint::Geometric(G::CurvatureContinuous {
+                curve_a: at(5),
+                curve_b: at(6),
+            }),
+        });
+        s = s.edit(&edits).expect("they run on").0;
+        let (s, id) = repeated(
+            &s,
+            &[seed],
+            PatternSpec::Along(along(&s, path, 5, CurveSpacing::Distance(9.0))),
+        );
+        let start = |s: &Sketch, k: u32| {
+            let there = instance(s, seed, (k, 1)).expect("there");
+            s.entity(there).geometry.line().start
+        };
+        let (a, b) = (start(&s, 2), start(&s, 4));
+        let apart = s.point(a).position.dist(s.point(b).position);
+        let farther = SketchEdit::AddConstraint {
+            constraint: Constraint::Value(V::PointPointDistance {
+                a: named(&s.point(a).name),
+                b: named(&s.point(b).name),
+                value: apart * 1.1,
+            }),
+        };
+        let s = edited(&s, farther);
+        let is = s.point(a).position.dist(s.point(b).position);
+        assert!((is - apart * 1.1).abs() < SOLVED, "{kind}: {is}");
+        assert_along(&s, id, kind);
+    }
+}
+
+#[test]
 fn another_curve_number_distance_and_way_change_the_instances_alone() {
     let (s, [seed, path]) = drawn(SketchSpace::Spatial, "spline");
     let (s, id) = repeated(&s, &[seed], PatternSpec::Along(along(&s, path, 3, CurveSpacing::Even)));
