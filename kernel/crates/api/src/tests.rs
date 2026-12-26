@@ -14711,7 +14711,7 @@ fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_surviv
     assert!(matches!(opened.features[3].spec, FeatureSpec::SplitLine { .. }));
     assert_eq!(opened.features[3].status, FeatureStatus::Ok);
     assert_eq!(opened_views[0].bodies[0].faces.len(), faces_before + 1);
-    // A sketch in a plane has no Faces to split.
+    // The circle in the plane of the base runs along its rim: nothing is split.
     let (refused, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::SplitLine { sketch: Some(planar) },
@@ -14720,9 +14720,12 @@ fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_surviv
         quality: None,
     }));
     let FeatureStatus::Failed { error } = &refused.features[4].status else {
-        panic!("a planar sketch is refused: {:?}", refused.features[4].status);
+        panic!("a circle along the rim is refused: {:?}", refused.features[4].status);
     };
-    assert_eq!(error.code, "Reference.WrongKind");
+    assert_eq!(
+        (error.code.as_str(), error.objects.as_slice()),
+        ("Parameter.NothingSplit", [planar].as_slice())
+    );
 }
 
 #[test]
