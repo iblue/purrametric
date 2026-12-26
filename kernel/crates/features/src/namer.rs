@@ -471,7 +471,8 @@ fn alive(world: &World, object: Located) -> bool {
 
 /// Distinguishes every group of same-named objects among `touched` (all of one kind, ascending), together with the
 /// unchanged living objects of that name. All neighbourhoods are taken as they are at the start of the step: the new
-/// names are computed for every group first and written afterwards.
+/// names are computed for every group first and written afterwards. The context notes that there was a group
+/// ([`Regeneration::note_told_apart`]).
 fn rename_groups(ctx: &mut Regeneration<'_>, touched: &[Located]) {
     let Some(&first) = touched.first() else {
         return;
@@ -522,6 +523,9 @@ fn rename_groups(ctx: &mut Regeneration<'_>, touched: &[Located]) {
                 .filter(|(_, k)| !k)
                 .map(|(r, _)| r),
         );
+    }
+    if !renames.is_empty() {
+        ctx.note_told_apart();
     }
     let world = ctx.state_mut().world_mut();
     for (object, name) in renames {
