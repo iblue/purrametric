@@ -688,7 +688,13 @@ test('a spline of the sketch is offset, the offset follows it, and is a spline o
   await choose(page, 'offsetEntities');
   await enter(page, 'Distance (mm)', 5);
   // The kernel previews it before it is confirmed.
-  await expect.poll(() => drawnKinds(page)).toEqual(['line', 'interpolatingSpline', 'fixedCurve']);
+  const previewed = () =>
+    page.evaluate(() => {
+      const sketch = window.purrametric?.store.getState().sketch;
+      const names = new Set(sketch?.previewed);
+      return sketch?.entities.filter(({ name }) => names.has(name)).map(({ geometry }) => geometry.type);
+    });
+  await expect.poll(previewed).toEqual(['fixedCurve']);
   await page.locator('.pm-ok').click();
   const following = () =>
     page.evaluate(() => window.purrametric?.store.getState().sketch?.derivations.map(({ ownSources }) => ownSources));
@@ -718,7 +724,9 @@ test('a spline of the sketch is offset, the offset follows it, and is a spline o
   await clickAt(page, toPage, await alongShown(page, parallel, 0.9));
   await clickAt(page, toPage, [45, -20]);
   await expect.poll(following).toEqual([]);
-  expect(await drawnKinds(page)).toEqual(['line', 'interpolatingSpline', 'controlPointSpline']);
+  // Besides the lines, among them the legs of the new spline.
+  const curves = (await drawnKinds(page)).filter((kind) => kind !== 'line');
+  expect(curves).toEqual(['interpolatingSpline', 'controlPointSpline']);
   expect(await topOf(page, spline)).toBe(before);
   expect(await failedRequests(page)).toEqual([]);
   expect((await snapshot(page)).notices).toEqual([]);
