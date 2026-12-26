@@ -5,8 +5,6 @@ use std::sync::Arc;
 
 use pm_geometry::{Circle, Cylinder, Frame, KnotVector, Line, Line2, NurbsCurve, Plane};
 
-use pm_numerics::swings;
-
 use super::spline_ls::Grid;
 use super::support::Loops2;
 use super::*;
@@ -818,7 +816,7 @@ fn one_span(degree: usize, a: f64, b: f64) -> Arc<KnotVector> {
 /// A face that ends on the end of the knots of its surface: the sheet of [`cubic_sheet_points`] over x in [0, 20] and
 /// y in [−10, 0], met at y = 0 with G3 by a fill of the 12 mm beyond, whose other three edges lie on the same sheet
 /// continued. The curve of the edge in the parameter plane wanders forty times to and fro across that end, within the
-/// tolerance of the edge. The fill does not ring: its curvature across rises and falls once along the edge.
+/// tolerance of the edge. The fill continues the sheet and does not ring: its curvature across is that of the sheet.
 #[test]
 fn a_g3_fill_does_not_ring_beside_a_curve_that_wanders_across_the_end_of_a_surface() {
     const WIDTH: f64 = 20.0;
@@ -871,25 +869,22 @@ fn a_g3_fill_does_not_ring_beside_a_curve_that_wanders_across_the_end_of_a_surfa
     let fill = meow_fill(&src, &[rim], &Guides::NONE).expect("a fill");
     assert!(fill.deviation <= fill.tolerance, "off its edges by {}", fill.deviation);
     let surface = Surface::Nurbs(Arc::new(fill.surface.clone()));
-    // From the sheet's curvature at one side edge it rises to the middle, where position alone holds the far edge, and
-    // falls to that of the other: one swing, all else below a thousandth of it.
     for y in [0.5, 1.0, 3.0] {
         let slope = 3.0 * y * y / 500.0 + 2.0 * y / 100.0;
-        let bends: Vec<f64> = (0..=200)
-            .map(|k| {
-                let p = Vec3::new(WIDTH * k as f64 / 200.0, y, y * y * y / 500.0 + y * y / 100.0);
-                let (near, _) = crate::surface_distance::project(&surface, p, fill.surface.knot_range());
-                let d = fill.surface.derivatives(near.x, near.y, 2);
-                let across = d
-                    .parameters_of(Vec3::new(0.0, 1.0, slope).normalize())
-                    .expect("regular");
-                d.fundamental_forms().expect("regular").normal_curvature(across)
-            })
-            .collect();
-        let found = swings(&bends);
-        assert!(
-            found.len() == 1 || found[1] <= found[0] * 1e-3,
-            "at y = {y} it swings by {found:?}"
-        );
+        let steep = sqrt(1.0 + slope * slope);
+        let curvature = (6.0 * y / 500.0 + 2.0 / 100.0) / (steep * steep * steep);
+        for k in 0..=200 {
+            let p = Vec3::new(WIDTH * k as f64 / 200.0, y, y * y * y / 500.0 + y * y / 100.0);
+            let (near, _) = crate::surface_distance::project(&surface, p, fill.surface.knot_range());
+            let d = fill.surface.derivatives(near.x, near.y, 2);
+            let across = d
+                .parameters_of(Vec3::new(0.0, 1.0, slope).normalize())
+                .expect("regular");
+            let bend = d.fundamental_forms().expect("regular").normal_curvature(across);
+            assert!(
+                (bend.abs() - curvature).abs() < 1e-3 * curvature,
+                "at {p:?} the curvature is {bend}, that of the sheet {curvature}"
+            );
+        }
     }
 }

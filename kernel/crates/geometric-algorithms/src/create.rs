@@ -1878,12 +1878,19 @@ impl<'s> Inverse<'s> {
     }
 
     /// The foot near the preceding or interpolated parameters. Newton on squared
-    /// distance can stop at a stationary point farther from the Curve than its
-    /// starting point. Only in that case try the prediction on the tangent
-    /// plane. In a tie keep the original turn.
+    /// distance can stop at a stationary point that is no foot: farther from the
+    /// point than its start, or where the parameters of the surface collapse
+    /// beside the start. The tangent plane at the start tells the two apart. With
+    /// h the distance of the point from it and l the way along it to the point's
+    /// projection, the foot lies no farther than h + l/2 from the point as long
+    /// as the start is within the least radius of curvature of the projection
+    /// (the surface leaves its tangent plane by at most κ l²/2). Only where
+    /// Newton stops beyond that try the prediction on the tangent plane, and take
+    /// the nearer of the two. In a tie keep the original turn.
     ///
     /// # Cost
-    /// At most two local solves and one projection over the held region.
+    /// At most two local solves and one projection over the held region; one evaluation of the first derivatives for a
+    /// point off the surface.
     fn foot_from(&self, p: Vec3, near: Vec2) -> Vec2 {
         let surface = self.surface;
         let domain = surface.domain(Box2::unbounded()).bounds();
@@ -1900,13 +1907,21 @@ impl<'s> Inverse<'s> {
             Comparison::Greater => {}
         }
         let start = domain.held(near);
-        let initial = surface.eval(start.x, start.y).dist(p);
-        match compare_with_tolerance(gap, initial, PROJECTION_TARGET) {
+        let at = surface.derivatives(start.x, start.y, 1);
+        let way = p - at.at(0, 0);
+        let bound = match at.normal() {
+            Some(normal) => smaller_exact(
+                way.length(),
+                way.dot(normal).abs() + way.perpendicular_to(normal).length() / 2.0,
+                "two bounds of one distance, of which the sharper is asked; a tie changes nothing",
+            ),
+            None => way.length(),
+        };
+        match compare_with_tolerance(gap, bound, PROJECTION_TARGET) {
             Comparison::Less | Comparison::Within => return foot,
             Comparison::Greater => {}
         }
-        let predicted = surface.derivatives(start.x, start.y, 1).tangent_step_to(p);
-        let Some(other) = predicted.and_then(|step| local(domain.held(start + step))) else {
+        let Some(other) = at.tangent_step_to(p).and_then(|step| local(domain.held(start + step))) else {
             return foot;
         };
         match compare_with_tolerance(surface.eval(other.x, other.y).dist(p), gap, PROJECTION_TARGET) {
@@ -3533,6 +3548,24 @@ mod tests {
         let outside = surface.eval(continued.x, continued.y);
         let uv = inverse.foot_from(outside, continued);
         assert!((uv - continued).length() <= PROJECTION_TARGET);
+    }
+
+    #[test]
+    fn a_stationary_place_a_little_nearer_than_the_start_is_no_foot() {
+        // Along the section the distance solve from u = 0 runs to its stationary continuation, 0.16 from the point; the
+        // way it goes across the sections meanwhile brings it nearer than its start, which lies 0.17 off.
+        let (surface, on_section) = nonuniform_section();
+        let across = Vec3::Z * 0.12;
+        let point = on_section + across;
+        let start = Vec2::ZERO;
+        let stationary = Vec2::new(-1.0 / 14.0, across.z);
+        let off = |uv: Vec2| surface.eval(uv.x, uv.y).dist(point);
+        assert!(
+            off(stationary) < off(start),
+            "the stationary place is the nearer of the two"
+        );
+        let uv = Inverse::new(&surface).foot_from(point, start);
+        assert!(off(uv) <= PROJECTION_TARGET, "{uv:?} lies {} off", off(uv));
     }
 
     #[test]

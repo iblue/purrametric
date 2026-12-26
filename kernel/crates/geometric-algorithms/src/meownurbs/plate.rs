@@ -63,9 +63,6 @@ const DOME_G3_PASSES: usize = 3;
 /// Points along a held piece, ends included less one, at which its face's lean on the plane is looked at.
 const LEAN_SAMPLES: usize = 8;
 
-/// Points per side of the net over which a dome's parameters are looked at for folds.
-const REGULAR_NET: usize = 60;
-
 /// A height field's rows: per row its kind (0 the position, 10 G1, 20 G2, 30 G3), sample, tolerance (in height over a
 /// span to its order) and the face's normal against the plane's.
 struct HeightRow {
@@ -222,7 +219,7 @@ impl<'a> Plate<'a> {
             },
             (None, None) => return Err(MeowFailure::NoDomain),
         };
-        let top = chain.iter().map(|fe| fe.continuity).max().unwrap_or(Continuity::G0);
+        let top = top_of(&chain);
         // G2 and up need room for their derivatives
         let p = if top >= Continuity::G2 { 5 } else { 3 };
         let poly = match &sides {
@@ -410,7 +407,7 @@ impl<'a> Plate<'a> {
     /// The best grid's fill checked and built: refused where a dome folds its parameters, or where it is far off its
     /// edges or not tangent where asked.
     fn accept(&self, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure> {
-        let folded = self.dome && regular(grid, &out.x, &self.poly) < Policy::DEFAULT.dome_regular;
+        let folded = self.dome && regularity(grid, &out.x, &self.poly) < Policy::DEFAULT.dome_regular;
         if folded || out.dev > self.size * Policy::DEFAULT.far_dev || out.g1 > Policy::DEFAULT.g1_fail {
             return Err(MeowFailure::ContinuityNotMet);
         }
@@ -1271,27 +1268,6 @@ fn dome_alm(grid: &Grid, k: &Banded, rows: &Rows, meta: &[DomeRow], wgt: f64) ->
         },
     );
     x.swap_remove(0)
-}
-
-/// The least share of its mean area in space the fill's parameters keep inside the domain (|S_u × S_v| against its
-/// mean, over a net of [`REGULAR_NET`] steps each way: 0 where it folds).
-fn regular(grid: &Grid, x: &[f64], poly: &Loops2) -> f64 {
-    let [(u0, u1), (v0, v1)] = grid.rectangle();
-    let mut areas = Vec::new();
-    for i in 0..=REGULAR_NET {
-        for j in 0..=REGULAR_NET {
-            let q = v2(
-                u0 + (u1 - u0) * i as f64 / REGULAR_NET as f64,
-                v0 + (v1 - v0) * j as f64 / REGULAR_NET as f64,
-            );
-            if poly.contains(q) {
-                let at = grid.at(q, 1);
-                areas.push(grid.point(x, &at, 1, 0).cross(grid.point(x, &at, 0, 1)).len());
-            }
-        }
-    }
-    let mean = areas.iter().sum::<f64>() / areas.len().max(1) as f64;
-    areas.iter().fold(f64::MAX, |a, &b| a.min(b)) / mean.max(1e-300)
 }
 
 #[cfg(test)]

@@ -5,8 +5,18 @@
 //! variation of curvature) with a share of the second's (the plate: the
 //! third alone leave a tight bend of even curvature free of cost, and the
 //! fill gathers its turn in one at an edge held in position only), over the
-//! domain in full, a trace of it outside. The edges are met in least
-//! squares, by penalties at samples along them:
+//! domain in full, a trace of it outside. The energy is that of what the
+//! fill adds to the surface its sides span ([`Grid::spanned`]), so that a
+//! shape the boundary asks for costs nothing: a section that two rails carry
+//! along is carried along, where the energy of the fill itself would let it
+//! sink to the chord between the rails as soon as the ends are far. Over a
+//! plane the chain is no line of the grid and spans no such surface; there
+//! the energy counts from the plane, whose own is nothing. Where the spanned
+//! surface folds or crowds, the energy counts from the largest share of it
+//! at which the fill does not (`Meow::pass_from`): the fill depends linearly
+//! on what the energy counts from, so the share needs no solve of its own,
+//! and the fill follows the boundary without a jump. The edges are met in
+//! least squares, by penalties at samples along them:
 //!
 //! 1. Position only: the natural fill. The multipliers' rounds act on the
 //!    positions alone, so that the edges are met closely whatever the
@@ -239,6 +249,12 @@ impl Setup<'_> {
             0
         };
         m.pass(first, &tg, &soft, &none, &mut x)?;
+        // the surface the sides span, and the natural fill counted from it; over a plane the chain runs across the grid
+        // and no line of it is a side
+        let spanned = (!matches!(self.over, Over::Plane)).then(|| grid.spanned(&x));
+        if let Some(spanned) = &spanned {
+            m.pass_from(spanned, first, &tg, &soft, &none, &mut x)?;
+        }
         // the guides: from the natural fill, each sample's nearest point of it
         // (first the nearest of a grid of its points), then the fill with their
         // pull, the nearest points found again
@@ -247,7 +263,10 @@ impl Setup<'_> {
         if pull.any() {
             for _ in 0..GUIDE_ROUNDS {
                 gr = pull.rows(&m, &x);
-                m.pass(first, &tg, &soft, &gr, &mut x)?;
+                match &spanned {
+                    Some(spanned) => m.pass_from(spanned, first, &tg, &soft, &gr, &mut x)?,
+                    None => m.pass(first, &tg, &soft, &gr, &mut x)?,
+                }
             }
         }
         let mut z = vec![(0.0, 0.0); if first < self.top.order() { samples.len() } else { 0 }];
@@ -265,7 +284,10 @@ impl Setup<'_> {
             if pull.any() {
                 gr = pull.rows(&m, &x);
             }
-            m.pass(j, &tg, &soft, &gr, &mut x)?;
+            match &spanned {
+                Some(spanned) => m.pass_from(spanned, j, &tg, &soft, &gr, &mut x)?,
+                None => m.pass(j, &tg, &soft, &gr, &mut x)?,
+            }
         }
         // what it reaches is measured where the continuity is asked in full:
         // the samples within a relief count as position only
@@ -287,6 +309,66 @@ impl Setup<'_> {
             .collect();
         Ok(finish(src, chain, next, dm, grid, x, &measured, &ts, self.tol))
     }
+}
+
+/// A fill counted from the surface its sides span is regular enough from this [`regularity`] on: a quarter of its mean
+/// area element at the narrowest place. A fold begins at 0; just above it the surface turns within a fraction of a
+/// span, with a curvature many times that of its sides.
+const REGULAR: f64 = 0.25;
+
+/// ... and where the best share does not lie above [`REGULAR`] by a quarter, from this part of the best on: the boundary
+/// itself makes the parameters crowd (a corner of nearly no angle), and the largest share is wanted that does so little
+/// more. Below 1, so that the share does not hang on which of two equally good fills is better by the last digits.
+const REGULAR_OF_BEST: f64 = 0.8;
+
+/// Shares of the spanned surface, evenly from 0 to 1, among which the largest regular one is sought first.
+const SHARE_STEPS: usize = 8;
+
+/// Halvings of a step between two shares: to a thousandth of it, which moves the fill by about a ten-thousandth of what
+/// the whole spanned surface does.
+const SHARE_HALVINGS: usize = 10;
+
+/// The net at the share λ of the way from `free` to `whole`.
+fn between(free: &[f64], whole: &[f64], share: f64) -> Vec<f64> {
+    free.iter().zip(whole).map(|(a, b)| a + (b - a) * share).collect()
+}
+
+/// The largest share λ in [0, 1] at which the net on the way from `free` to `whole` is regular: at least [`REGULAR`],
+/// or, where even the best share hardly is, at least [`REGULAR_OF_BEST`] of the best ([`regularity`]). 1 where every
+/// share folds: the fill is refused then.
+///
+/// The best and the first regular share from 1 down are found among [`SHARE_STEPS`] steps, the end of the regular
+/// shares after it by [`SHARE_HALVINGS`] halvings. λ follows the two nets, and with them the boundary, continuously as
+/// long as the regular shares have one end within a step.
+///
+/// # Cost
+/// `SHARE_STEPS` + `SHARE_HALVINGS` + 1 times the regularity of a net.
+fn regular_share(grid: &Grid, poly: &Loops2, free: &[f64], whole: &[f64]) -> f64 {
+    let at = |share: f64| regularity(grid, &between(free, whole, share), poly);
+    let step = |i: usize| i as f64 / SHARE_STEPS as f64;
+    let found: Vec<f64> = (0..=SHARE_STEPS).map(|i| at(step(i))).collect();
+    let best = found.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if best <= 0.0 {
+        return 1.0;
+    }
+    let enough = REGULAR.min(REGULAR_OF_BEST * best);
+    let last = found
+        .iter()
+        .rposition(|&r| r >= enough)
+        .expect("the best share reaches a part of itself");
+    if last == SHARE_STEPS {
+        return 1.0;
+    }
+    let (mut regular, mut beyond) = (step(last), step(last + 1));
+    for _ in 0..SHARE_HALVINGS {
+        let middle = 0.5 * (regular + beyond);
+        if at(middle) >= enough {
+            regular = middle;
+        } else {
+            beyond = middle;
+        }
+    }
+    regular
 }
 
 /// A meowNURBS fill in the making: its chain and samples, per sample its
@@ -316,6 +398,8 @@ struct Meow<'a> {
     spans: Vec<[f64; 3]>,
     k0: Banded,
     energy: FairingEnergy,
+    /// The net the energy counts from: that of the difference of the fill from it. Zero at first.
+    reference: Vec<f64>,
 }
 
 impl<'a> Meow<'a> {
@@ -435,6 +519,7 @@ impl<'a> Meow<'a> {
                 })
             })
             .collect();
+        let reference = vec![0.0; f.grid.unknowns()];
         Meow {
             f,
             chain,
@@ -453,6 +538,7 @@ impl<'a> Meow<'a> {
             spans,
             k0,
             energy,
+            reference,
         }
     }
 
@@ -503,7 +589,50 @@ impl<'a> Meow<'a> {
         [d.at(1) * way, d.at(2), d.at(3) * way]
     }
 
-    /// One pass: the energy with the rows of the orders up to `upto`
+    /// The pass whose energy counts from `spanned`, the surface the sides span, or, where that fill is not regular
+    /// enough ([`REGULAR`]), from the largest share λ of it at which the fill is.
+    ///
+    /// With the rows and targets of a pass given, the fill depends linearly on what its energy counts from: from λ ·
+    /// `spanned` it is (1 − λ) F(0) + λ F(1), which meets the rows as both do. A spanned surface meets the positions it is
+    /// made of at no energy: without guides it is F(1) itself where only positions are asked for.
+    ///
+    /// # Preconditions
+    /// `spanned` has the positions of the targets along the sides.
+    ///
+    /// # Errors
+    /// [`MeowFailure::Singular`] as for [`Meow::pass`].
+    ///
+    /// # Cost
+    /// At most one pass; two and the search of [`regular_share`] where the fill from the whole spanned surface is not
+    /// regular enough.
+    fn pass_from(
+        &mut self,
+        spanned: &[f64],
+        upto: usize,
+        tg: &[[Vec3; 4]],
+        soft: &[[f64; 4]],
+        gr: &GuideRows,
+        x: &mut Vec<f64>,
+    ) -> Result<(), MeowFailure> {
+        self.reference.copy_from_slice(spanned);
+        if upto == 0 && gr.p.is_empty() {
+            x.copy_from_slice(spanned);
+        } else {
+            self.pass(upto, tg, soft, gr, x)?;
+        }
+        if regularity(self.f.grid, x, self.poly) >= REGULAR {
+            return Ok(());
+        }
+        let whole = x.clone();
+        self.reference.fill(0.0);
+        self.pass(upto, tg, soft, gr, x)?;
+        let share = regular_share(self.f.grid, self.poly, x, &whole);
+        *x = between(x, &whole, share);
+        self.reference = spanned.iter().map(|v| share * v).collect();
+        Ok(())
+    }
+
+    /// One pass: the energy of the fill less the reference, with the rows of the orders up to `upto`
     /// (`soft`: per sample and order the share of its weight its row has:
     /// less within a relief) and the guides' pull, solved for the three
     /// coordinates or for the height alone (into x). Add the position
@@ -543,16 +672,28 @@ impl<'a> Meow<'a> {
             let components = normal.map_or([p.x, p.y, p.z], |n| [n.dot(*p), 0.0, 0.0]);
             components.into_iter().take(dimensions)
         };
-        let mut rim: Vec<_> = tg.iter().flat_map(|t| t.iter().flat_map(coords)).collect();
+        // (the unknowns are what the fill adds to the reference: so are the targets)
+        let rows = &self.rows;
+        let added = |rows: &Rows, row: usize, p: &Vec3| coords(&(*p - rows.point(grid, row, &self.reference)));
+        let mut rim: Vec<f64> = Vec::with_capacity(5 * n * dimensions);
+        for (si, t) in tg.iter().enumerate() {
+            for (o, p) in t.iter().enumerate() {
+                rim.extend(added(rows, 4 * si + o, p));
+            }
+        }
+        let pulled =
+            gr.p.iter()
+                .enumerate()
+                .flat_map(|(i, p)| added(&gr.rows, i, p))
+                .collect();
         if gradient && let Some(axis) = normal {
             rim.extend(self.f.samples.iter().map(|s| {
                 s.nb.map_or(0.0, |(_, _, nn)| self.f.dm.slope(v2(s.d.y, -s.d.x), nn, axis.dot(nn)))
             }));
         }
-        let mut targets = Targets::new(dimensions, vec![gr.p.iter().flat_map(coords).collect(), rim]);
+        let mut targets = Targets::new(dimensions, vec![pulled, rim]);
         let goal = tol_of(self.f.size) * POSITION_GOAL;
         let limit = self.f.position_rounds;
-        let rows = &self.rows;
         let y = {
             alm(
                 &k,
@@ -569,9 +710,10 @@ impl<'a> Meow<'a> {
                     let mut worst: f64 = 0.0;
                     for si in 0..n {
                         let mut delta = [0.0; 3];
-                        for (c, target) in coords(&tg[si][0]).enumerate() {
-                            delta[c] = target - rows.value(grid, layout, 4 * si, &y[c]);
-                            t.mu[1][(4 * si) * dimensions + c] -= delta[c];
+                        for (c, yc) in y.iter().enumerate() {
+                            let row = 4 * si * dimensions + c;
+                            delta[c] = t.t[1][row] - rows.value(grid, layout, 4 * si, yc);
+                            t.mu[1][row] -= delta[c];
                         }
                         if gradient {
                             let held = self.order_of(si, upto);
@@ -602,7 +744,7 @@ impl<'a> Meow<'a> {
         }
         for (c, yc) in y.iter().enumerate() {
             for (i, v) in yc.iter().enumerate() {
-                x[i * 3 + c] = *v;
+                x[i * 3 + c] = self.reference[i * 3 + c] + *v;
             }
         }
         Ok(())

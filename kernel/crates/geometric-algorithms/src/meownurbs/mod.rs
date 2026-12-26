@@ -5,12 +5,13 @@
 //! projected chain bounds its domain (a chain with four corners is mapped onto a rectangle instead, by length along
 //! its sides; the two chains of a ring the plane does not hold onto the band between them, a cylinder closed round u,
 //! see `band`). The fill is one tensor-product B-spline over the domain's bounding rectangle, trimmed by the chain
-//! (over a band periodic round it and not trimmed). Its
-//! control points minimize the energy of the third derivatives (the variation of curvature) with a share of the
-//! second's (the plate) over the domain, a trace of it outside, subject to rows at samples along each piece: G0 S(uv)
-//! = C(t); G1 the derivative across in the tangent plane of the face beside; G2 its normal curvature; G3 the rate of
-//! it. The orders are met one after another, each order's derivatives across laid from the fill of the order before
-//! (see `meow`). The grid is refined until the fill meets its pieces within the tolerance.
+//! (over a band periodic round it and not trimmed). Its control points minimize the energy of the third derivatives
+//! (the variation of curvature) with a share of the second's (the plate) over the domain, a trace of it outside, of
+//! what the fill adds to the surface its sides span (over a plane, where the chain is no line of the grid, of the fill
+//! itself), subject to rows at samples along each piece: G0 S(uv) = C(t); G1 the derivative across in the tangent plane
+//! of the face beside; G2 its normal curvature; G3 the rate of it. The orders are met one after another, each order's
+//! derivatives across laid from the fill of the order before (see `meow`). The grid is refined until the fill meets its
+//! pieces within the tolerance.
 //!
 //! The solver knows no topology: its input is a [`MeowSource`], the curves of the pieces with the surface beside each
 //! and its curve in the parameter plane of that surface; its output is the surface, which the caller trims.
@@ -47,10 +48,11 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    ChainPiece, Continuity, Curve, CurveEval, JointKind, KnotVector, NurbsSurface, PCurve, Surface, SurfaceEval,
+    ChainPiece, Continuity, Curve, CurveEval, JointKind, KnotVector, NurbsError, NurbsSurface, PCurve, Surface,
+    SurfaceEval,
 };
 use pm_numerics::{
-    Box2, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, asin, compare_exact, exceeds_local_tolerance,
+    Box2, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, asin, compare_exact, exceeds_local_tolerance, sqrt,
 };
 
 use band::Band;
@@ -163,6 +165,11 @@ impl MeowSource {
     /// The face beside edge e.
     fn beside(&self, e: usize) -> Option<&MeowBeside> {
         self.edges[e].beside.as_ref()
+    }
+
+    /// Whether the piece is held beyond position: asked for G1 or more, with a face beside.
+    fn holds(&self, fe: &FillEdge) -> bool {
+        fe.continuity > Continuity::G0 && self.beside(fe.edge).is_some()
     }
 
     /// The surface beside edge e.
@@ -579,7 +586,7 @@ impl<'a> Setup<'a> {
             .collect();
         let size = diagonal(&pts).max(LINEAR_RESOLUTION);
         let tol = tol_of(size);
-        let top = chain.iter().map(|fe| fe.continuity).max().unwrap_or(Continuity::G0);
+        let top = top_of(&chain);
         let sides = four_sides(src, &chain, &prev, loops.len());
         let (domain, _) = fill_plane(src, loops, &chain, &prev, &next, &pts, sides.is_some());
         // (over a rectangle or a band: the plane only for the origin)
@@ -700,6 +707,9 @@ impl<'a> Setup<'a> {
         };
         let (mut us, mut vs) = (Vec::new(), Vec::new());
         for j in 0..self.chain.len() {
+            if matches!(&self.over, Over::Rectangle(sides) if sides.side[prev[j]] != sides.side[j]) {
+                continue;
+            }
             let (Some((t_in, k_in)), Some((t_out, k_out))) = (bend(prev[j], true), bend(j, false)) else {
                 continue;
             };
@@ -965,11 +975,7 @@ fn refine(s: &Setup, guides: &Guides, position_rounds: usize, height: bool) -> R
 /// before that does not bear it), or where it is far off its edges or not tangent where asked.
 fn accept(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure> {
     if folds(grid, &out.x, &s.poly) {
-        return Err(if s.top > Continuity::G0 {
-            MeowFailure::ContinuityNotMet
-        } else {
-            MeowFailure::Folds
-        });
+        return Err(folded(s.top));
     }
     if out.dev > s.size * Policy::DEFAULT.far_dev || out.g1 > Policy::DEFAULT.g1_fail {
         return Err(MeowFailure::ContinuityNotMet);
@@ -1041,7 +1047,7 @@ const CHAIN_SAMPLES: usize = 32;
 /// (`Policy::far_off`, see `build`).
 const FAR_PER_SPAN: usize = 2;
 
-/// Points to a span along which a fill is looked through for folds (see `folds`).
+/// Points to a span along which a fill is looked through for folds (see `regularity`).
 const FOLD_SAMPLES: usize = 3;
 
 /// What a fill's rows are fitted with: the source, the samples, the grid and the domain, a span and the fill's size.
@@ -1058,43 +1064,80 @@ struct Fit<'a> {
     position_rounds: usize,
 }
 
-/// Whether the fill folds over itself inside the domain: its normals at neighbouring points of a grid
-/// (`FOLD_SAMPLES` to a span; closed round u, the last row beside the first) more than a quarter turn apart. Across a
-/// fold the parameters' sense turns over and the normal with it, a half turn within a step; a sound fill's turns a few
-/// degrees from one point to the next.
+/// What a fill that folds over itself is refused as, by the highest continuity asked for along its boundary: held beyond
+/// position it is the continuity that its boundary does not bear.
+fn folded(top: Continuity) -> MeowFailure {
+    if top > Continuity::G0 {
+        MeowFailure::ContinuityNotMet
+    } else {
+        MeowFailure::Folds
+    }
+}
+
+/// Whether the fill folds over itself inside the domain ([`regularity`]).
 fn folds(grid: &Grid, x: &[f64], poly: &Loops2) -> bool {
+    regularity(grid, x, poly) < 0.0
+}
+
+/// How far the fill is from folding over itself inside the domain: over neighbouring points of a grid
+/// ([`FOLD_SAMPLES`] to a span; closed round u, the last row beside the first) the least of N · N' / √(|N| |N'|), with N
+/// = S_u × S_v, as a share of the mean |N|.
+///
+/// About 1 where the parameters run evenly over a flat fill. It falls where the parameters crowd and where the normal
+/// turns, reaches 0 where they collapse or the normal turns by a quarter within a step, and is negative across a fold:
+/// there the parameters' sense turns over and the normal with it, a half turn within a step, while a sound fill's turns
+/// a few degrees from one point to the next. It changes continuously with the net.
+fn regularity(grid: &Grid, x: &[f64], poly: &Loops2) -> f64 {
     let (us, vs) = (
         grid.within_intervals(0, FOLD_SAMPLES),
         grid.within_intervals(1, FOLD_SAMPLES),
     );
-    let (nu, nv) = (us.len(), vs.len());
-    let normal = |i: usize, j: usize| -> Option<Vec3> {
-        let q = v2(us[i], vs[j]);
-        if !poly.contains(q) {
-            return None;
-        }
-        let at = grid.at(q, 1);
-        grid.point(x, &at, 1, 0).cross(grid.point(x, &at, 0, 1)).try_normalize()
+    let element = |u: f64, v: f64| -> Option<Vec3> {
+        let q = v2(u, v);
+        poly.contains(q).then(|| {
+            let at = grid.at(q, 1);
+            grid.point(x, &at, 1, 0).cross(grid.point(x, &at, 0, 1))
+        })
     };
-    let turned = |a: Option<Vec3>, b: Option<Vec3>| matches!((a, b), (Some(m), Some(n)) if m.dot(n) < 0.0);
+    let agreement = |a: Option<Vec3>, b: Option<Vec3>| match (a, b) {
+        (Some(a), Some(b)) => {
+            let size = sqrt(a.len() * b.len());
+            if size > 0.0 { a.dot(b) / size } else { 0.0 }
+        }
+        _ => f64::INFINITY,
+    };
+    let (mut least, mut area, mut count) = (f64::INFINITY, 0.0, 0usize);
     // (each point against the one before it in its row and in its column)
-    let mut row: Vec<Option<Vec3>> = vec![None; nv];
+    let mut row: Vec<Option<Vec3>> = vec![None; vs.len()];
     let mut first: Vec<Option<Vec3>> = Vec::new();
-    for i in 0..nu {
+    for (i, &u) in us.iter().enumerate() {
         let mut before: Option<Vec3> = None;
-        for (j, beside) in row.iter_mut().enumerate() {
-            let n = normal(i, j);
-            if turned(before, n) || turned(*beside, n) {
-                return true;
+        for (&v, beside) in vs.iter().zip(row.iter_mut()) {
+            let n = element(u, v);
+            if let Some(n) = n {
+                area += n.len();
+                count += 1;
             }
+            least = least.min(agreement(before, n)).min(agreement(*beside, n));
             before = n;
             *beside = n;
         }
         if i == 0 {
-            first = row.clone();
+            first.clone_from(&row);
         }
     }
-    grid.period.is_some() && row.iter().zip(&first).any(|(&last, &n)| turned(last, n))
+    if grid.period.is_some() {
+        for (&last, &n) in row.iter().zip(&first) {
+            least = least.min(agreement(last, n));
+        }
+    }
+    let mean = area / count.max(1) as f64;
+    if mean > 0.0 { least / mean } else { 0.0 }
+}
+
+/// The highest continuity asked for along the chain.
+fn top_of(chain: &[FillEdge]) -> Continuity {
+    chain.iter().map(|fe| fe.continuity).max().unwrap_or(Continuity::G0)
 }
 
 /// A piece's parameters on its edge, the chain's way.
@@ -1350,7 +1393,11 @@ fn build(
         v2((box_lo.x - margin.x).max(u0), (box_lo.y - margin.y).max(v0)),
         v2((box_hi.x + margin.x).min(u1), (box_hi.y + margin.y).min(v1)),
     );
-    let surface = NurbsSurface::new_over(ku, kv, ctrl, Vec::new(), region).map_err(|_| MeowFailure::Surface)?;
+    let surface = NurbsSurface::new_over(ku, kv, ctrl, Vec::new(), region).map_err(|error| match error {
+        // (its parameters collapse between the points looked at for folds)
+        NurbsError::Singular(_) => folded(top_of(chain)),
+        _ => MeowFailure::Surface,
+    })?;
     Ok(MeowFill {
         surface,
         deviation: out.dev,
@@ -1362,5 +1409,7 @@ fn build(
 /// Points along each edge for the box the fill must stay near.
 const BOX_SAMPLES: usize = 16;
 
+#[cfg(test)]
+mod spanned_tests;
 #[cfg(test)]
 mod tests;
