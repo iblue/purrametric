@@ -448,6 +448,30 @@ pub enum CurvePlane {
     Spatial,
 }
 
+/// The arc lengths of a curve over a range and over each of its spans there ([`Curve::span_lengths`]).
+///
+/// Invariant: the spans lie in a row from the start of the range to its end, each with the length of the curve over it.
+/// Established by [`Curve::span_lengths`].
+///
+/// # Cost
+/// 24 bytes per span and 48 bytes.
+#[derive(Clone, Debug)]
+pub struct SpanLengths {
+    /// The ends of the range.
+    range: [f64; 2],
+    /// The arc length over the range.
+    total: f64,
+    /// The ends of every span and its arc length.
+    spans: Vec<([f64; 2], f64)>,
+}
+
+impl SpanLengths {
+    /// The arc length over the whole range.
+    pub fn total(&self) -> f64 {
+        self.total
+    }
+}
+
 impl Curve {
     /// The whole range the curve is given over, with the reason why it ends at each end: that of its
     /// [`CurveEval::domain`] without a request, for a curve on a surface that of its curve in the parameter plane,
@@ -1390,16 +1414,113 @@ impl Curve {
         }
     }
 
-    /// [`Curve::at_length`] by the search for the root, on every type: within the span of the curve that holds it, found
-    /// by the lengths of the spans before it.
+    /// The arc lengths of the curve over [t0, t1] and over each of its spans there, for whoever looks for many places
+    /// by their arc length ([`Curve::at_length_share_of`]).
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range.
+    /// - `t1`: the end of the range.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite and in the domain.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if a length does not converge ([`CurveEval::length`]).
+    ///
+    /// # Cost
+    /// Twice the length over the range, on a line and a circle O(1); one allocation, 24 bytes per span.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// assert_eq!(line.span_lengths(1.0, 4.0).expect("a line").total(), 3.0);
+    /// ```
+    pub fn span_lengths(&self, t0: f64, t1: f64) -> Result<SpanLengths, SolveError> {
+        let ends = self.spans(t0, t1);
+        let over = ends
+            .windows(2)
+            .map(|span| Ok(([span[0], span[1]], self.length(span[0], span[1])?)));
+        Ok(SpanLengths {
+            range: [t0, t1],
+            total: self.length(t0, t1)?,
+            spans: over.collect::<Result<_, SolveError>>()?,
+        })
+    }
+
+    /// [`Curve::at_length_share`] over a range whose spans are measured: the same parameter to the last digit.
+    ///
+    /// # Parameters
+    /// - `measured`: the lengths of this curve ([`Curve::span_lengths`]).
+    /// - `share`: the share of the length, from the start of the range.
+    ///
+    /// # Preconditions
+    /// `measured` is of this curve; 0 ≤ `share` ≤ 1.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if a length does not converge ([`CurveEval::length`]).
+    ///
+    /// # Cost
+    /// O(1) on a line and a circle; otherwise O(spans) and a length within one span per step of the root search, a few
+    /// dozen at most.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Ellipse, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A quarter of the way around an ellipse is a quarter of its angle.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let ellipse = Curve::Ellipse(Ellipse::new(frame, 3.0, 2.0));
+    /// let measured = ellipse.span_lengths(0.0, std::f64::consts::TAU).expect("a length");
+    /// let t = ellipse.at_length_share_of(&measured, 0.25).expect("a place");
+    /// assert!((t - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+    /// ```
+    pub fn at_length_share_of(&self, measured: &SpanLengths, share: f64) -> Result<f64, SolveError> {
+        let [t0, t1] = measured.range;
+        match self {
+            Curve::Line(_) | Curve::Circle(_) => self.at_length_share(t0, t1, share),
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => {
+                let spans = measured.spans.iter().map(|&span| Ok(span));
+                self.at_length_among(spans, t1, share * measured.total, MODEL_SPACING)
+            }
+        }
+    }
+
+    /// [`Curve::at_length`] by the search for the root, on every type.
     ///
     /// # Errors
     /// As for [`Curve::at_length`].
     fn at_length_searched(&self, t0: f64, t1: f64, length: f64, target: f64) -> Result<f64, SolveError> {
+        let ends = self.spans(t0, t1);
+        // Measured only as far as the place lies.
+        let spans = ends
+            .windows(2)
+            .map(|span| Ok(([span[0], span[1]], self.length(span[0], span[1])?)));
+        self.at_length_among(spans, t1, length, target)
+    }
+
+    /// The parameter where the arc length from the start of the first of `spans` is `length`: within the span that
+    /// holds it, found by the lengths of those before it; `end` beyond the last.
+    ///
+    /// # Parameters
+    /// - `spans`: the spans of the curve in a row, each by its ends with its arc length.
+    /// - `target`: as for [`Curve::at_length`].
+    ///
+    /// # Errors
+    /// Those of `spans`; [`SolveError::NotConverged`] if a length within the span does not converge.
+    fn at_length_among(
+        &self,
+        spans: impl Iterator<Item = Result<([f64; 2], f64), SolveError>>,
+        end: f64,
+        length: f64,
+        target: f64,
+    ) -> Result<f64, SolveError> {
         let mut left = length;
-        for span in self.spans(t0, t1).windows(2) {
-            let (lo, hi) = (span[0], span[1]);
-            let over = self.length(lo, hi)?;
+        for span in spans {
+            let ([lo, hi], over) = span?;
             let is_beyond = compare_exact(
                 left,
                 over,
@@ -1424,7 +1545,7 @@ impl Curve {
             };
         }
         // The whole length, or more by the rounding.
-        Ok(t1)
+        Ok(end)
     }
 
     /// The fourth derivative C⁗(t), one order above [`MAX_DERIVATIVE_ORDER`]: for whoever differentiates a frame that
@@ -2532,6 +2653,35 @@ mod tests {
                 assert!(
                     (part - share * whole).abs() < 2.0 * MODEL_SPACING,
                     "{share}: {part} of {whole}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_share_of_a_measured_range_is_that_of_the_range_to_the_last_digit() {
+        // Four spans, so that a place lies behind some whose lengths are taken off.
+        let spans = [0.0, 0.0, 0.0, 0.0, 0.2, 0.5, 0.7, 1.0, 1.0, 1.0, 1.0].to_vec();
+        let knots = Arc::new(crate::KnotVector::new(3, spans, false).expect("valid knots"));
+        let heights = [0.0, 3.0, -1.0, 4.0, 0.5, 2.0, 1.0];
+        let points = heights
+            .into_iter()
+            .enumerate()
+            .map(|(k, y)| Vec3::new(2.0 * k as f64, y, 0.0));
+        let wave = NurbsCurve::new(knots, points.collect(), vec![1.0; heights.len()]).expect("regular");
+        let wave = Curve::Nurbs(Arc::new(wave));
+        assert_eq!(wave.spans(0.1, 0.9).len(), 5);
+        let upright = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(upright, 2.0));
+        for (curve, t0, t1) in [(wave, 0.1, 0.9), (tilted_ellipse(), 0.4, 2.9), (circle, 0.4, 2.9)] {
+            let measured = curve.span_lengths(t0, t1).expect("converges");
+            assert_eq!(measured.total(), curve.length(t0, t1).expect("converges"));
+            for k in 0..=40 {
+                let share = f64::from(k) / 40.0;
+                assert_eq!(
+                    curve.at_length_share_of(&measured, share),
+                    curve.at_length_share(t0, t1, share),
+                    "{share}"
                 );
             }
         }
