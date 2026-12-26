@@ -398,8 +398,8 @@ export interface ProfileFields<S> {
 
 /**
  * The fields of the profile of a feature that builds solids, walls or sheets, labelled by `texts`: by default one
- * profile; a feature that reads the profile otherwise says so (e.g. the sections of a loft, one per sketch or chain of
- * edges). For sheets the field takes regions and the curves of the kinds in `options.curves`, by default the curves of sketches;
+ * profile; a feature that reads the profile otherwise says so (e.g. the sections of a loft, one per sketch of regions and
+ * per chain of curves or edges). For sheets the field takes regions and the curves of the kinds in `options.curves`, by default the curves of sketches;
  * for a wall, which lies in the plane of a sketch, regions and the curves of sketches, labelled as for sheets.
  *
  * # Preconditions

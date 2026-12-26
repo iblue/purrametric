@@ -842,7 +842,8 @@ pub(crate) fn marker(ctx: &Regeneration<'_>, solid: BodyId, regions: &[Name]) ->
 
 /// What the profile of a feature holds of one sketch, as its references resolve: the regions and the curves.
 ///
-/// Invariant: at least one region or curve; `curves` and `entities` hold the same entities, in the same order; a
+/// Invariant: at least one region or curve; `curves` and `entities` hold the same entities, in the order first hit, and
+/// `curve_references` one index for each; a
 /// profile of a solid has no curves; `first` is the index of the first reference that hits the sketch. Established by
 /// [`resolve_profiles`].
 #[derive(Clone, Debug)]
@@ -859,6 +860,8 @@ pub(crate) struct ProfileNames {
     pub(crate) curves: Vec<Name>,
     /// The curves as entities of the sketch.
     pub(crate) entities: Vec<EntityId>,
+    /// Per curve the index of the first reference that hits it, among the references of the feature.
+    pub(crate) curve_references: Vec<usize>,
 }
 
 impl ProfileNames {
@@ -898,8 +901,8 @@ pub(crate) enum OnFaces {
 /// The profile of a feature: the references at `indices`, each resolved with [`Need::Many`] to objects of the kinds
 /// `kinds` (regions, Sketch entities, Faces, Edges, construction curves; [`ProfileResult::profile_kinds`] for a profile
 /// that is swept), the objects of sketches grouped by sketch in the order the sketches are first hit, which is the
-/// order of the choice, the edges and the curves apart. One group for a profile that is swept; one section per group,
-/// or per chain of edges, for a loft.
+/// order of the choice, the edges and the curves apart. One group for a profile that is swept; for a loft one section per
+/// group of regions, per chain of the curves of a group and per chain of edges.
 ///
 /// # Preconditions
 /// `kinds` holds regions, entities of a sketch, edges or construction curves only.
@@ -964,6 +967,7 @@ pub(crate) fn resolve_profiles(
                         region_references: Vec::new(),
                         curves: Vec::new(),
                         entities: Vec::new(),
+                        curve_references: Vec::new(),
                     });
                     groups.len() - 1
                 }
@@ -977,6 +981,7 @@ pub(crate) fn resolve_profiles(
                 Located::SketchEntity(_, entity) if !group.entities.contains(&entity) => {
                     group.entities.push(entity);
                     group.curves.push(name);
+                    group.curve_references.push(index);
                 }
                 _ => {}
             }

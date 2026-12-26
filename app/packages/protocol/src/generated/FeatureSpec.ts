@@ -185,10 +185,10 @@ result: ProfileResult,
  */
 direction: AxisChoice | null, } | { "type": "loft", 
 /**
- * The profile, grouped into sections: per sketch its regions, which form one profile, or for a surface its
- * curves, entities of the sketch that form one chain; for a surface also edges of bodies, a section per
- * chain they form at their vertices. The sections follow the order in which their sketches and chains are
- * first hit, the order of the choice.
+ * The profile, grouped into sections: per planar face one, per sketch its regions, which form one profile, and
+ * for a surface a section per chain the chosen curves of a sketch form at the points they share and per chain
+ * the chosen edges of bodies form at their vertices. The sections follow the order in which their faces,
+ * regions and chains are first hit, the order of the choice.
  */
 profile: Array<NameId>, 
 /**

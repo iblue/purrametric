@@ -825,8 +825,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'bildet einen Querschnitt.',
   'loft.contourSectionsHint':
     'Ebene Flächen, Skizzenbereiche, Skizzenkurven oder Kanten in der Reihenfolge der Ausformung wählen. Jede ' +
-    'Fläche, Skizze oder Kantenkette bildet einen Querschnitt. Alle Querschnitte müssen offen oder alle ' +
-    'geschlossen sein.',
+    'Fläche, die Bereiche einer Skizze und jede Kette verbundener Kurven oder Kanten bilden einen Querschnitt. ' +
+    'Alle Querschnitte müssen offen oder alle geschlossen sein.',
   'loft.start': 'Start',
   'loft.startHint':
     'Optional: einen Punkt oder Eckpunkt an einer Ecke eines Querschnitts wählen, an dem die Zuordnung der ' +
@@ -2089,14 +2089,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.AngleNotPositive': 'Der Winkel muss größer als 0 sein.',
   'error.Parameter.AngleAboveFullTurn': 'Der Winkel darf höchstens eine volle Umdrehung (360°) sein.',
   'error.Parameter.TooFewSections':
-    'Eine Ausformung braucht mindestens zwei Querschnitte: Bereiche oder Kurven von zwei Skizzen oder Ketten von ' +
-    'Kanten, einen Querschnitt je Skizze oder Kette.',
+    'Eine Ausformung braucht mindestens zwei Querschnitte: die Bereiche von zwei Skizzen oder Ketten von Kurven oder ' +
+    'Kanten. Jede Fläche, die Bereiche jeder Skizze und jede Kette bilden einen Querschnitt.',
   'error.Parameter.SectionBranches':
     '{objects} treffen sich in einem Eckpunkt. Die Kanten eines Querschnitts bilden eine Kette, die sich nicht ' +
     'verzweigen kann.',
   'error.Parameter.SectionNotConnected':
-    'Die Auswahl in {o0} bildet mehr als ein Profil oder mehr als eine Kette, oder sie enthält Bereiche und Kurven. ' +
-    'Ein Querschnitt ist ein zusammenhängendes Profil oder eine Kette von Kurven.',
+    'Die in {o0} gewählten Bereiche bilden mehr als ein Profil, oder daneben sind Kurven gewählt. Die Bereiche einer ' +
+    'Skizze bilden einen zusammenhängenden Querschnitt.',
   'error.Parameter.SectionsOpenAndClosed':
     'Einige Querschnitte sind offene Ketten von Kurven, andere sind geschlossen. Eine Ausformung läuft durch ' +
     'geschlossene Querschnitte oder durch offene, nicht durch beides.',

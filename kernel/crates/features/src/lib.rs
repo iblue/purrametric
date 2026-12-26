@@ -234,6 +234,8 @@ mod knit_tests;
 #[cfg(test)]
 mod lip_tests;
 #[cfg(test)]
+mod loft_chain_tests;
+#[cfg(test)]
 mod loft_edge_tests;
 #[cfg(test)]
 mod loft_tests;
