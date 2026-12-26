@@ -369,6 +369,101 @@ fn classifying_with_the_index_of_the_lanes_gives_the_same_answers() {
     }
 }
 
+/// An L in the ground plane, [0, 4] × [0, 2] with [0, 2] × [2, 4], whose corner at (4, 0) is cut off by `cut` along
+/// both sides. Its sides all run `over` past their corners, or end as far short of them where that is negative; the
+/// vertices lie at the corners with the tolerance `tol`.
+fn loose_l(world: &mut World, facing: Facing, over: f64, tol: f64, cut: f64) -> FaceId {
+    let mut corners = [
+        (0.0, 0.0),
+        (4.0 - cut, 0.0),
+        (4.0, cut),
+        (4.0, 2.0),
+        (2.0, 2.0),
+        (2.0, 4.0),
+        (0.0, 4.0),
+    ]
+    .map(|(x, y)| Vec3::new(x, y, 0.0));
+    // Seen from the other side of the plane the same loop runs the other way.
+    if facing == Facing::Inward {
+        corners.reverse();
+    }
+    let body = world.add_body(BodyKind::Sheet, name(8));
+    let shell = world.add_shell(body);
+    let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    let vertices = corners.map(|p| world.add_vertex(p, Some(tol), None));
+    let lanes = (0..corners.len())
+        .map(|i| {
+            let next = (i + 1) % corners.len();
+            let along = (corners[next] - corners[i]).normalized().expect("not zero");
+            let line = Curve::Line(Line::new(corners[i], along));
+            let (t0, t1) = (-over, corners[i].dist(corners[next]) + over);
+            let ends = [vertices[i], vertices[next]].map(Some);
+            LaneSpec {
+                pcurve: line.on_plane(&plane, t0, t1).0,
+                edge: world.add_edge(line, t0, t1, ends[0], ends[1], None, None),
+                direction: Direction::Along,
+            }
+        })
+        .collect();
+    world.add_face(
+        shell,
+        Surface::Plane(plane),
+        facing,
+        name(80),
+        None,
+        vec![LoopSpec { lanes }],
+    )
+}
+
+#[test]
+fn a_point_near_a_vertex_is_told_though_the_lanes_run_past_each_other_there_or_end_apart() {
+    // Where the lanes end apart a path passes between them, and where they run past each other it crosses one of them
+    // beyond the other: the segment that closes the loop there counts for the side that is missing.
+    let (tol, cut) = (1e-3, 1.4e-3);
+    for (over, facing) in [6e-4, -6e-4]
+        .into_iter()
+        .flat_map(|over| [Facing::Outward, Facing::Inward].map(|f| (over, f)))
+    {
+        let mut world = World::new();
+        let sheet = loose_l(&mut world, facing, over, tol, cut);
+        let face = world.face(sheet);
+        let index = LaneIndex::new(face);
+        let assert_told = |uv: Vec2, is_inside: bool| {
+            let expected = if is_inside {
+                Containment::Inside
+            } else {
+                Containment::Outside
+            };
+            assert_eq!(
+                face.classify_with(uv, &index),
+                expected,
+                "{over}, {facing:?}: at {uv:?}"
+            );
+            assert_eq!(
+                face.classify(uv),
+                expected,
+                "{over}, {facing:?}: at {uv:?} without an index"
+            );
+        };
+        let offsets = [-4e-3, -9e-4, -5e-4, -2e-4, -3e-5, 3e-5, 2e-4, 5e-4, 9e-4, 4e-3];
+        for (dx, dy) in offsets.into_iter().flat_map(|dx| offsets.map(|dy| (dx, dy))) {
+            // Between the ends of the two sides and the segment that closes the loop there neither is told.
+            let beyond = -over.signum();
+            if dx * beyond > 0.0 && dy * beyond > 0.0 && (dx + dy).abs() < over.abs() {
+                continue;
+            }
+            let off = Vec2::new(dx, dy);
+            assert_told(off, dx > 0.0 && dy > 0.0);
+            assert_told(Vec2::new(2.0, 2.0) + off, dx < 0.0 || dy < 0.0);
+        }
+        let middle = Vec2::new(4.0 - cut / 2.0, cut / 2.0);
+        for off in [3e-5, 2e-4, 1e-3] {
+            assert_told(middle + Vec2::new(-off, off), true);
+            assert_told(middle + Vec2::new(off, -off), false);
+        }
+    }
+}
+
 #[test]
 fn planned_loops_classify_like_the_face_they_will_bound() {
     let mut world = World::new();
