@@ -479,7 +479,8 @@ pub enum SewPartner {
 pub enum BlendUnsupported {
     /// The opening of the edge vanishes inside it without changing its sign (its faces touch and part again), or over
     /// more than an end of it, so that the band of the blend has no width over a part of the edge; or the surface of
-    /// the blend finds no cross section towards an end where it runs out.
+    /// the blend finds no cross section towards an end where it runs out; or its supports are tangent at an end, where
+    /// the band of a cross section other than the arc of a ball would close in a pole.
     RunOut(EdgeId),
     /// The blend along the edge does not fold to a cylinder, torus or sphere: the edge is no line or circle, or a
     /// support does not keep its shape along it.
@@ -535,8 +536,8 @@ pub enum BlendError {
     SmoothEdge(EdgeId),
     /// The radius lies below the minimum size of the edge.
     TooSmall(EdgeId),
-    /// The supports of a cross section that does not shrink where they become tangent (a chamfer, a conic, a chord
-    /// width) become tangent along the edge at t: it keeps its width there and would lie on them.
+    /// The supports of a cross section that does not shrink where they become tangent (a chamfer, a chord width)
+    /// become tangent along the edge at t: it keeps its width there and would lie on them.
     CannotRunOut(EdgeId, f64),
     /// A chamfer given by a length and an angle whose chord never meets the second face at t: a proof that there is no
     /// such chamfer. The faces of the edge turn there by no more than the angle, so that the chord runs along the second

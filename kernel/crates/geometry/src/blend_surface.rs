@@ -1010,9 +1010,9 @@ pub enum BlendGuide {
 /// Invariant: t0 < t1; a start at a cross section lies at t0 or t1, a start between run-outs strictly inside; a chord
 /// ([`BlendSection::Chamfer`]) has constant offsets, lies on no curve and does not run out; a section of a ball has a
 /// radius ([`BallSize::Radius`]) or a width ([`BallSize::Width`]) that does not run out, and as its curve the arc
-/// ([`BallCurve::Arc`]) or a conic of a constant ρ ([`BallCurve::Conic`]) that lies on no curve and does not run out,
-/// the curves whose profile the procedural surface has ([`SectionProfile`]); `profile` is that of the cross section;
-/// `closed` is true exactly where the edge is
+/// ([`BallCurve::Arc`]) or a conic of a constant ρ ([`BallCurve::Conic`]) that lies on no curve and runs out nowhere in
+/// a touch of its supports ([`RunOutEnd::Tangent`]), the curves whose profile the procedural surface has
+/// ([`SectionProfile`]); `profile` is that of the cross section; `closed` is true exactly where the edge is
 /// periodic and t1 lies one period on from t0 or beyond, within the parameter resolution; `offset_scale` is [1, 1] for
 /// a ball and the two offsets over the larger one for a chord. These derived values follow from the others alone,
 /// without data and without a continuation. Established by
@@ -1066,8 +1066,9 @@ impl BlendDefinition {
     /// [`BlendSurfaceError::Unsupported`] for a chamfer whose offsets vary, or that lies on a curve or runs
     /// out: its cross section has no meaning where a support is a line in it, and a chord without a width has no cross
     /// section; for a conic whose ρ varies, which changes its shape along the edge and so has no profile, or that lies
-    /// on a curve or runs out, where it has no apex; for a width that runs out, which it cannot; for a ball whose curve
-    /// is the curvature-continuous one, which the procedural surface does not have.
+    /// on a curve or runs out where its supports touch ([`RunOutEnd::Tangent`]), where it has no apex; for a width that
+    /// runs out, which it cannot; for a ball whose curve is the curvature-continuous one, which the procedural surface
+    /// does not have.
     ///
     /// # Cost
     /// O(1).
@@ -1116,6 +1117,7 @@ impl BlendDefinition {
         );
         let on_curve = matches!(left, BlendSupport::Curve(_)) || matches!(right, BlendSupport::Curve(_));
         let runs_out = matches!(start, BlendStart::RunOuts(_));
+        let touches = matches!(start, BlendStart::RunOuts(ends) if ends.touches().iter().any(Option::is_some));
         let (profile, offset_scale) = match section.as_ref() {
             BlendSection::Ball {
                 size: BallSize::Radius(_),
@@ -1127,12 +1129,20 @@ impl BlendDefinition {
                 curve: BallCurve::Arc,
             } if !runs_out => (SectionProfile::Circle, [1.0, 1.0]),
             // A conic of a ρ that varies changes its shape in its frame along the edge: no profile. Nor has a conic a
-            // cross section at a run-out, where the contact points fall together, or on a curve, which gives no
-            // tangent for its apex.
+            // cross section where the supports touch and the contact points fall together, or on a curve, which gives
+            // no tangent for its apex.
             BlendSection::Ball {
-                size: BallSize::Radius(_) | BallSize::Width(_),
+                size,
                 curve: BallCurve::Conic { rho },
-            } if rho.is_constant() && !on_curve && !runs_out => (SectionProfile::conic(rho.at(0.0)), [1.0, 1.0]),
+            } if rho.is_constant()
+                && !on_curve
+                && match size {
+                    BallSize::Radius(_) => !touches,
+                    BallSize::Width(_) => !runs_out,
+                } =>
+            {
+                (SectionProfile::conic(rho.at(0.0)), [1.0, 1.0])
+            }
             BlendSection::Chamfer(..) => {
                 let (Some([l, r]), false, false) = (section.constant_offsets(), on_curve, runs_out) else {
                     return Err(BlendSurfaceError::Unsupported);

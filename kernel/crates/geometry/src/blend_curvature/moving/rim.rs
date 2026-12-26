@@ -33,7 +33,7 @@ impl Course for Ellipse {
 }
 
 impl Supports<REDUCED> for Rim<'_> {
-    fn contact_levers(&self, out: &mut [f64]) {
+    fn contact_levers(&self, _: &[f64], out: &mut [f64]) {
         out[0] = self.wall.radius();
     }
 

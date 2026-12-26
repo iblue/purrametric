@@ -1,12 +1,14 @@
 //! Compare a fitted strip on two smooth support charts with its moving
 //! prescription, retaining the longitudinal interval of a failed proof.
 
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
 use super::{BLEND_MARCH_HALVINGS, Build, curvature_fit::Ends, longitudinal::within};
 use pm_geometry::{
-    BlendBuild, BlendGuide, BlendStart, CurvatureStrip, KeptContacts, NurbsSurface, Patch, SectionRejection,
-    SectionSolution,
+    BlendBuild, BlendGuide, CurvatureStrip, KeptContacts, NurbsSurface, Patch, SectionRejection, SectionSolution,
 };
-use pm_numerics::{PARAMETER_RESOLUTION, Range, SolveError, UpperBound, equal_exact};
+use pm_numerics::{PARAMETER_RESOLUTION, Range, SolveError, UpperBound, compare_exact, equal_exact, total_order_key};
 use pm_trace::Refined;
 
 pub use pm_geometry::CurvatureBounds;
@@ -469,15 +471,27 @@ impl Build<'_> {
         result
     }
 
-    /// March a regular Edge-guided chunk from the prescribed starting
-    /// end. Return the stations in increasing u for interpolation and proof.
+    /// March a regular Edge-guided chunk from the prescribed start: from an end of the chunk to the other, or from a
+    /// place inside it to both. Return the stations at `breaks` in increasing u for interpolation and proof.
     pub(super) fn curvature_stations(&self, breaks: &[f64]) -> Result<Vec<SectionSolution>, SectionRejection> {
         let definition = self.definition;
         assert!(
-            matches!(definition.guide(), BlendGuide::Edge) && !matches!(definition.start(), BlendStart::RunOuts(_)),
+            matches!(definition.guide(), BlendGuide::Edge),
             "a regular strip uses the normal planes of the selected Edge"
         );
         let at = self.start_parameter();
+        let before = |a: f64, b: f64| {
+            compare_exact(a, b, "the prescribed start against the ends of the chunk, as given") == Ordering::Less
+        };
+        if before(breaks[0], at) && before(at, breaks[breaks.len() - 1]) {
+            let first = self.first().map_err(|error| SectionRejection::Solve { at, error })?;
+            let (marched, stop) = self.march_both_ways(breaks, first);
+            if let Some((_, failure)) = stop {
+                return Err(failure.rejection);
+            }
+            let known: BTreeMap<i64, SectionSolution> = marched.iter().map(|s| (total_order_key(s.u), *s)).collect();
+            return Ok(breaks.iter().map(|&b| known[&total_order_key(b)]).collect());
+        }
         let from_end = equal_exact(
             &at,
             &definition.t1(),

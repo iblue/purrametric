@@ -240,7 +240,11 @@ impl Build<'_> {
     ///
     /// # Cost
     /// A march and a cross section per break.
-    fn march_both_ways(&self, breaks: &[f64], start: SectionSolution) -> (Vec<SectionSolution>, Option<(f64, Stop)>) {
+    pub(super) fn march_both_ways(
+        &self,
+        breaks: &[f64],
+        start: SectionSolution,
+    ) -> (Vec<SectionSolution>, Option<(f64, Stop)>) {
         let beyond = |b: &f64, sign: Ordering| {
             compare_exact(*b, start.u, "a break of the edge against the place of the start") == sign
         };

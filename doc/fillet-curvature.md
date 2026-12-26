@@ -44,7 +44,8 @@ Locate crossings of reported support joints along the spring PCurves, including 
 | Regular G2 between two Surface supports | Net for constant or varying radius or width. Keep the existing feature conversion and solver frames. |
 | No admissible layout at a station | Existing no-section limit and localized `TooBig` where the band requires it. Distinguish a failed numerical certificate from geometric infeasibility. |
 | Continuation requested outside the regular domain | Bound the domain by verified reach. Distinguish missing chunk data from a genuine limit of the section. |
-| Tangent runout, cliff, or corner requiring a patch | Keep runout refusal, the notch construction and unsupported corner respectively. No ball-arc shortcuts. |
+| End where one contact Curve meets the Edge while the Faces still open | The net ends in the section solved there, however thin it is ([beside a run-out](#beside-a-run-out)). |
+| Run-out in a point where the Faces are tangent, cliff, or corner requiring a patch | Keep `Unsupported.RunOut`, the notch construction and the unsupported corner respectively. No ball-arc shortcuts. |
 | Procedural G3 | Keep `Unsupported.Surface`. The current rate-based fit would need fourth support derivatives for the motion of the curvature rate. The public derivative order is three. |
 
 ## Work in dependency order
@@ -522,7 +523,7 @@ On either cylinder the squared projection of the transverse tangent onto the mer
 
 For c = 2⁻ʲ and j from 0 to 17 the section solves in both directions. At j = 17 the contacts are 0.00004584 mm apart. Each transition measures 0.00001399 mm and the middle measures 0.00001785 mm. One more halving predicts a transition of 0.00000700 mm, below linear resolution. Both orders give `NoLayout` there. The [regression test](../kernel/crates/geometric-algorithms/src/blend_build/curvature_tests.rs) checks the section on both sides of the resolution limit, the limiting middle curvature and the directional curvatures of the two cylinders at the pole.
 
-The transverse measurement alone misses a geometric obstruction. In the common XY tangent plane the two curvature forms towards the centres are diag(1/R, 0) and diag(0, 1/R). Along X alone a single regular G2 endpoint would need curvature both 1/R and zero. Tightening the section tolerance cannot resolve this. A construction maintaining G2 along the open contacts would need a separate contract at the collapsed end, including the permitted loss of regularity, the limiting derivatives, and the trim and material checks. The run-out rule still applies.
+The transverse measurement alone misses a geometric obstruction. In the common XY tangent plane the two curvature forms towards the centres are diag(1/R, 0) and diag(0, 1/R). Along X alone a single regular G2 endpoint would need curvature both 1/R and zero. Tightening the section tolerance cannot resolve this. The [rule of the run-out](fillet-profiles.md#6-the-section-where-the-blend-runs-out) therefore asks the curvature along the open contacts and only the common tangent plane at the point itself. A band that closes in such a point needs a net with a pole, including the limiting derivatives and the trim and material checks. It is not built yet, and the Edge is refused with `Unsupported.RunOut`.
 
 ### Bounding a change of basis at an end cut
 
@@ -711,7 +712,7 @@ take A and B to be the mean partials from w to w + δ. Solve by interval determi
 
 Subtract the estimated middle height h along e from D and solve for g − h. The chart correction is unchanged since the last column of the frame is e. Without this subtraction even vanishingly small cells on a tilted rim could fail the containment check. Project the Taylor coefficients of the displacement and its derivatives onto the interval normal before bounding them over the cell. The remainder is bounded by the norm of the normal times the original remainder. Taking three separate coordinate hulls before the projection loses cancellation even on a tilted plane.
 
-**One exit.** Project the derivative across the strip onto the final normal and divide by its dot product with e. For the numerator use Dₜ − S″[δ,wₜ] with the second derivatives enclosed over the segment. This differs from Pₜ by a vector tangent to S at w + δ. In the direction of departure prove that the oriented height stays above −τ, starts below τ and finishes above τ. Where the interval contains τ require a strictly positive derivative. This proves a unique exit by continuity, without a lower bound on slope at the spring itself. Bisect the longer physical side of an unresolved rectangle.
+**One exit.** Project the derivative across the strip onto the final normal and divide by its dot product with e. For the numerator use Dₜ − S″[δ,wₜ] with the second derivatives enclosed over the segment. This differs from Pₜ by a vector tangent to S at w + δ. In the direction of departure prove that the oriented height stays above −τ, starts below τ and finishes above τ. Where the interval contains τ require a strictly positive derivative. This proves a unique exit by continuity, without a lower bound on slope at the spring itself. Bisect the longer physical side of an unresolved rectangle. Near an end that runs out a path may end inside the zone ([beside a run-out](#beside-a-run-out)).
 
 An independent plane against a cylinder checks the enclosed heights and slopes in both projection directions and on both sides. A full cylinder, a projection along its axis and a lift outside the chart fail to establish this proof. On the two curved test walls the two methods agree over the complete fitted net. The first graph comparison used 37094 and 37098 accepted rectangles. Checking the two boundary signs on the actual lines of constant v reduces this to 37034 rectangles per wall. The height and slope enclosures still cover every complete rectangle. A plane whose level is attained at a boundary now needs just two rectangles. A cubic crossing the level at 1.25, 1.5 and 1.75 on the same side of the spring still fails the single exit requirement. The initial determinant check takes O(n²) evaluations on an n by n grid and constant storage. Each attempted cell then takes one projection, two local expansions, a derivative enclosure on the smaller chart and a fixed number of interval operations. The work stack grows with subdivision depth.
 
@@ -745,6 +746,36 @@ A closed Sweep can carry both sides of the same Edge on one Face. The two spring
 | Same Face, solver Surface and coordinate map | Through v = 0, inclusive | From v = 0, inclusive |
 
 The shared searches use the same wall rectangle, station interval and distance, taking the larger contact tolerance. Their union covers the strip, including its center. Both must succeed. Each row still needs two spatial searches with no extra net or subdivision table. The [quarter-turn square Sweep](../kernel/parts/bugs/curvature-fillet-on-a-quarter-turn-square-sweep.test.toml) exercises this case with an 11 mm G2 Fillet.
+
+#### Beside a run-out
+
+Towards an end that runs out the section gets as thin as the Faces allow, often down to about a micrometre ([the rule of the ends](fillet-profiles.md#6-the-section-where-the-blend-runs-out)). Two proofs take their scale from the section there. The bounds they have to meet are the same as anywhere.
+
+**The box of a thin section.** The [proof of a moving section](#a-moving-reference-over-the-whole-strip) encloses the section between two stations in a box around a prediction and shows with one Newton step that the box holds the exact section. The size of the box is a displacement: every unknown may move the section by the same small length. For that each unknown needs its lever, the displacement of the section per unit of the unknown. A turn moves the far spring by the radius r. A length of a transition moves its joint by itself. A contact parameter moves the contact by the length of the partial there. The middle curvature κ moves the section by w/κ, w being the distance of the two springs, since a change of κ by one share of itself weighs as much as a change of w by the same share. The levers come from the station itself and not from the size of the ball: with r² as the lever of κ, which is right for a section of about a right angle, the box of κ became a thousand times too narrow beside the others at w = 0.004 mm.
+
+The displacement is the linear resolution, and at most a hundredth of the shorter transition: 10⁻⁵ mm is no small change of a section that is a thousandth of a millimetre wide. Between two stations the proof uses the larger of their two boxes. Two neighbouring rows still name the same section at their common station, because both roots have to lie in the inner half of the box of that station, which follows from the station alone.
+
+The [test of thin ends](../kernel/crates/geometric-algorithms/src/blend_build/curvature_tests/thin.rs) lets a ball of 2 mm run between two tubes of radius 24 mm in a T up to just before the point where they touch. The fit is proven up to a last section 0.000038 mm wide with 26 rows. With the old levers a last section of 0.0039 mm took 42 s, and one of 0.0012 mm was not proven.
+
+**The exit beside a run-out.** The departure proof asks every path from a spring to leave the zone of τ = `FIT_ACCURACY` about the wall once and to end beyond it. The far contact lies w²/(2r) over the wall. A section with w < √(2rτ), or 0.0024 mm for r = 2.8 mm, therefore stays in the zone with its whole length. The short continuation beyond the spring leaves the wall only with the third power of its length and stays in the zone already for w below about 0.02 mm.
+
+| Row of the strip | What the proof asks |
+|---|---|
+| No end of the definition runs out | every path stays above −τ, crosses τ once and ends beyond it |
+| Between an end that runs out and the first row that leaves the zone everywhere | every path stays above −τ and crosses τ at most once; it may end inside the zone |
+| Every other row of such a strip | as without a run-out |
+| No row leaves the zone | the strip is not verified |
+
+Where a path ends inside the zone, the search limits of the row are its whole section. They only bound the places where a contact is looked for, so the wider limit costs time and claims nothing.
+
+**The report 2026-12-26-210150** is a rim of radius 24 mm between an upright cylinder and a fill that is tangent to it at the start of the rim, rounded with the radius 2 mm at shape 0.5. The contact on the cylinder crosses the Edge 0.27 mm after that point. The band begins there with a section 0.00077 mm wide, and the first 0.27 mm of the Edge stay as they are, as with the circle and the conic. The delivered Surfaces were measured with formulas of their own on the exported numbers, at 48 places along each contact Curve down to the last section: the foot on the wall, the two normals and the two curvature forms.
+
+| Contact Curve | Largest gap in mm | Largest angle times ℓ in mm | Largest curvature error times ℓ²/2 in mm |
+|---|---:|---:|---:|
+| on the cylinder | 9.3 · 10⁻¹⁰ | 4.3 · 10⁻⁹ | 8.6 · 10⁻⁹ |
+| on the fill | 9.9 · 10⁻⁸ | 5.6 · 10⁻⁷ | 2.5 · 10⁻⁶ |
+
+The allowance is 3.3 · 10⁻⁶ mm for each of the three, with ℓ the shorter length of the row as in [the contacts between stations](#contacts-between-stations). At the last section the curvature of the band differs from that of the fill by 1.1 · 10⁻⁵ per mm of 0.042 per mm.
 
 #### The eight loft picks on the stored geometry
 

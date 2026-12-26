@@ -41,7 +41,7 @@ pub(crate) fn blend_opening(
         curve: BallCurve::Curvature { shape, g3: false },
     } = section.as_ref()
     {
-        if matches!(start, BlendStart::RunOuts(_))
+        if matches!(start, BlendStart::RunOuts(r) if r.touches().iter().any(Option::is_some))
             || !matches!((left, right), (BlendSupport::Surface(..), BlendSupport::Surface(..)))
         {
             return Err(BlendSurfaceError::Unsupported);

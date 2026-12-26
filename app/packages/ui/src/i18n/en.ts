@@ -2315,7 +2315,7 @@ export const en = {
   'error.Operation.Blend.CourseWithoutLength':
     'The length of {o0} cannot be measured, so the radius cannot vary along it.',
   'error.Operation.Blend.CannotRunOut':
-    'The chamfer cannot run out along {o0}: the faces become tangent there and it would have no depth.',
+    'A chamfer or a round of a fixed chord width cannot run out along {o0}: the faces become tangent there and it would have no depth.',
   'error.Operation.Blend.AngleMisses':
     'At its angle, the cut of the chamfer along {o0} does not reach the second face. Choose a smaller angle.',
   'error.Operation.Blend.TooSmall': 'The round or chamfer along {o0} becomes smaller than the minimum size.',

@@ -2659,14 +2659,10 @@ fn closing_place(
     search: SectionSearch,
 ) -> Result<f64, BlendError> {
     let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(e.id()));
-    let surface = blended.procedural().ok_or_else(unsupported)?;
     let (end, inwards) = if k == 0 { (e.t0(), 1.0) } else { (e.t1(), -1.0) };
     let ahead = |u: f64| {
-        let c = surface.circle(u);
-        (
-            c.motion().map_or(f64::NAN, |a| (vertex - c.centre).dot(a) * inwards),
-            0.0,
-        )
+        let distance = blended.ahead_of_section(vertex, u);
+        (distance.map_or(f64::NAN, |d| d * inwards), 0.0)
     };
     let tol = e.tolerance();
     let at_end = ahead(end).0;
