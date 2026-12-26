@@ -235,6 +235,7 @@ A pattern along a curve has no step, because the sketch has no dimension along a
 | 46 | the distance follows an expression, and a variable changes | as in case 37; a distance that is not above 0 is refused with the reason |
 | 47 | another kind of layout is asked for a pattern there is | refused (`WrongEntityKind`): its step or its curve is what it is |
 | 48 | the instances turn, and the curve turns round on so short a way that it is a cusp but for the linear resolution, or runs back on itself along a straight line | refused with the curve (`Degenerate`): behind the turn the instances could stand either way. Shifted, the pattern is made |
+| 49 | a curve is trimmed, split or extended at an instance that follows from it: one of its own instances along it or about it, one of a seed along a curve, or an instance of its instance | the end lies there and is a point of its own, not on the instance: a pattern would else follow from itself. Where the instances move with the length of the curve, the end is not held on them either; a curve of the user that cuts at the same place holds it. An end of a seed on an instance of its own row or ring stays on it (principle 4) |
 
 ### Dissolving a pattern
 

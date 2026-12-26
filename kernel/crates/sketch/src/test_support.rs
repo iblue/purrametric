@@ -17,6 +17,7 @@ use crate::entity::{
     ArcEntity, CircleEntity, ConicEntity, ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, EntityGeometry,
     InterpolatingSplineEntity, LineEntity, PointEntity,
 };
+use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::pattern::{CurveDirection, CurveSpacing, PatternLayout};
 use crate::place::{FacesLaidFlat, PointPlace, SurfacePlace};
@@ -169,6 +170,21 @@ pub(crate) fn takes_others_with_a_path(before: &Sketch, after: &Sketch) -> bool 
     before
         .points()
         .any(|(p, _)| is_held(p) && goes_with_a_path(before, after, p))
+}
+
+/// Asserts that `refusal` does not say of `edits` that a pattern would follow from itself where they only cut or extend
+/// a curve: an end there follows from nothing that follows from the curve.
+pub(crate) fn assert_no_cut_of_itself(edits: &[SketchEdit], refusal: &SketchError, case: &str) {
+    let is_cut = |edit: &SketchEdit| {
+        matches!(
+            edit,
+            SketchEdit::Split { .. } | SketchEdit::Trim { .. } | SketchEdit::Extend { .. }
+        )
+    };
+    assert!(
+        !matches!(refusal, SketchError::PatternOfItself(_)) || !edits.iter().all(is_cut),
+        "{case}: is refused: {refusal:?}"
+    );
 }
 
 /// Sketch 1.

@@ -3340,6 +3340,30 @@ fn a_conic_tangent_to_an_instance_of_an_arc_at_its_middle_stays_so_when_the_seed
 }
 
 #[test]
+fn a_seed_is_trimmed_at_an_instance_of_an_instance() {
+    // The first row repeats both lines 20 to the right, the second repeats that instance of the upper one twice, 5 to
+    // the right each. The last one starts on the lower line at (30, 15).
+    let mut s = empty();
+    let [a, b, c, d] = [(0.0, 0.0), (40.0, 20.0), (0.0, 15.0), (-4.0, 30.0)].map(|(x, y)| point(&mut s, x, y));
+    let [lower, upper] = [(a, b), (c, d)].map(|(from, to)| line(&mut s, from, to));
+    let (s, _) = repeated(&s, &[lower, upper], row(20.0, 2));
+    let first = instance(&s, upper, (2, 1)).expect("an instance");
+    let (s, _) = repeated(&s, &[first], row(5.0, 3));
+    let trim = SketchEdit::Trim {
+        entity: named(&s.entity(lower).name),
+        pick: Vec3::new(38.0, 19.0, 0.0),
+    };
+    let (after, made) = s
+        .edit(&[trim])
+        .expect("the end does not follow from the instance it lies at");
+    let piece = after.entity_id(&made[0][0]).expect("the piece");
+    let end = after.point(after.entity(piece).geometry.line().end).position;
+    assert!(end.coincides(Vec3::new(30.0, 15.0, 0.0), SOLVED), "{end:?}");
+    assert_eq!(after.patterns().count(), 2);
+    assert_eq!(instances(&after).len(), instances(&s).len());
+}
+
+#[test]
 fn a_cut_after_the_deletion_of_a_step_in_one_batch_goes_through() {
     // The seed with a relation on its instance is cut once its pattern has lost the step or the centre.
     for circular in [false, true] {

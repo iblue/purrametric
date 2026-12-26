@@ -8,7 +8,7 @@ use std::sync::Arc;
 use pm_expression::Expression;
 use pm_geometry::{Circle, CubicEnds, Curve, CurveEval, Frame};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{Transform, Vec3};
+use pm_numerics::{Transform, Vec3, cos, sin};
 
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V, ValueRange};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
@@ -435,6 +435,182 @@ fn a_cut_curve_moves_nothing_but_instances_also_where_another_pattern_goes_along
             }
         }
     }
+}
+
+/// Four instances along a line of length 30 from the origin or along an arc about it of radius 30, evenly or 10 apart,
+/// of a line that starts at the start of the curve, so that every instance starts on the curve.
+fn starting_on_the_curve(is_arc: bool, spacing: CurveSpacing) -> (Sketch, [EntityId; 2]) {
+    let mut s = empty();
+    let from = if is_arc { (30.0, 0.0) } else { (0.0, 0.0) };
+    let [a, b, start] = [from, (from.0 + 4.0, 5.0), from].map(|(x, y)| point(&mut s, x, y));
+    let seed = line(&mut s, a, b);
+    let path = match is_arc {
+        true => {
+            // An angle of 1 has the arc as long as the line.
+            let on_circle = |angle: f64| (30.0 * cos(angle), 30.0 * sin(angle));
+            let [center, mid, end] = [(0.0, 0.0), on_circle(0.5), on_circle(1.0)].map(|(x, y)| point(&mut s, x, y));
+            entity(
+                &mut s,
+                EntityGeometry::Arc(ArcEntity {
+                    center,
+                    start,
+                    mid,
+                    end,
+                }),
+            )
+        }
+        false => {
+            let end = point(&mut s, 30.0, 0.0);
+            line(&mut s, start, end)
+        }
+    };
+    let (s, _) = repeated(&s, &[seed], PatternSpec::Along(along(&s, path, 4, spacing)));
+    (s, [seed, path])
+}
+
+/// Asserts that every point of the user in `before` that is in `after` lies where it did, and that every instance of
+/// `after` lies along the curve.
+fn assert_only_instances_move(before: &Sketch, after: &Sketch, case: &str) {
+    for (_, was) in before.points().filter(|(_, p)| p.instance.is_none()) {
+        let Ok(id) = after.point_id(&was.name) else { continue };
+        let moved = after.point(id).position.dist(was.position);
+        assert!(moved < SOLVED, "{case}: {:?} moved by {moved}", was.name);
+    }
+    assert_eq!(after.patterns().count(), before.patterns().count(), "{case}");
+    for (id, _) in after.patterns() {
+        assert_along(after, id, case);
+    }
+}
+
+#[test]
+fn a_curve_is_trimmed_at_its_own_instances_and_split_there() {
+    for (is_arc, spacing) in [
+        (false, CurveSpacing::Even),
+        (false, CurveSpacing::Distance(10.0)),
+        (true, CurveSpacing::Even),
+        (true, CurveSpacing::Distance(10.0)),
+    ] {
+        let (s, [seed, path]) = starting_on_the_curve(is_arc, spacing);
+        let curve = s.entity_curve(path).expect("a curve").expect("a curve");
+        let at = |share: f64| curve.curve.eval(curve.t0 + share * (curve.t1 - curve.t0));
+        let name = || named(&s.entity(path).name);
+        // Between the ends and the two instances inside the curve: the lengths of what is left of it.
+        for (pick, left) in [(0.1, vec![20.0]), (0.5, vec![10.0, 10.0]), (0.9, vec![20.0])] {
+            let case = format!("arc {is_arc}, {spacing:?}, trimmed at {pick}");
+            let trim = SketchEdit::Trim {
+                entity: name(),
+                pick: at(pick),
+            };
+            let (after, _) = s.edit(&[trim]).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            assert_only_instances_move(&s, &after, &case);
+            let pieces = after
+                .entities()
+                .filter(|&(id, e)| id != seed && e.instance.is_none())
+                .map(|(id, _)| {
+                    let piece = after.entity_curve(id).expect("a curve").expect("a curve");
+                    piece.curve.length(piece.t0, piece.t1).expect("a length")
+                });
+            let pieces: Vec<f64> = pieces.collect();
+            assert_eq!(pieces.len(), left.len(), "{case}");
+            assert!(
+                pieces.iter().zip(&left).all(|(a, b)| (a - b).abs() < SOLVED),
+                "{case}: {pieces:?}"
+            );
+        }
+        let second = instance(&s, seed, (2, 1)).expect("an instance");
+        let start = s.entity(second).geometry.line().start;
+        let split = SketchEdit::Split {
+            entity: name(),
+            at: SplitPlace::At(named(&s.point(start).name)),
+        };
+        let case = format!("arc {is_arc}, {spacing:?}, split");
+        let (after, _) = s.edit(&[split]).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        assert_only_instances_move(&s, &after, &case);
+    }
+}
+
+#[test]
+fn where_the_user_and_an_instance_cut_a_curve_the_end_is_held_by_the_curve_of_the_user() {
+    let (mut s, [_, path]) = starting_on_the_curve(false, CurveSpacing::Even);
+    let [below, above] = [(20.0, -8.0), (20.0, 8.0)].map(|(x, y)| point(&mut s, x, y));
+    let across = line(&mut s, below, above);
+    let trim = SketchEdit::Trim {
+        entity: named(&s.entity(path).name),
+        pick: Vec3::new(25.0, 0.0, 0.0),
+    };
+    let after = edited(&s, trim);
+    assert_only_instances_move(&s, &after, "trimmed");
+    let (id, _) = after.patterns().next().expect("the pattern stays");
+    let end = after.entity(direction(&after, id).path).geometry.line().end;
+    let held = after.constraints().any(|(_, c)| {
+        c.constraint
+            == Constraint::Geometric(G::PointOnCurve {
+                point: end,
+                curve: across,
+            })
+    });
+    assert!(held, "the end stays on the line of the user");
+}
+
+#[test]
+fn a_curve_is_extended_to_its_own_instance_and_no_further_bound() {
+    // Four instances 10 apart along a line of length 12: the third starts where the line comes to when it is extended.
+    let mut s = empty();
+    let [a, b, start, end] = [(0.0, 0.0), (0.0, 5.0), (0.0, 0.0), (12.0, 0.0)].map(|(x, y)| point(&mut s, x, y));
+    let seed = line(&mut s, a, b);
+    let path = line(&mut s, start, end);
+    let (s, _) = repeated(
+        &s,
+        &[seed],
+        PatternSpec::Along(along(&s, path, 4, CurveSpacing::Distance(10.0))),
+    );
+    let third = instance(&s, seed, (3, 1)).expect("an instance");
+    let extend = SketchEdit::Extend {
+        entity: named(&s.entity(path).name),
+        end: named(&s.point(end).name),
+        target: named(&s.entity(third).name),
+    };
+    let after = edited(&s, extend);
+    assert!(after.point(end).position.coincides(Vec3::new(20.0, 0.0, 0.0), SOLVED));
+    assert_eq!(after.constraints().count(), s.constraints().count());
+    for (id, _) in after.patterns() {
+        assert_along(&after, id, "extended");
+    }
+}
+
+#[test]
+fn a_seed_is_trimmed_where_an_instance_along_the_curve_ends_on_it() {
+    // The first seed runs from (0, 0) to (30, 0), and the third instance of the second one ends on it at (16, 0).
+    let mut s = empty();
+    let [a, b, c, d, start, end] = [
+        (0.0, 0.0),
+        (30.0, 0.0),
+        (0.0, -10.0),
+        (-4.0, -20.0),
+        (50.0, 0.0),
+        (70.0, 20.0),
+    ]
+    .map(|(x, y)| point(&mut s, x, y));
+    let [level, leaning] = [(a, b), (c, d)].map(|(from, to)| line(&mut s, from, to));
+    let path = line(&mut s, start, end);
+    let shifted = CurveDirection {
+        turned: false,
+        ..along(&s, path, 3, CurveSpacing::Even)
+    };
+    let (s, _) = repeated(&s, &[level, leaning], PatternSpec::Along(shifted));
+    let trim = SketchEdit::Trim {
+        entity: named(&s.entity(level).name),
+        pick: Vec3::new(25.0, 0.0, 0.0),
+    };
+    let after = edited(&s, trim);
+    assert_only_instances_move(&s, &after, "trimmed");
+    let seeds = after.patterns().next().expect("the pattern stays").1.seeds.clone();
+    let ends: Vec<Vec3> = seeds.iter().flat_map(|&seed| places(&after, seed)).collect();
+    assert!(
+        ends.iter().any(|p| p.coincides(Vec3::new(16.0, 0.0, 0.0), SOLVED)),
+        "{ends:?}"
+    );
+    assert_eq!(instances(&after).len(), instances(&s).len());
 }
 
 #[test]

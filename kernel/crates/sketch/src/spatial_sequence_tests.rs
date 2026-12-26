@@ -34,7 +34,8 @@ use crate::shape::Shape;
 use crate::sight::{DEPTH_WEIGHT, Pointer};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::test_support::{
-    Nowhere, created, goes_with_a_path, ground, motion_along, named, sketch_name, takes_others_with_a_path,
+    Nowhere, assert_no_cut_of_itself, created, goes_with_a_path, ground, motion_along, named, sketch_name,
+    takes_others_with_a_path,
 };
 
 /// How many sequences run: enough for every act with every other, and few enough for a test of every build.
@@ -1328,6 +1329,9 @@ fn play(sequence: u64) -> (u32, u32) {
                     !matches!(act, Act::Drag { .. }) && dissolved_by(&s, &act).is_none(),
                     "{case}: is refused: {refusal:?}"
                 );
+                if let Act::Edit(edits) = &act {
+                    assert_no_cut_of_itself(edits, &refusal, &case);
+                }
                 refused += 1;
                 continue;
             }
