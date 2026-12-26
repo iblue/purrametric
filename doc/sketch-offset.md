@@ -74,6 +74,10 @@ The radius of an offset circle is that of the source and the distance.
 | both | two offsets with the same distance, one of each, as the one follows the sketch and the other the model |
 | a point, a text, a plane | refused |
 
+## In the file
+
+The derivation of an offset has its sources as `own`: the name of each entity and the side of it the offset lies on. The field is additive, a file without it has offsets of objects outside the sketch only, and the version of the format stays.
+
 ## Keys of points that several curves use
 
 A point can serve several curves in different ways: a line starts at the centre of a circle, an arc has the end of a line as its middle. Offset, each use moves another way, and one point cannot lie at both places. So the centre and the middle keep the key of their point only where nothing else uses it; otherwise they are keyed `Center` and `Mid` by their curve.
