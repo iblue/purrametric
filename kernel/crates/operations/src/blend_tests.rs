@@ -3785,7 +3785,9 @@ fn the_blends_of_a_pointed_notch_meet_beyond_its_tip_and_run_out_over_the_far_ri
                 let sides =
                     [-1.0, 1.0].map(|s| edge_between(&world, body, Vec3::ZERO, Vec3::new(s * foot, -10.0, 0.0)));
                 if !defined_beyond {
-                    sides.map(|edge| end_at_its_vertices(&mut world, edge));
+                    for edge in sides {
+                        end_at_its_vertices(&mut world, edge);
+                    }
                 }
                 // Both sides moved outwards by d take a strip each and what lies between them beyond the tip, which
                 // the far rim cuts off.
