@@ -1,0 +1,14 @@
+description = "Round by 0.5 mm, curvature continuous with the shape 0.5, one upright edge of a round notch in an elliptic prism: a circle of 1 mm radius about a point 0.5 mm inside the tip of the ellipse, cut in from 2.5 to 8.75 mm above its foot. Both supports are upright, so the band is the extrusion of its section, and it ends exactly at the floor and at the ceiling of the notch."
+
+# Checked by hand: the volume, 12996.455039977 − 6.25 · 0.09783154461 = 12995.843592823 mm³: the area between the section and the two arcs of the corner by Green's theorem, the section by its definition from the ball of 0.5 · 1.41625 mm.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 11
+vertices = 6
+genus = 0
+volume = 12995.843592823248
+area = 3598.3836280883684
+centroid = [-0.028541863510475975, -0.0000527762968111506, 6.250781041989897]

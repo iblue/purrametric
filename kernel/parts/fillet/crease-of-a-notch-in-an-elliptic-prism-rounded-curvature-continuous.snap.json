@@ -1,0 +1,102 @@
+{
+  "test": "fillet/crease-of-a-notch-in-an-elliptic-prism-rounded-curvature-continuous",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 11,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 12995.843592823248,
+      "area": 3598.3836280883684,
+      "centroid": [
+        -0.028541863510475975,
+        -0.0000527762968111506,
+        6.250781041989897
+      ],
+      "min": [
+        -23.5,
+        -14.1,
+        0.0
+      ],
+      "max": [
+        23.5,
+        14.1,
+        12.5
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Ellipse 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)",
+        "Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Ellipse 1), Extrude 2 · Side(Sketch 2 / Circle 1)) ‹Extrude 2: Twin, Rank 2›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 8
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 150,
+        "QuadratureIntervals": 20,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 8
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 5,
+        "Classifications": 19,
+        "CurveEvaluations": 3735,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 3,
+        "LeafCopies": 4,
+        "NewtonSolves": 88,
+        "NewtonSteps": 108,
+        "Projections": 538,
+        "RootSteps": 1409,
+        "SurfaceEvaluations": 1777,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 30,
+        "BlendSections": 24,
+        "Classifications": 19,
+        "CurveEvaluations": 32870,
+        "CurveSurfaceIntersections": 18,
+        "LeafCopies": 27,
+        "MarchingSteps": 173,
+        "MatrixRounds": 700,
+        "NewtonSolves": 4001,
+        "NewtonSteps": 8003,
+        "NotConverged": 2,
+        "Projections": 1507,
+        "RootSteps": 2097,
+        "SurfaceEvaluations": 40635,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

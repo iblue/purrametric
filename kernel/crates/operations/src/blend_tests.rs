@@ -5,7 +5,7 @@
 use crate::local::tests::blended_with;
 use crate::{Control, ControlPlace, SectionCourses, Transition};
 use pm_geometry::SectionStop;
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use pm_analysis::MassProperties;
@@ -14,8 +14,8 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    BlendSection, Circle, Curve, CurveEval, EdgeChord, Ellipse, Frame, KnotVector, Law, Line, NurbsSurface, PCurveEval,
-    Plane, SupportSide, Surface, SurfaceEval,
+    BallCurve, BallSize, BlendSection, Circle, Curve, CurveEval, EdgeChord, Ellipse, Frame, KnotVector, Law, Line,
+    NurbsSurface, PCurveEval, Plane, SupportSide, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -312,7 +312,7 @@ fn a_convex_edge_of_a_cube_loses_the_corner_of_its_quarter_cylinder() {
 /// sampled on the two original planes and the sewn Surface.
 #[test]
 fn the_two_springs_of_a_varying_curvature_band_reach_both_caps() {
-    use pm_geometry::{BallCurve, BallSize, Continuity, Sample};
+    use pm_geometry::{Continuity, Sample};
     let mut world = World::new();
     let body = cube(&mut world);
     let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
@@ -9792,6 +9792,59 @@ fn a_curved_rim_that_turns_along_the_edge_carries_no_end_face() {
             }
         }
     }
+}
+
+#[test]
+fn a_round_of_continuous_curvature_ends_at_the_floor_and_the_ceiling_of_a_notch() {
+    // A round notch of radius 1 in the wall of an elliptic cylinder 12.5 high. A round of one of its upright edges
+    // leaves the wall with the curvature of the wall. Where the notch has a floor and a ceiling, their planes cut the
+    // wall in an ellipse that the rim of the round runs along beside their common point, within the tolerance over a
+    // stretch far longer than that. The round takes away as much per height as along a notch that goes through.
+    const HEIGHT: f64 = 12.5;
+    let (a, b) = (23.5, 14.1);
+    let section = Arc::new(BlendSection::Ball {
+        size: BallSize::Radius(Law::Constant(0.5)),
+        curve: BallCurve::Curvature { shape: 0.5, g3: false },
+    });
+    let taken = [(-1.0, HEIGHT + 2.0, HEIGHT), (2.5, 6.25, 6.25)].map(|(from, depth, length)| {
+        let mut world = World::new();
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let rim = [ProfileLoop {
+            segments: vec![ProfileSegment {
+                curve: Curve::Ellipse(Ellipse::new(frame, a, b)),
+                t0: 0.0,
+                t1: TAU,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Circle, 1),
+            }],
+            corners: vec![],
+        }];
+        let wall = extruded(&mut world, 1, 0.0, &rim, HEIGHT);
+        let notch = column(&mut world, 2, 23.0, 0.0, 1.0, from, depth);
+        name_all(&mut world);
+        let body = world
+            .boolean(wall, &[notch], BoolOp::Subtract)
+            .expect("the notch cuts the wall")
+            .bodies[0];
+        name_all(&mut world);
+        let before = world.body(body).mass_properties(1e-9).expect("a solid").volume;
+        let upright = |e: &EdgeRef<'_>| {
+            let ends = [e.start(), e.end()].map(|v| v.map(|v| v.point()));
+            matches!(ends, [Some(p), Some(q)] if (p.x - q.x).abs() < 1e-6 && (p.y - q.y).abs() < 1e-6 && p.y > 0.5)
+        };
+        let edge = world.body(body).edges().find(upright).expect("an upright edge").id();
+        blend_sections(
+            &mut world,
+            body,
+            &[(vec![edge], section.clone())],
+            BlendOptions::default(),
+        )
+        .unwrap_or_else(|error| panic!("{from}: {error:?}"));
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(body)), vec![], "{from}");
+        (before - world.body(body).mass_properties(1e-9).expect("a solid").volume) / length
+    });
+    assert!((taken[0] - taken[1]).abs() < 1e-6, "{taken:?}");
 }
 
 #[test]

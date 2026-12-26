@@ -10,7 +10,7 @@ use crate::{Join, KnotVector, NurbsCurve2, NurbsSurface, Pieces, SectionFit, Sec
 use crate::{clamp_ends, refined_points};
 use pm_numerics::{
     Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, LowerBound, Mat3, Newton, Range, SolveError, UpperBound,
-    Vec2, Vec3, equal_exact,
+    Vec2, Vec3, equal_exact, is_sliver,
 };
 
 /// The comparison with a prescribed moving curvature section over
@@ -524,6 +524,10 @@ impl CurvatureStrip {
     /// Each pair gives the full knot span in the original period
     /// and its retained part in the caller's unrolled coordinates.
     /// Cuts preserve the original span used for contact budgets.
+    /// Where an end of the interval lies a rounding beside a knot,
+    /// the sliver between the two ([`pm_numerics::is_sliver`]) is no
+    /// row: its points are those of the next row within the parameter
+    /// resolution. An interval that is a sliver itself keeps its rows.
     ///
     /// # Preconditions
     /// The finite interval has positive length inside the domain.
@@ -549,19 +553,24 @@ impl CurvatureStrip {
             "a nonempty retained interval of this strip"
         );
         let knots = on.knots();
+        let is_short = is_sliver(interval.lo(), interval.hi());
         let mut lo = interval.lo();
         on.joints(lo, interval.hi())
             .into_iter()
             .map(|(u, _)| u)
             .chain([interval.hi()])
             .filter_map(move |hi| {
-                if equal_exact(&lo, &hi, "a cut coincides with a knot of the spring") {
-                    return None;
-                }
-                let part = Range::new(lo, hi);
-                let j = knots.span(knots.reduce(part.middle())) as isize;
-                lo = hi;
-                Some((Range::new(knots.knot(j), knots.knot(j + 1)), part))
+                let from = std::mem::replace(&mut lo, hi);
+                let is_row = if is_short {
+                    !equal_exact(&from, &hi, "a cut coincides with a knot of the spring")
+                } else {
+                    !is_sliver(from, hi)
+                };
+                is_row.then(|| {
+                    let part = Range::new(from, hi);
+                    let j = knots.span(knots.reduce(part.middle())) as isize;
+                    (Range::new(knots.knot(j), knots.knot(j + 1)), part)
+                })
             })
     }
 

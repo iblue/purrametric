@@ -207,29 +207,25 @@ fn a_ball_that_turns_back_before_the_tip_of_a_cone_is_followed_around() {
 }
 
 #[test]
-fn a_size_that_changes_along_the_edge_changes_on_beyond_it_until_it_is_gone() {
-    // From 1 to 2 along the edge from 0 to 5: a fifth per unit, 3 at 10 and 0 at −5.
-    let law = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 });
-    let size = |x: f64| 1.0 + x / 5.0;
-    let section = circular(law);
-    let mut up = on_the_box(section.clone(), 2.0, (5.0, WalkDirection::Up));
-    let (steps, stopped) = walked(&mut up, 11.0);
-    assert_eq!(stopped, None);
-    let mut largest = 0.0f64;
-    for (step, u) in looked_at(&steps) {
-        // The course runs along the way of the centre, which leans from the edge; what counts is the size at a place.
-        let above = step.contact_point(1, u);
-        largest = largest.max(above.y);
-        assert!((above.z - 10.0).abs() < MATCH);
+fn a_size_that_changes_along_the_edge_stays_beyond_it_what_it_is_at_its_end() {
+    // From 1 at 0 to 2 at 5, along a line and smoothly: beyond either end the contacts run on beside the edge at the
+    // distance they have there.
+    let samples = (Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 });
+    for law in [Law::linear(samples.0, samples.1), Law::smooth(samples.0, samples.1)] {
+        for (at, direction, size) in [(0.0, WalkDirection::Down, 1.0), (5.0, WalkDirection::Up, 2.0)] {
+            let mut walk = on_the_box(circular(law.clone()), size, (at, direction));
+            let (steps, stopped) = walked(&mut walk, direction.on(at, 20.0));
+            assert_eq!(stopped, None, "{law:?} {direction:?}");
+            for (step, u) in looked_at(&steps) {
+                let [front, above] = [0, 1].map(|side| step.contact_point(side, u));
+                assert!((above.y - size).abs() < MATCH, "{law:?} {direction:?}: {above:?}");
+                assert!(
+                    (front.z - (10.0 - size)).abs() < MATCH,
+                    "{law:?} {direction:?}: {front:?}"
+                );
+            }
+        }
     }
-    assert!(largest > 3.0, "{largest}");
-    let mut down = on_the_box(section, 1.0, (0.0, WalkDirection::Down));
-    let (steps, stopped) = walked(&mut down, -20.0);
-    assert!(matches!(stopped, Some(WalkEnd::NoSection(_))), "{stopped:?}");
-    let last = steps.last().expect("a way before the end");
-    let gone = last.contact_point(1, last.range().lo());
-    assert!(gone.y < 0.1 && gone.x > -5.5, "{gone:?}");
-    assert!(size(gone.x) < 0.2, "{gone:?}");
 }
 
 #[test]
