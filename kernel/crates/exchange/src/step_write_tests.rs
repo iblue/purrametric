@@ -903,8 +903,8 @@ pub(crate) fn cube_with_a_nurbs_top() -> BoundarySpec {
     cube_with_a_nurbs_top_to(1.0)
 }
 
-/// [`cube_with_a_nurbs_top`] with a patch that ends at x = `end`, so that the face runs on over its extension from there
-/// to x = 1.
+/// [`cube_with_a_nurbs_top`] with a patch that ends at x = `end`, so that the face runs on over its extension from
+/// there to x = 1.
 fn cube_with_a_nurbs_top_to(end: f64) -> BoundarySpec {
     let corner = |i: usize| Vec3::new((i & 1) as f64, ((i >> 1) & 1) as f64, (i >> 2) as f64);
     let vertices: Vec<Vec3> = (0..8).map(corner).collect();

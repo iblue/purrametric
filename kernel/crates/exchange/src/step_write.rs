@@ -646,8 +646,8 @@ fn seam_cut(face: FaceRef<'_>, layout: &UvLayout, written: &Surface) -> Result<O
 /// direction holds every range, an open one its own, up to the parameter that a step of `reach` in space takes at
 /// `speed`, the largest speed of the spline at the ends of its knots in that direction (at least the parameter
 /// resolution). Within that, the edge or the boundary of the face lies within `reach` of the spline as written, which
-/// ends at its knots; the boxes of curves in parameter planes are conservative and reach beyond a range they end on by a
-/// few parameter resolutions.
+/// ends at its knots; the boxes of curves in parameter planes are conservative and reach beyond a range they end on by
+/// a few parameter resolutions.
 ///
 /// # Parameters
 /// - `reach`: how far beyond the end of the spline the range may lie, in mm: the linear resolution for a curve,
@@ -680,8 +680,8 @@ fn within_knots(knots: &KnotVector, lo: f64, hi: f64, speed: f64, reach: f64) ->
 }
 
 /// How far beyond the end of its surface a face may reach and still be written with it, in mm: the largest tolerance of
-/// its edges, at least the linear resolution. An edge lies on the faces beside it within its tolerance, so a surface that
-/// ends that close before it still holds the edge, and the gap is measured to where the written surface ends
+/// its edges, at least the linear resolution. An edge lies on the faces beside it within its tolerance, so a surface
+/// that ends that close before it still holds the edge, and the gap is measured to where the written surface ends
 /// ([`Writer::check`]). A fit would replace the surface by another one for less than the edge may miss.
 ///
 /// # Cost

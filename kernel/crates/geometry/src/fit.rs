@@ -1064,9 +1064,9 @@ impl<P: FitPoint> Nurbs<P> {
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] if more than [`FIT_MAX_SPANS`] spans would be needed, if halving would bring two
-    /// knots within the parameter resolution, as at a jump of `exact`, or if more than [`FIT_IRREGULAR_HALVINGS`] rounds
-    /// in a row give a spline that meets the accuracy and is not regular, as at a standstill of `exact`. The error of
-    /// `exact` where it fails; [`SolveError::Singular`] if the least squares have no unique solution.
+    /// knots within the parameter resolution, as at a jump of `exact`, or if more than [`FIT_IRREGULAR_HALVINGS`]
+    /// rounds in a row give a spline that meets the accuracy and is not regular, as at a standstill of `exact`. The
+    /// error of `exact` where it fails; [`SolveError::Singular`] if the least squares have no unique solution.
     ///
     /// # Cost
     /// As for the fits of procedural geometry: a few rounds of the normal equations, `exact` at
@@ -1185,17 +1185,17 @@ impl<P: FitPoint> Nurbs<P> {
 /// at a singular end (the error of √(u* − u) falls by √2 per halving) still falls in every halving.
 pub const FIT_STALLED_HALVINGS: usize = 3;
 
-/// How many rounds in a row a refinement goes on over a spline that meets the accuracy and is not regular, halving every
-/// span, as no error says where it is too coarse, before it gives up.
+/// How many rounds in a row a refinement goes on over a spline that meets the accuracy and is not regular, halving
+/// every span, as no error says where it is too coarse, before it gives up.
 ///
-/// A spline too coarse for a steep stretch can stand still between its knots although the curve never does. The curve of
-/// a rim on a round whose ball pivots about it, with u moving thousands of times as fast as the parameter of the rim, can
-/// be irregular once at a coarse number of spans and meet the accuracy later. So can one with a span only a little longer
-/// than the accuracy beside long ones, which passes the points of the short span with the errors of the long ones and
-/// turns there by their ratio to its length. While such a spline misses the accuracy it is refined where it does, as a
-/// regular one: the errors of the long spans fall, and the short one, whose halves would turn as much, stays whole. Only
-/// a real standstill of the exact curve stays irregular beyond that. Three, as for a stall of a refinement
-/// ([`FIT_STALLED_HALVINGS`]): the spans have shrunk eightfold by then.
+/// A spline too coarse for a steep stretch can stand still between its knots although the curve never does. The curve
+/// of a rim on a round whose ball pivots about it, with u moving thousands of times as fast as the parameter of the
+/// rim, can be irregular once at a coarse number of spans and meet the accuracy later. So can one with a span only a
+/// little longer than the accuracy beside long ones, which passes the points of the short span with the errors of the
+/// long ones and turns there by their ratio to its length. While such a spline misses the accuracy it is refined where
+/// it does, as a regular one: the errors of the long spans fall, and the short one, whose halves would turn as much,
+/// stays whole. Only a real standstill of the exact curve stays irregular beyond that. Three, as for a stall of a
+/// refinement ([`FIT_STALLED_HALVINGS`]): the spans have shrunk eightfold by then.
 pub const FIT_IRREGULAR_HALVINGS: usize = 3;
 
 /// The progress of a refinement by halving, per span: the error each span had when it was measured last, inherited by
@@ -1436,9 +1436,8 @@ impl NurbsSurface {
     /// [`SolveError::NotConverged`] if more than [`FIT_MAX_SPANS`] spans in a direction or [`FIT_MAX_PATCHES`] patches
     /// would be needed, if halving would bring two knots within the parameter resolution, or if more than
     /// [`FIT_IRREGULAR_HALVINGS`] rounds in a row give a surface whose rows and columns meet the accuracy and which is
-    /// not regular, e.g. at a pole of `exact`, which a net without a side of one point only comes close to; the error of
-    /// `exact` where it fails;
-    /// [`SolveError::Singular`] if the least squares have no unique solution.
+    /// not regular, e.g. at a pole of `exact`, which a net without a side of one point only comes close to; the error
+    /// of `exact` where it fails; [`SolveError::Singular`] if the least squares have no unique solution.
     ///
     /// # Cost
     /// Per round `exact` at about 4 · [`FIT_SAMPLES_PER_SPAN`]² places per patch (each once over all rounds), the
@@ -2244,16 +2243,18 @@ mod tests {
 
     #[test]
     fn a_fit_of_a_whole_turn_and_a_little_more_refines_the_turn_and_not_the_little() {
-        // A pipe that bulges along its axis, over a turn and a piece of 2e-6 mm beyond it: the turn is one coarse span,
-        // and the net turns back in the short one until the turn meets the accuracy. Halving every span would keep the
-        // ratio of their lengths, and the net would turn back round after round.
+        // A pipe that bulges along its axis, over a turn and a piece of 2e-6 mm or 5e-5 mm beyond it: the turn is one
+        // coarse span, and the net turns back in the short one until the turn meets the accuracy. Halving every span
+        // would keep the ratio of their lengths, and the net would turn back round after round. A piece of 2e-9 mm is
+        // shorter than the accuracy, so that the fit could not tell its direction, and joins the turn.
         for (radius, beyond) in [(200.0, 1e-8), (2.0, 1e-9), (50.0, 1e-6)] {
             let bulged = |u: f64, v: f64| {
                 let r = radius + 0.01 * v * v;
                 Vec3::new(r * cos(u), r * sin(u), v)
             };
             for us in [vec![0.0, TAU, TAU + beyond], vec![-beyond, 0.0, TAU]] {
-                let (s, error) = NurbsSurface::fit(us.clone(), vec![0.0, 20.0], [false; 2], |u, v| Ok(bulged(u, v)))
+                let exact = |u: f64, v: f64| Ok(bulged(u, v));
+                let (s, error) = NurbsSurface::fit_over_spans(us.clone(), vec![0.0, 20.0], [false; 2], exact)
                     .expect("a smooth surface");
                 assert!(error <= FIT_ACCURACY, "{us:?}");
                 for u in [us[0], 1.0, us[1], us[2]] {
