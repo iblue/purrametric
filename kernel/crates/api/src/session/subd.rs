@@ -27,7 +27,9 @@ use pm_naming::Name;
 use pm_numerics::larger_exact;
 use pm_protocol::model::ModelView;
 use pm_protocol::part::{FeatureEdit, ReplyBody};
-use pm_protocol::subd::{SubdElement, SubdExport, SubdMatchContinuity, SubdMatchView, SubdOp, SubdSelectQuery};
+use pm_protocol::subd::{
+    SubdElement, SubdExport, SubdKind, SubdMatchContinuity, SubdMatchView, SubdOp, SubdSelectQuery, SubdSoftSelection,
+};
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_subd::{Applied, Cage, Element, Elements, Expansion, MatchContinuity, SubdFaces};
 
@@ -35,8 +37,8 @@ use super::{RegenerationScope, SessionState, Step};
 use crate::errors::Refusal;
 use crate::features::{Input, feature_at};
 use crate::sketch::frame_view;
-use crate::subd::{ModelRefs, cage_operation, element_set, geometry_of, select_query, wire_elements};
-use crate::subd_errors::{Numbering, cage_error_view};
+use crate::subd::{ModelRefs, cage_operation, element_set, geometry_of, select_query, soft_selection, wire_elements};
+use crate::subd_errors::{Numbering, RequestMismatch, cage_error_view};
 use crate::subd_view::{ShownSubd, ViewParts, findings_view, subd_view};
 use crate::views::mesh_quality;
 
@@ -317,6 +319,24 @@ impl SessionState {
         Ok(self.subd_body(true, made, Vec::new(), writer))
     }
 
+    /// Applies a batch to the state before the current step of the history and puts the result in the place of that step; an
+    /// empty batch takes the step back.
+    ///
+    /// # Errors
+    /// As [`SessionState::edit_subd`]; [`Refusal::WrongState`] with `SubdCanUndo` where the history has no step.
+    pub(super) fn replace_subd_edit(
+        &mut self,
+        ops: &[SubdOp],
+        quality: Option<pm_protocol::model::MeshQualityView>,
+        writer: &mut EnvelopeWriter,
+    ) -> Result<ReplyBody, Refusal> {
+        let open = self.open_cage()?;
+        if Arc::make_mut(&mut open.history).undo().is_none() {
+            return Err(Refusal::WrongState("SubdCanUndo"));
+        }
+        self.edit_subd(ops, quality, writer)
+    }
+
     /// Shows a batch applied to the current state without a step of the history.
     ///
     /// # Errors
@@ -437,6 +457,44 @@ impl SessionState {
         })
     }
 
+    /// The share of its motion each vertex takes in a Transform of a selection with a soft selection: see
+    /// [`Cage::transform_weights`].
+    ///
+    /// # Errors
+    /// [`Refusal::Subd`] for an element or an image the shown cage does not have, for a selection without a vertex and
+    /// for a reach that is none.
+    pub(super) fn subd_influence(
+        &mut self,
+        elements: &[SubdElement],
+        soft: &SubdSoftSelection,
+        writer: &mut EnvelopeWriter,
+    ) -> Result<ReplyBody, Refusal> {
+        let open = self.open_cage()?;
+        let cage = open.shown_cage();
+        let refused = |mismatch: RequestMismatch| Refusal::Subd(mismatch.view());
+        let soft = soft_selection(soft).map_err(refused)?;
+        let selection = element_set(&|element| domain_element(cage, element), elements).map_err(refused)?;
+        // The images in the order of the set: by kind, each kind in the order of the list.
+        let images: Vec<u32> = [SubdKind::Vertex, SubdKind::Edge, SubdKind::Face]
+            .into_iter()
+            .flat_map(|kind| elements.iter().filter(move |element| element.kind == kind))
+            .map(|element| u32::from(element.image))
+            .collect();
+        let weights = cage
+            .transform_weights(&selection, &images, Some(&soft))
+            .map_err(|error| Refusal::Subd(cage_error_view(&error, Numbering::of_domain(cage))))?;
+        let mut shares: Vec<(u32, f32)> = weights
+            .into_iter()
+            .map(|(vertex, weight)| (cage.vertex(vertex).number(), weight as f32))
+            .collect();
+        shares.sort_by_key(|&(number, _)| number);
+        let (numbers, weights): (Vec<u32>, Vec<f32>) = shares.into_iter().unzip();
+        Ok(ReplyBody::SubdInfluence {
+            numbers: writer.push_u32(&numbers),
+            weights: writer.push_f32(&weights),
+        })
+    }
+
     /// What Check finds in the cage as shown.
     pub(super) fn check_subd(&mut self) -> Result<ReplyBody, Refusal> {
         let open = self.open_cage()?;
@@ -544,14 +602,18 @@ fn shown_numbering<'a>(cage: &'a Cage, expansion: &'a Expansion) -> Numbering<'a
     }
 }
 
+/// The element of the cage a wire element names by its number, whatever its image: the source of the image.
+fn domain_element(cage: &Cage, element: &SubdElement) -> Option<Element> {
+    Some(match element.kind {
+        SubdKind::Vertex => Element::Vertex(cage.vertex_by_number(element.number)?),
+        SubdKind::Edge => Element::Edge(cage.edge_by_number(element.number)?),
+        SubdKind::Face => Element::Face(cage.face_by_number(element.number)?),
+    })
+}
+
 /// The element of the expanded cage a wire element names: the image of its source.
 fn expanded_element(cage: &Cage, expansion: &Expansion, element: &SubdElement) -> Option<Element> {
-    let source = match element.kind {
-        pm_protocol::subd::SubdKind::Vertex => Element::Vertex(cage.vertex_by_number(element.number)?),
-        pm_protocol::subd::SubdKind::Edge => Element::Edge(cage.edge_by_number(element.number)?),
-        pm_protocol::subd::SubdKind::Face => Element::Face(cage.face_by_number(element.number)?),
-    };
-    expansion.image(source, u32::from(element.image))
+    expansion.image(domain_element(cage, element)?, u32::from(element.image))
 }
 
 /// The wire elements of a set the operation made, vertices first.
@@ -561,11 +623,7 @@ fn listed(numbering: Numbering<'_>, elements: &Elements) -> Vec<SubdElement> {
 
 /// True if the cage has the element a wire element names (by number).
 fn exists(cage: &Cage, element: &SubdElement) -> bool {
-    match element.kind {
-        pm_protocol::subd::SubdKind::Vertex => cage.vertex_by_number(element.number).is_some(),
-        pm_protocol::subd::SubdKind::Edge => cage.edge_by_number(element.number).is_some(),
-        pm_protocol::subd::SubdKind::Face => cage.face_by_number(element.number).is_some(),
-    }
+    domain_element(cage, element).is_some()
 }
 
 /// The `Subd` feature at `at`.

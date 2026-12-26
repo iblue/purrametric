@@ -64,6 +64,7 @@ import {
   type SubdKinds,
   type SubdOp,
   type SubdSelectQuery,
+  type SubdSoftSelection,
   sendsMeshOf,
   type UnwrapStageView,
   type VariableView,
@@ -118,6 +119,7 @@ import {
   EMPTY_SUBD,
   heldSelection,
   holdsElement,
+  keptAfter,
   selectionOf,
   type SubdDisplay,
   type SubdState,
@@ -818,6 +820,12 @@ export interface AppActions {
    */
   editSubd(ops: readonly Revived<SubdOp>[]): Promise<SubdOpResult>;
   /**
+   * Applies a batch of operations to the cage as it was before the last step of its history and puts the result in the
+   * place of that step, e.g. the last drag with the length typed instead; the selection becomes what the last one leaves
+   * selected. A refusal is kept as for `editSubd` and leaves the step as it is.
+   */
+  replaceSubdEdit(ops: readonly Revived<SubdOp>[]): Promise<SubdOpResult>;
+  /**
    * Shows the open cage with a batch of operations applied, without a step in its history, until `endSubdPreview`,
    * another preview, an edit, an undo or a redo; only the newest waiting preview is sent. A refusal is kept as the
    * refusal of the cage (`SubdState.refusal`), not told as a notice.
@@ -832,6 +840,14 @@ export interface AppActions {
    * Normal stands and which way its axes point (see `RequestBody.subdFrame`); none if the kernel refused it.
    */
   subdFrame(elements: readonly Revived<SubdElement>[]): Promise<Revived<FrameView> | null>;
+  /**
+   * The share of its motion each vertex takes in a Transform of some elements with a soft selection, by the number of the
+   * vertex; vertices that stay are not in it (see `RequestBody.subdInfluence`); none if the kernel refused it.
+   */
+  subdInfluence(
+    elements: readonly Revived<SubdElement>[],
+    soft: Revived<SubdSoftSelection>,
+  ): Promise<ReadonlyMap<number, number> | null>;
   /** Removes the match at a position of `SubdState.matches` as one step of the history of the cage. */
   removeSubdMatch(index: number): Promise<SubdOpResult>;
   undoSubd(): Promise<void>;
@@ -866,6 +882,8 @@ export interface AppActions {
   setSubdValues(values: Readonly<Record<string, SubdValue>>): void;
   /** Sets the elements drawn as hovered, those of the cage the pointer is over or an error names. */
   setSubdHover(elements: readonly Revived<SubdElement>[]): void;
+  /** Shows the shape of the open cage before its last change, or the cage as it is again (see `shownSubd`). */
+  lookBackSubd(looking: boolean): void;
   /** Chooses the option of the feature that Finish gives it. */
   setSubdFaces(faces: SubdState['facesOption']): void;
   /**
@@ -1618,6 +1636,7 @@ export function createApp(dependencies: AppDependencies): App {
         error: view.error,
         matches: view.matches,
         ...deviationsAfter(request, body.deviation, open),
+        ...keptAfter(request, held, open),
         refusal: null,
         checked: view.previewing ? open.checked : null,
         hovered: open.hovered.filter((element) => holdsElement(held.cage, element)),
@@ -1666,11 +1685,15 @@ export function createApp(dependencies: AppDependencies): App {
     }
     const { subd: view } = outcome.body;
     const spec = store.getState().part?.features.find((candidate) => candidate.name === feature)?.spec;
+    const held = applySubdView(EMPTY_SUBD, view);
     store.setState({
       mode: { kind: 'subd', feature },
       subd: {
         feature,
-        held: applySubdView(EMPTY_SUBD, view),
+        held,
+        kept: held,
+        before: null,
+        lookingBack: false,
         density: view.density,
         selection: new Map(),
         kinds: ALL_KINDS,
@@ -2464,6 +2487,10 @@ export function createApp(dependencies: AppDependencies): App {
       return subdRequest({ type: 'editSubd', ops: [...ops], quality: shown }, {}, true);
     },
 
+    replaceSubdEdit(ops) {
+      return subdRequest({ type: 'replaceSubdEdit', ops: [...ops], quality: shown }, {}, true);
+    },
+
     async previewSubd(ops) {
       const asked = ++subdPreviewsAsked;
       const result = await subdRequest({ type: 'previewSubd', ops: [...ops] }, { replace: SUBD_PREVIEW_TAG });
@@ -2486,6 +2513,15 @@ export function createApp(dependencies: AppDependencies): App {
     async subdFrame(elements) {
       const outcome = await send({ type: 'subdFrame', elements: [...elements] }, {}, false);
       return outcome.kind === 'ok' && outcome.body.type === 'subdFrame' ? outcome.body.frame : null;
+    },
+
+    async subdInfluence(elements, soft) {
+      const outcome = await send({ type: 'subdInfluence', elements: [...elements], soft }, {}, false);
+      if (outcome.kind !== 'ok' || outcome.body.type !== 'subdInfluence') {
+        return null;
+      }
+      const { numbers, weights } = outcome.body;
+      return new Map(Array.from(numbers, (number, i) => [number, weights[i] ?? 0]));
     },
 
     removeSubdMatch(index) {
@@ -2551,6 +2587,10 @@ export function createApp(dependencies: AppDependencies): App {
       changeCage((open) =>
         open.tool === null ? {} : { tool: { ...open.tool, values: { ...open.tool.values, ...values }, armed: true } },
       );
+    },
+
+    lookBackSubd(looking) {
+      changeCage((open) => (open.lookingBack === looking ? {} : { lookingBack: looking }));
     },
 
     setSubdHover(elements) {

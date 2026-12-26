@@ -380,7 +380,11 @@ fn motion(motion: &SubdMotion) -> Leaf<Motion> {
     })
 }
 
-fn soft(soft: &SubdSoftSelection) -> Leaf<SoftSelection> {
+/// The soft selection of the kernel for one of the wire.
+///
+/// # Errors
+/// [`RequestMismatch::NotFinite`] for a reach that is no finite number.
+pub fn soft_selection(soft: &SubdSoftSelection) -> Result<SoftSelection, RequestMismatch> {
     Ok(SoftSelection {
         reach: match soft.reach {
             SubdReach::Length { value } => Reach::Length(finite(value, "reach")?),
@@ -551,7 +555,7 @@ fn convert(converter: &mut Converter<'_>, op: &SubdOp) -> Converted<CageOp> {
                 SubdMoved::Left => converter.left()?,
             },
             motion: motion(m)?,
-            soft: s.as_ref().map(soft).transpose()?,
+            soft: s.as_ref().map(soft_selection).transpose()?,
             space: match space {
                 SubdSpace::World => TransformSpace::World,
                 SubdSpace::Normal => TransformSpace::Normal,

@@ -335,6 +335,15 @@ export interface SubdState {
   /** The `Subd` feature whose cage this is. */
   readonly feature: NameId;
   readonly held: HeldSubd;
+  /** The cage as its history has it: `held`, or while `previewing` what was held before the preview. */
+  readonly kept: HeldSubd;
+  /**
+   * The cage as it was before the last change of its history (an edit, an undo, a redo, a removed match), or none before
+   * the first one since the cage was opened.
+   */
+  readonly before: HeldSubd | null;
+  /** Whether the user looks at the shape before the last change now (see `shownSubd`). */
+  readonly lookingBack: boolean;
   /** The density of the meshes of the surface, as the kernel last chose it. */
   readonly density: number;
   readonly selection: SubdSelection;
@@ -386,6 +395,7 @@ export function deviationsAfter(
 ): Pick<SubdState, 'deviation' | 'keptDeviation'> {
   switch (request) {
     case 'editSubd':
+    case 'replaceSubdEdit':
       return { deviation: reported, keptDeviation: reported };
     case 'previewSubd':
       return { deviation: reported, keptDeviation: open.keptDeviation };
@@ -394,6 +404,45 @@ export function deviationsAfter(
     default:
       return { deviation: null, keptDeviation: null };
   }
+}
+
+/**
+ * The cage of the history and the one before its last change, after the kernel answered a request on the cage with a view
+ * that makes `held` of what was held. A preview and its end change neither; an edit put in the place of the last one is the
+ * same change, so what was before it stays; every other request makes a change.
+ *
+ * # Preconditions
+ * `request` is the type of the request the kernel answered with a view of the open cage.
+ */
+export function keptAfter(
+  request: string,
+  held: HeldSubd,
+  open: Pick<SubdState, 'kept' | 'before'>,
+): Pick<SubdState, 'kept' | 'before'> {
+  switch (request) {
+    case 'previewSubd':
+    case 'endSubdPreview':
+      return { kept: open.kept, before: open.before };
+    case 'replaceSubdEdit':
+      return { kept: held, before: open.before };
+    default:
+      return { kept: held, before: open.kept };
+  }
+}
+
+/**
+ * The cage and the surface the view shows: what is held, or, while the user looks back, the shape before the last change:
+ * under a preview that is the cage of the history, else the cage before its last change (what is held where there was
+ * none).
+ *
+ * # Preconditions
+ * None.
+ */
+export function shownSubd(open: Pick<SubdState, 'held' | 'kept' | 'before' | 'lookingBack' | 'previewing'>): HeldSubd {
+  if (!open.lookingBack) {
+    return open.held;
+  }
+  return open.previewing ? open.kept : (open.before ?? open.held);
 }
 
 /** The kinds a click selects when the mode opens: all three. */

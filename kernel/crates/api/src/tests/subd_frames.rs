@@ -1,14 +1,16 @@
-//! The frame of the surface at a selection, the space Normal of Transform, and a Transform of the elements the previous
-//! operation of its batch left selected (the Alt drag of the UI): over the session, as the UI sends them.
+//! The frame of the surface at a selection, the space Normal of Transform, a Transform of the elements the previous
+//! operation of its batch left selected (the Alt drag of the UI), the shares of a soft selection, and an edit put in the
+//! place of the last one (a typed length after a drag): over the session, as the UI sends them.
 
 use pm_protocol::error::RequestError;
 use pm_protocol::part::ReplyBody;
 use pm_protocol::sketch::FrameView;
 use pm_protocol::subd::{
-    SubdElement, SubdExtrudeDirection, SubdGrouping, SubdKind, SubdMotion, SubdMoved, SubdOp, SubdSpace,
+    SubdElement, SubdExtrudeDirection, SubdFalloff, SubdGrouping, SubdKind, SubdMotion, SubdMoved, SubdOp, SubdReach,
+    SubdSoftSelection, SubdSpace,
 };
 
-use super::subd_session::{Cage3, box_op, face, subd_error, translation, vertex};
+use super::subd_session::{Buffers, Cage3, box_op, face, subd_error, symmetric, translation, vertex};
 use super::*;
 
 /// The frame the kernel reports for elements of the cage as shown.
@@ -180,4 +182,105 @@ fn a_transform_of_what_the_previous_operation_left_needs_a_previous_operation_th
     let error = refusal(&mut cage, vec![moved, left, translation(vec![vertex(9999)], [0.0; 3])]);
     assert_eq!(error.code, "Request.UnknownElement");
     assert_eq!(cage.held, held);
+}
+
+/// The shares the kernel reports for elements of the cage as shown, by the number of the vertex.
+fn influence(cage: &mut Cage3, elements: Vec<SubdElement>, soft: SubdSoftSelection) -> Vec<(u32, f32)> {
+    let (reply, _, envelope) = cage.ui.send_raw(RequestBody::SubdInfluence { elements, soft });
+    let ReplyResult::Ok {
+        body: ReplyBody::SubdInfluence { numbers, weights },
+    } = reply.result
+    else {
+        panic!("the shares, not {:?}", reply.result);
+    };
+    let buffers = Buffers(pm_protocol::split_envelope(&envelope).expect("an envelope").buffers);
+    buffers.u32s(&numbers).into_iter().zip(buffers.f32s(&weights)).collect()
+}
+
+/// A soft selection of one ring that falls evenly: what follows has the share one half.
+const ONE_RING: SubdSoftSelection = SubdSoftSelection {
+    reach: SubdReach::Rings { count: 1 },
+    falloff: SubdFalloff::Linear,
+};
+
+#[test]
+fn the_influence_of_a_soft_selection_is_the_share_by_which_a_transform_moves_every_vertex() {
+    // Also on a symmetric cage, with the element named by its image on the other side of the plane.
+    let mut plain = Cage3::open();
+    plain.edit(vec![box_op([2, 2, 2])]);
+    for (mut cage, image) in [(plain, 0), (symmetric(), 0), (symmetric(), 1)] {
+        let number = *cage
+            .held
+            .vertices
+            .iter()
+            .filter(|((_, of), _)| *of == image)
+            .map(|((number, _), _)| number)
+            .next()
+            .expect("a vertex with this image");
+        let named = SubdElement {
+            image: u16::try_from(image).expect("an image fits its field"),
+            ..vertex(number)
+        };
+        let shares = influence(&mut cage, vec![named], ONE_RING);
+        assert!(shares.contains(&(number, 1.0)), "{shares:?}");
+        assert!(shares.len() > 1 && shares.is_sorted_by_key(|&(number, _)| number));
+        let before = cage.held.clone();
+        cage.edit(vec![SubdOp::Transform {
+            elements: SubdMoved::Elements { elements: vec![named] },
+            motion: SubdMotion::Translation {
+                offset: [0.0, 0.0, 1.0],
+            },
+            soft: Some(ONE_RING),
+            space: SubdSpace::World,
+        }]);
+        for (key, (position, _)) in &cage.held.vertices {
+            let share = shares.iter().find(|(number, _)| *number == key.0).map_or(0.0, |s| s.1);
+            let moved = position[2] - before.vertices[key].0[2];
+            assert!((moved - share).abs() < 1e-5, "{key:?}: {moved}, not {share}");
+        }
+    }
+}
+
+#[test]
+fn an_influence_of_nothing_or_of_a_reach_that_is_none_is_refused_with_its_code() {
+    let mut cage = Cage3::open();
+    cage.edit(vec![box_op([1, 1, 1])]);
+    let number = cage.held.numbers(SubdKind::Vertex)[0];
+    let mut code = |elements, soft| subd_error(cage.refused(RequestBody::SubdInfluence { elements, soft })).code;
+    assert_eq!(code(Vec::new(), ONE_RING), "Cage.TooFewElements");
+    assert_eq!(code(vec![vertex(9999)], ONE_RING), "Request.UnknownElement");
+    let none = SubdSoftSelection {
+        reach: SubdReach::Length { value: 0.0 },
+        ..ONE_RING
+    };
+    assert_eq!(code(vec![vertex(number)], none), "Cage.SizeNotPositive.Reach");
+}
+
+#[test]
+fn an_edit_put_in_the_place_of_the_last_one_is_one_step_from_the_state_before_it() {
+    let mut cage = Cage3::open();
+    let replace = |ops| RequestBody::ReplaceSubdEdit { ops, quality: None };
+    let RequestError::WrongState { code } = cage.refused(replace(Vec::new())) else {
+        panic!("a cage without a step");
+    };
+    assert_eq!(code, "SubdCanUndo");
+    cage.edit(vec![box_op([1, 1, 1])]);
+    let boxed = cage.held.clone();
+    let number = cage.held.numbers(SubdKind::Vertex)[0];
+    let start = position(&cage, number);
+    let lift = |by: f64| vec![translation(vec![vertex(number)], [0.0, 0.0, by])];
+    cage.edit(lift(1.0));
+    cage.apply(replace(lift(2.5)));
+    assert!((position(&cage, number)[2] - start[2] - 2.5).abs() < 1e-5);
+    // A batch that fails leaves the step it was to replace.
+    let held = cage.held.clone();
+    cage.refused(replace(vec![translation(vec![vertex(9999)], [1.0; 3])]));
+    cage.apply(RequestBody::EndSubdPreview);
+    assert!(cage.held.same_as(&held));
+    // One undo goes back to before the step, and an empty batch does so as well.
+    cage.apply(RequestBody::UndoSubd { quality: None });
+    assert!(cage.held.same_as(&boxed));
+    cage.edit(lift(1.0));
+    cage.apply(replace(Vec::new()));
+    assert!(cage.held.same_as(&boxed));
 }

@@ -10,8 +10,8 @@ use pm_numerics::{Vec3, atan2, cos, sin, sqrt};
 use crate::ops_test_support::{apply, counts, edge_between, fails, numbers_of, plane_through, snapshot};
 use crate::test_support::{grid, grid_with};
 use crate::{
-    Cage, CageError, CageOp, CageVertexId, CircularizeParameters, Coordinate, CreaseParameters, Elements, Falloff,
-    FlattenParameters, FreezeParameters, Motion, Parameter, Reach, SMOOTH_STEPS_MAX, SetPositionParameters,
+    Cage, CageError, CageOp, CageVertexId, CircularizeParameters, Coordinate, CreaseParameters, Element, Elements,
+    Falloff, FlattenParameters, FreezeParameters, Motion, Parameter, Reach, SMOOTH_STEPS_MAX, SetPositionParameters,
     SlideParameters, SlideTarget, SmoothParameters, SoftSelection, StraightenParameters, TransformParameters,
     TransformSpace,
 };
@@ -295,6 +295,53 @@ fn the_weights_of_a_soft_selection_list_the_selected_vertices_and_those_within_t
     } else {
         (w - 1.0 / 3.0).abs() < 1e-12
     }));
+}
+
+#[test]
+fn the_shares_of_a_transform_are_those_by_which_it_moves_the_vertices() {
+    let cage = strip();
+    let frozen = apply(
+        &cage,
+        CageOp::Freeze(FreezeParameters {
+            vertices: vec![vertex(&cage, 2)],
+        }),
+    )
+    .cage;
+    let chosen = select(&frozen, &[1]);
+    let falling = soft(Reach::Length(3.0), Falloff::Smooth);
+    for soft in [falling, None] {
+        let shares = frozen
+            .transform_weights(&chosen, &[], soft.as_ref())
+            .expect("a selection");
+        let moved = apply(&frozen, transform(chosen.clone(), shift(Vec3::Z), soft)).cage;
+        for (id, after) in moved.vertices() {
+            let share = shares.iter().find(|&&(v, _)| v == id).map_or(0.0, |&(_, w)| w);
+            assert!((after.position().z - share).abs() < 1e-12, "{}", after.number());
+        }
+        assert!(shares.iter().all(|&(v, _)| v != vertex(&frozen, 2)), "frozen");
+        assert!(shares.is_sorted_by_key(|&(v, _)| v));
+    }
+}
+
+#[test]
+fn the_shares_of_a_transform_refuse_what_the_transform_refuses() {
+    let cage = strip();
+    assert_eq!(
+        cage.transform_weights(&Elements::default(), &[], None),
+        Err(CageError::TooFewElements { needed: 1 })
+    );
+    assert_eq!(
+        cage.transform_weights(
+            &select(&cage, &[1]),
+            &[],
+            soft(Reach::Rings(0), Falloff::Smooth).as_ref()
+        ),
+        Err(CageError::CountOutOfRange(Parameter::Reach))
+    );
+    assert_eq!(
+        cage.transform_weights(&select(&cage, &[1]), &[1], None),
+        Err(CageError::NoSuchImage(Element::Vertex(vertex(&cage, 1))))
+    );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -629,10 +629,12 @@ impl SessionState {
             }
             RequestBody::OpenSubd { feature, quality } => self.open_subd(*feature, *quality, writer),
             RequestBody::EditSubd { ops, quality } => self.edit_subd(ops, *quality, writer),
+            RequestBody::ReplaceSubdEdit { ops, quality } => self.replace_subd_edit(ops, *quality, writer),
             RequestBody::PreviewSubd { ops } => self.preview_subd(ops, writer),
             RequestBody::EndSubdPreview => self.end_subd_preview(writer),
             RequestBody::SelectSubd { query } => self.select_subd(query),
             RequestBody::SubdFrame { elements } => self.subd_frame(elements),
+            RequestBody::SubdInfluence { elements, soft } => self.subd_influence(elements, soft, writer),
             RequestBody::RemoveSubdMatch { index, quality } => self.remove_subd_match(*index, *quality, writer),
             RequestBody::UndoSubd { quality } => self.step_subd(true, *quality, writer),
             RequestBody::RedoSubd { quality } => self.step_subd(false, *quality, writer),

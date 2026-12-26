@@ -3074,6 +3074,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'appearance.light': 'Licht',
   'log.request.openSubd': 'Käfig öffnen',
   'log.request.editSubd': 'Käfig bearbeiten',
+  'log.request.replaceSubdEdit': 'Letzte Käfig-Änderung anpassen',
   'log.request.previewSubd': 'Käfig-Änderung vorschauen',
   'log.request.endSubdPreview': 'Käfig-Vorschau beenden',
   'log.request.selectSubd': 'Im Käfig auswählen',
@@ -3416,6 +3417,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.error.Request.NothingLeft':
     'Die Operation bewegt, was die vorherige ausgewählt ließ, und diese ließ nichts ausgewählt.',
   'log.request.subdFrame': 'Rahmen der Auswahl',
+  'log.request.subdInfluence': 'Einfluss der Auswahl',
   'tab.subd': 'SubD',
   'common.yes': 'Ja',
   'common.no': 'Nein',

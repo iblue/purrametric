@@ -88,7 +88,7 @@ pub(super) struct Held {
 }
 
 /// The values of a buffer of the envelope.
-struct Buffers<'a>(&'a [u8]);
+pub(super) struct Buffers<'a>(pub(super) &'a [u8]);
 
 impl Buffers<'_> {
     fn range(&self, buffer: &impl serde::Serialize) -> (usize, usize) {
@@ -97,7 +97,7 @@ impl Buffers<'_> {
         (at("offset"), at("len"))
     }
 
-    fn u32s(&self, buffer: &U32Buffer) -> Vec<u32> {
+    pub(super) fn u32s(&self, buffer: &U32Buffer) -> Vec<u32> {
         let (offset, len) = self.range(buffer);
         (0..len)
             .map(|k| {
@@ -110,7 +110,7 @@ impl Buffers<'_> {
             .collect()
     }
 
-    fn f32s(&self, buffer: &F32Buffer) -> Vec<f32> {
+    pub(super) fn f32s(&self, buffer: &F32Buffer) -> Vec<f32> {
         let (offset, len) = self.range(buffer);
         (0..len)
             .map(|k| {
@@ -926,7 +926,7 @@ fn a_cage_that_folds_answers_with_the_error_and_keeps_the_last_surface() {
 }
 
 /// The cage of a box of 4 × 2 × 2 faces made symmetric at the plane x = 0: the half with x ≥ 0 is the domain.
-fn symmetric() -> Cage3 {
+pub(super) fn symmetric() -> Cage3 {
     let mut cage = Cage3::open();
     cage.edit(vec![box_op([4, 2, 2])]);
     let faces = cage.held.numbers(SubdKind::Face);

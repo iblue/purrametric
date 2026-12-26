@@ -3,13 +3,15 @@
 
 use std::collections::BTreeSet;
 
+use pm_geometry::Frame;
 use pm_numerics::Vec3;
 
 use crate::ops_test_support::apply;
 use crate::symmetry_tests::{centred_box, expanded, mirrored, signature, tube, turned};
 use crate::{
     Cage, CageEdgeId, CageFaceId, CageOp, CreaseParameters, DeleteParameters, Element, Elements, ExtrudeDirection,
-    ExtrudeFacesParameters, Grouping, InsertLoopParameters, LoopSpacing, Sharpness, Site,
+    ExtrudeFacesParameters, Falloff, Grouping, InsertLoopParameters, LoopSpacing, Motion, NoGeometry, Reach, Sharpness,
+    Site, SoftSelection, TransformParameters, TransformSpace,
 };
 
 /// The symmetric cages the operations are tried on: one, two and three mirror planes, three and six sectors.
@@ -185,5 +187,58 @@ fn an_insert_loop_on_a_symmetric_cage_is_made_in_every_ring_of_its_orbit() {
             done.extend(ring);
         }
         assert_eq!(signature(&expanded(&result)), signature(&plain), "{name}");
+    }
+}
+
+#[test]
+fn under_symmetry_every_image_moves_with_the_share_of_its_source() {
+    for (name, domain) in fixtures() {
+        let expansion = domain.expansion().expect("expandable");
+        let group = domain.symmetries()[0].kind().group();
+        // A corner of a face at the seam that lies on the bounding plane, and one inside the domain.
+        let face = face_at_the_seam(&domain);
+        for &corner in domain.face(face).corners() {
+            let elements = Elements {
+                vertices: vec![corner],
+                ..Elements::default()
+            };
+            let soft = SoftSelection {
+                reach: Reach::Rings(2),
+                falloff: Falloff::Linear,
+            };
+            for image in 0..group.size() {
+                if expansion.image(Element::Vertex(corner), image).is_none() {
+                    continue;
+                }
+                let shares = domain
+                    .transform_weights(&elements, &[image], Some(&soft))
+                    .expect("a selection");
+                // Scaled about the middle of the shape by a factor the bounding planes and half-planes keep, a vertex
+                // moves by its share of the factor along its own direction.
+                let op = CageOp::Transform(TransformParameters {
+                    elements: elements.clone(),
+                    motion: Motion::Scaling {
+                        frame: Frame::WORLD,
+                        factors: [2.0, 2.0, 1.0],
+                    },
+                    soft: Some(soft),
+                    space: TransformSpace::World,
+                });
+                let moved = domain
+                    .apply_images(&op, &[image], &NoGeometry)
+                    .expect("the domain moves")
+                    .cage;
+                for (id, vertex) in domain.vertices() {
+                    let share = shares.iter().find(|&&(v, _)| v == id).map_or(0.0, |&(_, w)| w);
+                    let before = vertex.position();
+                    let wanted = Vec3::new(before.x * (1.0 + share), before.y * (1.0 + share), before.z);
+                    let after = moved.vertex(id).position();
+                    assert!(
+                        after.dist(wanted) < 1e-9,
+                        "{name}, image {image}: {after:?}, not {wanted:?}"
+                    );
+                }
+            }
+        }
     }
 }
