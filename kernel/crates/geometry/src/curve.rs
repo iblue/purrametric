@@ -5,9 +5,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use pm_numerics::{
-    Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, LowerBound, MODEL_EXTENT, Placement, Quadrature, Range,
-    Roots, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact, composed, cos_sin_derivative,
-    same_parameter, sin, smaller_exact, sqrt,
+    Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, LowerBound, MODEL_EXTENT, MODEL_SPACING, Placement,
+    Quadrature, Range, Roots, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact, composed,
+    cos_sin_derivative, same_parameter, sin, smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
 
@@ -1177,8 +1177,9 @@ impl Curve {
     /// The parameter where the arc length from `t0` is the share `share` of the length over [t0, t1]: the point that
     /// divides the curve between them by length, e.g. its middle at the share 0.5. The root of s(t) − share · L, with s
     /// the arc length from `t0` ([`Curve::arc_length_from`]) and L the length over [t0, t1], found with the speed as its
-    /// derivative ([`Roots::find_in`]) to within the linear resolution of length. On a line and a circle, whose
-    /// parameter is proportional to the arc length, the same in closed form, t0 + share · (t1 − t0).
+    /// derivative ([`Roots::find_in`]) to within [`MODEL_SPACING`] of length, so that the place does not depend on the
+    /// way of the search. On a line and a circle, whose parameter is proportional to the arc length, the same in closed
+    /// form, t0 + share · (t1 − t0).
     ///
     /// # Parameters
     /// - `t0`: the start of the range the share is taken of, where the share is 0.
@@ -1195,7 +1196,7 @@ impl Curve {
     /// [`SolveError::NotConverged`] if a length does not converge ([`CurveEval::length`]).
     ///
     /// # Cost
-    /// O(1) on a line and a circle; otherwise one length per step of the root search, a few dozen at most.
+    /// O(1) on a line and a circle; otherwise the length over the range and what [`Curve::at_length`] costs.
     ///
     /// # Examples
     /// ```
@@ -1343,12 +1344,11 @@ impl Curve {
     /// # Errors
     /// As for [`Curve::at_length_share`].
     fn at_length_share_searched(&self, t0: f64, t1: f64, share: f64) -> Result<f64, SolveError> {
-        self.at_length_searched(t0, t1, share * self.length(t0, t1)?, LINEAR_RESOLUTION)
+        self.at_length_searched(t0, t1, share * self.length(t0, t1)?, MODEL_SPACING)
     }
 
     /// The parameter in [t0, t1] where the arc length from `t0` is `length`: [`Curve::at_length_share`] for whoever
-    /// knows the length of the range already or needs the place more exactly than to the linear resolution. In closed
-    /// form on a line and a circle.
+    /// knows the length of the range already or needs the place less exactly. In closed form on a line and a circle.
     ///
     /// # Parameters
     /// - `t0`: the start of the range.
@@ -1364,7 +1364,8 @@ impl Curve {
     /// [`SolveError::NotConverged`] if a length does not converge ([`CurveEval::length`]).
     ///
     /// # Cost
-    /// O(1) on a line and a circle; otherwise one length per step of the root search, a few dozen at most.
+    /// O(1) on a line and a circle; otherwise the length up to the end of the span that holds the place, and one within
+    /// it per step of the root search, a few dozen at most.
     ///
     /// # Examples
     /// ```
@@ -1389,24 +1390,41 @@ impl Curve {
         }
     }
 
-    /// [`Curve::at_length`] by the search for the root, on every type.
+    /// [`Curve::at_length`] by the search for the root, on every type: within the span of the curve that holds it, found
+    /// by the lengths of the spans before it.
     ///
     /// # Errors
     /// As for [`Curve::at_length`].
     fn at_length_searched(&self, t0: f64, t1: f64, length: f64, target: f64) -> Result<f64, SolveError> {
-        let mut failed = None;
-        let f = |t: f64| match self.arc_length_from(t0, t, 1) {
-            Ok([s, speed, ..]) => (s - length, speed),
-            Err(error) => {
-                failed = Some(error);
-                (f64::NAN, f64::NAN)
+        let mut left = length;
+        for span in self.spans(t0, t1).windows(2) {
+            let (lo, hi) = (span[0], span[1]);
+            let over = self.length(lo, hi)?;
+            let is_beyond = compare_exact(
+                left,
+                over,
+                "a length against that of a span: at its end both ways give the same place",
+            ) != Ordering::Less;
+            if is_beyond {
+                left -= over;
+                continue;
             }
-        };
-        let root = Roots::find_in(f, t0, t1, target);
-        match failed {
-            Some(error) => Err(error),
-            None => root,
+            let mut failed = None;
+            let f = |t: f64| match self.arc_length_from(lo, t, 1) {
+                Ok([s, speed, ..]) => (s - left, speed),
+                Err(error) => {
+                    failed = Some(error);
+                    (f64::NAN, f64::NAN)
+                }
+            };
+            let root = Roots::find_in(f, lo, hi, target);
+            return match failed {
+                Some(error) => Err(error),
+                None => root,
+            };
         }
+        // The whole length, or more by the rounding.
+        Ok(t1)
     }
 
     /// The fourth derivative C⁗(t), one order above [`MAX_DERIVATIVE_ORDER`]: for whoever differentiates a frame that
@@ -1771,7 +1789,7 @@ fn flipped(frame: &Frame) -> Frame {
 mod tests {
     use std::f64::consts::{PI, TAU};
 
-    use pm_numerics::{MODEL_SPACING, Quadrature, asin};
+    use pm_numerics::{Quadrature, asin};
 
     use super::*;
 
@@ -2512,7 +2530,7 @@ mod tests {
                 assert!((t0..=t1).contains(&t));
                 let part = curve.length(t0, t).expect("converges");
                 assert!(
-                    (part - share * whole).abs() < LINEAR_RESOLUTION,
+                    (part - share * whole).abs() < 2.0 * MODEL_SPACING,
                     "{share}: {part} of {whole}"
                 );
             }
@@ -2570,7 +2588,7 @@ mod tests {
                 let closed = curve.at_length_share(t0, t1, share).expect("closed form");
                 let searched = curve.at_length_share_searched(t0, t1, share).expect("converges");
                 assert!(
-                    curve.eval(closed).dist(curve.eval(searched)) < LINEAR_RESOLUTION,
+                    curve.eval(closed).dist(curve.eval(searched)) < 2.0 * MODEL_SPACING,
                     "{share}"
                 );
             }

@@ -1429,6 +1429,69 @@ impl<P: InnerProductSpace> Segment<P> {
             .or_else(|| self.subdivided(middle, self.t1).unproven_below(depth + 1, noise))
     }
 
+    /// Whether the derivative of a polynomial piece vanishes somewhere once its control points are moved by up to about
+    /// `apart` each: where the piece turns back on itself with its two sides no further from each other than that, or
+    /// all but stands still. A curve whose points are known within `apart` alone may have a cusp there, although as it is
+    /// it has a direction everywhere ([`Segment::unproven_regularity`]).
+    ///
+    /// The coefficients of the derivative are the differences of neighbouring control points, which such a move changes
+    /// by 2 · `apart`, and by half as much with every halving. A part has a direction whatever the move where they lie
+    /// in a cone below π/2 with that as their noise; it is halved until it has one, or until all of its coefficients are
+    /// no longer than that.
+    ///
+    /// # Preconditions
+    /// The piece is polynomial; `apart` > 0.
+    ///
+    /// # Cost
+    /// The cone of the coefficients, O(degree); per place where the piece turns sharply up to log₂(length / `apart`)
+    /// halvings of one or two parts each.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Segment;
+    /// use pm_numerics::Vec2;
+    ///
+    /// // Out and back again, with the way back 10⁻⁸ beside the way out.
+    /// let hairpin = Segment::polynomial(0.0, 1.0, &[Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(20.0, 1e-8)]);
+    /// assert_eq!(hairpin.unproven_regularity(), None);
+    /// assert!(hairpin.stands_still_within(1e-6));
+    /// assert!(!hairpin.stands_still_within(1e-10));
+    /// ```
+    pub fn stands_still_within(&self, apart: f64) -> bool {
+        assert!(
+            !self.rational,
+            "the coefficients of a polynomial piece are differences of its control points"
+        );
+        assert!(
+            compare_exact(apart, 0.0, "a bound as given, checked as the precondition") == Ordering::Greater,
+            "a piece stands still within a distance above 0, got {apart}"
+        );
+        self.vanishes_within(2.0 * apart)
+    }
+
+    /// [`Segment::stands_still_within`] of a piece whose coefficients of the derivative are moved by up to `change`.
+    fn vanishes_within(&self, change: f64) -> bool {
+        let (coefficients, n) = self.derivative_coefficients();
+        let coefficients = &coefficients[..n];
+        let is_longer = |c: &P| {
+            compare_exact(
+                sqrt(c.dot(*c)),
+                change,
+                "a length against the bound of its change: up to it the coefficient may be 0",
+            ) == Ordering::Greater
+        };
+        if !coefficients.iter().any(is_longer) {
+            return true;
+        }
+        if coefficients.iter().all(is_longer) && coefficient_cone_within(coefficients.iter().copied(), change).is_some()
+        {
+            return false;
+        }
+        let middle = (self.t0 + self.t1) / 2.0;
+        self.subdivided(self.t0, middle).vanishes_within(change / 2.0)
+            || self.subdivided(middle, self.t1).vanishes_within(change / 2.0)
+    }
+
     /// Every part of the piece whose regularity stays unproven ([`Segment::unproven_regularity`] finds the first),
     /// each the run of the parts [`crate::REGULARITY_MAX_DEPTH`] halvings deep that touch one another, as (start,
     /// end) in the parameter of the piece, ascending: the places where the derivative vanishes or turns by about π
@@ -3209,6 +3272,51 @@ mod tests {
     use pm_numerics::{Box3, bernstein_value_and_slope};
 
     use super::*;
+
+    #[test]
+    fn a_piece_stands_still_where_a_move_of_its_points_would_take_its_direction() {
+        const APART: f64 = 1e-6;
+        let line = |points: &[(f64, f64)]| -> Vec<Vec2> { points.iter().map(|&(x, y)| Vec2::new(x, y)).collect() };
+        // (control points, whether they give no direction once they are moved by APART)
+        let cases = [
+            // Straight on, a bend, and a turn whose sides lie far apart.
+            (line(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (3.0, 0.0)]), false),
+            (line(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]), false),
+            (line(&[(0.0, 0.0), (40.0, 0.0), (20.0, 1e-3)]), false),
+            // Out and back on itself, exactly, within the bound and beyond it.
+            (line(&[(0.0, 0.0), (40.0, 0.0), (20.0, 0.0)]), true),
+            (line(&[(0.0, 0.0), (40.0, 0.0), (20.0, 0.1 * APART)]), true),
+            (line(&[(0.0, 0.0), (40.0, 0.0), (20.0, 100.0 * APART)]), false),
+            // A cusp of a cubic: its middle half stands still at one place, also off the middle of the parameter.
+            (line(&[(0.0, 0.0), (10.0, 10.0), (0.0, 10.0), (10.0, 0.0)]), true),
+            (line(&[(0.0, 0.0), (10.0, 10.0), (0.01, 10.0), (10.0, 0.0)]), false),
+            // Two control points on one another at an end.
+            (line(&[(0.0, 0.0), (0.1 * APART, 0.0), (5.0, 5.0)]), true),
+            (line(&[(0.0, 0.0), (100.0 * APART, 0.0), (5.0, 5.0)]), false),
+        ];
+        for (points, expected) in cases {
+            for turn in [0.0, 0.3, 1.234, 4.0] {
+                let (sin, cos) = pm_numerics::sin_cos(turn);
+                let turned: Vec<Vec2> = points
+                    .iter()
+                    .map(|p| Vec2::new(100.0 + cos * p.x - sin * p.y, sin * p.x + cos * p.y))
+                    .collect();
+                let there = Segment::polynomial(0.0, 1.0, &turned);
+                let back: Vec<Vec2> = turned.iter().rev().copied().collect();
+                let back = Segment::polynomial(0.0, 1.0, &back);
+                assert_eq!(
+                    there.stands_still_within(APART),
+                    expected,
+                    "{points:?} turned by {turn}"
+                );
+                assert_eq!(
+                    back.stands_still_within(APART),
+                    expected,
+                    "{points:?} back, turned by {turn}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_kept_patch_comes_back_with_its_degrees_its_places_and_its_weights() {

@@ -100,21 +100,21 @@
       "vertices": 4,
       "genus": 0,
       "volume": 0.0,
-      "area": 785.6465559149652,
+      "area": 785.6465559139275,
       "centroid": [
-        -16.58312367344162,
-        -11.844071669643817,
-        49.999999982318656
+        -16.583123989619693,
+        -11.844067417294037,
+        49.999999982319
       ],
       "min": [
-        -33.16625343608186,
-        -23.688143388293973,
-        49.99999996724453
+        -33.166247994175045,
+        -23.688134883592806,
+        49.99999996724521
       ],
       "max": [
-        6.089198620784722e-6,
-        4.900634021951258e-8,
-        49.999999997392784
+        1.4935661462490825e-8,
+        4.9004732831466416e-8,
+        49.99999999739279
       ],
       "faceNames": [
         "Sweep 1 · Side(Sketch 6 / Line 1, Sketch 6 / Line 2)"
@@ -193,7 +193,7 @@
       "feature": "Sketch 3",
       "counters": {
         "Classifications": 6,
-        "CurveEvaluations": 336,
+        "CurveEvaluations": 351,
         "CurveSurfaceIntersections": 2,
         "LeafCopies": 3,
         "MatrixRounds": 46,
@@ -264,14 +264,15 @@
     {
       "feature": "SpatialSketch 2",
       "counters": {
-        "CurveEvaluations": 103,
-        "LeafCopies": 3,
-        "MatrixRounds": 36,
-        "NewtonSolves": 6,
-        "NewtonSteps": 6,
+        "CurveEvaluations": 116,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 5,
+        "MatrixRounds": 124,
+        "NewtonSolves": 9,
+        "NewtonSteps": 9,
         "Projections": 3,
-        "QuadratureIntervals": 430,
-        "RootSteps": 16
+        "QuadratureIntervals": 266,
+        "RootSteps": 14
       }
     },
     {

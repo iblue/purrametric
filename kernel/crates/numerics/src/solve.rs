@@ -195,6 +195,18 @@ pub const GN_SLIDE_SHRINKS: usize = 2;
 /// such a ratio test: every kept full slide at least halves the remaining way to the closest solution.
 pub const GN_SLIDE_RATIO: f64 = 0.5;
 
+/// The share of its way towards the anchor below which a slide of [`GaussNewton::solve`] would creep, if it is as short
+/// as [`GN_CREEP_REACH`] tells, too, and is not tried: all of the [`GN_MAX_STEPS`] slides together would go less than a
+/// tenth of the way. An anchor far beyond solutions that bend makes the share as small without that: a point on a circle
+/// that is pulled from far away goes a small share of the way to the anchor, but far on the circle.
+pub const GN_CREEP_SHARE: f64 = 1.0 / 1024.0;
+
+/// The largest move of an unknown by a slide that would creep ([`GN_CREEP_SHARE`]), in targets of the solve: for a
+/// sketch ([`crate::CONSTRAINT_TARGET`]) 10⁻³ mm, so that all slides together would move it by less than a tenth of a
+/// millimetre. No longer slide comes back to solutions that turn within less than that, as where a point at the end of a
+/// long arm turns about a sharp bend, and each try costs many evaluations.
+pub const GN_CREEP_REACH: f64 = 1e5;
+
 /// The residual a step shows for an exact zero, which has no logarithm: below the smallest normal numbers an iteration
 /// reaches, so that it stands for "nothing left" on the axis of the plot.
 const RESIDUAL_FLOOR: f64 = 1e-300;
@@ -999,7 +1011,8 @@ impl GaussNewton {
     ///    what the slide would on flat solutions; otherwise it is shrunk by [`GN_SHRINK`], at most [`GN_MAX_SHRINKS`]
     ///    times. The first slide is tried whole, every further one at twice the share of t that was kept last, at most
     ///    whole: how far the solutions are flat changes little from one slide to the next. Stops when the largest entry
-    ///    of what is tried of t is below `target`, after [`GN_MAX_STEPS`] slides, or when no slide is kept.
+    ///    of what is tried of t is below `target`, after [`GN_MAX_STEPS`] slides, or when no slide is kept. One that
+    ///    would creep, below [`GN_CREEP_SHARE`] of t and [`GN_CREEP_REACH`] targets, is not tried.
     ///
     /// The minimal norm of every single step does not make the solution the closest one, which the slides add. The
     /// first steps linearize the equations far from the solution, and the part of their move that the equations leave
@@ -1067,7 +1080,8 @@ impl GaussNewton {
                 let length = (0..n).fold(0.0, |s, i| s + weights[i] * slide[i] * slide[i]);
                 let mut kept = None;
                 for _ in 0..=GN_MAX_SHRINKS {
-                    if scale * longest < target {
+                    let far = scale * longest;
+                    if far < target || (scale < GN_CREEP_SHARE && far < GN_CREEP_REACH * target) {
                         break;
                     }
                     Trace::count(Counter::GaussNewtonSteps, 1);
@@ -2295,6 +2309,62 @@ mod tests {
             );
         }
         assert!(evaluations.get() <= 400, "{} evaluations", evaluations.get());
+    }
+
+    #[test]
+    fn slides_beside_a_sharp_bend_are_given_up_soon() {
+        // A point at the end of an arm that turns by the angle `turn` where the unknown it turns with goes 1 far, pulled
+        // off its circle, and an unknown that is free and pulled as far. The two equations of the point have gradients
+        // as long as arm times `turn`, whose difference of length 1 holds the point on the circle.
+        const ARM: f64 = 100.0;
+        const PULL: f64 = 10.0;
+        // Up to a gradient of 10⁵ the equations are told apart; beyond it no slide comes back, and the solve ends soon.
+        for (turn, is_free, most) in [(1e2, true, 5), (1e3, true, 5), (3e4, false, 150), (1e6, false, 150)] {
+            let evaluations = std::cell::Cell::new(0);
+            let residuals = |v: &Vector| {
+                evaluations.set(evaluations.get() + 1);
+                let (sin, cos) = crate::sin_cos(turn * v[0]);
+                let r = vec![v[1] - ARM * cos, v[2] - ARM * sin];
+                let j = vec![ARM * turn * sin, 1.0, 0.0, 0.0, -ARM * turn * cos, 0.0, 1.0, 0.0];
+                (Vector::from_values(r), Matrix::from_rows(2, 4, j))
+            };
+            let half = ARM * sqrt(0.5);
+            let start = Vector::from_values(vec![std::f64::consts::FRAC_PI_4 / turn, half, half, 0.0]);
+            let anchor = Vector::from_values(vec![start[0], half + PULL, half + PULL, PULL]);
+            let weights = Vector::from_values(vec![1.0; 4]);
+            let found = GaussNewton::solve(residuals, start, &anchor, &weights, 1e-8, 1e-6).expect("a solution");
+            assert!(found.residual <= 1e-6, "{turn}");
+            assert!(
+                (found.x[1] - half).abs() < 1e-6 && (found.x[2] - half).abs() < 1e-6,
+                "{turn}"
+            );
+            assert!(!is_free || (found.x[3] - PULL).abs() < 1e-6, "{turn}: {:?}", found.x);
+            assert!(evaluations.get() <= most, "{turn}: {} evaluations", evaluations.get());
+        }
+    }
+
+    #[test]
+    fn a_point_on_a_circle_pulled_from_far_away_goes_all_the_way_around_to_it() {
+        // Each slide is a small share of the way to the anchor, but far on the circle.
+        /// Slides shorter than a thousandth are not tried that far from the anchor ([`GN_CREEP_REACH`]); as much again
+        /// is left where the last one was shrunk to half.
+        const NEAR: f64 = 2e-3;
+        for far in [1e2, 1e4, 1e6] {
+            let residuals = |v: &Vector| {
+                let r = sqrt(v[0] * v[0] + v[1] * v[1]);
+                let j = vec![v[0] / r, v[1] / r];
+                (Vector::from_values(vec![r - 1.0]), Matrix::from_rows(1, 2, j))
+            };
+            let start = Vector::from_values(vec![1.0, 0.0]);
+            let (anchor, weights) = (
+                Vector::from_values(vec![-far, 0.1 * far]),
+                Vector::from_values(vec![1.0; 2]),
+            );
+            let found = GaussNewton::solve(residuals, start, &anchor, &weights, 1e-8, 1e-6).expect("a solution");
+            let along = 1.0 / sqrt(1.01);
+            assert!((found.x[0] + along).abs() < NEAR, "{far}: {:?}", found.x);
+            assert!((found.x[1] - 0.1 * along).abs() < NEAR, "{far}: {:?}", found.x);
+        }
     }
 
     /// The equations of a chain of `bodies` bodies with six unknowns each, as mates relate them: per neighbouring pair

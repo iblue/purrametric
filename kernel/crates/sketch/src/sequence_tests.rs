@@ -972,8 +972,9 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
             c.constraint
         );
     }
-    // Two ends that became one could go apart before.
-    if keeps_freedom && !has_joined {
+    // Two ends that became one could go apart before. Where a path is cut the instances lie elsewhere on it, and what
+    // held by itself, e.g. that the last one runs through its end, is held by its relation then.
+    if keeps_freedom && !has_joined && !takes_others {
         let [was, is] = [before, after].map(|s| s.analysis().degrees_of_freedom);
         assert_eq!(is, was, "{case}: the degrees of freedom");
     }

@@ -145,7 +145,9 @@ pub enum DragPull {
 /// its centre. The solution is then the circle of the size of that radius, touched from the other side ([`solved`]).
 ///
 /// A spline through points with nodes of its own has those that go with where its points came to lie
-/// ([`Sketch::carry_own_nodes`]).
+/// ([`Sketch::carry_own_nodes`]). They go along with every state on the way there as well, the starts and the solutions
+/// that another solve goes on from: what follows from the curve, as an instance along it, would else be held on another
+/// one than the sketch has in the end.
 ///
 /// # Errors
 /// [`SketchError::Degenerate`] with a circle whose radius comes out below 0 and whose size does not fulfil the
@@ -167,25 +169,12 @@ pub(crate) fn solve(
     drag: &[DragPull],
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
-    let mut solved = least_turned_over(sketch, before, drag, diagnosis)?;
-    solved.sketch.carry_own_nodes(before.solved, sketch);
-    Ok(solved)
-}
-
-/// The solution [`solve`] takes, before the nodes of the splines follow their points: the one that turns over the
-/// least.
-///
-/// # Errors
-/// Those of [`solve`].
-///
-/// # Cost
-/// That of [`solve`].
-fn least_turned_over(
-    sketch: &Sketch,
-    before: Before<'_>,
-    drag: &[DragPull],
-    diagnosis: Diagnosis,
-) -> Result<Solved, SketchError> {
+    // `moved`, which is `from` with points of it moved, with the nodes that go with that.
+    let carried = |mut moved: Sketch, from: &Sketch| {
+        moved.carry_own_nodes(before.solved, from);
+        moved
+    };
+    let sketch = &carried(sketch.clone(), sketch);
     // No start brings a copy back, and none of them has a system with a copy that is lost.
     sketch.refuse_lost_copies()?;
     let turned_over_in = |sketch: &Sketch| TurnedOver {
@@ -220,7 +209,7 @@ fn least_turned_over(
     // The best solution with what it turned over, and the start it was found from, with whether what the change moved
     // had taken along there what hangs on it.
     let mut best = first;
-    let (mut best_start, mut had_gone_along) = (sketch.pulled(drag), false);
+    let (mut best_start, mut had_gone_along) = (carried(sketch.pulled(drag), sketch), false);
     for again in Again::ALL {
         let start = match (again, &best) {
             (Again::ConicsRunOn, Ok((solved, turned_over)))
@@ -228,26 +217,35 @@ fn least_turned_over(
             {
                 None
             }
-            (Again::ConicsRunOn, _) => sketch.conics_run_on(before),
+            (Again::ConicsRunOn, _) => sketch.conics_run_on(before).map(|start| carried(start, sketch)),
             // A conic alone hangs on no curve it could be turned with.
             (Again::Turned(turning), _) if hinges.is_empty() && (conics.is_empty() || turning != Turning::Along) => {
                 None
             }
-            (Again::Turned(turning), _) => sketch.turned(before, &hinges, &conics, turning),
+            (Again::Turned(turning), _) => {
+                let start = sketch.turned(before, &hinges, &conics, turning);
+                start.map(|start| carried(start, sketch))
+            }
             (_, Err(_)) => None,
-            (Again::TurnedBack, Ok((solved, _))) => solved.sketch.turned_back(sketch, before),
+            (Again::TurnedBack, Ok((solved, _))) => {
+                let start = solved.sketch.turned_back(sketch, before);
+                start.map(|start| carried(start, &solved.sketch))
+            }
             (Again::ConicsBack(how), Ok((solved, turned_over))) => {
-                solved.sketch.conics_put_back(before, &turned_over.conics, how)
+                let start = solved.sketch.conics_put_back(before, &turned_over.conics, how);
+                start.map(|start| carried(start, &solved.sketch))
             }
             (_, Ok((_, turned_over))) if turned_over.corners.is_empty() => None,
             (Again::CutFromItsStart, Ok((solved, turned_over))) => {
-                Some(best_start.cut_anew(before.laid, &solved.sketch, &turned_over.corners))
+                let start = best_start.cut_anew(before.laid, &solved.sketch, &turned_over.corners);
+                Some(carried(start, &best_start))
             }
-            (Again::CutFromTheSolution, Ok((solved, turned_over))) => Some(solved.sketch.cut_anew(
-                before.laid,
-                &solved.sketch,
-                &turned_over.corners,
-            )),
+            (Again::CutFromTheSolution, Ok((solved, turned_over))) => {
+                let start = solved
+                    .sketch
+                    .cut_anew(before.laid, &solved.sketch, &turned_over.corners);
+                Some(carried(start, &solved.sketch))
+            }
         };
         let Some(start) = start else {
             continue;
@@ -711,8 +709,9 @@ fn is_met(largest: f64) -> bool {
 }
 
 /// `sketch` with the solved positions and the sizes of the solved radii of `x`, and the points of instances that have
-/// no unknown where these put them, by the signs of `before` as the system has them; only what changed is written, so
-/// that unchanged leaves stay shared with the previous version.
+/// no unknown where these put them, by the signs of `before` as the system has them, and the nodes of the splines gone
+/// along with their points; only what changed is written, so that unchanged leaves stay shared with the previous
+/// version.
 fn written(sketch: &Sketch, before: Before<'_>, system: &System, x: &Vector) -> Sketch {
     let mut out = sketch.clone();
     for (id, c) in system.point_columns() {
@@ -743,6 +742,7 @@ fn written(sketch: &Sketch, before: Before<'_>, system: &System, x: &Vector) -> 
         }
     }
     out.place_images(system.followers(), &sketch.signs_since(before.solved));
+    out.carry_own_nodes(before.solved, sketch);
     out
 }
 

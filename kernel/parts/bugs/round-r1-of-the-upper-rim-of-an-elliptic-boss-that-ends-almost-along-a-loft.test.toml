@@ -1,0 +1,21 @@
+description = "Round by 1 mm three rims of a loft from an ellipse to a circle with two bosses: its lower rim, the rim at one end of a cylinder that stands sideways on it with a round of 3 mm at its foot, and the upper rim of an elliptic boss that stands upright on it. The upper rim runs into the loft almost along it, so that the round would end on the loft just before the middle of the boss. A flat face at the end of the rim would stand in front of the loft, so the round is refused."
+
+# Checked by hand: the rim of the elliptic boss, 7 by 8.5 mm about (29.45, 0), ends 3.68 mm beside the middle of the
+# boss. The contact on its top, 1 mm inside the rim, comes to the loft 0.790 mm beside the middle, at x = 23.484 mm
+# under 7.3 degrees, and the contact on its side comes to it at once. The values of the body, which the round has to
+# leave as it is, are those of the kernel.
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.WallBeyondEnd"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 13
+edges = 26
+vertices = 16
+genus = 0
+volume = 101227.90835530675
+area = 13026.128549961673
+centroid = [1.0875921073086368, 0.00000000032208114672704716, 24.97879547750698]

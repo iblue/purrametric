@@ -56,7 +56,7 @@
       "feature": "Sweep 1",
       "counters": {
         "BandParts": 3,
-        "CurveEvaluations": 283,
+        "CurveEvaluations": 287,
         "CurveSurfaceIntersections": 1,
         "MatrixRounds": 1,
         "Projections": 1,
@@ -68,15 +68,13 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "BlendSections": 125,
-        "Classifications": 38,
-        "CurveEvaluations": 39584,
-        "NewtonSolves": 694,
-        "NewtonSteps": 1857,
-        "NotConverged": 17,
-        "Projections": 189,
-        "QuadratureIntervals": 52,
-        "SurfaceEvaluations": 18783
+        "BlendSections": 52,
+        "CurveEvaluations": 10267,
+        "NewtonSolves": 136,
+        "NewtonSteps": 343,
+        "NotConverged": 14,
+        "Projections": 2,
+        "SurfaceEvaluations": 5076
       }
     }
   ]
