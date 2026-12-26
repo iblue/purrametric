@@ -22,7 +22,7 @@ use pm_operations::{
     BlendCell, BlendChainSpec, BlendOptions, BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, GuideInfluence,
     LoftCell, LoftEnds, ProfileLoop, ProfileSegment, SectionCourses, SweepCell, SweepEnd, SweepPath,
 };
-use pm_topology::{BlendKind, BodyId, Direction, Facing, World};
+use pm_topology::{BlendKind, BodyId, Direction, EdgeId, Facing, World};
 
 use crate::step_write::flag;
 use crate::{ExchangeBody, ImportCell, StepHeader, StepWriteError, WrittenStep, read_step, write_step};
@@ -900,6 +900,12 @@ fn a_loft_is_fitted_within_the_accuracy() {
 
 /// The unit cube with its top face on a bilinear NURBS patch over exactly that face, as a file would give it.
 pub(crate) fn cube_with_a_nurbs_top() -> BoundarySpec {
+    cube_with_a_nurbs_top_to(1.0)
+}
+
+/// [`cube_with_a_nurbs_top`] with a patch that ends at x = `end`, so that the face runs on over its extension from there
+/// to x = 1.
+fn cube_with_a_nurbs_top_to(end: f64) -> BoundarySpec {
     let corner = |i: usize| Vec3::new((i & 1) as f64, ((i >> 1) & 1) as f64, (i >> 2) as f64);
     let vertices: Vec<Vec3> = (0..8).map(corner).collect();
     let mut edges = Vec::new();
@@ -935,7 +941,12 @@ pub(crate) fn cube_with_a_nurbs_top() -> BoundarySpec {
     let top = NurbsSurface::new(
         Arc::clone(&linear),
         linear,
-        vec![vertices[4], vertices[6], vertices[5], vertices[7]],
+        vec![
+            vertices[4],
+            vertices[6],
+            Vec3::new(end, 0.0, 1.0),
+            Vec3::new(end, 1.0, 1.0),
+        ],
         Vec::new(),
     )
     .expect("a flat patch");
@@ -1000,6 +1011,44 @@ fn a_nurbs_surface_within_its_knots_is_written_as_it_is() {
     for (w, v) in before.weights().iter().zip(after.weights()) {
         assert!(same_value(*w, *v), "the weight {w} against {v}");
     }
+}
+
+#[test]
+fn a_nurbs_surface_that_ends_before_its_face_by_less_than_the_tolerance_of_an_edge_is_written_as_it_is() {
+    // The patch of the top ends `short` before the edge at x = 1. Whether the edge may miss it by that is up to the
+    // tolerance of the edge; without one the face lies on a stretch the B-spline of the file does not have.
+    let short = 5.0 * LINEAR_RESOLUTION;
+    let written_with = |tolerance: f64| {
+        let mut world = World::new();
+        let solid = world
+            .import_bodies(&cube_with_a_nurbs_top_to(1.0 - short), import_name)
+            .expect("a cube")[0];
+        let edges: Vec<EdgeId> = world.body(solid).edges().map(|e| e.id()).collect();
+        for edge in edges {
+            world.edge_mut(edge).set_tol(tolerance);
+        }
+        let (written, read, back) = round_trip(&world, &[solid]);
+        let top = read
+            .body(back[0])
+            .faces()
+            .find_map(|f| match f.surface() {
+                Surface::Nurbs(top) => Some(top.u_knots().degree()),
+                _ => None,
+            })
+            .expect("the top is a B-spline");
+        (written, top)
+    };
+    let (written, degree) = written_with(2.0 * short);
+    assert_eq!((written.exact_faces, written.fitted_faces, degree), (6, 0, 1));
+    // The file states the gap between the edge and the end of the patch.
+    assert!(
+        written.uncertainty >= short - LINEAR_RESOLUTION && written.uncertainty <= 2.0 * short,
+        "{}",
+        written.uncertainty
+    );
+    let (written, degree) = written_with(LINEAR_RESOLUTION);
+    assert_eq!((written.exact_faces, written.fitted_faces, degree), (5, 1, 3));
+    assert!(written.uncertainty < short, "{}", written.uncertainty);
 }
 
 #[test]

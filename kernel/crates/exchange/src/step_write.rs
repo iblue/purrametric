@@ -42,8 +42,9 @@
 //! - **Exact:** planes, cylinders, cones, spheres, tori (an apple or a lemon as `DEGENERATE_TOROIDAL_SURFACE`), lines,
 //!   circles and ellipses as their entities; the kernel's NURBS curves and surfaces as B-splines with their knots,
 //!   control points and weights (periodic ones in the closed, unclamped form), where the edge or the face lies within
-//!   the range of their knots; an extrusion of a NURBS profile as the B-spline surface it is
-//!   ([`ExtrusionSurface::nurbs_between`]). No `SURFACE_OF_LINEAR_EXTRUSION` and no surface of revolution is written.
+//!   the range of their knots, a face up to the tolerance of its edges; an extrusion of a NURBS profile as the B-spline
+//!   surface it is ([`ExtrusionSurface::nurbs_between`]). No `SURFACE_OF_LINEAR_EXTRUSION` and no surface of revolution
+//!   is written.
 //! - **Approximated:** every other surface (blend, sweep, loft, guided loft, the extrusion of a conic or of a curve on
 //!   a surface, a NURBS surface used beyond its knots) by the bicubic fit of the geometric algorithms over the region
 //!   of its face ([`GeometricAlgorithmsSurface::fitted`]), and every other curve (a curve on a surface, a NURBS curve
@@ -70,9 +71,9 @@ use pm_geometry::{
     ParameterAxis, Surface, SurfaceEval,
 };
 use pm_numerics::{
-    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, compare_exact, compare_parameters,
-    compare_with_tolerance, equal_exact, exceeds_local_tolerance, larger_exact, larger_tolerance, largest_tolerance,
-    parameter_resolution_at, parameter_step, part_bounds, same_parameter, smaller_exact,
+    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, clamp_exact, compare_exact,
+    compare_parameters, compare_with_tolerance, equal_exact, exceeds_local_tolerance, larger_exact, larger_tolerance,
+    largest_tolerance, parameter_resolution_at, parameter_step, part_bounds, same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::UvLayout;
 use pm_oriented_geometry::prelude::*;
@@ -511,7 +512,7 @@ impl SeamCut {
             ParameterAxis::U => ((layout.range.min.x, layout.range.max.x), nurbs.u_knots().range()),
             ParameterAxis::V => ((layout.range.min.y, layout.range.max.y), nurbs.v_knots().range()),
         };
-        // The range of the face lies within the knots up to the parameter resolution ([`within_knots`]).
+        // The range of the face lies within the knots up to its reach ([`within_knots`], [`boundary_reach`]).
         let lo = larger_exact(
             lo,
             k0,
@@ -642,40 +643,69 @@ fn seam_cut(face: FaceRef<'_>, layout: &UvLayout, written: &Surface) -> Result<O
 }
 
 /// Whether the range [lo, hi] of an edge or a face lies within the range of the knots of a direction: a periodic
-/// direction holds every range, an open one its own, up to the parameter that a step of the linear resolution in
-/// space takes at `speed`, the largest speed of the spline at the ends of its knots in that direction (at least the
-/// parameter resolution). Within that, the edge or the boundary of the face lies within the linear resolution of the
-/// spline as written, which ends at its knots; the boxes of curves in parameter planes are conservative and reach
-/// beyond a range they end on by a few parameter resolutions.
-fn within_knots(knots: &KnotVector, lo: f64, hi: f64, speed: f64) -> bool {
+/// direction holds every range, an open one its own, up to the parameter that a step of `reach` in space takes at
+/// `speed`, the largest speed of the spline at the ends of its knots in that direction (at least the parameter
+/// resolution). Within that, the edge or the boundary of the face lies within `reach` of the spline as written, which
+/// ends at its knots; the boxes of curves in parameter planes are conservative and reach beyond a range they end on by a
+/// few parameter resolutions.
+///
+/// # Parameters
+/// - `reach`: how far beyond the end of the spline the range may lie, in mm: the linear resolution for a curve,
+///   [`boundary_reach`] for a surface.
+fn within_knots(knots: &KnotVector, lo: f64, hi: f64, speed: f64, reach: f64) -> bool {
     if knots.is_periodic() {
         return true;
     }
     let (k0, k1) = knots.range();
-    let reach = |k: f64| {
+    let step = |k: f64| {
         let resolution = parameter_resolution_at(k);
         // The larger of the two bounds; at the speed where they agree either one.
         let slow = compare_exact(
             speed * resolution,
-            LINEAR_RESOLUTION,
-            "a step of the parameter resolution in space against the linear resolution: the bounds agree at a tie",
+            reach,
+            "a step of the parameter resolution in space against the reach: the bounds agree at a tie",
         ) == Ordering::Less;
         let moves = compare_exact(speed, 0.0, "a speed as measured: a standstill bounds no step") == Ordering::Greater;
-        if slow && moves {
-            LINEAR_RESOLUTION / speed
-        } else {
-            resolution
-        }
+        if slow && moves { reach / speed } else { resolution }
     };
-    let after_start = match compare_with_tolerance(lo, k0, reach(k0)) {
+    let after_start = match compare_with_tolerance(lo, k0, step(k0)) {
         Comparison::Greater | Comparison::Within => true,
         Comparison::Less => false,
     };
-    let before_end = match compare_with_tolerance(hi, k1, reach(k1)) {
+    let before_end = match compare_with_tolerance(hi, k1, step(k1)) {
         Comparison::Less | Comparison::Within => true,
         Comparison::Greater => false,
     };
     after_start && before_end
+}
+
+/// How far beyond the end of its surface a face may reach and still be written with it, in mm: the largest tolerance of
+/// its edges, at least the linear resolution. An edge lies on the faces beside it within its tolerance, so a surface that
+/// ends that close before it still holds the edge, and the gap is measured to where the written surface ends
+/// ([`Writer::check`]). A fit would replace the surface by another one for less than the edge may miss.
+///
+/// # Cost
+/// The tolerances of the edges of the face.
+fn boundary_reach(face: FaceRef<'_>) -> f64 {
+    larger_tolerance(
+        largest_tolerance(face.lanes().map(|lane| lane.edge().tolerance())),
+        LINEAR_RESOLUTION,
+    )
+}
+
+/// `t` as a parameter of a spline that ends at its knots: the nearest end for one beyond them, `t` itself in a periodic
+/// direction.
+fn on_knots(knots: &KnotVector, t: f64) -> f64 {
+    if knots.is_periodic() {
+        return t;
+    }
+    let (k0, k1) = knots.range();
+    clamp_exact(
+        t,
+        k0,
+        k1,
+        "a parameter against the ends of the spline as written, beyond which it has no point",
+    )
 }
 
 /// The largest speed of a NURBS curve at the ends of its knots, for [`within_knots`].
@@ -905,7 +935,15 @@ impl Writer {
         let Curve::Nurbs(nurbs) = &line else {
             return Err(fail);
         };
-        if !(winds_not(nurbs) && within_knots(nurbs.knots(), start, start + period, end_speed(nurbs))) {
+        if !(winds_not(nurbs)
+            && within_knots(
+                nurbs.knots(),
+                start,
+                start + period,
+                end_speed(nurbs),
+                LINEAR_RESOLUTION,
+            ))
+        {
             return Err(fail);
         }
         let point = self.point(line.eval(start));
@@ -967,11 +1005,17 @@ impl Writer {
             Surface::Nurbs(nurbs) => Some((Arc::clone(nurbs), written.defined_speeds())),
             _ => None,
         };
-        let inside = |uv: Vec2| {
-            patch.as_ref().is_none_or(|(nurbs, speeds)| {
-                within_knots(nurbs.u_knots(), uv.x, uv.x, speeds.x)
-                    && within_knots(nurbs.v_knots(), uv.y, uv.y, speeds.y)
-            })
+        let reach = boundary_reach(face);
+        // The point of the patch a reader finds at the parameters of a lane: at the end of the patch for a lane that
+        // reaches beyond it within `reach`, none beyond that.
+        let on_patch = |uv: Vec2| match &patch {
+            None => Some(uv),
+            Some((nurbs, speeds)) => {
+                let (u, v) = (nurbs.u_knots(), nurbs.v_knots());
+                let inside =
+                    within_knots(u, uv.x, uv.x, speeds.x, reach) && within_knots(v, uv.y, uv.y, speeds.y, reach);
+                inside.then(|| Vec2::new(on_knots(u, uv.x), on_knots(v, uv.y)))
+            }
         };
         for (lp, &shift) in face.loops().zip(&layout.shifts) {
             for lane in lp.lanes() {
@@ -987,10 +1031,9 @@ impl Writer {
                 for span in spans.windows(2) {
                     for t in part_bounds(span[0], span[1], CHECK_PLACES_PER_SPAN) {
                         let own = lane.pcurve().eval(t);
-                        let uv = own + shift;
-                        if !inside(uv) {
+                        let Some(uv) = on_patch(own + shift) else {
                             return Err(StepWriteError::Region(face.id()));
-                        }
+                        };
                         let off = curve.eval(t) - written.eval(uv.x, uv.y);
                         let off_in_kernel = edge.curve().eval(t) - face.surface().eval(own.x, own.y);
                         for (largest, length) in [
@@ -1089,7 +1132,9 @@ impl Writer {
                 ];
                 (self.add("ELLIPSE", entity), edge.curve().clone())
             }
-            Curve::Nurbs(nurbs) if winds_not(nurbs) && within_knots(nurbs.knots(), t0, t1, end_speed(nurbs)) => {
+            Curve::Nurbs(nurbs)
+                if winds_not(nurbs) && within_knots(nurbs.knots(), t0, t1, end_speed(nurbs), LINEAR_RESOLUTION) =>
+            {
                 (self.nurbs_curve(nurbs), edge.curve().clone())
             }
             curve => {
@@ -1180,8 +1225,9 @@ impl Writer {
             }
             Surface::Nurbs(nurbs) => {
                 let speeds = face.surface().defined_speeds();
-                let inside = within_knots(nurbs.u_knots(), region.min.x, region.max.x, speeds.x)
-                    && within_knots(nurbs.v_knots(), region.min.y, region.max.y, speeds.y);
+                let reach = boundary_reach(face);
+                let inside = within_knots(nurbs.u_knots(), region.min.x, region.max.x, speeds.x, reach)
+                    && within_knots(nurbs.v_knots(), region.min.y, region.max.y, speeds.y, reach);
                 inside.then_some((same, true))
             }
             Surface::Extrusion(extrusion) => {
@@ -1192,7 +1238,10 @@ impl Writer {
                 };
                 extrusion
                     .nurbs_between(region.min.y, region.max.y)
-                    .filter(|nurbs| within_knots(nurbs.u_knots(), region.min.x, region.max.x, speed))
+                    .filter(|nurbs| {
+                        let reach = boundary_reach(face);
+                        within_knots(nurbs.u_knots(), region.min.x, region.max.x, speed, reach)
+                    })
                     .map(|nurbs| (Surface::Nurbs(Arc::new(nurbs)), true))
             }
             Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
