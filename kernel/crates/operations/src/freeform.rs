@@ -38,6 +38,7 @@
 //! Edge held to the Face before the rebuild (which is gone from the result and is not measured), and the crossings of
 //! a rebuilt Face with the Faces that share an Edge or a Vertex with it.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -129,14 +130,14 @@ pub enum FreeformError {
     },
     /// A held Edge, or a Vertex at one, lies farther than [`MAX_LOCAL_TOL`] from the new Face.
     EdgeOff {
-        /// The Edge.
+        /// The Edge farthest off.
         edge: EdgeId,
         /// Its gap, in mm.
         gap: f64,
     },
     /// A shared held Edge misses an order of its condition by the kernel's tolerance of continuity.
     ContinuityMissed {
-        /// The Edge.
+        /// The Edge that misses the lowest order, and that order by the most.
         edge: EdgeId,
         /// The order missed first.
         order: Continuity,
@@ -663,43 +664,8 @@ fn apply(world: &mut World, plan: &Plan) {
     }
 }
 
-/// The tolerances of the held Edges from their gaps, their smooth flags by the tangency rule, and the acceptance of
-/// their continuity (see the module).
-fn accept_edges(world: &mut World, plans: &[Plan]) -> Result<(), FreeformError> {
-    let mut seen = BTreeSet::new();
-    for plan in plans {
-        for (planned, condition) in plan.lanes.iter().zip(&plan.report.edges) {
-            let (Some(order), edge) = (condition.used, condition.edge) else {
-                continue;
-            };
-            if !seen.insert(edge) {
-                continue;
-            }
-            let gap = world.edge(edge).deviation();
-            match compare_with_tolerance(gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
-                Comparison::Less => world.edge_mut(edge).set_tol(gap),
-                Comparison::Within | Comparison::Greater => return Err(FreeformError::EdgeOff { edge, gap }),
-            }
-            if world.edge(edge).lanes().count() < 2 {
-                continue;
-            }
-            world.edge_mut(edge).set_smooth(false);
-            let smooth = world.edge(edge).joins_smoothly_along(CONVEXITY_SAMPLES);
-            world.edge_mut(edge).set_smooth(smooth);
-            let segments = plan.segments[planned.axis];
-            match world.edge(edge).missed_continuity(order, segments) {
-                Ok(None) => {}
-                Ok(Some((order, measured))) => return Err(FreeformError::ContinuityMissed { edge, order, measured }),
-                Err(_) => return Err(FreeformError::NotConverged { face: plan.report.face }),
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Moves the Vertices of the rebuilt Faces where only free Edges meet onto the new Surfaces, and raises the tolerance
-/// of the others to cover the ends of their Edges and Lanes.
-fn settle_vertices(world: &mut World, plans: &[Plan]) -> Result<(), FreeformError> {
+/// Moves the Vertices of the rebuilt Faces where only free Edges meet onto the new Surfaces, and returns the others.
+fn move_free_vertices(world: &mut World, plans: &[Plan]) -> BTreeSet<VertexId> {
     let free: BTreeSet<EdgeId> = plans
         .iter()
         .flat_map(|plan| plan.report.edges.iter().filter(|e| e.used.is_none()).map(|e| e.edge))
@@ -724,22 +690,81 @@ fn settle_vertices(world: &mut World, plans: &[Plan]) -> Result<(), FreeformErro
     for (vertex, point) in moved {
         world.vertex_mut(vertex).set_point(point);
     }
-    for vertex in held {
-        let gap = world.vertex(vertex).deviation();
+    held
+}
+
+/// The Edge with the largest of the gaps `gaps`, whatever their order; of equal ones the Edge with the lowest ID.
+fn farthest_off(gaps: impl IntoIterator<Item = (EdgeId, f64)>) -> Option<(EdgeId, f64)> {
+    gaps.into_iter()
+        .max_by_key(|&(edge, gap)| (total_order_key(gap), Reverse(edge)))
+}
+
+/// Takes the gaps of the held Edges and of the Vertices `held` at them as their tolerances, where all of them stay
+/// below [`MAX_LOCAL_TOL`]. Otherwise it names the Edge farthest off; a Vertex counts for the Edge with the largest
+/// gap among the held ones at it.
+fn take_gaps(world: &mut World, plans: &[Plan], held: &BTreeSet<VertexId>) -> Result<(), FreeformError> {
+    let edges: BTreeMap<EdgeId, f64> = plans
+        .iter()
+        .flat_map(|plan| plan.report.edges.iter().filter(|e| e.used.is_some()))
+        .map(|condition| (condition.edge, world.edge(condition.edge).deviation()))
+        .collect();
+    let vertices: BTreeMap<VertexId, f64> = held
+        .iter()
+        .map(|&vertex| (vertex, world.vertex(vertex).deviation()))
+        .collect();
+    let at_vertices = vertices.iter().filter_map(|(&vertex, &gap)| {
+        let around = world.vertex(vertex).edges().map(|edge| edge.id());
+        let (edge, _) = farthest_off(around.filter_map(|edge| edges.get(&edge).map(|&own| (edge, own))))?;
+        Some((edge, gap))
+    });
+    let farthest = farthest_off(edges.iter().map(|(&edge, &gap)| (edge, gap)).chain(at_vertices));
+    if let Some((edge, gap)) = farthest {
         match compare_with_tolerance(gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
-            Comparison::Less => world.vertex_mut(vertex).raise_tol(gap),
-            Comparison::Within | Comparison::Greater => {
-                let edge = world
-                    .vertex(vertex)
-                    .edges()
-                    .find(|edge| !free.contains(&edge.id()))
-                    .expect("a vertex not moved has a held edge")
-                    .id();
-                return Err(FreeformError::EdgeOff { edge, gap });
+            Comparison::Less => {}
+            Comparison::Within | Comparison::Greater => return Err(FreeformError::EdgeOff { edge, gap }),
+        }
+    }
+    for (edge, gap) in edges {
+        world.edge_mut(edge).set_tol(gap);
+    }
+    for (vertex, gap) in vertices {
+        world.vertex_mut(vertex).raise_tol(gap);
+    }
+    Ok(())
+}
+
+/// The smooth flags of the held Edges that two Faces share, by the tangency rule, and the acceptance of their
+/// continuity (see the module). Of several Edges that miss it, the one that misses the lowest order is named, and of
+/// those the one that misses it by the most; of equal ones the one with the lowest ID.
+fn accept_continuity(world: &mut World, plans: &[Plan]) -> Result<(), FreeformError> {
+    let mut seen = BTreeSet::new();
+    let mut missed = Vec::new();
+    for plan in plans {
+        for (planned, condition) in plan.lanes.iter().zip(&plan.report.edges) {
+            let (Some(order), edge) = (condition.used, condition.edge) else {
+                continue;
+            };
+            if !seen.insert(edge) || world.edge(edge).lanes().count() < 2 {
+                continue;
+            }
+            world.edge_mut(edge).set_smooth(false);
+            let smooth = world.edge(edge).joins_smoothly_along(CONVEXITY_SAMPLES);
+            world.edge_mut(edge).set_smooth(smooth);
+            let segments = plan.segments[planned.axis];
+            match world.edge(edge).missed_continuity(order, segments) {
+                Ok(None) => {}
+                Ok(Some((order, measured))) => missed.push((edge, order, measured)),
+                Err(_) => return Err(FreeformError::NotConverged { face: plan.report.face }),
             }
         }
     }
-    Ok(())
+    let worst = missed
+        .into_iter()
+        .min_by_key(|&(edge, order, measured)| (order, Reverse(total_order_key(measured)), edge));
+    match worst {
+        Some((edge, order, measured)) => Err(FreeformError::ContinuityMissed { edge, order, measured }),
+        None => Ok(()),
+    }
 }
 
 /// See [`crate::OperationsWorld::freeform`].
@@ -771,8 +796,9 @@ pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<Freefor
     for plan in &plans {
         apply(world, plan);
     }
-    accept_edges(world, &plans)?;
-    settle_vertices(world, &plans)?;
+    let held = move_free_vertices(world, &plans);
+    take_gaps(world, &plans, &held)?;
+    accept_continuity(world, &plans)?;
     let bodies: BTreeSet<_> = spec.faces.iter().map(|&face| world.face(face).body().id()).collect();
     for body in bodies {
         if let Some((face, other)) = world.body(body).crossing_faces_of(&spec.faces) {

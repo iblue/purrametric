@@ -272,6 +272,55 @@ fn a_round_is_held_tangent_to_its_planes_and_to_its_ends_in_position() {
     }
 }
 
+/// A block 20 wide whose sides y = 0 and y = 10 bulge outwards as arcs of the radii `below` and `above`.
+fn barrel(world: &mut World, below: f64, above: f64) -> BodyId {
+    let half = 10.0;
+    let p = [(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let arc = |radius: f64, chord: f64, side: f64, n: u32| {
+        let centre = Vec3::new(half, chord - side * (radius * radius - half * half).sqrt(), 0.0);
+        let (middle, opening) = (side * FRAC_PI_2, (half / radius).asin());
+        ProfileSegment {
+            curve: Curve::Circle(Circle::new(
+                Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel"),
+                radius,
+            )),
+            t0: middle - opening,
+            t1: middle + opening,
+            direction: Direction::Along,
+            name: name(Token::Arc, n),
+        }
+    };
+    let segments = vec![
+        arc(below, 0.0, -1.0, 1),
+        segment(p[1], p[2], 2),
+        arc(above, 10.0, 1.0, 3),
+        segment(p[3], p[0], 4),
+    ];
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let corners = p.to_vec();
+    extruded_from(world, 1, frame, &[ProfileLoop { segments, corners }], 5.0)
+}
+
+#[test]
+fn of_several_edges_the_net_cannot_reach_the_one_farthest_off_is_named() {
+    // A bilinear net cuts both arcs of the end by about their sagitta: 2.68 at the radius 20, 1.27 at 40.
+    for (below, above) in [(20.0, 40.0), (40.0, 20.0)] {
+        let mut world = World::new();
+        let body = barrel(&mut world, below, above);
+        let end = facing(&world, body, Vec3::Z);
+        match world.freeform(&spec(vec![end], [1, 1], [1, 1])) {
+            Err(FreeformError::EdgeOff { edge, gap }) => {
+                let Curve::Circle(circle) = world.edge(edge).curve() else {
+                    panic!("an arc, got {:?}", world.edge(edge).curve());
+                };
+                assert_eq!(circle.radius(), 20.0, "radii {below} and {above}");
+                assert!(gap > 1.3 && gap < 2.7, "{gap}");
+            }
+            other => panic!("the arcs missed, got {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn an_order_the_net_cannot_carry_misses_the_continuity_and_one_it_can_holds() {
     // G2 from the plane to the round asks a curvature of 1/4 across: a bilinear net has none, a quintic one has.
