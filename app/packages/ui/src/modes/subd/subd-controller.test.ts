@@ -16,6 +16,7 @@ const at = (x: number, y: number, toggle = false): PointerInput => ({
   toggle,
   suppressSnap: false,
   behind: false,
+  fine: false,
 });
 
 /** The cage open, its controller made, and the first face under the pointer. */

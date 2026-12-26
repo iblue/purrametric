@@ -18,6 +18,7 @@ const at = (x: number, y: number): PointerInput => ({
   toggle: false,
   suppressSnap: false,
   behind: false,
+  fine: false,
 });
 
 /** A hit of a curve of a sketch under the pointer. */
