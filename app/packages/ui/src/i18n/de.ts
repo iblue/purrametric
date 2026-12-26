@@ -372,7 +372,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.offsetEntities':
     'Die gewählten Flächen und Kanten des Modells um einen Abstand seitlich versetzt in die Skizze übernehmen: nach ' +
     'außen bei einer geschlossenen Kette, nach links bei einer offenen; ein negativer Abstand versetzt zur anderen ' +
-    'Seite.',
+    'Seite. Eine Kurve davon folgt dem Modell, bis sie getrimmt, verlängert oder umgeformt wird.',
   'tip.silhouetteEntities':
     'Den Umriss der gewählten gekrümmten Flächen, entlang der Normalen der Skizze gesehen, in die Skizze übernehmen, ' +
     'z. B. die Seiten einer Welle zum Bemaßen.',
@@ -651,7 +651,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.convertSpline': 'Spline umwandeln',
   'tip.convertSpline':
     'Die gewählten Splines durch Punkte in kubische Splines über Kontrollpunkte umwandeln und kubische Splines über ' +
-    'Kontrollpunkte in Splines durch Punkte. Sie behalten ihre Form.',
+    'Kontrollpunkte in Splines durch Punkte. Sie behalten ihre Form. Eine Kurve eines Versatzes wird zu einem ' +
+    'eigenen Spline über Kontrollpunkte.',
   'sketch.grid': 'Raster zeigen',
   'sketch.polygonSides': 'Seiten',
   'sketch.splineDegree': 'Grad',

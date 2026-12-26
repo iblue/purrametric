@@ -15,6 +15,7 @@ import {
   hasRelation,
   hasTwoEnds,
   isCurveEntity,
+  isEditable,
   isFixed,
   isPlane,
   isSpline,
@@ -34,6 +35,7 @@ import {
   FRAME_PLANES,
   LINE_1,
   MODEL,
+  PARALLEL,
   ROUND_LOOKUP,
   SPATIAL_LOOKUP,
   SPATIAL_SKETCH,
@@ -41,6 +43,7 @@ import {
   TEST_LOOKUP,
   TEST_OUTSIDE,
   TEST_SKETCH,
+  withFreeformOf,
 } from './sketch.fixture';
 
 describe('constrainedNames', () => {
@@ -410,6 +413,18 @@ describe('isFixed', () => {
     const names = [TEST_SKETCH.origin, MODEL.vertex, MODEL.line, 3, 4];
     expect(names.map((name) => isFixed(name, derived))).toEqual(names.map(() => true));
     expect([5, LINE_1].map((name) => isFixed(name, derived))).toEqual([false, false]);
+  });
+});
+
+describe('isEditable', () => {
+  it('holds for what the user drew and for what an offset made, and for no image of the model', () => {
+    const names = [LINE_1, 4, PARALLEL, 3, MODEL.line];
+    const [offset, converted] = (['offset', 'convert'] as const).map((type) => {
+      const lookup = lookupSketch(withFreeformOf(type), TEST_OUTSIDE);
+      return names.map((name) => isEditable(name, lookup));
+    });
+    expect(offset).toEqual([true, true, true, false, false]);
+    expect(converted).toEqual([true, false, false, false, false]);
   });
 });
 

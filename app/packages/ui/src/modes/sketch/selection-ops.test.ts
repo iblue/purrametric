@@ -4,7 +4,16 @@ import { describe, expect, it } from 'vitest';
 
 import { convertSplineOps, derivationOps, deletionOps, handleOps, raiseDegreeOps } from './selection-ops';
 import { lookupSketch, type SketchLookup } from './sketch-model';
-import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP, TEST_OUTSIDE, TEST_SKETCH } from './sketch.fixture';
+import {
+  LINE_1,
+  MODEL,
+  MODEL_LOOKUP,
+  PARALLEL,
+  TEST_LOOKUP,
+  TEST_OUTSIDE,
+  TEST_SKETCH,
+  withFreeformOf,
+} from './sketch.fixture';
 
 /** The test sketch with lines 1000 and 4 taken from the model by derivation 300. */
 const DERIVED: Revived<SketchView> = {
@@ -331,6 +340,13 @@ describe('convertSplineOps', () => {
       { type: 'convertSpline', entity: named(512) },
       { type: 'convertSpline', entity: named(510) },
     ]);
+  });
+
+  it('converts and raises a freeform curve of an offset, and none that is the image of an edge', () => {
+    const [offset, converted] = [lookupSketch(withFreeformOf('offset')), lookupSketch(withFreeformOf('convert'))];
+    expect(convertSplineOps([PARALLEL, 4], offset)).toEqual([{ type: 'convertSpline', entity: named(PARALLEL) }]);
+    expect(raiseDegreeOps([PARALLEL, 4], offset)).toEqual([{ type: 'raiseSplineDegree', entity: named(PARALLEL) }]);
+    expect([convertSplineOps([PARALLEL], converted), raiseDegreeOps([PARALLEL], converted)]).toEqual([[], []]);
   });
 
   it('takes splines only: no other entity, no point, no object of the model', () => {

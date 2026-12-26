@@ -15,6 +15,7 @@
 //! - `what_hangs_on_…_stays_where_…`: what hangs on the outline, the offset, the cut and the silhouette of a face stays
 //!   on what the events leave of each edge, corner and side ([`whole`]).
 //! - [`two_faces`]: two faces taken together, which share an edge.
+//! - [`released`]: what the user takes over from the offset of a face.
 //! - [`tree`], [`copied`], [`deleted`]: what the user does in the tree of the part to the features before the sketch
 //!   and takes back, copies of the sketch, and what is deleted in it.
 //! - [`random`]: sequences of edits of the sketch and changes of the model as they come.
@@ -34,6 +35,7 @@ mod offered;
 mod on_faces;
 mod random;
 mod relations;
+mod released;
 mod scene;
 mod shape;
 mod smooth;

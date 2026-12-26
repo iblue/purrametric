@@ -30,7 +30,7 @@
 //! ([`SketchError::NoSharedEnd`]). It is split, trimmed and extended where curves meet in space. The constraints are the same in both; a condition at a point has a row per
 //! coordinate, a condition across a direction one row per component across it (one in the plane, two in space), and
 //! distances from lines and angles have no side or sense in space. Ellipses, splines and texts take fewer constraints
-//! and edits than lines and arcs: only a line and an arc are extended, a text is not split or trimmed and takes no
+//! and edits than lines and arcs: an ellipse and a text are not extended, a text is not split or trimmed and takes no
 //! constraint of its own, an ellipse takes a point on it, a spline by control points continuity at its ends, and a
 //! spline through points tangency and perpendicularity at its ends, by the legs of its handles
 //! ([`Sketch::relate_spline_ends`]). A text is one entity with many curves, the strokes of its outline, which the
@@ -98,6 +98,7 @@ mod profiles;
 mod quantity;
 mod refusal;
 mod regions;
+mod released;
 mod runs_on;
 mod shape;
 mod shoulder;
@@ -186,6 +187,8 @@ mod place_tests;
 #[cfg(test)]
 mod refusal_tests;
 #[cfg(test)]
+mod released_tests;
+#[cfg(test)]
 mod sources_tests;
 #[cfg(test)]
 mod spatial_tests;
@@ -252,6 +255,7 @@ pub use pieces::SketchPiece;
 pub use place::{FacesLaidFlat, KeptTurns, PointPlace, SurfacePlace};
 pub use profiles::SketchProfile;
 pub use regions::Region;
+pub use released::ReleasedEntity;
 pub use shape::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, Shape};
 pub use sight::Pointer;
 pub use sketch::{FramePlane, Sketch, SketchSpace};
