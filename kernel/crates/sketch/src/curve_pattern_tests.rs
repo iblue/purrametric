@@ -799,12 +799,13 @@ fn what_is_no_curve_to_go_along_is_refused() {
 
 #[test]
 fn along_a_spline_there_and_back_on_a_line_instances_are_shifted_but_not_turned() {
-    // Ten out and forty back, as far aside as the linear resolution does not tell from a straight line: where the
-    // spline turns round, a seed would turn over in the plane or out of it.
+    // Ten out and forty back, as far aside as the linear resolution does not tell from a straight line, but further
+    // than the points of a solved sketch are known: where the spline turns round, a seed would turn over in the plane
+    // or out of it.
     let mut s = empty();
     let [from, to] = [(0.0, 0.0), (4.0, 1.0)].map(|(x, y)| point(&mut s, x, y));
     let seed = line(&mut s, from, to);
-    let points = [(10.0, 0.0), (10.0 + 5e-9, 10.0), (10.0 + 9e-9, -30.0)].map(|(x, y)| point(&mut s, x, y));
+    let points = [(10.0, 0.0), (10.0 + 5e-6, 10.0), (10.0 + 9e-6, -30.0)].map(|(x, y)| point(&mut s, x, y));
     let spline = EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
         points: points.to_vec(),
         degree: 2,
@@ -823,7 +824,7 @@ fn along_a_spline_there_and_back_on_a_line_instances_are_shifted_but_not_turned(
     );
     let (s, _) = repeated(&s, &[seed], PatternSpec::Along(shifted));
     let last = instance(&s, seed, (3, 1)).expect("there");
-    assert!(places(&s, last)[0].coincides(Vec3::new(0.0, -30.0, 0.0), NEAR));
+    assert!(places(&s, last)[0].coincides(Vec3::new(9e-6, -30.0, 0.0), NEAR));
 }
 
 #[test]

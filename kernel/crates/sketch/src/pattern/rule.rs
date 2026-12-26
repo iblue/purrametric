@@ -375,7 +375,7 @@ impl Sketch {
 
     /// The entity, what it repeats in an instance or on another turn, what that repeats, and so on up to the entity that
     /// repeats none.
-    pub(crate) fn origins_of_entity(&self, entity: EntityId) -> impl Iterator<Item = EntityId> + '_ {
+    pub(super) fn origins_of_entity(&self, entity: EntityId) -> impl Iterator<Item = EntityId> + '_ {
         std::iter::successors(Some(entity), |&e| {
             let e = self.entity(e);
             e.copy.map(|copy| copy.of).or(e.instance.map(|instance| instance.of))
