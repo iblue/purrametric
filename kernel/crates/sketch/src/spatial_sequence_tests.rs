@@ -12,7 +12,7 @@ use std::sync::Arc;
 use pm_geometric_algorithms::GeometricAlgorithmsCurve;
 use pm_geometry::{Circle, CubicEnds, Curve, CurveEval, Frame, NurbsCurve};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{CONSTRAINT_TARGET, DRAG_WEIGHT, LINEAR_RESOLUTION, SplitMix64, Transform, Vec3, cos, sin, sqrt};
+use pm_numerics::{DRAG_WEIGHT, LINEAR_RESOLUTION, SplitMix64, Transform, Vec3, cos, sin, sqrt};
 
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::count_tests::{other_counts, recounted};
@@ -34,8 +34,8 @@ use crate::shape::Shape;
 use crate::sight::{DEPTH_WEIGHT, Pointer};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::test_support::{
-    Nowhere, assert_no_cut_of_itself, created, goes_with_a_path, ground, motion_along, motion_further_along, named,
-    sketch_name, takes_others_with_a_path,
+    Nowhere, assert_no_cut_of_itself, created, goes_with_a_path, ground, motion_along, named, sketch_name,
+    takes_others_with_a_path,
 };
 
 /// How many sequences run: enough for every act with every other, and few enough for a test of every build.
@@ -1075,10 +1075,6 @@ fn motion_of(s: &Sketch, layout: &PatternLayout<SketchPointId, EntityId>, steps:
     }
 }
 
-/// The points of a path that share in how far an instance on it lies beside its place: those of the piece of a cubic it
-/// is on.
-const PATH_POINTS: f64 = 4.0;
-
 /// Checks a sketch as it stands: every relation holds, every arc is one, every curve is a curve, a name is that of one
 /// object, and a file with its content gives the same sketch.
 fn assert_sound(s: &Sketch, case: &str) {
@@ -1120,17 +1116,8 @@ fn assert_sound(s: &Sketch, case: &str) {
             .or_insert_with(|| motion_of(s, &s.pattern(instance.pattern).layout, instance.steps));
         let expected = motion.apply_point(place(s, instance.of));
         let beside = place(s, id).dist(expected);
-        // In a sharp bend of a path an instance turns far with the points of the path, which are known to the target
-        // of a solve alone where the path is an instance itself: as far as it does so much further along.
-        let turned = match &s.pattern(instance.pattern).layout {
-            PatternLayout::Along(along) if beside > OFF => {
-                let further = motion_further_along(s, along, instance.steps.first, CONSTRAINT_TARGET);
-                further.apply_point(place(s, instance.of)).dist(expected)
-            }
-            _ => 0.0,
-        };
         assert!(
-            beside <= OFF + PATH_POINTS * turned,
+            beside <= OFF,
             "{case}: {:?} is {beside} beside its place in the instance",
             p.name
         );

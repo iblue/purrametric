@@ -43,22 +43,14 @@ pub(crate) fn ground() -> Frame {
 /// it with: many small steps along the curve, whose lengths are added up, and a frame carried from one to the next by
 /// two reflections, which take the tangent along and do not turn about it.
 pub(crate) fn motion_along(s: &Sketch, along: &CurveDirection<EntityId>, steps: u32) -> Transform {
-    motion_further_along(s, along, steps, 0.0)
-}
-
-/// [`motion_along`] to the place `further` on from the instance, in mm.
-pub(crate) fn motion_further_along(
-    s: &Sketch,
-    along: &CurveDirection<EntityId>,
-    steps: u32,
-    further: f64,
-) -> Transform {
     /// Steps along the curve: the frame and the length are off by the fourth power of one.
     const PARTS: u32 = 1024;
     /// How far the tangent turns in a step at most, in radians: a step is halved where the curve turns round on a short
     /// way, at most so many times.
     const TURN: f64 = 0.02;
     const HALVINGS: u32 = 24;
+    /// The least part of the curve that is a step of its own: narrower ones come from rounding alone.
+    const NARROWEST: f64 = 1e-12;
     /// The nodes of the rule for the length of a step.
     const LENGTH_NODES: usize = 6;
     /// A rest of the way, in mm, too short for the direction of its chord: what rounding leaves where the way ends
@@ -84,8 +76,15 @@ pub(crate) fn motion_further_along(
     };
     let part = |i: u32| f64::from(i) / f64::from(PARTS);
     let direction = |u: f64| at(u).1.normalized().expect("a tangent");
+    // At a node of a spline its third derivative jumps, and beside a short piece the second one all but does: no step
+    // runs across one.
+    let nodes_of_curve = use_of.curve.spans(use_of.t0, use_of.t1);
+    let nodes_of_curve = nodes_of_curve.into_iter().map(|t| (t - t0) / (t1 - t0));
+    let mut ends: Vec<f64> = (0..=PARTS).map(part).chain(nodes_of_curve).collect();
+    ends.sort_by(f64::total_cmp);
+    ends.dedup_by(|b, a| *b - *a < NARROWEST);
     let mut parts = vec![0.0];
-    let mut open: Vec<(f64, f64, u32)> = (0..PARTS).rev().map(|i| (part(i), part(i + 1), 0)).collect();
+    let mut open: Vec<(f64, f64, u32)> = ends.windows(2).rev().map(|w| (w[0], w[1], 0)).collect();
     while let Some((from, to, halvings)) = open.pop() {
         let middle = (from + to) / 2.0;
         let turn = direction(from).dist(direction(middle)) + direction(middle).dist(direction(to));
@@ -103,7 +102,7 @@ pub(crate) fn motion_further_along(
         CurveSpacing::Even if use_of.closed => whole * f64::from(steps) / f64::from(along.count),
         CurveSpacing::Even => whole * f64::from(steps) / f64::from((along.count - 1).max(1)),
     };
-    let mut left = way + further;
+    let mut left = way;
     let start = at(0.0).0;
     let (mut place, mut tangent) = (start, at(0.0).1.normalized().expect("a tangent"));
     let mut turned = Transform::IDENTITY;
