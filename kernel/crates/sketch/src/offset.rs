@@ -28,7 +28,9 @@
 //! and `Start` by their entities: where an arc joins two pieces, whose centre and middle are keyed `Center` and `Mid`
 //! by the corner, and where chains end because more than two entities meet, e.g. at a corner two converted faces share.
 //! Where two arcs join the same two entities (the corners of a D), or several pieces of one entity end so, these keys
-//! have the rank of the corner or of the piece they are taken from ([`JoinKeys`]).
+//! have the rank of the corner or of the piece they are taken from ([`JoinKeys`]). The centre and the middle of an arc
+//! or a circle keep their keys where nothing else has the point. Else they are keyed `Center` and `Mid` by their
+//! entity, as each use of the point moves another way: a line from the centre of a circle leaves it.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -192,14 +194,13 @@ impl Derived {
         if let Some(e) = self.entities.iter().find(is_text) {
             return Err(SketchError::NotOffsettable(source_of(&e.key)));
         }
-        for e in &self.entities {
+        for (entity, e) in self.entities.iter().enumerate() {
             if let EntityGeometry::Circle(c) = &e.geometry {
                 let radius = c.radius + distance;
                 if !beyond_resolution(radius) {
                     return Err(SketchError::NotOffsettable(source_of(&e.key)));
                 }
-                let center = self.points[c.center].clone();
-                let center = out.point(center.key, center.position);
+                let center = out.point(self.center_key(entity, c.center), self.at(c.center));
                 out.entity(e.key.clone(), EntityGeometry::Circle(CircleEntity { center, radius }));
             }
         }
@@ -601,9 +602,10 @@ impl Derived {
             let geometry = match &m.piece.curve {
                 Curve::Line(_) => EntityGeometry::Line(LineEntity { start, end }),
                 Curve::Circle(c) => {
-                    let (center_key, mid_key) = self.arc_points(chain.pieces[i].entity);
-                    let center = out.point(center_key, c.frame().origin());
-                    let mid = out.point(mid_key, middle(&m.piece));
+                    let entity = chain.pieces[i].entity;
+                    let arc = source.arc();
+                    let center = out.point(self.center_key(entity, arc.center), c.frame().origin());
+                    let mid = out.point(self.mid_key(entity, arc.mid), middle(&m.piece));
                     EntityGeometry::Arc(ArcEntity {
                         center,
                         start,
@@ -641,24 +643,47 @@ impl Derived {
         }
     }
 
-    /// The keys of the centre and the middle of an arc of this yield.
-    fn arc_points(&self, entity: usize) -> (DerivedKey, DerivedKey) {
-        match &self.entities[entity].geometry {
-            EntityGeometry::Arc(a) => (self.points[a.center].key.clone(), self.points[a.mid].key.clone()),
-            EntityGeometry::Point(_)
-            | EntityGeometry::Line(_)
-            | EntityGeometry::Circle(_)
-            | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::Conic(_)
-            | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::ControlPointSpline(_)
-            | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_)
-            | EntityGeometry::FixedPlane(_) => {
-                panic!("an arc of the chain is an arc of the yield")
-            }
+    /// The key of the centre of the offset of `entity`, an arc or a circle about the point `center`: that of the point
+    /// where only centres lie there, else `Center` by the entity. A curve that ends in the centre of another one moves
+    /// away from it.
+    ///
+    /// # Cost
+    /// O(entities).
+    fn center_key(&self, entity: usize, center: usize) -> DerivedKey {
+        match self.ends_at(center) || self.middles_at(center).next().is_some() {
+            true => self.entities[entity].key.in_role(Token::Center),
+            false => self.points[center].key.clone(),
         }
+    }
+
+    /// The key of the middle of the offset of `entity`, an arc with its middle at the point `mid`: that of the point
+    /// where nothing else has it, else `Mid` by the entity.
+    ///
+    /// # Cost
+    /// O(entities).
+    fn mid_key(&self, entity: usize, mid: usize) -> DerivedKey {
+        let is_center = self.entities.iter().any(|e| e.geometry.center() == Some(&mid));
+        match self.ends_at(mid) || is_center || self.middles_at(mid).any(|other| other != entity) {
+            true => self.entities[entity].key.in_role(Token::Mid),
+            false => self.points[mid].key.clone(),
+        }
+    }
+
+    /// Whether a curve ends at the point.
+    fn ends_at(&self, point: usize) -> bool {
+        (0..self.entities.len()).any(|e| {
+            self.ends_of(e)
+                .is_some_and(|(start, end)| [start, end].contains(&point))
+        })
+    }
+
+    /// The arcs with their middle at the point.
+    fn middles_at(&self, point: usize) -> impl Iterator<Item = usize> + '_ {
+        let entities = self.entities.iter().enumerate();
+        entities.filter_map(move |(e, entity)| match &entity.geometry {
+            EntityGeometry::Arc(arc) if arc.mid == point => Some(e),
+            _ => None,
+        })
     }
 }
 
@@ -1193,6 +1218,71 @@ mod tests {
                 .abs()
                 <= 1e-12
         );
+    }
+
+    #[test]
+    fn a_point_that_several_curves_use_in_other_ways_becomes_a_point_of_each() {
+        // A circle about (0, 0), a line from its centre, an arc about (10, 0) from (15, 0) up to (10, 5), and a line
+        // that ends in the middle of that arc.
+        let mut d = Derived::default();
+        let places = [
+            (0.0, 0.0),
+            (0.0, 9.0),
+            (10.0, 0.0),
+            (15.0, 0.0),
+            (10.0, 5.0),
+            (20.0, 10.0),
+        ];
+        let points: Vec<usize> = (0..)
+            .zip(places)
+            .map(|(n, (x, y))| d.point(key(n), Vec3::new(x, y, 0.0)))
+            .collect();
+        let mid = d.point(key(9), Vec3::new(10.0 + 5.0 * HALF_SQRT2, 5.0 * HALF_SQRT2, 0.0));
+        d.entity(
+            key(10),
+            G::Circle(CircleEntity {
+                center: points[0],
+                radius: 3.0,
+            }),
+        );
+        let line = |start, end| G::Line(LineEntity { start, end });
+        d.entity(key(11), line(points[0], points[1]));
+        let (center, start, end) = (points[2], points[3], points[4]);
+        d.entity(
+            key(12),
+            G::Arc(ArcEntity {
+                center,
+                start,
+                mid,
+                end,
+            }),
+        );
+        d.entity(key(13), line(mid, points[5]));
+        let offset = d.offset(1.0, &[]).expect("offsets");
+        let place = |i: usize| offset.points[i].position;
+        let of = |n: u32| {
+            let entity = offset.entities.iter().find(|e| e.key == key(n)).expect("its offset");
+            entity.geometry.map(|&i| place(i))
+        };
+        let (G::Circle(circle), G::Line(from_center)) = (of(10), of(11)) else {
+            panic!("a circle and a line");
+        };
+        assert!(near(circle.center, Vec3::ZERO));
+        assert!(near(from_center.start, Vec3::new(-1.0, 0.0, 0.0)));
+        // Counterclockwise, the arc shrinks to its left, about its centre.
+        let (G::Arc(arc), G::Line(to_mid)) = (of(12), of(13)) else {
+            panic!("an arc and a line");
+        };
+        assert!(near(arc.center, places_at(places[2])));
+        for on in [arc.start, arc.mid, arc.end] {
+            assert!((on.dist(arc.center) - 4.0).abs() < 1e-12, "{on:?}");
+        }
+        assert!((to_mid.start.dist(d.points[mid].position) - 1.0).abs() < 1e-12);
+    }
+
+    /// The place at these coordinates.
+    fn places_at((x, y): (f64, f64)) -> Vec3 {
+        Vec3::new(x, y, 0.0)
     }
 
     #[test]

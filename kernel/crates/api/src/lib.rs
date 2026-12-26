@@ -18,6 +18,9 @@
 //! version of the kernel; for the part tests, which record the trace of a part, the trace. The native transports host
 //! their sessions with [`host`].
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
+// The session holds sketches down to the surfaces of their curves: that it can be sent to another thread is asked through
+// more types in each other than the 128 the compiler follows by default.
+#![recursion_limit = "256"]
 
 pub mod appearance;
 pub mod debug;

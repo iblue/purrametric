@@ -339,8 +339,9 @@ impl Sketch {
     /// Refuses an entity that no pattern repeats: a fixed curve or plane, which its points do not define.
     ///
     /// # Errors
-    /// [`SketchError::NotRepeatable`] with the entity.
+    /// [`SketchError::NotRepeatable`] with the entity; those of [`Sketch::refuse_linked_parallel`].
     pub(super) fn refuse_unrepeatable(&self, seed: EntityId) -> Result<(), SketchError> {
+        self.refuse_linked_parallel(seed)?;
         let entity = self.entity(seed);
         match &entity.geometry {
             EntityGeometry::FixedCurve(_) | EntityGeometry::FixedPlane(_) => {
@@ -433,11 +434,13 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] with an entity that is no line, arc, spline or curve of the model;
-    /// [`SketchError::Degenerate`] with one that has no curve, or one whose length cannot be measured.
+    /// [`SketchError::Degenerate`] with one that has no curve, or one whose length cannot be measured; those of
+    /// [`Sketch::refuse_linked_parallel`].
     ///
     /// # Cost
     /// That of [`PlacedPath::new`].
     pub(super) fn check_path(&self, path: EntityId, turned: bool) -> Result<(), SketchError> {
+        self.refuse_linked_parallel(path)?;
         let entity = self.entity(path);
         match &entity.geometry {
             EntityGeometry::Line(_)

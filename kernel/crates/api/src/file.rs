@@ -57,8 +57,8 @@ use pm_protocol::sketch::ConstraintSpec;
 use pm_sketch::{
     ArcEntity, CircleEntity, ConicEntity, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces,
     ContentPoint, ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry,
-    FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity, KeptTurns, LineEntity, OffsetSides, PointEntity,
-    PointPlace, ReleasedEntity, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy,
+    FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity, KeptTurns, LineEntity, OffsetSides, OffsetSource,
+    PointEntity, PointPlace, ReleasedEntity, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy,
 };
 use pm_subd::{
     Cage, CageContent, EdgeContent, FaceContent, MatchContinuity, Sharpness, Symmetry, SymmetryKind, VertexContent,
@@ -787,10 +787,24 @@ struct DerivationFile {
     /// held, and not written where it is not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     held: bool,
+    /// The entities of the sketch itself an offset is taken from, which has no other sources then. Missing where there
+    /// are none, as in every file from before entities of a sketch were offset in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    own: Vec<OwnSourceFile>,
     /// What the user took over from an offset, which it yields no more. Missing where that is nothing, as in every file
     /// from before entities of an offset were taken over.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     released: Vec<ReleasedFile>,
+}
+
+/// An entity of the sketch itself that an offset is taken from ([`OffsetSource`]).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct OwnSourceFile {
+    entity: NameIndex,
+    /// Whether the offset lies to the right of it for a positive distance. Missing where it does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    right: bool,
 }
 
 /// An entity of an offset that the user took over ([`ReleasedEntity`]).
@@ -1836,6 +1850,14 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                 sources: d.sources.iter().map(|r| reference_file(r, table)).collect(),
                 construction: d.construction,
                 held: d.held,
+                own: d
+                    .own
+                    .iter()
+                    .map(|source| OwnSourceFile {
+                        entity: table.name(&source.entity),
+                        right: source.right,
+                    })
+                    .collect(),
                 released: d
                     .released
                     .iter()
@@ -2801,15 +2823,23 @@ impl<'f> NameReader<'f> {
             .iter()
             .map(|d| {
                 let boundary = matches!(d.kind, DerivationKindFile::Boundary);
-                if d.sources.is_empty() != (boundary || d.held) || (boundary && d.held) {
+                let from_sketch = !d.own.is_empty();
+                if d.sources.is_empty() != (boundary || d.held || from_sketch) || (boundary && d.held) {
                     return Err(Refusal::BadRequest(
                         "a derivation without sources, a boundary or a held derivation with sources, or a held boundary"
                             .to_string(),
                     ));
                 }
-                if !d.released.is_empty() && !matches!(d.kind, DerivationKindFile::Offset { .. }) {
+                let is_offset = matches!(d.kind, DerivationKindFile::Offset { .. });
+                if !is_offset && !(d.released.is_empty() && d.own.is_empty()) {
                     return Err(Refusal::BadRequest(
-                        "a derivation other than an offset with entities the user took over".to_string(),
+                        "a derivation other than an offset with entities of its sketch".to_string(),
+                    ));
+                }
+                let given: BTreeSet<NameIndex> = d.own.iter().map(|source| source.entity).collect();
+                if given.len() != d.own.len() || (from_sketch && d.held) {
+                    return Err(Refusal::BadRequest(
+                        "an offset of one entity of its sketch twice, or a held one".to_string(),
                     ));
                 }
                 let kind = match d.kind {
@@ -2836,6 +2866,16 @@ impl<'f> NameReader<'f> {
                     sources: d.sources.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
                     construction: d.construction,
                     held: d.held,
+                    own: d
+                        .own
+                        .iter()
+                        .map(|source| {
+                            Ok(OffsetSource {
+                                entity: self.at(source.entity)?,
+                                right: source.right,
+                            })
+                        })
+                        .collect::<Result<_, Refusal>>()?,
                     released: d
                         .released
                         .iter()

@@ -1113,6 +1113,7 @@ impl Sketch {
         // entities of the pieces there take its place by the same rules, and so on through the patterns; the other
         // instances follow when the patterns are settled.
         self.replace_in_patterns(original, &ids);
+        self.replace_in_offsets(original, &ids);
         self.replace_seed_legs(&e.geometry, &ids)?;
         let mut cut = vec![(original, ids.clone())];
         while let Some((seed, seed_pieces)) = cut.pop() {
@@ -1130,6 +1131,7 @@ impl Sketch {
                 }
                 let geometry = self.entity(copy).geometry.clone();
                 self.replace_in_patterns(copy, &repeated);
+                self.replace_in_offsets(copy, &repeated);
                 self.replace_seed_legs(&geometry, &repeated)?;
                 let pieces = repeated
                     .iter()

@@ -39,7 +39,8 @@ sameX?: NameId,
  */
 sameY?: NameId, 
 /**
- * The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
+ * The derivation it belongs to, if it is taken from outside the sketch or is of an offset of entities of the
+ * sketch ([`SketchDerivationView::own_sources`]): it follows what it is taken from.
  */
 derivation: NameId | null, 
 /**

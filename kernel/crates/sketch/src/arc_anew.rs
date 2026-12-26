@@ -89,7 +89,7 @@ impl Sketch {
                     _ if point == end => start,
                     _ => continue,
                 };
-                if entity.is_taken() || entity.copy.is_some() || entity.instance.is_some() {
+                if entity.is_derived() || entity.copy.is_some() || entity.instance.is_some() {
                     continue;
                 }
                 let from = ArcFrom {

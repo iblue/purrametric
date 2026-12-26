@@ -17,6 +17,7 @@ import {
   isCurveEntity,
   isEditable,
   isFixed,
+  isLinkedParallel,
   isPlane,
   isSpline,
   legPairs,
@@ -44,6 +45,7 @@ import {
   TEST_OUTSIDE,
   TEST_SKETCH,
   withFreeformOf,
+  withOwnOffset,
 } from './sketch.fixture';
 
 describe('constrainedNames', () => {
@@ -413,6 +415,24 @@ describe('isFixed', () => {
     const names = [TEST_SKETCH.origin, MODEL.vertex, MODEL.line, 3, 4];
     expect(names.map((name) => isFixed(name, derived))).toEqual(names.map(() => true));
     expect([5, LINE_1].map((name) => isFixed(name, derived))).toEqual([false, false]);
+  });
+});
+
+describe('an offset of curves of the sketch', () => {
+  it('moves with them, and its freeform curve is a parallel linked to its source', () => {
+    const [own, taken] = [withOwnOffset(), withFreeformOf('offset')].map((sketch) =>
+      lookupSketch(sketch, TEST_OUTSIDE),
+    );
+    const told = (lookup: typeof own) =>
+      [PARALLEL, 4].map((name) => lookup && [isFixed(name, lookup), isLinkedParallel(name, lookup)]);
+    expect(told(own)).toEqual([
+      [false, true],
+      [false, false],
+    ]);
+    expect(told(taken)).toEqual([
+      [true, false],
+      [true, false],
+    ]);
   });
 });
 

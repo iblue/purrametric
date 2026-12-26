@@ -108,7 +108,8 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::WrongEntityKind`] with `line` if it is no line; [`SketchError::Degenerate`] with it if it is not
     /// longer than the linear resolution, or with an entity without a curve where it was solved;
-    /// [`SketchError::NoImage`] with a source that its points do not define: a text or a fixed curve;
+    /// [`SketchError::NoImage`] with a source that its points do not define: a text or a fixed curve; those of
+    /// [`Sketch::refuse_linked_parallel`];
     /// [`SketchError::NotOnEntity`] with a fixed point that lies on the fixed line within the linear resolution, but
     /// farther from it than a relation holds; [`SketchError::AlreadyMirrored`] with `line` if there is nothing to make.
     ///
@@ -120,6 +121,7 @@ impl Sketch {
         let axis = self.mirror_axis(line)?;
         let sources: BTreeSet<EntityId> = sources.iter().copied().collect();
         for &source in &sources {
+            self.refuse_linked_parallel(source)?;
             let entity = self.entity(source);
             match &entity.geometry {
                 EntityGeometry::Text(_) | EntityGeometry::FixedCurve(_) | EntityGeometry::FixedPlane(_) => {

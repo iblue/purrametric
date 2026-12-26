@@ -69,13 +69,14 @@ use crate::curve::beyond_resolution;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, PatternId, SketchObject, SketchPointId};
+use crate::own_offset::OffsetSource;
 use crate::sketch::Sketch;
 
 use along::{Along, Reach};
 pub(crate) use along::{PlacedPath, PlacedPaths};
 pub use make::{AngularStep, LinearStep, PatternAngle, PatternDirection, PatternSpec, StepSpec};
 use motion::StepShift;
-pub(crate) use motion::{Axis, InstanceMotion, TurnAxis};
+pub(crate) use motion::{Axis, InstanceMotion, Lead, TurnAxis};
 pub use numbers::{PatternExpressions, PatternNumbers};
 
 /// The most instances of one pattern, the seed and the skipped ones included. A regeneration, the regions and the
@@ -650,12 +651,16 @@ impl Sketch {
         self.patterns().any(|(_, p)| p.seeds.contains(&entity))
     }
 
-    /// Whether a pattern repeats the entity or follows it: without it the pattern would lose a seed or go.
+    /// Whether a pattern repeats the entity or follows it, or an offset is taken from it: without it the pattern or the
+    /// offset would lose a part or go.
     ///
     /// # Cost
-    /// O(seeds of the patterns).
-    fn is_needed_by_a_pattern(&self, entity: EntityId) -> bool {
-        self.is_seed(entity) || self.is_guide_of_pattern(entity)
+    /// O(seeds of the patterns and sources of the offsets).
+    pub(crate) fn is_followed(&self, entity: EntityId) -> bool {
+        let is_source = |own: &[OffsetSource<EntityId>]| own.iter().any(|source| source.entity == entity);
+        self.is_seed(entity)
+            || self.is_guide_of_pattern(entity)
+            || self.derivations().any(|(_, offset)| is_source(&offset.own))
     }
 
     /// Whether an instance of a pattern has an image of the point.
@@ -1193,20 +1198,21 @@ impl Sketch {
         }
     }
 
-    /// The points of instances that need no unknown of their own: those that nothing but instances uses and that are
-    /// not `pulled`. Every other one is named by a relation (itself or through an entity), ends an entity that is no
-    /// instance, has a copy on another turn of a Surface Sketch, or is what another pattern follows from: an original,
-    /// an end of a step or a point of an axis.
+    /// The points of instances, and of offsets of entities of the sketch, that need no unknown of their own: those that
+    /// nothing but these uses and that are not `pulled`. Every other one is named by a relation (itself or through an
+    /// entity), ends an entity of the user, has a copy on another turn of a Surface Sketch, is what a pattern follows
+    /// from (an original, an end of a step or a point of an axis), or is what such a point of an offset follows from
+    /// ([`Sketch::place_in_offset`]).
     ///
     /// # Cost
-    /// O(points + entities + constraints); nothing in a sketch without patterns.
+    /// O(points + entities + constraints); nothing in a sketch without patterns and such offsets.
     pub(crate) fn follower_points(&self, pulled: &[SketchPointId]) -> BTreeSet<SketchPointId> {
-        if self.patterns().next().is_none() {
+        if self.patterns().next().is_none() && self.own_offsets().is_empty() {
             return BTreeSet::new();
         }
         let mut followers: BTreeSet<SketchPointId> = self
             .points()
-            .filter(|(_, p)| p.instance.is_some())
+            .filter(|(_, p)| p.instance.is_some() || p.follows)
             .map(|(id, _)| id)
             .collect();
         for p in pulled {
@@ -1217,7 +1223,7 @@ impl Sketch {
                 followers.remove(&of);
             }
         }
-        for (_, e) in self.entities().filter(|(_, e)| e.instance.is_none()) {
+        for (_, e) in self.entities().filter(|(_, e)| e.instance.is_none() && !e.follows) {
             for p in e.geometry.points() {
                 followers.remove(&p);
             }
@@ -1237,6 +1243,7 @@ impl Sketch {
                 followers.remove(&p);
             }
         }
+        self.hold_what_offsets_need(&mut followers);
         followers
     }
 }
