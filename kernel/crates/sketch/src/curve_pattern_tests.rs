@@ -614,6 +614,32 @@ fn a_seed_is_trimmed_where_an_instance_along_the_curve_ends_on_it() {
 }
 
 #[test]
+fn a_point_of_an_instance_along_a_curve_is_held_on_the_seed_and_another_line() {
+    // Shifted along a line in the direction of the seed, all instances lie on the line of the seed.
+    let mut s = empty();
+    let [a, b, start, end] = [(0.0, 0.0), (4.0, 2.0), (30.0, 0.0), (50.0, 10.0)].map(|(x, y)| point(&mut s, x, y));
+    let [seed, path] = [(a, b), (start, end)].map(|(from, to)| line(&mut s, from, to));
+    let shifted = CurveDirection {
+        turned: false,
+        ..along(&s, path, 3, CurveSpacing::Even)
+    };
+    let (mut s, id) = repeated(&s, &[seed], PatternSpec::Along(shifted));
+    let second = instance(&s, seed, (2, 1)).expect("an instance");
+    let on_both = s.entity(second).geometry.line().start;
+    let [below, above] = [(10.0, 0.0), (10.0, 9.0)].map(|(x, y)| point(&mut s, x, y));
+    let across = line(&mut s, below, above);
+    let holds = [seed, across].map(|curve| SketchEdit::AddConstraint {
+        constraint: Constraint::Geometric(G::PointOnCurve {
+            point: named(&s.point(on_both).name),
+            curve: named(&s.entity(curve).name),
+        }),
+    });
+    let (after, _) = s.edit(&holds).expect("the point is no end of the seed");
+    assert_only_instances_move(&s, &after, "held on both");
+    assert_along(&after, id, "held on both");
+}
+
+#[test]
 fn a_pattern_goes_with_its_curve() {
     let (s, [seed, path]) = drawn(SketchSpace::Planar, "arc");
     let (s, _) = repeated(&s, &[seed], PatternSpec::Along(along(&s, path, 4, CurveSpacing::Even)));

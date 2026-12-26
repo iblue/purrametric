@@ -277,8 +277,8 @@ impl Sketch {
 
     /// Extends a line or an arc at `end` to its nearest intersection with `target` beyond that end and keeps the end
     /// there with `PointOnCurve` if the target takes it ([`Sketch::hold_on`]) and does not move with it
-    /// ([`Sketch::moves_with_extent`]). An arc keeps its centre and grows around it, short of closing on its other
-    /// end; its mid point moves to the middle or, where something else holds it, gives way to a new one
+    /// ([`Sketch::moves_with_extent`]). An arc keeps its centre and grows around it, short of closing on its other end;
+    /// its mid point moves to the middle or, where something else holds it, gives way to a new one
     /// ([`Sketch::move_middle`]). Other entities that share the end point move with it, and so do the images of the end
     /// about lines ([`Sketch::carry_images`]). Returns the names of the new constraint, if there is one, and of what a
     /// new middle brings.

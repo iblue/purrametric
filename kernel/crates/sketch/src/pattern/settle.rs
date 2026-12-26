@@ -605,14 +605,19 @@ impl Sketch {
     }
 
     /// The points of instances of `pattern` that `seeds` stand on, or that are the sharp corner of a fillet or a
-    /// chamfer at the end of one, ascending.
+    /// chamfer at the end of one, ascending. Along a curve no such corner, as nothing repeats an instance there.
     ///
     /// # Cost
     /// O(points of the seeds + constraints).
     fn ends_on_instances(&self, seeds: &[EntityId], pattern: PatternId) -> BTreeSet<SketchPointId> {
         let points = seeds.iter().flat_map(|&seed| self.entity(seed).geometry.points());
-        let corners = self.sharp_corners().into_iter();
-        let of_seeds = corners.filter(|(_, segments)| segments.iter().any(|segment| seeds.contains(segment)));
+        let corners = match self.pattern(pattern).layout.adds_up() {
+            true => self.sharp_corners(),
+            false => BTreeMap::new(),
+        };
+        let of_seeds = corners
+            .into_iter()
+            .filter(|(_, segments)| segments.iter().any(|segment| seeds.contains(segment)));
         points
             .chain(of_seeds.map(|(corner, _)| corner))
             .filter(|&p| self.point(p).instance.is_some_and(|i| i.pattern == pattern))
