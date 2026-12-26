@@ -35,8 +35,8 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Curve, CurveEval, Join, Nurbs, NurbsCurve, NurbsCurve2, NurbsError, PCurve, PCurveEval, Surface, SurfaceEval,
-    unroll,
+    C1_JOINT_ORDER, Curve, CurveEval, Join, Nurbs, NurbsCurve, NurbsCurve2, NurbsError, PCurve, PCurveEval, Surface,
+    SurfaceEval, unroll,
 };
 use pm_numerics::{
     CORRECTOR_TARGET, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, cbrt, classify,
@@ -425,8 +425,8 @@ fn nodes_at(
 /// The jet of a branch `by` along it from the crossing `p`, which it runs through with the first derivative `along` and
 /// the second `bend`: the point and both, and the same of the curves in the parameter planes, the parts in the tangent
 /// plane of each surface, their parameters next to `near`. The derivatives of a surface are those of the side to which
-/// `side` leads from `p`, where a line runs through it across which they jump ([`sides_about`]). Empty where a
-/// surface is singular.
+/// `side` leads from `p`, where a line runs through it across which they jump ([`on_side`]). Empty where a surface is
+/// singular.
 ///
 /// # Cost
 /// The second derivatives of both surfaces.
@@ -440,7 +440,7 @@ fn node_beside(
 ) -> Option<Jet> {
     let uvs = [p.uv_a, p.uv_b];
     let on = |k: usize| {
-        let at = side_towards(surfaces[k], uvs[k], side)?;
+        let at = on_side(surfaces[k], uvs[k], side);
         let d = surfaces[k].derivatives(at.x, at.y, 2);
         let rate = d.parameters_of(along)?;
         let uv = surfaces[k].unrolled(uvs[k], near[k]);
@@ -449,26 +449,13 @@ fn node_beside(
     Some(([p.position + along * by, along, bend], [on(0)?, on(1)?]))
 }
 
-/// The place of `surface` at the parameters `uv` whose derivatives are those of the side to which the direction `way`
-/// leads from there, where a line runs through it across which the second derivatives jump ([`sides_about`]).
-/// Empty where the surface is singular.
-fn side_towards(surface: &Surface, uv: Vec2, way: Vec3) -> Option<Vec2> {
-    let way = surface.derivatives(uv.x, uv.y, 1).parameters_of(way)?;
-    let leads = |signs: &[Option<f64>; 2]| {
-        signs.iter().enumerate().all(|(axis, sign)| {
-            sign.is_none_or(|sign| {
-                compare_exact(
-                    way.component(axis) * sign,
-                    0.0,
-                    "the way to a node across a line, whose sign tells the side it lies on; along the line both sides \
-                     agree",
-                ) != Ordering::Less
-            })
-        })
-    };
-    sides_about(surface, uv)
-        .find(|(_, signs)| leads(signs))
-        .map(|(at, _)| at)
+/// The place of `surface` at the parameters `uv`, the foot of a crossing, whose derivatives are those of the side to
+/// which the direction `way` leads from there ([`Surface::side_towards`]), where a line runs through it across which the
+/// second derivatives jump. It does where it passes within the linear resolution ([`Surface::on_joints_within`]), by
+/// the same rule as in [`sides_about`].
+fn on_side(surface: &Surface, uv: Vec2, way: Vec3) -> Vec2 {
+    let on = surface.on_joints_within(uv, C1_JOINT_ORDER, LINEAR_RESOLUTION);
+    surface.side_towards(on, way, 0.0, C1_JOINT_ORDER)
 }
 
 /// The curvature vector in the crossing `p` of the branch that leaves it along the half direction `half`, a unit
@@ -485,7 +472,7 @@ fn side_towards(surface: &Surface, uv: Vec2, way: Vec3) -> Option<Vec2> {
 /// The third derivatives of both surfaces.
 fn curvature_in_crossing(surfaces: [&Surface; 2], p: &GuidePoint, half: Vec3) -> Option<Vec3> {
     let of = |surface: &Surface, uv: Vec2| {
-        let at = side_towards(surface, uv, half)?;
+        let at = on_side(surface, uv, half);
         Some(surface.derivatives(at.x, at.y, 3))
     };
     let (a, b) = (of(surfaces[0], p.uv_a)?, of(surfaces[1], p.uv_b)?);

@@ -287,7 +287,7 @@ impl<'a> Plate<'a> {
                     let ed = &src.edges[fe.edge];
                     (0..=LEAN_SAMPLES).all(|i| {
                         let t = ed.t0 + (ed.t1 - ed.t0) * i as f64 / LEAN_SAMPLES as f64;
-                        b.normal(b.pcurve.eval(t)).dot(nrm).abs() >= Policy::DEFAULT.height_cos
+                        b.normal(b.place(t, 1)).dot(nrm).abs() >= Policy::DEFAULT.height_cos
                     })
                 });
         // (walls standing round the gap asked for tangency: a dome; it runs on down past its edges, room for it

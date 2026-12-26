@@ -264,6 +264,7 @@ fn other_side(lane: LaneRef<'_>) -> OtherSide<'_> {
         surface: face.surface(),
         pcurve: lane.pcurve(),
         facing: face.facing().normal_sign(),
+        left: lane.lies_left_in_uv(),
     }
 }
 

@@ -35,7 +35,7 @@
 use std::sync::Arc;
 
 use pm_geometry::{
-    Basis, Curve, CurveEval, Frame2, KnotVector, NurbsError, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidesMap,
+    Basis, Curve, CurveEval, Frame2, KnotVector, NurbsError, NurbsSurface, PCurve, SQUARE_SIDES, SidesMap,
     SquareMapError, Surface, SurfaceDerivatives, SurfaceEval,
 };
 use pm_numerics::{
@@ -89,6 +89,8 @@ pub struct OtherSide<'a> {
     pub pcurve: &'a PCurve,
     /// +1 if the Face's outward normal is S_u × S_v, −1 if it is the opposite.
     pub facing: f64,
+    /// Whether the Face lies to the left of `pcurve` in the parameter plane, `pcurve` run by rising parameter.
+    pub left: bool,
 }
 
 /// A held interval of a side of the net. The caller supplies one or two other sides and a valid order.
@@ -739,7 +741,9 @@ fn matched(
     let mut sides = [SurfaceDerivatives::new(m); 2];
     let mut sum = Vec3::ZERO;
     for (at, other) in sides.iter_mut().zip(&condition.others) {
-        let uv = other.pcurve.eval(tau);
+        let uv = other
+            .surface
+            .beside_curve(other.pcurve, tau, other.left, condition.tol, m);
         *at = other.surface.derivatives(uv.x, uv.y, m);
         sum = sum + at.normal().ok_or(missing)? * other.facing;
     }

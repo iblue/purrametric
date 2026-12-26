@@ -110,6 +110,7 @@ impl Face {
                     surface: &self.surface,
                     pcurve: &self.pcurves[k],
                     facing: 1.0,
+                    left: true,
                 }],
                 None => Vec::new(),
             };
@@ -354,6 +355,7 @@ fn two_other_sides_that_fold_back_have_no_common_tangent_plane() {
         surface: &face.surface,
         pcurve: &face.pcurves[0],
         facing: -1.0,
+        left: true,
     });
     let input = FreeformInput {
         surface: &face.surface,

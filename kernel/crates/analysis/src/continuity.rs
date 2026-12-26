@@ -1,7 +1,8 @@
 //! The continuity of faces across their edges, G0 to G3, sampled along each edge and judged against tolerances: for an
 //! application that shows where two faces join smoothly enough.
 //!
-//! Per sample at the parameter t of the edge, with the lanes a and b of its two faces:
+//! Per sample at the parameter t of the edge, with the lanes a and b of its two faces, each with the derivatives its
+//! face has on its own side of the edge ([`OrientedLaneRef::own_derivatives`]):
 //!
 //! - **G0**, the gap: the distance between the points of both lanes on their surfaces at t.
 //! - **G1**, the angle between the normals of both faces at t.
@@ -199,13 +200,14 @@ fn relative(difference: f64, a: f64, b: f64, floor: f64) -> f64 {
 fn measure(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], t: f64) -> ContinuitySample {
     let side = |lane: LaneRef<'_>| {
         let uv = lane.pcurve().eval(t);
-        let surface = lane.face().surface();
-        let point = surface.eval(uv.x, uv.y);
+        let point = lane.face().surface().eval(uv.x, uv.y);
         let normal = OrientedLaneRef::normal(lane, t);
-        let jet = lane.inward(t).normalized().and_then(|across| {
-            surface
-                .derivatives(uv.x, uv.y, MAX_DERIVATIVE_ORDER)
-                .normal_curvature_rate(normal, across)
+        // Across the edge in the tangent plane of the derivatives themselves, which stand for the face beside the
+        // place of the curve.
+        let own = lane.own_derivatives(t, MAX_DERIVATIVE_ORDER);
+        let jet = own.normal().and_then(|n| {
+            let across = n.cross(own.image(lane.uv_tangent(t))).normalized()?;
+            own.normal_curvature_rate(n * lane.face().facing().normal_sign(), across)
         });
         (point, normal, jet)
     };

@@ -4,7 +4,7 @@
 
 use std::cmp::Ordering;
 
-use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
+use pm_geometry::{CurveEval, PCurveEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, Extremum, NORMAL_ROUNDING, Vec3, classify, compare_exact, compare_with_tolerance,
     floored_tolerance, larger_exact, part_bounds,
@@ -225,8 +225,7 @@ fn crossing(edge: EdgeRef<'_>, t: f64, along: Vec3) -> Option<Vec3> {
     // The unit normal of the surface of the face at the point of the lane, and the largest turn of that normal per unit
     // of length moved on the surface. Its orientation does not matter: the sense comes from the curve.
     let normal = |lane: LaneRef<'_>| {
-        let uv = lane.pcurve().eval(t);
-        let d = lane.face().surface().derivatives(uv.x, uv.y, 2);
+        let d = lane.own_derivatives(t, 2);
         Some((d.normal()?, d.fundamental_forms()?.principal().largest_magnitude()))
     };
     let ((na, ka), (nb, kb)) = (normal(a)?, normal(b)?);
