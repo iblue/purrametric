@@ -2311,6 +2311,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die gewählten Kurven bilden keine oder mehrere Ketten (sie beginnen bei {objects}), das Werkzeug nimmt eine. Wähle die Kurven einer Kette.',
   'error.Subd.NoFaceBeside':
     'Die Fläche neben {o0} ist unbekannt: nur eine Kante am Rand eines Flächenkörpers hat eine einzige Fläche neben sich. Gleiche nur in der Lage an oder wähle eine solche Kante.',
+  'error.Subd.FaceCorners':
+    '„Aus Flächen“ braucht eine Fläche mit vier Ecken, die Anzahl der Ecken von {o0} ist {n0}. Teile die Fläche mit der Trennlinie in Stücke mit vier Ecken. Ein Knick im Rand von bis zu 5° zählt nicht als Ecke.',
+  'error.Subd.FaceRimCorners':
+    'Zwischen zwei Rändern macht „Aus Flächen“ einen Ring aus Flächen, der Ränder ohne Ecken braucht. Die Anzahl der Ecken auf denen von {o0} ist {n0}. Teile die Fläche mit der Trennlinie in Stücke mit vier Ecken.',
+  'error.Subd.FaceLoops':
+    '{o0} hat {n0} Ränder. „Aus Flächen“ nimmt eine Fläche mit einem Rand und vier Ecken oder mit zwei Rändern ohne Ecken. Teile die Fläche mit der Trennlinie in solche Stücke.',
+  'error.Subd.FaceRings':
+    '{o0} läuft rundherum und schließt sich. „Aus Flächen“ nimmt eine solche Fläche nur, wenn jedes ihrer beiden Enden eine einzige Kante ist. Teile die Fläche mit der Trennlinie in Stücke mit vier Ecken.',
   'error.Subd.MatchChainGone':
     'Die Eckpunkte {objects} der Kette des gespeicherten Abgleichs {n0} sind nicht mehr im Käfig. Entferne den Abgleich oder stelle die Eckpunkte wieder her.',
   'error.Subd.Match': 'Der gespeicherte Abgleich {n0} lässt sich nicht auf den Käfig anwenden: {reason}',
@@ -3243,9 +3251,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Länge von {parameter} ließ sich nicht bestimmen, sie kann nicht in gleiche Teile geteilt werden.',
   'subd.error.Cage.CurveTooShort': '{parameter} ist für die Anzahl der Flächen zu kurz.',
   'subd.error.Cage.SectionMismatch':
-    'Der Schnitt {n0} passt nicht zu den anderen: Er ist offen, wo ein anderer geschlossen ist, oder hat eine andere Anzahl von Ecken.',
+    'Der Schnitt {n0} ({objects}) passt nicht zu den anderen: Er ist offen, wo ein anderer geschlossen ist, oder hat eine andere Anzahl von Ecken.',
   'subd.error.Cage.SectionsTouch':
-    'Der Schnitt {n0} und der nächste gehen durch denselben Punkt, es läuft keine Kurve hindurch.',
+    'Der Schnitt {n0} ({objects}) und der nächste gehen durch denselben Punkt, es läuft keine Kurve hindurch.',
   'subd.error.Cage.CrossesAxis': 'Ein Profil kreuzt die Achse oder berührt sie abseits seiner Enden.',
   'subd.error.Cage.PathUnsupported': 'Für {parameter} gibt es kein Bezugssystem, das ein Profil entlang führt.',
   'subd.error.Cage.SweepFolds':
@@ -3253,8 +3261,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.error.Cage.RailDegenerate':
     'Der markierte Punkt liegt auf dem Pfad oder die Schiene geht durch den Pfad, das Profil kann der Schiene nicht folgen.',
   'subd.error.Cage.ZeroVolume': 'Das geschlossene Ergebnis schließt kein Volumen ein.',
-  'subd.error.Cage.NotFourSided':
-    'Fläche {n0} benötigt vier verbundene Seiten oder zwei glatte geschlossene Ränder, die einen Ring bilden.',
+  'subd.error.Cage.FaceNotClosed':
+    'Der Rand von {o0} schließt sich nicht: Eine seiner Kanten beginnt nicht dort, wo die vorige endet. Erzeuge die Fläche neu, bevor du einen Käfig daraus machst.',
+  'subd.error.Cage.SideCollapses':
+    'Eine Seite von {o0} schrumpft auf einen Punkt, entlang dieser Seite passt keine Reihe von Flächen. Schneide die Fläche vor diesem Punkt ab.',
+  'subd.error.Cage.CornersInLine':
+    'Die vier Ecken von {o0} liegen auf einer Linie, kein Gitter aus Flächen spannt sie auf. Teile die Fläche mit der Trennlinie in Stücke, deren Ecken eine Fläche einschließen.',
+  'subd.error.Cage.RimsFold':
+    'Zwischen die beiden Ränder von {o0} passt kein Ring aus Flächen, der sich nicht überschlägt. Mehr Flächen entlang des Rands können helfen; sonst teile die Fläche mit der Trennlinie in Stücke mit vier Ecken.',
   'subd.error.Cage.NotARow': 'Am Eckpunkt {i0} gibt es keine Reihe von Vierecken neben dem Rand.',
   'subd.error.Cage.TargetEmpty':
     'Das Ziel hat zwischen den Punkten, die den beiden Enden der Kette am nächsten liegen, keine Ausdehnung.',

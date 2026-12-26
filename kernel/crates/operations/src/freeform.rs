@@ -48,7 +48,7 @@ use pm_geometric_algorithms::{
     OtherSide, freeform_base, freeform_edited, freeform_places,
 };
 use pm_geometry::{
-    Continuity, Curve, Frame2, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidePiece, SidesMap,
+    Continuity, Curve, Frame2, JointKind, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidePiece, SidesMap,
     SquareMapError, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_numerics::{
@@ -332,6 +332,20 @@ fn boundary_piece<'a>(
     Ok((condition, piece))
 }
 
+/// True if the Lanes of a side continue each other tangentially within the tolerances of the Vertices between them: a
+/// net is smooth along its sides, so it follows no side with a kink beyond them.
+fn runs_smoothly(world: &World, side: &[LaneId]) -> bool {
+    side.windows(2).all(|pair| {
+        let [arriving, leaving] = [world.lane(pair[0]), world.lane(pair[1])];
+        arriving.end_vertex().is_some_and(|vertex| {
+            vertex.joint(
+                (arriving.edge(), arriving.direction()),
+                (leaving.edge(), leaving.direction()),
+            ) == JointKind::Tangent
+        })
+    })
+}
+
 /// Fit using the four chains of Lanes as the sides of the square.
 fn sides_plan(
     world: &World,
@@ -340,10 +354,13 @@ fn sides_plan(
     rebuilt: &BTreeSet<FaceId>,
 ) -> Result<Plan, FreeformError> {
     let f = world.face(face);
-    let (sides, side_lanes) = (f.sides(), f.side_lanes());
-    if side_lanes.len() != SQUARE_SIDES {
-        return Err(without_sides(world, face));
-    }
+    let side_lanes = f.side_lanes();
+    let sides = match f.sides() {
+        Ok(sides) if side_lanes.len() == SQUARE_SIDES && side_lanes.iter().all(|side| runs_smoothly(world, side)) => {
+            sides
+        }
+        _ => return Err(without_sides(world, face)),
+    };
     let rotation = match spec.direction {
         Some(edge) => (0..SQUARE_SIDES)
             .find(|&k| side_lanes[k].iter().any(|&lane| world.lane(lane).edge().id() == edge))

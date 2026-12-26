@@ -59,6 +59,7 @@ mod subd_tools_cases;
 mod subd_tools_curved;
 mod subd_tools_matches;
 mod subd_tools_wire;
+mod subd_user_faces;
 mod transform_sketch;
 mod translation;
 mod variable_mapping;

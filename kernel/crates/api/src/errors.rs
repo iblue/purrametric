@@ -20,7 +20,7 @@ use pm_assembly::{AssemblyError, BuildFailure, Malformed, MateError, MateParamet
 use pm_errors::{BugKind, BugPayload};
 use pm_exchange::{ImportCell, StepError, StepWriteError, StlWriteError};
 use pm_expression::{ExpressionError, Operation, Quantity, VariableError};
-use pm_face_algorithms::LineCrossingError;
+use pm_face_algorithms::{LineCrossingError, NoSides};
 use pm_features::{
     BugReport, CheckError, CheckFailure, CurveFailure, DriverRefusal, FeatureError,
     FeatureParameter as KernelParameter, FeatureWarning, HoleMeasure, ImportFailure, LookError, OperationError,
@@ -363,6 +363,18 @@ impl Coded for SubdFailure {
             }
             SubdFailure::NoFaceBeside { target } => {
                 data.segment("NoFaceBeside").objects([target]);
+            }
+            SubdFailure::FaceWithoutSides { face, reason } => {
+                let (variant, number) = match *reason {
+                    NoSides::Corners(count) => ("FaceCorners", Some(count)),
+                    NoSides::RimCorners(count) => ("FaceRimCorners", Some(count)),
+                    NoSides::Loops(count) => ("FaceLoops", Some(count)),
+                    NoSides::Rings => ("FaceRings", None),
+                };
+                data.segment(variant).objects([face]);
+                if let Some(count) = number {
+                    data.number(count as f64);
+                }
             }
             SubdFailure::MatchChainGone { index, vertices } => {
                 data.segment("MatchChainGone").objects(vertices).index(*index);

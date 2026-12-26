@@ -1173,7 +1173,10 @@ impl CageError {
             | CageError::SweepFolds
             | CageError::RailDegenerate
             | CageError::ZeroVolume
-            | CageError::NotFourSided(_)
+            | CageError::FaceNotClosed(_)
+            | CageError::SideCollapses(_)
+            | CageError::CornersInLine(_)
+            | CageError::RimsFold(_)
             | CageError::TargetEmpty
             | CageError::ShapeOutsideModel
             | CageError::TargetMismatch) => error,

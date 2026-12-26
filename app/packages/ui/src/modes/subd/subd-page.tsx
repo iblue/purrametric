@@ -2,22 +2,15 @@
 // with the kinds a click selects, the display, the option of the feature, what Check finds, and why the last request or
 // the conversion failed (its elements are highlighted while the pointer is over the message). The commands that end the
 // mode are the buttons of its head.
-import type {
-  Revived,
-  SubdElement,
-  SubdErrorView,
-  SubdFindingsView,
-  SubdKind,
-  SubdMatchView,
-} from '@purrametric/protocol';
-import { selectedOfKind, type SubdDisplay, type SubdState } from '@purrametric/store';
+import type { Revived, SubdElement, SubdFindingsView, SubdKind, SubdMatchView } from '@purrametric/protocol';
+import { selectedOfKind, type SubdDisplay, type SubdRefusal, type SubdState } from '@purrametric/store';
 
 import { commandById } from '../../commands/registry';
 import { commandAction, ErrorBox, PageHeader } from '../../components/PageHeader';
 import { useCommandContext } from '../../components/use-commands';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../../context';
 import { CheckField, ChoiceField, type ChoiceOption, ObjectList, Section, ValueRow } from '../../features/fields';
-import { subdErrorMessage } from '../../i18n/errors';
+import { requestErrorMessage } from '../../i18n/errors';
 import { Icon } from '../../icons';
 import type { ModePageProps } from '../mode';
 import { ToolSection } from './tool-page';
@@ -207,15 +200,16 @@ function MatchesSection({ open }: { readonly open: SubdState }) {
 }
 
 /** The reason of the last refusal or of the failed conversion; the pointer over it highlights its elements. */
-function Failure({ error }: { readonly error: Revived<SubdErrorView> }) {
+function Failure({ error }: { readonly error: SubdRefusal }) {
   const locale = useUi((state) => state.locale);
+  const nameLabel = useNameLabel();
   const { app } = useUiContext();
   return (
     <div
-      onPointerEnter={() => app.actions.setSubdHover(error.elements)}
+      onPointerEnter={() => app.actions.setSubdHover(error.type === 'subd' ? error.error.elements : [])}
       onPointerLeave={() => app.actions.setSubdHover([])}
     >
-      <ErrorBox message={subdErrorMessage(locale, error)} />
+      <ErrorBox message={requestErrorMessage(locale, error, nameLabel)} />
     </div>
   );
 }
@@ -230,7 +224,8 @@ export function SubdColumn({ confirmation }: ModePageProps) {
   if (open === null || confirmation === null) {
     return null;
   }
-  const failure = open.refusal ?? open.error;
+  const failure: SubdRefusal | null =
+    open.refusal ?? (open.error === null ? null : { type: 'subd', error: open.error });
   return (
     <>
       <PageHeader

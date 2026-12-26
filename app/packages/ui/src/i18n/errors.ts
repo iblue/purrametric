@@ -69,20 +69,29 @@ function objectList(locale: Locale, objects: Message): Message {
   return listMessage(locale, [...named, { kind: 'text', text: more }]);
 }
 
-/**
- * The parameters an error's data fill: `{o0}`, `{o1}`, … and `{objects}`, `{rest}` its objects, `{n0}`, `{n1}`, … its
- * numbers, and `{a0}`, `{a1}`, … the same numbers as angles, in degrees where the kernel gives radians.
- */
-function errorValues(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): MessageValues {
-  const objects = error.objects.map((name): ObjectPart => ({ kind: 'object', name, text: nameOf(name) }));
+/** The parameters the objects of an error fill: `{o0}`, `{o1}`, … and `{objects}`, and `{rest}` all but the first. */
+function objectValues(
+  locale: Locale,
+  names: readonly NameId[],
+  nameOf: NameTextOf,
+): Record<string, string | number | Message> {
+  const objects = names.map((name): ObjectPart => ({ kind: 'object', name, text: nameOf(name) }));
   const values: Record<string, string | number | Message> = {
-    code: error.code,
     objects: objectList(locale, toldApart(objects)),
     rest: objectList(locale, toldApart(objects.slice(1))),
   };
   objects.forEach((object, i) => {
     values[`o${i}`] = [object];
   });
+  return values;
+}
+
+/**
+ * The parameters an error's data fill: its objects ({@link objectValues}), `{n0}`, `{n1}`, … its numbers, and `{a0}`, `{a1}`, … the same numbers as angles, in degrees where the kernel gives radians.
+ */
+function errorValues(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): MessageValues {
+  const values = objectValues(locale, error.objects, nameOf);
+  values['code'] = error.code;
   error.numbers.forEach((value, i) => {
     values[`n${i}`] = value;
     values[`a${i}`] = displayValue('angle', value);
@@ -160,12 +169,16 @@ export function errorMessage(
 ): Message {
   if (error.code.startsWith(STORED_MATCH_FAILURE)) {
     // The tool of a stored match failed on the cage: the number of the match first, then those of the error of the cage.
-    const reason = subdErrorMessage(locale, {
-      code: `Cage.${error.code.slice(STORED_MATCH_FAILURE.length)}`,
-      elements: [],
-      names: [],
-      numbers: error.numbers.slice(1),
-    });
+    const reason = subdErrorMessage(
+      locale,
+      {
+        code: `Cage.${error.code.slice(STORED_MATCH_FAILURE.length)}`,
+        elements: [],
+        names: [],
+        numbers: error.numbers.slice(1),
+      },
+      nameOf,
+    );
     return translateMessage(locale, 'error.Subd.Match', { ...errorValues(locale, error, nameOf), reason });
   }
   const wrapped = wrapperOf(error.code);
@@ -223,17 +236,18 @@ function subdElementNumber(locale: Locale, { number, image }: Revived<SubdElemen
  * The message of an error of the open cage (an operation that failed, a request that names what the cage does not
  * have, a cage that cannot be converted, an OBJ file that makes no cage), by its code `<family>.<variant>[.<parameter>]`.
  * The elements are `{e0}`, `{e1}`, … and `{elements}`, each with its kind, and `{i0}`, `{i1}`, … only by their numbers,
- * for a text that says the kind itself; the numbers `{n0}`, … and `{lines}`, the parameter an operation
+ * for a text that says the kind itself; the objects of the model `{o0}`, `{o1}`, … and `{objects}`; the numbers `{n0}`, … and `{lines}`, the parameter an operation
  * is about `{parameter}` (its own text for an operation, the name of the field for a request). An OBJ file whose faces
  * make no valid cage wraps the error of the cage: `Obj.Invalid.<variant of the cage>`.
  *
  * # Preconditions
  * None.
  */
-export function subdErrorMessage(locale: Locale, error: Revived<SubdErrorView>): Message {
+export function subdErrorMessage(locale: Locale, error: Revived<SubdErrorView>, nameOf: NameTextOf): Message {
   const [family = '', variant = '', ...rest] = error.code.split('.');
   const elements = error.elements.map((element) => subdElementText(locale, element));
   const values: Record<string, string | number | Message> = {
+    ...objectValues(locale, error.names, nameOf),
     code: error.code,
     elements: elements.join(', '),
     lines: error.numbers.join(', '),
@@ -249,7 +263,7 @@ export function subdErrorMessage(locale: Locale, error: Revived<SubdErrorView>):
   });
   const parameter = rest.join('.');
   if (family === 'Obj' && variant === 'Invalid') {
-    values['reason'] = subdErrorMessage(locale, { ...error, code: `Cage.${parameter}`, elements: [] });
+    values['reason'] = subdErrorMessage(locale, { ...error, code: `Cage.${parameter}`, elements: [] }, nameOf);
   } else if (family === 'Cage') {
     const own = `subd.parameter.${parameter}`;
     values['parameter'] = isMessageKey(own) ? translateMessage(locale, own) : parameter;
@@ -308,7 +322,7 @@ export function requestErrorMessage(locale: Locale, error: Revived<RequestError>
     case 'expression':
       return errorMessage(locale, error.error, nameOf);
     case 'subd':
-      return subdErrorMessage(locale, error.error);
+      return subdErrorMessage(locale, error.error, nameOf);
     case 'sessionLost':
       return translateMessage(locale, 'requestError.sessionLost');
     case 'stopped':

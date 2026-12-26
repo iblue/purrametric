@@ -16,6 +16,7 @@
 use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
+use pm_face_algorithms::NoSides;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::Transform;
 use pm_operations::SubdCell;
@@ -79,6 +80,13 @@ pub enum SubdFailure {
     NoFaceBeside {
         /// The target.
         target: Name,
+    },
+    /// From Faces takes a Face with four sides, or a band between two rims, and this Face has neither.
+    FaceWithoutSides {
+        /// The Face.
+        face: Name,
+        /// Why.
+        reason: NoSides,
     },
     /// Vertices of the chain of a stored Match are no longer in the cage.
     MatchChainGone {

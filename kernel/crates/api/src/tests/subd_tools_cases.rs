@@ -10,7 +10,7 @@ use pm_protocol::subd::{
     SubdSpace, SubdSweepRail,
 };
 
-use super::subd_session::{Cage3, subd_error, translation, vertex};
+use super::subd_session::{Cage3, translation, vertex};
 use super::subd_tools::{Model, plane_at};
 use super::*;
 
@@ -452,15 +452,18 @@ fn the_refusals_name_what_is_at_fault_with_a_code() {
         quality: None,
     });
     assert!(matches!(error, RequestError::BadRequest { .. }), "{error:?}");
-    // A Face that is no four-sided Face.
-    let error = model.cage.refused(RequestBody::EditSubd {
-        ops: vec![SubdOp::FromFaces {
+    // The end of a cylinder has no corners: the Face is named, with their number.
+    let error = refusal(
+        &mut model.cage,
+        vec![SubdOp::FromFaces {
             faces: vec![end_cap],
             counts: [4, 4],
         }],
-        quality: None,
-    });
-    assert_eq!(subd_error(error).code, "Cage.NotFourSided");
+    );
+    assert_eq!(
+        (error.code.as_str(), error.objects, error.numbers),
+        ("Subd.FaceCorners", vec![end_cap], vec![0.0])
+    );
     // A target of a Pull that is no Face or Body.
     let error = refusal(
         &mut model.cage,

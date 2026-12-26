@@ -233,6 +233,7 @@ export {
   selectedOfKind,
   selectionOf,
   type SubdDisplay,
+  type SubdRefusal,
   type SubdSelection,
   type SubdState,
   type SubdToolChoice,

@@ -35,6 +35,18 @@ pub(crate) fn joint(
     piece(a, along_a).joint_with(&piece(b, along_b), vertex.tolerance())
 }
 
+/// How far the direction of travel turns from a run through one edge to a run through the next
+/// ([`ChainPiece::turn_to`]).
+///
+/// # Preconditions
+/// The edge of `arriving` run in its direction ends where that of `leaving` starts.
+///
+/// # Cost
+/// Two derivatives.
+pub(crate) fn turn((a, along_a): (EdgeRef<'_>, Direction), (b, along_b): (EdgeRef<'_>, Direction)) -> f64 {
+    piece(a, along_a).turn_to(&piece(b, along_b))
+}
+
 /// The only run that leaves `vertex` and continues the run `arriving` tangentially: among the edges of the vertex in
 /// the direction that starts there (both directions of an edge whose ends both lie there), the one whose joint with
 /// `arriving` is tangent. None where none is or several are. The run back along the arriving edge is a reversal, never

@@ -26,9 +26,11 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Box2, Comparison, PARAMETER_RESOLUTION, SolveError, Vec2, VectorSpace, classify, compare_exact, compare_parameters,
+    ANGULAR_RESOLUTION, Box2, Comparison, PARAMETER_RESOLUTION, SolveError, Vec2, VectorSpace, classify, compare_exact,
+    compare_parameters, compare_with_tolerance,
 };
 
+use crate::curve_chain::WIDE_KINK;
 use crate::domain::DomainLimit;
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::line2::Line2;
@@ -37,6 +39,108 @@ use crate::surface::Surface;
 
 /// The number of sides of a Face that the sides map takes.
 pub const SQUARE_SIDES: usize = 4;
+
+/// The largest share of the turn of the least of four corners by which another joint may turn and still be a kink
+/// within a side: a quarter. Four right angles leave room for a bend of 22.5 degrees within a side, while a cut corner
+/// (two joints of 45 degrees beside three right angles) or a pentagon has five corners. A choice.
+pub const SIDE_KINK_SHARE: f64 = 0.25;
+
+/// True if the outline of a Face has a corner, not a kink, at a joint where it turns by `turn` radians: by more than
+/// [`WIDE_KINK`], the bound itself within the angular resolution counted as a kink. At a corner that turns by less, a
+/// square laid over the Face would be nearly flat: the sine of the angle is below 0.09.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::is_corner;
+///
+/// assert!(is_corner(90f64.to_radians()));
+/// assert!(!is_corner(1f64.to_radians()));
+/// ```
+pub fn is_corner(turn: f64) -> bool {
+    turns_beyond(turn, WIDE_KINK)
+}
+
+/// True if `turn` exceeds `bound` by more than the angular resolution.
+fn turns_beyond(turn: f64, bound: f64) -> bool {
+    match compare_with_tolerance(turn, bound, ANGULAR_RESOLUTION) {
+        Comparison::Greater => true,
+        Comparison::Less | Comparison::Within => false,
+    }
+}
+
+/// The four corners of the outline of a Face, told from the kinks within its sides by how far the outline turns at each
+/// of its joints. A joint is clear if it turns by more than [`WIDE_KINK`].
+///
+/// | Clear joints | Corners |
+/// |---|---|
+/// | four | these |
+/// | more than four, and beside the four that turn most each turns by at most [`SIDE_KINK_SHARE`] of the least of the four | the four that turn most |
+/// | fewer than four, and the outline turns at four joints in all | these four: it can be cut nowhere else |
+/// | otherwise | none: the outline has as many corners as clear joints |
+///
+/// The choice does not depend on where the outline starts: two joints that turn alike are both corners or both none.
+/// Nor does it change at the bound: the corners are always the four joints that turn most, so that a joint which comes
+/// to turn a little more than the bound decides at most whether there are corners, never which.
+///
+/// # Parameters
+/// - `turns`: how far the outline turns at each joint, in radians from 0 to π, in the order round it
+///   ([`ChainPiece::turn_to`](crate::ChainPiece::turn_to)); none where it goes on tangentially within the tolerance of
+///   the joint ([`ChainPiece::joint_with`](crate::ChainPiece::joint_with)).
+///
+/// # Returns
+/// The positions of the four corners in `turns`, ascending.
+///
+/// # Errors
+/// The number of clear joints of an outline that does not have four corners.
+///
+/// # Cost
+/// O(joints · log joints), one allocation.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::square_corners;
+///
+/// let degrees = |turns: &[f64]| turns.iter().map(|t| Some(t.to_radians())).collect::<Vec<_>>();
+/// // A square whose first side has a slight kink.
+/// assert_eq!(square_corners(&degrees(&[90.0, 1.0, 90.0, 90.0, 90.0])), Ok([0, 2, 3, 4]));
+/// // A triangle, and a square with one corner cut off.
+/// assert_eq!(square_corners(&degrees(&[120.0, 120.0, 120.0])), Err(3));
+/// assert_eq!(square_corners(&degrees(&[90.0, 45.0, 45.0, 90.0, 90.0])), Err(5));
+/// // An outline that turns at four joints only, at two of them slightly.
+/// assert_eq!(square_corners(&degrees(&[1.5, 2.0, 92.0, 92.0])), Ok([0, 1, 2, 3]));
+/// ```
+pub fn square_corners(turns: &[Option<f64>]) -> Result<[usize; SQUARE_SIDES], usize> {
+    // The joints at which the outline turns, those that turn most first.
+    let mut kinks: Vec<(usize, f64)> = turns
+        .iter()
+        .enumerate()
+        .filter_map(|(k, turn)| turn.map(|turn| (k, turn)))
+        .collect();
+    kinks.sort_by(|a, b| {
+        compare_exact(
+            b.1,
+            a.1,
+            "the order of the turns only: where two are alike, the share below takes both or none",
+        )
+    });
+    let clear = kinks.iter().filter(|(_, turn)| is_corner(*turn)).count();
+    let &[first, second, third, fourth, ref others @ ..] = &kinks[..] else {
+        return Err(clear);
+    };
+    let stand_out = match clear.cmp(&SQUARE_SIDES) {
+        Ordering::Less => others.is_empty(),
+        Ordering::Equal => true,
+        Ordering::Greater => others
+            .iter()
+            .all(|&(_, turn)| !turns_beyond(turn, SIDE_KINK_SHARE * fourth.1)),
+    };
+    if !stand_out {
+        return Err(clear);
+    }
+    let mut corners = [first, second, third, fourth].map(|(k, _)| k);
+    corners.sort_unstable();
+    Ok(corners)
+}
 
 /// A piece of a side of a Face: a range of a curve in the parameter plane of its Surface, run in a direction.
 ///
@@ -468,6 +572,67 @@ fn square_side(surface: &Surface, pieces: Vec<SidePiece>) -> Result<SquareSide, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The corners of an outline that turns by `turns` degrees at its joints.
+    fn corners(turns: &[f64]) -> Result<[usize; SQUARE_SIDES], usize> {
+        square_corners(&turns.iter().map(|t| Some(t.to_radians())).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn the_four_joints_that_stand_out_are_the_corners_wherever_the_outline_starts() {
+        // Four corners alone, also a blunt one; kinks of the noise of a fit; a bend that is slight beside right angles.
+        assert_eq!(corners(&[90.0, 90.0, 90.0, 90.0]), Ok([0, 1, 2, 3]));
+        assert_eq!(corners(&[120.0, 10.0, 110.0, 120.0]), Ok([0, 1, 2, 3]));
+        let outline = [90.0, 1e-3, 88.0, 90.0, 0.4, 20.0, 180.0];
+        assert_eq!(corners(&outline), Ok([0, 2, 3, 6]));
+        for start in 1..outline.len() {
+            let turned: Vec<f64> = (0..outline.len())
+                .map(|k| outline[(k + start) % outline.len()])
+                .collect();
+            let mut expected = [0, 2, 3, 6].map(|k| (k + outline.len() - start) % outline.len());
+            expected.sort_unstable();
+            assert_eq!(corners(&turned), Ok(expected), "from joint {start}");
+        }
+    }
+
+    #[test]
+    fn an_outline_without_four_clear_corners_says_how_many_it_has() {
+        assert_eq!(corners(&[]), Err(0));
+        assert_eq!(corners(&[2.0, 0.1]), Err(0));
+        // A triangle with kinks: none of them makes up for the missing corner.
+        assert_eq!(corners(&[120.0, 2.0, 120.0, 1e-3, 120.0]), Err(3));
+        // A pentagon, a cut corner, and a bend of a third of the least corner.
+        assert_eq!(corners(&[72.0; 5]), Err(5));
+        assert_eq!(corners(&[90.0, 45.0, 45.0, 90.0, 90.0]), Err(5));
+        assert_eq!(corners(&[90.0, 90.0, 90.0, 90.0, 30.0]), Err(5));
+        assert_eq!(corners(&[90.0, 90.0, 90.0, 90.0, 22.5]), Ok([0, 1, 2, 3]));
+        // The bound itself is a kink.
+        assert_eq!(corners(&[120.0, 120.0, 120.0, 5.0, 0.1]), Err(3));
+    }
+
+    #[test]
+    fn the_corners_are_the_same_just_below_and_just_above_the_bound_of_a_kink() {
+        let bound = WIDE_KINK.to_degrees();
+        for (slight, corner) in [(bound - 0.1, false), (bound, false), (bound + 0.1, true)] {
+            assert_eq!(is_corner(slight.to_radians()), corner, "{slight}");
+            // A kink within a side of a rectangle, and the least of four corners.
+            assert_eq!(corners(&[90.0, slight, 90.0, 90.0, 90.0]), Ok([0, 2, 3, 4]), "{slight}");
+            assert_eq!(corners(&[slight, 120.0, 120.0, 115.0]), Ok([0, 1, 2, 3]), "{slight}");
+            // The least of four beside a further kink: at the bound it becomes clear that there are four, not which.
+            let beside = corners(&[slight, 120.0, 120.0, 115.0, 0.5]);
+            assert_eq!(beside, if corner { Ok([0, 1, 2, 3]) } else { Err(3) }, "{slight}");
+        }
+    }
+
+    #[test]
+    fn an_outline_that_turns_at_four_joints_only_is_cut_there_however_slightly_it_turns() {
+        assert_eq!(corners(&[1.4, 2.2, 92.0, 92.0]), Ok([0, 1, 2, 3]));
+        // Joints that are tangent within their tolerance do not count, and a fifth kink leaves the choice open.
+        let turns = [Some(1.4), None, Some(2.2), Some(92.0), None, Some(92.0)].map(|t| t.map(f64::to_radians));
+        assert_eq!(square_corners(&turns), Ok([0, 2, 3, 5]));
+        assert_eq!(corners(&[1.4, 0.1, 2.2, 92.0, 92.0]), Err(2));
+        assert_eq!(square_corners(&[None; 4]), Err(0));
+    }
     use crate::circle2::Circle2;
     use crate::cylinder::Cylinder;
     use crate::frame::{Frame, Frame2};

@@ -115,12 +115,25 @@ const COMPONENTS: readonly { readonly c: Component; readonly axis: 'x' | 'y' | '
   { c: 2, axis: 'z', label: 'freeform.offsetZ' },
 ];
 
-/** The field of the faces: faces of solids and of surface bodies, which a pick toggles. */
-const FACES: SelectionField<'freeform'> = nameListField(
+/** The list of the faces, of solids and of surface bodies, which a pick toggles. */
+const FACE_LIST: SelectionField<'freeform'> = nameListField(
   { id: 'faces', label: 'freeform.faces', hint: 'freeform.facesHint', kinds: ['face'] },
   (spec) => spec.faces,
   (spec, faces) => ({ ...spec, faces }),
 );
+
+/**
+ * The field of the faces. A pick of the one face whose net the view shows changes nothing: it is a click between two
+ * control points of that net, which must not take the net away. The page removes that face from the list.
+ */
+export const FACES: SelectionField<'freeform'> = {
+  ...FACE_LIST,
+  pick(spec, hit, state) {
+    const next = FACE_LIST.pick(spec, hit, state);
+    const hasNet = freeformReportOf(state)?.faces.some(({ face }) => spec.faces.includes(face)) === true;
+    return next !== null && next.faces.length === 0 && hasNet ? spec : next;
+  },
+};
 
 /** The field of the edge along which U runs, which a new pick replaces; empty for the kernel's choice. */
 const DIRECTION: SelectionField<'freeform'> = optionalNameField(

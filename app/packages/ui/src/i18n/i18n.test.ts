@@ -1100,35 +1100,48 @@ describe('subdErrorMessage', () => {
 
   it('words an operation that failed with its elements, in both languages', () => {
     const error = { code: 'Cage.NotBoundary', elements: [edge], names: [], numbers: [] };
-    expect(messageText(subdErrorMessage('en', error))).toBe('The edge 7 is not on the boundary of the cage.');
-    expect(messageText(subdErrorMessage('de', error))).toBe('Die Kante 7 liegt nicht am Rand des Käfigs.');
+    expect(messageText(subdErrorMessage('en', error, nameOf))).toBe('The edge 7 is not on the boundary of the cage.');
+    expect(messageText(subdErrorMessage('de', error, nameOf))).toBe('Die Kante 7 liegt nicht am Rand des Käfigs.');
+  });
+
+  it('names the objects of the model a tool cannot take, so that the page lights them up', () => {
+    const error = { code: 'Cage.RimsFold', elements: [], names: [7], numbers: [1] };
+    for (const locale of LOCALES) {
+      expect(subdErrorMessage(locale, error, nameOf)).toContainEqual({ kind: 'object', name: 7, text: nameOf(7) });
+    }
+    const section = { code: 'Cage.SectionMismatch', elements: [], names: [7], numbers: [2] };
+    expect(messageText(subdErrorMessage('en', section, nameOf))).toContain(`The section 2 (${nameOf(7)}) does not`);
   });
 
   it('names the image of an element that is not the first', () => {
     const named = { code: 'Cage.RingCrossesItself', elements: [image], names: [], numbers: [] };
-    expect(messageText(subdErrorMessage('en', named))).toBe('The ring through the face 12, image 2 crosses itself.');
+    expect(messageText(subdErrorMessage('en', named, nameOf))).toBe(
+      'The ring through the face 12, image 2 crosses itself.',
+    );
     // A text that does not say the kind gets it with the element.
     const any = { ...named, code: 'Cage.UnknownElement' };
-    expect(messageText(subdErrorMessage('en', any))).toBe('The cage has no element face 12, image 2.');
+    expect(messageText(subdErrorMessage('en', any, nameOf))).toBe('The cage has no element face 12, image 2.');
   });
 
   it('says which parameter an operation is about by the third segment of the code', () => {
     const error = { code: 'Cage.SizeNotPositive.Length', elements: [], names: [], numbers: [] };
-    expect(messageText(subdErrorMessage('en', error))).toBe('The length must be a positive number.');
-    expect(messageText(subdErrorMessage('de', error))).toBe('Länge muss eine positive Zahl sein.');
+    expect(messageText(subdErrorMessage('en', error, nameOf))).toBe('The length must be a positive number.');
+    expect(messageText(subdErrorMessage('de', error, nameOf))).toBe('Länge muss eine positive Zahl sein.');
   });
 
   it('lists the faces a surface cannot be made over', () => {
     const error = { code: 'Surface.Degenerate', elements: [image, { ...image, number: 13 }], names: [], numbers: [] };
-    expect(messageText(subdErrorMessage('en', error))).toContain('face 12, image 2, face 13, image 2');
+    expect(messageText(subdErrorMessage('en', error, nameOf))).toContain('face 12, image 2, face 13, image 2');
   });
 
   it('words a mesh file and the cage error inside it', () => {
     expect(
-      messageText(subdErrorMessage('en', { code: 'Obj.IndexOutOfRange', elements: [], names: [], numbers: [3, 9] })),
+      messageText(
+        subdErrorMessage('en', { code: 'Obj.IndexOutOfRange', elements: [], names: [], numbers: [3, 9] }, nameOf),
+      ),
     ).toBe('Line 3 names the vertex 9, which the file does not have.');
     const invalid = { code: 'Obj.Invalid.SizeNotPositive.Width', elements: [], names: [], numbers: [] };
-    expect(messageText(subdErrorMessage('en', invalid))).toBe(
+    expect(messageText(subdErrorMessage('en', invalid, nameOf))).toBe(
       'The faces of the file make no valid cage: The width must be a positive number.',
     );
   });
@@ -1140,14 +1153,14 @@ describe('subdErrorMessage', () => {
       names: [],
       numbers: [],
     };
-    expect(messageText(subdErrorMessage('en', wrong))).toContain('is no edge');
+    expect(messageText(subdErrorMessage('en', wrong, nameOf))).toContain('is no edge');
     const nan = { code: 'Request.NotFinite.offset', elements: [], names: [], numbers: [] };
-    expect(messageText(subdErrorMessage('en', nan))).toBe('The number offset is not finite.');
+    expect(messageText(subdErrorMessage('en', nan, nameOf))).toBe('The number offset is not finite.');
   });
 
   it('shows a general text with the code for a code without a text, and a request error carries it', () => {
     const unknown = { code: 'Cage.FromTheFuture', elements: [], names: [], numbers: [] };
-    expect(messageText(subdErrorMessage('en', unknown))).toBe('The cage reports Cage.FromTheFuture.');
+    expect(messageText(subdErrorMessage('en', unknown, nameOf))).toBe('The cage reports Cage.FromTheFuture.');
     const request = {
       type: 'subd' as const,
       error: { code: 'Request.UnknownElement', elements: [edge], names: [], numbers: [] },
@@ -1200,7 +1213,10 @@ describe('the texts of the errors of the open cage', () => {
     'Cage.SweepFolds',
     'Cage.RailDegenerate',
     'Cage.ZeroVolume',
-    'Cage.NotFourSided',
+    'Cage.FaceNotClosed',
+    'Cage.SideCollapses',
+    'Cage.CornersInLine',
+    'Cage.RimsFold',
     'Cage.NotARow',
     'Cage.TargetEmpty',
     'Cage.NoTangentPlane',
@@ -1306,10 +1322,10 @@ describe('the texts of the errors of the open cage', () => {
   it('has a text in both languages for every code, and none falls back to the general one', () => {
     for (const locale of ['en', 'de'] as const) {
       const unknown = messageText(
-        subdErrorMessage(locale, { code: 'Unknown.Code', elements: [], names: [], numbers: [] }),
+        subdErrorMessage(locale, { code: 'Unknown.Code', elements: [], names: [], numbers: [] }, nameOf),
       );
       for (const code of CODES) {
-        const text = messageText(subdErrorMessage(locale, { code, elements: [], names: [], numbers: [] }));
+        const text = messageText(subdErrorMessage(locale, { code, elements: [], names: [], numbers: [] }, nameOf));
         expect(text, `${locale} ${code}`).not.toBe(unknown);
       }
     }

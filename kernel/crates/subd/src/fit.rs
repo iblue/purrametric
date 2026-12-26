@@ -606,16 +606,61 @@ pub fn restarted_at(chain: &CurveChain, place: (usize, f64)) -> CurveChain {
 /// assert!((fitted.points[3].length() - radius).abs() < 1e-9);
 /// ```
 pub fn fit_chain(chain: &CurveChain, faces: u32, which: Parameter) -> Result<FittedChain, CageError> {
-    let total = count(faces, which)?;
-    if chain.is_closed() && total < FACES_AROUND_MIN as usize {
-        return Err(CageError::CountOutOfRange(which));
-    }
+    let total = chain_count(chain, faces, which)?;
     let split = Split::new(chain, which)?;
     if total < split.ranges.len() {
         return Err(CageError::CountOutOfRange(which));
     }
     let run_faces = apportion(total, &split.run_totals);
     split.fit(&run_faces, which)
+}
+
+/// The count of faces along a chain.
+///
+/// # Errors
+/// [`CageError::CountOutOfRange`] with `which` for a count outside its range, which for a closed chain begins at
+/// [`FACES_AROUND_MIN`].
+fn chain_count(chain: &CurveChain, faces: u32, which: Parameter) -> Result<usize, CageError> {
+    let total = count(faces, which)?;
+    match chain.is_closed() && total < FACES_AROUND_MIN as usize {
+        true => Err(CageError::CountOutOfRange(which)),
+        false => Ok(total),
+    }
+}
+
+/// Fits the points of a cage to a chain as one run, whatever kinks it has: for a chain whose corners are known, a side
+/// of a Face. The samples lie at equal fractions of the arc length of the whole chain, and the boundary curve passes
+/// through them smoothly, so it rounds a kink between two of them. A closed chain is fitted as a cycle from its start.
+///
+/// # Parameters
+/// As for [`fit_chain`].
+///
+/// # Preconditions
+/// The chain meets the invariant of [`CurveChain`].
+///
+/// # Errors
+/// As [`fit_chain`].
+///
+/// # Cost
+/// As [`fit_chain`].
+///
+/// # Examples
+/// ```
+/// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+/// use pm_numerics::Vec3;
+/// use pm_subd::{Parameter, fit_chain, fit_run};
+///
+/// // Two lines of length 1 and 2 that turn by a right angle: three faces of one run have their ends 1 apart along it.
+/// let leg = |from: Vec3, to: Vec3, length: f64| ChainPiece::new(Curve::Line(Line::new(from, to)), 0.0, length, false);
+/// let bent = CurveChain::new(vec![leg(Vec3::ZERO, Vec3::X, 1.0), leg(Vec3::X, Vec3::Y, 2.0)], false);
+/// let run = fit_run(&bent, 3, Parameter::Sides).expect("a chain");
+/// assert_eq!(run.run_faces, vec![3]);
+/// assert_eq!(fit_chain(&bent, 3, Parameter::Sides).expect("a chain").run_faces, vec![1, 2]);
+/// ```
+pub fn fit_run(chain: &CurveChain, faces: u32, which: Parameter) -> Result<FittedChain, CageError> {
+    let total = chain_count(chain, faces, which)?;
+    let whole = std::iter::once(0..chain.pieces().len()).collect();
+    Split::measured((chain.clone(), whole, chain.is_closed()), which)?.fit(&[total], which)
 }
 
 /// A chain of curves fitted with the number of faces of every run given, as the faces of another chain were divided: the
@@ -686,7 +731,8 @@ pub fn is_cyclic(chain: &CurveChain) -> bool {
     runs_of(chain).2
 }
 
-/// A chain split into its runs and measured: what both ways of fitting it ([`fit_chain`], [`fit_chain_as`]) start from.
+/// A chain split into its runs and measured: what the ways of fitting it ([`fit_chain`], [`fit_chain_as`],
+/// [`fit_run`]) start from.
 struct Split {
     chain: CurveChain,
     ranges: Vec<Range<usize>>,
@@ -701,7 +747,17 @@ impl Split {
     /// # Errors
     /// [`CageError::CurveNotMeasurable`] with `which` if a length does not converge.
     fn new(chain: &CurveChain, which: Parameter) -> Result<Split, CageError> {
-        let (chain, ranges, cyclic) = runs_of(chain);
+        Split::measured(runs_of(chain), which)
+    }
+
+    /// A chain with the ranges of its runs and whether it is one cycle ([`runs_of`]), and the lengths of their pieces.
+    ///
+    /// # Errors
+    /// As [`Split::new`].
+    fn measured(
+        (chain, ranges, cyclic): (CurveChain, Vec<Range<usize>>, bool),
+        which: Parameter,
+    ) -> Result<Split, CageError> {
         let lengths: Vec<Vec<f64>> = ranges
             .iter()
             .map(|range| piece_lengths(&chain.pieces()[range.clone()], which))

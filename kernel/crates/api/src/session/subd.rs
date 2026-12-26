@@ -27,7 +27,9 @@ use pm_naming::Name;
 use pm_numerics::larger_exact;
 use pm_protocol::model::ModelView;
 use pm_protocol::part::{FeatureEdit, ReplyBody};
-use pm_protocol::subd::{SubdElement, SubdExport, SubdMatchContinuity, SubdMatchView, SubdOp, SubdSelectQuery};
+use pm_protocol::subd::{
+    SubdElement, SubdErrorView, SubdExport, SubdMatchContinuity, SubdMatchView, SubdOp, SubdSelectQuery,
+};
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_subd::{Applied, Cage, Element, Elements, Expansion, MatchContinuity, SubdFaces};
 
@@ -143,7 +145,13 @@ impl SessionState {
             let context = geometry_of(model, op)?;
             let applied: Applied = cage
                 .apply_images(&request.op, &request.images, context.as_ref())
-                .map_err(|error| Refusal::Subd(cage_error_view(&error, Numbering::of_domain(&cage))))?;
+                .map_err(|error| {
+                    let names = error.position().map(|at| model.chosen_at(op, at));
+                    Refusal::Subd(SubdErrorView {
+                        names: names.unwrap_or_default(),
+                        ..cage_error_view(&error, Numbering::of_domain(&cage))
+                    })
+                })?;
             let numbering = Numbering::of_domain(&applied.cage);
             created.extend(listed(numbering, &applied.created));
             selection = listed(numbering, &applied.selection);

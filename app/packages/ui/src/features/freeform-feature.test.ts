@@ -2,13 +2,15 @@
 // entries are made, found, changed and removed, the conditions of the edges and the steps of their tags, and its place
 // in the registry.
 import type { FreeformEdgeView, Revived } from '@purrametric/protocol';
-import type { Mode } from '@purrametric/store';
+import { createApp, memoryFonts, memoryLibrary, type Mode } from '@purrametric/store';
+import { ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { describe, expect, it } from 'vitest';
 
 import {
   conditionOf,
   conditionsOf,
   entryOf,
+  FACES,
   FREEFORM_DEFAULT_DEGREE,
   FREEFORM_DEFAULT_SPANS,
   FREEFORM_FEATURE,
@@ -26,7 +28,7 @@ import {
   withEntry,
   withoutEntry,
 } from './freeform-feature';
-import { FEATURES } from './registry';
+import { FEATURES, SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
 /** An edge of a report with its default and the condition the kernel used. */
 function edge(name: number, used: Revived<FreeformEdgeView>['used']): Revived<FreeformEdgeView> {
@@ -63,6 +65,18 @@ const REPORT: FreeformReport = {
     },
   ],
 };
+
+/** The state of an app without a part. */
+const STATE = createApp({
+  transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
+  storage: null,
+  library: memoryLibrary(() => 0),
+  fonts: memoryFonts(),
+  now: () => 0,
+  specNames: SPEC_NAMES,
+  specNumbers: SPEC_NUMBERS,
+  earlier: null,
+}).store.getState();
 
 /** The page of `spec` whose preview the kernel answered with the nets `freeform`. */
 function previewing(spec: FreeformSpec, freeform: FreeformReport | null): { readonly mode: Mode } {
@@ -107,6 +121,25 @@ describe('newFreeform', () => {
       edges: [],
       edits: [],
     });
+  });
+});
+
+describe('the field of the faces', () => {
+  const other = { kind: 'face', name: 9 } as const;
+  const face = { kind: 'face', name: 7 } as const;
+  const spec = newFreeform([7]);
+
+  it('keeps the face whose net the view shows when a click lands between its control points', () => {
+    expect(FACES.pick(spec, face, { ...STATE, ...previewing(spec, REPORT) })).toEqual(spec);
+    // Its row on the page still takes it off, and another face joins it.
+    expect(FACES.remove(spec, { kind: 'name', name: 7 }).faces).toEqual([]);
+    expect(FACES.pick(spec, other, { ...STATE, ...previewing(spec, REPORT) })?.faces).toEqual([7, 9]);
+  });
+
+  it('takes a face off by a second click where it has no net or is not the only one', () => {
+    expect(FACES.pick(spec, face, { ...STATE, ...previewing(spec, null) })?.faces).toEqual([]);
+    const both = newFreeform([7, 9]);
+    expect(FACES.pick(both, face, { ...STATE, ...previewing(both, REPORT) })?.faces).toEqual([9]);
   });
 });
 

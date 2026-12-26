@@ -2223,6 +2223,14 @@ export const en = {
     'The chosen curves make none or several chains (they start at {objects}), and the tool takes one. Choose the curves of one chain.',
   'error.Subd.NoFaceBeside':
     'The surface beside {o0} is unknown: only an edge on the boundary of a sheet has one face beside it. Match with position only, or choose such an edge.',
+  'error.Subd.FaceCorners':
+    'From faces needs a face with four corners, and the number of corners of {o0} is {n0}. Cut the face with Split Line into parts with four corners. A bend of up to 5° in the boundary is no corner.',
+  'error.Subd.FaceRimCorners':
+    'Between two boundaries From faces makes a ring of faces, which needs boundaries without corners. The number of corners on those of {o0} is {n0}. Cut the face with Split Line into parts with four corners.',
+  'error.Subd.FaceLoops':
+    '{o0} has {n0} boundaries. From faces takes a face with one boundary and four corners, or with two boundaries without corners. Cut the face with Split Line into parts of that kind.',
+  'error.Subd.FaceRings':
+    '{o0} runs round and closes on itself. From faces takes such a face only if each of its two ends is one single edge. Cut the face with Split Line into parts with four corners.',
   'error.Subd.MatchChainGone':
     'The vertices {objects} of the chain of the stored match {n0} are no longer in the cage. Remove the match or restore the vertices.',
   'error.Subd.Match': 'The stored match {n0} cannot be applied to the cage: {reason}',
@@ -3098,9 +3106,9 @@ export const en = {
     'The length of the {parameter} could not be determined, so it cannot be divided into equal parts.',
   'subd.error.Cage.CurveTooShort': 'The {parameter} is too short for its number of faces.',
   'subd.error.Cage.SectionMismatch':
-    'The section {n0} does not match the others: it is open where another is closed, or has another number of corners.',
+    'The section {n0} ({objects}) does not match the others: it is open where another is closed, or has another number of corners.',
   'subd.error.Cage.SectionsTouch':
-    'The section {n0} and the next pass through the same point, so no curve runs through them.',
+    'The section {n0} ({objects}) and the next pass through the same point, so no curve runs through them.',
   'subd.error.Cage.CrossesAxis': 'A profile crosses the axis or touches it away from its ends.',
   'subd.error.Cage.PathUnsupported': 'The {parameter} has no frame that carries a profile along it.',
   'subd.error.Cage.SweepFolds':
@@ -3108,8 +3116,14 @@ export const en = {
   'subd.error.Cage.RailDegenerate':
     'The marked point lies on the path or the rail passes through the path, so the profile cannot follow the rail.',
   'subd.error.Cage.ZeroVolume': 'The closed result encloses no volume.',
-  'subd.error.Cage.NotFourSided':
-    'Face {n0} needs four connected sides or two smooth closed boundaries that form a band.',
+  'subd.error.Cage.FaceNotClosed':
+    'The boundary of {o0} does not close: one of its edges does not begin where the one before it ends. Make the face anew before you take a cage from it.',
+  'subd.error.Cage.SideCollapses':
+    'One side of {o0} shrinks to a point, so no row of faces fits along it. Cut the face off before that point.',
+  'subd.error.Cage.CornersInLine':
+    'The four corners of {o0} lie on one line, so no grid of faces spans it. Cut the face with Split Line into parts whose corners enclose an area.',
+  'subd.error.Cage.RimsFold':
+    'No ring of faces fits between the two boundaries of {o0} without folding over itself. More faces along the boundary can help; otherwise cut the face with Split Line into parts with four corners.',
   'subd.error.Cage.NotARow': 'The vertex {i0} has no row of quads beside the boundary.',
   'subd.error.Cage.TargetEmpty': 'The target has no extent between the points nearest to the two ends of the chain.',
   'subd.error.Cage.NoTangentPlane': 'The surface beside the target has no tangent plane near the vertex {i0}.',
