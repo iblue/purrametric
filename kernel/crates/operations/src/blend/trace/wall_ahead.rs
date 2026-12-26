@@ -6,9 +6,9 @@
 //! front of them is wrong, however well it is sewn. [`Builder::check_flat_end`] refuses it.
 //!
 //! The question is asked of the ball and the Body alone, not of the sheet: from the end of the last Edge on the ball
-//! goes on ([`SectionWalk`]) on the Surfaces of both supports, over smooth Edges onto the next Face as anywhere along
-//! the chain. So a wall is seen as well where the search for a cap finds no way to build it: for want of a rim that
-//! goes on far enough, of a contact inside a Face, or of a cut.
+//! goes on ([`SectionWalk`]), with the size it has there, on the Surfaces of both supports, over smooth Edges onto the
+//! next Face as anywhere along the chain. So a wall is seen as well where the search for a cap finds no way to build
+//! it: for want of a rim that goes on far enough, of a contact inside a Face, or of a cut.
 //!
 //! - **The chain goes on.** Where the next Edge between the supports leaves the Vertex along the chain, up to
 //!   [`WIDE_KINK`], the largest kink over which a chain goes on along the next Edge by any choice of the propagation,
@@ -33,11 +33,11 @@
 //!
 //! **What runs along the band does not end it.** From the first place on where a contact comes to a wall, what is left
 //! of the sections tells how the wall crosses the band ([`ChainEnd::follow`]). One wall may come to the other contact
-//! as slowly as it likes, e.g. a bore a little beside a pin; it ends the band as long as it comes nearer. A contact
-//! that turns back from it for more than a width of the band has passed it by. Where several walls end the band
-//! together, each of them has to cross it: a Face that takes less from it than a wall at [`WIDE_KINK`], over more than
-//! a width of the band in all, leaves a narrower ridge beside itself, e.g. where a rib grows out of a support or where
-//! only one support goes on beyond a ledge, and what ends that ridge ends another Edge.
+//! as slowly as it likes, e.g. a bore a little beside a pin, and turn away from it for a while: it ends the band as
+//! long as it crosses every section on the way there. Where several walls end the band together, each of them has to
+//! cross it: a Face that takes less from it than a wall at [`WIDE_KINK`], over more than a width of the band in all,
+//! leaves a narrower ridge beside itself, e.g. where a rib grows out of a support or where only one support goes on
+//! beyond a ledge, and what ends that ridge ends another Edge.
 //!
 //! Not asked here: the flat Face of a corner ([`FlatEnd`]), which stands where the ball rests between the Faces of the
 //! corner and is decided by them; the section that two blends share ([`FreeClosure`]), at which no Face is made; and an
@@ -970,19 +970,20 @@ impl<'a> ChainEnd<'a> {
     /// end it, none where that is still open at `to`. `rest` tells how much of a section is left, as a length along it;
     /// where it finds no place at which the barrier crosses a section, the band is open there.
     ///
-    /// The barrier has to take more and more from the band, by more than `least` on its way along it, a length over a
-    /// length. Where it takes no more than that over more than one width of the band in all, it does not end it.
+    /// With `least` the barrier has to take more and more from the band, by more than `least` on its way along it, a
+    /// length over a length. Where it takes no more than that over more than one width of the band in all, it does not
+    /// end it. Without, it may run along the band as far as it likes.
     ///
     /// # Errors
     /// Those of `rest`.
     ///
     /// # Cost
-    /// `rest` at [`PLACES_PER_WIDTH`] places per width of the band, as far as `to`; with a `least` above 0 over at most
+    /// `rest` at [`PLACES_PER_WIDTH`] places per width of the band, as far as `to`; with `least` over at most
     /// 1 + 1 / `least` widths.
     fn follow(
         &self,
         (from, to): (f64, f64),
-        least: f64,
+        least: Option<f64>,
         rest: impl Fn(&BandSection) -> Result<Option<f64>, IntersectionError>,
     ) -> Result<Option<bool>, IntersectionError> {
         let Some(first) = self.section(from) else {
@@ -1003,9 +1004,9 @@ impl<'a> ChainEnd<'a> {
             }
             let middle = section.middle();
             let way = middle.dist(last.0);
-            match compare_with_tolerance(last.1 - left, least * way, section.tolerance) {
-                Comparison::Greater => {}
-                Comparison::Less | Comparison::Within => along += way,
+            match least.map(|least| compare_with_tolerance(last.1 - left, least * way, section.tolerance)) {
+                None | Some(Comparison::Greater) => {}
+                Some(Comparison::Less | Comparison::Within) => along += way,
             }
             let runs_along = compare_exact(
                 along,
@@ -1023,14 +1024,16 @@ impl<'a> ChainEnd<'a> {
 
     /// Whether `wall` ends the band alone: both contacts come to it, or one does and the other to its Surface before
     /// the end where it grows ([`Self::crosses_before_end`]), and it crosses the band between ([`Self::follow`]). None
-    /// where the ball has to roll on to tell.
+    /// where the ball has to roll on to tell: one contact has come to the wall, which still crosses the band where the
+    /// ball stands, and the other is still on its supports.
     ///
     /// # Errors
     /// Those of the intersections.
     ///
     /// # Cost
-    /// For a wall that grows, to which one contact comes, the cuts of the other on the last Edge with its Surface; and
-    /// that of [`Self::follow`] with a cut per section and Face of the wall near it.
+    /// For a wall that grows, to which one contact comes, the cuts of the other on the last Edge with its Surface; a
+    /// cut of the last section with every Face of the wall near it while the other is on its supports; and once both
+    /// have come to it that of [`Self::follow`] with such cuts per section.
     fn is_ended_by_wall(&self, wall: &Wall) -> Result<Option<bool>, IntersectionError> {
         let world = self.edge.world();
         let face = world.face(wall.face);
@@ -1073,16 +1076,24 @@ impl<'a> ChainEnd<'a> {
             }
             Ok(nearest)
         };
+        // Where the ball stands behind `from`: a wall that misses a section there ends nothing beyond it.
+        let is_crossed = |from: f64, stays: usize| {
+            let place = self.rolled_to();
+            if !self.is_ahead(from, place) {
+                return Ok(true);
+            }
+            let section = self.section(place);
+            section.map_or(Ok(false), |section| Ok(rest(&section, stays)?.is_some()))
+        };
         let mut is_open = false;
         for (gone, stays) in [(0, 1), (1, 0)] {
             let Some(from) = places[gone] else { continue };
-            let follow = |to: f64| self.follow((from, to), 0.0, |section| rest(section, stays));
             if let Some(to) = places[stays].filter(|&to| !self.is_ahead(to, from))
-                && follow(to)? != Some(false)
+                && self.follow((from, to), None, |section| rest(section, stays))? != Some(false)
             {
                 return Ok(Some(true));
             }
-            is_open |= self.exits[stays].is_none() && follow(self.rolled_to())? != Some(false);
+            is_open |= self.exits[stays].is_none() && is_crossed(from, stays)?;
         }
         Ok((!is_open).then_some(false))
     }
@@ -1109,7 +1120,7 @@ impl<'a> ChainEnd<'a> {
                 .or(Some(exit.station));
         }
         let Some(first) = first else { return Ok(None) };
-        let ends = self.follow((first, self.rolled_to()), tan(WIDE_KINK), |section| {
+        let ends = self.follow((first, self.rolled_to()), Some(tan(WIDE_KINK)), |section| {
             self.left_in_body(section)
         })?;
         // The band runs out where the second contact leaves its supports, and the ball has not come to that place yet.

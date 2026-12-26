@@ -8,7 +8,7 @@ A flat end Face stands only where the band is open: where no Face of the Body, n
 
 ## Principle
 
-**Whether something ends the band is asked apart from how the end is built.** The search for a cap needs rims that go on far enough, contacts that meet them and cuts that can be sewn. Where one of these fails it finds no cap, although one is there. The question therefore has an answer of its own, from the ball and the Body alone. From the end of the last Edge on the ball rolls on over the Surfaces of both supports, and across smooth Edges onto the next Face, as anywhere along a chain. What is left of the cross section in the Body, place after place, tells whether the band is closed.
+**Whether something ends the band is asked apart from how the end is built.** The search for a cap needs rims that go on far enough, contacts that meet them and cuts that can be sewn. Where one of these fails it finds no cap, although one is there. The question therefore has an answer of its own, from the ball and the Body alone. From the end of the last Edge on the ball rolls on over the Surfaces of both supports, and across smooth Edges onto the next Face, as anywhere along a chain. It keeps the size it has at that end, also where the size changes along the Edge: the course of the sizes says nothing about what comes beyond the Edge. What is left of the cross section in the Body, place after place, tells whether the band is closed.
 
 | Answer | The flat end Face |
 |---|---|
@@ -36,7 +36,7 @@ The rows are asked from top to bottom. A contact leaves its supports for good wh
 | A Face stands at the Vertex beside one support, and another Face stands between it and the other support. | Nothing by this Face alone. The two Faces together are asked as in the rows above. |
 | A contact never leaves its supports, or no cross section stands any more before both have left them. | Nothing: the band ends by itself. |
 
-**One wall or several.** One Face that both contacts reach is a wall at any angle. A bore of radius 10 that lies 1.04 mm beside a pin of the same radius leaves the band of a round of 1 mm slowly: its Surface comes to the second contact 13 mm beyond the Vertex, and the round ends in the bore. Several Faces have to cross the band to end it. The rib that grows out of a support, and the ledge beyond which only one support goes on, cut every section too, but in its middle, and the rest runs on along them.
+**One wall or several.** One Face that both contacts reach is a wall at any angle. A bore of radius 10 that lies 1.04 mm beside a pin of the same radius leaves the band of a round of 1 mm slowly: its Surface comes to the second contact 13 mm beyond the Vertex, and the round ends in the bore. Such a wall may also turn away from the second contact for a while: it ends the band as long as it crosses every section on the way there. Several Faces have to cross the band to end it. The rib that grows out of a support, and the ledge beyond which only one support goes on, cut every section too, but in its middle, and the rest runs on along them.
 
 Two ends that look alike are told apart by how much of the section is left. At both a Face begins at the Vertex without a width, between two Edges that go on along the chain, and takes most of the section away. At a chamfer of 2 mm in the inner corner beside a rounded boss 11 % are left where the first contact leaves its support, 4.6 mm beyond the Vertex, and nothing from 6.6 mm on: the wall ends the band. At a round of 1.8 mm beside a slope 5 % are left at the first contact, 4.2 mm beyond the Vertex, and 3.3 % stay all along the next 30 mm: the slope never comes to the second contact, and a narrow ridge goes on beside it.
 
@@ -62,4 +62,4 @@ Not asked are ends that something else decides: the flat Face of a corner, which
 
 ## Checks
 
-The [unit tests](../kernel/crates/operations/src/blend/trace/wall_ahead_tests.rs) ask the question at the end of an Edge of a block whose end Face is upright, turned, below a bore, behind a groove, parted into two Faces, under an overhang, or that of a block around the Edge, for a round and a chamfer, and compare the answer with the shape that was made. The bore beside the pin is blended as a whole and has to be refused without a change to the Body.
+The [unit tests](../kernel/crates/operations/src/blend/trace/wall_ahead_tests.rs) ask the question at the end of an Edge of a block whose end Face is upright, turned, below a bore, behind a groove, a wall that turns away for a while, parted into two Faces, under an overhang, or that of a block around the Edge, for a round and a chamfer, and compare the answer with the shape that was made. The bore beside the pin is blended as a whole and has to be refused without a change to the Body.
