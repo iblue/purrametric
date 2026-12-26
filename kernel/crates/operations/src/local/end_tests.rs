@@ -11,7 +11,6 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{BlendSection, CurveEval, Law};
 use pm_numerics::{Vec3, sqrt};
-use pm_oriented_geometry::prelude::*;
 
 /// The radius of the round of the prism of these tests, in mm: twice the width of the front at the bottom, so that
 /// the end of the round runs over the corner there.
