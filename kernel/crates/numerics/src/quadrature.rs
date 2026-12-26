@@ -201,7 +201,7 @@ const NESTED_RULE: [Node; KRONROD_POINTS] = {
 /// for the Kronrod extension of the n-point Gauss rule with n = 7 odd, from the mathematics of the rule.
 pub const KRONROD_EXACT_DEGREE: usize = 3 * (KRONROD_NODES.len() - 1) + 1;
 
-/// A value an adaptive quadrature integrates: a number, or a fixed array of numbers integrated together over the same
+/// A value an adaptive quadrature integrates: a number, or a fixed array of such values integrated together over the same
 /// pieces, so that one subdivision and one evaluation per node serve all of them (e.g. the volume, the moments and the
 /// products of inertia of a body). The error of a piece is that of its worst component, so every component meets the
 /// target.
@@ -236,19 +236,19 @@ impl Integrand for f64 {
     }
 }
 
-impl<const N: usize> Integrand for [f64; N] {
-    const ZERO: [f64; N] = [0.0; N];
+impl<T: Integrand, const N: usize> Integrand for [T; N] {
+    const ZERO: [T; N] = [T::ZERO; N];
 
-    fn plus(self, other: [f64; N]) -> [f64; N] {
-        std::array::from_fn(|i| self[i] + other[i])
+    fn plus(self, other: [T; N]) -> [T; N] {
+        std::array::from_fn(|i| self[i].plus(other[i]))
     }
 
-    fn times(self, factor: f64) -> [f64; N] {
-        self.map(|x| x * factor)
+    fn times(self, factor: f64) -> [T; N] {
+        self.map(|x| x.times(factor))
     }
 
     fn magnitude(self) -> f64 {
-        max_abs(&self)
+        max_abs(&self.map(T::magnitude))
     }
 }
 

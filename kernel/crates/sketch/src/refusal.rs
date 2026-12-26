@@ -172,8 +172,9 @@ impl Sketch {
     ///
     /// # Returns
     /// [`SketchError::Overconstrained`] with the contradicting constraints, then those they contradict;
-    /// [`SketchError::Against`] with the latter where a tool made one of the former; `refusal` itself where none of
-    /// this sketch is found, and for every other failure.
+    /// [`SketchError::Against`] with the latter where a tool made one of the former; [`SketchError::NotConverged`]
+    /// without a constraint where none of this sketch is found then, or where that itself names one a tool made;
+    /// `refusal` itself for every other failure.
     ///
     /// # Cost
     /// That of [`contradicted`] for constraints that contradict each other, else O(1).
@@ -184,8 +185,12 @@ impl Sketch {
         edits: &[SketchEdit],
         created: &[Vec<Name>],
     ) -> SketchError {
-        let SketchError::Overconstrained(names) = &refusal else {
-            return refusal;
+        let names = match &refusal {
+            SketchError::Overconstrained(names) => names,
+            SketchError::NotConverged(Some(name)) if !self.is_seen(name, edits, created) => {
+                return SketchError::NotConverged(None);
+            }
+            _ => return refusal,
         };
         let conflicting: Vec<ConstraintId> = work
             .constraints()
@@ -204,7 +209,7 @@ impl Sketch {
         held.extend(names.iter().filter(|name| self.object(name).is_ok()).cloned());
         held.sort();
         match held.is_empty() {
-            true => refusal,
+            true => SketchError::NotConverged(None),
             false => SketchError::Against(held),
         }
     }

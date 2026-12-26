@@ -6,7 +6,7 @@ use pm_font::test_support::SampleFonts;
 use pm_geometric_algorithms::Turns;
 use pm_geometry::{CarriedParameters, CubicEnds, CurveEval, Frame, PlaneMetric};
 use pm_naming::{EntityKind, Locator, Name, Reference, Token};
-use pm_numerics::{Box3, Mat3, Motion2, Transform, Vec2, Vec3, Vector, sqrt};
+use pm_numerics::{Box3, Mat3, Motion2, Transform, Vec2, Vec3, Vector, gauss_legendre, sqrt};
 
 use crate::id::SketchObject;
 
@@ -19,7 +19,7 @@ use crate::entity::{
 };
 use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, SketchPointId};
-use crate::pattern::{CurveDirection, CurveSpacing, PatternLayout};
+use crate::pattern::{CurveDirection, CurveSpacing, PatternLayout, SketchPattern};
 use crate::place::{FacesLaidFlat, PointPlace, SurfacePlace};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::system::System;
@@ -49,6 +49,10 @@ pub(crate) fn motion_along(s: &Sketch, along: &CurveDirection<EntityId>, steps: 
     /// way, at most so many times.
     const TURN: f64 = 0.02;
     const HALVINGS: u32 = 24;
+    /// The least part of the curve that is a step of its own: narrower ones come from rounding alone.
+    const NARROWEST: f64 = 1e-12;
+    /// The nodes of the rule for the length of a step.
+    const LENGTH_NODES: usize = 6;
     /// A rest of the way, in mm, too short for the direction of its chord: what rounding leaves where the way ends
     /// between two steps.
     const SLIVER: f64 = 1e-9;
@@ -62,14 +66,25 @@ pub(crate) fn motion_along(s: &Sketch, along: &CurveDirection<EntityId>, steps: 
         let t = t0 + (t1 - t0) * u;
         (use_of.curve.eval(t), use_of.curve.derivative(t) * (t1 - t0))
     };
+    // Where the curve turns round on a very short way the frame turns with every digit of the length, so the lengths are
+    // summed up far more exactly than a place is asked for.
+    let (nodes, weights) = gauss_legendre(LENGTH_NODES);
     let length_between = |u: f64, v: f64| {
-        let [a, b, c] = [u, (u + v) / 2.0, v].map(|u| at(u).1.length());
-        (a + 4.0 * b + c) * (v - u) / 6.0
+        let half = (v - u) / 2.0;
+        let speeds = nodes.iter().map(|node| at(u + half * (1.0 + node)).1.length());
+        speeds.zip(&weights).map(|(speed, weight)| speed * weight).sum::<f64>() * half
     };
     let part = |i: u32| f64::from(i) / f64::from(PARTS);
     let direction = |u: f64| at(u).1.normalized().expect("a tangent");
+    // At a node of a spline its third derivative jumps, and beside a short piece the second one all but does: no step
+    // runs across one.
+    let nodes_of_curve = use_of.curve.spans(use_of.t0, use_of.t1);
+    let nodes_of_curve = nodes_of_curve.into_iter().map(|t| (t - t0) / (t1 - t0));
+    let mut ends: Vec<f64> = (0..=PARTS).map(part).chain(nodes_of_curve).collect();
+    ends.sort_by(f64::total_cmp);
+    ends.dedup_by(|b, a| *b - *a < NARROWEST);
     let mut parts = vec![0.0];
-    let mut open: Vec<(f64, f64, u32)> = (0..PARTS).rev().map(|i| (part(i), part(i + 1), 0)).collect();
+    let mut open: Vec<(f64, f64, u32)> = ends.windows(2).rev().map(|w| (w[0], w[1], 0)).collect();
     while let Some((from, to, halvings)) = open.pop() {
         let middle = (from + to) / 2.0;
         let turn = direction(from).dist(direction(middle)) + direction(middle).dist(direction(to));
@@ -82,11 +97,12 @@ pub(crate) fn motion_along(s: &Sketch, along: &CurveDirection<EntityId>, steps: 
     let count = parts.len() - 1;
     let lengths: Vec<f64> = parts.windows(2).map(|w| length_between(w[0], w[1])).collect();
     let whole: f64 = lengths.iter().sum();
-    let mut left = match along.spacing {
+    let way = match along.spacing {
         CurveSpacing::Distance(distance) => f64::from(steps) * distance,
         CurveSpacing::Even if use_of.closed => whole * f64::from(steps) / f64::from(along.count),
         CurveSpacing::Even => whole * f64::from(steps) / f64::from((along.count - 1).max(1)),
     };
+    let mut left = way;
     let start = at(0.0).0;
     let (mut place, mut tangent) = (start, at(0.0).1.normalized().expect("a tangent"));
     let mut turned = Transform::IDENTITY;
@@ -126,39 +142,45 @@ pub(crate) fn motion_along(s: &Sketch, along: &CurveDirection<EntityId>, steps: 
         .then(&Transform::from_translation(place))
 }
 
-/// Whether the point `p` of `before` is one of an instance of a pattern along a curve, or of an instance of such an
-/// instance, whose curve lies elsewhere in `after`: a cut or a corner took a part of it, so that the instances over its
-/// length are others.
+/// Whether the point `p` of `before` is one of an instance that follows a curve which ends at other points in `after`
+/// or lies elsewhere: a cut or a corner took a part of it, so that the instances over its length are others. An
+/// instance follows the curve its pattern goes along, and what its original and the axis of its pattern follow.
 pub(crate) fn goes_with_a_path(before: &Sketch, after: &Sketch, p: SketchPointId) -> bool {
+    let Some(instance) = before.point(p).instance else {
+        return false;
+    };
+    guide_goes_with_a_path(before, after, before.pattern(instance.pattern))
+        || goes_with_a_path(before, after, instance.of)
+}
+
+/// Whether the curve the pattern `pattern` of `before` goes along ends at other points in `after` or lies elsewhere, or
+/// its axis is of an instance that follows such a curve ([`goes_with_a_path`]).
+fn guide_goes_with_a_path(before: &Sketch, after: &Sketch, pattern: &SketchPattern) -> bool {
     /// How far a point of a curve that stays may move, in mm: a hundredth of the linear resolution, as an instance far
     /// from its curve moves by many times as much.
     const STAYS: f64 = 1e-8;
-    let places = |s: &Sketch, pattern: &Name| -> Option<Vec<Vec3>> {
-        let (_, pattern) = s.patterns().find(|(_, p)| p.name == *pattern)?;
-        let PatternLayout::Along(along) = &pattern.layout else {
-            return None;
-        };
-        let points = s.entity(along.path).geometry.points();
-        Some(points.into_iter().map(|p| s.point(p).position).collect())
+    let points = |s: &Sketch, path: EntityId| -> Vec<(Name, Vec3)> {
+        let points = s.entity(path).geometry.points().into_iter();
+        points.map(|p| (s.point(p).name.clone(), s.point(p).position)).collect()
     };
-    let mut next = before.point(p).instance;
-    while let Some(instance) = next {
-        let pattern = &before.pattern(instance.pattern).name;
-        if let Some(was) = places(before, pattern) {
-            let stays = places(after, pattern).is_some_and(|is| {
-                is.len() == was.len() && is.iter().zip(&was).all(|(is, was)| is.coincides(*was, STAYS))
-            });
-            if !stays {
-                return true;
-            }
+    if let PatternLayout::Along(along) = &pattern.layout {
+        let was = points(before, along.path);
+        let is = after.patterns().find_map(|(_, p)| match &p.layout {
+            PatternLayout::Along(along) if p.name == pattern.name => Some(points(after, along.path)),
+            _ => None,
+        });
+        let is_same = |((is, at), (was, from)): (&(Name, Vec3), &(Name, Vec3))| is == was && at.coincides(*from, STAYS);
+        if !is.is_some_and(|is| is.len() == was.len() && is.iter().zip(&was).all(is_same)) {
+            return true;
         }
-        next = before.point(instance.of).instance;
     }
-    false
+    let guide = before.points_of_guide(&pattern.layout);
+    guide.into_iter().any(|p| goes_with_a_path(before, after, p))
 }
 
-/// Whether something of the user is held by an instance along a curve that lies elsewhere in `after` than in `before`
-/// ([`goes_with_a_path`]): an entity that ends on it or a relation. Then the solve moves what that is held by as well.
+/// Whether something of the user is held by an instance that follows a curve cut in `after` ([`goes_with_a_path`]): an
+/// entity that ends on it, a relation, or the step of a pattern about it. Then the solve moves what that is held by as
+/// well.
 pub(crate) fn takes_others_with_a_path(before: &Sketch, after: &Sketch) -> bool {
     let is_held = |p: SketchPointId| {
         !before.constraints_on_point(p).is_empty()
@@ -170,6 +192,9 @@ pub(crate) fn takes_others_with_a_path(before: &Sketch, after: &Sketch) -> bool 
     before
         .points()
         .any(|(p, _)| is_held(p) && goes_with_a_path(before, after, p))
+        || before
+            .patterns()
+            .any(|(_, p)| p.layout.steps().next().is_some() && guide_goes_with_a_path(before, after, p))
 }
 
 /// Asserts that `refusal` does not say of `edits` that a pattern would follow from itself where they only cut or extend

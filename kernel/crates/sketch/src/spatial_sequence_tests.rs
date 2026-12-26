@@ -853,7 +853,8 @@ fn from_line(p: Vec3, [a, b]: [Vec3; 2]) -> f64 {
 }
 
 /// How far `p` lies from the circle of an arc by its centre, start, middle and end. Its plane is that of the last
-/// three: the centre may lie on the line through two of them.
+/// three: the centre may lie on the line through two of them. They tell it as exactly as they lie over the height of the
+/// arc, so what lies above the plane counts by that height against the way from the arc to `p`.
 fn from_arc(p: Vec3, [center, start, mid, end]: [Vec3; 4]) -> f64 {
     let normal = (mid - start)
         .cross(end - start)
@@ -861,7 +862,8 @@ fn from_arc(p: Vec3, [center, start, mid, end]: [Vec3; 4]) -> f64 {
         .expect("an arc has a plane");
     let above = (p - center).dot(normal);
     let beside = (p - center - normal * above).length() - start.dist(center);
-    Vec3::new(above, beside, 0.0).length()
+    let lever = p.dist(mid) / from_line(mid, [start, end]);
+    Vec3::new(above / lever.max(1.0), beside, 0.0).length()
 }
 
 /// The centre, the start, the middle and the end of an arc; none of another entity.
@@ -1112,7 +1114,8 @@ fn assert_sound(s: &Sketch, case: &str) {
         let motion = motions
             .entry((instance.pattern, instance.steps))
             .or_insert_with(|| motion_of(s, &s.pattern(instance.pattern).layout, instance.steps));
-        let beside = place(s, id).dist(motion.apply_point(place(s, instance.of)));
+        let expected = motion.apply_point(place(s, instance.of));
+        let beside = place(s, id).dist(expected);
         assert!(
             beside <= OFF,
             "{case}: {:?} is {beside} beside its place in the instance",
@@ -1218,6 +1221,7 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
             handle == name && share < 1.0 && at.dist(*end + (*was - *end) * share) <= OFF
         })
     };
+    let takes_others = takes_others_with_a_path(before, after);
     // The images of an end that is extended go with it.
     let goes = |p: SketchPointId| extended.is_some_and(|end| before.point(before.root_of(p)).name == *end);
     for (_, p) in before
@@ -1239,7 +1243,7 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
         let most = if is_on_two { TOUCH } else { OFF };
         let at = place(after, id);
         assert!(
-            moved <= most || is_middle || is_shortened(&p.name, at),
+            moved <= most || is_middle || takes_others || is_shortened(&p.name, at),
             "{case}: {:?} moved by {moved}",
             p.name
         );

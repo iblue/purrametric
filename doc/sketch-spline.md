@@ -31,6 +31,7 @@ A curve shaped by its control points outside a sketch, rebuilt from Edges, sketc
 | two consecutive fit points within the linear resolution | – | `Degenerate` (no parameter interval) |
 | a point twice, open below two, closed below three points | – | `Degenerate` on insertion |
 | curve not regular (cusp) | – | `Degenerate` |
+| curve that all but turns back on itself: it would stand still if its points moved by no more than the resolution at which a sketch counts as solved (`CONSTRAINT_RESOLUTION`), e.g. one that a relation folds onto a line | – | `Degenerate`: its two sides lie a rounding apart, another one after each solve, and it would be a curve at one place and none at the next |
 | spline intersects itself | node at the intersection, the loop an edge from the node back to it | – |
 | spline runs back along itself within the linear resolution, up to one of its ends | – | `OverlapsItself` (in the regions) |
 | `Tangent`, `Perpendicular` with an open spline | by the leg of its end that lies on the other curve ([space-curves.md](space-curves.md), principle 11) | `NotOnEntity` if no end lies on it |
