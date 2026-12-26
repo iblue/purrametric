@@ -253,6 +253,10 @@ const ROUND_PLACES: usize = 4;
 /// them. If it departs further, its section solve is inconclusive or its extension lacks a section, fit the points
 /// displaced on the original radii over the requested region.
 ///
+/// **A scaled round.** The new round is defined in the space of the definition of the base, where its supports and its
+/// edge lie, and placed as the base is. The radii and the distance are those of the world, and each goes into that
+/// space as long as it is there ([`BlendSurface::length_in_definition`]); the new round is measured in the world.
+///
 /// # Returns
 /// The rebuilt round or a fit along the radii, with the deviation measured. Nothing where the offset is the fit of any
 /// surface: a chord, a radius that changes along the edge, a support that is a curve, or a round that runs out at an
@@ -274,7 +278,7 @@ fn offset_round(
     distance: f64,
     region: Box2,
 ) -> Result<Option<SurfaceOffset>, SurfaceOffsetError> {
-    let Some(radius) = blend.section().constant_size() else {
+    let Some(radius) = blend.tube_radius() else {
         return Ok(None);
     };
     // The supports as the solver parametrizes them, the parameters of the contact points of the cross sections.
@@ -318,8 +322,8 @@ fn offset_round(
     }
     // Each support moved so that the ball of the new radius touches it: by the change of the radius, against the side
     // of its normal the centres lie on.
-    let moved =
-        |support: &Surface, side: NormalSide, touched: Box2| offset(support, -side.sign() * (lifted - radius), touched);
+    let change = blend.length_in_definition(lifted - radius);
+    let moved = |support: &Surface, side: NormalSide, touched: Box2| offset(support, -side.sign() * change, touched);
     let new_left = moved(left, *left_side, touched[0])?;
     let new_right = moved(right, *right_side, touched[1])?;
     let seeds = [
@@ -331,7 +335,9 @@ fn offset_round(
     let round = match BlendSurface::new_continued(
         BlendSupport::Surface(new_left.surface, *left_side),
         BlendSupport::Surface(new_right.surface, *right_side),
-        Arc::new(BlendSection::circular(Law::Constant(lifted))),
+        Arc::new(BlendSection::circular(Law::Constant(
+            blend.length_in_definition(lifted),
+        ))),
         blend.edge().clone(),
         (t0, t1),
         BlendStart::Section(t0, seeds),
@@ -343,7 +349,7 @@ fn offset_round(
     };
     let round = Surface::Blend(Arc::new(round))
         .similar(blend.placement())
-        .expect("the placement of a blend surface is a rigid motion, under which every blend surface has an image");
+        .expect("every blend surface has an image under every similarity");
     match whole_over(&round, region) {
         Ok(()) => {}
         Err(SurfaceOffsetError::SurfaceEnds(DomainLimit::NoSection)) => return fit(),
@@ -421,10 +427,11 @@ impl<'a> RadialGrowth<'a> {
 }
 
 /// What the radius `radius` of the balls of the blend surface `blend` (the surface `surface`, with a circle of one
-/// radius for its cross section) grows by where the surface is offset by `distance`, with the cross section at `u` it
-/// is read at: `distance` where the normal of the surface points away from the centres of its balls, −`distance` where
-/// it points towards them. Read at the shoulder point of that cross section: the radius vector there has the length
-/// of the radius, and the normal lies along it.
+/// radius for its cross section; [`BlendSurface::tube_radius`]) grows by in the world where the surface is offset by
+/// `distance`, with the cross section at `u` it is read at, in the space of the definition: `distance` where the normal
+/// of the surface points away from the centres of its balls, −`distance` where it points towards them. Read at the
+/// shoulder point of that cross section: the radius vector there has the length of the radius, and the normal lies
+/// along it.
 ///
 /// # Errors
 /// [`SurfaceOffsetError::SurfaceEnds`] where the surface has no cross section at `u`, or is not regular at its
@@ -471,7 +478,7 @@ pub(crate) fn distance_to_centres(surface: &Surface) -> Option<f64> {
         Surface::Sphere(sphere) => Some(-sphere.frame().sigma() * sphere.radius()),
         Surface::Torus(torus) => Some(-torus.frame().sigma() * torus.minor()),
         Surface::Blend(blend) => {
-            let radius = blend.section().constant_size()?;
+            let radius = blend.tube_radius()?;
             // A parameter at which the surface has a cross section by its definition.
             let at = match blend.definition().start() {
                 BlendStart::Edge(_) => blend.range().0,
@@ -1194,6 +1201,42 @@ mod tests {
             assert!(matches!(found.surface, Surface::Blend(_)), "{}", found.surface);
             assert!(found.deviation <= FIT_ACCURACY, "{}", found.deviation);
             check(&round, &found, distance, region, 2.0 * FIT_ACCURACY);
+        }
+    }
+
+    #[test]
+    fn a_scaled_round_is_offset_as_the_round_of_the_changed_radius() {
+        // The rounds of a straight and of a curved edge, scaled up after a reflection and scaled down: their offset by
+        // a distance is the image of the offset of the round by that distance over the factor, and the centres of
+        // their balls lie the factor times as far.
+        let larger = Transform::from_reflection(Vec3::X, Vec3::X).then(&Transform::from_scale(2.5));
+        for (round, region) in [
+            (box_blend(), Box2::new(Vec2::new(1.0, -0.7), Vec2::new(9.0, 0.7))),
+            (rim_blend(), Box2::new(Vec2::new(0.6, -0.6), Vec2::new(1.9, 0.6))),
+        ] {
+            let centres = distance_to_centres(&round).expect("a round of one radius");
+            for (t, s) in [(larger, 2.5), (Transform::from_scale(0.1), 0.1)] {
+                let scaled = round.similar(&t).expect("the image of a round");
+                // A reflection turns the normal against the image of the old one.
+                let turned = if t.is_mirror() { -s } else { s };
+                let far = distance_to_centres(&scaled).expect("a round of one radius");
+                assert!(
+                    (far - turned * centres).abs() < 1e-9,
+                    "{far} against {centres} times {turned}"
+                );
+                assert!(inverted_by(&scaled, far * 1.1) && !inverted_by(&scaled, far * 0.9));
+                for distance in [0.3, -0.3] {
+                    let own = offset(&round, distance, region).expect("short of the centres of the balls");
+                    let found = offset(&scaled, turned * distance, region).expect("short of the centres of the balls");
+                    assert!(matches!(found.surface, Surface::Blend(_)), "{}", found.surface);
+                    let close = 2.0 * FIT_ACCURACY * s.max(1.0);
+                    check(&scaled, &found, turned * distance, region, close);
+                    for (u, v) in [(1.2, -0.5), (1.5, 0.0), (1.8, 0.6)] {
+                        let d = found.surface.eval(u, v).dist(t.apply_point(own.surface.eval(u, v)));
+                        assert!(d < close, "{d:e} at ({u}, {v})");
+                    }
+                }
+            }
         }
     }
 

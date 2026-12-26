@@ -1,0 +1,12 @@
+description = "The elliptic prism with a round along its rim, scaled ten times and then cut by a cylinder that runs through the round: the scaled round is intersected like any other. The volume is the one of the same part cut before it is scaled."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 15582244.179084474
+area = 404661.04943881644
+centroid = [-15.046223726636534, -0.00000000000437899870850581, 64.17699865372117]

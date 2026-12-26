@@ -1023,6 +1023,32 @@ fn a_vertex_off_its_edges_within_the_local_bound_is_written_with_that_distance_a
 }
 
 #[test]
+fn an_edge_off_its_surface_within_the_local_bound_is_written_with_that_distance_as_its_uncertainty() {
+    // The top of the cube lies 0.8 · MAX_LOCAL_TOL above the four edges that bound it: the kernel keeps that as their
+    // tolerance, which holds all along them. Every surface is written as it is, so the file adds nothing to the gap,
+    // and the margin for what lies between the places of the check, which would take it beyond the bound, has nothing
+    // to widen.
+    let distance = 0.8 * MAX_LOCAL_TOL;
+    let mut spec = cube_with_a_nurbs_top();
+    let top = spec.solids[0].shells[0]
+        .iter_mut()
+        .find(|face| matches!(face.surface, Surface::Nurbs(_)))
+        .expect("the top");
+    top.surface = top
+        .surface
+        .transformed(&Transform::from_translation(Vec3::Z * distance));
+    let mut world = World::new();
+    let solid = world.import_bodies(&spec, import_name).expect("a cube")[0];
+    let (written, _, _) = round_trip(&world, &[solid]);
+    assert_eq!((written.fitted_faces, written.fitted_edges), (0, 0));
+    assert!(
+        (written.uncertainty - distance).abs() < LINEAR_RESOLUTION,
+        "the file states {} for a distance of {distance}",
+        written.uncertainty
+    );
+}
+
+#[test]
 fn the_file_is_deterministic_and_carries_the_header_of_the_caller() {
     let (world, solid) = revolved(&[half_disc(2.0)], 2.0);
     let body = [ExchangeBody {

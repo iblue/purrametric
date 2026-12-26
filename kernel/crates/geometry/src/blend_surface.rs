@@ -1224,7 +1224,9 @@ pub struct BlendData {
 
 /// The surface of a blend that does not fold: see the module. Its definition (what fixes the surface: supports, cross
 /// section, edge, range and start) and its data (the fit and what is derived with it) are two values; the placement
-/// moves both.
+/// maps both into the world. It is a rigid motion or, for the image of a blend that was scaled, a similarity with a
+/// scale s: ball, edge, supports and fit are all of the space of the definition, and s times as large in the world. The
+/// parameters stay those of the definition.
 ///
 /// Invariant: at every u of [t0, t1] there is a cross section touching both supports, the centre on the sides
 /// `centre` of both; the left contact point lies at negative, the right one at positive place on it; the fit covers
@@ -1252,21 +1254,24 @@ type RegionKey = [i64; 4];
 
 /// The values of the surface with its placement that are kept after their first use: over regions of more than one span
 /// of the fit in u ([`BlendSurface::kept`]) its box, the cone of its normals and the bounds of its derivatives; and σ
-/// of the tube distance ([`BlendSurface::tube_side`]), asked for with every value of the distance. A region within one
-/// span is not kept.
+/// of the tube distance ([`BlendSurface::tube_side`]), asked for with every value of the distance, and the bound of
+/// the stretch of the placement ([`BlendSurface::stretch`]), asked for with every bound. A region within one span is
+/// not kept.
 ///
 /// Invariant: every value is the one computed without the cache; an entry never changes. Established by
-/// [`BlendSurface::kept`] and [`BlendSurface::tube_side`], which build a value only from the surface and the region.
+/// [`BlendSurface::kept`], [`BlendSurface::tube_side`] and [`BlendSurface::stretch`], which build a value only from the
+/// surface and the region.
 ///
 /// # Cost
-/// Per region kept its key and value in a map node, about a hundred bytes; three maps and a number per placed surface,
-/// and the memo of the pieces ([`PieceMemo`]).
+/// Per region kept its key and value in a map node, about a hundred bytes; three maps and two numbers per placed
+/// surface, and the memo of the pieces ([`PieceMemo`]).
 #[derive(Default)]
 struct PlacedValues {
     boxes: KeyedCache<RegionKey, Box3>,
     cones: KeyedCache<RegionKey, NormalCone>,
     derivatives: KeyedCache<RegionKey, Option<Vec2>>,
     side: Cache<f64>,
+    stretch: Cache<UpperBound>,
     /// What the searches asked of the surface piece by piece, within one span as well ([`BlendSurface::piece_memo`]).
     pieces: PieceMemo,
 }
@@ -1763,9 +1768,59 @@ impl BlendSurface {
         self.data.beyond.as_ref().map(|beyond| beyond.continuation().clone())
     }
 
-    /// The rigid motion from the space of the definition into the world.
+    /// The similarity from the space of the definition into the world: a rigid motion, or for the image of a scaled
+    /// blend one with a scale. What the surface hands out in the space of its definition (the supports, the edge, the
+    /// sizes of the cross section, its exact cross sections) lies in the world under it; a length is its
+    /// [`Transform::length_factor`] times as long there.
     pub fn placement(&self) -> &Transform {
         &self.placement
+    }
+
+    /// The length in the space of the definition of what is `length` long in the world: a tolerance, an accuracy or a
+    /// distance asked for in the world, for a search that runs in the space of the definition.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BlendSurface, Surface, SurfaceEval};
+    /// use pm_numerics::Transform;
+    ///
+    /// # fn inspect(round: &BlendSurface) {
+    /// // A round twice as large: what is 3 long on it is 1.5 long in the space it was defined in, and back.
+    /// let Some(Surface::Blend(large)) = round.similar(&Transform::from_scale(2.0)) else {
+    ///     unreachable!("a blend surface has an image under every similarity");
+    /// };
+    /// assert_eq!(large.length_in_definition(3.0), 1.5);
+    /// assert_eq!(large.length_in_world(1.5), 3.0);
+    /// # }
+    /// ```
+    pub fn length_in_definition(&self, length: f64) -> f64 {
+        length / self.placement.length_factor()
+    }
+
+    /// The length in the world of what is `length` long in the space of the definition, the inverse of
+    /// [`BlendSurface::length_in_definition`], where an example shows both.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn length_in_world(&self, length: f64) -> f64 {
+        length * self.placement.length_factor()
+    }
+
+    /// A bound s with |placed(d)| ≤ s · |d| for every vector d of the space of the definition: by how much the bound of
+    /// a length there grows in the world at most. The norm of the linear part of the placement, rounded up; kept with
+    /// the placement ([`PlacedValues`]).
+    ///
+    /// # Cost
+    /// On first use that of [`UpperBound::matrix_norm_over`]; then a load.
+    fn stretch(&self) -> UpperBound {
+        *self.placed.stretch.get_or_build(|| {
+            UpperBound::matrix_norm_over(std::array::from_fn(|i| {
+                Range::coordinates_of(self.placement.linear().column(i))
+            }))
+        })
     }
 
     /// Whether u is periodic: the edge is closed and [t0, t1] one period of it.
@@ -1958,9 +2013,10 @@ impl BlendSurface {
 
     /// The area density ([`SurfaceEval::area_density`]) at the place v of the profile, from the centre and the axes
     /// `shaped` of the cross section and their first derivatives by u ([`Self::shaped`] at u of at least the first
-    /// order), in the space of the definition: |S_u × S_v| with the sign of the side of the radius it lies on, the
-    /// normal of the cross section away from the centre of the ball: on a circle the radius vector, on a chord its
-    /// unit normal Y, on a conic (X × Y) × S_v in the plane of the section, which points along Y at the shoulder.
+    /// order), which are in the space of the definition: |S_u × S_v| in the world, the area there times the square of
+    /// the length factor of the placement, with the sign of the side of the radius it lies on, the normal of the cross
+    /// section away from the centre of the ball: on a circle the radius vector, on a chord its unit normal Y, on a
+    /// conic (X × Y) × S_v in the plane of the section, which points along Y at the shoulder.
     fn density_of(&self, shaped: &[SectionShape; 4], v: f64) -> f64 {
         let [p, rate, ..] = shaped;
         let [(a, b), (da, db), ..] = self.profile().values(v, 1);
@@ -1973,13 +2029,14 @@ impl BlendSurface {
             SectionProfile::Conic { .. } => p.x.cross(p.y).cross(along_v),
         };
         let area = along_u.cross(along_v);
+        let size = self.length_in_world(self.length_in_world(area.length()));
         match compare_exact(
             area.dot(radius),
             0.0,
             "the side of the area vector, on which only the sign of a length hangs: a tie is an area vector of no length",
         ) {
-            Ordering::Less => -area.length(),
-            Ordering::Equal | Ordering::Greater => area.length(),
+            Ordering::Less => -size,
+            Ordering::Equal | Ordering::Greater => size,
         }
     }
 
@@ -2323,8 +2380,12 @@ impl BlendSurface {
     }
 
     /// Inverts the fitted section planes over the part of `requested` supplied by the data.
+    ///
+    /// The search runs in the space of the definition, with the resolution and the target of the world as long as they
+    /// are there.
     fn solve_section(&self, p: Vec3, near_u: f64, requested: Range) -> Result<f64, SectionThroughError> {
         let q = self.placement.inverse().apply_point(p);
+        let resolution = self.length_in_definition(LINEAR_RESOLUTION);
         let (reach, limits) = if self.is_closed() {
             (requested.ends(), [None, None])
         } else {
@@ -2358,7 +2419,7 @@ impl BlendSurface {
         };
         let forward = |u: f64| {
             let (_, turned, advance, turn) = plane(u);
-            compare_with_tolerance(turned, advance, LINEAR_RESOLUTION * turn) == Comparison::Less
+            compare_with_tolerance(turned, advance, resolution * turn) == Comparison::Less
         };
         let start = clamp_exact(
             near_u,
@@ -2372,7 +2433,7 @@ impl BlendSurface {
                 // φ″ = M′ · n − (q − M) · n′ in front of the line of turning, as `forward` decides it, the motion of
                 // the plane alone beyond it (see the documentation); the root is the same, only the steps towards it
                 // differ.
-                let slope = match compare_with_tolerance(turned, advance, LINEAR_RESOLUTION * turn) {
+                let slope = match compare_with_tolerance(turned, advance, resolution * turn) {
                     Comparison::Less => advance - turned,
                     Comparison::Within | Comparison::Greater => advance,
                 };
@@ -2381,7 +2442,7 @@ impl BlendSurface {
             [start],
             [reach.0],
             [reach.1],
-            CORRECTOR_TARGET,
+            self.length_in_definition(CORRECTOR_TARGET),
         );
         let error = match solved {
             Ok([u]) if forward(u) => return Ok(u),
@@ -2393,7 +2454,7 @@ impl BlendSurface {
         let ends = [reach.0, reach.1];
         let sides = [0, 1].map(|k| {
             let (g, ..) = plane(ends[k]);
-            classify(if k == 1 { g } else { -g }, LINEAR_RESOLUTION)
+            classify(if k == 1 { g } else { -g }, resolution)
         });
         if let Some(limit) = (0..2).find_map(|k| limits[k].filter(|_| sides[k] == Comparison::Greater)) {
             return Err(SectionThroughError::Ends(limit));
@@ -2411,7 +2472,8 @@ impl BlendSurface {
             .ok_or(SectionThroughError::Solve(error))
     }
 
-    /// Coefficients of the fitted velocity along the normal of the section plane.
+    /// Coefficients of the fitted velocity along the normal of the section plane, in the space of the definition: there
+    /// u is a length along the guide, and the velocity a ratio of lengths, which no scale of the placement changes.
     /// Use them with [`SectionProfile::least_motion`] on each retained part of the section.
     /// Returns none where the plane is undefined.
     ///
@@ -2659,8 +2721,8 @@ impl BlendSurface {
         self.exact_contact_pcurves(side, u0, u1, contact)
     }
 
-    /// The largest distance of the contact points with the support `side` that the chunks of the fit over [u0, u1]
-    /// carry from the exact ones ([`SectionFit`]): the deviation the special case of the contact curves
+    /// The largest distance in the world of the contact points with the support `side` that the chunks of the fit over
+    /// [u0, u1] carry from the exact ones ([`SectionFit`]): the deviation the special case of the contact curves
     /// ([`Self::carried_contact_pcurves`]) starts from.
     ///
     /// One of a group of three with [`Self::carried_contact_pcurves`] and [`Self::exact_contact_pcurves`]:
@@ -2671,13 +2733,13 @@ impl BlendSurface {
     /// # Cost
     /// A pass over the chunks.
     pub fn carried_error(&self, side: SupportSide, u0: f64, u1: f64) -> f64 {
-        largest_exact(
+        self.length_in_world(largest_exact(
             self.chunks_over(u0, u1)
                 .iter()
                 .map(|(c, _)| c.contact_error[side.index()]),
             0.0,
             "stored errors, the largest of which bounds all; a tie changes nothing",
-        )
+        ))
     }
 
     /// The contact curves of [`Self::contact_pcurves_with`] from the contact points the fit of the cross sections
@@ -3134,7 +3196,8 @@ impl BlendSurface {
             let curve = ending_with_its_data(Arc::unwrap_or_clone(curve));
             (PCurve::Nurbs2(Arc::new(curve)), error)
         };
-        Ok((blend_curve, support_curve, e1, e2))
+        // The support is that of the definition, and so is the distance on it.
+        Ok((blend_curve, support_curve, e1, self.length_in_world(e2)))
     }
 
     /// The knots of the fit within [u0, u1], with u0 and u1: the start breaks of fits along the blend and the spans
@@ -3191,13 +3254,13 @@ impl BlendSurface {
         out
     }
 
-    /// The largest error of the fit over [u0, u1].
+    /// The largest error of the fit over [u0, u1], in the world.
     fn fit_error(&self, u0: f64, u1: f64) -> f64 {
-        largest_exact(
+        self.length_in_world(largest_exact(
             self.chunks_over(u0, u1).iter().map(|(c, _)| c.error),
             0.0,
             "stored errors, the largest of which bounds all; a tie changes nothing",
-        )
+        ))
     }
 
     /// The number of longitudinal intervals proving the signed clearance
@@ -3291,11 +3354,7 @@ impl BlendSurface {
         }
         let sign = side.sign();
         let mut buffer = [Range::point(0.0); LEVEL_PATCH_POINTS];
-        let scale = matches!(self.profile(), SectionProfile::Circle).then(|| {
-            UpperBound::matrix_norm_over(std::array::from_fn(|i| {
-                Range::coordinates_of(self.placement.linear().column(i))
-            }))
-        });
+        let scale = matches!(self.profile(), SectionProfile::Circle).then(|| self.stretch());
         // Signed distance is 1-Lipschitz. On a circle it suffices to
         // prove the clearance of the centre plus the largest radius.
         // If that fails the full net still covers the requested arc.
@@ -3682,9 +3741,10 @@ impl BlendSurface {
             }
         }
         // The noise of a coefficient of the product: the errors of the net, each times the other factor with its own
-        // error, and the roundings of the cone itself ([`NET_ROUNDINGS`]), with A and B of the net (the placement keeps
-        // lengths up to the rounding counted there).
+        // error, and the roundings of the cone itself ([`NET_ROUNDINGS`]), with A and B of the net. The placement
+        // stretches both factors, and the noise with each.
         let up = UpperBound::new;
+        let stretch = self.stretch();
         let (along_size, across_size) = (net.along_size, net.across_size);
         let noise = net.rate_rounding * (across_size + net.point_rounding)
             + along_size * net.point_rounding
@@ -3692,21 +3752,21 @@ impl BlendSurface {
         cross_product_cone(
             VectorNet::new((PIECE_DEGREE - 1, ARC_DEGREE), along.as_flattened()),
             VectorNet::new((PIECE_DEGREE, ARC_DEGREE), across.as_flattened()),
-            noise.value(),
+            (stretch * stretch * noise).value(),
         )
     }
 }
 
 /// The roundings of a coefficient of the numerator of the normal over a span and a quarter
-/// ([`BlendSurface::quarter_cone`]) beyond those of the net, in units u = 2⁻⁵³ of A · B, with A the largest sum
-/// |M′| + |X′| + |Y′| of a rate of the net and B the largest sum |X| + |Y| of a point, counted at the formulas: the
-/// placement, a product with an orthogonal matrix, errs by √3 γ₃ of the length of a vector; a coefficient of W · S_u,
-/// w M′ + c X′ + s Y′ with |w|, |c|, |s| ≤ 1, by γ₄ (|M′| + |X′| + |Y′|), and one of W · S_v, c Y − s X, by
-/// γ₂ (|X| + |Y|); a cross product by 2 γ₂ of the product of the lengths; a coefficient of the product
-/// ([`cross_product_cone`]) sums up to fifteen pairs with weights that sum to 1, each weight a ratio of binomials and
-/// a product of two (three roundings) and its product with the pair (one), so γ₁₈ of the largest pair. Together
-/// (√3 γ₃ + γ₄) + (√3 γ₃ + γ₂) + 2 γ₂ + γ₁₈ ≈ 38.4u; rounded up for the second order of the γ and the products of the
-/// errors of both factors with each other. Follows from the formulas of the cone and the degrees.
+/// ([`BlendSurface::quarter_cone`]) beyond those of the net, in units u = 2⁻⁵³ of A · B, with A the largest sum |M′| +
+/// |X′| + |Y′| of a rate of the net and B the largest sum |X| + |Y| of a point, counted at the formulas: the placement,
+/// a product with an orthogonal matrix times its factor, errs by √3 γ₃ of the length of a vector; a coefficient of W ·
+/// S_u, w M′ + c X′ + s Y′ with |w|, |c|, |s| ≤ 1, by γ₄ (|M′| + |X′| + |Y′|), and one of W · S_v, c Y − s X, by γ₂
+/// (|X| + |Y|); a cross product by 2 γ₂ of the product of the lengths; a coefficient of the product
+/// ([`cross_product_cone`]) sums up to fifteen pairs with weights that sum to 1, each weight a ratio of binomials and a
+/// product of two (three roundings) and its product with the pair (one), so γ₁₈ of the largest pair. Together (√3 γ₃ +
+/// γ₄) + (√3 γ₃ + γ₂) + 2 γ₂ + γ₁₈ ≈ 38.4u; rounded up for the second order of the γ and the products of the errors of
+/// both factors with each other. Follows from the formulas of the cone and the degrees.
 const NET_ROUNDINGS: f64 = 48.0;
 
 /// The control net of the fit of the cross section over a span of u.
@@ -3878,9 +3938,9 @@ impl SurfaceEval for BlendSurface {
         self.derivatives(u, v, 1).normal()
     }
 
-    /// |S_u × S_v|, with the sign of its side of the radius of the cross section at (u, v), in the space of the
-    /// definition. S_u × S_v is a smooth length times the normal away from the centre of the ball, which keeps its side
-    /// of the radius and passes smoothly through a fold, while the length vanishes and turns negative there: that
+    /// |S_u × S_v|, with the sign of its side of the radius of the cross section at (u, v), which a mirror in the
+    /// placement keeps. S_u × S_v is a smooth length times the normal away from the centre of the ball, which keeps its
+    /// side of the radius and passes smoothly through a fold, while the length vanishes and turns negative there: that
     /// length is the density. X × Y points against the motion of the ball, which goes forward (the cross section as the
     /// build solves it), so that S_u × S_v points out along the radius where the surface is regular, and the density is
     /// positive there.
@@ -4044,10 +4104,11 @@ impl SurfaceEval for BlendSurface {
     /// v the smaller of that and the closed form of the profile: S_v = a′(v) · X(u) + b′(v) · Y(u), and X, Y over a
     /// span of the fit are convex combinations of its control points (Xₖ, Yₖ) by the Bernstein polynomials, so |S_v| ≤
     /// maxₖ [`SectionPoint::largest_radius`] times the bound of √(a′² + b′²) over the range of v
-    /// ([`SectionProfile::reaches`]), 1 on a circle (S_v = −sin v · X + cos v · Y), and |X| on a chord. The placement
-    /// is a rigid motion and keeps both. The closed form holds for any range of v, also one without width, where the
-    /// patches carry no derivative in v; the patches bound the rational quarter arcs only within a factor of up to
-    /// about two. Over a range of u without width (a cross section) the patches carry no derivative in u: ∞ there.
+    /// ([`SectionProfile::reaches`]), 1 on a circle (S_v = −sin v · X + cos v · Y), and |X| on a chord, stretched by
+    /// the placement ([`BlendSurface::stretch`]). The closed form holds for any range of v, also one without width,
+    /// where the patches carry no derivative in v; the patches bound the rational quarter arcs only within a factor of
+    /// up to about two. Over a range of u without width (a cross section) the patches carry no derivative in u: ∞
+    /// there.
     ///
     /// Kept for a region of several spans ([`PlacedValues`]).
     ///
@@ -4090,7 +4151,7 @@ impl SurfaceEval for BlendSurface {
                 patches.x,
                 smaller_exact(
                     patches.y,
-                    circle,
+                    (self.stretch() * UpperBound::new(circle)).value(),
                     "two bounds of the same speed, both of which hold: the smaller; a tie changes nothing",
                 ),
             ))
@@ -4125,10 +4186,10 @@ impl SurfaceEval for BlendSurface {
     /// derivatives of M, X and Y from the hodographs of the Bézier points of the piece of the fit that holds each span
     /// of `region` in u, as ranges that hold those of its coefficients, the datum ([`Pieces::bezier_ranges`]), derived
     /// over the whole piece and cut to the part on ranges rounded outward ([`derivative_coefficient_ranges`]), whose
-    /// hulls hold them; every bound rounded up ([`UpperBound`]). The placement is rigid and keeps every length. The
-    /// fourth ∞ where `region` holds more than one piece of the fit, at whose joins a third derivative may jump. A range
-    /// of u without width (a cross section) takes the bounds of the span that holds it. Empty where a span lies outside
-    /// the fit.
+    /// hulls hold them; every bound rounded up ([`UpperBound`]), and stretched by the placement
+    /// ([`BlendSurface::stretch`]). The fourth ∞ where `region` holds more than one piece of the fit, at whose joins a
+    /// third derivative may jump. A range of u without width (a cross section) takes the bounds of the span that holds
+    /// it. Empty where a span lies outside the fit.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let [.., third, fourth] = self.partial_bounds_to_fourth(region)?;
         Some(HigherDerivativeBounds {
@@ -4142,9 +4203,10 @@ impl SurfaceEval for BlendSurface {
     /// ([`BlendSurface::shape_bounds`]); the fourth ∞ where `region` holds more than one piece of the fit.
     fn partial_bounds_to_fourth(&self, region: Box2) -> Option<[[UpperBound; 5]; 4]> {
         let ([centre, axes], reach, joined) = self.shape_bounds(region)?;
+        let stretch = self.stretch();
         let partial = |i: usize, j: usize| {
             let along = reach[j] * axes[i];
-            if j == 0 { along + centre[i] } else { along }
+            stretch * if j == 0 { along + centre[i] } else { along }
         };
         let mut partials: [[UpperBound; 5]; 4] = std::array::from_fn(|m| {
             std::array::from_fn(|i| {
@@ -4243,23 +4305,21 @@ impl SurfaceEval for BlendSurface {
     }
 
     /// u the parameter of the edge of the definition, v the place on the profile (the angle of the circle, the place on
-    /// the chord or the conic): neither changes when the placement does.
+    /// the chord or the conic): neither changes when the placement does, whose scale stretches the edge under its
+    /// parameter.
     fn parameters_are_lengths(&self) -> [bool; 2] {
         [false, false]
     }
 
-    /// Under a rigid motion the same definition and fit, the placement followed by `t`. Empty under a scaling: the
-    /// definition and the fit stay in the space of the definition, and what the surface measures there in the world
-    /// (the radius of its tube, distances of the search for the nearest point, bounds of its derivatives) is taken as a
-    /// length of the world, which a placement with a scale would make wrong by its factor.
+    /// The same definition and fit, the placement followed by `t`: ball, edge, supports and fit are mapped as one, so
+    /// the image is the blend of their images, its fit as far off the exact cross sections as the length factor of `t`
+    /// makes of the deviation here.
     fn similar(&self, t: &Transform) -> Option<Surface> {
-        t.is_rigid().then(|| {
-            Surface::Blend(Arc::new(BlendSurface {
-                placement: self.placement.then(t),
-                placed: Arc::new(PlacedValues::default()),
-                ..self.clone()
-            }))
-        })
+        Some(Surface::Blend(Arc::new(BlendSurface {
+            placement: self.placement.then(t),
+            placed: Arc::new(PlacedValues::default()),
+            ..self.clone()
+        })))
     }
 }
 
@@ -5323,7 +5383,7 @@ mod tests {
         let round = fixtures::closed_rim();
         let (mantle, top, _) = fixtures::rim_parts();
         let whole = Box2::new(Vec2::new(-TAU / 2.0, -PI), Vec2::new(TAU / 2.0, PI));
-        for placement in [Transform::IDENTITY, motion()] {
+        for placement in [Transform::IDENTITY, motion(), motion().then(&scaling())] {
             let Surface::Blend(fit) = round.similar(&placement).unwrap() else {
                 unreachable!()
             };
@@ -5350,14 +5410,156 @@ mod tests {
         }
     }
 
+    /// The image of `blend` under `t`.
+    fn image(blend: &BlendSurface, t: &Transform) -> BlendSurface {
+        let Some(Surface::Blend(image)) = blend.similar(t) else {
+            panic!("every blend surface has an image under a similarity")
+        };
+        Arc::unwrap_or_clone(image)
+    }
+
+    /// Whether `a` is `b` up to a rounding relative to it.
+    fn as_long(a: f64, b: f64) -> bool {
+        (a - b).abs() <= 1e-9 * (1.0 + b.abs())
+    }
+
+    /// The similarities of the tests of scaled blends, with their length factors: a scaling after a motion, one that
+    /// shrinks, and one after a reflection.
+    fn scalings() -> [(Transform, f64); 3] {
+        [
+            (motion().then(&scaling()), 2.5),
+            (Transform::from_scale(0.1), 0.1),
+            (reflection().then(&scaling()), 2.5),
+        ]
+    }
+
     #[test]
-    fn a_blend_has_its_image_under_a_rigid_motion_and_none_under_a_scaling() {
-        let round = crate::test_support::blend_fixtures::box_round();
-        let motion = crate::test_support::motion();
-        let image = round.similar(&motion).expect("a rigid motion moves the placement");
-        let (u, v) = (3.0, 0.4);
-        assert!(image.eval(u, v).dist(motion.apply_point(round.eval(u, v))) < 1e-9);
-        assert_eq!(round.parameter_factors(&motion), Vec2::new(1.0, 1.0));
-        assert_eq!(round.similar(&motion.then(&crate::test_support::scaling())), None);
+    fn a_blend_has_its_image_under_every_similarity_in_its_own_parameters() {
+        for blend in [fixtures::box_round(), fixtures::growing(), fixtures::closed_rim()] {
+            check_surface_transform(&blend, &motion(), 0.3, 0.4);
+            for (t, s) in scalings() {
+                assert_eq!(blend.parameter_factors(&t), Vec2::new(1.0, 1.0));
+                let scaled = image(&blend, &t);
+                assert_eq!(scaled.definition(), blend.definition());
+                let (t0, t1) = blend.range();
+                let region = Box2::new(Vec2::new(t0, -1.0), Vec2::new(t1, 1.5));
+                check_surface_bounds(&scaled, region);
+                check_surface_derivatives(&scaled, t0 + 0.4 * (t1 - t0), 0.7);
+                check_partial_bounds(&scaled, region);
+                let u = t0 + 0.6 * (t1 - t0);
+                let density = scaled.area_density(u, 0.2);
+                assert!(as_long(density, s * s * blend.area_density(u, 0.2)), "{density}");
+                let across = scaled.derivatives(u, 0.2, 1);
+                let area = across.at(1, 0).cross(across.at(0, 1)).length();
+                assert!(as_long(density.abs(), area), "the density is the area in the world");
+            }
+        }
+    }
+
+    #[test]
+    fn a_scaled_blend_is_as_long_as_its_blend_times_the_factor() {
+        for blend in [fixtures::rim_round(), fixtures::growing(), fixtures::closed_rim()] {
+            let (t0, t1) = blend.range();
+            for (t, s) in scalings() {
+                let scaled = image(&blend, &t);
+                assert!(as_long(
+                    scaled.centre_length(t0, t1).unwrap(),
+                    s * blend.centre_length(t0, t1).unwrap()
+                ));
+                assert!(as_long(
+                    scaled.turn_rate_bound(t0, t1),
+                    s * blend.turn_rate_bound(t0, t1)
+                ));
+                let (a, b) = (scaled.acceleration_bounds(t0, t1), blend.acceleration_bounds(t0, t1));
+                assert!(as_long(a.0, s * b.0) && as_long(a.1, s * b.1));
+                assert_eq!(scaled.fit_error(t0, t1), s * blend.fit_error(t0, t1));
+                for side in [SupportSide::Left, SupportSide::Right] {
+                    assert_eq!(
+                        scaled.carried_error(side, t0, t1),
+                        s * blend.carried_error(side, t0, t1)
+                    );
+                }
+                let region = Box2::new(Vec2::new(t0, -1.0), Vec2::new(t1, 1.5));
+                let (a, b) = (
+                    scaled.derivative_bounds(region).unwrap(),
+                    blend.derivative_bounds(region).unwrap(),
+                );
+                assert!(as_long(a.x, s * b.x) && as_long(a.y, s * b.y), "{a:?} against {b:?}");
+                let c = blend.local_circle(0.5 * (t0 + t1));
+                // A length per length along the edge, which no scale changes.
+                assert_eq!(
+                    scaled.section_motion(0.5 * (t0 + t1), c.x, c.y),
+                    blend.section_motion(0.5 * (t0 + t1), c.x, c.y)
+                );
+                assert_eq!(scaled.length_in_world(2.0), 2.0 * s);
+                assert!(as_long(scaled.length_in_definition(2.0 * s), 2.0));
+            }
+        }
+    }
+
+    #[test]
+    fn a_scaled_blend_finds_the_places_of_its_blend() {
+        for blend in [fixtures::rim_round(), fixtures::growing(), fixtures::closed_rim()] {
+            let (t0, t1) = blend.range();
+            let region = Box2::new(Vec2::new(t0, -1.0), Vec2::new(t1, 1.5));
+            let us = Range::new(t0, t1);
+            for (t, s) in scalings() {
+                let scaled = image(&blend, &t);
+                for (k, off) in [(1, 0.0), (2, 0.3), (3, -0.2), (4, 0.05)] {
+                    let u = t0 + (t1 - t0) * k as f64 / 5.0;
+                    let p = blend.eval(u, 0.25) + blend.normal(u, 0.25) * off;
+                    let q = t.apply_point(p);
+                    let ((at, d), (own, own_d)) = (scaled.nearest(q, region, 1e-9), blend.nearest(p, region, 1e-9));
+                    assert!(
+                        (at - own).length() < 1e-7 && as_long(d, s * own_d),
+                        "{at:?} against {own:?}"
+                    );
+                    // A distance to decide against is one of the world.
+                    assert!(scaled.within(q, region, d + 1e-6, 1e-9));
+                    assert!(off == 0.0 || !scaled.within(q, region, d - 1e-6, 1e-9));
+                    let through = scaled.section_through(q, u).unwrap();
+                    assert!((through - blend.section_through(p, u).unwrap()).abs() < 1e-7);
+                    let ((foot, d), (own, own_d)) = (scaled.spine_foot(q, us, 1e-9), blend.spine_foot(p, us, 1e-9));
+                    assert!((foot - own).abs() < 1e-6 && as_long(d, s * own_d));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_scaled_round_has_the_tube_of_its_round_times_the_factor() {
+        for blend in [fixtures::box_round(), fixtures::rim_round(), fixtures::closed_rim()] {
+            let (t0, t1) = blend.range();
+            let us = Range::new(t0, t1);
+            let middle = 0.5 * (t0 + t1);
+            for (t, s) in scalings() {
+                let scaled = image(&blend, &t);
+                let radius = scaled.tube_radius().unwrap();
+                assert!(as_long(radius, s * blend.tube_radius().unwrap()));
+                assert!((scaled.circle(middle).x.length() - radius).abs() < s * 1e-6);
+                let p = blend.eval(middle, 0.3) + blend.normal(middle, 0.3) * 0.2;
+                let q = t.apply_point(p);
+                let ((d, gradient), (own, own_gradient)) = (scaled.tube_distance(q, us), blend.tube_distance(p, us));
+                // A reflection turns the normal of the image against the image of the normal, and σ with it.
+                let sense = if t.is_mirror() { -1.0 } else { 1.0 };
+                assert!(as_long(d, sense * s * own), "{d} against {own}");
+                assert!((gradient - t.apply_direction(own_gradient) * sense).length() < 1e-9);
+                assert!((gradient.length() - 1.0).abs() < 1e-12);
+                let around = Box3::from_point(q).expanded(0.01 * s);
+                assert!(scaled.tube_gradient_cone(&around, us).contains(gradient));
+                let region = Box2::new(Vec2::new(t0, -1.0), Vec2::new(t1, 1.0));
+                assert_eq!(
+                    scaled.on_its_tube(region, &scaled.bounding_box(region), crate::TUBE_PROOF_HALVINGS),
+                    blend.on_its_tube(region, &blend.bounding_box(region), crate::TUBE_PROOF_HALVINGS),
+                );
+                assert!(scaled.rolls_same_ball(&scaled.clone()) && !scaled.rolls_same_ball(&blend));
+                // The curve of the centres keeps the parameter of the surface, which on a scaled line is no length.
+                let spine = scaled.spine().unwrap();
+                for k in 0..=6 {
+                    let u = t0 + (t1 - t0) * k as f64 / 6.0;
+                    assert!(spine.eval(u).dist(scaled.circle(u).centre) < 1e-9, "at {u}");
+                }
+            }
+        }
     }
 }

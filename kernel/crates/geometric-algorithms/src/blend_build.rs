@@ -38,8 +38,8 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BlendBuild, BlendCourse, BlendData, BlendDefinition, BlendSection, BlendStart, BlendSupport, BlendSurface,
-    BlendSurfaceError, ContactPoint, Continuation, CrossSection, Curve, DomainLimit, Law, PCurve, SectionRejection,
-    SectionSolution, SupportSide,
+    BlendSurfaceError, ContactPoint, Continuation, CrossSection, Curve, CurveEval, DomainLimit, Law, PCurve,
+    SectionRejection, SectionSolution, SupportSide, SurfaceEval,
 };
 use pm_numerics::{
     Comparison, Placement, Range, SolveError, Vec2, Vec3, compare_exact, compare_parameters, same_parameter,
@@ -724,7 +724,9 @@ pub trait GeometricAlgorithmsBlendSurface {
     fn exact(&self, u: f64, v: f64) -> Result<Vec3, BlendSurfaceError>;
 
     /// The contact point with a support at u: in space (with the placement), on the support as its caller gave it
-    /// ([`pm_geometry::BlendDefinition::given_place`]) and on the blend.
+    /// ([`pm_geometry::BlendDefinition::given_place`]) and on the blend. On the support in the parameters of its image
+    /// under the placement ([`pm_geometry::SurfaceEval::similar`]), which lies in the world beside the blend: those of
+    /// the support itself, times its factors under a placement with a scale.
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] if there is no cross section at u.
@@ -778,7 +780,8 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// [`Self::contact`] where the fit of the cross sections does not carry them accurately enough. On the support as
     /// its caller gave it ([`BlendSurface::support`]): where the solver parametrizes it in a frame of its own
     /// ([`pm_geometry::BlendDefinition::reframes`]), the curve on the support of the solver taken into the parameter
-    /// plane of the given one, the one place where a curve goes back from the solver's frame, its deviation added.
+    /// plane of the given one, the one place where a curve goes back from the solver's frame, its deviation added. In
+    /// the parameters of the image of that support under the placement, as the place of [`Self::contact`].
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] where a cross section is missing or a fit does not converge.
@@ -1061,10 +1064,16 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
 
     fn contact(&self, u: f64, side: SupportSide) -> Result<ContactPoint, BlendSurfaceError> {
         let point = solver_contact(self, u, side)?;
-        Ok(ContactPoint {
-            uv: self.definition().given_place(side.index(), point.uv),
-            ..point
-        })
+        let place = self.definition().given_place(side.index(), point.uv);
+        let uv = match self.support(side) {
+            BlendSupport::Surface(surface, _) => {
+                let factors = surface.parameter_factors(self.placement());
+                Vec2::new(place.x * factors.x, place.y * factors.y)
+            }
+            // On a curve the place is its parameter.
+            BlendSupport::Curve(on) => Vec2::new(place.x * on.curve().parameter_factor(self.placement()), place.y),
+        };
+        Ok(ContactPoint { uv, ..point })
     }
 
     fn exposed_section(&self, plane: &pm_geometry::Plane, arc: Range, u: f64, other: f64) -> Option<ExposedSection> {
@@ -1087,6 +1096,11 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         let (on_blend, on_support, deviation) =
             self.contact_pcurves_with(side, u0, u1, |u| solver_contact(self, u, side))?;
         let (given, fit) = frames::given_curve(self.definition(), side, on_support, (u0, u1))?;
-        Ok((on_blend, given, deviation + fit))
+        let factors = self.support(side).surface().parameter_factors(self.placement());
+        let placed = given.mapped(1.0, factors).expect(
+            "a contact curve on a support is a NURBS curve, which follows every factor, and on a sphere, where it may \
+             be another, both parameters are angles, whose factors are 1",
+        );
+        Ok((on_blend, placed, deviation + self.length_in_world(fit)))
     }
 }

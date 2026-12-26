@@ -259,7 +259,10 @@ pub(crate) fn related(a: &Surface, b: &Surface, region: &SearchRegion, hints: &H
             let BlendSupport::Surface(support, _) = blend.support(side) else {
                 continue;
             };
-            let placed = placed_support(blend, support);
+            let Some(placed) = placed_support(blend, support) else {
+                all = false;
+                continue;
+            };
             let same_value = placed == *y;
             if !same_value && placed.coincidence(y, tol, || region.space.diagonal()) != Coincidence::Same {
                 continue;
@@ -301,15 +304,16 @@ pub(crate) fn related(a: &Surface, b: &Surface, region: &SearchRegion, hints: &H
 }
 
 /// The support surface `support` of `blend` placed like the blend: the same value where the placement is the identity.
-fn placed_support(blend: &BlendSurface, support: &Surface) -> Surface {
+/// Empty where a placement with a scale leaves the support no image ([`SurfaceEval::similar`]).
+fn placed_support(blend: &BlendSurface, support: &Surface) -> Option<Surface> {
     if equal_exact(
         blend.placement(),
         &Transform::IDENTITY,
         "a placement as built: the identity exactly where none moved the blend",
     ) {
-        support.clone()
+        Some(support.clone())
     } else {
-        support.transformed(blend.placement())
+        support.similar(blend.placement())
     }
 }
 
@@ -1438,7 +1442,7 @@ mod tests {
         BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Frame, Law, Line,
         NormalSide, PCurve, PCurveEval, Plane, Surface, SurfaceEval, Torus,
     };
-    use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+    use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3};
 
     use super::{Related, pieces_in};
     use crate::surface_test_support::{box_blend, box_top, frame, plane, rim_blend};
@@ -1554,6 +1558,31 @@ mod tests {
         assert!(swapped.complete && swapped.branches.len() == 1);
         let s = &swapped.branches[0];
         assert!((s.pcurve_a.eval(5.0) - branch.pcurve_b.eval(5.0)).length() < 1e-12);
+    }
+
+    #[test]
+    fn a_scaled_round_touches_the_image_of_its_plane_support_along_its_contact_curve_alone() {
+        for s in [0.1, 2.5] {
+            let t = Transform::from_scale(s);
+            let image = |surface: &Surface| surface.similar(&t).expect("an image under a similarity");
+            let (round, top) = (image(&box_blend()), image(&box_top()));
+            // The parameters of the round stay, those of the plane are lengths.
+            let base = box_region();
+            let region = SearchRegion {
+                uv_a: base.uv_a,
+                uv_b: Box2::new(base.uv_b.min * s, base.uv_b.max * s),
+                space: base.space.transformed(&t),
+            };
+            let r = related(&round, &top, &region, &[], TOL);
+            assert!(r.complete && r.branches.len() == 1, "{s}: {r:?}");
+            let branch = &r.branches[0];
+            assert_eq!(branch.contact, Contact::Tangential);
+            for u in [1.0, 5.0, 9.0] {
+                let p = branch.curve.eval(u);
+                assert!(p.dist(Vec3::new(u, 2.0, 10.0) * s) < 1e-5, "{p:?}");
+            }
+            same_as_the_search(&round, &top, &region, &r.branches);
+        }
     }
 
     #[test]
