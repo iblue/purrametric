@@ -1,0 +1,17 @@
+description = "A prism 10 high whose upper side falls off by 30 degrees over a slope 1 wide and on over a round of radius 5 down to the vertical. The Edge above the slope, chamfered 0.5 on the upper side at 35 degrees to it. The slope turns by less than that, so its plane never meets the chord, but the round behind it does: the shape exists, and no band is found that goes on over the smooth Edge between them. Not too big."
+# The Body is that before the chamfer: 10 times 262.705995, the area of the profile.
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.UnresolvedSection"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 2627.05994793742
+area = 1173.1308509959365
+centroid = [-3.417724235225801, -10.15609823366736, 5.0]
