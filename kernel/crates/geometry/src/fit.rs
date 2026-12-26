@@ -172,6 +172,11 @@ impl<P: FitPoint> Affine<P> {
     }
 }
 
+/// How many times as wide as a span the one beside it must be for its error to count as spilling over
+/// ([`Place::halved_where_missing`]). Halving makes neighbours alike, twice or four times as wide; three lies between
+/// the last two, so a refinement that narrows towards a steep place by one halving per span is not held up.
+const SPILL_RATIO: f64 = 3.0;
+
 /// A place in the range of a fit: the fraction `fraction` of the way through the interval `interval` between two of
 /// the breaks the fit started with. Every fraction is dyadic (halving and the places of the samples divide by powers
 /// of two), so the same place has the same parameter, however often its span was halved: an exact point
@@ -274,6 +279,72 @@ impl Place {
         }
         out.push(spans[spans.len() - 1]);
         out
+    }
+
+    /// The places with the spans that miss the accuracy halved, the wide ones first: a span waits while one beside it
+    /// that is more than [`SPILL_RATIO`] times as wide misses as well ([`Place::halved`]).
+    ///
+    /// The least squares lay a spline over all spans together, so the error of a coarse span spills into the narrow one
+    /// beside it. Halving that one lowers nothing there, and its halves are narrower still, down to spans in which the
+    /// second derivative of the spline is the rounding of its points. Once the wide span meets the accuracy, what the
+    /// narrow one misses is its own.
+    ///
+    /// The widest of the spans that miss never waits, so every call halves one as long as one misses.
+    ///
+    /// # Parameters
+    /// - `spans`: the places that bound the spans, over the `breaks` the fit started with.
+    /// - `closed`: the last span lies beside the first.
+    /// - `misses`: whether a span misses the accuracy, asked once per span, in order.
+    ///
+    /// # Preconditions
+    /// `spans` is not empty.
+    ///
+    /// # Cost
+    /// O(spans), three allocations.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Place;
+    ///
+    /// // A span of 1 beside one of a thousandth. Both miss: only the wide one is halved.
+    /// let breaks = [0.0, 1.0, 1.001];
+    /// let spans: Vec<Place> = (0..3).map(Place::start).collect();
+    /// let next = Place::halved_where_missing(&spans, &breaks, false, |_| true);
+    /// assert_eq!(next.iter().map(|p| p.t(&breaks)).collect::<Vec<_>>(), [0.0, 0.5, 1.0, 1.001]);
+    /// // The wide one meets the accuracy: the narrow one is halved.
+    /// assert_eq!(Place::halved_where_missing(&spans, &breaks, false, |span| span == 1).len(), 4);
+    /// ```
+    pub fn halved_where_missing(
+        spans: &[Place],
+        breaks: &[f64],
+        closed: bool,
+        misses: impl FnMut(usize) -> bool,
+    ) -> Vec<Place> {
+        let widths: Vec<f64> = spans.windows(2).map(|w| w[1].t(breaks) - w[0].t(breaks)).collect();
+        let misses: Vec<bool> = (0..widths.len()).map(misses).collect();
+        let last = widths.len().saturating_sub(1);
+        let spills = |from: usize, into: usize| {
+            misses[from]
+                && compare_exact(
+                    widths[from],
+                    SPILL_RATIO * widths[into],
+                    "the widths of two spans of one refinement; the ratio lies between two that halving makes, so that \
+                     rounding decides nothing",
+                ) == Ordering::Greater
+        };
+        Place::halved(spans, |span| {
+            let before = if span > 0 {
+                Some(span - 1)
+            } else {
+                closed.then_some(last)
+            };
+            let after = if span < last {
+                Some(span + 1)
+            } else {
+                closed.then_some(0)
+            };
+            misses[span] && !before.into_iter().chain(after).any(|beside| spills(beside, span))
+        })
     }
 
     /// The interval and the bits of the fraction: the same place has the same key, and as the fraction is not
@@ -903,7 +974,8 @@ fn refine<P: FitPoint>(
                 }
             }
             irregular = 0;
-            spans = Place::halved(&spans, |span| !meets(errors[span]));
+            let closed = matches!(layout, Layout::Periodic(_));
+            spans = Place::halved_where_missing(&spans, &breaks, closed, |span| !meets(errors[span]));
         }
     })
 }
@@ -1535,8 +1607,8 @@ impl NurbsSurface {
                     Err(NurbsError::Singular(_)) => {
                         if along_u.iter().chain(&along_v).any(|&e| misses(e)) {
                             irregular = 0;
-                            us = Place::halved(&us, |i| misses(along_u[i]));
-                            vs = Place::halved(&vs, |j| misses(along_v[j]));
+                            us = Place::halved_where_missing(&us, &u_breaks, closed[0], |i| misses(along_u[i]));
+                            vs = Place::halved_where_missing(&vs, &v_breaks, closed[1], |j| misses(along_v[j]));
                         } else if irregular < FIT_IRREGULAR_HALVINGS {
                             irregular += 1;
                             us = Place::halved(&us, |_| true);
@@ -1605,8 +1677,8 @@ impl NurbsSurface {
                     return Ok((surface, error));
                 }
                 known = grid;
-                us = Place::halved(&us, |i| split_u[i]);
-                vs = Place::halved(&vs, |j| split_v[j]);
+                us = Place::halved_where_missing(&us, &u_breaks, closed[0], |i| split_u[i]);
+                vs = Place::halved_where_missing(&vs, &v_breaks, closed[1], |j| split_v[j]);
             }
         })
     }
@@ -2380,6 +2452,40 @@ mod tests {
         assert_eq!(b.middle(Place::start(2)).t(&breaks), 2.0);
         assert_eq!(Place::halved(&[a, b], |_| true), vec![a, m, b]);
         assert_eq!(Place::halved(&[a, b], |_| false), vec![a, b]);
+    }
+
+    #[test]
+    fn a_narrow_span_waits_for_the_wide_ones_beside_it_that_miss() {
+        let widths = |breaks: &[f64], closed: bool, misses: &[bool]| {
+            let spans: Vec<Place> = (0..breaks.len()).map(Place::start).collect();
+            let next = Place::halved_where_missing(&spans, breaks, closed, |span| misses[span]);
+            next.windows(2)
+                .map(|w| w[1].t(breaks) - w[0].t(breaks))
+                .collect::<Vec<_>>()
+        };
+        // Beside a span four times as wide it waits, on either side, unless that one meets the accuracy.
+        assert_eq!(widths(&[0.0, 4.0, 5.0], false, &[true, true]), [2.0, 2.0, 1.0]);
+        assert_eq!(widths(&[0.0, 1.0, 5.0], false, &[true, true]), [1.0, 2.0, 2.0]);
+        assert_eq!(widths(&[0.0, 4.0, 5.0], false, &[false, true]), [4.0, 0.5, 0.5]);
+        // Beside one twice as wide it does not wait.
+        assert_eq!(widths(&[0.0, 2.0, 3.0], false, &[true, true]), [1.0, 1.0, 0.5, 0.5]);
+        // One that waits does not hold up a narrower one beside it for good: the widest is always halved.
+        assert_eq!(
+            widths(&[0.0, 16.0, 20.0, 21.0], false, &[true; 3]),
+            [8.0, 8.0, 4.0, 1.0]
+        );
+        // The first and the last span lie side by side in a closed direction only.
+        assert_eq!(
+            widths(&[0.0, 1.0, 2.0, 6.0], true, &[true, false, true]),
+            [1.0, 1.0, 2.0, 2.0]
+        );
+        assert_eq!(
+            widths(&[0.0, 1.0, 2.0, 6.0], false, &[true, false, true]),
+            [0.5, 0.5, 1.0, 2.0, 2.0]
+        );
+        // No span misses, and a single one that does.
+        assert_eq!(widths(&[0.0, 1.0], true, &[false]), [1.0]);
+        assert_eq!(widths(&[0.0, 1.0], true, &[true]), [0.5, 0.5]);
     }
 
     /// A span merged across breaks is halved at the break halfway between its first and last break inside, so that
