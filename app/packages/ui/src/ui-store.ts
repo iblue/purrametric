@@ -246,6 +246,11 @@ export interface UiState {
    * what OK and Cancel on the page of a tool do. None outside a sketch.
    */
   readonly sketchKey: ((key: 'enter' | 'escape') => void) | null;
+  /**
+   * Takes back the last click the active tool of the open sketch holds and has sent nothing for, e.g. a point of a
+   * spline that is still drawn: what an undo does then. None while the tool holds no such click, and outside a sketch.
+   */
+  readonly sketchBack: (() => void) | null;
   /** Why the kernel refused what the active tool of the sketcher would do, whose preview is not shown then, or none. */
   readonly sketchRefused: Revived<RequestError> | null;
   /** Whether the drawing tools create construction geometry. */
@@ -689,6 +694,7 @@ export function createUiStore(
     sketchTool: 'select',
     sketchTurn: null,
     sketchKey: null,
+    sketchBack: null,
     sketchRefused: null,
     construction: false,
     textDraft: { font: DEFAULT_TEXT_FONT, height: DEFAULT_TEXT_HEIGHT },

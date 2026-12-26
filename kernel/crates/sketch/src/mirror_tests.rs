@@ -10,13 +10,15 @@ use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Vec3, sin_cos, sqrt}
 
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::edit::{SketchEdit, SketchRef};
-use crate::entity::{EllipseEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity, LineEntity};
+use crate::entity::{
+    ControlPointSplineEntity, EllipseEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity, LineEntity,
+};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 use crate::test_support::{
-    Nowhere, SOLVED, arc, circle, empty, entities, entity, fix, ground, line, model, named, of_every_kind, point,
-    projected, sample_text, sketch_name, with_model,
+    Nowhere, SOLVED, arc, circle, constrain, empty, entities, entity, fix, ground, line, model, named, of_every_kind,
+    point, projected, sample_text, sketch_name, with_model,
 };
 use crate::text::TextEntity;
 
@@ -186,6 +188,97 @@ fn a_spline_selected_with_its_legs_has_each_leg_of_its_image_once() {
     assert_eq!(entities(&after, &names).len(), 6);
     let (_, alone, _) = mirrored(&s, &[spline], line);
     assert_eq!(after.entities().count(), alone.entities().count());
+}
+
+/// A cubic that ends at the origin along x with a leg of `leg`, bends away from the axis there by the control point
+/// `beside` off the leg, and runs on with the same curvature in a second cubic: the sketch, the first cubic and its
+/// legs, the last one, which is the axis, in front.
+fn ends_along_the_axis(leg: f64, beside: f64) -> (Sketch, EntityId, Vec<EntityId>) {
+    let mut s = empty();
+    let end = point(&mut s, 0.0, 0.0);
+    let [first, second] = [-1.0, 1.0].map(|side: f64| {
+        let far = [(side * 30.0, 20.0), (side * 8.0, beside), (side * leg, 0.0)];
+        let mut points: Vec<SketchPointId> = far.iter().map(|&(x, y)| point(&mut s, x, y)).collect();
+        points.push(end);
+        let geometry = EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points,
+            degree: 3,
+            closed: false,
+            knots: None,
+        });
+        let spline = entity(&mut s, geometry);
+        s.add_legs(spline);
+        spline
+    });
+    constrain(
+        &mut s,
+        Constraint::Geometric(G::CurvatureContinuous {
+            curve_a: first,
+            curve_b: second,
+        }),
+    );
+    let mut legs = s.legs_of(first);
+    legs.reverse();
+    (s, first, legs)
+}
+
+#[test]
+fn a_control_point_close_to_the_axis_is_not_pulled_onto_it() {
+    /// Between what a relation holds and the linear resolution, in mm: an end this far off the axis is its own image.
+    const BESIDE: f64 = 6e-6;
+    const { assert!(BESIDE > CONSTRAINT_RESOLUTION && BESIDE < LINEAR_RESOLUTION) };
+    let (s, spline, legs) = ends_along_the_axis(0.05, BESIDE);
+    let control = s.entity(spline).geometry.points()[1];
+    for sources in [vec![spline], [vec![spline], legs.clone()].concat(), vec![legs[1]]] {
+        let (before, after, names) = mirrored(&s, &sources, legs[0]);
+        for (id, p) in before.points() {
+            assert!(
+                p.position.dist(after.point(id).position) < LINEAR_RESOLUTION,
+                "{}",
+                p.name.to_text()
+            );
+        }
+        let ties = relations(&after, &names);
+        let tied = |c: &Constraint<SketchPointId, EntityId>| matches!(c, Constraint::Geometric(G::Symmetric { a, b, .. }) if *a == control && *b != control);
+        assert_eq!(
+            ties.iter().filter(|c| tied(c)).count(),
+            1,
+            "an image of its own: {ties:?}"
+        );
+    }
+}
+
+#[test]
+fn a_spline_mirrored_at_an_inner_leg_of_its_own_stays_as_it_is() {
+    let (mut s, spline, legs) = ends_along_the_axis(0.05, 0.0);
+    // The end lies 5e-6 beside the line of the leg before the last one, which is 0.05 long.
+    let points = s.entity(spline).geometry.points();
+    s.set_position(points[1], Vec3::new(-0.1, 1e-5, 0.0));
+    s.set_position(points[2], Vec3::new(-0.05, 7.5e-6, 0.0));
+    let (before, after, _) = mirrored(&s, &[spline], legs[1]);
+    for (id, p) in before.points() {
+        let moved = p.position.dist(after.point(id).position);
+        assert!(moved < LINEAR_RESOLUTION, "{} by {moved}", p.name.to_text());
+    }
+}
+
+#[test]
+fn a_control_point_on_the_axis_is_its_own_image_and_one_that_ends_a_line_within_the_linear_resolution() {
+    let on_axis = |s: &Sketch, names: &[Name], point: SketchPointId| {
+        let held = |c: &Constraint<SketchPointId, EntityId>| matches!(c, Constraint::Geometric(G::PointOnCurve { point: p, .. }) if *p == point);
+        relations(s, names).iter().filter(|c| held(c)).count()
+    };
+    let (s, spline, legs) = ends_along_the_axis(5.0, 0.0);
+    let control = s.entity(spline).geometry.points()[1];
+    let (_, after, names) = mirrored(&s, &[spline], legs[0]);
+    assert_eq!(on_axis(&after, &names, control), 1);
+
+    let (mut s, spline, legs) = ends_along_the_axis(5.0, 6e-6);
+    let control = s.entity(spline).geometry.points()[1];
+    let far = point(&mut s, -10.0, 30.0);
+    let wall = line(&mut s, control, far);
+    let (_, after, names) = mirrored(&s, &[spline, wall], legs[0]);
+    assert_eq!(on_axis(&after, &names, control), 1, "the line and its image meet there");
 }
 
 /// Half of a contour right of the axis x = 0 with both ends on it: (0, −10), (20, −10), (12, 15), (0, 15).

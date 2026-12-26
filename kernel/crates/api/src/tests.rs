@@ -42,6 +42,7 @@ mod evaluate;
 mod extrude_curves;
 mod held_references;
 mod import_codes;
+mod in_context_sketch;
 mod shared_stretches;
 mod sketch_conic;
 mod sketch_history;
@@ -2207,6 +2208,7 @@ fn a_sketch_error_leaves_the_sketch_as_it_was() {
     let (dragged, _) = sketch(ui.send(RequestBody::DragSketch {
         point,
         target: [-1.0, -1.0, 0.0],
+        sight: None,
     }));
     assert!(dragged.regions.is_empty());
     assert!(
@@ -2594,6 +2596,7 @@ fn an_entity_is_dragged_from_where_it_was_grabbed_and_the_end_is_one_step() {
             entity: line,
             grab: [10.0, 0.0, 0.0],
             target,
+            sight: None,
         }));
     }
     let (ended, _) = sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
@@ -2601,6 +2604,113 @@ fn an_entity_is_dragged_from_where_it_was_grabbed_and_the_end_is_one_step() {
         assert!((corner.position[1] + 3.0).abs() < 1e-6, "{:?}", corner.position);
     }
     assert!(ended.can_undo);
+}
+
+/// The handle of a spline that is tangent to a line at its start is held on that line, and is told so before and while
+/// it is dragged: the line turns with it, so it is nothing to put the handle on.
+#[test]
+fn a_dragged_handle_is_told_to_be_held_on_the_line_that_turns_with_it() {
+    use pm_protocol::sketch::SplineEndsSpec;
+
+    let mut ui = Ui::new();
+    let (opened, _) = opened_rectangle(&mut ui);
+    let place = |x: f64, y: f64| SketchOp::AddPoint { position: [x, y, 0.0] };
+    let entity = |geometry| SketchOp::AddEntity {
+        geometry,
+        construction: false,
+    };
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            place(-40.0, -30.0),
+            place(-30.0, -40.0),
+            place(-10.0, -20.0),
+            place(0.0, -45.0),
+            entity(EntitySpec::Line {
+                start: created(0),
+                end: created(1),
+            }),
+            entity(EntitySpec::InterpolatingSpline {
+                points: vec![created(1), created(2), created(3)],
+                ends: SplineEndsSpec::Open { start: None, end: None },
+                nodes: None,
+            }),
+        ],
+    }));
+    let named = |name: NameId| SketchRef::Name { name };
+    let [line, spline] = [drawn.created[4][0], drawn.created[5][0]];
+    let (related, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddConstraint {
+            constraint: ConstraintSpec::Tangent {
+                curve_a: named(spline),
+                curve_b: named(line),
+            },
+        }],
+    }));
+    let geometry = related.entities.iter().find(|e| e.name == spline).map(|e| &e.geometry);
+    let Some(EntitySpec::InterpolatingSpline {
+        ends: SplineEndsSpec::Open {
+            start: Some(handle), ..
+        },
+        ..
+    }) = geometry
+    else {
+        panic!("a spline with a handle at its start, got {geometry:?}")
+    };
+    let handle = *handle;
+    let held_on = |view: &SketchView| -> Vec<NameId> {
+        let point = view.points.iter().find(|p| p.name == handle).expect("the handle");
+        point.held_on.clone()
+    };
+    assert_eq!(held_on(&related), [line]);
+    assert!(opened.points.iter().all(|p| p.held_on.is_empty()));
+    let (dragged, _) = sketch(ui.send(RequestBody::DragSketch {
+        point: handle,
+        target: [-10.0, -50.0, 0.0],
+        sight: None,
+    }));
+    assert_eq!(held_on(&dragged), [line]);
+}
+
+/// The corners of a rectangle are told to be level with those along their sides, before and while one is dragged.
+#[test]
+fn the_corners_of_a_rectangle_are_told_to_be_level() {
+    use pm_numerics::LINEAR_RESOLUTION;
+
+    let mut ui = Ui::new();
+    let (opened, corner) = opened_rectangle(&mut ui);
+    let level_with = |view: &SketchView, name: NameId| -> [Vec<NameId>; 2] {
+        let point = view.points.iter().find(|p| p.name == name).expect("the point");
+        let of = |same: fn(&SketchPointView) -> Option<NameId>| {
+            let others = view.points.iter().filter(|p| p.name != name && same(p).is_some());
+            others.filter(|p| same(p) == same(point)).map(|p| p.name).collect()
+        };
+        [of(|p| p.same_x), of(|p| p.same_y)]
+    };
+    let place = |view: &SketchView, name: NameId| view.points.iter().find(|p| p.name == name).expect("it").position;
+    let far = opened
+        .points
+        .iter()
+        .find(|p| {
+            level_with(&opened, p.name)
+                .iter()
+                .all(|on| !on.is_empty() && !on.contains(&corner))
+        })
+        .expect("the corner across")
+        .name;
+    let before = level_with(&opened, far);
+    let [x, y, z] = place(&opened, far);
+    let (dragged, _) = sketch(ui.send(RequestBody::DragSketch {
+        point: far,
+        target: [x + 3.0, y + 4.0, z],
+        sight: None,
+    }));
+    assert_eq!(level_with(&dragged, far), before);
+    for (axis, others) in before.iter().enumerate() {
+        for &other in others {
+            let apart = place(&dragged, far)[axis] - place(&dragged, other)[axis];
+            assert!(apart.abs() <= LINEAR_RESOLUTION, "{other:?} goes along: {apart}");
+        }
+    }
 }
 
 /// Opens the rectangle of [`rectangle_on_top`]: the sketch and its corner at the origin.
@@ -2626,6 +2736,7 @@ fn corner_dragged_to_a_free_point(ui: &mut Ui) -> (NameId, NameId, SketchView) {
     let (dragged, _) = sketch(ui.send(RequestBody::DragSketch {
         point: corner,
         target: [29.0, 4.0, 0.0],
+        sight: None,
     }));
     (corner, free, dragged)
 }
@@ -5333,6 +5444,7 @@ fn a_spline_of_a_3d_sketch_that_ends_on_an_edge_of_the_model_is_made_tangent_to_
     ui.send(RequestBody::DragSketch {
         point: start,
         target: [-4.0, 3.0, 10.0],
+        sight: None,
     });
     let (dragged, _) = sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
     let after = along_the_circle(&dragged);
@@ -5528,6 +5640,7 @@ fn a_point_of_a_3d_sketch_sits_in_the_middle_of_a_nurbs_edge_where_the_edge_halv
     ui.send(RequestBody::DragSketch {
         point,
         target: quarter.into(),
+        sight: None,
     });
     let (moved, _) = sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
     let (before_moved, after_moved) = halves(position(&moved, point));
@@ -5546,6 +5659,90 @@ fn a_point_of_a_3d_sketch_sits_in_the_middle_of_a_nurbs_edge_where_the_edge_halv
         "the edge is in the sketch already"
     );
     assert!(position(&again, point).dist(position(&view, point)) < 1e-6);
+}
+
+#[test]
+fn a_3d_sketch_offers_the_centres_of_circles_and_the_middles_of_edges_and_takes_them_where_it_offered_them() {
+    use pm_numerics::Vec3;
+    let mut ui = Ui::new();
+    let (edges, ..) = spatial_sketch_after_a_cylinder(&mut ui);
+    let top = edges
+        .iter()
+        .find(|(_, m)| (m[2] - 10.0).abs() < 1e-9)
+        .expect("the top circle")
+        .0;
+    // A closed circle of the model has a centre and no middle, and none of the points of a plane, as quadrants.
+    let of_top = |points: &[SnapPointView]| -> Vec<SnapPointView> {
+        let on_top = |p: &&SnapPointView| match p.kind {
+            SnapKindView::Center { curve } | SnapKindView::Midpoint { curve } | SnapKindView::ArcMiddle { curve } => {
+                curve == top
+            }
+            ref other => panic!("a point of a plane: {other:?}"),
+        };
+        points.iter().filter(on_top).copied().collect()
+    };
+    let offered = of_top(&snap_points_of(&mut ui, Some([1.0, 2.0, 3.0])));
+    let [center] = offered[..] else {
+        panic!("one centre: {offered:?}")
+    };
+    assert_eq!(center.kind, SnapKindView::Center { curve: top });
+    assert!(Vec3::from(center.position).dist(Vec3::Z * 10.0) < 1e-9, "{center:?}");
+    assert_eq!(center.seen, center.position);
+    // A line from the centre as an operation names it begins where it was offered.
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [3.0, 4.0, 20.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: SketchRef::PointOf {
+                        curve: top,
+                        role: CurvePoint::Center,
+                    },
+                    end: created(0),
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let start = drawn
+        .entities
+        .iter()
+        .find_map(|e| match e.geometry {
+            EntitySpec::Line { start, .. } => Some(start),
+            _ => None,
+        })
+        .expect("the line");
+    let start = drawn.points.iter().find(|p| p.name == start).expect("its start");
+    assert!(Vec3::from(start.position).dist(Vec3::Z * 10.0) < 1e-9, "{start:?}");
+    assert!(
+        start.derivation.is_some(),
+        "the centre of the edge, not a point beside it"
+    );
+
+    // An edge on a NURBS curve has the middle the constraint puts a point on.
+    let content = include_str!("../../../parts/bugs/a-line-of-a-3d-sketch-from-the-middle-of-a-nurbs-edge.part.json");
+    let (opened, _) = part(ui.send(RequestBody::OpenPart {
+        content: content.to_string(),
+        quality: None,
+    }));
+    let feature = opened.features.last().expect("the 3D sketch").name;
+    let (view, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let middle = view
+        .constraints
+        .iter()
+        .find_map(|c| match c.constraint {
+            ConstraintSpec::Midpoint { point, .. } => view.points.iter().find(|p| p.name == point),
+            _ => None,
+        })
+        .expect("the point in the middle");
+    let points = snap_points_of(&mut ui, None);
+    assert!(
+        points.iter().any(|p| matches!(p.kind, SnapKindView::Midpoint { .. })
+            && Vec3::from(p.position).dist(Vec3::from(middle.position)) < 1e-6),
+        "{points:?}"
+    );
 }
 
 #[test]
@@ -9909,6 +10106,7 @@ fn a_concentric_circle_dragged_smaller_than_the_arc_becomes_a_hole_of_the_profil
             entity: circle,
             grab: [x + start, y, 0.0],
             target: [x + radius, y, 0.0],
+            sight: None,
         }));
     }
     let (ended, _) = sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
@@ -10999,6 +11197,88 @@ fn a_wire_swept_along_a_helix_is_a_spring_and_one_thicker_than_the_pitch_fails()
 }
 
 #[test]
+fn a_sweep_along_a_spline_that_crosses_itself_names_the_spline() {
+    use pm_protocol::sketch::SplineEndsSpec;
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let insert = |ui: &mut Ui, spec: FeatureSpec| {
+        part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
+            quality: None,
+        }))
+        .0
+    };
+    let draw = |ui: &mut Ui, plane: BasePlane, ops: Vec<SketchOp>| {
+        let placement = PlaneChoice::Base { plane };
+        let with_sketch = insert(ui, FeatureSpec::Sketch { placement, flip: false });
+        let feature = with_sketch.features[with_sketch.features.len() - 1].name;
+        sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+        let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+        part(ui.send(RequestBody::FinishSketch { quality: None }));
+        drawn
+    };
+    // On Front, up from the origin and around a loop that crosses its own stem at about half its height.
+    let loop_points = [
+        [0.0, 0.0],
+        [0.0, 20.0],
+        [9.0, 32.0],
+        [18.0, 22.0],
+        [9.0, 12.0],
+        [-14.0, 11.0],
+    ];
+    let mut ops: Vec<SketchOp> = loop_points
+        .iter()
+        .map(|&[x, y]| SketchOp::AddPoint { position: [x, y, 0.0] })
+        .collect();
+    ops.push(SketchOp::AddEntity {
+        geometry: EntitySpec::InterpolatingSpline {
+            points: (0..6).map(created).collect(),
+            ends: SplineEndsSpec::Open { start: None, end: None },
+            nodes: None,
+        },
+        construction: false,
+    });
+    let spline = draw(&mut ui, BasePlane::Front, ops).entities[0].name;
+    let circle = vec![
+        SketchOp::AddPoint {
+            position: [0.0, 0.0, 0.0],
+        },
+        SketchOp::AddShape {
+            shape: ShapeSpec::Circle {
+                center: created(0),
+                on: [1.0, 0.0, 0.0],
+            },
+            construction: false,
+        },
+    ];
+    let region = draw(&mut ui, BasePlane::Top, circle).regions[0].name;
+    let failed = insert(
+        &mut ui,
+        FeatureSpec::Sweep {
+            profile: vec![region],
+            path: vec![spline],
+            twist: 0.0,
+            result: ProfileResult::Solid {
+                operation: ToolOperation::NewBody,
+            },
+            direction: None,
+        },
+    );
+    let FeatureStatus::Failed { error } = &failed.features[failed.features.len() - 1].status else {
+        panic!("a path through itself fails, got {:?}", failed.features.last());
+    };
+    assert_eq!(error.code, "Operation.Sweep.MeetsItself");
+    assert_eq!(error.objects, [spline]);
+    assert_eq!(error.numbers, [0.0, 0.0]);
+}
+
+#[test]
 fn a_plane_awaiting_its_line_is_refused_with_no_name() {
     let mut ui = Ui::new();
     ui.send(RequestBody::Hello {
@@ -11249,7 +11529,10 @@ fn sketch_beside_a_cylinder(ui: &mut Ui) -> SketchView {
 
 /// The points the kernel offers the pointer of the open sketch.
 fn snap_points_of(ui: &mut Ui, anchor: Option<[f64; 3]>) -> Vec<SnapPointView> {
-    let ReplyBody::SnapPoints { points } = ui.send(RequestBody::SnapPoints { anchor }) else {
+    let ReplyBody::SnapPoints { points } = ui.send(RequestBody::SnapPoints {
+        anchor,
+        around: Vec::new(),
+    }) else {
         panic!("snap points")
     };
     points
@@ -14428,7 +14711,11 @@ fn a_spline_end_held_on_a_converted_edge_seen_edge_on_follows_the_pointer_along_
     for k in 0..=20 {
         let reach = 2.0 * length * f64::from(k) / 20.0;
         let target = [near[0] + ux * reach, near[1] + uy * reach, 0.0];
-        let (dragged, _) = sketch(ui.send(RequestBody::DragSketch { point: start, target }));
+        let (dragged, _) = sketch(ui.send(RequestBody::DragSketch {
+            point: start,
+            target,
+            sight: None,
+        }));
         assert!(across(&dragged) < 1e-6, "on the line at {reach}: {}", across(&dragged));
     }
     sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));

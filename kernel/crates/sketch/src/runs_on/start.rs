@@ -51,9 +51,10 @@ impl Turning {
 }
 
 /// A start as far as it is laid out.
-struct Start<'a> {
+#[derive(Clone)]
+pub(super) struct Start<'a> {
     /// The sketch as the solve would start from it, and as it was before the change.
-    sketch: &'a Sketch,
+    pub(super) sketch: &'a Sketch,
     before: Before<'a>,
     hinges: &'a [Hinge],
     hanging: Hanging<'a>,
@@ -68,11 +69,11 @@ struct Start<'a> {
     ends_of_steps: BTreeSet<SketchPointId>,
     laid_out: BTreeSet<SketchPointId>,
     /// The sketch with what was carried so far.
-    laid: Sketch,
+    pub(super) laid: Sketch,
     /// Where the sense of a step is taken from ([`Sketch::signs_since`]).
     signs: Sketch,
     /// The points that are where they go.
-    carried: BTreeSet<SketchPointId>,
+    pub(super) carried: BTreeSet<SketchPointId>,
 }
 
 impl<'a> Start<'a> {
@@ -85,7 +86,7 @@ impl<'a> Start<'a> {
             }
         }
         let steps = sketch.patterns().flat_map(|(_, pattern)| pattern.layout.steps());
-        let ends_of_steps = steps.filter_map(|&step| sketch.entity(step).geometry.ends());
+        let ends_of_steps = steps.flat_map(|&step| sketch.points_behind_start(step));
         let laid_out = sketch.steps_laid_out(before.solved).into_iter().map(|(point, _)| point);
         // One that is new to the sketch has not moved.
         let has_moved = |point: SketchPointId| {
@@ -101,7 +102,7 @@ impl<'a> Start<'a> {
             mirrored,
             fixed: sketch.points_fixed_by_constraints(),
             from_the_model,
-            ends_of_steps: ends_of_steps.map(|(_, end)| end).collect(),
+            ends_of_steps: ends_of_steps.collect(),
             laid_out: laid_out.collect(),
             laid: sketch.clone(),
             signs: sketch.signs_since(before.solved),
@@ -111,8 +112,17 @@ impl<'a> Start<'a> {
         start
     }
 
+    /// The start that lies as the solution `solution` of `sketch`, with nothing carried: what is carried next goes, in
+    /// the shape it had, to where that solution has what it hangs on.
+    pub(super) fn from_solution(sketch: &'a Sketch, solution: &Sketch, before: Before<'a>) -> Start<'a> {
+        Start {
+            laid: solution.clone(),
+            ..Start::new(sketch, before, &[], false)
+        }
+    }
+
     /// Whether nothing carries the point: it is held ([`Sketch::is_held`]), or a constraint fixes it.
-    fn stands(&self, point: SketchPointId) -> bool {
+    pub(super) fn stands(&self, point: SketchPointId) -> bool {
         self.sketch.is_held(point) || self.fixed.contains(&point)
     }
 
@@ -161,7 +171,7 @@ impl<'a> Start<'a> {
     ///
     /// # Returns
     /// False if nothing can be moved.
-    fn carry(&mut self, hinge: &Hinge, k: usize) -> bool {
+    pub(super) fn carry(&mut self, hinge: &Hinge, k: usize) -> bool {
         let (other, was) = (1 - k, hinge.was[k]);
         let by = match self.is_carried(hinge, other) {
             true => self.leaving(hinge, other),
@@ -171,15 +181,21 @@ impl<'a> Start<'a> {
             return false;
         };
         let to = hinge.joint.direction_of(k, by.along, hinge.side);
+        let motion = Transform::from_translation(-was.at)
+            .then(&self.turn(was.along, to))
+            .then(&Transform::from_translation(by.at));
+        let (curve, pivot, motion) = self.original(hinge.joint.curves[k], Some(hinge.joint.point), motion);
+        self.carry_from(&[curve], pivot, &motion)
+    }
+
+    /// The turn about the origin that takes the unit vector `from` to `to`: of a planar sketch in its plane, also for a
+    /// half turn.
+    pub(super) fn turn(&self, from: Vec3, to: Vec3) -> Transform {
         let about = match self.sketch.space() {
             SketchSpace::Planar => Some(Vec3::Z),
             SketchSpace::Spatial => None,
         };
-        let motion = Transform::from_translation(-was.at)
-            .then(&Transform::from_turn_between(Vec3::ZERO, was.along, to, about))
-            .then(&Transform::from_translation(by.at));
-        let (curve, pivot, motion) = self.original(hinge.joint.curves[k], Some(hinge.joint.point), motion);
-        self.carry_from(&[curve], pivot, &motion)
+        Transform::from_turn_between(Vec3::ZERO, from, to, about)
     }
 
     /// The points that go along with `pivot` on `curves`: those that hang together with these, not through `pivot` or
@@ -246,7 +262,7 @@ impl<'a> Start<'a> {
             let [image, original] = [curve, of].map(|e| self.sketch.entity(e).geometry.points());
             let place = pivot.and_then(|pivot| image.iter().position(|&p| p == pivot));
             pivot = place.and_then(|i| original.get(i).copied());
-            motion = was.in_space().then(&motion).then(&now.inverse().in_space());
+            motion = was.then(&motion).then(&now.inverse());
             curve = of;
         }
         (curve, pivot, motion)
@@ -254,7 +270,7 @@ impl<'a> Start<'a> {
 
     /// Puts what follows from carried points where it goes: the end of a step whose start was carried, the images, and
     /// the points held mirrored to carried ones. An image is carried where its original is settled.
-    fn follow(&mut self) {
+    pub(super) fn follow(&mut self) {
         loop {
             let settled = self.carried.len();
             for (point, place) in self.laid.steps_laid_out(self.sketch) {
@@ -291,6 +307,14 @@ impl<'a> Start<'a> {
                 return;
             }
         }
+    }
+
+    /// The sketch as it is laid here, with the shoulder of every conic in its triangle, however much of that was
+    /// carried ([`Sketch::put_shoulders_in_their_triangles`]).
+    pub(super) fn into_sketch(self) -> Sketch {
+        let mut sketch = self.laid;
+        sketch.put_shoulders_in_their_triangles(self.before.solved, &self.signs);
+        sketch
     }
 
     /// Whether the point is an image that follows from a carried point.
@@ -426,7 +450,6 @@ impl Sketch {
             }
         }
         has_moved |= start.go_on();
-        start.laid.put_shoulders_in_their_triangles(before.solved, &start.signs);
-        has_moved.then_some(start.laid)
+        has_moved.then(|| start.into_sketch())
     }
 }

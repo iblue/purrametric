@@ -4,7 +4,14 @@
 // sent, but for the component that follows the pointer on its way into the assembly, which is drawn where the kernel
 // will place it.
 import type { MateReferenceView, NameId, OccurrenceView, Revived } from '@purrametric/protocol';
-import { type AssemblyDocument, rootComponent, samePath, shownOccurrences } from '@purrametric/store';
+import {
+  type AssemblyDocument,
+  type Neighbour,
+  neighbourAt,
+  rootComponent,
+  samePath,
+  shownOccurrences,
+} from '@purrametric/store';
 import type { Emphasis, Placement, Pose, ShownAssembly, Vec3 } from '@purrametric/viewer/api';
 
 import { mateDraft, mateReferences } from './mate-draft';
@@ -129,18 +136,19 @@ function emphasisOf(occurrence: Revived<OccurrenceView>, emphasis: ComponentEmph
  * The assembly as the 3D view draws it. While the assembly is the model, each occurrence carries the emphasis of the
  * component of the root it belongs to, faded where a focus leaves it out, and a component being placed is drawn where
  * it will be; while a part of it is edited in context, it is the context around that part, in the part's frame,
- * without emphasis.
+ * without emphasis, with the names the open sketch knows the objects of the components `neighbours` by.
  *
  * # Preconditions
  * None.
  *
  * # Cost
- * O(occurrences · path length · (1 + occurrences focused)); the meshes are shared, not copied.
+ * O(occurrences · path length · (1 + occurrences focused + components known)); the meshes are shared, not copied.
  */
 export function shownAssembly(
   assembly: AssemblyDocument,
   emphasis: ComponentEmphasis,
   placing: Placing | null,
+  neighbours: readonly Neighbour[] = [],
 ): ShownAssembly {
   const model = assembly.view.editing === null;
   const placements: Placement[] = drawnOccurrences(assembly).map((occurrence) => ({
@@ -149,6 +157,7 @@ export function shownAssembly(
     bodies: occurrence.bodies,
     emphasis: model ? emphasisOf(occurrence, emphasis) : null,
     look: occurrence.look,
+    known: neighbourAt(neighbours, occurrence.path)?.known ?? null,
   }));
   if (model && placing !== null && placing.definition !== null && assembly.meshes.has(placing.definition)) {
     placements.push({
@@ -157,6 +166,7 @@ export function shownAssembly(
       bodies: [],
       emphasis: 'offered',
       look: null,
+      known: null,
     });
   }
   return { definitions: assembly.meshes, placements, role: model ? 'model' : 'context' };

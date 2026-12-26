@@ -161,7 +161,7 @@ pub use rib::RibFeature;
 pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
 pub use sketch_feature::{SketchFeature, SketchPlacement, resolve_faces};
 pub use split_line::SplitLineFeature;
-pub use state::{PlacedCurve, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
+pub use state::{PlacedCurve, PlacedSketch, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
 pub use subd::{SubdFailure, SubdFeature, SubdMatch};
 pub use subd_geometry::{SUBD_CURVE_KINDS, SurfaceTargets};
 pub use surface_laid::{BentFace, BentStage, LaidFace, LaidFaces, LaidRegion};
@@ -288,6 +288,8 @@ mod surface_sketch_tests;
 mod surface_sketch_use_tests;
 #[cfg(test)]
 mod surface_tests;
+#[cfg(test)]
+mod sweep_spline_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

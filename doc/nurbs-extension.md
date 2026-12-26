@@ -102,8 +102,8 @@ A pole ends the domain. The test for a regular interior and the limiting normal 
 | --- | --- | --- |
 | The outer row varies | None | Sᵤ × Sᵥ |
 | The outer row collapses to a point | Distance to the side | Sᵤᵥ × Sᵥ at the lower end and its negative at the upper end |
-| A polynomial Surface of degree at least two across the side has its first two rows each collapsed to a point | Squared distance to the side | Sᵤᵥᵥ × Sᵥ at either end |
+| A Surface of degree at least two across the side has its first two rows each collapsed to a point with one weight | Squared distance to the side | Sᵤᵥᵥ × Sᵥ at either end |
 
-In the last case Sᵤ and Sᵤᵥ vanish along the side. The first possible contribution to Sᵤ is quadratic and has the same sign at either end. The reduced coefficients must still prove regularity, including at the pole. A vanishing transverse derivative or a higher order collapse fails this proof. With weights the second row alone does not establish a constant transverse derivative.
+In the last case Sᵤ and Sᵤᵥ vanish along the side. The first possible contribution to Sᵤ is quadratic and has the same sign at either end. The reduced coefficients must still prove regularity, including at the pole. A vanishing transverse derivative or a higher order collapse fails this proof. With weights that change along one of the two rows the transverse derivative is not constant, although both are points; a turned curve has the weights of the curve at every angle, so they do not change.
 
 The constructor records four flags per Surface. Only a collapsed side needs an additional scan of its adjacent control row. Each patch touching such a pole takes one extra linear pass over the normal coefficients. Evaluating a normal there needs derivatives through order three. See also the [Sweep cases](sweep.md).

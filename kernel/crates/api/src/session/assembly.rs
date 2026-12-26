@@ -26,7 +26,7 @@ use pm_assembly::{
     Alignment, Along, AssemblyDocument, AssemblyError, BaseGeometry, BomStructure, Built, ComponentSettings,
     ComponentState, Content, DefinitionId, ExplodeMotion, Incoming, Mate, MateCode, MateKind, MateReference,
     MateSettings, MateStatus, MirrorPlane, Moved, Occurrence, OccurrencePath, OccurrenceReference, OccurrenceSolid,
-    Origin, Pose, Shown, Side, Source,
+    Origin, Pose, Shown, Side, Source, Surroundings,
 };
 use pm_features::{AxisChoice as KernelAxisChoice, FeaturesReference, Need, Part, PatternLayout};
 use pm_naming::{Name, Reference};
@@ -44,13 +44,16 @@ use pm_protocol::interference::OccurrenceSolidView;
 use pm_protocol::model::ViewKind;
 use pm_protocol::part::ReplyBody;
 use pm_protocol::{EnvelopeWriter, NameId};
+use pm_sketch::{Followed, Sketch};
 
 /// A step of the assembly's history: the document, and for a step made editing a part in context that definition
-/// and its part with the failure of its regeneration up to its rollback marker.
+/// and its part with the failure of its regeneration up to its rollback marker; for an update of in-context values what
+/// it could not bring up to date.
 #[derive(Clone)]
 struct AssemblyStep {
     document: AssemblyDocument,
     edited: Option<(DefinitionId, Step)>,
+    lost: Vec<AssemblyError>,
 }
 
 /// A part edited in context.
@@ -95,7 +98,11 @@ impl AssemblyState {
     /// The state of an assembly that was just regenerated, without an edit in context.
     fn new(document: AssemblyDocument) -> AssemblyState {
         AssemblyState {
-            history: History::new(AssemblyStep { document, edited: None }),
+            history: History::new(AssemblyStep {
+                document,
+                edited: None,
+                lost: Vec::new(),
+            }),
             editing: None,
             exploded: None,
             sent: Arc::default(),
@@ -142,31 +149,59 @@ impl AssemblyState {
         })
     }
 
+    /// The exploded view the assembly is drawn in; none while a part is edited in context: what the part takes from the
+    /// components around it lies where they are assembled, and so they are drawn there.
+    fn exploded_shown(&self) -> Option<&Name> {
+        self.exploded.as_ref().filter(|_| self.editing.is_none())
+    }
+
+    /// The assembly around the part edited in context, if one is.
+    ///
+    /// # Cost
+    /// That of [`Surroundings::new`].
+    pub(super) fn surroundings(&self) -> Option<Surroundings> {
+        let editing = self.editing.as_ref()?;
+        let around = Surroundings::new(self.document(), &editing.path);
+        Some(around.expect("the assembly does not change while the part of the occurrence is edited"))
+    }
+
     /// Makes `step` the applied part of the edit: the current document with that part in its definition, regenerated,
-    /// as a new step of the history.
+    /// as a new step of the history. After an edit of a sketch of the part with `sketch`: the sketch as it was edited
+    /// and what its derivations follow around, which the document records ([`AssemblyDocument::follow`]).
     ///
     /// # Preconditions
     /// A part is edited in context.
-    pub(super) fn push_edited(&mut self, step: Step) {
-        let definition = self.editing.as_ref().expect("a part is edited in context").definition;
+    pub(super) fn push_edited(&mut self, step: Step, sketch: Option<(&Sketch, &[Followed])>) {
+        let editing = self.editing.as_ref().expect("a part is edited in context");
+        let definition = editing.definition;
         let mut document = self.with_part(definition, step.part.clone());
+        if let Some((sketch, followed)) = sketch {
+            document.follow(definition, sketch, followed, &editing.path);
+        }
         document.regenerate();
         self.history.push(AssemblyStep {
             document,
             edited: Some((definition, step)),
+            lost: Vec::new(),
         });
         self.editing.as_mut().expect("a part is edited in context").made += 1;
     }
 
-    /// Pushes a regenerated document made outside an edit in context; a drag that was not ended is dropped.
-    fn push(&mut self, document: AssemblyDocument) {
-        self.history.push(AssemblyStep { document, edited: None });
+    /// Pushes a regenerated document made outside an edit in context, with what an update of in-context values could
+    /// not bring up to date; a drag that was not ended is dropped.
+    fn push(&mut self, document: AssemblyDocument, lost: Vec<AssemblyError>) {
+        self.history.push(AssemblyStep {
+            document,
+            edited: None,
+            lost,
+        });
         self.dragging = None;
         self.keep_exploded();
     }
 
-    /// Pushes a regenerated document whose part `definition` changed in the edit in context, with its part step.
-    fn push_in_edit(&mut self, document: AssemblyDocument, definition: DefinitionId) {
+    /// Pushes a regenerated document whose part `definition` changed in the edit in context, with its part step, and
+    /// with what an update of in-context values could not bring up to date.
+    fn push_in_edit(&mut self, document: AssemblyDocument, definition: DefinitionId, lost: Vec<AssemblyError>) {
         let mut part = document
             .definition(definition)
             .part()
@@ -177,6 +212,7 @@ impl AssemblyState {
         self.history.push(AssemblyStep {
             document,
             edited: Some((definition, Step { part, failure })),
+            lost,
         });
         editing.made += 1;
     }
@@ -315,7 +351,7 @@ impl SessionState {
                 };
                 document.set_component(&name, fixed).map_err(Refusal::Assembly)?;
                 document.regenerate();
-                self.assembly_mut()?.push(document);
+                self.assembly_mut()?.push(document, Vec::new());
                 self.edit_in_context(OccurrencePath::top(name))?;
                 Ok(self.in_context_body(quality, writer))
             }
@@ -543,7 +579,7 @@ impl SessionState {
                     .add_in_context_plane(&path, &source)
                     .map_err(Refusal::Assembly)?;
                 document.regenerate();
-                self.assembly_mut()?.push_in_edit(document, definition);
+                self.assembly_mut()?.push_in_edit(document, definition, Vec::new());
                 Ok(self.in_context_body(quality, writer))
             }
             AssemblyRequest::UpdateInContext { definition, quality } => {
@@ -556,17 +592,16 @@ impl SessionState {
                 if editing.is_some_and(|edited| edited != definition) {
                     return Err(Refusal::WrongState("InContextClosed"));
                 }
-                // The sources that no longer resolve are problems of every view, as long as they stay lost.
-                document.update_in_context(definition).map_err(Refusal::Assembly)?;
+                let lost = document.update_in_context(definition).map_err(Refusal::Assembly)?;
                 document.regenerate();
                 let assembly = self.assembly_mut()?;
                 match editing {
                     Some(edited) => {
-                        assembly.push_in_edit(document, edited);
+                        assembly.push_in_edit(document, edited, lost);
                         Ok(self.in_context_body(quality, writer))
                     }
                     None => {
-                        assembly.push(document);
+                        assembly.push(document, lost);
                         Ok(self.assembly_body(quality, writer))
                     }
                 }
@@ -686,7 +721,7 @@ impl SessionState {
                 let assembly = self.assembly_mut()?;
                 if let Some(mut document) = assembly.dragging.take() {
                     document.regenerate();
-                    assembly.push(document);
+                    assembly.push(document, Vec::new());
                 }
                 Ok(self.assembly_body(quality, writer))
             }
@@ -769,7 +804,7 @@ impl SessionState {
         let mut document = self.unedited()?.clone();
         change(&mut document, &self.names)?;
         document.regenerate();
-        self.assembly_mut()?.push(document);
+        self.assembly_mut()?.push(document, Vec::new());
         Ok(self.assembly_body(quality, writer))
     }
 
@@ -1012,7 +1047,7 @@ impl SessionState {
             .collect();
         let occurrences = document.occurrences();
         problems.extend(occurrences.problems.iter().map(|p| error_view(p, names)));
-        let exploded = match &assembly.exploded {
+        let exploded = match assembly.exploded_shown() {
             Some(view) => match document.shown(view) {
                 Ok(exploded) => {
                     for (step, moved) in &exploded.missing {
@@ -1061,13 +1096,12 @@ impl SessionState {
             .zip(states)
             .map(|((occurrence, at), state)| occurrence_view(occurrence, *at, frame.as_ref(), state, names))
             .collect();
-        for link in root.links() {
-            if let Err(error) = document.resolve(&link.source, Need::One) {
-                let lost = AssemblyError::InContextLost {
-                    feature: link.feature.clone(),
-                    error: Box::new(error),
-                };
-                problems.push(error_view(&lost, names));
+        // A source that no longer resolves is a problem as long as it is lost, also one the update that made this step
+        // told of; the others it told of are problems of the step.
+        for lost in document.lost_links().iter().chain(&assembly.history.current().lost) {
+            let problem = error_view(lost, names);
+            if !problems.contains(&problem) {
+                problems.push(problem);
             }
         }
         AssemblyView {
@@ -1127,7 +1161,7 @@ impl SessionState {
                         .collect(),
                 })
                 .collect(),
-            exploded: assembly.exploded.as_ref().map(|v| names.id(v)),
+            exploded: assembly.exploded_shown().map(|v| names.id(v)),
             problems,
             editing: assembly.editing.as_ref().map(|e| InContextView {
                 path: names.ids(e.path.names()),
@@ -1622,7 +1656,7 @@ fn kernel_source(source: &LibrarySource) -> Result<Source, Refusal> {
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for an empty path; those of [`known`].
-fn occurrence_path(path: &[NameId], names: &NameTable) -> Result<OccurrencePath, Refusal> {
+pub(super) fn occurrence_path(path: &[NameId], names: &NameTable) -> Result<OccurrencePath, Refusal> {
     if path.is_empty() {
         return Err(Refusal::BadRequest("an empty occurrence path".to_string()));
     }

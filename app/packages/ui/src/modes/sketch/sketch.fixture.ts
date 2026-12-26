@@ -21,6 +21,7 @@ import {
   samePosition,
   type ToolContext,
 } from './tools';
+import { FLAT } from './space';
 
 const NO_POLYLINE = new Float32Array(0);
 
@@ -156,6 +157,7 @@ export const PATTERN = {
       first: { step: { entity: PATTERN_NAMES.step, dimension: PATTERN_NAMES.dimension, spacing: 'step' }, count: 3 },
       second: null,
     },
+    expressions: { first: null, second: null, distance: null },
     skipped: [{ first: 3, second: 1 }],
     instances: [
       { index: { first: 2, second: 1 }, position: [35, 0, 0] },
@@ -339,6 +341,7 @@ export const TOOL_CONTEXT: ToolContext = {
   editedPattern: null,
   pattern: null,
   activeField: null,
+  plane: FLAT,
   lookup: TEST_LOOKUP,
   outside: NO_OUTSIDE_CURVES,
   sameClick: samePosition,

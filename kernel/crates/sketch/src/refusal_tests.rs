@@ -52,6 +52,61 @@ fn a_length_of_nothing_is_refused_with_the_line() {
     assert!(s.edit(&[set(0.01)]).is_ok(), "a short line is one");
 }
 
+/// A line whose two points lie at one place and a line beside it; the lines are made by the edits 2 and 5.
+fn line_without_length() -> (Sketch, Vec<Vec<Name>>) {
+    let mut edits = line_edits(0, 3.0, 2.0, 3.0, 2.0);
+    edits.extend(line_edits(3, 10.0, 0.0, 14.0, 6.0));
+    build(&edits)
+}
+
+#[test]
+fn nothing_is_measured_from_a_line_without_a_length() {
+    let (s, c) = line_without_length();
+    let (flat, other, point) = (named(&c[2][0]), named(&c[5][0]), named(&c[3][0]));
+    let refused = [
+        dimension(Value::PointLineDistance {
+            point: point.clone(),
+            line: flat.clone(),
+            value: 5.0,
+        }),
+        dimension(Value::Angle {
+            line_a: other.clone(),
+            line_b: flat.clone(),
+            value: 0.5,
+            supplementary: false,
+        }),
+        condition(Relation::Parallel {
+            line_a: other,
+            line_b: flat.clone(),
+        }),
+        condition(Relation::PointOnCurve {
+            point: point.clone(),
+            curve: flat.clone(),
+        }),
+    ];
+    for edit in refused {
+        let refusal = s.edit(std::slice::from_ref(&edit)).err();
+        assert_eq!(refusal, Some(SketchError::NoDirection(c[2][0].clone())), "{edit:?}");
+    }
+    let middle = condition(Relation::Midpoint { point, curve: flat });
+    assert!(s.edit(&[middle]).is_ok(), "its middle lies where its ends do");
+}
+
+#[test]
+fn a_line_that_gets_a_length_with_the_edits_is_measured_from() {
+    let (s, c) = line_without_length();
+    let away = dimension(Value::PointLineDistance {
+        point: named(&c[3][0]),
+        line: named(&c[2][0]),
+        value: 5.0,
+    });
+    let longer = SketchEdit::MergePoints {
+        keep: named(&c[4][0]),
+        remove: named(&c[1][0]),
+    };
+    assert!(s.edit(&[longer, away]).is_ok());
+}
+
 #[test]
 fn a_merge_that_leaves_nothing_of_a_rectangle_is_refused_with_what_holds_it() {
     let (s, c) = build(&rectangle(0.0, 0.0, 10.0, 5.0));
@@ -265,7 +320,7 @@ fn a_refused_extension_names_the_length_it_contradicts() {
 }
 
 #[test]
-fn a_refused_relation_is_named_itself() {
+fn a_refused_relation_is_named_with_what_is_in_its_way() {
     let (s, c) = line_short_of_another();
     // The end of the line put on the other one, as the extension does, but asked for as such.
     let on = condition(Relation::PointOnCurve {
@@ -276,6 +331,32 @@ fn a_refused_relation_is_named_itself() {
     let Err(SketchError::Overconstrained(names)) = refused else {
         panic!("{refused:?}");
     };
-    assert_eq!(names.len(), 1, "{names:?}");
-    assert!(s.object(&names[0]).is_err(), "the relation of the edit: {names:?}");
+    let (held, new): (Vec<Name>, Vec<Name>) = names.into_iter().partition(|name| s.object(name).is_ok());
+    assert_eq!(new.len(), 1, "the relation of the edit: {new:?}");
+    // The start, the direction and the length of the line, and both ends of the other one.
+    assert_eq!(held, [6, 7, 8, 9, 10].map(|edit| c[edit][0].clone()));
+}
+
+#[test]
+fn a_relation_that_is_free_of_the_rest_is_not_named_with_what_is_in_the_way() {
+    let mut edits = dimensioned_rectangle();
+    edits.extend(line_edits(edits.len(), 40.0, 0.0, 50.0, 3.0));
+    let line = created(edits.len() - 1, 0);
+    edits.push(condition(Relation::HorizontalLine { line }));
+    let (s, c) = build(&edits);
+    let beside = c.last().expect("the relation of the line beside")[0].clone();
+    let height = dimension(Value::VerticalDistance {
+        a: named(&c[1][0]),
+        b: named(&c[2][0]),
+        value: 9.0,
+    });
+    let refused = s.edit(&[height]);
+    let Err(SketchError::Overconstrained(names)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(!names.contains(&beside), "{names:?}");
+    // The height of the other side, which both horizontal sides carry over.
+    for edit in [8, 10, 14] {
+        assert!(names.contains(&c[edit][0]), "edit {edit}: {names:?}");
+    }
 }

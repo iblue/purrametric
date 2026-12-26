@@ -564,7 +564,10 @@ class ViewerImpl implements Viewer {
     const pose = this.currentPose();
     const camera = { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) };
     const facesHide = this.displayStyle !== 'wireframe';
-    return curveDepth(this.scene.pickingGeometry(), camera, this.section, facesHide, name, place);
+    const { assembly } = this.scene;
+    const placed =
+      this.scene.assemblyRole === null ? null : { edge: assembly.knownEdge(name), units: assembly.placed() };
+    return curveDepth(this.scene.pickingGeometry(), camera, this.section, facesHide, name, place, placed);
   }
 
   setPickable(kinds: readonly PickKind[]): void {

@@ -87,6 +87,7 @@ mod geodesic;
 mod grid_map;
 mod guided_loft_surface;
 mod interpolation;
+mod interpolation_change;
 mod knots;
 mod line;
 mod line2;
@@ -208,7 +209,8 @@ pub use frame::{AxialSpread, Frame, Frame2};
 pub use geodesic::PathEnd;
 pub use grid_map::{GridMap, GridNode};
 pub use guided_loft_surface::{GuidedLoftSurface, LoftAnchor, LoftGuidance, LoftGuide, StretchMap};
-pub use interpolation::{CubicEnds, INTERPOLATION_DEGREE, centripetal_nodes};
+pub use interpolation::{CubicEnds, INTERPOLATION_DEGREE, centripetal_nodes, moved_nodes};
+pub use interpolation_change::{InterpolationChange, NodeRule, PointChange};
 pub use knots::{
     BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE, clamp_ends, insert_knot,
     insert_periodic_knot, remove_knot,
@@ -258,7 +260,8 @@ pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS
 pub use surface_curve::{ContactBounds, SurfaceCurve, UnverifiedContact, UnverifiedInterval, Winding};
 pub use surface_graph::{GraphHeights, SurfaceGraph};
 pub use sweep_surface::{
-    CarriedCurve, FOLD_HALVINGS, PlaneCrossing, SWEEP_SPAN_ANGLE, SweepMotion, SweepSurface, Twist,
+    CarriedCurve, CarriedProfile, CarriedSections, FOLD_HALVINGS, PlaneCrossing, PlaneSide, SWEEP_SPAN_ANGLE,
+    SectionPlane, SweepMotion, SweepSurface, Twist,
 };
 pub use torus::Torus;
 pub use wave::{Wave, WaveZeros};

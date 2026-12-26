@@ -17,7 +17,10 @@ export const DEFAULT_LINEAR_SPACING = 10;
 /** The number of instances of a new direction, what is repeated included: one copy. */
 export const DEFAULT_LINEAR_COUNT = 2;
 
-/** The number of instances of a new circular pattern, what is repeated included: a quarter turn apart. */
+/**
+ * The number of instances of a new circular pattern, what is repeated included: a quarter turn apart; of one along a
+ * curve as many over its length.
+ */
 export const DEFAULT_CIRCULAR_COUNT = 4;
 
 /** The index of an instance of a pattern. */

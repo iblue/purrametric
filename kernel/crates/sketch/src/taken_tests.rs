@@ -1153,6 +1153,7 @@ fn repeat(seeds: Vec<SketchRef>) -> SketchEdit {
             reverse: false,
             distance: APART,
         })),
+        expressions: Default::default(),
         skipped: Vec::new(),
     }
 }
@@ -1209,6 +1210,7 @@ fn an_instance_is_named_after_its_seed_as_that_is_called_now() {
             pattern: named(&pattern),
             seeds: vec![named(&s.entity(seed).name)],
             layout: row_of_three(StepSpec::Kept),
+            expressions: Default::default(),
             skipped,
         };
         s.edit(&[change]).expect("solves").0
@@ -1224,6 +1226,7 @@ fn an_instance_is_named_after_its_seed_as_that_is_called_now() {
         pattern: named(&pattern),
         seeds: vec![named(&both.entity(seed).name), named(&second)],
         layout: row_of_three(StepSpec::Kept),
+        expressions: Default::default(),
         skipped: Vec::new(),
     };
     let both = both.edit(&[change]).expect("solves").0;

@@ -33,7 +33,7 @@ error: ErrorView, } | { "type": "sketch",
  */
 error: ErrorView, } | { "type": "expression", 
 /**
- * The number of the feature the expression was typed for; none for a dimension.
+ * The number of the feature the expression was typed for; none for a number of the sketch.
  */
 number: FeatureParameter | null, 
 /**

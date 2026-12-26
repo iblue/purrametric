@@ -12,6 +12,7 @@ import {
   PROTOCOL_VERSION,
   type Request,
   type Revived,
+  type SketchView,
 } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
@@ -33,6 +34,7 @@ import {
 } from './assembly';
 import { memoryFonts } from './fonts';
 import { REGION_NAMES } from './held.fixture';
+import { outsideObjects } from './outside';
 import { memoryLibrary } from './part-library';
 import { canRedoDocument, canUndoDocument, documentReady, openDocumentKind } from './selectors';
 
@@ -311,6 +313,26 @@ const SAME_OCCURRENCE = { code: 'Mate.SameOccurrence', objects: [], numbers: [],
 /** A reference on the face 1 of the occurrence at `path`. */
 const faceOn = (path: number[]) => ({ type: 'on', source: { path, reference: 1 } }) as const;
 
+/** An empty sketch, the feature 3 of the part. */
+const SKETCH: SketchView = {
+  feature: 3,
+  space: 'planar',
+  frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
+  points: [],
+  origin: 50,
+  entities: [],
+  constraints: [],
+  regions: [],
+  created: [],
+  previewed: [],
+  derivations: [],
+  patterns: [],
+  surface: null,
+  revision: 0,
+  canUndo: false,
+  canRedo: false,
+};
+
 /** A kernel that answers a part's requests with an empty part and an assembly's with `shown`. */
 function kernel(shown: { assembly: AssemblyView }) {
   return (request: Request): ScriptedAnswer => {
@@ -329,6 +351,18 @@ function kernel(shown: { assembly: AssemblyView }) {
     }
     if (body.type === 'assembly') {
       return assemblyAnswer(body.request, shown);
+    }
+    if (body.type === 'openSketch') {
+      return { kind: 'ok', body: { type: 'sketch', sketch: SKETCH, views: [view([1], true)] } };
+    }
+    if (body.type === 'snapPoints') {
+      return { kind: 'ok', body: { type: 'snapPoints', points: [] } };
+    }
+    if (body.type === 'sketchSurroundings') {
+      // The component 6 offers its face 40 by the name 600, every other nothing the kernel could name.
+      return body.path.join() === '6'
+        ? { kind: 'ok', body: { type: 'sketchSurroundings', objects: [{ object: 40, known: 600 }] } }
+        : { kind: 'failed', error: { type: 'badRequest', detail: 'no such component' } };
     }
     return { kind: 'failed', error: { type: 'unsupported', code: body.type } };
   };
@@ -380,6 +414,33 @@ describe('an assembly in the store', () => {
     expect(state.part).toBeNull();
     expect(state.views).toBe(EMPTY_VIEWS);
     expect(state.assembly?.view.editing).toBeNull();
+  });
+
+  it('has the open sketch know a component around once, and forgets it with the sketch', async () => {
+    const { app, transport } = await started();
+    await app.actions.newAssembly('Frame');
+    await app.actions.assemblyRequest({ type: 'editInContext', path: [5], quality: null });
+    expect(await app.actions.meetNeighbour([6]), 'no sketch is open').toBe(false);
+    await app.actions.openSketch(3);
+    expect(app.store.getState().sketch?.feature).toBe(3);
+    // Asked twice at once and once more after, the kernel is asked once.
+    const met = await Promise.all([app.actions.meetNeighbour([6]), app.actions.meetNeighbour([6])]);
+    expect([...met, await app.actions.meetNeighbour([6])]).toEqual([true, true, true]);
+    expect(transport.requestsOf('sketchSurroundings')).toHaveLength(1);
+    expect(app.store.getState().neighbours).toEqual([{ occurrence: occurrence([6]), known: new Map([[40, 600]]) }]);
+    expect(outsideObjects(app.store.getState()).has(600)).toBe(true);
+    // The points to snap to are asked for with the components known.
+    await app.actions.snapPoints(null);
+    expect(transport.requestsOf('snapPoints').at(-1)).toMatchObject({ around: [[6]] });
+    // A refusal is no message, and a component that is not there no question.
+    expect(await app.actions.meetNeighbour([5])).toBe(false);
+    expect(await app.actions.meetNeighbour([99])).toBe(false);
+    expect(transport.requestsOf('sketchSurroundings')).toHaveLength(2);
+    expect(app.store.getState().notices).toEqual([]);
+    await app.actions.openSketch(3);
+    expect(app.store.getState().neighbours).toEqual([]);
+    await app.actions.meetNeighbour([6]);
+    expect(transport.requestsOf('sketchSurroundings')).toHaveLength(3);
   });
 
   it('is the open document: ready, of its kind, with the history of the part edited in context while one is', async () => {

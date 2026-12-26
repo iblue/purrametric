@@ -33,8 +33,8 @@ use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
     BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, ImportError, KnitError,
-    LoftError, MeowError, NoChartReason, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError,
-    SweepEnd, SweepError, ThickenError, Undecided,
+    LoftError, MeowError, NoChartReason, OffsetFacesError, PatchError, PipeCutError, PlanarError, ProfileError,
+    RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -913,18 +913,11 @@ impl Coded for OperationFailure {
                     PatchError::Skin(SkinError::LoopsPass(_)) => "LoopsPass",
                 });
             }
-            OperationError::Skin(error) => {
-                data.segment("Offset").segment(match error {
-                    SkinError::SurfaceEnds(_) => "SurfaceEnds",
-                    SkinError::Collapses(_) => "Collapses",
-                    SkinError::VertexSplits(_) => "VertexSplits",
-                    SkinError::OverlapsAtRim(_) => "OverlapsAtRim",
-                    SkinError::EdgeLost(_) => "EdgeLost",
-                    SkinError::Steps(_) => "Steps",
-                    SkinError::Crosses(..) => "Crosses",
-                    SkinError::LoopsPass(_) => "LoopsPass",
-                    SkinError::Unclosed(_) => "Unclosed",
-                });
+            OperationError::OffsetFaces(OffsetFacesError::NothingLeft { reach, .. }) => {
+                data.segment("Offset").segment("NothingLeft").number(*reach);
+            }
+            OperationError::OffsetFaces(OffsetFacesError::Skin(error)) | OperationError::Skin(error) => {
+                data.segment("Offset").segment(skin_segment(error));
             }
             OperationError::Rebuild(error) => {
                 data.segment("Offset").segment(match error {
@@ -947,16 +940,9 @@ impl Coded for OperationFailure {
             }
             OperationError::Thicken(error) => {
                 data.segment("Thicken").segment(match error {
-                    ThickenError::Skin(SkinError::SurfaceEnds(_)) => "SurfaceEnds",
-                    ThickenError::Skin(SkinError::Collapses(_)) => "Collapses",
-                    ThickenError::Skin(SkinError::VertexSplits(_)) => "VertexSplits",
-                    ThickenError::Skin(SkinError::OverlapsAtRim(_)) => "OverlapsAtRim",
-                    ThickenError::Skin(SkinError::EdgeLost(_)) => "EdgeLost",
-                    ThickenError::Skin(SkinError::Steps(_)) => "Steps",
+                    // The two images of one face, on the two sides of the sheet.
                     ThickenError::Skin(SkinError::Crosses(a, b)) if a == b => "LayersCross",
-                    ThickenError::Skin(SkinError::Crosses(..)) => "Crosses",
-                    ThickenError::Skin(SkinError::LoopsPass(_)) => "LoopsPass",
-                    ThickenError::Skin(SkinError::Unclosed(_)) => "Unclosed",
+                    ThickenError::Skin(error) => skin_segment(error),
                     ThickenError::SidesDoNotClose(_) => "SidesDoNotClose",
                     ThickenError::SideFails(_) => "SideFails",
                 });
@@ -1155,6 +1141,11 @@ impl Coded for SweepError {
             SweepError::TurnsOverlap(segment) => {
                 data.segment("TurnsOverlap").number(f64::from(*segment));
             }
+            SweepError::MeetsItself(segment, other) => {
+                data.segment("MeetsItself")
+                    .number(f64::from(*segment))
+                    .number(f64::from(*other));
+            }
             SweepError::TwistDoesNotClose => {
                 data.segment("TwistDoesNotClose");
             }
@@ -1244,6 +1235,21 @@ impl Coded for LoftError {
     }
 }
 
+/// The segment of the code of a failure of a skin, behind that of the operation that took the skin.
+fn skin_segment(error: &SkinError) -> &'static str {
+    match error {
+        SkinError::SurfaceEnds(_) => "SurfaceEnds",
+        SkinError::Collapses(_) => "Collapses",
+        SkinError::VertexSplits(_) => "VertexSplits",
+        SkinError::OverlapsAtRim(_) => "OverlapsAtRim",
+        SkinError::EdgeLost(_) => "EdgeLost",
+        SkinError::Steps(_) => "Steps",
+        SkinError::Crosses(..) => "Crosses",
+        SkinError::LoopsPass(_) => "LoopsPass",
+        SkinError::Unclosed(_) => "Unclosed",
+    }
+}
+
 /// The segment of the code of an end of a loft: `Start` or `End`, as the ends of a sweep are no numbers.
 fn end_segment(end: SweepEnd) -> &'static str {
     match end {
@@ -1328,6 +1334,12 @@ impl Coded for BlendError {
             }
             BlendError::NoCap(_) => {
                 data.segment("NoCap");
+            }
+            BlendError::WallBeyondEnd(..) => {
+                data.segment("WallBeyondEnd");
+            }
+            BlendError::UntoldEnd(_) => {
+                data.segment("UntoldEnd");
             }
             BlendError::CornerFailed(_) => {
                 data.segment("CornerFailed");
@@ -1423,6 +1435,9 @@ impl Coded for SketchError {
             SketchError::Degenerate(name) => {
                 data.segment("Degenerate").objects([name]);
             }
+            SketchError::NoDirection(name) => {
+                data.segment("NoDirection").objects([name]);
+            }
             SketchError::OutOfRange(range) => {
                 data.segment("OutOfRange").segment(match range {
                     ValueRange::NonNegative => "NonNegative",
@@ -1448,6 +1463,9 @@ impl Coded for SketchError {
             }
             SketchError::NotOnEntity { point, entity } => {
                 data.segment("NotOnEntity").objects([point, entity]);
+            }
+            SketchError::NoSharedEnd { a, b } => {
+                data.segment("NoSharedEnd").objects([a, b]);
             }
             SketchError::NoIntersection(name) => {
                 data.segment("NoIntersection").objects([name]);
@@ -1543,6 +1561,12 @@ impl Coded for SketchError {
             }
             SketchError::NotCubic(name) => {
                 data.segment("NotCubic").objects([name]);
+            }
+            SketchError::OnlyTangent(name) => {
+                data.segment("OnlyTangent").objects([name]);
+            }
+            SketchError::MeetsTwice(name) => {
+                data.segment("MeetsTwice").objects([name]);
             }
         }
     }
@@ -1755,10 +1779,10 @@ pub enum Refusal {
     /// that make no chain, a target without a Face beside it. Its code is the code of the error as a feature would report
     /// it ([`FeatureError`]), with the objects at fault.
     Model(FeatureError),
-    /// An expression typed for a number of an edit or for a dimension of the open sketch has no value of the number.
-    /// Its code is `Expression.<variant>`, with the places in the text.
+    /// An expression typed for a number of an edit or for a dimension or a number of instances of the open sketch has
+    /// no value of the number. Its code is `Expression.<variant>`, with the places in the text.
     Expression {
-        /// The number of the feature; none for a dimension.
+        /// The number of the feature; none for a number of the sketch.
         number: Option<KernelParameter>,
         /// Why.
         error: ExpressionError,
@@ -2141,6 +2165,22 @@ impl Coded for AssemblyError {
             AssemblyError::InContextItself => {
                 data.segment("InContext").segment("Itself");
             }
+            AssemblyError::InContextMixed => {
+                data.segment("InContext").segment("Mixed");
+            }
+            AssemblyError::InContextTaken { path, error } => {
+                data.segment("InContext").segment("Taken").objects([path.last()]);
+                error.describe(data);
+            }
+            AssemblyError::InContextElsewhere { path } => {
+                data.segment("InContext").segment("Elsewhere").objects([path.last()]);
+            }
+            AssemblyError::Sketch(error) => {
+                error.describe(data);
+            }
+            AssemblyError::NotComputed { feature } => {
+                data.segment("InContext").segment("NotComputed").objects([feature]);
+            }
             AssemblyError::InterferenceUndecided(undecided) => {
                 undecided.describe(data);
             }
@@ -2345,9 +2385,21 @@ impl Coded for DriverRefusal {
                 data.objects([dimension]);
                 error.describe(data);
             }
-            DriverRefusal::OutOfRange { dimension, range } => {
-                data.objects([dimension]);
+            DriverRefusal::OutOfRange { object, range } => {
+                data.objects([object]);
                 SketchError::OutOfRange(*range).describe(data);
+            }
+            DriverRefusal::Pattern { pattern, error } => {
+                data.objects([pattern]);
+                error.describe(data);
+            }
+            &DriverRefusal::InstanceCount {
+                ref pattern,
+                count,
+                limit,
+            } => {
+                data.objects([pattern]);
+                SketchError::InstanceCount { count, limit }.describe(data);
             }
         }
     }
@@ -2721,6 +2773,11 @@ mod tests {
                 "Operation.Offset.SurfaceEnds",
             ),
             (
+                OperationError::OffsetFaces(OffsetFacesError::Skin(SkinError::SurfaceEnds(FaceId::from_index(0)))),
+                face(),
+                "Operation.Offset.SurfaceEnds",
+            ),
+            (
                 OperationError::Thicken(ThickenError::Skin(SkinError::Crosses(
                     pm_operations::SkinFace::Image(FaceId::from_index(0)),
                     pm_operations::SkinFace::Image(FaceId::from_index(0)),
@@ -2753,6 +2810,29 @@ mod tests {
             assert_eq!(view.code, code);
             assert_eq!(view.objects, vec![names.id(&object)], "{code}");
         }
+    }
+
+    #[test]
+    fn an_offset_of_which_nothing_is_left_tells_its_widest_face_and_from_which_distance_on() {
+        use pm_arena::Id;
+        use pm_topology::FaceId;
+
+        let mut names = NameTable::new();
+        let error = OffsetFacesError::NothingLeft {
+            face: FaceId::from_index(3),
+            reach: 2.5,
+        };
+        let failure = OperationFailure {
+            operation: OperationKind::OffsetFaces,
+            error: OperationError::OffsetFaces(error),
+            objects: vec![face()],
+            position: None,
+        };
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects, view.numbers),
+            ("Operation.Offset.NothingLeft", names.ids(&[face()]), vec![2.5]),
+        );
     }
 
     #[test]
@@ -2974,6 +3054,25 @@ mod tests {
         let view = error_view(&FeatureError::Operation(failure), &mut names);
         assert_eq!(view.code, "Operation.Blend.TakesAnotherEdge");
         assert_eq!(view.objects, vec![names.id(&chosen), names.id(&second)]);
+    }
+
+    #[test]
+    fn an_end_in_front_of_a_wall_is_named_by_its_vertex_and_the_wall() {
+        let end = Name::numbered(None, Token::Point, 5);
+        let error = BlendError::WallBeyondEnd(
+            <pm_topology::VertexId as pm_arena::Id>::from_index(3),
+            <pm_topology::FaceId as pm_arena::Id>::from_index(4),
+        );
+        let failure = OperationFailure {
+            operation: OperationKind::Blend,
+            error: OperationError::Blend(Box::new(error)),
+            objects: vec![end.clone(), face()],
+            position: None,
+        };
+        let mut names = NameTable::new();
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Blend.WallBeyondEnd");
+        assert_eq!(view.objects, vec![names.id(&end), names.id(&face())]);
     }
 
     #[test]

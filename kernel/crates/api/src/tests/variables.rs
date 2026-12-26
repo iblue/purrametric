@@ -596,39 +596,13 @@ fn a_change_of_the_table_is_one_step_of_the_history_and_waits_for_the_open_sketc
         quality: None,
     }));
     assert_eq!(renamed.features[1].drivers, typed(FeatureParameter::Extent, "height"));
-    // Neither do the dimensions of a sketch lose it, though no value changed: the sketch opens with the new name, and
-    // closes with it.
-    let sketch_feature = renamed.features[0].name;
-    let named = |expressions: Vec<(NameId, Option<String>)>| -> Vec<String> {
-        expressions
-            .into_iter()
-            .filter_map(|(_, expression)| expression)
-            .collect()
-    };
-    let before = named(dimension_expressions(&mut ui, sketch_feature));
-    part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::SetVariables {
-            variables: vec![row("width", "20"), row("height", "4"), row("d", "25")],
-            renames: vec![["w".to_string(), "width".to_string()]],
-        },
-        quality: None,
-    }));
-    let after: Vec<String> = before.iter().map(|e| e.replace('w', "width")).collect();
-    assert_ne!(before, after);
-    for _ in 0..2 {
-        assert_eq!(named(dimension_expressions(&mut ui, sketch_feature)), after);
-    }
     // While a sketch is open the table waits.
     sketch(ui.send(RequestBody::OpenSketch {
         feature: renamed.features[0].name,
         quality: None,
     }));
     assert!(matches!(
-        ui.refused(set_variables(vec![
-            row("width", "20"),
-            row("height", "5"),
-            row("d", "25")
-        ])),
+        ui.refused(set_variables(vec![row("w", "20"), row("height", "5"), row("d", "25")])),
         RequestError::WrongState { .. }
     ));
 }
@@ -746,4 +720,28 @@ fn the_thickness_of_a_rib_follows_the_table_and_survives_the_file() {
             ..
         } if thickness == 2.0
     ));
+}
+
+#[test]
+fn a_sketch_opened_after_a_variable_was_renamed_follows_it_under_the_new_name() {
+    let mut ui = Ui::new();
+    let (block, _, _, [bottom, diagonal]) = driven_block(&mut ui);
+    let feature = block.features[0].name;
+    part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::SetVariables {
+            variables: vec![row("width", "20"), row("h", "10"), row("d", "25")],
+            renames: vec![["w".to_string(), "width".to_string()]],
+        },
+        quality: None,
+    }));
+    // Opened and closed, the sketch is stored with the expressions it shows.
+    for _ in 0..2 {
+        assert_eq!(
+            dimension_expressions(&mut ui, feature),
+            [(bottom, Some("width".to_string())), (diagonal, Some("d".to_string()))]
+        );
+    }
+    let (changed, views) = part(ui.send(set_variables(vec![row("width", "7"), row("h", "10"), row("d", "25")])));
+    assert!(changed.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert_size(&views, [7.0, 24.0, 10.0]);
 }

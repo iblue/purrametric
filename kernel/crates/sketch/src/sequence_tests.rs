@@ -5,30 +5,39 @@
 //! [`many_sequences_are_told`] any others.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
+use std::fmt::{Display, Formatter};
 use std::ops::Range;
 
 use pm_expression::{Expression, Quantity, Value};
 use pm_geometry::CurveEval;
 use pm_naming::Name;
 use pm_numerics::{
-    CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Motion2, SplitMix64, Vec2, Vec3, atan2, second_order_reach, sin_cos,
+    CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Motion2, SplitMix64, Vec2, Vec3, atan2, second_order_reach, sin_cos, sqrt,
 };
 
 use crate::chamfer::ChamferSize;
-use crate::conic_tests::{Implicit, placed};
+use crate::conic_tests::{Implicit, apart_in_curvature, placed};
+use crate::conics_put_back::PutBack;
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
+use crate::count_tests::{other_counts, recounted};
+use crate::dissolve_tests::assert_stays;
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{CircleEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::pattern::{
-    AngularStep, LinearStep, PatternAngle, PatternDirection, PatternLayout, PatternSpec, Spacing, StepSpec,
+    AngularStep, CurveDirection, CurveSpacing, LinearStep, PatternAngle, PatternAxis, PatternDirection, PatternLayout,
+    PatternSpec, Spacing, StepSpec,
 };
+use crate::runs_on::Among;
 use crate::shape::Shape;
 use crate::sketch::Sketch;
-use crate::test_support::{created, empty, named};
+use crate::solve::{Diagnosis, solve};
+use crate::test_support::{
+    assert_no_cut_of_itself, created, empty, goes_with_a_path, motion_along, named, takes_others_with_a_path,
+};
 
 /// How many sequences run: enough for every edit with every other, and few enough for a test of every build.
 const SEQUENCES: u64 = 80;
@@ -37,7 +46,7 @@ const SEQUENCES: u64 = 80;
 const CHOSEN: &str = "PM_SEQUENCES";
 
 /// The sequences [`CHOSEN`] names.
-fn chosen() -> Range<u64> {
+pub(crate) fn chosen() -> Range<u64> {
     let chosen = std::env::var(CHOSEN).unwrap_or_else(|_| panic!("{CHOSEN}=first..end"));
     let ends = chosen
         .split_once("..")
@@ -63,28 +72,30 @@ const OFF: f64 = 5.0 * LINEAR_RESOLUTION;
 /// How far a mirror may move a point, in mm. It holds a point on its line that lies there within the linear resolution.
 /// Where a curve touches the line at that point, the place along the line is open by the root of what is missing:
 /// √(2 · 1e-5 · 45) for a radius as large as the sketches, 3e-2.
-const STAYS_AT_A_TOUCH: f64 = 3e-2;
+pub(crate) const STAYS_AT_A_TOUCH: f64 = 3e-2;
 
 /// The steps of a drag, each solved from the one before it as while the pointer moves.
 const DRAG_STEPS: u32 = 5;
 
 /// What a user does to a sketch.
 #[derive(Clone, Debug)]
-enum Act {
+pub(crate) enum Act {
     /// A batch of edits.
     Edit(SketchEdits),
     /// The point is pulled by the vector and let go.
     Drag(Name, Vec3),
     /// The variable that expressions of dimensions name becomes so many times what it was.
     Vary(f64),
+    /// The variables that the numbers of instances of the pattern follow give it other numbers.
+    Recount(Name, (u32, u32)),
 }
 
 /// A batch of edits.
-type SketchEdits = Vec<SketchEdit>;
+pub(crate) type SketchEdits = Vec<SketchEdit>;
 
 impl Act {
     /// The sketch after it.
-    fn apply(&self, s: &Sketch) -> Result<Sketch, SketchError> {
+    pub(crate) fn apply(&self, s: &Sketch) -> Result<Sketch, SketchError> {
         match self {
             Act::Edit(edits) => s.edit(edits).map(|(after, _)| after),
             Act::Drag(point, by) => {
@@ -103,6 +114,7 @@ impl Act {
                 let solved = s.with_values(&values)?.solve()?;
                 solved.edit(&[]).map(|(after, _)| after)
             }
+            Act::Recount(pattern, counts) => recounted(s, pattern, *counts),
         }
     }
 }
@@ -271,7 +283,7 @@ impl Hand {
                 b: self.point(s),
                 line: self.entity(s, is_line)?,
             },
-            7 | 8 => self.tangent(s)?,
+            7 | 8 => self.smooth(s)?,
             _ => {
                 let picks: Vec<Name> = s
                     .entities()
@@ -288,8 +300,8 @@ impl Hand {
         Some(SketchEdit::AddConstraint { constraint })
     }
 
-    /// A conic held tangent to what ends where it ends.
-    fn tangent(&mut self, s: &Sketch) -> Option<G<SketchRef, SketchRef>> {
+    /// A conic that runs on smoothly into what ends where it ends: tangent, in its curvature or in the change of that.
+    fn smooth(&mut self, s: &Sketch) -> Option<G<SketchRef, SketchRef>> {
         let ends = |e: EntityId| s.entity(e).geometry.ends().map(|(a, b)| [a, b]);
         let conics = s
             .entities()
@@ -303,9 +315,11 @@ impl Hand {
             })
             .collect();
         let (conic, other) = self.of(&pairs)?;
-        Some(G::Tangent {
-            curve_a: named(&s.entity(conic).name),
-            curve_b: named(&s.entity(other).name),
+        let (curve_a, curve_b) = (named(&s.entity(conic).name), named(&s.entity(other).name));
+        Some(match self.below(4) {
+            0 => G::CurvatureContinuous { curve_a, curve_b },
+            1 => G::G3 { curve_a, curve_b },
+            _ => G::Tangent { curve_a, curve_b },
         })
     }
 
@@ -388,7 +402,9 @@ impl Hand {
     /// A pattern, linear or about a point.
     fn pattern(&mut self, s: &Sketch) -> Option<SketchEdit> {
         let seeds = self.entities(s, 4)?;
-        let layout = if self.once_in(2) {
+        let layout = if self.once_in(3) {
+            self.along(s)?
+        } else if self.once_in(2) {
             PatternSpec::Linear {
                 first: self.direction(false),
                 second: self.once_in(3).then(|| self.direction(false)),
@@ -403,7 +419,7 @@ impl Hand {
                 spacing: self.spacing(),
             };
             PatternSpec::Circular {
-                center: self.point(s),
+                axis: PatternAxis::Center(self.point(s)),
                 count: 1 + self.below(6) as u32,
                 turn: self.once_in(2).then_some(turn),
             }
@@ -411,26 +427,48 @@ impl Hand {
         Some(SketchEdit::AddPattern {
             seeds,
             layout,
+            expressions: Default::default(),
             skipped: if self.once_in(3) { vec![(2, 1)] } else { Vec::new() },
         })
     }
 
-    /// Another number of instances for one of the linear patterns, and what it skips.
+    /// A layout along one of the entities.
+    fn along(&mut self, s: &Sketch) -> Option<PatternSpec<SketchRef, SketchRef>> {
+        Some(PatternSpec::Along(CurveDirection {
+            path: self.entity(s, |_| true)?,
+            count: 1 + self.below(6) as u32,
+            spacing: match self.once_in(2) {
+                true => CurveSpacing::Even,
+                false => CurveSpacing::Distance(self.random.between(0.05, 0.6) * PAPER),
+            },
+            reverse: self.once_in(2),
+            turned: self.once_in(2),
+        }))
+    }
+
+    /// Another number of instances for one of the linear patterns, or another way along a curve for one of those along
+    /// one, and what it skips.
     fn change_pattern(&mut self, s: &Sketch) -> Option<SketchEdit> {
         let all: Vec<_> = s
             .patterns()
-            .filter(|(_, p)| matches!(p.layout, PatternLayout::Linear { .. }))
+            .filter(|(_, p)| !matches!(p.layout, PatternLayout::Circular { .. }))
             .map(|(id, _)| id)
             .collect();
         let pattern = s.pattern(self.of(&all)?);
         let two = pattern.layout.steps().count() > 1;
+        let layout = if let PatternLayout::Along(_) = pattern.layout {
+            self.along(s)?
+        } else {
+            PatternSpec::Linear {
+                first: self.direction(true),
+                second: two.then(|| self.direction(true)),
+            }
+        };
         Some(SketchEdit::SetPattern {
             pattern: named(&pattern.name),
             seeds: pattern.seeds.iter().map(|&e| named(&s.entity(e).name)).collect(),
-            layout: PatternSpec::Linear {
-                first: self.direction(true),
-                second: two.then(|| self.direction(true)),
-            },
+            layout,
+            expressions: Default::default(),
             skipped: if self.once_in(3) { vec![(3, 1)] } else { Vec::new() },
         })
     }
@@ -543,6 +581,18 @@ impl Hand {
             },
             8 | 9 => self.cut_corner(s)?,
             10 | 11 => self.pattern(s)?,
+            12 if self.once_in(3) => {
+                let all: Vec<Name> = s.patterns().map(|(_, p)| p.name.clone()).collect();
+                SketchEdit::DissolvePattern {
+                    pattern: named(&self.of(&all)?),
+                }
+            }
+            12 if self.once_in(3) => {
+                let all: Vec<Name> = s.patterns().map(|(_, p)| p.name.clone()).collect();
+                let pattern = self.of(&all)?;
+                let counts = other_counts(s, &pattern, [self.below(6), self.below(3)].map(|n| n as u32));
+                return Some(Act::Recount(pattern, counts));
+            }
             12 => self.change_pattern(s)?,
             13 => self.cut(s)?,
             14 => SketchEdit::RemoveEntity {
@@ -652,6 +702,10 @@ fn off(s: &Sketch, constraint: &Constraint<SketchPointId, EntityId>) -> Option<f
             let (a, b) = (leaving(s, curve_a, at)?, leaving(s, curve_b, at)?);
             a.cross(b).abs() * legs(curve_a).min(legs(curve_b)).min(1.0)
         }
+        Constraint::Geometric(G::CurvatureContinuous { curve_a, curve_b }) => {
+            apart_in_curvature(s, [curve_a, curve_b], false)?
+        }
+        Constraint::Geometric(G::G3 { curve_a, curve_b }) => apart_in_curvature(s, [curve_a, curve_b], true)?,
         Constraint::Value(V::PointPointDistance { a, b, value }) => (apart(p(a), p(b)) - value).abs(),
         Constraint::Value(V::PointLineDistance { point, line: l, value }) => {
             (from_line(p(point), line(s, l)?) - value).abs()
@@ -694,7 +748,15 @@ fn motion(s: &Sketch, layout: &PatternLayout<SketchPointId, EntityId>, (i, j): (
             let second = second.as_ref().map_or(Vec2::ZERO, |d| way(d, j));
             Motion2::translation(way(first, i) + second)
         }
-        PatternLayout::Circular { center, count, turn } => {
+        PatternLayout::Circular {
+            axis: PatternAxis::Line(_),
+            ..
+        } => panic!("a pattern of the plane lies about a point"),
+        PatternLayout::Circular {
+            axis: PatternAxis::Center(center),
+            count,
+            turn,
+        } => {
             let angle = match turn {
                 None => TAU * f64::from(i - 1) / f64::from(*count),
                 Some(turn) => {
@@ -712,6 +774,12 @@ fn motion(s: &Sketch, layout: &PatternLayout<SketchPointId, EntityId>, (i, j): (
             };
             Motion2::rotation_about(place(s, *center), angle)
         }
+        PatternLayout::Along(along) => {
+            let motion = motion_along(s, along, i - 1);
+            let x = motion.apply_vector(Vec3::X);
+            Motion2::rotation_about(Vec2::ZERO, atan2(x.y, x.x))
+                .then(&Motion2::translation(motion.apply_point(Vec3::ZERO).xy()))
+        }
     }
 }
 
@@ -722,7 +790,10 @@ fn is_collapsed(s: &Sketch) -> bool {
     let small = |a: SketchPointId, b: SketchPointId| apart(place(s, a), place(s, b)) < 100.0 * LINEAR_RESOLUTION;
     s.entities().any(|(_, e)| match &e.geometry {
         EntityGeometry::Line(l) => small(l.start, l.end),
-        EntityGeometry::Arc(a) => small(a.start, a.mid) || small(a.mid, a.end) || small(a.start, a.center),
+        // One whose ends lie on each other goes back the way it came, and has no curve for a pattern to go along.
+        EntityGeometry::Arc(a) => {
+            small(a.start, a.mid) || small(a.mid, a.end) || small(a.start, a.center) || small(a.start, a.end)
+        }
         EntityGeometry::Circle(c) => c.radius < 100.0 * LINEAR_RESOLUTION,
         EntityGeometry::Conic(c) => {
             let chord = [place(s, c.start), place(s, c.end)];
@@ -741,10 +812,14 @@ fn is_collapsed(s: &Sketch) -> bool {
 fn assert_sound(s: &Sketch, case: &str) {
     // A place of an instance is off by what its step is off, as many times as it is steps away.
     let allowed = |(i, j): (u32, u32)| OFF * f64::from(i.max(j));
+    let mut motions: BTreeMap<_, Motion2> = BTreeMap::new();
     for (_, p) in s.points() {
         let Some(instance) = p.instance else { continue };
         let index = instance.steps.index();
-        let moved = motion(s, &s.pattern(instance.pattern).layout, index).apply(place(s, instance.of));
+        let moved = motions
+            .entry((instance.pattern, index))
+            .or_insert_with(|| motion(s, &s.pattern(instance.pattern).layout, index))
+            .apply(place(s, instance.of));
         let away = apart(moved, p.position.xy());
         assert!(
             away <= allowed(index),
@@ -826,15 +901,27 @@ fn slide_along_legs(s: &Sketch) -> f64 {
 
 /// Checks what an edit leaves alone. Every pattern stays, unless what it repeats is removed. A corner that is cut, an
 /// image and a pattern are added to what is solved already, so that every point stays where it is and every relation
-/// there; a corner that is cut and a pattern, held by their dimensions, leave the sketch the freedom it has.
+/// there; a corner that is cut and a pattern, held by their dimensions, leave the sketch the freedom it has. The
+/// instances along a curve that is cut go with it, and what is held by them.
 fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     let Act::Edit(edits) = act else { return };
+    if let SketchEdit::DissolvePattern {
+        pattern: SketchRef::Name(name),
+    } = &edits[0]
+    {
+        let (id, _) = before.patterns().find(|(_, p)| p.name == *name).expect("it was there");
+        assert_stays(before, after, id, OFF, case);
+        return;
+    }
     if !matches!(
         edits[0],
         SketchEdit::RemoveEntity { .. } | SketchEdit::SetPattern { .. }
     ) {
         let kept: BTreeSet<&Name> = after.patterns().map(|(_, p)| &p.name).collect();
-        for (_, pattern) in before.patterns().filter(|_| !cuts_the_leg_of_a_seed(before, &edits[0])) {
+        for (_, pattern) in before
+            .patterns()
+            .filter(|_| !cuts_the_leg_of_a_pattern(before, &edits[0]))
+        {
             assert!(kept.contains(&pattern.name), "{case}: {:?} is gone", pattern.name);
         }
     }
@@ -856,8 +943,9 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     };
     let mut has_joined = false;
     let slides = slide_along_legs(before);
+    let takes_others = takes_others_with_a_path(before, after);
     for (id, p) in before.points() {
-        if has_moved_along(id) {
+        if has_moved_along(id) || goes_with_a_path(before, after, id) {
             continue;
         }
         let Ok(now) = after.point_id(&p.name) else {
@@ -873,7 +961,7 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
             SketchEdit::Mirror { .. } => STAYS_AT_A_TOUCH,
             _ => OFF,
         } + slides;
-        assert!(moved <= stays, "{case}: {:?} moves by {moved}", p.name);
+        assert!(moved <= stays || takes_others, "{case}: {:?} moves by {moved}", p.name);
     }
     let kept: BTreeSet<&Name> = after.constraints().map(|(_, c)| &c.name).collect();
     for (_, c) in before.constraints() {
@@ -951,9 +1039,9 @@ fn assert_kept(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     }
 }
 
-/// Whether the edit cuts a conic one of whose legs a pattern repeats: the legs go with the conic, and with the last
-/// seed the pattern does, and what repeats that.
-fn cuts_the_leg_of_a_seed(s: &Sketch, edit: &SketchEdit) -> bool {
+/// Whether the edit cuts a conic one of whose legs a pattern repeats or goes along: the legs go with the conic, and
+/// with the last seed or its curve the pattern does, and what repeats that.
+fn cuts_the_leg_of_a_pattern(s: &Sketch, edit: &SketchEdit) -> bool {
     let (SketchEdit::Trim { entity, .. } | SketchEdit::Split { entity, .. }) = edit else {
         return false;
     };
@@ -969,11 +1057,66 @@ fn cuts_the_leg_of_a_seed(s: &Sketch, edit: &SketchEdit) -> bool {
             .any(|&end| [(end, c.apex), (c.apex, end)].contains(&(l.start, l.end))),
         _ => false,
     };
-    s.patterns().any(|(_, p)| p.seeds.iter().any(|&seed| is_leg(seed)))
+    s.patterns()
+        .any(|(_, p)| p.seeds.iter().chain(p.layout.guide()).any(|&line| is_leg(line)))
+}
+
+/// How far the places [`needlessly_turned_over`] solves from lie aside of a sketch, in mm: from nothing to half the
+/// paper and more.
+const ASIDE: [f64; 5] = [0.0, 1.0, 5.0, 20.0, 60.0];
+
+/// How often each distance of [`ASIDE`] is tried around the sketch before and around the one after an edit.
+const TRIED: u32 = 4;
+
+/// The part of the edits of a sketch with a conic that turn one over that need not: what the starts of the solver leave,
+/// counted over 14,000 edits. The conics lie in a drawing in which up to five hang on one another.
+const NEEDLESS: f64 = 0.0022;
+
+/// How many times its spread a count of rare cases may lie above what is expected of it. The spread is the root of the
+/// expected number, so that the few edits of every build are held to what so few can tell, and a long run to the part
+/// itself.
+const SPREADS: f64 = 3.0;
+
+/// How many curves leave another one to another side in `after` than in `before`, and how many cut corners lie on their
+/// other side.
+fn flips(before: &Sketch, after: &Sketch) -> usize {
+    let hinges = after.hinges(before.into(), Among::Moved);
+    hinges.iter().filter(|hinge| hinge.has_flipped).count() + after.overturned_corners(before).len()
+}
+
+/// Whether the edit from `before` to `after` turned conics over though its constraints hold as well with fewer of them,
+/// and no more of the rest turned over: solved from places at random around those of both sketches, with every conic
+/// in the shape it had over its chord.
+fn needlessly_turned_over(before: &Sketch, after: &Sketch, random: &mut SplitMix64) -> bool {
+    let turned = after.overturned_conics(before).len();
+    let mut starts = (0..TRIED)
+        .flat_map(|_| ASIDE)
+        .flat_map(|aside| [(after, aside), (before, aside)]);
+    turned > 0
+        && starts.any(|(around, aside)| {
+            let mut start = after.clone();
+            for (id, point) in after.points().filter(|&(id, _)| id != after.origin()) {
+                let at = around.try_point(id).map_or(point.position, |p| p.position);
+                let by = Vec3::new(random.between(-aside, aside), random.between(-aside, aside), 0.0);
+                start.set_position(id, at + by);
+            }
+            let conics: Vec<EntityId> = start.conics_since(before).map(|(id, ..)| id).collect();
+            for id in conics {
+                start = start
+                    .conics_put_back(before.into(), &[id], PutBack::Apex)
+                    .unwrap_or(start);
+            }
+            let solved = solve(&start, before.into(), &[], Diagnosis::Worst).map(|solved| solved.sketch);
+            solved.is_ok_and(|other| {
+                other.overturned_conics(before).len() < turned
+                    && flips(before, &other) <= flips(before, after)
+                    && !is_collapsed(&other)
+            })
+        })
 }
 
 /// Names what is being done where the sketch itself panics, which does not know it.
-struct Doing<'a>(&'a str);
+pub(crate) struct Doing<'a>(pub(crate) &'a str);
 
 impl Drop for Doing<'_> {
     fn drop(&mut self) {
@@ -983,10 +1126,55 @@ impl Drop for Doing<'_> {
     }
 }
 
-/// Plays the sequence `sequence` and checks every sketch it comes to. Returns how many of its edits were done and how
-/// many refused.
-fn play(sequence: u64) -> (u32, u32) {
-    let (mut done, mut refused) = (0, 0);
+/// What became of the edits of sequences.
+#[derive(Default)]
+struct Played {
+    /// How many were done.
+    done: u32,
+    /// How many were refused.
+    refused: u32,
+    /// How many of those done, without the drags, met a sketch with a conic.
+    with_a_conic: usize,
+    /// Those of them that turned conics over that need not ([`needlessly_turned_over`]).
+    needless: Vec<String>,
+}
+
+impl Played {
+    /// These sequences and those of `other`.
+    fn and(mut self, other: Played) -> Played {
+        self.done += other.done;
+        self.refused += other.refused;
+        self.with_a_conic += other.with_a_conic;
+        self.needless.extend(other.needless);
+        self
+    }
+
+    /// Fails if clearly more than the part [`NEEDLESS`] of the edits turned a conic over that need not ([`SPREADS`]).
+    fn assert_few_needless(&self) {
+        let expected = self.with_a_conic as f64 * NEEDLESS;
+        assert!(
+            self.needless.len() as f64 <= expected + SPREADS * sqrt(expected),
+            "{self}"
+        );
+    }
+}
+
+impl Display for Played {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let needless = self.needless.len();
+        writeln!(f, "{} edits done, {} refused", self.done, self.refused)?;
+        write!(
+            f,
+            "{needless} of {} with a conic turned one over that need not",
+            self.with_a_conic
+        )?;
+        self.needless.iter().try_for_each(|case| write!(f, "\n  {case}"))
+    }
+}
+
+/// Plays the sequence `sequence` and checks every sketch it comes to.
+fn play(sequence: u64) -> Played {
+    let mut played = Played::default();
     let mut hand = Hand {
         random: SplitMix64::new(sequence),
     };
@@ -1011,28 +1199,38 @@ fn play(sequence: u64) -> (u32, u32) {
             Ok(after) => after,
             Err(refusal) => {
                 assert_told(&s, &act, &refusal, &case);
-                refused += 1;
+                if let Act::Edit(edits) = &act {
+                    assert_no_cut_of_itself(edits, &refusal, &case);
+                }
+                played.refused += 1;
                 continue;
             }
         };
-        done += 1;
+        played.done += 1;
         assert_kept(&s, &act, &after, &case);
         if is_collapsed(&after) {
             break;
         }
         assert_sound(&after, &case);
         assert_added(&s, &act, &after, &case);
+        // A drag goes as far as the pointer, and through the chord with it.
+        if !matches!(act, Act::Drag(..)) && after.conics_since(&s).next().is_some() {
+            played.with_a_conic += 1;
+            if needlessly_turned_over(&s, &after, &mut SplitMix64::new(sequence)) {
+                played.needless.push(case);
+            }
+        }
         s = after;
     }
-    (done, refused)
+    played
 }
 
 #[test]
 fn whatever_is_cut_mirrored_and_repeated_the_sketch_stays_sound() {
-    let played = (0..SEQUENCES).map(play);
-    let (done, refused) = played.fold((0, 0), |(done, refused), (d, r)| (done + d, refused + r));
+    let played = (0..SEQUENCES).map(play).fold(Played::default(), Played::and);
     // Most of what is drawn at random can be done, so that the sequences test edits and not refusals.
-    assert!(done > refused, "{done} edits done and {refused} refused");
+    assert!(played.done > played.refused, "{played}");
+    played.assert_few_needless();
 }
 
 /// Plays the sequences the variable [`CHOSEN`] names, e.g. `PM_SEQUENCES=80..5000`, and names every one that fails with
@@ -1050,13 +1248,14 @@ fn whatever_is_cut_mirrored_and_repeated_the_sketch_stays_sound() {
 #[ignore = "a long run after a change of the solver or of a tool, not one of every build"]
 fn many_sequences_are_told() {
     let mut failed = Vec::new();
-    let (mut done, mut refused) = (0, 0);
+    let mut played = Played::default();
     for sequence in chosen() {
         match std::panic::catch_unwind(|| play(sequence)) {
-            Ok((d, r)) => (done, refused) = (done + d, refused + r),
+            Ok(this) => played = played.and(this),
             Err(_) => failed.push(sequence),
         }
     }
-    assert!(failed.is_empty(), "{done} done, {refused} refused, failed: {failed:?}");
-    println!("{done} done, {refused} refused");
+    println!("{played}");
+    assert!(failed.is_empty(), "failed: {failed:?}");
+    played.assert_few_needless();
 }

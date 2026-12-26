@@ -13,6 +13,7 @@ import {
   type LaidFacesView,
   type MeasureView,
   type FeatureView,
+  type FrameView,
   type InstanceMarkerView,
   type SeedParameterView,
   type LoftConnectorsView,
@@ -24,6 +25,7 @@ import {
   type PartView,
   PROTOCOL_VERSION,
   type Request,
+  type Revived,
   type SketchView,
   type TurnView,
   type U32Buffer,
@@ -592,6 +594,8 @@ export function answer(request: Request): ScriptedAnswer {
     }
     case 'snapPoints':
       return { kind: 'ok', body: { type: 'snapPoints', points: [] } };
+    case 'sketchSurroundings':
+      return { kind: 'ok', body: { type: 'sketchSurroundings', objects: [] } };
     case 'planeWays': {
       // One plane is what the new one is offset from; what other objects make only the kernel knows.
       const [pick, ...others] = body.picks;
@@ -1027,8 +1031,15 @@ export class ViewerDouble implements Viewer {
   faceAt(): FaceHit | null {
     return this.face;
   }
-  pointInFrame(at: ScreenPoint): [number, number, number] {
-    return [at.x, -at.y, 0];
+  /** Where the ray straight down through a screen position meets the plane of `frame`, in its coordinates. */
+  pointInFrame(at: ScreenPoint, { origin, x, y, z }: Revived<FrameView>): [number, number, number] | null {
+    if (z[2] === 0) {
+      return null;
+    }
+    const [dx, dy] = [at.x - origin[0], -at.y - origin[1]];
+    const dz = -(dx * z[0] + dy * z[1]) / z[2];
+    const along = (axis: readonly [number, number, number]) => dx * axis[0] + dy * axis[1] + dz * axis[2];
+    return [along(x), along(y), 0];
   }
   /** The point of the line under a screen position, looked at from above along −z as `pointInFrame` does. */
   pointOnLine(

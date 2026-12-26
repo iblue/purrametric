@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   addNames,
+  componentObject,
   EMPTY_NAMES,
   NAME_TEXT_DEPTH,
   nameLabel,
@@ -27,6 +28,9 @@ const WORDS: NameVocabulary = {
   role: (role) => `«${role}»`,
   owned: (part, whole) => `${part} of ${whole}`,
   list: (items) => items.join(' & '),
+  // There are components at 20 and 20 / 21, and no other one is named 20.
+  component: (path) => ({ '20': 'Bracket<2>', '20,21': 'Bolt<1>' })[path.join()] ?? null,
+  componentNamed: (name) => (name === 20 ? 'Bracket<2>' : null),
 };
 
 /** A link that tells a piece apart by a stored number. */
@@ -177,6 +181,50 @@ describe('nameLabel', () => {
       chain.push({ id: 1000 + depth, body: { type: 'linked', base: 1000 + depth - 1, link: LINK } });
     }
     expect(nameLabel(addNames(EMPTY_NAMES, chain), 1000 + NAME_TEXT_DEPTH + 1, WORDS)).toBe('…');
+  });
+});
+
+/** The name of a component of an assembly. */
+function component(id: number, number: number): NameNode {
+  return { id, body: { type: 'numbered', owner: null, kind: 'Component', number } };
+}
+
+/** The name of the copy of `sources` that `creator` made. */
+function copied(id: number, creator: number, sources: number[]): NameNode {
+  return { id, body: { type: 'created', creator, role: 'Copy', sources } };
+}
+
+describe('componentObject', () => {
+  // Components 20 and 21 of assemblies; the edge 6 of a part placed as component 20, and as 21 inside 20.
+  const table = addNames(EMPTY_NAMES, [
+    ...NODES,
+    component(20, 4),
+    component(21, 5),
+    copied(30, 20, [6]),
+    copied(31, 21, [6]),
+    copied(32, 20, [31]),
+    copied(33, 3, [6]),
+    copied(34, 20, [6, 4]),
+    copied(35, 21, [2]),
+  ]);
+
+  it('gives the path of the component from the root down and the object in its part', () => {
+    expect(componentObject(table, 30)).toEqual({ path: [20], object: 6 });
+    expect(componentObject(table, 32)).toEqual({ path: [20, 21], object: 6 });
+  });
+
+  it('gives none for objects of the part, copies a feature made, and names of several sources', () => {
+    expect([6, 20, 33, 34, 999].map((id) => componentObject(table, id))).toEqual([null, null, null, null, null]);
+  });
+
+  it('labels the object as in its part, with what the user calls the component', () => {
+    const edge = nameLabel(table, 6, WORDS);
+    expect(nameLabel(table, 30, WORDS)).toBe(`${edge} of Bracket<2>`);
+    expect(nameLabel(table, 32, WORDS)).toBe(`${edge} of Bolt<1>`);
+    // There is no component 21 at the root: it is called by its number.
+    expect(nameLabel(table, 35, WORDS)).toBe(`${nameLabel(table, 2, WORDS)} of ${nameLabel(table, 21, WORDS)}`);
+    expect(nameLabel(table, 20, WORDS)).toBe('Bracket<2>');
+    expect(nameLabel(table, 21, WORDS)).not.toBe('Bolt<1>');
   });
 });
 

@@ -87,6 +87,8 @@ export interface MeasureFieldProps {
    * only takes the value of what is typed, e.g. outside the part.
    */
   readonly number?: Revived<FeatureParameter> | undefined;
+  /** What keeps the expression the value follows, for one that is none of a feature, e.g. of a pattern of a sketch. */
+  readonly driver?: NumberDriver;
 }
 
 /**
@@ -152,12 +154,36 @@ function useWheelSteps(
   }, [input]);
 }
 
+/** Where the expression a number follows is kept until OK, e.g. in the draft of the page the field is on. */
+export interface NumberDriver {
+  /** The expression of variables the number follows; none if it follows none. */
+  readonly expression: string | null;
+  /**
+   * Called with every expression the user types, before the kernel has its value, and with none for a plain number and
+   * for an expression that turns out to name no variable, of which only its value counts.
+   */
+  readonly change: (expression: string | null) => void;
+}
+
+/** What keeps the expression of a number of the feature of the open page, its draft; none for no such number. */
+function useDraftDriver(number: Revived<FeatureParameter> | undefined): NumberDriver | undefined {
+  const { app } = useUiContext();
+  const expression = useAppState((state) =>
+    number === undefined || state.mode.kind !== 'editFeature'
+      ? null
+      : expressionOf(state.mode.draft.expressions, number),
+  );
+  return number && { expression, change: (text) => app.actions.setExpression(number, text) };
+}
+
 /** What a field of a number needs to know of its number (see `useNumberEntry`). */
 interface NumberEntryOptions {
   /** The kind the kernel evaluates an expression typed into the field as. */
   readonly kind: NumberKindView;
   /** The number of the feature of the open page the field enters, if it is one. */
   readonly number: Revived<FeatureParameter> | undefined;
+  /** What keeps the expression of a number that is none of a feature; none for a field that only takes values. */
+  readonly driver?: NumberDriver | undefined;
   /** The value on the wire; none for a number that is absent, which an empty field stands for (see `absent`). */
   readonly value: number | null;
   /** For a number that may be absent: what an empty field stands for. */
@@ -210,27 +236,25 @@ interface NumberEntry {
 /**
  * What a field of a number does with what the user types. A plain number is taken as it is, in the unit of the field.
  * Anything more is an expression: the field asks the kernel for its value (`useEvaluation`), is pending until the
- * answer, and then takes the value or marks the error at its place in the text. A field of a number of the open page
- * also puts the expression into the draft at once, so that a commit before the answer sends the text; an expression
- * that names no variable leaves only its value once the kernel has answered. A field holds its number while it holds
- * text: a number that may be absent (see `absent`) is absent while its field is empty, and an entry into the empty
- * field makes it present, an expression at the value the field showed in its place, which the kernel replaces with the
- * value of the expression within every preview and edit. A number that follows an expression shows its value with the
- * mark Σ, and `=` with the expression while it is edited. The place of an error is marked under the text
- * (`ErrorPlaceMark`); the caret and the selection stay the user's, so that an answer arriving while the user types
- * never turns the next keystroke into a replacement. While a field shows an entry it does not take, what it belongs to
- * cannot be applied (see `UiState.untakenEntries`).
+ * answer, and then takes the value or marks the error at its place in the text. A field whose number can follow an
+ * expression (`NumberDriver`) also puts it into the draft of the page at once, so that a commit before the answer sends
+ * the text; an expression that names no variable leaves only its value once the kernel has answered. A field holds its
+ * number while it holds text: a number that may be absent (see `absent`) is absent while its field is empty, and an
+ * entry into the empty field makes it present, an expression at the value the field showed in its place, which the
+ * kernel replaces with the value of the expression within every preview and edit. A number that follows an expression
+ * shows its value with the mark Σ, and `=` with the expression while it is edited. The place of an error is marked
+ * under the text (`ErrorPlaceMark`); the caret and the selection stay the user's, so that an answer arriving while the
+ * user types never turns the next keystroke into a replacement. While a field shows an entry it does not take, what it
+ * belongs to cannot be applied (see `UiState.untakenEntries`).
  */
 function useNumberEntry(options: NumberEntryOptions): NumberEntry {
-  const { app, ui } = useUiContext();
+  const { ui } = useUiContext();
   const locale = useUi((state) => state.locale);
   const nameLabel = useNameLabel();
   const { kind, number, value, format, isPlain, plain } = options;
-  const expression = useAppState((state) =>
-    number === undefined || state.mode.kind !== 'editFeature'
-      ? null
-      : expressionOf(state.mode.draft.expressions, number),
-  );
+  const ofFeature = useDraftDriver(number);
+  const driver = options.driver ?? ofFeature;
+  const expression = driver?.expression ?? null;
   // The kernel refused the expression of the number with the preview of the draft.
   const refused = useAppState((state) => {
     if (number === undefined || state.mode.kind !== 'editFeature' || state.mode.draft.preview.status !== 'refused') {
@@ -273,11 +297,8 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
     if (next !== value) {
       options.change(next);
     }
-    if (number === undefined) {
-      return;
-    }
     if (!answer.namesVariable && expression === text) {
-      app.actions.setExpression(number, null);
+      driver?.change(null);
     }
   };
   const evaluation = useEvaluation(plainText ? null : text, kind, answered);
@@ -325,8 +346,8 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
           if (own !== null) {
             options.change(own);
           }
-          if (number !== undefined && expression !== null) {
-            app.actions.setExpression(number, null);
+          if (expression !== null) {
+            driver?.change(null);
           }
           return;
         }
@@ -336,9 +357,7 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
           setTyped(absent.shown);
           options.change(absent.shown);
         }
-        if (number !== undefined) {
-          app.actions.setExpression(number, next);
-        }
+        driver?.change(next);
       },
       onFocus: () => {
         setFocused(true);
@@ -432,6 +451,7 @@ export function MeasureField({
   leading,
   invalid = false,
   number,
+  driver,
 }: MeasureFieldProps) {
   const t = useTranslate();
   const locale = useUi((state) => state.locale);
@@ -442,6 +462,7 @@ export function MeasureField({
   const entry = useNumberEntry({
     kind: numberKind(unit),
     number,
+    driver,
     value,
     absent,
     format,
@@ -500,6 +521,8 @@ export interface WholeNumberFieldProps {
   readonly invalid?: boolean;
   /** The number of the feature of the open page the field enters, if it is one (see `MeasureFieldProps.number`). */
   readonly number?: Revived<FeatureParameter> | undefined;
+  /** What keeps the expression the number follows, for one that is none of a feature, e.g. of a pattern of a sketch. */
+  readonly driver?: NumberDriver;
 }
 
 /**
@@ -530,11 +553,13 @@ export function WholeNumberField({
   change,
   invalid = false,
   number,
+  driver,
 }: WholeNumberFieldProps) {
   const t = useTranslate();
   const entry = useNumberEntry({
     kind: 'count',
     number,
+    driver,
     value,
     absent: undefined,
     format: String,

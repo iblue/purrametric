@@ -2,11 +2,13 @@
 //! redo, the open sketch with its own history, the names and views sent so far, and the handling of one request from
 //! its JSON to the envelope of its reply.
 
+use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use pm_analysis::MeshQuality;
 use pm_arena::HISTORY_DEPTH;
+use pm_assembly::{AssemblyDocument, OccurrencePath, Surroundings};
 use pm_errors::Bug;
 use pm_expression::VariableValues;
 use pm_features::{
@@ -19,9 +21,9 @@ use pm_protocol::model::{ModelView, ViewKind};
 use pm_protocol::part::{
     CapturedName, CapturedObject, FeatureEdit, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody,
 };
-use pm_protocol::sketch::SketchOp;
+use pm_protocol::sketch::{SketchOp, SurroundingObjectView};
 use pm_protocol::{EnvelopeWriter, NameId, PROTOCOL_VERSION};
-use pm_sketch::{Sketch, SketchHistory, SnapCurve};
+use pm_sketch::{Followed, Sketch, SketchHistory, SnapCurve};
 use pm_trace::{Stop, StopToken, Stopped, TraceObject};
 use serde::Deserialize;
 
@@ -42,7 +44,7 @@ use crate::interference::{body_interference_view, body_region_view};
 use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
-    SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, dimension_candidates, known, sketch_edits,
+    SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, dimension_candidates, known, pointer, sketch_edits,
     sketch_view, snap_point_views, unwrap_stage_view,
 };
 use crate::translation::{TranslationReport, translated_part, translation_view};
@@ -52,7 +54,7 @@ use pm_operations::InterferenceCache;
 
 mod assembly;
 mod subd;
-use assembly::AssemblyState;
+use assembly::{AssemblyState, occurrence_path};
 use subd::OpenSubd;
 
 /// Whether an edit regenerates the whole rollback range or stops immediately after the feature being edited.
@@ -189,11 +191,15 @@ struct OpenSketch {
     input: State,
     /// The Faces of a Surface Sketch laid flat on `input`; none for a sketch in a plane or in space.
     faces: Option<OpenFaces>,
-    /// The edges and the curves of the shown sketches of `input` in the plane of the sketch, which the pointer snaps
+    /// The edges and the curves of the shown sketches of `input` as the sketch takes them, which the pointer snaps
     /// to, once they were asked for, with the hidden features they leave out. Neither the input nor the frame changes
     /// while a sketch is open, and projecting every curve is the costly part of the question that is asked again at
     /// every click; hiding or showing a sketch meanwhile makes them anew.
     snap_curves: Option<(Vec<Name>, Arc<Vec<SnapCurve>>)>,
+    /// The assembly around the part while it is edited in context, which does not change while a sketch is open.
+    around: Option<Surroundings>,
+    /// The edges of the components around as the sketch takes them, as `snap_curves`, of those asked for so far.
+    snap_curves_around: BTreeMap<OccurrencePath, Arc<Vec<SnapCurve>>>,
     /// The turns of the flat of a Surface Sketch that the last view of the sketch showed, on which the points to snap to
     /// are offered, so that they lie on the turns the pointer sees; turn 0 alone for a sketch in a plane or in space.
     turns_shown: RangeInclusive<i32>,
@@ -224,6 +230,52 @@ impl OpenSketch {
     /// The current state of the history.
     fn settled(&self) -> &Sketch {
         self.history.current()
+    }
+
+    /// The components around the part.
+    ///
+    /// # Errors
+    /// [`Refusal::WrongState`] with `InContextOpen` outside an edit in context.
+    fn surroundings(&self) -> Result<&Surroundings, Refusal> {
+        self.around.as_ref().ok_or(Refusal::WrongState("InContextOpen"))
+    }
+
+    /// The curves outside the sketch that the pointer snaps to, as the sketch takes them: those of the part, whose
+    /// features `hidden` are hidden, and the edges of the components `around`.
+    ///
+    /// # Errors
+    /// [`Refusal::WrongState`] with `InContextOpen` for a component outside an edit in context; [`Refusal::Assembly`]
+    /// for a path to no part around ([`Surroundings::neighbour`]).
+    ///
+    /// # Cost
+    /// The projection of every curve asked for the first time, else a copy of the list.
+    fn curves_outside(&mut self, hidden: &[&Name], around: &[OccurrencePath]) -> Result<Vec<SnapCurve>, Refusal> {
+        // The curves of the model lie in the flat of a Surface Sketch only as its boundary, which is geometry of the
+        // sketch.
+        if self.faces.is_some() {
+            return Ok(Vec::new());
+        }
+        let sketch = self.history.current();
+        let (frame, space) = (*sketch.frame(), sketch.space());
+        let is_made = |made_with: &[Name]| made_with.iter().eq(hidden.iter().copied());
+        let own = match &self.snap_curves {
+            Some((made_with, curves)) if is_made(made_with) => curves.clone(),
+            _ => {
+                let curves = Arc::new(self.input.snap_curves(&frame, space, hidden));
+                self.snap_curves = Some((hidden.iter().copied().cloned().collect(), curves.clone()));
+                curves
+            }
+        };
+        let mut curves = (*own).clone();
+        for path in around {
+            if !self.snap_curves_around.contains_key(path) {
+                let neighbour = self.surroundings()?.neighbour(path).map_err(Refusal::Assembly)?;
+                let edges = Arc::new(neighbour.snap_curves(&frame, space));
+                self.snap_curves_around.insert(path.clone(), edges);
+            }
+            curves.extend(self.snap_curves_around[path].iter().cloned());
+        }
+        Ok(curves)
     }
 }
 
@@ -604,26 +656,31 @@ impl SessionState {
                 self.open()?.previewed = None;
                 Ok(self.sketch_body(&[], true, false, Vec::new(), writer))
             }
-            RequestBody::DragSketch { point, target } => {
+            RequestBody::DragSketch { point, target, sight } => {
                 let point = known(*point, &self.names)?;
                 let open = self.open()?;
                 // A drag starts from the sketch as its history has it.
                 open.previewed = None;
-                let target = pm_numerics::Vec3::from(*target);
-                let dragged = open.shown().drag(&point, target).map_err(Refusal::Sketch)?;
+                let to = pointer(*target, *sight)?;
+                let dragged = open.shown().drag(&point, to).map_err(Refusal::Sketch)?;
                 open.dragged = Some(dragged);
                 Ok(self.sketch_body(&[], false, false, Vec::new(), writer))
             }
-            RequestBody::DragSketchEntity { entity, grab, target } => {
+            RequestBody::DragSketchEntity {
+                entity,
+                grab,
+                target,
+                sight,
+            } => {
                 let entity = known(*entity, &self.names)?;
                 let open = self.open()?;
                 open.previewed = None;
-                let point = |p: &[f64; 3]| pm_numerics::Vec3::from(*p);
+                let to = pointer(*target, *sight)?;
                 // The pulls start from the sketch before the drag, the solve from the sketch as dragged so far.
                 let pulls = open
                     .history
                     .current()
-                    .entity_pulls(&entity, point(grab), point(target))
+                    .entity_pulls(&entity, pm_numerics::Vec3::from(*grab), to)
                     .map_err(Refusal::Sketch)?;
                 let dragged = open.shown().drag_pulls(&pulls).map_err(Refusal::Sketch)?;
                 open.dragged = Some(dragged);
@@ -789,6 +846,7 @@ impl SessionState {
                 let scope = SketchScope {
                     sketch: open.shown(),
                     input: &open.input,
+                    around: open.around.as_ref(),
                     faces: open.faces.as_ref().map(|faces| &*faces.placement),
                     fonts: self.fonts.as_ref(),
                     values: applied.part.variable_values(),
@@ -805,24 +863,30 @@ impl SessionState {
                     stage: unwrap_stage_view(&faces.placement, &faces.laid, turns, *stage, writer)?,
                 })
             }
-            RequestBody::SnapPoints { anchor } => {
+            RequestBody::SnapPoints { anchor, around } => {
                 let step = self.step();
+                let around = around
+                    .iter()
+                    .map(|path| occurrence_path(path, &self.names))
+                    .collect::<Result<Vec<_>, _>>()?;
                 let open = self.sketch.as_mut().ok_or(Refusal::WrongState("SketchOpen"))?;
-                let sketch = open.history.current();
-                let hidden = step.part.hidden();
-                let outside = match &open.snap_curves {
-                    Some((made_with, curves)) if made_with.iter().eq(hidden.iter().copied()) => curves.clone(),
-                    // The curves of the model lie in the flat of a Surface Sketch only as its boundary, which is
-                    // geometry of the sketch.
-                    _ if open.faces.is_some() => Arc::new(Vec::new()),
-                    _ => {
-                        let curves = Arc::new(open.input.snap_curves(sketch.frame(), &hidden));
-                        open.snap_curves = Some((hidden.into_iter().cloned().collect(), curves.clone()));
-                        curves
-                    }
-                };
-                let points = snap_point_views(sketch, &outside, *anchor, open.turns_shown.clone(), &mut self.names)?;
+                let outside = open.curves_outside(&step.part.hidden(), &around)?;
+                let (sketch, turns) = (open.history.current(), open.turns_shown.clone());
+                let points = snap_point_views(sketch, &outside, *anchor, turns, &mut self.names)?;
                 Ok(ReplyBody::SnapPoints { points })
+            }
+            RequestBody::SketchSurroundings { path } => {
+                let path = occurrence_path(path, &self.names)?;
+                let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
+                let neighbour = open.surroundings()?.neighbour(&path).map_err(Refusal::Assembly)?;
+                let names = &mut self.names;
+                let view = |(object, known): (Name, Name)| SurroundingObjectView {
+                    object: names.id(&object),
+                    known: names.id(&known),
+                };
+                Ok(ReplyBody::SketchSurroundings {
+                    objects: neighbour.objects().into_iter().map(view).collect(),
+                })
             }
             RequestBody::AddFont { name, data } => {
                 Arc::make_mut(&mut self.fonts)
@@ -849,7 +913,7 @@ impl SessionState {
                 let step = self.step();
                 let part = &step.part;
                 let (attempted, refused) = match (&self.sketch, edit) {
-                    (Some(open), _) => (Some(with_open_sketch(part, open)), None),
+                    (Some(open), _) => (Some(with_open_sketch(part, open).0), None),
                     (None, Some(edit)) => {
                         let mut attempted = part.clone();
                         match apply_edit(&mut attempted, edit, &self.names) {
@@ -1096,7 +1160,7 @@ impl SessionState {
     fn drawn_part(&self) -> Part {
         let part = self.step().part;
         match (&self.sketch, &self.subd) {
-            (Some(open), _) => with_open_sketch(&part, open),
+            (Some(open), _) => with_open_sketch(&part, open).0,
             (None, Some(open)) => subd::with_open_cage(&part, open),
             (None, None) => part,
         }
@@ -1110,7 +1174,7 @@ impl SessionState {
     fn push_step(&mut self, step: Step) {
         match &mut self.document {
             Document::Part(history) => history.push(step),
-            Document::Assembly(assembly) => assembly.push_edited(step),
+            Document::Assembly(assembly) => assembly.push_edited(step, None),
         }
     }
 
@@ -1238,13 +1302,17 @@ impl SessionState {
         let mut input = Input::new(&part, at);
         let base = input.state()?.clone();
         // The solved sketch has its derivations up to date with the model.
-        let solved = part.state_after(at).and_then(|s| s.sketch(f.name()));
-        let (sketch, faces) = match solved {
-            Some(entry) => (f.with_its_expressions(&entry.sketch), entry.faces_shared()),
-            None => f
-                .edited_sketch_placed(&base)
-                .map_err(|_| Refusal::WrongState("SketchPlaced"))?,
+        let (sketch, faces) = part
+            .edited_sketch_in_place(at)
+            .expect("the input of the feature is computed")
+            .map_err(|_| Refusal::WrongState("SketchPlaced"))?;
+        let around = match &self.document {
+            Document::Part(_) => None,
+            Document::Assembly(assembly) => assembly.surroundings(),
         };
+        let sketch = around
+            .as_ref()
+            .map_or(sketch.clone(), |around| around.sketch_in_context(&sketch));
         let faces = faces.map(|placement| OpenFaces {
             laid: Arc::new(placement.laid_faces(&base, quality)),
             placement,
@@ -1258,6 +1326,8 @@ impl SessionState {
             input: base.clone(),
             faces,
             snap_curves: None,
+            around,
+            snap_curves_around: BTreeMap::new(),
             turns_shown: 0..=0,
         });
         let base = self.base.update_using(
@@ -1294,6 +1364,7 @@ impl SessionState {
             can_undo: open.history.has_previous(),
             can_redo: open.history.has_next(),
             revision: open.history.revision(),
+            around: open.around.as_ref(),
             surface: open.faces.as_ref().map(|faces| SurfaceViewParts {
                 placement: &faces.placement,
                 input: &open.input,
@@ -1345,6 +1416,7 @@ impl SessionState {
         let scope = SketchScope {
             sketch: current,
             input: &open.input,
+            around: open.around.as_ref(),
             faces: open.faces.as_ref().map(|faces| &*faces.placement),
             fonts: self.fonts.as_ref(),
             values: applied.part.variable_values(),
@@ -1365,9 +1437,13 @@ impl SessionState {
             self.sketch = None;
             return Ok(SKETCH_CLOSED_UNCHANGED);
         }
-        let mut part = with_open_sketch(&self.step().part, &open);
+        let (mut part, followed) = with_open_sketch(&self.step().part, &open);
         let failure = part.update().err();
-        self.push_step(Step { part, failure });
+        let step = Step { part, failure };
+        match &mut self.document {
+            Document::Part(history) => history.push(step),
+            Document::Assembly(assembly) => assembly.push_edited(step, Some((open.history.current(), &followed))),
+        }
         self.sketch = None;
         let main = self.main_view(quality, writer);
         Ok(ReplyBody::SketchClosed {
@@ -1378,20 +1454,19 @@ impl SessionState {
     }
 }
 
-/// A clone of `part` whose feature of the open sketch has the sketch as it is now, not regenerated.
+/// A clone of `part` whose feature of the open sketch has the sketch as it is now, not regenerated, and what the sketch
+/// follows in the assembly around it, which the part holds ([`AssemblyDocument::set_edited_sketch`]).
 ///
 /// # Preconditions
 /// The feature of `open` is a feature of `part` that edits a sketch ([`Feature::edited_sketch`]): the part does not
 /// change while a sketch is open.
-fn with_open_sketch(part: &Part, open: &OpenSketch) -> Part {
+fn with_open_sketch(part: &Part, open: &OpenSketch) -> (Part, Vec<Followed>) {
     let mut part = part.clone();
     let at = part
         .position(&open.feature)
         .expect("the feature of the open sketch is in the part, which does not change while it is open");
-    let mut feature = part.features()[at].clone();
-    feature.set_edited_sketch(Arc::new(open.history.current().clone()));
-    part.replace(at, feature);
-    part
+    let followed = AssemblyDocument::set_edited_sketch(&mut part, at, open.history.current());
+    (part, followed)
 }
 
 /// The face, edge or vertex named `name` in `state`, as the trace names objects; none for another kind or a name the

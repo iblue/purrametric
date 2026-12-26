@@ -17,7 +17,7 @@ use crate::error::{BugFile, BugReport, BugSink, FeatureError, FeatureFailure, Fe
 use crate::feature::Feature;
 use crate::reference::{FeaturesReference, Resolution};
 use crate::regeneration::{Regenerated, Regeneration};
-use crate::state::State;
+use crate::state::{PlacedSketch, State};
 
 /// The features `feature(0)` … `feature(count − 1)` that change with the values of their drivers and dimensions under
 /// `values` ([`Feature::driven`]), each with its index, in their order.
@@ -234,8 +234,8 @@ impl Part {
     /// 1. **Check the table:** it is evaluated ([`VariableTable::evaluate`]), which refuses a name no expression can
     ///    hold before any expression takes it.
     /// 2. **Rename:** `renames`, pairs of an old and a new name, are applied at once to every driver and every
-    ///    expression of a dimension ([`pm_expression::Expression::renamed`]); no value changes, and a feature changed
-    ///    only so keeps its state.
+    ///    expression of a dimension ([`pm_expression::Expression::renamed`]), in the features and in the sketches of
+    ///    the computed states; no value changes, and a feature changed only so keeps its state.
     /// 3. **Check deletions:** a variable missing from `table` must be named by no driver or dimension.
     /// 4. **Collect the changes:** every feature, suppressed or not, on either side of the rollback marker, takes the
     ///    values of its drivers and dimensions ([`Feature::driven`]); one whose values do not change is left alone.
@@ -258,7 +258,8 @@ impl Part {
     ///
     /// # Cost
     /// The evaluation of the table and of every driver and driven dimension; a clone of every changed feature, and of
-    /// the list of features where any changes. Computes no state; counts one revision.
+    /// the list of features where any changes; where a rename reaches a sketch, O(sketches) per computed state.
+    /// Computes no state; counts one revision.
     ///
     /// # Examples
     /// ```
@@ -292,6 +293,7 @@ impl Part {
                 "a rename names a variable of the table before ({old}) and one of the new table ({new})"
             );
         }
+        // A table that evaluates has no reserved name, which an expression could not be renamed to.
         let values = table.evaluate().map_err(VariableRefusal::Table)?;
         let renamed: Vec<Option<Feature>> = self.features.iter().map(|f| f.renamed(&pairs)).collect();
         let current = |at: usize| renamed[at].as_ref().unwrap_or(&self.features[at]);
@@ -309,6 +311,7 @@ impl Part {
             }
         }
         let driven = driven_features(current, self.features.len(), &values)?;
+        let renames_in_sketch = renamed.iter().flatten().any(|f| f.edited_sketch().is_some());
         let first = driven.first().map(|(at, _)| *at);
         let mut changed: Vec<Option<Feature>> = renamed;
         for (at, feature) in driven {
@@ -325,6 +328,12 @@ impl Part {
         self.variables = Arc::new(PartVariables { table, values });
         if let Some(first) = first {
             self.drop_cache(first);
+        }
+        if renames_in_sketch {
+            let mut in_states = Vec::new();
+            for state in Arc::make_mut(&mut self.states).iter_mut().flatten() {
+                state.rename_variables(&pairs, &mut in_states);
+            }
         }
         self.revision += 1;
         Ok(())
@@ -409,6 +418,32 @@ impl Part {
         } else {
             self.state_after(at - 1)
         }
+    }
+
+    /// The sketch `features[at]` edits ([`Feature::edited_sketch`]) as it lies on its input now, with the Faces laid
+    /// flat that place it, if it lies on Faces: solved, with its derivations up to date, as the last regeneration left
+    /// it; where that did not compute the feature, as it is stored and where the feature places it
+    /// ([`Feature::edited_sketch_placed`]).
+    ///
+    /// # Returns
+    /// None if the feature before is not computed.
+    ///
+    /// # Errors
+    /// Those of [`Feature::edited_sketch_placed`].
+    ///
+    /// # Preconditions
+    /// The feature edits a sketch.
+    ///
+    /// # Cost
+    /// A clone of the sketch, and that of [`Feature::edited_sketch_placed`] where it was not computed.
+    pub fn edited_sketch_in_place(&self, at: usize) -> Option<Result<PlacedSketch, FeatureError>> {
+        let input = self.state_before(at)?;
+        let feature = &self.features[at];
+        let solved = self.state_after(at).and_then(|state| state.sketch(feature.name()));
+        Some(match solved {
+            Some(entry) => Ok((entry.sketch.clone(), entry.faces_shared())),
+            None => feature.edited_sketch_placed(input),
+        })
     }
 
     /// The first feature before the rollback marker that is not computed; empty if all are.

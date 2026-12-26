@@ -54,6 +54,22 @@ function toldApart(objects: readonly ObjectPart[]): readonly ObjectPart[] {
 }
 
 /**
+ * The most objects a message lists one by one, so that it stays a sentence or two: a longer list gives its last place
+ * to the number of the others.
+ */
+const MOST_LISTED = 6;
+
+/** Objects as a list of the language; of many the first ones and how many more there are. */
+function objectList(locale: Locale, objects: Message): Message {
+  if (objects.length <= MOST_LISTED) {
+    return listMessage(locale, objects);
+  }
+  const named = objects.slice(0, MOST_LISTED - 1);
+  const more = translate(locale, 'error.moreObjects', { count: objects.length - named.length });
+  return listMessage(locale, [...named, { kind: 'text', text: more }]);
+}
+
+/**
  * The parameters an error's data fill: `{o0}`, `{o1}`, … and `{objects}`, `{rest}` its objects, `{n0}`, `{n1}`, … its
  * numbers, and `{a0}`, `{a1}`, … the same numbers as angles, in degrees where the kernel gives radians.
  */
@@ -61,8 +77,8 @@ function errorValues(locale: Locale, error: Revived<ErrorView>, nameOf: NameText
   const objects = error.objects.map((name): ObjectPart => ({ kind: 'object', name, text: nameOf(name) }));
   const values: Record<string, string | number | Message> = {
     code: error.code,
-    objects: listMessage(locale, toldApart(objects)),
-    rest: listMessage(locale, toldApart(objects.slice(1))),
+    objects: objectList(locale, toldApart(objects)),
+    rest: objectList(locale, toldApart(objects.slice(1))),
   };
   objects.forEach((object, i) => {
     values[`o${i}`] = [object];
@@ -90,8 +106,9 @@ interface Wrapper {
 /**
  * The codes that wrap another error: where the error of a seed feature arose (the instance of a pattern or the image of
  * a mirror, and the seed feature), the row of a table of variables whose expression has the wrapped error, in an
- * assembly the component pattern whose direction failed, the component mirror whose plane is lost, the feature of a
- * part edited in context that lost what it took from the assembly, and the mate whose reference failed, and the pair
+ * assembly the component pattern whose direction failed, the component mirror whose plane is lost, the component around
+ * a part edited in context from which something cannot be taken, the feature of the part or the derivation of its sketch
+ * that lost what it took from the assembly, and the mate whose reference failed, and the pair
  * of solids whose classification by the Boolean failed in an interference detection.
  */
 const WRAPPERS: readonly Wrapper[] = [
@@ -100,6 +117,7 @@ const WRAPPERS: readonly Wrapper[] = [
   { own: 'Variable', wraps: 'Expression', key: 'error.Variable.Expression', objects: 0, numbers: 1 },
   { own: 'Pattern', wraps: null, key: 'error.Pattern', objects: 1, numbers: 0 },
   { own: 'Mirror.PlaneLost', wraps: null, key: 'error.Mirror.PlaneLost', objects: 1, numbers: 0 },
+  { own: 'InContext.Taken', wraps: null, key: 'error.InContext.Taken', objects: 1, numbers: 0 },
   { own: 'InContext.Lost', wraps: null, key: 'error.InContext.Lost', objects: 1, numbers: 0 },
   { own: 'Mate.Reference', wraps: null, key: 'error.Mate.Reference', objects: 1, numbers: 0 },
   {

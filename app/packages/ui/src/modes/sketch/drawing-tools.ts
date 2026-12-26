@@ -7,9 +7,10 @@
 // creates; only the rubber bands between clicks are the tool's own.
 import type { NameId } from '@purrametric/protocol';
 import { named, type Ref, resolveRef, SketchBatch, type SketchPosition, turned } from '@purrametric/store';
+import { vec3 } from '@purrametric/viewer/api';
 
-import { leavingCurves, leavingPoint, type Leaving } from './guides';
-import { dot, norm, onPlane, type Planar, signedAngle, sub, X_DIRECTION } from './planar';
+import { leavingCurves, leavingInSpace, type LeavingInSpace, leavingPoint, type Leaving } from './guides';
+import { inSketch, type Planar, signedAngle } from './planar';
 import {
   CLOSED_CONTROL_POINTS,
   CLOSED_SPLINE_POINTS,
@@ -30,6 +31,7 @@ import {
   type SnapScope,
   WHOLE_SCOPE,
 } from './snap';
+import { alongPlane, normalOf, type PlaneAxes } from './space';
 import {
   NO_PREVIEW,
   pointRef,
@@ -276,6 +278,8 @@ export const LINE_TOOL: SketchTool<LineState> = {
     const last = chain.findLast(({ held }) => held !== null);
     return { start: last?.held ?? null, chain: chain.map(({ start, held }) => held ?? start) };
   },
+  // Every start after the first is the end of a segment, which the undo of the sketch takes back.
+  back: ({ start, chain }) => (start !== null && chain.length === 1 ? NO_CHAIN : null),
 };
 
 /** The clicks a tool collected, in order. */
@@ -290,6 +294,11 @@ function repeats(clicks: Clicks, position: SketchPosition, context: ToolContext)
 /** The clicks as far as the sketch still holds what they snapped to (see `heldBy`). */
 function heldClicks(clicks: Clicks, lookup: SketchLookup): Clicks {
   return clicks.map((click) => heldBy(lookup, click));
+}
+
+/** The clicks without the last one, or null without any (see `SketchTool.back`). */
+function withoutLast(clicks: Clicks): Clicks | null {
+  return clicks.length > 0 ? clicks.slice(0, -1) : null;
 }
 
 /**
@@ -340,10 +349,12 @@ function shapeTool<C extends Clicks>(
     draft,
     preview: (state, cursor) => (cursor && view.preview?.(state, cursor)) ?? NO_PREVIEW,
     anchor: (state) => view.anchor?.(state) ?? null,
+    held: (state) => state.at(-1)?.position ?? null,
     snapScope: (state) => (view.lastSetsValue && complete(state) ? ONLY_POINTS : WHOLE_SCOPE),
     lineFrom: (state) => view.lineFrom?.(state) ?? null,
     excluded: (state) => (view.lastSetsValue && complete(state) ? excludingPointsOf(state) : NOTHING_EXCLUDED),
     revised: heldClicks,
+    back: withoutLast,
   };
 }
 
@@ -476,26 +487,40 @@ export const ELLIPSE_TOOL = shapeTool<readonly [Snap, Snap]>(
 export interface ArcState {
   readonly center: Snap | null;
   readonly start: Snap | null;
-  /** The swept angle in radians, positive counterclockwise. */
-  readonly sweep: number;
-  /** The direction from the centre to the pointer at the last event. */
-  readonly last: Planar;
+  /** The angle swept in the plane of the last event, none before the first one after the start. */
+  readonly swept: {
+    /** The plane, by its normal: in a 3D sketch the user can take another one. */
+    readonly normal: SketchPosition;
+    /** The angle in radians, positive counterclockwise. */
+    readonly angle: number;
+    /** The direction from the centre to the pointer at the last event, in the coordinates of the plane. */
+    readonly last: Planar;
+  } | null;
 }
 
-const NO_ARC: ArcState = { center: null, start: null, sweep: 0, last: X_DIRECTION };
+const NO_ARC: ArcState = { center: null, start: null, swept: null };
 
-/** The direction from a centre to a position. */
-function directionFrom(center: Snap, position: SketchPosition): Planar {
-  return sub(onPlane(position), onPlane(center.position));
+/** The direction from a centre to a position, in the coordinates of a plane. */
+function directionFrom(center: Snap, position: SketchPosition, plane: PlaneAxes): Planar {
+  return alongPlane(plane, vec3.sub(position, center.position));
 }
 
-/** The arc's state after the pointer moved to a position: the sweep follows the pointer the short way round. */
-function swept(state: ArcState, position: SketchPosition): ArcState {
-  if (!state.center || !state.start) {
+/**
+ * The arc's state after the pointer moved to a position on `plane`: the sweep follows the pointer the short way round.
+ * On another plane than before it begins anew from the start.
+ */
+function swept(state: ArcState, position: SketchPosition, plane: PlaneAxes): ArcState {
+  const { center, start } = state;
+  if (!center || !start) {
     return state;
   }
-  const direction = directionFrom(state.center, position);
-  return { ...state, sweep: state.sweep + signedAngle(state.last, direction), last: direction };
+  const normal = normalOf(plane);
+  const before =
+    state.swept && samePosition(state.swept.normal, normal)
+      ? state.swept
+      : { angle: 0, last: directionFrom(center, start.position, plane) };
+  const last = directionFrom(center, position, plane);
+  return { ...state, swept: { normal, angle: before.angle + signedAngle(before.last, last), last } };
 }
 
 /** Whether a snap means more than a place: it stands for a point, or relates a point to something. */
@@ -505,7 +530,7 @@ function isRelated({ target, alignments, paths }: Snap): boolean {
 
 /** The batch of an arc to `cursor`; none before the pointer moved around the centre or after a full turn. */
 function arcDraft(state: ArcState, cursor: Snap, context: ToolContext): SketchBatch | null {
-  const { sweep } = swept(state, cursor.position);
+  const sweep = swept(state, cursor.position, context.plane).swept?.angle ?? 0;
   if (!state.center || !state.start || sweep === 0 || Math.abs(sweep) >= 2 * Math.PI) {
     return null;
   }
@@ -520,6 +545,7 @@ function arcDraft(state: ArcState, cursor: Snap, context: ToolContext): SketchBa
     towards: cursor.position,
     end,
     counterclockwise: sweep > 0,
+    normal: [...normalOf(context.plane)],
   };
   addShape(batch, shape, context);
   return batch;
@@ -544,7 +570,7 @@ export const ARC_TOOL: SketchTool<ArcState> = {
     if (!snapped || (event.type !== 'down' && event.type !== 'move')) {
       return stay(state);
     }
-    const moved = swept(state, snapped.position);
+    const moved = swept(state, snapped.position, context.plane);
     if (event.type === 'move') {
       return stay(moved);
     }
@@ -555,7 +581,7 @@ export const ARC_TOOL: SketchTool<ArcState> = {
       if (context.sameClick(state.center.position, snapped.position)) {
         return stay(state);
       }
-      return stay({ ...state, start: snapped, sweep: 0, last: directionFrom(state.center, snapped.position) });
+      return stay({ ...state, start: snapped, swept: null });
     }
     const batch = arcDraft(moved, snapped, context);
     return { state: moved, effects: batch ? [send(batch)] : [] };
@@ -568,6 +594,7 @@ export const ARC_TOOL: SketchTool<ArcState> = {
     return { ...NO_PREVIEW, segments: [[state.center.position, (state.start ?? cursor).position]] };
   },
   anchor: () => null,
+  held: ({ center }) => center?.position ?? null,
   excluded: ({ start }) => excludingPointOf(start),
   // With its centre and start placed its radius is fixed: its end can only lie on that circle.
   snapScope: ({ center, start }) =>
@@ -575,7 +602,7 @@ export const ARC_TOOL: SketchTool<ArcState> = {
       ? {
           kind: 'circle',
           center: center.position,
-          radius: norm(directionFrom(center, start.position)),
+          radius: vec3.length(vec3.sub(start.position, center.position)),
         }
       : WHOLE_SCOPE,
   revised: (state, lookup) => ({
@@ -583,18 +610,31 @@ export const ARC_TOOL: SketchTool<ArcState> = {
     center: state.center && heldBy(lookup, state.center),
     start: state.start && heldBy(lookup, state.start),
   }),
+  back: ({ center, start }) => (start ? { ...NO_ARC, center } : center && NO_ARC),
 };
 
 /** The state of the tangent arc tool: where the arc starts and how it leaves there, once that is placed. */
 export interface TangentArcState {
   readonly start: Snap | null;
-  readonly leaving: Leaving | null;
+  readonly leaving: LeavingInSpace | null;
 }
 
 const NO_TANGENT_ARC: TangentArcState = { start: null, leaving: null };
 
-/** How an arc leaves what a click snapped to, or none if that lies on no curve it could be tangent to. */
-function leavingFrom(start: Snap, context: ToolContext): Leaving | null {
+/**
+ * How an arc leaves what a click snapped to, or none if that lies on no curve it could be tangent to. In a 3D sketch
+ * it goes on only from the end of a line or an arc of the sketch: elsewhere on a curve nothing holds it tangent.
+ */
+function leavingFrom(start: Snap, context: ToolContext): LeavingInSpace | null {
+  if (context.lookup.sketch.space === 'spatial') {
+    return start.target.kind === 'point' ? leavingInSpace(start.target.point, context.lookup) : null;
+  }
+  const leaving = leavingOnPlane(start, context);
+  return leaving && { ...leaving, direction: inSketch(leaving.direction) };
+}
+
+/** `leavingFrom` in a planar sketch. */
+function leavingOnPlane(start: Snap, context: ToolContext): Leaving | null {
   const { target, position } = start;
   if (target.kind === 'point') {
     return leavingPoint({ name: target.point, turn: target.turn }, context.lookup, context.outside);
@@ -611,15 +651,15 @@ function tangentArcDraft({ start, leaving }: TangentArcState, cursor: Snap, cont
   if (!start || !leaving || context.sameClick(start.position, cursor.position)) {
     return null;
   }
-  const chord = sub(onPlane(cursor.position), onPlane(start.position));
-  const forward = leaving.fixed || dot(chord, leaving.direction) >= 0;
-  const [x, y] = leaving.direction;
+  const chord = vec3.sub(cursor.position, start.position);
+  const forward = leaving.fixed || vec3.dot(chord, leaving.direction) >= 0;
+  const [x, y, z] = leaving.direction;
   const batch = new SketchBatch();
   const from = pointRef(start, batch);
   const to = pointRef(cursor, batch);
   const arc = addShape(
     batch,
-    { type: 'tangentArc', start: from, end: to, tangent: forward ? [x, y, 0] : [-x, -y, 0] },
+    { type: 'tangentArc', start: from, end: to, tangent: forward ? [x, y, z] : [-x, -y, -z] },
     context,
   );
   const curveB = turned(named(leaving.curve), leaving.turn);
@@ -657,12 +697,14 @@ export const TANGENT_ARC_TOOL: SketchTool<TangentArcState> = {
   draft: tangentArcDraft,
   preview: () => NO_PREVIEW,
   anchor: () => null,
+  held: ({ start }) => start?.position ?? null,
   excluded: ({ start }) => excludingPointOf(start),
   // Without the curve it continues it starts nowhere.
   revised: (state, lookup) =>
     state.start && state.leaving && (lookup.entity(state.leaving.curve) ?? lookup.outside(state.leaving.curve))
       ? { ...state, start: heldBy(lookup, state.start) }
       : NO_TANGENT_ARC,
+  back: ({ start }) => start && NO_TANGENT_ARC,
 };
 
 /**
@@ -785,10 +827,11 @@ function closesSpline(kind: SplineKind, clicks: Clicks, cursor: Snap): boolean {
 /**
  * A tool that draws a spline of a kind point by point: every click adds a point; a double click, Enter or Escape ends
  * it at the last one, as they end a chain of lines, the click that places the most points the kind takes ends it there,
- * and a click on the first point, which the pointer snaps to, closes it. What follows the pointer is never kept: with fewer clicks than an open
- * spline has points, Escape drops them and Enter or a double click waits for more; Escape without clicks leaves the
- * tool. The kernel previews the spline that would end at the pointer, as the kernel defines the curve; the tool draws
- * nothing of its own.
+ * and a click on the first point, which the pointer snaps to, closes it. What follows the pointer is never kept: with
+ * fewer clicks than an open spline has points, Escape drops them and Enter or a double click waits for more; Escape
+ * without clicks leaves the tool. The kernel previews the spline that would end at the pointer, as the kernel defines
+ * the curve, and the one through the clicks alone while the pointer rests on the last of them or is outside the view;
+ * the tool draws nothing of its own but the first click, on which the kernel has no spline to show yet.
  */
 function splineTool(kind: SplineKind): SketchTool<Clicks> {
   // The batch that ends the spline on `clicks` at `cursor`: closed on the first point, else open with the cursor as its
@@ -801,21 +844,25 @@ function splineTool(kind: SplineKind): SketchTool<Clicks> {
       ? splineBatch(kind, clicks, true, context)
       : splineBatch(kind, [...clicks, cursor], false, context);
   };
+  // The batch that ends the spline on its clicks; none while they are too few for one.
+  const ended = (clicks: Clicks, context: ToolContext): SketchBatch | null =>
+    clicks.length >= OPEN_SPLINE_POINTS ? splineBatch(kind, clicks, false, context) : null;
   return {
     id: kind.id,
     initial: () => [],
     handle(state, event, context) {
-      const ends = state.length >= OPEN_SPLINE_POINTS;
       switch (event.type) {
-        case 'escape':
-          return ends
-            ? { state, effects: [send(splineBatch(kind, state, false, context))] }
-            : escape(state.length > 0, []);
+        case 'escape': {
+          const batch = ended(state, context);
+          return batch ? { state, effects: [send(batch)] } : escape(state.length > 0, []);
+        }
         case 'applied':
           return stay([]);
         case 'enter':
-        case 'doubleClick':
-          return ends ? { state, effects: [send(splineBatch(kind, state, false, context))] } : stay(state);
+        case 'doubleClick': {
+          const batch = ended(state, context);
+          return batch ? { state, effects: [send(batch)] } : stay(state);
+        }
         case 'refused':
         case 'move':
         case 'up':
@@ -834,10 +881,12 @@ function splineTool(kind: SplineKind): SketchTool<Clicks> {
       return batch && last ? { state, effects: [send(batch)] } : stay(clicks);
     },
     draft,
-    preview: () => NO_PREVIEW,
+    ended,
+    preview: (state) => ({ ...NO_PREVIEW, points: state.slice(0, 1).map(({ position }) => position) }),
     anchor: (state) => state.at(-1)?.position ?? null,
     placed: (state) => [closingPoint(kind, state)].filter((position) => position !== null),
     revised: heldClicks,
+    back: withoutLast,
   };
 }
 

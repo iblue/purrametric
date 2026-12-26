@@ -14,8 +14,10 @@ import {
   PROTOCOL_VERSION,
   type Request,
   type SketchDisplay,
+  type SketchEntityView,
   type SketchView,
   type SnapPointView,
+  type SurroundingObjectView,
   type TranslationStopView,
   type TranslationView,
 } from '@purrametric/protocol';
@@ -107,6 +109,8 @@ class FakeKernel {
   /** The planes the kernel makes of any picked objects. */
   planeWays: PlaneDefinition[] = [];
   /** The points to snap to. */
+  /** The names the open sketch knows the objects of every component by. */
+  readonly surroundings: SurroundingObjectView[] = [];
   readonly snapPoints: SnapPointView[] = [
     { position: [1, 2, 0], seen: [1, 2, 0], kind: { type: 'tangent', curve: 3 }, turn: 0 },
   ];
@@ -452,6 +456,8 @@ class FakeKernel {
         return this.failSnapPoints
           ? { kind: 'failed', error: { type: 'badRequest', detail: 'no snap points' } }
           : { kind: 'ok', body: { type: 'snapPoints', points: this.snapPoints } };
+      case 'sketchSurroundings':
+        return { kind: 'ok', body: { type: 'sketchSurroundings', objects: this.surroundings } };
       case 'unwrapStage':
         // A sketch in a plane, or none: the Faces of a Surface Sketch are what moves.
         return { kind: 'failed', error: { type: 'wrongState', code: 'SurfaceSketchOpen' } };
@@ -772,6 +778,48 @@ describe('createApp', () => {
     expect(app.store.getState().notices.at(-1)?.message).toEqual({ kind: 'requestFailed', error, unmade: [NEW] });
   });
 
+  it('names the edge whose image a refused batch would have made, and an image the sketch holds as it is', async () => {
+    const { app, kernel, transport } = await started();
+    await openNewSketch(app);
+    const { sketch } = kernel;
+    if (sketch === null) {
+      throw new Error('the kernel opened the sketch');
+    }
+    const [EDGE, TAKEN, NEW, CENTRE, DERIVATION] = [80, 81, 82, 83, 84];
+    const image: SketchEntityView = {
+      name: TAKEN,
+      geometry: { type: 'line', start: 50, end: 50 },
+      construction: true,
+      defined: true,
+      polylines: [],
+      derivation: DERIVATION,
+      copy: null,
+      instance: null,
+    };
+    transport.setScript(() => ({
+      kind: 'ok',
+      body: { type: 'sketch', sketch: { ...sketch, entities: [image] }, views: [] },
+    }));
+    await app.actions.editSketch([]);
+    const created = (id: number, role: string): NameNode => ({
+      id,
+      body: { type: 'created', creator: DERIVATION, role, sources: [EDGE] },
+    });
+    transport.setScript(() => ({
+      kind: 'failed',
+      error: {
+        type: 'sketch',
+        error: { code: 'Sketch.NoSharedEnd', objects: [NEW, TAKEN, CENTRE], numbers: [], position: null },
+      },
+      names: [created(NEW, 'Projected'), created(TAKEN, 'Projected'), created(CENTRE, 'Center')],
+    }));
+    await app.actions.editSketch([]);
+    expect(app.store.getState().notices.at(-1)?.message).toMatchObject({
+      error: { error: { objects: [EDGE, TAKEN, CENTRE] } },
+      unmade: [],
+    });
+  });
+
   it('keeps selected and hovered what the sketch and the model before it hold after a change of its history', async () => {
     const { app, kernel, transport } = await started();
     await openNewSketch(app);
@@ -848,16 +896,18 @@ describe('createApp', () => {
     kernel.failSketchOps = true;
     await app.actions.editSketch([{ type: 'addPoint', position: [0, 0, 0] }]);
     await app.actions.editSketch([{ type: 'addPoint', position: [1, 0, 0] }]);
-    await app.actions.dragPoint(50, [3, 3, 0]);
+    await app.actions.dragPoint(50, [3, 3, 0], null);
     expect(app.store.getState().notices).toHaveLength(1);
   });
 
   it('drags without history and ends the drag as one step', async () => {
     const { app, transport } = await started();
     await openNewSketch(app);
-    await app.actions.dragPoint(100, [1, 2, 0]);
+    await app.actions.dragPoint(100, [1, 2, 0], null);
     await app.actions.endDrag([]);
-    expect(transport.requestsOf('dragSketch')).toEqual([{ type: 'dragSketch', point: 100, target: [1, 2, 0] }]);
+    expect(transport.requestsOf('dragSketch')).toEqual([
+      { type: 'dragSketch', point: 100, target: [1, 2, 0], sight: null },
+    ]);
     expect(transport.requestsOf('endDrag')).toHaveLength(1);
   });
 

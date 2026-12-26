@@ -57,6 +57,21 @@ impl Mat3 {
         )
     }
 
+    /// The matrix of the outer product of `a` and `b`: a bᵀ·w = a (b · w) for every w. E.g. the derivative of a point
+    /// that moves along `a` per unit of a quantity whose derivative by another point is `b`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Mat3, Vec3};
+    ///
+    /// let (a, b) = (Vec3::new(1.0, -2.0, 0.5), Vec3::new(4.0, 0.0, 2.0));
+    /// let w = Vec3::new(1.0, 3.0, -1.0);
+    /// assert_eq!(Mat3::outer_product(a, b) * w, a * b.dot(w));
+    /// ```
+    pub fn outer_product(a: Vec3, b: Vec3) -> Mat3 {
+        Mat3::from_rows(b * a.x, b * a.y, b * a.z)
+    }
+
     /// The matrix with these columns.
     pub fn from_columns(c0: Vec3, c1: Vec3, c2: Vec3) -> Mat3 {
         Mat3::from_rows(c0, c1, c2).transposed()

@@ -23,7 +23,7 @@ use crate::envelope::{F32Buffer, U32Buffer};
 use crate::feature::InstanceIndex;
 use crate::measure::ContinuityLevel;
 use crate::name::NameId;
-use crate::sketch_pattern::{InstanceOfView, SketchPatternSpec, SketchPatternView};
+use crate::sketch_pattern::{InstanceOfView, SketchPatternExpressions, SketchPatternSpec, SketchPatternView};
 
 /// An operation on the open sketch, one per structural editing method of the kernel's sketch. Dragging is not an
 /// operation: it has its own requests, because it runs many times per second and only its end enters the history.
@@ -97,7 +97,8 @@ pub enum SketchOp {
         pick: [f64; 3],
     },
     /// Extend a line or an arc at one end up to `target`. Creates the constraint that keeps the end on the target, if the
-    /// target takes one.
+    /// target takes one; then, for an arc whose middle is held or used by something else, a new middle and, if the old
+    /// one stays, the constraint that holds it on the circle.
     Extend {
         /// The entity.
         entity: SketchRef,
@@ -106,12 +107,12 @@ pub enum SketchOp {
         /// The entity it extends to.
         target: SketchRef,
     },
-    /// Round the corner of two Lines or Arcs with a tangent Arc. The corner stays on both supporting curves.
+    /// Round the corner of two Lines, Arcs or conics with a tangent Arc. The corner stays on both supporting curves.
     /// Creates the Arc, its centre, start, middle and end, then two tangencies, two constraints of the
     /// corner on the curves and the radius. Each shortened Arc with a referenced midpoint adds its new
     /// midpoint and a constraint of the old one on its circle. An equal length and a point held in the middle of a
     /// segment stay those of the segment up to the sharp corner; the latter adds a constraint of the point on the
-    /// curve.
+    /// curve. A shortened conic adds its new apex and its new shoulder; its fullness (`rho`) goes.
     Fillet {
         /// The corner point.
         corner: SketchRef,
@@ -153,10 +154,13 @@ pub enum SketchOp {
         seeds: Vec<SketchRef>,
         /// Where the instances lie; every step is new.
         layout: SketchPatternSpec,
+        /// The expressions of its numbers; missing for none.
+        #[serde(default)]
+        expressions: SketchPatternExpressions,
         /// The instances not to make.
         skipped: Vec<InstanceIndex>,
     },
-    /// Change what a pattern repeats, where its instances lie and which it leaves out; it stays linear or circular. The
+    /// Change what a pattern repeats, where its instances lie and which it leaves out; its kind stays. The
     /// spacing is the value of the dimension of its step. Creates what its new steps create, as `AddPattern` does.
     SetPattern {
         /// The pattern.
@@ -165,12 +169,23 @@ pub enum SketchOp {
         seeds: Vec<SketchRef>,
         /// Where the instances lie from now on, with the steps it keeps and new ones.
         layout: SketchPatternSpec,
+        /// The expressions of its numbers from now on; missing for none, also where it followed one.
+        #[serde(default)]
+        expressions: SketchPatternExpressions,
         /// The instances not to make from now on.
         skipped: Vec<InstanceIndex>,
     },
     /// Delete a pattern with its instances and its steps; what it repeats stays, and a point of an instance on which an
     /// entity of the user ends becomes a point of the user.
     RemovePattern {
+        /// The pattern.
+        pattern: SketchRef,
+    },
+    /// Dissolve a pattern: its instances become entities of the user where they are, under their names and with
+    /// everything on them, and the pattern goes with its steps, but for a step another pattern repeats or turns about.
+    /// Creates the relations every instance gets, those the repeated entities have among each other; their dimensions
+    /// stay theirs alone.
+    DissolvePattern {
         /// The pattern.
         pattern: SketchRef,
     },
@@ -246,7 +261,10 @@ pub enum SketchOp {
         label: [f64; 3],
     },
     /// Take geometry from outside the sketch into it: faces (their edges), edges and vertices of the model before the
-    /// sketch, entities and points of earlier sketches. Creates the derivation, then its entities, then its points.
+    /// sketch, entities and points of earlier sketches; while the part is edited in the context of an assembly also
+    /// faces, edges and vertices of another component, by the names the sketch knows them by
+    /// ([`crate::part::RequestBody::SketchSurroundings`]). All sources are of one part. Creates the derivation, then
+    /// its entities, then its points.
     Derive {
         /// What the derivation does with its sources.
         kind: DerivationKindSpec,
@@ -259,6 +277,14 @@ pub enum SketchOp {
     /// becomes a point of the sketch.
     RemoveDerivation {
         /// The derivation.
+        derivation: SketchRef,
+    },
+    /// Break the link of a derivation: it no longer follows its sources, and everything it yields stays where it is,
+    /// fixed ([`SketchDerivationView::held`]). What it shared with another derivation is of each its own from then on.
+    /// Refused for the boundary of a Surface Sketch, for a derivation that is held already, and for a link to another
+    /// component that was made while the part was edited from another occurrence ([`SketchLinkView::from`]).
+    HoldDerivation {
+        /// The derivation, by its name: one the sketch has.
         derivation: SketchRef,
     },
     /// Change what a derivation does within its kind, e.g. the distance of an offset; it keeps its name, and what it
@@ -683,8 +709,11 @@ pub enum ShapeSpec<R> {
         towards: [f64; 3],
         /// The end point, if the arc ends on one; else a new point on the circle.
         end: Option<R>,
-        /// Whether the arc runs counterclockwise from `start`, else clockwise.
+        /// Whether the arc runs counterclockwise from `start`, else clockwise, seen from where `normal` points to.
         counterclockwise: bool,
+        /// The direction across the plane the arc is drawn in, in a 3D sketch the work plane; a planar sketch has its
+        /// own plane and does not ask.
+        normal: [f64; 3],
     },
     /// The circular arc from `start` to `end` that leaves `start` in a direction, with a new centre and a new point in
     /// its middle.
@@ -866,8 +895,9 @@ pub enum ConstraintSpec<R> {
         /// The second curve.
         curve_b: R,
     },
-    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: two lines, two
-    /// arcs, or a spline by control points with a line, an arc, a conic, a curve of the model or another one.
+    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: any two of arcs,
+    /// conics, curves of the model and splines by control points but two curves of the model, and a line with another
+    /// line or with a spline by control points, as nothing else can be straight at its end.
     CurvatureContinuous {
         /// The first curve.
         curve_a: R,
@@ -1278,6 +1308,20 @@ pub struct SketchPointView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub corner_partner: Option<NameId>,
+    /// The curves the constraints hold it on, but for those that are built on it: a relation of the point with one of
+    /// them says nothing new, and where the point is dragged, they lie under the pointer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<NameId>>")]
+    pub held_on: Vec<NameId>,
+    /// The point that stands for those that have the same x as this one wherever the sketch goes, itself among them:
+    /// two points of a planar sketch keep the same x where this is the same. A relation that says so says nothing new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub same_x: Option<NameId>,
+    /// The same for y.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub same_y: Option<NameId>,
     /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
     pub derivation: Option<NameId>,
     /// The point it is the copy of on another turn of a Surface Sketch: it follows its original.
@@ -1310,9 +1354,36 @@ pub struct SketchDerivationView {
     pub sources: Vec<NameId>,
     /// Whether its entities are construction geometry.
     pub construction: bool,
-    /// Whether it is held: a copy of a sketch could not take its sources over, so it keeps what it yields where it is
-    /// and no longer follows the model.
+    /// Whether it is held: a copy of a sketch could not take its sources over, or its link was broken or lies in an
+    /// assembly, so it keeps what it yields where it is and does not follow the model.
     pub held: bool,
+    /// Its link to another component of the assembly the part is edited in, if it takes its geometry from one.
+    pub link: Option<SketchLinkView>,
+}
+
+/// The link of a derivation of the open sketch to another component of the assembly around: the sketch follows it when
+/// the in-context values of the part are updated ([`crate::assembly::AssemblyRequest::UpdateInContext`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SketchLinkView {
+    /// The component, from the root of the assembly down.
+    pub component: Vec<NameId>,
+    /// The occurrence the part was edited from when the link was made, where it is another one than now: the
+    /// derivation is held here, as its geometry lies where the component lies as seen from there. None for a link made
+    /// from the occurrence edited now.
+    pub from: Option<Vec<NameId>>,
+}
+
+/// An object of another component as the open sketch knows it, for the operations on the sketch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SurroundingObjectView {
+    /// The object in the meshes of the component's definition.
+    pub object: NameId,
+    /// The name the sketch knows it by.
+    pub known: NameId,
 }
 
 /// What a copy of a sketch does not keep of its source as it is, by the names of the source, for the user to confirm

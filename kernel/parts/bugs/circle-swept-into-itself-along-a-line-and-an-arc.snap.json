@@ -55,19 +55,19 @@
       "feature": "Sweep 1",
       "counters": {
         "CandidatePairs": 30,
-        "Classifications": 71,
-        "CurveEvaluations": 6498,
-        "CurveSurfaceIntersections": 45,
-        "FaceIntersections": 10,
-        "IsolationParts": 3806,
-        "MarchingSteps": 160,
-        "NewtonSolves": 348,
-        "NewtonSteps": 478,
-        "Projections": 1813,
-        "RootSteps": 2349,
-        "SubdivisionPairs": 80,
-        "SurfaceEvaluations": 6137,
-        "SurfaceIntersections": 10
+        "Classifications": 117,
+        "CurveEvaluations": 8767,
+        "CurveSurfaceIntersections": 33,
+        "FaceIntersections": 9,
+        "IsolationParts": 3678,
+        "MarchingSteps": 96,
+        "NewtonSolves": 244,
+        "NewtonSteps": 336,
+        "Projections": 2727,
+        "RootSteps": 2345,
+        "SubdivisionPairs": 39,
+        "SurfaceEvaluations": 6523,
+        "SurfaceIntersections": 9
       }
     },
     {

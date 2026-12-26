@@ -1,0 +1,16 @@
+description = "A groove of 0.75 by 1 along the rim of a Loft that carries a bar and an elliptic disc. The end of a step is sought where the disc runs on, and its section curve ends there. The Loops of a Face pass each other, which is told."
+
+[fails]
+feature = "Lip 1"
+error = "Operation.Offset.LoopsPass"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 142491.40828930476
+area = 15995.791507082376
+centroid = [1.3115650943731776, -0.0000000006225395108510061, 32.85369715532599]

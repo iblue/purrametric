@@ -25,6 +25,20 @@ defined: boolean,
  */
 cornerPartner?: NameId, 
 /**
+ * The curves the constraints hold it on, but for those that are built on it: a relation of the point with one of
+ * them says nothing new, and where the point is dragged, they lie under the pointer.
+ */
+heldOn?: Array<NameId>, 
+/**
+ * The point that stands for those that have the same x as this one wherever the sketch goes, itself among them:
+ * two points of a planar sketch keep the same x where this is the same. A relation that says so says nothing new.
+ */
+sameX?: NameId, 
+/**
+ * The same for y.
+ */
+sameY?: NameId, 
+/**
  * The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
  */
 derivation: NameId | null, 

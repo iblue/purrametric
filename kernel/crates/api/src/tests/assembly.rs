@@ -704,6 +704,58 @@ fn a_plane_taken_in_context_is_fixed_where_the_face_of_the_other_occurrence_lies
 }
 
 #[test]
+fn a_part_is_edited_in_context_among_the_components_where_they_are_assembled() {
+    let (content, _) = block_file(10.0);
+    let mut ui = new_assembly();
+    insert(&mut ui, &content, "Block", [0.0; 3]);
+    let (view, _) = insert(&mut ui, &content, "Block", [0.0, 40.0, 0.0]);
+    let [other, edited] = [0, 1].map(|at: usize| view.occurrences[at].path.clone());
+    let (exploded, _) = assembly(assembly_request(
+        &mut ui,
+        AssemblyRequest::AddExplodedView { quality: None },
+    ));
+    let view = exploded.explodes[0].name;
+    let motion = ExplodeMotionView::Translate {
+        direction: [0.0, 0.0, 1.0],
+        distance: 15.0,
+    };
+    let step = AssemblyRequest::EditExplodeStep {
+        view,
+        step: None,
+        moved: vec![MovedView {
+            path: other,
+            body: None,
+        }],
+        motion,
+        quality: None,
+    };
+    assembly_request(&mut ui, step);
+    let show = AssemblyRequest::ShowExploded {
+        view: Some(view),
+        quality: None,
+    };
+    assembly_request(&mut ui, show);
+    let edit = AssemblyRequest::EditInContext {
+        path: edited,
+        quality: None,
+    };
+    let ReplyBody::Part {
+        around: Some(around), ..
+    } = assembly_request(&mut ui, edit)
+    else {
+        panic!("in context");
+    };
+    assert_eq!(around.assembly.occurrences[0].pose.origin, [0.0, -40.0, 0.0]);
+    assert_eq!(around.assembly.exploded, None);
+    let (exited, _) = assembly(assembly_request(
+        &mut ui,
+        AssemblyRequest::ExitInContext { quality: None },
+    ));
+    assert_eq!(exited.exploded, Some(view), "the view shown before is shown again");
+    assert_eq!(exited.occurrences[0].pose.origin, [0.0, 0.0, 15.0]);
+}
+
+#[test]
 fn a_component_pattern_a_mirror_and_an_exploded_view_place_and_show_occurrences() {
     let (content, _) = block_file(10.0);
     let mut ui = new_assembly();

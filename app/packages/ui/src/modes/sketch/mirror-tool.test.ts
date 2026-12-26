@@ -54,6 +54,14 @@ describe('mirrorPicks', () => {
   });
 });
 
+/** The effects of a click on an entity to mirror, and of taking it back. */
+function toggles(name: number) {
+  return [
+    { type: 'mirrorPicks', picks: 'sources' },
+    { type: 'select', names: [name], toggle: true },
+  ];
+}
+
 /** What the tool begins with when something is selected. */
 function begin(...selection: readonly number[]) {
   return instantiate(MIRROR_TOOL).begin({ ...TOOL_CONTEXT, selection, mirrorPicks: 'sources' });
@@ -72,10 +80,7 @@ describe('MIRROR_TOOL', () => {
     tool.revise(TEST_LOOKUP);
     expect(tool.draft(ANYWHERE, selected(CIRCLE))).toBeNull();
     // Nothing is selected any more: a click on a line picks it as an entity.
-    expect(tool.handle(on('down', curve(LINE_1)), selected())).toEqual([
-      { type: 'mirrorPicks', picks: 'sources' },
-      { type: 'select', names: [LINE_1], toggle: true },
-    ]);
+    expect(tool.handle(on('down', curve(LINE_1)), selected())).toEqual(toggles(LINE_1));
   });
 
   it('previews over a line and mirrors the selection there with a click', () => {
@@ -124,20 +129,42 @@ describe('MIRROR_TOOL', () => {
 
   it('adds the entities clicked to the selection until enter goes on to the line', () => {
     const tool = instantiate(MIRROR_TOOL);
-    expect(tool.handle(on('down', curve(LINE_2)), selected())).toEqual([
-      { type: 'mirrorPicks', picks: 'sources' },
-      { type: 'select', names: [LINE_2], toggle: true },
-    ]);
+    expect(tool.handle(on('down', curve(LINE_2)), selected())).toEqual(toggles(LINE_2));
     // A line is an entity to mirror now, not the line to mirror at.
     const picking = { ...selected(LINE_2), mirrorPicks: 'sources' } as const;
     tool.handle(on('move', curve(LINE_1)), picking);
     expect(tool.draft(ANYWHERE, picking)).toBeNull();
-    expect(tool.handle(on('down', curve(LINE_1)), picking)).toEqual([
-      { type: 'mirrorPicks', picks: 'sources' },
-      { type: 'select', names: [LINE_1], toggle: true },
-    ]);
+    expect(tool.handle(on('down', curve(LINE_1)), picking)).toEqual(toggles(LINE_1));
     expect(tool.handle({ type: 'enter' }, picking)).toEqual([{ type: 'mirrorPicks', picks: 'line' }]);
     expect(tool.handle(on('down', { kind: 'point', name: 1, turn: 0 }), picking)).toEqual([]);
+  });
+
+  it('takes back the entities clicked one by one, the last one first', () => {
+    const tool = instantiate(MIRROR_TOOL);
+    const picking = (...selection: readonly number[]) =>
+      ({ ...selected(...selection), mirrorPicks: 'sources' }) as const;
+    expect(tool.canGoBack()).toBe(false);
+    tool.handle(on('down', curve(LINE_2)), picking());
+    tool.handle(on('down', curve(CIRCLE)), picking(LINE_2));
+    // A click takes the line out again; a point is nothing to mirror, and no click to take back.
+    tool.handle(on('down', curve(LINE_2)), picking(LINE_2, CIRCLE));
+    tool.handle(on('down', { kind: 'point', name: 1, turn: 0 }), picking(CIRCLE));
+    expect(tool.goBack(picking(CIRCLE))).toEqual(toggles(LINE_2));
+    // On the way to the line as well, which then asks for the entities again.
+    expect(tool.goBack(selected(LINE_2, CIRCLE))).toEqual(toggles(CIRCLE));
+    expect(tool.canGoBack()).toBe(true);
+    // Taken out on the page in the meantime: it does not come back.
+    expect(tool.goBack(picking())).toEqual([]);
+    expect(tool.canGoBack()).toBe(false);
+  });
+
+  it('forgets the clicks on what the sketch no longer holds', () => {
+    const tool = instantiate(MIRROR_TOOL);
+    tool.handle(on('down', curve(CIRCLE)), selected());
+    tool.revise(TEST_LOOKUP);
+    expect(tool.canGoBack()).toBe(true);
+    tool.revise({ ...TEST_LOOKUP, entity: () => null });
+    expect(tool.canGoBack()).toBe(false);
   });
 
   it('goes back from the line to the entities on escape, then leaves', () => {

@@ -32,6 +32,7 @@ import {
   translate,
   translateMessage,
 } from './i18n';
+import { VIEW } from '../assembly/assembly.fixture';
 import { nameVocabulary } from './vocabulary';
 
 const ENGLISH = Object.keys(DICTIONARIES.en).toSorted();
@@ -304,6 +305,9 @@ describe('the codes of a chamfer', () => {
       'Operation.Blend.CannotRunOut',
       'Operation.Blend.AngleMisses',
       'Operation.Blend.Overflow',
+      'Operation.Blend.NoCap',
+      'Operation.Blend.WallBeyondEnd',
+      'Operation.Blend.UntoldEnd',
       'Operation.Blend.TakesAnotherEdge',
       'Operation.Blend.Unsupported.Strip',
       'Operation.Blend.Unsupported.Vertex',
@@ -343,6 +347,15 @@ describe('the codes of a Move Face', () => {
       for (const code of codes) {
         expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
       }
+    }
+  });
+});
+
+describe('the codes of an Offset Surface', () => {
+  it('have a text in both languages that tells the face and the distance where nothing is left', () => {
+    for (const locale of LOCALES) {
+      const text = DICTIONARIES[locale]['error.Operation.Offset.NothingLeft'];
+      expect([locale, text.includes('{o0}'), text.includes('{n0}')]).toEqual([locale, true, true]);
     }
   });
 });
@@ -726,6 +739,10 @@ describe('the codes of an assembly', () => {
     'Mirror.PlaneLost',
     'InContext.Lost',
     'InContext.Itself',
+    'InContext.Mixed',
+    'InContext.Taken',
+    'InContext.Elsewhere',
+    'InContext.NotComputed',
     'Explode.Motion',
     'Explode.Missing',
   ];
@@ -757,6 +774,18 @@ describe('the codes of an assembly', () => {
     const context = { code: 'InContext.Lost.Reference.Lost', objects: [5, 2], numbers: [], position: null };
     expect(messageText(errorMessage('en', context, nameOf))).toBe(
       DICTIONARIES.en['error.InContext.Lost'].replace('{o0}', '#5').replace('{error}', lost),
+    );
+    // What a component does not offer is said with the component, also inside what an update could not bring along.
+    const taken = {
+      code: 'InContext.Lost.InContext.Taken.Reference.Lost',
+      objects: [5, 6, 2],
+      numbers: [],
+      position: null,
+    };
+    expect(messageText(errorMessage('en', taken, nameOf))).toBe(
+      DICTIONARIES.en['error.InContext.Lost']
+        .replace('{o0}', '#5')
+        .replace('{error}', DICTIONARIES.en['error.InContext.Taken'].replace('{o0}', '#6').replace('{error}', lost)),
     );
     const mate = { code: 'Mate.Reference.Reference.Lost', objects: [9, 3], numbers: [], position: null };
     expect(messageText(errorMessage('en', mate, nameOf))).toBe(
@@ -798,6 +827,12 @@ describe('warningMessage', () => {
 function contradiction(objects: readonly number[]) {
   const error = { code: 'Sketch.Overconstrained', objects, numbers: [], position: null };
   return { kind: 'requestFailed', error: { type: 'sketch', error }, unmade: [7] } as const;
+}
+
+/** The message of a change that contradicts `count` objects. */
+function against(locale: Locale, count: number): string {
+  const objects = Array.from({ length: count }, (_, i) => i + 1);
+  return messageText(errorMessage(locale, { code: 'Sketch.Against', objects, numbers: [], position: null }, nameOf));
 }
 
 describe('the texts of errors', () => {
@@ -952,6 +987,12 @@ describe('errorMessage', () => {
     expect(messageText(noticeMessage('de', contradiction([7]), nameOf))).toContain('der neue Constraint widerspricht');
   });
 
+  it('lists six objects at most, the last place for the number of the others', () => {
+    expect(against('en', 6)).toContain('#1, #2, #3, #4, #5, and #6.');
+    expect(against('en', 7)).toContain('#1, #2, #3, #4, #5, and 2 more.');
+    expect(against('de', 12)).toContain('#1, #2, #3, #4, #5 und 7 weitere');
+  });
+
   it('writes the notices', () => {
     expect(messageText(noticeMessage('de', { kind: 'autosaveUnopened' }, nameOf))).toBe(
       DICTIONARIES.de['notice.autosaveUnopened'],
@@ -996,6 +1037,20 @@ describe('nameVocabulary', () => {
     expect(words.token('Extrude')).toBe(DICTIONARIES.de['token.Extrude']);
     expect(words.token('Hyperloft')).toBe('Hyperloft');
     expect(words.number(1000)).toBe('1000');
+  });
+
+  it('calls the components of an assembly as its tree does, by their path, and by a name alone only if it is one', () => {
+    const words = nameVocabulary('en', VIEW);
+    expect([[11], [14, 15], [15]].map((path) => words.component(path))).toEqual(['Bracket<1>', 'Pin<1>', null]);
+    expect([11, 15, 99].map((name) => words.componentNamed(name))).toEqual(['Bracket<1>', 'Pin<1>', null]);
+    // Inside the nested assembly a component has the name of one of the root: assemblies number their own.
+    const occurrences = VIEW.occurrences.map((occurrence) =>
+      occurrence.path[1] === 15 ? { ...occurrence, path: [14, 11] } : occurrence,
+    );
+    const alike = nameVocabulary('en', { ...VIEW, occurrences });
+    expect([[11], [14, 11]].map((path) => alike.component(path))).toEqual(['Bracket<1>', 'Pin<1>']);
+    expect(alike.componentNamed(11)).toBeNull();
+    expect([nameVocabulary('en').component([11]), nameVocabulary('en').componentNamed(11)]).toEqual([null, null]);
   });
 });
 

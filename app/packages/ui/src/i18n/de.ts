@@ -436,7 +436,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Einem Spline an der geklickten Stelle einen Punkt hinzufügen: einen Durchgangspunkt oder einen Kontrollpunkt ' +
     'mehr. Der Spline behält seine Form.',
   'tip.tool.extend': 'Eine Linie oder einen Bogen an einem Ende bis zu einer anderen Kurve verlängern.',
-  'tip.tool.fillet': 'Eine Ecke zwischen Linien oder Bögen mit einem tangentialen Bogen abrunden.',
+  'tip.tool.fillet': 'Eine Ecke zwischen Linien, Bögen oder Kegelschnitten mit einem tangentialen Bogen abrunden.',
   'tip.tool.chamfer': 'Eine Ecke zwischen zwei Linien gerade abschneiden. Die Abstände bleiben als Bemaßungen.',
   'tip.tool.bridge':
     'Die Enden zweier Kurven durch einen Spline verbinden, der beide mit gewählter Stetigkeit und Spannung fortsetzt.',
@@ -445,6 +445,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die gewählten Elemente entlang einer oder zweier Richtungen wiederholen. Der Abstand bleibt als Bemaßung, die Anzahl ist änderbar.',
   'tip.tool.circularPattern':
     'Die gewählten Elemente um einen Punkt wiederholen, über die volle Drehung oder um einen Winkel. Die Anzahl ist änderbar.',
+  'tip.tool.curvePattern':
+    'Die gewählten Elemente entlang einer Kurve wiederholen, gleichmäßig oder im Abstand, mitgedreht oder nicht. Die Anzahl ist änderbar.',
   'tip.constraint.horizontal': 'Linien waagerecht machen oder Punkte auf gleiche Höhe bringen.',
   'tip.constraint.vertical': 'Linien senkrecht machen oder Punkte übereinander bringen.',
   'tip.constraint.depth': 'Linien entlang z legen oder Punkte entlang z hintereinander bringen (3D-Skizze).',
@@ -500,6 +502,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.mirror': 'Elemente spiegeln',
   'tool.linearPattern': 'Lineares Skizzenmuster',
   'tool.circularPattern': 'Kreisförmiges Skizzenmuster',
+  'tool.curvePattern': 'Skizzenmuster entlang einer Kurve',
 
   'constraint.horizontal': 'Waagerecht',
   'constraint.vertical': 'Senkrecht',
@@ -665,14 +668,23 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.mirrorPick.sources': 'Elemente ändern',
   'sketch.pattern.entities': 'Elemente',
   'sketch.pattern.entitiesHint': 'Die Elemente anklicken, die wiederholt werden; ein zweiter Klick nimmt eines heraus.',
-  'sketch.pattern.directionHint.first': 'Waagerecht, oder eine Linie oder gerade Kante anklicken.',
-  'sketch.pattern.directionHint.second': 'Senkrecht, oder eine Linie oder gerade Kante anklicken.',
+  'sketch.pattern.directionHint.first': 'Waagerecht (X), oder eine Linie oder gerade Kante anklicken.',
+  'sketch.pattern.directionHint.second': 'Senkrecht (Y), oder eine Linie oder gerade Kante anklicken.',
   'sketch.pattern.directionHint.kept':
     'Die seiner Konstruktionslinie, oder eine andere Linie oder gerade Kante anklicken.',
   'sketch.pattern.center': 'Mittelpunkt',
   'sketch.pattern.centerHint': 'Einen Punkt anklicken, oder einen Kreis oder Bogen für seinen Mittelpunkt.',
+  'sketch.pattern.axisHint': 'Eine Linie oder gerade Kante anklicken, um die gedreht wird.',
+  'sketch.pattern.path': 'Kurve',
+  'sketch.pattern.pathHint': 'Eine Linie, einen Bogen, einen Spline oder eine Kante anklicken, der das Muster folgt.',
+  'sketch.pattern.fromEnd': 'Vom Ende der Kurve aus',
   'sketch.pattern.spacing.step': 'Bis zur nächsten',
   'sketch.pattern.spacing.whole': 'Bis zur letzten',
+  'sketch.pattern.spacing.even': 'Gleichmäßig über die Kurve',
+  'sketch.pattern.spacing.distance': 'Im Abstand',
+  'sketch.pattern.orientation': 'Ausrichtung',
+  'sketch.pattern.orientation.turned': 'Mit der Kurve gedreht',
+  'sketch.pattern.orientation.shifted': 'Wie das Original',
   'sketch.pattern.fullTurn': 'Volle Drehung',
   'sketch.pattern.distance': 'Abstand',
   'sketch.pattern.angle': 'Winkel',
@@ -703,8 +715,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.derivations': 'Übernommene Geometrie',
   'sketch.offsetDistance': 'Abstand {distance} mm',
   'sketch.editOffset': 'Abstand ändern',
+  'sketch.link.follows': 'folgt {component}',
+  'sketch.link.followsFrom': 'folgt {component}, von {place} aus gesehen',
+  'sketch.link.none': 'folgt nichts',
+  'sketch.link.break':
+    'Verknüpfung lösen: Die Geometrie bleibt, wo sie ist, und folgt nicht mehr dem, wovon sie übernommen wurde',
+  'sketch.link.elsewhere':
+    'Die Verknüpfung entstand, während das Teil als {place} bearbeitet wurde. Bearbeiten Sie das Teil von dort aus, um sie zu lösen.',
   'sketch.patterns': 'Muster',
   'sketch.editPattern': 'Muster bearbeiten',
+  'sketch.dissolvePattern': 'Muster auflösen: Seine Instanzen werden eigenständige Elemente',
   'sketch.removePattern': 'Muster mit seinen Instanzen löschen',
   'sketch.constraints': 'Constraints der Auswahl',
   'sketch.constraintNamed': '{name} ({kind})',
@@ -1535,7 +1555,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Linie, einen Bogen, einen Kegelschnitt oder einen offenen Spline an der Teilungsstelle anklicken, oder einen Punkt, um alles zu teilen, worauf er liegt.',
   'hint.tool.insertSplinePoint': 'Einen Spline an der Stelle anklicken, an der ein Punkt hinzukommen soll.',
   'hint.tool.fillet':
-    'Eine Ecke anklicken, an der zwei Linien oder Bögen zusammentreffen. Die Ecke bleibt als Punkt auf beiden Kurven.',
+    'Eine Ecke anklicken, an der zwei Kurven zusammentreffen, jede eine Linie, ein Bogen oder ein Kegelschnitt. ' +
+    'Die Ecke bleibt als Punkt auf beiden Kurven.',
   'hint.tool.chamfer':
     'Eine Ecke anklicken, an der zwei Linien zusammentreffen. Der erste Abstand liegt auf der Linie, die dem Zeiger näher ist. Die Ecke bleibt als Punkt auf beiden Linien.',
   'hint.tool.extend':
@@ -1547,6 +1568,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.linearPattern':
     'Anklicken, was das aktive Feld aufnimmt. Ein Klick auf den Marker einer Instanz überspringt sie oder holt sie zurück. Dann Enter drücken.',
   'hint.tool.circularPattern':
+    'Anklicken, was das aktive Feld aufnimmt. Ein Klick auf den Marker einer Instanz überspringt sie oder holt sie zurück. Dann Enter drücken.',
+  'hint.tool.curvePattern':
     'Anklicken, was das aktive Feld aufnimmt. Ein Klick auf den Marker einer Instanz überspringt sie oder holt sie zurück. Dann Enter drücken.',
 
   'status.coordinates': 'X {x}   Y {y}',
@@ -1690,6 +1713,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.planeWays': 'Ebenen aus gewählten Objekten suchen',
   'log.request.dimensionCandidates': 'Bemaßungen messen',
   'log.request.snapPoints': 'Fangpunkte',
+  'log.request.sketchSurroundings': 'Objekte einer Komponente um die Skizze',
   'log.request.unwrapStage': 'Abwicklungsstufe',
   'log.request.dragSketchEntity': 'Entity ziehen',
   'log.request.openPart': 'Bauteil öffnen',
@@ -1905,6 +1929,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.MeowNurbs': 'meowNURBS',
   'token.LinearPattern': 'Lineares Muster',
   'token.CircularPattern': 'Kreismuster',
+  'token.CurvePattern': 'Muster entlang einer Kurve',
   'token.Instance': 'Instanz',
   'token.Transform': 'Transformation',
   'token.Text': 'Text',
@@ -1934,6 +1959,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'evidence.Bounded': 'Begrenzt von',
   'evidence.Around': 'Umgeben von',
 
+  'error.moreObjects': '{count} weitere',
   'error.unknownCode': 'Der Kernel hat einen Fehler gemeldet, für den es hier keinen Text gibt ({code}).',
   'warning.unknownCode': 'Der Kernel meldet eine Warnung, zu der es hier keinen Text gibt ({code}).',
   'warning.Pattern.InstanceWithoutEffect':
@@ -2292,8 +2318,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Sweep.Unsupported':
     'Aus {o0} lässt sich noch keine Fläche bilden: Nur Linien, Kreise und Kreisbögen werden mit einer Formschräge ' +
     'versehen, an einer Ecke des Pfads nur Linien, Kreise, Ellipsen und Splines ohne Gewichte auf Gehrung ' +
-    'geschnitten, und eine Kurve ohne eigene Rotationsfläche (etwa eine Ellipse) dreht sich nur um eine Achse, die ' +
-    'sie nicht berührt.',
+    'geschnitten, und eine Kurve ohne eigene Rotationsfläche (etwa der Schnitt zweier Flächen) dreht sich nur um ' +
+    'eine Achse, die sie nicht berührt.',
   'error.Operation.Sweep.DraftCollapses':
     'Die Formschräge lässt {o0} vor dem Ende verschwinden. Winkel der Formschräge oder Tiefe verkleinern.',
   'error.Operation.Sweep.DraftCrosses':
@@ -2303,9 +2329,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'die Tiefe übereinander liegen. Tiefe verkleinern, eine andere Richtung wählen oder Kurven verwenden, die sich ' +
     'nicht kreuzen.',
   'error.Operation.Sweep.UnsupportedPath':
-    'Entlang einer Kurve des Pfads lässt sich das Profil nicht austragen: Der Pfad darf aus Linien, Bögen, Ellipsen ' +
-    'und Splines ohne Gewichte bestehen, deren Tangente sich um weniger als einen rechten Winkel dreht, und aus ' +
-    'Helixen um die Richtung ihrer Achse.',
+    'Entlang einer Kurve des Pfads lässt sich das Profil nicht austragen: Der Pfad darf aus Linien, Bögen, Ellipsen, ' +
+    'Splines und Helixen um die Richtung ihrer Achse bestehen.',
   'error.Operation.Sweep.TangentAlongDirection':
     'Der Pfad {o0} läuft an einer Stelle entlang der gewählten Richtung, wo sie dem Profil keine Ausrichtung gibt. ' +
     'Eine andere Richtung oder keine wählen.',
@@ -2315,6 +2340,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Sweep.TurnsOverlap':
     'Die Windungen des Profils entlang der Helix würden sich überlappen oder berühren: Das Profil muss entlang der ' +
     'Achse schmaler als die Steigung bleiben und darf die Achse nicht erreichen.',
+  'error.Operation.Sweep.MeetsItself':
+    'Entlang {objects} kommt der Pfad sich selbst näher, als das Profil breit ist: Der Körper würde sich dort ' +
+    'berühren oder durchdringen. Den Pfad auseinanderziehen oder das Profil verkleinern.',
   'error.Operation.Sweep.Folds':
     'Das Profil würde sich entlang des Pfads überschlagen: Ein Teil davon reicht bis zum Krümmungsmittelpunkt des ' +
     'Pfads, ein schräges Profil trifft seine eigenen Seitenlinien, oder die Verdrehung ist für die Länge des Pfads ' +
@@ -2402,6 +2430,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.CannotExtend':
     'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß kann helfen.',
   'error.Operation.Blend.NoCap': 'Die Verrundung oder Fase lässt sich bei {o0} nicht abschließen.',
+  'error.Operation.Blend.WallBeyondEnd':
+    'Bei {o0} muss die Verrundung oder Fase an {o1} enden, lässt sich dort aber nicht anschließen.',
+  'error.Operation.Blend.UntoldEnd': 'Wie die Verrundung oder Fase bei {o0} endet, konnte nicht bestimmt werden.',
   'error.Operation.Blend.CornerFailed': 'Die Ecke bei {o0} ließ sich nicht bauen.',
   'error.Operation.Blend.IntersectionFailed': 'Ein Schnitt der Verrundung oder Fase ist gescheitert.',
   'error.Operation.Blend.WrongMaterial':
@@ -2576,6 +2607,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eintrag {n0} ist gespiegelt, aber das Netz von {o0} ist zu seiner Ebene nicht symmetrisch.',
   'error.Operation.Freeform.NotConverged':
     'Das Netz von {o0} hat sich nicht so eingestellt, dass es seine Kanten hält.',
+  'error.Operation.Offset.NothingLeft':
+    'Vom Versatz bleibt nichts übrig: Der Abstand erreicht bei jeder Fläche den Krümmungsmittelpunkt. Er muss kleiner als {n0} mm sein, der Radius von {o0}, oder zur anderen Seite gehen.',
   'error.Operation.Offset.SurfaceEnds':
     'Die Fläche von {o0} lässt sich nicht so weit verschieben: Sie erreichte ihren Krümmungsmittelpunkt, oder die Fläche endet.',
   'error.Operation.Offset.Collapses': '{o0} behielte keine Länge: Die Flächen daneben werden zu weit verschoben.',
@@ -2645,6 +2678,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.Unknown': 'Ein Objekt der Skizze gibt es nicht (ein Fehler der Anwendung).',
   'error.Sketch.WrongEntityKind': '{o0} hat dafür die falsche Art.',
   'error.Sketch.Degenerate': '{o0} würde entarten.',
+  'error.Sketch.NoDirection':
+    '{o0} hat keine Länge: Beide Enden liegen an derselben Stelle. Von ihr aus lässt sich nichts messen und nichts an ihr ausrichten.',
   'error.Sketch.PolygonSides': 'Ein Vieleck hat {n1} bis {n2} Seiten (gewünscht: {n0}).',
   'error.Sketch.NoShape': 'Diese Klicks legen keine Form fest.',
   'error.Sketch.OutOfRange.NonNegative': 'Ein Abstand darf nicht negativ sein.',
@@ -2655,6 +2690,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Stelle auf einer Kurve und das Rho eines Kegelschnitts liegen zwischen den Enden, über 0 und unter 1.',
   'error.Sketch.NotAChain': '{objects} bilden keine Kette. Linien und Bögen wählen, die aufeinander folgen.',
   'error.Sketch.NotOnEntity': '{o0} liegt nicht auf {o1}.',
+  'error.Sketch.NoSharedEnd':
+    '{o0} und {o1} haben kein gemeinsames Ende. In einer 3D-Skizze wird ein Bogen nur zu einer Kurve tangential, die an einem seiner Enden beginnt oder endet.',
   'error.Sketch.NoIntersection': '{o0} trifft dort auf nichts, woran getrimmt oder bis wohin verlängert werden könnte.',
   'error.Sketch.IntersectionFailed':
     'Der Schnitt von {o0} und {o1} ist gescheitert. Wo sie dicht nebeneinander her laufen, eines auf das andere legen oder sie auseinanderschieben.',
@@ -2730,6 +2767,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{o0} hat keinen anderen Umlauf: Nur eine Skizze auf Flächen, die ringsum laufen, wiederholt sich. Das Element auf seinem eigenen Umlauf verwenden.',
   'error.Sketch.NotCubic':
     'Nur ein kubischer Kontrollpunkt-Spline wird ohne Formänderung zu einem Spline durch Punkte. {o0} ist nicht kubisch.',
+  'error.Sketch.OnlyTangent':
+    '{o0} läuft durch Punkte und setzt eine andere Kurve nur tangential fort (G1). Für G2 oder G3 zuerst mit „Spline umwandeln“ einen Kontrollpunkt-Spline daraus machen.',
+  'error.Sketch.MeetsTwice':
+    'Die Brücke berührt {o0} an beiden Enden, und G2 oder G3 lässt sich nicht an jedem davon halten. Dort G1 wählen oder {o0} vorher teilen.',
   'error.Sketch.SpatialOnly': '{o0} gibt es nur in einer 3D-Skizze.',
   'error.Internal.InvalidId': 'Interner Fehler des Kernels (ungültige ID). Das Bauteil ist unverändert.',
   'error.Internal.LocalInvariant': 'Interner Fehler des Kernels (verletzte Topologie). Das Bauteil ist unverändert.',
@@ -3913,7 +3954,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.openComponentPart': 'Das Bauteil der Komponente als eigenes Dokument öffnen, anstelle der Baugruppe.',
   'asm.menu.updateInContext': 'Kontextbezüge aktualisieren',
   'tip.updateInContext':
-    'Die Werte, die das Bauteil von anderen Komponenten übernommen hat, neu von deren jetziger Lage übernehmen.',
+    'Die Ebenen und die Skizzengeometrie, die das Bauteil von anderen Komponenten übernommen hat, neu von deren jetziger Lage übernehmen.',
   'asm.menu.updateFromLibrary': 'Aus Bibliothek aktualisieren',
   'tip.updateFromLibrary': 'Die Fassung des Bauteils übernehmen, die die Bibliothek jetzt enthält.',
   'asm.insert.library': 'Bibliothek',
@@ -4046,7 +4087,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Component.PoseOutside': 'Die Komponente läge außerhalb des Modellraums.',
   'error.Pattern': '{o0}: {error}',
   'error.Mirror.PlaneLost': 'Die Ebene von {o0} ist verloren: {error}',
-  'error.InContext.Lost': '{o0} hat verloren, was es aus der Baugruppe übernommen hat: {error}',
+  'error.InContext.Lost': '{o0} folgt nicht mehr dem, was es aus der Baugruppe übernommen hat: {error}',
+  'error.InContext.Mixed':
+    'Diese Objekte gehören zu verschiedenen Komponenten. Übernehmen Sie die Objekte jeder Komponente für sich.',
+  'error.InContext.Taken': '{o0} gibt das nicht her: {error}',
+  'error.InContext.Elsewhere':
+    'Die Verknüpfung entstand, während das Teil als {o0} bearbeitet wurde. Bearbeiten Sie es von dort aus, um sie zu lösen.',
+  'error.InContext.NotComputed':
+    'Ein Feature davor hat einen Fehler, oder das Teil ist auf einen Stand davor zurückgesetzt. Reparieren Sie das Teil oder setzen Sie es vor, und aktualisieren Sie erneut.',
   'error.InContext.Itself': 'Ein Teil kann im Kontext keine Referenz von sich selbst übernehmen.',
   'error.Explode.Motion':
     'Die Bewegung des Schritts ist ungültig: eine Richtung oder Achse ohne Länge oder ein Faktor nicht über 0.',

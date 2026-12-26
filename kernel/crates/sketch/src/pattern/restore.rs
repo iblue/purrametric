@@ -13,9 +13,9 @@ use crate::content::{ContentInstance, ContentPattern};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 
-use super::{InstanceOf, PatternLayout, SketchPattern, Steps};
+use super::{InstanceOf, PatternAxis, PatternLayout, SketchPattern, Steps};
 
 /// The most steps along a direction that an object of a content may lie from its original. An image of an image adds
 /// the steps of the two, so an original may lie beyond the number of its pattern, but only by a few times that number.
@@ -28,9 +28,12 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a name the content lacks; [`SketchError::WrongEntityKind`] with a pattern without
-    /// seeds, one whose step is no line or, about a centre, no arc about it, and with an object that repeats another in
-    /// its own place or more than [`MOST_STEPS`] away; [`SketchError::NotRepeatable`] with a fixed curve among the
-    /// seeds; those of [`Steps::check`].
+    /// seeds, one whose step is no line or, about an axis, no arc about it, one about an entity that is no line, one
+    /// without a second direction whose number along it follows an expression, and with an object that repeats another
+    /// in its own place or more than [`MOST_STEPS`] away; [`SketchError::PlanarOnly`] with a pattern about a point in a
+    /// spatial sketch, [`SketchError::SpatialOnly`] with one about a line in a planar one; those of
+    /// [`Sketch::check_along`]; [`SketchError::NotRepeatable`] with a fixed curve among the seeds; those of
+    /// [`Steps::check`].
     pub(crate) fn restore_patterns(
         &mut self,
         patterns: Vec<ContentPattern>,
@@ -42,10 +45,31 @@ impl Sketch {
             let wrong = || Err(SketchError::WrongEntityKind(pattern.name.clone()));
             let is_step = |&step: &EntityId| match (&layout, &self.entity(step).geometry) {
                 (PatternLayout::Linear { .. }, EntityGeometry::Line(_)) => true,
-                (PatternLayout::Circular { center, .. }, EntityGeometry::Arc(arc)) => arc.center == *center,
+                (PatternLayout::Circular { axis, .. }, EntityGeometry::Arc(arc)) => match axis {
+                    PatternAxis::Center(center) => arc.center == *center,
+                    PatternAxis::Line(_) => true,
+                },
                 _ => false,
             };
             if pattern.seeds.is_empty() || !layout.steps().all(is_step) {
+                return wrong();
+            }
+            match (layout.axis(), self.space()) {
+                (Some(PatternAxis::Center(_)), SketchSpace::Spatial) => {
+                    return Err(SketchError::PlanarOnly(Some(pattern.name.clone())));
+                }
+                (Some(PatternAxis::Line(_)), SketchSpace::Planar) => {
+                    return Err(SketchError::SpatialOnly(pattern.name.clone()));
+                }
+                (Some(PatternAxis::Line(line)), SketchSpace::Spatial) => {
+                    self.line(*line)?;
+                }
+                (Some(PatternAxis::Center(_)), SketchSpace::Planar) | (None, _) => {}
+            }
+            if let PatternLayout::Along(along) = &layout {
+                self.check_along(along)?;
+            }
+            if !layout.has_numbers_for(&pattern.expressions) {
                 return wrong();
             }
             let skipped: BTreeSet<Steps> = pattern.skipped.iter().copied().collect();
@@ -64,6 +88,7 @@ impl Sketch {
                 name: pattern.name,
                 seeds,
                 layout,
+                expressions: pattern.expressions,
                 skipped,
                 taken,
             });

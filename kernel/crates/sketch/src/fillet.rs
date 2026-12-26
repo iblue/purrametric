@@ -1,14 +1,14 @@
-//! Round the corner between two planar Line or Arc segments of a planar or spatial Sketch ([`crate::corner`]).
+//! Round the corner between two segments of a planar or spatial Sketch that lie in one plane ([`crate::corner`]).
 //!
-//! The offset into the turn gives the centre of the round. Both contacts must lie strictly inside
-//! their segments, which end there; the Arc between them is tangent to both.
+//! The circle that grows out of the corner to the radius gives the round
+//! ([`GeometricAlgorithmsChain::round_corner`]), whatever curves the segments are. Both contacts must lie strictly
+//! inside their segments, which end there; the Arc between them is tangent to both.
 
-use pm_geometric_algorithms::{ChainOffsetError, GeometricAlgorithmsChain, GeometricAlgorithmsCurve, Join};
+use pm_geometric_algorithms::{CornerRoundError, GeometricAlgorithmsChain};
 use pm_naming::Name;
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_with_tolerance};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
-use crate::curve::beyond_resolution;
+use crate::curve::{arc_normal, beyond_resolution};
 use crate::entity::{ArcEntity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::SketchPointId;
@@ -22,15 +22,16 @@ impl Sketch {
     /// Rounds the corner `corner` by an arc of `radius` (see the module) in this working copy and returns the names it
     /// created: the arc, its centre, its start (on the first curve, the one with the smaller ID), its middle, its end,
     /// then the two `Tangent`, the two `PointOnCurve` of the corner and the `Radius`.
-    /// What keeps the middles of the segments on them follows, then for each Arc with a referenced middle Point its new
-    /// midpoint and the constraint of the old Point on the supporting circle, in curve order ([`Sketch::cut_back`]).
+    /// What keeps the middles of the segments on them follows, then what a shortened Arc or conic needs, in curve order
+    /// ([`Sketch::cut_back`]).
     ///
     /// # Errors
     /// A nonpositive or nonfinite radius is out of range. Those of [`Sketch::corner_at`]. A radius below the linear
-    /// resolution is degenerate with the corner, a missing or inadmissible contact with its segment.
+    /// resolution, or an arc too flat to be one, is degenerate with the corner, a missing or inadmissible contact with
+    /// its segment. Those of [`Sketch::cut_back`].
     ///
     /// # Cost
-    /// That of [`Sketch::corner_at`], and constant time to place the Arc.
+    /// That of [`Sketch::corner_at`] and of [`GeometricAlgorithmsChain::round_corner`].
     pub(crate) fn fillet_corner(&mut self, corner: SketchPointId, radius: f64) -> Result<Vec<Name>, SketchError> {
         if !ValueRange::Positive.contains(radius) {
             return Err(SketchError::OutOfRange(ValueRange::Positive));
@@ -41,27 +42,26 @@ impl Sketch {
             return Err(invalid());
         }
         let short = |side: usize| SketchError::Degenerate(self.entity(corner.curves[side]).name.clone());
-        let offset = corner
+        let round = corner
             .chain
-            .offset_in(&corner.plane, radius, Join::Mitre)
+            .round_corner(&corner.plane, 0, radius)
             .map_err(|error| match error {
-                ChainOffsetError::Vanishes { piece } | ChainOffsetError::NotRegular { piece } => short(piece),
-                _ => invalid(),
+                CornerRoundError::Short { piece } | CornerRoundError::Tight { piece } => short(piece),
+                CornerRoundError::NoCorner | CornerRoundError::Closes => invalid(),
             })?;
-        let center = offset[0].end;
-        let (mut at, mut touches) = ([0.0; 2], [Vec3::ZERO; 2]);
-        for (side, piece) in corner.chain.pieces().iter().enumerate() {
-            let (foot, gap) = piece.curve.project(center, piece.t0, piece.t1);
-            if compare_with_tolerance(gap, radius, LINEAR_RESOLUTION) != Comparison::Within {
-                return Err(short(side));
-            }
-            at[side] = foot;
-            touches[side] = self.place_inside(&corner, side, foot)?;
-        }
+        let (center, at) = (round.center, round.feet);
+        let touches = [
+            self.place_inside(&corner, 0, at[0])?,
+            self.place_inside(&corner, 1, at[1])?,
+        ];
         let bisector = ((touches[0] - center) + (touches[1] - center))
             .normalized()
             .ok_or_else(invalid)?;
         let mid = center + bisector * radius;
+        // Between segments that go straight on but for a trace, the arc is as good as straight and gives no curve.
+        if arc_normal(touches[0], mid, touches[1]).is_none() {
+            return Err(invalid());
+        }
         let construction = corner.curves.iter().all(|&l| self.entity(l).construction);
         let (center_id, center_name) = self.insert_point(center);
         let (t1, t1_name) = self.insert_point(touches[0]);
@@ -106,7 +106,7 @@ impl Sketch {
 mod tests {
     use crate::entity::LineEntity;
     use pm_geometry::CurveEval;
-    use pm_numerics::sqrt;
+    use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt};
 
     use super::*;
     use crate::edit::{SketchEdit, SketchRef};

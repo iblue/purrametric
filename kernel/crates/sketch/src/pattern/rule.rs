@@ -28,14 +28,15 @@ use crate::id::{EntityId, PatternId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
 
 use super::settle::Images;
-use super::{InstanceOf, Steps};
+use super::{InstanceOf, PatternAxis, PatternLayout, Steps};
 
 impl Sketch {
     /// The entity an edit of its extent changes: the entity itself, or in the place of one of an instance a new one of
     /// the user on the same points (module doc), with its relations; a circle keeps the radius of its seed by an
     /// `EqualRadius`. The legs of a spline or a conic in that instance come with it, as they go with it. What repeats
-    /// the replaced one in a later pattern repeats the new one, with the relations on it; a point that lay on it as the
-    /// image of one a cut took off, e.g. of a sharp corner, and that such a pattern repeats as well, is held on it.
+    /// the replaced one in a later pattern repeats the new one, with the relations on it, and a pattern about the
+    /// replaced one lies about the new one; a point that lay on it as the image of one a cut took off, e.g. of a sharp
+    /// corner, and that such a pattern repeats as well, is held on it.
     ///
     /// # Errors
     /// [`SketchError::StepOfPattern`] with a step.
@@ -78,7 +79,7 @@ impl Sketch {
             let equal = GeometricConstraint::EqualRadius { a: instance.of, b: own };
             self.insert_constraint(Constraint::Geometric(equal));
         }
-        self.replace_seed(id, &[own]);
+        self.replace_in_patterns(id, &[own]);
         self.repeat_instead(id, own);
         self.remove_entity_only(id);
         let pattern = self.patterns_arena_mut().get_mut(instance.pattern);
@@ -137,11 +138,26 @@ impl Sketch {
     }
 
     /// Puts `pieces` in the place of the entity `old` in every pattern that repeats it, also among what the user took
-    /// over: each piece has the instances `old` had.
+    /// over: each piece has the instances `old` had. A pattern about `old` lies about the first of them, which goes the
+    /// same way, and one along it goes along the piece it began on.
+    ///
+    /// # Preconditions
+    /// There is a piece; every one runs along `old` in its direction.
     ///
     /// # Cost
     /// O(patterns · seeds).
-    pub(crate) fn replace_seed(&mut self, old: EntityId, pieces: &[EntityId]) {
+    pub(crate) fn replace_in_patterns(&mut self, old: EntityId, pieces: &[EntityId]) {
+        let of_old = self.patterns().filter(|(_, p)| p.layout.guide() == Some(&old));
+        let followed: Vec<PatternId> = of_old.map(|(id, _)| id).collect();
+        for id in followed {
+            match &mut self.patterns_arena_mut().get_mut(id).layout {
+                PatternLayout::Circular { axis, .. } => *axis = PatternAxis::Line(pieces[0]),
+                PatternLayout::Along(along) => {
+                    along.path = pieces[if along.reverse { pieces.len() - 1 } else { 0 }];
+                }
+                PatternLayout::Linear { .. } => unreachable!("a linear pattern follows its steps alone"),
+            }
+        }
         for id in self.patterns_with(&[old]) {
             let pattern = self.patterns_arena_mut().get_mut(id);
             let at = pattern.seeds.iter().position(|&seed| seed == old);
@@ -167,8 +183,8 @@ impl Sketch {
     /// an instance gets the legs that the pattern repeats with its seed.
     ///
     /// # Preconditions
-    /// `pieces` are seeds in the place of the entity ([`Sketch::replace_seed`]); they have their legs, or repeat pieces
-    /// that do, and the legs of `old` are still there.
+    /// `pieces` are seeds in the place of the entity ([`Sketch::replace_in_patterns`]); they have their legs, or repeat
+    /// pieces that do, and the legs of `old` are still there.
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for a leg that is degenerate.
@@ -344,14 +360,25 @@ impl Sketch {
     }
 
     /// What a point comes from through instances and copies on other turns: the point that is neither.
-    pub(crate) fn root_of(&self, mut point: SketchPointId) -> SketchPointId {
-        loop {
-            let p = self.point(point);
-            match (p.copy, p.instance) {
-                (Some(copy), _) => point = copy.of,
-                (None, Some(instance)) => point = instance.of,
-                (None, None) => return point,
-            }
-        }
+    pub(crate) fn root_of(&self, point: SketchPointId) -> SketchPointId {
+        self.origins_of(point).last().expect("the point itself is the first")
+    }
+
+    /// The point, what it repeats in an instance or on another turn, what that repeats, and so on up to the point that
+    /// repeats none ([`Sketch::root_of`]).
+    pub(crate) fn origins_of(&self, point: SketchPointId) -> impl Iterator<Item = SketchPointId> + '_ {
+        std::iter::successors(Some(point), |&p| {
+            let p = self.point(p);
+            p.copy.map(|copy| copy.of).or(p.instance.map(|instance| instance.of))
+        })
+    }
+
+    /// The entity, what it repeats in an instance or on another turn, what that repeats, and so on up to the entity that
+    /// repeats none.
+    pub(super) fn origins_of_entity(&self, entity: EntityId) -> impl Iterator<Item = EntityId> + '_ {
+        std::iter::successors(Some(entity), |&e| {
+            let e = self.entity(e);
+            e.copy.map(|copy| copy.of).or(e.instance.map(|instance| instance.of))
+        })
     }
 }

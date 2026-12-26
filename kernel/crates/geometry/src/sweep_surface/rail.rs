@@ -141,9 +141,9 @@ impl<'a> Fitted<'a> {
         let carried = motion.carried(cell, a, b)?;
         let marked = motion.carried(&Box3::from_point(self.mark), a, b)?;
         let axes = motion.axes_over(a, b).columns;
-        let twist = motion.twist_range(a, b);
+        let twist = carried.turning.twist;
         let tangent = axes[2];
-        let [wn, wb, wt] = carried.rates;
+        let [wn, wb, wt] = carried.turning.rates;
         let omega = in_space(&axes, wn, wb, wt);
         // The offset of a carried point from the point of the spine, and its derivative: y′ = ω × y.
         let offset = |c: &CarriedBox| {
@@ -176,7 +176,7 @@ impl<'a> Fitted<'a> {
         let per = scale.reciprocal();
         let turn = UpperBound::matrix_norm_over(std::array::from_fn(|i| similarity[i].times(per).ranges(1)));
         let growth = scale.derivative(1).over(scale.value()).largest_magnitude();
-        let rate = UpperBound::length_over(carried.rates).value() + turn.value() + growth;
+        let rate = UpperBound::length_over(carried.turning.rates).value() + turn.value() + growth;
         let finite = rate.is_finite() && velocity.iter().all(|c| c.lo().is_finite() && c.hi().is_finite());
         finite.then(|| Row {
             axes,
@@ -242,15 +242,26 @@ impl SweepMotion {
 }
 
 impl CellMotion for Fitted<'_> {
-    fn speed(&self, cell: &Box3, normal: Vec3, a: f64, b: f64) -> Option<(Range, f64)> {
-        let row = self.row(cell, a, b)?;
-        let (x, y) = SweepSurface::turned(Range::point(normal.x), Range::point(normal.y), row.twist);
-        let e = row.turned(row.world(x, y, Range::point(normal.z)));
-        let speed = e[0]
-            .times(row.velocity[0])
-            .plus(e[1].times(row.velocity[1]))
-            .plus(e[2].times(row.velocity[2]));
-        Some((speed, row.rate))
+    fn speed(&self, cells: &[Box3], normal: Vec3, a: f64, b: f64) -> Option<(Range, f64)> {
+        let of = |cell: &Box3| {
+            let row = self.row(cell, a, b)?;
+            let (x, y) = SweepSurface::turned(Range::point(normal.x), Range::point(normal.y), row.twist);
+            let e = row.turned(row.world(x, y, Range::point(normal.z)));
+            let speed = e[0]
+                .times(row.velocity[0])
+                .plus(e[1].times(row.velocity[1]))
+                .plus(e[2].times(row.velocity[2]));
+            Some((speed, row.rate))
+        };
+        // The rate is that of the motion, the same for every cell.
+        cells.iter().map(of).reduce(|all, cell| {
+            let ((all, rate), (speed, _)) = (all?, cell?);
+            Some((all.union(speed), rate))
+        })?
+    }
+
+    fn halvings_to_spans(&self, along: Range) -> usize {
+        self.motion.halvings_to_spans(along)
     }
 
     fn velocity_across(&self, cell: &Box3, tangent: [Range; 3], a: f64, b: f64) -> Option<([Range; 3], [Range; 3])> {

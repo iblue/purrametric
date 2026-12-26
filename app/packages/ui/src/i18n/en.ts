@@ -418,7 +418,7 @@ export const en = {
   'tip.tool.insertSplinePoint':
     'Add a point to a spline where it is clicked: a fit point, or one control point more. The spline keeps its shape.',
   'tip.tool.extend': 'Extend a line or an arc at one end up to another curve.',
-  'tip.tool.fillet': 'Round a corner between lines or arcs with a tangent arc.',
+  'tip.tool.fillet': 'Round a corner between lines, arcs or conics with a tangent arc.',
   'tip.tool.chamfer': 'Cut a corner between two lines straight. The distances stay as dimensions.',
   'tip.tool.bridge':
     'Join the ends of two curves by a spline that continues both with a chosen continuity and tension.',
@@ -427,6 +427,8 @@ export const en = {
     'Repeat the selected entities along one or two directions. The spacing stays as a dimension, the number can be changed.',
   'tip.tool.circularPattern':
     'Repeat the selected entities about a point, over the full turn or by an angle. The number can be changed.',
+  'tip.tool.curvePattern':
+    'Repeat the selected entities along a curve, evenly or by a distance, turned with it or not. The number can be changed.',
   'tip.constraint.horizontal': 'Make lines horizontal, or points level.',
   'tip.constraint.vertical': 'Make lines vertical, or points one above the other.',
   'tip.constraint.depth': 'Make lines run along z, or points one behind the other along z (3D sketch).',
@@ -480,6 +482,7 @@ export const en = {
   'tool.mirror': 'Mirror entities',
   'tool.linearPattern': 'Linear Sketch Pattern',
   'tool.circularPattern': 'Circular Sketch Pattern',
+  'tool.curvePattern': 'Sketch Pattern along a Curve',
 
   'constraint.horizontal': 'Horizontal',
   'constraint.vertical': 'Vertical',
@@ -643,13 +646,22 @@ export const en = {
   'sketch.mirrorPick.sources': 'Change the entities',
   'sketch.pattern.entities': 'Entities',
   'sketch.pattern.entitiesHint': 'Click the entities to repeat; a second click takes one out.',
-  'sketch.pattern.directionHint.first': 'Horizontal, or click a line or a straight edge.',
-  'sketch.pattern.directionHint.second': 'Vertical, or click a line or a straight edge.',
+  'sketch.pattern.directionHint.first': 'Horizontal (X), or click a line or a straight edge.',
+  'sketch.pattern.directionHint.second': 'Vertical (Y), or click a line or a straight edge.',
   'sketch.pattern.directionHint.kept': 'That of its construction line, or click another line or a straight edge.',
   'sketch.pattern.center': 'Centre',
   'sketch.pattern.centerHint': 'Click a point, or a circle or an arc for its centre.',
+  'sketch.pattern.axisHint': 'Click a line or a straight edge to turn about.',
+  'sketch.pattern.path': 'Curve',
+  'sketch.pattern.pathHint': 'Click a line, an arc, a spline or an edge to go along.',
+  'sketch.pattern.fromEnd': 'From the end of the curve',
   'sketch.pattern.spacing.step': 'To the next',
   'sketch.pattern.spacing.whole': 'To the last',
+  'sketch.pattern.spacing.even': 'Evenly over the curve',
+  'sketch.pattern.spacing.distance': 'By a distance',
+  'sketch.pattern.orientation': 'Orientation',
+  'sketch.pattern.orientation.turned': 'Turned with the curve',
+  'sketch.pattern.orientation.shifted': 'As the original',
   'sketch.pattern.fullTurn': 'Full turn',
   'sketch.pattern.distance': 'Distance',
   'sketch.pattern.angle': 'Angle',
@@ -679,8 +691,15 @@ export const en = {
   'sketch.derivations': 'Derived geometry',
   'sketch.offsetDistance': 'distance {distance} mm',
   'sketch.editOffset': 'Change the distance',
+  'sketch.link.follows': 'follows {component}',
+  'sketch.link.followsFrom': 'follows {component} as seen from {place}',
+  'sketch.link.none': 'follows nothing',
+  'sketch.link.break': 'Break the link: the geometry stays where it is and no longer follows what it was taken from',
+  'sketch.link.elsewhere':
+    'The link was made while the part was edited as {place}. Edit the part from there to break the link.',
   'sketch.patterns': 'Patterns',
   'sketch.editPattern': 'Edit the pattern',
+  'sketch.dissolvePattern': 'Dissolve the pattern: its instances become entities of their own',
   'sketch.removePattern': 'Delete the pattern with its instances',
   'sketch.constraints': 'Constraints of the selection',
   'sketch.constraintNamed': '{kind} {name}',
@@ -1488,7 +1507,8 @@ export const en = {
     'Click a line, an arc, a conic or an open spline where to split it, or a point to split what it lies on.',
   'hint.tool.insertSplinePoint': 'Click a spline where to add a point.',
   'hint.tool.fillet':
-    'Click a corner where two lines or arcs meet. The original corner stays as a point on both curves.',
+    'Click a corner where two curves meet, each a line, an arc or a conic. ' +
+    'The original corner stays as a point on both curves.',
   'hint.tool.chamfer':
     'Click a corner where two lines meet. The first distance lies on the line nearer to the pointer. The original corner stays as a point on both lines.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
@@ -1499,6 +1519,8 @@ export const en = {
   'hint.tool.linearPattern':
     'Click what the active box takes. Click the marker of an instance to skip it or to bring it back, then press Enter.',
   'hint.tool.circularPattern':
+    'Click what the active box takes. Click the marker of an instance to skip it or to bring it back, then press Enter.',
+  'hint.tool.curvePattern':
     'Click what the active box takes. Click the marker of an instance to skip it or to bring it back, then press Enter.',
 
   'status.coordinates': 'X {x}   Y {y}',
@@ -1637,6 +1659,7 @@ export const en = {
   'log.request.planeWays': 'Find planes of picked objects',
   'log.request.dimensionCandidates': 'Measure dimensions',
   'log.request.snapPoints': 'Snap points',
+  'log.request.sketchSurroundings': 'Objects of a component around the sketch',
   'log.request.unwrapStage': 'Unwrap stage',
   'log.request.dragSketchEntity': 'Drag entity',
   'log.request.openPart': 'Open part',
@@ -1850,6 +1873,7 @@ export const en = {
   'token.CutWithSurface': 'Cut with surface',
   'token.LinearPattern': 'Linear pattern',
   'token.CircularPattern': 'Circular pattern',
+  'token.CurvePattern': 'Pattern along a curve',
   'token.Instance': 'Instance',
   'token.Transform': 'Transform',
   'role.Side': 'Side face',
@@ -1872,6 +1896,7 @@ export const en = {
   'evidence.Bounded': 'Bounded by',
   'evidence.Around': 'Around',
 
+  'error.moreObjects': '{count} more',
   'error.unknownCode': 'The kernel reported an error without a text here ({code}).',
   'warning.unknownCode': 'The kernel reported a warning without a text here ({code}).',
   'warning.Pattern.InstanceWithoutEffect': 'Instance ({n0}, {n1}) is not made: there {o0} reaches no body.',
@@ -2201,7 +2226,8 @@ export const en = {
   'error.Operation.Sweep.Unsupported':
     'No surface can be built from {o0} yet: only lines, circles and arcs of circles are drafted, only lines, ' +
     'circles, ellipses and splines without weights are mitred at a corner of the path, and a curve without a ' +
-    'surface of revolution of its own (such as an ellipse) turns only about an axis it does not touch.',
+    'surface of revolution of its own (such as the intersection of two faces) turns only about an axis it does ' +
+    'not touch.',
   'error.Operation.Sweep.DraftCollapses':
     'The draft moves {o0} to nothing before the end. Make the draft angle or the depth smaller.',
   'error.Operation.Sweep.DraftCrosses':
@@ -2210,8 +2236,8 @@ export const en = {
     'The surface would run through itself where {o0} and {o1} meet, or lie above each other along the direction ' +
     'closer than the depth. Make the depth smaller, pick another direction, or use curves that do not cross.',
   'error.Operation.Sweep.UnsupportedPath':
-    'The profile cannot be swept along a curve of the path: it may consist of lines, arcs, ellipses and splines ' +
-    'without weights whose tangent turns by less than a right angle, and of helices about the direction of their axis.',
+    'The profile cannot be swept along a curve of the path: it may consist of lines, arcs, ellipses, splines and ' +
+    'helices about the direction of their axis.',
   'error.Operation.Sweep.TangentAlongDirection':
     'The path {o0} runs along the chosen direction at a point, where the direction gives the profile no orientation. ' +
     'Pick another direction, or none.',
@@ -2221,6 +2247,9 @@ export const en = {
   'error.Operation.Sweep.TurnsOverlap':
     'The turns of the profile along the helix would overlap or touch: the profile must stay narrower than the ' +
     'pitch along the axis, and away from the axis.',
+  'error.Operation.Sweep.MeetsItself':
+    'Along {objects} the path comes closer to itself than the profile is wide: the body would touch or run through ' +
+    'itself there. Move the path apart, or make the profile smaller.',
   'error.Operation.Sweep.Folds':
     'The profile would fold over itself along the path: a part of it reaches the centre of curvature of the path, ' +
     'an oblique profile meets its own side lines, or the twist is too fast for the length of the path.',
@@ -2300,6 +2329,9 @@ export const en = {
     'The round or chamfer along {o0} does not fit beside {o1}, which lies between the same faces but is not selected, and would take it away too. Choose a smaller size, or select that edge as well.',
   'error.Operation.Blend.CannotExtend': 'A surface would have to grow beyond its end. A smaller size may help.',
   'error.Operation.Blend.NoCap': 'The round or chamfer cannot be closed at {o0}.',
+  'error.Operation.Blend.WallBeyondEnd':
+    'At {o0} the round or chamfer has to end at {o1}, but it cannot be joined to it there.',
+  'error.Operation.Blend.UntoldEnd': 'Could not determine how the round or chamfer ends at {o0}.',
   'error.Operation.Blend.CornerFailed': 'The corner at {o0} could not be built.',
   'error.Operation.Blend.IntersectionFailed': 'An intersection of the round or chamfer failed.',
   'error.Operation.Blend.WrongMaterial': 'The profile along {o0} crosses {o1} and changes material on the wrong side.',
@@ -2454,6 +2486,8 @@ export const en = {
   'error.Operation.Freeform.NotSymmetric':
     'Entry {n0} is mirrored, but the net of {o0} is not symmetric about its plane.',
   'error.Operation.Freeform.NotConverged': 'The net of {o0} did not settle to keep its edges.',
+  'error.Operation.Offset.NothingLeft':
+    'Nothing is left of the offset: the distance reaches the centre of curvature of every face. It has to be less than {n0} mm, the radius of {o0}, or go to the other side.',
   'error.Operation.Offset.SurfaceEnds':
     'The surface of {o0} cannot be moved this far: it would reach its centre of curvature, or the surface ends.',
   'error.Operation.Offset.Collapses': '{o0} would keep no length: the faces beside it are moved too far.',
@@ -2516,6 +2550,8 @@ export const en = {
   'error.Sketch.Unknown': 'An object of the sketch does not exist (an error of the application).',
   'error.Sketch.WrongEntityKind': '{o0} is of the wrong kind for this.',
   'error.Sketch.Degenerate': '{o0} would degenerate.',
+  'error.Sketch.NoDirection':
+    '{o0} has no length: both of its ends lie at the same place. Nothing can be measured from it or aligned with it.',
   'error.Sketch.PolygonSides': 'A polygon has {n1} to {n2} sides ({n0} asked for).',
   'error.Sketch.NoShape': 'These clicks determine no shape.',
   'error.Sketch.OutOfRange.NonNegative': 'A distance must not be negative.',
@@ -2526,6 +2562,8 @@ export const en = {
     'A place along a curve and the rho of a conic lie between the ends, above 0 and below 1.',
   'error.Sketch.NotAChain': '{objects} do not form one chain. Choose lines and arcs that follow each other.',
   'error.Sketch.NotOnEntity': '{o0} does not lie on {o1}.',
+  'error.Sketch.NoSharedEnd':
+    '{o0} and {o1} share no end. In a 3D sketch an arc is made tangent only to a curve that begins or ends where it does.',
   'error.Sketch.NoIntersection': '{o0} meets nothing there to be trimmed at or extended to.',
   'error.Sketch.IntersectionFailed':
     'The intersection of {o0} and {o1} failed. Where they run closely along each other, put one onto the other or move them apart.',
@@ -2598,6 +2636,10 @@ export const en = {
     '{o0} has no other turn: only a sketch on faces that go around repeats. Use it on the turn where it is.',
   'error.Sketch.NotCubic':
     'Only a cubic spline by control points becomes a spline through points without changing its shape. {o0} is not cubic.',
+  'error.Sketch.OnlyTangent':
+    '{o0} runs through points and continues another curve only tangentially (G1). For G2 or G3, turn it into a spline by control points first, with Convert spline.',
+  'error.Sketch.MeetsTwice':
+    'The bridge touches {o0} at both of its ends, and G2 or G3 cannot be held at each of them. Choose G1 there, or split {o0} first.',
   'error.Sketch.SpatialOnly': '{o0} exists only in a 3D sketch.',
   'error.Internal.InvalidId': 'Internal error of the kernel (invalid ID). The part is unchanged.',
   'error.Internal.LocalInvariant': 'Internal error of the kernel (broken topology). The part is unchanged.',
@@ -3755,7 +3797,7 @@ export const en = {
   'tip.openComponentPart': 'Open the part of the component as a document of its own, in place of the assembly.',
   'asm.menu.updateInContext': 'Update In-Context References',
   'tip.updateInContext':
-    'Take the values the part took from other components again from where those components are now.',
+    'Take the planes and the sketch geometry the part took from other components again from where those components are now.',
   'asm.menu.updateFromLibrary': 'Update from Library',
   'tip.updateFromLibrary': 'Take the version of the part the library holds now.',
   'asm.insert.library': 'Library',
@@ -3882,7 +3924,14 @@ export const en = {
   'error.Component.PoseOutside': 'The component would lie outside the model space.',
   'error.Pattern': '{o0}: {error}',
   'error.Mirror.PlaneLost': 'The plane of {o0} is lost: {error}',
-  'error.InContext.Lost': '{o0} lost what it took from the assembly: {error}',
+  'error.InContext.Lost': '{o0} no longer follows what it took from the assembly: {error}',
+  'error.InContext.Mixed':
+    'These objects belong to different components. Take the objects of each component by themselves.',
+  'error.InContext.Taken': '{o0} does not offer this: {error}',
+  'error.InContext.Elsewhere':
+    'The link was made while the part was edited as {o0}. Edit the part from there to break it.',
+  'error.InContext.NotComputed':
+    'A feature before it has an error, or the part is rolled back before it. Repair the part or roll it forward, then update again.',
   'error.InContext.Itself': 'A part cannot take a reference from itself in context.',
   'error.Explode.Motion':
     'The motion of the step is not valid: a direction of no length, an axis of no length or a factor not above 0.',

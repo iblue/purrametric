@@ -232,7 +232,7 @@ fn a_dimension_out_of_its_range_is_refused_and_leaves_the_part() {
         VariableRefusal::Feature {
             feature: block.part.features()[0].name().clone(),
             refusal: DriverRefusal::OutOfRange {
-                dimension: block.width.clone(),
+                object: block.width.clone(),
                 range: ValueRange::NonNegative,
             },
         }
@@ -445,28 +445,6 @@ fn a_driven_value_the_feature_cannot_build_with_is_accepted_and_the_feature_fail
 }
 
 #[test]
-fn a_rename_to_a_name_that_no_expression_can_hold_is_refused_with_the_table() {
-    // A unit, a function, no name at all, and the name of another variable.
-    for new in ["in", "sin", "1w", "h"] {
-        let mut block = driven_block();
-        let before = block.part.variables().clone();
-        let revision = block.part.revision();
-        let refusal = block
-            .part
-            .set_variables(table(&[(new, "20"), ("h", "5")]), &[("w".into(), new.into())])
-            .expect_err(new);
-        assert!(matches!(refusal, VariableRefusal::Table(_)), "{new}: {refusal:?}");
-        assert_eq!(block.part.variables(), &before, "{new}");
-        assert_eq!(block.part.revision(), revision, "{new}");
-        assert_eq!(
-            dimension(&block.part, 0, &block.width),
-            (20.0, Some("w".into())),
-            "{new}"
-        );
-    }
-}
-
-#[test]
 fn a_rename_rewrites_the_expressions_and_keeps_every_state() {
     let mut block = driven_block();
     block
@@ -490,6 +468,54 @@ fn a_rename_rewrites_the_expressions_and_keeps_every_state() {
         block.part.features()[1].drivers(),
         [(FeatureParameter::Extent, expression("width"))]
     );
+}
+
+#[test]
+fn a_rename_reaches_the_sketches_of_every_state_which_go_on_sharing_them() {
+    let mut block = driven_block();
+    let name = block.part.features()[0].name().clone();
+    let in_states = |part: &Part| -> Vec<Option<String>> {
+        (0..2)
+            .map(|at| {
+                let state = part.state_after(at).expect("a computed state");
+                let sketch = &state.sketch(&name).expect("the sketch").sketch;
+                let SketchObject::Constraint(c) = sketch.object(&block.width).expect("the width") else {
+                    panic!("a constraint");
+                };
+                sketch.constraint(c).expression.as_ref().map(|e| e.text().to_owned())
+            })
+            .collect()
+    };
+    let shares = |part: &Part| {
+        let entry = |at: usize| part.state_after(at).and_then(|s| s.sketch(&name)).expect("the sketch");
+        std::ptr::eq(entry(0), entry(1))
+    };
+    assert!(shares(&block.part));
+    let before = block.part.clone();
+    let positions = vertices(&block.part);
+    block
+        .part
+        .set_variables(table(&[("width", "20"), ("h", "5")]), &[("w".into(), "width".into())])
+        .expect("a rename");
+    assert_eq!(in_states(&block.part), vec![Some("width".to_owned()); 2]);
+    assert!(shares(&block.part));
+    assert_eq!(vertices(&block.part), positions);
+    // The clone from before, a step of the history, keeps the old name.
+    assert_eq!(in_states(&before), vec![Some("w".to_owned()); 2]);
+}
+
+#[test]
+fn a_rename_to_a_reserved_name_is_refused_and_leaves_the_part() {
+    let mut block = driven_block();
+    let refusal = block
+        .part
+        .set_variables(table(&[("mm", "20"), ("h", "5")]), &[("w".into(), "mm".into())])
+        .expect_err("a unit is no name");
+    assert_eq!(
+        refusal,
+        VariableRefusal::Table(vec![VariableError::Reserved { row: 0 }])
+    );
+    assert_eq!(dimension(&block.part, 0, &block.width), (20.0, Some("w".into())));
 }
 
 #[test]

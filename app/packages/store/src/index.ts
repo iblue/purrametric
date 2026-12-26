@@ -55,6 +55,15 @@ export {
 } from './drivers';
 export { type Font, type FontLibrary, memoryFonts } from './fonts';
 export {
+  type Neighbour,
+  neighbourAt,
+  neighbourOf,
+  outsideObjects,
+  outsidePolylines,
+  type OutsideShape,
+  type OutsideSource,
+} from './outside';
+export {
   type AssemblyChange,
   assemblyChange,
   type AssemblyDocument,
@@ -159,6 +168,8 @@ export {
 } from './mode';
 export {
   addNames,
+  type ComponentObject,
+  componentObject,
   EMPTY_NAMES,
   NAME_TEXT_DEPTH,
   nameLabel,

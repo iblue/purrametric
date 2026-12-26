@@ -20,6 +20,7 @@ import {
 } from './editing-tools';
 import { constraintKindKey, sketchLabels } from './labels';
 import { isSource } from './picks';
+import { EMPTY_INDEX, type ScreenCurve } from './screen-index';
 import { deletionOps } from './selection-ops';
 import { LINE_1, TEST_LOOKUP, TEST_SKETCH, TOOL_CONTEXT } from './sketch.fixture';
 import {
@@ -28,13 +29,14 @@ import {
   curveEnds,
   entityPoints,
   isLeg,
+  legsOf,
   letsGoOf,
   lookupSketch,
   piecesThrough,
   previewedFullness,
   type SketchLookup,
 } from './sketch-model';
-import type { SketchHit, Snap, SnapTarget } from './snap';
+import { hitTest, type SketchHit, type Snap, snap as snapTo, type SnapTarget } from './snap';
 import { instantiate, type SketchTool, type ToolEffect, type ToolEvent } from './tools';
 
 /**
@@ -253,6 +255,7 @@ describe('a conic in the model of the sketch', () => {
     expect(curveEnds(geometry)).toEqual([CONIC.start, CONIC.end]);
     const legs = CONIC_SKETCH.entities.filter((each) => isLeg(each, geometry)).map(({ name }) => name);
     expect(legs).toEqual([CONIC.legA, CONIC.legB]);
+    expect([...legsOf(CONIC_SKETCH)]).toEqual(legs);
     // It needs each of its points.
     for (const point of entityPoints(geometry)) {
       expect(letsGoOf(new Set([point]), geometry)).toBe(false);
@@ -331,11 +334,25 @@ describe('the relations of a conic', () => {
     expect(relations('tangent', [CONIC.conic, LINE_1], held)).toEqual([]);
   });
 
-  it('continues a spline by control points in its curvature, and no other curve', () => {
+  it('continues what bends and ends where it ends in its curvature: a spline by control points, an arc, a conic', () => {
+    /** An arc from the end of the conic, and a second conic from there. */
+    const arc = entity(630, { type: 'arc', center: BESIDE.far, start: CONIC.end, mid: BESIDE.high, end: BESIDE.past });
+    const next = entity(631, {
+      type: 'conic',
+      start: CONIC.end,
+      end: BESIDE.far,
+      apex: BESIDE.past,
+      shoulder: BESIDE.high,
+    });
+    const lookup = lookupSketch({ ...CONIC_SKETCH, entities: [...CONIC_SKETCH.entities, arc, next] });
     for (const kind of ['curvatureContinuous', 'g3'] as const) {
-      expect(relations(kind, [CONIC.conic, BESIDE.spline])).toHaveLength(1);
+      for (const curve of [BESIDE.spline, arc.name, next.name]) {
+        expect(relations(kind, [CONIC.conic, curve], lookup)).toHaveLength(1);
+        expect(relations(kind, [curve, CONIC.conic], lookup)).toHaveLength(1);
+      }
+      // A line is straight and a conic never; a circle has no end; the other conic starts at the shoulder.
       for (const curve of [LINE_1, 6, BESIDE.through, BESIDE.other]) {
-        expect(relations(kind, [CONIC.conic, curve])).toEqual([]);
+        expect(relations(kind, [CONIC.conic, curve], lookup)).toEqual([]);
       }
     }
   });
@@ -425,7 +442,7 @@ describe('a bridge at a conic', () => {
 });
 
 /** The pointer on the point `name` at (x, 0). */
-function onEnd(name: NameId, x: number, type: 'down' | 'move' = 'down'): ToolEvent {
+function onEnd(name: NameId, x: number, type: 'down' | 'move' = 'down'): Extract<ToolEvent, { type: 'down' | 'move' }> {
   const input = {
     snap: snap(x, 0, onPoint(name)),
     position: [x, 0, 0],
@@ -439,48 +456,85 @@ function onCurve(name: NameId, x: number, y: number): ToolEvent {
   return click(snap(x, y), { kind: 'curve', name, turn: 0, position: [x, y, 0] });
 }
 
+/** A curve on the screen through a height at every 20 pixels. */
+function drawn(name: NameId, ys: readonly number[], leg = false): ScreenCurve {
+  return { name, turn: 0, leg, screen: ys.map((y, i) => ({ x: 20 * i, y })) };
+}
+
+/** The conic with its legs and the line its start is on, without the curves beside it. */
+const ALONE = lookupSketch({
+  ...CONIC_SKETCH,
+  entities: CONIC_SKETCH.entities.filter(({ name }) =>
+    [LINE_1, CONIC.conic, CONIC.legA, CONIC.legB].some((shown) => shown === name),
+  ),
+});
+
 describe('a click near the end of a conic', () => {
   const context = { ...TOOL_CONTEXT, lookup: LOOKUP };
   const points = [CONIC.start, CONIC.end, CONIC.apex, CONIC.shoulder];
   const objects = [...points, CONIC.conic, CONIC.legA, LINE_1];
-  const preferred = <S>(tool: SketchTool<S>) => objects.filter((name) => instantiate(tool).prefers(context)?.(name));
+  const preferred = <S>(tool: SketchTool<S>, lookup = LOOKUP) =>
+    objects.filter((name) => instantiate(tool).prefers({ ...context, lookup })?.(name));
 
   it('means the conic to a tool that cuts curves, before the point it ends on where that says nothing', () => {
     expect(preferred(TRIM_TOOL)).toEqual([CONIC.conic, CONIC.legA, LINE_1]);
     expect(preferred(SPLIT_TOOL)).toEqual(objects);
   });
 
-  it('means the line that ends there to one that extends curves, and no corner to one that cuts corners', () => {
-    // The start is the end of a line as well, which can be extended; at the end only curves meet that cannot.
-    expect(preferred(EXTEND_TOOL)).toEqual([CONIC.start, CONIC.legA, LINE_1]);
-    expect(preferred(FILLET_TOOL)).toEqual([]);
-    expect(preferred(CHAMFER_TOOL)).toEqual([]);
+  it('means the line that ends there to one that extends curves, and the corner of both to one that rounds it', () => {
+    // The start is the end of a line as well, which can be extended; at the end only curves meet that cannot. The leg
+    // is a line, but where the conic is meant it is not extended in its place.
+    expect(preferred(EXTEND_TOOL)).toEqual([CONIC.start, LINE_1]);
+    expect(preferred(FILLET_TOOL, ALONE)).toEqual([CONIC.start]);
+    expect(preferred(CHAMFER_TOOL, ALONE)).toEqual([]);
+  });
+
+  it('means the conic and not its leg where the two run along each other, whatever the click is for', () => {
+    // The conic bends away from its leg by 1, 2 and 4 pixels; the pointer is on the leg.
+    const index = {
+      ...EMPTY_INDEX,
+      curves: [drawn(CONIC.legA, [0, 0, 0, 0], true), drawn(CONIC.conic, [0, 1, 2, 4])],
+    };
+    const hits = (tool: { prefers(of: typeof context): ((name: NameId) => boolean) | null } | null) =>
+      [20, 40, 60].map((x) => {
+        const hit = hitTest({ x, y: 0 }, index, ({ x: u, y }) => [u, y, 0], undefined, tool?.prefers(context));
+        return hit?.kind === 'curve' ? hit.name : null;
+      });
+    const apart = [CONIC.conic, CONIC.conic, CONIC.legA];
+    for (const tool of [null, instantiate(TRIM_TOOL), instantiate(EXTEND_TOOL)]) {
+      expect(hits(tool)).toEqual(apart);
+    }
+    const snapped = snapTo({ x: 20, y: 0 }, index, ({ x, y }) => [x, y, 0], null);
+    expect(snapped?.target).toEqual({ kind: 'curve', curve: CONIC.conic, turn: 0 });
+  });
+
+  it('is the corner of it and a line, which Sketch Fillet marks, previews and rounds', () => {
+    const alone = { ...context, lookup: ALONE };
+    const tool = instantiate(FILLET_TOOL);
+    const over = onEnd(CONIC.start, 10, 'move');
+    expect(tool.handle(over, alone)).toEqual([]);
+    expect(tool.marksSnap()).toBe(true);
+    const round = { type: 'fillet', corner: named(CONIC.start), radius: alone.filletRadius };
+    expect(tool.draft(over.input.snap, alone)).toEqual([round]);
+    expect(batches(tool.handle(onEnd(CONIC.start, 10), alone))).toEqual([[round]]);
+  });
+
+  it('is no corner at its free end, where only its leg ends beside it', () => {
+    const alone = { ...context, lookup: ALONE };
+    for (const tool of [instantiate(FILLET_TOOL), instantiate(CHAMFER_TOOL)]) {
+      expect(tool.handle(onEnd(CONIC.end, 18), alone)).toEqual([]);
+      expect(tool.marksSnap()).toBe(false);
+    }
   });
 
   describe('that a tool refuses', () => {
-    /** The conic with its legs and the line its start is on, without the curves beside it. */
-    const alone = {
-      ...context,
-      lookup: lookupSketch({
-        ...CONIC_SKETCH,
-        entities: CONIC_SKETCH.entities.filter(({ name }) =>
-          [LINE_1, CONIC.conic, CONIC.legA, CONIC.legB].some((shown) => shown === name),
-        ),
-      }),
-    };
+    const alone = { ...context, lookup: ALONE };
 
-    it('is a corner the kernel says why it stays, with a line and at its free end, marked by none', () => {
-      const corners = [
-        [CONIC.start, 10],
-        [CONIC.end, 18],
-      ] as const;
-      for (const [corner, x] of corners) {
-        for (const tool of [instantiate(FILLET_TOOL), instantiate(CHAMFER_TOOL)]) {
-          expect(tool.handle(onEnd(corner, x, 'move'), alone)).toEqual([]);
-          expect([tool.draft(null, alone), tool.marksSnap()]).toEqual([null, false]);
-          expect(batches(tool.handle(onEnd(corner, x), alone))).toMatchObject([[{ corner: named(corner) }]]);
-        }
-      }
+    it('is a corner Sketch Chamfer does not mark, with a line, and the kernel says why it stays', () => {
+      const tool = instantiate(CHAMFER_TOOL);
+      expect(tool.handle(onEnd(CONIC.start, 10, 'move'), alone)).toEqual([]);
+      expect([tool.draft(null, alone), tool.marksSnap()]).toEqual([null, false]);
+      expect(batches(tool.handle(onEnd(CONIC.start, 10), alone))).toMatchObject([[{ corner: named(CONIC.start) }]]);
     });
 
     it('is taken to extend, unless a line ends there, and to insert a point into, for the kernel to refuse', () => {

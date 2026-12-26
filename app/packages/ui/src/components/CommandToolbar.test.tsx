@@ -234,7 +234,7 @@ describe('a tool of the sketcher chosen on the bar', () => {
         expect([id, document.activeElement]).toEqual([id, document.body]);
       }
     }
-    expect(panels.flatMap(({ tools }) => tools)).toHaveLength(27);
+    expect(panels.flatMap(({ tools }) => tools)).toHaveLength(28);
   });
 
   it('is the only kind of command that does: a switch gives the focus back to the name of its panel', async () => {

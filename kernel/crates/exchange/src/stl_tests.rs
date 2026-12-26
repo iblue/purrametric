@@ -16,7 +16,8 @@ use pm_topology::{BodyId, Direction, World};
 
 use crate::step_write_tests::named as named_as;
 use crate::step_write_tests::{
-    by_cell, circle, cube_with_a_nurbs_top, extruded, half_annulus, half_disc, import_name, polygon, revolved, sheet,
+    by_cell, circle, cube_with_a_nurbs_top, extruded, half_annulus, half_disc, import_name, polygon, rational_profiles,
+    revolved, sheet,
 };
 use crate::stl::{STL_COUNT_BYTES, STL_HEADER_BYTES, STL_TRIANGLE_BYTES, file_numbers};
 use crate::{
@@ -292,14 +293,15 @@ fn the_name_of_a_body_in_an_ascii_file_has_every_character_outside_printable_asc
 }
 
 #[test]
-fn spheres_tori_cones_cavities_and_several_bodies_are_closed_with_their_genus() {
+fn spheres_tori_cones_rational_turns_cavities_and_several_bodies_are_closed_with_their_genus() {
     let annulus = revolved(&[half_annulus(2.0, 3.0)], TAU);
     let torus = revolved(&[circle(Vec3::new(3.0, 0.0, 0.0), 1.0, Direction::Along)], TAU);
     let triangle = polygon(&[Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.0, 3.0, 0.0)]);
     let cone = revolved(std::slice::from_ref(&triangle), TAU);
     let part_cone = revolved(&[triangle], 1.0);
     let ball = revolved(&[half_disc(2.0)], 2.0);
-    for (world, body) in [annulus, torus, cone, part_cone, ball] {
+    let rational = rational_profiles().map(|(_, profile)| revolved(&[profile], TAU));
+    for (world, body) in [annulus, torus, cone, part_cone, ball].into_iter().chain(rational) {
         for format in [StlFormat::Binary, StlFormat::Ascii] {
             checked(&world, &[body], &standard(format));
         }

@@ -15,6 +15,7 @@ use pm_topology::{BodyId, BodyKind, World};
 use pm_trace::Module;
 
 use crate::curves::CurveEntry;
+use crate::drivers::renamed_in;
 use crate::error::{FeatureError, FeatureWarning};
 use crate::freeform::FreeformFeatureReport;
 use crate::index::{IndexEntry, NameIndex};
@@ -37,6 +38,10 @@ pub enum SketchPlace<'a> {
     /// The Faces laid flat: a point (x, y) of the sketch lies on the Faces where the flat puts it.
     Faces(&'a SurfacePlacement),
 }
+
+/// A sketch where its feature places it: in its frame, with the Faces laid flat that place it if it lies on Faces (a
+/// Surface Sketch).
+pub type PlacedSketch = (Sketch, Option<Arc<SurfacePlacement>>);
 
 impl<'a> SketchPlace<'a> {
     /// The place of a sketch in `frame`, on the Faces `faces` where it is a Surface Sketch.
@@ -732,6 +737,38 @@ impl State {
             ..(**entry).clone()
         };
         *entry = Arc::new(moved);
+    }
+
+    /// Renames variables of the part at once in the expressions the sketches keep. Nothing else of the state changes,
+    /// so it stays the state its features give.
+    ///
+    /// # Parameters
+    /// - `renames`: pairs (old name, new name).
+    /// - `renamed`: the sketches renamed so far in other states of the part, each with what it became, so that states
+    ///   that share a sketch share it afterwards; those of this state are added.
+    ///
+    /// # Cost
+    /// O(constraints) per sketch no state before had, and a clone of each that names one of the variables.
+    pub(crate) fn rename_variables(
+        &mut self,
+        renames: &[(&str, &str)],
+        renamed: &mut Vec<(Arc<SketchEntry>, Arc<SketchEntry>)>,
+    ) {
+        for entry in &mut self.sketches {
+            if let Some((_, became)) = renamed.iter().find(|(had, _)| Arc::ptr_eq(had, entry)) {
+                *entry = became.clone();
+                continue;
+            }
+            let became = match renamed_in(&entry.sketch, renames) {
+                Some(sketch) => Arc::new(SketchEntry {
+                    sketch,
+                    ..(**entry).clone()
+                }),
+                None => entry.clone(),
+            };
+            renamed.push((entry.clone(), became.clone()));
+            *entry = became;
+        }
     }
 
     /// Solves the sketch named `name` again with other values of its dimensions, each by its name, for an instance of a

@@ -2,18 +2,18 @@
 //! and stays the conic it was: as full, on the same side of its chord, and of the same size where it had to go along.
 
 use pm_naming::Name;
-use pm_numerics::{Transform, Vec3};
+use pm_numerics::{Transform, Vec2, Vec3};
 
 use crate::chamfer::ChamferSize;
-use crate::conic_tests::{fullness, placed};
-use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
+use crate::conic_tests::{conic, fullness, placed, points};
+use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SketchEdit, SketchRef};
 use crate::runs_on::Among;
 use crate::runs_on_images_tests::{Drawing, IMAGES, Relation, every_motion};
 use crate::runs_on_tests::{ALIKE, Edge};
 use crate::shape::Shape;
 use crate::sketch::Sketch;
-use crate::test_support::{condition, dimension, entity_id, named, position};
+use crate::test_support::{condition, constrain, dimension, empty, entity_id, fix, line, named, point, position};
 
 /// How full the conics of the cases are drawn.
 const RHO: f64 = 0.6;
@@ -103,6 +103,36 @@ fn a_conic_runs_on_from_an_edge_and_keeps_its_shape_where_it_turns_along() {
             }
         }
     }
+}
+
+#[test]
+fn a_conic_turned_back_in_a_solution_without_its_far_end_is_as_full_as_it_was() {
+    // The line runs into the start of the conic. In the solution the start lies behind the far end of the line, which
+    // so runs back over the conic. Both far ends are fixed: the start stays and the apex goes to its other side.
+    let mut s = empty();
+    let (end, apex) = (Vec2::new(40.0, 0.0), Vec2::new(10.0, 20.0));
+    let conic = conic(&mut s, Vec2::ZERO, end, apex, RHO);
+    let c = points(&s, conic);
+    let far = point(&mut s, -5.0, -10.0);
+    let line = line(&mut s, far, c.start);
+    let tangent = G::Tangent {
+        curve_a: line,
+        curve_b: conic,
+    };
+    constrain(&mut s, Constraint::Geometric(tangent));
+    fix(&mut s, far);
+    fix(&mut s, c.end);
+    let mut solution = s.clone();
+    solution.set_position(c.start, Vec3::new(-8.0, -16.0, 0.0));
+    solution.put_shoulders_in_their_triangles(&s, &s);
+    let start = solution.turned_back(&s, (&s).into()).expect("the line runs back");
+    let is = placed(&start, conic);
+    assert!(
+        is.apex.dist(placed(&solution, conic).apex) > ALIKE,
+        "{is:?}: the apex stays"
+    );
+    let rho = fullness(&start, conic);
+    assert!((rho - RHO).abs() < FULL, "the fullness {rho}");
 }
 
 #[test]

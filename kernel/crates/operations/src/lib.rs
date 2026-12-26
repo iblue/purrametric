@@ -100,7 +100,7 @@ pub use profile::{
 };
 pub use projection::{ProjectedEnd, ProjectedPiece, Projection, ProjectionError, ProjectionFace};
 pub use sheet::SheetError;
-pub use skin::{FaceImage, Skin, SkinCell, SkinError, SkinFace};
+pub use skin::{FaceImage, OffsetFacesError, Skin, SkinCell, SkinError, SkinFace};
 pub use solid_offset::SolidOffsetError;
 pub use subd::SubdCell;
 pub use sweep::{SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
@@ -616,8 +616,10 @@ pub trait OperationsWorld {
     /// the tolerance, and caps only at the ends of an open path. Everything else as for [`OperationsWorld::extrude`]
     /// and [`OperationsWorld::revolve`], per segment.
     ///
-    /// Not checked: whether segments far apart along the path sweep through each other (a path that comes back across
-    /// itself); the result is then not valid.
+    /// A segment that brings the profile back to itself, or to that of the segment after it, fails
+    /// ([`SweepError::MeetsItself`]). Not checked: whether two segments that do not follow each other sweep through
+    /// each other, nor two on both sides of a corner; the result is then not valid, and its faces, which share no edge,
+    /// cross ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crosses_itself`]).
     ///
     /// # Preconditions
     /// The profile is a sheet of one face on a plane; the path as in [`SweepPath`]; the callback names every face.
@@ -626,11 +628,12 @@ pub trait OperationsWorld {
     /// [`SweepError::UnsupportedPath`] for a segment that is no motion of the profile (see [`SweepError`]);
     /// [`SweepError::PathCorner`] where the path runs back or has a corner next to a segment that is no translation;
     /// [`SweepError::TooShort`] where the mitres of a segment cross within the profile; [`SweepError::Unsupported`] for
-    /// an edge whose copy on a mitre has no exact form; [`SweepError::Reverses`] for a segment that sweeps to
-    /// the other side of the profile; [`SweepError::Folds`] where a point of the profile does not move forward through
-    /// its plane (it reaches the centre of curvature of the path, an oblique profile meets its own side lines, or the
-    /// twist turns it faster than it moves); [`SweepError::TwistDoesNotClose`] for a closed path whose twist with the
-    /// turn its frames gather around it is no whole number of turns; per segment those of [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`].
+    /// an edge whose copy on a mitre has no exact form; [`SweepError::Reverses`] for a segment that sweeps to the other
+    /// side of the profile; [`SweepError::Folds`] where a point of the profile does not move forward through its plane
+    /// (it reaches the centre of curvature of the path, an oblique profile meets its own side lines, or the twist turns
+    /// it faster than it moves); [`SweepError::MeetsItself`] where the path comes nearer to itself than the profile is
+    /// wide; [`SweepError::TwistDoesNotClose`] for a closed path whose twist with the turn its frames gather around it
+    /// is no whole number of turns; per segment those of [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`].
     ///
     /// # Cost
     /// O(objects of the profile × segments of the path), see the extrusion per segment.
@@ -2064,6 +2067,7 @@ pub trait OperationsWorld {
     /// | inside the faces given | the faces around it meet where their offsets do and close the gap |
     /// | at their boundary, turned inside out everywhere (a round of a radius of at most the distance), and tangent to the faces beside it, which lie on one side of it | that of the other faces alone: they end at the image of the edge they shared with it |
     /// | every face of a piece, or any other at the boundary | none: the skin fails |
+    /// | every face given, turned inside out everywhere | nothing is left: the offset has no points but at the rims of the faces |
     ///
     /// # Parameters
     /// - `faces`: the faces, of one body or of several; edges between two of them stay edges between their images.
@@ -2081,6 +2085,8 @@ pub trait OperationsWorld {
     /// At least one face, each named once; `distance` is finite.
     ///
     /// # Errors
+    /// [`OffsetFacesError::NothingLeft`] where the distance reaches the centres of curvature of every face everywhere:
+    /// the offset is empty. Otherwise, where it is not built, [`OffsetFacesError::Skin`] with
     /// [`SkinError::SurfaceEnds`] where the surface of a face has no offset at the distance over the face, or its
     /// offset folds over itself inside the new face (a round whose path of centres bends more tightly than its grown
     /// balls); [`SkinError::EdgeLost`] where the offsets of the faces of a sharp edge do not meet near it, or a curve
@@ -2129,7 +2135,7 @@ pub trait OperationsWorld {
         faces: &[FaceId],
         distance: f64,
         name: impl Fn(SkinCell<'_>) -> Name,
-    ) -> Result<Vec<Skin>, SkinError>;
+    ) -> Result<Vec<Skin>, OffsetFacesError>;
 
     /// The local operation on the solid `body`: every face taken to its image (`image` per face, [`FaceImage`]: an
     /// offset along its normal, a place on another surface, or the identity for a face that stays where it is), as new
@@ -3617,7 +3623,7 @@ impl OperationsWorld for World {
         faces: &[FaceId],
         distance: f64,
         name: impl Fn(SkinCell<'_>) -> Name,
-    ) -> Result<Vec<Skin>, SkinError> {
+    ) -> Result<Vec<Skin>, OffsetFacesError> {
         skin::offset_faces(self, faces, distance, name)
     }
 
@@ -3840,6 +3846,8 @@ mod knit_tests;
 mod local_face_tests;
 #[cfg(test)]
 mod local_sweep_tests;
+#[cfg(test)]
+mod long_sweep_tests;
 #[cfg(test)]
 mod meownurbs_tests;
 #[cfg(test)]

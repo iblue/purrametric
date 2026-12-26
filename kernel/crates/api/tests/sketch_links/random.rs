@@ -3,8 +3,8 @@
 //! suppressed, deleted and moved. Dimensions follow a variable of the part, which changes as the block does. After
 //! every act the sketch is measured ([`sound`]).
 //!
-//! The sketch lies in one of the planes of the block, or on Faces that are not planar: the mantle of a column or of a
-//! cone, or the walls around a corner ([`Field`]).
+//! The sketch lies in one of the planes of the block, on Faces that are not planar: the mantle of a column or of a cone,
+//! or the walls around a corner, or it is a 3D sketch around the block ([`Field`]).
 //!
 //! An act is a number: the seed of the hand that chooses what is done from what the part has at that moment. So every
 //! part of a sequence is a sequence as well, and one that fails is shortened to the acts it needs.
@@ -25,23 +25,26 @@ use pm_naming::{EntityKind, Name, NameBody, Reference, Token};
 use pm_numerics::{SplitMix64, Vec2, Vec3};
 use pm_protocol::NameId;
 use pm_protocol::sketch::{
-    ConstraintSpec as C, DerivationKindSpec, ShapeSpec, SketchChamferSpec, SketchOp, SketchRef as R, SplitPlaceSpec,
+    ConstraintSpec as C, DerivationKindSpec, EntitySpec, ShapeSpec, SketchChamferSpec, SketchOp, SketchRef as R,
+    SplineEndsSpec, SplitPlaceSpec,
 };
 use pm_protocol::sketch_pattern::{
-    SketchAngularStepSpec, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternSpec, SketchSpacing, SketchTurnSpec,
+    SketchAngularStepSpec, SketchCurveSpacing, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternExpressions,
+    SketchPatternSpec, SketchSpacing, SketchTurnSpec,
 };
 use pm_sketch::{
-    Constraint, DerivationKind, Entity, EntityGeometry, EntityId, GeometricConstraint, Sketch, SketchContent,
-    SketchError, SketchPoint, SketchPointId,
+    Constraint, DerivationKind, Entity, EntityGeometry, EntityId, GeometricConstraint, PatternAxis, PatternId,
+    PatternLayout, Sketch, SketchContent, SketchError, SketchPoint, SketchPointId, Spacing,
 };
 use pm_topology::FaceId;
 
-use crate::bench::{Bench, FOUND, TOP, bugs_written, circle, created, derive, line, pt, rectangle, said};
+use crate::bench::{Bench, FOUND, TOP, bugs_written, circle, created, derive, line, rectangle, said};
 use crate::is_same_within;
 use crate::on_faces::{cone, slotted_column, three_walls};
 use crate::relations::{has_collapsed, off, osculate};
-use crate::scene::{Model, Scene, block};
+use crate::scene::{Model, SPACE, Scene, block};
 use crate::shape::{Image, Shape};
+use crate::space::pt;
 
 /// How far a point may move when its sketch is solved again from where it lies, in mm. Where relations just meet, as a
 /// circle and a line it touches, the residual grows with the square of the distance from the solution: the linear
@@ -60,6 +63,9 @@ const PAPER_ON_FACES: f64 = 20.0;
 
 /// How many steps of the grid the paper has.
 const GRID: f64 = 10.0;
+
+/// How many instances of a pattern the variable `n` gives where `v` is 1: from 2 to 6 for the values `v` takes.
+const INSTANCES_PER_FACTOR: f64 = 4.0;
 
 /// The number of the numbers of a block that are its sizes: its width, its depth and its height. The last one turns a
 /// plane.
@@ -103,6 +109,8 @@ enum Field {
     Planes,
     /// Faces laid flat.
     Faces,
+    /// Space: a 3D sketch, in which everything is drawn at any height, with what only such a sketch has.
+    Space,
 }
 
 impl Field {
@@ -111,23 +119,28 @@ impl Field {
         match self {
             Field::Planes => vec![block()],
             Field::Faces => vec![three_walls(), slotted_column::<0>(), slotted_column::<1>(), cone()],
+            Field::Space => vec![Scene {
+                places: vec![SPACE],
+                ..block()
+            }],
         }
     }
 
     /// How far a sketch is drawn from its origin, in mm.
     fn paper(self) -> f64 {
         match self {
-            Field::Planes => PAPER,
+            Field::Planes | Field::Space => PAPER,
             Field::Faces => PAPER_ON_FACES,
         }
     }
 
-    /// The field the variable `SKETCH_FIELD` names, `planes` or `faces`; the planes without it.
+    /// The field the variable `SKETCH_FIELD` names, `planes`, `faces` or `space`; the planes without it.
     fn wanted() -> Field {
         match std::env::var("SKETCH_FIELD").as_deref() {
             Ok("faces") => Field::Faces,
+            Ok("space") => Field::Space,
             Ok("planes") | Err(_) => Field::Planes,
-            Ok(other) => panic!("SKETCH_FIELD is planes or faces, not {other}"),
+            Ok(other) => panic!("SKETCH_FIELD is planes, faces or space, not {other}"),
         }
     }
 }
@@ -140,16 +153,21 @@ struct Play {
     sketch: Name,
     /// The numbers of the scene that are sizes of the part.
     sizes: Vec<f64>,
-    /// The value of the variable `v` of the part, which dimensions follow by expressions.
+    /// The value of the variable `v` of the part, which dimensions follow by expressions. The numbers of instances of
+    /// patterns follow `n`, which follows from it ([`table`]).
     factor: f64,
 }
 
-/// The table of the variable `v` alone.
+/// The table of the variable `v` and of `n`, a whole number that grows with it.
 fn table(factor: f64) -> VariableTable {
-    VariableTable::new(vec![Variable {
-        name: "v".to_string(),
-        expression: factor.to_string(),
-    }])
+    let row = |name: &str, expression: String| Variable {
+        name: name.to_string(),
+        expression,
+    };
+    VariableTable::new(vec![
+        row("v", factor.to_string()),
+        row("n", (factor * INSTANCES_PER_FACTOR).floor().to_string()),
+    ])
 }
 
 impl Play {
@@ -165,12 +183,12 @@ impl Play {
         // Only the sizes change, not the plane that turns with the last number of the scene.
         model.turning = None;
         let sizes = match field {
-            Field::Planes => &scene.start[..SIZES],
+            Field::Planes | Field::Space => &scene.start[..SIZES],
             Field::Faces => scene.start,
         };
         let factor = 1.0;
         let named = model.bench.part.set_variables(table(factor), &[]);
-        named.expect("a table of one number");
+        named.expect("a table of two numbers");
         Play {
             model,
             sketch,
@@ -250,7 +268,7 @@ impl Play {
         match self.bench().part.set_variables(table(factor), &[]) {
             Ok(()) => {}
             Err(VariableRefusal::Feature { .. }) => return None,
-            Err(e) => panic!("a table of one number is refused: {e:?}"),
+            Err(e) => panic!("a table of two numbers is refused: {e:?}"),
         }
         self.factor = factor;
         Some(self.bench().update())
@@ -301,8 +319,8 @@ impl Play {
 /// Chooses what an act does.
 struct Hand {
     random: SplitMix64,
-    /// How far it draws from the origin of the sketch, in mm.
-    paper: f64,
+    /// What the sketch lies in.
+    field: Field,
     /// The Faces the sketch lies on; none in a plane and in space.
     faces: Vec<FaceId>,
 }
@@ -325,14 +343,24 @@ impl Hand {
 
     /// A place on the paper, two times of three on a grid, so that things lie on each other.
     fn place(&mut self) -> Vec2 {
-        let mut at = || self.random.between(-0.3 * self.paper, self.paper);
+        let paper = self.field.paper();
+        let mut at = || self.random.between(-0.3 * paper, paper);
         let p = Vec2::new(at(), at());
-        let step = self.paper / GRID;
+        let step = paper / GRID;
         let snapped = |v: f64| (v / step).round() * step;
         if self.once_in(3) {
             p
         } else {
             Vec2::new(snapped(p.x), snapped(p.y))
+        }
+    }
+
+    /// A place of the sketch: on the paper, in space at any height over it.
+    fn position(&mut self) -> Vec3 {
+        let p = self.place();
+        match self.field {
+            Field::Planes | Field::Faces => p.with_z(0.0),
+            Field::Space => p.with_z(self.place().x),
         }
     }
 
@@ -409,12 +437,56 @@ impl Hand {
         {
             return play.bench().n(&name);
         }
-        ops.push(pt(self.place()));
+        ops.push(pt(self.position()));
         created(ops.len() as u32 - 1)
     }
 
-    /// Lines one after the other, a rectangle, an arc, a circle or a conic, at times as full as a dimension says.
+    /// Lines one after the other, an arc or a spline of either kind, in space.
+    fn draw_in_space(&mut self, play: &mut Play, s: &Sketch, input: &State) -> Vec<SketchOp> {
+        let mut ops = Vec::new();
+        let kind = self.below(5);
+        let count = match kind {
+            0 => 2,
+            1 | 2 => 3 + self.below(3),
+            _ => 2 + self.below(3),
+        };
+        let mut points: Vec<R> = (0..count).map(|_| self.end(play, s, input, &mut ops)).collect();
+        points.dedup();
+        let entity = |geometry| SketchOp::AddEntity {
+            geometry,
+            construction: false,
+        };
+        match (kind, &points[..]) {
+            (0, &[start, end]) => ops.push(SketchOp::AddShape {
+                shape: ShapeSpec::ArcThrough {
+                    start,
+                    end,
+                    through: self.position().into(),
+                },
+                construction: false,
+            }),
+            (1, _) => ops.push(entity(EntitySpec::InterpolatingSpline {
+                points,
+                ends: SplineEndsSpec::Open { start: None, end: None },
+                nodes: None,
+            })),
+            (2, _) => ops.push(entity(EntitySpec::ControlPointSpline {
+                degree: points.len().saturating_sub(1).clamp(1, 3) as u32,
+                points,
+                closed: false,
+                knots: None,
+            })),
+            _ => ops.extend(points.windows(2).map(|ends| line(ends[0], ends[1]))),
+        }
+        ops
+    }
+
+    /// Lines one after the other, a rectangle, an arc, a circle or a conic, at times as full as a dimension says; in
+    /// space [`Hand::draw_in_space`].
     fn draw(&mut self, play: &mut Play, s: &Sketch, input: &State) -> Vec<SketchOp> {
+        if self.field == Field::Space {
+            return self.draw_in_space(play, s, input);
+        }
         let mut ops = Vec::new();
         let first = self.end(play, s, input, &mut ops);
         match self.below(5) {
@@ -471,7 +543,8 @@ impl Hand {
         ops
     }
 
-    /// A tangency of a conic with a line, an arc or a circle that has one of its ends as its own or on it.
+    /// A conic that runs on smoothly into a line, an arc, a circle or another conic that has one of its ends as its own
+    /// or on it: tangent, or, where the other one bends, in its curvature or in the change of that.
     fn touch(&mut self, play: &mut Play, s: &Sketch) -> Option<C<R>> {
         let name = self.entity(s, |g| matches!(g, EntityGeometry::Conic(_)))?;
         let (_, conic) = s.own_entities().find(|(_, e)| e.name == name)?;
@@ -484,26 +557,94 @@ impl Hand {
                 _ => false,
             })
         };
-        let others: Vec<Name> = s
+        let others: Vec<(Name, bool)> = s
             .entities()
             .filter(|(id, e)| match &e.geometry {
-                EntityGeometry::Line(_) | EntityGeometry::Arc(_) | EntityGeometry::Circle(_) => {
+                EntityGeometry::Line(_)
+                | EntityGeometry::Arc(_)
+                | EntityGeometry::Circle(_)
+                | EntityGeometry::Conic(_) => {
                     let ends = e.geometry.ends();
-                    ends.is_some_and(|(a, b)| [a, b].iter().any(|p| *p == start || *p == end)) || is_on(*id)
+                    let shares = ends.is_some_and(|(a, b)| [a, b].iter().any(|p| *p == start || *p == end));
+                    e.name != name && (shares || is_on(*id))
                 }
                 _ => false,
             })
-            .map(|(_, e)| e.name.clone())
+            .map(|(_, e)| (e.name.clone(), is_line(&e.geometry)))
             .collect();
-        let other = self.of(&others)?;
-        Some(C::Tangent {
-            curve_a: play.bench().n(&name),
-            curve_b: play.bench().n(&other),
+        let (other, is_straight) = self.of(&others)?;
+        let (curve_a, curve_b) = (play.bench().n(&name), play.bench().n(&other));
+        if is_straight || self.once_in(2) {
+            return Some(C::Tangent { curve_a, curve_b });
+        }
+        Some(if self.once_in(2) {
+            C::CurvatureContinuous { curve_a, curve_b }
+        } else {
+            C::G3 { curve_a, curve_b }
+        })
+    }
+
+    /// Two curves of the sketch that share an end, held to run on in one another: tangent, in their curvature or in the
+    /// change of that.
+    fn run_on(&mut self, play: &mut Play, s: &Sketch) -> Option<C<R>> {
+        let ends: Vec<(&Name, [SketchPointId; 2])> = s
+            .own_entities()
+            .filter_map(|(_, e)| e.geometry.ends().map(|(a, b)| (&e.name, [a, b])))
+            .collect();
+        let pairs: Vec<[&Name; 2]> = ends
+            .iter()
+            .enumerate()
+            .flat_map(|(k, a)| ends[k + 1..].iter().map(move |b| (a, b)))
+            .filter(|((_, a), (_, b))| a.iter().any(|p| b.contains(p)))
+            .map(|((a, _), (b, _))| [*a, *b])
+            .collect();
+        let [curve_a, curve_b] = self.of(&pairs)?.map(|name| play.bench().n(name));
+        Some(match self.below(4) {
+            0 => C::CurvatureContinuous { curve_a, curve_b },
+            1 => C::G3 { curve_a, curve_b },
+            _ => C::Tangent { curve_a, curve_b },
+        })
+    }
+
+    /// A relation that a sketch in space alone has, or one of two curves that share an end; none for a relation that
+    /// every sketch has ([`Hand::relate`]).
+    fn relate_in_space(&mut self, play: &mut Play, s: &Sketch, input: &State) -> Option<Option<C<R>>> {
+        let which = self.below(10);
+        let mut n = |name: Name| play.bench().n(&name);
+        Some(match which {
+            0 => self.straight(s, input).map(|line| C::DepthLine { line: n(line) }),
+            1 => self
+                .spot(s, input)
+                .zip(self.point(s))
+                .map(|(a, b)| C::DepthPoints { a: n(a), b: n(b) }),
+            2 => {
+                let on = self.point(s).zip(self.object(input, EntityKind::Face));
+                on.map(|(point, plane)| C::PointOnPlane {
+                    point: n(point),
+                    plane: n(plane),
+                })
+            }
+            3 => {
+                let line = self.entity(s, |g| matches!(g, EntityGeometry::Line(_)));
+                let on = line.zip(self.object(input, EntityKind::Face));
+                on.map(|(line, plane)| C::LineOnPlane {
+                    line: n(line),
+                    plane: n(plane),
+                })
+            }
+            4 | 5 => self.run_on(play, s),
+            _ => return None,
         })
     }
 
     /// A relation of the sketch, at times to the model.
     fn relate(&mut self, play: &mut Play, s: &Sketch, input: &State) -> Option<SketchOp> {
+        if self.field == Field::Space
+            && let Some(constraint) = self.relate_in_space(play, s, input)
+        {
+            let constraint = constraint?;
+            return Some(SketchOp::AddConstraint { constraint });
+        }
         let round = |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Circle(_) | EntityGeometry::Arc(_));
         let any = |_: &EntityGeometry<SketchPointId>| true;
         let which = self.below(16);
@@ -616,10 +757,14 @@ impl Hand {
         Some(SketchOp::SetValue { constraint, value })
     }
 
-    /// The model taken into the sketch.
+    /// The model taken into the sketch; into one in space as it is, as nothing else is taken there.
     fn take(&mut self, play: &mut Play, input: &State) -> Option<SketchOp> {
         let distance = self.random.between(-6.0, 6.0);
-        let (kind, of) = match self.below(5) {
+        let kinds = match self.field {
+            Field::Planes | Field::Faces => 5,
+            Field::Space => 3,
+        };
+        let (kind, of) = match self.below(kinds) {
             0 | 1 => (DerivationKindSpec::Convert, EntityKind::Edge),
             2 => (DerivationKindSpec::Convert, EntityKind::Face),
             3 => (DerivationKindSpec::Offset { distance }, EntityKind::Face),
@@ -635,28 +780,36 @@ impl Hand {
         Some(derive(kind, &sources, self.once_in(3)))
     }
 
-    /// A corner of two lines cut or rounded, at times by more than one of them has.
+    /// A corner rounded, or one of two lines cut, at times by more than one of them has.
     fn corner(&mut self, play: &mut Play, s: &Sketch) -> Option<SketchOp> {
+        let legs: Vec<[SketchPointId; 2]> = s.entities().flat_map(|(_, e)| e.geometry.leg_pairs()).collect();
+        let is_leg = |e: &Entity| {
+            let ends = e.geometry.ends().filter(|_| e.construction && is_line(&e.geometry));
+            ends.is_some_and(|(a, b)| legs.contains(&[a, b]) || legs.contains(&[b, a]))
+        };
         let at = |p: SketchPointId| -> Vec<EntityId> {
-            let ends =
-                |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(l) if l.start == p || l.end == p);
+            let is_cut = |g: &EntityGeometry<SketchPointId>| {
+                is_line(g) || matches!(g, EntityGeometry::Arc(_) | EntityGeometry::Conic(_))
+            };
+            let ends_here = |e: &Entity| e.geometry.ends().is_some_and(|(a, b)| a == p || b == p);
             s.entities()
-                .filter(|(_, e)| ends(&e.geometry))
+                .filter(|(_, e)| is_cut(&e.geometry) && ends_here(e) && !is_leg(e))
                 .map(|(id, _)| id)
                 .collect()
         };
         let corners: Vec<(Name, Vec<EntityId>)> = s
             .points()
             .map(|(id, p)| (p.name.clone(), at(id)))
-            .filter(|(_, lines)| lines.len() == 2)
+            .filter(|(_, curves)| curves.len() == 2)
             .collect();
-        let (corner, lines) = self.of(&corners)?;
-        let first = s.entity(lines[self.below(2)]);
-        let (a, b) = first.geometry.ends().expect("a line has two ends");
+        let (corner, curves) = self.of(&corners)?;
+        let first = s.entity(curves[self.below(2)]);
+        let (a, b) = first.geometry.ends().expect("a curve of a corner has two ends");
         let distance = self.random.between(0.05, 1.1) * s.point(a).position.dist(s.point(b).position);
         let corner = play.bench().n(&corner);
+        let is_straight = curves.iter().all(|&id| is_line(&s.entity(id).geometry));
         let first = play.bench().n(&first.name);
-        if self.once_in(2) {
+        if !is_straight || self.once_in(2) {
             return Some(SketchOp::Fillet {
                 corner,
                 radius: distance / 2.0,
@@ -686,7 +839,7 @@ impl Hand {
         all.iter().map(|name| play.bench().n(name)).collect()
     }
 
-    /// A pattern, linear or about a point.
+    /// A pattern, linear, about a point, in space about a line, or along a curve.
     fn pattern(&mut self, play: &mut Play, s: &Sketch, input: &State) -> Option<SketchOp> {
         let entities = self.entities(play, s);
         let spacing = if self.once_in(2) {
@@ -695,13 +848,17 @@ impl Hand {
             SketchSpacing::Whole
         };
         let count = 2 + self.below(3) as u32;
-        let layout = if self.once_in(2) {
+        let layout = if self.once_in(3) {
+            let path = self.path(s, input)?;
+            let path = play.bench().n(&path);
+            self.along(path, count)
+        } else if self.once_in(2) {
             let along = self.straight(s, input).filter(|_| self.once_in(2));
             let along = along.map(|name| play.bench().n(&name));
             let step = SketchLinearStepSpec::New {
                 along,
                 reverse: self.once_in(3),
-                distance: self.random.between(0.06 * self.paper, self.paper),
+                distance: self.random.between(0.06 * self.field.paper(), self.field.paper()),
             };
             SketchPatternSpec::Linear {
                 first: SketchDirectionSpec { step, spacing, count },
@@ -713,16 +870,117 @@ impl Hand {
                 angle: self.random.between(0.1, 3.0),
             };
             let turn = self.once_in(2).then_some(SketchTurnSpec { step, spacing });
-            let center = self.spot(s, input)?;
-            SketchPatternSpec::Circular {
-                center: play.bench().n(&center),
-                count,
-                turn,
+            if self.field == Field::Space {
+                let axis = self.straight(s, input)?;
+                let axis = play.bench().n(&axis);
+                SketchPatternSpec::CircularAboutLine { axis, count, turn }
+            } else {
+                let center = self.spot(s, input)?;
+                let center = play.bench().n(&center);
+                SketchPatternSpec::Circular { center, count, turn }
             }
         };
         Some(SketchOp::AddPattern {
             seeds: entities,
             layout,
+            expressions: self.expressions(&layout),
+            skipped: Vec::new(),
+        })
+    }
+
+    /// A curve of the sketch or an edge of the model for a pattern to go along.
+    fn path(&mut self, s: &Sketch, input: &State) -> Option<Name> {
+        match self.once_in(3) {
+            true => self.object(input, EntityKind::Edge),
+            false => self.entity(s, |_| true),
+        }
+    }
+
+    /// `count` instances along the curve `path`.
+    fn along(&mut self, path: R, count: u32) -> SketchPatternSpec {
+        let paper = self.field.paper();
+        let distance = self.random.between(0.06 * paper, 0.5 * paper);
+        SketchPatternSpec::AlongCurve {
+            path,
+            count,
+            spacing: match self.once_in(2) {
+                true => SketchCurveSpacing::Even,
+                false => SketchCurveSpacing::Distance { distance },
+            },
+            reverse: self.once_in(3),
+            turned: self.once_in(2),
+        }
+    }
+
+    /// What the numbers of a pattern of the layout `layout` follow: the number of instances the variable `n` or
+    /// nothing, a distance along a curve the variable `v` or nothing.
+    fn expressions(&mut self, layout: &SketchPatternSpec) -> SketchPatternExpressions {
+        let first = self.once_in(2).then(|| "=n".to_string());
+        let distance = match layout {
+            SketchPatternSpec::AlongCurve {
+                spacing: SketchCurveSpacing::Distance { distance },
+                ..
+            } => self.once_in(2).then(|| format!("=v * {distance}")),
+            _ => None,
+        };
+        SketchPatternExpressions {
+            first,
+            second: None,
+            distance,
+        }
+    }
+
+    /// Another number of instances for one of the patterns, or the variable it follows; for one along a curve also
+    /// another way of spacing and turning the instances.
+    fn recount(&mut self, play: &mut Play, s: &Sketch) -> Option<SketchOp> {
+        let all: Vec<PatternId> = s.patterns().map(|(id, _)| id).collect();
+        let pattern = s.pattern(self.of(&all)?);
+        let spacing_of = |spacing| match spacing {
+            Spacing::Step => SketchSpacing::Step,
+            Spacing::Whole => SketchSpacing::Whole,
+        };
+        let count = 1 + self.below(5) as u32;
+        let along = match pattern.layout {
+            PatternLayout::Along(along) => {
+                let path = play.bench().n(&s.entity(along.path).name);
+                Some(self.along(path, count))
+            }
+            _ => None,
+        };
+        let mut n = |name: &Name| play.bench().n(name);
+        let layout = match pattern.layout {
+            PatternLayout::Along(_) => along.expect("made above"),
+            PatternLayout::Linear { first, second: None } => SketchPatternSpec::Linear {
+                first: SketchDirectionSpec {
+                    step: SketchLinearStepSpec::Kept,
+                    spacing: spacing_of(first.spacing),
+                    count,
+                },
+                second: None,
+            },
+            PatternLayout::Circular { axis, turn, .. } => {
+                let turn = turn.map(|turn| SketchTurnSpec {
+                    step: SketchAngularStepSpec::Kept,
+                    spacing: spacing_of(turn.spacing),
+                });
+                match axis {
+                    PatternAxis::Center(center) => {
+                        let center = n(&s.point(center).name);
+                        SketchPatternSpec::Circular { center, count, turn }
+                    }
+                    PatternAxis::Line(line) => {
+                        let axis = n(&s.entity(line).name);
+                        SketchPatternSpec::CircularAboutLine { axis, count, turn }
+                    }
+                }
+            }
+            other => panic!("no pattern of a sequence has the layout {other:?}"),
+        };
+        Some(SketchOp::SetPattern {
+            pattern: n(&pattern.name),
+            seeds: pattern.seeds.iter().map(|&seed| n(&s.entity(seed).name)).collect(),
+            layout,
+            expressions: self.expressions(&layout),
             skipped: Vec::new(),
         })
     }
@@ -749,8 +1007,10 @@ impl Hand {
             }
             _ => {
                 let all: Vec<Name> = content.patterns.iter().map(|p| p.name.clone()).collect();
-                SketchOp::RemovePattern {
-                    pattern: n(self.of(&all)?),
+                let pattern = n(self.of(&all)?);
+                match self.once_in(2) {
+                    true => SketchOp::RemovePattern { pattern },
+                    false => SketchOp::DissolvePattern { pattern },
                 }
             }
         })
@@ -774,9 +1034,25 @@ impl Hand {
         })
     }
 
+    /// The end of an entity extended to another one, or to an edge of the model.
+    fn extend(&mut self, play: &mut Play, s: &Sketch, input: &State) -> Option<SketchOp> {
+        let name = self.entity(s, |g| g.ends().is_some())?;
+        let (_, entity) = s.own_entities().find(|(_, e)| e.name == name)?;
+        let (start, end) = entity.geometry.ends()?;
+        let end = s.point(if self.once_in(2) { start } else { end }).name.clone();
+        let target = match self.once_in(2) {
+            true => self.object(input, EntityKind::Edge)?,
+            false => self.entity(s, |_| true)?,
+        };
+        Some(SketchOp::Extend {
+            entity: play.bench().n(&name),
+            end: play.bench().n(&end),
+            target: play.bench().n(&target),
+        })
+    }
+
     /// An edit of the sketch; none if it has not what the edit needs.
     fn edit(&mut self, play: &mut Play, s: &Sketch, input: &State) -> Option<Vec<SketchOp>> {
-        let is_line = |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(_));
         let op = match self.below(24) {
             0..4 => return Some(self.draw(play, s, input)),
             4..10 => self.relate(play, s, input)?,
@@ -784,6 +1060,8 @@ impl Hand {
             13 | 14 => self.value(play, s)?,
             15..18 => self.take(play, input)?,
             18 => self.corner(play, s)?,
+            // A 3D sketch has no mirror.
+            19 if self.field == Field::Space => self.extend(play, s, input)?,
             19 => {
                 let entities = self.entities(play, s);
                 let line = match self.once_in(3) {
@@ -793,6 +1071,7 @@ impl Hand {
                 let line = play.bench().n(&line);
                 SketchOp::Mirror { entities, line }
             }
+            20 if self.once_in(3) => self.recount(play, s)?,
             20 => self.pattern(play, s, input)?,
             21 => self.cut(play, s)?,
             _ => self.remove(play, s)?,
@@ -835,7 +1114,10 @@ impl Hand {
     /// Changes the model before the sketch; none where nothing can be done.
     fn change(&mut self, play: &mut Play) -> Option<Done> {
         let sketch = play.model.bench.at(&play.sketch);
-        let is_driven = |s: &Sketch| s.constraints().any(|(_, c)| c.expression.is_some());
+        let is_driven = |s: &Sketch| {
+            s.constraints().any(|(_, c)| c.expression.is_some())
+                || s.patterns().any(|(_, p)| p.expressions.iter().next().is_some())
+        };
         if play.solved().is_some_and(is_driven) && self.once_in(3) {
             let (factor, now) = (play.factor, self.random.between(0.6, 1.6));
             return Some(Done {
@@ -926,6 +1208,10 @@ impl Hand {
             },
         })
     }
+}
+
+fn is_line(geometry: &EntityGeometry<SketchPointId>) -> bool {
+    matches!(geometry, EntityGeometry::Line(_))
 }
 
 /// The operations of an edit with the names they refer to, for the report.
@@ -1178,10 +1464,12 @@ fn lies_as(before: Option<&Sketch>, is: Option<&Sketch>, other: &Sketch) -> bool
 }
 
 /// How full the conics are whose fullness nothing asks for, as the share of the way from the middle of the chord to the
-/// apex: neither the shoulder nor an image of it is held, has a relation or belongs to anything else, and no relation
-/// but a tangency, which is one of a leg, names the conic or an image of it. An image of a conic is as full as its
-/// original and is left to it.
-fn free_fullnesses(s: &Sketch) -> BTreeMap<EntityId, f64> {
+/// apex: neither the shoulder nor an image of it is held, has a relation or belongs to anything else, e.g. as the
+/// centre of a pattern, which goes where a relation of an instance asks for it, and no relation but a tangency, which
+/// is one of a leg, names the conic or an image of it. An image of a conic is as full as its
+/// original and is left to it. Under the conic and its shoulder: a conic that is cut back has another one, and is as
+/// full as its part of the curve.
+fn free_fullnesses(s: &Sketch) -> BTreeMap<(EntityId, SketchPointId), f64> {
     let first_point = |mut id: SketchPointId| {
         let image_of = |p: &SketchPoint| p.copy.map(|copy| copy.of).or(p.instance.map(|instance| instance.of));
         while let Some(of) = image_of(s.point(id)) {
@@ -1198,7 +1486,21 @@ fn free_fullnesses(s: &Sketch) -> BTreeMap<EntityId, f64> {
     };
     let is_asked = |id: EntityId, shoulder: SketchPointId| {
         let is_shoulder = |&p: &SketchPointId| first_point(p) == shoulder;
+        let is_centre = |layout: &PatternLayout<SketchPointId, EntityId>| match layout {
+            PatternLayout::Circular {
+                axis: PatternAxis::Center(center),
+                ..
+            } => is_shoulder(center),
+            // The ends of an axis and of a curve are asked for with the entities.
+            PatternLayout::Circular {
+                axis: PatternAxis::Line(_),
+                ..
+            }
+            | PatternLayout::Linear { .. }
+            | PatternLayout::Along(_) => false,
+        };
         s.is_held(shoulder)
+            || s.patterns().any(|(_, pattern)| is_centre(&pattern.layout))
             || s.entities()
                 .any(|(other, e)| first_entity(other) != id && e.geometry.points().iter().any(is_shoulder))
             || s.constraints().any(|(_, c)| {
@@ -1215,7 +1517,10 @@ fn free_fullnesses(s: &Sketch) -> BTreeMap<EntityId, f64> {
         {
             let [start, end, apex, shoulder] = [c.start, c.end, c.apex, c.shoulder].map(|p| s.point(p).position);
             let middle = (start + end) * 0.5;
-            free.insert(id, (shoulder - middle).length() / (apex - middle).length());
+            free.insert(
+                (id, c.shoulder),
+                (shoulder - middle).length() / (apex - middle).length(),
+            );
         }
     }
     free
@@ -1226,11 +1531,11 @@ fn free_fullnesses(s: &Sketch) -> BTreeMap<EntityId, f64> {
 fn fuller(before: Option<&Sketch>, is: Option<&Sketch>) -> Option<String> {
     let (before, is) = (before?, is?);
     let (was, now) = (free_fullnesses(before), free_fullnesses(is));
-    was.iter().find_map(|(id, was)| {
-        let now = now.get(id).filter(|now| (*now - was).abs() > FULLNESS_KEPT)?;
+    was.iter().find_map(|(conic, was)| {
+        let now = now.get(conic).filter(|now| (*now - was).abs() > FULLNESS_KEPT)?;
         Some(format!(
             "another fullness: {} from {was} to {now}",
-            is.entity(*id).name.to_text()
+            is.entity(conic.0).name.to_text()
         ))
     })
 }
@@ -1322,7 +1627,7 @@ fn played(field: Field, start: u64, acts: &[u64]) -> Story {
     for &act in acts {
         let mut hand = Hand {
             random: SplitMix64::new(act),
-            paper: field.paper(),
+            field,
             faces: play.faces(),
         };
         let before = play.clone();
@@ -1512,6 +1817,11 @@ fn whatever_is_done_to_a_linked_sketch_and_its_model_it_stays_sound() {
 #[test]
 fn whatever_is_done_to_a_linked_sketch_on_faces_and_its_model_it_stays_sound() {
     tell(Field::Faces, &play_all(Field::Faces, 0..SEQUENCES, ACTS));
+}
+
+#[test]
+fn whatever_is_done_to_a_linked_sketch_in_space_and_its_model_it_stays_sound() {
+    tell(Field::Space, &play_all(Field::Space, 0..SEQUENCES, ACTS));
 }
 
 /// Plays the sequences the variable `SKETCH_SEQUENCES` names, as `from..to`, of `SKETCH_ACTS` acts, on the field

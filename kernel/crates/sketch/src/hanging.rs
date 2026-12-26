@@ -17,6 +17,7 @@ use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 
 /// Which points of a sketch hang together.
+#[derive(Clone)]
 pub(crate) struct Hanging<'a> {
     sketch: &'a Sketch,
     /// The entities that connect a point, for every point that has some.

@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::GeometricAlgorithmsCurve;
 use pm_geometry::{Curve, CurveEval, Line2, PCurve, Surface, SurfaceCurve};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Vec2, acos, asin, gauss_legendre, sin, sqrt};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, SplitMix64, Vec2, acos, asin, gauss_legendre, sin, sqrt};
 use pm_protocol::testing::TestOutcome;
 use pm_testing::{MASS_TARGET, PartTest, SweepPoint, TestRunner, Timing, repository_parts};
 
@@ -1802,14 +1802,24 @@ fn compare_notched_bodies(pair: &mut [SweepPoint; 2]) {
 
 #[test]
 fn the_rim_rounds_after_moving_the_cap_past_one_of_two_revolved_junctions() {
-    // Bracket the 3 mm rim and check both a small and a larger round on the same rebuilt solid.
-    const RADII: [f64; 5] = [0.1, 2.9, 3.0, 3.1, 4.0];
+    // Bracket the 3 mm rim and check both a small and a larger round on the same rebuilt solid. At 4 mm the contacts
+    // come to the wall at the end of the rim 3.5 mm and 16.9 mm beyond the Vertex: the wall ends the round, but it is
+    // not found that far away, and no flat Face may stand in front of it.
+    const RADII: [f64; 6] = [0.1, 2.9, 3.0, 3.1, 3.8, 4.0];
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let test = part_test("bugs/round-one-of-two-junctions-after-moving-the-cap-of-a-revolve");
     let rounds = runner
         .sweep_fillet(&test, "Fillet 20", &RADII)
         .expect("the round of the rebuilt rim");
-    assert_builds_following(&rounds, 1, Volume::Falls);
+    let (built, beyond) = rounds.split_at(5);
+    assert_builds_following(built, 1, Volume::Falls);
+    assert_fails_cleanly(beyond, 1, "Fillet 20");
+    assert!(
+        matches!(&beyond[0].outcome, TestOutcome::FeatureFailed { error, .. }
+        if error == "Operation.Blend.WallBeyondEnd"),
+        "{:?}",
+        beyond[0].outcome
+    );
 }
 
 #[test]
@@ -3598,4 +3608,65 @@ fn the_two_lobes_of_a_cut_solid_round_to_a_common_ridge_in_either_order() {
         .edges()
         .filter(|e| e.faces().all(|face| face.blend().is_some()) && e.middle_convexity().is_concave());
     assert_eq!(ridges.count(), 1);
+}
+
+/// How far the points of a sketch are moved at most, in mm: from below the rounding of the coordinates of a part to ten
+/// times the target of the solver of the sketches, which leaves them anywhere within it. Two steps per decade.
+const NOISE: [f64; 11] = [1e-12, 3e-12, 1e-11, 3e-11, 1e-10, 3e-10, 1e-9, 3e-9, 1e-8, 3e-8, 1e-7];
+
+/// The solver leaves the points of a sketch a little beside their exact places, each time elsewhere. Rounds beside a
+/// smooth Edge and beside an Edge shorter than their radius, and offsets of a Face that such a round trims, are the
+/// same feature wherever in that noise the points lie: the same Faces under the same names, with the volume moved by no
+/// more than the points are.
+#[test]
+fn the_noise_of_a_solved_sketch_changes_no_round_and_no_offset_beside_it() {
+    const PARTS: [&str; 5] = [
+        "bugs/round-below-a-boss-that-reaches-0-23-beyond-a-wall",
+        "bugs/round-that-ends-at-a-smooth-edge-to-a-rounded-corner",
+        "bugs/offset-the-end-of-a-round-at-a-rounded-corner",
+        "bugs/offset-the-end-of-a-round-at-a-corner-rounded-by-13-367",
+        "bugs/offset-beside-a-round-after-a-change-of-depth",
+    ];
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let amounts: Vec<f64> = std::iter::once(0.0).chain(NOISE).collect();
+    for name in PARTS {
+        let points = runner
+            .sweep_file(&part_test(name), &amounts, |file, amount| {
+                let mut random = SplitMix64::new(amount.to_bits());
+                let features = file["features"].as_array_mut().expect("features in order");
+                for sketch in features.iter_mut().filter(|f| f["spec"]["type"] == "sketch") {
+                    let points = sketch["content"]["sketch"]["points"].as_array_mut();
+                    for point in points.expect("the points of a sketch") {
+                        for x in point["position"].as_array_mut().expect("two coordinates") {
+                            let at = x.as_f64().expect("a coordinate");
+                            *x = (at + random.between(-amount, amount)).into();
+                        }
+                    }
+                }
+            })
+            .expect("the part with moved points");
+        let still = &points[0].bodies[0];
+        for p in &points {
+            assert_eq!(p.outcome, TestOutcome::Built, "{name} moved by {}", p.value);
+            assert!(p.failures.is_empty(), "{name} moved by {}: {:?}", p.value, p.failures);
+            assert_eq!(p.bodies.len(), 1, "{name} moved by {}", p.value);
+            let body = &p.bodies[0];
+            assert_eq!(body.face_names, still.face_names, "{name} moved by {}", p.value);
+            assert_eq!(
+                (body.edges, body.vertices),
+                (still.edges, still.vertices),
+                "{name} moved by {}",
+                p.value
+            );
+            // A point moves by its amount along both axes, and no Face moves farther than its points.
+            let moved = 2.0 * p.value * still.area + volume_accuracy(p);
+            assert!(
+                (body.volume - still.volume).abs() <= moved,
+                "{name} moved by {}: the volume {} for {}",
+                p.value,
+                body.volume,
+                still.volume
+            );
+        }
+    }
 }
