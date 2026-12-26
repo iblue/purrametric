@@ -5,7 +5,7 @@ use pm_numerics::{Vec3, sqrt};
 
 use crate::chamfer::ChamferSize;
 use crate::constraint::{GeometricConstraint as Relation, ValueConstraint as Value};
-use crate::edit::SketchEdit;
+use crate::edit::{SketchEdit, SplitPlace};
 use crate::entity::{ArcEntity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::SketchObject;
@@ -359,4 +359,29 @@ fn a_relation_that_is_free_of_the_rest_is_not_named_with_what_is_in_the_way() {
     for edit in [8, 10, 14] {
         assert!(names.contains(&c[edit][0]), "edit {edit}: {names:?}");
     }
+}
+
+#[test]
+fn a_refusal_names_no_constraint_that_a_tool_made_in_the_refused_edit() {
+    let (s, c) = build(&line_edits(0, 0.0, 0.0, 40.0, 9.0));
+    let split = [SketchEdit::Split {
+        entity: named(&c[2][0]),
+        at: SplitPlace::Nearest(Vec3::new(20.0, 4.5, 0.0)),
+    }];
+    // The cut makes the constraint that holds its pieces on one line, which the user sees only once it is made.
+    let (work, created) = s.edit(&split).expect("a line is cut");
+    let (_, on_one_line) = work.constraints().next().expect("the pieces stay on one line");
+    let own = on_one_line.name.clone();
+    for refusal in [
+        SketchError::Overconstrained(vec![own.clone()]),
+        SketchError::NotConverged(Some(own.clone())),
+    ] {
+        assert_eq!(
+            s.told(refusal, &work, &split, &created),
+            SketchError::NotConverged(None)
+        );
+    }
+    // One the sketch had before is named.
+    let was = SketchError::NotConverged(Some(own));
+    assert_eq!(work.told(was.clone(), &work, &[], &[]), was);
 }
