@@ -234,6 +234,7 @@ A pattern along a curve has no step, because the sketch has no dimension along a
 | 45 | the curve loses its length in a drag | the instances lie on the seed until it has one again |
 | 46 | the distance follows an expression, and a variable changes | as in case 37; a distance that is not above 0 is refused with the reason |
 | 47 | another kind of layout is asked for a pattern there is | refused (`WrongEntityKind`): its step or its curve is what it is |
+| 48 | the instances turn, and the curve turns round on so short a way that it is a cusp but for the linear resolution, or runs back on itself along a straight line | refused with the curve (`Degenerate`): behind the turn the instances could stand either way. Shifted, the pattern is made |
 
 ### Dissolving a pattern
 
