@@ -5,8 +5,8 @@
 
 use crate::bernstein::{SEGMENT_CAPACITY, blossom_on, derivative_coefficient_ranges};
 use crate::derivatives::slot;
-use crate::{Curve, PCurve, Patch, Surface, SurfaceEval, Wave};
-use pm_numerics::{Box2, Jet, Jet3, JetScalar, Range, Vec2, Vec3, sin_cos};
+use crate::{Curve, LoftSurface, Nurbs, PCurve, Patch, SectionMap, Surface, SurfaceEval, Wave};
+use pm_numerics::{Box2, Jet, Jet3, JetScalar, Range, Vec2, Vec3, equal_exact, sin_cos};
 
 /// The point, the tangent and the second derivative of a guide or of the profile of an extrusion.
 const CURVE_PARTIALS: usize = 3;
@@ -34,11 +34,11 @@ pub(crate) fn coordinate<const N: usize>(u: Jet<Range, N>, (a, b): (f64, f64)) -
 /// Coefficients in powers of the displacement from the centre of
 /// the unit interval. The k-th coefficient is the value of the
 /// k-th hodograph at one half divided by k factorial.
-pub(crate) fn centred_coefficients(cs: &mut [[Range; 3]]) {
+pub(crate) fn centred_coefficients<const D: usize>(cs: &mut [[Range; D]]) {
     let domain = (0.0, 1.0);
-    let mut result = [[Range::point(0.0); 3]; SEGMENT_CAPACITY];
+    let mut result = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
     let mut factorial = Range::point(1.0);
-    derivative_coefficient_ranges::<3, SEGMENT_CAPACITY>(cs, domain, domain, |k, p| {
+    derivative_coefficient_ranges::<D, SEGMENT_CAPACITY>(cs, domain, domain, |k, p| {
         if k >= cs.len() {
             return;
         }
@@ -60,10 +60,34 @@ pub(crate) fn value<const N: usize>(
     control: impl Fn(usize) -> Jet3<Range, N>,
     t: Jet<Range, N>,
 ) -> Jet3<Range, N> {
+    horner(count, control, t, |sum, h, c| sum.times(h).plus(c))
+}
+
+/// [`value`] of coefficients of any kind, with their step a h + b.
+fn horner<T, const N: usize>(
+    count: usize,
+    control: impl Fn(usize) -> T,
+    t: Jet<Range, N>,
+    step: impl Fn(T, Jet<Range, N>, T) -> T,
+) -> T {
     let h = t.minus(<Jet<Range, N> as JetScalar>::constant(0.5));
     (0..count - 1)
         .rev()
-        .fold(control(count - 1), |acc, i| acc.times(h).plus(control(i)))
+        .fold(control(count - 1), |sum, i| step(sum, h, control(i)))
+}
+
+/// The polynomial with the Bernstein coefficients `controls` over `over` and its first derivatives, each in powers
+/// about the middle of `over`.
+///
+/// # Preconditions
+/// The ends of `over` are finite and apart; 1 to [`SEGMENT_CAPACITY`] finite controls.
+fn centred_nets<const D: usize>(controls: &[[Range; D]], over: (f64, f64)) -> [Vec<[Range; D]>; CURVE_PARTIALS] {
+    let mut nets = std::array::from_fn(|_| Vec::new());
+    derivative_coefficient_ranges::<D, CURVE_PARTIALS>(controls, over, over, |k, cs| {
+        nets[k].extend_from_slice(cs);
+        centred_coefficients(&mut nets[k]);
+    });
+    nets
 }
 
 fn constant<const N: usize>(value: f64) -> Jet<Range, N> {
@@ -111,21 +135,25 @@ impl CurveMap {
             },
             Curve::Nurbs(nurbs) => {
                 let piece = nurbs.single_polynomial(interval)?;
-                let count = piece.degree() + 1;
                 let mut controls = [[Range::point(0.0); 3]; SEGMENT_CAPACITY];
                 for (slot, p) in controls.iter_mut().zip(piece.hull()) {
                     *slot = Range::coordinates_of(p);
                 }
-                let over = interval.ends();
-                let mut nets: [Vec<[Range; 3]>; CURVE_PARTIALS] = std::array::from_fn(|_| Vec::new());
-                derivative_coefficient_ranges::<3, CURVE_PARTIALS>(&controls[..count], over, over, |k, cs| {
-                    nets[k].extend_from_slice(cs);
-                    centred_coefficients(&mut nets[k]);
-                });
-                Self::Polynomial { over, nets }
+                Self::polynomial(&controls[..=piece.degree()], interval.ends())
             }
             Curve::Surface(_) => return None,
         })
+    }
+
+    /// The polynomial with the Bernstein coefficients `controls` over `over`, for every parameter.
+    ///
+    /// # Preconditions
+    /// As for [`centred_nets`].
+    fn polynomial(controls: &[[Range; 3]], over: (f64, f64)) -> Self {
+        Self::Polynomial {
+            over,
+            nets: centred_nets(controls, over),
+        }
     }
 
     /// The point, the tangent and the second derivative.
@@ -153,13 +181,124 @@ impl CurveMap {
     }
 }
 
+/// A polynomial function of one parameter with its first two derivatives, each in powers about the middle of `over`.
+pub(crate) struct FunctionMap {
+    over: (f64, f64),
+    nets: [Vec<[Range; 1]>; CURVE_PARTIALS],
+}
+
+impl FunctionMap {
+    /// The polynomial with the Bernstein coefficients `controls` over `over`, for every parameter.
+    ///
+    /// # Preconditions
+    /// As for [`centred_nets`].
+    fn polynomial(controls: &[[Range; 1]], over: (f64, f64)) -> Self {
+        Self {
+            over,
+            nets: centred_nets(controls, over),
+        }
+    }
+
+    /// The one polynomial that `function` is over `interval`; none over a knot and for a rational piece.
+    ///
+    /// # Preconditions
+    /// `interval` is finite and has a width.
+    fn over(function: &Nurbs<f64>, interval: Range) -> Option<Self> {
+        let piece = function.single_polynomial(interval)?;
+        let controls: Vec<_> = piece.hull().map(|c| [Range::point(c)]).collect();
+        Some(Self::polynomial(&controls, interval.ends()))
+    }
+
+    /// The map from the parameter of a loft to that of the curve of a section over `interval`: an affine one
+    /// everywhere, a cubic one within [0, 1], where it is one polynomial, and none beyond.
+    fn of_section(map: &SectionMap, interval: Range) -> Option<Self> {
+        let unit = Range::new(0.0, 1.0);
+        let [start, end] = [map.t_start(), map.t_end()].map(Range::point);
+        if map.is_affine() {
+            return Some(Self::polynomial(&[[start], [end]], unit.ends()));
+        }
+        let within = equal_exact(
+            &interval.meet_exact(unit),
+            &Some(interval),
+            "a range against the ends of the cubic, where its extensions join it",
+        );
+        let (first, last) = map.slopes();
+        let third = |slope: f64| Range::point(slope).over(Range::point(3.0));
+        let controls = [[start], [start.plus(third(first))], [end.minus(third(last))], [end]];
+        within.then(|| Self::polynomial(&controls, unit.ends()))
+    }
+
+    /// The value and the first two derivatives.
+    fn at<const N: usize>(&self, t: Jet<Range, N>) -> [Jet<Range, N>; CURVE_PARTIALS] {
+        let x = coordinate(t, self.over);
+        self.nets.each_ref().map(|cs| {
+            let control = |i: usize| Jet::constant(cs[i][0]);
+            horner(cs.len(), control, x, |sum, h, c| sum.times(h).plus(c))
+        })
+    }
+}
+
+/// A section of a loft over a range of its parameter u in closed form.
+pub(crate) enum SectionForm {
+    /// A curve at the parameter that the map gives for u, C(φ(u)).
+    Mapped { map: FunctionMap, curve: CurveMap },
+    /// A curve in u itself: a point or a ray.
+    Direct(CurveMap),
+}
+
+impl SectionForm {
+    /// The piece of `curve` that `map` runs through over `interval`; none where the map or the curve has no closed
+    /// form there ([`CurveMap::over`], and a cubic map beyond [0, 1]).
+    ///
+    /// # Preconditions
+    /// `interval` is finite, has a width and lies in the domain of the section.
+    pub(crate) fn of_piece(curve: &Curve, map: &SectionMap, interval: Range) -> Option<Self> {
+        Some(Self::Mapped {
+            map: FunctionMap::of_section(map, interval)?,
+            curve: CurveMap::over(curve, map.image(interval.lo(), interval.hi()))?,
+        })
+    }
+
+    /// The point `point` for every u.
+    pub(crate) fn of_point(point: Vec3) -> Self {
+        Self::Direct(CurveMap::polynomial(&[Range::coordinates_of(point)], (0.0, 1.0)))
+    }
+
+    /// The ray `point` + (u − `end`) · `tangent`.
+    pub(crate) fn of_ray(end: f64, [point, tangent]: [Vec3; 2]) -> Self {
+        let next = end + 1.0;
+        let width = Range::point(next).minus(Range::point(end));
+        let [p, d] = [point, tangent].map(Range::coordinates_of);
+        let far = std::array::from_fn(|i| p[i].plus(d[i].times(width)));
+        Self::Direct(CurveMap::polynomial(&[p, far], (end, next)))
+    }
+
+    /// The point and the first two derivatives by u.
+    fn at<const N: usize>(&self, u: Jet<Range, N>) -> [Jet3<Range, N>; CURVE_PARTIALS] {
+        match self {
+            Self::Direct(curve) => curve.at(u),
+            Self::Mapped { map, curve } => {
+                let [t, first, second] = map.at(u);
+                let [point, tangent, bend] = curve.at(t);
+                [
+                    point,
+                    tangent.times(first),
+                    bend.times(first.times(first)).plus(tangent.times(second)),
+                ]
+            }
+        }
+    }
+}
+
 /// A plane o + u x + v y, one polynomial patch ([`PatchMap`]), a surface of revolution about the axis of its frame,
-/// o + ρ(v) (x cos u + y sin u) + h(v) z, or a curve moved along a direction, C(u) + v d.
+/// o + ρ(v) (x cos u + y sin u) + h(v) z, a curve moved along a direction, C(u) + v d, or a loft, the sum of its
+/// sections each times its weight, Σ Lⱼ(v) Pⱼ(u).
 pub(crate) enum SurfaceMap {
     Plane(crate::Frame),
     Polynomial(Box<PatchMap>),
     Round { frame: crate::Frame, meridian: Meridian },
     Extruded { profile: CurveMap, direction: Vec3 },
+    Lofted(Vec<(FunctionMap, SectionForm)>),
 }
 
 /// The radius ρ and the height h of a meridian.
@@ -215,7 +354,7 @@ impl SurfaceSource {
     pub(crate) fn of(surface: &Surface, region: Box2) -> Option<Self> {
         if let Some((patch, displacement)) = surface.exact_piece(region) {
             let (m, n) = patch.degrees();
-            let exact = pm_numerics::equal_exact(&displacement.value(), &0.0, "a zero bound certifies the same map");
+            let exact = equal_exact(&displacement.value(), &0.0, "a zero bound certifies the same map");
             if exact && !patch.is_rational() && m < SEGMENT_CAPACITY && n < SEGMENT_CAPACITY {
                 return Some(Self::Patch(Box::new(patch)));
             }
@@ -247,7 +386,29 @@ impl SurfaceMap {
         SurfaceSource::of(surface, region).map(SurfaceSource::map)
     }
 
-    /// The closed form of the type of `surface` over `region`; none for a type without one, a spline among them.
+    /// The sections of `loft` over `region`, each with its weight; none where a section has no closed form there
+    /// ([`SectionForm`]) or the weights are not one polynomial. The two weights of a ruled loft are the same lines
+    /// everywhere, also beyond its sections.
+    fn lofted(loft: &LoftSurface, region: Box2) -> Option<Self> {
+        let [u, v] = [0, 1].map(|i| Range::new(region.min.component(i), region.max.component(i)));
+        let nodes = loft.blend().nodes();
+        let weights = loft.blend().weights();
+        let sections = loft.sections().iter().zip(weights).enumerate();
+        let forms = sections.map(|(j, (section, weight))| {
+            let weight = match *nodes {
+                [first, last] => {
+                    let controls = [0, 1].map(|i| [Range::point(if i == j { 1.0 } else { 0.0 })]);
+                    FunctionMap::polynomial(&controls, (first, last))
+                }
+                _ => FunctionMap::over(weight, v)?,
+            };
+            Some((weight, section.form_over(u)?))
+        });
+        forms.collect::<Option<Vec<_>>>().map(Self::Lofted)
+    }
+
+    /// The closed form of the type of `surface` over `region`; none for a type without one, a spline among them, and
+    /// for a loft over a part where it has none ([`SurfaceMap::lofted`]).
     ///
     /// # Preconditions
     /// As for [`SurfaceSource::of`].
@@ -293,12 +454,10 @@ impl SurfaceMap {
                 direction: e.direction(),
             },
             Surface::Plane(p) => Self::Plane(*p.frame()),
-            Surface::Nurbs(_)
-            | Surface::Blend(_)
-            | Surface::Sweep(_)
-            | Surface::Loft(_)
-            | Surface::GuidedLoft(_)
-            | Surface::Offset(_) => return None,
+            Surface::Loft(loft) => return Self::lofted(loft, region),
+            Surface::Nurbs(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
+                return None;
+            }
         })
     }
 
@@ -334,6 +493,25 @@ impl SurfaceMap {
                 let [o, x, y] = [frame.origin(), frame.x(), frame.y()].map(vector);
                 let zero = vector(Vec3::ZERO);
                 (o.plus(x.times(u)).plus(y.times(v)), [x, y, zero, zero, zero])
+            }
+            Self::Lofted(sections) => {
+                let zero = vector(Vec3::ZERO);
+                let mut point = zero;
+                let mut partials = [zero; 5];
+                for (weight, section) in sections {
+                    let [w, first, second] = weight.at(v);
+                    let [p, tangent, bend] = section.at(u);
+                    point = point.plus(p.times(w));
+                    let terms = [
+                        tangent.times(w),
+                        p.times(first),
+                        bend.times(w),
+                        tangent.times(first),
+                        p.times(second),
+                    ];
+                    partials = std::array::from_fn(|i| partials[i].plus(terms[i]));
+                }
+                (point, partials)
             }
         }
     }
@@ -508,7 +686,7 @@ mod tests {
     use super::*;
     use crate::{
         Circle, Circle2, Cone, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame, Frame2, KnotVector, Line, Line2,
-        NurbsCurve, NurbsCurve2, NurbsSurface, Plane, Sinusoid2, Sphere, Torus,
+        LoftBlend, LoftSection, NurbsCurve, NurbsCurve2, NurbsSurface, Plane, Sinusoid2, Sphere, Torus,
     };
     use crate::{CurveEval, PCurveEval, SurfaceEval};
     use pm_numerics::{Box2, Vec2};
@@ -527,9 +705,47 @@ mod tests {
 
     /// A narrow range that holds the value.
     fn holds(range: [Range; 3], v: Vec3) {
+        holds_within(range, v, 1e-13);
+    }
+
+    /// A range that holds the value within `rounding` and is at most ten times as wide.
+    fn holds_within(range: [Range; 3], v: Vec3, rounding: f64) {
         for (r, x) in range.into_iter().zip([v.x, v.y, v.z]) {
-            assert!(r.lo() <= x + 1e-13 && x - 1e-13 <= r.hi(), "{r:?} {x}");
-            assert!(r.hi() - r.lo() < 1e-12, "{r:?}");
+            assert!(r.lo() <= x + rounding && x - rounding <= r.hi(), "{r:?} {x}");
+            assert!(r.hi() - r.lo() < 10.0 * rounding, "{r:?}");
+        }
+    }
+
+    /// The point and the partials of the map of `surface` over `region` and their rates in both directions are those
+    /// of the surface within `rounding`, at two corners and inside.
+    fn has_the_partials_of(surface: &Surface, region: Box2, rounding: f64) {
+        let map = SurfaceMap::over(surface, region).unwrap();
+        let inside = region.min + (region.max - region.min) * 0.375;
+        for uv in [region.min, inside, region.max] {
+            for (axis, rates) in [
+                [(1, 0), (2, 0), (1, 1), (3, 0), (2, 1), (1, 2)],
+                [(0, 1), (1, 1), (0, 2), (2, 1), (1, 2), (0, 3)],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let jets = [0, 1].map(|i| {
+                    let x = Range::point(uv.component(i));
+                    if i == axis {
+                        Jet::<Range, 2>::variable(x)
+                    } else {
+                        Jet::constant(x)
+                    }
+                });
+                let d = surface.derivatives(uv.x, uv.y, 3);
+                let (p, partials) = map.at(jets);
+                let all = std::iter::once(p).chain(partials);
+                let orders = [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2)];
+                for ((jet, (i, j)), (k, l)) in all.zip(orders).zip(rates) {
+                    holds_within(jet.ranges(0), d.at(i, j), rounding);
+                    holds_within(jet.ranges(1), d.at(k, l), rounding);
+                }
+            }
         }
     }
 
@@ -675,9 +891,9 @@ mod tests {
             SurfaceSource::of(&cylinder, inside),
             Some(SurfaceSource::Closed(_))
         ));
-        let loft = Surface::Loft(Arc::new(crate::approximation_tests::loft()));
+        let guided = Surface::GuidedLoft(Arc::new(crate::approximation_tests::tilted_segment()));
         let region = Box2::new(Vec2::new(0.35, 0.45), Vec2::new(0.45, 0.55));
-        assert!(SurfaceSource::of(&loft, region).is_none());
+        assert!(SurfaceSource::of(&guided, region).is_none());
         let uv = Vec2::new(1.5, 0.75);
         let jets = [0, 1].map(|i| Jet::<Range, 1>::constant(Range::point(uv.component(i))));
         for surface in [&spline, &cylinder] {
@@ -700,33 +916,48 @@ mod tests {
         ];
         let region = Box2::new(Vec2::new(0.25, -0.5), Vec2::new(0.75, 1.0));
         for surface in &surfaces {
-            let map = SurfaceMap::over(surface, region).unwrap();
-            for uv in [region.min, Vec2::new(0.4, 0.3), region.max] {
-                for (axis, rates) in [
-                    [(1, 0), (2, 0), (1, 1), (3, 0), (2, 1), (1, 2)],
-                    [(0, 1), (1, 1), (0, 2), (2, 1), (1, 2), (0, 3)],
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let jets = [0, 1].map(|i| {
-                        let x = Range::point(uv.component(i));
-                        if i == axis {
-                            Jet::<Range, 2>::variable(x)
-                        } else {
-                            Jet::constant(x)
-                        }
-                    });
-                    let d = surface.derivatives(uv.x, uv.y, 3);
-                    let (p, partials) = map.at(jets);
-                    let all = std::iter::once(p).chain(partials);
-                    let orders = [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2)];
-                    for ((jet, (i, j)), (k, l)) in all.zip(orders).zip(rates) {
-                        holds(jet.ranges(0), d.at(i, j));
-                        holds(jet.ranges(1), d.at(k, l));
-                    }
-                }
-            }
+            has_the_partials_of(surface, region, 1e-13);
         }
+    }
+
+    /// A loft has the partials of its sections and weights: through three sections, one of them under a cubic map, on
+    /// each piece of the weights and not across the section between them, nor where the cubic map runs on; ruled
+    /// between a spline and a point, also beyond both; and run straight on, on its pieces and on each ray from its end
+    /// on, not across an end.
+    #[test]
+    fn a_loft_has_the_partials_of_its_sections() {
+        let part = |u: [f64; 2], v: [f64; 2]| Box2::new(Vec2::new(u[0], v[0]), Vec2::new(u[1], v[1]));
+        let through_three = Surface::Loft(Arc::new(crate::approximation_tests::loft()));
+        // The third derivatives by u reach (2π)³ · 6 mm: rounding counts by them.
+        let rounding = 1e-11;
+        for v in [[0.25, 0.75], [1.0, 1.875]] {
+            has_the_partials_of(&through_three, part([0.125, 0.5], v), rounding);
+        }
+        assert!(SurfaceMap::over(&through_three, part([0.125, 0.5], [0.75, 1.25])).is_none());
+        assert!(SurfaceMap::over(&through_three, part([0.875, 1.125], [0.25, 0.75])).is_none());
+
+        let along = SectionMap::Affine {
+            t_start: 0.9375,
+            t_end: 0.0625,
+        };
+        let apex = LoftSection::of_point(Vec3::new(1.0, 2.0, 5.0));
+        let ruled = LoftSurface::new(
+            vec![LoftSection::new(spline(), along), apex],
+            LoftBlend::new(&[0.0, 2.0]),
+        );
+        has_the_partials_of(
+            &Surface::Loft(Arc::new(ruled.clone())),
+            part([0.25, 0.75], [-0.5, 2.5]),
+            rounding,
+        );
+
+        // The rays begin at the ends of the sections, 0 and 1.
+        let straight = Surface::Loft(Arc::new(ruled.straight_beyond(Range::new(0.25, 0.75))));
+        for u in [[0.0, 1.0], [-1.0, -0.125], [1.125, 1.5]] {
+            has_the_partials_of(&straight, part(u, [0.5, 1.5]), rounding);
+        }
+        let has_a_form = |u| SurfaceMap::over(&straight, part(u, [0.5, 1.5])).is_some();
+        assert!([[-1.0, 0.0], [1.0, 1.5]].into_iter().all(has_a_form));
+        assert!(![[-0.5, 0.5], [0.5, 1.5], [-0.5, 1.5]].into_iter().any(has_a_form));
     }
 }

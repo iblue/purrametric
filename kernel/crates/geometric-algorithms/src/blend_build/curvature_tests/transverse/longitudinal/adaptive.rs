@@ -1175,7 +1175,7 @@ fn check_extension(old: &Net, new: &Net, u: f64) {
             let at = |b: &Boundary, i| Segment::extracted(&b.basis, i, |j| b.rows[k][j as usize], |_| 1.0, false);
             let left = at(&previous, original);
             let right = at(&next, span);
-            let gaps = left.compare_polynomial_controls_over::<JET>(&right, (l, h), |_, _, _| {});
+            let gaps = left.compare_polynomial_controls_over::<JET>(&right, (l, h), |_, _| {});
             for (bound, gap) in largest[k..].iter_mut().zip(gaps) {
                 *bound = bound.max(gap.value());
             }

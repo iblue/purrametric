@@ -490,21 +490,55 @@ mod tests {
 
     #[test]
     fn a_surface_without_a_closed_form_takes_both_sides_to_the_mean_value() {
-        // A polynomial patch has a closed form along its curve, a loft has none: whichever comes first, the bounds are
-        // those of the mean value theorem on both.
+        // A polynomial patch has a closed form along its curve, a guided loft has none: whichever comes first, the
+        // bounds are those of the mean value theorem on both.
         let s = along(
             patch(vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::new(1.0, 1.0, 1.0)]),
             Vec2::X,
         );
-        let loft = SurfaceCurve::new(
-            Surface::Loft(Arc::new(crate::approximation_tests::loft())),
+        let guided = SurfaceCurve::new(
+            Surface::GuidedLoft(Arc::new(crate::approximation_tests::tilted_segment())),
             PCurve::Line2(Line2::new(Vec2::new(0.0, 0.5), Vec2::X)),
         );
         let span = Range::new(0.35, 0.45);
-        assert!(s.closed_form(span).is_some() && loft.closed_form(span).is_none());
-        for (a, b) in [(&s, &loft), (&loft, &s)] {
+        assert!(s.closed_form(span).is_some() && guided.closed_form(span).is_none());
+        for (a, b) in [(&s, &guided), (&guided, &s)] {
             let bounds = a.contact_bounds(b, Positive, span).expect("regular");
             assert_eq!(Some(bounds), a.contact_by_mean_value(b, Positive, span));
+        }
+    }
+
+    /// A loft between two equal circles is a cylinder, and touches it along a helix without a gap. By the values at the
+    /// nodes the bounds on a sixteenth of a radian are far below the spread of both surfaces, which the mean value
+    /// theorem takes for a gap.
+    #[test]
+    fn a_ruled_loft_is_compared_with_its_cylinder_by_the_nodes() {
+        use crate::{Circle, Curve, LoftBlend, LoftSection, LoftSurface, SectionMap, SurfaceEval};
+        let frame = |z: f64| Frame::new(Vec3::Z * z, Vec3::Z, Vec3::X).expect("a frame");
+        let map = SectionMap::Affine {
+            t_start: 0.0,
+            t_end: 1.0,
+        };
+        let section = |z: f64| LoftSection::new(Curve::Circle(Circle::new(frame(z), 2.0)), map);
+        let loft = LoftSurface::new(vec![section(0.0), section(4.0)], LoftBlend::new(&[0.0, 1.0]));
+        let on_loft = along(Surface::Loft(Arc::new(loft)), Vec2::new(1.0, 0.5));
+        let on_cylinder = along(Surface::Cylinder(Cylinder::new(frame(0.0), 2.0)), Vec2::new(1.0, 2.0));
+        let span = Range::new(0.5, 0.5625);
+        for (a, b) in [(&on_loft, &on_cylinder), (&on_cylinder, &on_loft)] {
+            let p = a.pcurve().eval(0.5);
+            let q = b.pcurve().eval(0.5);
+            assert!(a.surface().eval(p.x, p.y).dist(b.surface().eval(q.x, q.y)) < 1e-14);
+            let bounds = a.contact_bounds(b, Positive, span).expect("regular");
+            let general = a.contact_by_mean_value(b, Positive, span).expect("regular");
+            // At least a hundred times nearer to the true difference, zero.
+            assert!(
+                bounds.normal.value() < general.normal.value() / 100.0,
+                "{bounds:?} {general:?}"
+            );
+            assert!(
+                bounds.curvature.value() < general.curvature.value() / 100.0,
+                "{bounds:?} {general:?}"
+            );
         }
     }
 

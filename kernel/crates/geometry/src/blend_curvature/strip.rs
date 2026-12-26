@@ -208,8 +208,7 @@ fn refinement_change(source: &NurbsSurface, joined: &NurbsSurface, u: f64) -> Op
                 let points = std::array::from_fn::<_, PIECE_POINTS, _>(|j| p.point(i, j));
                 Segment::polynomial(rect.min.y, rect.max.y, &points)
             };
-            let [gap, change] =
-                line(old).compare_polynomial_controls_over::<2>(&line(&patch), span.ends(), |_, _, _| {});
+            let [gap, change] = line(old).compare_polynomial_controls_over::<2>(&line(&patch), span.ends(), |_, _| {});
             position = position.larger(gap);
             speed = speed.larger(change);
         }

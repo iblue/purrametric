@@ -155,7 +155,7 @@ pub use approach::{APPROACH_MAX_PAIRS, Approach, ApproachBuffers};
 pub use approximation::{
     Approximation, CurveApproximation, DeviationBounds, HigherDerivativeBounds, KeptApproximation,
 };
-pub use bernstein::{PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment, UNIFORM_CUBIC_BEZIER_WEIGHTS};
+pub use bernstein::{ControlsOnPart, PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment, UNIFORM_CUBIC_BEZIER_WEIGHTS};
 pub use blend::{
     BallCurve, BallSize, BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, EdgeChord, Law,
     MIN_CHORD_WIDTH, NormalSide, Sample, SectionThroughError, SupportFoot, SupportSide, Symmetry,
