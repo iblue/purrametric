@@ -7,7 +7,8 @@
 //! the user already.
 //!
 //! What held an instance in its form was its seed. In its place every instance gets the relations of the seeds among
-//! each other, between what repeats them there, one with every side in the instance:
+//! each other, between what repeats them there, one with every side in the instance (a point that only the step ran to
+//! is none, as it goes with the step):
 //!
 //! | Between seeds | In an instance |
 //! |---|---|
@@ -126,6 +127,9 @@ impl Sketch {
                 self.delete_step(step);
             }
         }
+        // The end of a step repeats the point the step starts at.
+        let is_there = |(constraint, _): &Relation| constraint.points().iter().all(|&p| self.has_point(p));
+        let relations: Vec<Relation> = relations.into_iter().filter(is_there).collect();
         let insert = |(constraint, expression): Relation| {
             let (relation, name) = self.insert_constraint(constraint);
             self.set_expression(relation, expression);

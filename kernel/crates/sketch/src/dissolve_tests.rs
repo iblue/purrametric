@@ -359,6 +359,51 @@ fn a_skipped_instance_leaves_nothing_and_one_taken_over_is_the_users_already() {
 }
 
 #[test]
+fn a_relation_with_a_point_that_only_the_step_still_ran_to_goes_with_the_step() {
+    let mut s = empty();
+    let ends = [(0.0, 10.0), (20.0, 10.0)].map(|(x, y)| point(&mut s, x, y));
+    let seed = line(&mut s, ends[0], ends[1]);
+    constrain(
+        &mut s,
+        Constraint::Geometric(G::HorizontalPoints { a: ends[0], b: ends[1] }),
+    );
+    let (s, id) = repeated(&s, &[seed], row(30.0, 2));
+    let step = *s.pattern(id).layout.steps().next().expect("a step");
+    let copy = instance(&s, seed, (2, 1)).expect("the second line");
+    let (step, first) = (
+        s.entity(step).geometry.line().clone(),
+        s.entity(copy).geometry.line().clone(),
+    );
+    assert_eq!(
+        (step.start, step.end),
+        (ends[0], first.start),
+        "the step runs to the second line"
+    );
+    // Of the second line the user keeps the half away from the step.
+    let split = SketchEdit::Split {
+        entity: named(&s.entity(copy).name),
+        at: SplitPlace::Nearest(Vec3::new(40.0, 10.0, 0.0)),
+    };
+    let halves = edited(&s, split);
+    let near = halves.entities_on_point(first.start);
+    let near = near
+        .into_iter()
+        .find(|&e| s.patterns().all(|(_, p)| p.layout.steps().all(|&step| step != e)));
+    let near = named(&halves.entity(near.expect("the half at the step")).name);
+    let s = edited(&halves, SketchEdit::RemoveEntity { entity: near });
+    assert!(s.has_point(first.start), "the step still ends there");
+    let after = dissolved(&s, id);
+    assert!(!after.has_point(first.start));
+    let level =
+        |c: &Constraint<SketchPointId, EntityId>| matches!(c, Constraint::Geometric(G::HorizontalPoints { .. }));
+    assert_eq!(
+        after.constraints().filter(|(_, c)| level(&c.constraint)).count(),
+        1,
+        "that of the seed"
+    );
+}
+
+#[test]
 fn what_repeats_an_instance_repeats_an_entity_of_the_user_from_then_on() {
     let mut s = empty();
     let ends = [point(&mut s, 1.0, 1.0), point(&mut s, 6.0, 3.0)];
