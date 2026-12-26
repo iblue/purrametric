@@ -322,6 +322,16 @@ The initial search for cuts with a nearby Face extends a little beyond its bound
 
 At a cap Point each incident Curve contributes the distance from its end to the Point plus its own tolerance. The Vertex takes the largest of the two radii and the Point's tolerance. A displacement of a contact end can be larger than that of the cap Curve while the cap Curve has the larger tolerance. Combining these maxima independently would charge the displacement twice when the cap already encloses that contact.
 
+The joints within a cap and the end of a mitre follow the same rule. The tolerance of a cap Curve is its distance from the Surfaces it lies on. Where its end lies beside the corner, that distance belongs to the corner alone. The contact of a round of 6 mm that crosses a hollow crease 9.4 × 10⁻⁵ mm off the neighbouring round meets that round only 4.1 × 10⁻⁴ mm beyond the crossing. A corner on the crease holds the end of the mitre there with 4.8 × 10⁻⁴ mm. Charging both distances to the mitre and again to the corner asks for 1.02 × 10⁻³ mm, more than a Vertex may have.
+
+From such a corner the neighbouring round goes on along the crease to its own contact. That stretch is an Edge only while it is longer than ten times the tolerance of the corner (`MIN_FEATURE_FACTOR`). It is about the radius times the slant of the crease times the sine of the angle between both rounds, and the end of the mitre lies half the slant times this length beyond the crossing. On a crease that leans by a fifth or more a corner that holds the end of the mitre therefore leaves too short an Edge, whatever the radius.
+
+| The corner on the crease | The mitre |
+|---|---|
+| Holds the end of the cut and leaves the stretch long enough | The cut of both rounds, its end held by the corner |
+| Cannot hold how well that end is known | The plane section through the corner and the centre of the ball, which ends in the corner |
+| Knows that end but cannot hold its distance | No corner on the crease. The sewing ends both rounds where they meet |
+
 | Boundary in the end plane | Construction |
 |---|---|
 | The entire prescribed Curve lies in the plane | Keep it with its PCurve. This includes a chamfer chord and a circular section whose centre lies in the plane. |
