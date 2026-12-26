@@ -1,0 +1,16 @@
+description = "Round by 2.5 mm the rim at one end of a cylinder that stands sideways on a loft from an ellipse to a circle, with a round of 3 mm at its foot. The rim ends on the round at the foot, which rolls on around the new round. The kernel cuts the plane of the end with the loft carried on beyond the height at which its cross section has shrunk to a segment."
+
+# Checked by hand: beside every corner of the mesh of the round at the foot, a ball of 3 mm touches the loft within the
+# sag of its mesh (0.006 mm) and the cylinder, its end or the new round within 0.0001 mm. The new round is a torus of the
+# radii 3 and 2.5 mm. The values are those of the kernel.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 17
+edges = 37
+vertices = 22
+genus = 0
+volume = 98012.65159918471
+area = 12266.459897213288
+centroid = [0.12427142521285922, 0.0011434648456154777, 25.127122416214895]
