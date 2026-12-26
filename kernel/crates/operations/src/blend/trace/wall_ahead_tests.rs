@@ -5,16 +5,16 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{BlendSection, Circle, Curve, Frame, Law};
+use pm_geometry::{BlendSection, Circle, Curve, Frame, KnotVector, Law, NurbsCurve, Sample, Surface};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, sin_cos, sqrt, tan};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, Direction, EdgeId, FaceId, World};
+use pm_topology::{BodyId, Direction, EdgeId, FaceId, FaceRef, VertexRef, World};
 
 use super::{ChainEnd, Stance, stance};
 use crate::blend::definition::{Chain, chains_of_whole_edges};
 use crate::blend::trace::{Continuations, Tracing, trace};
 use crate::blend_tests::{blend_sections, edge_between};
-use crate::boolean_tests::{block, column, extruded_along, extruded_from, name_all, prism_at};
+use crate::boolean_tests::{block, column, extruded, extruded_along, extruded_from, name_all, prism_at};
 use crate::prelude::*;
 use crate::tests::segment;
 use crate::{
@@ -97,7 +97,7 @@ fn wall_at(world: &World, (body, edge): (BodyId, EdgeId), section: &BlendSection
 
 /// The Face of `body` whose plane or side holds the point `p` inside its boundary.
 fn face_at(world: &World, body: BodyId, p: Vec3) -> FaceId {
-    let holds = |f: &pm_topology::FaceRef<'_>| {
+    let holds = |f: &FaceRef<'_>| {
         f.distance_below(p, LINEAR_RESOLUTION)
             .is_some_and(|d| d < LINEAR_RESOLUTION)
     };
@@ -465,6 +465,92 @@ fn a_blend_is_refused_in_front_of_a_wall_far_beyond_its_vertex() {
         .expect("converges")
         .volume;
     assert_eq!(before, after, "a failure leaves the body");
+}
+
+/// The block with a wall along z behind its front, from [`END`] on: a cubic spline from there through its control
+/// points `outline`, each given by its way along the Edge and its depth behind the front. With the Edge up to [`END`],
+/// and the wall.
+fn wall_along_a_spline(world: &mut World, outline: [(f64, f64); 6]) -> (BodyId, EdgeId, FaceId) {
+    const BEFORE: f64 = -5.0;
+    let full = block(world, 1, Vec3::ZERO, BLOCK);
+    let below = |(x, y): (f64, f64)| Vec3::new(END.x + x, y, -1.0);
+    let poles = [(0.0, 0.0)].into_iter().chain(outline).map(below).collect();
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0, 1.0];
+    let knots = KnotVector::new(3, knots, false).expect("valid knots");
+    let spline = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), poles, Vec::new()).expect("regular"),
+    ));
+    let [.., last] = outline;
+    let corners = [(0.0, 0.0), (0.0, BEFORE), (last.0, BEFORE), last].map(below);
+    let mut segments: Vec<ProfileSegment> = (0..3)
+        .map(|i| segment(corners[i], corners[i + 1], i as u32 + 1))
+        .collect();
+    segments.push(ProfileSegment {
+        curve: spline,
+        t0: 0.0,
+        t1: 1.0,
+        direction: Direction::Against,
+        name: segment(corners[3], corners[0], 4).name,
+    });
+    let loops = [ProfileLoop {
+        segments,
+        corners: corners.to_vec(),
+    }];
+    let before = extruded(world, 2, -1.0, &loops, BLOCK.z + 2.0);
+    let done = world.boolean(full, &[before], BoolOp::Subtract).expect("a wall");
+    name_all(world);
+    let body = done.bodies[0];
+    let edge = edge_to_end(world, body);
+    let bent = |f: &FaceRef<'_>| !matches!(f.surface(), Surface::Plane(_));
+    let wall = world.body(body).faces().find(bent).expect("the wall").id();
+    (body, edge, wall)
+}
+
+#[test]
+fn a_wall_that_turns_away_from_the_band_for_a_while_ends_it() {
+    // The contact on the front leaves it at the Vertex. 2.2 beyond, the wall has taken nine tenths of the band, and
+    // from there on it turns away for more than two widths. Then it runs through the band to the contact on the top,
+    // 10.3 beyond the Vertex, or on to the front, and the band goes on behind it.
+    let turns_away = [(1.0, 2.4), (4.0, 1.4), (7.0, -0.4)];
+    let through = [(10.0, 1.6), (12.0, 3.5), (14.0, 5.0)];
+    let back = [(9.0, -0.8), (11.0, -1.2), (13.0, -2.0)];
+    for (rest, ends) in [(through, true), (back, false)] {
+        let [a, b, c] = turns_away;
+        let [d, e, f] = rest;
+        let mut world = World::new();
+        let (body, edge, wall) = wall_along_a_spline(&mut world, [a, b, c, d, e, f]);
+        for section in &sections() {
+            let found = wall_at(&world, (body, edge), section, END);
+            assert_eq!(found, ends.then_some(wall), "{section:?}");
+        }
+    }
+}
+
+#[test]
+fn a_wall_ends_a_round_whose_size_changes_along_the_edge_by_its_size_at_the_vertex() {
+    // The end Face falls back from the Vertex by a quarter: the contact on the top, 2 beside the Edge there, comes to
+    // it 8 beyond the Vertex. The smooth course of the sizes from 3 to 2, carried on beyond the Vertex, grows again and
+    // keeps the contact away from that Face.
+    let mut world = World::new();
+    let corners = [(0.0, 0.0), (END.x, 0.0), (END.x + 40.0, BLOCK.y), (0.0, BLOCK.y)];
+    let body = prism_at(&mut world, 1, &corners, 0.0, BLOCK.z);
+    name_all(&mut world);
+    let edge = edge_to_end(&world, body);
+    let wall = face_at(&world, body, Vec3::new(END.x + 20.0, BLOCK.y / 2.0, 5.0));
+    let ends_there = |v: VertexRef<'_>| v.point().coincides(END, LINEAR_RESOLUTION);
+    let sizes = if world.edge(edge).end().is_some_and(ends_there) {
+        [3.0, SIZE]
+    } else {
+        [SIZE, 3.0]
+    };
+    let [first, last] = [0, 1].map(|k| Sample {
+        at: k as f64,
+        value: sizes[k],
+    });
+    for law in [Law::Constant(SIZE), Law::smooth(first, last)] {
+        let section = BlendSection::circular(law);
+        assert_eq!(wall_at(&world, (body, edge), &section, END), Some(wall), "{section:?}");
+    }
 }
 
 /// The block with its Edge along x cut down beyond [`END`] by two planes that fall by `fall` along it, one from the top

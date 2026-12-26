@@ -334,6 +334,38 @@ fn retained_contact_uses_the_unrolled_periodic_spring() {
     }
 }
 
+/// An end of a retained interval comes from a measurement and can lie a rounding beside a knot. The piece between the
+/// two is no row: over it every bound would be rounding over rounding, and no contact could be proven.
+#[test]
+fn a_retained_interval_that_ends_a_rounding_beyond_a_knot_has_the_rows_up_to_the_knot() {
+    let (mantle, cut, rim) = oblique_rim();
+    let turn = 2.0 * PI;
+    let blend = ball_blend(&mantle, &cut, &rim, BallSize::Radius(Law::Constant(BALL)), turn);
+    let build = Build::of_surface(&blend);
+    let fit = fit_with_check(
+        &build,
+        [&mantle, &cut],
+        0.5,
+        Ends::initial(true),
+        &[0.0, turn],
+        |_, _| Ok(()),
+    )
+    .pop()
+    .unwrap();
+    let knots: Vec<f64> = fit.strip.net.u_knots().intervals().map(|(_, lo, _)| lo).collect();
+    let (first, last) = (knots[1], knots[knots.len() - 1]);
+    let rows = |keep: Range| fit.strip.retained_rows(keep).collect::<Vec<_>>();
+    let wider = Range::new(first.next_down(), last.next_up());
+    assert_eq!(rows(wider).len(), knots.len() - 2);
+    assert_eq!(rows(wider), rows(Range::new(first, last)));
+    for i in [0, 1] {
+        check_spring(&fit, i, [wider.lo(), wider.hi()], blend.definition());
+    }
+    // An interval that is a sliver itself is one row.
+    let sliver = Range::new(first, first.next_up());
+    assert!(rows(sliver).into_iter().map(|(_, part)| part).eq([sliver]));
+}
+
 /// One span fits into the available parameter range, but neither
 /// of its halves does. The rejected check locates the original span.
 #[test]
