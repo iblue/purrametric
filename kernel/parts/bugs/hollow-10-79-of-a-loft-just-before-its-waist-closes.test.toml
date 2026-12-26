@@ -1,0 +1,14 @@
+description = "A Loft from two overlapping circles to a rectangle, hollowed by 10.79 with both ends open. The walls at the waist, where the circles cross, leave 0.034 between them at the lower end; from 10.798 on they close it."
+# Computed apart from the kernel, from the images of the six ruled sides cut where neighbours cross: the wall has
+# 253,228.9880 mm³.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 1
+volume = 253228.98755899988
+area = 56471.25749242463
+centroid = [-0.9010458763976972, -0.01325934032894868, 28.52113034298983]
