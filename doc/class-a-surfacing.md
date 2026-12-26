@@ -54,7 +54,9 @@ A Freeform before a trim is opened before the trim: the untrimmed master is shap
 
 **Rule: the layer is a displacement per control point, in the frame of the base net at that control point (along the first direction, across it, outward normal), in the space of the net it was made on.** So a push follows the Face when an earlier feature turns or moves it. Between spaces it is expressed as every entry: exactly where the current space contains its own, by least squares otherwise.
 
-A stroke is an entry that has not been folded into the layer yet. The kernel reports with every preview the layer that the present layer and the strokes after it add up to; when the pointer is released the UI puts that layer in their place. Nothing is computed twice and nothing is rounded: the reported layer applied alone gives the same net.
+Strokes are mirrored about the plane the page names, if it names one: a stroke moves the control points whose places mirror its own by the mirrored offset. A net that is not symmetric about that plane has no such places, and the stroke fails saying so. An evening out is not mirrored; it is even-handed on a symmetric net by itself.
+
+A stroke is an entry that has not been folded into the layer yet. The kernel reports with every preview the layer that the present layer and the strokes after it add up to; when the pointer is released the UI puts that layer in their place. The reported layer applied alone gives the same net up to rounding, and a layer that no stroke adds to keeps its numbers exactly.
 
 | Entry | What it moves |
 |---|---|
@@ -86,7 +88,7 @@ A stroke is an entry that has not been folded into the layer yet. The kernel rep
 | condition | free, G0 to G3 | | as in Freeform; G1 with a target |
 | target | an Edge of another Face, on which this open Edge comes to lie | | none |
 | tension | the length of the derivative across the Edge, against the one the Face has | > 0 | 1 |
-| fullness | how far the third row slides along the derivative across, as a share of that derivative | | 0 |
+| fullness | how far the third row slides along the derivative across, in arms: the distance of the first two rows | | 0 |
 
 Tension and fullness leave G1 to G3 exact: both move the rows within what the condition leaves free. They change the target of the Edge and not the space of the strokes, so what [freeform.md](freeform.md) says about the bound control points stays true. A drag of a bound row sets them: the second row the tension, the third the fullness.
 
@@ -103,7 +105,17 @@ Tension and fullness leave G1 to G3 exact: both move the rows within what the co
 
 ## Patches
 
-A fill of four sides with a **chosen net** (degree and spans, at least 1 each) is the light patch of class A work: its rows meet the conditions of its sides as far as the net allows, its other control points are the fairest, and what it misses is reported. It is a choice of meowNURBS ([meownurbs.md](meownurbs.md)) and not a feature of its own: the boundary, its conditions and its names are the same.
+A fill of four sides with a **chosen net** (degree and spans, at least 1 each) is the light patch of class A work: its rows meet the conditions of its sides as far as the net allows, its other control points lie nearest to the fill without a chosen net (which is the fairest), and what it misses is reported. It is a choice of meowNURBS ([meownurbs.md](meownurbs.md)) and not a feature of its own: the boundary, its conditions and its names are the same.
+
+| Case | Result |
+|---|---|
+| the boundary has four Vertices | they are the corners |
+| it has more, four of them clear corners | these; pieces that join smoothly form one side |
+| otherwise | fails with `NoSides` |
+| the net stays farther from a piece than a tolerance may bridge | fails with the piece and the gap |
+| the net meets a piece, but misses its G1 to G3 | succeeds with a warning that names the piece, the order and the miss |
+
+The first direction runs along the first piece of the boundary.
 
 ## Judging
 
@@ -112,7 +124,7 @@ A fill of four sides with a **chosen net** (degree and spans, at least 1 each) i
 | Zebra | the stripes stand in the world and slide over the Face when the view turns, or stand with the view, or are isophotes of a light; crisp at every zoom |
 | Contours | lines of equal height along an axis: X, Y or Z of the world, the normal of a picked plane or Face, a picked Edge, or the view; distance, offset, every n-th line stronger, width and colours |
 | Sides | the front and the back of every Face in two colours |
-| Deviation | the distance of the shaped Face from the one before |
+| Deviation | the distance of the shaped Face from the one before: the largest as a number, and needles from the old Face towards the new one, lengthened by a factor that is shown |
 | Continuity | also between open Edges of different sheets that lie along each other |
 
 Zebra, Contours and Sides colour every pixel from the shown mesh, its normals and its sags; the kernel is not asked again when the view or a setting changes. They stay on while a feature page is open and follow its preview.
@@ -140,6 +152,16 @@ The distance is the smallest of 1, 2 and 5 times a power of ten that lays about 
 
 **Meshes.** A contour line moves on the screen by the error of the height divided by the slope: on nearly flat places half a pixel of chord, which no shading shows, bends it visibly. While Zebra or Contours is on, the views and previews are therefore asked for with a quarter of the chord.
 
+**Continuity between sheets.** An open Edge lies along another one where nine probes of it, its ends among them, are within a hundredth of its length from the other. It is then judged like the Edge of two Faces, each sample against the nearest point of the other; G0 is the distance between the sheets.
+
+| Case | Result |
+|---|---|
+| both Edges lie along each other | the check of the whole part lists the first one; a picked Edge is judged itself |
+| the other Edge is longer | only the shorter one lies along the longer |
+| several Edges are that near | the one whose largest distance is the least |
+| the Edges belong to the same Face | not joined |
+| the Faces meet at more than 10° everywhere | left out of the check of the whole part, as a sharp Edge is |
+
 ## What changes in Freeform
 
 1. Edits on several Faces are allowed: an entry names its Face.
@@ -148,4 +170,25 @@ The distance is the smallest of 1, 2 and 5 times a power of ten that lays about 
 
 ## State of the implementation
 
-See the end of the work on the branch; this section is written with it.
+| Part | Where |
+|---|---|
+| layer, strokes, evening out, mirror | `freeform_edits.rs` and `fair_net.rs` in `pm-geometric-algorithms` |
+| softness, deviation, needles | `freeform.rs` and `freeform_deviation.rs` there |
+| joints with target, tension, fullness; corners; the lightest net | `freeform.rs` in `pm-operations` |
+| the chosen net of a fill | `meownurbs.rs` in `pm-operations`, on the same functions |
+| open Edges judged against each other | `continuity.rs` in `pm-analysis` |
+| the page, the handles in the view, Align | `freeform-feature.tsx`, `freeform.ts`, `modes/freeform-nets.ts` in the UI |
+| undo and redo of an open page | the store (`draftHistory`) and `modes/history.ts` |
+
+Limits, each a point of its own:
+
+- **The deviation** is measured over the whole square of the net. On a rectangular net under a trimmed Face it counts places outside the trims.
+- **The lightest net** is sought for one Face at a time.
+- **An open Edge held to the Face before** (G0 to G3 without a target) is not measured against it; only shared Edges and those with a target report a miss.
+- **Turn, Direction and Corners** are not offered once the net is shaped by hand: they would carry the layer to other places of the Face.
+- **A target needs a Face**: a construction Curve or a curve of a sketch is refused.
+- **The memo of the prepared fit** ([freeform.md](freeform.md)) is not built: every step of a drag fits the base again.
+
+## Links
+
+[README.md](../README.md), [freeform.md](freeform.md) (the net, the held Edges, the base fit), [meownurbs.md](meownurbs.md) (the fill), [subd.md](subd.md) (the cage and its handles), [surface-features.md](surface-features.md) (trimming and joining sheets), [features.md](features.md) (the list of the features).

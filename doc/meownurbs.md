@@ -127,6 +127,10 @@ A piece whose own vertex is compatible, but which meets a piece that gives way t
 
 Over a rectangle every edge runs along a line of the grid: the boundary row of control points carries the position, the rows next to it the derivatives across, as exactly as the patch's own rows. The fill is not trimmed. Over a plane the edges run oblique to the grid and are met in least squares at samples, and the face is trimmed.
 
+#### A chosen net
+
+A fill of one chain can be asked for on a net of a chosen degree and number of spans. The fill is made as without it, and the net is the one of Freeform ([freeform.md](freeform.md)) on its Face, the pieces of the boundary its held sides with their continuity. What the net misses of G1 to G3 is reported per piece as a warning; what it misses of the position fails the feature. Cases and why it is no feature of its own: [class-a-surfacing.md](class-a-surfacing.md#patches).
+
 ### 5. What is accepted
 
 **Rule: a fill is accepted when it meets its conditions within their tolerances, wherever no relief applies, and when it does not fold. Otherwise the feature fails with the piece where it misses.**
@@ -269,6 +273,8 @@ Every solver's energy is integrated inside the chain's outline at 16 points per 
 | a chain that folds over every plane it could be filled over, or lies on itself and encloses no area over any | | `NoDomain` |
 | continuity the fill cannot meet (walls round a gap it would run back between) | | `ContinuityNotMet`, naming the piece |
 | the fill folds over itself | | `Folds` |
+| four sides, a chosen net | G0 to G3 per edge | the net on the four sides, its misses of G1 to G3 as warnings |
+| no four sides, a chosen net | | `Net.NoSides` |
 | two closed chains (a ring) the plane holds | G0 to G3 per edge | trimmed by both chains over the plane (section 8) |
 | two closed chains the plane does not hold (a tube's piece, one outline to another behind it) | G0 to G3 per edge | the band, periodic round the ring and not trimmed (section 8) |
 | by the thin plate: two closed chains | G0 to G3 per edge | the band of profiles (section 9.1) |

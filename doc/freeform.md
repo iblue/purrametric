@@ -1,6 +1,6 @@
 # Freeform
 
-Status: signed off; the first stage, the sides map, is built through every layer from the geometry to the UI and the translation of old files (section [State of the implementation](#state-of-the-implementation), with what it does not build yet).
+Status: signed off; the first stage, the sides map, is built through every layer from the geometry to the UI and the translation of old files (section [State of the implementation](#state-of-the-implementation), with what it does not build yet). The stage for class A work, specified in [class-a-surfacing.md](class-a-surfacing.md), is built on it and changes three decisions of this document: entries on several Faces, a miss of G1 to G3 is reported instead of refused, and the targets of a held Edge can be set (another Edge, tension, fullness).
 
 This document specifies the feature **Freeform**: the Surfaces of chosen Faces are rebuilt as B-spline nets of a degree and a number of spans the user chooses, and the user moves control points of the net while every Edge of the Face that is held keeps its continuity to the Face beside it. The topology of the Body does not change: every Face, Edge and Vertex keeps its name, only geometry and tolerances change. The same feature without moved control points is the command **Rebuild Face**. It replaces the feature `freeform` of the earlier application, whose files must open with it (section [Translation of old files](#translation-of-old-files)). How the code is documented is in [writing-docs.md](writing-docs.md).
 
@@ -558,7 +558,7 @@ For H held intervals, ordering costs O(H log H) time and O(H) space. A free rect
 
 Not built in this stage, each a point of its own:
 
-- **The deviation of B and the mode `Tolerance`.** The kernel has no largest distance between two Surfaces (section 1, "Deviation"); it belongs in `pm-geometric-algorithms` beside `curve_distance.rs`, over `surface_distance.rs`. Until it exists the spans are only `Fixed`, and the view carries no deviation.
+- **The mode `Tolerance`.** The spans are only `Fixed`. The deviation is measured and shown, and the command for the lightest net within a tolerance writes degree and spans into the feature as numbers ([class-a-surfacing.md](class-a-surfacing.md#the-net) says why it is no mode).
 - **Held trims on a box map**, images requiring a change of Edge parameter, `extend` and `shrink` off.
 - **The tube map** (`NoChart { reason: Tube }`, open point 4).
 - **Edges held through spans** (open point 1): on the sides map every held Edge lies on a side.
@@ -566,7 +566,7 @@ Not built in this stage, each a point of its own:
 - **Crossings with the neighbours** away from what they share: the acceptance asks `crossing_faces_of`, which leaves out Faces that share an Edge or a Vertex with a rebuilt Face.
 - **The meowNURBS port on the shared target** `matched_cross_derivative`: it keeps its own copy until its own design moves it.
 - **The memo of the prepared fit** (F2, F3): every regeneration and every drag step fits B again.
-- **In the UI:** picking nodes by a box; the deviation as a colour map and the key that shows the original Face (both wait for the surface distance); the fields of the spans by tolerance, `extend` and `shrink` (they wait for the mode and the box map).
+- **In the UI:** the deviation as a colour map; the fields of the spans by tolerance, `extend` and `shrink` (they wait for the mode and the box map).
 - **In the translator:** an old net not laid on the corners of its Face (the placing by the old positions of the nodes, which needs the box map first), the frame of a plane feature or a planar Face (the located block gives no old axes of such a plane), entries on a feature of several Faces, and `useTolerance`, `extend` above 0 and `shrink` off: each is unsupported. The block `located.freeform` is written by no locator yet ([fwpart-compatibility.md](fwpart-compatibility.md), prerequisite 1), so the fifteen old parts of the corpus are not translated: those with entries need the corners, and none carries a block `located` at all.
 - **The part tests** under `kernel/parts/freeform/`: the rows of the table of part tests are covered by the tests of the operation (`pm-operations`, `freeform_tests.rs`: the plane, the round with its corners, two Faces in either order, free Edges and Vertices that follow, the bound share, folds and crossings) and of the feature (`pm-features`, `freeform_tests.rs`: names, entries and their warnings, a disabled entry, conditions, references); the rows that need the box map, the mode `Tolerance`, `extend` and `shrink`, a class-A part of eight Faces and the corpus do not run.
 
@@ -581,8 +581,7 @@ Not built in this stage, each a point of its own:
 - **Soft conditions on the Edges inside the net** (the earlier implementation: a weight, the Edge moved by about 10⁻⁴ of the offset of an entry, its tolerance grown to the gap). The kernel caps the tolerance of an Edge at `MAX_LOCAL_TOL`, and the weight is a number fitted to parts.
 - **A geometric instead of the parametric space V.** Moves of the row next to a G1 side within the tangent plane of the other side would keep G1 and give the user more freedom near held Edges. V as it is, is linear, the same for the three coordinates, and keeps every order at once (section 1).
 - **The automatic turn of the box** to the smallest area, as the earlier implementation turned the box of a Face without four sides. That decision flips with small changes of the Face and moves every edit. The box follows the `direction` Edge or the u axis; old Faces with a turned box are translated by place (approximate, logged).
-- **Edits on several Faces** in one feature: an entry names control points of one net. It can be lifted later by giving each entry its Face.
 
 ## Links
 
-Added with the first stage: [README.md](../README.md) (the entry "Freeform, Rebuild Face"), [meownurbs.md](meownurbs.md) (the shared targets, the rule of continuity, the Vertex rule and open point 1 here), [subd.md](subd.md) (the four sides and the Coons map in lower crates, the shared manipulator), [nurbs-extension.md](nurbs-extension.md) (`extend` and `shrink` off, once the box map is built), [delete-and-patch.md](delete-and-patch.md) (merging Faces is not Freeform), [surface-features.md](surface-features.md) (the tab "Surfaces") and [variables.md](variables.md) (the driven numbers of the entries).
+Added with the first stage: [class-a-surfacing.md](class-a-surfacing.md) (layers, strokes, joints between sheets, the tree), [README.md](../README.md) (the entry "Freeform, Rebuild Face"), [meownurbs.md](meownurbs.md) (the shared targets, the rule of continuity, the Vertex rule and open point 1 here), [subd.md](subd.md) (the four sides and the Coons map in lower crates, the shared manipulator), [nurbs-extension.md](nurbs-extension.md) (`extend` and `shrink` off, once the box map is built), [delete-and-patch.md](delete-and-patch.md) (merging Faces is not Freeform), [surface-features.md](surface-features.md) (the tab "Surfaces") and [variables.md](variables.md) (the driven numbers of the entries).
