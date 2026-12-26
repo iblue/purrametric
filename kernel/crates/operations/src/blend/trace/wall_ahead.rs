@@ -1300,10 +1300,10 @@ impl Builder<'_> {
     /// with the cuts of its sections with the Faces near them.
     pub(super) fn wall_beyond(&self, traced: &[TracedPiece], (i, k): (usize, usize), v: VertexId) -> Option<FaceId> {
         let chain = &self.chains[traced[i].chain];
-        match ChainEnd::of(self.world, traced, chain, (i, k), v).wall(chain) {
-            Ok(wall) => wall,
-            Err(Untold) => None,
-        }
+        // What cannot be told names no wall.
+        ChainEnd::of(self.world, traced, chain, (i, k), v)
+            .wall(chain)
+            .unwrap_or_default()
     }
 }
 
