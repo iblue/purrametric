@@ -313,8 +313,8 @@ impl<'a> Fold<'a> {
             let mut count = 0;
             // At a cusp the cut is an endpoint on both PCurves. The two representations
             // can both stop just short of this section line within the fitting error.
-            let at_cusp =
-                |p: Vec2| self.surface.centre_jet(p.x)[0].coincides(self.surface.centre_jet(u)[0], FIT_ACCURACY);
+            let fitted = self.surface.length_in_world(FIT_ACCURACY);
+            let at_cusp = |p: Vec2| self.surface.centre_jet(p.x)[0].coincides(self.surface.centre_jet(u)[0], fitted);
             let angle = LINEAR_RESOLUTION / self.radius;
             for p in cusps.into_iter().filter(|&p| at_cusp(p)) {
                 cuts[count] = p.y;
@@ -354,7 +354,7 @@ impl<'a> Fold<'a> {
                 {
                     return false;
                 }
-                let span = self.knots[i + 1] - self.knots[i - 1];
+                let span = self.surface.length_in_world(self.knots[i + 1] - self.knots[i - 1]);
                 classify(profile.least_motion(motion, start, end) * span, LINEAR_RESOLUTION) == Comparison::Within
             };
             if compare_parameters(a, hidden.lo()) != Comparison::Less

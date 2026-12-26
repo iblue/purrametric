@@ -97,21 +97,41 @@ type CentresPiece = (Segment<SectionPoint>, Box3);
 
 /// The box a cone of gradients is asked over, in the space of the definition: its centre c, half its diagonal h, the
 /// reach d + 2h about c within which every nearest centre of a point of the box lies, the range of u over which the
-/// centres count in the parameter of the chunk, and σ.
+/// centres count in the parameter of the chunk, σ, and the linear resolution of the world as long as it is there.
 struct Toward {
     c: Vec3,
     h: f64,
     reach: f64,
     ends: (f64, f64),
     sigma: f64,
+    resolution: f64,
 }
 
 impl BlendSurface {
-    /// The radius of the balls of the cross sections where it is the same everywhere ([`crate::Law::is_constant`]):
-    /// the radius of the tube about the curve of the centres of the circles ([`BlendSurface::tube_distance`]). Empty
-    /// for a radius that varies, whose balls have their centres off the centres of the circles.
+    /// The radius of the balls of the cross sections where it is the same everywhere ([`crate::Law::is_constant`]): the
+    /// radius of the tube about the curve of the centres of the circles ([`BlendSurface::tube_distance`]). Empty for a
+    /// radius that varies, whose balls have their centres off the centres of the circles. In the world: the radius of
+    /// the definition times the length factor of the placement.
     pub fn tube_radius(&self) -> Option<f64> {
+        self.ball_radius().map(|r| self.length_in_world(r))
+    }
+
+    /// [`BlendSurface::tube_radius`] in the space of the definition.
+    fn ball_radius(&self) -> Option<f64> {
         self.definition.section.constant_size()
+    }
+
+    /// [`BlendSurface::ball_radius`] of a surface asked for its tube.
+    ///
+    /// # Preconditions
+    /// The radius is constant.
+    fn radius_of_tube(&self) -> f64 {
+        self.ball_radius().unwrap_or_else(|| {
+            panic!(
+                "the tube of a blend surface needs a constant radius, the blend has {:?}",
+                self.definition.section
+            )
+        })
     }
 
     /// True if this blend and `other` roll the same ball between the same supports: both have a constant radius, the
@@ -139,7 +159,7 @@ impl BlendSurface {
     /// # Cost
     /// O(1) for analytic supports, O(data) for fitted ones of the same kind.
     pub fn rolls_same_ball(&self, other: &BlendSurface) -> bool {
-        let (Some(r), Some(s)) = (self.tube_radius(), other.tube_radius()) else {
+        let (Some(r), Some(s)) = (self.ball_radius(), other.ball_radius()) else {
             return false;
         };
         compare_exact(r, s, "two radii as defined: the same ball has the same radius") == Ordering::Equal
@@ -175,7 +195,7 @@ impl BlendSurface {
     /// That of [`BlendSurface::spine_foot`]; σ on first use ([`BlendSurface::tube_side`]).
     pub fn tube_distance(&self, p: Vec3, us: Range) -> (f64, Vec3) {
         let q = self.placement.inverse().apply_point(p);
-        let (_, circle) = self.spine_centre(q, us, CORRECTOR_TARGET);
+        let (_, circle) = self.spine_centre(q, us, self.length_in_definition(CORRECTOR_TARGET));
         self.distance_from(q, &circle)
     }
 
@@ -193,11 +213,11 @@ impl BlendSurface {
     /// That of [`BlendSurface::spine_foot`] and an arc tangent.
     pub fn tube_place(&self, p: Vec3, us: Range) -> Option<Vec2> {
         assert!(
-            self.tube_radius().is_some(),
+            self.ball_radius().is_some(),
             "the tube distance needs a constant radius"
         );
         let q = self.placement.inverse().apply_point(p);
-        let (u, circle) = self.spine_centre(q, us, CORRECTOR_TARGET);
+        let (u, circle) = self.spine_centre(q, us, self.length_in_definition(CORRECTOR_TARGET));
         place_on(q, (u, &circle), us)
     }
 
@@ -211,20 +231,15 @@ impl BlendSurface {
     /// That of [`BlendSurface::tube_distance`] and an arc tangent.
     pub fn tube_distance_and_place(&self, p: Vec3, us: Range) -> ((f64, Vec3), Option<Vec2>) {
         let q = self.placement.inverse().apply_point(p);
-        let (u, circle) = self.spine_centre(q, us, CORRECTOR_TARGET);
+        let (u, circle) = self.spine_centre(q, us, self.length_in_definition(CORRECTOR_TARGET));
         (self.distance_from(q, &circle), place_on(q, (u, &circle), us))
     }
 
-    /// σ·(|q − M| − r) and σ times its gradient in the world, for `q` in the space of the definition and `circle` that
-    /// of its foot on the centres with its centre M; on M itself the direction of the radius vector x, see
-    /// [`BlendSurface::tube_distance`].
+    /// σ·(|q − M| − r), as long as it is in the world, and σ times its gradient there, for `q` in the space of the
+    /// definition and `circle` that of its foot on the centres with its centre M; on M itself the direction of the
+    /// radius vector x, see [`BlendSurface::tube_distance`].
     fn distance_from(&self, q: Vec3, circle: &SectionCircle) -> (f64, Vec3) {
-        let r = self.tube_radius().unwrap_or_else(|| {
-            panic!(
-                "the tube distance needs a constant radius, the blend has {:?}",
-                self.definition.section
-            )
-        });
+        let r = self.radius_of_tube();
         let offset = q - circle.centre;
         let distance = offset.length();
         let direction = if compare_exact(
@@ -241,7 +256,10 @@ impl BlendSurface {
                 .expect("a circle of a constant radius has a radius vector of that length")
         };
         let sigma = self.tube_side();
-        (sigma * (distance - r), self.placement.apply_vector(direction) * sigma)
+        (
+            sigma * self.length_in_world(distance - r),
+            self.placement.apply_direction(direction) * sigma,
+        )
     }
 
     /// A cone that surely contains the gradient of [`BlendSurface::tube_distance`] over `us` at every point of
@@ -277,12 +295,12 @@ impl BlendSurface {
             "a cone of gradients is asked over a finite box, got {bounds:?}"
         );
         assert!(
-            self.tube_radius().is_some(),
+            self.ball_radius().is_some(),
             "the tube distance needs a constant radius"
         );
         let local = bounds.transformed(&self.placement.inverse());
         let (c, h) = (local.center(), local.diagonal() / 2.0);
-        let (_, circle) = self.spine_centre(c, us, CORRECTOR_TARGET);
+        let (_, circle) = self.spine_centre(c, us, self.length_in_definition(CORRECTOR_TARGET));
         let foot = circle.centre;
         // A box that holds a centre holds a point without a gradient: no statement, as the parts would end.
         if local.contains(foot) {
@@ -291,6 +309,7 @@ impl BlendSurface {
         let reach = c.dist(foot) + 2.0 * h;
         let (u0, u1) = us.ends();
         let sigma = self.tube_side();
+        let resolution = self.length_in_definition(LINEAR_RESOLUTION);
         let mut cone: Option<NormalCone> = None;
         for (fit, shift) in self.chunks_over(u0, u1) {
             let index = fit.spans.get_or_build(|| SpanIndex::new(fit, self.profile()));
@@ -300,6 +319,7 @@ impl BlendSurface {
                 reach,
                 ends: (u0 - shift, u1 - shift),
                 sigma,
+                resolution,
             };
             for k in index.tree.query(&local.expanded(reach)) {
                 let span = &index.spans[k];
@@ -362,12 +382,12 @@ impl BlendSurface {
         let (length, spread) = (axis.length(), half + toward.h);
         // Apart by more than the linear resolution: the directions between both boxes have a cone; within it a point of
         // the box may lie on M.
-        let apart = match compare_with_tolerance(length, spread, LINEAR_RESOLUTION) {
+        let apart = match compare_with_tolerance(length, spread, toward.resolution) {
             Comparison::Greater => true,
             Comparison::Less | Comparison::Within => false,
         };
         let cone = || {
-            let direction = self.placement.apply_vector(axis * (1.0 / length)) * toward.sigma;
+            let direction = self.placement.apply_direction(axis * (1.0 / length)) * toward.sigma;
             NormalCone::rounded(direction, asin(spread / length))
         };
         let fine = compare_exact(
@@ -437,6 +457,9 @@ impl BlendSurface {
     /// falls below |s − M(u)| by at most the square of that defect over m₁² − r · K, far below the accuracy, which the
     /// margin of the angular resolution in the comparison of r · K against m₁² keeps away from zero.
     ///
+    /// The proof runs in the space of the definition, whose fit it is about: a similarity keeps the order of the
+    /// lengths and the angles it compares, so it holds in the world.
+    ///
     /// The proof covers only the surface within `space`, the space a search covers; a region of a blend may span
     /// chunks beyond the edge that wind around the curve again and overlap the core, of which that search sees
     /// nothing.
@@ -452,12 +475,7 @@ impl BlendSurface {
     /// doubles with every level. At most `halvings` levels after the first, each with four times the cells left open,
     /// fewer than half of them.
     pub fn on_its_tube(&self, range: Box2, space: &Box3, halvings: u32) -> bool {
-        let r = self.tube_radius().unwrap_or_else(|| {
-            panic!(
-                "the proof of the tube needs a constant radius, the blend has {:?}",
-                self.definition.section
-            )
-        });
+        let r = self.radius_of_tube();
         assert!(
             range.is_finite() && !range.is_empty() && !space.is_empty(),
             "the proof of the tube is asked over a finite range and a space, got {range:?} and {space:?}"

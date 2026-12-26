@@ -1,0 +1,12 @@
+description = "A drafted extrusion of a closed spline with a round of 6 between its side, a sweep, and its end, scaled ten times. The volume is a thousand times the one before the scaling, the counts are the same."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 69189184.12334965
+area = 1268966.2291231705
+centroid = [23.94580981627537, -7.83044294587739, 73.06138451802715]

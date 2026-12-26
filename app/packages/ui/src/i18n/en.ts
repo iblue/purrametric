@@ -2369,8 +2369,7 @@ export const en = {
     'The edges of {o0} would pass each other: the thickness is too large for the face.',
   'error.Operation.Thicken.Unclosed': 'The faces around {o0} do not close the gap it leaves.',
   'error.Operation.Thicken.SidesDoNotClose': 'The side faces do not close with a straight edge at {o0}.',
-  'error.Operation.Image.Surface':
-    'The surface of {o0} cannot be scaled: scaling is not available for fillets and chamfers yet.',
+  'error.Operation.Image.Surface': 'The surface of {o0} cannot be scaled.',
   'error.Operation.Image.Curve': 'The curve of {o0} cannot be scaled.',
   'error.Operation.Image.Tolerance': 'Scaled, the tolerance of {o0} grows beyond the bound of the model.',
   'error.Operation.Thicken.SideFails': 'The side face along {o0} could not be built.',

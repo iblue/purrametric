@@ -1,0 +1,95 @@
+{
+  "test": "bugs/scale-a-round-with-two-sizes-by-two",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 15,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 701509.8065025107,
+      "area": 51217.50270860692,
+      "centroid": [
+        -0.13103557231091428,
+        -0.12092470761196651,
+        25.50000229168141
+      ],
+      "min": [
+        -61.0,
+        -56.5,
+        -1.02e-10
+      ],
+      "max": [
+        61.000000000131735,
+        56.50000000013174,
+        51.000000000102
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 60
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 420,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BandParts": 18,
+        "BlendSections": 43,
+        "Classifications": 30,
+        "CurveEvaluations": 3739,
+        "CurveSurfaceIntersections": 52,
+        "Fits": 7,
+        "IsolationParts": 168,
+        "LeafCopies": 22,
+        "MarchingSteps": 64,
+        "MatrixRounds": 14,
+        "NewtonSolves": 419,
+        "NewtonSteps": 122,
+        "Projections": 564,
+        "RootSteps": 64,
+        "SurfaceEvaluations": 5700,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Transform 2",
+      "counters": {
+        "BandParts": 18,
+        "CurveEvaluations": 1344,
+        "CurveSurfaceIntersections": 20,
+        "LeafCopies": 18,
+        "NewtonSolves": 22,
+        "NewtonSteps": 4,
+        "Projections": 102,
+        "RootSteps": 22,
+        "SurfaceEvaluations": 2222
+      }
+    }
+  ]
+}

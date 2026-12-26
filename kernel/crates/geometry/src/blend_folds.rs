@@ -4,7 +4,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use pm_numerics::ANGULAR_RESOLUTION;
+use pm_numerics::{ANGULAR_RESOLUTION, Vec3};
 
 use crate::blend_surface::BlendSurface;
 use crate::eval::SurfaceEval;
@@ -17,7 +17,8 @@ impl BlendSurface {
     /// of the wave A + B · cos v + C · sin v with A = M′ · a, B = X′ · a, C = Y′ · a ([`Wave::zeros`]); M′, X′ and Y′
     /// come from S_u at v = 0, π/2 and π (M′ ± X′ and M′ + Y′). The tolerance of the zeros is the angular resolution,
     /// as in `BlendSurface::band_folds`: u runs along the spine as a length, so S_u · a is a ratio of lengths, the
-    /// sine of an angle. [`WaveZeros::None`] where the circle moves along its axis everywhere, or where it contracts
+    /// sine of an angle, with S_u as long as it is in the space of the definition, whose lengths u measures.
+    /// [`WaveZeros::None`] where the circle moves along its axis everywhere, or where it contracts
     /// to a point (no axis). None on a chord too, whose band folds only with a contact curve, and on a conic, whose
     /// motion along the axis is no wave: a band of either that folds between its contact curves fails its blend
     /// (`BlendSurface::band_folds`, which takes every profile), so no face lies on its fold.
@@ -36,7 +37,8 @@ impl BlendSurface {
         let (s0, s1, s2) = (rate(0.0), rate(FRAC_PI_2), rate(PI));
         let centre = (s0 + s2) * 0.5;
         let (x, y) = ((s0 - s2) * 0.5, s1 - centre);
-        Wave::new(centre.dot(axis), x.dot(axis), y.dot(axis)).zeros(ANGULAR_RESOLUTION)
+        let along = |d: Vec3| self.length_in_definition(d.dot(axis));
+        Wave::new(along(centre), along(x), along(y)).zeros(ANGULAR_RESOLUTION)
     }
 }
 

@@ -12,8 +12,8 @@ use std::sync::Arc;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, JetScalar, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR,
     MODEL_EXTENT, Newton, Range, Roots, SolveError, TracedPoints, TracedPolyline, Transform, Vec2, Vec3, atan2,
-    clamp_exact, classify, compare_exact, compare_with_tolerance, cos, floored_tolerance, larger_exact, largest_exact,
-    part_bounds, second_order_reach, sin, sinc, smaller_exact, smallest_exact,
+    clamp_exact, classify, compare_exact, compare_with_tolerance, cos, equal_exact, floored_tolerance, larger_exact,
+    largest_exact, part_bounds, second_order_reach, sin, sinc, smaller_exact, smallest_exact,
 };
 use pm_trace::{Module, Tagged, Trace, TraceValue};
 
@@ -1972,7 +1972,8 @@ impl ContactCurve {
 /// exact because whoever builds the surface knows them, where a later projection would be slower and approximate.
 ///
 /// Invariant: folded (`symmetry` set), `surface` is the analytic type of the cross section at `t_ref` moved by the
-/// symmetry; otherwise it is a [`Surface::Blend`], and the cross section a circle, a chord or a conic, the profiles of
+/// symmetry; otherwise it is a [`Surface::Blend`] as the build made it, which nothing has moved yet (its placement the
+/// identity), and the cross section a circle, a chord or a conic, the profiles of
 /// such a surface ([`SectionProfile`]). The contact points at `t_ref` lie
 /// on their supports at the distance of the section from the centre (its radius, or its offset of that side), the left
 /// one at negative, the right one at positive place on the cross section. Established by `Surface::blend` and
@@ -3932,13 +3933,22 @@ impl Blended {
     /// them ([`BlendDefinition::given_place`](crate::BlendDefinition::given_place)).
     ///
     /// # Preconditions
-    /// `c` is the exact cross section of `surface` at the start t0 of its range, in the space of its definition and in
-    /// the parameters of its solver (the build of the surface solves it; `Blended::new` of the build is the general
-    /// way).
+    /// `c` is the exact cross section of `surface` at the start t0 of its range, in the parameters of its solver (the
+    /// build of the surface solves it; `Blended::new` of the build is the general way). `surface` is as the build made
+    /// it: its placement is the identity.
     ///
     /// # Cost
     /// O(1), and a copy of both support surfaces.
     pub fn with_reference(surface: BlendSurface, mut c: CrossSection) -> Blended {
+        assert!(
+            equal_exact(
+                surface.placement(),
+                &Transform::IDENTITY,
+                "a placement as built: the identity exactly where none moved the blend",
+            ),
+            "a blend keeps its reference in the space of its definition, which is the world until something moves its \
+             surface"
+        );
         for (side, contact) in c.contacts.iter_mut().enumerate() {
             contact.uv = surface.definition().given_place(side, contact.uv);
         }

@@ -58,6 +58,8 @@ impl<'a> Opening<'a> {
     /// Negative height of the section above the plane divided by station separation.
     /// Subtract the initial section before dividing, so the fitted plane error does
     /// not grow near a cusp. At zero separation use the longitudinal derivative.
+    /// The separation is a length in the space of the definition of the band, and the
+    /// height is measured there as well, so that the ratio is the sine of an angle.
     fn height(&self, h: f64) -> Wave {
         let t = self.u + self.sign * h;
         let [origin, velocity, _, _] = self.band.centre_jet(self.u);
@@ -67,14 +69,15 @@ impl<'a> Opening<'a> {
         } else {
             (self.band.centre_jet(t)[0] - origin) * (1.0 / h)
         };
-        let d = motion.dot(self.normal);
+        let along = |motion: Vec3| self.band.length_in_definition(motion.dot(self.normal));
+        let d = along(motion);
         let at = |v| {
             let rate = if at_start {
                 self.band.derivatives(self.u, v, 1).at(1, 0) * self.sign
             } else {
                 (self.band.eval(t, v) - self.band.eval(self.u, v)) * (1.0 / h)
             };
-            rate.dot(self.normal)
+            along(rate)
         };
         Wave::new(-d, d - at(0.0), d - at(FRAC_PI_2))
     }
@@ -224,10 +227,13 @@ impl ExposedSection {
             height(band.eval(u, 0.0)) - offset,
             height(band.eval(u, FRAC_PI_2)) - offset,
         );
-        if classify(offset.abs() + error.amplitude(), FIT_ACCURACY) == Comparison::Greater {
+        if classify(offset.abs() + error.amplitude(), band.length_in_world(FIT_ACCURACY)) == Comparison::Greater {
             return None;
         }
-        let normal = match classify(velocity.dot(frame.z()) * sign, ANGULAR_RESOLUTION) {
+        let normal = match classify(
+            band.length_in_definition(velocity.dot(frame.z())) * sign,
+            ANGULAR_RESOLUTION,
+        ) {
             Comparison::Greater => frame.z(),
             Comparison::Less => -frame.z(),
             Comparison::Within => return None,

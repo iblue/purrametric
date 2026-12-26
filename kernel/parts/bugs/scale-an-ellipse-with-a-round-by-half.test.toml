@@ -1,0 +1,12 @@
+description = "An elliptic prism of 26.25 by 15.75, 13 high, with a round of 3 along its rim, scaled by a half: the round scales with its Body. With the perimeter P of the ellipse the round takes P r² (1 − π/4) − π r³ (5/3 − π/2), which leaves 16634.36862 before and 2079.29608 after."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 2079.296077078473
+area = 1040.8393056830535
+centroid = [-0.0000000000000008596163708595786, 0.0000000000000007675327264089813, 3.2061343398117135]
