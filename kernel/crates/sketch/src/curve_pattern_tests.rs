@@ -349,6 +349,69 @@ fn a_dimension_between_two_instances_moves_the_curve_or_the_seed() {
 }
 
 #[test]
+fn an_instance_that_is_held_lies_along_the_curve_beside_a_continuity() {
+    for kind in ["spline", "closed spline"] {
+        let (s, [seed, path]) = drawn(SketchSpace::Spatial, kind);
+        // The path gets nodes of its own, which go with its points.
+        let more = SketchEdit::InsertSplinePoint {
+            entity: named(&s.entity(path).name),
+            near: Vec3::new(13.0, 4.0, 2.0),
+        };
+        let mut s = edited(&s, more);
+        // The continuity of two splines is solved in the lengths they have where a solve begins, and solved again from
+        // where they came to lie.
+        let at = |k: usize| created(k, 0);
+        let [first, second] = [[0, 1, 2], [2, 3, 4]].map(|points| {
+            EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+                points: points.map(at).to_vec(),
+                degree: 2,
+                closed: false,
+                knots: None,
+            })
+        });
+        let places = [(0.0, 0.0), (8.0, 5.0), (18.0, 3.0), (26.0, -4.0), (40.0, 0.0)];
+        let mut edits: Vec<SketchEdit> = places
+            .map(|(x, y)| SketchEdit::AddPoint {
+                position: Vec3::new(x, y + 40.0, 0.0),
+            })
+            .into();
+        edits.extend([first, second].map(|geometry| SketchEdit::AddEntity {
+            geometry,
+            construction: false,
+        }));
+        edits.push(SketchEdit::AddConstraint {
+            constraint: Constraint::Geometric(G::CurvatureContinuous {
+                curve_a: at(5),
+                curve_b: at(6),
+            }),
+        });
+        s = s.edit(&edits).expect("they run on").0;
+        let (s, id) = repeated(
+            &s,
+            &[seed],
+            PatternSpec::Along(along(&s, path, 5, CurveSpacing::Distance(9.0))),
+        );
+        let start = |s: &Sketch, k: u32| {
+            let there = instance(s, seed, (k, 1)).expect("there");
+            s.entity(there).geometry.line().start
+        };
+        let (a, b) = (start(&s, 2), start(&s, 4));
+        let apart = s.point(a).position.dist(s.point(b).position);
+        let farther = SketchEdit::AddConstraint {
+            constraint: Constraint::Value(V::PointPointDistance {
+                a: named(&s.point(a).name),
+                b: named(&s.point(b).name),
+                value: apart * 1.1,
+            }),
+        };
+        let s = edited(&s, farther);
+        let is = s.point(a).position.dist(s.point(b).position);
+        assert!((is - apart * 1.1).abs() < SOLVED, "{kind}: {is}");
+        assert_along(&s, id, kind);
+    }
+}
+
+#[test]
 fn another_curve_number_distance_and_way_change_the_instances_alone() {
     let (s, [seed, path]) = drawn(SketchSpace::Spatial, "spline");
     let (s, id) = repeated(&s, &[seed], PatternSpec::Along(along(&s, path, 3, CurveSpacing::Even)));
@@ -736,12 +799,13 @@ fn what_is_no_curve_to_go_along_is_refused() {
 
 #[test]
 fn along_a_spline_there_and_back_on_a_line_instances_are_shifted_but_not_turned() {
-    // Ten out and forty back, as far aside as the linear resolution does not tell from a straight line: where the
-    // spline turns round, a seed would turn over in the plane or out of it.
+    // Ten out and forty back, as far aside as the linear resolution does not tell from a straight line, but further
+    // than the points of a solved sketch are known: where the spline turns round, a seed would turn over in the plane
+    // or out of it.
     let mut s = empty();
     let [from, to] = [(0.0, 0.0), (4.0, 1.0)].map(|(x, y)| point(&mut s, x, y));
     let seed = line(&mut s, from, to);
-    let points = [(10.0, 0.0), (10.0 + 5e-9, 10.0), (10.0 + 9e-9, -30.0)].map(|(x, y)| point(&mut s, x, y));
+    let points = [(10.0, 0.0), (10.0 + 5e-6, 10.0), (10.0 + 9e-6, -30.0)].map(|(x, y)| point(&mut s, x, y));
     let spline = EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
         points: points.to_vec(),
         degree: 2,
@@ -760,7 +824,42 @@ fn along_a_spline_there_and_back_on_a_line_instances_are_shifted_but_not_turned(
     );
     let (s, _) = repeated(&s, &[seed], PatternSpec::Along(shifted));
     let last = instance(&s, seed, (3, 1)).expect("there");
-    assert!(places(&s, last)[0].coincides(Vec3::new(0.0, -30.0, 0.0), NEAR));
+    assert!(places(&s, last)[0].coincides(Vec3::new(9e-6, -30.0, 0.0), NEAR));
+}
+
+#[test]
+fn an_edit_that_leaves_nothing_of_the_line_a_pattern_goes_along_is_refused() {
+    // Along a line of no length nothing goes, so a solve ends where the line is as long as it has to be to be one.
+    let relation = |relation| SketchEdit::AddConstraint {
+        constraint: Constraint::Geometric(relation),
+    };
+    let (s, [seed, path]) = drawn(SketchSpace::Planar, "line");
+    let along_it = named(&s.entity(path).name);
+    let (level, made) = s
+        .edit(&[relation(G::HorizontalLine { line: along_it.clone() })])
+        .expect("the line turns");
+    let horizontal = made[0][0].clone();
+    for spacing in [CurveSpacing::Even, CurveSpacing::Distance(3.0)] {
+        let (s, _) = repeated(&level, &[seed], PatternSpec::Along(along(&level, path, 4, spacing)));
+        // What holds an instance makes the line its place follows from a part of what is solved.
+        let image = s.entity(instance(&s, seed, (3, 1)).expect("there")).geometry.points()[0];
+        let held = SketchEdit::AddConstraint {
+            constraint: Constraint::Value(V::PointPointDistance {
+                a: named(&s.point(image).name),
+                b: named(&s.point(s.entity(path).geometry.points()[0]).name),
+                value: s
+                    .point(image)
+                    .position
+                    .dist(s.point(s.entity(path).geometry.points()[0]).position),
+            }),
+        };
+        let (s, _) = s.edit(&[held]).expect("it holds already");
+        let refused = s.edit(&[relation(G::VerticalLine { line: along_it.clone() })]).err();
+        let Some(SketchError::Overconstrained(names)) = &refused else {
+            panic!("{spacing:?}: {refused:?}");
+        };
+        assert!(names.contains(&horizontal), "{spacing:?}: {names:?}");
+    }
 }
 
 #[test]

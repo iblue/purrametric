@@ -23,6 +23,7 @@ use pm_numerics::{
 use crate::curve::EntityCurve;
 use crate::entity::EntityGeometry;
 use crate::id::{EntityId, SketchPointId};
+use crate::pattern::{InstanceOf, PlacedPaths};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::system::System;
 
@@ -167,10 +168,11 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
         .map(|(id, _)| id)
         .collect();
     // A point of an instance without unknowns stays where no free direction of the seed and the step moves it.
+    let mut placed = PlacedPaths::default();
     fixed.extend(
         system
             .followers()
-            .filter(|&p| !follower_moves(sketch, system, &free, p)),
+            .filter(|&p| !follower_moves(sketch, system, &free, &mut placed, p)),
     );
     let mut determined: Vec<Name> = fixed.iter().map(|&id| sketch.point(id).name.clone()).collect();
     for (id, entity) in sketch.entities() {
@@ -411,22 +413,29 @@ fn held(sketch: &Sketch, system: &System, free: &Freedom, fixed: &BTreeSet<Sketc
 
 /// Whether a free direction of the solved system moves the point `point` of an instance, which has no unknown: whether
 /// it changes one of its coordinates, by their derivatives by the unknowns of its original and of the step
-/// ([`crate::pattern::InstanceMotion::moved`]).
+/// ([`crate::pattern::InstanceMotion::moved`]). `placed` keeps the curves the patterns go along from one point to the
+/// next.
 ///
 /// # Cost
 /// O(free directions of the blocks these unknowns are in).
-fn follower_moves(sketch: &Sketch, system: &System, free: &Freedom, point: SketchPointId) -> bool {
+fn follower_moves(
+    sketch: &Sketch,
+    system: &System,
+    free: &Freedom,
+    placed: &mut PlacedPaths,
+    point: SketchPointId,
+) -> bool {
     let motion = sketch
         .motion_of_instance(point, sketch)
         .expect("a follower is a point of an instance");
-    let of = sketch
+    let InstanceOf { pattern, of, steps } = sketch
         .point(point)
         .instance
-        .expect("a follower is a point of an instance")
-        .of;
+        .expect("a follower is a point of an instance");
     let at = |p: SketchPointId| sketch.point(p).position;
     let mut by_points = Vec::new();
-    let moved = motion.moved(at(of), at, |p, derivative| by_points.push((p, derivative)));
+    let each = |p, derivative| by_points.push((p, derivative));
+    let moved = motion.moved((pattern, steps), at(of), at, placed, each);
     by_points.push((of, moved.by_original));
     let coordinates = 0..system.dimension();
     coordinates.clone().any(|row| {

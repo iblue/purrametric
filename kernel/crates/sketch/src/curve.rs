@@ -27,7 +27,8 @@ use pm_geometry::{
 };
 use pm_naming::{Name, NameBody, Token};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, atan2, classify, compare_exact, larger_exact, same_parameter,
+    CONSTRAINT_RESOLUTION, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, atan2, classify, compare_exact,
+    larger_exact, same_parameter,
 };
 
 use crate::area_sense;
@@ -152,7 +153,7 @@ pub(crate) struct Degenerate;
 /// [`Degenerate`] for a line or a radius not above the linear resolution, an arc whose start, mid and end lie on a
 /// straight line or whose length is not above the linear resolution, a conic without a triangle or whose shoulder does
 /// not lie between the chord and the apex, a spline with consecutive fit points within the linear resolution of each
-/// other or whose curve is not regular.
+/// other or whose curve is not regular or all but turns back on itself.
 ///
 /// # Cost
 /// O(1), a few square roots and one arc tangent; for a spline of n fit points O(n) and the allocations of its
@@ -311,10 +312,12 @@ pub(crate) fn spline_nodes(spline: &InterpolatingSplineEntity<Vec3>) -> Result<V
 ///
 /// # Errors
 /// [`Degenerate`] for consecutive fit points (of a closed spline also the last and the first) within the linear
-/// resolution of each other, which give no interval of the parameter, or a curve that is not regular.
+/// resolution of each other, which give no interval of the parameter, or a curve that is not regular or all but turns
+/// back on itself ([`turns_nowhere_back`]).
 fn spline_curve(spline: &InterpolatingSplineEntity<Vec3>) -> Result<PlacedCurve, Degenerate> {
     let nodes = spline_nodes(spline)?;
     let curve = NurbsCurve::interpolating(&nodes, &spline.points, spline.derivatives()).map_err(|_| Degenerate)?;
+    turns_nowhere_back(&curve)?;
     Ok(PlacedCurve {
         curve: Curve::Nurbs(Arc::new(curve)),
         t0: 0.0,
@@ -323,14 +326,29 @@ fn spline_curve(spline: &InterpolatingSplineEntity<Vec3>) -> Result<PlacedCurve,
     })
 }
 
+/// Checks that the curve of a spline has a direction everywhere for all places its points may have in a solved sketch,
+/// which knows them within [`CONSTRAINT_RESOLUTION`]. A spline that a relation folds onto a line has two sides that lie
+/// a rounding apart, another one after each solve: it would be a curve in one place and none in the next.
+///
+/// # Errors
+/// [`Degenerate`] where it stands still within that ([`NurbsCurve::stands_still_within`]).
+fn turns_nowhere_back(curve: &NurbsCurve) -> Result<(), Degenerate> {
+    match curve.stands_still_within(CONSTRAINT_RESOLUTION) {
+        true => Err(Degenerate),
+        false => Ok(()),
+    }
+}
+
 /// The curve of a spline by control points that lie at the given positions, by the table of the module.
 ///
 /// # Errors
-/// [`Degenerate`] for a curve that is not regular, e.g. at an end whose control point lies on the next one, or knots
-/// that do not fit its degree and its points, which a spline of a sketch does not have.
+/// [`Degenerate`] for a curve that is not regular, e.g. at an end whose control point lies on the next one, or all but
+/// turns back on itself ([`turns_nowhere_back`]), or knots that do not fit its degree and its points, which a spline of
+/// a sketch does not have.
 fn control_point_curve(spline: &ControlPointSplineEntity<Vec3>) -> Result<PlacedCurve, Degenerate> {
     let knots = spline.knot_vector().map_err(|_| Degenerate)?;
     let curve = NurbsCurve::new(Arc::new(knots), spline.points.clone(), Vec::new()).map_err(|_| Degenerate)?;
+    turns_nowhere_back(&curve)?;
     Ok(PlacedCurve {
         curve: Curve::Nurbs(Arc::new(curve)),
         t0: 0.0,

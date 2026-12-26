@@ -1283,6 +1283,36 @@ impl<P: InnerProductSpace> Nurbs<P> {
         Ok(())
     }
 
+    /// Whether the derivative vanishes somewhere once the control points are moved by up to about `apart` each
+    /// ([`Segment::stands_still_within`]): the curve turns back on itself there with its two sides no further from each
+    /// other than that, or all but stands still.
+    ///
+    /// # Preconditions
+    /// The curve has no weights; `apart` > 0.
+    ///
+    /// # Cost
+    /// O(spans) in Bernstein form, and that of [`Segment::stands_still_within`] each.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NurbsCurve;
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A hairpin whose sides lie 10⁻⁸ apart.
+    /// let points = vec![Vec3::ZERO, Vec3::new(40.0, 0.0, 0.0), Vec3::new(20.0, 1e-8, 0.0)];
+    /// let hairpin = NurbsCurve::bezier(points).expect("it has a direction all the way round");
+    /// assert!(hairpin.stands_still_within(1e-6));
+    /// assert!(!hairpin.stands_still_within(1e-10));
+    /// ```
+    pub fn stands_still_within(&self, apart: f64) -> bool {
+        assert!(
+            !self.is_rational(),
+            "a curve with weights is not asked how its control points may move"
+        );
+        let mut spans = self.knots.intervals();
+        spans.any(|(span, _, _)| self.extracted(span).stands_still_within(apart))
+    }
+
     /// The extensions at both ends of an open curve, from its derivatives there.
     fn extensions(&self) -> [Option<Extension<P>>; 2] {
         self.extensions_by(Extension::new)
@@ -3114,6 +3144,25 @@ mod tests {
 
     use super::*;
     use crate::pieces::{Pieces, SplineEnds};
+
+    #[test]
+    fn a_curve_stands_still_where_one_of_its_spans_does() {
+        // A cubic of two spans: the first straight on, the second out and back with its sides a tenth apart.
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("ascending");
+        let points = [(0.0, 0.0), (10.0, 0.0), (20.0, 0.0), (40.0, 0.0), (10.0, 0.1)];
+        let points = points.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec();
+        let folded = NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("a direction everywhere");
+        assert!(folded.stands_still_within(1.0));
+        assert!(!folded.stands_still_within(1e-3));
+    }
+
+    #[test]
+    #[should_panic(expected = "a curve with weights")]
+    fn a_curve_with_weights_is_not_asked_where_it_stands_still() {
+        let corners = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0)];
+        let conic = NurbsCurve::conic(corners[0], corners[1], corners[2], 0.5).expect("a triangle");
+        let _ = conic.stands_still_within(1e-6);
+    }
 
     #[test]
     fn joined_pieces_are_the_curve_of_their_pieces_and_quintics_joined_c2_are_those_of_the_closed_form() {

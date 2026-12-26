@@ -142,7 +142,8 @@ impl Sketch {
         });
         let places: Vec<_> = places.collect();
         Keeping::ALL.into_iter().find_map(|keeping| {
-            let (start, anew) = self.with_arcs_anew(&places, keeping)?;
+            let (mut start, anew) = self.with_arcs_anew(&places, keeping)?;
+            start.carry_own_nodes(self, self);
             let dragged = self.step_from(&start, pulls).ok()?;
             let is_left =
                 |before: &Sketch, asks: &dyn Fn(&EntityId) -> bool| !vanished(before, &dragged).iter().any(asks);
