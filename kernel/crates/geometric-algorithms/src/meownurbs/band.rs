@@ -400,6 +400,20 @@ impl Band {
         Vec2::new(table_at(&self.tables[pi], t), if self.of_b[pi] { self.w } else { 0.0 })
     }
 
+    /// The length of piece pi per share of the period of u, at its start or at its end: the speed of its curve over the
+    /// slope of the parabola through the three places of its table there.
+    ///
+    /// # Preconditions
+    /// The table of the piece has three places.
+    pub(super) fn stretch(&self, src: &MeowSource, fe: &FillEdge, pi: usize, at_end: bool) -> f64 {
+        let table = &self.tables[pi];
+        let last = table.len() - 1;
+        let [(t0, u0), (t1, u1), (t2, u2)] = [0, 1, 2].map(|k| table[if at_end { last - k } else { k }]);
+        let (near, far) = ((u1 - u0) / (t1 - t0), (u2 - u0) / (t2 - t0));
+        let slope = near + (near - far) * (t1 - t0) / (t2 - t1);
+        src.curve(fe.edge).derivatives(t0, 1).at(1).length() / slope.abs() * self.l
+    }
+
     /// Whether piece pi lies on chain b (the line v = w).
     pub(super) fn of_b(&self, pi: usize) -> bool {
         self.of_b[pi]

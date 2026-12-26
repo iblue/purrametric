@@ -53,10 +53,32 @@ The unknowns are the control points of one tensor-product B-spline of degree p o
 
 So R depends on the boundary only: not on the side the chain starts with or the way it runs (P + Q − PQ is symmetric), and not on how a side is split into pieces (each side is laid on its line by its length, section 4). It is exact, the energy 0 and the fill R itself, wherever two opposite sides are the same curve moved along the two others, ruled between them or shrinking toward a point: every extrusion, translation sweep, cylinder, cone and ruled patch, and the round of constant radius between two parallel tubes. A section that also turns on its way (a torus patch) is met only as far as its turn is small.
 
+**Corners and jumps of curvature along a side.** Where a line runs into an arc the second derivative of the side jumps, and where a rim of a band turns sharply the first one does. R carries both along a line of the grid to the opposite side: a line of curvature or a crease across the whole fill, where the energy of the fill itself lets them fade beside their side. **Rule: a jump belongs to the surface where both opposite sides have it, and only to its side where one of them has it.** R is therefore made of sides without their lone jumps. A jump J at the place t₀ of a side is taken off by a bump b that has the jump of its first or of its second derivative at t₀, no other jump up to the third derivative, and is 0 from a quarter of the side on. Where a jump lies nearer to an end than that, the line between the values the bump has at the two ends is added back, so that the corners stay; a line has no curvature. The sides without them are laid through the same samples and by the same system as the sides themselves. What was taken off is then a condition of the boundary that Δ meets, and it fades into the fill as it does without R.
+
+| The opposite side | R has the jump |
+|---|---|
+| a jump of the same derivative and direction and at least about half the size (agreement 2 J·J′ / (J² + J′²) from 0.75 on), at most a hundredth of the side away | in full: the profile of an extrusion, the edges of a prism |
+| the same, between one and three hundredths away; or an agreement between 0.25 and 0.75 | by a share that falls smoothly to 0 |
+| a jump farther away, of the opposite direction or of less than an eighth of the size; none | not at all |
+| any, for a jump within a hundredth of an end of its side | in full, as a jump of the corner; from there to three hundredths by a share that falls to 0 |
+
+The weights follow the boundary continuously, so the fill does not jump where one place slides past the other or into a corner. The price is the middle row: two jumps that belong together but lie between one and three hundredths apart, as those of an extruded profile whose copies are parametrised a little differently, are both kept in part, and the fill has two lines side by side, each weaker than the jump. Between two sides of a line, an arc of radius 20 and a line, 40 apart, the curvature changes inside the fill within a hundredth of the way by this share of the arc's curvature:
+
+| Places apart, share of the side | 0 | 0.01 | 0.015 | 0.02 | 0.025 | 0.03 | 0.08 | the opposite side straight |
+|---|---|---|---|---|---|---|---|---|
+| lone jumps taken off | 100 % | 79 % | 79 % | 48 % | 13 % | 6 % | 5 % | 4 % |
+| every jump kept | 100 % | 79 % | | | | 84 % | 78 % | 79 % |
+
+A jump 3.5 hundredths from a corner fades to the same 4 % (35 % with a bump that ends at the corner).
+
+Between a circle of radius 6.6 and, 14 above it, a rim of an arc of radius 14 and its chord, the normal turns half way between the rims by at most 0.081 rad within a hundredth of the way round, with every corner kept by 0.578 rad (the energy of the fill itself: 0.076 rad).
+
+That the two sides have the same shape on the whole does not decide it: a line, an arc and a line against the same three with other lengths agree as shapes (0.82, 0.77 and 0.87 on three fills whose jumps lie 0.08 and more apart, or on one side only), and R would show the lines of both sides.
+
 | Domain and sides | The energy counts from |
 |---|---|
-| four corners: a rectangle | the bilinear blend of the four sides; held in position only and without guides the fill is that surface |
-| a ring over its band (section 8) | ruled from rim to rim; round the ring nothing is spanned |
+| four corners: a rectangle | the bilinear blend of the four sides, without the corners and jumps of curvature only one of two opposite sides has; held in position only, without such a jump and without guides the fill is that surface |
+| a ring over its band (section 8) | ruled from rim to rim, without the corners and jumps only one rim has; round the ring nothing is spanned |
 | three corners, five and more, a chain without corners, a ring over its plane | 0: the chain runs across the grid and no line of the grid is a side, so nothing is spanned between opposite sides. The energy counts from the plane, whose own is 0 |
 | sides held in G1 or more | from the same surface: what they ask for beyond it is what the fill adds |
 | guides | from the same surface; they draw the fill away from it by their strength (section 6) |

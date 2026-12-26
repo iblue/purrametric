@@ -251,7 +251,30 @@ impl Setup<'_> {
         m.pass(first, &tg, &soft, &none, &mut x)?;
         // the surface the sides span, and the natural fill counted from it; over a plane the chain runs across the grid
         // and no line of it is a side
-        let spanned = (!matches!(self.over, Over::Plane)).then(|| grid.spanned(&x));
+        let spanned = if matches!(self.over, Over::Plane) {
+            None
+        } else {
+            let lone = LoneJumps::of(&self.side_jumps(), matches!(self.over, Over::Band(_)), self.tol);
+            if lone.is_empty() {
+                Some(Spanned {
+                    net: grid.spanned(&x),
+                    holds: true,
+                })
+            } else {
+                // the sides without them, laid as the sides themselves
+                let mut eased = tg.clone();
+                for (target, sample) in eased.iter_mut().zip(&samples) {
+                    let (side, at) = self.side_place(sample.piece, sample.uv);
+                    target[0] = target[0] - lone.at(side, at);
+                }
+                let mut sides = x.clone();
+                m.pass(first, &eased, &soft, &none, &mut sides)?;
+                Some(Spanned {
+                    net: grid.spanned(&sides),
+                    holds: false,
+                })
+            }
+        };
         if let Some(spanned) = &spanned {
             m.pass_from(spanned, first, &tg, &soft, &none, &mut x)?;
         }
@@ -309,6 +332,14 @@ impl Setup<'_> {
             .collect();
         Ok(finish(src, chain, next, dm, grid, x, &measured, &ts, self.tol))
     }
+}
+
+/// The surface the sides of a fill span, from which its energy counts.
+struct Spanned {
+    net: Vec<f64>,
+    /// Whether it has the positions of the targets along the sides: not where a jump of theirs was taken off
+    /// ([`LoneJumps`]).
+    holds: bool,
 }
 
 /// A fill counted from the surface its sides span is regular enough from this [`regularity`] on: a quarter of its mean
@@ -593,11 +624,8 @@ impl<'a> Meow<'a> {
     /// enough ([`REGULAR`]), from the largest share λ of it at which the fill is.
     ///
     /// With the rows and targets of a pass given, the fill depends linearly on what its energy counts from: from λ ·
-    /// `spanned` it is (1 − λ) F(0) + λ F(1), which meets the rows as both do. A spanned surface meets the positions it is
-    /// made of at no energy: without guides it is F(1) itself where only positions are asked for.
-    ///
-    /// # Preconditions
-    /// `spanned` has the positions of the targets along the sides.
+    /// `spanned` it is (1 − λ) F(0) + λ F(1), which meets the rows as both do. A spanned surface that holds the positions
+    /// of the sides meets them at no energy: without guides it is F(1) itself where only positions are asked for.
     ///
     /// # Errors
     /// [`MeowFailure::Singular`] as for [`Meow::pass`].
@@ -607,16 +635,16 @@ impl<'a> Meow<'a> {
     /// regular enough.
     fn pass_from(
         &mut self,
-        spanned: &[f64],
+        spanned: &Spanned,
         upto: usize,
         tg: &[[Vec3; 4]],
         soft: &[[f64; 4]],
         gr: &GuideRows,
         x: &mut Vec<f64>,
     ) -> Result<(), MeowFailure> {
-        self.reference.copy_from_slice(spanned);
-        if upto == 0 && gr.p.is_empty() {
-            x.copy_from_slice(spanned);
+        self.reference.copy_from_slice(&spanned.net);
+        if spanned.holds && upto == 0 && gr.p.is_empty() {
+            x.copy_from_slice(&spanned.net);
         } else {
             self.pass(upto, tg, soft, gr, x)?;
         }
@@ -628,7 +656,7 @@ impl<'a> Meow<'a> {
         self.pass(upto, tg, soft, gr, x)?;
         let share = regular_share(self.f.grid, self.poly, x, &whole);
         *x = between(x, &whole, share);
-        self.reference = spanned.iter().map(|v| share * v).collect();
+        self.reference = spanned.net.iter().map(|v| share * v).collect();
         Ok(())
     }
 

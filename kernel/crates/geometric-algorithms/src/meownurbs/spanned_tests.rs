@@ -629,3 +629,224 @@ fn a_side_that_meets_the_next_at_a_shallow_corner_needs_no_knot_line_there() {
     ]));
     assert!(worst(&fill, |p| p.z.abs()) < near(30.0));
 }
+
+/// The side of a rectangle in the plane of y and z at `x`: a line of the length `first` along y, an arc of `radius` that
+/// turns by `turn` toward z, and a line of the length `last`; and its end.
+fn line_arc_line(x: f64, first: f64, (radius, turn): (f64, f64), last: f64) -> (Vec<MeowEdge>, Vec3) {
+    let corner = Vec3::new(x, first, 0.0);
+    let round = arc(corner + Vec3::Z * radius, radius, -FRAC_PI_2, turn - FRAC_PI_2);
+    let from = round.curve.eval(round.t1);
+    let end = from + Vec3::new(0.0, cos(turn), sin(turn)) * last;
+    let start = Vec3::new(x, 0.0, 0.0);
+    (vec![segment(start, corner), round, segment(from, end)], end)
+}
+
+/// The fill between two sides that run from y = 0 to their ends, and the two lines between these; the first side lies at
+/// x = 0.
+fn between_sides(one: (Vec<MeowEdge>, Vec3), two: (Vec<MeowEdge>, Vec3), x: f64) -> MeowFill {
+    let mut edges: Vec<(MeowEdge, bool)> = one.0.into_iter().map(|edge| (edge, true)).collect();
+    edges.push((segment(one.1, two.1), true));
+    edges.extend(two.0.into_iter().rev().map(|edge| (edge, false)));
+    edges.push((segment(Vec3::ZERO, Vec3::new(x, 0.0, 0.0)), false));
+    filled(&in_position(edges))
+}
+
+/// The normal curvature of the surface at the shares `q` of its ranges along u (`way` 0) or v (1), by differences.
+fn bent(s: &NurbsSurface, q: [f64; 2], way: usize) -> f64 {
+    const H: f64 = 1.5e-3;
+    let q = q.map(|share| share.clamp(H, 1.0 - H));
+    let at = |du: f64, dv: f64| at_shares(s, q[0] + du * H, q[1] + dv * H);
+    let ([left, right], [down, up]) = ([at(-1.0, 0.0), at(1.0, 0.0)], [at(0.0, -1.0), at(0.0, 1.0)]);
+    let normal = (right - left).cross(up - down).normalize();
+    let (from, to) = if way == 0 { (left, right) } else { (down, up) };
+    4.0 * (from + to - at(0.0, 0.0) * 2.0).dot(normal) / (to - from).len2()
+}
+
+/// The largest change of the normal curvature within a hundredth of the way along the isolines at a quarter, a half and
+/// three quarters.
+fn steepest_inside(s: &NurbsSurface) -> f64 {
+    const STEPS: usize = 300;
+    let along = |way: usize, across: f64| {
+        let at = |i: usize| i as f64 / STEPS as f64;
+        let bends: Vec<f64> = (0..=STEPS)
+            .map(|i| bent(s, if way == 0 { [at(i), across] } else { [across, at(i)] }, way))
+            .collect();
+        bends
+            .windows(4)
+            .map(|four| (four[3] - four[0]).abs())
+            .fold(0.0, f64::max)
+    };
+    [0.25, 0.5, 0.75]
+        .into_iter()
+        .flat_map(|across| [along(0, across), along(1, across)])
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn a_jump_of_curvature_both_sides_have_lies_across_the_fill() {
+    const LONG: f64 = 40.0;
+    let profile = |x: f64| line_arc_line(x, 12.0, (20.0, 0.6), 16.0);
+    let fill = between_sides(profile(0.0), profile(LONG), LONG);
+    // every section across is the profile again
+    let (nu, nv) = (fill.surface.u_knots().count(), fill.surface.v_knots().count());
+    let along_u = nu > nv;
+    for (a, b) in net() {
+        let point = |t: f64| {
+            if along_u {
+                at_shares(&fill.surface, a, t)
+            } else {
+                at_shares(&fill.surface, t, a)
+            }
+        };
+        let (p, first) = (point(b), point(0.0));
+        assert!(
+            v2(p.y - first.y, p.z - first.z).length() < near(LONG),
+            "{p:?} beside the profile at {a}"
+        );
+    }
+    assert!(
+        steepest_inside(&fill.surface) > 0.9 / 20.0,
+        "the profile's jump is kept"
+    );
+}
+
+#[test]
+fn a_jump_of_curvature_only_one_side_has_fades_into_the_fill() {
+    const LONG: f64 = 40.0;
+    let profile = |first: f64| line_arc_line(0.0, first, (20.0, 0.6), 28.0 - first);
+    let line = |to: Vec3| (vec![segment(Vec3::new(LONG, 0.0, 0.0), to)], to);
+    for (name, first, other) in [
+        ("a line", 12.0, line(Vec3::new(LONG, 38.0, 5.0))),
+        ("a jump beside a corner", 1.4, line(Vec3::new(LONG, 38.0, 5.0))),
+        ("a jump farther from it", 4.0, line(Vec3::new(LONG, 38.0, 5.0))),
+        (
+            "the profile moved by a twentieth",
+            12.0,
+            line_arc_line(LONG, 14.0, (20.0, 0.6), 14.0),
+        ),
+        (
+            "the profile moved by a tenth",
+            12.0,
+            line_arc_line(LONG, 16.0, (20.0, 0.6), 12.0),
+        ),
+    ] {
+        let fill = between_sides(profile(first), other, LONG);
+        let steepest = steepest_inside(&fill.surface);
+        assert!(
+            steepest < 0.15 / 20.0,
+            "{name}: the curvature changes by {steepest}, the side's by {}",
+            1.0 / 20.0
+        );
+        // and the side itself is met
+        assert!(fill.deviation < near(LONG), "{name}: {} off its sides", fill.deviation);
+    }
+}
+
+/// The setup of a fill.
+fn setup<'a>(source: &'a MeowSource, loops: &'a [Vec<FillEdge>]) -> Setup<'a> {
+    Setup::new(source, loops).expect("a domain")
+}
+
+#[test]
+fn the_jumps_of_a_side_are_those_of_its_derivatives_by_its_share() {
+    // the profile and, farther along, the same one: 12 + 12 + 16 long, the arc of radius 20
+    let profile = |x: f64| line_arc_line(x, 12.0, (20.0, 0.6), 16.0);
+    let (one, two) = (profile(0.0), profile(40.0));
+    let mut edges: Vec<(MeowEdge, bool)> = one.0.into_iter().map(|edge| (edge, true)).collect();
+    edges.push((segment(one.1, two.1), true));
+    edges.extend(two.0.into_iter().rev().map(|edge| (edge, false)));
+    edges.push((segment(Vec3::ZERO, Vec3::X * 40.0), false));
+    let (source, chain) = in_position(edges);
+    let loops = [chain];
+    let jumps = setup(&source, &loops).side_jumps();
+    assert_eq!(jumps.len(), 4, "two on each of the two sides: {jumps:?}");
+    for jump in &jumps {
+        let (at, from_first) = (jump.at, (jump.at - 0.3).abs() < 1e-6 || (jump.at - 0.4).abs() < 1e-6);
+        assert!(
+            from_first || (at - 0.6).abs() < 1e-6 || (at - 0.7).abs() < 1e-6,
+            "at {at}"
+        );
+        assert!(jump.by[0].length() < 1e-6, "no corner");
+        assert!(
+            (jump.by[1].length() - 40.0 * 40.0 / 20.0).abs() < 1e-3,
+            "{:?}",
+            jump.by[1]
+        );
+        // the opposite side has the same one
+        assert!(jumps.iter().any(|other| {
+            other.side == (jump.side + 2) % 4
+                && (other.at - at).abs() < 1e-9
+                && (other.by[1] - jump.by[1]).length() < 1e-6
+        }));
+    }
+}
+
+/// A circle of radius 6.6 in two pieces and, 14 above it, so that a band is laid between them, a rim: a circle of radius
+/// 14 in two pieces, or its longer arc and the chord of that, which turns sharply at both ends.
+fn ring(with_corners: bool) -> (MeowSource, Vec<Vec<FillEdge>>) {
+    const HALF: f64 = 0.85;
+    let circle = |radius: f64, z: f64, (t0, t1): (f64, f64)| {
+        let frame = Frame::new(Vec3::Z * z, Vec3::Z, Vec3::X).expect("a frame");
+        edge(Curve::Circle(Circle::new(frame, radius)), t0, t1)
+    };
+    let long = circle(14.0, 14.0, (HALF, TAU - HALF));
+    let short = if with_corners {
+        segment(long.curve.eval(long.t1), long.curve.eval(long.t0))
+    } else {
+        circle(14.0, 14.0, (TAU - HALF, TAU + HALF))
+    };
+    let below = [(0.7, TAU - 0.7), (TAU - 0.7, TAU + 0.7)].map(|range| circle(6.6, 0.0, range));
+    let held = |edge: usize, forward: bool| FillEdge {
+        edge,
+        forward,
+        continuity: Continuity::G0,
+        joins: true,
+        joint_tolerance: LINEAR_RESOLUTION,
+    };
+    let [first, second] = below;
+    let edges = vec![first, second, long, short];
+    let loops = vec![vec![held(0, true), held(1, true)], vec![held(3, false), held(2, false)]];
+    (MeowSource { edges }, loops)
+}
+
+#[test]
+fn a_corner_only_one_rim_has_fades_across_the_band() {
+    // the largest turn of the normal within a hundredth of the way round, half way between the rims
+    let turn = |with_corners: bool| {
+        let (source, loops) = ring(with_corners);
+        let fill = meow_fill(&source, &loops, &Guides::NONE).expect("a band");
+        let range = fill.surface.knot_range();
+        let normal = |i: usize| {
+            let u = range.min.x + (range.max.x - range.min.x) * (i % 300) as f64 / 300.0;
+            let d = fill.surface.derivatives(u, 0.5 * (range.min.y + range.max.y), 1);
+            d.at(1, 0).cross(d.at(0, 1)).normalize()
+        };
+        (0..300).map(|i| normal(i).angle_to(normal(i + 3))).fold(0.0, f64::max)
+    };
+    let (round, cornered) = (turn(false), turn(true));
+    assert!(
+        cornered < 4.0 * round,
+        "the normal turns by {cornered}, between two circles by {round}"
+    );
+}
+
+#[test]
+fn rims_without_corners_have_no_jumps() {
+    let (source, loops) = ring(false);
+    let setup = setup(&source, &loops);
+    let jumps = setup.side_jumps();
+    assert_eq!(
+        jumps.len(),
+        4,
+        "a vertex between two pieces of a circle, twice on each rim"
+    );
+    assert!(LoneJumps::of(&jumps, true, setup.tol).is_empty(), "{jumps:?}");
+    let (source, loops) = ring(true);
+    let cornered = Setup::new(&source, &loops).expect("a band");
+    let sharp = cornered
+        .side_jumps()
+        .iter()
+        .filter(|jump| jump.by[0].length() > 10.0)
+        .count();
+    assert_eq!(sharp, 2, "the two ends of the chord");
+}
