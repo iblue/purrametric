@@ -44,8 +44,8 @@ readonly RESERVE_GB=12
 # How often the job looks whether that memory is free, in seconds.
 readonly MEMORY_POLL=5
 
-# The compilers side by side: the largest crates take 1 to 2.7 GiB each, and five of them stay within the memory of a
-# job where eight do not.
+# The compilers side by side: the large crates take 1 to 2.7 GiB each, and five of them stay within the memory of a job
+# where eight do not. A crate that takes more is built alone (`tools/build_kernel_tests.sh`).
 readonly COMPILERS=5
 
 own_limits=

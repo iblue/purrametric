@@ -26,6 +26,7 @@ doc/writing-docs.md     how the code is documented (English)
 doc/ui                  documentation of the UI (English), e.g. the Command Toolbar and the rules for the icons
 tools/walkthroughs      builds the documentation of the kernel from code, catalogs and recordings
 tools/float_comparisons.py counts the messages of the lint float_comparison per crate
+tools/build_kernel_tests.sh builds the kernel's tests and runs none, the largest crate before all others
 tools/kernel_tests.sh   runs the kernel's tests and the examples of its doc comments side by side
 tools/heavy.sh          runs a heavy command (a large build, all tests) once it is its turn on the machine; its tests: cd tools && python3 -m unittest test_heavy
 tools/gate.sh           the gate: every check a change passes before it goes to main
@@ -137,7 +138,7 @@ Every check a change passes before it goes to main runs with one command, from a
 tools/gate.sh
 ```
 
-First it compiles, one step after the other so that one build at a time holds memory: `cargo fmt`, `cargo clippy`, the kernel's own lints over the native and the WebAssembly target, and the kernel's tests; beside that run the checks of the app (`npm run check`). Then `tools/kernel_tests.sh` and `npm run e2e` run side by side. The end-to-end tests use the debug server that the build of the tests made (`PM_SERVER_PROGRAM`), so the kernel is not built again for them. Every step has a memory limit of its own, 8 GiB for one that compiles and 6 GiB for any other. The gate prints a line when a step ends, then the summary of every step that passed and the whole output of every step that failed, and fails if one failed.
+First it compiles, one step after the other so that one build at a time holds memory: `cargo fmt`, `cargo clippy`, the kernel's own lints over the native and the WebAssembly target, and the kernel's tests (`tools/build_kernel_tests.sh`, which builds those of the largest crate before all others, because they take most of the memory of a job by themselves); beside that run the checks of the app (`npm run check`). Then `tools/kernel_tests.sh` and `npm run e2e` run side by side. The end-to-end tests use the debug server that the build of the tests made (`PM_SERVER_PROGRAM`), so the kernel is not built again for them. Every step has a memory limit of its own, 8 GiB for one that compiles and 6 GiB for any other. The gate prints a line when a step ends, then the summary of every step that passed and the whole output of every step that failed, and fails if one failed.
 
 ### One heavy job at a time
 

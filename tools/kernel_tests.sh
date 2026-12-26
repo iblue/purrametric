@@ -3,8 +3,9 @@
 # comments (`cargo test --workspace --doc`), side by side after one build.
 #
 # The first step builds the tests and the libraries in the profile of the tests, with the features of the whole
-# workspace. Both runs then build nothing: nextest runs the built tests on every thread, and the doc tests compile and
-# run the examples of one crate after the other against the built libraries, on about one thread, beside the tests.
+# workspace (`tools/build_kernel_tests.sh`). Both runs then build nothing: nextest runs the built tests on every thread,
+# and the doc tests compile and run the examples of one crate after the other against the built libraries, on about one
+# thread, beside the tests.
 # A build of the kernel's crates holds cargo's lock of the build directory; running tests holds none, so the two calls
 # do not wait for each other.
 #
@@ -30,9 +31,9 @@ if [[ -z ${PURRAMETRIC_HEAVY_JOB:-} ]]; then
   exec "$tools/heavy.sh" "$tools/kernel_tests.sh"
 fi
 
-cd "$tools/../kernel"
+"$tools/build_kernel_tests.sh"
 
-cargo nextest run --workspace --no-run
+cd "$tools/../kernel"
 
 doc_output=$(mktemp)
 cargo test --workspace --doc >"$doc_output" 2>&1 &

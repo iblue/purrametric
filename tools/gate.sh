@@ -5,10 +5,10 @@
 #
 # First the steps that compile the kernel, one after the other, so that one build at a time holds memory: the formatting
 # (`fmt`), clippy (`clippy`), the kernel's own lints over the native and over the WebAssembly target (`dylint`,
-# `dylint-wasm`), and the tests with the libraries in the profile of the tests (`build`), the build of
-# `tools/kernel_tests.sh`. It also makes the debug server the end-to-end tests talk to, since that crate has an
-# integration test: they run this one (`PM_SERVER_PROGRAM`), so the kernel is not built again in another profile. Beside
-# these steps run the checks of the app (`app-check`: types, lint, formatting and unit tests).
+# `dylint-wasm`), and the tests with the libraries in the profile of the tests (`build`, `tools/build_kernel_tests.sh`),
+# the build of `tools/kernel_tests.sh`. It also makes the debug server the end-to-end tests talk to, since that crate
+# has an integration test: they run this one (`PM_SERVER_PROGRAM`), so the kernel is not built again in another profile.
+# Beside these steps run the checks of the app (`app-check`: types, lint, formatting and unit tests).
 #
 # Then, unless the build failed, the kernel's tests with the examples of its doc comments (`kernel-tests`) and the
 # end-to-end tests of the app (`e2e`) side by side. Both find their build done.
@@ -116,7 +116,7 @@ start_next_compile() {
     clippy) "${compile[@]}" cargo clippy --workspace --all-targets -- -D warnings ;;
     dylint) "${compile[@]}" cargo dylint --all -- --all-targets ;;
     dylint-wasm) "${compile[@]}" cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown ;;
-    build) "${compile[@]}" cargo nextest run --workspace --no-run ;;
+    build) "${compile[@]}" "$root/tools/build_kernel_tests.sh" ;;
   esac
 }
 
