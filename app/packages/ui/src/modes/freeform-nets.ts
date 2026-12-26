@@ -7,7 +7,8 @@
 //
 // A drag is one stroke: every step of it changes the draft, from what it was at the press, by the whole way of the
 // pointer, and the kernel builds the net. Once the drag ended and the kernel answered, the layer it reported takes the
-// place of the stroke. Where the kernel cannot build the net, e.g. because it folds, the stroke is taken back.
+// place of the stroke. Where the kernel cannot build the net, e.g. because it folds, the stroke is taken back. While B is
+// held the view shows the faces as they were before the feature.
 import type { ErrorView, Revived } from '@purrametric/protocol';
 import type { AppState, Spec } from '@purrametric/store';
 import type { OverlayContext, ScreenPoint, Vec3 } from '@purrametric/viewer/api';
@@ -36,6 +37,7 @@ import { formatRoundedEntry, translate } from '../i18n/i18n';
 import { roundStep } from '../round-step';
 import { type PointerInput, PRIMARY_BUTTON } from './controller';
 import { FINE_SHARE, type FinePointer, followFine } from './fine-drag';
+import { looksBack } from './look-back';
 import {
   boxed,
   faceIndex,
@@ -569,11 +571,20 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
     },
     wheel: () => false,
     keyDown({ key }) {
+      if (current() !== null && looksBack(key)) {
+        app.actions.setCompared(true);
+        return true;
+      }
       const given = current() !== null && tools().picked !== null && key === ESCAPE_KEY;
       if (given) {
         pick(null);
       }
       return given;
+    },
+    keyUp({ key }) {
+      if (looksBack(key)) {
+        app.actions.setCompared(false);
+      }
     },
     paint(overlay: OverlayContext) {
       const { picked, net, needles, frame } = tools();

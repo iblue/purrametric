@@ -1360,7 +1360,7 @@ export const en = {
   'freeform.nameMove': 'Named move',
   'freeform.nameMoveTip': 'A move of the picked control points with values of its own on this page',
   'freeform.compare': 'Compare',
-  'freeform.compareTip': 'Hold to see the faces as they were before this feature',
+  'freeform.compareTip': 'Hold to see the faces as they were before this feature, or hold B in the view',
   'freeform.removeShaping': 'Remove shaping',
   'freeform.removeShapingTip': 'Take out everything shaped by hand and keep the net and the edges',
   'freeform.showNet': 'Show net',

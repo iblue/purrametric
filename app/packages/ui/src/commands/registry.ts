@@ -1098,7 +1098,7 @@ const EVALUATE_COMMANDS: readonly Command[] = [
   evaluateCommand('section', 'section', 'command.section', 'tip.section'),
   evaluateCommand('zebra', 'zebra', 'command.zebra', 'tip.zebra', key('z')),
   evaluateCommand('contours', 'contours', 'command.contours', 'tip.contours', key('h')),
-  evaluateCommand('sides', 'sides', 'command.sides', 'tip.sides', key('b')),
+  evaluateCommand('sides', 'sides', 'command.sides', 'tip.sides', key('i')),
   evaluateCommand('draftAnalysis', 'draftAnalysis', 'command.draftAnalysis', 'tip.draftAnalysis'),
   evaluateCommand('curvature', 'curvature', 'command.curvature', 'tip.curvature'),
   evaluateCommand('comb', 'comb', 'command.comb', 'tip.comb'),

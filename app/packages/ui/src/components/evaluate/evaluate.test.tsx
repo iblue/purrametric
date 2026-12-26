@@ -128,9 +128,9 @@ describe('the keys of the displays', () => {
     await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'zebra' }));
     press('h');
     await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'contours' }));
-    press('b');
+    press('i');
     await waitFor(() => expect(viewer.analysis).toEqual({ kind: 'sides' }));
-    press('b');
+    press('i');
     await waitFor(() => expect(viewer.analysis).toBeNull());
   });
 });

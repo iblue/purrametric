@@ -4,11 +4,12 @@ import { settle } from '@purrametric/kernel-client/testing';
 import { describe, expect, it } from 'vitest';
 
 import type { PointerInput } from '../controller';
+import { LOOK_BACK_KEY } from '../look-back';
 import { HANDLE_LENGTH_PX } from '../manipulator';
 import { DEFAULT_HANDLE_SETTINGS } from './handle-settings';
 import { defaultValues } from './tool';
 import { toolById } from './tool-registry';
-import { LOOK_BACK_KEY, pickKindsOf, subdController } from './subd-controller';
+import { pickKindsOf, subdController } from './subd-controller';
 import { edge, face, openCage, type OpenCage, vertex } from './subd.fixture';
 
 /** A press of the primary button at a position, with the modifiers off. */

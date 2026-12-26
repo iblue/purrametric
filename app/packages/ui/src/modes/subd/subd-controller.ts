@@ -16,6 +16,7 @@ import {
   type PointerInput,
   PRIMARY_BUTTON,
 } from '../controller';
+import { looksBack } from '../look-back';
 import { CageFeed, PICK_KINDS } from './cage-feed';
 import { followInfluence } from './influence';
 import { createManipulator, showsHandle } from './manipulator-controller';
@@ -29,14 +30,6 @@ export const BOX_STROKE = 'rgba(59, 130, 246, 0.9)';
 
 /** The width of the outline of the rectangle of a box selection, in CSS pixels. */
 export const BOX_LINE_WIDTH = 1;
-
-/** The key that shows the shape before the last change while it is held: B, for before. */
-export const LOOK_BACK_KEY = 'b';
-
-/** Whether a key is that of `LOOK_BACK_KEY`, whatever Shift makes of it. */
-function looksBack(key: string): boolean {
-  return key.toLowerCase() === LOOK_BACK_KEY;
-}
 
 /** The kinds of elements a click finds for the kinds that are on, nearest in the order vertices, edges, faces. */
 export function pickKindsOf(kinds: SubdKinds): readonly CagePickKind[] {

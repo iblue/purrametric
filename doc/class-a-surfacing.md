@@ -103,6 +103,24 @@ Tension and fullness leave G1 to G3 exact: both move the rows within what the co
 | target of a shared Edge | refused |
 | the target lies on the same Face | refused |
 
+## Handles
+
+The net and the cage of a SubD are worked on alike. What is seen is dragged itself; the page is for numbers.
+
+| Gesture | On a Freeform net | On a SubD cage |
+|---|---|---|
+| drag a point | along the normal of the Face there | along the mean normal of what is dragged |
+| click a line, or an Edge | picks the row | picks the Edge |
+| draw a box | from beside the net | from beside the cage |
+| drag an arrow or a square | along the axes the page chooses | the same |
+| drag a diamond (a bound point) | sets the tension or the fullness of its Edge | |
+| hold Shift | ten times finer, without a jump | the same |
+| type a number after a drag | makes the drag exactly that long | the same |
+| falloff, softness | how many rows follow | how many rings, or what length, follow |
+| hold `B` | the Faces before this feature | the cage before the last change |
+| `Ctrl+Z`, `Ctrl+Y` | one stroke, while the page is open | one edit |
+| Escape | lets the picked points go, then leaves | the same |
+
 ## Patches
 
 A fill of four sides with a **chosen net** (degree and spans, at least 1 each) is the light patch of class A work: its rows meet the conditions of its sides as far as the net allows, its other control points lie nearest to the fill without a chosen net (which is the fairest), and what it misses is reported. It is a choice of meowNURBS ([meownurbs.md](meownurbs.md)) and not a feature of its own: the boundary, its conditions and its names are the same.

@@ -20,6 +20,8 @@ export interface HandlesController {
   wheel(input: WheelInput): boolean;
   /** Handles a key; returns whether it did. Left out by handles that take none. */
   keyDown?(input: KeyInput): boolean;
+  /** A key that some handles of the page handled was released; left out by handles that hold none. */
+  keyUp?(input: KeyInput): void;
   paint(overlay: OverlayContext): void;
   /** Whether a handle of the kind is being dragged. */
   dragging(): boolean;
@@ -73,6 +75,11 @@ export function combinedHandles(controllers: readonly HandlesController[]): Hand
     },
     wheel: (input) => controllers.some((controller) => controller.wheel(input)),
     keyDown: (input) => controllers.some((controller) => controller.keyDown?.(input) ?? false),
+    keyUp(input) {
+      for (const controller of controllers) {
+        controller.keyUp?.(input);
+      }
+    },
     paint(overlay) {
       for (const controller of controllers) {
         controller.paint(overlay);

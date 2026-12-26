@@ -1390,7 +1390,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.nameMove': 'Benannte Bewegung',
   'freeform.nameMoveTip': 'Eine Bewegung der gewählten Kontrollpunkte mit eigenen Werten auf dieser Seite',
   'freeform.compare': 'Vergleichen',
-  'freeform.compareTip': 'Gedrückt halten, um die Flächen wie vor diesem Feature zu sehen',
+  'freeform.compareTip': 'Gedrückt halten, um die Flächen wie vor diesem Feature zu sehen, oder B in der Ansicht',
   'freeform.removeShaping': 'Formung entfernen',
   'freeform.removeShapingTip': 'Alles von Hand Geformte herausnehmen; das Netz und die Kanten bleiben',
   'freeform.showNet': 'Netz zeigen',

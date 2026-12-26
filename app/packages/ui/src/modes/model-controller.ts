@@ -181,6 +181,7 @@ export function featureController(dependencies: ControllerDependencies): ModeCon
     },
     wheel: (input) => marks.wheel(input),
     keyDown: (input) => marks.keyDown?.(input) ?? false,
+    keyUp: (input) => marks.keyUp?.(input),
     paint: (overlay) => marks.paint(overlay),
     dispose() {
       marks.dispose();

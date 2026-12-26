@@ -15,6 +15,7 @@ import {
 import { edgeView, NET, nodeAt, REPORT } from '../features/freeform.fixture';
 import { draggedPage, pointerAt } from './dragged-page.fixture';
 import { freeformNetsController } from './freeform-nets';
+import { LOOK_BACK_KEY } from './look-back';
 
 /** The feature of the page as the kernel reports it, for the errors it fails with. */
 const FEATURE: Omit<Revived<FeatureView>, 'status'> = {
@@ -129,6 +130,22 @@ describe('picking', () => {
     expect(page.handles.keyDown?.(escape)).toBe(true);
     expect(page.picked()).toEqual([]);
     expect(page.handles.keyDown?.(escape)).toBe(false);
+    page.handles.dispose();
+  });
+
+  it('shows the faces before while the key that looks back is held, and the preview again after', () => {
+    const page = open();
+    const compared = () => {
+      const { mode } = page.app.store.getState();
+      return mode.kind === 'editFeature' && mode.draft.compared === true;
+    };
+    const held = { key: LOOK_BACK_KEY };
+    expect(page.handles.keyDown?.(held)).toBe(true);
+    expect(compared()).toBe(true);
+    page.handles.keyUp?.({ key: 'Escape' });
+    expect(compared()).toBe(true);
+    page.handles.keyUp?.(held);
+    expect(compared()).toBe(false);
     page.handles.dispose();
   });
 
