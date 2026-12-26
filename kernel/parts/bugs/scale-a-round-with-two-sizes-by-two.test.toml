@@ -1,0 +1,12 @@
+description = "A box of 61 by 56.5 by 25.5 with a round along one upright Edge that grows from 6 to 6.0006, scaled by two: a round whose size changes scales with its law of sizes. It takes (1 − π/4) times the integral of r² over the Edge, which leaves 701509.8065 after the scaling."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 701509.8065025107
+area = 51217.50270860692
+centroid = [-0.13103557231091428, -0.12092470761196651, 25.50000229168141]
