@@ -3139,6 +3139,11 @@ struct SheetReach {
     search: f64,
     /// Total reach including clearance along the Edge.
     reach: f64,
+    /// How far beyond the end, in the parameter of the Edge, the mitre with the blend of another chain begins
+    /// ([`crossing_beyond`]). Zero where none begins there.
+    mitre: f64,
+    /// How much farther than what it has to reach the sheet goes: the width of the widest strip at the Vertex.
+    clearance: f64,
 }
 
 /// How far the sheet of an edge reaches beyond an end of its chain, and which edges at the vertex cap nothing there
@@ -3628,11 +3633,13 @@ impl InheritedCorner {
 mod advance;
 mod end_surface;
 mod envelope;
+mod mitre_reach;
 mod terminal;
 mod wall_ahead;
 use advance::{Advanced, CornerInputs, FlatEnd};
 use end_surface::EndSurface;
 use envelope::{Envelope, Ridge, Supports};
+use mitre_reach::{MitredEnd, crossing_beyond};
 
 /// The face as a support of the ball of a corner, with a place near its touch and the bounds the surface puts on the
 /// feet near that place: the centre lies at the radius from the vertex, whose foot on the face lies near the vertex,
@@ -5342,16 +5349,16 @@ enum Attempt {
     NotchBeside(Vec<EdgeId>),
 }
 
-/// The longest way a contact curve can run on the supports of the piece `piece` from the vertex `v`, to where it has
-/// left them for good: from `v` to the farthest corner of the boxes of the edges of its supports, and one width beyond,
-/// so that the cut across the band lies inside the sheet. An estimate for a curved contact curve, as the reach itself.
+/// The longest way a contact curve can run on the supports `supports` of a blend from the vertex `v`, to where it has
+/// left them for good: from `v` to the farthest corner of the boxes of the edges of the supports, and one `width` of the
+/// strip beyond, so that the cut across the band lies inside the sheet. An estimate for a curved contact curve, as the
+/// reach itself.
 ///
 /// # Cost
 /// O(edges of the two supports).
-fn support_span(world: &World, piece: &TracedPiece, v: VertexId) -> f64 {
+fn support_span(world: &World, supports: [FaceId; 2], width: f64, v: VertexId) -> f64 {
     let origin = world.vertex(v).point();
-    let far = piece
-        .supports
+    let far = supports
         .iter()
         .flat_map(|&support| world.face(support).edges())
         .flat_map(|e| {
@@ -5362,7 +5369,7 @@ fn support_span(world: &World, piece: &TracedPiece, v: VertexId) -> f64 {
         far,
         0.0,
         "distances to corners of boxes, the largest of which bounds the way; a tie changes nothing",
-    ) + piece.width
+    ) + width
 }
 
 /// Independent constructions on the selected Edges. The index of
@@ -5677,6 +5684,7 @@ fn trace_guided(
     // Pair runs that end here and whose supports account for every incident Face. A Face between
     // them needs its own cut. Count the participating Faces through incidence, independently of valence.
     let mut mitre_ends: MitreEnds = BTreeMap::new();
+    let mut mitred: Vec<[(usize, usize); 2]> = Vec::new();
     for (i, &(c, edge)) in edges.iter().enumerate() {
         for (k, &end) in ends[i].iter().enumerate() {
             let PieceEnd::Open(v) = end else {
@@ -5691,7 +5699,7 @@ fn trace_guided(
             let other = neighbours.next();
             if let (Some(other), None) = (other, neighbours.next())
                 && let Some(j) = edges.iter().position(|&(_, x)| x == other)
-                && ends[j].iter().any(|e| matches!(e, PieceEnd::Open(w) if *w == v))
+                && let Some(l) = ends[j].iter().position(|e| matches!(e, PieceEnd::Open(w) if *w == v))
                 && chains[edges[j].0].convex == chains[c].convex
                 && world
                     .vertex(v)
@@ -5702,6 +5710,9 @@ fn trace_guided(
                 && walks_to_contacts(&chains[edges[j].0].section_along(other))
             {
                 mitre_ends.insert((edge, v), other);
+                if i < j {
+                    mitred.push([(i, k), (j, l)]);
+                }
             }
             let alone = other.is_none();
             if let Some(cap) = alone
@@ -5718,23 +5729,25 @@ fn trace_guided(
     for (i, &(_, edge)) in edges.iter().enumerate() {
         widths.push(end_widths(world, edge, &blends[i])?);
     }
-    let mut traced: Vec<TracedPiece> = Vec::with_capacity(edges.len());
-    for (i, &(c, edge)) in edges.iter().enumerate() {
-        // The extension beyond a vertex where several chains end (a mitre) is measured by the widest strip of the
-        // blends there: the strip of the other blend is what the sheet meets beyond the vertex.
-        let mut extensions = [SheetReach::default(); 2];
-        for (k, extension) in extensions.iter_mut().enumerate() {
+    // The extension beyond a vertex where several chains end (a mitre) is measured by the widest strip of the blends
+    // there: the strip of the other blend is what the sheet meets beyond the vertex.
+    let widest_at = |i: usize, k: usize, v: VertexId| {
+        largest_exact(
+            (0..edges.len())
+                .flat_map(|j| [(j, 0), (j, 1)])
+                .filter(|&(j, l)| matches!(ends[j][l], PieceEnd::Open(w) if w == v))
+                .map(|(j, l)| widths[j][l]),
+            widths[i][k],
+            "widths of strips, the widest of which measures the extension; a tie changes nothing",
+        )
+    };
+    let mut extensions = vec![[SheetReach::default(); 2]; edges.len()];
+    for (i, &(_, edge)) in edges.iter().enumerate() {
+        for (k, extension) in extensions[i].iter_mut().enumerate() {
             let PieceEnd::Open(v) = ends[i][k] else {
                 continue;
             };
-            let widest = largest_exact(
-                (0..edges.len())
-                    .flat_map(|j| [(j, 0), (j, 1)])
-                    .filter(|&(j, l)| matches!(ends[j][l], PieceEnd::Open(w) if w == v))
-                    .map(|(j, l)| widths[j][l]),
-                widths[i][k],
-                "widths of strips, the widest of which measures the extension; a tie changes nothing",
-            );
+            let widest = widest_at(i, k, v);
             // A next edge almost tangent to the chain caps nothing; the segments decide that end as any other.
             let at_end = cap_reach(world, edge, k, &blends[i], widest)?;
             let (mut need, mut reach) = (at_end.need, at_end.reach);
@@ -5750,10 +5763,65 @@ fn trace_guided(
                 [need, search, reach] = [need, search, reach]
                     .map(|distance| larger_exact(distance, length, "lengths beyond the end; a tie changes nothing"));
             }
-            *extension = SheetReach { need, search, reach };
+            *extension = SheetReach {
+                need,
+                search,
+                reach,
+                mitre: 0.0,
+                clearance: widest,
+            };
             builder.tangent.extend(at_end.tangent.into_iter().map(|x| (edge, k, x)));
             builder.reaches.insert((edge, k), reach);
         }
+    }
+    // Where two blends meet in a mitre that begins beyond their vertex, both sheets go on past that place.
+    for pair in mitred {
+        let [(i, k), (j, l)] = pair;
+        let PieceEnd::Open(v) = ends[i][k] else {
+            unreachable!("only open ends meet in a mitre")
+        };
+        let width = extensions[i][k].clearance;
+        let at = pair.map(|(i, k)| MitredEnd {
+            edge: world.edge(edges[i].1),
+            end: k,
+            blend: &blends[i],
+            width,
+        });
+        let first = larger_exact(
+            extensions[i][k].reach,
+            extensions[j][l].reach,
+            "lengths beyond the end; a tie changes nothing",
+        );
+        let longest = || {
+            larger_exact(
+                support_span(world, blends[i].supports, width, v),
+                support_span(world, blends[j].supports, width, v),
+                "lengths beyond the end; a tie changes nothing",
+            )
+        };
+        let Some(places) = crossing_beyond(at, first, longest) else {
+            continue;
+        };
+        for ((i, k), place) in pair.into_iter().zip(places) {
+            let (id, extension) = (edges[i].1, &mut extensions[i][k]);
+            let edge = world.edge(id);
+            let (t, beyond) = if k == 0 {
+                (edge.t0(), edge.t0() - place)
+            } else {
+                (edge.t1(), edge.t1() + place)
+            };
+            let way = edge.curve().eval(t).dist(edge.curve().eval(beyond));
+            extension.mitre = place;
+            extension.reach = larger_exact(
+                extension.reach,
+                way + width,
+                "lengths beyond the end; a tie changes nothing",
+            );
+            builder.reaches.insert((id, k), extension.reach);
+        }
+    }
+    let mut traced: Vec<TracedPiece> = Vec::with_capacity(edges.len());
+    for (i, &(c, edge)) in edges.iter().enumerate() {
         // The piece ends at a cross section inside its edge at a corner, and where a contact curve meets the edge while
         // the supports still open, at the cross section through the vertex there.
         let mut cut = [0, 1].map(|k| corner_at.get(&(i, k)).copied());
@@ -5773,7 +5841,7 @@ fn trace_guided(
             }
         }
         let mut piece = Trace::span(Span::BlendPiece, Module::Operations, || {
-            builder.piece(edge, c, &blends[i], ends[i], widths[i], extensions, cut)
+            builder.piece(edge, c, &blends[i], ends[i], widths[i], extensions[i], cut)
         })?;
         for (k, end) in ends[i].into_iter().enumerate() {
             if let PieceEnd::Open(v) = end {
@@ -5935,7 +6003,7 @@ fn trace_guided(
                             // the search for a cap stands. This comes only after the end face, whose plane is the nearer
                             // end.
                             Ok(None) | Err(BlendError::NoCap(_)) => {
-                                let span = support_span(world, &traced[i], v);
+                                let span = support_span(world, traced[i].supports, traced[i].width, v);
                                 let no_farther = refused.is_some()
                                     || tangent
                                     || builder.bounded.contains_key(&(edge, k))
@@ -10595,15 +10663,31 @@ impl<'w> Builder<'w> {
                 let (t, sign) = if k == 0 { (t0, -1.0) } else { (t1, 1.0) };
                 // Scale the search on the contacts. Clearance past their ends is measured on the
                 // Edge: the chord of a returning contact can be arbitrarily short there.
-                let SheetReach { need, search, reach } = extensions[k];
+                let SheetReach {
+                    need,
+                    search,
+                    reach,
+                    mitre,
+                    clearance,
+                } = extensions[k];
                 let along = contact_reach(&blend.blended, e.curve(), t, sign, search);
-                let mut reach = along + e.curve().parameter_reach(t, reach - search);
+                let mut reach = larger_exact(
+                    along + e.curve().parameter_reach(t, reach - search),
+                    mitre + e.curve().parameter_reach(t, clearance),
+                    "reaches in the parameter, the larger of which the sheet needs; a tie changes nothing",
+                );
                 if let Some(period) = e.curve().period() {
                     let apart = e.curve().parameter_reach(t, MIN_FEATURE_FACTOR * LINEAR_RESOLUTION);
                     let share = (rest_of_period(occupied.lo(), occupied.hi(), period) - apart) / open as f64;
                     // Within the parameter resolution of its share the end reaches its farthest cap: the range ends
                     // at the share.
-                    match compare_parameters(contact_reach(&blend.blended, e.curve(), t, sign, need), share) {
+                    let needed = larger_exact(
+                        contact_reach(&blend.blended, e.curve(), t, sign, need),
+                        mitre,
+                        "places in the parameter that the sheet has to reach, the farther of which counts; a tie \
+                         changes nothing",
+                    );
+                    match compare_parameters(needed, share) {
                         Comparison::Less | Comparison::Within => {}
                         // Whether the contact curves are ended within the share is decided with the segments, as where
                         // the surface ends before the reach: the blend may close around ([`Builder::closed_around`]).
