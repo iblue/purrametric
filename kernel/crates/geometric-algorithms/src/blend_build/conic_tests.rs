@@ -7,11 +7,13 @@ use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 use std::sync::Arc;
 
 use pm_geometry::test_support::blend_fixtures::{inclined_cylinder, oblique_rim, seeds};
-use pm_geometry::test_support::plane;
+use pm_geometry::test_support::{motion, plane, reflection};
 use pm_geometry::*;
-use pm_numerics::{Box2, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
 
 use crate::prelude::*;
+use crate::surface_test_support::on_both;
+use crate::{BranchEnds, Hints, SearchRegion};
 
 /// How close two closed forms of the same point come: rounding.
 const CLOSED_FORM: f64 = 1e-9;
@@ -64,6 +66,27 @@ fn rim_of_a_cylinder() -> (Surface, Surface, Curve) {
         5.0,
     ));
     (mantle, top, rim)
+}
+
+/// The procedural blend of `section` around the oblique rim, with the centre on the negative side of both supports.
+fn around_the_oblique_rim(section: Arc<BlendSection>) -> BlendSurface {
+    let (mantle, cut, rim) = oblique_rim();
+    let start = BlendStart::Edge(seeds(&mantle, &cut, &rim, 0.0));
+    BlendSurface::new(
+        BlendSupport::Surface(mantle, NormalSide::Negative),
+        BlendSupport::Surface(cut, NormalSide::Negative),
+        section,
+        rim,
+        0.0,
+        2.0 * PI,
+        start,
+    )
+    .expect("a cross section everywhere")
+}
+
+/// The chamfer that reaches as far over both supports as `length` from the edge.
+fn chord(length: f64) -> Arc<BlendSection> {
+    Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([length; 2])))
 }
 
 /// The point of the blend at (u, v).
@@ -255,20 +278,10 @@ fn the_procedural_conic_about_the_rim_of_a_cylinder_is_its_sweep() {
 
 #[test]
 fn a_conic_on_an_edge_without_symmetry_touches_its_supports_with_its_shoulder_at_rho() {
-    let (mantle, cut, rim) = oblique_rim();
-    let start = BlendStart::Edge(seeds(&mantle, &cut, &rim, 0.0));
-    let supports = [mantle.clone(), cut.clone()];
+    let (mantle, cut, _) = oblique_rim();
+    let supports = [mantle, cut];
     for rho in RHOS {
-        let surface = BlendSurface::new(
-            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
-            BlendSupport::Surface(cut.clone(), NormalSide::Negative),
-            conic(1.5, rho),
-            rim.clone(),
-            0.0,
-            2.0 * PI,
-            start,
-        )
-        .expect("the conic of a ball that fits");
+        let surface = around_the_oblique_rim(conic(1.5, rho));
         assert!(surface.is_closed() && !surface.is_chord());
         for k in 0..12 {
             let u = 2.0 * PI * k as f64 / 12.0;
@@ -317,19 +330,8 @@ fn a_conic_on_an_edge_without_symmetry_touches_its_supports_with_its_shoulder_at
 
 #[test]
 fn boxes_cones_and_the_nearest_point_hold_for_a_conic() {
-    let (mantle, cut, rim) = oblique_rim();
-    let start = BlendStart::Edge(seeds(&mantle, &cut, &rim, 0.0));
     for rho in RHOS {
-        let surface = BlendSurface::new(
-            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
-            BlendSupport::Surface(cut.clone(), NormalSide::Negative),
-            conic(1.5, rho),
-            rim.clone(),
-            0.0,
-            2.0 * PI,
-            start,
-        )
-        .expect("the conic of a ball that fits");
+        let surface = around_the_oblique_rim(conic(1.5, rho));
         let (lo, hi) = surface.profile().place_range().expect("a range");
         let region = Box2::new(Vec2::new(0.3, lo), Vec2::new(FRAC_PI_2 + 0.3, hi));
         let (bounds, cone, spans) = (
@@ -384,6 +386,73 @@ fn boxes_cones_and_the_nearest_point_hold_for_a_conic() {
                 (u - 2.0).abs() < 1e-7,
                 "{rho}: the section through the point at {v}: {u}"
             );
+        }
+    }
+}
+
+#[test]
+fn the_cross_section_of_a_chord_and_of_a_conic_is_a_line_of_the_surface_with_the_place_as_its_parameter() {
+    for section in [chord(1.0), conic(1.5, 0.2), conic(1.5, 0.5), conic(1.5, 0.9)] {
+        let blend = around_the_oblique_rim(section);
+        let (lo, hi) = blend.profile().place_range().expect("a range");
+        for surface in [
+            Surface::Blend(Arc::new(blend.clone())),
+            blend.transformed(&motion()),
+            blend.transformed(&reflection()),
+        ] {
+            for u in [0.0, 0.7, 3.0, 5.0] {
+                let line = surface.parameter_line(ParameterAxis::V, u);
+                let line = line.expect("the cross section of a blend is no point");
+                assert!(matches!(line, Curve::Nurbs(_)));
+                for k in 0..=16 {
+                    let v = lo + (hi - lo) * k as f64 / 16.0;
+                    assert!(line.eval(v).dist(surface.eval(u, v)) < 1e-12, "at ({u}, {v})");
+                }
+                // It ends where the surface does.
+                let domain = line.domain(lo - 1.0, hi + 1.0);
+                assert_eq!([domain.start, domain.end], [Some(DomainLimit::NoSection); 2]);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_surface_along_a_closed_band_cuts_each_of_its_cross_sections_once() {
+    // Around the rod between both contact curves, half a millimetre below its top: a plane, and a surface that rises
+    // by a tenth in the middle. They meet no side of the band, only its cross sections, of a circle, of a chord and of
+    // a conic alike.
+    let (_, _, Curve::Ellipse(rim)) = oblique_rim() else {
+        panic!("the rim of a cylinder cut obliquely is an ellipse")
+    };
+    let top = *rim.frame();
+    let below = |x: f64, depth: f64| top.origin() + top.x() * x - top.z() * depth;
+    let bent = NurbsCurve::bezier(vec![below(-9.0, 0.5), below(0.0, 0.3), below(9.0, 0.5)]).expect("regular");
+    let flat = plane(below(0.0, 0.5), top.z());
+    let bent = Surface::Extrusion(Arc::new(ExtrusionSurface::new(Curve::Nurbs(Arc::new(bent)), top.y())));
+    for section in [circle(1.0), chord(1.0), conic(1.0, 0.4)] {
+        let blend = around_the_oblique_rim(section);
+        let band = Surface::Blend(Arc::new(blend.clone()));
+        for (cut, uv) in [
+            (&flat, Box2::new(Vec2::new(-9.0, -9.0), Vec2::new(9.0, 9.0))),
+            (&bent, Box2::new(Vec2::new(0.0, -9.0), Vec2::new(1.0, 9.0))),
+        ] {
+            let region = SearchRegion {
+                uv_a: Box2::new(Vec2::new(0.0, -1.0), Vec2::new(2.0 * PI, 1.0)),
+                uv_b: uv,
+                space: Box3::new(Vec3::new(-9.0, -9.0, -9.0), Vec3::new(9.0, 9.0, 9.0)),
+            };
+            let x = band.intersect(cut, &region, &Hints::default(), LINEAR_RESOLUTION);
+            let x = x.expect("they cross");
+            let what = format!("{:?} against {cut}", blend.profile());
+            assert!(x.points.is_empty() && x.uncertain.is_empty(), "{what}");
+            let [branch] = &x.branches[..] else {
+                panic!("one curve around the band, got {}: {what}", x.branches.len());
+            };
+            assert_eq!(branch.ends, BranchEnds::Closed, "{what}");
+            on_both(&band, cut, &x);
+            // It goes around once.
+            let turn = branch.pcurve_a.eval(branch.t1).x - branch.pcurve_a.eval(branch.t0).x;
+            assert!((turn.abs() - 2.0 * PI).abs() < 1e-6, "{what}: {turn}");
         }
     }
 }

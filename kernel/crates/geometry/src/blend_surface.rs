@@ -116,9 +116,10 @@ use crate::domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SurfaceSide
 use crate::eval::{CurveEval, SurfaceEval};
 use crate::fit::{FIT_SAMPLES_PER_SPAN, FitPoint};
 use crate::frame::Frame;
+use crate::knots::KnotVector;
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
-use crate::nurbs::Nurbs;
+use crate::nurbs::{Nurbs, NurbsCurve};
 use crate::pcurve::PCurve;
 use crate::periodic::{ANGLE_SPAN, angle_spans, periods_between, periods_from, periods_up_to, representative_from};
 use crate::piece_memo::PieceMemo;
@@ -413,6 +414,60 @@ impl SectionCircle {
             return None;
         }
         Frame::new(self.centre, axis, self.x).map(|frame| Circle::new(frame, radius))
+    }
+
+    /// The chord or the conic as a B-spline with the place v as its parameter, exactly the points of
+    /// [`SectionCircle::at`]: the line between the ends of the chord, or the one rational piece of the conic
+    /// ([`SectionCircle::pieces`]), over the range of the profile ([`SectionProfile::place_range`]) and ending there
+    /// ([`DomainLimit::NoSection`]). Empty for a circle, whose place is an angle ([`SectionCircle::to_circle`]), and
+    /// where the regularity of the curve is not proven, as for a chord without a length.
+    ///
+    /// # Cost
+    /// The knots, the points and the weights are allocated; the proof of the regularity ([`NurbsCurve::new`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveEval, SectionCircle, SectionProfile};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The chord from (1, 0, 0) to (3, 0, 0), its contact points at v = ∓1.
+    /// let centre = Vec3::new(2.0, 0.0, 0.0);
+    /// let chord = SectionCircle { centre, x: Vec3::X, y: Vec3::Y, profile: SectionProfile::Chord };
+    /// let line = chord.to_spline().expect("a chord with a length");
+    /// assert!(line.eval(-1.0).dist(Vec3::X) < 1e-15);
+    /// assert!(line.eval(1.0).dist(Vec3::X * 3.0) < 1e-15);
+    /// ```
+    pub fn to_spline(&self) -> Option<NurbsCurve> {
+        let (lo, hi) = self.profile.place_range()?;
+        let (points, weights) = match self.pieces(lo, hi)[..] {
+            [conic] if self.profile.reads_y() => (conic.points.to_vec(), conic.weights.to_vec()),
+            _ => (vec![self.at(lo), self.at(hi)], Vec::new()),
+        };
+        let knots = KnotVector::clamped(points.len() - 1, &[lo, hi]).expect("the clamped knots of a single span");
+        let spline = NurbsCurve::new(Arc::new(knots), points, weights).ok()?;
+        Some(spline.bounded([DomainLimit::NoSection; 2]))
+    }
+
+    /// The cross section over [v0, v1] as rational pieces of degree two, the pieces of the profile
+    /// ([`SectionProfile`]: the quarters of a circle within a turn, the line of a chord raised to that degree, one
+    /// piece of a conic): each with its Bernstein points and its weights.
+    ///
+    /// # Preconditions
+    /// v0 ≤ v1, both finite; on a chord and a conic within the range of the profile.
+    ///
+    /// # Cost
+    /// Per quarter three sines and four cosines; one allocation.
+    pub fn pieces(&self, v0: f64, v1: f64) -> Vec<ArcPiece> {
+        let section = (self.centre, self.x, self.y);
+        self.profile
+            .pieces(v0, v1)
+            .into_iter()
+            .map(|piece| ArcPiece {
+                points: std::array::from_fn(|k| piece.numerator(section, k) * (1.0 / piece.weights[k])),
+                weights: piece.weights,
+                piece,
+            })
+            .collect()
     }
 }
 
@@ -3459,36 +3514,21 @@ impl BlendSurface {
             .collect()
     }
 
-    /// The cross section at u = `u` over [v0, v1] as rational pieces of degree two, the pieces of the profile
-    /// ([`SectionProfile`]: the quarters of a circle within a turn, the line of a chord raised to that degree, one
-    /// piece of a conic): each with its Bernstein points in the world and its weights ([`ArcPiece`]), from the fitted
-    /// cross section at u ([`BlendSurface::circle`]), the line of constant u exactly as the surface evaluates it.
+    /// The cross section at u = `u` over [v0, v1] as rational pieces of degree two ([`SectionCircle::pieces`]) in the
+    /// world, from the fitted cross section at u ([`BlendSurface::circle`]): the line of constant u exactly as the
+    /// surface evaluates it.
     ///
     /// # Preconditions
     /// v0 < v1, both finite; u is finite.
     ///
     /// # Cost
-    /// An evaluation of the fit; per quarter three sines and four cosines; one allocation.
+    /// An evaluation of the fit and that of [`SectionCircle::pieces`].
     pub fn cross_pieces(&self, u: f64, v0: f64, v1: f64) -> Vec<ArcPiece> {
         assert!(
             u.is_finite() && v0.is_finite() && v1.is_finite(),
             "the pieces of a cross section are asked over a finite range, got [{v0}, {v1}] at {u}"
         );
-        let c = self.local_circle(u);
-        let section = (
-            self.placement.apply_point(c.centre),
-            self.placement.apply_vector(c.x),
-            self.placement.apply_vector(c.y),
-        );
-        let region = Box2::new(Vec2::new(u, v0), Vec2::new(u, v1));
-        self.pieces_within(region)
-            .into_iter()
-            .map(|piece| ArcPiece {
-                points: std::array::from_fn(|k| piece.numerator(section, k) * (1.0 / piece.weights[k])),
-                weights: piece.weights,
-                piece,
-            })
-            .collect()
+        self.circle(u).pieces(v0, v1)
     }
 
     /// The pieces of the cross section over the range of v of `region` ([`SectionProfile::pieces`]): of a circle its
@@ -4179,18 +4219,26 @@ impl SurfaceEval for BlendSurface {
         )
     }
 
-    /// Along v (the line u = `at`, the cross section) the circle of the fitted cross section
-    /// ([`SectionCircle::to_circle`]), within the accuracy of the fit, so that intersections and projections take the
-    /// closed forms of a circle; empty where it contracts to a point, and on a chord and a conic, whose curves have
-    /// another parameter than the place v. Along u (the line v = `at`) the curve of the surface along the line of its
-    /// parameter plane, exactly on the surface.
+    /// Along v (the line u = `at`, the cross section) a curve of a simpler type, so that intersections and projections
+    /// take its closed forms: on a round the circle of the fitted cross section ([`SectionCircle::to_circle`]), within
+    /// the accuracy of the fit, empty where it contracts to a point; on a chord and a conic its B-spline
+    /// ([`SectionCircle::to_spline`]), exactly on the surface. Along u (the line v = `at`), and on a chord or a conic
+    /// whose B-spline is not proven regular, the curve of the surface along the line of its parameter plane, exactly on
+    /// the surface.
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
-        match axis {
-            ParameterAxis::U => Some(Curve::Surface(Arc::new(SurfaceCurve::new(
+        let on_surface = |start: Vec2, direction: Vec2| {
+            Curve::Surface(Arc::new(SurfaceCurve::new(
                 Surface::Blend(Arc::new(self.clone())),
-                PCurve::Line2(Line2::new(Vec2::new(0.0, at), Vec2::new(1.0, 0.0))),
-            )))),
-            ParameterAxis::V => self.circle(at).to_circle().map(Curve::Circle),
+                PCurve::Line2(Line2::new(start, direction)),
+            )))
+        };
+        match axis {
+            ParameterAxis::U => Some(on_surface(Vec2::new(0.0, at), Vec2::new(1.0, 0.0))),
+            ParameterAxis::V if self.profile().is_circle() => self.circle(at).to_circle().map(Curve::Circle),
+            ParameterAxis::V => Some(self.circle(at).to_spline().map_or_else(
+                || on_surface(Vec2::new(at, 0.0), Vec2::new(0.0, 1.0)),
+                |spline| Curve::Nurbs(Arc::new(spline)),
+            )),
         }
     }
 
@@ -4719,6 +4767,77 @@ mod tests {
         assert_eq!(circle.frame().x(), Vec3::X);
         for v in [0.0, 0.5, 2.0, -1.0] {
             assert!(circle.eval(v).dist(near.at(v)) <= 3e-7, "at {v}");
+        }
+    }
+
+    #[test]
+    fn a_chord_and_a_conic_are_splines_with_their_place_as_the_parameter() {
+        let section = |profile| SectionCircle {
+            centre: Vec3::new(1.0, 2.0, 3.0),
+            x: Vec3::new(0.5, 0.0, 0.2),
+            y: Vec3::new(-0.1, 0.4, 0.3),
+            profile,
+        };
+        for (profile, degree) in [
+            (SectionProfile::Chord, 1),
+            (SectionProfile::conic(0.2), 2),
+            (SectionProfile::conic(0.5), 2),
+            (SectionProfile::conic(0.9), 2),
+        ] {
+            let c = section(profile);
+            let spline = c.to_spline().expect("a regular curve");
+            assert_eq!(spline.knots().degree(), degree);
+            let (lo, hi) = profile.place_range().expect("a range");
+            for k in 0..=16 {
+                let v = lo + (hi - lo) * k as f64 / 16.0;
+                assert!(spline.eval(v).dist(c.at(v)) < 1e-14, "{profile:?} at {v}");
+            }
+            // It ends where the profile does.
+            let domain = spline.domain(lo - 1.0, hi + 1.0);
+            assert_eq!(domain.range, Some(Range::new(lo, hi)));
+            assert_eq!([domain.start, domain.end], [Some(DomainLimit::NoSection); 2]);
+        }
+        assert_eq!(
+            section(SectionProfile::Circle).to_spline(),
+            None,
+            "its place is an angle"
+        );
+        let point = SectionCircle {
+            x: Vec3::ZERO,
+            ..section(SectionProfile::Chord)
+        };
+        assert_eq!(point.to_spline(), None, "a chord without a length");
+    }
+
+    #[test]
+    fn the_pieces_of_a_cross_section_are_its_points_at_their_places() {
+        for (profile, (v0, v1), count) in [
+            (SectionProfile::Circle, (-1.0, 2.5), 3),
+            (SectionProfile::Chord, (-1.0, 3.0), 1),
+            (SectionProfile::conic(0.4), (-1.0, 1.0), 1),
+        ] {
+            let c = SectionCircle {
+                centre: Vec3::new(1.0, 2.0, 3.0),
+                x: Vec3::X * 2.0,
+                y: Vec3::Y * 2.0,
+                profile,
+            };
+            let pieces = c.pieces(v0, v1);
+            assert_eq!(pieces.len(), count, "{profile:?}");
+            assert_eq!((pieces[0].range().0, pieces[count - 1].range().1), (v0, v1));
+            for piece in &pieces {
+                for t in [0.0, 0.3, 1.0] {
+                    let basis = [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t];
+                    let (sum, weight) = (0..3).fold((Vec3::ZERO, 0.0), |(sum, weight), k| {
+                        let w = basis[k] * piece.weights[k];
+                        (sum + piece.points[k] * w, weight + w)
+                    });
+                    assert!(
+                        (sum * (1.0 / weight)).dist(c.at(piece.place(t))) < 1e-14,
+                        "{profile:?} at {t}"
+                    );
+                }
+            }
         }
     }
 
