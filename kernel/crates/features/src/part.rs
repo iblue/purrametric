@@ -232,8 +232,8 @@ impl Part {
     /// Replaces the table of variables by `table` and applies its values, in this order:
     ///
     /// 1. **Rename:** `renames`, pairs of an old and a new name, are applied at once to every driver and every
-    ///    expression of a dimension ([`pm_expression::Expression::renamed`]); no value changes, and a feature changed
-    ///    only so keeps its state.
+    ///    expression of a dimension ([`pm_expression::Expression::renamed`]), in the features and in the sketches of
+    ///    the computed states; no value changes, and a feature changed only so keeps its state.
     /// 2. **Check the table:** it is evaluated ([`VariableTable::evaluate`]).
     /// 3. **Check deletions:** a variable missing from `table` must be named by no driver or dimension.
     /// 4. **Collect the changes:** every feature, suppressed or not, on either side of the rollback marker, takes the
@@ -257,7 +257,8 @@ impl Part {
     ///
     /// # Cost
     /// The evaluation of the table and of every driver and driven dimension; a clone of every changed feature, and of
-    /// the list of features where any changes. Computes no state; counts one revision.
+    /// the list of features where any changes; where a rename reaches a sketch, O(sketches) per computed state.
+    /// Computes no state; counts one revision.
     ///
     /// # Examples
     /// ```
@@ -291,9 +292,10 @@ impl Part {
                 "a rename names a variable of the table before ({old}) and one of the new table ({new})"
             );
         }
+        // A table that evaluates has no reserved name, which an expression could not be renamed to.
+        let values = table.evaluate().map_err(VariableRefusal::Table)?;
         let renamed: Vec<Option<Feature>> = self.features.iter().map(|f| f.renamed(&pairs)).collect();
         let current = |at: usize| renamed[at].as_ref().unwrap_or(&self.features[at]);
-        let values = table.evaluate().map_err(VariableRefusal::Table)?;
         for (row, variable) in self.variables.table.rows().iter().enumerate() {
             if values.get(&variable.name).is_some() {
                 continue;
@@ -308,6 +310,7 @@ impl Part {
             }
         }
         let driven = driven_features(current, self.features.len(), &values)?;
+        let renames_in_sketch = renamed.iter().flatten().any(|f| f.edited_sketch().is_some());
         let first = driven.first().map(|(at, _)| *at);
         let mut changed: Vec<Option<Feature>> = renamed;
         for (at, feature) in driven {
@@ -324,6 +327,12 @@ impl Part {
         self.variables = Arc::new(PartVariables { table, values });
         if let Some(first) = first {
             self.drop_cache(first);
+        }
+        if renames_in_sketch {
+            let mut in_states = Vec::new();
+            for state in Arc::make_mut(&mut self.states).iter_mut().flatten() {
+                state.rename_variables(&pairs, &mut in_states);
+            }
         }
         self.revision += 1;
         Ok(())

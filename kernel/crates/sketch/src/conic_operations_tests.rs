@@ -15,7 +15,9 @@ use crate::edit::{SketchEdit, SplitPlace};
 use crate::entity::{ConicEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchObject, SketchPointId};
-use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec, Steps};
+use crate::pattern::{
+    LinearStep, PatternAxis, PatternDirection, PatternExpressions, PatternSpec, Spacing, StepSpec, Steps,
+};
 use crate::shape::Shape;
 use crate::sketch::Sketch;
 use crate::snap_points::{SnapKind, snap_points};
@@ -298,6 +300,7 @@ fn repeated(fullness: f64) -> (Sketch, EntityId) {
         .edit(&[SketchEdit::AddPattern {
             seeds,
             layout: row(20.0, 4),
+            expressions: Default::default(),
             skipped: Vec::new(),
         }])
         .expect("repeated");
@@ -381,6 +384,7 @@ fn a_cut_conic_takes_a_pattern_of_its_leg_along_with_the_points_only_that_one_ha
         .edit(&[SketchEdit::AddPattern {
             seeds: vec![named(&leg.name)],
             layout: row(20.0, 3),
+            expressions: Default::default(),
             skipped: Vec::new(),
         }])
         .expect("repeated");
@@ -485,6 +489,7 @@ pub(crate) fn with_row(s: &Sketch, seeds: &[EntityId], distance: f64, count: u32
     let pattern = SketchEdit::AddPattern {
         seeds,
         layout: row(distance, count),
+        expressions: Default::default(),
         skipped: Vec::new(),
     };
     s.edit(&[pattern]).expect("repeated").0
@@ -503,6 +508,7 @@ fn changed_row(s: &Sketch, seeds: &[EntityId], count: u32, skipped: &[(u32, u32)
             },
             second: None,
         },
+        expressions: Default::default(),
         skipped: skipped.to_vec(),
     }
 }
@@ -1214,10 +1220,11 @@ fn a_shoulder_that_is_the_centre_of_a_pattern_goes_where_an_instance_asks_for_it
         .edit(&[SketchEdit::AddPattern {
             seeds: vec![named(&s.entity(seed).name)],
             layout: PatternSpec::Circular {
-                center: named(&s.point(of.shoulder).name),
+                axis: PatternAxis::Center(named(&s.point(of.shoulder).name)),
                 count: 3,
                 turn: None,
             },
+            expressions: PatternExpressions::default(),
             skipped: Vec::new(),
         }])
         .expect("repeated");

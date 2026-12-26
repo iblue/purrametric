@@ -416,6 +416,8 @@ export const en = {
     'Repeat the selected entities along one or two directions. The spacing stays as a dimension, the number can be changed.',
   'tip.tool.circularPattern':
     'Repeat the selected entities about a point, over the full turn or by an angle. The number can be changed.',
+  'tip.tool.curvePattern':
+    'Repeat the selected entities along a curve, evenly or by a distance, turned with it or not. The number can be changed.',
   'tip.constraint.horizontal': 'Make lines horizontal, or points level.',
   'tip.constraint.vertical': 'Make lines vertical, or points one above the other.',
   'tip.constraint.depth': 'Make lines run along z, or points one behind the other along z (3D sketch).',
@@ -469,6 +471,7 @@ export const en = {
   'tool.mirror': 'Mirror entities',
   'tool.linearPattern': 'Linear Sketch Pattern',
   'tool.circularPattern': 'Circular Sketch Pattern',
+  'tool.curvePattern': 'Sketch Pattern along a Curve',
 
   'constraint.horizontal': 'Horizontal',
   'constraint.vertical': 'Vertical',
@@ -635,8 +638,17 @@ export const en = {
   'sketch.pattern.directionHint.kept': 'That of its construction line, or click another line or a straight edge.',
   'sketch.pattern.center': 'Centre',
   'sketch.pattern.centerHint': 'Click a point, or a circle or an arc for its centre.',
+  'sketch.pattern.axisHint': 'Click a line or a straight edge to turn about.',
+  'sketch.pattern.path': 'Curve',
+  'sketch.pattern.pathHint': 'Click a line, an arc, a spline or an edge to go along.',
+  'sketch.pattern.fromEnd': 'From the end of the curve',
   'sketch.pattern.spacing.step': 'To the next',
   'sketch.pattern.spacing.whole': 'To the last',
+  'sketch.pattern.spacing.even': 'Evenly over the curve',
+  'sketch.pattern.spacing.distance': 'By a distance',
+  'sketch.pattern.orientation': 'Orientation',
+  'sketch.pattern.orientation.turned': 'Turned with the curve',
+  'sketch.pattern.orientation.shifted': 'As the original',
   'sketch.pattern.fullTurn': 'Full turn',
   'sketch.pattern.distance': 'Distance',
   'sketch.pattern.angle': 'Angle',
@@ -672,6 +684,7 @@ export const en = {
     'The link was made while the part was edited as {place}. Edit the part from there to break the link.',
   'sketch.patterns': 'Patterns',
   'sketch.editPattern': 'Edit the pattern',
+  'sketch.dissolvePattern': 'Dissolve the pattern: its instances become entities of their own',
   'sketch.removePattern': 'Delete the pattern with its instances',
   'sketch.constraints': 'Constraints of the selection',
   'sketch.constraintNamed': '{kind} {name}',
@@ -1492,6 +1505,8 @@ export const en = {
     'Click what the active box takes. Click the marker of an instance to skip it or to bring it back, then press Enter.',
   'hint.tool.circularPattern':
     'Click what the active box takes. Click the marker of an instance to skip it or to bring it back, then press Enter.',
+  'hint.tool.curvePattern':
+    'Click what the active box takes. Click the marker of an instance to skip it or to bring it back, then press Enter.',
 
   'status.coordinates': 'X {x}   Y {y}',
   'status.coordinatesInSpace': 'X {x}   Y {y}   Z {z}',
@@ -1825,6 +1840,7 @@ export const en = {
   'token.CutWithSurface': 'Cut with surface',
   'token.LinearPattern': 'Linear pattern',
   'token.CircularPattern': 'Circular pattern',
+  'token.CurvePattern': 'Pattern along a curve',
   'token.Instance': 'Instance',
   'token.Transform': 'Transform',
   'role.Side': 'Side face',

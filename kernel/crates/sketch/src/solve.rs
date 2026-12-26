@@ -22,9 +22,8 @@ use std::f64::consts::TAU;
 
 use pm_naming::Name;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, DRAG_WEIGHT, GaussNewton,
-    GaussNewtonResult, LINEAR_RESOLUTION, Matrix, SKETCH_METRIC_TARGET, SolveError, Vec3, Vector, classify,
-    compare_exact, equal_exact,
+    CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, DRAG_WEIGHT, GaussNewton, GaussNewtonResult,
+    LINEAR_RESOLUTION, Matrix, SKETCH_METRIC_TARGET, SolveError, Vec3, Vector, classify, compare_exact, equal_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -38,8 +37,7 @@ use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::{contradicts_itself, followed};
 use crate::id::{EntityId, SketchPointId};
-use crate::pattern::PatternLayout;
-use crate::quantity::turn_through;
+use crate::pattern::{LED_WEIGHT, PatternLayout, TurnAxis};
 use crate::runs_on::{Among, Hinge, Turning};
 use crate::shoulder::Shoulders;
 use crate::sight::{Pointer, Sights};
@@ -364,7 +362,7 @@ fn is_hopeless(sketch: &Sketch, before: Before<'_>) -> bool {
 /// some of it and the rest is where it was, `sketch` itself where all of it has gone along.
 ///
 /// The opening angle of an arc in the plane is measured in the sense in which the arc runs as signs are taken
-/// ([`System::after`]), and the instances of a pattern about a centre lie in the sense of the arc of its step. The
+/// ([`System::after`]), and the instances of a pattern about an axis lie in the sense of the arc of its step. The
 /// solution may have the arc run the other way, as its middle came to lie on the other part of the circle. Then the
 /// sketch is solved with the signs of that solution:
 /// - An opening angle is that of the rest of the circle there ([`Sketch::opening_not_held`]), so the solution does not
@@ -471,6 +469,12 @@ fn solve_at_scale(
         let start = sights.seen(&system.start());
         let mut anchor = start.clone();
         let mut weights = Vector::from_values(vec![1.0; n]);
+        for point in sketch.led_about_lines() {
+            let c = system.point_column(point);
+            for k in 0..system.dimension() {
+                weights[c + k] = LED_WEIGHT;
+            }
+        }
         for pull in drag {
             match *pull {
                 DragPull::Point { point, target, .. } => {
@@ -744,12 +748,12 @@ fn written(sketch: &Sketch, before: Before<'_>, system: &System, x: &Vector) -> 
 
 impl Sketch {
     /// The angle by which an arc in the plane turns from its start through its middle to its end, with the sense it
-    /// runs in ([`turn_through`]).
+    /// runs in.
     fn turn_of(&self, arc: EntityId) -> f64 {
         let arc = self.entity(arc).geometry.arc();
-        let at = |p: SketchPointId| self.point(p).position.xy();
-        let [start, middle, end] = [arc.start, arc.mid, arc.end].map(|p| at(p) - at(arc.center));
-        turn_through(start, middle, end)
+        let at = |p: SketchPointId| self.point(p).position;
+        let axis = TurnAxis::Center(arc.center).placed(at);
+        axis.turn_through(at(arc.start), at(arc.mid), at(arc.end))
     }
 
     /// The first opening angle of an arc in the plane that is the one of the rest of the circle: the arc through its
@@ -776,28 +780,20 @@ impl Sketch {
         })
     }
 
-    /// The first step of a pattern about a centre whose arc runs the other way than in `signs`, from where the sense of
+    /// The first step of a pattern about an axis whose arc runs the other way than in `signs`, from where the sense of
     /// its instances was taken ([`Sketch::instance_motion`]).
     ///
     /// # Preconditions
-    /// `signs` has the points of the steps.
+    /// `signs` has the points of the steps and of the axes.
     ///
     /// # Cost
     /// O(patterns).
     fn step_run_back(&self, signs: &Sketch) -> Option<&Name> {
         let steps = self.patterns().filter_map(|(_, pattern)| match &pattern.layout {
             PatternLayout::Circular { turn, .. } => turn.as_ref().map(|turn| turn.step),
-            PatternLayout::Linear { .. } => None,
+            PatternLayout::Linear { .. } | PatternLayout::Along(_) => None,
         });
-        let mut run_back = steps.filter(|&step| {
-            let was_counterclockwise = signs.runs_counterclockwise(self.entity(step).geometry.arc());
-            match classify(self.turn_of(step), ANGULAR_RESOLUTION) {
-                Comparison::Less => was_counterclockwise,
-                Comparison::Greater => !was_counterclockwise,
-                // An arc that opens by nothing runs in neither sense.
-                Comparison::Within => false,
-            }
-        });
+        let mut run_back = steps.filter(|&step| self.runs_back(step, signs));
         run_back.next().map(|step| &self.entity(step).name)
     }
 
@@ -820,10 +816,11 @@ impl Sketch {
     }
 
     /// Solves every constraint from the stored state as the start, the steps of its patterns laid out by their
-    /// dimensions ([`Sketch::lay_out_steps`]), and returns the sketch with the solved coordinates and radii. The
-    /// analysis stays that of the last structural change. The sketch feature solves at every regeneration through
-    /// [`Sketch::with_derived`], which is this solve for a sketch without derivations: because the stored state is the
-    /// start and the solver is deterministic, a sketch solved while it was edited comes out the same.
+    /// dimensions and their instances where these take them ([`Sketch::lay_out_followers`]), and returns the sketch
+    /// with the solved coordinates and radii. The analysis stays that of the last structural change. The sketch feature
+    /// solves at every regeneration through [`Sketch::with_derived`], which is this solve for a sketch without
+    /// derivations: because the stored state is the start and the solver is deterministic, a sketch solved while it was
+    /// edited comes out the same.
     ///
     /// # Errors
     /// [`SketchError::Overconstrained`] if constraints contradict each other, [`SketchError::Degenerate`] with a circle
@@ -834,7 +831,7 @@ impl Sketch {
     /// See the solver: per step O(m²·n + m³) for m equations and n unknowns.
     pub fn solve(&self) -> Result<Sketch, SketchError> {
         let mut laid_out = self.clone();
-        laid_out.lay_out_steps(self);
+        laid_out.lay_out_followers(&BTreeSet::new(), self);
         solve(&laid_out, self.into(), &[], Diagnosis::Conflicts).map(|s| s.sketch)
     }
 

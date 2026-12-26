@@ -70,10 +70,11 @@ pub enum RequestError {
         /// The sketch's error.
         error: ErrorView,
     },
-    /// An expression typed for a number of an edit or for a dimension of the open sketch has no value of the number:
-    /// `Expression.<variant>`, with the places in the text as its numbers. The session is unchanged.
+    /// An expression typed for a number of an edit or for a dimension or a number of instances of the open sketch has
+    /// no value of the number: `Expression.<variant>`, with the places in the text as its numbers. The session is
+    /// unchanged.
     Expression {
-        /// The number of the feature the expression was typed for; none for a dimension.
+        /// The number of the feature the expression was typed for; none for a number of the sketch.
         number: Option<FeatureParameter>,
         /// Why.
         error: ErrorView,

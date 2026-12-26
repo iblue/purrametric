@@ -454,6 +454,7 @@ fn a_copy_made_before_its_original_comes_back_from_the_content() {
             SketchEdit::AddPattern {
                 seeds: vec![created(3), created(4)],
                 layout: row,
+                expressions: Default::default(),
                 skipped: Vec::new(),
             },
             point(TAU + 3.0, 0.0),

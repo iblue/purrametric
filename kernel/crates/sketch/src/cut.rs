@@ -35,6 +35,11 @@
 //! of a spline), an end point of the cutting entity, or the point of another cut of the same operation (where a spline
 //! crosses itself).
 //!
+//! An end at a cut follows from nothing that follows from the curve: it uses no point of an instance whose pattern would
+//! then follow from itself ([`Sketch::can_end_on`]), but gets a point of its own there. Of a curve that a pattern goes
+//! along or lies about, an instance moves with the end, so the end is not held on it either
+//! ([`Sketch::follows_from_extent`]).
+//!
 //! Places on one curve are told apart by their parameters, not by their positions: a spline that crosses itself passes
 //! one position at two parameters.
 
@@ -80,6 +85,16 @@ struct Cut {
     other: EntityId,
     /// The turn of the copy of `other` that cuts there: 0 where it cuts in the flat itself.
     turn: i32,
+    /// Whether `other` follows from the trimmed entity ([`Sketch::moves_with_extent`]).
+    follows: bool,
+}
+
+impl Cut {
+    /// The order of the entities that cut at one place, of which the first gives the end there: those that follow from
+    /// the trimmed entity last.
+    fn rank(&self) -> (bool, EntityId, i32) {
+        (self.follows, self.other, self.turn)
+    }
 }
 
 /// An end of a piece.
@@ -161,14 +176,18 @@ impl Sketch {
         }
         let mut created = Created::default();
         let own = self.own_point(&e.geometry, &curve, t);
-        let middle = match (at, own) {
-            (SplitPlace::At(point), own) => PieceEnd {
+        let shared = match at {
+            SplitPlace::At(point) => self.can_end_on(entity, point).then_some(point),
+            SplitPlace::Nearest(_) => None,
+        };
+        let middle = match (shared, own) {
+            (Some(point), own) => PieceEnd {
                 t: own.map_or(t, |own| own.t),
                 point,
                 cut: true,
             },
-            (SplitPlace::Nearest(_), Some(own)) => own,
-            (SplitPlace::Nearest(_), None) => {
+            (None, Some(own)) => own,
+            (None, None) => {
                 let (point, name) = self.insert_point(curve.curve.eval(t));
                 created.points.push(name);
                 PieceEnd { t, point, cut: true }
@@ -226,20 +245,20 @@ impl Sketch {
         match self.curve_ends(&e.geometry, &curve) {
             Some([start, end]) => {
                 if picked > 0 {
-                    let cut = self.cut_end(&e.geometry, &curve, &cuts[picked - 1], &mut created);
+                    let cut = self.cut_end(entity, &curve, &cuts[picked - 1], &mut created);
                     pieces.push(self.piece(entity, &curve, [start, cut], &mut created)?);
                 }
                 if picked < cuts.len() {
-                    let cut = self.cut_end(&e.geometry, &curve, &cuts[picked], &mut created);
+                    let cut = self.cut_end(entity, &curve, &cuts[picked], &mut created);
                     pieces.push(self.piece(entity, &curve, [cut, end], &mut created)?);
                 }
             }
             None => {
                 let (before, after) = (&cuts[picked], &cuts[(picked + 1) % cuts.len()]);
-                let from = self.cut_end(&e.geometry, &curve, after, &mut created);
+                let from = self.cut_end(entity, &curve, after, &mut created);
                 // The ends of one piece are two points, also where they meet (one loop of an eight).
                 created.cuts.clear();
-                let mut to = self.cut_end(&e.geometry, &curve, before, &mut created);
+                let mut to = self.cut_end(entity, &curve, before, &mut created);
                 // The parameters of the cuts are sorted exactly and lie apart: the piece from the cut after the deleted
                 // one to the one before it wraps past t0 unless the deleted piece is the last one.
                 if compare_exact(
@@ -257,11 +276,12 @@ impl Sketch {
     }
 
     /// Extends a line or an arc at `end` to its nearest intersection with `target` beyond that end and keeps the end
-    /// there with `PointOnCurve` if the target takes it ([`Sketch::hold_on`]). An arc keeps its centre and grows around
-    /// it, short of closing on its other end; its mid point moves to the middle or, where something else holds it, gives
-    /// way to a new one ([`Sketch::move_middle`]). Other entities that share the end point move with it, and so do the
-    /// images of the end about lines ([`Sketch::carry_images`]). Returns the names of the new constraint, if there is
-    /// one, and of what a new middle brings.
+    /// there with `PointOnCurve` if the target takes it ([`Sketch::hold_on`]) and does not move with it
+    /// ([`Sketch::moves_with_extent`]). An arc keeps its centre and grows around it, short of closing on its other end;
+    /// its mid point moves to the middle or, where something else holds it, gives way to a new one
+    /// ([`Sketch::move_middle`]). Other entities that share the end point move with it, and so do the images of the end
+    /// about lines ([`Sketch::carry_images`]). Returns the names of the new constraint, if there is one, and of what a
+    /// new middle brings.
     ///
     /// # Preconditions
     /// The end is not held ([`Sketch::refuse_held`]).
@@ -375,7 +395,11 @@ impl Sketch {
             of_middle = self.move_middle(entity, curve.curve.eval((from + to) / 2.0))?;
         }
         self.carry_images(end);
-        Ok(self.hold_on(end, target).into_iter().chain(of_middle).collect())
+        let held = match self.moves_with_extent(target, entity) {
+            true => None,
+            false => self.hold_on(end, target),
+        };
+        Ok(held.into_iter().chain(of_middle).collect())
     }
 
     /// Gives an arc whose extent changed its middle at `position`. The point that is its middle goes there if it is
@@ -710,7 +734,7 @@ impl Sketch {
 
     /// The points where every other curve entity cuts `entity`, ascending by parameter (for a closed curve within
     /// one period from t0), without those at the ends of an open curve, and without duplicates within the linear
-    /// resolution (the cutting entity with the smaller ID wins).
+    /// resolution (the cutting entity with the smaller ID wins, one that follows from `entity` only where no other cuts).
     fn cuts(&self, entity: EntityId, curve: &EntityCurve) -> Result<Vec<Cut>, SketchError> {
         // The entity first, then every other curve entity, also construction geometry: it cuts as well.
         let mut ids = vec![entity];
@@ -729,11 +753,13 @@ impl Sketch {
         let (hits, _) = intersections(&curves, 1, self.space(), self.turns())?;
         let mut cuts = Vec::with_capacity(hits.len());
         for h in &hits {
+            let follows = self.moves_with_extent(ids[h.b], entity);
             cuts.push(Cut {
                 t: h.t,
                 position: h.position,
                 other: ids[h.b],
                 turn: h.turn,
+                follows,
             });
             if h.b == h.a {
                 // Where the curve crosses itself, or meets its copy, it is cut at both parameters: at s it passes the
@@ -747,6 +773,7 @@ impl Sketch {
                     position,
                     other: ids[h.b],
                     turn: -h.turn,
+                    follows,
                 });
             }
         }
@@ -763,16 +790,18 @@ impl Sketch {
                 b.t,
                 "parameters on one curve sorted exactly, an order with a tolerance would not be transitive",
             )
-            .then(a.other.cmp(&b.other))
-            .then(a.turn.cmp(&b.turn))
+            .then(a.rank().cmp(&b.rank()))
         });
         let mut unique: Vec<Cut> = Vec::with_capacity(cuts.len());
         for c in cuts {
             match unique.last_mut() {
                 Some(last) if same_place(curve, last.t, c.t) => {
-                    if (c.other, c.turn) < (last.other, last.turn) {
-                        last.other = c.other;
-                        last.turn = c.turn;
+                    if c.rank() < last.rank() {
+                        *last = Cut {
+                            t: last.t,
+                            position: last.position,
+                            ..c
+                        };
                     }
                 }
                 _ => unique.push(c),
@@ -788,26 +817,23 @@ impl Sketch {
     /// point of the curve there, the point of another cut, or an end point of the cutting entity; otherwise at a new
     /// point kept on the cutting entity ([`Sketch::hold_on`]), where it cuts on another turn on its copy there (made
     /// for it; a text, which has no copies, holds no point anyway). Those points lie within the resolution of each
-    /// other, so which one it is makes no difference to the shape.
-    fn cut_end(
-        &mut self,
-        geometry: &EntityGeometry<SketchPointId>,
-        curve: &EntityCurve,
-        cut: &Cut,
-        created: &mut Created,
-    ) -> PieceEnd {
+    /// other, so which one it is makes no difference to the shape. No pattern comes to follow from itself (see the
+    /// module).
+    fn cut_end(&mut self, entity: EntityId, curve: &EntityCurve, cut: &Cut, created: &mut Created) -> PieceEnd {
+        let geometry = &self.entity(entity).geometry;
         let end = match self.own_point(geometry, curve, cut.t) {
             Some(own) => own,
             None => {
                 // A fit point of the curve at this position lies at another parameter, where it passes it again.
                 let own: Vec<SketchPointId> = self.fit_points(geometry).into_iter().map(|(_, p)| p).collect();
                 // A cut on another turn has its turn: the flat goes around, so only a text has no copy.
-                let holder = self.entity_on_turn(cut.other, cut.turn).ok();
-                let ends = holder.and_then(|h| self.entity(h).geometry.ends());
+                let cutting = self.entity_on_turn(cut.other, cut.turn).ok();
+                let holder = cutting.filter(|_| !cut.follows);
+                let ends = cutting.and_then(|c| self.entity(c).geometry.ends());
                 let existing = ends
                     .into_iter()
                     .flat_map(|(a, b)| [a, b])
-                    .filter(|p| !own.contains(p))
+                    .filter(|&p| !own.contains(&p) && self.can_end_on(entity, p))
                     .chain(created.cuts.iter().copied())
                     .find(|&p| self.point(p).position.coincides(cut.position, LINEAR_RESOLUTION));
                 let point = existing.unwrap_or_else(|| {
@@ -825,6 +851,13 @@ impl Sketch {
         };
         created.cuts.push(end.point);
         end
+    }
+
+    /// Whether a point of `other` follows from how far `entity` reaches ([`Sketch::follows_from_extent`]), as those of
+    /// the instances of a pattern along it do, and the end of a line that starts at one.
+    fn moves_with_extent(&self, other: EntityId, entity: EntityId) -> bool {
+        let points = self.entity(other).geometry.points();
+        points.into_iter().any(|p| self.follows_from_extent(p, entity))
     }
 
     /// A new point on `curve` in the middle of [a, b], the mid point of an arc piece.
@@ -952,15 +985,17 @@ impl Sketch {
                 pieces: copied,
             });
         }
-        // The pieces of a seed are seeds in its place. Where a relation is on an instance of it, or a later pattern
-        // repeats that, the entities of the pieces there take its place by the same rules, and so on through the
-        // patterns; the other instances follow when the patterns are settled.
-        self.replace_seed(original, &ids);
+        // The pieces of a seed are seeds in its place, and a pattern about an axis or along a curve follows one of its
+        // pieces. Where a relation is on an instance of it, or a later pattern repeats that or lies about it, the
+        // entities of the pieces there take its place by the same rules, and so on through the patterns; the other
+        // instances follow when the patterns are settled.
+        self.replace_in_patterns(original, &ids);
         self.replace_seed_legs(&e.geometry, &ids)?;
         let mut cut = vec![(original, ids.clone())];
         while let Some((seed, seed_pieces)) = cut.pop() {
             for (copy, instance) in self.instances_of_entity(seed) {
-                if self.constraints_on_entity(copy).is_empty() && !self.is_seed(copy) {
+                let is_followed = self.is_seed(copy) || self.is_guide_of_pattern(copy);
+                if self.constraints_on_entity(copy).is_empty() && !is_followed {
                     continue;
                 }
                 let mut repeated = Vec::with_capacity(seed_pieces.len());
@@ -971,7 +1006,7 @@ impl Sketch {
                     continue;
                 }
                 let geometry = self.entity(copy).geometry.clone();
-                self.replace_seed(copy, &repeated);
+                self.replace_in_patterns(copy, &repeated);
                 self.replace_seed_legs(&geometry, &repeated)?;
                 let pieces = repeated
                     .iter()

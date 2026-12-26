@@ -181,7 +181,7 @@ impl Sketch {
     /// This sketch with the conics that a curvature continuity or a G3 holds to another curve bent so that the two run
     /// on from each other ([`Sketch::bends`]), in the way in which their corners move least, of equal ones the first.
     /// Where there is none, as with an end on the other side of the tangent, they stay. The images of what moves go
-    /// along ([`Sketch::carry_images_of`]).
+    /// along ([`Sketch::lay_out_followers`]).
     ///
     /// # Parameters
     /// - `before`: the sketch before the change, whose analysis knows the conics whose fullness is held.
@@ -221,7 +221,7 @@ impl Sketch {
             }
         }
         let mut bent = bent?;
-        bent.carry_images_of(&bent.moved_since(self), before.solved);
+        bent.lay_out_followers(&bent.moved_since(self), before.solved);
         Some(bent)
     }
 

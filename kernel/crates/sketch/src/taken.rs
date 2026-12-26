@@ -92,9 +92,10 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::Lost`] with the objects the derivations no longer yield although constraints or entities of the
     /// user still use them; [`SketchError::Degenerate`] for a yielded entity that is degenerate;
-    /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it needs the old one; those
-    /// of the solve ([`Sketch::solve`]); [`SketchError::Overconstrained`] or [`SketchError::NoDirection`] where a line
-    /// loses its length whose direction a constraint takes ([`Sketch::lost_direction`]).
+    /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it, or a pattern about it,
+    /// needs the old one; those of the solve ([`Sketch::solve`]); [`SketchError::Overconstrained`] or
+    /// [`SketchError::NoDirection`] where a line loses its length whose direction a constraint takes
+    /// ([`Sketch::lost_direction`]).
     ///
     /// # Cost
     /// O(yielded objects · (entities + constraints)) for the checks of what is removed and changed, a relation of names
@@ -161,6 +162,7 @@ impl Sketch {
         let mut work = self.clone();
         let (_, update) = work.bring_up_to_date(yields, relate)?;
         let mut changed = update.changed;
+        let moved = work.moved_since(self);
         work.lay_out_steps(solved);
         if work.settle_patterns()? {
             work.release_relations();
@@ -168,6 +170,7 @@ impl Sketch {
         }
         changed |= work.settle_copies()?;
         changed |= work.let_go_unused(&update.accompanying);
+        work.lay_out_followers(&moved, solved);
         let before = Before { solved, laid: self };
         let was = solved;
         let solved = solve(&work, before, &[], Diagnosis::Conflicts)?;
@@ -857,7 +860,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Lost`] with what is lost; [`SketchError::Degenerate`] for a yielded entity that is degenerate;
-    /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it needs the old one.
+    /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it, or a pattern about it,
+    /// needs the old one.
     fn bring_up_to_date(
         &mut self,
         yields: &[(DerivationId, &Derived)],
@@ -903,6 +907,7 @@ impl Sketch {
             for c in self.constraints_on_entity(entity) {
                 self.check_constraint(&self.constraint(c).constraint)?;
             }
+            self.check_guide(entity)?;
         }
         Ok((taken, update))
     }

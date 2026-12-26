@@ -56,7 +56,8 @@ export type SketchToolId =
   | 'bridge'
   | 'mirror'
   | 'linearPattern'
-  | 'circularPattern';
+  | 'circularPattern'
+  | 'curvePattern';
 
 /**
  * What a line being drawn starts on: an existing point, if it starts at one, and the curves its start lies on, each as
@@ -348,6 +349,11 @@ export interface SketchTool<S> {
    * of the sketch; null if it holds none. Never one if not given: a tool that sends every click at once.
    */
   back?(state: S): S | null;
+  /**
+   * What the click that `back` takes from `state` changes beyond the state of the tool, once it is taken back; nothing
+   * if not given. For a tool whose page holds what is clicked.
+   */
+  undone?(state: S, context: ToolContext): readonly ToolEffect[];
 }
 
 /** A tool together with its current state, so that tools of different state types can be held alike. */
@@ -386,8 +392,8 @@ export interface ToolInstance {
   revise(lookup: SketchLookup): void;
   /** Whether the tool holds a click it can take back (see `SketchTool.back`). */
   canGoBack(): boolean;
-  /** Takes back the last click the tool holds; nothing without one. */
-  goBack(): void;
+  /** Takes back the last click the tool holds; nothing without one. Returns what follows (see `SketchTool.undone`). */
+  goBack(context: ToolContext): readonly ToolEffect[];
 }
 
 /**
@@ -434,8 +440,14 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
       state = tool.revised?.(state, lookup) ?? state;
     },
     canGoBack: () => (tool.back?.(state) ?? null) !== null,
-    goBack() {
-      state = tool.back?.(state) ?? state;
+    goBack(context) {
+      const before = tool.back?.(state) ?? null;
+      if (before === null) {
+        return [];
+      }
+      const effects = tool.undone?.(state, context) ?? [];
+      state = before;
+      return effects;
     },
   };
 }

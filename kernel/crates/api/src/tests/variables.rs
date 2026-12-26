@@ -721,3 +721,27 @@ fn the_thickness_of_a_rib_follows_the_table_and_survives_the_file() {
         } if thickness == 2.0
     ));
 }
+
+#[test]
+fn a_sketch_opened_after_a_variable_was_renamed_follows_it_under_the_new_name() {
+    let mut ui = Ui::new();
+    let (block, _, _, [bottom, diagonal]) = driven_block(&mut ui);
+    let feature = block.features[0].name;
+    part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::SetVariables {
+            variables: vec![row("width", "20"), row("h", "10"), row("d", "25")],
+            renames: vec![["w".to_string(), "width".to_string()]],
+        },
+        quality: None,
+    }));
+    // Opened and closed, the sketch is stored with the expressions it shows.
+    for _ in 0..2 {
+        assert_eq!(
+            dimension_expressions(&mut ui, feature),
+            [(bottom, Some("width".to_string())), (diagonal, Some("d".to_string()))]
+        );
+    }
+    let (changed, views) = part(ui.send(set_variables(vec![row("width", "7"), row("h", "10"), row("d", "25")])));
+    assert!(changed.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert_size(&views, [7.0, 24.0, 10.0]);
+}

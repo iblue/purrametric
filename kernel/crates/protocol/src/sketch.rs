@@ -23,7 +23,7 @@ use crate::envelope::{F32Buffer, U32Buffer};
 use crate::feature::InstanceIndex;
 use crate::measure::ContinuityLevel;
 use crate::name::NameId;
-use crate::sketch_pattern::{InstanceOfView, SketchPatternSpec, SketchPatternView};
+use crate::sketch_pattern::{InstanceOfView, SketchPatternExpressions, SketchPatternSpec, SketchPatternView};
 
 /// An operation on the open sketch, one per structural editing method of the kernel's sketch. Dragging is not an
 /// operation: it has its own requests, because it runs many times per second and only its end enters the history.
@@ -154,10 +154,13 @@ pub enum SketchOp {
         seeds: Vec<SketchRef>,
         /// Where the instances lie; every step is new.
         layout: SketchPatternSpec,
+        /// The expressions of its numbers; missing for none.
+        #[serde(default)]
+        expressions: SketchPatternExpressions,
         /// The instances not to make.
         skipped: Vec<InstanceIndex>,
     },
-    /// Change what a pattern repeats, where its instances lie and which it leaves out; it stays linear or circular. The
+    /// Change what a pattern repeats, where its instances lie and which it leaves out; its kind stays. The
     /// spacing is the value of the dimension of its step. Creates what its new steps create, as `AddPattern` does.
     SetPattern {
         /// The pattern.
@@ -166,12 +169,23 @@ pub enum SketchOp {
         seeds: Vec<SketchRef>,
         /// Where the instances lie from now on, with the steps it keeps and new ones.
         layout: SketchPatternSpec,
+        /// The expressions of its numbers from now on; missing for none, also where it followed one.
+        #[serde(default)]
+        expressions: SketchPatternExpressions,
         /// The instances not to make from now on.
         skipped: Vec<InstanceIndex>,
     },
     /// Delete a pattern with its instances and its steps; what it repeats stays, and a point of an instance on which an
     /// entity of the user ends becomes a point of the user.
     RemovePattern {
+        /// The pattern.
+        pattern: SketchRef,
+    },
+    /// Dissolve a pattern: its instances become entities of the user where they are, under their names and with
+    /// everything on them, and the pattern goes with its steps, but for a step another pattern repeats or turns about.
+    /// Creates the relations every instance gets, those the repeated entities have among each other; their dimensions
+    /// stay theirs alone.
+    DissolvePattern {
         /// The pattern.
         pattern: SketchRef,
     },

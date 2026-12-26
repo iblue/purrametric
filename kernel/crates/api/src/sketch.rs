@@ -46,7 +46,7 @@ use pm_sketch::{
 use crate::errors::Refusal;
 use crate::evaluate::kernel_level;
 use crate::names::NameTable;
-use crate::sketch_pattern::{instance_view, outside_of, pattern_of, pattern_views, skipped_of};
+use crate::sketch_pattern::{instance_view, numbers_of, outside_of, pattern_of, pattern_views, skipped_of};
 use crate::variables::dimension_expression;
 use crate::views::default_quality;
 
@@ -190,6 +190,7 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             | SketchOp::HoldDerivation { derivation: r }
             | SketchOp::SetDerivationKind { derivation: r, .. }
             | SketchOp::RemovePattern { pattern: r }
+            | SketchOp::DissolvePattern { pattern: r }
             | SketchOp::SetText { entity: r, .. }
             | SketchOp::InsertSplinePoint { entity: r, .. }
             | SketchOp::RaiseSplineDegree { entity: r }
@@ -479,23 +480,40 @@ impl<'a> Translation<'a> {
                 entities: self.sources(entities, at, ops)?,
                 line: r(line)?,
             },
-            SketchOp::AddPattern { seeds, layout, skipped } => SketchEdit::AddPattern {
-                seeds: self.sources(seeds, at, ops)?,
-                layout: pattern_of(layout, true, r)?,
-                skipped: skipped_of(skipped)?,
-            },
+            SketchOp::AddPattern {
+                seeds,
+                layout,
+                expressions,
+                skipped,
+            } => {
+                let mut layout = pattern_of(layout, true, r)?;
+                SketchEdit::AddPattern {
+                    seeds: self.sources(seeds, at, ops)?,
+                    expressions: numbers_of(&mut layout, expressions, self.scope.values)?,
+                    layout,
+                    skipped: skipped_of(skipped)?,
+                }
+            }
             SketchOp::SetPattern {
                 pattern,
                 seeds,
                 layout,
+                expressions,
                 skipped,
-            } => SketchEdit::SetPattern {
-                pattern: self.reference_within(pattern, at, ops)?,
-                seeds: self.sources(seeds, at, ops)?,
-                layout: pattern_of(layout, false, r)?,
-                skipped: skipped_of(skipped)?,
-            },
+            } => {
+                let mut layout = pattern_of(layout, false, r)?;
+                SketchEdit::SetPattern {
+                    pattern: self.reference_within(pattern, at, ops)?,
+                    seeds: self.sources(seeds, at, ops)?,
+                    expressions: numbers_of(&mut layout, expressions, self.scope.values)?,
+                    layout,
+                    skipped: skipped_of(skipped)?,
+                }
+            }
             SketchOp::RemovePattern { pattern } => SketchEdit::RemovePattern {
+                pattern: self.reference_within(pattern, at, ops)?,
+            },
+            SketchOp::DissolvePattern { pattern } => SketchEdit::DissolvePattern {
                 pattern: self.reference_within(pattern, at, ops)?,
             },
             SketchOp::ShowHandle { entity, end } => SketchEdit::ShowHandle {
@@ -1177,7 +1195,8 @@ fn creates(op: &SketchOp) -> Option<u32> {
         | SketchOp::Fillet { .. }
         | SketchOp::Mirror { .. }
         | SketchOp::AddPattern { .. }
-        | SketchOp::SetPattern { .. } => None,
+        | SketchOp::SetPattern { .. }
+        | SketchOp::DissolvePattern { .. } => None,
         SketchOp::AddShape { shape, .. } => {
             let Ok(shape) = shape_of(shape, |_| Ok::<(), Infallible>(()), |_, _| Ok(()));
             shape.created().map(|names| names as u32)

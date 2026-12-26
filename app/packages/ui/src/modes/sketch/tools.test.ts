@@ -522,7 +522,7 @@ describe('an undo while a tool holds clicks', () => {
       event('down', free(8, 0)),
       event('down', free(12, 9)),
     ]);
-    instance.goBack();
+    instance.goBack(context());
     expect(instance.canGoBack()).toBe(true);
     // The spline goes on from the point before.
     expect(instance.anchor()).toEqual([8, 0, 0]);
@@ -538,11 +538,11 @@ describe('an undo while a tool holds clicks', () => {
     ]);
     for (let clicks = 4; clicks > 0; clicks -= 1) {
       expect(instance.canGoBack()).toBe(true);
-      instance.goBack();
+      instance.goBack(context());
     }
     expect(instance.canGoBack()).toBe(false);
     // Nothing is left to take back, which changes nothing.
-    instance.goBack();
+    instance.goBack(context());
     expect(instance.draft(free(1, 1), context())).toBeNull();
   });
 
@@ -552,7 +552,7 @@ describe('an undo while a tool holds clicks', () => {
       event('down', free(10, 0)),
       event('move', free(0, 10)),
     ]);
-    instance.goBack();
+    instance.goBack(context());
     expect(instance.held()).toEqual([0, 0, 0]);
     expect(instance.draft(free(0, 10), context())).toBeNull();
     // Another start, around the same centre.
@@ -562,32 +562,32 @@ describe('an undo while a tool holds clicks', () => {
       { type: 'addPoint', position: [0, 0, 0] },
       { type: 'addPoint', position: [5, 0, 0] },
     ]);
-    instance.goBack();
-    instance.goBack();
+    instance.goBack(context());
+    instance.goBack(context());
     expect(instance.held()).toBeNull();
     expect(instance.canGoBack()).toBe(false);
   });
 
   it('takes back the corner of a rectangle and the first pick of a bridge', () => {
     const rectangle = run(RECTANGLE_TOOL, [event('down', free(0, 0))]).instance;
-    rectangle.goBack();
+    rectangle.goBack(context());
     expect(rectangle.draft(free(4, 3), context())).toBeNull();
     const bridge = run(BRIDGE_TOOL, [
       event('down', null, { kind: 'curve', name: LINE_1, position: [2, 0, 0], turn: 0 }),
     ]).instance;
     expect(bridge.canGoBack()).toBe(true);
-    bridge.goBack();
+    bridge.goBack(context());
     expect(bridge.preview(null)).toEqual(NO_PREVIEW);
   });
 
   it('takes back the first start of a line, and leaves the ends of its segments to the undo of the sketch', () => {
     const { instance } = run(LINE_TOOL, [event('down', free(0, 0))]);
     expect(instance.canGoBack()).toBe(true);
-    instance.goBack();
+    instance.goBack(context());
     expect(instance.anchor()).toBeNull();
     const chain = run(LINE_TOOL, [event('down', free(0, 0)), event('down', free(5, 0))]).instance;
     expect(chain.canGoBack()).toBe(false);
-    chain.goBack();
+    chain.goBack(context());
     expect(chain.anchor()).toEqual([5, 0, 0]);
   });
 

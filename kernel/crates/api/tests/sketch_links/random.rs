@@ -29,11 +29,12 @@ use pm_protocol::sketch::{
     SplineEndsSpec, SplitPlaceSpec,
 };
 use pm_protocol::sketch_pattern::{
-    SketchAngularStepSpec, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternSpec, SketchSpacing, SketchTurnSpec,
+    SketchAngularStepSpec, SketchCurveSpacing, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternExpressions,
+    SketchPatternSpec, SketchSpacing, SketchTurnSpec,
 };
 use pm_sketch::{
-    Constraint, DerivationKind, Entity, EntityGeometry, EntityId, GeometricConstraint, PatternLayout, Sketch,
-    SketchContent, SketchError, SketchPoint, SketchPointId,
+    Constraint, DerivationKind, Entity, EntityGeometry, EntityId, GeometricConstraint, PatternAxis, PatternId,
+    PatternLayout, Sketch, SketchContent, SketchError, SketchPoint, SketchPointId, Spacing,
 };
 use pm_topology::FaceId;
 
@@ -62,6 +63,9 @@ const PAPER_ON_FACES: f64 = 20.0;
 
 /// How many steps of the grid the paper has.
 const GRID: f64 = 10.0;
+
+/// How many instances of a pattern the variable `n` gives where `v` is 1: from 2 to 6 for the values `v` takes.
+const INSTANCES_PER_FACTOR: f64 = 4.0;
 
 /// The number of the numbers of a block that are its sizes: its width, its depth and its height. The last one turns a
 /// plane.
@@ -149,16 +153,21 @@ struct Play {
     sketch: Name,
     /// The numbers of the scene that are sizes of the part.
     sizes: Vec<f64>,
-    /// The value of the variable `v` of the part, which dimensions follow by expressions.
+    /// The value of the variable `v` of the part, which dimensions follow by expressions. The numbers of instances of
+    /// patterns follow `n`, which follows from it ([`table`]).
     factor: f64,
 }
 
-/// The table of the variable `v` alone.
+/// The table of the variable `v` and of `n`, a whole number that grows with it.
 fn table(factor: f64) -> VariableTable {
-    VariableTable::new(vec![Variable {
-        name: "v".to_string(),
-        expression: factor.to_string(),
-    }])
+    let row = |name: &str, expression: String| Variable {
+        name: name.to_string(),
+        expression,
+    };
+    VariableTable::new(vec![
+        row("v", factor.to_string()),
+        row("n", (factor * INSTANCES_PER_FACTOR).floor().to_string()),
+    ])
 }
 
 impl Play {
@@ -179,7 +188,7 @@ impl Play {
         };
         let factor = 1.0;
         let named = model.bench.part.set_variables(table(factor), &[]);
-        named.expect("a table of one number");
+        named.expect("a table of two numbers");
         Play {
             model,
             sketch,
@@ -259,7 +268,7 @@ impl Play {
         match self.bench().part.set_variables(table(factor), &[]) {
             Ok(()) => {}
             Err(VariableRefusal::Feature { .. }) => return None,
-            Err(e) => panic!("a table of one number is refused: {e:?}"),
+            Err(e) => panic!("a table of two numbers is refused: {e:?}"),
         }
         self.factor = factor;
         Some(self.bench().update())
@@ -830,7 +839,7 @@ impl Hand {
         all.iter().map(|name| play.bench().n(name)).collect()
     }
 
-    /// A pattern, linear or about a point; in space a linear one.
+    /// A pattern, linear, about a point, in space about a line, or along a curve.
     fn pattern(&mut self, play: &mut Play, s: &Sketch, input: &State) -> Option<SketchOp> {
         let entities = self.entities(play, s);
         let spacing = if self.once_in(2) {
@@ -839,7 +848,11 @@ impl Hand {
             SketchSpacing::Whole
         };
         let count = 2 + self.below(3) as u32;
-        let layout = if self.field == Field::Space || self.once_in(2) {
+        let layout = if self.once_in(3) {
+            let path = self.path(s, input)?;
+            let path = play.bench().n(&path);
+            self.along(path, count)
+        } else if self.once_in(2) {
             let along = self.straight(s, input).filter(|_| self.once_in(2));
             let along = along.map(|name| play.bench().n(&name));
             let step = SketchLinearStepSpec::New {
@@ -857,16 +870,117 @@ impl Hand {
                 angle: self.random.between(0.1, 3.0),
             };
             let turn = self.once_in(2).then_some(SketchTurnSpec { step, spacing });
-            let center = self.spot(s, input)?;
-            SketchPatternSpec::Circular {
-                center: play.bench().n(&center),
-                count,
-                turn,
+            if self.field == Field::Space {
+                let axis = self.straight(s, input)?;
+                let axis = play.bench().n(&axis);
+                SketchPatternSpec::CircularAboutLine { axis, count, turn }
+            } else {
+                let center = self.spot(s, input)?;
+                let center = play.bench().n(&center);
+                SketchPatternSpec::Circular { center, count, turn }
             }
         };
         Some(SketchOp::AddPattern {
             seeds: entities,
             layout,
+            expressions: self.expressions(&layout),
+            skipped: Vec::new(),
+        })
+    }
+
+    /// A curve of the sketch or an edge of the model for a pattern to go along.
+    fn path(&mut self, s: &Sketch, input: &State) -> Option<Name> {
+        match self.once_in(3) {
+            true => self.object(input, EntityKind::Edge),
+            false => self.entity(s, |_| true),
+        }
+    }
+
+    /// `count` instances along the curve `path`.
+    fn along(&mut self, path: R, count: u32) -> SketchPatternSpec {
+        let paper = self.field.paper();
+        let distance = self.random.between(0.06 * paper, 0.5 * paper);
+        SketchPatternSpec::AlongCurve {
+            path,
+            count,
+            spacing: match self.once_in(2) {
+                true => SketchCurveSpacing::Even,
+                false => SketchCurveSpacing::Distance { distance },
+            },
+            reverse: self.once_in(3),
+            turned: self.once_in(2),
+        }
+    }
+
+    /// What the numbers of a pattern of the layout `layout` follow: the number of instances the variable `n` or
+    /// nothing, a distance along a curve the variable `v` or nothing.
+    fn expressions(&mut self, layout: &SketchPatternSpec) -> SketchPatternExpressions {
+        let first = self.once_in(2).then(|| "=n".to_string());
+        let distance = match layout {
+            SketchPatternSpec::AlongCurve {
+                spacing: SketchCurveSpacing::Distance { distance },
+                ..
+            } => self.once_in(2).then(|| format!("=v * {distance}")),
+            _ => None,
+        };
+        SketchPatternExpressions {
+            first,
+            second: None,
+            distance,
+        }
+    }
+
+    /// Another number of instances for one of the patterns, or the variable it follows; for one along a curve also
+    /// another way of spacing and turning the instances.
+    fn recount(&mut self, play: &mut Play, s: &Sketch) -> Option<SketchOp> {
+        let all: Vec<PatternId> = s.patterns().map(|(id, _)| id).collect();
+        let pattern = s.pattern(self.of(&all)?);
+        let spacing_of = |spacing| match spacing {
+            Spacing::Step => SketchSpacing::Step,
+            Spacing::Whole => SketchSpacing::Whole,
+        };
+        let count = 1 + self.below(5) as u32;
+        let along = match pattern.layout {
+            PatternLayout::Along(along) => {
+                let path = play.bench().n(&s.entity(along.path).name);
+                Some(self.along(path, count))
+            }
+            _ => None,
+        };
+        let mut n = |name: &Name| play.bench().n(name);
+        let layout = match pattern.layout {
+            PatternLayout::Along(_) => along.expect("made above"),
+            PatternLayout::Linear { first, second: None } => SketchPatternSpec::Linear {
+                first: SketchDirectionSpec {
+                    step: SketchLinearStepSpec::Kept,
+                    spacing: spacing_of(first.spacing),
+                    count,
+                },
+                second: None,
+            },
+            PatternLayout::Circular { axis, turn, .. } => {
+                let turn = turn.map(|turn| SketchTurnSpec {
+                    step: SketchAngularStepSpec::Kept,
+                    spacing: spacing_of(turn.spacing),
+                });
+                match axis {
+                    PatternAxis::Center(center) => {
+                        let center = n(&s.point(center).name);
+                        SketchPatternSpec::Circular { center, count, turn }
+                    }
+                    PatternAxis::Line(line) => {
+                        let axis = n(&s.entity(line).name);
+                        SketchPatternSpec::CircularAboutLine { axis, count, turn }
+                    }
+                }
+            }
+            other => panic!("no pattern of a sequence has the layout {other:?}"),
+        };
+        Some(SketchOp::SetPattern {
+            pattern: n(&pattern.name),
+            seeds: pattern.seeds.iter().map(|&seed| n(&s.entity(seed).name)).collect(),
+            layout,
+            expressions: self.expressions(&layout),
             skipped: Vec::new(),
         })
     }
@@ -893,8 +1007,10 @@ impl Hand {
             }
             _ => {
                 let all: Vec<Name> = content.patterns.iter().map(|p| p.name.clone()).collect();
-                SketchOp::RemovePattern {
-                    pattern: n(self.of(&all)?),
+                let pattern = n(self.of(&all)?);
+                match self.once_in(2) {
+                    true => SketchOp::RemovePattern { pattern },
+                    false => SketchOp::DissolvePattern { pattern },
                 }
             }
         })
@@ -955,6 +1071,7 @@ impl Hand {
                 let line = play.bench().n(&line);
                 SketchOp::Mirror { entities, line }
             }
+            20 if self.once_in(3) => self.recount(play, s)?,
             20 => self.pattern(play, s, input)?,
             21 => self.cut(play, s)?,
             _ => self.remove(play, s)?,
@@ -997,7 +1114,10 @@ impl Hand {
     /// Changes the model before the sketch; none where nothing can be done.
     fn change(&mut self, play: &mut Play) -> Option<Done> {
         let sketch = play.model.bench.at(&play.sketch);
-        let is_driven = |s: &Sketch| s.constraints().any(|(_, c)| c.expression.is_some());
+        let is_driven = |s: &Sketch| {
+            s.constraints().any(|(_, c)| c.expression.is_some())
+                || s.patterns().any(|(_, p)| p.expressions.iter().next().is_some())
+        };
         if play.solved().is_some_and(is_driven) && self.once_in(3) {
             let (factor, now) = (play.factor, self.random.between(0.6, 1.6));
             return Some(Done {
@@ -1367,8 +1487,17 @@ fn free_fullnesses(s: &Sketch) -> BTreeMap<(EntityId, SketchPointId), f64> {
     let is_asked = |id: EntityId, shoulder: SketchPointId| {
         let is_shoulder = |&p: &SketchPointId| first_point(p) == shoulder;
         let is_centre = |layout: &PatternLayout<SketchPointId, EntityId>| match layout {
-            PatternLayout::Circular { center, .. } => is_shoulder(center),
-            PatternLayout::Linear { .. } => false,
+            PatternLayout::Circular {
+                axis: PatternAxis::Center(center),
+                ..
+            } => is_shoulder(center),
+            // The ends of an axis and of a curve are asked for with the entities.
+            PatternLayout::Circular {
+                axis: PatternAxis::Line(_),
+                ..
+            }
+            | PatternLayout::Linear { .. }
+            | PatternLayout::Along(_) => false,
         };
         s.is_held(shoulder)
             || s.patterns().any(|(_, pattern)| is_centre(&pattern.layout))

@@ -680,6 +680,11 @@ const BODIES = {
     `<circle cx="12" cy="19.5" r="2.7" fill="${PAPER}" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="4.5" cy="12" r="2.7" fill="${PAPER}" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="12" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  sketchCurvePattern:
+    `<path d="M4.5 18.5C6 7 10.5 5 13 11S19 17 20 6" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.6 1.6"/>` +
+    `<circle cx="4.5" cy="18.5" r="2.7" fill="${PAPER}" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<circle cx="10.2" cy="7.6" r="2.7" fill="${PAPER}" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="19.6" cy="7.2" r="2.7" fill="${PAPER}" stroke="${A}" stroke-width="${ACTION}"/>`,
   dimension:
     `<path d="M4 20V7M20 20V7" stroke="${REFERENCE}" stroke-width="1.3"/>` +
     `<path d="M6 11H18" stroke="${A}" stroke-width="1.5"/>` +

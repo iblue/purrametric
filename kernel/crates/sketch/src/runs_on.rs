@@ -131,7 +131,8 @@ impl Leaving {
 impl Sketch {
     /// The first constraint of this solution that is to continue a curve in its curvature or in the change of that,
     /// that `before` does not have, and whose curves turn back into each other in a cusp where they end: the equations
-    /// of the curvature hold there as well, but no curve goes on. A curve related to itself turns back nowhere.
+    /// of the curvature hold there as well, but no curve goes on. A curve related to itself turns back nowhere. One that
+    /// a dissolved pattern leaves between the curves of an instance is none: they lay there as those of the seeds do.
     ///
     /// # Cost
     /// O(constraints), and the curves of the two per such constraint that `before` does not have.
@@ -141,8 +142,8 @@ impl Sketch {
                 .constraint
                 .smooth_joint()
                 .filter(|&([a, b], order)| order > 1 && a != b);
-            let is_new = before.try_constraint(id).is_none();
-            let leavings = curved.filter(|_| is_new).and_then(|([a, b], _)| {
+            let is_new = |(curves, order)| before.try_constraint(id).is_none() && !before.repeats_joint(curves, order);
+            let leavings = curved.filter(|&joint| is_new(joint)).and_then(|([a, b], _)| {
                 let point = self.common_point(a, b)?;
                 Some([self.leaving(a, point)?, self.leaving(b, point)?])
             });
@@ -152,6 +153,30 @@ impl Sketch {
             })
         };
         self.constraints().find(turns_back).map(|(_, held)| &held.name)
+    }
+
+    /// Whether the two curves lie in one instance of a pattern, and a constraint of the order `order` continues the
+    /// curves they repeat into each other, those of the seeds or of an instance these are repeated from.
+    ///
+    /// # Cost
+    /// O(constraints) per pattern the curves come through.
+    fn repeats_joint(&self, curves: [EntityId; 2], order: usize) -> bool {
+        let mut of = curves;
+        loop {
+            let instances = of.map(|curve| self.try_entity(curve).and_then(|entity| entity.instance));
+            let [Some(a), Some(b)] = instances else { return false };
+            if (a.pattern, a.steps) != (b.pattern, b.steps) {
+                return false;
+            }
+            of = [a.of, b.of];
+            let continues = |id: ConstraintId| {
+                let joint = self.constraint(id).constraint.smooth_joint();
+                joint.is_some_and(|([a, b], has)| has == order && ([a, b] == of || [b, a] == of))
+            };
+            if self.constraints_on_entity(of[0]).into_iter().any(continues) {
+                return true;
+            }
+        }
     }
 
     /// The joint of a constraint, if it holds the directions of two curves at a point on both. Perpendicular curves

@@ -10,7 +10,7 @@ use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
-use crate::pattern::PatternSpec;
+use crate::pattern::{PatternAxis, PatternSpec};
 use crate::sketch::Sketch;
 use crate::test_support::{condition, constrain, created, dimension, empty, entity, entity_id, line, named, point};
 
@@ -492,10 +492,11 @@ fn repeated(seed: SketchRef, center: SketchRef) -> SketchEdit {
     SketchEdit::AddPattern {
         seeds: vec![seed],
         layout: PatternSpec::Circular {
-            center,
+            axis: PatternAxis::Center(center),
             count: 3,
             turn: None,
         },
+        expressions: Default::default(),
         skipped: Vec::new(),
     }
 }

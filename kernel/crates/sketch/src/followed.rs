@@ -1596,6 +1596,7 @@ mod tests {
                     },
                     second: None,
                 },
+                expressions: Default::default(),
                 skipped: Vec::new(),
             };
             let (mut s, _) = s.edit(&[repeat]).expect("solves");

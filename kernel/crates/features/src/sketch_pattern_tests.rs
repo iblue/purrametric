@@ -10,8 +10,8 @@ use pm_geometry::{CurveEval, Surface};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, sin_cos};
 use pm_sketch::{
-    CircleEntity, Constraint, EntityGeometry, LineEntity, LinearStep, PatternDirection, PatternSpec, Sketch,
-    SketchEdit, SketchRef, Spacing, StepSpec, ValueConstraint,
+    CircleEntity, Constraint, EntityGeometry, LineEntity, LinearStep, PatternAxis, PatternDirection, PatternSpec,
+    Sketch, SketchEdit, SketchRef, Spacing, StepSpec, ValueConstraint,
 };
 
 use crate::hole_tests::{located, plain};
@@ -69,6 +69,7 @@ fn drilled_plate() -> (Part, Name) {
     edits.push(SketchEdit::AddPattern {
         seeds: vec![created(16)],
         layout: row(true, 5),
+        expressions: Default::default(),
         skipped: Vec::new(),
     });
     let (feature, sketch, names) = sketch_feature(&mut part, &edits);
@@ -182,6 +183,7 @@ fn change(part: &Part, seed: &Name, count: u32, skipped: &[u32]) -> SketchEdit {
         pattern: SketchRef::Name(pattern.name.clone()),
         seeds: vec![SketchRef::Name(seed.clone())],
         layout: row(false, count),
+        expressions: Default::default(),
         skipped: skipped.iter().map(|&k| (k, 1)).collect(),
     }
 }
@@ -281,10 +283,11 @@ fn a_ring_of_teeth_that_run_on_is_one_region_and_one_body() {
     edits.push(SketchEdit::AddPattern {
         seeds: (5..9).map(created).collect(),
         layout: PatternSpec::Circular {
-            center: origin(&name),
+            axis: PatternAxis::Center(origin(&name)),
             count: teeth,
             turn: None,
         },
+        expressions: Default::default(),
         skipped: Vec::new(),
     });
     let (sketch, names) = Sketch::new(name.clone(), BasePlane::Top.frame(false))

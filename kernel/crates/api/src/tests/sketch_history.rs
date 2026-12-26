@@ -215,6 +215,7 @@ impl Walk {
         Some(SketchOp::AddPattern {
             seeds,
             layout,
+            expressions: Default::default(),
             skipped: Vec::new(),
         })
     }

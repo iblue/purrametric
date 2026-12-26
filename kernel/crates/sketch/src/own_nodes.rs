@@ -35,9 +35,7 @@ impl Sketch {
             .map(|(id, e)| (id, e.copy.map(|c| c.of).or(e.instance.map(|i| i.of))))
             .collect();
         for &(id, _) in with_own.iter().filter(|(_, original)| original.is_none()) {
-            if let Some(nodes) = self.carried_nodes(id, solved, edited) {
-                self.set_nodes(id, nodes);
-            }
+            self.carry_nodes_of(id, solved, edited);
         }
         for &(id, original) in &with_own {
             let Some(original) = original else { continue };
@@ -50,6 +48,38 @@ impl Sketch {
             if !has_them && let Some(nodes) = own(original).cloned() {
                 self.set_nodes(id, nodes);
             }
+        }
+    }
+
+    /// Lets the own nodes of the entity `id` follow its points to where this sketch has them; nothing for an entity
+    /// without any.
+    ///
+    /// # Preconditions
+    /// As [`Sketch::carry_own_nodes`].
+    pub(crate) fn carry_nodes_of(&mut self, id: EntityId, solved: &Sketch, edited: &Sketch) {
+        if let Some(nodes) = self.carried_nodes(id, solved, edited) {
+            self.set_nodes(id, nodes);
+        }
+    }
+
+    /// The geometry of the entity `id` with the own nodes it has in `laid`, and the places of its points there that
+    /// these belong to; none for one without nodes of its own.
+    ///
+    /// # Preconditions
+    /// `laid` has the entity as it is here but for its nodes, and the points of it.
+    pub(crate) fn path_with_nodes(
+        &self,
+        id: EntityId,
+        laid: &Sketch,
+    ) -> (EntityGeometry<SketchPointId>, Option<Vec<Vec3>>) {
+        let geometry = &self.entity(id).geometry;
+        let there = laid.try_entity(id).and_then(|e| own_nodes(&e.geometry));
+        match (geometry, there) {
+            (EntityGeometry::InterpolatingSpline(_), Some(spline)) => (
+                EntityGeometry::InterpolatingSpline(spline.clone()),
+                Some(laid.chain_of(spline)),
+            ),
+            _ => (geometry.clone(), None),
         }
     }
 
@@ -292,6 +322,7 @@ mod tests {
         let edits = [SketchEdit::AddPattern {
             seeds: vec![named(&spline)],
             layout,
+            expressions: Default::default(),
             skipped: Vec::new(),
         }];
         let (s, _) = s.edit(&edits).expect("a row");

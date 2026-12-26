@@ -25,8 +25,8 @@ use crate::curve::beyond_resolution;
 use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
-use crate::id::{ConstraintId, DerivationId, EntityId, SketchPointId};
-use crate::pattern::PatternSpec;
+use crate::id::{ConstraintId, DerivationId, EntityId, PatternId, SketchPointId};
+use crate::pattern::{PatternExpressions, PatternSpec};
 use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::solve::{Diagnosis, solve};
@@ -271,15 +271,19 @@ pub enum SketchEdit {
         /// The line; it may be a source as well.
         line: SketchRef,
     },
-    /// Repeat entities along one or two directions or about a point ([`crate::SketchPattern`]). Creates the pattern,
-    /// then per direction the step, its new points (its end; of an arc its middle and its end), its direction and its
+    /// Repeat entities along one or two directions or about an axis ([`crate::SketchPattern`]): in a planar sketch
+    /// about a point, in a spatial one about a line. Creates the pattern, then per direction the step, its new points
+    /// (its end; of an arc its middle and its end, and before them its centre about a line), its direction and its
     /// dimension (of an arc the dimension alone). The instances are there for the next edit, by their names
-    /// ([`Sketch::instance_name`]). Only in a planar sketch.
+    /// ([`Sketch::instance_name`]).
     AddPattern {
         /// The seeds, at least one: entities whose points define them, so no fixed curve. A conic brings its legs.
         seeds: Vec<SketchRef>,
         /// Where the instances lie; every step is new.
         layout: PatternSpec<SketchRef, SketchRef>,
+        /// The expressions that the numbers of the layout follow, whose values they hold; none of a second number the
+        /// layout does not have.
+        expressions: PatternExpressions,
         /// The instances not to make, by their index from 1.
         skipped: Vec<(u32, u32)>,
     },
@@ -292,12 +296,22 @@ pub enum SketchEdit {
         seeds: Vec<SketchRef>,
         /// The layout from now on, with the steps it keeps and new ones.
         layout: PatternSpec<SketchRef, SketchRef>,
+        /// The expressions that the numbers of the layout follow from now on, as for `AddPattern`: a number without one
+        /// stops following any.
+        expressions: PatternExpressions,
         /// The instances not to make from now on, by their index from 1.
         skipped: Vec<(u32, u32)>,
     },
     /// Delete a pattern with its instances and its steps; the seeds stay, and a point of an instance on which an entity
     /// of the user ends becomes a point of the user.
     RemovePattern {
+        /// The pattern.
+        pattern: SketchRef,
+    },
+    /// Make the instances of a pattern entities of the user, where they are and under their names, with everything on
+    /// them, and delete the pattern and its steps, but for a step another pattern needs. Every instance gets the
+    /// relations the seeds have among each other, but not their dimensions. Creates these relations.
+    DissolvePattern {
         /// The pattern.
         pattern: SketchRef,
     },
@@ -393,8 +407,8 @@ impl Sketch {
     ///
     /// # Preconditions
     /// Every [`SketchRef::Created`] refers to an earlier edit of the batch and to an object it created; positions
-    /// are finite; the new kind of a derivation has the token of its
-    /// old one.
+    /// are finite; the new kind of a derivation has the token of its old one; an expression is given only for a number
+    /// of instances the pattern has.
     ///
     /// # Errors
     /// The first error of an edit (see the single methods), or of the solve: [`SketchError::Overconstrained`] with
@@ -460,13 +474,19 @@ impl Sketch {
     /// The first error of an edit (see the single methods).
     ///
     /// # Cost
-    /// The edits, each O(1) to O(entities + constraints).
+    /// The edits, each O(1) to O(entities + constraints), and after one that takes a pattern away that of
+    /// [`Sketch::settle_patterns`].
     fn applied(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
         let mut work = self.clone();
         let mut created: Vec<Vec<Name>> = Vec::with_capacity(edits.len());
         for edit in edits {
+            let patterns: Vec<PatternId> = work.patterns().map(|(id, _)| id).collect();
             let names = work.apply(edit, &created)?;
             created.push(names);
+            // The next edit finds no instance of a pattern that is gone.
+            if work.has_lost_one_of(&patterns) {
+                work.settle_patterns()?;
+            }
         }
         work.release_relations();
         let moved = work.moved_since(self);
@@ -476,7 +496,7 @@ impl Sketch {
             work.release_relations();
         }
         work.settle_copies()?;
-        work.carry_images_of(&moved, self);
+        work.lay_out_followers(&moved, self);
         Ok((work, created))
     }
 
@@ -934,17 +954,12 @@ impl Sketch {
     /// The layout of a pattern on the objects its references denote.
     ///
     /// # Errors
-    /// [`SketchError::PlanarOnly`] for a pattern about a point in a spatial sketch; those of [`Sketch::resolve_point`]
-    /// and [`Sketch::resolve_entity`].
+    /// Those of [`Sketch::resolve_point`] and [`Sketch::resolve_entity`].
     fn resolve_pattern(
         &mut self,
         layout: &PatternSpec<SketchRef, SketchRef>,
         created: &[Vec<Name>],
     ) -> Result<PatternSpec<SketchPointId, EntityId>, SketchError> {
-        match layout {
-            PatternSpec::Linear { .. } => {}
-            PatternSpec::Circular { .. } => self.refuse_spatial(None)?,
-        }
         // Every reference is resolved first, since on another turn its copy is made.
         let (mut points, mut entities) = (Vec::new(), Vec::new());
         layout.try_map(
@@ -1145,26 +1160,36 @@ impl Sketch {
                 let [a, b] = [resolved[0], resolved[1]];
                 self.bridge([a, b])
             }
-            SketchEdit::AddPattern { seeds, layout, skipped } => {
+            SketchEdit::AddPattern {
+                seeds,
+                layout,
+                expressions,
+                skipped,
+            } => {
                 let seeds = self.resolve_sources(seeds, created)?;
                 let layout = self.resolve_pattern(layout, created)?;
-                self.add_pattern(&seeds, &layout, skipped)
+                self.add_pattern(&seeds, &layout, expressions, skipped)
             }
             SketchEdit::SetPattern {
                 pattern,
                 seeds,
                 layout,
+                expressions,
                 skipped,
             } => {
                 let id = self.pattern_id(&self.reference(pattern, created)?)?;
                 let seeds = self.resolve_sources(seeds, created)?;
                 let layout = self.resolve_pattern(layout, created)?;
-                self.set_pattern(id, &seeds, &layout, skipped)
+                self.set_pattern(id, &seeds, &layout, expressions, skipped)
             }
             SketchEdit::RemovePattern { pattern } => {
                 let id = self.pattern_id(&self.reference(pattern, created)?)?;
                 self.remove_pattern(id);
                 Ok(Vec::new())
+            }
+            SketchEdit::DissolvePattern { pattern } => {
+                let id = self.pattern_id(&self.reference(pattern, created)?)?;
+                self.dissolve_pattern(id)
             }
             SketchEdit::SetValue { constraint, value } => {
                 let name = self.reference(constraint, created)?;
@@ -1381,8 +1406,8 @@ impl Sketch {
         }
     }
 
-    /// Refuses an operation that exists only in the plane (a mirror, a pattern about a point, a derivation other than
-    /// Convert, which projects into the plane) in a spatial sketch.
+    /// Refuses an operation that exists only in the plane (a mirror, a derivation other than Convert, which projects
+    /// into the plane) in a spatial sketch.
     ///
     /// # Errors
     /// [`SketchError::PlanarOnly`] with the name of `entity`, if given, in a spatial sketch.
