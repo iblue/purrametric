@@ -1,9 +1,13 @@
 # Proposed from the result of the kernel: check every value against what the part should be.
-description = "A block with a turned cut, two older rounds and a hole, an edge rounded r = 1.5. The search for the end of the round asked a periodic surface at a place that is not finite."
+description = "A block with a turned cut, two older rounds and a hole, an edge rounded r = 1.5. The search for the end of the round asked a periodic surface at a place that is not finite. Both contacts of the round come to the wall of the hole before its edge ends, so a flat face at that end would stand in front of the wall, and the round is refused."
+
+# Checked by hand: the hole is a bore of radius 7.5 mm about (53, 34.5). The edge ends at (45.515, 34.019, 9.8). The
+# contact on the floor comes to the wall of the bore at (46.639, 30.527, 9.8), the other one at (46.107, 31.545, 12.720):
+# both 7.500 mm from its axis.
 
 [fails]
 feature = "Fillet 8"
-error = "Operation.Blend.NoCap"
+error = "Operation.Blend.WallBeyondEnd"
 
 [[bodies]]
 name = "Extrude 1 · Body()"

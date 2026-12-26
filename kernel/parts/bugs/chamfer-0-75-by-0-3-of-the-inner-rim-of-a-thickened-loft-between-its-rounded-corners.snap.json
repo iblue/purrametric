@@ -1,0 +1,139 @@
+{
+  "test": "bugs/chamfer-0-75-by-0-3-of-the-inner-rim-of-a-thickened-loft-between-its-rounded-corners",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 5,
+    "name": "Chamfer 1",
+    "error": "Operation.Blend.WallBeyondEnd"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 32,
+      "edges": 64,
+      "vertices": 32,
+      "genus": 1,
+      "volume": 19793.879361259624,
+      "area": 12452.223880511494,
+      "centroid": [
+        -2.2707156060635506e-14,
+        3.131613222484736e-15,
+        14.914208556260851
+      ],
+      "min": [
+        -38.7500000000017,
+        -24.500000000001123,
+        -3.500000000002232
+      ],
+      "max": [
+        38.7500000000017,
+        24.500000000001123,
+        37.00000000003501
+      ],
+      "faceNames": [
+        "Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Ellipse 1)",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Ellipse 1))",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Ellipse 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Ellipse 1))›)",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 1))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 2))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 3))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 4))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 1))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 2))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 3))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 4))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 120
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 8
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 36275,
+        "Fits": 16,
+        "MatrixRounds": 2946,
+        "Projections": 9,
+        "QuadratureIntervals": 200,
+        "RootSteps": 34863,
+        "SurfaceEvaluations": 26674
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "CurveEvaluations": 212938,
+        "CurveSurfaceIntersections": 12,
+        "Fits": 4,
+        "LeafCopies": 8,
+        "MatrixRounds": 192,
+        "NewtonSolves": 1222,
+        "NewtonSteps": 1622,
+        "Projections": 1949,
+        "QuadratureIntervals": 726,
+        "RootSteps": 4317,
+        "SurfaceEvaluations": 148475
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "BlendSections": 1525,
+        "Classifications": 77,
+        "CurveEvaluations": 168306,
+        "CurveSurfaceIntersections": 74,
+        "Fits": 25,
+        "IsolationParts": 874,
+        "LeafCopies": 29,
+        "MarchingSteps": 96,
+        "MatrixRounds": 3182,
+        "NewtonSolves": 5171,
+        "NewtonSteps": 5067,
+        "NotConverged": 18,
+        "Projections": 1900,
+        "QuadratureIntervals": 546,
+        "RootSteps": 25556,
+        "SurfaceEvaluations": 155564,
+        "SurfaceIntersections": 6
+      }
+    }
+  ]
+}

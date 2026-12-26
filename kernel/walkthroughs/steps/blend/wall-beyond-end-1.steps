@@ -62,4 +62,4 @@ blend.C5 | rerouted {}, lost {FaceId(30), FaceId(36)}
 blend.C6 | 3 regions, 3 kept
 blend.C7 | 3 new faces
 blend.D | check_topology: 0 errors
-blend.failed | WallBeyondEnd(VertexId(35), FaceId(7))
+blend.failed | WallBeyondEnd(VertexId(35), FaceId(7), [Vec3 { x: 0.5199999999999958, y: -9.986470848102446, z: 9.0 }, Vec3 { x: -8.61461016084023, y: -2.605475511725321, z: 10.0 }])

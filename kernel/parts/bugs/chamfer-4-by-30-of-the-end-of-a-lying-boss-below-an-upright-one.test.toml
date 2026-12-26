@@ -1,0 +1,18 @@
+description = "A lying boss of radius 6.6 whose end leans by 16.7 degrees against the side of a block, below an upright boss. A chamfer of its rim, 4 by 30 degrees, comes at its lower end to the side of the block, and before the other contact gets there the bottom of the upright boss follows that side. No Face reaches from the one contact to the other, but both together close the chamfer. A flat Face at the end of the rim would stand in front of them, so the chamfer is refused."
+
+# Checked by hand: up to the two Faces the chamfer takes 91.327322, with a flat Face at the end of the rim 77.578035.
+# The numbers of the Body are those before the chamfer.
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.WallBeyondEnd"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 25
+vertices = 15
+genus = 0
+volume = 128887.50437083039
+area = 18283.203788490435
+centroid = [1.9779584669719181, 0.07467452977446719, 14.585836940831994]

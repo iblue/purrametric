@@ -18,9 +18,12 @@
 
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::SurfaceEval;
-use pm_numerics::{Box2, Comparison, DisjointSets, Vec3, classify, floored_tolerance};
+use pm_geometry::{Curve, CurveEval, DomainLimit, SurfaceEval};
+use pm_numerics::{
+    Box2, Comparison, DisjointSets, Range, Vec3, classify, floored_tolerance, same_parameter, total_order_key,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, FaceId, VertexId, World};
 
@@ -123,6 +126,32 @@ impl Wall {
         &self.faces
     }
 
+    /// The range of the parameters of the Surface of the Face `f` (an index into the Faces) in which it is asked: that of
+    /// the Face, grown by the reach of the wall as far as the Surface goes.
+    ///
+    /// # Preconditions
+    /// `f` is an index into the Faces of the wall.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn region(&self, f: usize) -> Box2 {
+        self.regions[f]
+    }
+
+    /// Whether the Surface of every Face goes on as far around it as the reach of the wall, or closes in a pole. Then no
+    /// way within that reach leads from one side of the wall to the other around the end of a Surface.
+    ///
+    /// # Cost
+    /// The domain of a Surface per Face.
+    pub fn goes_on(&self, world: &World) -> bool {
+        self.faces.iter().zip(&self.regions).all(|(&f, &region)| {
+            let limits = world.face(f).surface().domain(region).limits;
+            limits
+                .iter()
+                .all(|limit| matches!(limit, None | Some(DomainLimit::Pole)))
+        })
+    }
+
     /// On which side of the Surface of the Face `f` (an index into the Faces) the point `y` lies, within the tolerance
     /// `tol`: `Less` on its material side, `Greater` on the other, `Within` on the Surface. The Surface is continued
     /// beyond the Face: its nearest point within the range of the Face decides, with the normal of the Face there.
@@ -182,6 +211,43 @@ impl Wall {
         union
     }
 
+    /// The sides of the wall on which `curve` lies over `range`, one after the other along its parameter and no two in a
+    /// row the same, each as [`Wall::holds`] tells it within `tol`.
+    ///
+    /// Between two places at which it meets a Surface the curve keeps its side of every Face, so its side at one place
+    /// between them holds for the whole part, and no part of the curve goes unseen. Where it runs along a Surface that
+    /// matters there, the side is `Within`.
+    ///
+    /// # Preconditions
+    /// The curve is defined over `range`; `tol` is positive.
+    ///
+    /// # Errors
+    /// Those of the intersections of the curve with the Surfaces.
+    ///
+    /// # Cost
+    /// Per Face the intersection of the curve with its Surface, and per part between two meetings one side per Face.
+    pub fn sides_along(
+        &self,
+        world: &World,
+        (curve, range): (&Curve, Range),
+        tol: f64,
+    ) -> Result<Vec<Comparison>, IntersectionError> {
+        let mut meets = vec![range.lo(), range.hi()];
+        for (&f, &region) in self.faces.iter().zip(&self.regions) {
+            let surface = world.face(f).surface();
+            let cut = curve.intersect_surface(surface, range.lo(), range.hi(), region, tol)?;
+            meets.extend(cut.points.iter().map(|p| p.t));
+            meets.extend(cut.sections.iter().flat_map(|s| [s.t0, s.t1]));
+        }
+        meets.sort_by_key(|&t| total_order_key(t));
+        let parts = meets.windows(2).filter(|ends| !same_parameter(ends[0], ends[1]));
+        let mut sides: Vec<Comparison> = parts
+            .map(|ends| self.holds(&self.sides(world, curve.eval((ends[0] + ends[1]) / 2.0), tol)))
+            .collect();
+        sides.dedup();
+        Ok(sides)
+    }
+
     /// Whether the solid behind the wall ends at the Surface of the Face `f` at a point of that Surface with the sides
     /// `sides` against the other Faces: the solid holds the points beside it on the material side of that Surface and
     /// not those on the other. None where that is undecided: the point lies on the Surface of another Face that
@@ -231,11 +297,16 @@ impl Wall {
 
 #[cfg(test)]
 mod tests {
-    use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3};
+    use pm_geometric_algorithms::GeometricAlgorithmsSurface;
+    use pm_geometry::{Circle, Curve, DomainLimit, Frame, Line};
+    use pm_numerics::{Comparison, LINEAR_RESOLUTION, Range, Vec3};
+    use pm_oriented_geometry::OrientedFaceRef;
     use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
     use super::Wall;
     use crate::boolean_tests::{block, prism};
+    use crate::prelude::*;
+    use crate::tests::{faces_only, name};
 
     /// How close a point of a test lies to the one it names.
     const NEAR: f64 = 1e-9;
@@ -245,8 +316,6 @@ mod tests {
 
     /// The Face of `body` whose plane holds the three points.
     fn face_through(world: &World, body: BodyId, points: [Vec3; 3]) -> FaceId {
-        use pm_geometric_algorithms::GeometricAlgorithmsSurface;
-        use pm_oriented_geometry::OrientedFaceRef;
         world
             .body(body)
             .faces()
@@ -375,6 +444,90 @@ mod tests {
         assert_eq!(at(6.0, 4.0), Comparison::Less, "behind the one");
         assert_eq!(at(4.0, 6.0), Comparison::Less, "behind the other");
         assert_eq!(at(6.0, 6.0), Comparison::Greater, "before both, in the corner");
+    }
+
+    /// The sides of `wall` on which the way from `a` to `b` lies.
+    fn sides_from(world: &World, wall: &Wall, a: Vec3, b: Vec3) -> Vec<Comparison> {
+        let (way, length) = Line::from_to(a, b).expect("two points apart");
+        wall.sides_along(world, (&Curve::Line(way), Range::new(0.0, length)), LINEAR_RESOLUTION)
+            .expect("a line meets a plane")
+    }
+
+    #[test]
+    fn a_curve_has_one_side_between_two_places_at_which_it_meets_a_surface() {
+        use Comparison::{Greater, Less, Within};
+        let at = |x: f64, y: f64| Vec3::new(x, y, 5.0);
+        let mut world = World::new();
+        let (x, y, joint) = corner_of_a_block(&mut world);
+        let convex = Wall::new(&world, &[x, y], [joint], REACH);
+        assert_eq!(
+            sides_from(&world, &convex, at(12.0, 9.0), at(8.0, 9.0)),
+            [Greater, Less]
+        );
+        // Past the corner through both planes, and beside it through one after the other but not through the solid.
+        assert_eq!(
+            sides_from(&world, &convex, at(12.0, 6.0), at(6.0, 12.0)),
+            [Greater, Less, Greater]
+        );
+        assert_eq!(sides_from(&world, &convex, at(14.0, 8.0), at(8.0, 14.0)), [Greater]);
+        // In the plane of the one Face as far as the solid ends there, beyond it before the wall.
+        assert_eq!(
+            sides_from(&world, &convex, at(10.0, 5.0), at(10.0, 14.0)),
+            [Within, Greater]
+        );
+        // A circle that comes 0.01 behind the Face over a sixteenth of a radian.
+        let round = Frame::new(at(14.99, 5.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let round = Curve::Circle(Circle::new(round, 5.0));
+        let turn = Range::new(0.0, std::f64::consts::TAU);
+        let sides = convex.sides_along(&world, (&round, turn), LINEAR_RESOLUTION);
+        assert_eq!(sides.expect("a circle meets a plane"), [Greater, Less, Greater]);
+
+        let mut world = World::new();
+        let (x, y, joint) = inner_corner_of_an_l(&mut world);
+        let concave = Wall::new(&world, &[x, y], [joint], REACH);
+        let z = world.edge(joint.0).middle().z;
+        let at = |x: f64, y: f64| Vec3::new(x, y, z);
+        assert_eq!(
+            sides_from(&world, &concave, at(4.0, 7.0), at(7.0, 4.0)),
+            [Less, Greater, Less]
+        );
+        assert_eq!(sides_from(&world, &concave, at(4.0, 5.5), at(5.5, 4.0)), [Less]);
+    }
+
+    #[test]
+    fn a_wall_goes_on_where_every_surface_does_as_far_as_it_is_asked() {
+        // The sides of a prism over a line and over a spline whose data end at the ends of the Face.
+        let mut world = World::new();
+        let sheet = crate::extend_tests::capped_sheet(&mut world, DomainLimit::EndOfData);
+        let body = world
+            .extrude(sheet, Vec3::Z * 10.0, name(pm_naming::Token::Body, 2), faces_only)
+            .expect("a solid");
+        let face_of = |x: f64, y: f64| {
+            let mut faces = world.body(body).faces();
+            let at = Vec3::new(x, y, 5.0);
+            let holds = |f: &pm_topology::FaceRef<'_>| f.surface().project(at, f.uv_box()).1 < NEAR;
+            faces.find(holds).expect("a side of the prism").id()
+        };
+        let (plane, spline) = (face_of(5.0, 10.0), face_of(0.0, 20.0));
+        assert!(Wall::new(&world, &[plane], [], REACH).goes_on(&world));
+        assert!(!Wall::new(&world, &[spline], [], REACH).goes_on(&world));
+        assert!(!Wall::new(&world, &[plane, spline], [], REACH).goes_on(&world));
+    }
+
+    #[test]
+    fn a_face_is_asked_as_far_around_it_as_the_reach_of_the_wall() {
+        let mut world = World::new();
+        let (x, y, joint) = corner_of_a_block(&mut world);
+        let wall = Wall::new(&world, &[x, y], [joint], REACH);
+        for (f, face) in [x, y].into_iter().enumerate() {
+            let (own, region) = (world.face(face).uv_box(), wall.region(f));
+            for grown in [own.min - region.min, region.max - own.max] {
+                assert!(
+                    (grown.x - REACH).abs() < NEAR && (grown.y - REACH).abs() < NEAR,
+                    "{grown:?}"
+                );
+            }
+        }
     }
 
     #[test]

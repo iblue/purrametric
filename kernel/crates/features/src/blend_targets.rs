@@ -296,7 +296,9 @@ pub(crate) fn blend_failure(world: &World, failure: BlendFailure) -> FeatureErro
         BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => {
             (vec![world.vertex_name(*v)], None)
         }
-        BlendError::WallBeyondEnd(v, f) => (vec![world.vertex_name(*v), world.face_name(*f)], None),
+        BlendError::WallBeyondEnd(v, f, contacts) => {
+            (vec![world.vertex_name(*v), world.face_name(*f)], Some(contacts[0]))
+        }
         BlendError::NoSection(e, _) | BlendError::CannotRunOut(e, _) | BlendError::AngleMisses(e, _) => {
             let edge = world.edge_name(*e);
             let from = edge.as_ref().and(taken_up_from).and_then(|x| world.edge_name(x));

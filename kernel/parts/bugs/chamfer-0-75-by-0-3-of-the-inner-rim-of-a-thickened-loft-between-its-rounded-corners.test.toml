@@ -1,0 +1,18 @@
+description = "A loft from a rectangle with rounded corners up to an ellipse, thickened by 3.5 to its inner side. A chamfer of 0.75 by 0.3 takes the inner rim at its foot along one straight side. At both ends the foot of the rounded corner meets that of the straight side in a hollow crease of about 20 degrees. The foot of the corner looks back at the chamfer: carried on beyond the crease, it cuts the chamfer from the contact on the foot, at the end of the rim, to the one on the inner side, 2 before it. A flat Face at the end of the rim would stand behind that cut, so the chamfer is refused."
+
+# Checked by hand: up to the feet of both corners, carried on beyond their creases, the chamfer takes 3.119855. With flat
+# Faces at both ends of the rim it would take 3.263328. The numbers of the Body are those before the chamfer.
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.WallBeyondEnd"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 32
+edges = 64
+vertices = 32
+genus = 1
+volume = 19793.879361259624
+area = 12452.223880511494
+centroid = [-0.000000000000022707156060635506, 0.000000000000003131613222484736, 14.914208556260851]

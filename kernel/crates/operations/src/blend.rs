@@ -554,9 +554,9 @@ pub enum BlendError {
     /// would cut it.
     NoCap(VertexId),
     /// The blend would end in a flat face at the vertex, but faces of the body close it around that end, this one among
-    /// them: both contact curves come to them, and they cut the band everywhere between. A flat face there would stand in
-    /// front of them, and no construction leads the blend as far as they are.
-    WallBeyondEnd(VertexId, FaceId),
+    /// them: both contact curves come to them, at these two points, and they cut the band everywhere between. A flat face
+    /// there would stand in front of them or behind them, and no construction leads the blend exactly as far as they are.
+    WallBeyondEnd(VertexId, FaceId, [Vec3; 2]),
     /// The corner face at the vertex cannot be built: a blend there would end beyond the far end of its edge.
     CornerFailed(VertexId),
     /// The contact curve of the blend along the edge overflows the other edge, and the options allow no resolution.
@@ -717,9 +717,10 @@ fn step_failed(world: &World, step: &'static str, e: &BlendError) {
                 points.extend(e.place_on_edge(world));
             }
             BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => vertices.push(*v),
-            BlendError::WallBeyondEnd(v, f) => {
+            BlendError::WallBeyondEnd(v, f, contacts) => {
                 vertices.push(*v);
                 faces.push(*f);
+                points.extend(contacts);
             }
             BlendError::Overflow(a, b) | BlendError::TakesAnotherEdge(a, b) => edges.extend([*a, *b]),
             BlendError::CannotExtend(what, _) => match what {
@@ -2311,7 +2312,7 @@ impl Lineage {
             BlendError::CannotRunOut(x, t) => BlendError::CannotRunOut(e(x), t),
             BlendError::AngleMisses(x, t) => BlendError::AngleMisses(e(x), t),
             BlendError::NoCap(x) => BlendError::NoCap(v(x)),
-            BlendError::WallBeyondEnd(x, f) => BlendError::WallBeyondEnd(v(x), f),
+            BlendError::WallBeyondEnd(x, f, contacts) => BlendError::WallBeyondEnd(v(x), f, contacts),
             BlendError::CornerFailed(x) => BlendError::CornerFailed(v(x)),
             BlendError::Overflow(x, y) => BlendError::Overflow(e(x), e(y)),
             BlendError::TakesAnotherEdge(x, y) => BlendError::TakesAnotherEdge(e(x), e(y)),
@@ -2434,7 +2435,7 @@ mod tests {
     fn a_wrong_end_counts_as_long_as_a_piece_of_it_is_left() {
         let (world, body, f, gone) = block_and_a_face_that_is_gone();
         let v = world.body(body).vertices().next().expect("a block has corners").id();
-        let refusal = |wall: FaceId| BlendError::WallBeyondEnd(v, wall);
+        let refusal = |wall: FaceId| BlendError::WallBeyondEnd(v, wall, [Vec3::ZERO, Vec3::X]);
         let sewn = |faces: &[FaceId], wrong: &[FaceId], supports: BTreeMap<FaceId, Vec<FaceId>>| Sewn {
             faces: faces.to_vec(),
             wrong_ends: wrong.iter().map(|&end| (end, refusal(end))).collect(),

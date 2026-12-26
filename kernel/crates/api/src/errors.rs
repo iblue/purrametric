@@ -3059,17 +3059,19 @@ mod tests {
         let error = BlendError::WallBeyondEnd(
             <pm_topology::VertexId as pm_arena::Id>::from_index(3),
             <pm_topology::FaceId as pm_arena::Id>::from_index(4),
+            [Vec3::X, Vec3::Y],
         );
         let failure = OperationFailure {
             operation: OperationKind::Blend,
             error: OperationError::Blend(Box::new(error)),
             objects: vec![end.clone(), face()],
-            position: None,
+            position: Some(Vec3::X),
         };
         let mut names = NameTable::new();
         let view = error_view(&FeatureError::Operation(failure), &mut names);
         assert_eq!(view.code, "Operation.Blend.WallBeyondEnd");
         assert_eq!(view.objects, vec![names.id(&end), names.id(&face())]);
+        assert_eq!(view.position, Some([1.0, 0.0, 0.0]));
     }
 
     #[test]

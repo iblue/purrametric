@@ -2287,18 +2287,17 @@ pub(super) struct EndFace {
     pub piece: usize,
     /// How this end Face meets the Body.
     pub attachment: EndAttachment,
-    /// The wall in front of which it stands: the Vertex of its section, and a Face of those that close the band around
-    /// that Vertex ([`Builder::wall_beyond`]). It is wrong there in a finished Body. The sheet may hold it all the same:
-    /// the sewing cuts it away with what lies behind a wall that crosses the band before it, and a later round of the
-    /// same blend can take it.
-    pub wall_beyond: Option<(VertexId, FaceId)>,
+    /// The Faces that close the band around the Vertex of its section ([`Builder::wall_beyond`]). It is wrong there in a
+    /// finished Body. The sheet may hold it all the same: the sewing cuts it away with what lies behind a wall that
+    /// crosses the band before it, and a later round of the same blend can take it.
+    pub wall_beyond: Option<WallBeyond>,
 }
 
 impl EndFace {
     /// The failure of a blend whose finished Body holds this end Face, where a wall lies beyond it.
     pub fn refusal(&self) -> Option<BlendError> {
-        self.wall_beyond
-            .map(|(vertex, wall)| BlendError::WallBeyondEnd(vertex, wall))
+        let wall = self.wall_beyond?;
+        Some(BlendError::WallBeyondEnd(wall.vertex, wall.face, wall.contacts))
     }
 }
 
@@ -3657,6 +3656,7 @@ mod wall_ahead;
 use advance::{Advanced, CornerInputs, FlatEnd};
 use end_surface::EndSurface;
 use envelope::{Envelope, Ridge, Supports};
+use wall_ahead::WallBeyond;
 
 /// The face as a support of the ball of a corner, with a place near its touch and the bounds the surface puts on the
 /// feet near that place: the centre lies at the radius from the vertex, whose foot on the face lies near the vertex,
@@ -6046,11 +6046,14 @@ fn trace_guided(
     for (&(i, k), section) in &sections {
         let v = section.vertex;
         let is_flat = section.grows == [None, None];
-        let wall = is_flat.then(|| builder.wall_beyond(&traced, (i, k), v)).flatten();
+        let found = cap_ends.get(&(traced[i].edge, v)).map(|(_, cap)| cap);
+        let wall = is_flat
+            .then(|| builder.wall_beyond(&traced, (i, k), v, found))
+            .flatten();
         end_faces.push(EndFace {
             piece: i,
             attachment: EndAttachment::Section(section.grows),
-            wall_beyond: wall.map(|wall| (v, wall)),
+            wall_beyond: wall,
         });
     }
     // Why the sheet with an end Face in front of a wall cannot be finished says less than that wall.
