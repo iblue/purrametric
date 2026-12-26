@@ -510,6 +510,40 @@ pub(crate) fn check_fifth_derivative_bounds(s: &impl SurfaceEval, region: Box2) 
     }
 }
 
+/// The extent of `region` along directions that are no axes is that of its points: it holds every sampled one, up to
+/// the rounding [`SLACK`], and reaches no further beyond the outermost than the points between the samples may.
+#[cfg(test)]
+pub fn check_extent_along(s: &impl SurfaceEval, region: Box2) {
+    // Samples per direction: over a whole turn 1/64 of it lies between two, and a circle rises by 1 − cos(π/64) =
+    // 0.0012 of its radius above the nearer of them.
+    const EXTENT_SAMPLES: usize = 64;
+    // The share of the extent by which the outermost point may exceed the outermost sample: that rise in each of the
+    // two directions, with room for both.
+    const BETWEEN_SAMPLES: f64 = 5e-3;
+    let part = |lo: f64, hi: f64, i: usize| lo + (hi - lo) * i as f64 / EXTENT_SAMPLES as f64;
+    for d in EXTENT_DIRECTIONS.map(|d| d.normalized().expect("not zero")) {
+        let (lo, hi) = s.extent_along(region, d);
+        let heights = (0..=EXTENT_SAMPLES).flat_map(|i| {
+            (0..=EXTENT_SAMPLES).map(move |j| {
+                let u = part(region.min.x, region.max.x, i);
+                d.dot(s.eval(u, part(region.min.y, region.max.y, j)))
+            })
+        });
+        let (low, high) = heights.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), h| {
+            (low.min(h), high.max(h))
+        });
+        let beyond = BETWEEN_SAMPLES * (hi - lo) + SLACK;
+        assert!(
+            lo <= low + SLACK && low - lo <= beyond,
+            "{lo} against {low} along {d:?}"
+        );
+        assert!(
+            hi >= high - SLACK && hi - high <= beyond,
+            "{hi} against {high} along {d:?}"
+        );
+    }
+}
+
 /// Every sampled point of `region` lies in the box, and every sampled normal in the cone.
 pub fn check_surface_bounds(s: &impl SurfaceEval, region: Box2) {
     let b = s.bounding_box(region).expanded(SLACK);

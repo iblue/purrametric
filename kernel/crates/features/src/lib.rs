@@ -79,6 +79,7 @@ mod regeneration;
 mod revolve;
 mod rib;
 mod seed;
+mod seed_at_once;
 mod sketch_feature;
 mod split_line;
 mod state;
@@ -264,6 +265,8 @@ mod point_tests;
 mod project_curve_tests;
 #[cfg(test)]
 mod rib_tests;
+#[cfg(test)]
+mod seed_at_once_tests;
 #[cfg(test)]
 mod seed_tests;
 #[cfg(test)]

@@ -131,7 +131,13 @@ impl ToolOperation {
         match self {
             ToolOperation::NewBody => Ok(()),
             ToolOperation::Add(_) => add(ctx, targets, tools),
-            ToolOperation::Remove(_) => remove(ctx, targets, &bodies),
+            ToolOperation::Remove(_) => {
+                if subtract(ctx, targets, &bodies)?.contains(&true) {
+                    Ok(())
+                } else {
+                    Err(FeatureError::Parameter(ParameterError::NothingRemoved))
+                }
+            }
             ToolOperation::Intersect(_) => intersect(ctx, targets, &bodies),
         }
     }
@@ -1821,10 +1827,20 @@ fn add_sheets(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) ->
 /// `Remove`: per body of the scope one subtraction of all tools, with copies of the tools for every body but the
 /// last.
 ///
+/// # Returns
+/// Per tool whether it shares volume with a body of the scope.
+///
 /// # Errors
-/// [`ParameterError::NothingRemoved`] if no tool shares volume with any body; the errors of the booleans.
-fn remove(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[BodyId]) -> Result<(), FeatureError> {
-    let mut overlap = false;
+/// The errors of the booleans.
+///
+/// # Cost
+/// A boolean per body of the scope and a copy of every tool per body but the last.
+pub(crate) fn subtract(
+    ctx: &mut Regeneration<'_>,
+    targets: &[BodyId],
+    tools: &[BodyId],
+) -> Result<Vec<bool>, FeatureError> {
+    let mut removes = vec![false; tools.len()];
     for (i, &t) in targets.iter().enumerate() {
         let ts: Vec<BodyId> = if i + 1 == targets.len() {
             tools.to_vec()
@@ -1834,13 +1850,12 @@ fn remove(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[BodyId]) -> R
                 .map(|&w| ctx.state_mut().world_mut().copy_body(w))
                 .collect()
         };
-        overlap |= ctx.boolean(t, &ts, BoolOp::Subtract)?.overlaps.iter().any(|&o| o);
+        let overlaps = ctx.boolean(t, &ts, BoolOp::Subtract)?.overlaps;
+        for (removes, overlaps) in removes.iter_mut().zip(overlaps) {
+            *removes |= overlaps;
+        }
     }
-    if overlap {
-        Ok(())
-    } else {
-        Err(FeatureError::Parameter(ParameterError::NothingRemoved))
-    }
+    Ok(removes)
 }
 
 /// `Intersect`: per body t of the scope, t intersected with every tool on its own, with a copy of t for every tool

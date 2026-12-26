@@ -15,6 +15,10 @@
 //!    next, through all, the scope, an edge of the model as an axis or a guide.
 //!
 //! The copy of an object a seed feature creates is named after the object ([`crate::copies::Creator`]).
+//!
+//! The copies are made one after the other, each on the state the one before left ([`copies_in_turn`]); those of one
+//! feature that removes material and whose tools lie apart in one operation, with the same result
+//! ([`crate::seed_at_once`]).
 
 use pm_expression::{Number, NumberKind};
 use pm_naming::{EntityKind, Name, Reference};
@@ -30,6 +34,9 @@ use crate::parameter::FeatureParameter;
 use crate::plane_choice::{ChosenPlane, PlanePlace};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
+use crate::seed_at_once::copies_at_once;
+#[cfg(any(test, feature = "verify-special-cases"))]
+use crate::seed_at_once::verify_at_once;
 use crate::state::{PlaneEntry, State};
 use crate::tool::{Tool, ToolOperation, bodies_box};
 
@@ -488,16 +495,15 @@ impl Seeds<'_> {
                 Ok(made)
             }
             Seeds::Features(features) => {
-                for instance in copies {
-                    match copy_features(ctx, features, instance, propagate) {
-                        Ok(Copied::Made) => {}
-                        Ok(Copied::WithoutEffect(feature)) => ctx.warn(FeatureWarning::CopyWithoutEffect {
-                            index: instance.index,
-                            feature,
-                        }),
-                        Err((feature, error)) => return Err(instance.failed(feature, error)),
-                    }
+                if let [seed] = features[..]
+                    && let Some(state) = copies_at_once(ctx, seed, copies, propagate)
+                {
+                    #[cfg(any(test, feature = "verify-special-cases"))]
+                    verify_at_once(ctx, seed, copies, propagate, &state);
+                    *ctx.state_mut() = state;
+                    return Ok(Vec::new());
                 }
+                copies_in_turn(ctx, features, copies, propagate)?;
                 Ok(Vec::new())
             }
             Seeds::Geometry(geometry) => {
@@ -588,22 +594,52 @@ impl InstanceCopy {
     }
 }
 
-/// The seed features `features` regenerated as the copy `instance` ([`Seeds::copy`]).
+/// The copies `copies` of the seed features `features` made in the state of `ctx` one after the other, each on the
+/// state the one before left ([`Seeds::copy`]): the general way, which [`copies_at_once`] shortens.
 ///
 /// # Errors
-/// The seed feature or the sketch that failed with its error, unless the error is that the feature has no effect.
-fn copy_features(
+/// [`FeatureError::Instance`] with the index of the copy, the seed feature or sketch that fails in it and its error.
+///
+/// # Cost
+/// Per copy and seed feature its regeneration with the check of the bodies it changed, so for n holes in one body the
+/// check of up to n holes n times.
+pub(crate) fn copies_in_turn(
     ctx: &mut Regeneration<'_>,
     features: &[&Feature],
-    instance: &InstanceCopy,
+    copies: &[InstanceCopy],
     propagate: bool,
-) -> Result<Copied, (Name, FeatureError)> {
-    let names: Vec<Name> = features.iter().map(|f| f.name().clone()).collect();
-    let sketches = used_sketches(ctx.state(), features);
-    let threads = ctx.state().thread_count();
-    let warnings = ctx.state().warnings().to_vec();
-    let mut state = ctx.state().clone();
-    for sketch in &sketches {
+) -> Result<(), FeatureError> {
+    for instance in copies {
+        match copy_features(ctx, features, instance, propagate) {
+            Ok(Copied::Made) => {}
+            Ok(Copied::WithoutEffect(feature)) => ctx.warn(FeatureWarning::CopyWithoutEffect {
+                index: instance.index,
+                feature,
+            }),
+            Err((feature, error)) => return Err(instance.failed(feature, error)),
+        }
+    }
+    Ok(())
+}
+
+/// `state` with the sketches of the names `sketches` as the copy `instance` sees them: solved with the dimensions it
+/// varies and moved by its motion.
+///
+/// # Preconditions
+/// `state` has the sketches, none of them on Faces.
+///
+/// # Errors
+/// The first sketch that does not solve with the values of the copy, with its error.
+///
+/// # Cost
+/// A clone of the state and of every sketch, and a solve of each sketch of which the copy varies a dimension.
+pub(crate) fn placed_for_copy(
+    state: &State,
+    sketches: &[Name],
+    instance: &InstanceCopy,
+) -> Result<State, (Name, FeatureError)> {
+    let mut state = state.clone();
+    for sketch in sketches {
         let dimensions: Vec<(Name, f64)> = instance
             .values
             .iter()
@@ -620,15 +656,42 @@ fn copy_features(
         }
         state.move_sketch(sketch, &instance.motion);
     }
+    Ok(state)
+}
+
+/// The seed feature `seed` with the numbers the copy `instance` varies.
+///
+/// # Cost
+/// A clone of the feature, one more per number.
+pub(crate) fn with_values(seed: &Feature, instance: &InstanceCopy) -> Feature {
+    let mut feature = seed.clone();
+    for (_, number, value) in instance.values.iter().filter(|(name, _, _)| name == seed.name()) {
+        if let VariedNumber::Parameter(parameter) = number {
+            // The values of an instance are of real numbers its seed features have ([`seed_value`]).
+            feature = feature.with_number(*parameter, Number::Real(*value));
+        }
+    }
+    feature
+}
+
+/// The seed features `features` regenerated as the copy `instance` ([`Seeds::copy`]).
+///
+/// # Errors
+/// The seed feature or the sketch that failed with its error, unless the error is that the feature has no effect.
+fn copy_features(
+    ctx: &mut Regeneration<'_>,
+    features: &[&Feature],
+    instance: &InstanceCopy,
+    propagate: bool,
+) -> Result<Copied, (Name, FeatureError)> {
+    let names: Vec<Name> = features.iter().map(|f| f.name().clone()).collect();
+    let sketches = used_sketches(ctx.state(), features);
+    let threads = ctx.state().thread_count();
+    let warnings = ctx.state().warnings().to_vec();
+    let mut state = placed_for_copy(ctx.state(), &sketches, instance)?;
     let creator = |feature: &Feature| Creator::copying(feature.name().clone(), instance.copy.clone());
     for (k, seed) in features.iter().enumerate() {
-        let mut feature = (*seed).clone();
-        for (_, number, value) in instance.values.iter().filter(|(name, _, _)| name == seed.name()) {
-            if let VariedNumber::Parameter(parameter) = number {
-                // The values of an instance are of real numbers its seed features have ([`seed_value`]).
-                feature = feature.with_number(*parameter, Number::Real(*value));
-            }
-        }
+        let feature = with_values(seed, instance);
         let mapped = |name: &Name| instance.copy.mapped(name, &names[..k]);
         state = match regenerated_copy(ctx, &feature, &state, creator(seed), mapped, &instance.motion) {
             Ok(next) => next,
@@ -645,11 +708,30 @@ fn copy_features(
     Ok(Copied::Made)
 }
 
-/// The seed feature `seed` regenerated in `state` as a copy moved by `motion` (a rigid motion or a reflection), by the
-/// rule of this module: every reference whose name `mapped` changes names the copy of its object instead (rule 2), the
+/// The seed feature `seed` as a copy moved by `motion` (a rigid motion or a reflection) has it, to regenerate in
+/// `state`: every reference whose name `mapped` changes names the copy of its object instead (rule 2 of the module), the
 /// feature is taken into the mirror image under a reflection ([`Feature::reflect`]) and what it holds in space is
-/// carried ([`Feature::carry`]); then it regenerates in a context of the feature of `ctx` that names what it creates
-/// with `creator`, and finishes as every feature does (naming, check).
+/// carried ([`Feature::carry`]).
+///
+/// # Cost
+/// A clone of the feature.
+pub(crate) fn copied_feature(
+    seed: &Feature,
+    state: &State,
+    mapped: impl Fn(&Name) -> Name,
+    motion: &Transform,
+) -> Feature {
+    let mut feature = seed.with_references_mapped(mapped);
+    if motion.is_mirror() {
+        feature.reflect(state);
+    }
+    feature.carry(motion);
+    feature
+}
+
+/// The seed feature `seed` regenerated in `state` as a copy moved by `motion` (a rigid motion or a reflection), by the
+/// rule of this module: the feature of the copy ([`copied_feature`]) regenerates in a context of the feature of `ctx`
+/// that names what it creates with `creator`, and finishes as every feature does (naming, check).
 ///
 /// # Returns
 /// The state after the copy, with only the warnings of the copy.
@@ -670,11 +752,7 @@ pub(crate) fn regenerated_copy(
     mapped: impl Fn(&Name) -> Name,
     motion: &Transform,
 ) -> Result<State, FeatureError> {
-    let mut feature = seed.with_references_mapped(mapped);
-    if motion.is_mirror() {
-        feature.reflect(state);
-    }
-    feature.carry(motion);
+    let feature = copied_feature(seed, state, mapped, motion);
     let mut nested = ctx.copying(&feature, state, creator);
     feature.regenerate(&mut nested)?;
     nested.finish()?;

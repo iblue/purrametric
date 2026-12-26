@@ -324,6 +324,17 @@ impl SurfaceEval for Plane {
         box3(plus3(along_u, sweep3(self.frame.y(), region.min.y, region.max.y)))
     }
 
+    /// Exact up to rounding: d · S = d · o + u (d · x) + v (d · y), also for an unbounded region.
+    ///
+    /// # Cost
+    /// O(1).
+    fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
+        let f = &self.frame;
+        let [along_u] = segment([d.dot(f.origin())], [d.dot(f.x())], region.min.x, region.max.x);
+        let [along_v] = segment([0.0], [d.dot(f.y())], region.min.y, region.max.y);
+        along_u.plus(along_v).ends()
+    }
+
     /// The normal with the opening 0, grown by the angular resolution.
     fn normal_cone(&self, _region: Box2) -> NormalCone {
         NormalCone::rounded(self.normal(0.0, 0.0), 0.0)
@@ -640,6 +651,19 @@ mod tests {
     #[test]
     fn derivatives_match_differences() {
         check_surface_derivatives(&plane(), 0.3, -0.7);
+    }
+
+    #[test]
+    fn the_extent_along_a_direction_is_that_of_the_corners_also_where_the_region_is_unbounded() {
+        let plane = plane();
+        check_extent_along(&plane, Box2::new(Vec2::new(-1.0, 0.5), Vec2::new(2.5, 3.0)));
+        let endless = Box2::new(Vec2::new(0.0, f64::NEG_INFINITY), Vec2::new(1.0, f64::INFINITY));
+        let f = *plane.frame();
+        let (lo, hi) = plane.extent_along(endless, f.x());
+        let start = f.origin().dot(f.x());
+        // The frame is perpendicular to rounding only, so the endless direction counts or not; along it, it does.
+        assert!(lo <= start + 1e-12 && hi >= start + 1.0 - 1e-12, "{lo} {hi}");
+        assert_eq!(plane.extent_along(endless, f.y()), (f64::NEG_INFINITY, f64::INFINITY));
     }
 
     #[test]

@@ -23,7 +23,7 @@ use pm_numerics::{
     classify, compare_with_tolerance, cos, larger_exact, sin, sin_cos, sqrt, tan,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BlendKind, BlendSide, BodyId, Direction, EdgeId, FaceId, Facing, VertexId, World};
+use pm_topology::{BlendKind, BlendSide, BodyId, Direction, EdgeId, EdgeRef, FaceId, Facing, VertexId, World};
 
 use std::collections::BTreeMap;
 
