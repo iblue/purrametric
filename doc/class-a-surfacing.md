@@ -115,6 +115,31 @@ A fill of four sides with a **chosen net** (degree and spans, at least 1 each) i
 | Deviation | the distance of the shaped Face from the one before |
 | Continuity | also between open Edges of different sheets that lie along each other |
 
+Zebra, Contours and Sides colour every pixel from the shown mesh, its normals and its sags; the kernel is not asked again when the view or a setting changes. They stay on while a feature page is open and follow its preview.
+
+**Zebra.** A stripe holds the directions of about the same angle to an axis. The direction is the line of sight mirrored at the Face; for isophotes it is the normal, and the axis is the light. The view is a parallel projection, so a plane mirrors one direction and shows one tone.
+
+| Stripes stand | Axis |
+|---|---|
+| in the world | leaned by about 25° from Z towards Y, turned: X |
+| with the view | up in the view, turned: to the right |
+| on the model (isophotes) | the light |
+
+The edge of a stripe is averaged over the pixel exactly (box filter whose width is the screen derivative), so that it is one pixel wide at every zoom and stripes finer than the pixels become grey instead of flickering.
+
+**Contours.** The height is taken on the curved Surface (triangle plus sag), its change per pixel from the normal.
+
+| Where | Line |
+|---|---|
+| in general | its width in pixels; a stronger line twice that |
+| lines closer than twice their width | thinner, so that the lines cover at most half of the Face |
+| summit, pit or ridge at the height of a line | at most twice its width |
+| the height changes by less per pixel than its rounding allows (plane perpendicular to the direction) | none; a band takes the side above |
+
+The distance is the smallest of 1, 2 and 5 times a power of ten that lays about 24 lines or fewer over the height of the model; along the view, and for a model flat along the direction, over its diagonal. It and the colours of the bands are measured on the model without the open preview, so that they stand still during a drag. The ink is the dark or the light one, whichever has the higher contrast to the colour under it.
+
+**Meshes.** A contour line moves on the screen by the error of the height divided by the slope: on nearly flat places half a pixel of chord, which no shading shows, bends it visibly. While Zebra or Contours is on, the views and previews are therefore asked for with a quarter of the chord.
+
 ## What changes in Freeform
 
 1. Edits on several Faces are allowed: an entry names its Face.

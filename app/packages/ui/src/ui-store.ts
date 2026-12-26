@@ -433,6 +433,8 @@ export type EvaluateTool =
   | 'interference'
   | 'section'
   | 'zebra'
+  | 'contours'
+  | 'sides'
   | 'draftAnalysis'
   | 'curvature'
   | 'comb'
@@ -447,6 +449,8 @@ export const EVALUATE_TOOLS: readonly EvaluateTool[] = [
   'interference',
   'section',
   'zebra',
+  'contours',
+  'sides',
   'draftAnalysis',
   'curvature',
   'comb',
@@ -469,7 +473,7 @@ export function isEvaluateTool(value: unknown): value is EvaluateTool {
 }
 
 /** The analyses that colour the faces, one at a time, each named as its tool of the Evaluate tab. */
-export type FaceAnalysisKind = 'zebra' | 'draftAnalysis' | 'curvature';
+export type FaceAnalysisKind = 'zebra' | 'contours' | 'sides' | 'draftAnalysis' | 'curvature';
 
 /**
  * The section view: the model cut by a base plane moved along its normal; the side the normal points to is cut away,

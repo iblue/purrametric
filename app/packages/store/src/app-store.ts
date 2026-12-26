@@ -881,6 +881,12 @@ export interface AppActions {
    */
   setPixelSize(pixel: number): void;
   /**
+   * Tells whether the surfaces are judged by lines laid over them now (contour lines, zebra stripes), which show errors
+   * of the meshes far below a pixel. While they are, the views and the previews are asked for finer (see
+   * `JUDGED_REFINEMENT`), the views at once as after a zoom in; the finer meshes shown stay when it ends.
+   */
+  setJudging(judging: boolean): void;
+  /**
    * Tells whether the user drags a value of the open page now, e.g. at the knob of a mark. While dragging, previews are
    * coarse (see `dragQuality`), so that they follow the pointer; when the drag ends, the draft is previewed once more
    * at the quality of the views, if it was previewed coarse.
@@ -1042,6 +1048,8 @@ export function createApp(dependencies: AppDependencies): App {
    * size of a pixel is known.
    */
   let shown: MeshQualityView | null = null;
+  /** Whether the surfaces are judged by lines over them (see `AppActions.setJudging`). */
+  let judging = false;
   /** Whether the user drags a value of the open page (see `AppActions.setDragging`). */
   let dragging = false;
   /** Whether the preview asked for last was coarse, so that the end of the drag asks for it at rest. */
@@ -1243,7 +1251,7 @@ export function createApp(dependencies: AppDependencies): App {
   };
 
   /** The quality of the views of a new or opened part: that of the view, or the kernel's default without one. */
-  const viewQuality = (): MeshQualityView | null => (pixel === null ? null : fineQuality(pixel));
+  const viewQuality = (): MeshQualityView | null => (pixel === null ? null : fineQuality(pixel, judging));
 
   const client = new KernelClient(
     dependencies.transport,
@@ -1809,7 +1817,7 @@ export function createApp(dependencies: AppDependencies): App {
     }
     setDraft({ ...draft, preview: { status: 'pending', previous: shownAnswer(draft.preview) } });
     previewedCoarse = dragging && pixel !== null;
-    const quality = dragging && pixel !== null ? dragQuality(pixel) : shown;
+    const quality = dragging && pixel !== null ? dragQuality(pixel, judging) : shown;
     const outcome = await send({ type: 'preview', edit: draftEdit(draft), quality }, { replace: PREVIEW_TAG }, false);
     const current = currentDraft();
     if (number !== draftNumber || !current) {
@@ -1871,7 +1879,7 @@ export function createApp(dependencies: AppDependencies): App {
     if (pixel === null || store.getState().part === null) {
       return;
     }
-    const quality = fineQuality(pixel);
+    const quality = fineQuality(pixel, judging);
     if (shown !== null && quality.chord >= shown.chord) {
       return;
     }
@@ -2707,6 +2715,14 @@ export function createApp(dependencies: AppDependencies): App {
         return;
       }
       pixel = size;
+      scheduleRefresh();
+    },
+
+    setJudging(now) {
+      if (now === judging) {
+        return;
+      }
+      judging = now;
       scheduleRefresh();
     },
 

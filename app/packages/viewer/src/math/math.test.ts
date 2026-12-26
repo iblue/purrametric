@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import { near } from '../testing/matchers';
 import type { Vec3 } from '../api';
-import { boundsCenter, boundsCorners, boundsDiagonal, boundsReach, BoundsBuilder } from './bounds';
+import {
+  boundsCenter,
+  boundsCorners,
+  boundsDiagonal,
+  boundsExtent,
+  boundsReach,
+  BoundsBuilder,
+  placedBounds,
+  pointsBounds,
+} from './bounds';
 import { frameToWorld, worldToFrame } from './frame';
 import { fromColumns, multiply, rotationBlock, transformPoint } from './mat4';
 import { fromAxisAngle, fromBasis, lookingAlong, multiply as multiplyQuat, rotate, slerp } from './quat';
@@ -100,6 +109,39 @@ describe('frame', () => {
 });
 
 describe('bounds', () => {
+  it('reach over a part of a direction, also against an axis and between the axes', () => {
+    const box = { min: [-1, 0, 2], max: [3, 4, 5] } as const;
+    expect(boundsExtent(box, [1, 0, 0])).toEqual({ min: -1, max: 3 });
+    expect(boundsExtent(box, [0, 0, -1])).toEqual({ min: -5, max: -2 });
+    const extent = boundsExtent(box, [Math.SQRT1_2, Math.SQRT1_2, 0]);
+    expect(extent.min).toBeCloseTo(-Math.SQRT1_2, PRECISION);
+    expect(extent.max).toBeCloseTo(7 * Math.SQRT1_2, PRECISION);
+  });
+
+  it('are found around packed points, none without a point', () => {
+    expect(pointsBounds([new Float32Array([1, 2, 3, -1, 5, 0]), [4, 0, 0]])).toEqual({
+      min: [-1, 0, 0],
+      max: [4, 5, 3],
+    });
+    expect(pointsBounds([])).toBeNull();
+    expect(pointsBounds([new Float32Array()])).toBeNull();
+  });
+
+  it('are found around boxes at their poses, none without a box', () => {
+    const box = { min: [0, 0, 0], max: [1, 2, 3] } as const;
+    const world = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
+    // A quarter turn about z, moved along x.
+    const turned = { origin: [10, 0, 0], x: [0, 1, 0], y: [-1, 0, 0], z: [0, 0, 1] } as const;
+    expect(placedBounds([[box, turned]])).toEqual({ min: [8, 0, 0], max: [10, 1, 3] });
+    expect(
+      placedBounds([
+        [box, world],
+        [box, turned],
+      ]),
+    ).toEqual({ min: [0, 0, 0], max: [10, 2, 3] });
+    expect(placedBounds([])).toBeNull();
+  });
+
   it('collects points and measures the box', () => {
     const builder = new BoundsBuilder();
     expect(builder.build()).toBeNull();

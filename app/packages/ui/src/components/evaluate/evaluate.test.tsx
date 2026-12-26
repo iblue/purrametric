@@ -30,6 +30,11 @@ async function openTool(label: string, options: Parameters<typeof renderShell>[0
   return { ...rendered, viewer };
 }
 
+/** Presses a key that no field takes. */
+function press(key: string): void {
+  act(() => void fireEvent.keyDown(window, { key }));
+}
+
 describe('section view', () => {
   it('cuts along a base plane through the middle of the model, reverses, and stays on until switched off', async () => {
     const { viewer } = await openTool('Section view');
@@ -58,13 +63,74 @@ describe('section view', () => {
 describe('zebra stripes', () => {
   it('colours the faces by stripes of the settings, one analysis at a time', async () => {
     const { viewer } = await openTool('Zebra stripes');
-    await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'zebra', mode: 'reflection', stripes: 16 }));
-    fireEvent.change(screen.getByLabelText('Number of stripes'), { target: { value: '24' } });
-    await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'zebra', stripes: 24 }));
+    await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'zebra', mode: 'world', stripes: 24 }));
+    fireEvent.change(screen.getByLabelText('Number of stripes'), { target: { value: '32' } });
+    await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'zebra', stripes: 32 }));
+    fireEvent.click(screen.getByRole('radio', { name: 'View' }));
+    await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'zebra', mode: 'view' }));
     // Another analysis replaces it.
-    fireEvent.click(screen.getByRole('button', { name: 'Draft analysis' }));
+    fireEvent.click(barCommand('Draft analysis'));
     await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'draft', pull: [0, 0, 1] }));
     fireEvent.click(screen.getByRole('switch', { name: 'Show in the view' }));
+    await waitFor(() => expect(viewer.analysis).toBeNull());
+  });
+});
+
+describe('contour lines', () => {
+  it('lie at an automatic distance until the user sets one, along the direction or the view', async () => {
+    const { viewer } = await openTool('Contour lines');
+    await waitFor(() =>
+      expect(viewer.analysis).toMatchObject({ kind: 'contours', axis: [0, 0, 1], strongEvery: 5, color: null }),
+    );
+    const distance = viewer.analysis?.kind === 'contours' ? viewer.analysis.distance : null;
+    expect(screen.getByRole('checkbox', { name: 'Distance from the size' })).toHaveProperty('checked', true);
+    fireEvent.change(screen.getByLabelText('Distance'), { target: { value: '0.3' } });
+    fireEvent.blur(screen.getByLabelText('Distance'));
+    await waitFor(() => expect(viewer.analysis).toMatchObject({ distance: 0.3 }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Distance from the size' }));
+    await waitFor(() => expect(viewer.analysis).toMatchObject({ distance }));
+    fireEvent.click(screen.getByRole('radio', { name: 'View' }));
+    await waitFor(() => expect(viewer.analysis).toMatchObject({ axis: 'view' }));
+  });
+
+  it('take the colour and the stronger lines of the settings, and show the legend of their bands', async () => {
+    const { viewer } = await openTool('Contour lines');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Stronger lines' }));
+    await waitFor(() => expect(viewer.analysis).toMatchObject({ strongEvery: 0 }));
+    expect(screen.queryByLabelText('Every')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Colour by the face' }));
+    fireEvent.change(screen.getByLabelText('Colour'), { target: { value: '#ff0000' } });
+    await waitFor(() => expect(viewer.analysis).toMatchObject({ color: [1, 0, 0] }));
+    expect(screen.queryByRole('figure', { name: 'Colours of the heights' })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Bands by height' }));
+    await waitFor(() => expect(viewer.analysis).toMatchObject({ banded: true }));
+    expect(screen.getByRole('figure', { name: 'Colours of the heights' })).toBeDefined();
+  });
+});
+
+describe('the sides of the faces', () => {
+  it('are shown with their legend and switched off in the panel', async () => {
+    const { viewer } = await openTool('Sides');
+    await waitFor(() => expect(viewer.analysis).toEqual({ kind: 'sides' }));
+    expect(screen.getByText('Back')).toBeDefined();
+    fireEvent.click(screen.getByRole('switch', { name: 'Show in the view' }));
+    await waitFor(() => expect(viewer.analysis).toBeNull());
+  });
+});
+
+describe('the keys of the displays', () => {
+  it('switch each on and off from another tab, one at a time', async () => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ languages: ['en'], viewer });
+    await waitFor(() => expect(app.store.getState().part).not.toBeNull());
+    await waitFor(() => expect(viewer.calls).toContain('enableNavigation'));
+    press('z');
+    await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'zebra' }));
+    press('h');
+    await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'contours' }));
+    press('b');
+    await waitFor(() => expect(viewer.analysis).toEqual({ kind: 'sides' }));
+    press('b');
     await waitFor(() => expect(viewer.analysis).toBeNull());
   });
 });

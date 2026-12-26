@@ -26,7 +26,7 @@ The goal is a kernel that can stand beside the commercial ones.
 - **Sculpt free-form shapes** with SubD modeling, as part of the same history.
 - **Edit directly:** move or delete faces, also on imported bodies.
 - **Assemble** parts with mates, patterns, exploded views and interference detection.
-- **Inspect** with measuring, section views, mass properties, zebra stripes, curvature and continuity.
+- **Inspect** with measuring, section views, mass properties, zebra stripes, contour lines, the sides of the Faces, curvature and continuity.
 - **Exchange** files: STEP import and export, STL export.
 
 Each one is described in [doc/features.md](doc/features.md), with links to its rules and limits.

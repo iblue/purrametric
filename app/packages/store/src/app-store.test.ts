@@ -1772,6 +1772,36 @@ describe('the quality of the meshes', () => {
     expect(transport.requestsOf('redo')).toEqual([{ type: 'redo', quality: fineQuality(0.3) }]);
   });
 
+  it('asks for finer meshes while the surfaces are judged, and keeps those shown after it', async () => {
+    const { app, transport } = await startedWithTimers();
+    app.actions.setPixelSize(0.3);
+    await rest();
+    app.actions.setJudging(true);
+    app.actions.setJudging(true);
+    await rest();
+    app.actions.setJudging(false);
+    await rest();
+    expect(transport.requestsOf('refresh').map((body) => body.quality)).toEqual([
+      fineQuality(0.3),
+      fineQuality(0.3, true),
+    ]);
+    await app.actions.undo();
+    expect(transport.requestsOf('undo')).toEqual([{ type: 'undo', quality: fineQuality(0.3, true) }]);
+  });
+
+  it('previews finer while a value is dragged and the surfaces are judged', async () => {
+    const { app, transport } = await startedWithTimers();
+    app.actions.setPixelSize(0.3);
+    app.actions.setJudging(true);
+    await rest();
+    app.actions.beginFeature(extrusion(1), null, true);
+    await vi.advanceTimersByTimeAsync(0);
+    app.actions.setDragging(true);
+    app.actions.updateDraft(extrusion(2), true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transport.requestsOf('preview').at(-1)?.quality).toEqual(dragQuality(0.3, true));
+  });
+
   it('asks again for the quality of a refresh the kernel stopped', async () => {
     const { app, transport, kernel } = await startedWithTimers();
     transport.stopsInPlace = true;

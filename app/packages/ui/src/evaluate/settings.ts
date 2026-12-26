@@ -1,14 +1,17 @@
-// The settings of the Evaluate tools that the user keeps across reloads: the zebra stripes, the draft analysis, the
-// curvature comb, the curvature map and the continuity check. They are read back with a check of every field, so that
-// a stored value of an older version or a hand-edited one falls back to the default instead of reaching the kernel.
+// The settings of the Evaluate tools that the user keeps across reloads: the zebra stripes, the contour lines, the
+// draft analysis, the curvature comb, the curvature map and the continuity check. They are read back with a check of
+// every field, so that a stored value of an older version or a hand-edited one falls back to the default instead of
+// reaching the kernel.
 import type { ContinuityLevel, IsolineDirections } from '@purrametric/protocol';
 import {
+  CONTOUR_INK,
   type CurvatureQuantity,
   DEFAULT_LIGHTING,
   type Lighting,
   LIGHTING_RANGES,
   type Rendering,
   type Vec3,
+  type ZebraMode,
 } from '@purrametric/viewer/api';
 
 import { RIGHT_ANGLE, wireValue } from '../features/expression';
@@ -21,18 +24,43 @@ export interface CountRange {
   readonly max: number;
 }
 
-/** The zebra stripes. */
+/** The zebra stripes (see `ZebraAnalysis`). */
 export interface ZebraSettings {
-  /** Reflections fixed to the view, or isophotes fixed to the model against `light`. */
-  readonly mode: 'reflection' | 'isophote';
-  /** The number of stripes over half a turn of the normal. */
+  /** What the stripes stand still against: the world, the view, or the model (isophotes against `light`). */
+  readonly mode: ZebraMode;
+  /** The number of stripes over half a turn. */
   readonly stripes: number;
   /** The share of a stripe that is dark, in (0, 1). */
   readonly width: number;
-  /** Whether the reflected stripes run along the view instead of across it. */
+  /** Whether the mirrored stripes are turned a quarter. */
   readonly turned: boolean;
   /** The light of the isophotes, a unit vector in world coordinates. */
   readonly light: Vec3;
+}
+
+/** The contour lines (see `ContourAnalysis`). */
+export interface ContourSettings {
+  /** Whether the heights run along `direction` or towards the viewer. */
+  readonly along: 'direction' | 'view';
+  /** The direction of the heights, a unit vector in world coordinates. */
+  readonly direction: Vec3;
+  /** Whether the distance follows the size of the model; otherwise it is `distance`. */
+  readonly auto: boolean;
+  /** The distance between two lines the user set, in millimetres. */
+  readonly distance: number;
+  /** The height of the first line, in millimetres from the world origin. */
+  readonly offset: number;
+  /** Whether every `every`-th line is stronger. */
+  readonly strong: boolean;
+  readonly every: number;
+  /** The width of a line in CSS pixels. */
+  readonly width: number;
+  /** Whether the lines are dark or light by the colour of the face; otherwise they have the colour `color`. */
+  readonly autoColor: boolean;
+  /** The colour of the lines the user set, packed 0xRRGGBB. */
+  readonly color: number;
+  /** Whether bands coloured by the height lie under the lines, instead of the colours of the faces. */
+  readonly banded: boolean;
 }
 
 /** The draft analysis. */
@@ -114,17 +142,24 @@ export interface DisplaySettings {
 export interface EvaluateSettings {
   readonly display: DisplaySettings;
   readonly zebra: ZebraSettings;
+  readonly contours: ContourSettings;
   readonly draft: DraftSettings;
   readonly comb: CombSettings;
   readonly curvature: CurvatureSettings;
   readonly continuity: ContinuitySettings;
 }
 
-/** The stripes over half a turn: from a few broad ones to so many that they blur on a common screen. */
+/** The stripes over half a turn: from a few broad ones to so many that they only show the finest waves. */
 export const STRIPES: CountRange = { min: 4, max: 64 };
 
 /** The dark share of a stripe, as a range of percent: below and above, the stripes become hair lines. */
 export const STRIPE_WIDTH_PERCENT: CountRange = { min: 10, max: 90 };
+
+/** The widths of a contour line in CSS pixels: from the thinnest that is not grey to one that is seen from afar. */
+export const CONTOUR_WIDTH = { min: 1, max: 5 } as const;
+
+/** Every how many contour lines one may be stronger: from every other one to one in twenty. */
+export const CONTOUR_EVERY: CountRange = { min: 2, max: 20 };
 
 /** The teeth per curve: few enough to see the shape of the comb, many enough to catch a short span. */
 export const COMB_DENSITY: CountRange = { min: 10, max: 300 };
@@ -144,7 +179,20 @@ const UP: Vec3 = [0, 0, 1];
 /** The settings until the user changes them. */
 export const DEFAULT_EVALUATE_SETTINGS: EvaluateSettings = {
   display: { materials: true, lighting: DEFAULT_LIGHTING, rendering: 'full' },
-  zebra: { mode: 'reflection', stripes: 16, width: 0.5, turned: false, light: UP },
+  zebra: { mode: 'world', stripes: 24, width: 0.5, turned: false, light: UP },
+  contours: {
+    along: 'direction',
+    direction: UP,
+    auto: true,
+    distance: 1,
+    offset: 0,
+    strong: true,
+    every: 5,
+    width: 1.25,
+    autoColor: true,
+    color: CONTOUR_INK,
+    banded: false,
+  },
   draft: { pull: UP, angle: wireValue('angle', 1) },
   comb: { density: 50, scale: 1, flipped: false, label: true, directions: 'both', lines: 5 },
   curvature: { quantity: 'gaussian', auto: true, fixed: {}, onlySelected: false, banded: false },
@@ -242,6 +290,9 @@ export const CONTINUITY_OPTIONS: readonly ChoiceOption<ContinuityLevel>[] = CONT
 /** The renderings of the faces a stored setting may name. */
 const RENDERINGS: readonly Rendering[] = ['full', 'basic'];
 
+/** The packed 0xRRGGBB colours. */
+const PACKED_COLORS: CountRange = { min: 0, max: 0xffffff };
+
 /** The stored display settings, each field checked; a number of the lighting must lie in its range. */
 function displayOf(stored: unknown): DisplaySettings {
   const d = DEFAULT_EVALUATE_SETTINGS.display;
@@ -269,11 +320,30 @@ function zebraOf(stored: unknown): ZebraSettings {
   const d = DEFAULT_EVALUATE_SETTINGS.zebra;
   const s = isRecord(stored) ? stored : {};
   return {
-    mode: oneOf(s.mode, ['reflection', 'isophote'] as const) ?? d.mode,
+    mode: oneOf(s.mode, ['world', 'view', 'isophote'] as const) ?? d.mode,
     stripes: count(s.stripes, STRIPES) ?? d.stripes,
     width: between(s.width, 0, 1) ?? d.width,
     turned: flag(s.turned) ?? d.turned,
     light: direction(s.light) ?? d.light,
+  };
+}
+
+/** The stored settings of the contour lines, each field checked. */
+function contoursOf(stored: unknown): ContourSettings {
+  const d = DEFAULT_EVALUATE_SETTINGS.contours;
+  const s = isRecord(stored) ? stored : {};
+  return {
+    along: oneOf(s.along, ['direction', 'view'] as const) ?? d.along,
+    direction: direction(s.direction) ?? d.direction,
+    auto: flag(s.auto) ?? d.auto,
+    distance: positive(s.distance, d.distance),
+    offset: within(s.offset, -Number.MAX_VALUE, Number.MAX_VALUE) ?? d.offset,
+    strong: flag(s.strong) ?? d.strong,
+    every: count(s.every, CONTOUR_EVERY) ?? d.every,
+    width: within(s.width, CONTOUR_WIDTH.min, CONTOUR_WIDTH.max) ?? d.width,
+    autoColor: flag(s.autoColor) ?? d.autoColor,
+    color: count(s.color, PACKED_COLORS) ?? d.color,
+    banded: flag(s.banded) ?? d.banded,
   };
 }
 
@@ -365,6 +435,7 @@ export function parseEvaluateSettings(text: string | null): EvaluateSettings {
   return {
     display: displayOf(s.display),
     zebra: zebraOf(s.zebra),
+    contours: contoursOf(s.contours),
     draft: draftOf(s.draft),
     comb: combOf(s.comb),
     curvature: curvatureOf(s.curvature),

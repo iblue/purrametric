@@ -837,7 +837,7 @@ describe('glass', () => {
 describe('faces of different bodies that lie on each other', () => {
   const zebra: FaceAnalysis = {
     kind: 'zebra',
-    mode: 'reflection',
+    mode: 'view',
     light: [0, 0, 1],
     stripes: 8,
     width: 0.5,
@@ -937,7 +937,7 @@ describe('the caps of a section', () => {
     expect(fake.calls).toContain('stencilFunc');
     const zebra: FaceAnalysis = {
       kind: 'zebra',
-      mode: 'reflection',
+      mode: 'view',
       light: [0, 0, 1],
       stripes: 8,
       width: 0.5,

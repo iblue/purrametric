@@ -18,6 +18,7 @@ import {
   SLOT_STATE,
   TABLE_TEXEL,
   THREAD_RELIEF,
+  VIEW_LIGHT,
 } from './common';
 import { SMOOTH_GLASS_ROUGHNESS } from '../looks';
 import { FACE_OVERLAP, SURFACE_DEPTH } from './overlap';
@@ -650,8 +651,8 @@ ${SURFACE_DEPTH}
 ${FACE_OVERLAP}
 uniform mat3 uViewRotation;
 out vec4 outColor;
-// The light upper left in front, a weaker fill lower right, and the ambient light, as for translucent triangles.
-const vec3 MAIN_LIGHT = vec3(-0.35, 0.55, 0.75);
+// The light of the view, a weaker fill lower right, and the ambient light, as for translucent triangles.
+${VIEW_LIGHT}
 const vec3 FILL_LIGHT = vec3(0.6, -0.2, 0.5);
 const float AMBIENT = 0.35;
 const float MAIN_STRENGTH = 0.55;
@@ -667,7 +668,7 @@ void main() {
   float shown = overlapShare(surfaceDepth(vWorld, world, vSag, vBarycentric), bodyNumber(vFlags));
   vec3 n = normalize(uViewRotation * world);
   if (!gl_FrontFacing) n = -n;
-  float lit = AMBIENT + MAIN_STRENGTH * max(dot(n, normalize(MAIN_LIGHT)), 0.0)
+  float lit = AMBIENT + MAIN_STRENGTH * max(dot(n, normalize(VIEW_LIGHT)), 0.0)
     + FILL_STRENGTH * max(dot(n, normalize(FILL_LIGHT)), 0.0);
   vec3 encoded = encodeSrgb(lookTexel(vLook, 0).rgb * lit * shown);
   if (shown == 0.0) discard;
@@ -794,9 +795,8 @@ flat in vec3 vSide2;
 uniform vec3 uColor;
 uniform float uOpacity;
 out vec4 outColor;
-// The main light upper left in front, a weaker fill lower right; their strengths, the ambient light and the light
-// from above.
-const vec3 MAIN_LIGHT = vec3(-0.35, 0.55, 0.75);
+// The light of the view, a weaker fill lower right; their strengths, the ambient light and the light from above.
+${VIEW_LIGHT}
 const vec3 FILL_LIGHT = vec3(0.6, -0.2, 0.5);
 const float AMBIENT = 0.28;
 const float MAIN_STRENGTH = 0.62;
@@ -809,7 +809,7 @@ void main() {
   if (cutAway(vWorld)) discard;
   vec3 n = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
   if (!gl_FrontFacing) n = -n;
-  vec3 main = normalize(MAIN_LIGHT);
+  vec3 main = normalize(VIEW_LIGHT);
   float d = AMBIENT + MAIN_STRENGTH * max(dot(n, main), 0.0) + FILL_STRENGTH * max(dot(n, normalize(FILL_LIGHT)), 0.0)
     + SKY_STRENGTH * max(n.y, 0.0);
   vec3 h = normalize(main + vec3(0.0, 0.0, 1.0));
@@ -870,9 +870,9 @@ uniform vec3 uColor;
 uniform float uOpacityFacing;
 uniform float uOpacityGrazing;
 out vec4 outColor;
-// The light upper left in front. The colour keeps its full strength where the light falls in, and most of it elsewhere,
+// The light of the view. The colour keeps its full strength where the light falls in, and most of it elsewhere,
 // so that the hue stays clean; the highlight is its reflection (Blinn-Phong exponent, strength).
-const vec3 LIGHT = vec3(-0.35, 0.55, 0.75);
+${VIEW_LIGHT}
 const float SHADED_STRENGTH = 0.78;
 const float HIGHLIGHT_EXPONENT = 32.0;
 const float HIGHLIGHT_STRENGTH = 0.28;
@@ -887,7 +887,7 @@ void main() {
   // The light sees the relief of a thread; the opacity, which grows towards the silhouette, the face as it is.
   vec4 relief = threadRelief(vWorld, world, vThread);
   vec3 n = normalize(rotation * relief.xyz);
-  vec3 light = normalize(LIGHT);
+  vec3 light = normalize(VIEW_LIGHT);
   float lit = mix(SHADED_STRENGTH, 1.0, max(dot(n, light), 0.0)) * relief.w;
   float highlight = pow(max(dot(n, normalize(light + vec3(0.0, 0.0, 1.0))), 0.0), HIGHLIGHT_EXPONENT);
   float grazing = pow(1.0 - abs(face.z), GRAZING_EXPONENT);

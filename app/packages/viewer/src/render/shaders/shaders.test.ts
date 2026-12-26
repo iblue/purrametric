@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { analysisFragment, analysisVertex } from './analysis';
+import { glslColor, glslRamp } from './common';
 import { featureDefines } from './looks';
 import { LINE_VERTEX, lineVertex, STYLED_LINE_VERTEX } from './line';
 import { faceVertex, surfaceFragment, SURFACE_FRAGMENT, SURFACE_VERTEX } from './surface';
@@ -30,7 +31,33 @@ describe('faceVertex', () => {
   });
 });
 
+describe('glslColor and glslRamp', () => {
+  it('write a colour and a ramp of colours with a step between each two', () => {
+    expect(glslColor([0, 0.5, 1])).toBe('vec3(0.0000, 0.5000, 1.0000)');
+    const ramp = glslRamp('heat', [
+      [0, 0, 0],
+      [1, 0, 0],
+      [1, 1, 1],
+    ]);
+    expect(ramp).toContain('vec3 heat(float t)');
+    expect(ramp).toContain('const vec3 STOPS[3]');
+    expect(ramp).toContain('* 2.0;');
+    expect(ramp).toContain('min(int(s), 1)');
+  });
+});
+
 describe('the shaders of the analyses', () => {
+  it('draw contour lines over the look or bands, and the sides without a setting', () => {
+    const contours = analysisFragment('contours');
+    expect(contours).toContain('pulseCover');
+    expect(contours).toContain('averageFloor');
+    expect(contours).toContain('uLeastRise');
+    expect(analysisFragment('zebra')).toContain('pulseCover');
+    expect(analysisFragment('sides')).not.toContain('pulseCover');
+    expect(analysisVertex('contours')).not.toContain('aValues');
+    expect(analysisVertex('sides')).not.toContain('aValues');
+  });
+
   it('give each kind its colouring, and only curvature maps and the strain tint the values of the corners', () => {
     expect(analysisVertex('curvature')).toContain('aValues');
     expect(analysisVertex('zebra')).not.toContain('aValues');

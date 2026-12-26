@@ -11,8 +11,8 @@
 // - A standard view shows the cube with the face it looks at in the middle tone of the accent, whatever its lighting.
 // - A preview mode shows the cube as it is shown then: grey without the change, in the accent with it, as a ghost dashed
 //   in the teal of the ghosts in the 3D view.
-// - Analyses that colour or mark the model (zebra stripes, curvature, comb) are flat, what the analysis shows in the
-//   accent.
+// - Analyses that colour or mark the model (zebra stripes, contour lines, the sides of the faces, curvature, comb) are
+//   flat, what the analysis shows in the accent.
 // - States have fixed colours (confirm, cancel or error, warning).
 // The coordinates in the bodies are the artwork; the colours and widths the set shares are the constants below. The
 // bodies are constant markup of this module, never user data.
@@ -442,6 +442,13 @@ const BODIES = {
     `<path d="M8.87 4.92L9.16 5.62L9.42 6.33L9.65 7.04L9.85 7.75L10.02 8.46L10.16 9.17L10.26 9.88L10.34 10.58L10.38 11.29L10.40 12.00L10.38 12.71L10.34 13.42L10.26 14.12L10.16 14.83L10.02 15.54L9.85 16.25L9.65 16.96L9.42 17.67L9.16 18.38L8.87 19.08L10.75 19.79L11.07 19.08L11.36 18.38L11.62 17.67L11.85 16.96L12.05 16.25L12.22 15.54L12.36 14.83L12.46 14.12L12.54 13.42L12.58 12.71L12.60 12.00L12.58 11.29L12.54 10.58L12.46 9.88L12.36 9.17L12.22 8.46L12.05 7.75L11.85 7.04L11.62 6.33L11.36 5.62L11.07 4.92L10.75 4.21Z" fill="${ACCENT_DARK}" stroke="none"/>` +
     `<path d="M12.95 4.21L13.27 4.92L13.56 5.62L13.82 6.33L14.05 7.04L14.25 7.75L14.42 8.46L14.56 9.17L14.66 9.88L14.74 10.58L14.78 11.29L14.80 12.00L14.78 12.71L14.74 13.42L14.66 14.12L14.56 14.83L14.42 15.54L14.25 16.25L14.05 16.96L13.82 17.67L13.56 18.38L13.27 19.08L12.95 19.79L15.15 19.79L15.47 19.08L15.76 18.38L16.02 17.67L16.25 16.96L16.45 16.25L16.62 15.54L16.76 14.83L16.86 14.12L16.94 13.42L16.98 12.71L17.00 12.00L16.98 11.29L16.94 10.58L16.86 9.88L16.76 9.17L16.62 8.46L16.45 7.75L16.25 7.04L16.02 6.33L15.76 5.62L15.47 4.92L15.15 4.21Z" fill="${ACCENT_DARK}" stroke="none"/>` +
     `<circle cx="12" cy="12" r="8.5" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  contours:
+    `<path d="M3.20 13.40C3.20 8.60 7.40 5.40 12.20 5.00C17.20 4.60 20.80 7.60 20.80 11.80C20.80 16.60 16.80 19.40 11.80 19.40C6.80 19.40 3.20 17.60 3.20 13.40Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M6.00 13.20C6.00 9.80 9.00 7.60 12.60 7.40C16.20 7.20 18.40 9.20 18.40 11.80C18.40 15.00 15.60 16.90 12.00 16.90C8.40 16.90 6.00 16.00 6.00 13.20Z" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M9.00 12.80C9.00 10.80 10.80 9.80 13.00 9.70C15.00 9.60 16.00 10.60 16.00 11.80C16.00 13.50 14.40 14.40 12.40 14.40C10.40 14.40 9.00 14.20 9.00 12.80Z" fill="none" stroke="${A}" stroke-width="${LINE_WIDTH}"/>`,
+  sides:
+    `<path d="M4.00 7.00L13.00 7.00L20.00 14.00L20.00 19.00L4.00 19.00Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M13.00 7.00L20.00 14.00L11.40 15.60Z" fill="${ACCENT_DARK}" stroke="${A}" stroke-width="${OUTLINE}" stroke-linejoin="round"/>`,
   draftAnalysis:
     `<path d="M12.00 7.65L16.07 10.00L12.00 12.35L7.93 10.00Z" fill="${GREY_LIGHT}" stroke="none"/>` +
     `<path d="M7.93 10.00L12.00 12.35L12.00 22.60L4.73 18.40Z" fill="${ACCENT_MID}" stroke="none"/>` +
