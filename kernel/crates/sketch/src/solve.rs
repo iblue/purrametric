@@ -520,12 +520,15 @@ fn solve_at_scale(
         // evaluation with the smallest largest residual, the first of equal ones. Keeping that evaluation gives the
         // state at which a failure is diagnosed.
         let mut best: Option<(f64, Vector, Matrix)> = None;
+        // The largest residual where the solve starts, the first place it evaluates.
+        let mut at_start: Option<f64> = None;
         let mut evaluate = |y: &Vector| {
             let (r, mut j) = match shoulders.is_empty() && sights.is_empty() {
                 true => system.evaluate(y),
                 false => system.evaluate(&in_system(y)),
             };
             let norm = r.max_abs();
+            at_start.get_or_insert(norm);
             if best.as_ref().is_none_or(|(b, _, _)| {
                 compare_exact(
                     norm,
@@ -570,16 +573,22 @@ fn solve_at_scale(
                 result = closer;
             }
         }
-        let is_reached = is_reached(&result);
-        if drag.is_empty() && !is_reached {
+        // A sketch that holds within the resolution as it is stays there unless the solution is more exact and the same
+        // place: with rows that say little of where a point lies, an exact one may be as far away as one likes.
+        let is_better_there = is_reached(&result)
+            && result.as_ref().is_ok_and(|solution| {
+                let mut moves = (0..n).map(|c| classify(solution.x[c] - start[c], LINEAR_RESOLUTION));
+                moves.all(|moved| moved == Comparison::Within)
+            });
+        if drag.is_empty()
+            && !is_better_there
+            && let Some(residual) = at_start.filter(|&residual| is_met(residual))
+        {
             // Where the solve starts, with the shoulders in their triangles.
             let x = shoulders.carried(&start);
-            let (residuals, jacobian) = system.evaluate(&x);
-            let residual = residuals.max_abs();
-            if is_met(residual) {
-                let there = GaussNewtonResult { x, jacobian, residual };
-                return solved(sketch, before, system, there, &pulled);
-            }
+            let (_, jacobian) = system.evaluate(&x);
+            let there = GaussNewtonResult { x, jacobian, residual };
+            return solved(sketch, before, system, there, &pulled);
         }
         if !(shoulders.is_empty() && sights.is_empty()) {
             result = result.map(|solution| {
@@ -972,7 +981,7 @@ mod tests {
     use super::*;
     use crate::constraint::{Constraint, GeometricConstraint};
     use crate::edit::SketchEdit;
-    use crate::test_support::{circle, constrain, empty, line, named, point};
+    use crate::test_support::{circle, constrain, empty, line, named, point, with_model};
 
     #[test]
     fn a_solved_sketch_stays_where_it_is_however_often_it_is_solved() {
@@ -1009,6 +1018,35 @@ mod tests {
             for _ in 0..5 {
                 again = again.edit(&[]).expect("it is solved").0;
                 assert_eq!(places(&again), places(&solved), "height {height}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_sketch_that_holds_goes_nowhere_for_a_more_exact_solution_far_away() {
+        // Two lines of the model that cross at x = `crossing`, and a point on both at x = 0: it lies
+        // `crossing` · SLOPE off the second one, within the resolution up to 0.1.
+        const SLOPE: f64 = 1e-5;
+        for (crossing, stays) in [(0.02, true), (0.08, true), (0.2, false)] {
+            let height = |x: f64| SLOPE * (crossing - x);
+            let on_axis = (1, Vec3::new(-50.0, 0.0, 0.0), Vec3::new(300.0, 0.0, 0.0));
+            let across = (
+                2,
+                Vec3::new(-50.0, height(-50.0), 0.0),
+                Vec3::new(300.0, height(300.0), 0.0),
+            );
+            let (mut s, lines) = with_model(&[on_axis, across]);
+            let p = point(&mut s, 0.0, 0.0);
+            for curve in lines {
+                let on = GeometricConstraint::PointOnCurve { point: p, curve };
+                constrain(&mut s, Constraint::Geometric(on));
+            }
+            let solved = s.edit(&[]).expect("the lines cross").0;
+            let moved = solved.point(p).position.dist(Vec3::ZERO);
+            if stays {
+                assert_eq!(moved, 0.0, "crossing at {crossing}");
+            } else {
+                assert!((moved - crossing).abs() < 0.01, "crossing at {crossing}: {moved}");
             }
         }
     }
