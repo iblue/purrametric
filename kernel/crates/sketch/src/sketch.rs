@@ -485,18 +485,18 @@ impl Sketch {
 
     /// The common point of two curves, at which the solver formulates their tangency and their continuity:
     ///
-    /// 1. the first point on `a` that is on `b` as well by the structure of the sketch ([`Sketch::points_on`]): a point
-    ///    both are built on, or one a constraint holds on a curve. The ends of `a` come first, so a shared end point is
-    ///    the common point even if a constraint puts another point on both. Of a conic only an end counts, as only
-    ///    there its points give its tangent. Of a spline by control points only where the two meet
-    ///    ([`Sketch::meeting_point`]): the solver takes both by their derivatives there, and another end of the spline
-    ///    that lies on the other curve does not tell its parameter;
-    /// 2. where the structure has none, of two lines, arcs or circles the first point on `a`, else on `b`, that no solve
+    /// 1. where the two meet ([`Sketch::meeting_point`]): an end they share, even if a constraint puts another point on
+    ///    both, else an end of the one at a known place of the other. A continuity that is taken by derivatives has its
+    ///    parameters only there, so with a spline by control points nothing else counts;
+    /// 2. the first point on `a` that is on `b` as well by the structure of the sketch ([`Sketch::points_on`]): a point
+    ///    both are built on, or one a constraint holds on a curve. Of a conic only an end counts, as only there its
+    ///    points give its tangent;
+    /// 3. where the structure has none, of two lines, arcs or circles the first point on `a`, else on `b`, that no solve
     ///    moves and that lies on the other curve, which none moves either ([`Sketch::is_on_unmoved`]): the model puts it
     ///    there. Which of several does not matter: two such curves that are tangent and meet in two points are the same
     ///    line or circle.
     ///
-    /// The second rule reads places and holds as long as the model leaves the point there, so nothing may rest on it that
+    /// The third rule reads places and holds as long as the model leaves the point there, so nothing may rest on it that
     /// is lost without it: the tangency of these kinds has a formulation without a common point.
     ///
     /// # Parameters
@@ -511,8 +511,9 @@ impl Sketch {
     /// points `b` is built on, without allocation.
     pub(crate) fn common_point(&self, a: EntityId, b: EntityId) -> Option<SketchPointId> {
         let by_derivatives = |e: EntityId| matches!(self.entity(e).geometry, EntityGeometry::ControlPointSpline(_));
-        if by_derivatives(a) || by_derivatives(b) {
-            return self.meeting_point(a, b);
+        let meeting = self.meeting_point(a, b);
+        if meeting.is_some() || by_derivatives(a) || by_derivatives(b) {
+            return meeting;
         }
         let is_told = |p: SketchPointId, e: EntityId| match &self.entity(e).geometry {
             conic @ EntityGeometry::Conic(_) => conic.ends_at(&p),

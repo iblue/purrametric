@@ -1945,6 +1945,35 @@ fn a_conic_takes_the_curvature_of_an_arc_by_its_fullness_alone() {
 }
 
 #[test]
+fn a_conic_that_begins_on_an_arc_goes_on_from_its_end_with_the_same_curvature() {
+    // The conic comes back to the end of the arc from another place of its circle, which holds its other end.
+    for order in [[0, 1], [1, 0]] {
+        for changes in [false, true] {
+            let mut s = empty();
+            let id = conic(&mut s, Vec2::new(12.0, 4.0), Vec2::ZERO, Vec2::new(7.0, 0.0), 0.5);
+            let ends = points(&s, id);
+            let [center, middle, from] = [(0.0, 20.0), (-12.0, 4.0), (-19.2, 14.4)].map(|(x, y)| point(&mut s, x, y));
+            let round = arc(&mut s, center, from, middle, ends.end);
+            constrain(
+                &mut s,
+                geometric(G::PointOnCurve {
+                    point: ends.start,
+                    curve: round,
+                }),
+            );
+            let before = solved(&s);
+            let pair = order.map(|k| [id, round][k]);
+            let (after, _) = before
+                .edit(&[continues(&before, pair[0], pair[1], changes)])
+                .expect("they bend to one side");
+            assert_eq!(after.common_point(id, round), Some(ends.end));
+            let apart = apart_in_curvature(&after, pair, changes).expect("they meet");
+            assert!(apart < OFF, "{order:?}, {changes}: {apart}");
+        }
+    }
+}
+
+#[test]
 fn a_conic_whose_fullness_is_held_takes_the_curvature_of_an_arc_by_its_triangle() {
     let (s, id, round) = beside_an_arc(0.5);
     let held = by_name(&s, Constraint::Value(V::Rho { conic: id, value: 0.5 }));

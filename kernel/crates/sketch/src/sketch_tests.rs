@@ -76,6 +76,10 @@ fn the_common_point_of_two_curves_is_one_both_are_built_on_or_one_a_constraint_h
         }),
     );
     assert_eq!(s.common_point(first, second), Some(b));
+    // Also behind an end that comes first and that a constraint holds on the other.
+    let fourth = line(&mut s, d, b);
+    assert_eq!(s.common_point(fourth, first), Some(b));
+    assert_eq!(s.common_point(first, fourth), Some(b));
 }
 
 #[test]
