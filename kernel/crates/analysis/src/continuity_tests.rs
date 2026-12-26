@@ -256,11 +256,12 @@ fn two_sheets(gap: f64, long: f64, up: bool) -> (World, [EdgeId; 2]) {
         let edges: Vec<EdgeId> = (0..4)
             .map(|k| {
                 let (a, b) = (corners[k], corners[(k + 1) % 4]);
-                let line = Curve::Line(Line::new(a, (b - a) * 0.1));
+                let length = a.dist(b);
+                let line = Curve::Line(Line::new(a, (b - a) * (1.0 / length)));
                 world.add_edge(
                     line,
                     0.0,
-                    10.0,
+                    length,
                     Some(vertices[k]),
                     Some(vertices[(k + 1) % 4]),
                     None,
@@ -274,8 +275,8 @@ fn two_sheets(gap: f64, long: f64, up: bool) -> (World, [EdgeId; 2]) {
         let along = (wide < 0.0) == up;
         let lane = |k: usize| {
             let e = world.edge(edges[k]);
-            let (ua, ub) = (frame.local(e.point(0.0)), frame.local(e.point(10.0)));
-            let d = (ub - ua) * 0.1;
+            let (ua, ub) = (frame.local(e.point(e.t0())), frame.local(e.point(e.t1())));
+            let d = (ub - ua) * (1.0 / e.t1());
             LaneSpec {
                 edge: edges[k],
                 direction: if along { Direction::Along } else { Direction::Against },

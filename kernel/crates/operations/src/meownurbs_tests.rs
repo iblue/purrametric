@@ -280,11 +280,8 @@ fn a_light_net_joins_two_sheets_tangent_and_keeps_its_boundary() {
     // The middle of the cubic, at height 6.5, straight across.
     let middle = net.eval(0.5, 0.5);
     assert!(middle.dist(Vec3::new(15.0, 5.0, 6.5)) < 1e-6, "{middle:?}");
-    assert!(
-        face.largest_edge_tolerance() < 1e-5,
-        "{}",
-        face.largest_edge_tolerance()
-    );
+    // The finest tolerance an Edge has: the net leaves none of its sides.
+    assert_eq!(face.largest_edge_tolerance(), LINEAR_RESOLUTION);
     // The Edges keep the curves they were made of.
     let kept = world
         .body(body)
