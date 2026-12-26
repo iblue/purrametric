@@ -57,6 +57,12 @@ fn normal_to_line(line: &Reference, point: &PointChoice) -> PlaneDefinition {
     }
 }
 
+fn of_curves(curves: &[&Reference]) -> PlaneDefinition {
+    PlaneDefinition::OfCurves {
+        curves: curves.iter().map(|&curve| curve.clone()).collect(),
+    }
+}
+
 fn normal_to_curve(curve: &Reference, point: &PointChoice) -> PlaneDefinition {
     PlaneDefinition::NormalToCurve {
         curve: curve.clone(),
@@ -148,7 +154,10 @@ fn one_line_gives_the_plane_about_it_and_the_one_through_its_middle_an_axis_only
         of: PlaneMiddle::Line { line: line.clone() },
     };
     assert_eq!(ways(&part, &picks(&[&line])), vec![about(&line, None, ANGLE), middle]);
-    assert_eq!(ways(&part, &picks(&[&ring])), vec![about(&ring, None, ANGLE)]);
+    assert_eq!(
+        ways(&part, &picks(&[&ring])),
+        vec![of_curves(&[&ring]), about(&ring, None, ANGLE)]
+    );
     let part = cylinder();
     let wall = face(&part, |shape| matches!(shape, Shape::Cylinder { .. }));
     assert_eq!(ways(&part, &picks(&[&wall])), vec![about(&wall, None, ANGLE)]);
@@ -320,7 +329,7 @@ fn a_circle_with_its_centre_gives_only_the_plane_across_its_axis() {
 }
 
 #[test]
-fn another_curve_gives_a_plane_only_with_a_point() {
+fn another_curve_gives_the_plane_it_lies_in_and_with_a_point_the_one_across_it() {
     let mut part = Part::new(Arc::new(Collect::default()));
     sketch_on(
         &mut part,
@@ -342,7 +351,7 @@ fn another_curve_gives_a_plane_only_with_a_point() {
         .find(|(_, at)| near(at.x, 4.0))
         .map(|(name, _)| Reference::new(part.current(), name).expect("the point exists"))
         .expect("the end of the longer semi-axis");
-    assert_eq!(ways(&part, &picks(&[&curve])), Vec::new());
+    assert_eq!(ways(&part, &picks(&[&curve])), vec![of_curves(&[&curve])]);
     assert_eq!(
         ways(&part, &[PlanePick::On(curve.clone()), PlanePick::Base(BasePlane::Top)]),
         Vec::new()
@@ -384,6 +393,41 @@ fn points_give_the_plane_between_two_and_through_three_that_span_one() {
         PlanePick::On(points[1].clone()),
     ];
     assert_eq!(ways(&part, &twice), Vec::new());
+}
+
+#[test]
+fn curves_together_give_the_plane_they_lie_in() {
+    let (mut part, _, [line, high, ring]) = sketch_of_objects();
+    assert_eq!(
+        ways(&part, &picks(&[&line, &high, &ring])),
+        vec![of_curves(&[&line, &high, &ring])],
+        "three curves in one plane, in the order they were picked"
+    );
+    sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 20.0, 3.0));
+    sketch_on(&mut part, PlaneChoice::Base(BasePlane::Front), &circle(0.0, 0.0, 3.0));
+    let circles: Vec<Reference> = [1, 2]
+        .map(|k| {
+            let sketch = &part.current().sketches().nth(k).expect("the sketch").sketch;
+            let name = sketch
+                .entities()
+                .find(|(_, e)| matches!(e.geometry, pm_sketch::EntityGeometry::Circle(_)))
+                .map(|(_, e)| e.name.clone());
+            Reference::new(part.current(), name.expect("the circle")).expect("the circle exists")
+        })
+        .to_vec();
+    assert_eq!(
+        ways(&part, &picks(&[&ring, &circles[0]])),
+        vec![
+            about(&ring, Some(AngleFrom::Line(circles[0].clone())), 0.0),
+            of_curves(&[&ring, &circles[0]])
+        ],
+        "two circles in one plane: through both axes, and that plane"
+    );
+    assert_eq!(
+        ways(&part, &picks(&[&line, &high, &circles[1]])),
+        Vec::new(),
+        "a circle on Front lies in no plane with two lines on Top"
+    );
 }
 
 #[test]

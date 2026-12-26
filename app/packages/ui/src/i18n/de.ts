@@ -1002,6 +1002,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'plane.kind.threePoints': 'Durch drei Punkte',
   'plane.kind.normalToLine': 'Senkrecht zu einer Linie',
   'plane.kind.normalToCurve': 'Senkrecht zu einer Kurve',
+  'plane.kind.ofCurves': 'In der Ebene von Kurven',
   'plane.kind.middle': 'In der Mitte',
   'plane.kind.atAngle': 'Durch eine Linie im Winkel',
   'plane.kind.fixed': 'Fest, im Kontext übernommen',
@@ -1023,6 +1024,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine gerade Kante oder eine Linie einer Skizze wählen, oder einen Kreis, einen Bogen oder eine runde Fläche für die Achse.',
   'plane.curve': 'Kurve',
   'plane.curveHint': 'Eine Kante, eine Kurve einer Skizze oder eine Konstruktionskurve wählen.',
+  'plane.curves': 'Kurven',
+  'plane.curvesHint':
+    'Eine oder mehrere Kanten, Kurven von Skizzen oder Konstruktionskurven wählen, die in einer Ebene liegen.',
   'plane.firstPlane': 'Erste Ebene',
   'plane.secondPlane': 'Zweite Ebene',
   'plane.from': 'Gemessen von',
@@ -1966,6 +1970,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.unknownCode': 'Der Kernel meldet eine Warnung, zu der es hier keinen Text gibt ({code}).',
   'warning.Pattern.InstanceWithoutEffect':
     'Die Instanz ({n0}, {n1}) wird nicht angelegt: Dort erreicht {o0} keinen Körper.',
+  'warning.Plane.CurvesNotFlat':
+    'Die gewählten Kurven sind nicht ganz eben. Dies ist die nächstliegende Ebene; sie weichen um bis zu {n0} mm von ihr ab.',
   'warning.Mirror.ImageWithoutEffect': 'Das Spiegelbild wird nicht angelegt: Dort erreicht {o0} keinen Körper.',
   'warning.Freeform.ConditionUnused':
     'Die Bedingung an {o0} wird nicht verwendet: Keine gewählte Fläche hat diese Kante.',
@@ -2032,6 +2038,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.ToleranceAboveBound':
     'Die Toleranz von {n0} mm ist größer, als eine Kante halten kann ({n1} mm). Breitere Spalte im Modell selbst schließen.',
   'error.Parameter.DistanceNegative': 'Der Abstand darf nicht negativ sein (er ist {n0} mm).',
+  'error.Parameter.CurvesInNoPlane':
+    'Die gewählten Kurven sind nicht eben: Sie weichen von der nächstliegenden Ebene um bis zu {n0} mm ab. Für eine Ebene senkrecht zu einer Kurve zusätzlich einen Punkt wählen.',
   'error.Parameter.PlaneUndetermined':
     'Diese Referenzen bestimmen keine Ebene, z. B. Punkte auf einer Linie, oder eine Linie entlang der Normale der Ebene, von der aus der Winkel gemessen wird.',
   'error.Parameter.NoAxis':

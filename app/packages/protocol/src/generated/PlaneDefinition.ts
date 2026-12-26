@@ -50,7 +50,11 @@ curve: NameId | null,
 /**
  * The point it passes through.
  */
-point: PointChoice, } | { "type": "middle", 
+point: PointChoice, } | { "type": "ofCurves", 
+/**
+ * Edges, entities of a sketch or construction curves, at least one.
+ */
+curves: Array<NameId>, } | { "type": "middle", 
 /**
  * Of what.
  */

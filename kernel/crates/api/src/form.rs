@@ -828,6 +828,9 @@ pub(crate) fn definition_view<O: WriteObjects>(
             curve: Some(to.reference(curve)),
             point: point_view(point, to),
         },
+        KernelDefinition::OfCurves { curves } => PlaneDefinition::OfCurves {
+            curves: curves.iter().map(|curve| to.reference(curve)).collect(),
+        },
         KernelDefinition::Middle { of } => PlaneDefinition::Middle {
             of: match of {
                 KernelMiddle::Planes {
@@ -1240,6 +1243,12 @@ pub(crate) fn kernel_definition<O: ReadObjects>(
         PlaneDefinition::NormalToCurve { curve, point } => KernelDefinition::NormalToCurve {
             curve: awaited(curve.as_ref(), CONSTRUCTION_REFERENCE, read)?,
             point: kernel_point(point, read)?,
+        },
+        PlaneDefinition::OfCurves { curves } => KernelDefinition::OfCurves {
+            curves: curves
+                .iter()
+                .map(|curve| read.reference(curve))
+                .collect::<Result<_, _>>()?,
         },
         PlaneDefinition::Middle { of } => KernelDefinition::Middle {
             of: match of {

@@ -954,7 +954,7 @@ impl PointDefinition {
 }
 
 /// How a construction plane is made.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -998,6 +998,11 @@ pub enum PlaneDefinition<R = NameId, N = NameId> {
         curve: Option<R>,
         /// The point it passes through.
         point: PointChoice<R>,
+    },
+    /// The plane curves lie in together; of curves that are not quite flat the one they come nearest to, with a warning.
+    OfCurves {
+        /// Edges, entities of a sketch or construction curves, at least one.
+        curves: Vec<R>,
     },
     /// In the middle of objects.
     Middle {

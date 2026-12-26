@@ -1,9 +1,9 @@
-// The plane feature: a construction plane, made in one of seven ways: parallel to a plane at a distance or through a
-// point, through three points, perpendicular to a line or a curve through a point, in the middle of planes, a line or
-// two points, or through a line at an angle. With the normal reversed if the user wants. A new plane takes objects in
-// any order and the kernel finds the way; the user can choose another one, whose objects each have a field. Its commands
-// (a new plane, hide or show it), its distance or angle as a mark to drag in the 3D view, and how it is placed on a
-// plane from the context menu.
+// The plane feature: a construction plane, made in one of eight ways: parallel to a plane at a distance or through a
+// point, through three points, perpendicular to a line or a curve through a point, the plane curves lie in, in the
+// middle of planes, a line or two points, or through a line at an angle. With the normal reversed if the user wants. A
+// new plane takes objects in any order and the kernel finds the way; the user can choose another one, whose objects each
+// have a field. Its commands (a new plane, hide or show it), its distance or angle as a mark to drag in the 3D view, and
+// how it is placed on a plane from the context menu.
 import type { FeatureParameter, PlaneDefinition, PlaneMiddle, Revived } from '@purrametric/protocol';
 import type { AppState, DraftPick, DraftPicks } from '@purrametric/store';
 
@@ -25,6 +25,7 @@ import {
   type FeatureModule,
   type FeaturePageProps,
   ghostPreview,
+  nameListField,
   openPage,
   optionalNameField,
   type PickedItem,
@@ -84,6 +85,7 @@ const KIND_OPTIONS: readonly ChoiceOption<PlaneKind>[] = [
   { value: 'threePoints', label: 'plane.kind.threePoints' },
   { value: 'normalToLine', label: 'plane.kind.normalToLine' },
   { value: 'normalToCurve', label: 'plane.kind.normalToCurve' },
+  { value: 'ofCurves', label: 'plane.kind.ofCurves' },
   { value: 'middle', label: 'plane.kind.middle' },
   { value: 'atAngle', label: 'plane.kind.atAngle' },
 ];
@@ -294,6 +296,28 @@ const NORMAL_CURVE_POINT = pointField(
   ),
 );
 
+const OF_CURVES_PART = partOf<'ofCurves', readonly number[]>(
+  'ofCurves',
+  [],
+  (d) => d.curves,
+  (d, curves) => ({ ...d, curves }),
+);
+
+/** The curves whose plane is made. */
+const OF_CURVES: SelectionField<'plane'> = {
+  ...nameListField<PlaneSpec>(
+    {
+      id: 'ofCurves',
+      label: 'plane.curves',
+      hint: 'plane.curvesHint',
+      kinds: ['sketchCurve', 'edge', 'curve'],
+    },
+    OF_CURVES_PART.get,
+    OF_CURVES_PART.set,
+  ),
+  vacant: (spec) => OF_CURVES_PART.get(spec).length === 0,
+};
+
 /** The planes a plane in the middle of two lies between until others are picked: two that cross, which make one. */
 const MIDDLE_PLANES: { readonly first: Choice; readonly second: Choice } = {
   first: DEFAULT_PLANE_CHOICE,
@@ -476,6 +500,8 @@ function fieldsOf({ definition }: PlaneSpec): readonly SelectionField<'plane'>[]
       return [NORMAL_LINE, NORMAL_LINE_POINT];
     case 'normalToCurve':
       return [NORMAL_CURVE, NORMAL_CURVE_POINT];
+    case 'ofCurves':
+      return [OF_CURVES];
     case 'atAngle':
       return [ANGLE_LINE, ANGLE_FROM_FIELD];
     case 'fixed':
@@ -520,6 +546,8 @@ export function planeComplete({ definition }: PlaneSpec): boolean {
       return definition.line !== null;
     case 'normalToCurve':
       return definition.curve !== null;
+    case 'ofCurves':
+      return definition.curves.length > 0;
     case 'middle':
       switch (definition.of.type) {
         case 'planes':
@@ -546,6 +574,8 @@ function lineOf(definition: Definition): number | null {
       return definition.line?.type === 'on' ? definition.line.reference : null;
     case 'normalToCurve':
       return definition.curve;
+    case 'ofCurves':
+      return definition.curves[0] ?? null;
     case 'offset':
     case 'throughPoint':
     case 'threePoints':
@@ -574,6 +604,10 @@ export function withPlaneKind(definition: Definition, kind: PlaneKind): Definiti
       return { type: 'normalToLine', line: lineOf(definition), point: DEFAULT_POINT_CHOICE };
     case 'normalToCurve':
       return { type: 'normalToCurve', curve: lineOf(definition), point: DEFAULT_POINT_CHOICE };
+    case 'ofCurves': {
+      const line = lineOf(definition);
+      return { type: 'ofCurves', curves: line === null ? [] : [line] };
+    }
     case 'middle':
       return { type: 'middle', of: withMiddleKind('planes') };
     case 'atAngle': {
@@ -946,6 +980,7 @@ function planeNumbers(spec: PlaneSpec): readonly Revived<FeatureParameter>[] {
     case 'threePoints':
     case 'normalToLine':
     case 'normalToCurve':
+    case 'ofCurves':
     case 'middle':
     case 'fixed':
       return [];
