@@ -20,10 +20,11 @@
 //! its leg, P + a · out for Linear and the parabola P + 3a · out + 3κa² · n for Soft ([`end_curve`]).
 //!
 //! **The new face** lies on the surface S(t, s) of the sections at the points of parameter t of the edge, fitted to
-//! them ([`NurbsSurface::fit`]), closed in t where the curve of the edge repeats over its range. Its boundary is the
-//! chosen edge (s = 0), the far edge (s = 1) and, for an edge with two ends, the sections at its ends. Where exactly two
-//! chosen edges end at a vertex and their sections there are the same within the tolerance of the vertex, their new
-//! faces share that side; any other vertex where chosen edges meet is a corner between new faces, which is not built.
+//! them ([`NurbsSurface::fit_over_spans`]), closed in t where the curve of the edge repeats over its range. Its
+//! boundary is the chosen edge (s = 0), the far edge (s = 1) and, for an edge with two ends, the sections at its ends.
+//! Where exactly two chosen edges end at a vertex and their sections there are the same within the tolerance of the
+//! vertex, their new faces share that side; any other vertex where chosen edges meet is a corner between new faces,
+//! which is not built.
 //!
 //! The world is unchanged after an error.
 
@@ -326,8 +327,8 @@ fn planned(world: &World, edge: EdgeId, shape: BesideShape, length: &SectionLeng
         };
         Ok(Nurbs::bezier(points).map_err(|_| SolveError::Singular)?.eval(s))
     };
-    let breaks = e.curve().spans(range.0, range.1);
-    let fitted = NurbsSurface::fit(breaks, vec![0.0, 1.0], [closed, false], exact);
+    let spans = e.curve().spans(range.0, range.1);
+    let fitted = NurbsSurface::fit_over_spans(spans, vec![0.0, 1.0], [closed, false], exact);
     let (surface, deviation) = fitted.map_err(|_| {
         // A surface whose rows turn back between the edge and the far ends of the sections is not regular where they
         // turn: no fit of it converges.

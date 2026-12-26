@@ -2418,7 +2418,7 @@ pub(crate) fn fitted_surface(surface: &Surface, region: Box2) -> Result<(NurbsSu
         one_period(region.min.y, region.max.y, pv),
     ];
     let exact = |u: f64, v: f64| -> Result<Vec3, SolveError> { Ok(surface.eval(u, v)) };
-    NurbsSurface::fit(
+    NurbsSurface::fit_over_spans(
         surface_fit_breaks(&u_spans, region.min.x, region.max.x),
         surface_fit_breaks(&v_spans, region.min.y, region.max.y),
         closed,
