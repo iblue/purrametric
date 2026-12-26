@@ -526,10 +526,21 @@ function useWheel(viewport: HTMLElement | null, overlay: HTMLCanvasElement | nul
 /** What the browser takes to select all text of the page, which the frame has none of: it does nothing by itself. */
 const SELECT_ALL = ctrl('a');
 
-/** Passes keys to the controller first, then to the shortcuts of the commands. */
+/**
+ * Passes keys to the controller first, then to the shortcuts of the commands. The controller hears of the release of every
+ * key it handled, wherever the focus is by then, and of all of them where the page loses the keyboard.
+ */
 function useKeyboard(controllers: Controllers) {
   const { app, ui, environment, debugger: debug, partTests, bugReporter } = useUiContext();
   useEffect(() => {
+    /** The keys the controller handled that are held, with the controller that did. */
+    const held = new Map<string, ModeController>();
+    const release = (key: string) => {
+      held.get(key)?.keyUp?.({ key });
+      held.delete(key);
+    };
+    const released = (event: KeyboardEvent) => release(event.key);
+    const left = () => [...held.keys()].forEach(release);
     const listener = (event: KeyboardEvent) => {
       // A dimension being typed and an open modal dialog take the keys themselves.
       const { dimension } = ui.getState();
@@ -547,7 +558,11 @@ function useKeyboard(controllers: Controllers) {
         return;
       }
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
-      const handled = plain && (activeController(controllers)?.keyDown({ key: event.key }) ?? false);
+      const controller = activeController(controllers);
+      const handled = plain && (controller?.keyDown({ key: event.key }) ?? false);
+      if (handled && controller !== null) {
+        held.set(event.key, controller);
+      }
       if (
         handled ||
         runShortcut(event, currentCommandContext(app, ui, environment, debug, partTests, bugReporter)) ||
@@ -557,7 +572,13 @@ function useKeyboard(controllers: Controllers) {
       }
     };
     window.addEventListener('keydown', listener);
-    return () => window.removeEventListener('keydown', listener);
+    window.addEventListener('keyup', released);
+    window.addEventListener('blur', left);
+    return () => {
+      window.removeEventListener('keydown', listener);
+      window.removeEventListener('keyup', released);
+      window.removeEventListener('blur', left);
+    };
   }, [app, ui, environment, debug, partTests, bugReporter, controllers]);
 }
 

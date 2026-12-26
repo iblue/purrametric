@@ -17,10 +17,12 @@ import {
   createUiStore,
   initialLocale,
   initialEvaluateSettings,
+  initialHandleSettings,
   initialStlSettings,
   initialPanelSizes,
   initialRecentCommands,
   keepEvaluateSettings,
+  keepHandleSettings,
   keepStlSettings,
   keepRecentCommands,
   type PanelSizes,
@@ -159,12 +161,14 @@ export function Shell({
       initialRecentCommands(preferences),
       environment.motion(),
       initialStlSettings(preferences),
+      initialHandleSettings(preferences),
     ),
   );
   useEffect(() => environment.onMotionChange((motion) => ui.setState({ motion })), [environment, ui]);
   useEffect(() => keepEvaluateSettings(ui, preferences), [ui, preferences]);
   useEffect(() => keepRecentCommands(ui, preferences), [ui, preferences]);
   useEffect(() => keepStlSettings(ui, preferences), [ui, preferences]);
+  useEffect(() => keepHandleSettings(ui, preferences), [ui, preferences]);
   useEffect(() => startSketches(app, ui), [app, ui]);
   useEffect(() => {
     void app.actions.start().then(() => restoreView(app, ui, recalled));

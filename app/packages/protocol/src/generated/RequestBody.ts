@@ -21,6 +21,7 @@ import type { SubdElement } from "./SubdElement";
 import type { SubdExport } from "./SubdExport";
 import type { SubdOp } from "./SubdOp";
 import type { SubdSelectQuery } from "./SubdSelectQuery";
+import type { SubdSoftSelection } from "./SubdSoftSelection";
 import type { VariableView } from "./VariableView";
 import type { ViewKind } from "./ViewKind";
 
@@ -179,6 +180,15 @@ ops: Array<SubdOp>,
  * The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
  * that gave one.
  */
+quality: MeshQualityView | null, } | { "type": "replaceSubdEdit", 
+/**
+ * The operations, in order, on the elements as they were before the step.
+ */
+ops: Array<SubdOp>, 
+/**
+ * The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
+ * that gave one.
+ */
 quality: MeshQualityView | null, } | { "type": "previewSubd", 
 /**
  * The operations, in order, applied to the current state of the history.
@@ -191,7 +201,15 @@ query: SubdSelectQuery, } | { "type": "subdFrame",
 /**
  * The selection; its vertices are the vertices of its elements. The first edge of the list gives the x axis.
  */
-elements: Array<SubdElement>, } | { "type": "removeSubdMatch", 
+elements: Array<SubdElement>, } | { "type": "subdInfluence", 
+/**
+ * The selection.
+ */
+elements: Array<SubdElement>, 
+/**
+ * The soft selection.
+ */
+soft: SubdSoftSelection, } | { "type": "removeSubdMatch", 
 /**
  * The position of the match in [`crate::subd::SubdView::matches`].
  */

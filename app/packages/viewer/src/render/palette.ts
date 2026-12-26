@@ -704,11 +704,31 @@ export const CAGE_EDGE_WIDTHS: EmphasisTable<number> = [
   CAGE_EMPHASIZED_EDGE_WIDTH,
 ];
 
+/**
+ * The colour of what moves with the selection of a cage: that of the selection, which moves whole. The colours of a dot
+ * and of an edge are mixed towards it by how much they take part, so that the influence of a soft selection fades out
+ * from what is selected.
+ */
+export const CAGE_INFLUENCE: Vec3 = SELECTED;
+
+/**
+ * The width of an edge of a cage whose ends move with the selection whole, in CSS pixels: midway between a strong edge
+ * and an emphasized one, so that it is seen that it moves and is not taken for a selected one. A lesser influence
+ * lies between it and the edge's own width.
+ */
+export const CAGE_INFLUENCED_EDGE_WIDTH = (CAGE_STRONG_EDGE_WIDTH + CAGE_EMPHASIZED_EDGE_WIDTH) / 2;
+
 /** The factor on the opacity of an element of a cage that is the image of a symmetry: dimmed, but still found. */
 export const CAGE_IMAGE_OPACITY = 0.35;
 
 /** The diameter of the dot of a plain vertex of a cage, in CSS pixels. */
 export const CAGE_DOT_WIDTH = 5;
+
+/**
+ * The diameter of the dot of a vertex that moves with the selection whole, in CSS pixels: twice that of a plain one, still
+ * smaller than an emphasized one. A lesser influence lies between it and the plain dot.
+ */
+export const CAGE_INFLUENCED_DOT_WIDTH = 2 * CAGE_DOT_WIDTH;
 
 /** The colour of the dot of a vertex: a dark slate, darker than the edges it joins. */
 export const CAGE_DOT: Vec3 = rgb(0x2f3b52);

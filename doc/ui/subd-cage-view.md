@@ -27,20 +27,23 @@ The surface is shaded by the same passes as the faces of the model (shadow, ambi
 
 ## Marks
 
-| Element                       | Mark                                                                                           |
-| ----------------------------- | ---------------------------------------------------------------------------------------------- |
-| smooth edge                   | slate blue, thin                                                                               |
-| semi-sharp edge               | mixed from the slate blue (sharpness 0) to orange (sharpness 1), its width from thin to strong |
-| crease                        | magenta, strong                                                                                |
-| boundary edge                 | teal, strong                                                                                   |
-| plain vertex                  | a small dark dot                                                                               |
-| vertex on a plane of symmetry | a blue ring around the dot                                                                     |
-| corner vertex                 | a magenta ring around the dot                                                                  |
-| frozen vertex                 | a grey ring around the dot                                                                     |
-| image of a symmetry           | its opacity is a third (lines, dots, rings); an image face is faded as a face of the model is  |
-| hovered or selected           | the colour of hover or selection, wider than any plain line; a vertex a larger single dot      |
+| Element                       | Mark                                                                                                           |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| smooth edge                   | slate blue, thin                                                                                               |
+| semi-sharp edge               | mixed from the slate blue (sharpness 0) to orange (sharpness 1), its width from thin to strong                 |
+| crease                        | magenta, strong                                                                                                |
+| boundary edge                 | teal, strong                                                                                                   |
+| plain vertex                  | a small dark dot                                                                                               |
+| vertex on a plane of symmetry | a blue ring around the dot                                                                                     |
+| corner vertex                 | a magenta ring around the dot                                                                                  |
+| frozen vertex                 | a grey ring around the dot                                                                                     |
+| image of a symmetry           | its opacity is a third (lines, dots, rings); an image face is faded as a face of the model is                  |
+| moves with the selection      | the colour of the dot and of the edges at it mixed towards that of the selection, both wider, by its influence |
+| hovered or selected           | the colour of hover or selection, wider than any plain line; a vertex a larger single dot                      |
 
 A vertex with several tags shows each: every tag draws its own ring, the larger the further out (on plane, corner, frozen, from the outside in), so that none hides another. Which mark an element gets does not depend on an order in the code: each tag has its own record, and the sizes decide what lies over what.
+
+**Influence:** `updateCage` takes for every vertex how much it takes part in the next move of the selection, from 0 to 1 (the shares of a soft selection, which the kernel computes). The dot is mixed by it from its own colour and size to those of a vertex that moves whole, an edge by the mean of its two ends. What is emphasized shows its emphasis instead. A cage just set has no influence; the shares are data like the positions, so a change writes the records of the vertices whose share changed and of the edges at them. In the display `smooth`, where lines and dots show only emphasized, the influence is not seen.
 
 ## What the pointer finds
 
@@ -121,12 +124,13 @@ Picking runs on the CPU over the arrays the viewer holds: O(V + E) for vertices 
 
 ## Constants
 
-| Name                                                                      | Meaning                                                                                                                          |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `CAGE_VERTEX_PICK_RADIUS`, `CAGE_EDGE_PICK_RADIUS`                        | the radii of vertices and edges, those of the points and edges of the model                                                      |
-| `PICK_TIE_PIXELS`                                                         | below it two distances on the screen are equal: 0.01 px, far below what a hand shows and above the rounding of one line of sight |
-| `CAGE_IMAGE_OPACITY`                                                      | the share of the opacity of an image of a symmetry: a third, so that it recedes and is still found                               |
-| `CAGE_DOT_WIDTH`, `CAGE_MARK_RING`                                        | the dot of a vertex and how far each ring reaches beyond the next smaller one                                                    |
-| `CAGE_DOT_EMPHASIZED_WIDTH`                                               | the emphasized dot: twice the pick radius of a vertex                                                                            |
-| `CAGE_EDGE_WIDTH`, `CAGE_STRONG_EDGE_WIDTH`, `CAGE_EMPHASIZED_EDGE_WIDTH` | thin, strong and emphasized edges, each wider than the one before                                                                |
-| `MARK_BEHIND_OPACITY`, `MARK_BEHIND_WIDTH_SHARE`                          | the faint lines behind the visible surface, as the marks of the analyses behind faces                                            |
+| Name                                                                        | Meaning                                                                                                                            |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `CAGE_VERTEX_PICK_RADIUS`, `CAGE_EDGE_PICK_RADIUS`                          | the radii of vertices and edges, those of the points and edges of the model                                                        |
+| `PICK_TIE_PIXELS`                                                           | below it two distances on the screen are equal: 0.01 px, far below what a hand shows and above the rounding of one line of sight   |
+| `CAGE_INFLUENCE`, `CAGE_INFLUENCED_EDGE_WIDTH`, `CAGE_INFLUENCED_DOT_WIDTH` | the colour and the sizes of what moves with the selection whole: the colour of the selection, narrower than a selected edge or dot |
+| `CAGE_IMAGE_OPACITY`                                                        | the share of the opacity of an image of a symmetry: a third, so that it recedes and is still found                                 |
+| `CAGE_DOT_WIDTH`, `CAGE_MARK_RING`                                          | the dot of a vertex and how far each ring reaches beyond the next smaller one                                                      |
+| `CAGE_DOT_EMPHASIZED_WIDTH`                                                 | the emphasized dot: twice the pick radius of a vertex                                                                              |
+| `CAGE_EDGE_WIDTH`, `CAGE_STRONG_EDGE_WIDTH`, `CAGE_EMPHASIZED_EDGE_WIDTH`   | thin, strong and emphasized edges, each wider than the one before                                                                  |
+| `MARK_BEHIND_OPACITY`, `MARK_BEHIND_WIDTH_SHARE`                            | the faint lines behind the visible surface, as the marks of the analyses behind faces                                              |

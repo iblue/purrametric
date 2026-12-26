@@ -14,6 +14,7 @@ import {
   clickAt,
   createBox,
   deviation,
+  chooseSpace,
   dragArrowAlong,
   faceCentre,
   finishSketch,
@@ -199,12 +200,10 @@ test('a drag in the space Normal moves every vertex along its own normal, not al
   await createBox(page);
   const { state, face } = await topFace(page);
   await clickAt(page, await screenOf(page, faceCentre(state, face)));
-  await choose(page, 'subd.transform');
-  await chooseOption(page, 'Space', 'Normal');
-  // The manipulator stands in the frame of the selection: the mean normal of the surface at the four corners of the face.
+  // The handle stands at the face in the space Normal without a tool chosen: in the frame of the selection: the mean normal of the surface at the four corners of the face.
   await expect.poll(async () => (await selectionFrame(page)).z[2]).toBeGreaterThan(0.5);
   const frame = await selectionFrame(page);
-  await dragArrowAlong(page, frame.origin, frame.z);
+  await dragArrowAlong(page, faceCentre(state, face), frame.z);
   const moved = await cage(page);
   expect(moved.previewing).toBe(false);
   const at = (number: number) => vertexAt(moved, number);
@@ -235,6 +234,7 @@ test('an Alt drag extrudes and moves in one step: one undo takes both back', asy
   const { state, face } = await topFace(page);
   await clickAt(page, await screenOf(page, faceCentre(state, face)));
   const pivot: Point = faceCentre(state, face);
+  await chooseSpace(page, 'World');
   await page.keyboard.down('Alt');
   await dragArrowAlong(page, pivot, [0, 0, 1]);
   await page.keyboard.up('Alt');

@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest';
 import { type App, createApp } from './app-store';
 import { memoryFonts } from './fonts';
 import { memoryLibrary } from './part-library';
-import { elementKey, selectedOfKind } from './subd';
+import { elementKey, type HeldSubd, selectedOfKind, shownSubd } from './subd';
 import { cageView, encodedReply, subdView, TWO_QUADS, triangleMesh } from '@purrametric/protocol/testing';
 
 /** The feature the kernel double inserts. */
@@ -29,6 +29,10 @@ const vertex = (number: number): Revived<SubdElement> => ({ kind: 'vertex', numb
 
 /** The frame the kernel double reports for any selection. */
 const FRAME: FrameView = { origin: [1, 2, 3], x: [0, 1, 0], y: [-1, 0, 0], z: [0, 0, 1] };
+
+/** The vertices the kernel double reports to move with any selection, and the share of each. */
+const INFLUENCED = Uint32Array.from([1, 4]);
+const INFLUENCES = Float32Array.from([1, 0.25]);
 
 const PART_FEATURE = (faces: 'merged' | 'perCageFace'): FeatureView => ({
   name: FEATURE,
@@ -132,18 +136,20 @@ class CageKernel {
       this.open = true;
       return this.reply(this.view({ reset: true }));
     }
-    if (body.type === 'editSubd' || body.type === 'previewSubd') {
+    if (body.type === 'editSubd' || body.type === 'replaceSubdEdit' || body.type === 'previewSubd') {
       if (this.refuse !== null) {
         const { code, elements } = this.refuse;
         return { kind: 'failed', error: { type: 'subd', error: { code, elements, names: [], numbers: [] } } };
       }
       if (body.type === 'editSubd') {
         this.undoable += 1;
+      }
+      if (body.type !== 'previewSubd') {
         this.redoable = 0;
       }
       return this.reply(
         this.difference({ ...this.next, reset: false, previewing: body.type === 'previewSubd' }),
-        body.type === 'editSubd' ? this.leaves : [],
+        body.type === 'previewSubd' ? [] : this.leaves,
       );
     }
     if (body.type === 'endSubdPreview') {
@@ -169,6 +175,11 @@ class CageKernel {
     }
     if (body.type === 'subdFrame') {
       return { kind: 'ok', body: { type: 'subdFrame', frame: FRAME } };
+    }
+    if (body.type === 'subdInfluence') {
+      const influence = { type: 'subdInfluence' as const, numbers: INFLUENCED, weights: INFLUENCES };
+      const { body: encoded, buffers } = encodedReply(influence);
+      return { kind: 'ok', body: encoded, buffers };
     }
     if (body.type === 'removeSubdMatch') {
       this.matches = this.matches.filter((_, at) => at !== body.index);
@@ -421,6 +432,89 @@ describe('the frame of a selection', () => {
       expect.objectContaining({ type: 'subdFrame', elements: [face(1), vertex(3)] }),
     ]);
     expect(app.store.getState().subd).toBe(before);
+  });
+});
+
+describe('the influence of a soft selection', () => {
+  it('is asked of the kernel for the elements, by the number of the vertex, and changes nothing of the cage', async () => {
+    const { app, transport } = await OPEN();
+    const before = app.store.getState().subd;
+    const soft = { reach: { type: 'rings', count: 2 }, falloff: 'smooth' } as const;
+    const influence = await app.actions.subdInfluence([face(1)], soft);
+    expect([...(influence ?? [])]).toEqual([
+      [1, 1],
+      [4, 0.25],
+    ]);
+    expect(transport.requestsOf('subdInfluence')).toEqual([
+      expect.objectContaining({ type: 'subdInfluence', elements: [face(1)], soft }),
+    ]);
+    expect(app.store.getState().subd).toBe(before);
+  });
+});
+
+/** What a view changes that moves the first vertex of the cage to the height `z`. */
+function lifted(z: number): Partial<Revived<SubdView>> {
+  const { vertices } = subdView();
+  return {
+    vertices: {
+      ...vertices,
+      numbers: Uint32Array.from([1]),
+      images: Uint32Array.from([0]),
+      positions: Float32Array.from([0, 0, z]),
+      flags: Uint32Array.from([0]),
+    },
+  };
+}
+
+/** The height of the first vertex of a cage. */
+function height(subd: HeldSubd | null | undefined): number | undefined {
+  return subd?.cage.vertices.get(elementKey(vertex(1)))?.position[2];
+}
+
+describe('the last edit and the shape before it', () => {
+  const op = { type: 'delete', elements: [] } as const;
+
+  it('an edit put in the place of the last one leaves the step count and the shape before it', async () => {
+    const { app, transport, kernel } = await OPEN();
+    const open = () => app.store.getState().subd;
+    expect(open()?.before).toBeNull();
+    kernel.next = lifted(1);
+    kernel.leaves = [vertex(1)];
+    await app.actions.editSubd([op]);
+    expect([height(open()?.before), height(open()?.kept)]).toEqual([0, 1]);
+    kernel.next = lifted(2.5);
+    const result = await app.actions.replaceSubdEdit([op]);
+    expect(result.kind).toBe('ok');
+    expect(transport.requestsOf('replaceSubdEdit')[0]?.ops).toEqual([op]);
+    expect([height(open()?.before), height(open()?.kept)]).toEqual([0, 2.5]);
+    expect([...(open()?.selection.values() ?? [])]).toEqual([vertex(1)]);
+    expect([kernel.undoable, open()?.canUndo, open()?.canRedo]).toEqual([1, true, false]);
+  });
+
+  it('is shown while the user looks back: before the last change, and under a preview the cage of the history', async () => {
+    const { app, kernel } = await OPEN();
+    const open = () => app.store.getState().subd;
+    const shown = () => {
+      const state = open();
+      return height(state === null ? null : shownSubd(state));
+    };
+    // Before the first change there is no other shape to show.
+    app.actions.lookBackSubd(true);
+    expect(shown()).toBe(0);
+    app.actions.lookBackSubd(false);
+    kernel.next = lifted(1);
+    await app.actions.editSubd([op]);
+    expect(shown()).toBe(1);
+    app.actions.lookBackSubd(true);
+    expect(shown()).toBe(0);
+    kernel.next = lifted(7);
+    await app.actions.previewSubd([op]);
+    expect(shown()).toBe(1);
+    app.actions.lookBackSubd(false);
+    expect(shown()).toBe(7);
+    // The end of a preview is no change.
+    await app.actions.endSubdPreview();
+    expect(height(open()?.before)).toBe(0);
   });
 });
 

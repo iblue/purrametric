@@ -14,7 +14,7 @@ use crate::assembly::{
 };
 use crate::bytes::Bytes;
 use crate::debug::{DebugField, DebugInspection};
-use crate::envelope::U8Buffer;
+use crate::envelope::{F32Buffer, U8Buffer, U32Buffer};
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{
     BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, FreeformView, InstanceMarkerView, LightestNetView,
@@ -31,7 +31,7 @@ use crate::sketch::{
     CopyLossView, DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView,
     SurroundingObjectView, UnwrapStageView,
 };
-use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdView};
+use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdSoftSelection, SubdView};
 use crate::translation::TranslationView;
 use crate::variables::{DriverView, EvaluationView, NumberKindView, VariableValueView, VariableView};
 
@@ -230,6 +230,17 @@ pub enum RequestBody {
         /// that gave one.
         quality: Option<MeshQualityView>,
     },
+    /// Apply a batch of operations to the open cage as it was before the current step of its history and put the result in
+    /// the place of that step, e.g. the last drag with the length typed instead. An undo then goes back to before the
+    /// step replaced. An empty batch only takes the step back. If one operation fails, nothing changes. Refused as in the
+    /// wrong state (`SubdCanUndo`) where the history has no step. The reply is that of [`RequestBody::EditSubd`].
+    ReplaceSubdEdit {
+        /// The operations, in order, on the elements as they were before the step.
+        ops: Vec<SubdOp>,
+        /// The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
+        /// that gave one.
+        quality: Option<MeshQualityView>,
+    },
     /// Show what a batch of operations would make of the open cage, without a step in its history, e.g. the moves of a
     /// drag. The density of the meshes stays. It stays shown until `EndSubdPreview`, another preview, an edit, an undo
     /// or a redo. The reply is [`ReplyBody::Subd`].
@@ -251,6 +262,15 @@ pub enum RequestBody {
     SubdFrame {
         /// The selection; its vertices are the vertices of its elements. The first edge of the list gives the x axis.
         elements: Vec<SubdElement>,
+    },
+    /// The share of its motion each vertex takes in a Transform of a selection with a soft selection, on the cage as shown
+    /// (the preview if there is one), e.g. to show it before the drag. Changes nothing. The reply is
+    /// [`ReplyBody::SubdInfluence`].
+    SubdInfluence {
+        /// The selection.
+        elements: Vec<SubdElement>,
+        /// The soft selection.
+        soft: SubdSoftSelection,
     },
     /// Remove an associative match of the open cage, as one step of its history. The reply is [`ReplyBody::Subd`].
     RemoveSubdMatch {
@@ -876,6 +896,14 @@ pub enum ReplyBody {
         /// of the surface there (the z axis of the world where they cancel), its x axis along the first selected edge
         /// projected into the normal plane (the x axis of the world where there is none), y right-handed.
         frame: FrameView,
+    },
+    /// The answer to [`RequestBody::SubdInfluence`].
+    SubdInfluence {
+        /// The numbers of the vertices that move, in ascending order: the selected ones and those that follow. Every image
+        /// of a vertex moves with it. Frozen vertices stay and are not listed.
+        numbers: U32Buffer,
+        /// The share of each, above 0 and at most 1; 1 for the selected ones.
+        weights: F32Buffer,
     },
     /// The answer to [`RequestBody::CheckSubd`].
     SubdFindings {

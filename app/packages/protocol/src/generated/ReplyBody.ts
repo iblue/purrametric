@@ -17,6 +17,7 @@ import type { DefinitionMeshes } from "./DefinitionMeshes";
 import type { DimensionCandidate } from "./DimensionCandidate";
 import type { DirectionView } from "./DirectionView";
 import type { EvaluationView } from "./EvaluationView";
+import type { F32Buffer } from "./F32Buffer";
 import type { FilletPreviewView } from "./FilletPreviewView";
 import type { FrameView } from "./FrameView";
 import type { FreeformView } from "./FreeformView";
@@ -44,6 +45,7 @@ import type { SubdFindingsView } from "./SubdFindingsView";
 import type { SubdView } from "./SubdView";
 import type { SurroundingObjectView } from "./SurroundingObjectView";
 import type { TranslationView } from "./TranslationView";
+import type { U32Buffer } from "./U32Buffer";
 import type { U8Buffer } from "./U8Buffer";
 import type { UnwrapStageView } from "./UnwrapStageView";
 
@@ -234,7 +236,16 @@ elements: Array<SubdElement>, } | { "type": "subdFrame",
  * of the surface there (the z axis of the world where they cancel), its x axis along the first selected edge
  * projected into the normal plane (the x axis of the world where there is none), y right-handed.
  */
-frame: FrameView, } | { "type": "subdFindings", 
+frame: FrameView, } | { "type": "subdInfluence", 
+/**
+ * The numbers of the vertices that move, in ascending order: the selected ones and those that follow. Every image
+ * of a vertex moves with it. Frozen vertices stay and are not listed.
+ */
+numbers: U32Buffer, 
+/**
+ * The share of each, above 0 and at most 1; 1 for the selected ones.
+ */
+weights: F32Buffer, } | { "type": "subdFindings", 
 /**
  * What Check finds.
  */

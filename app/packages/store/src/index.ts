@@ -233,6 +233,7 @@ export {
   NO_FINDINGS,
   selectedOfKind,
   selectionOf,
+  shownSubd,
   type SubdDisplay,
   type SubdSelection,
   type SubdState,

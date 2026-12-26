@@ -42,13 +42,15 @@ import { stepped, WheelSteps } from './stepping';
 export interface SectionProps {
   readonly title: MessageKey;
   readonly icon?: IconName;
+  /** Whether the section is folded until the user opens it; open by default. */
+  readonly closed?: boolean;
   readonly children: ReactNode;
 }
 
 /** A titled group of fields that can be folded. */
-export function Section({ title, icon, children }: SectionProps) {
+export function Section({ title, icon, closed = false, children }: SectionProps) {
   const t = useTranslate();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(closed);
   return (
     <div className={`pm-sec${collapsed ? ' collapsed' : ''}`}>
       <div className="pm-sec-head" onClick={() => setCollapsed(!collapsed)}>
@@ -894,6 +896,36 @@ export function IconChoiceField<T extends string>({
   change,
   named = false,
 }: IconChoiceFieldProps<T>) {
+  return <Segments label={label} value={value} options={options} change={change} named={named} />;
+}
+
+/** Properties of a choice shown as the names of its options. */
+export interface NamedChoiceFieldProps<T extends string> {
+  readonly label: MessageKey;
+  readonly value: T;
+  readonly options: readonly ChoiceOption<T>[];
+  readonly change: (value: T) => void;
+}
+
+/** One of a few options with short names, as a row of buttons, all of them in sight; the chosen one is pressed. */
+export function NamedChoiceField<T extends string>(props: NamedChoiceFieldProps<T>) {
+  return <Segments {...props} named />;
+}
+
+/** The row of buttons of a choice: the icon of each option that has one, and its name, under the icon or as the tooltip. */
+function Segments<T extends string>({
+  label,
+  value,
+  options,
+  change,
+  named,
+}: {
+  readonly label: MessageKey;
+  readonly value: T;
+  readonly options: readonly (ChoiceOption<T> & { readonly icon?: IconName })[];
+  readonly change: (value: T) => void;
+  readonly named: boolean;
+}) {
   const t = useTranslate();
   return (
     <div className={`pm-row${named ? ' stacked' : ''}`}>
@@ -910,7 +942,7 @@ export function IconChoiceField<T extends string>({
             aria-label={named ? undefined : t(option.label)}
             onClick={() => change(option.value)}
           >
-            <Icon name={option.icon} />
+            {option.icon !== undefined && <Icon name={option.icon} />}
             {named && <span>{t(option.label)}</span>}
           </button>
         ))}

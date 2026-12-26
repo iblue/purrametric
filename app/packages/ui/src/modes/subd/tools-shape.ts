@@ -62,6 +62,12 @@ const IDENTITY_FRAME: readonly [Point, Point, Point] = [
  */
 export const SPACES = ['world', 'view', 'selection', 'normal'] as const;
 
+/** How the reach of a soft selection is given: as a length along the edges of the cage, or as a number of rings of edges. */
+export const REACHES = ['length', 'rings'] as const;
+
+/** How the influence of a soft selection falls off from the selection to its reach, as the kernel names it. */
+export const FALLOFFS = ['smooth', 'linear', 'bulge'] as const;
+
 /**
  * The space the kernel is asked to read the motion in: the world for every space with one set of axes for the whole
  * selection (the UI turns the amount into world vectors with them), the normal for the space whose axes differ per
@@ -82,7 +88,7 @@ function nonZero(v: Point): boolean {
 }
 
 /** The soft selection the values describe, or none if it is off. */
-function softOf(values: Parameters<SubdTool['build']>[1]): Revived<SubdSoftSelection> | null {
+export function softOf(values: Parameters<SubdTool['build']>[1]): Revived<SubdSoftSelection> | null {
   if (!flagOf(values, 'soft')) {
     return null;
   }
@@ -92,7 +98,7 @@ function softOf(values: Parameters<SubdTool['build']>[1]): Revived<SubdSoftSelec
       textOf(values, 'reach') === 'rings'
         ? { type: 'rings', count: numberOf(values, 'rings') }
         : { type: 'length', value: numberOf(values, 'reachLength') },
-    falloff: falloff === 'linear' ? 'linear' : falloff === 'bulge' ? 'bulge' : 'smooth',
+    falloff: FALLOFFS.find((candidate) => candidate === falloff) ?? 'smooth',
   };
 }
 
@@ -132,7 +138,7 @@ export const TRANSFORM_TOOL: SubdTool = {
     ...hiddenVector('frameY', IDENTITY_FRAME[1]),
     ...hiddenVector('frameZ', IDENTITY_FRAME[2]),
     flagParameter('soft', 'subd.param.soft'),
-    choiceParameter('reach', 'subd.param.reach', optionsOf('reach', ['length', 'rings']), 'length', {
+    choiceParameter('reach', 'subd.param.reach', optionsOf('reach', REACHES), 'length', {
       visible: (v) => v['soft'] === true,
     }),
     lengthParameter('reachLength', 'subd.param.reachLength', DEFAULT_REACH, 'positive', {
@@ -141,7 +147,7 @@ export const TRANSFORM_TOOL: SubdTool = {
     countParameter('rings', 'subd.param.rings', DEFAULT_RINGS, 1, RINGS_MAX, {
       visible: (v) => v['soft'] === true && v['reach'] === 'rings',
     }),
-    choiceParameter('falloff', 'subd.param.falloff', optionsOf('falloff', ['smooth', 'linear', 'bulge']), 'smooth', {
+    choiceParameter('falloff', 'subd.param.falloff', optionsOf('falloff', FALLOFFS), 'smooth', {
       visible: (v) => v['soft'] === true,
     }),
   ],

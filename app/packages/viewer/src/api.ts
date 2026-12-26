@@ -668,8 +668,8 @@ export interface CageData {
 }
 
 /**
- * What changes in a cage without changing its topology: new positions of some vertices, new tags of some vertices,
- * edges and faces, each by index (not id). Anything topological replaces the whole cage (`setCage`).
+ * What changes in a cage without changing its topology: new positions and influences of some vertices, new tags of some
+ * vertices, edges and faces, each by index (not id). Anything topological replaces the whole cage (`setCage`).
  */
 export interface CageChanges {
   readonly moved?: {
@@ -685,6 +685,12 @@ export interface CageChanges {
     readonly flags: Uint8Array;
   };
   readonly faceFlags?: { readonly indices: Uint32Array; readonly flags: Uint8Array };
+  /**
+   * How much each vertex takes part in the next move of the selection, from 0 (not at all, as every vertex of a cage
+   * just set) to 1 (as the selection itself; clamped otherwise): its dot, and the edges at it, take on the colour of the
+   * selection by it.
+   */
+  readonly influence?: { readonly indices: Uint32Array; readonly weights: Float32Array };
 }
 
 /**

@@ -1,21 +1,35 @@
-// The manipulator in the 3D view: it draws its handles at the pivot of the selection, finds the handle under the pointer,
-// and turns a drag of a handle into the amount of the Transform tool. Every frame of a drag changes the values of the
-// tool, whose preview the kernel is asked for from the state before the drag; the release applies the tool as one step.
-// With Alt a drag on a handle extrudes the selected faces or boundary edges first, in the same step: the values of the tool
-// then say `extrude`, and the preview and the release send the extrusion and the motion as one batch. The amount is
-// computed on the screen in the axes of the space the manipulator stands in; the kernel moves the vertices.
-import { type App, type SubdValue } from '@purrametric/store';
-import { type OverlayContext, type ScreenPoint, type Viewer } from '@purrametric/viewer/api';
-
-import type { PointerInput } from '../controller';
+// The handle on the selection of a cage in the 3D view: as soon as something is selected and no other tool is chosen, the
+// manipulator stands on it. It finds the handle under the pointer, turns the way of the pointer into the amount of the
+// drag, and lets `HandleMoves` show and make it. An element of the cage dragged itself, without a handle, moves the
+// selection along the normal of the surface there. With Alt a drag on a handle extrudes the selected faces or boundary
+// edges first, in the same step; with Shift the drag follows a tenth of the way of the pointer. The amount is computed on
+// the screen in the axes the handle stands in; the kernel moves the vertices.
+import type { FrameView, Revived, SubdElement } from '@purrametric/protocol';
+import { type App, elementKey, type SubdState } from '@purrametric/store';
 import {
-  type AxisIndex,
+  CAGE_VERTEX_PICK_RADIUS,
+  type OverlayContext,
+  screenLength,
+  type ScreenPoint,
+  type Viewer,
+} from '@purrametric/viewer/api';
+import type { StoreApi } from 'zustand/vanilla';
+
+import type { UiState } from '../../ui-store';
+import type { PointerInput } from '../controller';
+import { type FinePointer, followFine } from '../fine-drag';
+import {
+  centreBoxAside,
   type Handle,
   handleAt,
+  handleLength,
   type ManipulatorFrame,
+  MIN_AXIS_PX,
+  type Projection,
   sameHandle,
   scaleAbout,
   scaleAlong,
+  type ShownHandle,
   shownHandles,
   screenPerMillimetre,
   shiftOf,
@@ -26,66 +40,69 @@ import {
   WORLD_FRAME_AXES,
 } from '../manipulator';
 import { paintHandles } from '../manipulator-paint';
+import { type HandleAmount, movedBy, movedTo, scaledBy, turnedBy } from './handle-amounts';
+import { createHandleMoves } from './handle-moves';
+import { type HandleSpace, isSoft, sameSettings, settingsOfValues } from './handle-settings';
 import { followSelectionFrame } from './selection-frame';
+import { selectedElements } from './tool';
+import { toolById } from './tool-registry';
+import { applyTool, buildContextOf, centreOf, verticesOfSelection } from './tool-run';
 import { extrudeInPlace } from './tools-topology';
-import { SPACES, TRANSFORM_TOOL } from './tools-shape';
-import { applyTool, buildContextOf, centreOf } from './tool-run';
-import { defaultValues, selectedElements } from './tool';
+import { TRANSFORM_TOOL } from './tools-shape';
 
-/** The values of the Transform tool that stand for no motion: what a drag starts from and what it returns to. */
-export const NEUTRAL_AMOUNT: Readonly<Record<string, SubdValue>> = {
-  moveX: 0,
-  moveY: 0,
-  moveZ: 0,
-  turn: 0,
-  scaleX: 1,
-  scaleY: 1,
-  scaleZ: 1,
-  extrude: false,
-  pivotSet: 0,
-};
+/** The arrow along the normal of the surface, the third axis of the frame of a selection. */
+const NORMAL_ARROW: Handle = { kind: 'move', axis: 2 };
 
-/** The spaces of the manipulator, as the tool Transform names them. */
-export type ManipulatorSpace = (typeof SPACES)[number];
-
-/** The space a text names; the world if it names none. */
-function spaceNamed(text: SubdValue | undefined): ManipulatorSpace {
-  return SPACES.find((space) => space === text) ?? 'world';
-}
-
-/**
- * Whether the axes of a space differ per vertex or per selection, so that only the kernel knows them: the frame of the
- * surface at the selection (the space Selection, and the space Normal, whose axes are those of the frame of the selection
- * where the manipulator stands and of every vertex where the motion is made).
- */
-function standsInSelectionFrame(space: ManipulatorSpace): boolean {
-  return space === 'selection' || space === 'normal';
-}
-
-/** A drag of a handle in progress. */
+/** A drag in progress. */
 interface Drag {
   readonly handle: Handle;
-  /** The space of the motion, which stays while the drag lasts. */
-  readonly space: ManipulatorSpace;
-  /** Whether the selection is extruded in place first, in the same step (an Alt drag). */
-  readonly extrude: boolean;
-  /** The frame of the space at the start: it stays while the drag lasts, also if the camera moves. */
+  /** The space the amount is given in, which stays while the drag lasts. */
+  readonly space: HandleSpace;
+  /** The frame at the start: its axes stay while the drag lasts, also if the camera moves. */
   readonly frame: ManipulatorFrame;
-  /** Where the pointer grabbed the handle. */
+  /** Where the drag grabbed. */
   readonly grab: ScreenPoint;
-  /** Where the pointer was at the last step. */
+  /** The pointer the drag computes with, finer than the real one while Shift is held. */
+  readonly pointer: FinePointer;
+  /**
+   * Whether the way of the pointer up the screen is the amount, a pixel of it the size of a pixel on the model: for an
+   * element dragged along a normal that is seen end on, which has no direction on the screen.
+   */
+  readonly upward: boolean;
+  /** Where the pointer of the drag was at the last step. */
   last: ScreenPoint;
   /** The turn so far, in radians. */
   turn: number;
 }
 
-/** The manipulator as the controller of the mode uses it. */
+/** An element grabbed whose drag waits for the kernel: for the normal there, or for the cage a tool makes. */
+interface Waiting {
+  readonly grab: ScreenPoint;
+  /** The pointer events since the grab, to be followed once the drag begins. */
+  readonly moves: PointerInput[];
+  released: boolean;
+}
+
+/** The handle as the controller of the mode uses it. */
 export interface Manipulator {
   /** Takes a press on a handle: begins its drag; whether a handle was under the pointer. */
   pointerDown(input: PointerInput): boolean;
+  /**
+   * Whether a press on an element of the cage can drag it: with no tool chosen or Transform, and with one that adds a
+   * component to the cage, whose shape is made by the drag.
+   */
+  dragsElements(): boolean;
+  /**
+   * Begins the drag of an element of the cage that was pressed at `grab`, along the normal of the surface at the
+   * selection, with the pointer at `input` by now. An element that is not selected becomes the selection.
+   *
+   * # Preconditions
+   * `dragsElements` says yes, and no drag is under way.
+   */
+  dragElement(element: Revived<SubdElement>, grab: ScreenPoint, input: PointerInput): void;
   /** Follows the pointer: moves the amount of a drag, or finds the handle under it; whether it is on a handle. */
   pointerMove(input: PointerInput): boolean;
-  /** Ends a drag by applying it; whether there was one. */
+  /** Ends a drag by making what it reached a step of the history; whether there was one. */
   pointerUp(): boolean;
   /** The pointer left the view: a drag ends without an amount. */
   pointerLeave(): void;
@@ -95,85 +112,117 @@ export interface Manipulator {
   takes(at: ScreenPoint): boolean;
   /** Draws the handles. */
   paint(overlay: OverlayContext): void;
-  /** Whether a handle is being dragged. */
+  /** Whether a drag is under way. */
   dragging(): boolean;
   dispose(): void;
 }
 
-/** The plane of the Transform tool: its id, as the registry names it. */
-const TRANSFORM = TRANSFORM_TOOL.id;
+/** The axes of a frame of the kernel. */
+function axesOf(frame: Revived<FrameView>): ManipulatorFrame['axes'] {
+  return [frame.x, frame.y, frame.z];
+}
 
-/** The values of a scaling with the axes of the frame it scales along. */
-function framed(
-  factors: Readonly<Record<string, number>>,
-  x: Vec,
-  y: Vec,
-  z: Vec,
-): Readonly<Record<string, SubdValue>> {
-  return {
-    ...NEUTRAL_AMOUNT,
-    ...factors,
-    frameXX: x[0],
-    frameXY: x[1],
-    frameXZ: x[2],
-    frameYX: y[0],
-    frameYY: y[1],
-    frameYZ: y[2],
-    frameZX: z[0],
-    frameZY: z[1],
-    frameZZ: z[2],
-  };
+/** Whether the handle stands on the selection of a cage: with no tool chosen, or with Transform. */
+export function showsHandle(open: SubdState | null): open is SubdState {
+  return open !== null && (open.tool === null || open.tool.id === TRANSFORM_TOOL.id);
 }
 
 /**
- * Creates the manipulator of the open cage on a viewer.
+ * Creates the handle of the open cage on a viewer.
  *
  * # Preconditions
  * The mode is `subd`.
  */
-export function createManipulator(app: App, viewer: Viewer): Manipulator {
+export function createManipulator(app: App, ui: StoreApi<UiState>, viewer: Viewer): Manipulator {
   let drag: Drag | null = null;
+  let waiting: Waiting | null = null;
   let hovered: Handle | null = null;
-  /** The space the manipulator stands in: the one of the tool Transform while it is chosen, else the last one it had. */
-  let space: ManipulatorSpace = 'world';
 
   const open = () => app.store.getState().subd;
-  const project = (point: Vec) => viewer.project(point);
+  const project: Projection = (point) => viewer.project(point);
+  const settings = () => ui.getState().handleSettings;
 
-  const unfollowSpace = app.store.subscribe((state) => {
-    if (state.subd?.tool?.id === TRANSFORM) {
-      space = spaceNamed(state.subd.tool.values['space']);
+  // What the user changes on the page of the tool Transform is the setting of the handle as well.
+  const unfollowTool = app.store.subscribe((state, previous) => {
+    const values = state.subd?.tool?.id === TRANSFORM_TOOL.id ? state.subd.tool.values : null;
+    const before = previous.subd?.tool?.id === TRANSFORM_TOOL.id ? previous.subd.tool.values : null;
+    if (values !== null && before !== null && values !== before && !sameSettings(values, before)) {
+      ui.setState({ handleSettings: settingsOfValues(values) });
+    }
+  });
+  const unfollowSettings = ui.subscribe((state, previous) => {
+    if (state.handleSettings !== previous.handleSettings) {
+      viewer.requestPaint();
     }
   });
   const selectionFrame = followSelectionFrame(
     app,
-    () => standsInSelectionFrame(space),
+    () => showsHandle(open()),
     () => viewer.requestPaint(),
   );
 
-  /** The frame of the space the manipulator shows now: at the pivot, in the axes of the space. */
-  const frameNow = (): ManipulatorFrame | null => {
-    if (drag !== null) {
-      return drag.frame;
-    }
+  /**
+   * Where the handle stands: at the centre of the selected vertices of the cage, where the pointer picked them; in the
+   * display of the surface alone, on the surface.
+   */
+  const standing = (): Vec | null => {
     const cage = open();
-    if (cage === null || (cage.tool !== null && cage.tool.id !== TRANSFORM)) {
+    if (!showsHandle(cage)) {
       return null;
     }
-    if (standsInSelectionFrame(space)) {
-      // Where the frame of the selection is the kernel's: there is none to show before it has answered.
-      const frame = selectionFrame.current(cage.selection);
-      return frame === null ? null : { origin: frame.origin, axes: [frame.x, frame.y, frame.z] };
-    }
-    const origin = centreOf(cage.held.cage, cage.selection);
-    if (origin === null) {
-      return null;
-    }
-    return { origin, axes: space === 'view' ? viewAxes(viewer.camera().orientation) : WORLD_FRAME_AXES };
+    const centre = centreOf(cage.held.cage, cage.selection);
+    return cage.display === 'smooth' ? (selectionFrame.current(cage.selection)?.origin ?? centre) : centre;
   };
 
-  const shownFor = (frame: ManipulatorFrame, pixel: number) =>
-    shownHandles((point) => viewer.project(point), frame, pixel);
+  const moves = createHandleMoves(app, ui, standing);
+
+  /**
+   * The frame the handle shows: where the selection stands, in the axes of the space; those of a drag while it lasts. None
+   * while the view shows an earlier shape, on which the handle would stand beside the selection.
+   */
+  const frameNow = (): ManipulatorFrame | null => {
+    if (open()?.lookingBack === true) {
+      return null;
+    }
+    const origin = standing();
+    if (drag !== null) {
+      return { origin: origin ?? drag.frame.origin, axes: drag.frame.axes };
+    }
+    const cage = open();
+    if (origin === null || cage === null) {
+      return null;
+    }
+    const { space } = settings();
+    switch (space) {
+      case 'world':
+        return { origin, axes: WORLD_FRAME_AXES };
+      case 'view':
+        return { origin, axes: viewAxes(viewer.camera().orientation) };
+      case 'selection':
+      case 'normal': {
+        // Only the kernel knows the axes: there is no handle to show before it has answered.
+        const frame = selectionFrame.current(cage.selection);
+        return frame === null ? null : { origin, axes: axesOf(frame) };
+      }
+    }
+  };
+
+  /** Whether the selection has one vertex: turned or scaled, it stays where it is. */
+  const isOneVertex = (): boolean => {
+    const cage = open();
+    return cage !== null && verticesOfSelection(cage.held.cage, cage.selection).size === 1;
+  };
+
+  /**
+   * The handles that move something, for a frame: all of them, but for one vertex that nothing follows the arrows and the
+   * squares. The box that scales along every axis stands beside the centre, where the selection itself is dragged.
+   */
+  const handlesFor = (seen: Projection, frame: ManipulatorFrame, pixel: number): readonly ShownHandle[] => {
+    const shown = centreBoxAside(shownHandles(seen, frame, pixel));
+    return isOneVertex() && !isSoft(settings().softness)
+      ? shown.filter(({ handle }) => handle.kind === 'move' || handle.kind === 'plane')
+      : shown;
+  };
 
   /** The size of a CSS pixel on the model, as the last frame the viewer drew told it. */
   let pixel = 1;
@@ -181,60 +230,60 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
     pixel = size;
   });
 
-  /** Sets the values of the Transform tool, choosing the tool first if it is not chosen. */
-  const setAmount = (values: Readonly<Record<string, SubdValue>>) => {
-    const cage = open();
-    if (cage?.tool?.id !== TRANSFORM) {
-      app.actions.setSubdTool({
-        id: TRANSFORM,
-        values: { ...defaultValues(TRANSFORM_TOOL), ...values },
-        selective: true,
-      });
-    } else {
-      app.actions.setSubdValues(values);
+  /**
+   * The handle under a position, with the frame it stands in; none at the centre, where the arrows meet and a press is
+   * on the selected element.
+   */
+  const handleUnder = (at: ScreenPoint): { readonly handle: Handle; readonly frame: ManipulatorFrame } | null => {
+    const frame = frameNow();
+    if (frame === null) {
+      return null;
     }
+    const origin = project(frame.origin);
+    if (origin === null || screenLength({ x: at.x - origin.x, y: at.y - origin.y }) <= CAGE_VERTEX_PICK_RADIUS) {
+      return null;
+    }
+    const handle = handleAt(handlesFor(project, frame, pixel), at);
+    return handle === null ? null : { handle, frame };
   };
 
   /**
-   * The values a drag with the pointer at `at` stands for. The motion is given in the axes of the space of the drag: of
-   * the frame shown, or, in the space Normal, in coordinates of the frame (the axes of the world as the coordinates),
-   * which the kernel reads in the frame of each vertex.
+   * The amount a drag has with its pointer at `at`; none where the screen gives none. The motion is given in the axes of
+   * the space of the drag: of the frame shown, or, in the space Normal, in coordinates of the frame (the axes of the world
+   * as the coordinates), which the kernel reads in the frame of each vertex.
    */
-  const amountOf = (current: Drag, at: ScreenPoint): Readonly<Record<string, SubdValue>> | null => {
-    const { handle, frame } = current;
+  const amountOf = (current: Drag, at: ScreenPoint): HandleAmount | null => {
+    const { handle, frame, grab } = current;
+    const axes = current.space === 'normal' ? WORLD_FRAME_AXES : frame.axes;
     const centre = project(frame.origin);
     if (centre === null) {
       return null;
     }
-    const perMillimetre = (axis: AxisIndex) => screenPerMillimetre(project, frame, axis);
-    const axes = current.space === 'normal' ? WORLD_FRAME_AXES : frame.axes;
-    const [x, y, z] = axes;
     switch (handle.kind) {
-      case 'move':
+      case 'move': {
+        const travel = current.upward
+          ? (grab.y - at.y) * pixel
+          : (shiftOf(project, frame, handle, WORLD_FRAME_AXES, grab, at)?.[handle.axis] ?? null);
+        return travel === null ? null : movedBy(axes[handle.axis], travel, true);
+      }
       case 'plane': {
-        const shift = shiftOf(project, frame, handle, axes, current.grab, at);
-        return shift === null ? null : { ...NEUTRAL_AMOUNT, moveX: shift[0], moveY: shift[1], moveZ: shift[2] };
+        const shift = shiftOf(project, frame, handle, axes, grab, at);
+        return shift === null ? null : movedTo(shift);
       }
       case 'turn': {
         // The sense of the turn on the screen follows the axis as it is drawn.
-        const shown = frame.axes[handle.axis];
-        const axis = axes[handle.axis];
-        current.turn += turnAbout(centre, current.last, at, towardViewer(shown, viewer.viewDirection()));
-        return { ...NEUTRAL_AMOUNT, about: 'drag', turn: current.turn, axisX: axis[0], axisY: axis[1], axisZ: axis[2] };
+        const facing = towardViewer(frame.axes[handle.axis], viewer.viewDirection());
+        current.turn += turnAbout(centre, current.last, at, facing);
+        return turnedBy(axes[handle.axis], current.turn);
       }
       case 'scale': {
-        const along = perMillimetre(handle.axis);
-        const factor = along === null ? null : scaleAlong(along, centre, current.grab, at);
-        if (factor === null) {
-          return null;
-        }
-        const factors = [1, 1, 1];
-        factors[handle.axis] = factor;
-        return framed({ scaleX: factors[0] ?? 1, scaleY: factors[1] ?? 1, scaleZ: factors[2] ?? 1 }, x, y, z);
+        const along = screenPerMillimetre(project, frame, handle.axis);
+        const factor = along === null ? null : scaleAlong(along, centre, grab, at);
+        return factor === null ? null : scaledBy(axes, handle.axis, factor);
       }
       case 'scaleAll': {
-        const factor = scaleAbout(centre, current.grab, at);
-        return factor === null ? null : framed({ scaleX: factor, scaleY: factor, scaleZ: factor }, x, y, z);
+        const factor = scaleAbout(centre, grab, at);
+        return factor === null ? null : scaledBy(axes, null, factor);
       }
     }
   };
@@ -248,49 +297,118 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
     );
   };
 
-  /** What a drag adds to every amount: its space, whether it extrudes first, and the pivot where the manipulator stood. */
-  const settingsOf = (current: Drag): Readonly<Record<string, SubdValue>> => {
-    const [pivotX, pivotY, pivotZ] = current.frame.origin;
-    return { space: current.space, extrude: current.extrude, pivotX, pivotY, pivotZ, pivotSet: 1 };
+  /** Begins a drag on the selection. */
+  const begin = (started: Pick<Drag, 'handle' | 'space' | 'frame' | 'grab' | 'upward'>, extrude: boolean) => {
+    waiting = null;
+    drag = { ...started, pointer: followFine(started.grab), last: started.grab, turn: 0 };
+    moves.begin({ space: started.space, extrude, pivot: started.frame.origin });
+    viewer.requestPaint();
   };
 
-  /**
-   * Begins the drag of a handle: the tool Transform gets the space, the pivot where the manipulator stands, and, with
-   * `extrude`, the extrusion to make first. The preview and the release then send the extrusion and the motion as one
-   * batch, which is one step of the history.
-   */
-  const begin = (handle: Handle, at: ScreenPoint, frame: ManipulatorFrame, extrude: boolean) => {
-    const started: Drag = { handle, space, extrude, frame, grab: at, last: at, turn: 0 };
-    drag = started;
-    setAmount({ ...NEUTRAL_AMOUNT, ...settingsOf(started) });
+  /** Follows the pointer with the drag under way. */
+  const follow = (current: Drag, input: PointerInput) => {
+    const at = current.pointer.move(input.screen, input.fine);
+    const amount = amountOf(current, at);
+    current.last = at;
+    if (amount !== null) {
+      moves.reach(amount);
+    }
   };
 
-  const end = () => {
-    drag = null;
+  /** Ends the drag, or what waits to be one; whether there was one. */
+  const end = (): boolean => {
+    const was = drag !== null || waiting !== null;
+    if (drag !== null) {
+      drag = null;
+      viewer.requestPaint();
+    }
+    waiting = null;
+    return was;
+  };
+
+  /** Makes an element the selection unless it is selected, on the cage a tool that adds a component makes first. */
+  const select = async (element: Revived<SubdElement>): Promise<boolean> => {
+    if (!showsHandle(open())) {
+      await applyTool(app);
+    }
+    const key = elementKey(element);
+    if (open()?.selection.has(key) !== true) {
+      app.actions.setSubdSelection([element]);
+    }
+    return showsHandle(open()) && open()?.selection.has(key) === true;
+  };
+
+  /** Begins the drag of the selection along the normal of the surface there, in the frame the kernel reported for it. */
+  const beginAlongNormal = (frame: Revived<FrameView>, grab: ScreenPoint) => {
+    const stands: ManipulatorFrame = { origin: standing() ?? frame.origin, axes: axesOf(frame) };
+    const step = screenPerMillimetre(project, stands, 2);
+    const upward = step === null || screenLength(step) * handleLength(pixel) < MIN_AXIS_PX;
+    begin({ handle: NORMAL_ARROW, space: 'selection', frame: stands, grab, upward }, false);
   };
 
   return {
     pointerDown(input) {
-      const frame = frameNow();
-      const handle = frame === null ? null : handleAt(shownFor(frame, pixel), input.screen);
-      if (frame === null || handle === null) {
+      const under = handleUnder(input.screen);
+      if (under === null) {
         return false;
       }
-      begin(handle, input.screen, frame, input.behind && canExtrude());
+      const { handle, frame } = under;
+      const started = { handle, space: settings().space, frame, grab: input.screen, upward: false };
+      begin(started, input.behind && canExtrude());
       return true;
     },
 
-    pointerMove(input) {
-      if (drag !== null) {
-        const values = amountOf(drag, input.screen);
-        drag.last = input.screen;
-        if (values !== null) {
-          setAmount({ ...values, ...settingsOf(drag) });
+    dragsElements() {
+      const tool = open()?.tool ?? null;
+      return showsHandle(open()) || (tool !== null && toolById(tool.id).creates);
+    },
+
+    dragElement(element, grab, input) {
+      const cage = open();
+      const known =
+        showsHandle(cage) && cage.selection.has(elementKey(element)) ? selectionFrame.current(cage.selection) : null;
+      if (known !== null) {
+        beginAlongNormal(known, grab);
+        if (drag !== null) {
+          follow(drag, input);
         }
+        return;
+      }
+      const mine: Waiting = { grab, moves: [input], released: false };
+      waiting = mine;
+      void select(element)
+        .then((selected) => (selected && mine === waiting ? selectionFrame.known() : null))
+        .then((frame) => {
+          if (mine !== waiting) {
+            return;
+          }
+          waiting = null;
+          if (frame === null) {
+            return;
+          }
+          beginAlongNormal(frame, grab);
+          for (const move of mine.moves) {
+            if (drag !== null) {
+              follow(drag, move);
+            }
+          }
+          if (mine.released) {
+            end();
+            moves.release();
+          }
+        });
+    },
+
+    pointerMove(input) {
+      if (waiting !== null) {
+        waiting.moves.push(input);
         return true;
       }
-      const frame = frameNow();
-      const over = frame === null ? null : handleAt(shownFor(frame, pixel), input.screen);
+      if (drag !== null) {
+        follow(drag, input);
+        return true;
+      }
+      const over = handleUnder(input.screen)?.handle ?? null;
       if (!sameHandle(over, hovered)) {
         hovered = over;
         viewer.requestPaint();
@@ -299,55 +417,51 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
     },
 
     pointerUp() {
-      const was = drag !== null;
-      end();
+      if (waiting !== null) {
+        waiting.released = true;
+        return true;
+      }
+      const was = end();
       if (was) {
-        void applyTool(app).then(() => setAmount(NEUTRAL_AMOUNT));
+        moves.release();
       }
       return was;
     },
 
     pointerLeave() {
       hovered = null;
-      if (drag !== null) {
-        end();
-        setAmount(NEUTRAL_AMOUNT);
+      if (end()) {
+        moves.cancel();
       }
     },
 
     cancel() {
-      const was = drag !== null;
+      const was = end();
       if (was) {
-        end();
-        setAmount(NEUTRAL_AMOUNT);
+        moves.cancel();
       }
       return was;
     },
 
-    takes(at) {
-      const frame = frameNow();
-      return frame !== null && handleAt(shownFor(frame, pixel), at) !== null;
-    },
+    takes: (at) => handleUnder(at) !== null,
 
     paint(overlay) {
       const frame = frameNow();
-      if (frame === null) {
-        return;
+      if (frame !== null) {
+        const shown = handlesFor((point) => overlay.project(point), frame, overlay.pixel);
+        paintHandles(overlay, shown, drag?.handle ?? null, hovered);
       }
-      paintHandles(
-        overlay,
-        shownHandles((point) => overlay.project(point), frame, overlay.pixel),
-        drag?.handle ?? null,
-        hovered,
-      );
     },
 
-    dragging: () => drag !== null,
+    dragging: () => drag !== null || waiting !== null,
 
     dispose() {
       stopPixel();
-      unfollowSpace();
+      unfollowTool();
+      unfollowSettings();
       selectionFrame.dispose();
+      end();
+      moves.dispose();
     },
   };
 }

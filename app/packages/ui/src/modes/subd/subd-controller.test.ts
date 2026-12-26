@@ -1,12 +1,14 @@
 // The controller of the SubD mode against the kernel double and the viewer double: what a click, a box, a double-click
 // and the keys mean, and what the viewer is given of the cage.
+import { settle } from '@purrametric/kernel-client/testing';
 import { describe, expect, it } from 'vitest';
 
 import type { PointerInput } from '../controller';
+import { HANDLE_LENGTH_PX } from '../manipulator';
+import { DEFAULT_HANDLE_SETTINGS } from './handle-settings';
 import { defaultValues } from './tool';
 import { toolById } from './tool-registry';
-import { subdController } from './subd-controller';
-import { pickKindsOf } from './subd-controller';
+import { LOOK_BACK_KEY, pickKindsOf, subdController } from './subd-controller';
 import { edge, face, openCage, type OpenCage, vertex } from './subd.fixture';
 
 /** A press of the primary button at a position, with the modifiers off. */
@@ -161,6 +163,138 @@ describe('a box', () => {
   });
 });
 
+describe('a press on an element that becomes a drag', () => {
+  it('moves the element along its normal, as one edit, and is no rectangle', async () => {
+    const context = await started();
+    const { controller, viewer, transport, kernel } = context;
+    kernel.leaves = [face(1)];
+    viewer.cageHit = { kind: 'cageFace', id: 0, point: [50, 50, 0] };
+    controller.pointerDown(at(10, 40));
+    controller.pointerMove(at(10, 20));
+    controller.pointerUp(at(10, 20));
+    await settle();
+    expect(selected(context)).toEqual([['face', 1]]);
+    expect(viewer.boxes).toHaveLength(0);
+    // The normal points at the eye: the way up the screen is the length.
+    expect(transport.requestsOf('editSubd').map(({ ops }) => ops[0])).toMatchObject([
+      { type: 'transform', motion: { type: 'translation', offset: [0, 0, 20] } },
+    ]);
+  });
+
+  it('is a rectangle with Ctrl, and while a tool works on the selection', async () => {
+    const context = await started();
+    const { controller, viewer, app } = context;
+    viewer.cageHit = { kind: 'cageFace', id: 0, point: [50, 50, 0] };
+    controller.pointerDown(at(10, 40, true));
+    controller.pointerMove(at(10, 20, true));
+    controller.pointerUp(at(10, 20, true));
+    app.actions.setSubdTool({ id: 'extrude', values: defaultValues(toolById('extrude')), selective: true });
+    controller.pointerDown(at(10, 40));
+    controller.pointerMove(at(10, 20));
+    controller.pointerUp(at(10, 20));
+    await settle();
+    expect(viewer.boxes).toHaveLength(2);
+    expect(context.transport.requestsOf('editSubd')).toHaveLength(0);
+  });
+});
+
+/** On the shaft of the arrow along x at the vertex 1, which stands at the origin. */
+const ON_ARROW = 0.75 * HANDLE_LENGTH_PX;
+
+/** The first vertex selected, with its handle in the axes of the world, and an edge under the arrow. */
+async function withHandle() {
+  const context = await started();
+  context.ui.setState({ handleSettings: { ...DEFAULT_HANDLE_SETTINGS, space: 'world' } });
+  context.kernel.leaves = [vertex(1)];
+  context.app.actions.setSubdSelection([vertex(1)]);
+  context.viewer.cageHit = { kind: 'cageEdge', id: 0, point: [60, 0, 0] };
+  return context;
+}
+
+describe('a press on a handle', () => {
+  it('is a drag of the handle once it leaves the place of a click', async () => {
+    const context = await withHandle();
+    const { controller, transport } = context;
+    controller.pointerDown(at(ON_ARROW, 0));
+    controller.pointerMove(at(ON_ARROW + 20, 0));
+    controller.pointerUp(at(ON_ARROW + 20, 0));
+    await settle();
+    expect(transport.requestsOf('editSubd').map(({ ops }) => ops[0])).toMatchObject([
+      { type: 'transform', motion: { type: 'translation', offset: [20, 0, 0] } },
+    ]);
+  });
+
+  it('without a drag selects what lies under the handle, and beside the cage leaves the selection', async () => {
+    const context = await withHandle();
+    const { controller, viewer, transport } = context;
+    const click = () => {
+      controller.pointerDown(at(ON_ARROW, 0));
+      controller.pointerMove(at(ON_ARROW + 1, 0));
+      controller.pointerUp(at(ON_ARROW + 1, 0));
+    };
+    viewer.cageHit = null;
+    click();
+    expect(selected(context)).toEqual([['vertex', 1]]);
+    viewer.cageHit = { kind: 'cageEdge', id: 0, point: [60, 0, 0] };
+    click();
+    expect(selected(context)).toEqual([['edge', 1]]);
+    await settle();
+    expect(transport.requestsOf('previewSubd')).toHaveLength(0);
+  });
+
+  it('is given up by Escape before it is a drag', async () => {
+    const context = await withHandle();
+    const { controller, transport } = context;
+    controller.pointerDown(at(ON_ARROW, 0));
+    expect(controller.keyDown({ key: 'Escape' })).toBe(true);
+    controller.pointerMove(at(ON_ARROW + 20, 0));
+    controller.pointerUp(at(ON_ARROW + 20, 0));
+    await settle();
+    expect(transport.requestsOf('editSubd')).toHaveLength(0);
+    expect(selected(context)).toEqual([['vertex', 1]]);
+  });
+});
+
+describe('a tool that adds a component', () => {
+  it('is applied by a click on the cage, which selects, and stays with a click beside it', async () => {
+    const context = await started();
+    const { controller, viewer, app, transport } = context;
+    app.actions.setSubdTool({ id: 'box', values: defaultValues(toolById('box')), selective: false });
+    controller.pointerDown(at(300, 10));
+    controller.pointerUp(at(300, 10));
+    await settle();
+    expect(app.store.getState().subd?.tool?.id).toBe('box');
+    expect(transport.requestsOf('editSubd')).toHaveLength(0);
+    viewer.cageHit = { kind: 'cageVertex', id: 0, point: [0, 0, 0] };
+    controller.pointerDown(at(10, 10));
+    controller.pointerUp(at(10, 10));
+    await settle();
+    expect(transport.requestsOf('editSubd')).toHaveLength(1);
+    expect(app.store.getState().subd?.tool).toBeNull();
+    expect(selected(context)).toEqual([['vertex', 1]]);
+  });
+});
+
+describe('the influence of a soft selection', () => {
+  it('is given to the viewer as the shares of the vertices, and taken away without softness', async () => {
+    const context = await started();
+    const { ui, app, viewer } = context;
+    app.actions.setSubdSelection([vertex(1)]);
+    const { softness } = DEFAULT_HANDLE_SETTINGS;
+    ui.setState({ handleSettings: { ...DEFAULT_HANDLE_SETTINGS, softness: { ...softness, rings: 1 } } });
+    await settle();
+    expect(viewer.cageChanges.at(-1)?.influence).toEqual({
+      indices: Uint32Array.from([0, 1]),
+      weights: Float32Array.from([1, 0.5]),
+    });
+    ui.setState({ handleSettings: DEFAULT_HANDLE_SETTINGS });
+    expect(viewer.cageChanges.at(-1)?.influence).toEqual({
+      indices: Uint32Array.from([0, 1]),
+      weights: Float32Array.from([0, 0]),
+    });
+  });
+});
+
 describe('the hover', () => {
   it('is the element under the pointer, and nothing when the pointer leaves', async () => {
     const context = await started();
@@ -187,8 +321,7 @@ describe('a double-click', () => {
       ['edge', 2],
       ['edge', 3],
     ]);
-    const asked = context.transport.requests.at(-2)?.body;
-    expect(asked).toMatchObject({ type: 'selectSubd' });
+    expect(context.transport.requestsOf('selectSubd')).toHaveLength(1);
   });
 
   it('on a face asks for the loop between it and the face clicked before it, and on the first face of all does nothing', async () => {
@@ -245,6 +378,20 @@ describe('the keys', () => {
     expect(selected(context)).toEqual([['face', 1]]);
     expect(controller.keyDown({ key: 'Escape' })).toBe(true);
     expect(selected(context)).toEqual([]);
+  });
+
+  it('B shows the shape before the last change while it is held', async () => {
+    const context = await started();
+    const { controller, app } = context;
+    await app.actions.editSubd([]);
+    for (const key of [LOOK_BACK_KEY, LOOK_BACK_KEY.toUpperCase()]) {
+      expect(controller.keyDown({ key })).toBe(true);
+      expect(app.store.getState().subd?.lookingBack).toBe(true);
+      controller.keyUp?.({ key: 'a' });
+      expect(app.store.getState().subd?.lookingBack).toBe(true);
+      controller.keyUp?.({ key });
+      expect(app.store.getState().subd?.lookingBack).toBe(false);
+    }
   });
 
   it('other keys are not taken', async () => {
