@@ -7,6 +7,13 @@ use super::*;
 /// found is at most twice as long as it has to be.
 const SEARCH_GROWTH: f64 = 2.0;
 
+/// How far beyond the place where a mitre begins a sheet has to go on, in widths of the strip: a quarter of one. The
+/// mitre begins where the contact curves cross and runs from there back towards the Vertex, so that the sheet needs no
+/// more than room around that place, for the intersection of both sheets to be followed through it. A sheet that
+/// reaches two widths beyond the Vertex ([`BLEND_EXTENSION_LIMIT`]) has that room where two straight Edges turn by up
+/// to 120°.
+const ROOM_AT_START: f64 = 0.25;
+
 /// The end of a chain whose blend meets that of another chain in a mitre at the Vertex there.
 ///
 /// Invariant: `blend` is the blend of `edge`, whose chain ends at its end `end`, at a Vertex; `width` is that of the
@@ -87,6 +94,39 @@ impl MitredEnd<'_> {
         }
     }
 
+    /// The place `length` before the end, a length, held on the part of the Edge over which the blend holds.
+    fn before(&self, length: f64) -> f64 {
+        let (t, sign) = self.outwards();
+        let (lo, hi) = self.blend.holds(self.edge);
+        clamp_exact(
+            t - sign * self.edge.curve().parameter_reach(t, length),
+            lo,
+            hi,
+            "a place before the end, held on the part of the Edge that the blend holds",
+        )
+    }
+
+    /// How far beyond the end the place `u` lies, in the parameter of the Edge; negative before the end.
+    fn beyond(&self, u: f64) -> f64 {
+        let (t, sign) = self.outwards();
+        (u - t) * sign
+    }
+
+    /// Whether `sheet`, the piece of the blend with the end, goes on far enough for a mitre that begins `way` beyond
+    /// the end, in the parameter of the Edge: up to there and [`ROOM_AT_START`] farther.
+    pub(super) fn is_held_by(&self, sheet: &TracedPiece, way: f64) -> bool {
+        let end = [sheet.range.0, sheet.range.1][self.end];
+        let room = self
+            .edge
+            .curve()
+            .parameter_reach(self.outwards().0, ROOM_AT_START * self.width);
+        compare_exact(
+            self.beyond(end),
+            way + room,
+            "the end of a sheet against the place up to which it has to go, which includes room: at a tie it does",
+        ) != Ordering::Less
+    }
+
     /// The contact point of `side` at the end, and the direction in which the Edge leaves the chain there. None where
     /// that side has no contact curve (a pole, an apex), the blend no cross section there or the Edge no direction.
     ///
@@ -102,7 +142,7 @@ impl MitredEnd<'_> {
     }
 
     /// The contact curve of `side` from `back` before the end to `beyond` past it, both as lengths along it; before the
-    /// end not beyond the other end of the Edge. None where no curve can be fitted.
+    /// end not beyond the other end of the Edge. None where the blend ends before that part, or no curve can be fitted.
     ///
     /// # Preconditions
     /// The side has a contact curve ([`MitredEnd::leaves`]).
@@ -119,13 +159,7 @@ impl MitredEnd<'_> {
             Some(free) if compare_parameters(asked, free) != Comparison::Less => (free, FarSide::Around),
             Some(_) | None => (asked, FarSide::Asked),
         };
-        let (lo, hi) = self.blend.holds(self.edge);
-        let before = clamp_exact(
-            t - sign * curve.parameter_reach(t, back),
-            lo,
-            hi,
-            "a place before the end, held on the part of the Edge that the blend holds",
-        );
+        let before = self.before(back);
         let range = if self.end == 0 {
             (t - past, before)
         } else {
@@ -137,15 +171,81 @@ impl MitredEnd<'_> {
         if limits[self.end].is_some() {
             far = FarSide::Ended;
         }
-        let range = (
+        let range = part_between(
             limits[0].map_or(range.0, |(_, u)| u),
             limits[1].map_or(range.1, |(_, u)| u),
-        );
+        )?;
         Some(ContactAbout {
             curve: blended.contact(side, range.0, range.1).ok()?,
             range,
             far,
         })
+    }
+
+    /// How far before the end the place is sought where the contact curve of `side` crosses that of the side
+    /// `other_side` of `other`, as a length on each of them ([`sought_from`]). None where no mitre of theirs begins
+    /// beyond the Vertex: also where one of them is no curve.
+    ///
+    /// # Cost
+    /// Two cross sections.
+    fn sought(&self, side: SupportSide, (other, other_side): (&MitredEnd<'_>, SupportSide)) -> Option<[f64; 2]> {
+        let (from, from_other) = (self.leaves(side)?, other.leaves(other_side)?);
+        let width = larger_exact(self.width, other.width, "the wider strip; a tie changes nothing");
+        sought_from([from, from_other], width)
+    }
+
+    /// Where the contact curve `own` of this end first crosses `others`, that of `other` on the same support, each over
+    /// its range: how far beyond the Vertex on each Edge, in its parameter, zero for a place before it. None where they
+    /// do not cross.
+    ///
+    /// # Errors
+    /// That of the intersection of both curves.
+    ///
+    /// # Cost
+    /// The intersection of two contact curves.
+    fn meets(
+        &self,
+        (own, range): (&ContactCurve, (f64, f64)),
+        other: &MitredEnd<'_>,
+        (others, other_range): (&ContactCurve, (f64, f64)),
+    ) -> Result<Option<[f64; 2]>, IntersectionError> {
+        let tol = larger_tolerance(own.tolerance(), others.tolerance());
+        let met = own
+            .curve
+            .intersect_curve(&others.curve, range.0, range.1, other_range.0, other_range.1, tol)?;
+        let first = met.points.iter().min_by(|p, q| {
+            compare_exact(
+                self.beyond(p.t),
+                self.beyond(q.t),
+                "crossings along one contact curve, the first of which begins the mitre; at a tie one place",
+            )
+        });
+        Ok(first.map(|p| {
+            [self.beyond(p.t), other.beyond(p.s)].map(|way| {
+                larger_exact(
+                    way,
+                    0.0,
+                    "a way beyond the Vertex, none for a place before it; a tie changes nothing",
+                )
+            })
+        }))
+    }
+
+    /// The contact curve of `side` on `sheet`, the piece of the blend with the end, from `back` before the end to where
+    /// the sheet ends beyond it. None where the piece ends before that part or has no contact curve on that side.
+    fn on_sheet<'s>(
+        &self,
+        sheet: &'s TracedPiece,
+        side: SupportSide,
+        back: f64,
+    ) -> Option<(&'s ContactCurve, (f64, f64))> {
+        let before = self.before(back);
+        let range = if self.end == 0 {
+            part_between(sheet.range.0, before)
+        } else {
+            part_between(before, sheet.range.1)
+        };
+        Some((sheet.contacts[side.index()].as_ref()?, range?))
     }
 
     /// Where the contact curve of `side` crosses that of the side `other_side` of `other`, both on `support`, as
@@ -161,16 +261,8 @@ impl MitredEnd<'_> {
         first: f64,
         longest: &impl Fn() -> f64,
     ) -> MitreStart {
-        let (Some(from), Some(from_other)) = (self.leaves(side), other.leaves(other_side)) else {
+        let Some(back) = self.sought(side, (other, other_side)) else {
             return MitreStart::Within;
-        };
-        let width = larger_exact(self.width, other.width, "the wider strip; a tie changes nothing");
-        let Some(back) = sought_from([from, from_other], width) else {
-            return MitreStart::Within;
-        };
-        let past = |end: &MitredEnd<'_>, u: f64| {
-            let (t, sign) = end.outwards();
-            (u - t) * sign
         };
         let mut length = first;
         loop {
@@ -180,29 +272,10 @@ impl MitredEnd<'_> {
             ) else {
                 return MitreStart::Unseen;
             };
-            let tol = larger_tolerance(a.curve.tolerance(), b.curve.tolerance());
-            let Ok(met) =
-                a.curve
-                    .curve
-                    .intersect_curve(&b.curve.curve, a.range.0, a.range.1, b.range.0, b.range.1, tol)
-            else {
-                return MitreStart::Unseen;
-            };
-            let first_met = met.points.iter().min_by(|p, q| {
-                compare_exact(
-                    past(self, p.t),
-                    past(self, q.t),
-                    "crossings along one contact curve, the first of which begins the mitre; at a tie one place",
-                )
-            });
-            if let Some(p) = first_met {
-                return MitreStart::Beyond([past(self, p.t), past(other, p.s)].map(|way| {
-                    larger_exact(
-                        way,
-                        0.0,
-                        "a way beyond the Vertex, none for a place before it; a tie changes nothing",
-                    )
-                }));
+            match self.meets((&a.curve, a.range), other, (&b.curve, b.range)) {
+                Ok(Some(ways)) => return MitreStart::Beyond(ways),
+                Ok(None) => {}
+                Err(_) => return MitreStart::Unseen,
             }
             let searched = compare_exact(
                 length,
@@ -248,6 +321,53 @@ fn sought_from([(p, along), (q, other)]: [(Vec3, Vec3); 2], width: f64) -> Optio
     })
 }
 
+/// The part of a blend between two places on its Edge, if there is one: a blend that ends at the Vertex of its chain
+/// leaves none beyond it.
+fn part_between(from: f64, to: f64) -> Option<(f64, f64)> {
+    match compare_parameters(from, to) {
+        Comparison::Less => Some((from, to)),
+        Comparison::Within | Comparison::Greater => None,
+    }
+}
+
+/// The supports that two blends share, each with its side of both.
+fn common_supports([a, b]: [&EdgeBlended; 2]) -> impl Iterator<Item = (SupportSide, SupportSide, FaceId)> {
+    const SIDES: [SupportSide; 2] = [SupportSide::Left, SupportSide::Right];
+    let supports = [a.supports, b.supports];
+    [(0, 0), (0, 1), (1, 0), (1, 1)]
+        .into_iter()
+        .filter(move |&(i, j)| supports[0][i] == supports[1][j])
+        .map(move |(i, j)| (SIDES[i], SIDES[j], supports[0][i]))
+}
+
+/// What [`crossing_beyond`] finds, as far as `sheets` tell it, the pieces of both blends with these ends as they are
+/// traced: their contact curves cross, or no mitre of theirs begins beyond the Vertex. None where the contact curves
+/// have to be followed farther than the sheets go.
+///
+/// # Cost
+/// O(1) where the contact curves cross before the Vertex, otherwise one intersection of two contact curves per support
+/// they share. Nothing is fitted.
+pub(super) fn crossing_on_sheets([a, b]: [MitredEnd<'_>; 2], sheets: [&TracedPiece; 2]) -> Option<MitreStart> {
+    let mut start = Some(MitreStart::Within);
+    for (side, other_side, _) in common_supports([a.blend, b.blend]) {
+        let Some(back) = a.sought(side, (&b, other_side)) else {
+            continue;
+        };
+        let on_sheets = a
+            .on_sheet(sheets[0], side, back[0])
+            .zip(b.on_sheet(sheets[1], other_side, back[1]));
+        let ways = on_sheets.and_then(|(own, others)| a.meets(own, &b, others).ok().flatten());
+        start = match (start, ways) {
+            (Some(before), Some(ways)) => Some(before.with(MitreStart::Beyond(ways))),
+            (None, Some(ways)) => Some(MitreStart::Beyond(ways)),
+            // One support on which they cross answers for this one.
+            (Some(found @ MitreStart::Beyond(_)), None) => Some(found),
+            (_, None) => None,
+        };
+    }
+    start
+}
+
 /// Where the contact curves of two blends whose chains end at one Vertex cross on a support they share. Both sheets
 /// have to reach that place, for their mitre begins there.
 ///
@@ -263,47 +383,56 @@ fn sought_from([(p, along), (q, other)]: [(Vec3, Vec3); 2], width: f64) -> Optio
 ///
 /// # Cost
 /// O(1) where the contact curves cross before the Vertex. Otherwise per search the fits of two contact curves and one
-/// intersection of them, a search more for every doubling of `first` until the way is long enough.
+/// intersection of them, a search more for every doubling of `first` until the way is long enough. Where the sheets
+/// exist, [`crossing_on_sheets`] tells it for less.
 pub(super) fn crossing_beyond([a, b]: [MitredEnd<'_>; 2], first: f64, longest: impl Fn() -> f64) -> MitreStart {
-    const SIDES: [SupportSide; 2] = [SupportSide::Left, SupportSide::Right];
-    let mut start = MitreStart::Within;
-    for (i, j) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-        let support = a.blend.supports[i];
-        if support == b.blend.supports[j] {
-            start = start.with(a.crossing(SIDES[i], (&b, SIDES[j]), support, first, &longest));
-        }
-    }
-    start
+    common_supports([a.blend, b.blend]).fold(MitreStart::Within, |start, (side, other_side, support)| {
+        start.with(a.crossing(side, (&b, other_side), support, first, &longest))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use pm_geometry::{BlendSection, Law};
+    use pm_geometry::{BallCurve, BallSize, BlendSection, Law};
     use pm_numerics::{LINEAR_RESOLUTION, Vec3, atan2, cos, sin, sqrt};
     use pm_topology::{BodyId, EdgeId, FaceId, World};
 
-    use super::{MitreStart, MitredEnd, crossing_beyond, sought_from};
+    use super::{MitreStart, MitredEnd, crossing_beyond, crossing_on_sheets, sought_from};
+    use crate::blend::definition::Chain;
     use crate::blend::definition::chains_of_whole_edges as chains;
-    use crate::blend::trace::{Continuations, blend_of_edge};
-    use crate::blend_tests::{corner_of_two_walls, crossing_columns};
+    use crate::blend::trace::{Builder, Continuations, PieceEnd, SheetReach, TracedPiece, blend_of_edge, end_widths};
+    use crate::blend_tests::{corner_of_two_walls, crossing_columns, end_at_its_vertices};
     use crate::boolean_tests::block;
-    use crate::{BlendChainSpec, SectionCourses};
+    use crate::{BlendChainSpec, BlendOptions, SectionCourses};
 
-    /// Where the mitre of the rounds of `edges` with `radii`, each a chain of its own, begins at the vertex at
-    /// `corner`, followed over 2 widths first and up to `longest`. The strip of a round between square faces is as wide
-    /// as its radius.
-    fn start_of(
+    /// What `ask` says about the ends at the vertex at `corner` of the rounds of `edges` with `radii`, each a chain of
+    /// its own. The strip of a round between square faces is as wide as its radius.
+    fn of_rounds<T>(
         world: &World,
         body: BodyId,
         (edges, radii): ([EdgeId; 2], [f64; 2]),
         corner: Vec3,
-        longest: f64,
-    ) -> MitreStart {
+        ask: impl FnOnce(&[Chain], [MitredEnd<'_>; 2]) -> T,
+    ) -> T {
+        let sections = radii.map(|radius| BlendSection::circular(Law::Constant(radius)));
+        of_blends(world, body, (edges, sections, radii[0].max(radii[1])), corner, ask)
+    }
+
+    /// What `ask` says about the ends at the vertex at `corner` of the blends of `edges` with `sections`, each a chain
+    /// of its own, whose widest strip there is `width` wide.
+    fn of_blends<T>(
+        world: &World,
+        body: BodyId,
+        (edges, sections, width): ([EdgeId; 2], [BlendSection; 2], f64),
+        corner: Vec3,
+        ask: impl FnOnce(&[Chain], [MitredEnd<'_>; 2]) -> T,
+    ) -> T {
+        let sections = sections.map(Arc::new);
         let specs = [0, 1].map(|n| BlendChainSpec {
             edges: vec![edges[n]],
-            section: Arc::new(BlendSection::circular(Law::Constant(radii[n]))),
+            section: Arc::clone(&sections[n]),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         });
@@ -315,7 +444,6 @@ mod tests {
                 .expect("a chain per edge");
             blend_of_edge(world, edges[n], chain, &Continuations::new()).expect("the blend of the edge")
         });
-        let width = radii[0].max(radii[1]);
         let ends = [0, 1].map(|n| {
             let edge = world.edge(edges[n]);
             let at_end = edge.end().is_some_and(|v| v.point().dist(corner) < LINEAR_RESOLUTION);
@@ -326,7 +454,61 @@ mod tests {
                 width,
             }
         });
-        crossing_beyond(ends, 2.0 * width, || longest)
+        ask(&found, ends)
+    }
+
+    /// Where the mitre of two rounds begins ([`of_rounds`]), followed over 2 widths first and up to `longest`.
+    fn start_of(
+        world: &World,
+        body: BodyId,
+        rounds: ([EdgeId; 2], [f64; 2]),
+        corner: Vec3,
+        longest: f64,
+    ) -> MitreStart {
+        of_rounds(world, body, rounds, corner, |_, ends| {
+            crossing_beyond(ends, 2.0 * ends[0].width, || longest)
+        })
+    }
+
+    /// What `ask` says about the ends of two rounds ([`of_rounds`]) and their sheets, which reach `reach` widths beyond
+    /// the corner.
+    fn of_sheets<T>(
+        world: &World,
+        body: BodyId,
+        rounds: ([EdgeId; 2], [f64; 2]),
+        (corner, reach): (Vec3, f64),
+        ask: impl FnOnce([MitredEnd<'_>; 2], [&TracedPiece; 2]) -> T,
+    ) -> T {
+        of_rounds(world, body, rounds, corner, |chains, ends| {
+            let (options, along) = (BlendOptions::default(), Continuations::new());
+            let mut builder = Builder::new(world, &options, chains, &[], &along);
+            let sheets = ends.map(|end| {
+                let edge = end.edge.id();
+                let chain = chains.iter().position(|c| c.edges.contains(&edge));
+                let at = [end.edge.start(), end.edge.end()].map(|v| PieceEnd::Open(v.expect("an open edge").id()));
+                let mut reaches = [SheetReach::default(); 2];
+                reaches[end.end] = SheetReach {
+                    need: 0.0,
+                    search: reach * end.width,
+                    reach: reach * end.width,
+                    mitre: 0.0,
+                    clearance: 0.0,
+                };
+                let widths = end_widths(world, edge, end.blend).expect("a strip at both ends");
+                builder
+                    .piece(
+                        edge,
+                        chain.expect("a chain per edge"),
+                        end.blend,
+                        at,
+                        widths,
+                        reaches,
+                        [None; 2],
+                    )
+                    .expect("a sheet along a straight edge")
+            });
+            ask(ends, [&sheets[0], &sheets[1]])
+        })
     }
 
     #[track_caller]
@@ -362,6 +544,61 @@ mod tests {
     }
 
     #[test]
+    fn the_sheets_tell_the_place_where_a_mitre_begins_as_far_as_they_go() {
+        // Strips of the width 1 cross 1 / tan(φ / 2) beyond an inner corner that opens by φ: 0.47, 1 and 2.14.
+        for (degrees, reach) in [(130, 2.0), (90, 2.0), (50, 2.0), (50, 2.2)] {
+            let mut world = World::new();
+            let (body, edges) = corner_of_two_walls(&mut world, degrees, 30.0, false);
+            let half = f64::from(degrees).to_radians() / 2.0;
+            let beyond = cos(half) / sin(half);
+            let sheets = (Vec3::ZERO, reach);
+            let start = of_sheets(&world, body, (edges, [1.0; 2]), sheets, crossing_on_sheets);
+            let what = format!("{degrees}°, sheets over {reach} widths");
+            if beyond < reach {
+                assert_beyond(start.expect("the sheets reach the place"), [beyond; 2], &what);
+            } else {
+                assert_eq!(start, None, "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_blend_that_ends_at_the_vertex_shows_no_start_beyond_it() {
+        // The curvature round follows the curve of its edge, whose data end at the vertex.
+        let section = BlendSection::Ball {
+            size: BallSize::Radius(Law::Constant(1.0)),
+            curve: BallCurve::Curvature { shape: 0.5, g3: false },
+        };
+        let mut world = World::new();
+        let (body, edges) = corner_of_two_walls(&mut world, 90, 30.0, false);
+        let rounds = (edges, [section.clone(), section], 1.0);
+        let start = |world: &World| {
+            of_blends(world, body, rounds.clone(), Vec3::ZERO, |_, ends| {
+                crossing_beyond(ends, 2.0, || 100.0)
+            })
+        };
+        assert_beyond(start(&world), [1.0; 2], "edges that go on beyond the vertex");
+        for edge in edges {
+            end_at_its_vertices(&mut world, edge);
+        }
+        assert_eq!(start(&world), MitreStart::Unseen);
+    }
+
+    #[test]
+    fn a_sheet_holds_the_start_of_a_mitre_with_a_quarter_of_a_width_beyond_it() {
+        let mut world = World::new();
+        let (body, edges) = corner_of_two_walls(&mut world, 90, 30.0, false);
+        let sheets = (Vec3::ZERO, 2.0);
+        of_sheets(&world, body, (edges, [3.0; 2]), sheets, |ends, sheets| {
+            for (end, sheet) in ends.into_iter().zip(sheets) {
+                assert!(end.is_held_by(sheet, 0.0));
+                assert!(end.is_held_by(sheet, 1.74 * 3.0));
+                assert!(!end.is_held_by(sheet, 1.76 * 3.0));
+            }
+        });
+    }
+
+    #[test]
     fn two_strips_cross_before_a_corner_that_does_not_turn_back() {
         let mut world = World::new();
         let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
@@ -378,6 +615,9 @@ mod tests {
             start_of(&world, body, (edges, [1.0, 2.0]), corner, 100.0),
             MitreStart::Within
         );
+        // No sheet has to go beyond the corner to tell that.
+        let start = of_sheets(&world, body, (edges, [1.0, 2.0]), (corner, 0.0), crossing_on_sheets);
+        assert_eq!(start, Some(MitreStart::Within));
     }
 
     #[test]

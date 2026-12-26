@@ -3163,7 +3163,7 @@ struct SheetReach {
     /// Total reach including clearance along the Edge.
     reach: f64,
     /// How far beyond the end, in the parameter of the Edge, the mitre with the blend of another chain begins
-    /// ([`crossing_beyond`]). Zero where none begins there.
+    /// ([`crossing_beyond`]), where the sheet has to be built anew to hold that place. Zero otherwise.
     mitre: f64,
     /// How much farther than what it has to reach the sheet goes: the width of the widest strip at the Vertex.
     clearance: f64,
@@ -3662,7 +3662,7 @@ mod wall_ahead;
 use advance::{Advanced, CornerInputs, FlatEnd};
 use end_surface::EndSurface;
 use envelope::{Envelope, Ridge, Supports};
-use mitre_reach::{MitreStart, MitredEnd, crossing_beyond};
+use mitre_reach::{MitreStart, MitredEnd, crossing_beyond, crossing_on_sheets};
 use wall_ahead::WallBeyond;
 
 /// The face as a support of the ball of a corner, with a place near its touch and the bounds the surface puts on the
@@ -5798,57 +5798,8 @@ fn trace_guided(
             builder.reaches.insert((edge, k), reach);
         }
     }
-    // Where two blends meet in a mitre that begins beyond their vertex, both sheets go on past that place, and no end
-    // face stands in front of it.
-    for pair in mitred {
-        let [(i, k), (j, l)] = pair;
-        let PieceEnd::Open(v) = ends[i][k] else {
-            unreachable!("only open ends meet in a mitre")
-        };
-        let width = extensions[i][k].clearance;
-        let at = pair.map(|(i, k)| MitredEnd {
-            edge: world.edge(edges[i].1),
-            end: k,
-            blend: &blends[i],
-            width,
-        });
-        let first = larger_exact(
-            extensions[i][k].reach,
-            extensions[j][l].reach,
-            "lengths beyond the end; a tie changes nothing",
-        );
-        let longest = || {
-            larger_exact(
-                support_span(world, blends[i].supports, width, v),
-                support_span(world, blends[j].supports, width, v),
-                "lengths beyond the end; a tie changes nothing",
-            )
-        };
-        let start = crossing_beyond(at, first, longest);
-        if start != MitreStart::Within {
-            builder.cut_beyond.extend(pair.map(|(i, k)| (edges[i].1, k)));
-        }
-        let MitreStart::Beyond(places) = start else {
-            continue;
-        };
-        for ((i, k), place) in pair.into_iter().zip(places) {
-            let (id, extension) = (edges[i].1, &mut extensions[i][k]);
-            let edge = world.edge(id);
-            let t = if k == 0 { edge.t0() } else { edge.t1() };
-            // The length from the speed at the end: beyond it the curve of an edge may not be defined (a branch of an
-            // intersection curve ends at its reach).
-            let way = place * edge.curve().derivative(t).length();
-            extension.mitre = place;
-            extension.reach = larger_exact(
-                extension.reach,
-                way + width,
-                "lengths beyond the end; a tie changes nothing",
-            );
-            builder.reaches.insert((id, k), extension.reach);
-        }
-    }
-    let mut traced: Vec<TracedPiece> = Vec::with_capacity(edges.len());
-    for (i, &(c, edge)) in edges.iter().enumerate() {
+    let build = |builder: &mut Builder<'_>, i: usize, extensions: [SheetReach; 2]| -> Result<TracedPiece, BlendError> {
+        let (c, edge) = edges[i];
         // The piece ends at a cross section inside its edge at a corner, and where a contact curve meets the edge while
         // the supports still open, at the cross section through the vertex there.
         let mut cut = [0, 1].map(|k| corner_at.get(&(i, k)).copied());
@@ -5868,7 +5819,7 @@ fn trace_guided(
             }
         }
         let mut piece = Trace::span(Span::BlendPiece, Module::Operations, || {
-            builder.piece(edge, c, &blends[i], ends[i], widths[i], extensions[i], cut)
+            builder.piece(edge, c, &blends[i], ends[i], widths[i], extensions, cut)
         })?;
         for (k, end) in ends[i].into_iter().enumerate() {
             if let PieceEnd::Open(v) = end {
@@ -5879,7 +5830,69 @@ fn trace_guided(
         piece.square =
             [0, 1].map(|k| builder.goes_on_tangentially(edge, k) && !chains[c].refused.contains_key(&(edge, k == 1)));
         step_blend_surface(world, edge, &piece);
-        traced.push(piece);
+        Ok(piece)
+    };
+    let mut traced: Vec<TracedPiece> = Vec::with_capacity(edges.len());
+    for (i, &extensions) in extensions.iter().enumerate() {
+        traced.push(build(&mut builder, i, extensions)?);
+    }
+    // Where two blends meet in a mitre that begins beyond their vertex, no end face stands in front of it, and a sheet
+    // that ends short of that place is built again, up to there.
+    let mut short: BTreeSet<usize> = BTreeSet::new();
+    for pair in mitred {
+        let [(i, k), (j, l)] = pair;
+        let PieceEnd::Open(v) = ends[i][k] else {
+            unreachable!("only open ends meet in a mitre")
+        };
+        let width = extensions[i][k].clearance;
+        let at = pair.map(|(i, k)| MitredEnd {
+            edge: world.edge(edges[i].1),
+            end: k,
+            blend: &blends[i],
+            width,
+        });
+        let start = crossing_on_sheets(at, [&traced[i], &traced[j]]).unwrap_or_else(|| {
+            let first = larger_exact(
+                extensions[i][k].reach,
+                extensions[j][l].reach,
+                "lengths beyond the end; a tie changes nothing",
+            );
+            let longest = || {
+                larger_exact(
+                    support_span(world, blends[i].supports, width, v),
+                    support_span(world, blends[j].supports, width, v),
+                    "lengths beyond the end; a tie changes nothing",
+                )
+            };
+            crossing_beyond(at, first, longest)
+        });
+        if start != MitreStart::Within {
+            builder.cut_beyond.extend(pair.map(|(i, k)| (edges[i].1, k)));
+        }
+        let MitreStart::Beyond(places) = start else {
+            continue;
+        };
+        for (((i, k), end), place) in pair.into_iter().zip(at).zip(places) {
+            if end.is_held_by(&traced[i], place) {
+                continue;
+            }
+            let extension = &mut extensions[i][k];
+            let t = if k == 0 { end.edge.t0() } else { end.edge.t1() };
+            // The length from the speed at the end: beyond it the curve of an edge may not be defined (a branch of an
+            // intersection curve ends at its reach).
+            let way = place * end.edge.curve().derivative(t).length();
+            extension.mitre = place;
+            extension.reach = larger_exact(
+                extension.reach,
+                way + width,
+                "lengths beyond the end; a tie changes nothing",
+            );
+            builder.reaches.insert((end.edge.id(), k), extension.reach);
+            short.insert(i);
+        }
+    }
+    for i in short {
+        traced[i] = build(&mut builder, i, extensions[i])?;
     }
     step_extended(world, &traced);
     let walls = EndWalls {

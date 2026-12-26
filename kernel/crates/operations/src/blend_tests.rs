@@ -3744,7 +3744,7 @@ fn the_blends_of_two_crossing_columns_meet_where_their_contact_curves_cross_unti
 
 /// Gives the straight `edge` the same line as a curve that is defined only between its vertices, as the data of an
 /// intersection are.
-fn end_at_its_vertices(world: &mut World, edge: EdgeId) {
+pub(crate) fn end_at_its_vertices(world: &mut World, edge: EdgeId) {
     let e = world.edge(edge);
     let (t0, t1) = (e.t0(), e.t1());
     let points: [Vec3; 6] = std::array::from_fn(|k| e.curve().eval(t0 + (t1 - t0) * k as f64 / 5.0));
