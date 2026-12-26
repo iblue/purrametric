@@ -20,6 +20,9 @@ import {
   CAGE_DOT_WIDTH,
   CAGE_EDGE_WIDTH,
   CAGE_IMAGE_OPACITY,
+  CAGE_INFLUENCE,
+  CAGE_INFLUENCED_DOT_WIDTH,
+  CAGE_INFLUENCED_EDGE_WIDTH,
   CAGE_SEMI_SHARP,
   CAGE_SMOOTH,
   CAGE_STRONG_EDGE_WIDTH,
@@ -89,13 +92,15 @@ function mixColor(
   return out;
 }
 
-/** Working space for the colour of a semi-sharp edge. */
+/** Working space for the colour of a semi-sharp edge, and of an edge or a dot under an influence. */
 const TINT: [number, number, number] = [0, 0, 0];
+const INFLUENCED: [number, number, number] = [0, 0, 0];
 
 /**
  * Writes the record of an edge: its segment, in the slot `slot`, with the colour and width of its kind (a smooth edge
  * in the colour of smooth edges, a semi-sharp one mixed from it towards the orange by its sharpness, a crease and a
- * boundary edge in theirs), dimmed if it is the image of a symmetry.
+ * boundary edge in theirs), both taken towards those of what moves with the selection by the mean influence on its ends,
+ * dimmed if it is the image of a symmetry.
  *
  * # Preconditions
  * `out` holds a record of [`CAGE_SEGMENT_FLOATS`] floats from `at` on; `edge` is an edge of the model.
@@ -124,24 +129,22 @@ export function writeEdgeRecord(model: CageModel, edge: number, slot: number, ou
       width = CAGE_STRONG_EDGE_WIDTH;
       break;
   }
+  const from = element(model.edgeVertices, edge * EDGE_ENDS);
+  const to = element(model.edgeVertices, edge * EDGE_ENDS + 1);
+  const influence = (element(model.vertexInfluence, from) + element(model.vertexInfluence, to)) / EDGE_ENDS;
+  if (influence > 0) {
+    color = mixColor(INFLUENCED, color, CAGE_INFLUENCE, influence);
+    width = mix(width, CAGE_INFLUENCED_EDGE_WIDTH, influence);
+  }
   const alpha = (element(model.edgeFlags, edge) & CAGE_IMAGE) === 0 ? 1 : CAGE_IMAGE_OPACITY;
-  writeSegment(
-    out,
-    at,
-    element(model.edgeVertices, edge * EDGE_ENDS),
-    element(model.edgeVertices, edge * EDGE_ENDS + 1),
-    model.positions,
-    slot,
-    color,
-    alpha,
-    width,
-  );
+  writeSegment(out, at, from, to, model.positions, slot, color, alpha, width);
 }
 
 /**
  * Writes the records of a vertex's dots, [`CAGE_DOT_RECORDS`] of them: for each tag a ring (a dot of its colour and
  * size, invisible where the vertex does not have the tag), from the largest to the smallest, and the plain dot last,
- * so that each lies over the larger ones; a dimmed image dims them all.
+ * so that each lies over the larger ones; the plain dot takes on the colour and the size of what moves with the selection
+ * by the influence on the vertex, and a dimmed image dims them all.
  *
  * # Preconditions
  * `out` holds [`CAGE_DOT_RECORDS`] records of [`CAGE_SEGMENT_FLOATS`] floats from `at` on; `vertex` is a vertex of the
@@ -168,6 +171,7 @@ export function writeDotRecords(model: CageModel, vertex: number, slot: number, 
     );
   });
   const last = CAGE_VERTEX_MARKS.length;
+  const influence = element(model.vertexInfluence, vertex);
   writeSegment(
     out,
     at + last * CAGE_SEGMENT_FLOATS,
@@ -175,9 +179,9 @@ export function writeDotRecords(model: CageModel, vertex: number, slot: number, 
     vertex,
     model.positions,
     slot,
-    CAGE_DOT,
+    mixColor(INFLUENCED, CAGE_DOT, CAGE_INFLUENCE, influence),
     visible,
-    CAGE_DOT_WIDTH,
+    mix(CAGE_DOT_WIDTH, CAGE_INFLUENCED_DOT_WIDTH, influence),
   );
 }
 

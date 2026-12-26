@@ -27,6 +27,9 @@ import {
   CAGE_DOT_WIDTH,
   CAGE_EDGE_WIDTH,
   CAGE_IMAGE_OPACITY,
+  CAGE_INFLUENCE,
+  CAGE_INFLUENCED_DOT_WIDTH,
+  CAGE_INFLUENCED_EDGE_WIDTH,
   CAGE_SEMI_SHARP,
   CAGE_SMOOTH,
   CAGE_STRONG_EDGE_WIDTH,
@@ -173,6 +176,26 @@ describe('the records of a vertex', () => {
     expect(record(out, CAGE_VERTEX_MARKS.length).alpha).toBeCloseTo(CAGE_IMAGE_OPACITY, 6);
     const corner = CAGE_VERTEX_MARKS.findIndex((mark) => mark.flag === CAGE_VERTEX_CORNER);
     expect(record(out, corner).alpha).toBeCloseTo(CAGE_IMAGE_OPACITY, 6);
+  });
+});
+
+describe('the influence of the selection', () => {
+  it('takes the dot of a vertex and the edges at it towards the selection, the edges by the mean of their ends', () => {
+    const model = new CageModel(cubeCage());
+    model.applyChanges({ influence: { indices: Uint32Array.from([3]), weights: Float32Array.from([1]) } });
+    const dot = new Float32Array(CAGE_DOT_RECORDS * CAGE_SEGMENT_FLOATS);
+    writeDotRecords(model, 3, 3, dot, 0);
+    const plain = record(dot, CAGE_VERTEX_MARKS.length);
+    expect(plain.color).toEqual(near(CAGE_INFLUENCE));
+    expect(plain.width).toBe(CAGE_INFLUENCED_DOT_WIDTH);
+    const at = [...Array(model.edgeCount).keys()].find((edge) =>
+      model.edgeVertices.subarray(2 * edge, 2 * edge + 2).includes(3),
+    );
+    const line = new Float32Array(CAGE_SEGMENT_FLOATS);
+    writeEdgeRecord(model, at ?? -1, 0, line, 0);
+    // One end moves whole, the other not: halfway.
+    expect(styleOf(line, 0).color).toEqual(near(CAGE_SMOOTH.map((c, i) => (c + (CAGE_INFLUENCE[i] ?? 0)) / 2)));
+    expect(styleOf(line, 0).width).toBeCloseTo((CAGE_EDGE_WIDTH + CAGE_INFLUENCED_EDGE_WIDTH) / 2);
   });
 });
 

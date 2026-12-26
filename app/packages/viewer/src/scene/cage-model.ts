@@ -129,6 +129,8 @@ export class CageModel {
   readonly positions: Float32Array;
   /** The tags of the vertices (see `CAGE_VERTEX_CORNER`); the viewer's own copy. */
   readonly vertexFlags: Uint8Array;
+  /** How much each vertex takes part in the next move of the selection, in [0, 1]; 0 in a cage just taken. */
+  readonly vertexInfluence: Float32Array;
   readonly vertexIds: Uint32Array;
   /** The vertices of every edge, two each. */
   readonly edgeVertices: Uint32Array;
@@ -210,10 +212,11 @@ export class CageModel {
     this.vertexIds = vertices.ids;
     this.positions = vertices.positions.slice();
     this.vertexFlags = vertices.flags.slice();
+    this.vertexInfluence = new Float32Array(v);
     this.edgeIds = edges.ids;
     this.edgeVertices = edges.vertices;
     this.edgeKinds = edges.kinds.slice();
-    this.edgeSharpness = edges.sharpness.map(clampedSharpness);
+    this.edgeSharpness = edges.sharpness.map(clampedShare);
     this.edgeFlags = edges.flags.slice();
     this.faceIds = faces.ids;
     this.faceOffsets = faces.offsets;
@@ -285,8 +288,8 @@ export class CageModel {
   }
 
   /**
-   * Applies changes of positions and tags, retriangulating the faces with a moved corner, and tells which elements
-   * they touch: an element given the position or the tags it has already is not touched, so that a change that leaves
+   * Applies changes of positions, influences and tags, retriangulating the faces with a moved corner, and tells which
+   * elements they touch: an element given the position, the influence or the tags it has already is not touched, so that a change that leaves
    * the cage as it is touches nothing. Nothing changes if a change is not valid.
    *
    * # Errors
@@ -294,10 +297,10 @@ export class CageModel {
    * need, or an edge kind is unknown.
    *
    * # Cost
-   * O(m · d) for m moved vertices with d edges and faces each, plus the triangulation of the faces touched.
+   * O(m · d) for m moved or influenced vertices with d edges and faces each, plus the triangulation of the faces touched.
    */
   applyChanges(changes: CageChanges): CageDelta {
-    const { moved, vertexFlags, edgeTags, faceFlags } = changes;
+    const { moved, vertexFlags, edgeTags, faceFlags, influence } = changes;
     if (moved !== undefined) {
       check(moved.positions.length === moved.indices.length * AXES, 'cage change: three coordinates per vertex');
       check(
@@ -332,6 +335,13 @@ export class CageModel {
       check(
         faceFlags.indices.every((i) => i < this.faceCount),
         'cage change: a tagged face beyond the faces',
+      );
+    }
+    if (influence !== undefined) {
+      check(influence.weights.length === influence.indices.length, 'cage change: one influence per vertex');
+      check(
+        influence.indices.every((i) => i < this.vertexCount),
+        'cage change: an influence on a vertex beyond the vertices',
       );
     }
     this.touchedVertices.reset();
@@ -369,10 +379,21 @@ export class CageModel {
         this.touchedVertices.add(vertex);
       }
     });
+    influence?.indices.forEach((vertex, k) => {
+      // As the array of the influences keeps it, in single precision.
+      const weight = Math.fround(clampedShare(element(influence.weights, k)));
+      if (weight !== this.vertexInfluence[vertex]) {
+        this.vertexInfluence[vertex] = weight;
+        this.touchedVertices.add(vertex);
+        this.forEachNeighbour(this.vertexEdges, vertex, (edge) => {
+          this.touchedEdges.add(edge);
+        });
+      }
+    });
     edgeTags?.indices.forEach((edge, k) => {
       const kind = element(edgeTags.kinds, k);
       // As the array of sharpness keeps it, in single precision.
-      const sharpness = Math.fround(clampedSharpness(element(edgeTags.sharpness, k)));
+      const sharpness = Math.fround(clampedShare(element(edgeTags.sharpness, k)));
       const flags = element(edgeTags.flags, k);
       if (kind === this.edgeKinds[edge] && sharpness === this.edgeSharpness[edge] && flags === this.edgeFlags[edge]) {
         return;
@@ -420,7 +441,7 @@ export class CageModel {
   }
 }
 
-/** A sharpness within [0, 1]: what the caller gives beyond it is taken as the nearest end. */
-function clampedSharpness(sharpness: number): number {
-  return Math.min(1, Math.max(0, sharpness));
+/** A share within [0, 1], e.g. a sharpness: what the caller gives beyond it is taken as the nearest end. */
+function clampedShare(share: number): number {
+  return Math.min(1, Math.max(0, share));
 }
