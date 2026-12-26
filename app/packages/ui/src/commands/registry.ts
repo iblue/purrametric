@@ -1396,9 +1396,6 @@ export const PLANE_MENU: readonly string[] = ['lookAtPlane'];
 /** The commands for selected Bodies in the feature tree. */
 export const BODY_MENU: readonly string[] = ['hideBody', 'showBody', 'deleteBody'];
 
-/** The command for the feature that created a picked Face. */
-export const FACE_MENU: readonly string[] = ['editFeature'];
-
 /** The commands that act on an edge or a curve of a sketch in a context menu. */
 export const CURVE_MENU: readonly string[] = ['selectTangentChain'];
 

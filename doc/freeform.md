@@ -379,7 +379,9 @@ A realistic World (the module `arena` of `pm-arena`): a part of a few thousand F
 
 ## UI
 
-**Commands.** "Rebuild Face" and "Freeform" in the tab "Surfaces", both creating the feature Freeform (one module in `app/packages/ui/src/features/freeform-feature.tsx` with two commands). They differ only in the Faces they start with: Freeform the first selected Face (edits need one), Rebuild Face every selected Face. Both open the same page; its section of edits shows a hint instead of the entries while more than one Face is chosen. The tree names the feature by its token, "Freeform", whether it has entries or not: a name that followed the data would differ between the tree and the messages that name the feature.
+**Commands.** "Rebuild Face" and "Freeform" in the tab "Surfaces", both creating the feature Freeform (one module in `app/packages/ui/src/features/freeform-feature.tsx` with their commands). They differ only in the Faces they start with: Freeform the first selected Face (edits need one), Rebuild Face every selected Face. Both open the same page; its section of edits shows a hint instead of the entries while more than one Face is chosen. The tree names the feature by its token, "Freeform", whether it has entries or not: a name that followed the data would differ between the tree and the messages that name the feature.
+
+**Back to the net.** A rebuilt Face keeps its name, so by its name it still belongs to the feature that made it, e.g. a loft; the net belongs to the Freeform. The way from the Face therefore asks which feature in effect rebuilt it last (`lastReshaping`: the Face, or the one it was cut from later, is among the Faces of the feature). Three ways open the page with the net again: a double click on the Face, "Edit Net" in its context menu, and "Edit Net" beside "Rebuild Face", enabled while one rebuilt Face or the feature itself is selected. "Edit feature" in the context menu opens the feature that made the Face. For every other Face of the model a double click opens the feature that made it, as a double click on the row of the feature in the tree does. "Rebuild Face" on a rebuilt Face makes a second Freeform on top of the first.
 
 **Property page.**
 
@@ -403,6 +405,8 @@ A realistic World (the module `arena` of `pm-arena`): a part of a few thousand F
 | `freeform.rebuildFace` | Rebuild Face |
 | `tip.freeform` | Move control points of a face rebuilt as a NURBS surface; its edges keep their continuity to the faces beside them. |
 | `tip.rebuildFace` | Rebuild faces as NURBS surfaces of a chosen degree and number of spans, keeping their edges and their continuity. |
+| `command.editNet` | Edit Net |
+| `tip.editNet` | Open the net of a face rebuilt by Freeform or Rebuild Face again and move its control points. A double click on the face does the same. |
 | `freeform.section`, `freeform.faces`, `freeform.facesHint` | Freeform / Faces / Pick faces of solids or surface bodies. Each is rebuilt on its own. |
 | `freeform.net`, `freeform.degreeU`, `freeform.degreeV`, `freeform.spansU`, `freeform.spansV` | Net / Degree U / Degree V / Spans U / Spans V (the keys of the spans by tolerance, `freeform.spansFixed`, `freeform.spansTolerance`, `freeform.tolerance`, come with that mode) |
 | `freeform.direction`, `freeform.directionHint` | Direction / Pick an edge of the face along which U runs; empty for the side along which the face changes most. |

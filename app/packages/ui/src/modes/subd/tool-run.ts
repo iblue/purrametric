@@ -15,7 +15,7 @@ import {
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { UiState } from '../../ui-store';
-import { firstFieldId, leaveFields } from './tool-fields';
+import { firstFieldId, leaveFields, valuesFromSelection } from './tool-fields';
 import { activeTool, toolById } from './tool-registry';
 import {
   type BuildContext,
@@ -90,17 +90,20 @@ export function toolEnabled(state: AppState, tool: SubdTool): boolean {
 
 /**
  * Chooses a tool: with its default values and armed; a tool without parameters runs at once on the selection. Outside the
- * mode a tool that creates inserts the feature, opens its cage, and then starts. A tool with fields that take objects of
- * the model starts with the first of them active.
+ * mode a tool that creates inserts the feature, opens its cage, and then starts with the objects of the model that were
+ * selected (see `valuesFromSelection`). A tool with fields that take objects of the model starts with the first of them
+ * active.
  *
  * # Preconditions
  * The tool is enabled (see `toolEnabled`).
  */
 export async function startTool(app: App, ui: StoreApi<UiState>, tool: SubdTool): Promise<void> {
-  if (app.store.getState().subd === null && !(await app.actions.createSubd())) {
+  const before = app.store.getState();
+  // The new feature takes the place of the selection, so what is selected is read before it is there.
+  const values = before.subd === null ? valuesFromSelection(tool, before) : defaultValues(tool);
+  if (before.subd === null && !(await app.actions.createSubd())) {
     return;
   }
-  const values = defaultValues(tool);
   app.actions.setSubdTool({ id: tool.id, values, selective: isSelective(tool) });
   // A tool that takes objects of the model starts with its first field active: the first click in the view fills it.
   ui.setState({ activeField: firstFieldId(tool, values) });

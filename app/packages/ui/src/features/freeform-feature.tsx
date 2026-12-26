@@ -1,6 +1,7 @@
 // The Freeform feature: faces rebuilt as B-spline nets of a degree and a number of spans per direction, each edge kept
 // with its continuity to the face beside it, and the control points of the net of one face moved by entries. The
-// commands Freeform and Rebuild Face both make it: Rebuild Face from every selected face, Freeform from the first. Its
+// commands Freeform and Rebuild Face both make it: Rebuild Face from every selected face, Freeform from the first; Edit
+// Net opens the one that made the selected face again. Its
 // page (the faces, the net, the condition of every edge, a row per entry and what the kernel reports), its numbers (the
 // offsets and the falloff of every entry), the tags of the edges in the 3D view that step their conditions, and its
 // commands; the 3D view shows the nets and moves their control points (see `freeformNetsController`). Which edges a
@@ -16,7 +17,7 @@ import type {
   NameId,
   Revived,
 } from '@purrametric/protocol';
-import { type AppState, inputView, shownAnswer, viewMiddle } from '@purrametric/store';
+import { type AppState, inputView, selectedFeature, shownAnswer, type Spec, viewMiddle } from '@purrametric/store';
 import { useEffect, useId } from 'react';
 
 import { command, inModel } from '../commands/command';
@@ -39,10 +40,12 @@ import {
   type FeatureModule,
   type FeaturePageProps,
   fullPreview,
+  lastReshaping,
   nameListField,
   ON_SURFACES_TAB,
   openPage,
   optionalNameField,
+  selectedFaces,
   type SelectionField,
   type SpecOf,
 } from './feature-module';
@@ -199,17 +202,6 @@ export function newFreeform(faces: readonly NameId[]): FreeformSpec {
     edges: [],
     edits: [],
   };
-}
-
-/**
- * The faces of the input in the selection, in the order selected.
- *
- * # Preconditions
- * None.
- */
-export function selectedFaces(state: AppState): readonly NameId[] {
-  const view = inputView(state);
-  return state.selection.filter((name) => view.faces.has(name));
 }
 
 /**
@@ -704,7 +696,28 @@ function freeformFields(spec: FreeformSpec): readonly SelectionField<'freeform'>
   ];
 }
 
-/** The Freeform feature in the registry, with the commands Freeform and Rebuild Face. */
+/** The faces a feature rebuilds: those of a Freeform. */
+function rebuiltFaces(spec: Spec): readonly NameId[] {
+  return spec.type === 'freeform' ? spec.faces : [];
+}
+
+/**
+ * The Freeform whose net Edit Net opens: the one feature selected if it is one, or the last one in effect that rebuilt
+ * the one face selected; none for another selection.
+ *
+ * # Preconditions
+ * None.
+ */
+export function selectedFreeform(state: AppState): { readonly name: NameId; readonly spec: FreeformSpec } | null {
+  const [name] = state.selection;
+  if (name === undefined || state.selection.length !== 1) {
+    return null;
+  }
+  const feature = selectedFeature(state)?.feature ?? lastReshaping(state, name, rebuiltFaces);
+  return feature?.spec.type === 'freeform' ? { name: feature.name, spec: feature.spec } : null;
+}
+
+/** The Freeform feature in the registry, with the commands Freeform, Rebuild Face and Edit Net. */
 export const FREEFORM_FEATURE: FeatureModule<'freeform'> = {
   kind: 'freeform',
   icon: 'freeform',
@@ -718,6 +731,7 @@ export const FREEFORM_FEATURE: FeatureModule<'freeform'> = {
   focus: (spec) => spec.faces,
   complete: freeformComplete,
   Page: FreeformPage,
+  reshapes: { faces: rebuiltFaces, menu: ['editNet'] },
   // The offsets are dragged at the control points of the net in the 3D view, from the kernel's report.
   measures: null,
   markers: (state, spec) => edgeTags(state, spec),
@@ -740,9 +754,22 @@ export const FREEFORM_FEATURE: FeatureModule<'freeform'> = {
       enabled: inModel,
       run: ({ app, ui, state }) => openPage(app, ui, FREEFORM_FEATURE, newFreeform(selectedFaces(state)), null),
     }),
+    command({
+      id: 'editNet',
+      icon: 'edit',
+      label: 'command.editNet',
+      tip: 'tip.editNet',
+      enabled: (context) => inModel(context) && selectedFreeform(context.state) !== null,
+      run({ app, ui, state }) {
+        const selected = selectedFreeform(state);
+        if (selected !== null) {
+          openPage(app, ui, FREEFORM_FEATURE, selected.spec, selected.name);
+        }
+      },
+    }),
   ],
   defaultPreview: fullPreview,
-  toolbar: ['freeform', 'rebuildFace'],
+  toolbar: ['freeform', 'rebuildFace', 'editNet'],
   group: 'modify',
   tabs: ON_SURFACES_TAB,
   treeMenu: [],

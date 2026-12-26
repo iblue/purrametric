@@ -12,6 +12,7 @@ import type { PickHit, PickKind } from '@purrametric/viewer/api';
 import { componentDrag } from '../assembly/drag';
 import { placedComponent } from '../assembly/shown';
 import { fitsActiveField, pickableOnPage, pickIntoDraft } from '../features/pages';
+import { openFeature, shapingFeature } from '../features/registry';
 import { controlPointsController } from './control-points';
 import { freeformNetsController } from './freeform-nets';
 import { combinedHandles } from './handles';
@@ -85,13 +86,15 @@ function hoverController(
 /**
  * The model: a click selects the object under the pointer (a component of an assembly that is the model), with a
  * modifier it toggles it, on empty space it clears the selection. A press on a component of an assembly that is the
- * model and a move drags it by its mates (see `componentDrag`).
+ * model and a move drags it by its mates (see `componentDrag`). A double click opens the feature that shaped the
+ * object under the pointer as a double click on its row in the tree does (see `shapingFeature`): that of a Face, the
+ * plane or the curve of a construction feature; on any other object it does nothing.
  *
  * # Preconditions
  * None.
  */
 export function modelController(dependencies: ControllerDependencies): ModeController {
-  const { app, viewer } = dependencies;
+  const { app, ui, viewer } = dependencies;
   const hover = hoverController(dependencies, () =>
     app.store.getState().assembly === null ? MODEL_PICKABLE : ASSEMBLY_PICKABLE,
   );
@@ -122,6 +125,13 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
     },
     pointerUp() {
       drag.release();
+    },
+    doubleClick(input) {
+      const name = pickedName(app, viewer.pick(input.screen));
+      const feature = name === null ? null : shapingFeature(app.store.getState(), name);
+      if (feature !== null) {
+        openFeature(app, ui, feature);
+      }
     },
     pointerLeave() {
       drag.release();

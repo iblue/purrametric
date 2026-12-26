@@ -2273,6 +2273,22 @@ describe('Viewport', () => {
     expect(mode.kind === 'editFeature' && mode.draft.spec.type).toBe('extrude');
   });
 
+  it('opens the feature that made the face under a double click, and nothing where nothing is hit', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Extrude', 1));
+    viewer.hit = null;
+    fireEvent.doubleClick(overlayOf(container));
+    // An edge lies between faces, so it stands for no feature.
+    viewer.hit = { kind: 'edge', name: 16, point: [0, 0, 0] };
+    fireEvent.doubleClick(overlayOf(container));
+    expect(app.store.getState().mode.kind).toBe('model');
+    viewer.hit = { kind: 'face', name: 15, point: [0, 0, 0] };
+    fireEvent.doubleClick(overlayOf(container));
+    const mode = app.store.getState().mode;
+    expect(mode.kind === 'editFeature' && [mode.draft.target, mode.draft.spec.type]).toEqual([11, 'extrude']);
+  });
+
   it('offers no sketch on a curved face', async () => {
     const viewer = new ViewerDouble();
     const { container } = renderShell({ viewer });

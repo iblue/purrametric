@@ -446,7 +446,7 @@ A consequence of the rule for the start: two connections whose points lie on a s
 
 The command toolbar has a tab "Surfaces" next to "Features". **Rule:** the tab on which the user last worked (`featureTab`) says what a new feature builds: on "Features" solids, on "Surfaces" sheets. This also applies while another tab is in front (Sketch, Evaluate), and after a sketch the command toolbar returns to this tab.
 
-The tab lists the commands of the features that work with sheets, plus Sketch and Plane, on which they build. Both tabs of features list the commands in groups, separated by a line: sketches (Sketch, 3D Sketch, Surface Sketch), reference geometry (Plane, Point, Helix), shapes (Extrude, Revolve, Sweep, Loft, Hole), boundaries (Planar Surface, meowNURBS), edges (Fillet, Chamfer), modify (Shell, Offset, Extend, Freeform, Rebuild Face, Trim, Knit, Thicken), copies (Mirror, Linear Pattern, Circular Pattern, Transform) and combine (Boolean, Cut With Surface, Delete Face, Delete Body, Split Line). A tab shows the groups that have a feature on it; each feature module names its group, and the groups have one order for both tabs. Which these are, each feature module says itself (`FeatureModule.tabs`: the tabs that carry its commands; a feature that works only with sheets is only on "Surfaces"); it is checked against the kernel:
+The tab lists the commands of the features that work with sheets, plus Sketch and Plane, on which they build. Both tabs of features list the commands in groups, separated by a line: sketches (Sketch, 3D Sketch, Surface Sketch), reference geometry (Plane, Point, Helix), shapes (Extrude, Revolve, Sweep, Loft, Hole), boundaries (Planar Surface, meowNURBS), edges (Fillet, Chamfer), modify (Shell, Offset, Extend, Freeform, Rebuild Face, Edit Net, Trim, Knit, Thicken), copies (Mirror, Linear Pattern, Circular Pattern, Transform) and combine (Boolean, Cut With Surface, Delete Face, Delete Body, Split Line). A tab shows the groups that have a feature on it; each feature module names its group, and the groups have one order for both tabs. Which these are, each feature module says itself (`FeatureModule.tabs`: the tabs that carry its commands; a feature that works only with sheets is only on "Surfaces"); it is checked against the kernel:
 
 | Feature | On the tab | With sheets | New on the tab "Surfaces" |
 |---|---|---|---|
@@ -457,7 +457,7 @@ The tab lists the commands of the features that work with sheets, plus Sketch an
 | Trim Surface | only there | trims sheets at bodies or a plane | |
 | Cut With Surface | yes | cuts solids at a sheet or a plane, of which one side remains | as on "Features" |
 | Extend Surface | only there | pushes boundary edges of sheets outward along their surface | |
-| Freeform, Rebuild Face | only there | rebuild faces of sheets and solids as B-spline nets and move their control points, the edges held to the faces beside them ([freeform.md](freeform.md)) | |
+| Freeform, Rebuild Face, Edit Net | only there | rebuild faces of sheets and solids as B-spline nets and move their control points, the edges held to the faces beside them ([freeform.md](freeform.md)) | |
 | Planar Surface | only there | builds a planar face from closed curves in a plane | |
 | Knit | only there | sews sheets together at common boundary edges; closed, a solid results | |
 | Offset Surface | only there | builds a sheet at a distance from faces | |
