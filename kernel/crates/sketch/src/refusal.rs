@@ -17,8 +17,10 @@ impl Sketch {
     /// Why the edits `edits` of this sketch are refused although `work`, the sketch with them, has the solution
     /// `solved`: an entity of the user that has a size in this sketch, or a new one that has one in `work`, has none
     /// there ([`collapse`]), or gives no curve any more ([`Sketch::lost_curve`]) though it, or what it was cut off,
-    /// does in this sketch or in `work`. A bridge of the edits has to give one as well, as nobody drew it. A spline
-    /// that is drawn without a curve is there for its points to be moved.
+    /// does in this sketch or in `work`. A new instance has to give one where what it repeats does: a spline that all but
+    /// turns back on itself may be told as a curve where it lies and as none where it is turned. A bridge of the edits
+    /// has to give one as well, as nobody drew it. A spline that is drawn without a curve is there for its points to be
+    /// moved.
     ///
     /// # Parameters
     /// - `created`: per edit the names of what it created.
@@ -26,8 +28,9 @@ impl Sketch {
     /// # Returns
     /// [`SketchError::Overconstrained`] with the constraints that hold the size at nothing together: they contradict
     /// each other for an entity of any size. [`SketchError::Degenerate`] with the entity if one does so alone, e.g. a
-    /// length of 0, if the user does not see one of them ([`Sketch::is_seen`]) or if none is found. None if every
-    /// entity keeps a size and its curve.
+    /// length of 0, if the user does not see one of them ([`Sketch::is_seen`]) or if none is found; for a new instance
+    /// it names what that repeats, as the instance is not there after the refusal. None if every entity keeps a size and
+    /// its curve.
     ///
     /// # Preconditions
     /// `solved` is a solution of `work`.
@@ -47,12 +50,17 @@ impl Sketch {
                 let mut made = edits.iter().zip(created);
                 made.any(|(edit, names)| matches!(edit, SketchEdit::Bridge { .. }) && names.first() == Some(name))
             };
-            let lost = solved.sketch.lost_curve(|id| {
-                let name = &work.entity(id).name;
-                let before = self.entity_id(&self.uncut(name.clone()));
-                has_curve(work, id) || before.is_ok_and(|id| has_curve(self, id)) || is_bridge(name)
-            })?;
-            return Some(SketchError::Degenerate(lost.clone()));
+            let had_curve = |id: EntityId| {
+                let before = self.entity_id(&self.uncut(work.entity(id).name.clone()));
+                has_curve(work, id) || before.is_ok_and(|id| has_curve(self, id))
+            };
+            let lost = solved
+                .sketch
+                .lost_curve(|id| work.origins_of_entity(id).any(had_curve) || is_bridge(&work.entity(id).name))?;
+            let is_there = |&id: &EntityId| self.entity_id(&work.entity(id).name).is_ok();
+            let id = work.entity_id(lost).expect("a solve keeps every entity");
+            let told = work.origins_of_entity(id).find(is_there).unwrap_or(id);
+            return Some(SketchError::Degenerate(work.entity(told).name.clone()));
         };
         let mut names: Vec<Name> = held_by.into_iter().map(|c| work.constraint(c).name.clone()).collect();
         names.sort();

@@ -1012,6 +1012,42 @@ fn a_seed_is_cut_where_its_instance_ends_in_a_pattern_that_repeats_an_image_of_i
 }
 
 #[test]
+fn a_spline_that_all_but_turns_back_on_itself_is_not_repeated_without_a_curve() {
+    // Control points on one line within a tenth of a nanometre, out and back: a curve is told where they lie, but not
+    // for the instances, whose points are turned and rounded.
+    let mut s = empty();
+    let points = [
+        (70.94849335304083, 14.243700808454669),
+        (72.70761889873768, 14.243700808454616),
+        (99.98605622079097, 14.243700808454648),
+        (87.70534670509385, 14.243700808563982),
+        (57.69586338223061, 14.243700808563997),
+    ]
+    .map(|(x, y)| point(&mut s, x, y));
+    let spline = entity(
+        &mut s,
+        EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points: points.to_vec(),
+            degree: 4,
+            closed: false,
+            knots: None,
+        }),
+    );
+    assert!(s.entity_curve(spline).is_ok());
+    let pattern = |layout| SketchEdit::AddPattern {
+        seeds: vec![named(&s.entity(spline).name)],
+        layout,
+        expressions: Default::default(),
+        skipped: Vec::new(),
+    };
+    let refusal = s.edit(&[pattern(about(&s, points[3], 3, None))]).err();
+    assert_eq!(refusal, Some(SketchError::Degenerate(s.entity(spline).name.clone())));
+    // Shifted along itself it stays the curve it is.
+    let (beside, _) = s.edit(&[pattern(row(100.0, 2))]).expect("a curve each");
+    assert!(beside.entities().all(|(id, _)| beside.entity_curve(id).is_ok()));
+}
+
+#[test]
 fn in_a_row_that_runs_on_the_chain_ends_one_beyond_the_last() {
     let mut s = empty();
     let p = [(0.0, 5.0), (4.0, 9.0), (10.0, 5.0)].map(|(x, y)| point(&mut s, x, y));
