@@ -1,0 +1,15 @@
+# Checked by hand: the shaft with its key has 9320.552818 = 30 · (100π - 3.474172). Each chamfer takes 107.161437:
+# over its depth the ring between the circle left and the rim, less the part of that ring between the planes of the
+# two walls. Two of them leave 9106.229944. The other numbers are the kernel's.
+description = "A shaft of radius 10 with a key 5 wide and 0.8 deep along its whole length, and a chamfer of 2 of either rim. The chamfer is wider than the key is deep, so on the end of the shaft it passes beneath the floor of the key. It ends at the walls of the key all the same, with an end Face in the plane of each wall. The two ends of the shaft are mirror images of each other, but the Edges of the walls begin at one of them."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 26
+vertices = 16
+genus = 0
+volume = 9106.22994317404
+area = 2389.336252106929
+centroid = [0.000000000016140855837432364, -0.08884943170161301, 15.0]

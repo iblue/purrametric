@@ -1,0 +1,120 @@
+{
+  "test": "bugs/round-r1-of-the-rim-that-a-blind-hole-cuts-into-the-side-of-a-plate",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.WallBeyondEnd"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 30,
+      "vertices": 20,
+      "genus": 0,
+      "volume": 77291.1518209317,
+      "area": 13318.775362342616,
+      "centroid": [
+        -0.07107028743649,
+        -0.09209149861600516,
+        8.689724729337295
+      ],
+      "min": [
+        -36.75,
+        -31.25,
+        0.0
+      ],
+      "max": [
+        36.75,
+        31.79701113004035,
+        17.5000000000185
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Arc 2)",
+        "Extrude 1 · Side(Sketch 1 / Arc 3)",
+        "Extrude 1 · Side(Sketch 1 / Arc 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)",
+        "Hole 1 · Bore(Sketch 2 / SketchPoint 1)",
+        "Hole 1 · Tip(Sketch 2 / SketchPoint 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 124,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 1020,
+        "CurveSurfaceIntersections": 48,
+        "Projections": 52,
+        "RootSteps": 60,
+        "SurfaceEvaluations": 528
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Hole 1",
+      "counters": {
+        "CandidatePairs": 27,
+        "Classifications": 56,
+        "CurveEvaluations": 2842,
+        "CurveSurfaceIntersections": 67,
+        "FaceIntersections": 7,
+        "IsolationParts": 1743,
+        "LeafCopies": 20,
+        "MarchingSteps": 48,
+        "NewtonSolves": 250,
+        "NewtonSteps": 297,
+        "NotConverged": 7,
+        "Projections": 535,
+        "RootSteps": 954,
+        "SubdivisionPairs": 8,
+        "SurfaceEvaluations": 3522,
+        "SurfaceIntersections": 7
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 34,
+        "BlendSections": 277,
+        "Classifications": 67,
+        "CurveEvaluations": 15882,
+        "CurveSurfaceIntersections": 63,
+        "FaceIntersections": 2,
+        "Fits": 26,
+        "IsolationParts": 928,
+        "LeafCopies": 27,
+        "MarchingSteps": 316,
+        "MatrixRounds": 185,
+        "NewtonSolves": 2142,
+        "NewtonSteps": 1780,
+        "NotConverged": 11,
+        "Projections": 1881,
+        "QuadratureIntervals": 109,
+        "RootSteps": 1733,
+        "SubdivisionPairs": 1,
+        "SurfaceEvaluations": 19869,
+        "SurfaceIntersections": 9
+      }
+    }
+  ]
+}

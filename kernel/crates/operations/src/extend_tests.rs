@@ -456,7 +456,7 @@ fn sides_that_spread_grow_to_a_moved_edge_longer_than_the_old_one() {
 }
 
 /// A planar sheet capped by y = 20 − x²/20, with the spline bounded at x = ±5.
-fn capped_sheet(world: &mut World, limit: DomainLimit) -> BodyId {
+pub(crate) fn capped_sheet(world: &mut World, limit: DomainLimit) -> BodyId {
     let top = |x: f64| at(x, 20.0 - x * x / 20.0);
     let (cap, _) = NurbsCurve::fit(vec![-5.0, 5.0], |x| Ok(top(x)), |_, a, b| a.dist(b)).expect("parabola");
     let corners = vec![at(-5.0, 0.0), at(5.0, 0.0), top(5.0), top(-5.0)];

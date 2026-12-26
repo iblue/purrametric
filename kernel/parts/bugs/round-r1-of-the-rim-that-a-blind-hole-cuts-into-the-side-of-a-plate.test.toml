@@ -1,0 +1,18 @@
+description = "A plate with rounded corners and sides drafted by 2 degrees, and a blind hole of diameter 9 that opens at its side. The rim between the cone of the drill's tip and the side gets a round of 1. At its lower end the rim meets the wall of the hole, which leans back over it: the contact on the cone leaves over the rim of that wall at once, the contact on the side reaches the wall farther up. A flat Face at the end of the rim would stand in front of the wall, so the round is refused."
+
+# Checked by hand: up to the wall of the hole, carried on into the plate, the round takes 0.895221. With a flat Face in
+# the cross section at the end of the rim it would take 0.911841. The numbers of the Body are those before the round.
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.WallBeyondEnd"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 30
+vertices = 20
+genus = 0
+volume = 77291.1518209317
+area = 13318.775362342616
+centroid = [-0.07107028743649, -0.09209149861600516, 8.689724729337295]
