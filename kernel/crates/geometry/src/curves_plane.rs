@@ -238,10 +238,17 @@ impl Plane {
         let (_, [normal, across, along]) = moments.symmetric_eigen();
         let extent = |direction: Vec3| {
             let levels = || places.iter().map(|&(at, _)| (at - centre).dot(direction));
-            const REASON: &str = "the places of the curves along a direction, of which the two extremes are asked";
             (
-                smallest_exact(levels(), f64::INFINITY, REASON),
-                largest_exact(levels(), f64::NEG_INFINITY, REASON),
+                smallest_exact(
+                    levels(),
+                    f64::INFINITY,
+                    "the places of the curves along one direction, of which the lowest is asked",
+                ),
+                largest_exact(
+                    levels(),
+                    f64::NEG_INFINITY,
+                    "the places of the curves along one direction, of which the highest is asked",
+                ),
             )
         };
         let ((below, above), (left, right)) = (extent(normal), extent(across));
