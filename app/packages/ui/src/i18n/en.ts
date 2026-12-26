@@ -318,7 +318,7 @@ export const en = {
   'tip.deleteFace':
     'Remove faces from their bodies. What remains of a body is a surface, or the faces around close the hole.',
   'tip.deleteBody': 'Remove bodies from the part, solids or surfaces.',
-  'tip.splitLine': 'Split the faces of a surface sketch along its curves, into the pieces its regions are.',
+  'tip.splitLine': 'Split faces along the curves of a sketch drawn on them.',
   'tip.extendSurface':
     'Extend surface bodies at boundary edges: along their surfaces, or by new faces beside the edges, linear or soft.',
   'tip.offsetSurface': 'Copy faces at a distance along their normals as a new surface body.',
@@ -1104,8 +1104,9 @@ export const en = {
   'import.file': 'STEP file',
   'import.chooseFileHint': 'Choose another STEP file: the import reads its bodies from it.',
   'splitLine.section': 'Sketch to split along',
-  'splitLine.sketch': 'Surface sketch',
-  'splitLine.sketchHint': 'Pick a surface sketch in the tree, or one of its curves or regions.',
+  'splitLine.sketch': 'Sketch',
+  'splitLine.sketchHint':
+    'Pick a sketch in the tree, or one of its curves or regions. A flat sketch splits every face in its plane, a surface sketch its own faces.',
   'transform.bodiesSection': 'Bodies to move',
   'transform.bodies': 'Bodies',
   'transform.bodiesHint': 'Pick a face of each body to move.',
@@ -2062,7 +2063,7 @@ export const en = {
     '{objects} fold over themselves when laid flat: they are curved too strongly. Choose fewer or flatter faces.',
   'error.Parameter.FlatteningFails': 'The faces could not be laid flat at {o0}: a failure of the kernel.',
   'error.Parameter.NothingSplit':
-    'No curve of {o0} splits a face. Draw a closed loop or connect two edges. Even a small gap matters. Use Point on curve to attach an endpoint to the boundary.',
+    'No curve of {o0} splits a face. The faces must lie in the plane of the sketch, or be those of the surface sketch. Draw a closed loop or connect two edges. Even a small gap matters. Use Point on curve to attach an endpoint to the boundary.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
   'error.Parameter.NoEdges': 'Choose at least one edge.',
   'error.Parameter.NoRimFaces': 'Choose the rim faces the band lies on.',

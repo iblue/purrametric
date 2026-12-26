@@ -366,8 +366,8 @@ pub enum ParameterError {
         /// The Face.
         face: Name,
     },
-    /// Split Line: no curve of the Surface Sketch splits a Face: every curve lies on an Edge of the Faces, beyond them,
-    /// or has the same piece of the Faces on both sides.
+    /// Split Line: no curve of the sketch splits a Face: every curve lies on an Edge of the Faces, beyond them, or has
+    /// the same piece of the Faces on both sides, or no Face lies in the plane of the sketch.
     NothingSplit {
         /// The sketch.
         sketch: Name,

@@ -1,7 +1,8 @@
-// The split line feature: the faces of a Surface Sketch, or of a copy on Faces, split along its curves, into the pieces
-// its regions are on the faces. The sketch is picked in the tree, or by one of its curves or regions in the 3D view.
+// The split line feature: faces split along the curves of a sketch that lies on them, the faces of a Surface Sketch (or
+// of a copy on Faces), or the flat faces in the plane of a sketch. The sketch is picked in the tree, or by one of its
+// curves or regions in the 3D view.
 import type { NameId } from '@purrametric/protocol';
-import { type AppState, liesOnFaces } from '@purrametric/store';
+import { type AppState, liesInSpace } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
 import { Section, SelectionBox } from './fields';
@@ -21,23 +22,23 @@ import { pickedSketch, selectedOf, showsSketch } from './hiding';
 type SplitLineSpec = SpecOf<'splitLine'>;
 
 /**
- * The sketch on Faces a pick stands for (see `pickedSketch` and `liesOnFaces`): a Surface Sketch, or a copy on Faces;
- * none for anything else, and for a sketch in a plane or in space.
+ * The sketch a pick stands for (see `pickedSketch`) if faces can lie along it: a sketch on Faces or in a plane; none for
+ * a sketch in space (see `liesInSpace`) and for anything else.
  *
  * # Cost
  * O(features · Transform Sketches), and O(curves or regions of the view's sketches) for a pick in the view.
  */
-export function pickedSurfaceSketch(hit: PickedObject, state: AppState): NameId | null {
+export function pickedSplitSketch(hit: PickedObject, state: AppState): NameId | null {
   const sketch = pickedSketch(hit, state);
-  return sketch !== null && liesOnFaces(state.part?.features ?? [], sketch) ? sketch : null;
+  return sketch !== null && !liesInSpace(state.part?.features ?? [], sketch) ? sketch : null;
 }
 
-/** The field of the sketch: one sketch on Faces, picked in the tree or by one of its curves or regions. */
+/** The field of the sketch: one sketch on Faces or in a plane, picked in the tree or by one of its curves or regions. */
 const SKETCH = optionalNameField<SplitLineSpec>(
   { id: 'sketch', label: 'splitLine.sketch', hint: 'splitLine.sketchHint', kinds: ['sketchCurve', 'region'] },
   (spec) => spec.sketch,
   (spec, sketch) => ({ ...spec, sketch }),
-  (hit, _, state) => pickedSurfaceSketch(hit, state),
+  (hit, _, state) => pickedSplitSketch(hit, state),
 );
 
 /** Whether the feature has its sketch. */
@@ -46,26 +47,26 @@ export function complete(spec: SplitLineSpec): boolean {
 }
 
 /**
- * The parameters of a new split line: along the selected sketch on Faces, else awaiting its sketch.
+ * The parameters of a new split line: along the selected sketch on Faces or in a plane, else awaiting its sketch.
  *
  * # Preconditions
  * None.
  */
 export function newSplitLine(state: AppState): SplitLineSpec {
   const selected = selectedOf(state, showsSketch);
-  const sketch = selected === null ? null : pickedSurfaceSketch({ kind: 'feature', name: selected.name }, state);
+  const sketch = selected === null ? null : pickedSplitSketch({ kind: 'feature', name: selected.name }, state);
   return { type: 'splitLine', sketch };
 }
 
 /**
- * Whether the part has a sketch on Faces to split along.
+ * Whether the part has a sketch to split along, on Faces or in a plane.
  *
  * # Cost
  * O(features · Transform Sketches).
  */
-export function hasSurfaceSketch(state: AppState): boolean {
+export function hasSplitSketch(state: AppState): boolean {
   const features = state.part?.features ?? [];
-  return features.some(({ name, spec }) => showsSketch(spec) && liesOnFaces(features, name));
+  return features.some(({ name, spec }) => showsSketch(spec) && !liesInSpace(features, name));
 }
 
 function SplitLinePage({ spec, change }: FeaturePageProps<'splitLine'>) {
@@ -98,7 +99,7 @@ export const SPLIT_LINE_FEATURE: FeatureModule<'splitLine'> = {
       icon: 'splitLine',
       label: 'token.SplitLine',
       tip: 'tip.splitLine',
-      enabled: (context) => inModel(context) && hasSurfaceSketch(context.state),
+      enabled: (context) => inModel(context) && hasSplitSketch(context.state),
       run: ({ app, ui, state }) => openPage(app, ui, SPLIT_LINE_FEATURE, newSplitLine(state), null),
     }),
   ],
