@@ -62,4 +62,4 @@ Not asked are ends that something else decides: the flat Face of a corner, which
 
 ## Checks
 
-The [unit tests](../kernel/crates/operations/src/blend/trace/wall_ahead_tests.rs) ask the question at the end of an Edge of a block whose end Face is upright, turned, below a bore, behind a groove, a wall that turns away for a while, parted into two Faces, under an overhang, or that of a block around the Edge, for a round and a chamfer, and compare the answer with the shape that was made. The bore beside the pin is blended as a whole and has to be refused without a change to the Body.
+The [unit tests](../kernel/crates/operations/src/blend/trace/wall_ahead_tests.rs) ask the question at the end of an Edge of a block whose end Face is upright, turned, below a bore, behind a groove, bent away from the band for a while, parted into two Faces, under an overhang, or that of a block around the Edge, for a round and a chamfer, and compare the answer with the shape that was made. The bore beside the pin is blended as a whole and has to be refused without a change to the Body.
