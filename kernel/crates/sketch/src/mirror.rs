@@ -15,6 +15,13 @@
 //! | any other | a new point there | `Symmetric` of the two |
 //!
 //! So sources that share points have images that share theirs, and half a contour with both ends on the line closes.
+//! For a point that only shapes curves from beside them (a control point between the ends, a handle, an apex, whether or
+//! not its legs are sources as well), the resolution a relation holds stands for the linear one: no curve ends there, so
+//! nothing has to close, and a relation that pulled it onto the line would bend its curve. Next to a leg of 0.05 mm, a
+//! control point that gives way by a hundred thousandth of a millimetre takes a curvature of 0.003 / mm with it, and
+//! the curve that runs on from there follows. The same holds for every point of a curve that is mirrored at a leg of its
+//! own, as long as no other source is on it: the line goes along with the shape there.
+//!
 //! The middle of a circular arc among the sources follows from the other points of its arc: its image is the middle of
 //! the image of the arc, without a relation, and nothing else is.
 //!
@@ -225,6 +232,7 @@ impl Sketch {
             .flat_map(|&source| self.entity(source).geometry.points())
             .filter(|point| !middles.contains(point))
             .collect();
+        let shaping = self.shaping_points(sources, axis.line);
         let mut images = Images {
             of: BTreeMap::new(),
             relations: Vec::new(),
@@ -241,7 +249,12 @@ impl Sketch {
         }
         for &point in &points {
             let distance = axis.distance(self.point(point).position);
-            if !beyond(distance, LINEAR_RESOLUTION) {
+            let reach = if shaping.contains(&point) {
+                CONSTRAINT_RESOLUTION
+            } else {
+                LINEAR_RESOLUTION
+            };
+            if !beyond(distance, reach) {
                 images.of.insert(point, point);
                 if self.is_on_curve(point, axis.line) {
                     continue;
@@ -261,7 +274,7 @@ impl Sketch {
             } else if let Some(&partner) = partners.get(&point) {
                 images.of.insert(point, partner);
             } else if !images.of.contains_key(&point)
-                && let Some(partner) = self.mirrored_among(point, &points, axis)
+                && let Some(partner) = self.mirrored_among(point, &points, &shaping, axis)
             {
                 images.relate(point, partner, axis.line);
                 images.of.entry(partner).or_insert(point);
@@ -270,8 +283,45 @@ impl Sketch {
         Ok(images)
     }
 
-    /// The first of `points` that lies where the axis mirrors `point`: within the linear resolution, or, where no solve
-    /// moves the two and the axis, within the resolution a relation of them holds.
+    /// The points of `sources` that only shape curves from beside them: each source with such a point has a leg to it and
+    /// does not run through it ([`EntityGeometry::points_on_curve`]), or is such a leg; or `line` is a leg of the source.
+    ///
+    /// # Cost
+    /// O(points of the sources), and per construction line among them O(points of all entities).
+    fn shaping_points(&self, sources: &BTreeSet<EntityId>, line: EntityId) -> BTreeSet<SketchPointId> {
+        let (mut shaping, mut others) = (BTreeSet::new(), BTreeSet::new());
+        for &source in sources {
+            let entity = self.entity(source);
+            let shaped = match &entity.geometry {
+                EntityGeometry::Line(l) if entity.construction => self.curve_with_leg([l.start, l.end], source),
+                _ => None,
+            };
+            let curve = shaped.map_or(&entity.geometry, |e| &self.entity(e).geometry);
+            let mut beside: BTreeSet<SketchPointId> = curve.leg_pairs().into_iter().flatten().collect();
+            if curve
+                .leg_pairs()
+                .into_iter()
+                .any(|pair| self.is_line_between(line, pair))
+            {
+                beside.extend(curve.points());
+            } else {
+                for point in curve.points_on_curve() {
+                    beside.remove(&point);
+                }
+            }
+            for point in entity.geometry.points() {
+                if beside.contains(&point) {
+                    shaping.insert(point);
+                } else {
+                    others.insert(point);
+                }
+            }
+        }
+        &shaping - &others
+    }
+
+    /// The first of `points` that lies where the axis mirrors `point`: within the linear resolution, or, where one of the
+    /// two is among `shaping` or no solve moves them and the axis, within the resolution a relation of them holds.
     ///
     /// # Cost
     /// O(points).
@@ -279,12 +329,13 @@ impl Sketch {
         &self,
         point: SketchPointId,
         points: &BTreeSet<SketchPointId>,
+        shaping: &BTreeSet<SketchPointId>,
         axis: &Axis,
     ) -> Option<SketchPointId> {
         let place = axis.reflection.apply_point(self.point(point).position);
         points.iter().copied().find(|&other| {
             let fixed = axis.fixed && self.is_fixed(point) && self.is_fixed(other);
-            let tolerance = if fixed {
+            let tolerance = if fixed || shaping.contains(&point) || shaping.contains(&other) {
                 CONSTRAINT_RESOLUTION
             } else {
                 LINEAR_RESOLUTION
