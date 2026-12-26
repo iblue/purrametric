@@ -438,6 +438,8 @@ Two disjoint Edges of the same two Faces can end at opposite tips of a single cu
 
 A helical cut through a circular rim illustrates the distinction. When both contact Curves clear the cut, the default can still close the two rounds on cross sections through the tips. To continue the same torus across the opening, select both arcs in one Fillet and choose Keep Surface. A later Fillet on the separate cross sections depends on the default construction.
 
+A keyway along a shaft shows the default at two walls. [A round](../kernel/parts/bugs/round-r2-of-both-rims-of-a-shaft-across-a-key.test.toml) or [a chamfer](../kernel/parts/bugs/chamfer-w2-of-both-rims-of-a-shaft-across-a-key.test.toml) that is wider than the keyway is deep passes beneath its floor on the end of the shaft. The band still ends in the planes of both walls, and what stands between them beneath the floor stays.
+
 The cut's two Lanes must face the two different supports. The recovered Edge must join the unchanged outer Vertices, pass through both tips within their local tolerances and run outside the solid between them. The band takes the name of the selected Edge with the smaller ID, independent of selection order. The intersection must retain one band and a single solid with clear Loops and no transverse Face crossings. A successful construction replaces the original Body atomically. It costs a copy of the World, a local patch, one single-chain Fillet and one solid intersection.
 
 ## A second rim in the corner

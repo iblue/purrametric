@@ -439,7 +439,7 @@ pub(super) struct Boundary<'a> {
     grown: Vec<(FaceId, FaceId)>,
     created: Vec<EdgeId>,
     sheet_vertices: BTreeSet<VertexId>,
-    curve_edges: Vec<EdgeId>,
+    curve_edges: CurveEdges,
     split_pieces: Vec<EdgePieces>,
     origin: BTreeMap<FaceId, FaceId>,
     support_pieces: BTreeMap<FaceId, Vec<FaceId>>,
@@ -620,8 +620,12 @@ pub(super) fn boundary<'a>(
         };
         curve_edges.push(edge);
     }
+    let mut curve_edges = CurveEdges {
+        edges: curve_edges,
+        splits: Vec::new(),
+    };
     // The sheet as a body of its own, beside the curves among the edges of the body, a face per piece.
-    let mut sheet_body = SheetBody::new(world, body, sheet, &curve_edges, &names);
+    let mut sheet_body = SheetBody::new(world, body, sheet, &curve_edges.edges, &names);
 
     pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C1", || {
         (
@@ -703,7 +707,7 @@ pub(super) fn boundary<'a>(
         traced,
         &bands,
         (&on_supports, &passed),
-        &curve_edges,
+        &curve_edges.edges,
         &mut points,
     )?;
     // The faces whose cuts are searched beyond them, within the reach of the piece: those that may grow up to the
@@ -713,7 +717,7 @@ pub(super) fn boundary<'a>(
     // C3 join the end of a contact curve to its support (below). The copy is a clone of the world, O(1); its imprint
     // takes later IDs of the family of the world, which enter no name or result. Where the trial closes no ring on a
     // support, every face beside a support may grow.
-    let strip_barriers_now = strip_barriers(sheet, &curve_edges, &split_pieces, &events);
+    let strip_barriers_now = strip_barriers(sheet, &curve_edges, &events);
     let may_grow: BTreeMap<FaceId, [bool; 2]> = {
         let mut trial = world.clone();
         match imprint_supports(&mut trial, traced, &curve_edges, &split_pieces) {
@@ -799,7 +803,7 @@ pub(super) fn boundary<'a>(
             .iter()
             .flatten()
             .filter(|u| matches!(sheet.curves[u.curve].kind, SheetCurveKind::OnEdge(_)))
-            .map(|u| curve_edges[u.curve])
+            .map(|u| curve_edges.edges[u.curve])
             .collect();
         let mut seen: BTreeSet<EdgeId> = BTreeSet::new();
         for &f in &body_faces {
@@ -1006,7 +1010,7 @@ pub(super) fn boundary<'a>(
                             position: p.position,
                             tol: c.tol,
                             vertex: None,
-                            on_edge: Some((curve_edges[rim], p.t)),
+                            on_edge: Some((curve_edges.edges[rim], p.t)),
                             hint: !at_corner,
                         });
                         if !at_corner {
@@ -1186,7 +1190,7 @@ pub(super) fn boundary<'a>(
             }
         }
     }
-    let mut places = contact_crossings_of_cuts(traced, &cuts, &curve_edges, &mut points)?;
+    let mut places = contact_crossings_of_cuts(traced, &cuts, &curve_edges.edges, &mut points)?;
     let leaving: BTreeSet<usize> = places.iter().map(|p| p.cut).collect();
     places.extend(cut_pieces(
         world,
@@ -1299,26 +1303,15 @@ pub(super) fn boundary<'a>(
         ))
     });
     let late = split_edges(world, &late_splits);
-    sheet_body.split(world, sheet, &curve_edges, &late_splits, &late);
-    split_pieces.extend(late);
+    sheet_body.split(world, sheet, &curve_edges.edges, &late_splits, &late);
+    split_pieces.extend(late.iter().cloned());
+    curve_edges.splits = late;
 
-    let wedged = wedged(
-        world,
-        traced,
-        &events,
-        &points,
-        (&curve_edges, &split_pieces),
-        &edge_ranges,
-    );
+    let wedged = wedged(world, traced, &events, &points, &curve_edges, &edge_ranges);
     let imprinted = imprint_supports(world, traced, &curve_edges, &split_pieces)?;
     second_rim::check(world, (chains, traced), &imprinted, &split_pieces)?;
     // The faces that grow, for the judgment of the cuts: where the trial before the cuts closed, the same as there.
-    let growing = growing_faces(
-        world,
-        body,
-        &imprinted,
-        &strip_barriers(sheet, &curve_edges, &split_pieces, &events),
-    );
+    let growing = growing_faces(world, body, &imprinted, &strip_barriers(sheet, &curve_edges, &events));
     let Imprinted {
         mut support_pieces,
         mut origin,
@@ -1334,7 +1327,7 @@ pub(super) fn boundary<'a>(
         exposure.retains(k, piece) && (!leaving.contains(&k) || !outside_its_piece(traced, piece))
     });
     exposure.seams(world, traced, &cuts, &points, &mut links)?;
-    let trims = trim::WallTrims::trace(world, traced, &mut cuts, &points, &curve_edges, &links)?;
+    let trims = trim::WallTrims::trace(world, traced, &mut cuts, &points, &curve_edges.edges, &links)?;
     pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C4", || {
         (
             format!("{} strips: {strips:?}", strips.len()),
@@ -1346,7 +1339,7 @@ pub(super) fn boundary<'a>(
     });
 
     // The pieces on the body after the last split, including those in a wedge. Only the others are rims.
-    let created: Vec<EdgeId> = curve_edges.iter().flat_map(|&e| pieces_of(&split_pieces, e)).collect();
+    let created: Vec<EdgeId> = (0..sheet.curves.len()).flat_map(|i| curve_edges.parts(i)).collect();
     let sheet_edges: BTreeSet<EdgeId> = created.iter().copied().filter(|e| !wedged.contains(e)).collect();
     let mut lost: BTreeSet<FaceId> = strips.iter().copied().collect();
     let under_links = edges_under_links(
@@ -1364,7 +1357,7 @@ pub(super) fn boundary<'a>(
     let mut replaced = BTreeSet::new();
     for end in &traced.end_faces {
         if let EndAttachment::Wall { face, rim } = end.attachment {
-            for e in pieces_of(&split_pieces, curve_edges[rim]) {
+            for e in curve_edges.parts(rim) {
                 let lane = world
                     .edge(e)
                     .lanes()
@@ -1461,7 +1454,7 @@ pub(super) fn boundary<'a>(
         .iter()
         .enumerate()
         .filter(|(_, c)| matches!(c.kind, SheetCurveKind::Free))
-        .flat_map(|(i, _)| pieces_of(&split_pieces, curve_edges[i]))
+        .flat_map(|(i, _)| curve_edges.parts(i))
         .collect();
     let mut excluded = BTreeSet::new();
     let exclude_at = |world: &World, excluded: &mut BTreeSet<FaceId>, free: &BTreeSet<EdgeId>| {
@@ -1614,7 +1607,7 @@ pub(super) fn boundary<'a>(
         .collect();
     for (i, c) in sheet.curves.iter().enumerate() {
         if matches!(c.kind, SheetCurveKind::Off(..) | SheetCurveKind::Cap(..)) {
-            abandoned.extend(pieces_of(&split_pieces, curve_edges[i]).into_iter().filter(|&e| {
+            abandoned.extend(curve_edges.parts(i).into_iter().filter(|&e| {
                 world.edges().try_get(e).is_none() || !world.edge(e).lanes().any(|l| !lost.contains(&l.face().id()))
             }));
         }
@@ -1632,7 +1625,7 @@ pub(super) fn boundary<'a>(
     }
     for (i, c) in sheet.curves.iter().enumerate() {
         if let SheetCurveKind::Rim(direction) = c.kind {
-            for e in pieces_of(&split_pieces, curve_edges[i]) {
+            for e in curve_edges.parts(i) {
                 rim.insert(e, direction);
             }
         }
@@ -1804,7 +1797,7 @@ impl Boundary<'_> {
                 // faces on both sides are tangent: inside a tangential chain, not at a corner or a kink.
                 SheetCurveKind::Contact(..) | SheetCurveKind::Off(..) if rims[i].bounds_chord(traced) => Some(false),
                 SheetCurveKind::Cross => {
-                    for e in pieces_of(&split_pieces, curve_edges[i]) {
+                    for e in curve_edges.parts(i) {
                         if world.edges().try_get(e).is_some() {
                             // The measurement takes a flag for its answer: it is asked of the edge without one.
                             world.edge_mut(e).set_smooth(false);
@@ -1818,7 +1811,7 @@ impl Boundary<'_> {
                     // The faces that grow along the continuation of an edge meet there as their surfaces do: a smooth
                     // edge between two faces of a wall stays smooth where the wall grows, also merged with its
                     // continuation, which is smooth only if both parts are.
-                    for e in pieces_of(&split_pieces, curve_edges[i]) {
+                    for e in curve_edges.parts(i) {
                         if let Some(edge) = world.edges().try_get(e).map(|_| world.edge(e)) {
                             let smooth = edge.joins_smoothly_along(super::CONVEXITY_SAMPLES);
                             world.edge_mut(e).set_smooth(smooth);
@@ -1832,7 +1825,7 @@ impl Boundary<'_> {
                     // The flag of an edge of the body describes the two faces it had. With a face of the sheet beside
                     // it (the band on a cliff edge, which fixes the contact point and not the tangent plane, or an end
                     // face on the tangent edge where the chain stops) it is another joint, measured like every new one.
-                    for e in pieces_of(&split_pieces, curve_edges[i]) {
+                    for e in curve_edges.parts(i) {
                         let Some(edge) = world.edges().try_get(e).map(|_| world.edge(e)) else {
                             continue;
                         };
@@ -1847,20 +1840,20 @@ impl Boundary<'_> {
                 _ => None,
             };
             if let Some(smooth) = smooth {
-                for e in pieces_of(&split_pieces, curve_edges[i]) {
+                for e in curve_edges.parts(i) {
                     if world.edges().try_get(e).is_some() {
                         world.edge_mut(e).set_smooth(smooth);
                     }
                 }
             }
         }
-        record_contact_sides(world, traced, (&curve_edges, &split_pieces), &faces, &origin);
+        record_contact_sides(world, traced, &curve_edges, &faces, &origin);
         // The continuations of edges merged back into the pieces of their edges.
         for (i, c) in sheet.curves.iter().enumerate() {
             let SheetCurveKind::Extension(x) = c.kind else {
                 continue;
             };
-            if let [extension] = pieces_of(&split_pieces, curve_edges[i])[..]
+            if let [extension] = curve_edges.parts(i)[..]
                 && world.edges().try_get(extension).is_some()
             {
                 let cell = rims[i].extension_cell(sheet);
@@ -1924,14 +1917,14 @@ impl Boundary<'_> {
 /// along its piece off the support where the support grew over it at a mitre. Where another face lies across (another
 /// blend whose contact curve coincides with it, the face between them gone, or a face beyond an edge the curve runs
 /// on), the lane borders no support and records nothing. `faces` are the faces of the sheet with their pieces,
-/// `curve_edges` the edges of the curves of the sheet, `split_pieces` every split of an edge so far.
+/// `curve_edges` the edges of the curves of the sheet.
 ///
 /// # Cost
 /// Per contact curve of a kept face the pieces of its edge, O(log faces) each.
 fn record_contact_sides(
     world: &mut World,
     traced: &Traced,
-    (curve_edges, split_pieces): (&[EdgeId], &[EdgePieces]),
+    curve_edges: &CurveEdges,
     faces: &[(usize, FaceId)],
     origin: &BTreeMap<FaceId, FaceId>,
 ) {
@@ -1941,7 +1934,7 @@ fn record_contact_sides(
             let (SheetCurveKind::Contact(support, _) | SheetCurveKind::Off(support, _)) = sheet.curves[c].kind else {
                 continue;
             };
-            for e in pieces_of(split_pieces, curve_edges[c]) {
+            for e in curve_edges.parts(c) {
                 let Some(lane) = world.edges().try_get(e).and_then(|_| world.edge(e).lane_in(face)) else {
                     continue;
                 };
@@ -1985,7 +1978,7 @@ pub(super) struct Imprinted {
 fn imprint_supports(
     world: &mut World,
     traced: &Traced,
-    curve_edges: &[EdgeId],
+    curve_edges: &CurveEdges,
     split_pieces: &[EdgePieces],
 ) -> Result<Imprinted, BlendError> {
     let sheet = &traced.sheet;
@@ -1996,7 +1989,7 @@ fn imprint_supports(
     // Register the boundary and the PCurve together for every piece. A continuation uses the same
     // pieces to link the Face beyond the support.
     let mut imprint = |i: usize, face: FaceId, pcurve: &PCurve, boundary: StripBoundary| {
-        let edges = pieces_of(split_pieces, curve_edges[i]);
+        let edges = curve_edges.parts(i);
         for &edge in &edges {
             contact_edges.insert(edge, boundary);
             imprints.entry(face).or_default().push(ImprintEdge {
@@ -2038,7 +2031,7 @@ fn imprint_supports(
         if traced.inner.iter().any(|(_, k)| ends.contains(k)) {
             for (k, l) in x.lanes().enumerate() {
                 let pcurve = &rims[i].continued[k];
-                for piece in pieces_of(split_pieces, curve_edges[i]) {
+                for piece in curve_edges.parts(i) {
                     links.push(Link {
                         direction: None,
                         face: l.face().id(),
@@ -2137,7 +2130,7 @@ fn imprint_supports(
             continue;
         };
         for (face, pcurve) in on {
-            for edge in pieces_of(split_pieces, curve_edges[i]) {
+            for edge in curve_edges.parts(i) {
                 links.push(Link::seam(*face, edge, pcurve.clone(), None));
             }
         }
@@ -2155,7 +2148,7 @@ fn imprint_supports(
         }
         if let SheetCurveKind::Off(face, pcurve) | SheetCurveKind::Cap(face, pcurve) = &c.kind {
             let piece = matches!(c.kind, SheetCurveKind::Cap(..)).then(|| rims[i].owner(traced));
-            for edge in pieces_of(split_pieces, curve_edges[i]) {
+            for edge in curve_edges.parts(i) {
                 links.push(Link {
                     direction: rims[i].uses[0].map(|(_, direction)| direction.reversed()),
                     face: *face,
@@ -2220,7 +2213,7 @@ fn imprint_supports(
                 owner: rims[i].owner(traced),
                 replacement: None,
             };
-            for edge in pieces_of(split_pieces, curve_edges[i]) {
+            for edge in curve_edges.parts(i) {
                 contact_edges.insert(edge, boundary);
             }
         }
@@ -2237,8 +2230,8 @@ fn imprint_supports(
 }
 
 /// The edges across which a strip bounds no face that grows ([`growing_faces`]): every piece of the edges of the curves
-/// of the sheet (`curve_edges`, split as `split_pieces` says), but those of a curve on an edge of the body that meets
-/// another piece (an event of `events`, [`rim_events`]).
+/// of the sheet (`curve_edges`), but those of a curve on an edge of the body that meets another piece (an event of
+/// `events`, [`rim_events`]).
 ///
 /// A curve of the sheet imprinted on a support has pieces of that support on both sides, and a face rerouted across
 /// it (a piece of it in the wedge of another piece, see [`wedged`]) grows over a strip of its own support, within
@@ -2251,8 +2244,7 @@ fn imprint_supports(
 /// O(curves · splits) for the pieces and O(events) for the curves met.
 fn strip_barriers(
     sheet: &Sheet,
-    curve_edges: &[EdgeId],
-    split_pieces: &[EdgePieces],
+    curve_edges: &CurveEdges,
     events: &BTreeMap<(usize, usize), Vec<usize>>,
 ) -> BTreeSet<EdgeId> {
     let met: BTreeSet<usize> = events.keys().map(|&(_, k)| k).collect();
@@ -2261,7 +2253,7 @@ fn strip_barriers(
         .iter()
         .enumerate()
         .filter(|(k, c)| !(matches!(c.kind, SheetCurveKind::OnEdge(_)) && met.contains(k)))
-        .flat_map(|(k, _)| pieces_of(split_pieces, curve_edges[k]))
+        .flat_map(|(k, _)| curve_edges.parts(k))
         .collect()
 }
 
@@ -2885,6 +2877,31 @@ pub(super) fn pieces_of(splits: &[EdgePieces], edge: EdgeId) -> Vec<EdgeId> {
     out
 }
 
+/// The edges that the curves of a sheet became in the world, with the splits of these edges since.
+///
+/// A curve along an edge of the body has a part of that edge, which was split at the corners of the sheet before
+/// ([`piece_between`]), and the first part of a split edge keeps its ID ([`EdgePieces`]). So only the splits since then
+/// tell the parts of a curve: with those before as well, a first part would stand for the whole edge.
+///
+/// Invariant: `splits` holds no split from before the curves had their edges. Established by [`boundary`], which takes
+/// the edges after the splits at the corners of the sheet and notes the later ones.
+struct CurveEdges {
+    /// Per curve of the sheet its edge.
+    edges: Vec<EdgeId>,
+    /// The splits since the curves have these edges, in the order they happened.
+    splits: Vec<EdgePieces>,
+}
+
+impl CurveEdges {
+    /// The edge of the curve `curve` of the sheet or the parts it was split into, in its direction.
+    ///
+    /// # Cost
+    /// O(splits).
+    fn parts(&self, curve: usize) -> Vec<EdgeId> {
+        pieces_of(&self.splits, self.edges[curve])
+    }
+}
+
 /// The edge before the splits that `piece` is or is a part of: the counterpart of [`pieces_of`].
 pub(super) fn whole_of(splits: &[EdgePieces], piece: EdgeId) -> EdgeId {
     splits
@@ -3065,7 +3082,7 @@ fn wedged(
     traced: &Traced,
     events: &BTreeMap<(usize, usize), Vec<usize>>,
     points: &[SewPoint],
-    (curve_edges, split_pieces): (&[EdgeId], &[EdgePieces]),
+    curve_edges: &CurveEdges,
     edge_ranges: &[(f64, f64)],
 ) -> BTreeSet<EdgeId> {
     let sheet = &traced.sheet;
@@ -3125,7 +3142,7 @@ fn wedged(
                     }
                 }
             };
-            let next = pieces_of(split_pieces, curve_edges[k]).into_iter().find(|&e| {
+            let next = curve_edges.parts(k).into_iter().find(|&e| {
                 let x = world.edge(e);
                 let at = if forward { x.start() } else { x.end() };
                 at.is_some_and(|w| w.id() == v)
@@ -8154,6 +8171,38 @@ mod tests {
             let whole = split_cuts(vec![line_cut()], &[], &g, |_, _| stays);
             assert_eq!(whole.len(), usize::from(stays));
         }
+    }
+
+    #[test]
+    fn a_curve_on_the_first_part_of_a_split_edge_has_the_parts_of_that_part_alone() {
+        // An edge of the block split at a third, which gives a curve of the sheet its first part and another one its
+        // second; then the first part once more.
+        let mut world = World::new();
+        let body = crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 5.0));
+        let edge = crate::blend_tests::edge_between(&world, body, Vec3::ZERO, Vec3::X * 20.0);
+        let mut split = |edge, share: f64| {
+            let x = world.edge(edge);
+            let t = x.t0() + (x.t1() - x.t0()) * share;
+            let (point, tol) = (x.curve().eval(t), x.tolerance());
+            let vertex = world.add_vertex(point, Some(tol), None);
+            super::split_edges(&mut world, &[super::EdgeSplit { edge, t, vertex }])
+        };
+        let early = split(edge, 1.0 / 3.0);
+        let [first, second] = early[0].pieces[..] else {
+            panic!("two parts")
+        };
+        assert_eq!(first, edge, "the first part keeps the ID");
+        let mut curves = super::CurveEdges {
+            edges: vec![first, second],
+            splits: Vec::new(),
+        };
+        assert_eq!((curves.parts(0), curves.parts(1)), (vec![first], vec![second]));
+        curves.splits = split(first, 0.5);
+        let parts = curves.splits[0].pieces.clone();
+        assert_eq!((curves.parts(0), curves.parts(1)), (parts.clone(), vec![second]));
+        // All splits together tell the parts of the whole edge.
+        let all: Vec<_> = early.into_iter().chain(curves.splits).collect();
+        assert_eq!(super::pieces_of(&all, edge), [&parts[..], &[second]].concat());
     }
 
     #[test]
