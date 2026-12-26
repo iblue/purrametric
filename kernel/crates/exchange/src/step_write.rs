@@ -120,13 +120,14 @@ pub enum StepWriteError {
 /// between the places of the fits as well.
 const CHECK_PLACES_PER_SPAN: usize = 2 * FIT_SAMPLES_PER_SPAN;
 
-/// The factor between the largest gap the check measures along the edges and the uncertainty a file states: the ratio of
-/// the true deviation of a fit to the one measured at its places ([`FIT_TRUE_ACCURACY`] over
-/// [`pm_numerics::FIT_ACCURACY`]), as the gap between the places of the check may exceed the one at them by as much.
-/// The distance of the end of an edge from its vertex is measured at one place and has no between: it takes no margin.
+/// The factor between what the check measures at places along an edge and what holds between them: the ratio of the true
+/// deviation of a fit to the one measured at its places ([`FIT_TRUE_ACCURACY`] over [`pm_numerics::FIT_ACCURACY`]), as
+/// the gap between the places of the check may exceed the one at them by as much. The distance of the end of an edge
+/// from its vertex is measured at one place and has no between: it takes no margin. Nor does the gap the edge has in the
+/// kernel, which its tolerance bounds all along it ([`Writer::check`]).
 const GAP_MARGIN: f64 = FIT_TRUE_ACCURACY / FIT_ACCURACY;
 
-/// The largest of a kind of gaps measured in one file, and the edge it was measured at.
+/// The largest of a kind of gaps in one file, and the edge it lies at.
 ///
 /// Invariant: `edge` is none exactly where nothing was measured, and then `value` is 0.
 #[derive(Clone, Copy, Debug)]
@@ -139,12 +140,12 @@ impl LargestGap {
     /// Nothing measured.
     const NONE: LargestGap = LargestGap { value: 0.0, edge: None };
 
-    /// The largest of this gap and `gap` measured at `edge`; a tie keeps this one.
+    /// The largest of this gap and `gap` at `edge`; a tie keeps this one.
     fn with(self, edge: EdgeId, gap: f64) -> LargestGap {
         let wider = compare_exact(
             gap,
             self.value,
-            "gaps measured in one file, the largest of which it states; a tie keeps the first",
+            "gaps in one file, the largest of which it states; a tie keeps the first",
         ) == Ordering::Greater;
         if wider {
             LargestGap {
@@ -153,14 +154,6 @@ impl LargestGap {
             }
         } else {
             self
-        }
-    }
-
-    /// This gap times `factor`, at the same edge.
-    fn scaled(self, factor: f64) -> LargestGap {
-        LargestGap {
-            value: self.value * factor,
-            ..self
         }
     }
 
@@ -202,9 +195,8 @@ pub struct WrittenStep {
     /// The largest deviation of a fit measured at its places, in mm.
     pub deviation: f64,
     /// The uncertainty the file states, in mm: the largest of the tolerance of an edge or a vertex of the solids, the
-    /// largest gap measured along a written edge against the written surface of one of its faces times [`GAP_MARGIN`]
-    /// for the places between those of the measurement, and the largest distance of the end of a written edge from its
-    /// vertex.
+    /// gap that no place along a written edge exceeds against the written surface of one of its faces, and the distance
+    /// of the end of a written edge from its vertex.
     pub uncertainty: f64,
     /// The faces written as two pieces ([`SeamCut`]), in the order they were written: each is two faces of the file
     /// and one edge more than the solid has, with a vertex.
@@ -306,7 +298,7 @@ pub fn write_step(
         items.push(writer.solid(world.body(b.body), b.name)?);
     }
     let tolerance = largest_tolerance(bodies.iter().map(|b| world.body(b.body).largest_tolerance()));
-    let gap = writer.gap.scaled(GAP_MARGIN).larger(writer.vertex_gap);
+    let gap = writer.gap.larger(writer.vertex_gap);
     if let Some(edge) = gap.edge
         && exceeds_local_tolerance(gap.value)
     {
@@ -710,8 +702,8 @@ struct Writer {
     fitted_edges: usize,
     /// The largest deviation of a fit measured.
     deviation: f64,
-    /// The largest gap measured along a written edge against the written surface of one of its faces
-    /// ([`Writer::check`]).
+    /// The largest gap of a written edge against the written surface of one of its faces, which no place along the edge
+    /// exceeds ([`Writer::check`]).
     gap: LargestGap,
     /// The largest distance of the end of a written edge from its vertex ([`Writer::check`]).
     vertex_gap: LargestGap,
@@ -934,9 +926,15 @@ impl Writer {
     /// Checks the face as written against the kernel's and measures how far its written edges lie from its written
     /// surface: at [`CHECK_PLACES_PER_SPAN`] places per span of the written curve of every lane, the point of the
     /// written curve against the point of the written surface at the parameters of the lane in the layout of the face,
-    /// which must lie inside the written patch, and the vertices at the ends against the curve. The largest distance
-    /// of each kind is a gap of the file ([`Writer::gap`], [`Writer::vertex_gap`]), from which its uncertainty
-    /// follows.
+    /// which must lie inside the written patch, and the vertices at the ends against the curve. The largest gap of
+    /// each kind is one of the file ([`Writer::gap`], [`Writer::vertex_gap`]), from which its uncertainty follows.
+    ///
+    /// Between the places a gap along an edge is bounded twice, and the smaller bound holds: by the largest distance
+    /// measured times [`GAP_MARGIN`]; and by the tolerance of the edge, within which its curve lies on the surface of
+    /// the face in the kernel at every place, plus the largest part that writing adds, times [`GAP_MARGIN`]. That part
+    /// is the difference of the way from the surface to the curve as written and as the kernel has it, none where both
+    /// are written exactly. The first is the smaller for an edge that lies well on its surface, the second for one
+    /// whose tolerance is wide because it lies that far off it.
     ///
     /// An edge the face runs through twice (a seam) must close the written surface within its piece: see
     /// [`seams_close`].
@@ -954,7 +952,7 @@ impl Writer {
     ///
     /// # Cost
     /// Per lane [`CHECK_PLACES_PER_SPAN`] evaluations per span of the curve, of the curve in the parameter plane and of
-    /// the surface.
+    /// the surface, of the curve and the surface both as written and of the kernel.
     fn check(
         &mut self,
         face: FaceRef<'_>,
@@ -985,15 +983,34 @@ impl Writer {
                     .clone();
                 let (t0, t1) = (edge.t0(), edge.t1());
                 let spans = curve.spans(t0, t1);
+                let (mut measured, mut added) = (0.0, 0.0);
                 for span in spans.windows(2) {
                     for t in part_bounds(span[0], span[1], CHECK_PLACES_PER_SPAN) {
-                        let uv = lane.pcurve().eval(t) + shift;
+                        let own = lane.pcurve().eval(t);
+                        let uv = own + shift;
                         if !inside(uv) {
                             return Err(StepWriteError::Region(face.id()));
                         }
-                        self.gap = self.gap.with(edge.id(), curve.eval(t).dist(written.eval(uv.x, uv.y)));
+                        let off = curve.eval(t) - written.eval(uv.x, uv.y);
+                        let off_in_kernel = edge.curve().eval(t) - face.surface().eval(own.x, own.y);
+                        for (largest, length) in [
+                            (&mut measured, off.length()),
+                            (&mut added, (off - off_in_kernel).length()),
+                        ] {
+                            *largest = larger_exact(
+                                *largest,
+                                length,
+                                "distances measured along one edge, the largest of which counts; a tie changes nothing",
+                            );
+                        }
                     }
                 }
+                let gap = smaller_exact(
+                    measured * GAP_MARGIN,
+                    edge.tolerance() + added * GAP_MARGIN,
+                    "two bounds of one gap, both of which hold: the smaller says more",
+                );
+                self.gap = self.gap.with(edge.id(), gap);
                 for (vertex, t) in [(edge.start(), t0), (edge.end(), t1)] {
                     if let Some(vertex) = vertex {
                         self.vertex_gap = self.vertex_gap.with(edge.id(), curve.eval(t).dist(vertex.point()));
