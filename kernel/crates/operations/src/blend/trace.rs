@@ -2189,8 +2189,8 @@ impl Traced {
             .map(|e| &self.end_faces[e])
     }
 
-    /// The failure of the round if this sheet cannot be sewn, where one says more than that of the sewing: an end Face
-    /// that stands in front of a wall ([`EndFace::refusal`]), before the first rejection of the trace
+    /// The failure of the round if this sheet cannot be verified or sewn, where one says more than that of the step that
+    /// fails: an end Face that stands in front of a wall ([`EndFace::refusal`]), before the first rejection of the trace
     /// ([`Self::first_rejection`]).
     ///
     /// # Cost
@@ -5019,6 +5019,7 @@ impl ChordOut {
 /// [`BlendError::NoCap`] where a contact curve does not leave its support within the extension beyond the end of its
 /// chain; [`BlendError::CannotExtend`] where a blend surface ends before the extension; [`BlendError::Overflow`] where
 /// the options allow no resolution of an overflow; [`BlendError::IntersectionFailed`] where a crossing fails;
+/// [`BlendError::WallBeyondEnd`] where the sheet with a flat end Face in front of a wall cannot be finished or verified;
 /// [`BlendError::Unsupported`] for what this path does not resolve (see the module).
 ///
 /// # Cost
@@ -5037,7 +5038,8 @@ pub(super) fn trace(
         match trace_reaching(world, chains, later, &options, &tried, along, &mut first) {
             Ok(Attempt::Done(mut tracing)) => {
                 if let Tracing::Traced(traced) = &mut tracing {
-                    verify_springs(&mut traced.pieces, world)?;
+                    verify_springs(&mut traced.pieces, world)
+                        .map_err(|failure| traced.known_failure().unwrap_or(failure))?;
                     verify_chords(traced, world)?;
                     traced.first_rejection = first;
                 }
@@ -5069,6 +5071,8 @@ pub(super) fn trace(
                     first.unwrap_or(BlendError::Overflow(edge, crossed)),
                 ));
             }
+            // The band is traced, and what lies beyond its flat end Face is an answer of its own.
+            Err(failure @ BlendError::WallBeyondEnd(..)) => return Err(failure),
             // A sheet reaching farther or a notch is one more try: its failure says less than the first.
             Err(failure) => return Err(reported(world, chains, first.unwrap_or(failure))),
         }
@@ -5876,16 +5880,22 @@ fn trace_guided(
         let v = section.vertex;
         let is_flat = section.grows == [None, None];
         let wall = is_flat.then(|| builder.wall_beyond(&traced, (i, k), v)).flatten();
-        pieces.push(builder.end_face(&traced[i], section, joints[&(i, k)])?);
         end_faces.push(EndFace {
             piece: i,
             attachment: EndAttachment::Section(section.grows),
             wall_beyond: wall.map(|wall| (v, wall)),
         });
     }
+    // Why the sheet with an end Face in front of a wall cannot be finished says less than that wall.
+    let known = end_faces.iter().find_map(EndFace::refusal);
+    let refused = |failure| known.clone().unwrap_or(failure);
+    for (&(i, k), section) in &sections {
+        let face = builder.end_face(&traced[i], section, joints[&(i, k)]);
+        pieces.push(face.map_err(refused)?);
+    }
     for section in cap_sections {
         let i = section.piece;
-        let (face, attachment) = builder.wall_section(&traced[i], section)?;
+        let (face, attachment) = builder.wall_section(&traced[i], section).map_err(refused)?;
         pieces.push(face);
         end_faces.push(EndFace {
             piece: i,
@@ -5894,7 +5904,7 @@ fn trace_guided(
         });
     }
     for (flat, cross, i) in flats {
-        pieces.push(builder.flat_end_face(&flat, cross)?);
+        pieces.push(builder.flat_end_face(&flat, cross).map_err(refused)?);
         end_faces.push(EndFace {
             piece: i,
             attachment: EndAttachment::Section([None; 2]),
@@ -5938,7 +5948,7 @@ fn trace_guided(
             s
         },
     };
-    let rims = sheet.verified_rims(world)?;
+    let rims = sheet.verified_rims(world).map_err(refused)?;
     Ok(Attempt::Done(Tracing::Traced(Box::new(Traced {
         sheet,
         rims,
