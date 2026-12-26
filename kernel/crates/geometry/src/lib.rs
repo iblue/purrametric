@@ -102,6 +102,7 @@ mod nurbs_grid;
 mod nurbs_grid_tests;
 mod nurbs_inverse;
 mod nurbs_piece;
+mod nurbs_prolong;
 mod nurbs_refine;
 mod nurbs_surface;
 #[cfg(test)]

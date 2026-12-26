@@ -1412,6 +1412,14 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
         }
     }
 
+    /// Whether the entity is a spline, through points or by control points.
+    pub fn is_spline(&self) -> bool {
+        matches!(
+            self,
+            EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_)
+        )
+    }
+
     /// The entity that remains when one of its points is taken away: a spline goes on through its other fit points as
     /// long as they are enough for its kind ([`InterpolatingSplineEntity::fewest_points`]), and without a handle with a
     /// natural end there; a spline by control points goes on by its other ones as long as they are enough

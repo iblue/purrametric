@@ -10,7 +10,7 @@ What the user has drawn is offset by a distance, of whatever kind it is, and the
 
 ## Principle
 
-**1. An offset is what its curves say.** It is a derivation whose sources are entities of the sketch ([`Derivation::own`](../kernel/crates/sketch/src/derivation.rs)). One algorithm yields every offset, of the sketch and of the model ([`Derived::offset`](../kernel/crates/sketch/src/offset.rs)): chains, moved with round joins. Its curves are geometry of the derivation: they are not cut or deleted one by one, but changed through their curves or through the distance.
+**1. An offset is what its curves say.** It is a derivation whose sources are entities of the sketch ([`Derivation::own`](../kernel/crates/sketch/src/derivation.rs)). One algorithm yields every offset, of the sketch and of the model ([`Derived::offset`](../kernel/crates/sketch/src/offset.rs)): chains, moved with round joins. Its curves are geometry of the derivation, changed through their curves or through the distance, until the user edits one of them: then that one is the user's, and the rest goes on following, as with an offset of the model ([what the user takes over from an offset](sketch-outside.md#what-the-user-takes-over-from-an-offset)).
 
 **2. It adds no freedom and takes none.** The points and radii of an offset are unknowns of the solver, held to the curves they follow from, one equation per unknown. So a relation or a dimension may stand between a curve and its own offset, or on the offset alone, and moves whatever it can: a radius on the offset of a circle drives the circle.
 
@@ -61,15 +61,18 @@ What holds a point, while the solver looks for a solution:
 | middle of an arc | half way between its ends on its circle |
 | radius of a circle | the radius and the distance |
 
+A corner between a curve that follows and one the user took over is an inner corner still, held at the distance from both curves of the sketch. The curve taken over ends there and goes along with that end.
+
 The distance from a curve is taken at a place that keeps its share of the curve while the solver runs. That is exact to the first order, wherever the place is; the solve ends on the exact parallel because the offset is computed anew where the solve ended, and the solve goes on from there until every equation holds on it. Where only ends are held, the first solve is the last. Where something lies on the offset of a spline (a point on it, a tangent), each round leaves about the square of what was off; after 8 it is `NotConverged`.
 
 | Edit | The offset |
 |---|---|
 | drag, dimension, relation | follows |
-| the distance (page of the offset, double click on it) | anew, with the names, IDs and constraints of what it still yields |
+| the distance (page of the offset, double click on it) | anew, with the names, IDs and constraints of what it still yields. What hangs on the offset goes along, a curve of it that the user took over included, and the curves it is of stay where they are, unless the constraints leave no other way |
 | split, trim | of the pieces, on the same side |
 | fillet, chamfer of a corner between two of its curves | has the parallel of the new piece too |
 | a curve is deleted | without it, with the constraints on its parallel gone; with the last curve the offset goes |
+| trim, extend, split, a corner tool, an edit of a spline on one of its curves | without it: the curve is the user's, a parallel that was fitted a spline by control points. The others go on following, and it does not come back with a drag, another distance or a cut of its source |
 | delete one of its curves | the whole offset goes, as every derivation |
 | break the link | stays where it is, fixed |
 | copy of the sketch, copy and paste | is one of the copied curves |

@@ -36,6 +36,7 @@ import {
   LINE_1,
   MODEL,
   MODEL_LOOKUP,
+  PARALLEL,
   RATIO,
   RATIO_SKETCH,
   ROUND_LOOKUP,
@@ -45,6 +46,7 @@ import {
   TOOL_CONTEXT,
   SPATIAL_SKETCH,
   TEST_OUTSIDE,
+  withFreeformOf,
 } from './sketch.fixture';
 import { type WorkPlane, workPlaneAt } from './space';
 import type { SketchHit, Snap, SnapTarget } from './snap';
@@ -1267,7 +1269,30 @@ describe('EXTEND_TOOL', () => {
     expect(batch(effects)).toEqual([extend(2, MODEL.circle)]);
   });
 
-  it('picks an end by its point where only one line or arc ends', () => {
+  it('extends an open spline of either kind, and picks no end of a closed one', () => {
+    const splines: readonly ViewGeometry[] = [
+      {
+        type: 'interpolatingSpline',
+        points: [3, 9, 5],
+        ends: { type: 'open', start: null, end: null },
+        nodes: null,
+      },
+      { type: 'controlPointSpline', points: [3, 7, 9, 5], degree: 3, closed: false, knots: null },
+      { type: 'interpolatingSpline', points: [3, 9, 5], ends: { type: 'closed' }, nodes: null },
+      { type: 'controlPointSpline', points: [3, 7, 9, 5], degree: 3, closed: true, knots: null },
+    ];
+    const extensions = splines.map((geometry) => {
+      const entities = TEST_SKETCH.entities.map((entity) => (entity.name === 4 ? { ...entity, geometry } : entity));
+      const tools = { ...context(), lookup: lookupSketch({ ...TEST_SKETCH, entities }) };
+      expect(instantiate(EXTEND_TOOL).prefers(tools)?.(4)).toBe(geometry === splines[0] || geometry === splines[1]);
+      return run(EXTEND_TOOL, [nearLine4(8), event('down', free(5, 5), curve(6))], tools).effects;
+    });
+    const extended = { type: 'extend', entity: name(4), end: name(5), target: name(6) };
+    expect(extensions.slice(0, 2).map((effects) => batch(effects))).toEqual([[extended], [extended]]);
+    expect(extensions.slice(2)).toEqual([[], []]);
+  });
+
+  it('picks an end by its point where only one line, arc or spline ends', () => {
     const { effects } = run(EXTEND_TOOL, [event('down', free(10, 0), point(2)), event('down', free(5, 5), curve(4))]);
     expect(batch(effects)).toEqual([extend(2, 4)]);
     // Lines 1000 and 4 both end in point 2: neither is meant.
@@ -1372,9 +1397,9 @@ describe('the tools that change a curve', () => {
     expect(preferredBy(instantiate(SPLIT_TOOL))).toEqual([LINE_1, 8]);
     const extending = instantiate(EXTEND_TOOL);
     expect(preferredBy(extending)).toEqual([LINE_1, 8]);
-    // Once the end is picked, the curve to extend to may be any.
+    // Once the end is picked, the curve to extend to may be any other.
     extending.handle(onLine(free(9, 0)), context());
-    expect(preferredBy(extending)).toEqual([LINE_1, 4, 6, 8]);
+    expect(preferredBy(extending)).toEqual([4, 6, 8]);
     expect(instantiate(DIMENSION_TOOL).prefers(context())).toBeNull();
   });
 
@@ -1869,6 +1894,31 @@ describe('SELECT_TOOL', () => {
     // A ratio has no unit of length and is above 0.
     expect(dimensionBatch(effect.draft, '2 mm')).toBeNull();
     expect(dimensionBatch(effect.draft, '0')).toBeNull();
+  });
+
+  it('take the curves of an offset, which become ones of the user, and leave those of another derivation', () => {
+    const tools = [
+      instantiate(TRIM_TOOL),
+      instantiate(SPLIT_TOOL),
+      instantiate(INSERT_SPLINE_POINT_TOOL),
+      instantiate(EXTEND_TOOL),
+    ];
+    const preferred = (type: 'offset' | 'convert') => {
+      const lookup = lookupSketch(withFreeformOf(type));
+      return tools.map((tool) => {
+        const prefers = tool.prefers({ ...context(), lookup });
+        return [PARALLEL, 4].filter((object) => prefers?.(object) === true);
+      });
+    };
+    expect(preferred('offset')).toEqual([[PARALLEL, 4], [PARALLEL, 4], [PARALLEL], [PARALLEL, 4]]);
+    expect(preferred('convert')).toEqual([[], [], [], []]);
+  });
+
+  it('extends a freeform curve of an offset at the end nearer to the click', () => {
+    const tools = { ...context(), lookup: lookupSketch(withFreeformOf('offset')) };
+    const on = event('down', free(9, 5.5), { kind: 'curve', name: PARALLEL, turn: 0, position: [9, 5.5, 0] });
+    const { effects } = run(EXTEND_TOOL, [on, event('down', free(5, 5), curve(6))], tools);
+    expect(batch(effects)).toEqual([{ type: 'extend', entity: name(PARALLEL), end: name(5), target: name(6) }]);
   });
 
   it('edits the distance of an offset on its page on a double click on one of its entities, and nothing else', () => {

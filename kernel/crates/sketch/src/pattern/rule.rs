@@ -18,6 +18,8 @@
 //!
 //! **A step** is neither cut nor split: every instance would move. Deleting it deletes the pattern. At a corner it is
 //! no segment, so that the corner it starts at can be rounded.
+//!
+//! An entity of an offset is taken over by the same edits ([`crate::released`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,7 +33,8 @@ use super::settle::Images;
 use super::{InstanceOf, PatternAxis, PatternLayout, Steps};
 
 impl Sketch {
-    /// The entity an edit of its extent changes: the entity itself, or in the place of one of an instance a new one of
+    /// The entity an edit of its extent changes: the entity itself, one of an offset made one of the user first
+    /// ([`Sketch::own_offset_entity`]), or in the place of one of an instance a new one of
     /// the user on the same points (module doc), with its relations; a circle keeps the radius of its seed by an
     /// `EqualRadius`. The legs of a spline or a conic in that instance come with it, as they go with it. What repeats
     /// the replaced one in a later pattern repeats the new one, with the relations on it, and a pattern about the
@@ -39,16 +42,18 @@ impl Sketch {
     /// corner, and that such a pattern repeats as well, is held on it.
     ///
     /// # Errors
-    /// [`SketchError::StepOfPattern`] with a step.
+    /// [`SketchError::StepOfPattern`] with a step; those of [`Sketch::own_offset_entity`].
     ///
     /// # Cost
-    /// O(1) for an entity of no instance, else O(entities + constraints).
+    /// O(1) for an entity of no instance and no offset, that of [`Sketch::own_offset_entity`] for one of an offset,
+    /// else O(entities + constraints).
     pub(crate) fn own_entity(&mut self, id: EntityId) -> Result<EntityId, SketchError> {
         if self.is_step(id) {
             return Err(SketchError::StepOfPattern(self.entity(id).name.clone()));
         }
         let entity = self.entity(id).clone();
         let Some(instance) = entity.instance else {
+            self.own_offset_entity(id)?;
             return Ok(id);
         };
         for leg in self.legs_of(id) {

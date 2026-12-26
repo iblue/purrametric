@@ -118,6 +118,35 @@ pub(crate) fn fade(s: f64, ell: f64) -> [f64; 4] {
     }
 }
 
+/// The control points of the B-spline of the degree `degree` over the knots `knots` whose polynomials are `pieces`:
+/// control point j is the blossom at the degree knots after the j-th (Ramshaw), taken from the piece whose interval holds
+/// the middle of those knots.
+///
+/// # Preconditions
+/// The pieces are consecutive, not rational and of the degree `degree`; `knots` are clamped at the start of the first and
+/// at the end of the last, with an inner knot at every break between them, whose multiplicity m leaves it C^(degree − m):
+/// at least that smooth the pieces join there.
+///
+/// # Cost
+/// One blossom, O(degree²), per control point, and one allocation.
+pub(crate) fn joined_points<P: InnerProductSpace>(pieces: &[Segment<P>], degree: usize, knots: &[f64]) -> Vec<P> {
+    (0..knots.len() - degree - 1)
+        .map(|j| {
+            let args = &knots[j + 1..=j + degree];
+            let middle = (args[0] + args[degree - 1]) / 2.0;
+            // The last piece that starts before the middle; the first where none does.
+            let after = pieces.partition_point(|p| {
+                compare_exact(
+                    p.range().0,
+                    middle,
+                    "a break against the middle of knots that are breaks; a piece starting at it holds it",
+                ) != Ordering::Greater
+            });
+            pieces[after.saturating_sub(1)].blossom(args)
+        })
+        .collect()
+}
+
 /// The largest value of d · (C(t) + shift) over `pieces`, the pieces of a curve each with its shift, at most `tol`
 /// short of the true one ([`Nurbs::extent_along_tightly`]).
 ///
@@ -1174,21 +1203,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
             knots.extend(std::iter::repeat_n(piece.range().0, multiplicity));
         }
         knots.extend(std::iter::repeat_n(last.range().1, degree + 1));
-        let points: Vec<P> = (0..knots.len() - degree - 1)
-            .map(|j| {
-                let args = &knots[j + 1..=j + degree];
-                let middle = (args[0] + args[degree - 1]) / 2.0;
-                // The last piece that starts before the middle; the first where none does.
-                let after = pieces.partition_point(|p| {
-                    compare_exact(
-                        p.range().0,
-                        middle,
-                        "a break against the middle of knots that are breaks; a piece starting at it holds it",
-                    ) != Ordering::Greater
-                });
-                pieces[after.saturating_sub(1)].blossom(args)
-            })
-            .collect();
+        let points = joined_points(pieces, degree, &knots);
         let knots = KnotVector::new(degree, knots, false)?;
         Nurbs::new(Arc::new(knots), points, Vec::new())
     }
@@ -1314,7 +1329,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
     }
 
     /// The extensions at both ends of an open curve, from its derivatives there.
-    fn extensions(&self) -> [Option<Extension<P>>; 2] {
+    pub(crate) fn extensions(&self) -> [Option<Extension<P>>; 2] {
         self.extensions_by(Extension::new)
     }
 

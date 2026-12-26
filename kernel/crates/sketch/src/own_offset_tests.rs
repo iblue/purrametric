@@ -14,6 +14,7 @@ use crate::edit::{FIRST_YIELDED, SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{ArcEntity, ControlPointSplineEntity, EntityGeometry, LineEntity, PointEntity};
 use crate::error::SketchError;
 use crate::id::EntityId;
+use crate::pattern_tests::{add as add_pattern, edited, row};
 use crate::sketch::Sketch;
 use crate::test_support::{
     SOLVED, assert_rows_match_quotients, build, circle_edits, condition, created, dimension, dimensioned_rectangle,
@@ -627,4 +628,290 @@ fn an_offset_that_would_follow_itself_is_refused() {
     assert!(one.point(moved).position.coincides(wanted, SOLVED));
     let both = one.merge_points(&first[3], &made[4][0]).err();
     assert!(matches!(both, Some(SketchError::OffsetOfItself(_))), "{both:?}");
+}
+
+/// The rectangle of 20 by 8 with an upright line through its middle, its offset by 2 to the inside, and the names of the
+/// edits and of the offset.
+fn inset() -> (Sketch, Vec<Vec<Name>>, Vec<Name>) {
+    let mut edits = dimensioned_rectangle();
+    edits.extend(line_edits(edits.len(), 10.0, -5.0, 10.0, 30.0));
+    let (s, made) = build(&edits);
+    let sides: Vec<&Name> = (4..8).map(|i| &made[i][0]).collect();
+    let (s, names) = with_offset(&s, -2.0, &sides).expect("inward");
+    (s, made, names)
+}
+
+fn ends(s: &Sketch, id: EntityId) -> [Vec3; 2] {
+    let (a, b) = s.entity(id).geometry.ends().expect("it is open");
+    [a, b].map(|p| s.point(p).position)
+}
+
+fn assert_ends(s: &Sketch, id: EntityId, wanted: [(f64, f64); 2], case: &str) {
+    for (at, (x, y)) in ends(s, id).into_iter().zip(wanted) {
+        assert!(at.dist(Vec3::new(x, y, 0.0)) <= SOLVED, "{case}: {at:?} for {x}, {y}");
+    }
+}
+
+fn at_distance(name: &Name, distance: f64) -> SketchEdit {
+    SketchEdit::SetOffsetDistance {
+        derivation: named(name),
+        distance,
+    }
+}
+
+#[test]
+fn a_line_of_the_offset_that_is_trimmed_is_the_users_and_the_corners_stay_corners() {
+    let (s, made, names) = inset();
+    let top = &names[3];
+    assert_ends(&s, entity_id(&s, top), [(18.0, 6.0), (2.0, 6.0)], "the top");
+    let trim = SketchEdit::Trim {
+        entity: named(top),
+        pick: Vec3::new(15.0, 6.0, 0.0),
+    };
+    let (trimmed, pieces) = s.edit(&[trim]).expect("the right half goes");
+    let own = entity_id(&trimmed, &pieces[0][0]);
+    assert!(!trimmed.entity(own).is_taken());
+    // The height and the width are the last two dimensions of the rectangle.
+    let [width, height] = [13, 14].map(|i| &made[i][0]);
+    let check = |s: &Sketch, (w, h): (f64, f64), d: f64, case: &str| {
+        let images = yielded(s, &names[0]);
+        assert_eq!(images.len(), 3, "{case}: nothing comes back");
+        let (x, y) = (w - d, h - d);
+        assert_ends(s, images[0], [(d, d), (x, d)], case);
+        // Its upper end had the trimmed line as its neighbour.
+        assert_ends(s, images[1], [(x, d), (x, y)], case);
+        assert_ends(s, images[2], [(d, y), (d, d)], case);
+        let [cut, corner] = ends(s, entity_id(s, &pieces[0][0]));
+        assert!(corner.dist(Vec3::new(d, y, 0.0)) <= SOLVED, "{case}: {corner:?}");
+        assert!(
+            (cut.x - 10.0).abs() <= SOLVED,
+            "{case}: the cut leaves the line: {cut:?}"
+        );
+    };
+    check(&trimmed, (20.0, 8.0), 2.0, "trimmed");
+    let higher = trimmed.set_value(height, 12.0).expect("higher");
+    check(&higher, (20.0, 12.0), 2.0, "higher");
+    let wider = higher.set_value(width, 26.0).expect("wider");
+    check(&wider, (26.0, 12.0), 2.0, "wider");
+    let (further, _) = wider.edit(&[at_distance(&names[0], -3.0)]).expect("further in");
+    check(&further, (26.0, 12.0), 3.0, "further in");
+    // The source of what was taken over in two pieces: neither of them comes back.
+    let split = SplitPlace::Nearest(Vec3::new(12.0, 12.0, 0.0));
+    let (pieces_of_top, _) = further.split(&made[6][0], split).expect("split");
+    check(&pieces_of_top, (26.0, 12.0), 3.0, "split");
+    let back = Sketch::from_content(sketch_name(), ground(), further.content()).expect("the content is whole");
+    assert_eq!(back.content(), further.content());
+    check(&back.set_value(height, 9.0).expect("lower"), (26.0, 9.0), 3.0, "opened");
+}
+
+#[test]
+fn another_distance_moves_what_hangs_on_the_offset_and_not_what_it_is_of() {
+    let mut edits = rectangle(0.0, 0.0, 20.0, 8.0);
+    edits.extend(line_edits(edits.len(), 10.0, -5.0, 10.0, 30.0));
+    let (s, made) = build(&edits);
+    let sides: Vec<&Name> = (4..8).map(|i| &made[i][0]).collect();
+    let (s, names) = with_offset(&s, -2.0, &sides).expect("inward");
+    let trim = SketchEdit::Trim {
+        entity: named(&names[3]),
+        pick: Vec3::new(15.0, 6.0, 0.0),
+    };
+    let (trimmed, pieces) = s.edit(&[trim]).expect("the right half goes");
+    let (further, _) = trimmed.edit(&[at_distance(&names[0], -3.0)]).expect("further in");
+    // Nothing holds the rectangle but its directions, and it does not give way to the line taken over.
+    for (corner, at) in (0..4).zip([(0.0, 0.0), (20.0, 0.0), (20.0, 8.0), (0.0, 8.0)]) {
+        let at = Vec3::new(at.0, at.1, 0.0);
+        assert!(
+            position(&further, &made[corner][0]).coincides(at, SOLVED),
+            "corner {corner}"
+        );
+    }
+    let own = entity_id(&further, &pieces[0][0]);
+    assert_ends(&further, own, [(10.0, 5.0), (3.0, 5.0)], "the line taken over");
+}
+
+#[test]
+fn another_distance_moves_what_an_offset_is_of_where_the_offset_is_held() {
+    let (s, made) = build(&circle_edits(0, 0.0, 0.0, 10.0));
+    let (s, names) = with_offset(&s, 2.0, &[&made[1][0]]).expect("offset");
+    let radius = |s: &Sketch, name: &Name| match &s.entity(entity_id(s, name)).geometry {
+        EntityGeometry::Circle(circle) => circle.radius,
+        other => panic!("a circle and not {other:?}"),
+    };
+    let was = radius(&s, &names[1]);
+    let (held, _) = s
+        .edit(&[dimension(V::Radius {
+            circle: named(&names[1]),
+            value: was,
+        })])
+        .expect("the offset is dimensioned");
+    let (further, _) = held
+        .edit(&[at_distance(&names[0], 3.0)])
+        .expect("the circle goes along");
+    assert!((radius(&further, &names[1]) - was).abs() <= SOLVED);
+    let gap = (radius(&further, &made[1][0]) - was).abs();
+    assert!((gap - 3.0).abs() <= SOLVED, "{gap}");
+}
+
+#[test]
+fn an_offset_with_a_line_taken_over_has_no_freedom_of_its_own() {
+    let (s, _, names) = inset();
+    let free = |s: &Sketch| s.analysis().degrees_of_freedom;
+    let trim = SketchEdit::Trim {
+        entity: named(&names[3]),
+        pick: Vec3::new(15.0, 6.0, 0.0),
+    };
+    let (trimmed, _) = s.edit(&[trim]).expect("trimmed");
+    // The cut end lies on the line across, and the corner that was cut off on the line still.
+    assert_eq!(free(&trimmed), free(&s));
+    assert_rows_match_quotients(&trimmed);
+}
+
+#[test]
+fn a_line_of_the_offset_is_extended_alone_and_a_corner_of_it_rounded() {
+    let (s, _, names) = inset();
+    let mut edits = line_edits(0, 40.0, -5.0, 40.0, 30.0);
+    let bottom = &names[1];
+    let corner = s.entity(entity_id(&s, bottom)).geometry.ends().expect("open").1;
+    edits.push(SketchEdit::Extend {
+        entity: named(bottom),
+        end: named(&s.point(corner).name),
+        target: created(2, 0),
+    });
+    let (longer, _) = s.edit(&edits).expect("extended");
+    let own = longer
+        .entities()
+        .find(|(id, e)| !e.is_taken() && ends_at(&longer, *id, Vec3::new(2.0, 2.0, 0.0)))
+        .expect("the extended line")
+        .0;
+    assert_ends(&longer, own, [(2.0, 2.0), (40.0, 2.0)], "extended");
+    let (further, _) = longer.edit(&[at_distance(&names[0], -3.0)]).expect("further in");
+    let images = yielded(&further, &names[0]);
+    assert_eq!(images.len(), 3);
+    assert_ends(&further, images[0], [(17.0, 3.0), (17.0, 5.0)], "the neighbour");
+    assert!(ends(&further, own)[0].dist(Vec3::new(3.0, 3.0, 0.0)) <= SOLVED);
+
+    let fillet = SketchEdit::Fillet {
+        corner: named(&s.point(corner).name),
+        radius: 1.0,
+    };
+    let (rounded, _) = s.edit(&[fillet]).expect("rounded");
+    assert_eq!(
+        yielded(&rounded, &names[0]).len(),
+        2,
+        "both lines at the corner are the user's"
+    );
+    let (rounded, _) = rounded.edit(&[at_distance(&names[0], -2.5)]).expect("further in");
+    let images = yielded(&rounded, &names[0]);
+    assert_ends(&rounded, images[0], [(17.5, 5.5), (2.5, 5.5)], "the top");
+    assert_ends(&rounded, images[1], [(2.5, 5.5), (2.5, 2.5)], "the left");
+}
+
+fn ends_at(s: &Sketch, id: EntityId, at: Vec3) -> bool {
+    s.entity(id).geometry.ends().is_some() && ends(s, id).iter().any(|p| p.dist(at) <= SOLVED)
+}
+
+#[test]
+fn a_reshaped_parallel_of_a_spline_goes_along_at_its_corner_and_the_line_beside_it_follows() {
+    // A line on from the end of the arch, down and out; the offset outside has an arc about the corner, inside a
+    // crossing.
+    let (s, spline) = arch();
+    let EntityGeometry::ControlPointSpline(c) = &s.entity(entity_id(&s, &spline)).geometry else {
+        panic!("a spline by control points")
+    };
+    let names: Vec<Name> = c.points.iter().map(|&p| s.point(p).name.clone()).collect();
+    let line = LineEntity {
+        start: named(&names[3]),
+        end: created(0, 0),
+    };
+    let (s, made) = s
+        .edit(&[add_point(130.0, 10.0), add(EntityGeometry::Line(line))])
+        .expect("a line");
+    let line = made[1][0].clone();
+    let (s, offset) = with_offset(&s, 5.0, &[&spline, &line]).expect("to the left of both");
+    assert_eq!(yielded(&s, &offset[0]).len(), 2, "one crossing");
+    let insert = SketchEdit::InsertSplinePoint {
+        entity: named(&offset[1]),
+        near: Vec3::new(0.0, 50.0, 0.0),
+    };
+    let (shaped, _) = s.edit(&[insert]).expect("the parallel is a spline now");
+    let own = shaped
+        .entities()
+        .filter(|(id, e)| *id != entity_id(&shaped, &spline) && !e.is_taken())
+        .find(|(_, e)| matches!(e.geometry, EntityGeometry::ControlPointSpline(_)))
+        .expect("a spline of the user")
+        .0;
+    let check = |s: &Sketch, d: f64, case: &str| {
+        let images = yielded(s, &offset[0]);
+        assert_eq!(images.len(), 1, "{case}: nothing comes back");
+        let (from, along) = (ends(s, entity_id(s, &line)), ends(s, images[0]));
+        let way = from[1] - from[0];
+        let normal = Vec3::new(-way.y, way.x, 0.0) * (1.0 / way.length());
+        for at in along {
+            assert!(((at - from[0]).dot(normal) - d).abs() <= FITTED, "{case}: {at:?}");
+        }
+        // The corner lies at the distance from the spline too, and the reshaped curve ends there.
+        let of = curve(s, entity_id(s, &spline));
+        let (_, away) = of.curve.project(along[0], of.t0, of.t1);
+        assert!(
+            (away - d).abs() <= FITTED,
+            "{case}: the corner is {away} from the spline"
+        );
+        assert!(ends(s, own)[1].dist(along[0]) <= SOLVED, "{case}");
+    };
+    check(&shaped, 5.0, "reshaped");
+    let dragged = shaped.drag(&names[2], Vec3::new(50.0, 72.0, 0.0)).expect("free to go");
+    check(&dragged, 5.0, "dragged");
+    let (further, _) = dragged.edit(&[at_distance(&offset[0], 8.0)]).expect("further");
+    check(&further, 8.0, "further");
+    let gone = further.remove_entity(&spline).expect("the spline goes");
+    assert!(gone.try_entity(own).is_some(), "what was taken over stays");
+    let (_, offset) = gone.derivations().next().expect("the line has its offset still");
+    assert!(offset.released.is_empty());
+}
+
+#[test]
+fn a_reshaped_offset_is_offset_on_and_the_first_one_goes_with_its_only_curve() {
+    let (s, spline) = arch();
+    let (s, first) = with_offset(&s, 5.0, &[&spline]).expect("offset");
+    let (s, second) = with_offset(&s, 3.0, &[&first[1]]).expect("offset of the offset");
+    let convert = SketchEdit::ConvertSpline {
+        entity: named(&first[1]),
+    };
+    let own = entity_id(&s, &first[1]);
+    let (s, _) = s.edit(&[convert]).expect("a spline of the user");
+    assert!(!is_there(&s, &first[0]) && is_there(&s, &second[0]));
+    assert_parallel(&s, own, yielded(&s, &second[0])[0], 3.0, "the second offset");
+    let EntityGeometry::ControlPointSpline(c) = &s.entity(own).geometry else {
+        panic!("a spline by control points")
+    };
+    let point = c.points[c.points.len() / 2];
+    let (name, to) = (
+        s.point(point).name.clone(),
+        s.point(point).position + Vec3::new(0.0, 0.5, 0.0),
+    );
+    let s = s.drag(&name, to).expect("it can be shaped");
+    assert!(s.point(point).position.coincides(to, 1e-3));
+    assert_parallel(&s, own, yielded(&s, &second[0])[0], 3.0, "the second offset, reshaped");
+}
+
+#[test]
+fn the_offset_of_a_line_and_its_instance_follows_the_pieces_of_both() {
+    let (s, made) = build(&line_edits(0, 0.0, 0.0, 20.0, 0.0));
+    let line = made[2][0].clone();
+    let end = made[1][0].clone();
+    let s = edited(&s, add_pattern(&s, &[entity_id(&s, &line)], row(20.0, 2)));
+    let image = s
+        .entities()
+        .find(|(_, e)| e.instance.is_some() && matches!(e.geometry, EntityGeometry::Line(_)))
+        .expect("the image")
+        .1
+        .name
+        .clone();
+    let (s, names) = with_offset(&s, 3.0, &[&line, &image]).expect("offset");
+    let (s, _) = s
+        .split(&line, SplitPlace::Nearest(Vec3::new(8.0, 0.0, 0.0)))
+        .expect("the seed is split, and its image with it");
+    assert_eq!(yielded(&s, &names[0]).len(), 4);
+    let dragged = s.drag(&end, Vec3::new(20.0, 4.0, 0.0)).expect("free to go");
+    assert_eq!(yielded(&dragged, &names[0]).len(), 4);
 }

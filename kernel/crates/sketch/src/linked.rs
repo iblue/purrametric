@@ -21,7 +21,7 @@ use crate::derivation::{Derivation, Derived, DerivedKey};
 use crate::error::SketchError;
 use crate::id::{DerivationId, SketchPointId};
 use crate::sketch::Sketch;
-use crate::taken::{is_named_after, place};
+use crate::taken::{is_named_after, place, unrelated};
 use crate::tracking::Place;
 
 /// A derivation by its name with the sources it follows: what [`Sketch::held_where`] takes out of a sketch and
@@ -111,7 +111,8 @@ impl Sketch {
         self.brought_up_to_date(self, &yields, relate)
     }
 
-    /// Whether what the derivation `id` has in this sketch is what it yields now, everything of it at its place. A
+    /// Whether what the derivation `id` has in this sketch is what it yields now but for what the user took over
+    /// ([`crate::released`]), everything of it at its place. A
     /// derivation that is brought up to date only when asked for may lag behind its sources; what an operation takes
     /// of them then is not what the sketch has.
     ///
@@ -124,6 +125,7 @@ impl Sketch {
     /// # Cost
     /// O(points + entities) of the sketch and O(yielded objects · objects of the derivation).
     pub fn is_in_place(&self, id: DerivationId, derived: &Derived) -> bool {
+        let derived = &*self.still_yielded(id, derived, &unrelated).0;
         let points: Vec<(&Name, Place)> = self
             .derived_points(id)
             .into_iter()

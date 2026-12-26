@@ -983,8 +983,8 @@ impl Sketch {
     /// Sets the derivations a point belongs to.
     ///
     /// # Preconditions
-    /// The point and the derivations exist; at least one derivation, as a point of a derivation never becomes one of
-    /// the user.
+    /// The point and the derivations exist; at least one derivation: a point that is of none any more is one of the
+    /// user ([`Sketch::free_taken_point`]).
     pub(crate) fn set_point_derivations(&mut self, id: SketchPointId, derivations: Vec<DerivationId>) {
         assert!(!derivations.is_empty(), "a derived point belongs to a derivation");
         self.points.get_mut(id).derivations = derivations;
@@ -1001,6 +1001,41 @@ impl Sketch {
         entity.construction = construction;
     }
 
+    /// Makes a point of derivations one of the user where it is, with all that uses it and repeats it. It keeps its ID,
+    /// so that an edit goes on with it, and gets the name of a new point, as a derivation may yield another one under
+    /// the name it had.
+    ///
+    /// # Preconditions
+    /// The point exists and belongs to a derivation.
+    ///
+    /// # Cost
+    /// That of [`Sketch::rename`] for one point.
+    pub(crate) fn free_taken_point(&mut self, id: SketchPointId) {
+        let name = self.new_entity_name(Token::SketchPoint);
+        let point = self.points.get_mut(id);
+        assert!(point.is_taken(), "only a point of a derivation is let go of it");
+        point.derivations = Vec::new();
+        self.rename(vec![(SketchObject::Point(id), name)]);
+    }
+
+    /// Makes an entity of derivations one of the user as it is, with its ID, named as a piece of what it was
+    /// ([`Sketch::piece_name`]), so that references find it.
+    ///
+    /// # Preconditions
+    /// The entity exists and belongs to a derivation. The caller gives a fixed curve another geometry, as the user has
+    /// none.
+    ///
+    /// # Cost
+    /// That of [`Sketch::rename`] for one entity.
+    pub(crate) fn free_taken_entity(&mut self, id: EntityId) {
+        let entity = self.entities.get_mut(id);
+        assert!(entity.is_taken(), "only an entity of a derivation is let go of it");
+        entity.derivations = Vec::new();
+        let had = entity.name.clone();
+        let name = self.piece_name(&had);
+        self.rename(vec![(SketchObject::Entity(id), name)]);
+    }
+
     /// Gives points and entities other names, all at once, so that one may take the name another gives up; the
     /// instances of patterns that repeat them are named after them again, and the analysis knows all of them by their
     /// new names.
@@ -1012,14 +1047,11 @@ impl Sketch {
     /// # Cost
     /// Two changes of the index per object; O(d log d) for the d determined objects of the analysis; with patterns
     /// O(points + entities) more ([`Sketch::names_of_instances`]).
-    pub(crate) fn rename(&mut self, mut names: Vec<(SketchObject, Name)>) {
+    pub(crate) fn rename(&mut self, names: Vec<(SketchObject, Name)>) {
         if names.is_empty() {
             return;
         }
-        names.extend(self.names_in_offsets(&names));
-        let of_instances = self.names_of_instances(&names);
-        names.extend(self.names_in_offsets(&of_instances));
-        names.extend(of_instances);
+        let names = self.with_dependent_names(names);
         let mut renamed: BTreeMap<Name, Name> = BTreeMap::new();
         for (object, name) in &names {
             let old = match *object {
@@ -1039,6 +1071,7 @@ impl Sketch {
             );
             self.index.set(name, object);
         }
+        self.rename_released(&renamed);
         self.analysis.rename(&renamed);
     }
 

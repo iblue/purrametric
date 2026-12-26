@@ -88,6 +88,9 @@ impl Sketch {
     /// [`SketchError::NotCubic`] for a spline by control points of another degree.
     pub(crate) fn convert_spline(&mut self, entity: EntityId) -> Result<Vec<Name>, SketchError> {
         let e = self.entity(entity).clone();
+        if !e.geometry.is_spline() {
+            return Err(SketchError::WrongEntityKind(e.name));
+        }
         let curve = self.spline_curve_of(&e, entity)?;
         let Curve::Nurbs(nurbs) = &curve.curve else {
             unreachable!("the curve of a spline is a NURBS curve")

@@ -372,7 +372,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.offsetEntities':
     'Die gewählten Kurven um einen Abstand seitlich versetzt als neue Kurven anlegen: Kurven der Skizze oder Flächen ' +
     'und Kanten des Modells. Nach außen bei einer geschlossenen Kette, nach links bei einer offenen; ein negativer ' +
-    'Abstand versetzt zur anderen Seite. Der Versatz folgt dem, woraus er entstanden ist.',
+    'Abstand versetzt zur anderen Seite. Eine Kurve davon folgt dem, woraus sie entstanden ist, bis sie getrimmt, ' +
+    'verlängert oder umgeformt wird.',
   'tip.silhouetteEntities':
     'Den Umriss der gewählten gekrümmten Flächen, entlang der Normalen der Skizze gesehen, in die Skizze übernehmen, ' +
     'z. B. die Seiten einer Welle zum Bemaßen.',
@@ -435,7 +436,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.insertSplinePoint':
     'Einem Spline an der geklickten Stelle einen Punkt hinzufügen: einen Durchgangspunkt oder einen Kontrollpunkt ' +
     'mehr. Der Spline behält seine Form.',
-  'tip.tool.extend': 'Eine Linie oder einen Bogen an einem Ende bis zu einer anderen Kurve verlängern.',
+  'tip.tool.extend': 'Eine Linie, einen Bogen oder einen Spline an einem Ende bis zu einer anderen Kurve verlängern.',
   'tip.tool.fillet': 'Eine Ecke zwischen Linien, Bögen oder Kegelschnitten mit einem tangentialen Bogen abrunden.',
   'tip.tool.chamfer': 'Eine Ecke zwischen zwei Linien gerade abschneiden. Die Abstände bleiben als Bemaßungen.',
   'tip.tool.bridge':
@@ -651,7 +652,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.convertSpline': 'Spline umwandeln',
   'tip.convertSpline':
     'Die gewählten Splines durch Punkte in kubische Splines über Kontrollpunkte umwandeln und kubische Splines über ' +
-    'Kontrollpunkte in Splines durch Punkte. Sie behalten ihre Form.',
+    'Kontrollpunkte in Splines durch Punkte. Sie behalten ihre Form. Eine Kurve eines Versatzes wird zu einem ' +
+    'eigenen Spline über Kontrollpunkte.',
   'sketch.grid': 'Raster zeigen',
   'sketch.polygonSides': 'Seiten',
   'sketch.splineDegree': 'Grad',
@@ -1560,7 +1562,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.chamfer':
     'Eine Ecke anklicken, an der zwei Linien zusammentreffen. Der erste Abstand liegt auf der Linie, die dem Zeiger näher ist. Die Ecke bleibt als Punkt auf beiden Linien.',
   'hint.tool.extend':
-    'Eine Linie oder einen Bogen nahe dem Ende anklicken, das verlängert werden soll, dann die Kurve, bis zu der es reichen soll.',
+    'Eine Linie, einen Bogen oder einen Spline nahe dem Ende anklicken, das verlängert werden soll, dann die Kurve, bis zu der es reichen soll.',
   'hint.tool.bridge':
     'Anklicken, wo die Brücke eine Kurve verlässt (am Ende oder unterwegs) und wo sie die andere trifft. Stetigkeit und Spannung unten; die Spannung bleibt als Bemaßung.',
   'hint.tool.mirror':

@@ -355,8 +355,8 @@ export const en = {
     'sketches cross the plane of the sketch into it.',
   'tip.offsetEntities':
     'Move the selected curves sideways by a distance as new curves: those of the sketch, or faces and edges of the ' +
-    'model. Outward of a closed chain, to the left of an open one; a negative distance moves the other way. The ' +
-    'offset follows what it is made of.',
+    'model. Outward of a closed chain, to the left of an open one; a negative distance moves the other way. A curve ' +
+    'of it follows what it is made of until you trim, extend or reshape it.',
   'tip.silhouetteEntities':
     'Take the outline of the selected curved faces, seen along the normal of the sketch, into it, e.g. the sides of ' +
     'a shaft to dimension to.',
@@ -418,7 +418,7 @@ export const en = {
   'tip.tool.split': 'Split a curve with two ends into two pieces.',
   'tip.tool.insertSplinePoint':
     'Add a point to a spline where it is clicked: a fit point, or one control point more. The spline keeps its shape.',
-  'tip.tool.extend': 'Extend a line or an arc at one end up to another curve.',
+  'tip.tool.extend': 'Extend a line, an arc or a spline at one end up to another curve.',
   'tip.tool.fillet': 'Round a corner between lines, arcs or conics with a tangent arc.',
   'tip.tool.chamfer': 'Cut a corner between two lines straight. The distances stay as dimensions.',
   'tip.tool.bridge':
@@ -630,7 +630,8 @@ export const en = {
   'command.convertSpline': 'Convert spline',
   'tip.convertSpline':
     'Turn the selected splines through points into cubic splines by control points, and cubic splines by control ' +
-    'points into splines through points. They keep their shape.',
+    'points into splines through points. They keep their shape. A curve of an offset becomes a spline by control ' +
+    'points of your own.',
   'sketch.grid': 'Show the grid',
   'sketch.polygonSides': 'Sides',
   'sketch.splineDegree': 'Degree',
@@ -1512,7 +1513,7 @@ export const en = {
     'The original corner stays as a point on both curves.',
   'hint.tool.chamfer':
     'Click a corner where two lines meet. The first distance lies on the line nearer to the pointer. The original corner stays as a point on both lines.',
-  'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
+  'hint.tool.extend': 'Click a line, an arc or a spline near the end to extend, then the curve to extend it to.',
   'hint.tool.bridge':
     'Click where the bridge leaves a curve, at its end or along it, then where it meets another. Continuity and tension are set below; the tension stays as a dimension.',
   'hint.tool.mirror':

@@ -177,3 +177,86 @@ fn an_offset_that_folds_and_one_of_the_sketch_and_the_model_are_refused() {
     let refused = ui.refused(RequestBody::EditSketch { ops: vec![both] });
     assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
 }
+
+#[test]
+fn a_line_of_the_offset_that_is_trimmed_stays_the_users_after_the_part_is_opened_again() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    opened_on(&mut ui, PlaneChoice::Base { plane: BasePlane::Top });
+    let mut ops = rectangle(20.0, 8.0);
+    let first = ops.len() as u32;
+    ops.extend([
+        SketchOp::AddPoint {
+            position: [10.0, -5.0, 0.0],
+        },
+        SketchOp::AddPoint {
+            position: [10.0, 30.0, 0.0],
+        },
+        SketchOp::AddEntity {
+            geometry: EntitySpec::Line {
+                start: created(first),
+                end: created(first + 1),
+            },
+            construction: false,
+        },
+    ]);
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+    let sides: Vec<NameId> = drawn.created[4..8].iter().map(|names| names[0]).collect();
+    let make = SketchOp::Derive {
+        kind: DerivationKindSpec::Offset { distance: -2.0 },
+        sources: sides,
+        construction: false,
+    };
+    let (made, _) = sketch(ui.send(RequestBody::EditSketch { ops: vec![make] }));
+    let trim = SketchOp::Trim {
+        entity: SketchRef::Name {
+            name: made.created[0][3],
+        },
+        pick: [15.0, 6.0, 0.0],
+    };
+    let (trimmed, _) = sketch(ui.send(RequestBody::EditSketch { ops: vec![trim] }));
+    let count = |view: &SketchView| {
+        let offset = view.derivations[0].name;
+        let of_it = view.entities.iter().filter(|e| e.derivation == Some(offset)).count();
+        (view.entities.len(), of_it)
+    };
+    assert_eq!(count(&trimmed), (9, 3));
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains("\"released\"") && content.contains("\"own\""));
+
+    let mut fresh = Ui::new();
+    let (opened, _) = part(fresh.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    let feature = opened.features[0].name;
+    let ReplyBody::PartFile { content: saved } = fresh.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert_eq!(saved, content);
+    let (opened, _) = sketch(fresh.send(RequestBody::OpenSketch { feature, quality: None }));
+    let further = SketchOp::SetDerivationKind {
+        derivation: SketchRef::Name {
+            name: opened.derivations[0].name,
+        },
+        kind: DerivationKindSpec::Offset { distance: -3.0 },
+    };
+    let (changed, _) = sketch(fresh.send(RequestBody::EditSketch { ops: vec![further] }));
+    assert_eq!(count(&changed), (9, 3), "nothing comes back");
+    let has = |x: f64, y: f64| {
+        let wanted = Vec3::new(x, y, 0.0);
+        let mut places = changed.points.iter().map(|p| Vec3::from(p.position));
+        places.any(|at| at.coincides(wanted, LINEAR_RESOLUTION))
+    };
+    assert!(
+        [(3.0, 3.0), (17.0, 3.0), (17.0, 5.0), (3.0, 5.0)]
+            .iter()
+            .all(|&(x, y)| has(x, y))
+    );
+}

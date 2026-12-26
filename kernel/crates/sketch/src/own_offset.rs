@@ -30,6 +30,10 @@
 //! **Edits of the entities.** Pieces of an entity that is split or trimmed take its place; a fillet or a chamfer
 //! between two entities of an offset joins it. An entity that goes leaves the offset, and with the last one the offset
 //! goes.
+//!
+//! **Edits of the offset.** An edit of a curve of the offset makes it one of the user ([`crate::released`]), as with an
+//! offset of objects outside. The corner it had with a neighbour that goes on following stays where the offset has it:
+//! at the distance from both entities, that of the neighbour and that of the curve taken over.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,6 +44,7 @@ use pm_geometry::{CurveEval, PointChange};
 use pm_naming::{Name, NameBody, Relation, Token};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Mat3, Vec3, compare_exact, compare_with_tolerance, equal_exact};
 
+use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::curve::placed_curve;
 use crate::curve_change::{CurveChange, LaidCurve};
 use crate::derivation::{Derivation, DerivationKind, Derived, DerivedKey, OffsetSides, OffsetSource};
@@ -47,6 +52,7 @@ use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{DerivationId, EntityId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
+use crate::solve::{Diagnosis, solve};
 use crate::taken::TakenName;
 
 /// A place on an entity from which an offset is measured; `K` names a point.
@@ -142,16 +148,35 @@ fn as_yielded(measured: f64, wanted: f64) -> f64 {
     }
 }
 
+/// Whether what is called `name` is `whole`, a piece cut off it, or made of a piece as `whole` is of the whole, e.g. its
+/// image in the same instance of a pattern.
+///
+/// # Cost
+/// O(nodes of the names).
+fn is_cut_off(name: &Name, whole: &Name) -> bool {
+    if name == whole {
+        return true;
+    }
+    match (name.body(), whole.body()) {
+        (NameBody::Linked { base, .. }, _) => is_cut_off(base, whole),
+        (
+            NameBody::Created { creator, role, sources },
+            NameBody::Created {
+                creator: of,
+                role: as_role,
+                sources: wholes,
+            },
+        ) => {
+            (creator, role, sources.len()) == (of, as_role, wholes.len())
+                && sources.iter().zip(wholes).all(|(name, whole)| is_cut_off(name, whole))
+        }
+        _ => false,
+    }
+}
+
 /// How the entity of today called `now` relates to the one a derivation knows as `had`, by the names alone: a piece is
 /// inside what it was cut off.
 fn relation_of_pieces(had: &Name, now: &Name) -> Relation {
-    let is_cut_off = |piece: &Name, whole: &Name| {
-        std::iter::successors(Some(piece), |name| match name.body() {
-            NameBody::Linked { base, .. } => Some(base),
-            _ => None,
-        })
-        .any(|name| name == whole)
-    };
     match (had == now, is_cut_off(now, had), is_cut_off(had, now)) {
         (true, _, _) => Relation::Same,
         (false, true, _) => Relation::Inside,
@@ -288,13 +313,15 @@ impl Sketch {
             own,
             construction,
             held: false,
+            released: Vec::new(),
         });
         let derived = self.yield_of_own(id)?;
         self.first_yield(id, &derived)
     }
 
     /// Changes the distance of an offset of entities of this sketch. What it still yields keeps its name, its ID and
-    /// the constraints on it.
+    /// the constraints on it. The entities stay where they are if the constraints allow it
+    /// ([`Sketch::with_offsets_moved_alone`]).
     ///
     /// # Preconditions
     /// `distance` is finite and not zero.
@@ -316,6 +343,67 @@ impl Sketch {
         let derived = self.yield_of_own(id)?;
         self.bring_up_to_date(&[(id, &derived)], &relation_of_pieces)?;
         Ok(())
+    }
+
+    /// This sketch with the offsets whose distance is another than in `before` moved, and with them what hangs on them,
+    /// while the entities they are of stay where they are; the sketch as it is where the constraints do not allow that,
+    /// and where no distance changed.
+    ///
+    /// A solve moves everything as little as possible, and would share a new distance out between what hangs on the
+    /// offset, e.g. a curve of it that the user took over, and the entities it is of. From the sketch this returns it
+    /// has nothing left to move.
+    ///
+    /// # Cost
+    /// O(derivations + points); with a changed distance, a solve and the copy of the sketch.
+    pub(crate) fn with_offsets_moved_alone(self, before: &Sketch) -> Sketch {
+        let was: BTreeMap<DerivationId, DerivationKind> = before.derivations().map(|(id, d)| (id, d.kind)).collect();
+        let is_changed = |id: DerivationId, d: &Derivation| was.get(&id).is_some_and(|kind| *kind != d.kind);
+        let changed = self.derivations().filter(|&(id, d)| is_changed(id, d));
+        let sources: BTreeSet<EntityId> = changed.flat_map(|(_, d)| d.own.iter().map(|s| s.entity)).collect();
+        if sources.is_empty() {
+            return self;
+        }
+        let mut held = self.clone();
+        let mut points = BTreeSet::new();
+        for source in sources {
+            let geometry = &self.entity(source).geometry;
+            points.extend(geometry.points());
+            if let EntityGeometry::Circle(circle) = geometry {
+                held.insert_constraint(Constraint::Value(ValueConstraint::Radius {
+                    circle: source,
+                    value: circle.radius,
+                }));
+            }
+        }
+        for point in points {
+            held.insert_constraint(Constraint::Geometric(GeometricConstraint::Fix { point }));
+        }
+        let Ok(solved) = solve(&held, before.into(), &[], Diagnosis::Worst) else {
+            return self;
+        };
+        let mut moved = self;
+        // Only what moved is written, the rest stays shared with the sketch before.
+        for (id, point) in solved.sketch.points() {
+            if !equal_exact(
+                &moved.point(id).position,
+                &point.position,
+                "a position against the copy taken before the solve: moved or not",
+            ) {
+                moved.set_position(id, point.position);
+            }
+        }
+        for (id, entity) in solved.sketch.entities() {
+            if let EntityGeometry::Circle(circle) = &entity.geometry
+                && !equal_exact(
+                    &moved.entity(id).geometry,
+                    &entity.geometry,
+                    "a circle against the copy taken before the solve: changed or not",
+                )
+            {
+                moved.set_radius(id, circle.radius);
+            }
+        }
+        moved
     }
 
     /// Gives the offset `id` of a content the entities it is of, all of which are in the sketch already.
@@ -395,7 +483,14 @@ impl Sketch {
         let (mut moved, mut is_other) = (false, false);
         for id in ids {
             let derived = self.yield_of_own(id)?;
-            if self.has_exactly(id, &derived) {
+            let (left, released) = self.still_yielded(id, &derived, &relation_of_pieces);
+            if left.entities.is_empty() {
+                self.remove_derivation(id);
+                (moved, is_other) = (true, true);
+                continue;
+            }
+            if self.has_exactly(id, &left) {
+                self.derivations_arena_mut().get_mut(id).released = released;
                 continue;
             }
             let (_, update) = self.bring_up_to_date(&[(id, &derived)], &relation_of_pieces)?;
@@ -411,7 +506,8 @@ impl Sketch {
         Ok(moved)
     }
 
-    /// Whether what the derivation `id` has is what it yields, to the last digit and under its names.
+    /// Whether what the derivation `id` has is `derived`, what is left of its yield, to the last digit and under its
+    /// names.
     ///
     /// # Cost
     /// O(points + entities) of the sketch, and a name per yielded object.
@@ -455,7 +551,7 @@ impl Sketch {
     }
 
     /// Takes the entity out of every offset, before it is removed: what an offset has of it alone goes with the
-    /// constraints on it, and an offset of nothing else goes.
+    /// constraints on it, and an offset of nothing else goes. A curve of its offset that the user took over stays.
     ///
     /// # Preconditions
     /// The entity exists.
@@ -477,9 +573,11 @@ impl Sketch {
                 self.remove_derivation(id);
                 continue;
             }
+            let is_of_it = |image: &Name| TakenName::of(image).is_some_and(|taken| taken.sources.contains(&name));
+            let released = &mut self.derivations_arena_mut().get_mut(id).released;
+            released.retain(|r| !is_of_it(&r.name));
             for image in self.derived_entities(id) {
-                let is_of_it = |taken: TakenName| taken.sources.contains(&name);
-                if TakenName::of(&self.entity(image).name).is_some_and(is_of_it) {
+                if is_of_it(&self.entity(image).name) {
                     self.remove_taken_entity(image);
                 }
             }
@@ -555,10 +653,59 @@ impl Sketch {
         points
             .chain(entities)
             .filter_map(|(object, name)| {
-                let after = name.substituted(&mut |part| now.get(part).map(|&name| name.clone()));
+                // One that is renamed itself still gets its name by what it is named after.
+                let after = name.substituted(&mut |part| match part == name {
+                    true => None,
+                    false => now.get(part).map(|&name| name.clone()),
+                });
                 (after != *name).then_some((object, after))
             })
             .collect()
+    }
+
+    /// `names` with the names that what is named after these objects gets with them: instances of patterns and what
+    /// offsets of entities of this sketch yield, also of each other.
+    ///
+    /// # Preconditions
+    /// Those of [`Sketch::rename`].
+    ///
+    /// # Cost
+    /// That of [`Sketch::names_of_instances`] and of [`Sketch::names_in_offsets`], once more than patterns and offsets
+    /// follow each other.
+    pub(crate) fn with_dependent_names(&self, names: Vec<(SketchObject, Name)>) -> Vec<(SketchObject, Name)> {
+        let given: BTreeSet<SketchObject> = names.iter().map(|(object, _)| *object).collect();
+        let mut all: BTreeMap<SketchObject, Name> = names.into_iter().collect();
+        loop {
+            let renamed: Vec<(SketchObject, Name)> = all.iter().map(|(object, name)| (*object, name.clone())).collect();
+            let mut dependent = self.names_of_instances(&renamed);
+            dependent.extend(self.names_in_offsets(&renamed));
+            dependent.retain(|(object, name)| !given.contains(object) && all.get(object) != Some(name));
+            if dependent.is_empty() {
+                return renamed;
+            }
+            all.extend(dependent);
+        }
+    }
+
+    /// Names what the user took over of offsets of entities of this sketch after `renamed`, the new name of every old
+    /// one: what an offset yielded is named after its entities. It stays named after the whole of one that has the name
+    /// of a piece now, as every piece of that was taken over.
+    ///
+    /// # Cost
+    /// A name per entity taken over of such an offset.
+    pub(crate) fn rename_released(&mut self, renamed: &BTreeMap<Name, Name>) {
+        let of_own = |(id, d): (DerivationId, &Derivation)| (!d.released.is_empty()).then_some(id);
+        let ids: Vec<DerivationId> = self.own_offsets().filter_map(of_own).collect();
+        for id in ids {
+            for released in &mut self.derivations_arena_mut().get_mut(id).released {
+                let had = released.name.clone();
+                // The entity that was taken over has another name now; the offset yields it under the old one still.
+                released.name = had.substituted(&mut |part| match part == &had {
+                    true => None,
+                    false => renamed.get(part).filter(|now| !is_cut_off(now, part)).cloned(),
+                });
+            }
+        }
     }
 
     /// What holds the points and radii of the offsets of entities of this sketch (see the module), the offsets
@@ -583,18 +730,15 @@ impl Sketch {
             let mut beside: BTreeMap<SketchPointId, Vec<(&OffsetSource<EntityId>, usize)>> = BTreeMap::new();
             for image in self.derived_entities(id) {
                 let geometry = &self.entity(image).geometry;
-                let taken = TakenName::of(&self.entity(image).name).expect("a derivation names what it yields");
                 if let Some(center) = geometry.center() {
                     conditions.extend(self.center_condition(*center));
                 }
                 if let EntityGeometry::Arc(_) = geometry {
                     conditions.push(OffsetCondition::Middle { arc: image });
                 }
-                let source = match &taken.sources[..] {
-                    [source] if taken.role == Token::Projected => sources.get(source),
-                    _ => None,
+                let Some(&source) = projected(&self.entity(image).name).and_then(|of| sources.get(&of)) else {
+                    continue;
                 };
-                let Some(&source) = source else { continue };
                 if let EntityGeometry::Circle(_) = geometry {
                     conditions.push(OffsetCondition::Radius {
                         circle: image,
@@ -605,6 +749,18 @@ impl Sketch {
                 if let Some((start, end)) = geometry.ends() {
                     beside.entry(start).or_default().push((source, 0));
                     beside.entry(end).or_default().push((source, 1));
+                }
+            }
+            // A corner with a curve the user took over is where the two parallels cross, as before.
+            for released in &derivation.released {
+                let Some(&source) = projected(&released.name).and_then(|of| sources.get(&of)) else {
+                    continue;
+                };
+                for (end, at) in [released.place[0], released.place[2]].into_iter().enumerate() {
+                    let is_there = |p: &SketchPointId| self.point(*p).position.coincides(at, LINEAR_RESOLUTION);
+                    for (_, there) in beside.iter_mut().filter(|(p, _)| is_there(p)) {
+                        there.push((source, end));
+                    }
                 }
             }
             for (point, sources) in beside {
@@ -706,6 +862,15 @@ impl Sketch {
             foot,
             across: as_yielded((at(point) - there.place).dot(normal), wanted),
         })
+    }
+}
+
+/// The name of the one entity whose parallel is called `name`; none for what lies between two, the arc of a corner.
+fn projected(name: &Name) -> Option<Name> {
+    let taken = TakenName::of(name)?;
+    match &taken.sources[..] {
+        [source] if taken.role == Token::Projected => Some(source.clone()),
+        _ => None,
     }
 }
 

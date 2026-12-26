@@ -13,6 +13,7 @@ import {
   clickAt,
   constraintTypes,
   drawnKinds,
+  enter,
   expectAt,
   lines,
   measureView,
@@ -85,6 +86,42 @@ test('a line is extended at the clicked end to the clicked curve, with a preview
   expectAt(extended?.[0], [-30, 10]);
   expectAt(extended?.[1], [35, 10]);
   expect(await constraintTypes(page)).toEqual(['pointOnCurve']);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('a spline is extended at the clicked end to the clicked line, and what it was stays', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await addLine(page, [45, -40], [45, 40]);
+  // A spline over three fit points with natural ends, from which it goes straight on.
+  await choose(page, 'tool.spline');
+  await clickAt(page, toPage, [-30, 0]);
+  await clickAt(page, toPage, [0, 20]);
+  await clickAt(page, toPage, [30, 0]);
+  await page.keyboard.press('Enter');
+  const spline = async () => {
+    const { entities, points } = await openSketchView(page);
+    const curve = entities.find(({ geometry }) => geometry.type === 'interpolatingSpline')?.geometry;
+    const at = new Map(points.map((point) => [point.name, point.position]));
+    return curve?.type === 'interpolatingSpline' ? curve.points.map((point) => at.get(point)) : [];
+  };
+  await expect.poll(async () => (await spline()).length).toBe(3);
+  const drawn = await spline();
+  const relations = await constraintTypes(page);
+  await choose(page, 'tool.extend');
+  await clickAt(page, toPage, [28, 2]);
+  // Over the line the kernel previews the extension, and it stays while the pointer rests there.
+  const { x, y } = toPage([45, -10]);
+  await page.mouse.move(x, y, { steps: 3 });
+  await expect.poll(async () => (await spline()).length).toBe(4);
+  await page.mouse.move(x, y + 2, { steps: 2 });
+  await expect.poll(async () => (await spline()).length).toBe(4);
+  await clickAt(page, toPage, [45, -10]);
+  const fit = await spline();
+  expect(fit).toHaveLength(4);
+  expect(fit.slice(0, 3)).toEqual(drawn);
+  expect(fit[3]?.[0]).toBeCloseTo(45, 6);
+  expect(await constraintTypes(page)).toEqual([...relations, 'pointOnCurve']);
   expect((await snapshot(page)).notices).toEqual([]);
 });
 
@@ -581,6 +618,39 @@ test('the end of a line is put in the middle of a spline of an earlier sketch, w
   expect(gap).toBeLessThan(ON_SHOWN_CURVE);
   expect(whole).toBeGreaterThan(60);
   expect(Math.abs(2 * before - whole)).toBeLessThan(ON_SHOWN_CURVE);
+});
+
+test('the offset of a spline of an earlier sketch follows it until it is extended, and is a spline then', async ({
+  page,
+  kernel,
+}) => {
+  const { spline, toPage } = await sketchOverSpline(page, appUrl(kernel));
+  // Below the start of the spline, which comes up from there.
+  await addLine(page, [-60, -5], [10, -5]);
+  await choose(page, 'tool.select');
+  await addObjectToSelection(page, spline);
+  await choose(page, 'offsetEntities');
+  await enter(page, 'Distance (mm)', 3);
+  await page.locator('.pm-ok').click();
+  await expect.poll(() => drawnKinds(page)).toEqual(['line', 'fixedCurve']);
+  const following = () =>
+    page.evaluate(() => window.purrametric?.store.getState().sketch?.derivations.map(({ kind }) => kind.type));
+  expect(await following()).toEqual(['offset']);
+  const parallel = (await openSketchView(page)).entities.find(({ geometry }) => geometry.type === 'fixedCurve');
+  if (!parallel) {
+    throw new Error('the offset has a curve');
+  }
+  await choose(page, 'tool.extend');
+  await clickAt(page, toPage, await alongShown(page, parallel.name, 0.2));
+  await clickAt(page, toPage, [-15, -5]);
+  await expect.poll(following).toEqual([]);
+  expect(await failedRequests(page)).toEqual([]);
+  expect((await snapshot(page)).notices).toEqual([]);
+  // The spline of the user ends on the line, and its shape is theirs to change.
+  const { entities, points } = await openSketchView(page);
+  const own = entities.find(({ geometry }) => geometry.type === 'controlPointSpline')?.geometry;
+  const start = own?.type === 'controlPointSpline' ? own.points[0] : undefined;
+  expect(points.find(({ name }) => name === start)?.position[1]).toBeCloseTo(-5, 6);
 });
 
 test('a spline whose end is put on a spline of an earlier sketch is made tangent to it there', async ({

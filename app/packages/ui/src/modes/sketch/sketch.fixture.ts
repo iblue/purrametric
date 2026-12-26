@@ -110,6 +110,41 @@ export const TEST_SKETCH: Revived<SketchView> = {
   surface: null,
 };
 
+/** The freeform curve of `withFreeformOf`. */
+export const PARALLEL = 900;
+
+/**
+ * The test sketch with a freeform curve `PARALLEL` from point 3 to point 5 of a derivation 90 of the kind `type` from
+ * the elliptical edge of the model; line 4, which joins the same points, belongs to it as well.
+ */
+export function withFreeformOf(type: 'offset' | 'convert'): Revived<SketchView> {
+  const derivation = 90;
+  const kind = type === 'offset' ? ({ type, distance: 2 } as const) : ({ type } as const);
+  const others = TEST_SKETCH.entities.filter((entity) => entity.name !== 4);
+  const line = TEST_SKETCH.entities.find((entity) => entity.name === 4);
+  if (!line) {
+    throw new Error('the test sketch has line 4');
+  }
+  return {
+    ...TEST_SKETCH,
+    entities: [
+      ...others,
+      { ...line, derivation },
+      {
+        name: PARALLEL,
+        geometry: { type: 'fixedCurve', ends: [3, 5] },
+        construction: false,
+        defined: true,
+        polylines: [new Float32Array([0, 5, 0, 5, 7, 0, 10, 5, 0])],
+        derivation,
+        copy: null,
+        instance: null,
+      },
+    ],
+    derivations: [{ name: derivation, kind, sources: [204], construction: false, held: false, link: null }],
+  };
+}
+
 /** The distance ratio of `RATIO_SKETCH`. */
 export const RATIO = 15;
 

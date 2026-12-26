@@ -81,8 +81,11 @@ pub enum SketchOp {
         /// The point that goes.
         remove: SketchRef,
     },
-    /// Split a curve with two ends into two pieces. Creates the pieces in the order along it, then its new points, the
-    /// one between the pieces first if it is new, then its new constraints.
+    /// Split a curve with two ends into two pieces. A curve of an offset is made one of the user first, by this and by
+    /// every other edit of its extent or its shape: the parallel of a freeform curve becomes a spline by control
+    /// points, whose points and legs are not among what the edit reports, but for `ConvertSpline`. Creates the pieces
+    /// in the order along it, then its new points, the one between the pieces first if it is new, then its new
+    /// constraints.
     Split {
         /// The entity.
         entity: SketchRef,
@@ -96,13 +99,14 @@ pub enum SketchOp {
         /// Where the user clicked, in the sketch's coordinates.
         pick: [f64; 3],
     },
-    /// Extend a line or an arc at one end up to `target`. Creates the constraint that keeps the end on the target, if the
-    /// target takes one; then, for an arc whose middle is held or used by something else, a new middle and, if the old
-    /// one stays, the constraint that holds it on the circle.
+    /// Extend a line, an arc or an open spline at one end up to `target`. A spline keeps its shape and its old end and
+    /// goes on to a new one: creates its new points and the legs of its new handles. Then creates the constraint that
+    /// keeps the end on the target, if the target takes one; then, for an arc whose middle is held or used by something
+    /// else, a new middle and, if the old one stays, the constraint that holds it on the circle.
     Extend {
         /// The entity.
         entity: SketchRef,
-        /// The end point of the entity that moves.
+        /// The end point of the entity to go on from; that of a line or an arc moves.
         end: SketchRef,
         /// The entity it extends to.
         target: SketchRef,
@@ -214,7 +218,8 @@ pub enum SketchOp {
         entity: SketchRef,
     },
     /// Make a spline through points one by control points of the same curve, or a cubic one by control points whose
-    /// inner knots are simple one through points. Creates its new points, then its new legs.
+    /// inner knots are simple one through points; the parallel of a freeform curve in an offset one by control points
+    /// of the user. Creates its new points, then its new legs.
     ConvertSpline {
         /// The spline.
         entity: SketchRef,
