@@ -11,6 +11,7 @@ use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Motion2, Vec2, Vec3,
 
 use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
+use crate::count_tests::recounted;
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{
     ArcEntity, ConicEntity, ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity,
@@ -3361,6 +3362,60 @@ fn a_seed_is_trimmed_at_an_instance_of_an_instance() {
     assert!(end.coincides(Vec3::new(30.0, 15.0, 0.0), SOLVED), "{end:?}");
     assert_eq!(after.patterns().count(), 2);
     assert_eq!(instances(&after).len(), instances(&s).len());
+}
+
+#[test]
+fn a_corner_on_a_seed_is_let_go_with_the_instance_that_made_it_one() {
+    // Three seeds repeated to the right: a level line, an upright one that starts on it, and one that leans through
+    // the same point. The start of the fourth upright line is held on the level seed and on the fourth leaning one, and
+    // a line of the user starts there.
+    let mut s = empty();
+    let places = [
+        (0.0, 0.0),
+        (60.0, 0.0),
+        (5.0, 0.0),
+        (5.0, 8.0),
+        (0.0, -5.0),
+        (10.0, 5.0),
+        (35.0, -20.0),
+    ];
+    let [a, b, c, d, e, f, below] = places.map(|(x, y)| point(&mut s, x, y));
+    let [level, upright, leaning] = [(a, b), (c, d), (e, f)].map(|(from, to)| line(&mut s, from, to));
+    let (s, id) = repeated(&s, &[level, upright, leaning], row(10.0, 4));
+    let [last, across] = [upright, leaning].map(|seed| instance(&s, seed, (4, 1)).expect("an instance"));
+    let corner = named(&s.point(s.entity(last).geometry.line().start).name);
+    let on = |curve: EntityId| SketchEdit::AddConstraint {
+        constraint: Constraint::Geometric(G::PointOnCurve {
+            point: corner.clone(),
+            curve: named(&s.entity(curve).name),
+        }),
+    };
+    let from_it = SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: corner.clone(),
+            end: named(&s.point(below).name),
+        }),
+        construction: false,
+    };
+    let (s, made) = s
+        .edit(&[on(level), on(across), from_it])
+        .expect("everything lies there");
+    // The number follows a variable that changes.
+    let fewer = recounted(&s, &s.pattern(id).name, (2, 1)).expect("it solves");
+    let of_user = fewer.entity_id(&made[2][0]).expect("the line of the user stays");
+    let start = fewer.entity(of_user).geometry.line().start;
+    assert!(fewer.point(start).position.coincides(Vec3::new(35.0, 0.0, 0.0), SOLVED));
+    assert!(
+        fewer.point(start).instance.is_none(),
+        "there is no fourth instance any more"
+    );
+    let of_pattern = fewer
+        .points()
+        .filter_map(|(_, p)| p.instance)
+        .filter(|i| i.pattern == id);
+    assert!(of_pattern.map(|i| i.steps.index()).all(|index| index == (2, 1)));
+    let read = Sketch::from_content(fewer.name().clone(), *fewer.frame(), fewer.content());
+    assert_eq!(read.map(|read| read.content()), Ok(fewer.content()));
 }
 
 #[test]

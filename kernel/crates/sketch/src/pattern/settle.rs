@@ -226,8 +226,20 @@ impl Sketch {
     ///
     /// # Cost
     /// O(points + entities) per pattern and O(log) per point of an instance; O(constraints) per seed more where
-    /// something goes. Nothing in a sketch without patterns.
+    /// something goes. Once more after every pass that changed something. Nothing in a sketch without patterns.
     pub(crate) fn settle_patterns(&mut self) -> Result<bool, SketchError> {
+        // What goes in one pass can have kept what goes in the next: with the curve of an instance goes the relation
+        // that made a point a sharp corner of a seed. The first pass makes what is missing, every other one that
+        // changes something only takes away, so they come to an end.
+        let mut changed = false;
+        while self.settle_patterns_once()? {
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    /// One pass of [`Sketch::settle_patterns`] over all patterns, with what that returns and refuses.
+    fn settle_patterns_once(&mut self) -> Result<bool, SketchError> {
         // One that lost what it follows from goes before any other is settled: what is freed there takes its images in
         // every pattern that is left along.
         let fallen: Vec<PatternId> = self
