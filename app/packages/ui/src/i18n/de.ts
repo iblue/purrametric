@@ -1371,7 +1371,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'offsetSurface.section': 'Offset-Fläche',
   'offsetSurface.faces': 'Zu versetzende Flächen',
   'offsetSurface.facesHint':
-    'Flächen von Flächenkörpern oder Volumenkörpern wählen. Ihr Offset ist ein neuer Flächenkörper.',
+    'Flächen von Flächenkörpern oder Volumenkörpern wählen. Ihr Offset ist ein neuer Flächenkörper, beim Abstand 0 eine Kopie von ihnen.',
   'offsetSurface.distance': 'Abstand',
   'trimSurface.section': 'Fläche trimmen',
   'trimSurface.targets': 'Zu trimmende Flächen',
