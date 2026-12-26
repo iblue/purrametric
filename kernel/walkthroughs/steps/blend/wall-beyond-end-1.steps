@@ -33,4 +33,33 @@ blend.B2 | piece 0 side 0 on FaceId(31): [Entering, Leaving]; piece 0 side 1 on 
 procedural.first | start Section(4.764412443612639, [Vec2 { x: -1.5187728635669473, y: 9.0 }, Vec2 { x: 0.4679999999999958, y: -8.9878237632922 }]), radius 1
 procedural.first | start Section(4.764412443612639, [Vec2 { x: -1.5187728635669473, y: 9.0 }, Vec2 { x: 0.4679999999999958, y: -8.9878237632922 }]), radius 1
 procedural.first | start Section(-1.7365760671685888, [Vec2 { x: -2.3259415053225885, y: 9.0 }, Vec2 { x: -6.168549517448875, y: -6.553548416793624 }]), radius 1
+procedural.first | start Section(7.801958170746533, [Vec2 { x: 1.5187728635669469, y: 9.0 }, Vec2 { x: 0.46800000000000025, y: 8.9878237632922 }]), radius 1
+procedural.first | start Section(7.801958170746533, [Vec2 { x: 1.5187728635669469, y: 9.0 }, Vec2 { x: 0.46800000000000025, y: 8.9878237632922 }]), radius 1
+procedural.first | start Section(14.30294668152776, [Vec2 { x: 2.3259415053225876, y: 9.0 }, Vec2 { x: -6.168549517448871, y: 6.553548416793628 }]), radius 1
+blend.B6 | 3 pieces, 8 curves, 6 corners, supports [FaceId(30), FaceId(31)]
+blend.C1 | 6 corners became vertices, 2 edges of the body split at them, 8 curves became edges
+ssi.no-closed-form | torus R=8.999999999999998 r=1 x cylinder r=10: no closed form applies to this position
+ssi.region | a = torus R=8.999999999999998 r=1, b = cylinder r=10, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 4.764412443612639, y: -0.0031415926535898198 }, max: Vec2 { x: 7.801958170746533, y: 1.5739379194484866 } }
+ssi.clean | 2 start points, 2 after merging those within the tolerance
+num.newton | 2 unknowns, target 1.04e-9
+0: |r| = 0.000e0
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.1039
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.skip | start at [0.5199999999999954, -9.986470848102446, 9.0] its guide takes no step from its seed either way
+num.newton | 2 unknowns, target 1.04e-9
+0: |r| = 1.776e-15
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.1039
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.skip | start at [0.5200000000000004, 9.986470848102446, 9.0] its guide takes no step from its seed either way
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points [Touching, Touching]
+blend.C2 | 0 cuts: ; 8 points
+blend.C3 | 8 points in 6 groups
+blend.C4 | 2 strips: [FaceId(30), FaceId(36)]
+blend.C5 | rerouted {}, lost {FaceId(30), FaceId(36)}
+blend.C6 | 3 regions, 3 kept
+blend.C7 | 3 new faces
+blend.D | check_topology: 0 errors
 blend.failed | WallBeyondEnd(VertexId(35), FaceId(7))
