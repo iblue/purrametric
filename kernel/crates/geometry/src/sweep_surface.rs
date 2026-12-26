@@ -2642,8 +2642,11 @@ impl SweepMotion {
         let p1 = d.at(1);
         let tangent = p1.normalized().expect("the spine of a sweep has a tangent everywhere");
         let (normal, b) = self.axes(v, tangent);
-        let s = d.arc_length(self.spine_length(v), order);
-        let rate = self.rate();
+        // Without a twist nothing goes with the length, which costs an integral along the spine.
+        let (s, rate) = match self.untwisted() {
+            true => ([0.0; MAX_DERIVATIVE_ORDER + 1], 0.0),
+            false => (d.arc_length(self.spine_length(v), order), self.rate()),
+        };
         let (sin, cos) = sin_cos(rate * s[0] + self.minimizing_turn(v));
         let c1 = normal * cos + b * sin;
         let c2 = normal * -sin + b * cos;
@@ -2826,6 +2829,9 @@ impl SweepMotion {
 
     /// The range of the twist θ over [v0, v1], rate · s, without the turn ψ of a rotation-minimizing frame.
     fn rate_range(&self, v0: f64, v1: f64) -> Range {
+        if self.untwisted() {
+            return Range::point(0.0);
+        }
         let rate = self.rate();
         Range::spanning(rate * self.spine_length(v0), rate * self.spine_length(v1))
     }

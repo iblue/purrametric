@@ -1195,7 +1195,7 @@ impl Curve {
     /// [`SolveError::NotConverged`] if a length does not converge ([`CurveEval::length`]).
     ///
     /// # Cost
-    /// O(1) on a line and a circle; otherwise one length per step of the root search, a few dozen at most.
+    /// O(1) on a line and a circle; otherwise the length over the range and what [`Curve::at_length`] costs.
     ///
     /// # Examples
     /// ```
@@ -1364,7 +1364,8 @@ impl Curve {
     /// [`SolveError::NotConverged`] if a length does not converge ([`CurveEval::length`]).
     ///
     /// # Cost
-    /// O(1) on a line and a circle; otherwise one length per step of the root search, a few dozen at most.
+    /// O(1) on a line and a circle; otherwise the length up to the end of the span that holds the place, and one within
+    /// it per step of the root search, a few dozen at most.
     ///
     /// # Examples
     /// ```
@@ -1389,24 +1390,41 @@ impl Curve {
         }
     }
 
-    /// [`Curve::at_length`] by the search for the root, on every type.
+    /// [`Curve::at_length`] by the search for the root, on every type: within the span of the curve that holds it, found
+    /// by the lengths of the spans before it.
     ///
     /// # Errors
     /// As for [`Curve::at_length`].
     fn at_length_searched(&self, t0: f64, t1: f64, length: f64, target: f64) -> Result<f64, SolveError> {
-        let mut failed = None;
-        let f = |t: f64| match self.arc_length_from(t0, t, 1) {
-            Ok([s, speed, ..]) => (s - length, speed),
-            Err(error) => {
-                failed = Some(error);
-                (f64::NAN, f64::NAN)
+        let mut left = length;
+        for span in self.spans(t0, t1).windows(2) {
+            let (lo, hi) = (span[0], span[1]);
+            let over = self.length(lo, hi)?;
+            let is_beyond = compare_exact(
+                left,
+                over,
+                "a length against that of a span: at its end both ways give the same place",
+            ) != Ordering::Less;
+            if is_beyond {
+                left -= over;
+                continue;
             }
-        };
-        let root = Roots::find_in(f, t0, t1, target);
-        match failed {
-            Some(error) => Err(error),
-            None => root,
+            let mut failed = None;
+            let f = |t: f64| match self.arc_length_from(lo, t, 1) {
+                Ok([s, speed, ..]) => (s - left, speed),
+                Err(error) => {
+                    failed = Some(error);
+                    (f64::NAN, f64::NAN)
+                }
+            };
+            let root = Roots::find_in(f, lo, hi, target);
+            return match failed {
+                Some(error) => Err(error),
+                None => root,
+            };
         }
+        // The whole length, or more by the rounding.
+        Ok(t1)
     }
 
     /// The fourth derivative C⁗(t), one order above [`MAX_DERIVATIVE_ORDER`]: for whoever differentiates a frame that
