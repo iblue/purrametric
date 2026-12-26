@@ -180,13 +180,15 @@ pub struct ExplodedView {
     pub steps: Vec<ExplodeStep>,
 }
 
-/// Where a value a part took in context came from: the feature of the part that holds it, the object of another
-/// occurrence it was taken from, and the occurrence of the part it was taken for.
+/// Where a value a part took in context came from: what of the part holds it, the object of another occurrence it was
+/// taken from, and the occurrence of the part it was taken for. A derivation of a sketch from several objects has a
+/// link per object, in their order, all taken for one occurrence.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InContextLink {
     /// The part definition.
     pub definition: DefinitionId,
-    /// The feature that holds the value: a fixed construction plane.
+    /// What holds the value: a fixed construction plane, a feature of the part, or a held derivation of a sketch of the
+    /// part, whose geometry it is.
     pub feature: Name,
     /// The object the value was taken from.
     pub source: OccurrenceReference,

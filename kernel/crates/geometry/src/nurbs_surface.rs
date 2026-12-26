@@ -309,7 +309,7 @@ pub struct NurbsSurface {
     points: Vec<Vec3>,
     weights: Vec<f64>,
     core: Domain,
-    /// Polynomial sides where the first two control rows each reduce to a point. The normal
+    /// Sides where the first two control rows each reduce to a point with one weight. The normal
     /// numerator has a second factor of the distance from that side, verified at construction.
     second_order_poles: [bool; 4],
     transitions: [[Option<f64>; 2]; 2],
@@ -558,17 +558,25 @@ impl NurbsSurface {
             poles[SurfaceSide::VMin.index()] = one_point(&points, (0..nu).map(|i| i * nv));
             poles[SurfaceSide::VMax.index()] = one_point(&points, (0..nu).map(|i| i * nv + nv - 1));
         }
-        // A constant inner row makes the transverse derivative constant along a collapsed side.
-        // With weights the quotient can still vary along that side.
+        // A constant inner row makes the transverse derivative constant along a collapsed side. With weights the
+        // quotient still varies along that side, unless those of both rows are constant as well.
         let mut second_order_poles = [false; 4];
-        if weights.is_empty() {
-            if u_knots.degree() >= 2 {
-                second_order_poles[0] = poles[0] && one_point(&points, nv..2 * nv);
-                second_order_poles[1] = poles[1] && one_point(&points, (nu - 2) * nv..(nu - 1) * nv);
+        let row = |i: usize| (0..nv).map(move |j| i * nv + j);
+        let column = |j: usize| (0..nu).map(move |i| i * nv + j);
+        if u_knots.degree() >= 2 {
+            for (side, [outer, inner]) in [(0, [0, 1]), (1, [nu - 1, nu - 2])] {
+                second_order_poles[side] = poles[side]
+                    && one_point(&points, row(inner))
+                    && one_weight(&weights, row(outer))
+                    && one_weight(&weights, row(inner));
             }
-            if v_knots.degree() >= 2 {
-                second_order_poles[2] = poles[2] && one_point(&points, (0..nu).map(|i| i * nv + 1));
-                second_order_poles[3] = poles[3] && one_point(&points, (0..nu).map(|i| i * nv + nv - 2));
+        }
+        if v_knots.degree() >= 2 {
+            for (side, [outer, inner]) in [(2, [0, 1]), (3, [nv - 1, nv - 2])] {
+                second_order_poles[side] = poles[side]
+                    && one_point(&points, column(inner))
+                    && one_weight(&weights, column(outer))
+                    && one_weight(&weights, column(inner));
             }
         }
         let transitions = [
@@ -2124,7 +2132,7 @@ impl NurbsSurface {
             if end == End::Max { a - e } else { e - b }
         };
         if bounded {
-            if let Some(s) = self.unproven(&patch, m, &start) {
+            if let Some(s) = self.unproven(&patch, m, ParameterAxis::ALL[across], &start) {
                 return s;
             }
         } else if !self.linear_positive(&patch, m, 1 - across, piece) {
@@ -2176,88 +2184,39 @@ impl NurbsSurface {
         steepest.map_or(f64::INFINITY, |steepest| l + lowest / steepest)
     }
 
-    /// The start in s of the first piece of `patch` whose normal is not proven against m, halving in both directions
-    /// down to [`REGULARITY_MAX_DEPTH`]; empty if all of it is proven. Pieces are visited in the order of their start
-    /// in s, and a piece that starts no earlier than the earliest unproven one found so far is not looked at: only the
-    /// line along which the extension begins to fold is halved to the bottom.
+    /// The start in s of the first piece of `patch` whose normal is not proven against m, halving down to
+    /// [`REGULARITY_MAX_DEPTH`] in the direction s runs in; empty if all of it is proven. Pieces are visited in the
+    /// order of their start in s, and a piece that starts no earlier than the earliest unproven one found so far is not
+    /// looked at: only the line along which the extension begins to fold is halved to the bottom.
+    ///
+    /// A piece is halved in the direction in which its normals change more against m ([`halved_direction`]). Along the
+    /// side only as far as the place of the fold depends on it: where the extension folds in one line of s all along
+    /// the side, as a surface of revolution does, there is one piece per halving and not twice as many.
     ///
     /// A coefficient counts as lying on a side of m only beyond [`ANGULAR_RESOLUTION`] times the size of the numerator
-    /// over the whole of `patch` ([`side_of`]), at every depth: the rounding of a coefficient of a part comes from
-    /// the points of `patch`, whose differences it forms, and does not shrink with the part, while the coefficients
-    /// do (by a quarter per halving, so that the resolution lies far below them down to the greatest depth).
+    /// over the whole of `patch` ([`side_of`]), at every depth: a part has the numerator of the whole, restricted to it
+    /// ([`NormalBuffer::cut`]), and with it the rounding of its coefficients.
     ///
-    /// `start` gives the start in s of a piece from its region in the parameter plane.
+    /// `across` is the direction s runs in, and `start` gives the start in s of a piece from its region in the
+    /// parameter plane.
     ///
     /// # Cost
-    /// The numerator of the normal of every piece looked at; a piece is cut from its parent only when it is looked at,
-    /// so the quarters that start no earlier than the earliest unproven piece are never cut. A patch where the whole of
-    /// it is proven costs no allocation; otherwise one list of the pieces, one per depth the search reaches.
-    fn unproven(&self, patch: &Patch, m: Vec3, start: &impl Fn(Box2) -> f64) -> Option<f64> {
+    /// The numerator of the normal over the patch, and a cut of it for every piece looked at: up to two per halving
+    /// where the fold runs along the side, and up to 2^[`REGULARITY_MAX_DEPTH`] times as many where it runs across it.
+    /// A piece is cut from its parent only when it is looked at.
+    fn unproven(&self, patch: &Patch, m: Vec3, across: ParameterAxis, start: &impl Fn(Box2) -> f64) -> Option<f64> {
         let normals = self.normals(patch);
-        let size = normals.size();
-        if normals.coefficients().all(|c| proves_positive(c, m, size)) {
-            return None;
+        let mut search = FoldSearch {
+            m,
+            size: normals.size(),
+            across,
+            start,
+            earliest: f64::INFINITY,
+        };
+        if !search.is_proven(&normals) {
+            search.look_into(&normals, patch.region, [0, 0]);
         }
-        let mut earliest = f64::INFINITY;
-        // The piece being looked at on each depth of halvings, `patch` on the first: the quarters of a piece are cut one
-        // after the other into the place of the next depth, each searched before the next is cut.
-        let mut pieces = vec![*patch];
-        self.search_unproven(&mut pieces, m, size, 0, start, &mut earliest);
-        earliest.is_finite().then_some(earliest)
-    }
-
-    /// The search of [`NurbsSurface::unproven`] below `pieces[depth]`, an unproven piece at the depth `depth` of
-    /// halvings that starts before `earliest`, lowering `earliest` to the start of every unproven piece at the greatest
-    /// depth it finds. The pieces below are cut into the places of `pieces` beyond `depth`, which it adds as it reaches
-    /// their depth.
-    fn search_unproven(
-        &self,
-        pieces: &mut Vec<Patch>,
-        m: Vec3,
-        size: f64,
-        depth: usize,
-        start: &impl Fn(Box2) -> f64,
-        earliest: &mut f64,
-    ) {
-        let region = pieces[depth].region;
-        if depth == REGULARITY_MAX_DEPTH {
-            *earliest = start(region);
-            return;
-        }
-        if pieces.len() == depth + 1 {
-            // A cut writes only the places in use: any patch serves as the place, and its own is at hand.
-            pieces.push(pieces[depth]);
-        }
-        let mut quarters = region.quarters();
-        quarters.sort_by(|&a, &b| {
-            compare_exact(
-                start(a),
-                start(b),
-                "starts in s of the quarters of one patch sorted exactly; a tie keeps the order of the quarters",
-            )
-        });
-        for quarter in quarters {
-            // The quarters come in the order of their starts, and `earliest` only falls: once one starts no earlier
-            // than it, so do all after it.
-            if compare_exact(
-                start(quarter),
-                *earliest,
-                "starts in s of pieces of one side: one no earlier than the earliest unproven adds nothing",
-            ) != Ordering::Less
-            {
-                break;
-            }
-            let (piece, below) = pieces.split_at_mut(depth + 1);
-            piece[depth].cut_into(quarter, &mut below[0]);
-            if self
-                .normals(&below[0])
-                .coefficients()
-                .all(|c| proves_positive(c, m, size))
-            {
-                continue;
-            }
-            self.search_unproven(pieces, m, size, depth + 1, start, earliest);
-        }
+        search.earliest.is_finite().then_some(search.earliest)
     }
 
     /// For a patch over the representative part of a ray of the other direction (`along` 0: the ray runs in u): the
@@ -2270,6 +2229,104 @@ impl NurbsSurface {
         linear_ends(&normals, along, end)
             .iter()
             .all(|&(near, far)| proves_positive(near, m, size) && falls_along(near, far, m, size).is_none())
+    }
+}
+
+/// The search for where the extension of a surface begins to fold ([`NurbsSurface::unproven`]).
+struct FoldSearch<'s, F: Fn(Box2) -> f64> {
+    /// The direction the normals are proven against.
+    m: Vec3,
+    /// The size of the numerator of the normal over the whole patch ([`NormalBuffer::size`]).
+    size: f64,
+    /// The direction of the parameter plane that s runs in.
+    across: ParameterAxis,
+    /// The start in s of a region of the parameter plane.
+    start: &'s F,
+    /// The start of the earliest piece found that is not proven at the greatest depth.
+    earliest: f64,
+}
+
+impl<F: Fn(Box2) -> f64> FoldSearch<'_, F> {
+    /// True if every normal of the piece with the numerator `normals` lies on the side of m.
+    fn is_proven(&self, normals: &NormalBuffer) -> bool {
+        normals.coefficients().all(|c| proves_positive(c, self.m, self.size))
+    }
+
+    /// Looks into a piece that is not proven and starts before the earliest unproven one, and lowers that to the start
+    /// of every unproven piece at the greatest depth it finds.
+    ///
+    /// # Parameters
+    /// - `normals`: the numerator of the normal over the piece.
+    /// - `region`: the piece in the parameter plane.
+    /// - `halvings`: how often it was halved in u and in v.
+    fn look_into(&mut self, normals: &NormalBuffer, region: Box2, halvings: [usize; 2]) {
+        let Some(direction) = halved_direction(normals, self.m, self.across, halvings) else {
+            self.earliest = (self.start)(region);
+            return;
+        };
+        let axis = direction.index();
+        let (lower, upper) = region.split(axis, region.center().component(axis));
+        let mut halves = [lower, upper];
+        halves.sort_by(|&a, &b| {
+            compare_exact(
+                (self.start)(a),
+                (self.start)(b),
+                "starts in s of the halves of one patch sorted exactly; a tie keeps the order of the halves",
+            )
+        });
+        let mut below = halvings;
+        below[axis] += 1;
+        for half in halves {
+            // The halves come in the order of their starts, and the earliest only falls: once one starts no earlier
+            // than it, so does the one after it.
+            if compare_exact(
+                (self.start)(half),
+                self.earliest,
+                "starts in s of pieces of one side: one no earlier than the earliest unproven adds nothing",
+            ) != Ordering::Less
+            {
+                break;
+            }
+            let part = normals.cut(region, half);
+            if !self.is_proven(&part) {
+                self.look_into(&part, half, below);
+            }
+        }
+    }
+}
+
+/// The direction in which a piece that is not proven is halved: the one in which its normals change more against `m`,
+/// so that a piece at the greatest depth is no longer along the side than what its normals change by over its width.
+///
+/// # Parameters
+/// - `normals`: the numerator of the normal over the piece.
+/// - `m`: the direction it is proven against.
+/// - `across`: the direction whose resolution counts, that in which the place of the fold is asked.
+/// - `halvings`: how often the piece was halved in u and in v.
+///
+/// # Returns
+/// None after [`REGULARITY_MAX_DEPTH`] halvings in the direction `across`: the piece is as narrow as the place of the
+/// fold is asked for. Along the side it is halved as often at most.
+fn halved_direction(
+    normals: &NormalBuffer,
+    m: Vec3,
+    across: ParameterAxis,
+    halvings: [usize; 2],
+) -> Option<ParameterAxis> {
+    let along = across.other();
+    if halvings[across.index()] == REGULARITY_MAX_DEPTH {
+        return None;
+    }
+    if halvings[along.index()] == REGULARITY_MAX_DEPTH {
+        return Some(across);
+    }
+    match compare_exact(
+        normals.change(m, along),
+        normals.change(m, across),
+        "changes of one numerator in its two directions: either halving is right, and a tie narrows the place",
+    ) {
+        Ordering::Greater => Some(along),
+        Ordering::Less | Ordering::Equal => Some(across),
     }
 }
 
@@ -2350,6 +2407,22 @@ fn one_point(points: &[Vec3], mut indices: impl Iterator<Item = usize>) -> bool 
             &points[i],
             &first,
             "control points as given: a side is a pole only where they are one point exactly",
+        )
+    })
+}
+
+/// True if the control points at `indices` have one weight, as those of a surface that is not rational (`weights`
+/// empty) do.
+fn one_weight(weights: &[f64], mut indices: impl Iterator<Item = usize>) -> bool {
+    if weights.is_empty() {
+        return true;
+    }
+    let first = weights[indices.next().expect("a row has control points")];
+    indices.all(|i| {
+        equal_exact(
+            &weights[i],
+            &first,
+            "weights as given: the derivative across a pole is constant along it only where they are one exactly",
         )
     })
 }
@@ -2991,10 +3064,84 @@ impl fmt::Display for NurbsSurface {
 
 #[cfg(test)]
 mod regularity_tests {
-    //! The control net bound against the proof over extracted patches.
+    //! The control net bound against the proof over extracted patches, and the search for the first normal against a
+    //! direction against the one that halves in both directions.
 
+    use pm_numerics::{Box2, Vec2, Vec3, sin};
+
+    use super::*;
     use crate::nurbs_surface_tests::{cap, quarter_cylinder, tube, wave};
-    use pm_numerics::{Box2, Vec2};
+
+    /// A bicubic graph over [0, 7]² that rises and falls by several times its width, with the weights given.
+    fn steep_wave(weights: Vec<f64>) -> NurbsSurface {
+        let knots = Arc::new(KnotVector::clamped_uniform(3, 5).expect("clamped knots"));
+        let count = knots.count();
+        let point = |k: usize| {
+            let (x, y) = ((k / count) as f64, (k % count) as f64);
+            Vec3::new(x, y, 4.0 * sin(1.1 * x + 0.4 * y) + 3.0 * sin(0.7 * y - 0.3 * x))
+        };
+        let points = (0..count * count).map(point).collect();
+        NurbsSurface::new(Arc::clone(&knots), knots, points, weights).expect("a graph is regular")
+    }
+
+    /// The start of the first part of `patch` whose normals are not proven against `m`, halved in both directions at
+    /// once to the bottom and each part with the numerator of its own points: the search without a choice of the
+    /// direction, whose number of parts doubles with every halving.
+    fn unproven_by_quarters(s: &NurbsSurface, patch: &Patch, m: Vec3, start: &impl Fn(Box2) -> f64) -> f64 {
+        let size = s.normals(patch).size();
+        let mut earliest = f64::INFINITY;
+        let mut open = vec![(*patch, 0)];
+        while let Some((part, depth)) = open.pop() {
+            let from = start(part.region);
+            if from >= earliest || s.normals(&part).coefficients().all(|c| proves_positive(c, m, size)) {
+                continue;
+            }
+            if depth == REGULARITY_MAX_DEPTH {
+                earliest = from;
+                continue;
+            }
+            let mut quarters = part.region.quarters();
+            quarters.sort_by(|&a, &b| start(b).total_cmp(&start(a)));
+            open.extend(quarters.map(|quarter| (part.subdivided(quarter), depth + 1)));
+        }
+        earliest
+    }
+
+    #[test]
+    fn the_first_normal_against_a_direction_is_found_where_halving_in_both_directions_finds_it() {
+        // Over a span of a wave, polynomial and rational, against the normal at the middle of the side the search
+        // starts from: where the surface turns by a right angle from there, on a line that runs askew.
+        for weights in [Vec::new(), (0..64).map(|k| 1.0 + 0.3 * f64::from(k % 5)).collect()] {
+            let s = steep_wave(weights);
+            let mut found = 0;
+            let spans = |knots: &KnotVector| knots.intervals().map(|(span, ..)| span).collect::<Vec<_>>();
+            for (su, sv) in spans(&s.u_knots)
+                .into_iter()
+                .flat_map(|u| spans(&s.v_knots).into_iter().map(move |v| (u, v)))
+            {
+                let patch = s.interval_patch(su, sv);
+                let region = patch.region;
+                let middle = region.center();
+                for across in ParameterAxis::ALL {
+                    let axis = across.index();
+                    let width = region.max.component(axis) - region.min.component(axis);
+                    let from = middle.with_component(axis, region.min.component(axis));
+                    let m = s.normal(from.x, from.y);
+                    let start = |part: Box2| part.min.component(axis) - region.min.component(axis);
+                    let is = s.unproven(&patch, m, across, &start).unwrap_or(f64::INFINITY);
+                    let by_quarters = unproven_by_quarters(&s, &patch, m, &start);
+                    // One part at the bottom more or less.
+                    let bottom = width / f64::from(1 << REGULARITY_MAX_DEPTH);
+                    assert!(
+                        is == by_quarters || (is - by_quarters).abs() < 1.5 * bottom,
+                        "({su}, {sv}) {across:?}: {is} against {by_quarters}, {bottom} apart"
+                    );
+                    found += usize::from(is.is_finite() && is > 0.0);
+                }
+            }
+            assert!(found > 5, "{found} spans turn that far");
+        }
+    }
 
     #[test]
     fn the_net_certifies_the_wave_and_leaves_poles_and_rational_patches_to_the_full_proof() {

@@ -102,7 +102,7 @@ impl Sketch {
                     closed: spline.is_closed(),
                     knots: Some(nurbs.knots().knots().to_vec()),
                 });
-                names.extend(self.reshape(entity, &e.geometry, new));
+                names.extend(self.reshape(entity, &e.geometry, new)?);
                 Ok(names)
             }
             EntityGeometry::ControlPointSpline(spline) => {
@@ -147,7 +147,9 @@ impl Sketch {
                     points: points[..at.len()].to_vec(),
                     nodes: Some(nodes),
                 });
-                names.extend(self.reshape(entity, &e.geometry, new));
+                let joints = self.smooth_joints_of(entity);
+                names.extend(self.reshape(entity, &e.geometry, new)?);
+                self.relate_by_legs(entity, &joints);
                 Ok(names)
             }
             _ => Err(SketchError::WrongEntityKind(e.name)),
@@ -176,31 +178,48 @@ impl Sketch {
         (points, names)
     }
 
-    /// Deletes the legs of the old form `old` of a spline on pairs of points that none of its new forms `new` has (the
-    /// spline itself with another form, or its pieces); nothing for an entity without legs.
-    pub(crate) fn retire_legs(&mut self, old: &EntityGeometry<SketchPointId>, new: &[EntityGeometry<SketchPointId>]) {
+    /// Deletes the legs of the old form `old` of the spline `entity` on pairs of points that none of its new forms `new`
+    /// has (the spline itself with another form, or its pieces), but for one that another curve has a leg on
+    /// ([`Sketch::delete_legs`]); nothing for an entity without legs.
+    pub(crate) fn retire_legs(
+        &mut self,
+        entity: EntityId,
+        old: &EntityGeometry<SketchPointId>,
+        new: &[EntityGeometry<SketchPointId>],
+    ) {
         let kept: Vec<[SketchPointId; 2]> = new.iter().flat_map(EntityGeometry::leg_pairs).collect();
         let gone: Vec<[SketchPointId; 2]> = old
             .leg_pairs()
             .into_iter()
             .filter(|&[a, b]| !kept.iter().any(|&k| k == [a, b] || k == [b, a]))
             .collect();
-        self.delete_legs(&gone);
+        self.delete_legs(entity, &gone);
     }
 
-    /// Gives the spline `entity` its new form `new` in place of `old`: the legs it lacks, then the old form retired.
-    /// Returns the names of the new legs.
-    fn reshape(
+    /// Gives the spline or conic `entity` its new form `new` in place of `old`, of the same curve or a part of it: the
+    /// legs at its ends go on ([`Sketch::carry_end_legs`]), it gets those it lacks, and the old form is retired, its
+    /// points with their relations as those a cut takes off a curve ([`Sketch::settle_cut_off`]). Returns the names of
+    /// the new legs and of the constraints that hold a point of the old form on the curve.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::settle_cut_off`].
+    pub(crate) fn reshape(
         &mut self,
         entity: EntityId,
         old: &EntityGeometry<SketchPointId>,
         new: EntityGeometry<SketchPointId>,
-    ) -> Vec<Name> {
+    ) -> Result<Vec<Name>, SketchError> {
+        let mut names = self.carry_end_legs(entity, &new);
         self.set_geometry(entity, new.clone());
-        let legs = self.add_legs(entity);
-        self.retire_legs(old, &[new]);
-        self.remove_unused(&old.points());
-        legs
+        names.extend(self.add_legs(entity));
+        let kept = new.points();
+        self.retire_legs(entity, old, &[new]);
+        let had = old.points();
+        let gone = had.iter().copied().filter(|&p| self.has_point(p) && !kept.contains(&p));
+        let gone: Vec<SketchPointId> = gone.collect();
+        names.extend(self.settle_cut_off(&gone, old, entity, None)?);
+        self.remove_unused(&had);
+        Ok(names)
     }
 
     /// The curve of the spline `e` with the ID `entity` where it was solved.
@@ -236,7 +255,7 @@ impl Sketch {
             closed: spline.closed,
             knots: Some(refined.knots().knots().to_vec()),
         });
-        names.extend(self.reshape(entity, &e.geometry, new));
+        names.extend(self.reshape(entity, &e.geometry, new)?);
         Ok(names)
     }
 
@@ -278,7 +297,7 @@ impl Sketch {
             nodes: Some(nodes),
         });
         let mut names = vec![name];
-        names.extend(self.reshape(entity, &e.geometry, new));
+        names.extend(self.reshape(entity, &e.geometry, new)?);
         Ok(names)
     }
 }

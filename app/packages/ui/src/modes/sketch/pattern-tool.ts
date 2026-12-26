@@ -1,7 +1,7 @@
-// The tools of the patterns of the sketch, linear and circular: while the page of a pattern is open, clicks pick what
-// its active field takes, and a click on the marker of an instance skips it or brings it back. What the page holds is
-// the kernel's preview all the time, wherever the pointer is; Enter makes it.
-import type { NameId, Revived, SketchView } from '@purrametric/protocol';
+// The tools of the patterns of the sketch, linear, circular and along a curve: while the page of a pattern is open,
+// clicks pick what its active field takes, and a click on the marker of an instance skips it or brings it back. What
+// the page holds is the kernel's preview all the time, wherever the pointer is; Enter makes it.
+import type { NameId, Revived, SketchPatternView, SketchView } from '@purrametric/protocol';
 import type { Op } from '@purrametric/store';
 
 import { toggledSkip } from '../../features/pattern-instances';
@@ -11,10 +11,13 @@ import {
   existingPattern,
   firstField,
   newPattern,
+  type PatternClick,
   type PatternDraft,
   patternField,
   type PatternKind,
   patternOps,
+  revisedPattern,
+  withoutClick,
 } from './pattern-draft';
 import { imageSources } from './picks';
 import type { SketchLookup } from './sketch-model';
@@ -32,11 +35,20 @@ import {
 const TOOLS = {
   linear: 'linearPattern',
   circular: 'circularPattern',
+  curve: 'curvePattern',
 } as const satisfies { readonly [K in PatternKind]: SketchToolId };
+
+/** The kind of a pattern as its page tells them apart, by the layout the sketch reports. */
+const KINDS = {
+  linear: 'linear',
+  circular: 'circular',
+  circularAboutLine: 'circular',
+  alongCurve: 'curve',
+} as const satisfies { readonly [K in SketchPatternView['layout']['type']]: PatternKind };
 
 /** Whether `tool` is one that holds a pattern (see `UiState.sketchPattern`). */
 export function isPatternTool(tool: SketchToolId): boolean {
-  return tool === TOOLS.linear || tool === TOOLS.circular;
+  return tool === TOOLS.linear || tool === TOOLS.circular || tool === TOOLS.curve;
 }
 
 /**
@@ -48,7 +60,7 @@ export function openingPattern(
   { patterns }: Pick<Revived<SketchView>, 'patterns'>,
 ): Pick<UiState, 'sketchTool' | 'editedPattern' | 'dimension'> | null {
   const view = patterns.find((pattern) => pattern.name === name);
-  return view ? { sketchTool: TOOLS[view.layout.type], editedPattern: name, dimension: null } : null;
+  return view ? { sketchTool: TOOLS[KINDS[view.layout.type]], editedPattern: name, dimension: null } : null;
 }
 
 /**
@@ -75,9 +87,17 @@ function left(draft: PatternDraft, { lookup }: ToolContext): readonly ToolEffect
   return [{ type: 'select', names: seedsThere(draft, lookup), toggle: false }, { type: 'exitTool' }];
 }
 
-/** The step of a tool that keeps nothing itself: what its page holds is the state of the page. */
-function still(effects: readonly ToolEffect[]): ToolStep<null> {
-  return { state: null, effects };
+/**
+ * The clicks whose picks the page holds, the last one last. The pattern itself is the state of the page, which changes
+ * it as well.
+ */
+type PatternClicks = readonly PatternClick[];
+
+const NO_CLICKS: PatternClicks = [];
+
+/** The step of the tool as it begins, before any click. */
+function opened(effects: readonly ToolEffect[]): ToolStep<PatternClicks> {
+  return { state: NO_CLICKS, effects };
 }
 
 /**
@@ -103,26 +123,27 @@ function ready(draft: PatternDraft | null): readonly Op[] | null {
  * is repeated, or with the pattern that exists it was chosen for, and then no field takes the clicks until the user
  * activates one. Enter, or OK on the page, makes the pattern as one step of the history; Escape, or Cancel, drops it.
  */
-export function patternTool(kind: PatternKind): SketchTool<null> {
+export function patternTool(kind: PatternKind): SketchTool<PatternClicks> {
   return {
     id: TOOLS[kind],
-    initial: () => null,
+    initial: () => NO_CLICKS,
     begin({ editedPattern, selection, lookup }) {
       const edited = lookup.sketch.patterns.find(({ name }) => name === editedPattern);
       if (editedPattern !== null && !edited) {
         // It went before the tool began, e.g. by an undo.
-        return still([{ type: 'exitTool' }]);
+        return opened([{ type: 'exitTool' }]);
       }
       const draft = edited
         ? existingPattern(edited, lookup)
         : newPattern(kind, imageSources(selection, lookup), lookup);
-      return still([
+      return opened([
         { type: 'select', names: [], toggle: false },
         { type: 'pattern', draft, field: edited ? null : firstField(draft) },
       ]);
     },
-    handle(_state, event, context) {
+    handle(clicks, event, context) {
       const draft = context.pattern;
+      const still = (effects: readonly ToolEffect[]): ToolStep<PatternClicks> => ({ state: clicks, effects });
       if (draft === null) {
         return still(event.type === 'escape' ? [{ type: 'exitTool' }] : []);
       }
@@ -139,7 +160,12 @@ export function patternTool(kind: PatternKind): SketchTool<null> {
         }
         case 'down': {
           const next = pressed(draft, event, context);
-          return still(next ? [{ type: 'pattern', draft: next, field: context.activeField }] : []);
+          return next
+            ? {
+                state: [...clicks, { before: draft, after: next }],
+                effects: [{ type: 'pattern', draft: next, field: context.activeField }],
+              }
+            : still([]);
         }
         case 'move':
         case 'up':
@@ -154,6 +180,19 @@ export function patternTool(kind: PatternKind): SketchTool<null> {
     preview: () => NO_PREVIEW,
     anchor: () => null,
     marksSnap: () => false,
+    back: (clicks) => (clicks.length > 0 ? clicks.slice(0, -1) : null),
+    undone(clicks, { pattern, activeField }) {
+      const click = clicks.at(-1);
+      return pattern && click ? [{ type: 'pattern', draft: withoutClick(pattern, click), field: activeField }] : [];
+    },
+    // The page reads a pattern that exists from the sketch again (see `revisedPattern`), without what was clicked.
+    revised: (clicks, lookup) =>
+      clicks.flatMap(({ before, after }) => {
+        const [was, became] = [before, after].map((draft) =>
+          draft.pattern === null ? revisedPattern(draft, lookup) : null,
+        );
+        return was && became ? [{ before: was, after: became }] : [];
+      }),
     prefers(_state, { pattern, activeField, lookup }) {
       const takes = pattern && patternField(pattern, activeField)?.takes;
       return takes ? (name) => takes(name, lookup) : null;

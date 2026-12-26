@@ -14,15 +14,16 @@
 //! own rows. A planar sketch has no z column, so its rows are those of the plane exactly.
 //!
 //! **Rows**, in this order: the implicit equations of the entities ascending by ID (an arc keeps start, mid and end
-//! equally far from its centre and mid equally far from start and end; an ellipse keeps its semi-axes perpendicular,
-//! an arc of one also its start, mid and end on the ellipse; a conic keeps its shoulder on the way from the middle of
-//! its chord to its apex; a spline has none; a copy on another turn of a Surface Sketch or an entity of an instance of
-//! a pattern has none, it follows its original), every copy of a point at its original moved by Rᵗᵘʳⁿ ascending by ID
-//! (a copy of a circle shares the radius of its original), every point of an instance that something holds at its
-//! original moved to the instance ascending by ID, the held points (the origin at (0, 0), then every point of a
-//! derivation where it lies, ascending by ID) and the radii of the circles of derivations, then the constraints
-//! ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the order they
-//! were added, so the newer of two contradicting constraints is the one reported.
+//! equally far from its centre and mid equally far from start and end, in space also its centre in the plane of the
+//! three, or as the step of a pattern about a line its centre on that and the three across it; an ellipse keeps its
+//! semi-axes perpendicular, an arc of one also its start, mid and end on the ellipse; a conic keeps its shoulder on the
+//! way from the middle of its chord to its apex; a spline has none; a copy on another turn of a Surface Sketch or an
+//! entity of an instance of a pattern has none, it follows its original), every copy of a point at its original moved
+//! by Rᵗᵘʳⁿ ascending by ID (a copy of a circle shares the radius of its original), every point of an instance that
+//! something holds at its original moved to the instance ascending by ID, the held points (the origin at (0, 0), then
+//! every point of a derivation where it lies, ascending by ID) and the radii of the circles of derivations, then the
+//! constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the
+//! order they were added, so the newer of two contradicting constraints is the one reported.
 //!
 //! **Lengths** that the dimensions hold (a distance, a length, a radius, their ratios and equalities) are measured in
 //! the metric of the sketch, through [`Lengths`]: on the Faces of a Surface Sketch their own, elsewhere the flat's own,
@@ -47,7 +48,8 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_numerics::{
-    LINEAR_RESOLUTION, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, larger_exact, part_bounds, smaller_exact,
+    CONSTRAINT_TARGET, LINEAR_RESOLUTION, Mat3, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, equal_exact,
+    larger_exact, part_bounds, smaller_exact,
 };
 
 use pm_geometric_algorithms::CurveFoot;
@@ -56,7 +58,7 @@ use pm_geometry::{Curve, CurveEval, PlaneMetric, unroll};
 
 use crate::before::Before;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
-use crate::entity::{EntityGeometry, FixedCurveEntity, RoundEntity};
+use crate::entity::{ArcEntity, Entity, EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::lengths::Lengths;
 use crate::pattern::InstanceMotion;
@@ -295,15 +297,18 @@ impl RoundColumns {
     }
 }
 
-/// The rows of a point held in the plane: its x and its y.
-const PLANAR_ROWS: usize = 2;
-
 /// The orders of a jet: the place itself and its first three derivatives, which G3 takes.
 const JET_ORDERS: usize = 4;
 
 /// The chords of equal steps of the parameter whose length stands for that of a fixed curve where it scales a row
 /// ([`Builder::scale_of`]): enough that an S and a loop are not cut short by more than a few percent.
 const SCALE_CHORDS: usize = 16;
+
+/// A bound of the rounding of a coordinate of a point, in units of its spacing ε = 2u, as the rows of a continuity take
+/// it ([`Builder::known_scale`]): the point as it is stored and as the cut or the refinement of its spline gave it, a few
+/// combinations of its neighbours at a rounding or two each, and its product and sum in the derivatives of the jet. Four
+/// spacings are eight such roundings.
+const COORDINATE_ROUNDING: f64 = 4.0;
 
 /// A curve at one place as continuity there and a point held there take it: its first three derivatives by a parameter
 /// that runs from that place to the side its curve comes from (into the curve at an end, see [`Builder::sides`] inside
@@ -578,18 +583,20 @@ enum Equation {
         d: usize,
         value: f64,
     },
-    /// The coordinates of point − motion(original), in the plane: a point of an instance of a pattern at its original
-    /// moved to the instance, with the points of the step as unknowns ([`InstanceMotion::moved`]).
+    /// The coordinates of point − motion(original): a point of an instance of a pattern at its original
+    /// moved to the instance, with the points of the step, the axis or the curve as unknowns
+    /// ([`InstanceMotion::moved`]). `motion` indexes the motions of the system.
     InInstance {
         point: usize,
         original: usize,
-        motion: InstanceMotion<usize>,
+        motion: usize,
     },
     /// Continuity of `order` (1, 2 or 3) of two curves at their common point, by their jets there (`a` and `b` index
     /// the jets of the system), both running to the sides their curves come from: the components across the tangent
     /// of the first of T_a × T_b (order 1), of κB_a + κB_b (order 2; κB changes its sign with the sense
     /// of travel) or of d(κB_a)/ds − d(κB_b)/ds (order 3), times `scale`, the Taylor factor L^order / order! of a
-    /// length L, so that a row is the length by which the curves part over L.
+    /// length L, so that a row is the length by which the curves part over L; less where the row would not be known to
+    /// the target of a solve then ([`Builder::known_scale`]).
     EndContinuity {
         order: usize,
         a: usize,
@@ -647,10 +654,16 @@ impl Equation {
         }
     }
 
-    /// Stage 2: writes the residuals and the rows of the Jacobian at `at`, with `jets` the jets of the system and
-    /// `curves` the fixed curves of the
-    /// system.
-    fn evaluate(&self, at: At<'_>, curves: &[Arc<Curve>], jets: &[Jet], rows: &mut Rows<'_>) {
+    /// Stage 2: writes the residuals and the rows of the Jacobian at `at`, with `curves` the fixed curves, `jets` the
+    /// jets and `motions` the motions of instances of the system.
+    fn evaluate(
+        &self,
+        at: At<'_>,
+        curves: &[Arc<Curve>],
+        jets: &[Jet],
+        motions: &[InstanceMotion<usize>],
+        rows: &mut Rows<'_>,
+    ) {
         match *self {
             Equation::Arc {
                 center,
@@ -841,16 +854,15 @@ impl Equation {
                 original,
                 motion,
             } => {
-                let plane = |column: usize| Vec2::new(at.x[column], at.x[column + 1]);
-                let moved = motion.moved(plane(original), plane);
-                for k in 0..PLANAR_ROWS {
-                    let mut row = rows.row(at.x[point + k] - moved.place.component(k));
-                    row.grad(1.0, &Grad::unit(point + k));
-                    let by = std::iter::once((original, moved.by_original)).chain(moved.by_points());
-                    for (column, derivative) in by {
-                        row.grad(-derivative[k].x, &Grad::unit(column))
-                            .grad(-derivative[k].y, &Grad::unit(column + 1));
-                    }
+                let place = |column: usize| at.point(column).value;
+                let mut rows = rows.vector(at.dimension);
+                rows.by_point(1.0, point, &Mat3::IDENTITY);
+                let moved = motions[motion].moved(place(original), place, |column, derivative| {
+                    rows.by_point(-1.0, column, &derivative);
+                });
+                rows.by_point(-1.0, original, &moved.by_original);
+                for k in 0..at.dimension {
+                    rows.set_residual(k, at.x[point + k] - moved.place[k]);
                 }
             }
             Equation::SamePlace { a, b } => {
@@ -1138,6 +1150,8 @@ pub(crate) struct System {
     /// The jets of the conditions of continuity, by the index in their equation: two per condition, apart from the
     /// equations, whose other kinds are far smaller.
     jets: Vec<Jet>,
+    /// The motions of the instances that something holds, by the index in their equation.
+    motions: Vec<InstanceMotion<usize>>,
 }
 
 impl System {
@@ -1158,6 +1172,16 @@ impl System {
                         | Equation::DistanceRatio { .. }
                 )
             })
+    }
+
+    /// Whether a row is scaled by a length of the state the system is built from, which its solution may change.
+    ///
+    /// # Cost
+    /// O(equations).
+    pub(crate) fn is_scaled_by_state(&self) -> bool {
+        self.equations
+            .iter()
+            .any(|e| matches!(e, Equation::EndContinuity { .. } | Equation::Fullness { .. }))
     }
 
     /// The first arc in constraint order whose prescribed diameter cannot span its two held ends.
@@ -1271,8 +1295,9 @@ impl System {
         };
         let (mut signs, mut places) = (as_in(before.solved), as_in(before.laid));
         // Signs see the leg the solve starts from.
-        for (handle, position) in sketch.tangent_starts(before.solved) {
-            let column = points[&handle];
+        for (handle, position) in sketch.handle_starts(before.solved) {
+            // An instance without unknowns is placed from the solution.
+            let Some(&column) = points.get(&handle) else { continue };
             for k in 0..dimension {
                 start[column + k] = position[k];
                 signs[column + k] = position[k];
@@ -1293,9 +1318,15 @@ impl System {
             owners: Vec::new(),
             curves: Vec::new(),
             jets: Vec::new(),
+            motions: Vec::new(),
         };
-        // A rigid motion keeps an arc an arc: an entity of an instance needs no equation of its own.
-        for (id, e) in sketch.own_entities().filter(|(_, e)| e.instance.is_none()) {
+        // A rigid motion keeps an arc an arc: an entity of an instance needs no equation of its own. Nor does an edge
+        // of the model that is held point by point; on a way that takes the model back it would contradict its points,
+        // which go straight where the arc turns. One that was cut back has an end of the sketch, which its equation
+        // keeps on it.
+        let is_held = |e: &Entity| e.is_taken() && e.geometry.points().into_iter().all(|p| sketch.is_fixed(p));
+        let has_equations = |e: &Entity| e.instance.is_none() && !is_held(e);
+        for (id, e) in sketch.own_entities().filter(|(_, e)| has_equations(e)) {
             match &e.geometry {
                 EntityGeometry::Arc(a) => {
                     builder.push(
@@ -1307,7 +1338,11 @@ impl System {
                             end: builder.column(a.end),
                         },
                     );
-                    if dimension == 3 {
+                    let across = sketch.line_across_step(id);
+                    if let Some(line) = across {
+                        builder.step_across(a, line);
+                    }
+                    if dimension == 3 && across.is_none() {
                         let arc = builder.arc(id);
                         builder.push(
                             None,
@@ -1372,12 +1407,14 @@ impl System {
                     .instance
                     .expect("a point with a motion is of an instance")
                     .of;
+                let motion = motion.map(|p| builder.column(p));
+                builder.motions.push(motion);
                 builder.push(
                     None,
                     Equation::InInstance {
                         point: builder.column(id),
                         original: builder.column(of),
-                        motion: motion.map(|p| builder.column(p)),
+                        motion: builder.motions.len() - 1,
                     },
                 );
             }
@@ -1417,7 +1454,8 @@ impl System {
         for (id, c) in sketch.constraints() {
             builder.constraint(id, &c.constraint);
         }
-        let (equations, owners, curves, jets) = (builder.equations, builder.owners, builder.curves, builder.jets);
+        let (equations, owners) = (builder.equations, builder.owners);
+        let (curves, jets, motions) = (builder.curves, builder.jets, builder.motions);
         System {
             dimension,
             metric,
@@ -1429,6 +1467,7 @@ impl System {
             owners,
             curves,
             jets,
+            motions,
         }
     }
 
@@ -1560,6 +1599,57 @@ impl System {
         self.radii.iter().map(|(&id, &c)| (id, c))
     }
 
+    /// How the condition that `point` lies on `curve`, on all of the straight line or the circle it is a part of,
+    /// changes with the unknowns where `sketch` lies: per equation of it the columns it depends on with its derivatives
+    /// by them, ascending. The condition need not be one of the sketch.
+    ///
+    /// # Preconditions
+    /// `sketch` is the sketch of the system, solved or not; `curve` is a line, an arc or a circle, and it, its points
+    /// and `point` have unknowns.
+    ///
+    /// # Cost
+    /// O(unknowns) per equation, at most two.
+    pub(crate) fn derivatives_on_curve(
+        &self,
+        sketch: &Sketch,
+        point: SketchPointId,
+        curve: EntityId,
+    ) -> Vec<Vec<(usize, f64)>> {
+        let state = self.state_of(sketch);
+        let mut builder = Builder {
+            dimension: self.dimension,
+            metric: self.metric.as_deref(),
+            sketch,
+            before: sketch.into(),
+            points: &self.points,
+            radii: &self.radii,
+            start: state.values(),
+            signs: state.values(),
+            places: state.values(),
+            equations: Vec::new(),
+            owners: Vec::new(),
+            curves: Vec::new(),
+            jets: Vec::new(),
+            motions: Vec::new(),
+        };
+        builder.on_curve(None, point, curve);
+        let (_, jacobian) = self.evaluated(&builder.equations, builder.owners.len(), &state);
+        (0..jacobian.rows())
+            .map(|row| {
+                let derivatives = jacobian.row(row).iter().copied().enumerate();
+                derivatives
+                    .filter(|&(_, d)| {
+                        !equal_exact(
+                            &d,
+                            &0.0,
+                            "a derivative by an unknown the equation does not name is never written",
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// The residuals and the Jacobian at `x`.
     ///
     /// # Preconditions
@@ -1570,19 +1660,27 @@ impl System {
     /// every row that holds a length integrates it adaptively ([`Lengths`]): 15 evaluations of the metric per piece,
     /// one piece where the metric changes slowly along the segment or the arc, and the queue of the pieces.
     pub(crate) fn evaluate(&self, x: &Vector) -> (Vector, Matrix) {
+        self.evaluated(&self.equations, self.owners.len(), x)
+    }
+
+    /// The residuals and the Jacobian of `equations`, which have `count` rows, at `x`.
+    ///
+    /// # Preconditions
+    /// `x` has one entry per unknown, and the fixed curves and the jets the equations name are those of the system.
+    fn evaluated(&self, equations: &[Equation], count: usize, x: &Vector) -> (Vector, Matrix) {
         assert_eq!(x.len(), self.unknowns(), "one value per unknown");
-        let mut residuals = Vector::zeros(self.rows());
-        let mut jacobian = Matrix::zeros(self.rows(), self.unknowns());
+        let mut residuals = Vector::zeros(count);
+        let mut jacobian = Matrix::zeros(count, self.unknowns());
         let mut rows = Rows::new(&mut residuals, &mut jacobian);
         let at = At {
             x: x.values(),
             dimension: self.dimension,
             metric: self.metric.as_deref(),
         };
-        for e in &self.equations {
-            e.evaluate(at, &self.curves, &self.jets, &mut rows);
+        for e in equations {
+            e.evaluate(at, &self.curves, &self.jets, &self.motions, &mut rows);
         }
-        assert_eq!(rows.written(), self.owners.len(), "every equation writes its rows");
+        assert_eq!(rows.written(), count, "every equation writes its rows");
         (residuals, jacobian)
     }
 }
@@ -1610,6 +1708,8 @@ struct Builder<'a> {
     curves: Vec<Arc<Curve>>,
     /// The jets of the equations so far.
     jets: Vec<Jet>,
+    /// The motions of the instances of the equations so far.
+    motions: Vec<InstanceMotion<usize>>,
 }
 
 impl Builder<'_> {
@@ -1749,6 +1849,25 @@ impl Builder<'_> {
             start,
             t0,
             t1,
+        }
+    }
+
+    /// Holds the arc of the step of a pattern about `line` across that, owned by no constraint: its centre on the line
+    /// unless that is one of its ends, and the ways from there to its start, its middle and its end perpendicular to
+    /// it. With these the arc lies in a plane at any opening; two of the three would leave it free to tilt where they
+    /// lie on one line, at a half turn or near a full one.
+    fn step_across(&mut self, arc: &ArcEntity<SketchPointId>, line: EntityId) {
+        let axis = self.line(line);
+        let center = self.column(arc.center);
+        if center != axis.start && center != axis.end {
+            self.on_curve(None, arc.center, line);
+        }
+        for point in [arc.start, arc.mid, arc.end] {
+            let way = LineColumns {
+                start: center,
+                end: self.column(point),
+            };
+            self.push(None, Equation::Perpendicular { a: way, b: axis });
         }
     }
 
@@ -1972,14 +2091,17 @@ impl Builder<'_> {
         }
     }
 
-    /// Continuity of `order` (1 for tangency, 2 or 3) at the common point. With a spline by control points every order
-    /// from 1 on by the rows of [`Equation::EndContinuity`] from the jets there ([`Builder::jets_at`]), scaled by the
-    /// length of the shorter curve ([`Builder::scale_of`], at least the linear resolution). Otherwise two lines
-    /// continue straight, two arcs share their centre, in space also their plane (the tangent of the one in the plane
-    /// of the other); for them G3 is G2, because their curvature is constant.
+    /// Continuity of `order` (1 for tangency, 2 or 3) at the common point. Two lines continue straight, two arcs share
+    /// their centre, in space also their plane (the tangent of the one in the plane of the other); for them G3 is G2,
+    /// because their curvature is constant. Every other pair takes every order from 1 on by the rows of
+    /// [`Equation::EndContinuity`] from the jets there ([`Builder::jets_at`]), scaled by the length of the shorter curve
+    /// ([`Builder::scale_of`], at least the linear resolution) as far as they are known ([`Builder::known_scale`]).
     fn continuous(&mut self, owner: ConstraintId, a: EntityId, b: EntityId, order: usize) {
-        let spline = |e: EntityId| matches!(self.geometry(e), EntityGeometry::ControlPointSpline(_));
-        if spline(a) || spline(b) {
+        let is_alike = matches!(
+            (self.geometry(a), self.geometry(b)),
+            (EntityGeometry::Line(_), EntityGeometry::Line(_)) | (EntityGeometry::Arc(_), EntityGeometry::Arc(_))
+        );
+        if !is_alike {
             let (ja, jb) = self.jets_at(a, b);
             let across = self.across_direction(ja.derivatives(self.starts())[0]);
             self.jets.extend([ja, jb]);
@@ -1997,16 +2119,15 @@ impl Builder<'_> {
             for j in 1..=order {
                 let factorial: f64 = (1..=j).map(|k| k as f64).product();
                 let scale = (0..j).fold(1.0, |s, _| s * length) / factorial;
-                self.push(
-                    Some(owner),
-                    Equation::EndContinuity {
-                        order: j,
-                        a: ja,
-                        b: jb,
-                        across,
-                        scale,
-                    },
-                );
+                let scaled = |scale: f64| Equation::EndContinuity {
+                    order: j,
+                    a: ja,
+                    b: jb,
+                    across,
+                    scale,
+                };
+                let scale = self.known_scale(&scaled(1.0), scale);
+                self.push(Some(owner), scaled(scale));
             }
             return;
         }
@@ -2031,6 +2152,38 @@ impl Builder<'_> {
             };
             self.push(Some(owner), equation);
         }
+    }
+
+    /// The factor for the rows of `unscaled`, at most `scale`, at which their rounding where the solve starts stays
+    /// within the target of a solve ([`CONSTRAINT_TARGET`]). A curvature is a quotient of the points by the square of
+    /// the length they lie apart, its change one by the cube. Where a spline has been cut or given a point close to one
+    /// of its knots, these are thousands of times shorter than the curve, and its length as the scale would ask for more
+    /// than the coordinates say: the solve would move the sketch far for the rounding of a row that holds.
+    ///
+    /// The rounding of a row is that of the coordinates ([`COORDINATE_ROUNDING`]) times its derivatives by them.
+    ///
+    /// # Cost
+    /// An evaluation of the rows, with a dense Jacobian of theirs.
+    fn known_scale(&self, unscaled: &Equation, scale: f64) -> f64 {
+        let count = unscaled.rows(self.dimension);
+        let mut residuals = Vector::zeros(count);
+        let mut jacobian = Matrix::zeros(count, self.start.len());
+        let mut rows = Rows::new(&mut residuals, &mut jacobian);
+        unscaled.evaluate(self.starts(), &self.curves, &self.jets, &self.motions, &mut rows);
+        let rounding = (0..count).map(|row| {
+            let by_coordinates = (0..self.start.len()).map(|c| (jacobian[(row, c)] * self.start[c]).abs());
+            by_coordinates.sum::<f64>() * COORDINATE_ROUNDING * f64::EPSILON
+        });
+        rounding.fold(scale, |scale, rounding| {
+            match compare_exact(
+                rounding * scale,
+                CONSTRAINT_TARGET,
+                "a bound of a rounding against the target it has to stay within; at a tie the scale is the same",
+            ) {
+                Ordering::Greater => CONSTRAINT_TARGET / rounding,
+                Ordering::Less | Ordering::Equal => scale,
+            }
+        })
     }
 
     /// Two lines on the same straight line: both points of `b` on the straight line through `a`.
@@ -2260,6 +2413,60 @@ impl Builder<'_> {
         )
     }
 
+    /// Holds `point` on `curve`, on all of the straight line, the circle or the ellipse it is a part of.
+    ///
+    /// # Preconditions
+    /// The curve is one a point can be held on: no spline, no text and no plane.
+    fn on_curve(&mut self, owner: Option<ConstraintId>, point: SketchPointId, curve: EntityId) {
+        let equation = match self.geometry(curve) {
+            EntityGeometry::Line(_) => Equation::OnLine {
+                line: self.line(curve),
+                point: self.column(point),
+                across: self.across(self.line(curve)),
+            },
+            EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
+                self.on_ellipse(self.column(point), self.geometry(curve))
+            }
+            EntityGeometry::Conic(_) => Equation::OnConic {
+                point: self.column(point),
+                conic: self.conic(curve),
+            },
+            EntityGeometry::FixedCurve(f) => {
+                let f = f.clone();
+                self.on_fixed_curve(self.column(point), &f)
+            }
+            EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedPlane(_) => {
+                panic!("no point is held on a spline, as the kinds of a constraint are checked when it is added")
+            }
+            EntityGeometry::Arc(_) if self.dimension == 3 => {
+                let arc = self.arc(curve);
+                let p = self.column(point);
+                self.push(
+                    owner,
+                    Equation::OnRound {
+                        point: p,
+                        round: self.round(curve),
+                    },
+                );
+                Equation::InPlaneOfArc {
+                    direction: Straight::Line(LineColumns {
+                        start: arc.start,
+                        end: p,
+                    }),
+                    arc,
+                }
+            }
+            EntityGeometry::Circle(_) | EntityGeometry::Arc(_) | EntityGeometry::Point(_) => Equation::OnRound {
+                point: self.column(point),
+                round: self.round(curve),
+            },
+        };
+        self.push(owner, equation);
+    }
+
     fn constraint(&mut self, id: ConstraintId, constraint: &Constraint<SketchPointId, EntityId>) {
         use GeometricConstraint as G;
         use ValueConstraint as V;
@@ -2356,56 +2563,7 @@ impl Builder<'_> {
                     line: self.line(line),
                     across: self.across(self.line(line)),
                 },
-                G::PointOnCurve { point, curve } => match self.geometry(curve) {
-                    EntityGeometry::Line(_) => Equation::OnLine {
-                        line: self.line(curve),
-                        point: self.column(point),
-                        across: self.across(self.line(curve)),
-                    },
-                    EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
-                        self.on_ellipse(self.column(point), self.geometry(curve))
-                    }
-                    EntityGeometry::Conic(_) => Equation::OnConic {
-                        point: self.column(point),
-                        conic: self.conic(curve),
-                    },
-                    EntityGeometry::FixedCurve(f) => {
-                        let f = f.clone();
-                        self.on_fixed_curve(self.column(point), &f)
-                    }
-                    EntityGeometry::InterpolatingSpline(_)
-                    | EntityGeometry::ControlPointSpline(_)
-                    | EntityGeometry::Text(_)
-                    | EntityGeometry::FixedPlane(_) => {
-                        panic!(
-                            "no point is held on a spline, as the kinds of a constraint are checked when it is added"
-                        )
-                    }
-                    EntityGeometry::Arc(_) if self.dimension == 3 => {
-                        let arc = self.arc(curve);
-                        let p = self.column(point);
-                        self.push(
-                            owner,
-                            Equation::OnRound {
-                                point: p,
-                                round: self.round(curve),
-                            },
-                        );
-                        Equation::InPlaneOfArc {
-                            direction: Straight::Line(LineColumns {
-                                start: arc.start,
-                                end: p,
-                            }),
-                            arc,
-                        }
-                    }
-                    EntityGeometry::Circle(_) | EntityGeometry::Arc(_) | EntityGeometry::Point(_) => {
-                        Equation::OnRound {
-                            point: self.column(point),
-                            round: self.round(curve),
-                        }
-                    }
-                },
+                G::PointOnCurve { point, curve } => return self.on_curve(owner, point, curve),
                 G::Fix { point } => {
                     let source = if self.before.laid.has_point(point) {
                         self.before.laid

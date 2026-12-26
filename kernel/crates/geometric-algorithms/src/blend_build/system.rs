@@ -45,9 +45,10 @@ pub const BLEND_MARCH_STEPS: usize = 1 << BLEND_MARCH_HALVINGS;
 pub(super) const FIRST_SCALE: f64 = 1.0 / BLEND_MARCH_STEPS as f64;
 
 /// Why a step of a march ([`marched`]) was refused.
-pub(super) enum Refused {
-    /// Newton found a solution, but its ball turned, or Newton moved it from the predictor, further than a step may
-    /// ([`Build::follows`]): the factor of the step at the aim of the march, below 1.
+pub(crate) enum Refused {
+    /// Newton found a solution, but what it carries (the ball of a cross section, a contact) turned, or Newton moved it
+    /// from the predictor, further than a step may ([`refusal`]): the factor of the step at the aim of the march, below
+    /// 1.
     TooLong(f64),
     /// No solution that follows: the error of Newton, or [`SolveError::NotConverged`] where its solution lies on
     /// another sheet or side of a support, or has no cross section where the march needs one.
@@ -58,7 +59,7 @@ pub(super) enum Refused {
 /// the guide or a signed step from a centre in model space. The marcher
 /// supplies the first failed correction and the final extent separately.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Stopped<I = (f64, f64)> {
+pub(crate) struct Stopped<I = (f64, f64)> {
     /// Error of the correction or step control.
     pub(super) error: SolveError,
     /// The failed step in the marcher's coordinates.
@@ -1260,13 +1261,13 @@ impl Build<'_> {
 }
 
 /// A point whose motion along the edge a march follows, with its derivative by u.
-pub(super) type MovingPoint = (Vec3, Vec3);
+pub(crate) type MovingPoint = (Vec3, Vec3);
 
 /// The ways of a moving point, here the ball B of a cross section, over a step of the length `du` from `from` to `to`,
 /// as lengths: how far its rate moves it, |B′ · Δu|, which is how far the predictor of a ball moved it; how far the
 /// solution lies from there, as far as Newton moved a ball from the predictor; and how far the rate at `to` would have
 /// moved it differently, |(B′(to) − B′(from)) · Δu|, its turn over the step.
-pub(super) fn way_of((start, rate): MovingPoint, (end, end_rate): MovingPoint, du: f64) -> [f64; 3] {
+pub(crate) fn way_of((start, rate): MovingPoint, (end, end_rate): MovingPoint, du: f64) -> [f64; 3] {
     let step = rate * du;
     [
         step.length(),
@@ -1293,7 +1294,7 @@ fn turns_within([moved, corrected, turned]: [f64; 3]) -> bool {
 ///
 /// # Cost
 /// O(1).
-pub(super) fn aim_of<const N: usize>(ways: [[f64; 3]; N]) -> Option<f64> {
+pub(crate) fn aim_of<const N: usize>(ways: [[f64; 3]; N]) -> Option<f64> {
     ways.into_iter()
         .filter_map(|[moved, corrected, turned]| {
             let way = larger_exact(
@@ -1325,7 +1326,7 @@ pub(super) fn aim_of<const N: usize>(ways: [[f64; 3]; N]) -> Option<f64> {
 ///
 /// # Cost
 /// O(1).
-pub(super) fn refusal<const N: usize>(ways: [[f64; 3]; N]) -> Option<Refused> {
+pub(crate) fn refusal<const N: usize>(ways: [[f64; 3]; N]) -> Option<Refused> {
     let least = ways
         .into_iter()
         .filter(|&way| !turns_within(way))
@@ -1340,8 +1341,8 @@ pub(super) fn refusal<const N: usize>(ways: [[f64; 3]; N]) -> Option<Refused> {
 }
 
 /// The solution at u marched from the known one `from` in steps along its branch: the control of the steps of
-/// [`Build::march`], which describes it, for whatever is solved at a place of the edge from a neighbouring solution, a
-/// cross section or a single contact point.
+/// [`Build::march`], which describes it, for whatever is solved at a place from a neighbouring solution: a cross
+/// section or a single contact point along the edge, the circle in a corner by its radius.
 ///
 /// # Parameters
 /// - `place`: the place u of a solution.
@@ -1356,7 +1357,7 @@ pub(super) fn refusal<const N: usize>(ways: [[f64; 3]; N]) -> Option<Refused> {
 ///
 /// # Cost
 /// One call of `step` per attempt, at most [`BLEND_MARCH_STEPS`].
-pub(super) fn marched<S: Copy>(
+pub(crate) fn marched<S: Copy>(
     from: S,
     u: f64,
     place: impl Fn(&S) -> f64,

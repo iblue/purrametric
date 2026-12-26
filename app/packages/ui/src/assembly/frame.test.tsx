@@ -48,6 +48,11 @@ function row(tree: HTMLElement, text: string): HTMLElement {
   return found;
 }
 
+/** What the left column reports as failed. */
+function alerts(): Element[] {
+  return [...document.querySelectorAll('.pm-error')];
+}
+
 describe('the frame on an assembly', () => {
   it('shows the tab of the assembly alone, and the components in the tree with their states', async () => {
     const { tree } = await assemblyShell();
@@ -70,6 +75,35 @@ describe('the frame on an assembly', () => {
     }
     fireEvent.click(toggle);
     expect(row(tree, 'Pin<1>')).toBeTruthy();
+  });
+
+  it('says above the tree what of the assembly could not be brought up to date, as long as it is so', async () => {
+    const problem = {
+      code: 'InContext.Lost.Reference.Missing',
+      objects: [11, 12],
+      numbers: [],
+      position: null,
+    };
+    const { app, tree } = await assemblyShell();
+    expect(alerts()).toEqual([]);
+    const show = (problems: (typeof problem)[]) =>
+      act(() =>
+        app.store.setState(({ assembly }) => ({
+          assembly: assembly && { ...assembly, view: { ...assembly.view, problems } },
+        })),
+      );
+    show([problem]);
+    const [alert, ...others] = alerts();
+    expect(others).toEqual([]);
+    const [before] = t('error.InContext.Lost', { o0: '', error: '' }).split(':');
+    expect(alert?.textContent).toContain(before?.trim());
+    expect(alert?.nextElementSibling).toBe(tree);
+    // The part edited in context has its own tree, and the update is asked for there.
+    await act(() => app.actions.assemblyRequest({ type: 'editInContext', path: [11], quality: null }));
+    show([problem]);
+    expect(alerts()[0]?.nextElementSibling).toBe(screen.getByRole('tree', { name: t('left.tree') }));
+    show([]);
+    expect(alerts()).toEqual([]);
   });
 
   it('says in the status bar how many degrees of freedom the one component selected has left', async () => {

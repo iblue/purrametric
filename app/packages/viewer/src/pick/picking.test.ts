@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { PickHit, PickKind, Placement, Pose, ScreenPoint, Vec3 } from '../api';
-import { AssemblyScene } from '../scene/assembly-scene';
+import { AssemblyScene, type PlacedUnit } from '../scene/assembly-scene';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { depthReach, ScreenProjection, screenRay, standardOrientation } from '../camera/camera';
 import type { PlaneShape } from '../scene/plane-shapes';
@@ -567,6 +567,7 @@ describe('picking placements', () => {
       bodies: [],
       emphasis: null,
       look: null,
+      known: null,
     }));
     scene.set({ definitions: new Map([[1, definition]]), placements, role: 'model' });
     return scene.placed();
@@ -617,6 +618,25 @@ describe('picking placements', () => {
     const vertex = pick(null, [], null, objects, camera(TOP), nearVertex, true, null, units);
     expect(picked(vertex)).toBe('placement 1 vertex 47');
     expect(vertex?.point).toEqual(near([20, 10, 20]));
+  });
+
+  it('takes the nearer of a corner or an edge of the model and one of a placement, where they touch the own', () => {
+    const geometry = geometryOf({ bodies: [body], faces });
+    const objects: ReadonlySet<PickKind> = new Set(['vertex', 'edge', 'placementEdge', 'placementVertex']);
+    const at = (point: Vec3, units: readonly PlacedUnit[]) =>
+      picked(pick(geometry, [], null, objects, camera(TOP), screen(TOP, point), true, null, units));
+    // Moved by -4 along x, the corner 47 of the placement lies at (6, 10, 20) on the edge 26 of the model: a corner
+    // comes before every edge.
+    expect(at([6.1, 10, 20], placed([movedTo([-4, 0, 0])]))).toBe('placement 0 vertex 47');
+    // The edge 26 of a placement 0.3 beside that of the model, 3 pixels: the pointer takes the one it is nearer to.
+    const beside = placed([movedTo([0, 0.3, 0])]);
+    expect(at([0, 10.25, 20], beside)).toBe('placement 0 edge 26');
+    expect(at([0, 10.05, 20], beside)).toBe('edge 26');
+    // Of two that lie together that of the model is taken, of two one behind the other the one in front.
+    const together = placed([movedTo([0, 0, 0])]);
+    expect(at([0, 10, 20], together)).toBe('edge 26');
+    expect(at([10, 10, 20], together)).toBe('vertex 47');
+    expect(at([0, 10, 20], placed([movedTo([0, 0, 5])]))).toBe('placement 0 edge 26');
   });
 
   it('takes no edge of a placement that a face of another placement hides, unless faces hide nothing', () => {

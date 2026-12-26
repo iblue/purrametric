@@ -9,9 +9,10 @@ import {
   canUndoDocument,
   documentReady,
   isReady,
+  neighbourOf,
   type Op,
+  outsideObjects,
   selectedFeature,
-  viewObjects,
 } from '@purrametric/store';
 import type { DisplayStyle } from '@purrametric/viewer/api';
 
@@ -249,9 +250,16 @@ const FILE_COMMANDS: readonly Command[] = [
     tip: 'tip.undo',
     shortcut: ctrl('z'),
     enabled: (context) =>
-      MODE_HISTORY[context.state.mode.kind]?.canUndo(context.state) ??
+      MODE_HISTORY[context.state.mode.kind]?.canUndo(context.state, context.uiState) ??
       (atDocument(context) && canUndoDocument(context.state)),
-    run: ({ app, state }) => void (MODE_HISTORY[state.mode.kind]?.undo(app) ?? app.actions.undo()),
+    run({ app, state, uiState }) {
+      const history = MODE_HISTORY[state.mode.kind];
+      if (history) {
+        history.undo(app, uiState);
+      } else {
+        void app.actions.undo();
+      }
+    },
   }),
   command({
     id: 'redo',
@@ -262,7 +270,14 @@ const FILE_COMMANDS: readonly Command[] = [
     enabled: (context) =>
       MODE_HISTORY[context.state.mode.kind]?.canRedo(context.state) ??
       (atDocument(context) && canRedoDocument(context.state)),
-    run: ({ app, state }) => void (MODE_HISTORY[state.mode.kind]?.redo(app) ?? app.actions.redo()),
+    run({ app, state }) {
+      const history = MODE_HISTORY[state.mode.kind];
+      if (history) {
+        history.redo(app);
+      } else {
+        void app.actions.redo();
+      }
+    },
   }),
   command({
     id: 'bugReport',
@@ -346,9 +361,9 @@ const CONSTRAINT_LOOK: { readonly [K in ConstraintKind]: { icon: IconName; label
   onPlane: { icon: 'onPlane', label: 'constraint.onPlane', tip: 'tip.constraint.onPlane' },
 };
 
-/** The open sketch by name, with the objects of the model before it, or none if no sketch is open. */
+/** The open sketch by name, with the objects outside it, or none if no sketch is open. */
 function openLookup(state: AppState) {
-  return state.sketch ? lookupSketch(state.sketch, viewObjects(state.views.Base)) : null;
+  return state.sketch ? lookupSketch(state.sketch, outsideObjects(state)) : null;
 }
 
 /** The operations of a constraint kind on the sketch's selection. */
@@ -391,13 +406,14 @@ function convertedSplines({ state }: CommandContext): readonly Op[] {
   return state.sketch ? convertSplineOps(state.selection, lookupSketch(state.sketch)) : [];
 }
 
-/** The operation that takes the objects of the model among the open sketch's selection into it by a derivation. */
+/** The operations that take the objects outside the open sketch among its selection into it by a derivation. */
 function derivation(kind: DerivationKindSpec, { state, uiState }: CommandContext): readonly Op[] {
   const lookup = openLookup(state);
-  return lookup ? derivationOps(state.selection, lookup, kind, uiState.construction) : [];
+  const componentOf = (name: NameId) => neighbourOf(state, name)?.join() ?? '';
+  return lookup ? derivationOps(state.selection, lookup, kind, uiState.construction, componentOf) : [];
 }
 
-/** The objects of the model among the open sketch's selection that an offset takes. */
+/** The objects outside the sketch among the open sketch's selection that an offset takes. */
 function offsetSources({ state }: CommandContext): readonly number[] {
   const lookup = openLookup(state);
   return lookup ? derivationSources(state.selection, lookup, 'offset') : [];
@@ -452,6 +468,10 @@ const SKETCH_COMMANDS: readonly Command[] = [
   {
     ...toolCommand('circularPattern', 'sketchCircularPattern', 'token.CircularPattern', 'tip.tool.circularPattern'),
     searchLabel: 'tool.circularPattern',
+  },
+  {
+    ...toolCommand('curvePattern', 'sketchCurvePattern', 'token.CurvePattern', 'tip.tool.curvePattern'),
+    searchLabel: 'tool.curvePattern',
   },
   command({
     id: 'construction',
@@ -1239,7 +1259,7 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
       label: 'panel.modify',
       sections: [
         ['tool.trim', 'tool.split', 'tool.extend', 'tool.fillet', 'tool.chamfer', 'tool.bridge', 'deleteSelection'],
-        ['tool.mirror', 'tool.linearPattern', 'tool.circularPattern'],
+        ['tool.mirror', 'tool.linearPattern', 'tool.circularPattern', 'tool.curvePattern'],
         ['showHandles', 'tool.insertSplinePoint', 'raiseSplineDegree', 'convertSpline'],
       ],
       promoted: ['tool.trim', 'tool.extend', 'tool.fillet'],

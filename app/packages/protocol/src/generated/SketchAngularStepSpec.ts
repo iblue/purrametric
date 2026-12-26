@@ -5,7 +5,8 @@
  */
 export type SketchAngularStepSpec = { "type": "kept" } | { "type": "new", 
 /**
- * Clockwise instead of counterclockwise.
+ * Clockwise instead of counterclockwise; about a line left-handed about the direction from its start to its
+ * end instead of right-handed.
  */
 reverse: boolean, 
 /**

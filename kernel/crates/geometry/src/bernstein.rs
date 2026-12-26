@@ -23,7 +23,7 @@ use pm_numerics::{
 use crate::analytic_box::box3;
 use crate::approximation::HigherDerivativeBounds;
 use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER};
-use crate::domain::SurfaceSide;
+use crate::domain::{ParameterAxis, SurfaceSide};
 use crate::knots::{KnotVector, MAX_NURBS_DEGREE};
 use crate::normal_cone::NormalCone;
 
@@ -1342,7 +1342,10 @@ impl<P: InnerProductSpace> Segment<P> {
     /// coefficients of the numerator of its derivative ([`Segment::derivative_coefficients`]) are all non-zero and lie
     /// in a cone below π/2, or both halves are regular, down to [`crate::REGULARITY_MAX_DEPTH`] halvings; otherwise the
     /// middle of the first part that stays unproven. A zero coefficient fails even where the others form a cone: at an
-    /// end of the piece it alone carries the derivative, which vanishes there (a cusp at a boundary of halving).
+    /// end of the piece it alone carries the derivative, which vanishes there (a cusp at a boundary of halving). So does
+    /// one no longer than the rounding of the halvings ([`Segment::coefficient_noise`]), which stands for a zero as
+    /// well: a curve that turns back on itself has no direction there, however it lies in space. A turn whose sides lie
+    /// apart has one all the way round, however close they are, and counts as regular.
     ///
     /// # Returns
     /// None where the piece is proven regular; else the middle of the first part, in the parameter of the piece, whose
@@ -1364,31 +1367,31 @@ impl<P: InnerProductSpace> Segment<P> {
     /// assert_eq!(on.unproven_regularity(), None);
     /// ```
     pub fn unproven_regularity(&self) -> Option<f64> {
-        self.unproven_below(0)
+        self.unproven_below(0, self.coefficient_noise())
     }
 
     /// Whether the piece as it is, without halving, is proven regular: the coefficients of the numerator of its
-    /// derivative are all non-zero and lie in a cone below π/2, known only within `noise`, their rounding
-    /// ([`Segment::coefficient_noise`], or 0 where they count as exact): a coefficient as short as the noise has no
-    /// direction, as one of length 0 has none.
-    fn regular_as_it_is(&self, noise: f64) -> bool {
+    /// derivative are all longer than `missing`, and lie in a cone below π/2, known within `noise`
+    /// ([`coefficient_cone_within`]). Both are bounds of the rounding of a coefficient, asked of its length and of its
+    /// direction: a coefficient no longer than its rounding may stand for one of length 0, which has no direction.
+    fn regular_as_it_is(&self, missing: f64, noise: f64) -> bool {
         let (coefficients, n) = self.derivative_coefficients();
         let all_present = coefficients[..n].iter().all(|c| {
             compare_exact(
-                c.dot(*c),
-                0.0,
-                "a squared length as computed: only a coefficient of length 0 is missing",
+                sqrt(c.dot(*c)),
+                missing,
+                "a length against the bound of its rounding: up to it the coefficient may be 0",
             ) == Ordering::Greater
         });
         all_present && coefficient_cone_within(coefficients[..n].iter().copied(), noise).is_some()
     }
 
-    /// A bound of the rounding of a coefficient of the numerator of the derivative of a piece that was halved
-    /// [`crate::REGULARITY_MAX_DEPTH`] times, in the unit of the coefficients. A halving is a cut ([`CUT_ROUNDINGS`]):
-    /// it errs a control point by at most 2 (n − 1) · `CUT_ROUNDINGS` · ε / 2 times the largest magnitude of a control
-    /// point on the way, which the convex combinations keep within that of the piece; a coefficient is the difference
-    /// of two such points, in a rational piece of products of them with weights, so the scale is the largest control
-    /// point (homogeneous) times the largest weight.
+    /// A bound of the rounding that one halving adds to a coefficient of the numerator of the derivative of a piece, in
+    /// the unit of the coefficients. A halving is a cut ([`CUT_ROUNDINGS`]): it errs a control point by at most
+    /// 2 (n − 1) · `CUT_ROUNDINGS` · ε / 2 times the largest magnitude of a control point on the way, which the convex
+    /// combinations keep within that of the piece; a coefficient is the difference of two such points, in a rational
+    /// piece of products of them with weights, so the scale is the largest control point (homogeneous) times the
+    /// largest weight.
     ///
     /// # Cost
     /// O(degree), no allocation.
@@ -1408,12 +1411,13 @@ impl<P: InnerProductSpace> Segment<P> {
             false => 1.0,
         };
         let per_halving = (self.degree.saturating_sub(1)) as f64 * CUT_ROUNDINGS * f64::EPSILON;
-        2.0 * crate::nurbs::REGULARITY_MAX_DEPTH as f64 * per_halving * points * weights
+        2.0 * per_halving * points * weights
     }
 
-    /// [`Segment::unproven_regularity`] of a piece `depth` halvings deep, its coefficients exact.
-    fn unproven_below(&self, depth: usize) -> Option<f64> {
-        if self.regular_as_it_is(0.0) {
+    /// [`Segment::unproven_regularity`] of a piece `depth` halvings deep, each of which adds at most `noise` to the
+    /// rounding of its coefficients.
+    fn unproven_below(&self, depth: usize, noise: f64) -> Option<f64> {
+        if self.regular_as_it_is(depth as f64 * noise, 0.0) {
             return None;
         }
         let middle = (self.t0 + self.t1) / 2.0;
@@ -1421,8 +1425,8 @@ impl<P: InnerProductSpace> Segment<P> {
             return Some(middle);
         }
         self.subdivided(self.t0, middle)
-            .unproven_below(depth + 1)
-            .or_else(|| self.subdivided(middle, self.t1).unproven_below(depth + 1))
+            .unproven_below(depth + 1, noise)
+            .or_else(|| self.subdivided(middle, self.t1).unproven_below(depth + 1, noise))
     }
 
     /// Every part of the piece whose regularity stays unproven ([`Segment::unproven_regularity`] finds the first),
@@ -1447,14 +1451,15 @@ impl<P: InnerProductSpace> Segment<P> {
     /// ```
     pub fn unproven_parts(&self) -> Vec<(f64, f64)> {
         let mut parts: Vec<(f64, f64)> = Vec::new();
-        self.collect_unproven(0, self.coefficient_noise(), &mut parts);
+        let noise = crate::nurbs::REGULARITY_MAX_DEPTH as f64 * self.coefficient_noise();
+        self.collect_unproven(0, noise, &mut parts);
         parts
     }
 
     /// Adds the unproven parts of a piece `depth` halvings deep to `parts`, a part that starts where the last one
     /// ends joined to it; the coefficients are known within `noise`.
     fn collect_unproven(&self, depth: usize, noise: f64, parts: &mut Vec<(f64, f64)>) {
-        if self.regular_as_it_is(noise) {
+        if self.regular_as_it_is(0.0, noise) {
             return;
         }
         if depth == crate::nurbs::REGULARITY_MAX_DEPTH {
@@ -3132,6 +3137,53 @@ impl NormalBuffer {
             cut_coefficients(row, &mut [], 1, (region.min.y, region.max.y), (part.min.y, part.max.y));
         }
         out
+    }
+
+    /// How much the numerator changes against a direction along one parameter: the largest difference of c · m between
+    /// two coefficients on one line of them in that direction, a bound of the change of n · m along any parameter line.
+    ///
+    /// # Parameters
+    /// - `m`: the direction the numerator is measured against.
+    /// - `axis`: the direction of the parameter plane.
+    ///
+    /// # Returns
+    /// The largest change, 0 where the numerator does not depend on that parameter.
+    ///
+    /// # Cost
+    /// A product per coefficient, no allocation.
+    pub(crate) fn change(&self, m: Vec3, axis: ParameterAxis) -> f64 {
+        let (lines, places) = match axis {
+            ParameterAxis::U => (self.degree_v, self.degree_u),
+            ParameterAxis::V => (self.degree_u, self.degree_v),
+        };
+        let at = |line: usize, place: usize| match axis {
+            ParameterAxis::U => self.coefficients[self.index(place, line)].dot(m),
+            ParameterAxis::V => self.coefficients[self.index(line, place)].dot(m),
+        };
+        let change = |line: usize| {
+            let first = at(line, 0);
+            let (low, high) = (1..=places).fold((first, first), |(low, high), place| {
+                let value = at(line, place);
+                (
+                    smaller_exact(
+                        low,
+                        value,
+                        "values of one line of coefficients, the lowest; a tie changes nothing",
+                    ),
+                    larger_exact(
+                        high,
+                        value,
+                        "values of one line of coefficients, the highest; a tie changes nothing",
+                    ),
+                )
+            });
+            high - low
+        };
+        largest_exact(
+            (0..=lines).map(change),
+            0.0,
+            "changes along the lines of one net, the largest of which bounds them; a tie changes nothing",
+        )
     }
 
     /// The size of the numerator over the piece: the largest length of a coefficient. Every coefficient is a sum of

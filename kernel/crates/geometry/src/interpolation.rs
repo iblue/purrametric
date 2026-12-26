@@ -23,7 +23,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use pm_numerics::{SymmetricEnvelope, Vector, compare_exact, sqrt};
+use pm_numerics::{Cholesky, LINEAR_RESOLUTION, SymmetricEnvelope, Vector, compare_exact, larger_exact, sqrt};
 
 use crate::bernstein::Segment;
 use crate::fit::FitPoint;
@@ -105,6 +105,70 @@ pub fn centripetal_nodes<P: FitPoint>(points: &[P]) -> Vec<f64> {
     let last = nodes.len() - 1;
     nodes[last] = 1.0;
     nodes
+}
+
+/// The nodes of a spline after its points moved: every interval changes as the distance of its two points does, so that
+/// the spline runs over each span as fast as before against the others.
+///
+/// For a spline whose nodes are its own, as they are those of a curve it was cut out of or got a point more on. Kept as
+/// they are, they would no longer fit the points: a span that got long would be run over in a short interval, so fast
+/// that the curve shoots far past the points beside it. What comes out depends on where the points are and not on the
+/// way they took there, up to rounding: points that come back bring the nodes back.
+///
+/// # Parameters
+/// - `nodes`: the nodes before, ascending from 0 to 1, of a closed spline with one more for its return.
+/// - `was`: the points before, one per node, those of a closed spline with the first repeated at the end.
+/// - `is`: the points now, in the same order.
+///
+/// # Returns
+/// One node per point, ascending from 0 to 1. Two points within the linear resolution of each other count as that far
+/// apart, so that every span keeps an interval.
+///
+/// # Preconditions
+/// At least two nodes, and as many points before and now.
+///
+/// # Cost
+/// Two square roots per span; one allocation.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::moved_nodes;
+/// use pm_numerics::Vec2;
+///
+/// let [a, b, c] = [Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(8.0, 0.0)];
+/// // The second span gets three times as long, and so does its interval against the first one.
+/// let nodes = moved_nodes(&[0.0, 0.5, 1.0], &[a, b, c], &[a, b, Vec2::new(16.0, 0.0)]);
+/// assert_eq!(nodes, vec![0.0, 0.25, 1.0]);
+/// ```
+pub fn moved_nodes<P: FitPoint>(nodes: &[f64], was: &[P], is: &[P]) -> Vec<f64> {
+    assert!(
+        nodes.len() >= 2 && nodes.len() == was.len() && nodes.len() == is.len(),
+        "a spline has a point at every node, before and now: {} nodes, {} points before and {} now",
+        nodes.len(),
+        was.len(),
+        is.len()
+    );
+    let distance = |pair: &[P]| {
+        let d = pair[1] - pair[0];
+        larger_exact(
+            sqrt(d.dot(d)),
+            LINEAR_RESOLUTION,
+            "a distance against the shortest one that counts: at a tie both are the same",
+        )
+    };
+    let mut moved = Vec::with_capacity(nodes.len());
+    moved.push(0.0);
+    let mut sum = 0.0;
+    for ((interval, was), is) in nodes.windows(2).zip(was.windows(2)).zip(is.windows(2)) {
+        sum += (interval[1] - interval[0]) * (distance(is) / distance(was));
+        moved.push(sum);
+    }
+    for node in &mut moved {
+        *node /= sum;
+    }
+    let last = moved.len() - 1;
+    moved[last] = 1.0;
+    moved
 }
 
 impl<P: FitPoint> Nurbs<P> {
@@ -272,92 +336,148 @@ fn spline_knots(nodes: &[f64], closed: bool) -> Result<KnotVector, NurbsError> {
 /// Step 2: the second derivatives of the spline at every node; for a closed spline at every node but the last, which
 /// is the first.
 fn second_derivatives<P: FitPoint>(nodes: &[f64], values: &[P], ends: CubicEnds<P>) -> Vec<P> {
-    let n = nodes.len() - 1;
-    let closed = matches!(ends, CubicEnds::Closed);
-    let given = match ends {
-        CubicEnds::Open(given) => given,
-        CubicEnds::Closed => [None, None],
+    let (closed, given) = match ends {
+        CubicEnds::Open(given) => (false, given.map(|d| d.is_some())),
+        CubicEnds::Closed => (true, [false, false]),
     };
-    let count = if closed { n } else { n + 1 };
-    let h = |i: usize| nodes[i + 1] - nodes[i];
-    let value = |i: usize| values[if closed { i % n } else { i }];
-    // The divided difference over interval i.
-    let slope = |i: usize| (value(i + 1) - value(i)) * (1.0 / h(i));
-    // The unknown of each node: none for a natural end, whose second derivative is zero.
-    let natural = |i: usize| !closed && ((i == 0 && given[0].is_none()) || (i == n && given[1].is_none()));
-    let mut column = vec![None; count];
-    let mut unknowns: usize = 0;
-    for (i, c) in column.iter_mut().enumerate() {
-        if !natural(i) {
-            *c = Some(unknowns);
-            unknowns += 1;
-        }
-    }
-    let mut seconds = vec![P::ZERO; count];
-    if unknowns == 0 {
-        return seconds;
-    }
-    let mut first: Vec<usize> = (0..unknowns).map(|k| k.saturating_sub(1)).collect();
-    if closed {
-        first[unknowns - 1] = 0;
-    }
-    let mut matrix = SymmetricEnvelope::zeros(first);
-    let mut rhs = vec![Vector::zeros(unknowns); P::COORDINATES];
-    let add = |matrix: &mut SymmetricEnvelope, i: usize, j: usize, value: f64| {
-        if let (Some(a), Some(b)) = (column[i], column[j]) {
-            let (a, b) = if b <= a { (a, b) } else { (b, a) };
-            matrix.add(a, b, value);
-        }
-    };
-    let add_rhs = |rhs: &mut Vec<Vector>, i: usize, p: P| {
-        if let Some(row) = column[i] {
-            for (k, side) in rhs.iter_mut().enumerate() {
-                side[row] += p.coordinate(k);
+    SecondDerivatives::new(nodes, closed, given).of(values, ends)
+}
+
+/// The equations of step 2 on their nodes, decomposed, for one or more splines there.
+///
+/// Invariant: `column` has the unknown of every node of the spline, for a closed one of every node but the last; the
+/// decomposition is that of the matrix of these unknowns, none without an unknown.
+pub(crate) struct SecondDerivatives<'a> {
+    nodes: &'a [f64],
+    closed: bool,
+    /// None for a natural end, whose second derivative is zero.
+    column: Vec<Option<usize>>,
+    decomposition: Option<Cholesky>,
+}
+
+impl<'a> SecondDerivatives<'a> {
+    /// The equations on `nodes` of a `closed` spline, or of an open one whose start and end have a `given` first
+    /// derivative or are natural.
+    ///
+    /// # Preconditions
+    /// `nodes` as for [`Nurbs::interpolating`].
+    ///
+    /// # Cost
+    /// O(n) for n nodes: a tridiagonal matrix (with corners for a closed spline) decomposed within its envelope.
+    pub(crate) fn new(nodes: &'a [f64], closed: bool, given: [bool; 2]) -> SecondDerivatives<'a> {
+        let n = nodes.len() - 1;
+        let count = if closed { n } else { n + 1 };
+        let h = |i: usize| nodes[i + 1] - nodes[i];
+        let natural = |i: usize| !closed && ((i == 0 && !given[0]) || (i == n && !given[1]));
+        let mut column = vec![None; count];
+        let mut unknowns: usize = 0;
+        for (i, c) in column.iter_mut().enumerate() {
+            if !natural(i) {
+                *c = Some(unknowns);
+                unknowns += 1;
             }
         }
-    };
-    for i in (0..count).filter(|&i| column[i].is_some()) {
-        let before = if closed || i > 0 {
-            Some(if i == 0 { n - 1 } else { i - 1 })
-        } else {
-            None
+        if unknowns == 0 {
+            return SecondDerivatives {
+                nodes,
+                closed,
+                column,
+                decomposition: None,
+            };
+        }
+        let mut first: Vec<usize> = (0..unknowns).map(|k| k.saturating_sub(1)).collect();
+        if closed {
+            first[unknowns - 1] = 0;
+        }
+        let mut matrix = SymmetricEnvelope::zeros(first);
+        let mut add = |i: usize, j: usize, value: f64| {
+            if let (Some(a), Some(b)) = (column[i], column[j]) {
+                let (a, b) = if b <= a { (a, b) } else { (b, a) };
+                matrix.add(a, b, value);
+            }
         };
-        let after = (closed || i < n).then_some(i);
-        match (before, after) {
-            (Some(b), Some(a)) => {
-                // An inner node, or any node of a closed spline: the interval before is b, the one after is a.
-                add(&mut matrix, i, i, 2.0 * (h(b) + h(a)));
-                add_rhs(&mut rhs, i, (slope(a) - slope(b)) * 6.0);
-            }
-            (None, Some(a)) => {
-                let d = given[0].expect("a start with an unknown is clamped");
-                add(&mut matrix, i, i, 2.0 * h(a));
-                add_rhs(&mut rhs, i, (slope(a) - d) * 6.0);
-            }
-            (Some(b), None) => {
-                let d = given[1].expect("an end with an unknown is clamped");
-                add(&mut matrix, i, i, 2.0 * h(b));
-                add_rhs(&mut rhs, i, (d - slope(b)) * 6.0);
-            }
-            (None, None) => unreachable!("a spline has at least one interval"),
+        for i in 0..count {
+            let widths = match (closed, i) {
+                (true, 0) => h(n - 1) + h(0),
+                (false, 0) => h(0),
+                (false, i) if i == n => h(n - 1),
+                _ => h(i - 1) + h(i),
+            };
+            add(i, i, 2.0 * widths);
+        }
+        // The coupling of the nodes at both ends of every interval, the width of the interval, added once per interval.
+        for j in 0..n {
+            let (a, b) = (j, if closed { (j + 1) % n } else { j + 1 });
+            add(a, b, h(j));
+        }
+        let decomposition = matrix
+            .cholesky()
+            .expect("the system of a spline on valid knots is strictly diagonally dominant, so positive definite");
+        SecondDerivatives {
+            nodes,
+            closed,
+            column,
+            decomposition: Some(decomposition),
         }
     }
-    // The coupling of the nodes at both ends of every interval, the width of the interval, added once per interval.
-    for j in 0..n {
-        let (a, b) = (j, if closed { (j + 1) % n } else { j + 1 });
-        add(&mut matrix, a, b, h(j));
+
+    /// The second derivatives at the nodes of the spline through `values` with its ends fixed by `ends`.
+    ///
+    /// # Preconditions
+    /// A value per node of the spline; `ends` are of the kind the equations are for.
+    ///
+    /// # Cost
+    /// O(n) for n nodes and per coordinate.
+    pub(crate) fn of<P: FitPoint>(&self, values: &[P], ends: CubicEnds<P>) -> Vec<P> {
+        let n = self.nodes.len() - 1;
+        // The divided difference over interval i.
+        let slope = |i: usize| {
+            let after = if self.closed { (i + 1) % n } else { i + 1 };
+            (values[after] - values[i]) * (1.0 / (self.nodes[i + 1] - self.nodes[i]))
+        };
+        let given = match ends {
+            CubicEnds::Open(given) => given,
+            CubicEnds::Closed => [None, None],
+        };
+        let sides: Vec<P> = (0..self.column.len())
+            .map(|i| match (self.closed, i) {
+                (true, 0) => (slope(0) - slope(n - 1)) * 6.0,
+                (false, 0) => given[0].map_or(P::ZERO, |d| (slope(0) - d) * 6.0),
+                (false, i) if i == n => given[1].map_or(P::ZERO, |d| (d - slope(n - 1)) * 6.0),
+                _ => (slope(i) - slope(i - 1)) * 6.0,
+            })
+            .collect();
+        self.solve(&sides)
     }
-    let decomposition = matrix
-        .cholesky()
-        .expect("the system of a spline on valid knots is strictly diagonally dominant, so positive definite");
-    let solutions: Vec<Vector> = rhs.iter().map(|side| decomposition.solve(side)).collect();
-    for (i, s) in seconds.iter_mut().enumerate() {
-        if let Some(row) = column[i] {
-            let c: Vec<f64> = solutions.iter().map(|x| x[row]).collect();
-            *s = P::from_coordinates(&c);
+
+    /// The solution for the right-hand sides `sides`, one per node of the spline; that of a natural end does not count,
+    /// and the solution is zero there.
+    ///
+    /// # Cost
+    /// As for [`SecondDerivatives::of`].
+    pub(crate) fn solve<P: FitPoint>(&self, sides: &[P]) -> Vec<P> {
+        let mut solution = vec![P::ZERO; self.column.len()];
+        let Some(decomposition) = &self.decomposition else {
+            return solution;
+        };
+        let unknowns = self.column.iter().flatten().count();
+        let mut rhs = vec![Vector::zeros(unknowns); P::COORDINATES];
+        for (column, side) in self.column.iter().zip(sides) {
+            if let &Some(row) = column {
+                for (k, coordinate) in rhs.iter_mut().enumerate() {
+                    coordinate[row] += side.coordinate(k);
+                }
+            }
         }
+        let solved: Vec<Vector> = rhs.iter().map(|side| decomposition.solve(side)).collect();
+        for (column, s) in self.column.iter().zip(&mut solution) {
+            if let &Some(row) = column {
+                let c: Vec<f64> = solved.iter().map(|x| x[row]).collect();
+                *s = P::from_coordinates(&c);
+            }
+        }
+        solution
     }
-    seconds
 }
 
 /// Step 3: the Bézier points of the cubic on every interval, from the values and second derivatives at its nodes.
@@ -611,5 +731,48 @@ mod tests {
     #[should_panic(expected = "the points of a spline differ")]
     fn centripetal_nodes_need_points_apart() {
         centripetal_nodes(&[Vec2::new(1.0, 1.0), Vec2::new(1.0, 1.0)]);
+    }
+
+    #[test]
+    fn moved_nodes_keep_the_speed_over_every_span() {
+        let was = [(0.0, 0.0), (0.0, 9.0), (16.0, 9.0), (16.0, 0.0)].map(|(x, y)| Vec2::new(x, y));
+        let nodes = [0.0, 0.2, 0.7, 1.0];
+        let mut is = was;
+        is[1] = Vec2::new(-20.0, 14.0);
+        let moved = moved_nodes(&nodes, &was, &is);
+        assert_eq!((moved[0], moved[3]), (0.0, 1.0));
+        let speeds = |nodes: &[f64], points: &[Vec2]| -> Vec<f64> {
+            let spans = nodes.windows(2).zip(points.windows(2));
+            spans.map(|(t, p)| (p[1] - p[0]).length() / (t[1] - t[0])).collect()
+        };
+        let (before, now) = (speeds(&nodes, &was), speeds(&moved, &is));
+        for k in 0..3 {
+            assert!((now[k] / now[2] - before[k] / before[2]).abs() < 1e-12, "span {k}");
+        }
+    }
+
+    #[test]
+    fn moved_nodes_come_back_with_the_points_by_whatever_way() {
+        let was = [(0.0, 0.0), (3.0, 1.0), (5.0, 8.0), (16.0, 0.0)].map(|(x, y)| Vec2::new(x, y));
+        let nodes = [0.0, 0.45, 0.5, 1.0];
+        assert_eq!(moved_nodes(&nodes, &was, &was), nodes);
+        // On its way the second point passes over the first one, where the span between them has no length.
+        let (mut now, mut at) = (nodes.to_vec(), was);
+        for place in [Vec2::new(1.0, 7.0), was[0], Vec2::new(-30.0, 2.0), was[1]] {
+            let mut next = at;
+            next[1] = place;
+            now = moved_nodes(&now, &at, &next);
+            assert!(now.windows(2).all(|pair| pair[0] < pair[1]), "{now:?}");
+            at = next;
+        }
+        for (a, b) in now.iter().zip(nodes) {
+            assert!((a - b).abs() < 1e-12, "{now:?}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "a spline has a point at every node")]
+    fn moved_nodes_need_a_point_per_node() {
+        moved_nodes(&[0.0, 1.0], &[Vec2::ZERO], &[Vec2::ZERO]);
     }
 }

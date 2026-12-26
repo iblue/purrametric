@@ -1497,12 +1497,12 @@ pub(crate) fn is_meridian(curve: &Curve, t0: f64, t1: f64, axis: &Line, tol: f64
 ///   lies on the axis.
 /// - A circle whose centre lies within `tol` of the axis sweeps a sphere, any other a torus with the signed distance
 ///   of the centre as its major radius: a ring, or a lemon or apple where the circle crosses the axis.
-/// - A NURBS curve without weights sweeps its NURBS surface of revolution ([`NurbsSurface::revolution`]) within
+/// - A NURBS curve, rational or not, sweeps its NURBS surface of revolution ([`NurbsSurface::revolution`]) within
 ///   [`FIT_ACCURACY`], of its piece over the range, an end within `tol` of the axis moved onto it, so that the surface
 ///   has its pole there ([`revolve_nurbs`]).
 /// - An ellipse ending on the axis has a fitted meridian with the axis as a pole. Its parameter
 ///   along the meridian and its turn are the two angles of the original motion.
-/// - Everything else (an ellipse off the axis, a rational NURBS curve, a curve on a surface) has no analytic turn
+/// - Everything else (an ellipse off the axis, a curve on a surface) has no analytic turn
 ///   and no NURBS surface of revolution of its own: empty. Its turn is the sweep surface along a circle about the axis
 ///   ([`pm_geometry::SweepSurface::along`]), which its caller builds.
 ///
@@ -1574,12 +1574,12 @@ pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, 
             let end = start.shifted(Vec2::new(angle, 0.0));
             (surface, start, end)
         }
-        Curve::Nurbs(nurbs) if !nurbs.is_rational() => revolve_nurbs(nurbs, t0, t1, &frame, angle, tol)?,
+        Curve::Nurbs(nurbs) => revolve_nurbs(nurbs, t0, t1, &frame, angle, tol)?,
         Curve::Ellipse(ellipse) => {
             let surface = ellipse.revolution_at_axis(Range::new(t0, t1), &frame, angle, tol)?;
             revolution_rims(surface, angle)
         }
-        Curve::Nurbs(_) | Curve::Surface(_) => return None,
+        Curve::Surface(_) => return None,
     };
     let p = curve.eval(middle);
     let swept = curve.derivative(middle).cross(a.cross(p - o));
@@ -1593,13 +1593,12 @@ pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, 
     })
 }
 
-/// The NURBS surface the NURBS curve `curve` without weights sweeps over [t0, t1] turning about the z axis of `frame`
+/// The NURBS surface the NURBS curve `curve` sweeps over [t0, t1] turning about the z axis of `frame`
 /// by `angle` ([`NurbsSurface::revolution`], within [`FIT_ACCURACY`]), with the rims of its turn; u is the angle and v
 /// the parameter of the curve, so the curve is the line u = 0 with its own parameter. Over a whole period of a
 /// periodic curve (a ring edge), the curve itself: the surface is periodic in v as the curve is, and closes without a
-/// rim along v. Over any other range the piece of the curve over the range ([`NurbsCurve::piece`]), an end of it within
-/// `tol` of the axis moved onto its foot there, so that the surface has its pole at that end. Empty where the piece or
-/// the surface is not regular.
+/// rim along v. Over any other range the piece of the curve over the range ([`NurbsCurve::piece`]), with a pole at an
+/// end within `tol` of the axis. Empty where the piece or the surface is not regular.
 ///
 /// # Cost
 /// The piece of the curve and the surface of revolution with its check of regularity.
@@ -1615,21 +1614,9 @@ fn revolve_nurbs(
     let profile = if whole_period {
         curve.clone()
     } else {
-        let piece = curve.piece(t0, t1).ok()?;
-        let mut points = piece.points().to_vec();
-        let last = points.len() - 1;
-        for end in [0, last] {
-            let local = frame.local(points[end]);
-            // The distance of an end of the piece from the axis against the tolerance: within it the end lies on the
-            // axis. A distance is not negative.
-            match classify(Vec2::new(local.x, local.y).length(), tol) {
-                Comparison::Less | Comparison::Within => points[end] = frame.origin() + frame.z() * local.z,
-                Comparison::Greater => {}
-            }
-        }
-        NurbsCurve::new(Arc::clone(piece.knots()), points, Vec::new()).ok()?
+        curve.piece(t0, t1).ok()?
     };
-    let surface = NurbsSurface::revolution(&profile, frame, angle, FIT_ACCURACY).ok()?;
+    let surface = NurbsSurface::revolution(&profile, frame, angle, FIT_ACCURACY, tol).ok()?;
     Some(revolution_rims(surface, angle))
 }
 
@@ -2584,7 +2571,7 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
 mod tests {
     use std::f64::consts::FRAC_PI_2;
 
-    use pm_geometry::{CubicEnds, KnotVector, Twist};
+    use pm_geometry::{ConicArc, CubicEnds, KnotVector, Twist};
     use pm_numerics::Transform;
     use pm_trace::{Counter, TraceLevel, monotonic_clock};
 
@@ -4099,6 +4086,37 @@ mod tests {
             };
             let r = check_revolved(&ellipse, lo, hi, 1.0, FIT_ACCURACY);
             assert!(matches!(r.surface, Surface::Nurbs(_)));
+        }
+    }
+
+    #[test]
+    fn a_conic_sweeps_a_nurbs_surface_with_its_own_parameter_and_its_poles_on_the_axis() {
+        // Over the triangle of its ends and its apex in the half plane: off the axis, from the axis on across it and
+        // along it, and from the axis to the axis; each flatter and fuller than a parabola.
+        let x = half_plane();
+        let cases = [
+            ([(3.0, 0.0), (5.0, 1.0), (4.0, 4.0)], 0),
+            ([(0.0, 0.0), (4.0, 0.0), (5.0, 3.0)], 1),
+            ([(0.0, 0.0), (0.0, 3.0), (4.0, 5.0)], 1),
+            ([(0.0, 0.0), (5.0, 1.0), (0.0, 4.0)], 2),
+        ];
+        for (corners, poles) in cases {
+            for rho in [0.25, 0.5, 0.85] {
+                let [start, apex, end] = corners.map(|(rho, h)| meridian(x, rho, h));
+                let conic = NurbsCurve::conic(start, apex, end, ConicArc::weight_of(rho)).expect("regular");
+                let conic = Curve::Nurbs(Arc::new(conic));
+                for (t0, t1) in [(0.0, 1.0), (0.25, 1.0)] {
+                    for angle in [2.0, TAU] {
+                        let r = check_revolved(&conic, t0, t1, angle, FIT_ACCURACY);
+                        let Surface::Nurbs(surface) = &r.surface else {
+                            panic!("a NURBS surface")
+                        };
+                        assert!(surface.is_rational());
+                        let left = if t0 > 0.0 { poles.max(1) - 1 } else { poles };
+                        assert_eq!(surface.poles().len(), left, "{corners:?}, {rho}, from {t0}");
+                    }
+                }
+            }
         }
     }
 

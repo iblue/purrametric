@@ -1,0 +1,92 @@
+{
+  "test": "bugs/offset-the-end-of-a-round-at-a-corner-rounded-by-13-367",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 18,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 7603.837793302659,
+      "area": 2647.208810290376,
+      "centroid": [
+        19.150930103546898,
+        9.630118955341956,
+        4.992164779121022
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        40.0,
+        20.000000000000004,
+        10.000000000010997
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 75
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 525,
+        "CurveSurfaceIntersections": 30,
+        "Projections": 26,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 34,
+        "CurveEvaluations": 2035,
+        "CurveSurfaceIntersections": 67,
+        "IsolationParts": 354,
+        "LeafCopies": 25,
+        "MarchingSteps": 61,
+        "NewtonSolves": 377,
+        "NewtonSteps": 424,
+        "Projections": 389,
+        "RootSteps": 288,
+        "SurfaceEvaluations": 3993,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "SurfaceSketch 1",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 3047,
+        "Fits": 1,
+        "LeafCopies": 19,
+        "MatrixRounds": 126,
+        "NewtonSolves": 183,
+        "NewtonSteps": 118,
+        "Projections": 631,
+        "SurfaceEvaluations": 5410
+      }
+    }
+  ]
+}

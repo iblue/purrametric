@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use pm_api::errors::Refusal;
 use pm_naming::Name;
 use pm_protocol::sketch::{SketchOp, SketchRef as R};
-use pm_sketch::{Constraint, EntityGeometry, GeometricConstraint, PatternLayout, SketchContent, SketchError};
+use pm_sketch::{Constraint, EntityGeometry, GeometricConstraint, PatternAxis, SketchContent, SketchError};
 
 use crate::bench::said;
 use crate::scene::{Scene, block};
@@ -68,11 +68,10 @@ fn stands_on(content: &SketchContent) -> BTreeMap<Name, Vec<Name>> {
         (c.name.clone(), on.chain(contact_of(content, &c.constraint)).collect())
     });
     let patterns = content.patterns.iter().map(|p| {
-        let center = match &p.layout {
-            PatternLayout::Circular { center, .. } => Some(center),
-            PatternLayout::Linear { .. } => None,
-        };
-        let layout = p.layout.steps().chain(center).cloned();
+        let axis = p.layout.axis().map(|axis| match axis {
+            PatternAxis::Center(object) | PatternAxis::Line(object) => object,
+        });
+        let layout = p.layout.steps().chain(axis).cloned();
         (p.name.clone(), p.seeds.iter().cloned().chain(layout).collect())
     });
     points.chain(entities).chain(constraints).chain(patterns).collect()

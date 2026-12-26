@@ -46,9 +46,8 @@ use crate::rib::RibFeature;
 use crate::seed::Seed;
 use crate::sketch_feature::{SketchFeature, SketchPlacement};
 use crate::split_line::SplitLineFeature;
-use crate::state::State;
+use crate::state::{PlacedSketch, State};
 use crate::subd::SubdFeature;
-use crate::surface_placement::SurfacePlacement;
 use crate::sweep_feature::SweepFeature;
 use crate::thicken::ThickenFeature;
 use crate::tool::{ProfileResult, ToolOperation};
@@ -424,9 +423,10 @@ impl Feature {
     }
 
     /// The sketch the sketcher edits ([`Feature::edited_sketch`]) placed where the feature places it on `input`, the
-    /// state before the feature, not solved, with the Faces laid flat that place it (none in a plane and in space):
-    /// what the sketcher opens when the feature was not computed, so that the user can repair it. The references
-    /// resolve as in [`Feature::regenerate`].
+    /// state before the feature, not solved, its patterns with the instances of their numbers now
+    /// ([`pm_sketch::Sketch::with_instances_up_to_date`]), with the Faces laid flat that place it (none in a plane and
+    /// in space): what the sketcher opens when the feature was not computed, so that the user can repair it. The
+    /// references resolve as in [`Feature::regenerate`].
     ///
     /// # Preconditions
     /// The feature has an edited sketch.
@@ -437,19 +437,20 @@ impl Feature {
     ///
     /// # Cost
     /// That of placing the sketch and a clone of it with its points carried to where it lies.
-    pub fn edited_sketch_placed(&self, input: &State) -> Result<(Sketch, Option<Arc<SurfacePlacement>>), FeatureError> {
-        match self {
+    pub fn edited_sketch_placed(&self, input: &State) -> Result<PlacedSketch, FeatureError> {
+        let (sketch, faces) = match self {
             Feature::Sketch(f) => {
                 let (frame, faces) = f.placed_on(input)?;
-                Ok((f.sketch_placed(frame, faces.as_ref()), faces))
+                (f.sketch_placed(frame, faces.as_ref()), faces)
             }
             Feature::TransformSketch(f) => {
                 let operation = Cell::new(None);
                 let mut ctx = Regeneration::new(self, input, &[], &[], &operation);
-                f.copy_placed(&mut ctx)
+                f.copy_placed(&mut ctx)?
             }
             other => panic!("{} edits no sketch", other.name().to_text()),
-        }
+        };
+        Ok((sketch.with_instances_up_to_date(), faces))
     }
 
     /// Every reference of the feature, in a fixed order, for reordering and refreshing.

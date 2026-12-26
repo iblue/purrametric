@@ -81,6 +81,35 @@ describe('The status line', () => {
   });
 });
 
+/** The test kernel with the first segment in the open sketch, which lies in `space`; a drag changes nothing. */
+function withFirst(space: SketchView['space']) {
+  const { points, ...opened } = answerOfOpen();
+  const sketch: SketchView = { ...opened, space, points: [...points, ...FIRST.points], entities: [FIRST.entity] };
+  return (request: Request): ScriptedAnswer =>
+    request.body.type === 'openSketch' || request.body.type === 'dragSketch'
+      ? { kind: 'ok', body: { type: 'sketch', sketch, views: [] } }
+      : answer(request);
+}
+
+describe('A drag', () => {
+  it('goes to a place in a plane, and in space along the line of sight', async () => {
+    // The start of the first segment, away from every axis through it.
+    const [on, to] = [pointerAt(-60, 40), pointerAt(-35, 75)];
+    const dragged = async ({ overlay, transport }: Awaited<ReturnType<typeof openSketchShell>>) => {
+      fireEvent.pointerMove(overlay, on);
+      fireEvent.pointerDown(overlay, on);
+      fireEvent.pointerMove(overlay, to);
+      await waitFor(() => expect(transport.requestsOf('dragSketch')).toHaveLength(1));
+      return transport.requestsOf('dragSketch')[0];
+    };
+    const drag = { type: 'dragSketch', point: 61, target: [-35, 75, 0] };
+    expect(await dragged(await openSketchShell(withFirst('planar')))).toEqual({ ...drag, sight: null });
+    cleanup();
+    const spatial = await openSketchShell(withFirst('spatial'));
+    expect(await dragged(spatial)).toEqual({ ...drag, sight: spatial.viewer.viewDirection() });
+  });
+});
+
 describe('A tool chosen by its key while the pointer rests', () => {
   it('shows at once what its first click takes there', async () => {
     const { container, overlay } = await openSketchShell();
@@ -199,7 +228,7 @@ async function slowSketch(answers: (request: Request) => ScriptedAnswer) {
 }
 
 /** Chooses a tool of the sketch by its button. */
-function chooseTool(tool: 'chamfer' | 'line' | 'mirror'): void {
+function chooseTool(tool: 'chamfer' | 'line' | 'mirror' | 'spline'): void {
   fireEvent.click(barCommand(translate('en', `tool.${tool}`)));
 }
 
@@ -211,9 +240,14 @@ function pointEntity(name: number, on: number): SketchEntityView {
   return { ...FIRST.entity, name, geometry: { type: 'point', point: on } };
 }
 
+/** Undoes by the keyboard. */
+function undo(): void {
+  fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+}
+
 /** Has the slow kernel at work until its answer is released: it undoes something else. */
 function occupy(): void {
-  fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+  undo();
 }
 
 /**
@@ -630,6 +664,40 @@ describe('Clicks faster than the kernel', () => {
     await waitFor(() => expect(transport.requestsOf('undoSketch')).toHaveLength(1));
     await release();
     await waitFor(() => expect(transport.requestsOf('finishSketch')).toHaveLength(1));
+  });
+
+  it('are taken back by an undo one by one before anything of the sketch', async () => {
+    const { app, transport, click, release, batches } = await slow([
+      {
+        points: [...answerOfOpen().points, ...FIRST.points],
+        entities: [FIRST.entity],
+        created: [[61], [62], [60]],
+        canUndo: true,
+      },
+    ]);
+    press('l');
+    click(-60, 40);
+    click(-20, 40);
+    await release();
+    await waitFor(() => expect(app.store.getState().sketch?.canUndo).toBe(true));
+    chooseTool('spline');
+    click(-60, 80);
+    click(-30, 90);
+    click(20, 60);
+    undo();
+    expect(transport.requestsOf('undoSketch')).toEqual([]);
+    press('Enter');
+    await waitFor(() => expect(batches()).toHaveLength(2));
+    expect(batches()[1]?.filter(({ type }) => type === 'addPoint')).toEqual([
+      { type: 'addPoint', position: [-60, 80, 0] },
+      { type: 'addPoint', position: [-30, 90, 0] },
+    ]);
+    await release();
+    await waitFor(() => expect(app.store.getState().sketchChanges).toBe(0));
+    // With no click left it is the last step of the sketch that goes.
+    undo();
+    await waitFor(() => expect(transport.requestsOf('undoSketch')).toHaveLength(1));
+    await release();
   });
 
   it('go on from the last end that is left after an undo', async () => {

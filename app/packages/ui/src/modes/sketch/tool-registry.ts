@@ -51,18 +51,28 @@ export const DRAWING_TOOLS: ReadonlySet<SketchToolId> = new Set([
 ]);
 
 /**
- * The tools a 3D sketch has: those that make what a sketch holds in space (lines, splines of both kinds, points, the
- * fillet and the chamfer of two lines, the bridge of two ends), inserting a point into a spline, and selecting,
- * dragging and dimensioning. The others make or cut shapes of a plane.
+ * The tools a 3D sketch has: those that make what a sketch holds in space (lines, arcs, splines of both kinds, points,
+ * the fillet and the chamfer of two lines, the bridge of two ends), those that cut and extend it, inserting a point
+ * into a spline, the patterns, and selecting, dragging and dimensioning. The others make shapes of a plane, or images
+ * in one.
  */
 export const SPATIAL_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'select',
   'line',
+  'arc',
+  'threePointArc',
+  'tangentArc',
   'spline',
   'controlPointSpline',
   'insertSplinePoint',
   'point',
   'dimension',
+  'trim',
+  'split',
+  'extend',
+  'linearPattern',
+  'circularPattern',
+  'curvePattern',
   'fillet',
   'chamfer',
   'bridge',
@@ -128,6 +138,8 @@ export function createTool(id: SketchToolId): ToolInstance {
       return instantiate(patternTool('linear'));
     case 'circularPattern':
       return instantiate(patternTool('circular'));
+    case 'curvePattern':
+      return instantiate(patternTool('curve'));
     case 'bridge':
       return instantiate(BRIDGE_TOOL);
   }

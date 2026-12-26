@@ -35,6 +35,7 @@ const PATTERN: SketchPatternView = {
     first: { step: { entity: 75, dimension: 76, spacing: 'step' }, count: 3 },
     second: null,
   },
+  expressions: { first: null, second: null, distance: null },
   skipped: [{ first: 3, second: 1 }],
   instances: [
     { index: { first: 2, second: 1 }, position: [130, 40, 0] },
@@ -56,6 +57,14 @@ function repeated(sketch: SketchView): SketchView {
     entities: [LINE.entity, { ...IMAGE.entity, instance: of(60) }, { ...STEP.entity, construction: true }],
     constraints: [DIMENSION],
     patterns: [PATTERN],
+  };
+}
+
+/** The sketch with the line and its pattern, whose number of instances follows a variable. */
+function driven(sketch: SketchView): SketchView {
+  return {
+    ...repeated(sketch),
+    patterns: [{ ...PATTERN, expressions: { first: 'rows', second: null, distance: null } }],
   };
 }
 
@@ -111,6 +120,50 @@ async function newPage(kernel = previewing()) {
   return { ...shell, previews };
 }
 
+/** What the test kernel evaluates: the variable of 5 rows, and a number that needs none. */
+const VALUES: Readonly<Record<string, { readonly value: number; readonly namesVariable: boolean }>> = {
+  '=rows': { value: 5, namesVariable: true },
+  '=2 * 3': { value: 6, namesVariable: false },
+};
+
+/** The test kernel `inner` whose sketch has the line drawn, so that a click finds it. */
+function seeing(inner: (request: Request) => ScriptedAnswer) {
+  return (request: Request): ScriptedAnswer => {
+    const answered = inner(request);
+    if (answered.kind !== 'ok' || answered.body.type !== 'sketch') {
+      return answered;
+    }
+    const before = answered.buffers ?? new Uint8Array();
+    const ends = new Float32Array(LINE.points.flatMap(({ position }) => position));
+    const buffers = new Uint8Array(before.length + ends.byteLength);
+    buffers.set(before);
+    buffers.set(new Uint8Array(ends.buffer), before.length);
+    const polylines = [{ $buffer: 'f32' as const, offset: before.length, len: ends.length }];
+    const { sketch } = answered.body;
+    const entities = sketch.entities.map((entity) =>
+      entity.name === LINE.entity.name ? { ...entity, polylines } : entity,
+    );
+    return { ...answered, buffers, body: { ...answered.body, sketch: { ...sketch, entities } } };
+  };
+}
+
+/** The test kernel `inner` that also evaluates the expressions of `VALUES`. */
+function evaluating(inner: (request: Request) => ScriptedAnswer) {
+  return (request: Request): ScriptedAnswer => {
+    const found = request.body.type === 'evaluate' ? VALUES[request.body.text] : undefined;
+    return found === undefined
+      ? inner(request)
+      : {
+          kind: 'ok',
+          body: {
+            type: 'evaluated',
+            result: { type: 'value', value: found.value, quantity: 'plain' },
+            namesVariable: found.namesVariable,
+          },
+        };
+  };
+}
+
 /** Whether a batch asks for a row of 900. */
 function tooMany(ops: readonly SketchOp[]): boolean {
   return ops.some((op) => op.type === 'addPattern' && op.layout.type === 'linear' && op.layout.first.count === 900);
@@ -154,6 +207,69 @@ describe('the page of a new pattern', () => {
     await waitFor(() => expect(screen.queryByText(refusal)).toBeNull());
     expect(ok(container).disabled).toBe(false);
     expect(transport.requestsOf('editSketch')).toEqual([]);
+  });
+
+  it('has as many instances as an expression of variables says, until a number is typed', async () => {
+    const { container, previews } = await newPage(evaluating(previewing()));
+    const count = field('pattern.count');
+    fireEvent.focus(count);
+    fireEvent.change(count, { target: { value: '=rows' } });
+    // The kernel evaluates the text again with every preview, whatever number goes with it.
+    await waitFor(() =>
+      expect(previews().at(-1)).toMatchObject({ expressions: { first: '=rows', second: null, distance: null } }),
+    );
+    await waitFor(() => expect(previews().at(-1)).toMatchObject({ layout: { first: { count: 5 } } }));
+    fireEvent.blur(count);
+    await waitFor(() => expect(count).toHaveProperty('value', '5'));
+    expect(container.querySelector('.pm-driven')?.getAttribute('title')).toBe(
+      translate('en', 'field.driven', { expression: '=rows' }),
+    );
+    fireEvent.focus(count);
+    expect(count).toHaveProperty('value', '=rows');
+    fireEvent.change(count, { target: { value: '4' } });
+    await waitFor(() =>
+      expect(previews().at(-1)).toMatchObject({ layout: { first: { count: 4 } }, expressions: { first: null } }),
+    );
+  });
+
+  it('shows where the instances along a curve go, the distance only while they lie by one', async () => {
+    const shell = await openSketchShell(seeing(evaluating(previewing())));
+    await act(async () => shell.app.actions.select([60]));
+    fireEvent.click(barCommand(t('token.CurvePattern')));
+    await screen.findByText(t('pattern.seedSection'));
+    const last = () => shell.transport.requestsOf('previewSketch').at(-1)?.ops[0];
+    // Along the line itself, where the box of the curve waits for the click.
+    expect(last()).toBeUndefined();
+    fireEvent.pointerMove(shell.overlay, pointerAt(100, 55));
+    fireEvent.pointerDown(shell.overlay, pointerAt(100, 55));
+    fireEvent.pointerUp(shell.overlay, pointerAt(100, 55));
+    const evenly = { type: 'alongCurve', path: named(60), spacing: { type: 'even' }, reverse: false, turned: true };
+    await waitFor(() => expect(last()).toMatchObject({ layout: evenly }));
+    expect(screen.queryByRole('textbox', { name: t('sketch.pattern.distance') })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: t('sketch.pattern.fromEnd') }));
+    fireEvent.change(screen.getByRole('combobox', { name: t('pattern.spacingMode') }), {
+      target: { value: 'distance' },
+    });
+    fireEvent.change(screen.getByRole('combobox', { name: t('sketch.pattern.orientation') }), {
+      target: { value: 'shifted' },
+    });
+    const distance = field('sketch.pattern.distance');
+    fireEvent.focus(distance);
+    fireEvent.change(distance, { target: { value: '=rows' } });
+    await waitFor(() =>
+      expect(last()).toMatchObject({
+        layout: { spacing: { type: 'distance', distance: 5 }, reverse: true, turned: false },
+        expressions: { first: null, second: null, distance: '=rows' },
+      }),
+    );
+  });
+
+  it('keeps only the value of an expression that names no variable', async () => {
+    const { previews } = await newPage(evaluating(previewing()));
+    fireEvent.change(field('pattern.count'), { target: { value: '=2 * 3' } });
+    await waitFor(() =>
+      expect(previews().at(-1)).toMatchObject({ layout: { first: { count: 6 } }, expressions: { first: null } }),
+    );
   });
 
   it('skips the instance whose marker is clicked in the view, and brings it back', async () => {
@@ -247,6 +363,22 @@ describe('the page of a pattern that exists', () => {
     ]);
   });
 
+  it('shows the expression its number follows, and keeps it with another change', async () => {
+    const { app, container, transport } = await openSketchShell(withSketch(driven));
+    await act(async () => app.actions.select([70]));
+    fireEvent.click(await screen.findByRole('button', { name: t('sketch.editPattern') }));
+    await screen.findByText(t('pattern.seedSection'));
+    const count = field('pattern.count');
+    expect(count).toHaveProperty('value', '3');
+    fireEvent.focus(count);
+    expect(count).toHaveProperty('value', '=rows');
+    fireEvent.blur(count);
+    fireEvent.change(field('sketch.pattern.distance'), { target: { value: '25' } });
+    fireEvent.click(ok(container));
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    expect(transport.requestsOf('editSketch')[0]?.ops[0]).toMatchObject({ expressions: { first: 'rows' } });
+  });
+
   it('changes nothing by OK alone', async () => {
     const { container, transport } = await selected(75);
     fireEvent.click(await screen.findByRole('button', { name: t('sketch.editPattern') }));
@@ -262,6 +394,13 @@ describe('the page of a pattern that exists', () => {
     fireEvent.click(await screen.findByRole('button', { name: t('sketch.removePattern') }));
     await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
     expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([{ type: 'removePattern', pattern: named(80) }]);
+  });
+
+  it('is dissolved from the page of the selection', async () => {
+    const { transport } = await selected(60);
+    fireEvent.click(await screen.findByRole('button', { name: t('sketch.dissolvePattern') }));
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([{ type: 'dissolvePattern', pattern: named(80) }]);
   });
 
   it('closes when an undo takes the pattern away', async () => {

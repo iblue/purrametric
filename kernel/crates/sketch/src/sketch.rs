@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use pm_arena::{Arena, PersistentMap};
 use pm_expression::Expression;
-use pm_geometry::{CurveEval, Frame};
+use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameCounters, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::Vec3;
 
 use crate::analysis::SketchAnalysis;
 use crate::constraint::{Constraint, GeometricConstraint, SketchConstraint};
@@ -17,7 +17,7 @@ use crate::derivation::{Derivation, DerivationKind, Derived};
 use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, LineEntity, SketchPoint, TurnCopy};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, PatternId, SketchObject, SketchPointId};
-use crate::pattern::{InstanceOf, PatternLayout, SketchPattern};
+use crate::pattern::{InstanceOf, PatternAxis, PatternLayout, SketchPattern};
 use crate::place::{FacesLaidFlat, FacesMemory};
 use crate::solve::{Diagnosis, solve};
 
@@ -83,7 +83,7 @@ impl FramePlane {
 /// change and, except `drag`, analyse.
 ///
 /// # Cost
-/// 872 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
+/// 992 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
 /// derivation, about 200 per pattern and an entry of the index per object, in nodes shared between versions.
 #[derive(Clone, Debug)]
 pub struct Sketch {
@@ -485,18 +485,18 @@ impl Sketch {
 
     /// The common point of two curves, at which the solver formulates their tangency and their continuity:
     ///
-    /// 1. the first point on `a` that is on `b` as well by the structure of the sketch ([`Sketch::points_on`]): a point
-    ///    both are built on, or one a constraint holds on a curve. The ends of `a` come first, so a shared end point is
-    ///    the common point even if a constraint puts another point on both. Of a conic only an end counts, as only
-    ///    there its points give its tangent. Of a spline by control points only where the two meet
-    ///    ([`Sketch::meeting_point`]): the solver takes both by their derivatives there, and another end of the spline
-    ///    that lies on the other curve does not tell its parameter;
-    /// 2. where the structure has none, of two lines, arcs or circles the first point on `a`, else on `b`, that no solve
+    /// 1. where the two meet ([`Sketch::meeting_point`]): an end they share, even if a constraint puts another point on
+    ///    both, else an end of the one at a known place of the other. A continuity that is taken by derivatives has its
+    ///    parameters only there, so with a spline by control points nothing else counts;
+    /// 2. the first point on `a` that is on `b` as well by the structure of the sketch ([`Sketch::points_on`]): a point
+    ///    both are built on, or one a constraint holds on a curve. Of a conic only an end counts, as only there its
+    ///    points give its tangent;
+    /// 3. where the structure has none, of two lines, arcs or circles the first point on `a`, else on `b`, that no solve
     ///    moves and that lies on the other curve, which none moves either ([`Sketch::is_on_unmoved`]): the model puts it
     ///    there. Which of several does not matter: two such curves that are tangent and meet in two points are the same
     ///    line or circle.
     ///
-    /// The second rule reads places and holds as long as the model leaves the point there, so nothing may rest on it that
+    /// The third rule reads places and holds as long as the model leaves the point there, so nothing may rest on it that
     /// is lost without it: the tangency of these kinds has a formulation without a common point.
     ///
     /// # Parameters
@@ -511,8 +511,9 @@ impl Sketch {
     /// points `b` is built on, without allocation.
     pub(crate) fn common_point(&self, a: EntityId, b: EntityId) -> Option<SketchPointId> {
         let by_derivatives = |e: EntityId| matches!(self.entity(e).geometry, EntityGeometry::ControlPointSpline(_));
-        if by_derivatives(a) || by_derivatives(b) {
-            return self.meeting_point(a, b);
+        let meeting = self.meeting_point(a, b);
+        if meeting.is_some() || by_derivatives(a) || by_derivatives(b) {
+            return meeting;
         }
         let is_told = |p: SketchPointId, e: EntityId| match &self.entity(e).geometry {
             conic @ EntityGeometry::Conic(_) => conic.ends_at(&p),
@@ -559,8 +560,7 @@ impl Sketch {
         }
         let place = self.point(point).position;
         let other = self.entity_curve(other).ok().flatten();
-        let foot = other.and_then(|other| Some(other.curve.eval(other.foot_on_carrier(place)?)));
-        foot.is_some_and(|foot| place.coincides(foot, LINEAR_RESOLUTION))
+        other.is_some_and(|other| other.carries(place))
     }
 
     /// True if the name denotes an entity of this sketch that is construction geometry, which bounds no region; false
@@ -931,6 +931,30 @@ impl Sketch {
         self.index.remove(&pattern.name);
     }
 
+    /// Makes the points and the entities of the instances of a pattern ones of the user, where they are and under their
+    /// names: they no longer follow what they repeat.
+    ///
+    /// # Cost
+    /// O(points + entities).
+    pub(crate) fn clear_instances(&mut self, pattern: PatternId) {
+        let points: Vec<SketchPointId> = self
+            .points()
+            .filter(|(_, p)| p.instance.is_some_and(|i| i.pattern == pattern))
+            .map(|(id, _)| id)
+            .collect();
+        for id in points {
+            self.points.get_mut(id).instance = None;
+        }
+        let entities: Vec<EntityId> = self
+            .entities()
+            .filter(|(_, e)| e.instance.is_some_and(|i| i.pattern == pattern))
+            .map(|(id, _)| id)
+            .collect();
+        for id in entities {
+            self.entities.get_mut(id).instance = None;
+        }
+    }
+
     /// Makes the copy point `id` a point of the user where it is: it no longer follows its original on its turn.
     ///
     /// # Preconditions
@@ -1225,8 +1249,8 @@ impl Sketch {
     /// turns become those of `keep` there, its images in patterns those of `keep`.
     ///
     /// # Preconditions
-    /// Both points exist and differ and are no copies of one original; `remove` is not the origin; no entity uses both
-    /// where it needs two points.
+    /// Both points exist and differ and are no copies of one original; `remove` is not the origin. The caller refuses
+    /// an entity that uses both, or an image of each, where it needs two points.
     pub(crate) fn replace_point(&mut self, keep: SketchPointId, remove: SketchPointId) {
         let original = |s: &Sketch, p: SketchPointId| s.point(p).copy.map_or(p, |c| c.of);
         assert!(
@@ -1248,17 +1272,17 @@ impl Sketch {
             .filter_map(|(id, p)| Some((id, p.instance.filter(|i| i.of == remove)?)))
             .collect();
         for (image, instance) in images {
-            // The instances of a pattern that is gone go at the next settling.
-            if self.patterns.try_get(instance.pattern).is_some() {
+            // The instances of a pattern that is gone, or that lost what it lies about, go at the next settling.
+            if self.patterns.try_get(instance.pattern).is_some() && self.stands(instance.pattern) {
                 let target = self.point_in_instance(instance.pattern, keep, instance.steps);
                 self.replace_point(target, image);
             }
         }
         for id in self.patterns.iter().map(|(id, _)| id).collect::<Vec<_>>() {
-            if let PatternLayout::Circular { center, .. } = &mut self.patterns.get_mut(id).layout
-                && *center == remove
+            if let PatternLayout::Circular { axis, .. } = &mut self.patterns.get_mut(id).layout
+                && *axis == PatternAxis::Center(remove)
             {
-                *center = keep;
+                *axis = PatternAxis::Center(keep);
             }
         }
         let swap = |p: &SketchPointId| if *p == remove { keep } else { *p };

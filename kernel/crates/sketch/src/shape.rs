@@ -9,19 +9,24 @@
 //!
 //! New points are created at constructed positions, which decide the direction of a shape (e.g. the side of an arc);
 //! the solve only keeps them.
+//!
+//! Every shape is constructed in a plane: that of the sketch, and in a spatial sketch the one its clicks lie in
+//! ([`Sketch::plane_of_shape`]). There only the arcs have one; the others are measured along the axes of a planar
+//! sketch or have no entity in space.
 
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
+use pm_geometry::Frame;
 use pm_naming::Name;
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, sin_cos};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, sin_cos};
 
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::edit::{SketchEdit, SketchRef};
 use crate::entity::{ArcEntity, CircleEntity, ConicEntity, EllipseEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 use crate::text::{TextContent, TextEntity};
 
 /// Names a [`Shape::ArcThrough`] or a [`Shape::TangentArc`] creates: the arc, its centre and the point in its middle.
@@ -55,8 +60,8 @@ pub const MAX_POLYGON_SIDES: u32 = 100;
 const TEXT_NAMES: usize = 2;
 
 /// What one gesture draws, on references `R` to points of the sketch and with the content `T` of a text. Positions are
-/// in the sketch's coordinates; their z is discarded. Every shape creates names in this order: its entities, then its
-/// new points, then its constraints, then the legs of a conic that were not there yet.
+/// in the sketch's coordinates; in a planar sketch their z is discarded. Every shape creates names in this order: its
+/// entities, then its new points, then its constraints, then the legs of a conic that were not there yet.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape<R, T = Arc<TextContent>> {
     /// The circular arc from `start` to `end` that runs through the position `through`, with a new centre and a new
@@ -70,7 +75,8 @@ pub enum Shape<R, T = Arc<TextContent>> {
         through: Vec3,
     },
     /// The circular arc around `center` from `start` in the given direction up to the direction of `towards`, with a
-    /// new point in its middle.
+    /// new point in its middle. In a spatial sketch it lies in the plane through `center` and `start` that is turned
+    /// least from the one across `normal`.
     CenterArc {
         /// Centre point.
         center: R,
@@ -80,8 +86,11 @@ pub enum Shape<R, T = Arc<TextContent>> {
         towards: Vec3,
         /// The end point, which the solve pulls onto the circle; if empty, a new point on the circle.
         end: Option<R>,
-        /// Whether the arc runs counterclockwise from `start`, else clockwise.
+        /// Whether the arc runs counterclockwise from `start`, else clockwise, seen from where `normal` points to.
         counterclockwise: bool,
+        /// The direction across the plane the arc is drawn in, of any length but 0. A planar sketch has its own plane
+        /// and does not ask.
+        normal: Vec3,
     },
     /// The circular arc from `start` to `end` that leaves `start` in the direction `tangent`, with a new centre and a new
     /// point in its middle. Fills a gap: the arc a user continues from a curve. What it is tangent to is a relation the
@@ -229,12 +238,14 @@ impl<R, T> Shape<R, T> {
                 towards,
                 end,
                 counterclockwise,
+                normal,
             } => Shape::CenterArc {
                 center: f(center)?,
                 start: f(start)?,
                 towards: *towards,
                 end: end.as_ref().map(&mut f).transpose()?,
                 counterclockwise: *counterclockwise,
+                normal: *normal,
             },
             Shape::Slot { first, second, width } => Shape::Slot {
                 first: f(first)?,
@@ -321,6 +332,8 @@ fn beside_line(start: Vec2, end: Vec2, point: Vec2) -> Result<(Vec2, f64), Sketc
 /// The objects of a shape as they are added to a working copy of the sketch, kept apart for the order of the names.
 struct ShapeBuilder<'a> {
     sketch: &'a mut Sketch,
+    /// The plane the shape is constructed in, with its coordinates.
+    plane: Frame,
     construction: bool,
     entities: Vec<Name>,
     points: Vec<Name>,
@@ -329,14 +342,19 @@ struct ShapeBuilder<'a> {
 }
 
 impl ShapeBuilder<'_> {
-    /// Where a point lies in the plane of the sketch.
+    /// Where a point lies in the plane of the shape.
     fn at(&self, point: SketchPointId) -> Vec2 {
-        self.sketch.point(point).position.xy()
+        self.flat(self.sketch.point(point).position)
     }
 
-    /// A new point at a position.
+    /// Where a position lies in the plane of the shape.
+    fn flat(&self, position: Vec3) -> Vec2 {
+        self.plane.local(position).xy()
+    }
+
+    /// A new point at a position of the plane.
     fn point(&mut self, at: Vec2) -> SketchPointId {
-        let (point, name) = self.sketch.insert_point(at.with_z(0.0));
+        let (point, name) = self.sketch.insert_point(self.plane.global(at.with_z(0.0)));
         self.points.push(name);
         point
     }
@@ -384,27 +402,19 @@ impl ShapeBuilder<'_> {
         self.arc(geometry).map(drop)
     }
 
-    /// See [`Shape::TangentArc`]. The circle touching the tangent at the start through the end has its centre on the
-    /// normal at the start, equally far from both: r = |c|² / (2 c · n) for the chord c and the unit normal n.
+    /// See [`Shape::TangentArc`] and [`Vec3::arc_leaving`].
     fn tangent_arc(&mut self, start: SketchPointId, end: SketchPointId, tangent: Vec2) -> Result<(), SketchError> {
         let (from, to) = (self.at(start), self.at(end));
         let (leaving, _) = span(Vec2::ZERO, tangent)?;
-        let (chord, length) = span(from, to)?;
-        let left = leaving.perpendicular();
-        let height = (to - from).dot(left);
+        span(from, to)?;
         // An end on the tangent itself has no circle: its height says how far it lies off a straight line.
-        let counterclockwise = match classify(height, LINEAR_RESOLUTION) {
-            Comparison::Greater => true,
-            Comparison::Less => false,
+        match classify((to - from).cross(leaving), LINEAR_RESOLUTION) {
+            Comparison::Greater | Comparison::Less => {}
             Comparison::Within => return Err(SketchError::NoShape),
-        };
-        let signed_radius = length * length / (2.0 * height);
-        let at = from + left * signed_radius;
-        let center = self.point(at);
-        // An arc running counterclockwise lies right of its chord, whichever part of a turn it covers.
-        let side = chord.perpendicular();
-        let radius = (from - at).length();
-        let mid = self.point(at + if counterclockwise { -side } else { side } * radius);
+        }
+        let [from, leaving, to] = [from, leaving, to].map(|v| v.with_z(0.0));
+        let (center, mid) = Vec3::arc_leaving(from, leaving, to).ok_or(SketchError::NoShape)?;
+        let [center, mid] = [center, mid].map(|p| self.point(p.xy()));
         let geometry = ArcEntity {
             center,
             start,
@@ -626,7 +636,8 @@ impl Sketch {
     /// [`SketchError::NoShape`] if the clicks determine no shape: positions that must differ coincide, or a third
     /// position lies on the line through two, within the linear resolution, the shoulder of a conic does not lie
     /// between its chord and its apex, or a text has no height above it. [`SketchError::PolygonSides`] for a polygon of
-    /// too few or too many sides. [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] for a name that is no
+    /// too few or too many sides. [`SketchError::PlanarOnly`] for a shape a spatial sketch does not have.
+    /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] for a name that is no
     /// point; those of the solve.
     ///
     /// # Cost
@@ -636,18 +647,68 @@ impl Sketch {
         Ok((sketch, created.remove(0)))
     }
 
+    /// The plane a shape is constructed in, the points of its clicks in it: that of the planar sketch; in a spatial one
+    /// the plane through the ends and the third position of an arc, through its ends along its tangent, or through its
+    /// centre and its start as [`Shape::CenterArc`] says.
+    ///
+    /// # Errors
+    /// [`SketchError::NoShape`] where the clicks of an arc in space lie on one straight line, or the start of one
+    /// around a centre lies along `normal` from it, so that they give no plane. [`SketchError::PlanarOnly`] for every
+    /// other shape in a spatial sketch.
+    ///
+    /// # Cost
+    /// O(1).
+    fn plane_of_shape(&self, shape: &Shape<SketchPointId>) -> Result<Frame, SketchError> {
+        if self.space() == SketchSpace::Planar {
+            return Ok(Frame::WORLD);
+        }
+        let at = |point: SketchPointId| self.point(point).position;
+        // The plane through `from` in the direction `x`, across `normal` as far as that is across `x`.
+        let across = |from: Vec3, x: Vec3, normal: Vec3| {
+            let along = x.normalized().ok_or(SketchError::NoShape)?;
+            let upright = normal.perpendicular_to(along);
+            match classify(upright.length(), ANGULAR_RESOLUTION * normal.length()) {
+                Comparison::Greater => Frame::new(from, upright, along).ok_or(SketchError::NoShape),
+                Comparison::Less | Comparison::Within => Err(SketchError::NoShape),
+            }
+        };
+        match *shape {
+            Shape::ArcThrough { start, end, through } => {
+                let (from, chord) = (at(start), at(end) - at(start));
+                across(from, chord, chord.cross(through - from))
+            }
+            Shape::TangentArc { start, end, tangent } => {
+                let (from, chord) = (at(start), at(end) - at(start));
+                across(from, tangent, tangent.cross(chord))
+            }
+            Shape::CenterArc {
+                center, start, normal, ..
+            } => across(at(center), at(start) - at(center), normal),
+            Shape::Slot { .. }
+            | Shape::Rectangle { .. }
+            | Shape::CenterRectangle { .. }
+            | Shape::Polygon { .. }
+            | Shape::Text { .. }
+            | Shape::Circle { .. }
+            | Shape::Ellipse { .. }
+            | Shape::Conic { .. } => Err(SketchError::PlanarOnly(None)),
+        }
+    }
+
     /// Adds a shape to this working copy and returns the names it created.
     ///
     /// # Errors
-    /// [`SketchError::NoShape`], [`SketchError::PolygonSides`] and [`SketchError::Degenerate`] (see
-    /// [`Sketch::add_shape`]).
+    /// [`SketchError::NoShape`], [`SketchError::PolygonSides`], [`SketchError::PlanarOnly`] and
+    /// [`SketchError::Degenerate`] (see [`Sketch::add_shape`]).
     pub(crate) fn insert_shape(
         &mut self,
         shape: &Shape<SketchPointId>,
         construction: bool,
     ) -> Result<Vec<Name>, SketchError> {
+        let plane = self.plane_of_shape(shape)?;
         let mut builder = ShapeBuilder {
             sketch: self,
+            plane,
             construction,
             entities: Vec::new(),
             points: Vec::new(),
@@ -655,15 +716,18 @@ impl Sketch {
             legs: Vec::new(),
         };
         match shape.clone() {
-            Shape::ArcThrough { start, end, through } => builder.arc_through(start, end, through.xy())?,
-            Shape::TangentArc { start, end, tangent } => builder.tangent_arc(start, end, tangent.xy())?,
+            Shape::ArcThrough { start, end, through } => builder.arc_through(start, end, builder.flat(through))?,
+            Shape::TangentArc { start, end, tangent } => {
+                builder.tangent_arc(start, end, plane.local_vector(tangent).xy())?;
+            }
             Shape::CenterArc {
                 center,
                 start,
                 towards,
                 end,
                 counterclockwise,
-            } => builder.center_arc(center, start, towards.xy(), end, counterclockwise)?,
+                normal: _,
+            } => builder.center_arc(center, start, builder.flat(towards), end, counterclockwise)?,
             Shape::Slot { first, second, width } => builder.slot(first, second, width.xy())?,
             Shape::Rectangle { first, opposite } => builder.rectangle(first, opposite).map(drop)?,
             Shape::CenterRectangle { center, corner } => builder.center_rectangle(center, corner)?,
@@ -881,6 +945,7 @@ mod tests {
             towards,
             end: None,
             counterclockwise,
+            normal: Vec3::Z,
         };
         sketch.add_shape(shape, false).expect("an arc")
     }
@@ -960,6 +1025,7 @@ mod tests {
             towards: at(0.0, 12.0),
             end: Some(points[2].clone()),
             counterclockwise: true,
+            normal: Vec3::Z,
         };
         let (sketch, names) = sketch.add_shape(shape, false).expect("an arc");
         assert_eq!(names.len(), 2);
@@ -982,6 +1048,7 @@ mod tests {
                 towards,
                 end: None,
                 counterclockwise: true,
+                normal: Vec3::Z,
             };
             sketch.add_shape(shape, false).map(|_| ())
         };
@@ -1245,6 +1312,7 @@ mod tests {
                 towards: at(0.0, 5.0),
                 end: None,
                 counterclockwise: true,
+                normal: Vec3::Z,
             },
             Shape::CenterArc {
                 center: r(0),
@@ -1252,6 +1320,7 @@ mod tests {
                 towards: at(0.0, 7.0),
                 end: Some(r(2)),
                 counterclockwise: true,
+                normal: Vec3::Z,
             },
             Shape::Slot {
                 first: r(0),

@@ -7,7 +7,7 @@
 //! that meet at a vertex of the model meet at a point of the sketch, in whichever order they were taken. What several
 //! derivations yield goes when the last of them goes, and an entity bounds regions if one of them yields it as more
 //! than construction geometry. An offset is geometry of its own, which no other derivation yields, and shares nothing,
-//! nor does a held derivation, whose objects stay while those of the others move.
+//! nor does a held derivation, whose objects stay while those of the others move ([`crate::linked`]).
 //!
 //! **An object goes on** as long as what it was taken from exists, whatever that is called now: [`tracked`] finds for
 //! every object the one the derivation yields for it now. It keeps its ID, and with it the constraints on it and the
@@ -92,8 +92,10 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::Lost`] with the objects the derivations no longer yield although constraints or entities of the
     /// user still use them; [`SketchError::Degenerate`] for a yielded entity that is degenerate;
-    /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it needs the old one; those
-    /// of the solve ([`Sketch::solve`]).
+    /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it, or a pattern about it,
+    /// needs the old one; those of the solve ([`Sketch::solve`]); [`SketchError::Overconstrained`] or
+    /// [`SketchError::NoDirection`] where a line loses its length whose direction a constraint takes
+    /// ([`Sketch::lost_direction`]).
     ///
     /// # Cost
     /// O(yielded objects · (entities + constraints)) for the checks of what is removed and changed, a relation of names
@@ -136,11 +138,31 @@ impl Sketch {
             derived.len(),
             "one yield per derivation of the sketch that is not held"
         );
-        let mut work = self.clone();
         let yields: Vec<(DerivationId, &Derived)> = ids.into_iter().zip(derived).collect();
         let relate = |had: &Name, now: &Name| had.relate(now, locator).relation;
-        let (_, update) = work.bring_up_to_date(&yields, &relate)?;
+        self.brought_up_to_date(solved, &yields, &relate)
+    }
+
+    /// This sketch with the derivations of `yields` brought up to date with what they yield now and solved, the sides
+    /// those of `solved` ([`Sketch::with_derived_after`]); every other derivation keeps what it yields.
+    ///
+    /// # Parameters
+    /// - `solved`: the sketch as it was solved last.
+    /// - `yields`: the derivations to bring up to date, in their order, each with what it yields now.
+    /// - `relate`: how the object of today with the second name relates to the one the sketch knows by the first.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::with_derived`].
+    pub(crate) fn brought_up_to_date(
+        &self,
+        solved: &Sketch,
+        yields: &[(DerivationId, &Derived)],
+        relate: &impl Fn(&Name, &Name) -> Relation,
+    ) -> Result<Sketch, SketchError> {
+        let mut work = self.clone();
+        let (_, update) = work.bring_up_to_date(yields, relate)?;
         let mut changed = update.changed;
+        let moved = work.moved_since(self);
         work.lay_out_steps(solved);
         if work.settle_patterns()? {
             work.release_relations();
@@ -148,8 +170,13 @@ impl Sketch {
         }
         changed |= work.settle_copies()?;
         changed |= work.let_go_unused(&update.accompanying);
+        work.lay_out_followers(&moved, solved);
         let before = Before { solved, laid: self };
+        let was = solved;
         let solved = solve(&work, before, &[], Diagnosis::Conflicts)?;
+        if let Some(error) = work.lost_direction(was, &solved) {
+            return Err(error);
+        }
         Ok(if changed { solved.analyzed() } else { solved.sketch })
     }
 
@@ -678,7 +705,7 @@ impl TakenName {
 }
 
 /// Whether an object with this name is named after what the key names, in the same role, whichever derivation took it.
-fn is_named_after(name: &Name, key: &DerivedKey) -> bool {
+pub(crate) fn is_named_after(name: &Name, key: &DerivedKey) -> bool {
     TakenName::of(name).is_some_and(|had| key.is_of(had.role, &had.sources))
 }
 
@@ -755,7 +782,7 @@ fn point_place(at: Vec2) -> Place {
 ///
 /// # Preconditions
 /// The geometry is of a kind a derivation yields: no conic, no spline and no text.
-fn place<P>(geometry: &EntityGeometry<P>, at: impl Fn(&P) -> Vec3) -> Place {
+pub(crate) fn place<P>(geometry: &EntityGeometry<P>, at: impl Fn(&P) -> Vec3) -> Place {
     Place(match geometry {
         EntityGeometry::Point(p) => [at(&p.point); 3],
         EntityGeometry::Line(l) => [at(&l.start), (at(&l.start) + at(&l.end)) * 0.5, at(&l.end)],
@@ -801,7 +828,7 @@ fn unrelated(_: &Name, _: &Name) -> Relation {
 
 impl Sketch {
     /// Whether an entity all of `derivations` yield is construction geometry: if each of them yields such.
-    fn is_construction_of(&self, derivations: &[DerivationId]) -> bool {
+    pub(crate) fn is_construction_of(&self, derivations: &[DerivationId]) -> bool {
         derivations.iter().all(|&d| self.derivation(d).construction)
     }
 
@@ -833,7 +860,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Lost`] with what is lost; [`SketchError::Degenerate`] for a yielded entity that is degenerate;
-    /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it needs the old one.
+    /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it, or a pattern about it,
+    /// needs the old one.
     fn bring_up_to_date(
         &mut self,
         yields: &[(DerivationId, &Derived)],
@@ -879,6 +907,7 @@ impl Sketch {
             for c in self.constraints_on_entity(entity) {
                 self.check_constraint(&self.constraint(c).constraint)?;
             }
+            self.check_guide(entity)?;
         }
         Ok((taken, update))
     }
@@ -1492,6 +1521,16 @@ impl Sketch {
     fn free_name_of(&self, id: DerivationId, key: &DerivedKey) -> Name {
         let stem = Name::created(self.derivation(id).name.clone(), key.role, key.sources.clone());
         free_name(&stem, self.name(), key.rank, |name| self.object(name).is_err())
+    }
+
+    /// The name after the derivation `id` of another object at the place of the one of a derivation named `name`: in
+    /// the role, from the sources and with the rank that one has, or the next rank that is free.
+    ///
+    /// # Preconditions
+    /// A derivation gave the name.
+    pub(crate) fn name_after(&self, id: DerivationId, name: &Name) -> Name {
+        let had = TakenName::of(name).expect("an object of a derivation has the name a derivation gave it");
+        self.free_name_of(id, &DerivedKey::of_rank(had.role, had.sources, had.rank))
     }
 
     /// What the points `derived` yields are found by, named after the derivation `id`.

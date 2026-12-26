@@ -22,10 +22,14 @@ import {
 } from './fixtures';
 import {
   addCircle,
+  addLine,
   addToSelection,
   BLOCK,
   clickAt,
   clickWorld,
+  enter,
+  field,
+  lines,
   measureView,
   openSketch,
   openSketchOnBlock,
@@ -79,17 +83,6 @@ async function expectCircles(page: Page, places: readonly Position[]): Promise<v
 /** The title of the section the page of a pattern begins with. */
 const PAGE = 'What to pattern';
 
-/** The field `label` of the page, the one of the second direction if `at` is 1. */
-function field(page: Page, label: string, at = 0) {
-  return page.getByRole('textbox', { name: label, exact: true }).nth(at);
-}
-
-/** Types a number into a field of the page and waits for the preview. */
-async function enter(page: Page, label: string, value: number, at = 0): Promise<void> {
-  await field(page, label, at).fill(String(value));
-  await settled(page);
-}
-
 /** Chooses an option of the list `label` of the page. */
 async function option(page: Page, label: string, chosen: string, at = 0): Promise<void> {
   await page.getByRole('combobox', { name: label, exact: true }).nth(at).selectOption({ label: chosen });
@@ -97,7 +90,12 @@ async function option(page: Page, label: string, chosen: string, at = 0): Promis
 }
 
 /** Selects the entity at `at` and opens the page of a new pattern of it. */
-async function patternOf(page: Page, toPage: ToPage, at: Position, tool: 'linearPattern' | 'circularPattern') {
+async function patternOf(
+  page: Page,
+  toPage: ToPage,
+  at: Position,
+  tool: 'linearPattern' | 'circularPattern' | 'curvePattern',
+) {
   await choose(page, 'tool.select');
   await addToSelection(page, toPage, at);
   await choose(page, `tool.${tool}`);
@@ -289,6 +287,132 @@ test('a circle is spread about a point, over the full turn and by an angle', asy
   expect((await snapshot(page)).notices).toEqual([]);
 });
 
+/** The place at an angle in degrees on the circle about the origin with the radius `radius`. */
+function around(radius: number, degrees: number): Position {
+  const angle = (degrees * Math.PI) / 180;
+  return [radius * Math.cos(angle), radius * Math.sin(angle)];
+}
+
+/** What the operation `op` of an edit made. */
+const made = (op: number) => ({ type: 'created' as const, op, index: 0 });
+
+/** Adds the arc about the origin from the angle 0 over a quarter turn without the pointer. */
+async function addQuarter(page: Page, radius: number): Promise<void> {
+  const places: Position[] = [[0, 0], around(radius, 0), around(radius, 45), around(radius, 90)];
+  const ops: Op[] = [
+    ...places.map(([x, y]): Op => ({ type: 'addPoint', position: [x, y, 0] })),
+    {
+      type: 'addEntity',
+      geometry: { type: 'arc', center: made(0), start: made(1), mid: made(2), end: made(3) },
+      construction: false,
+    },
+  ];
+  await page.evaluate(async (edit) => {
+    await window.purrametric?.actions.editSketch(edit);
+  }, ops);
+  await settled(page);
+}
+
+test('a circle is spread along an arc, evenly and by a distance, turned with it and shifted', async ({
+  page,
+  kernel,
+}, testInfo) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  // The circle is wide enough for a click on it to lie beyond the reach of its centre.
+  const [radius, beside, size] = [40, 55, 10];
+  await addQuarter(page, radius);
+  await addCircle(page, [beside, 0], size);
+  const before = await content(page);
+  await patternOf(page, toPage, [beside + size, 0], 'curvePattern');
+  // No curve is proposed: the box of the curve waits for the click.
+  await expect(page.locator('.pm-ok')).toBeDisabled();
+  await clickAt(page, toPage, around(radius, 20));
+  await enter(page, 'Instances', 3);
+  await expectCircles(page, [around(beside, 90), around(beside, 45), around(beside, 0)]);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('along-an-arc.png') });
+
+  // Shifted, the seed keeps its way from the start of the arc.
+  await option(page, 'Orientation', 'As the original');
+  const shifted = (degrees: number): Position => {
+    const [x, y] = around(radius, degrees);
+    return [x + beside - radius, y];
+  };
+  await expectCircles(page, [shifted(90), shifted(45), shifted(0)]);
+  await option(page, 'Orientation', 'Turned with the curve');
+
+  // A sixth of a half turn from one to the next, and from the other end of the arc clockwise.
+  await option(page, 'Spacing', 'By a distance');
+  await field(page, 'Distance').fill(`=${radius} * pi / 6`);
+  await expectCircles(page, [around(beside, 60), around(beside, 30), around(beside, 0)]);
+  await page.getByRole('checkbox', { name: 'From the end of the curve', exact: true }).check();
+  await expectCircles(page, [around(beside, -60), around(beside, -30), around(beside, 0)]);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('from-its-end.png') });
+  const preview = await content(page);
+  await ok(page);
+  const pattern = await content(page);
+  expect(pattern).toEqual({ ...preview, previewed: 0, regions: pattern.regions });
+
+  // A click on an instance opens the page as it was left.
+  const { x, y } = toPage([beside * 0.5 + size, -beside * Math.sin(Math.PI / 3)]);
+  await choose(page, 'tool.select');
+  await page.mouse.dblclick(x, y);
+  await expect(page.getByText(PAGE)).toBeVisible();
+  await expect(field(page, 'Instances')).toHaveValue('3');
+  await expect(page.getByRole('checkbox', { name: 'From the end of the curve', exact: true })).toBeChecked();
+  await enter(page, 'Instances', 2);
+  await expectCircles(page, [around(beside, -30), around(beside, 0)]);
+  await ok(page);
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  await undo.click();
+  await expect.poll(() => content(page)).toEqual(pattern);
+  await undo.click();
+  await expect.poll(() => content(page)).toEqual(before);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('the curve of a pattern is trimmed at one of its instances, and only the instances move', async ({
+  page,
+  kernel,
+}, testInfo) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  // The seed stands on the start of the line it goes along, so that every instance stands on that line.
+  const [left, right, height] = [-45, 45, 15];
+  await addLine(page, [left, 0], [right, 0]);
+  await addLine(page, [left, 0], [left, height]);
+  await patternOf(page, toPage, [left, height / 2], 'curvePattern');
+  await clickAt(page, toPage, [0, 0]);
+  await enter(page, 'Instances', 4);
+  await ok(page);
+  const drawn = async () =>
+    (await lines(page))
+      .map((line) => line.map((at) => at.map((value) => Number(value.toFixed(DIGITS)) + 0)))
+      .toSorted(([[ax = 0] = [], [bx = 0] = []], [[cx = 0] = [], [dx = 0] = []]) => ax - cx || bx - dx);
+  const upright = (x: number) => [
+    [x, 0],
+    [x, height],
+  ];
+  const along = (to: number) => [
+    [left, 0],
+    [to, 0],
+  ];
+  const whole = [upright(left), along(right), upright(-15), upright(15), upright(right)];
+  await expect.poll(drawn).toEqual(whole);
+
+  // Beyond the third instance: the line ends there, and the four instances share what is left of it.
+  await choose(page, 'tool.trim');
+  await clickAt(page, toPage, [30, 0]);
+  await expect.poll(drawn).toEqual([upright(left), along(15), upright(-25), upright(-5), upright(15)]);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('trimmed-curve.png') });
+  expect((await snapshot(page)).notices).toEqual([]);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(drawn).toEqual(whole);
+});
+
 /** Adds a point entity without the pointer, under an open page. */
 async function addCenter(page: Page, [x, y]: Position): Promise<void> {
   await page.evaluate(
@@ -468,6 +592,66 @@ test('a pattern goes about the centre of a circular edge of a body', async ({ pa
   await page.screenshot({ path: testInfo.outputPath('about-an-edge.png') });
   await ok(page);
   expect((await content(page)).patterns).toBe(1);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+/** The places of a row of `count` along x, 10 apart, from (−40, −20). */
+function row(count: number): readonly Position[] {
+  return Array.from({ length: count }, (_, i): Position => [-40 + 10 * i, -20]);
+}
+
+test('the number of instances follows a variable, until a number is typed', async ({ page, kernel }, testInfo) => {
+  await openSketch(page, appUrl(kernel));
+  // The variables are those of the part, which is edited with no sketch open.
+  const exit = async () => {
+    await page.getByRole('button', { name: 'Exit sketch' }).first().click();
+    await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
+  };
+  const holes = (count: number) =>
+    page.evaluate(
+      async (expression) => window.purrametric?.actions.setVariables([{ name: 'holes', expression }], []),
+      String(count),
+    );
+  const reopen = async () => {
+    await page.getByRole('treeitem', { name: 'Sketch 1', exact: true }).dblclick();
+    await expect.poll(async () => (await snapshot(page)).mode).toBe('sketch');
+    return measureView(page);
+  };
+  await exit();
+  await holes(3);
+  const toPage = await reopen();
+  await addCircle(page, [-40, -20], 6);
+  await patternOf(page, toPage, [-34, -20], 'linearPattern');
+  const count = field(page, 'Instances');
+  await count.fill('=holes / 2');
+  await expect(page.locator('.pm-error')).toContainText('A number of instances is whole');
+  await expect(page.locator('.pm-ok')).toBeDisabled();
+  await count.fill('=holes + 1');
+  await expectCircles(page, row(4));
+  await field(page, 'Distance').click();
+  await expect(count).toHaveValue('4');
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('driven.png') });
+  await ok(page);
+  await exit();
+  await holes(5);
+  const again = await reopen();
+  await expectCircles(page, row(6));
+
+  // The page shows the expression where the user edits it; a plain number takes its place.
+  await choose(page, 'tool.select');
+  const { x, y } = again([-30 + 6, -20]);
+  await page.mouse.dblclick(x, y);
+  await expect(page.getByText(PAGE)).toBeVisible();
+  await count.click();
+  await expect(count).toHaveValue('=holes + 1');
+  await count.fill('2');
+  await expectCircles(page, row(2));
+  await ok(page);
+  await exit();
+  await holes(8);
+  await reopen();
+  await expectCircles(page, row(2));
   expect((await snapshot(page)).notices).toEqual([]);
 });
 

@@ -49,6 +49,33 @@ The search clusters candidates within the crossing radius derived from relative 
 
 The pole check examines the bounded sides of two parameter rectangles without allocation. Each qualifying pole needs projection onto both patches and a test of the two normals. An apex with a normal that depends on the approach direction cannot supply this evidence.
 
+## Running into the junction
+
+Two Surfaces that touch by construction do so only within the noise of their data. At the junction they miss each other by a gap g, often 10⁻⁹ mm, far below the linear resolution. What they cut out beside it is not two Curves that cross but a hyperbola around the half directions. With q = √|det Q|, the rate at which the Surfaces part across a half direction, the exact cut lies g / (q · s) off the crossing branch at the distance s from the junction, and its curvature differs by 2 · g / (q · s³). For g = 10⁻⁹ mm and q = 0.23 per mm the position is off by 10⁻⁶ mm at s = 4 · 10⁻³ mm, below anything that counts. The curvature is off by 0.14 per mm there, twice that of the whole branch in the example below, and it grows without a bound towards the junction. An Edge with such an end looks right and has the right length, but nothing can be offset from it.
+
+So the last points of a branch say nothing about its direction and its curvature, although each lies on both Surfaces.
+
+| Part of a branch that ends in a junction | Points |
+|---|---|
+| Beyond the zone of the junction, in which the Surfaces lie within the tolerance across the branch, and beyond the reach of the gap | Those of tracing. |
+| From there into the junction | One piece from the last such point into the junction. |
+
+In the junction the piece has the direction and the curvature the branch would have if the Surfaces touched. The direction is the half direction. Along the common normal the branch bends as both Surfaces do. Across it the third order decides: with the right curvature the third derivatives of a curve on either Surface agree along the normal, and the condition is linear in that curvature.
+
+The reach of the gap is the distance at which the gap changes the curvature by a thousandth of κ, the largest curvature of the two Surfaces there: s³ = 2 · g / (0.001 · q · κ). It is at most as long as a step of the march at the curvature κ. A larger gap gives a longer reach but only by its cube root: 0.02 mm for 10⁻⁹ mm and 0.05 mm for 10⁻⁸ mm in the example.
+
+The branch stays as it was traced in every other case:
+
+| Case | Why |
+|---|---|
+| No point lies that far from the junction | Nothing is left to start from. |
+| The piece would lie farther off a Surface than the traced points in its place, and farther than the gap | One piece does not follow the Surfaces there, as on a fitted Surface whose curvature changes over the reach. The branch may only become smoother, never less exact. |
+| The branch stops short of the junction, or is closed and only divided there | It has no end to run in. |
+
+A branch that goes straight through a junction is joined from its two halves in the same way.
+
+The [cap of a round at a rounded corner](../kernel/parts/bugs/offset-the-end-of-a-round-at-a-rounded-corner.test.toml) needs it: the cap Edge ends where the round touches the cylinder of the corner, and a sketch offsets it by 1 mm. This costs the third derivatives of both Surfaces per end at a junction, and the comparison of the piece with both Surfaces. The traced points in its place are compared only where the piece lies farther off than the gap.
+
 ## Branches beside a crest
 
 A stretch of contact may end just where its foot reaches the limit of the other Surface. The measured nodes of the crest supply the minimum, its slope across the parameter plane and the rim constraint at those parameters. When forming the PCurve, an exact match in the ordered nodes reuses those data. A second projection at the limit could round outside the search rectangle. A cut between nodes still requires a solve across the crest, even when it lies within parameter resolution of a node. Each lookup costs one binary search with no extra storage.

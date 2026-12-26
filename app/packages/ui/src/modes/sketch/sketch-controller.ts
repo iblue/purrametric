@@ -3,19 +3,21 @@
 // and draws the sketch with the tool's preview on the overlay. A Surface Sketch drawn wrapped takes the pointer on its
 // Faces, at the place in the flat of the point of the laid mesh under it, on the turn nearest where it was before.
 import type {
-  ComposedView,
   LaidFacesView,
+  MeshObjectKind,
   NameId,
   Revived,
   SketchView,
   SnapPointView,
   UnwrapStageView,
 } from '@purrametric/protocol';
-import { type Op, type SketchPosition, viewObjects, viewPolylines } from '@purrametric/store';
+import { neighbourAt, type Op, outsideObjects, outsidePolylines, type SketchPosition } from '@purrametric/store';
 import {
   type CurvePlace,
   type OverlayContext,
+  type PickHit,
   type PickKind,
+  type PlacementHit,
   SAME_PLACE_PX,
   screenDistance,
   type ScreenPoint,
@@ -23,6 +25,7 @@ import {
   vec3,
 } from '@purrametric/viewer/api';
 
+import { placedOccurrence } from '../../assembly/shown';
 import { translate } from '../../i18n/i18n';
 import { shadowsShown, type UiState } from '../../ui-store';
 import type { ControllerDependencies, KeyInput, ModeController, PointerInput } from '../controller';
@@ -30,6 +33,7 @@ import { PRIMARY_BUTTON } from '../controller';
 import { KNOB_HIT_PX } from '../knob';
 import type { PlaneBounds } from './grid';
 import { dimensionPlane } from './dimension-geometry';
+import { axisOfWay, type DragWay, wayAt } from './drag-way';
 import { nearestTurn, onTurn, turnsShown } from './flat';
 import { directionsAt, directionsOf, directionsOn, nearestLines, type OutsideCurves, pathsOf } from './guides';
 import { sketchLabels } from './labels';
@@ -58,6 +62,7 @@ import {
 import {
   axisNear,
   axisVector,
+  FLAT,
   nextWorkPlane,
   inPlane,
   planeFrame,
@@ -65,6 +70,7 @@ import {
   shownWorkPlane,
   sketchToWorld,
   sketchToWorldVector,
+  type SpaceView,
   type WorkPlane,
   workPlaneAt,
   worldToSketch,
@@ -102,10 +108,26 @@ export const SKETCH_TARGETS: ReadonlyMap<PickKind, ModelTarget['kind']> = new Ma
 ]);
 
 /**
- * The kinds of objects the viewer picks while a sketch is open: those of the model, and the base planes, which a 3D
- * sketch shows as the planes of its frame (a planar sketch hides them).
+ * What an object of a component around the part offers to the sketch while the part is edited in the context of an
+ * assembly: the same as one of the part.
  */
-export const SKETCH_PICKABLE: readonly PickKind[] = [...SKETCH_TARGETS.keys(), 'basePlane'];
+const PLACED_TARGETS: Readonly<Record<MeshObjectKind, ModelTarget['kind']>> = {
+  vertex: 'point',
+  edge: 'curve',
+  face: 'face',
+};
+
+/**
+ * The kinds of objects the viewer picks while a sketch is open: those of the model, those of the components around it,
+ * and the base planes, which a 3D sketch shows as the planes of its frame (a planar sketch hides them).
+ */
+export const SKETCH_PICKABLE: readonly PickKind[] = [
+  ...SKETCH_TARGETS.keys(),
+  'placementVertex',
+  'placementEdge',
+  'placement',
+  'basePlane',
+];
 
 /** What the pointer did, as it came, with the settings of the tools as they were then. */
 interface PointerArrival {
@@ -130,6 +152,11 @@ type Arrival =
   | { readonly kind: 'key'; readonly type: 'escape' | 'enter'; readonly settings: UiState }
   | { readonly kind: 'tool'; readonly chosen: ToolInstance; readonly settings: UiState }
   | { readonly kind: 'act'; readonly act: () => void };
+
+/** What the axes a pointer in a 3D sketch follows pass through: the anchor of the tool, else where it took hold. */
+function followedFrom(tool: ToolInstance): SketchPosition | null {
+  return tool.anchor() ?? tool.held();
+}
 
 /**
  * The sketch controller. What the user does, with the pointer, the keys and the commands, is taken one after the other,
@@ -162,9 +189,11 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   let previewed: string | null = null;
   /** What the pointer touched while the tool is active. */
   let memory: SnapMemory = EMPTY_MEMORY;
+  /** The components around the part the pointer met, by their paths, with whether the kernel still owes their names. */
+  const met = new Map<string, 'awaited' | 'answered'>();
   /** The points the kernel offers to snap to, for the question asked last that it answered. */
   let snapPoints: readonly Revived<SnapPointView>[] = [];
-  /** The question the kernel was last asked about them: the revision of the sketch and the anchor. */
+  /** The question the kernel was last asked about them: the revision of the sketch, the anchor, the components met. */
   let askedSnapPoints: string | null = null;
   /**
    * The place of the pointer in the flat of a Surface Sketch: where it was last found, on the turn it went to; the
@@ -226,6 +255,12 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       }
       syncSnapPoints();
     }
+    if (state.neighbours !== previous.neighbours) {
+      // Under a pointer that rests lies now an object the sketch can take.
+      lookedUpIn = null;
+      syncSnapPoints();
+      viewer.requestPaint();
+    }
     if (state.sketchChanges === 0 && previous.sketchChanges > 0) {
       takeWaiting();
     }
@@ -236,15 +271,15 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
 
   const sketch = (): Revived<SketchView> | null => app.store.getState().sketch;
 
-  /** The view of the model before the sketch the lookup was built with. */
-  let lookupBase: ComposedView | null = null;
+  /** The objects outside the sketch the lookup was built with. */
+  let lookupOutside: ReturnType<typeof outsideObjects> | null = null;
 
-  /** The lookup of the open sketch, built again only when the sketch or the model before it changed. */
+  /** The lookup of the open sketch, built again only when the sketch or what lies outside it changed. */
   const lookupOf = (open: Revived<SketchView>): SketchLookup => {
-    const base = app.store.getState().views.Base;
-    if (lookup?.sketch !== open || lookupBase !== base) {
-      lookup = lookupSketch(open, viewObjects(base));
-      lookupBase = base;
+    const outside = outsideObjects(app.store.getState());
+    if (lookup?.sketch !== open || lookupOutside !== outside) {
+      lookup = lookupSketch(open, outside);
+      lookupOutside = outside;
     }
     return lookup;
   };
@@ -252,14 +287,12 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   /** The line of sight in the coordinates of the open sketch. */
   const viewOf = (open: Revived<SketchView>): SketchPosition => worldToSketchVector(open.frame, viewer.viewDirection());
 
+  /** The line of sight in the open sketch if that is a 3D sketch, none in a plane, where a pointer is a place. */
+  const sightIn = (open: Revived<SketchView>): SketchPosition | null =>
+    open.space === 'spatial' ? viewOf(open) : null;
+
   /** The work plane positions of a 3D sketch go on now (see `shownWorkPlane`). */
   const workPlaneOf = (open: Revived<SketchView>): WorkPlane => shownWorkPlane(ui.getState().workPlane, viewOf(open));
-
-  /**
-   * Where the work plane of a 3D sketch passes through: the anchor of the tool, else what it holds, else the origin.
-   */
-  const throughOf = (open: Revived<SketchView>, of: ToolInstance): SketchPosition =>
-    of.anchor() ?? of.held(lookupOf(open)) ?? [0, 0, 0];
 
   /** The direction towards the viewer in the coordinates of the open sketch: +z in a planar one, which faces it. */
   const facingOf = (open: Revived<SketchView>): SketchPosition =>
@@ -267,12 +300,12 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
 
   /**
    * The plane a free position of a 3D sketch goes on: that of the dimension whose label the tool places (see
-   * `dimensionPlane`), else the work plane through the anchor (see `throughOf`).
+   * `dimensionPlane`), else the work plane through what its axes pass through (see `followedFrom`), else the origin.
    */
   const planeOf = (open: Revived<SketchView>, of: ToolInstance): SketchPlane => {
     const placing = of.labelOf(lookupOf(open));
     return placing === null
-      ? workPlaneAt(workPlaneOf(open), throughOf(open, of))
+      ? workPlaneAt(workPlaneOf(open), followedFrom(of) ?? [0, 0, 0])
       : dimensionPlane(placing, facingOf(open));
   };
 
@@ -370,9 +403,10 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     };
   };
 
-  /** What a pointer in a 3D sketch follows: the axes of its frame through the anchor. */
-  const spaceOptionsOf = (open: Revived<SketchView>): SpaceOptions => ({
-    axisAt: (at, anchor) => axisNear(at, anchor, (position) => viewer.project(position, open.frame), viewOf(open)),
+  /** How the open 3D sketch is seen (see `SpaceView`). */
+  const spaceViewOf = (open: Revived<SketchView>): SpaceView => ({
+    toScreen: (position) => viewer.project(position, open.frame),
+    sight: viewOf(open),
     onAxis: (at, anchor, axis) => {
       const world = viewer.pointOnLine(
         at,
@@ -381,8 +415,26 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       );
       return world && worldToSketch(open.frame, world);
     },
-    pixel,
   });
+
+  /** The way the drag of what the tool `of` holds in a 3D sketch goes with the pointer there (see `wayAt`), if any. */
+  const wayOf = (open: Revived<SketchView>, of: ToolInstance, pointer: PointerInput): DragWay | null => {
+    const [way, from] = [of.way(), of.held()];
+    return way !== null && from && open.space === 'spatial'
+      ? wayAt(way, from, pointer.screen, workPlaneOf(open), spaceViewOf(open), !pointer.suppressSnap)
+      : null;
+  };
+
+  /** What a pointer in a 3D sketch follows: the axes of its frame through the anchor, in a drag those of its way. */
+  const spaceOptionsOf = (open: Revived<SketchView>, way: DragWay | null): SpaceOptions => {
+    const view = spaceViewOf(open);
+    return {
+      axisAt: (at, anchor) =>
+        way === null ? (axisNear(at, anchor, view)?.axis ?? null) : axisOfWay(way, anchor, at, workPlaneOf(open), view),
+      onAxis: view.onAxis,
+      pixel,
+    };
+  };
 
   /**
    * Where the open sketch has a point of the model, given in world coordinates: its image in the plane, along the normal
@@ -399,44 +451,96 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   };
 
   /**
-   * The objects of the model under a screen position, with where the sketch has them (see `imageOf`); a base plane as the
-   * plane of the frame of a 3D sketch it is.
+   * The name the sketch knows an object of a component around by, `awaited` where the kernel still has to tell the
+   * names of its component, which it is asked for here when the pointer first meets the component; none if it told
+   * none.
+   */
+  const knownName = (hit: PlacementHit): NameId | 'awaited' | null => {
+    const { assembly, neighbours } = app.store.getState();
+    const path = (assembly && placedOccurrence(assembly, hit.placement))?.path;
+    if (path === undefined) {
+      return null;
+    }
+    const neighbour = neighbourAt(neighbours, path);
+    if (neighbour !== null) {
+      return neighbour.known.get(hit.name) ?? null;
+    }
+    const key = path.join();
+    if (!met.has(key)) {
+      met.set(key, 'awaited');
+      void app.actions.meetNeighbour(path).then(() => {
+        met.set(key, 'answered');
+        takeWaiting();
+      });
+    }
+    return met.get(key) === 'awaited' ? 'awaited' : null;
+  };
+
+  /** Whether an object of a component lies under a screen position whose name the kernel still has to tell. */
+  const awaitsName = (at: ScreenPoint): boolean => {
+    if (app.store.getState().assembly === null) {
+      return false;
+    }
+    const hit = viewer.pick(at);
+    return hit?.kind === 'placement' && knownName(hit) === 'awaited';
+  };
+
+  /** What the sketch takes an object under the pointer for, by its name; none for what is no object outside it. */
+  const targetOf = (hit: PickHit, open: Revived<SketchView>): Pick<ModelTarget, 'kind' | 'name'> | null => {
+    if (hit.kind === 'basePlane') {
+      const name = framePlaneOf(open, hit.plane);
+      return name === null ? null : { kind: 'plane', name };
+    }
+    if (hit.kind === 'placement') {
+      const name = knownName(hit);
+      return typeof name === 'number' ? { kind: PLACED_TARGETS[hit.object], name } : null;
+    }
+    // On the Debug tab the viewer picks debug shapes as well.
+    if (hit.kind === 'origin' || hit.kind === 'debug') {
+      return null;
+    }
+    const kind = SKETCH_TARGETS.get(hit.kind);
+    return kind === undefined ? null : { kind, name: hit.name };
+  };
+
+  /**
+   * The objects outside the sketch under a screen position, those of the model and of the components around, with where
+   * the sketch has them (see `imageOf`); a base plane as the plane of the frame of a 3D sketch it is.
    */
   const modelPickOf =
     (open: Revived<SketchView>): ModelPick =>
     (at: ScreenPoint) => {
       const hit = viewer.pick(at);
-      // On the Debug tab the viewer picks debug shapes as well; a placement of the assembly around is no object of the
-      // part.
-      if (hit === null || hit.kind === 'origin' || hit.kind === 'debug' || hit.kind === 'placement') {
+      const found = hit && targetOf(hit, open);
+      if (!hit || !found) {
         return null;
       }
-      const kind = hit.kind === 'basePlane' ? 'plane' : SKETCH_TARGETS.get(hit.kind);
-      const name = hit.kind === 'basePlane' ? framePlaneOf(open, hit.plane) : hit.name;
       const seen = viewer.project(hit.point);
       const position = imageOf(open, hit.point);
-      if (kind === undefined || name === null || !seen || !position) {
+      if (!seen || !position) {
         return null;
       }
       // Drawn on its Faces, a Surface Sketch lies nowhere beside them.
       const source = wrappedOf(open) === null ? worldToSketch(open.frame, hit.point) : position;
-      const target: ModelTarget = { kind, name, seen, source, position };
-      return kind === 'curve' ? { ...target, screen: imageOnScreen(name, open) } : target;
+      const target: ModelTarget = { ...found, seen, source, position };
+      return found.kind === 'curve' ? { ...target, screen: imageOnScreen(found.name, open) } : target;
     };
 
   /**
-   * The points of the polylines of an object of the model before the sketch in world coordinates, one polyline after the
-   * other with a break (none) between them; a vertex and a point of an earlier sketch have one point; empty if the view
-   * has none.
+   * The points of the polylines of an object outside the sketch in world coordinates, one polyline after the other with
+   * a break (none) between them; a vertex and a point of an earlier sketch have one point; empty if there is no such
+   * object.
    */
   const modelPoints = (name: NameId): readonly (SketchPosition | null)[] => {
     const points: (SketchPosition | null)[] = [];
-    for (const polyline of viewPolylines(app.store.getState().views.Base, name) ?? []) {
+    const shape = outsidePolylines(app.store.getState(), name);
+    for (const polyline of shape?.polylines ?? []) {
       if (points.length > 0) {
         points.push(null);
       }
       for (let i = 0; i + 2 < polyline.length; i += 3) {
-        points.push([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]);
+        const point: SketchPosition = [polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0];
+        points.push(shape?.pose ? sketchToWorld(shape.pose, point) : point);
       }
     }
     return points;
@@ -504,8 +608,9 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
 
   /**
    * How deep the view shows the curves a point the kernel offers lies on (see `SnapOptions.depthOf`): of the model each
-   * curve at the place whose image the point is, the centre of a circle wherever the circle is seen; the sketch draws
-   * its own curves in front of everything. None if a curve is not seen there, or is no longer in the sketch.
+   * curve at the place whose image the point is, in a 3D sketch at the point itself, the centre of a circle wherever
+   * the circle is seen; the sketch draws its own curves in front of everything. None if a curve is not seen there, or
+   * is no longer in the sketch.
    */
   const depthOf =
     (open: Revived<SketchView>): SnapOptions['depthOf'] =>
@@ -514,7 +619,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       const at: CurvePlace =
         offered.type === 'center'
           ? 'anywhere'
-          : { point: sketchToWorld(open.frame, position), direction: open.frame.z };
+          : { point: sketchToWorld(open.frame, position), direction: sightIn(open) ?? open.frame.z };
       const depths = offeredCurves(offered, turn).map(({ name }) =>
         known.entity(name) ? -Infinity : known.outside(name) ? viewer.curveDepth(name, at) : null,
       );
@@ -542,6 +647,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     return {
       suppressed: pointer.suppressSnap,
       excluded: of.excluded(known),
+      keepsLevel: of.keepsLevel(known),
       placed: of.placed(),
       alignWith: originShown ? [{ name: known.origin, turn: 0, position: [0, 0, 0] }, ...remembered] : remembered,
       directions:
@@ -570,18 +676,24 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     of: ToolInstance,
     settings: UiState = ui.getState(),
   ): ToolInput => {
+    const way = wayOf(open, of, pointer);
     const toSketch = toSketchOf(open, of);
     const model = modelPickOf(open);
     const options = snapOptions(pointer, open, of, settings);
+    const space = spaceOptionsOf(open, way);
+    const from = of.held();
+    const axis = way !== null && from && !options.suppressed ? space.axisAt(pointer.screen, from) : null;
+    const onWay = from && axis !== null ? space.onAxis(pointer.screen, from, axis) : toSketch(pointer.screen);
     return {
       snap:
         open.space === 'spatial'
-          ? snapInSpace(pointer.screen, index, toSketch, of.anchor(), model, options, spaceOptionsOf(open))
+          ? snapInSpace(pointer.screen, index, toSketch, followedFrom(of), model, options, space)
           : snap(pointer.screen, index, toSketch, of.anchor(), model, options),
       position: toSketch(pointer.screen),
       hit: hitTest(pointer.screen, index, toSketch, model, of.prefers(context(open, settings))),
       instance: nearest(index.markers, pointer.screen, KNOB_HIT_PX)?.index ?? null,
       screen: pointer.screen,
+      drag: way === null ? null : { way, place: onWay },
       toggle: pointer.toggle,
     };
   };
@@ -600,6 +712,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     editedPattern: settings.editedPattern,
     pattern: ui.getState().sketchPattern,
     activeField: ui.getState().activeField,
+    plane: open.space === 'spatial' ? workPlaneAt(workPlaneOf(open), [0, 0, 0]) : FLAT,
     lookup: lookupOf(open),
     outside: outsideCurves(lookupOf(open), open),
     sameClick: (a, b) => {
@@ -609,6 +722,12 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     },
   });
 
+  /** The line of sight a drag in the open sketch goes along (see `sightIn`). */
+  const sightNow = (): SketchPosition | null => {
+    const open = sketch();
+    return open && sightIn(open);
+  };
+
   /** Carries out the effects of the tool `of`. */
   const apply = (effects: readonly ToolEffect[], of: ToolInstance) => {
     for (const effect of effects) {
@@ -617,10 +736,10 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           sendBatch(effect.ops, of);
           break;
         case 'drag':
-          void app.actions.dragPoint(effect.point, effect.target);
+          void app.actions.dragPoint(effect.point, effect.target, sightNow());
           break;
         case 'dragEntity':
-          void app.actions.dragEntity(effect.entity, effect.grab, effect.target);
+          void app.actions.dragEntity(effect.entity, effect.grab, effect.target, sightNow());
           break;
         case 'endDrag':
           void app.actions.endDrag(effect.ops);
@@ -736,8 +855,9 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   };
 
   /**
-   * Asks the kernel for the points to snap to if the question changed: another state of the sketch's history, or another
-   * start of a line. A preview or a drag asks nothing: it changes neither. An answer to an older question is dropped.
+   * Asks the kernel for the points to snap to if the question changed: another state of the sketch's history, another
+   * start of a line, or another component around whose objects the sketch knows. A preview or a drag asks nothing: it
+   * changes neither. An answer to an older question is dropped.
    */
   const syncSnapPoints = () => {
     const open = sketch();
@@ -745,7 +865,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       return;
     }
     const anchor = tool.lineFrom() ? tool.anchor() : null;
-    const question = JSON.stringify([open.revision, anchor]);
+    const question = JSON.stringify([open.revision, anchor, app.store.getState().neighbours.length]);
     if (question === askedSnapPoints) {
       return;
     }
@@ -757,6 +877,21 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         viewer.requestPaint();
       }
     });
+  };
+
+  /** Takes back the last click the tool holds (see `UiState.sketchBack`), in its turn. */
+  const goBack = () =>
+    inItsTurn(() => {
+      step(taker, (known) => taker.goBack(known));
+      viewer.requestPaint();
+    });
+
+  /** Says whether an undo takes back a click of the tool (see `UiState.sketchBack`), after its state changed. */
+  const syncBack = () => {
+    const sketchBack = taker.canGoBack() ? goBack : null;
+    if (ui.getState().sketchBack !== sketchBack) {
+      ui.setState({ sketchBack });
+    }
   };
 
   /**
@@ -776,6 +911,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       const leaves = pattern === null && patternOnPage(ui.getState()) !== null;
       ui.setState({ sketchPattern: pattern, ...(leaves && { sketchTool: 'select' }) });
     }
+    syncBack();
     syncPreview();
   };
 
@@ -802,6 +938,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     const open = sketch();
     if (open) {
       asTaken(() => apply(does(context(open, settings)), of));
+      syncBack();
       syncPreview();
       syncSnapPoints();
     }
@@ -834,12 +971,14 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
 
   /**
    * Whether what the user did can be taken as they meant it: a tool has every answer it waits for, no change of the sketch
-   * is on its way, and for the pointer the view shows the sketch as it is, so that it finds what the user will see there.
+   * is on its way, and for the pointer the view shows the sketch as it is, so that it finds what the user will see
+   * there, and the sketch knows the object of a component under it.
    */
-  const ready = ({ kind }: Arrival): boolean =>
+  const ready = (arrival: Arrival): boolean =>
     !answerAwaited &&
     app.store.getState().sketchChanges === 0 &&
-    (kind !== 'pointer' || (drawnSketch !== null && drawnSketch === sketch()));
+    (arrival.kind !== 'pointer' ||
+      (drawnSketch !== null && drawnSketch === sketch() && !awaitsName(arrival.at.screen)));
 
   /** Takes what waited, in order, as far as it can be taken now. */
   const takeWaiting = () => {
@@ -1019,6 +1158,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           if (open) {
             // The plane after the one positions go on now, which may stand in for one seen edge-on.
             ui.setState({ workPlane: nextWorkPlane(workPlaneOf(open)) });
+            tool.takePlane(lookupOf(open));
             viewer.requestPaint();
           }
         });
@@ -1094,6 +1234,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         unwrapped: null,
         sketchTurn: null,
         sketchKey: null,
+        sketchBack: null,
         sketchRefused: null,
         sketchPattern: null,
         // The tool of a pattern is nothing without the pattern it holds.

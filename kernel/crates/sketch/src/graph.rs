@@ -867,7 +867,7 @@ fn copy_hits(
 ///
 /// # Cost
 /// One intersection of two curves.
-fn intersect_in(
+pub(crate) fn intersect_in(
     space: SketchSpace,
     a: &Curve,
     range_a: (f64, f64),

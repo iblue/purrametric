@@ -294,6 +294,27 @@ impl Freedom {
         self.blocks.iter().map(|b| b.directions.rows()).sum()
     }
 
+    /// The block of the unknown `column`: unknowns of different blocks move without each other.
+    ///
+    /// # Preconditions
+    /// `column` is a column of the Jacobian.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// // x − y = 0 in a system of x, y and z.
+    /// let freedom = Matrix::from_rows(1, 3, vec![1.0, -1.0, 0.0]).freedom();
+    /// assert_eq!(freedom.block_of(0), freedom.block_of(1));
+    /// assert_ne!(freedom.block_of(0), freedom.block_of(2));
+    /// ```
+    pub fn block_of(&self, column: usize) -> usize {
+        self.place[column].0
+    }
+
     /// True if some direction moves the unknown `column`.
     ///
     /// # Preconditions

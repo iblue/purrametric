@@ -39,6 +39,7 @@ mod blend_fixtures;
 mod branch_through;
 mod chain_offset;
 mod check;
+mod corner_round;
 mod create;
 mod curve_curve;
 mod curve_distance;
@@ -88,6 +89,7 @@ mod surface_sweep;
 #[cfg(test)]
 mod surface_test_support;
 mod surface_traced;
+mod swept_path;
 #[cfg(test)]
 mod touching_tests;
 mod traced;
@@ -97,13 +99,14 @@ mod triangulation;
 pub use align::LoopPiece;
 pub use answers::{CurveQuestion, IntersectionAnswers, SharedSurfaces};
 pub use blend_build::{
-    BLEND_MARCH_HALVINGS, BallAlong, BlendRidge, ContactContinuation, ContactCrossing, ContactWay, CurvatureBounds,
-    ExposedSection, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild, GeometricAlgorithmsBlendSurface,
-    GeometricAlgorithmsBlended, GeometricAlgorithmsCurvatureStrip, OnTheWay, Room, SoughtContact, SupportSearch,
-    run_out_opening,
+    BLEND_MARCH_HALVINGS, BallAlong, BlendRidge, ContactContinuation, ContactCrossing, ContactPath, ContactWay,
+    CurvatureBounds, ExposedSection, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild,
+    GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended, GeometricAlgorithmsCurvatureStrip, OnTheWay, Room,
+    SectionCurve, SectionStep, SectionWalk, SoughtContact, SupportSearch, WalkDirection, WalkEnd, run_out_opening,
 };
 pub use chain_offset::{ChainOffsetError, Join, MovedFrom, MovedPiece};
 pub use check::{GeometricAlgorithmsSurfaceCurve, UnverifiedClearance};
+pub use corner_round::{CornerRound, CornerRoundError};
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft, reference_section};
 pub use curve_curve::{PreparedPCurve, Zone};
 pub use curve_distance::{CurveFoot, PreparedCurve};
@@ -145,6 +148,7 @@ pub use result::{
 };
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
+pub use swept_path::{PathEnd, RunSections, SweptPath, SweptRun};
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
 pub use triangle_mesh::TriangleMesh;
 pub use triangulation::{Polygon, Sheet, Side, Triangulation, TriangulationError};
@@ -232,11 +236,11 @@ pub trait GeometricAlgorithmsCurve {
     ///
     /// Takes the range of the curve, which decides which of its arcs is revolved (for a circle that crosses the axis,
     /// a lemon or an apple), and the angle, for the rim of the turned curve; returns the curves of the rims with the
-    /// surface, as the extrusion does. A NURBS curve without weights sweeps its NURBS surface of revolution within
+    /// surface, as the extrusion does. A NURBS curve, rational or not, sweeps its NURBS surface of revolution within
     /// [`pm_numerics::FIT_ACCURACY`] ([`pm_geometry::NurbsSurface::revolution`]), with its pole at an end within `tol`
     /// of the axis. An ellipse ending on the axis uses a cubic meridian with the same angles and a pole there
-    /// ([`pm_geometry::Ellipse::revolution_at_axis`]). Empty for a failed fit, or for an ellipse off the axis,
-    /// a rational curve or a curve on a surface. Their turn is the sweep surface along a circle about the
+    /// ([`pm_geometry::Ellipse::revolution_at_axis`]). Empty for a failed fit, or for an ellipse off the axis
+    /// or a curve on a surface. Their turn is the sweep surface along a circle about the
     /// axis ([`pm_geometry::SweepSurface::along`]), which the caller builds.
     ///
     /// # Preconditions
@@ -736,7 +740,9 @@ pub trait GeometricAlgorithmsCurve {
     /// The foot of `point` on the curve over [t0, t1], found by Newton from `start` alone with the ends as
     /// candidates, with the derivatives of the curve there and how the foot moves with the point ([`CurveFoot`]): the
     /// projection onto a curve near a foot known from before, e.g. in a solver that moves the point a little at a
-    /// time. Where Newton does not converge, the general projection ([`GeometricAlgorithmsCurve::project`]).
+    /// time. Where Newton finds no minimum of the distance, as from the far side of a circle, the general projection
+    /// ([`GeometricAlgorithmsCurve::project`]). A whole period of a periodic curve has no ends: the foot lies wherever
+    /// the curve is nearest.
     ///
     /// # Preconditions
     /// t0 ≤ t1, finite; `start` lies in [t0, t1].
@@ -2044,12 +2050,36 @@ pub trait GeometricAlgorithmsSurface {
     /// ```
     fn offset(&self, distance: f64, region: Box2) -> Result<SurfaceOffset, SurfaceOffsetError>;
 
+    /// The signed distance from the surface along its normal to its centres of curvature, where it is curved the same
+    /// everywhere towards one side: of a cylinder to its axis, of a sphere to its centre, of a torus to the middle
+    /// circle of its tube, and of a round (a blend surface with a circle of one radius) to the centres of its balls.
+    ///
+    /// # Returns
+    /// The radius of that curvature, positive where the centres lie on the side the normal points to, negative where
+    /// they lie on the other. None for every other surface, also for one that has such a curvature in a part only (a
+    /// cone, a free-form surface) and for an offset surface, which lies on none of those named
+    /// ([`Surface::carries_offset`]), and for a round that has no cross section where it is asked for one.
+    ///
+    /// # Cost
+    /// O(1); for a round one cross section.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Cylinder, Frame, Plane, Surface};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The normal of a cylinder points away from its axis.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// assert_eq!(Surface::Cylinder(Cylinder::new(frame, 3.0)).distance_to_centres(), Some(-3.0));
+    /// assert_eq!(Surface::Plane(Plane::new(frame)).distance_to_centres(), None);
+    /// ```
+    fn distance_to_centres(&self) -> Option<f64>;
+
     /// Whether the offset of the surface by `distance` is turned inside out at every point of it: the distance
     /// reaches a centre of curvature of the surface everywhere, or passes it. That holds for the surfaces curved the
-    /// same everywhere towards one side, moved to that side by their radius or more (within the linear resolution):
-    /// a cylinder towards its axis, a sphere towards its centre, a torus towards its middle circle by the radius of
-    /// its tube, and a round (a blend surface with a circle of one radius) towards the centres of its balls; an offset
-    /// surface is asked for its base by both distances. Such a surface has no offset anywhere
+    /// same everywhere towards one side, moved to that side by their radius or more, or to within the least size of a
+    /// feature of it ([`GeometricAlgorithmsSurface::distance_to_centres`]). Such a surface has no offset anywhere
     /// ([`GeometricAlgorithmsSurface::offset`] fails with [`SurfaceOffsetError::Focal`] over every region); a face
     /// on it keeps no region where its body is offset. False for every other surface, also where its offset is
     /// turned inside out in a part (a cone beyond its apex, a free-form surface beside a tight bend).
@@ -2746,8 +2776,9 @@ pub trait GeometricAlgorithmsPCurve {
 }
 
 /// The extension of the geometric algorithms on [`CurveChain`]: the chain as a sweep carries something along it
-/// ([`Self::spines`]), the chain moved sideways in its plane ([`Self::offset_in`]), the chain rebuilt as one B-spline
-/// ([`Self::rebuilt`]), and the chain without the joints that are none of its shape ([`Self::smoothed`]).
+/// ([`Self::spines`]), the chain moved sideways in its plane ([`Self::offset_in`]), the circle that rounds a corner of
+/// it ([`Self::round_corner`]), the chain rebuilt as one B-spline ([`Self::rebuilt`]), and the chain without the joints
+/// that are none of its shape ([`Self::smoothed`]).
 pub trait GeometricAlgorithmsChain {
     /// The chain with every piece the spine of a sweep over its range ([`GeometricAlgorithmsCurve::spine`]), in the
     /// same order and direction of travel and with the same ranges: what a sweep along the chain carries its profile
@@ -2832,6 +2863,50 @@ pub trait GeometricAlgorithmsChain {
     /// assert_eq!(moved[0].end, moved[1].start);
     /// ```
     fn offset_in(&self, plane: &Plane, distance: f64, join: Join) -> Result<Vec<MovedPiece>, ChainOffsetError>;
+
+    /// The circle of `radius` that rounds the corner between piece `corner` and the next one: on the side to which the
+    /// chain turns there, touching both. Of several circles that touch them it is the one that grows out of the corner
+    /// with its radius (see the module `corner_round`), for curves of every kind; how a piece runs beyond its contact
+    /// does not matter.
+    ///
+    /// # Parameters
+    /// - `plane`: the plane the two pieces lie in.
+    /// - `corner`: the index of the piece that ends at the corner.
+    /// - `radius`: the radius of the circle.
+    ///
+    /// # Returns
+    /// The centre, and where the circle touches the two pieces.
+    ///
+    /// # Preconditions
+    /// The two pieces lie in `plane` within the linear resolution and meet; `corner` is not the last piece; `radius` is
+    /// finite and beyond the linear resolution.
+    ///
+    /// # Errors
+    /// [`CornerRoundError::NoCorner`] where the chain goes straight on or back, over the size of the circle within the
+    /// linear resolution; the other kinds where the circle stops to grow before it has the radius.
+    ///
+    /// # Cost
+    /// One step for two lines; otherwise about one per 0.1 rad that a contact turns along its curve, each a few
+    /// evaluations of both curves up to their second derivatives. A radius that has no circle costs up to some hundred.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::CornerRoundError;
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Frame, Line, Plane};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Two lines of the length 10 that meet at a right angle in (10, 0).
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let along_x = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 10.0, false);
+    /// let along_y = ChainPiece::new(Curve::Line(Line::new(Vec3::new(10.0, 0.0, 0.0), Vec3::Y)), 0.0, 10.0, false);
+    /// let chain = CurveChain::new(vec![along_x, along_y], false);
+    /// let round = chain.round_corner(&plane, 0, 2.0).expect("both are longer than 2");
+    /// assert!(round.center.dist(Vec3::new(8.0, 2.0, 0.0)) < 1e-7);
+    /// assert!(round.touches[0].dist(Vec3::new(8.0, 0.0, 0.0)) < 1e-7);
+    /// assert_eq!(chain.round_corner(&plane, 0, 12.0), Err(CornerRoundError::Short { piece: 0 }));
+    /// ```
+    fn round_corner(&self, plane: &Plane, corner: usize, radius: f64) -> Result<CornerRound, CornerRoundError>;
 
     /// The chain rebuilt as one B-spline of the degree of `rebuild`, by least squares (see the module of the rebuild):
     /// knots over [0, 1] in the share of the arc length, a knot of multiplicity p with its control point held on every
@@ -3324,6 +3399,10 @@ impl GeometricAlgorithmsSurface for Surface {
         surface_offset::offset(self, distance, region)
     }
 
+    fn distance_to_centres(&self) -> Option<f64> {
+        surface_offset::distance_to_centres(self)
+    }
+
     fn inverted_by(&self, distance: f64) -> bool {
         assert!(
             distance.is_finite(),
@@ -3583,6 +3662,10 @@ impl GeometricAlgorithmsChain for CurveChain {
 
     fn offset_in(&self, plane: &Plane, distance: f64, join: Join) -> Result<Vec<MovedPiece>, ChainOffsetError> {
         chain_offset::offset_in(self, plane, distance, join)
+    }
+
+    fn round_corner(&self, plane: &Plane, corner: usize, radius: f64) -> Result<CornerRound, CornerRoundError> {
+        corner_round::round_corner(self, plane, corner, radius)
     }
 
     fn rebuilt(&self, kept: &[usize], rebuild: &Rebuild) -> Result<Rebuilt, RebuildError> {
