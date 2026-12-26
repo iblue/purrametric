@@ -60,6 +60,7 @@ function OffsetSurfacePage({ spec, failure, change }: FeaturePageProps<'offsetSu
         label="offsetSurface.distance"
         number={{ type: 'distance' }}
         unit="length"
+        range="nonNegative"
         value={spec.distance}
         change={(distance) => change({ ...spec, distance })}
         invalid={failure === DISTANCE_FAILURE}

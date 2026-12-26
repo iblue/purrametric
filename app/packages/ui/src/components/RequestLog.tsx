@@ -1,5 +1,6 @@
 // The request log for developers, like a browser's network panel: every request with its kind, purpose, status,
-// times and sizes, newest first. The detail column shows what the transport or the kernel reported for developers,
+// times and sizes, newest first. Beside the time until its reply was handled stands the time until the reply arrived,
+// where the browser tells it. The detail column shows what the transport or the kernel reported for developers,
 // as it was reported.
 import { useAppState, useTranslate, useUiContext } from '../context';
 import { Icon } from '../icons';
@@ -36,6 +37,7 @@ export function RequestLog() {
               <th>{t('log.purpose')}</th>
               <th>{t('log.status')}</th>
               <th>{t('log.waited')}</th>
+              <th>{t('log.arrived')}</th>
               <th>{t('log.ran')}</th>
               <th>{t('log.up')}</th>
               <th>{t('log.down')}</th>
@@ -50,6 +52,11 @@ export function RequestLog() {
                 <td>{t(`log.purpose.${entry.purpose}`)}</td>
                 <td>{t(`log.status.${entry.status}`)}</td>
                 <td>{entry.sentAt === null ? '' : t('log.ms', { ms: entry.sentAt - entry.queuedAt })}</td>
+                <td>
+                  {entry.sentAt === null || entry.network === null
+                    ? ''
+                    : t('log.ms', { ms: entry.network.receivedAt - entry.sentAt })}
+                </td>
                 <td>
                   {entry.sentAt === null || entry.doneAt === null
                     ? ''

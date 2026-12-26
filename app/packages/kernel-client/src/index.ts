@@ -63,6 +63,7 @@ export {
   SESSION_HEADER,
   STOP_ENDPOINT,
 } from './http-transport';
+export { type ExchangeTimes, observeExchanges } from './exchange-times';
 export { EXCHANGE_COMMAND, type Invoke, ipcChannel, STOP_COMMAND } from './ipc-transport';
 export {
   ASSEMBLY_FORMAT,

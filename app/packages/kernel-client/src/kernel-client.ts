@@ -32,6 +32,7 @@ import {
 
 import type { AutosaveStorage } from './autosave';
 import { type Deferred, deferred } from './deferred';
+import type { ExchangeTimes } from './exchange-times';
 import { RequestLog, type RequestLogEntry, type RequestPurpose, type RequestStatus } from './request-log';
 import { isCancellable, type Transport, TransportError } from './transport';
 
@@ -661,6 +662,20 @@ export class KernelClient {
   }
 
   /**
+   * Takes the times an exchange had on the network into the log (`observeExchanges`).
+   *
+   * # Preconditions
+   * They are of the clock the client was made with.
+   *
+   * # Cost
+   * O(LOG_LIMIT).
+   */
+  timed(times: ExchangeTimes): void {
+    this.#log.time(times);
+    this.#emitLog();
+  }
+
+  /**
    * Drops the waiting request with `tag` without sending anything; it resolves `superseded`. A request already sent
    * keeps running: stopping it would destroy the session. Returns whether a waiting request was removed.
    *
@@ -718,6 +733,7 @@ export class KernelClient {
       queuedAt: this.#now(),
       sentAt: null,
       doneAt: null,
+      network: null,
       requestBytes: null,
       replyBytes: null,
       detail: null,
