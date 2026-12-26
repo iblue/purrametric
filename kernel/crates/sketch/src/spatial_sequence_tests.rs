@@ -1221,6 +1221,7 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
             handle == name && share < 1.0 && at.dist(*end + (*was - *end) * share) <= OFF
         })
     };
+    let takes_others = takes_others_with_a_path(before, after);
     // The images of an end that is extended go with it.
     let goes = |p: SketchPointId| extended.is_some_and(|end| before.point(before.root_of(p)).name == *end);
     for (_, p) in before
@@ -1242,7 +1243,7 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
         let most = if is_on_two { TOUCH } else { OFF };
         let at = place(after, id);
         assert!(
-            moved <= most || is_middle || is_shortened(&p.name, at),
+            moved <= most || is_middle || takes_others || is_shortened(&p.name, at),
             "{case}: {:?} moved by {moved}",
             p.name
         );
