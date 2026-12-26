@@ -18,7 +18,7 @@ A curve shaped by its control points outside a sketch, rebuilt from Edges, sketc
 
 **The intersections in the sketch are intersections in its plane.** All curves of a sketch lie in z = 0; the sketch intersects them with `intersect_curve_in_plane`. Against a line or a circle the general path then takes the signed distance (m · (B − o) or |B − c| − r) instead of the unsigned distance: its roots and extrema between the start values find two intersections that lie closer together than two start values. The case in which this became visible: a spline that arrives at the common end of an arc at 0.34° against its tangent and intersects it flatly 0.8 mm before it (a family of about 40 parts of the library that so far failed at "an imprint edge that bounds no region"); without a sign the distance there shows only a minimum at the end.
 
-**A curve that can intersect itself is intersected with itself.** Lines, circles and ellipses never intersect themselves; a spline is split at its spans and then where it turns until the tangents of each piece lie within 80° around one direction (its tangent cone): such a piece runs forward along this direction, two of its points at least a sixth as far apart as the arc between them is long, and so does not meet itself, nor lie on itself within the tolerance over more than a few times that. A piece is cut in its middle, one with a sharp turn in the turn itself. Any two pieces whose boxes meet are intersected; the joint of two neighbors is not an intersection. At a turn sharper than the linear resolution the two sides lie within it of each other beside the corner. That is no intersection either where they part from there; where they stay on each other up to an end of the curve, the spline runs back along itself: the regions are refused with `OverlapsItself` and its name, since an edge there would be a piece of the same curve twice. A curve that leaves a node and returns to it passes it twice, with the loop in between as an edge; two passes between which it stays at the node (its middle within the linear resolution) are one, as before. What an entity treats specially (extend, offset, constraints on the curve, dimension), the spline does not take; that is absent, not half present. Split and trim take it like any curve (see Pieces).
+**A curve that can intersect itself is intersected with itself.** Lines, circles and ellipses never intersect themselves; a spline is split at its spans and then where it turns until the tangents of each piece lie within 80° around one direction (its tangent cone): such a piece runs forward along this direction, two of its points at least a sixth as far apart as the arc between them is long, and so does not meet itself, nor lie on itself within the tolerance over more than a few times that. A piece is cut in its middle, one with a sharp turn in the turn itself. Any two pieces whose boxes meet are intersected; the joint of two neighbors is not an intersection. At a turn sharper than the linear resolution the two sides lie within it of each other beside the corner. That is no intersection either where they part from there; where they stay on each other up to an end of the curve, the spline runs back along itself: the regions are refused with `OverlapsItself` and its name, since an edge there would be a piece of the same curve twice. A curve that leaves a node and returns to it passes it twice, with the loop in between as an edge; two passes between which it stays at the node (its middle within the linear resolution) are one, as before. What an entity treats specially (offset, constraints on the curve, dimension), the spline does not take; that is absent, not half present. Split and trim take it like any curve (see Pieces).
 
 ## Cases
 
@@ -37,7 +37,9 @@ A curve shaped by its control points outside a sketch, rebuilt from Edges, sketc
 | `Tangent`, `Perpendicular` with an open spline | by the leg of its end that lies on the other curve ([space-curves.md](space-curves.md), principle 11) | `NotOnEntity` if no end lies on it |
 | `PointOnCurve`, G2, G3 and every other constraint with the spline | – | `WrongEntityKind` |
 | split, trim | pieces with the parameters of the original (see Pieces) | – |
-| extend, offset | – | `WrongEntityKind`, `NotOffsettable` |
+| extend, open | the same curve and its prolongation, up to the other curve (see Extension) | `NoIntersection` if the prolongation does not meet it |
+| extend, closed | – | `WrongEntityKind` |
+| offset | – | `NotOffsettable` |
 | own parameters that are not valid (not one per point, not ascending from 0 to 1) or on a closed spline | – | `Degenerate` on insertion |
 | a fit point is deleted, enough remain (open two, closed three) | through the remaining points; a derivative at the deleted end goes with it, the new end is natural | – |
 | a fit point is deleted, too few remain | none: the point is needed for the spline, it goes with it like a line with its end (the UI then does not offer deleting the point) | – |
@@ -71,9 +73,40 @@ In the translator: `points` are the fit points, the first and the last as ends (
 - **Dragging afterwards:** where a solve moves the points, the parameters go with them, and the given derivatives stay as they are (principle 4). Two pieces stay tangent at their common point, because both have the same derivative.
 - **Deleting a fit point of a piece:** its parameter goes with it; after an end the remaining ones run from 0 to 1 again, and the derivative at the other end is scaled with them.
 - **Constraints:** a spline has none of its own; those on its points stay with the points, and those on the legs of its handles with the legs (tangent and perpendicular at an end are relations of its leg: [space-curves.md](space-curves.md), principle 11).
-- **Not included:** extend of a spline or ellipse, a point on the spline, and dimensions on the spline.
+- **Not included:** extend of an ellipse or a conic, a point on the spline, and dimensions on the spline.
 
 **Cost:** one number per fit point, only for pieces; `nodes` (optional) on the entity, in the protocol (version 35) and in the file (without a new version, an older kernel rejects it). `cut.rs` loses its case distinctions per kind in split and trim.
+
+## Extension
+
+**Goal:** Extend takes an open spline of either kind as it takes a line or an arc: the end nearest to the click grows up to the curve of the second click.
+
+**Principle 1: the drawn part keeps its shape.** The spline is the same curve over its old range, and what is new joins it with the same tangent and the same curvature. So the extension is a piece (principle 1 of Pieces) of a longer curve.
+
+**Principle 2: beyond its end the spline runs on until it is straight, then straight ahead** (`Nurbs::prolonged`). With the derivative D and the second derivative E at the end, E fades linearly to zero over the length ℓ of the parameter, the smaller one of the width of the last knot interval and |D| / |E|. The direction then changes by at most 30° in total, and the curve is regular however the end is bent. From a natural end the spline goes straight on at once.
+
+| Rule considered | Why not |
+|---|---|
+| the last polynomial piece goes on | a cubic turns away and grows without bound; where it meets the other curve has nothing to do with what is seen at the end |
+| the continuation every open NURBS curve has beyond its knots (E fades over the last knot interval, however long) | it depends on the parametrization: where the curve slows down towards its end, as with a short handle, it folds back and meets nothing ahead |
+| straight on from the end | the curvature jumps at the old end, which a surface over the curve shows as an edge in its reflections |
+| on the circle of curvature | it comes back on itself and misses most of what lies ahead |
+
+**Principle 3: the spline gets a new end point; its old one stays where it is.** A line and an arc keep their end point, which moves, as the shape between their ends is given by the ends. A fit point is part of the shape of a spline: moved, it would change the drawn part.
+
+| At the end | Becomes |
+|---|---|
+| fit point of a spline through points | stays an inner fit point, with what is said of it |
+| last control point of a spline by control points | goes with the relations on it, unless something else is on it: then it stays as a point where it is |
+| place where the prolongation becomes straight, if the new end lies beyond it | a further fit point of a spline through points |
+| natural end | the new end is natural |
+| handle of the end | the new end has a handle of its own, with the derivative there; the old one and its leg go, with the relations on them |
+| new end | held on the other curve by `PointOnCurve` where that takes it, as with a line; on a point of the other curve that lies there, it takes that point |
+| spline of a pattern | the edit makes the instance the user's own first ([sketch-mirror-pattern.md](sketch-mirror-pattern.md), principle 5) |
+
+An intersection of the spline with the other curve within its old range is not an extension. If the prolongation meets the other curve several times, the first place counts.
+
+**Cost:** one Bernstein extraction per knot interval, one intersection of two curves and one blossom per new control point. A spline by control points of the degree p ≥ 3 gains 2 · (p − 2) control points, half of that where its end does not bend or the new end lies before the straight stretch.
 
 ## Measurement of the parametrization
 

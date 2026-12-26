@@ -88,6 +88,42 @@ test('a line is extended at the clicked end to the clicked curve, with a preview
   expect((await snapshot(page)).notices).toEqual([]);
 });
 
+test('a spline is extended at the clicked end to the clicked line, and what it was stays', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await addLine(page, [45, -40], [45, 40]);
+  // A spline over three fit points with natural ends, from which it goes straight on.
+  await choose(page, 'tool.spline');
+  await clickAt(page, toPage, [-30, 0]);
+  await clickAt(page, toPage, [0, 20]);
+  await clickAt(page, toPage, [30, 0]);
+  await page.keyboard.press('Enter');
+  const spline = async () => {
+    const { entities, points } = await openSketchView(page);
+    const curve = entities.find(({ geometry }) => geometry.type === 'interpolatingSpline')?.geometry;
+    const at = new Map(points.map((point) => [point.name, point.position]));
+    return curve?.type === 'interpolatingSpline' ? curve.points.map((point) => at.get(point)) : [];
+  };
+  await expect.poll(async () => (await spline()).length).toBe(3);
+  const drawn = await spline();
+  const relations = await constraintTypes(page);
+  await choose(page, 'tool.extend');
+  await clickAt(page, toPage, [28, 2]);
+  // Over the line the kernel previews the extension, and it stays while the pointer rests there.
+  const { x, y } = toPage([45, -10]);
+  await page.mouse.move(x, y, { steps: 3 });
+  await expect.poll(async () => (await spline()).length).toBe(4);
+  await page.mouse.move(x, y + 2, { steps: 2 });
+  await expect.poll(async () => (await spline()).length).toBe(4);
+  await clickAt(page, toPage, [45, -10]);
+  const fit = await spline();
+  expect(fit).toHaveLength(4);
+  expect(fit.slice(0, 3)).toEqual(drawn);
+  expect(fit[3]?.[0]).toBeCloseTo(45, 6);
+  expect(await constraintTypes(page)).toEqual([...relations, 'pointOnCurve']);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
 test('an extension that meets its target nowhere is refused with a message', async ({ page, kernel }) => {
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);

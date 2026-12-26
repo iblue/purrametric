@@ -187,6 +187,15 @@ impl Sketch {
                 self.set_constraint(id, Constraint::Geometric(G::Tangent { curve_a, curve_b }));
             }
         }
+        self.drop_refused_relations(spline);
+    }
+
+    /// Deletes the constraints of the spline `spline` that it does not take any more in its new form
+    /// ([`Sketch::check_constraint`]), e.g. the tangency at an end it does not have any more.
+    ///
+    /// # Cost
+    /// O(constraints), and that of the check per constraint of the spline.
+    pub(crate) fn drop_refused_relations(&mut self, spline: EntityId) {
         for id in self.constraints_on_entity(spline) {
             if self.check_constraint(&self.constraint(id).constraint).is_err() {
                 self.delete_constraint(id);
@@ -197,11 +206,7 @@ impl Sketch {
 
 /// The ends of an open spline that have a leg, each with the other point of the leg; none for any other entity.
 fn end_legs(geometry: &EntityGeometry<SketchPointId>) -> Vec<(SketchPointId, SketchPointId)> {
-    let is_spline = matches!(
-        geometry,
-        EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_)
-    );
-    let Some((first, last)) = geometry.ends().filter(|_| is_spline) else {
+    let Some((first, last)) = geometry.ends().filter(|_| geometry.is_spline()) else {
         return Vec::new();
     };
     let pairs = geometry.leg_pairs();

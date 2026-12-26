@@ -42,11 +42,18 @@
 //!
 //! Places on one curve are told apart by their parameters, not by their positions: a spline that crosses itself passes
 //! one position at two parameters.
+//!
+//! **An extension goes on where the curve goes on** beyond its end, up to the other curve: a line on its straight line,
+//! an arc on its circle, with the same end point at its new place. A spline goes on by the prolongation of its curve
+//! ([`pm_geometry::Nurbs::prolonged`]): straight on from a natural end, and from any other with the curvature there
+//! fading out until it runs straight. It keeps its shape up to its old end, so it gets a new end point where it ends
+//! then, as at a cut, and what was said of the old one stays true ([`Sketch::extend_spline`]).
 
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{ConicArc, CubicEnds, Curve, CurveEval, representative_from};
+use pm_geometry::{ConicArc, CubicEnds, Curve, CurveEval, NurbsCurve, representative_from};
 use pm_naming::Name;
 use std::cmp::Ordering;
 
@@ -275,16 +282,26 @@ impl Sketch {
         self.replace_with_pieces(entity, pieces, created)
     }
 
-    /// Extends a line or an arc at `end` to its nearest intersection with `target` beyond that end and keeps the end
-    /// there with `PointOnCurve` if the target takes it ([`Sketch::hold_on`]) and does not move with it
-    /// ([`Sketch::moves_with_extent`]). An arc keeps its centre and grows around it, short of closing on its other end;
-    /// its mid point moves to the middle or, where something else holds it, gives way to a new one
-    /// ([`Sketch::move_middle`]). Other entities that share the end point move with it, and so do the images of the end
-    /// about lines ([`Sketch::carry_images`]). Returns the names of the new constraint, if there is one, and of what a
-    /// new middle brings.
+    /// Extends a line, an arc or an open spline at `end` to its nearest intersection with `target` beyond that end and
+    /// keeps the end there with `PointOnCurve` if the target takes it ([`Sketch::hold_on`]) and does not move with it
+    /// ([`Sketch::moves_with_extent`]). A line and an arc keep their end point, which moves: other entities that share it
+    /// move with it, and so do the images of the end about lines ([`Sketch::carry_images`]). An arc keeps its centre and
+    /// grows around it, short of closing on its other end; its mid point moves to the middle or, where something else
+    /// holds it, gives way to a new one ([`Sketch::move_middle`]). A spline gets a new end
+    /// ([`Sketch::extend_spline`]). Returns the names of what a new middle brings after the one of the new constraint, if
+    /// there is one, and for a spline those of its new points, of its new legs and of the constraint.
     ///
     /// # Preconditions
-    /// The end is not held ([`Sketch::refuse_held`]).
+    /// The end of a line or an arc is not held ([`Sketch::refuse_held`]).
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] for an entity of another kind, a closed spline, and a target without a curve or
+    /// the entity itself; [`SketchError::NotOnEntity`] for a point that is no end of the entity;
+    /// [`SketchError::NoIntersection`] where nothing beyond the end meets the target;
+    /// [`SketchError::IntersectionFailed`]; those of [`Sketch::extend_spline`] and [`Sketch::move_middle`].
+    ///
+    /// # Cost
+    /// One intersection of two curves, and that of the edit of the entity.
     pub(crate) fn extend_entity(
         &mut self,
         entity: EntityId,
@@ -293,17 +310,8 @@ impl Sketch {
     ) -> Result<Vec<Name>, SketchError> {
         let e = self.entity(entity).clone();
         let target_entity = self.entity(target).clone();
-        let (Some((first, last)), false) = (
-            e.geometry.ends(),
-            matches!(
-                e.geometry,
-                EntityGeometry::EllipticalArc(_)
-                    | EntityGeometry::Conic(_)
-                    | EntityGeometry::InterpolatingSpline(_)
-                    | EntityGeometry::ControlPointSpline(_)
-                    | EntityGeometry::Text(_)
-            ),
-        ) else {
+        let grows = matches!(e.geometry, EntityGeometry::Line(_) | EntityGeometry::Arc(_)) || e.geometry.is_spline();
+        let Some((first, last)) = e.geometry.ends().filter(|_| grows) else {
             return Err(SketchError::WrongEntityKind(e.name));
         };
         if target == entity
@@ -325,38 +333,19 @@ impl Sketch {
             });
         };
         let curve = self.curve_of(entity)?;
-        let other = self.curve_of(target)?;
-        // The range beyond the end, and the margin in the parameter that keeps the new end off the old one (and an
-        // arc off its other end).
-        let (lo, hi, margin) = match &e.geometry {
-            EntityGeometry::Line(_) => {
-                let range = if at_end {
-                    (curve.t1, curve.t1 + EXTEND_REACH)
-                } else {
-                    (curve.t0 - EXTEND_REACH, curve.t0)
-                };
-                (range.0, range.1, LINEAR_RESOLUTION)
+        let curve = match &curve.curve {
+            Curve::Nurbs(nurbs) => {
+                let longer = nurbs.prolonged(at_end, EXTEND_REACH);
+                let longer = longer.map_err(|_| SketchError::Degenerate(e.name.clone()))?;
+                EntityCurve {
+                    curve: Curve::Nurbs(Arc::new(longer)),
+                    ..curve
+                }
             }
-            EntityGeometry::Arc(a) => {
-                let radius = self.point(a.start).position.dist(self.point(a.center).position);
-                let range = if at_end {
-                    (curve.t1, TAU)
-                } else {
-                    (curve.t1 - TAU, curve.t0)
-                };
-                (range.0, range.1, LINEAR_RESOLUTION / radius)
-            }
-            EntityGeometry::Point(_)
-            | EntityGeometry::Circle(_)
-            | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::Conic(_)
-            | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::ControlPointSpline(_)
-            | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_)
-            | EntityGeometry::FixedPlane(_) => unreachable!("only lines and arcs are extended"),
+            _ => curve,
         };
+        let other = self.curve_of(target)?;
+        let (lo, hi, margin) = range_beyond(&curve, at_end);
         let intersection = intersect_in(self.space(), &curve.curve, (lo, hi), &other.curve, (other.t0, other.t1))
             .map_err(|_| SketchError::IntersectionFailed {
                 a: e.name.clone(),
@@ -388,6 +377,17 @@ impl Sketch {
         let Some(t) = reach else {
             return Err(SketchError::NoIntersection(e.name));
         };
+        let follows = self.moves_with_extent(target, entity);
+        if e.geometry.is_spline() {
+            let cut = Cut {
+                t,
+                position: curve.curve.eval(t),
+                other: target,
+                turn: 0,
+                follows,
+            };
+            return self.extend_spline(entity, &curve, at_end, &cut);
+        }
         self.set_position(end, curve.curve.eval(t));
         let mut of_middle = Vec::new();
         if matches!(e.geometry, EntityGeometry::Arc(_)) {
@@ -395,11 +395,94 @@ impl Sketch {
             of_middle = self.move_middle(entity, curve.curve.eval((from + to) / 2.0))?;
         }
         self.carry_images(end);
-        let held = match self.moves_with_extent(target, entity) {
-            true => None,
-            false => self.hold_on(end, target),
-        };
+        let held = if follows { None } else { self.hold_on(end, target) };
         Ok(held.into_iter().chain(of_middle).collect())
+    }
+
+    /// Lets the open spline `entity` go on beyond an end up to `cut`, a place on the prolongation of its curve: what it
+    /// was up to its old end stays its shape. It becomes the piece of the longer curve up to there ([`Sketch::piece`]),
+    /// with an end like that at a cut ([`Sketch::cut_end`]).
+    ///
+    /// | Spline | It goes on |
+    /// |---|---|
+    /// | through points | through its old end as a fit point like the others, with its nodes as its own; where it ends beyond the transition of a curved end, with a fit point where it becomes straight as well |
+    /// | through points, a natural end | with a natural end again: its prolongation is straight |
+    /// | through points, a handle at its end | with a new handle at its new end, where its derivative there puts it; the old one goes with its leg |
+    /// | by control points | by the control points of the same curve up to there ([`Sketch::control_point_piece`]), a line of two points as a line, and one of a degree below the cubic as a cubic; the old end goes, unless something else is on it |
+    ///
+    /// What was said of the leg at the old end, and of the spline at it, says something of an end the spline does not
+    /// have any more, and goes with it.
+    ///
+    /// # Parameters
+    /// - `curve`: the curve of the spline prolonged beyond that end ([`pm_geometry::Nurbs::prolonged`]), over the range
+    ///   of the spline.
+    /// - `at_end`: whether it goes on beyond its last point, else before its first one.
+    ///
+    /// # Returns
+    /// The names of the new points, then of the new legs, then of the new constraints.
+    ///
+    /// # Preconditions
+    /// The spline is open; the place lies in the range of the knots of the longer curve, beyond that end by more than the
+    /// linear resolution.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] with the spline where its longer curve cannot be proven regular; those of
+    /// [`Sketch::reshape`].
+    ///
+    /// # Cost
+    /// O(points + knots), the curve built twice, and that of [`Sketch::reshape`].
+    fn extend_spline(
+        &mut self,
+        entity: EntityId,
+        curve: &EntityCurve,
+        at_end: bool,
+        cut: &Cut,
+    ) -> Result<Vec<Name>, SketchError> {
+        let e = self.entity(entity).clone();
+        let degenerate = || SketchError::Degenerate(e.name.clone());
+        let Curve::Nurbs(nurbs) = &curve.curve else {
+            unreachable!("the curve of a spline is a NURBS curve")
+        };
+        let [start, stop] = self
+            .curve_ends(&e.geometry, curve)
+            .expect("an open spline has two ends");
+        let mut created = Created::default();
+        let mut new = self.cut_end(entity, curve, cut, &mut created);
+        let new = match &e.geometry {
+            EntityGeometry::InterpolatingSpline(spline) => {
+                // A natural end goes on as one, as if the curve ended there; an end with a handle gets one again.
+                new.cut = spline.handles()[usize::from(at_end)].is_some();
+                let ends = if at_end { [start, new] } else { [new, stop] };
+                let mut fit = self.fit_points(&e.geometry);
+                let beyond = if at_end { (curve.t1, new.t) } else { (new.t, curve.t0) };
+                if let Some(knot) = knot_between(curve, nurbs, beyond) {
+                    let (point, name) = self.insert_point(nurbs.eval(knot));
+                    created.points.push(name);
+                    fit.insert(if at_end { fit.len() } else { 0 }, (knot, point));
+                }
+                EntityGeometry::InterpolatingSpline(self.fitted_piece(entity, spline, &fit, curve, ends, &mut created))
+            }
+            EntityGeometry::ControlPointSpline(spline) => {
+                // Its legs come with its new form.
+                new.cut = false;
+                let ends = if at_end { [start, new] } else { [new, stop] };
+                let longer = self.control_point_piece(spline, curve, ends, &mut created);
+                EntityGeometry::ControlPointSpline(longer.map_err(|_| degenerate())?)
+            }
+            _ => unreachable!("only a spline goes on as one"),
+        };
+        if new.is_degenerate() {
+            return Err(degenerate());
+        }
+        let mut names = created.points;
+        names.extend(created.legs.into_iter().map(|(_, _, _, leg)| leg));
+        names.extend(self.reshape(entity, &e.geometry, new)?);
+        self.drop_refused_relations(entity);
+        if self.entity_curve(entity).is_err() {
+            return Err(degenerate());
+        }
+        names.extend(created.constraints);
+        Ok(names)
     }
 
     /// Gives an arc whose extent changed its middle at `position`. The point that is its middle goes there if it is
@@ -574,44 +657,14 @@ impl Sketch {
             }
             EntityGeometry::InterpolatingSpline(spline) => {
                 let fit = self.fit_points(geometry);
-                let (mut piece, size) = spline_piece(&fit, curve, [from, to]);
-                let mut handles = [None, None];
-                for (k, end) in [from, to].into_iter().enumerate() {
-                    let at = self.point(end.point).position;
-                    let (own, place) = if end.cut {
-                        // The derivative by the parameter of the piece.
-                        let d = self.placed(curve.curve.derivative(end.t)) * size;
-                        (None, InterpolatingSplineEntity::handle_place(k, at, d))
-                    } else if let Some(&h) = spline.handles()[k] {
-                        let place = at + (self.point(h).position - at) * size;
-                        (self.is_of_leg_alone(original, [end.point, h]).then_some(h), place)
-                    } else {
-                        continue;
-                    };
-                    handles[k] = Some(match own {
-                        Some(handle) => {
-                            self.set_position(handle, place);
-                            let signs = self.clone();
-                            self.place_images(self.instances_behind(handle), &signs);
-                            self.carry_leg(original, [end.point, handle], handle);
-                            handle
-                        }
-                        None if end.cut => {
-                            let (handle, leg, [point, name]) = self.put_handle(end.point, place);
-                            created.points.push(point);
-                            created.legs.push((end.point, end.t, leg, name));
-                            handle
-                        }
-                        // The leg the original has there goes on to it.
-                        None => {
-                            let (handle, name) = self.insert_point(place);
-                            created.points.push(name);
-                            handle
-                        }
-                    });
-                }
-                piece.ends = CubicEnds::Open(handles);
-                EntityGeometry::InterpolatingSpline(piece)
+                EntityGeometry::InterpolatingSpline(self.fitted_piece(
+                    original,
+                    spline,
+                    &fit,
+                    curve,
+                    [from, to],
+                    created,
+                ))
             }
             EntityGeometry::ControlPointSpline(spline) => {
                 let piece = self.control_point_piece(spline, curve, [from, to], created);
@@ -626,6 +679,65 @@ impl Sketch {
                 )
             }
         })
+    }
+
+    /// The piece of the spline through points `spline` from `from` to `to` ([`Sketch::piece`]), through its ends and those
+    /// of the points `fit` that lie between them.
+    ///
+    /// # Parameters
+    /// - `original`: the entity of the spline.
+    /// - `fit`: the fit points of the spline with their parameters ([`Sketch::fit_points`]), and where the piece goes on
+    ///   beyond an end of the spline the points its curve needs there, in their order.
+    ///
+    /// # Preconditions
+    /// The curve is that of the spline; `from` lies before `to` on it, as for [`Sketch::piece`].
+    fn fitted_piece(
+        &mut self,
+        original: EntityId,
+        spline: &InterpolatingSplineEntity<SketchPointId>,
+        fit: &[(f64, SketchPointId)],
+        curve: &EntityCurve,
+        [from, to]: [PieceEnd; 2],
+        created: &mut Created,
+    ) -> InterpolatingSplineEntity<SketchPointId> {
+        let (mut piece, size) = spline_piece(fit, curve, [from, to]);
+        let mut handles = [None, None];
+        for (k, end) in [from, to].into_iter().enumerate() {
+            let at = self.point(end.point).position;
+            let (own, place) = if end.cut {
+                // The derivative by the parameter of the piece.
+                let d = self.placed(curve.curve.derivative(end.t)) * size;
+                (None, InterpolatingSplineEntity::handle_place(k, at, d))
+            } else if let Some(&h) = spline.handles()[k] {
+                let place = at + (self.point(h).position - at) * size;
+                (self.is_of_leg_alone(original, [end.point, h]).then_some(h), place)
+            } else {
+                continue;
+            };
+            handles[k] = Some(match own {
+                Some(handle) => {
+                    self.set_position(handle, place);
+                    let signs = self.clone();
+                    self.place_images(self.instances_behind(handle), &signs);
+                    self.carry_leg(original, [end.point, handle], handle);
+                    handle
+                }
+                None if end.cut => {
+                    let (handle, leg, [point, name]) = self.put_handle(end.point, place);
+                    created.points.push(point);
+                    created.legs.push((end.point, end.t, leg, name));
+                    handle
+                }
+                // The leg the original has there goes on to it.
+                None => {
+                    let (handle, name) = self.insert_point(place);
+                    created.points.push(name);
+                    handle
+                }
+            });
+        }
+        piece.ends = CubicEnds::Open(handles);
+        piece
     }
 
     /// The piece of a conic from `from` to `to`, each a parameter of its curve and the point there ([`Sketch::piece`]),
@@ -824,8 +936,13 @@ impl Sketch {
         let end = match self.own_point(geometry, curve, cut.t) {
             Some(own) => own,
             None => {
-                // A fit point of the curve at this position lies at another parameter, where it passes it again.
-                let own: Vec<SketchPointId> = self.fit_points(geometry).into_iter().map(|(_, p)| p).collect();
+                // A fit point of the curve at this position lies at another parameter, where it passes it again, and a
+                // spline has no point twice, its control points and handles among them.
+                let own = if geometry.is_spline() {
+                    geometry.points()
+                } else {
+                    Vec::new()
+                };
                 // A cut on another turn has its turn: the flat goes around, so only a text has no copy.
                 let cutting = self.entity_on_turn(cut.other, cut.turn).ok();
                 let holder = cutting.filter(|_| !cut.follows);
@@ -1163,6 +1280,45 @@ impl Sketch {
             Constraint::Geometric(_) | Constraint::Value(_) => Some(first),
         }
     }
+}
+
+/// The range of the parameter of `curve` beyond one of its ends in which an extension looks for its target, the end itself
+/// among it, and the margin that keeps the new end off the old one (and an arc off its other end): a straight line over
+/// [`EXTEND_REACH`], a circle up to the other end, a spline prolonged beforehand as far as it was
+/// ([`pm_geometry::Nurbs::prolonged`]).
+///
+/// # Parameters
+/// - `at_end`: whether the curve goes on beyond its end, else before its start.
+///
+/// # Preconditions
+/// The curve is that of a line, an arc of a circle or an open spline, that of the spline prolonged at that end.
+fn range_beyond(curve: &EntityCurve, at_end: bool) -> (f64, f64, f64) {
+    let end = if at_end { curve.t1 } else { curve.t0 };
+    let far = match &curve.curve {
+        Curve::Line(_) if at_end => end + EXTEND_REACH,
+        Curve::Line(_) => end - EXTEND_REACH,
+        Curve::Circle(_) if at_end => curve.t0 + TAU,
+        Curve::Circle(_) => curve.t1 - TAU,
+        Curve::Nurbs(nurbs) if at_end => nurbs.knots().range().1,
+        Curve::Nurbs(nurbs) => nurbs.knots().range().0,
+        Curve::Ellipse(_) | Curve::Surface(_) => unreachable!("only lines, arcs of circles and splines are extended"),
+    };
+    let margin = curve.curve.parameter_reach(end, LINEAR_RESOLUTION);
+    if at_end { (end, far, margin) } else { (far, end, margin) }
+}
+
+/// The first knot of `nurbs`, the curve of `curve`, inside [`from`, `to`], further from both than the linear resolution
+/// along it, e.g. where the prolongation of a spline becomes straight.
+///
+/// # Cost
+/// O(knots).
+fn knot_between(curve: &EntityCurve, nurbs: &NurbsCurve, (from, to): (f64, f64)) -> Option<f64> {
+    let reach = |t: f64| curve.curve.parameter_reach(t, LINEAR_RESOLUTION);
+    let mut knots = nurbs.knots().knots().iter().copied();
+    knots.find(|&knot| {
+        compare_with_tolerance(knot, from, reach(from)) == Comparison::Greater
+            && compare_with_tolerance(knot, to, reach(to)) == Comparison::Less
+    })
 }
 
 /// Whether two parameters of a curve are one place on it: they differ by at most what the linear resolution covers along
