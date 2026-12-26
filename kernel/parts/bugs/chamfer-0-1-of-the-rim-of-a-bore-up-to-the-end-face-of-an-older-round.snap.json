@@ -152,15 +152,19 @@
     {
       "feature": "Chamfer 1",
       "counters": {
-        "BlendSections": 20,
-        "Classifications": 21,
-        "CurveEvaluations": 1140,
-        "CurveSurfaceIntersections": 23,
-        "NewtonSolves": 75,
-        "NewtonSteps": 90,
-        "Projections": 153,
-        "RootSteps": 51,
-        "SurfaceEvaluations": 330
+        "BlendSections": 40,
+        "Classifications": 41,
+        "CurveEvaluations": 2512,
+        "CurveSurfaceIntersections": 62,
+        "FaceIntersections": 1,
+        "IsolationParts": 2470,
+        "LeafCopies": 24,
+        "NewtonSolves": 146,
+        "NewtonSteps": 172,
+        "Projections": 398,
+        "RootSteps": 117,
+        "SurfaceEvaluations": 852,
+        "SurfaceIntersections": 7
       }
     }
   ]
