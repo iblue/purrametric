@@ -3365,6 +3365,46 @@ fn a_seed_is_trimmed_at_an_instance_of_an_instance() {
 }
 
 #[test]
+fn the_chord_of_the_step_of_a_circular_pattern_is_not_its_angle() {
+    let mut s = empty();
+    let (center, start) = (point(&mut s, 0.0, 0.0), point(&mut s, 30.0, 0.0));
+    let seed = circle(&mut s, start, 4.0);
+    let (s, id) = repeated(&s, &[seed], about(&s, center, 3, Some(1.0)));
+    let step = *s.pattern(id).layout.steps().next().expect("a step");
+    let angle = s.step_dimension(step).expect("its angle");
+    let (from, to) = s.entity(step).geometry.ends().expect("an arc has ends");
+    let chord = dimension(V::PointPointDistance {
+        a: named(&s.point(from).name),
+        b: named(&s.point(to).name),
+        value: s.point(from).position.dist(s.point(to).position),
+    });
+    let without = SketchEdit::RemoveConstraint {
+        constraint: named(&s.constraint(angle).name),
+    };
+    let held_by_its_chord = edited(&edited(&s, without), chord);
+    assert_eq!(held_by_its_chord.step_dimension(step), None);
+    let (after, _) = held_by_its_chord.edit(&[]).expect("solved as before");
+    assert_eq!(
+        after.content(),
+        held_by_its_chord.content(),
+        "what is solved stays where it is"
+    );
+    // With an angle beside an older chord it is the angle that tells how far the step turns.
+    let opening = dimension(V::ArcAngle {
+        arc: named(&s.entity(step).name),
+        value: 1.0,
+    });
+    let held_by_both = edited(&held_by_its_chord, opening);
+    let measured = held_by_both.step_dimension(step).expect("the angle again");
+    assert_eq!(held_by_both.constraint(measured).constraint.value(), Some(1.0));
+    let (after, _) = held_by_both.edit(&[]).expect("solved as before");
+    for (point, was) in held_by_its_chord.points() {
+        let moved = after.point(point).position.dist(was.position);
+        assert!(moved <= SOLVED, "{:?} moved by {moved}", was.name);
+    }
+}
+
+#[test]
 fn a_corner_on_a_seed_is_let_go_with_the_instance_that_made_it_one() {
     // Three seeds repeated to the right: a level line, an upright one that starts on it, and one that leans through
     // the same point. The start of the fourth upright line is held on the level seed and on the fourth leaning one, and

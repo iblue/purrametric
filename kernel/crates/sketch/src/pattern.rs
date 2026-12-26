@@ -812,7 +812,7 @@ impl Sketch {
     }
 
     /// The dimension that holds a step: the distance of the ends of a line, the opening of an arc; the first of
-    /// several, none if the user removed it.
+    /// several, none if the user removed it. The distance of the ends of an arc, its chord, is no measure of the step.
     ///
     /// # Cost
     /// O(constraints).
@@ -824,13 +824,12 @@ impl Sketch {
 
     /// Whether the constraint is a dimension of the step: the distance of the ends of a line, the opening of an arc.
     fn measures_step(&self, constraint: &Constraint<SketchPointId, EntityId>, step: EntityId) -> bool {
-        match *constraint {
-            Constraint::Value(ValueConstraint::PointPointDistance { a, b, .. }) => {
-                let ends = self.entity(step).geometry.ends();
-                ends == Some((a, b)) || ends == Some((b, a))
+        match (constraint, &self.entity(step).geometry) {
+            (&Constraint::Value(ValueConstraint::PointPointDistance { a, b, .. }), EntityGeometry::Line(line)) => {
+                [(a, b), (b, a)].contains(&(line.start, line.end))
             }
-            Constraint::Value(ValueConstraint::ArcAngle { arc, .. }) => arc == step,
-            Constraint::Value(_) | Constraint::Geometric(_) => false,
+            (&Constraint::Value(ValueConstraint::ArcAngle { arc, .. }), _) => arc == step,
+            _ => false,
         }
     }
 
