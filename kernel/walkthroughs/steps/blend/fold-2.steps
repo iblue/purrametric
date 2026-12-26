@@ -3,4 +3,40 @@ fold.declined | EdgeWithoutSymmetry
 procedural.first | start Edge([Vec2 { x: 0.0, y: 10.0 }, Vec2 { x: 0.0, y: 4.0 }]), radius 3
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 36 spans, deviation 6.405e-7, of the contact points 6.405e-7
+ssi.closed-form | extrusion of nurbs degree 3 with 4 points x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | extrusion of nurbs degree 3 with 4 points x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | extrusion of nurbs degree 3 with 4 points x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | extrusion of nurbs degree 3 with 4 points x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | extrusion of nurbs degree 3 with 4 points x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | extrusion of nurbs degree 3 with 4 points x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | extrusion of nurbs degree 3 with 4 points x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | extrusion of nurbs degree 3 with 4 points x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | extrusion of nurbs degree 3 with 4 points x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
 blend.failed | Unsupported(Fold(EdgeId(9)))
