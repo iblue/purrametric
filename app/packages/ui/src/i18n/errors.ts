@@ -1,8 +1,8 @@
 // The messages of the kernel's errors and of the store's notices. The kernel sends codes with data; the text is chosen
 // by the code, and the data fill its parameters: `{o0}`, `{o1}`, … are the objects in order, `{objects}` all of them,
 // `{rest}` all of them after the first (e.g. the curves of a guide after the sketch it misses), `{n0}`, `{n1}`, … the
-// numbers. An object stands in the message as a piece of its own, by the label the caller gives it, so that the page
-// can show it as a reference to the object.
+// numbers, `{a0}`, `{a1}`, … the same as angles in degrees. An object stands in the message as a piece of its own, by
+// the label the caller gives it, so that the page can show it as a reference to the object.
 import {
   PROTOCOL_VERSION,
   type NameId,
@@ -15,6 +15,7 @@ import {
 } from '@purrametric/protocol';
 import type { NoticeMessage } from '@purrametric/store';
 
+import { displayValue } from '../features/expression';
 import {
   formatNumber,
   isMessageKey,
@@ -30,8 +31,27 @@ import {
   translateMessage,
 } from './i18n';
 
+/** A piece of a message that names an object of the model. */
+type ObjectPart = Extract<MessagePart, { readonly kind: 'object' }>;
+
 /** What a message calls an object: its short label, from the session's name table. */
 export type NameTextOf = (name: NameId) => string;
+
+/**
+ * The objects of a list, told apart where several have the same text: those come together, the first with its number
+ * behind the text and the others by their numbers alone, e.g. `Blend face of Fillet 1 (1), (2) and (3)`.
+ */
+function toldApart(objects: readonly ObjectPart[]): readonly ObjectPart[] {
+  const alike = new Map<string, ObjectPart[]>();
+  for (const object of objects) {
+    alike.set(object.text, [...(alike.get(object.text) ?? []), object]);
+  }
+  return [...alike.values()].flatMap((same) =>
+    same.length === 1
+      ? same
+      : same.map((object, i) => ({ ...object, text: i === 0 ? `${object.text} (1)` : `(${i + 1})` })),
+  );
+}
 
 /**
  * The most objects a message lists one by one, so that it stays a sentence or two: a longer list gives its last place
@@ -49,19 +69,23 @@ function objectList(locale: Locale, objects: Message): Message {
   return listMessage(locale, [...named, { kind: 'text', text: more }]);
 }
 
-/** The parameters an error's data fill. */
+/**
+ * The parameters an error's data fill: `{o0}`, `{o1}`, … and `{objects}`, `{rest}` its objects, `{n0}`, `{n1}`, … its
+ * numbers, and `{a0}`, `{a1}`, … the same numbers as angles, in degrees where the kernel gives radians.
+ */
 function errorValues(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): MessageValues {
-  const objects = error.objects.map((name): MessagePart => ({ kind: 'object', name, text: nameOf(name) }));
+  const objects = error.objects.map((name): ObjectPart => ({ kind: 'object', name, text: nameOf(name) }));
   const values: Record<string, string | number | Message> = {
     code: error.code,
-    objects: objectList(locale, objects),
-    rest: objectList(locale, objects.slice(1)),
+    objects: objectList(locale, toldApart(objects)),
+    rest: objectList(locale, toldApart(objects.slice(1))),
   };
   objects.forEach((object, i) => {
     values[`o${i}`] = [object];
   });
   error.numbers.forEach((value, i) => {
     values[`n${i}`] = value;
+    values[`a${i}`] = displayValue('angle', value);
   });
   return values;
 }
@@ -183,17 +207,23 @@ export function errorMessage(
 
 /** What a message calls an element of the open cage: its kind and number, and its image if it is not the first. */
 function subdElementText(locale: Locale, element: Revived<SubdElement>): string {
-  const own = translateMessage(locale, `subd.element.${element.kind}`, { number: element.number });
-  if (element.image === 0) {
-    return messageText(own);
-  }
-  return messageText(translateMessage(locale, 'subd.element.image', { element: own, image: element.image }));
+  return messageText(
+    translateMessage(locale, `subd.element.${element.kind}`, { number: subdElementNumber(locale, element) }),
+  );
+}
+
+/** The number of an element of the open cage, and its image if it is not the first. */
+function subdElementNumber(locale: Locale, { number, image }: Revived<SubdElement>): string {
+  return image === 0
+    ? String(number)
+    : messageText(translateMessage(locale, 'subd.element.image', { element: String(number), image }));
 }
 
 /**
  * The message of an error of the open cage (an operation that failed, a request that names what the cage does not
  * have, a cage that cannot be converted, an OBJ file that makes no cage), by its code `<family>.<variant>[.<parameter>]`.
- * The elements are `{e0}`, `{e1}`, … and `{elements}`, the numbers `{n0}`, … and `{lines}`, the parameter an operation
+ * The elements are `{e0}`, `{e1}`, … and `{elements}`, each with its kind, and `{i0}`, `{i1}`, … only by their numbers,
+ * for a text that says the kind itself; the numbers `{n0}`, … and `{lines}`, the parameter an operation
  * is about `{parameter}` (its own text for an operation, the name of the field for a request). An OBJ file whose faces
  * make no valid cage wraps the error of the cage: `Obj.Invalid.<variant of the cage>`.
  *
@@ -210,6 +240,9 @@ export function subdErrorMessage(locale: Locale, error: Revived<SubdErrorView>):
   };
   elements.forEach((text, i) => {
     values[`e${i}`] = text;
+  });
+  error.elements.forEach((element, i) => {
+    values[`i${i}`] = subdElementNumber(locale, element);
   });
   error.numbers.forEach((value, i) => {
     values[`n${i}`] = value;
@@ -281,7 +314,8 @@ export function requestErrorMessage(locale: Locale, error: Revived<RequestError>
     case 'stopped':
       return translateMessage(locale, 'requestError.stopped');
     case 'internal':
-      return translateMessage(locale, 'requestError.internal', { error: errorMessage(locale, error.error, nameOf) });
+      // The text of the error says by itself that the kernel failed.
+      return errorMessage(locale, error.error, nameOf);
   }
 }
 
@@ -363,6 +397,8 @@ export function noticeMessage(locale: Locale, message: NoticeMessage, nameOf: Na
       });
     case 'libraryFailed':
       return translateMessage(locale, `notice.libraryFailed.${message.operation}`);
+    case 'notOpened':
+      return translateMessage(locale, 'notice.notOpened');
     case 'fileUnreadable':
       return translateMessage(locale, 'notice.fileUnreadable');
     case 'fileUnwritable':

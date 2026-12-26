@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pm_features::prelude::*;
 use pm_features::{
-    BasePlane as KernelPlane, Feature, FeatureError, FeatureFailure, ImportFeature, LoftConnectors, OutlinePoint,
+    BasePlane as KernelPlane, Feature, FeatureError, FeatureFailure, ImportFeature, LoftConnectors, Need, OutlinePoint,
     ParameterGeometry, ParameterLocation, Part, PlaneDefinition as KernelDefinition, PlanePick as KernelPick,
     ReferenceError, SketchFeature, SketchPlacement, SketchResult as KernelSketchResult, State, SubdFeature,
     SurfacePlacement, copy_of, resolve_faces, seed_numbers,
@@ -369,7 +369,10 @@ pub fn plane_ways(
         Some(feature) => feature_at(part, feature, names)?,
         None => part.rollback(),
     };
-    let mut input = Input::new(part, at);
+    let mut input = match feature {
+        Some(_) => Input::of(part, at),
+        None => Input::new(part, at),
+    };
     let picks = picks
         .iter()
         .map(|pick| {
@@ -503,7 +506,10 @@ fn first_vertex(id: NameId, input: &mut Input<'_>, names: &NameTable) -> Result<
         .map_err(Refusal::Reference)
 }
 
-/// The reference to the object named `id` in `input`.
+/// The reference to the object named `id` in `input`. A name no object there carries, but which the feature being
+/// changed refers to already, keeps that reference as long as something corresponds to it ([`Input::held`]): e.g. an
+/// Edge that a feature before has split since. So the page of a feature changes its numbers although its references go
+/// by the names of a model that has moved on.
 ///
 /// # Errors
 /// [`Refusal::NotInInput`] or [`Refusal::Lost`] if the object is not in the input of the feature (see
@@ -513,7 +519,10 @@ fn reference(id: NameId, input: &mut Input<'_>, names: &NameTable) -> Result<Ref
     let name = known(id, names)?;
     match Reference::new(input.state()?, name.clone()) {
         Ok(reference) => Ok(reference),
-        Err(ReferenceError::Lost) => Err(input.missing(name)),
+        Err(ReferenceError::Lost) => match input.held(&name)? {
+            Some(reference) => Ok(reference),
+            None => Err(input.missing(name)),
+        },
         Err(other) => Err(Refusal::Reference(other)),
     }
 }
@@ -540,6 +549,10 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
                 AppearanceTarget::Features { features } => found.extend(features),
                 AppearanceTarget::Faces { faces } => found.extend(faces),
             }
+            None
+        }
+        FeatureEdit::Several { edits } => {
+            found.extend(edits.iter().flat_map(names_in_edit));
             None
         }
         FeatureEdit::SetRollback { .. } | FeatureEdit::ResetAppearance | FeatureEdit::SetVariables { .. } => None,
@@ -1083,7 +1096,7 @@ fn connectors_view(connectors: &LoftConnectors, names: &mut NameTable) -> LoftCo
 }
 
 /// The index of the feature that `edit` inserts or replaces in `part`, the part with the edit applied; none for other
-/// edits and for a replaced feature the part does not hold.
+/// edits, several changes as one among them, and for a replaced feature the part does not hold.
 fn edited_at(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Option<usize> {
     match edit {
         // The marker moves behind an inserted feature.
@@ -1093,6 +1106,7 @@ fn edited_at(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Option<usize
         | FeatureEdit::Move { .. }
         | FeatureEdit::Suppress { .. }
         | FeatureEdit::Hide { .. }
+        | FeatureEdit::Several { .. }
         | FeatureEdit::SetAppearance { .. }
         | FeatureEdit::ResetAppearance
         | FeatureEdit::SetRollback { .. }
@@ -1134,12 +1148,51 @@ pub struct Input<'a> {
     part: &'a Part,
     at: usize,
     state: Option<State>,
+    /// Whether the feature at `at` is the one being changed, whose references may be kept.
+    changes: bool,
 }
 
 impl<'a> Input<'a> {
-    /// The input of `part.features()[at]`, or of a feature inserted at `at`.
+    /// The input of a feature inserted at `at`, or of `part.features()[at]` where it only is read.
     pub fn new(part: &'a Part, at: usize) -> Input<'a> {
-        Input { part, at, state: None }
+        Input {
+            part,
+            at,
+            state: None,
+            changes: false,
+        }
+    }
+
+    /// The input of `part.features()[at]` for changing that feature, whose references may be kept ([`Input::held`]).
+    ///
+    /// # Preconditions
+    /// `at` < the number of features.
+    pub fn of(part: &'a Part, at: usize) -> Input<'a> {
+        Input {
+            changes: true,
+            ..Input::new(part, at)
+        }
+    }
+
+    /// The reference by the name `name` that the feature being changed holds, if anything of the input corresponds to
+    /// it, clearly or not; none for a feature being inserted. Its feature resolves it at the regeneration, and reports
+    /// it there where it is not clear.
+    ///
+    /// # Errors
+    /// Those of [`Input::state`].
+    ///
+    /// # Cost
+    /// The references of the feature and, for the one of that name, [`FeaturesReference::resolve`].
+    pub fn held(&mut self, name: &Name) -> Result<Option<Reference>, Refusal> {
+        if !self.changes {
+            return Ok(None);
+        }
+        let references = self.part.features()[self.at].references();
+        let state = self.state()?;
+        let held = references.into_iter().find(|reference| reference.name() == name);
+        Ok(held
+            .filter(|reference| reference.resolve(state, Need::Many) != Err(ReferenceError::Lost))
+            .cloned())
     }
 
     /// The state.
@@ -1220,8 +1273,9 @@ pub fn sketch_feature(part: &Part, at: usize) -> Result<&Feature, Refusal> {
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for a feature that does not exist, a feature to hide that shows nothing of its own
-/// ([`Feature::is_hideable`]) or a position outside the list, and those of [`build_feature`] and [`Input::state`];
-/// [`Refusal::Reorder`] for a feature that cannot move there.
+/// ([`Feature::is_hideable`]), a position outside the list or no change among several, and those of [`build_feature`]
+/// and [`Input::state`]; [`Refusal::Reorder`] for a feature that cannot move there. A refused edit may leave `part`
+/// with the first of several changes: the caller applies it to a clone.
 ///
 /// # Cost
 /// The input of the changed feature if its parameters have references (see [`Input::state`]) plus O(features) and
@@ -1325,7 +1379,7 @@ fn apply_change(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Resul
                 )));
             }
             let old = old.clone();
-            let new = build_feature(spec, old.name().clone(), Some(&old), &mut Input::new(part, at), names)?;
+            let new = build_feature(spec, old.name().clone(), Some(&old), &mut Input::of(part, at), names)?;
             let mut new = crate::variables::with_expressions(new, expressions, part.variable_values())?;
             new.adopt_settings(&old);
             part.replace(at, new);
@@ -1359,6 +1413,14 @@ fn apply_change(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Resul
         }
         FeatureEdit::SetAppearance { target, look } => {
             crate::appearance::set_appearance(part, target, look.as_ref(), names)?;
+        }
+        FeatureEdit::Several { edits } => {
+            if edits.is_empty() {
+                return Err(Refusal::BadRequest("several changes are at least one".to_string()));
+            }
+            for edit in edits {
+                apply_change(part, edit, names)?;
+            }
         }
         FeatureEdit::ResetAppearance => part.replace_appearance(pm_features::Appearance::default()),
         FeatureEdit::SetRollback { position } => {

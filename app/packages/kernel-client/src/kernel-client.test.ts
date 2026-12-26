@@ -103,6 +103,20 @@ function setup(
   return { transport, events, client, types: () => events.map((event) => event.type).filter((t) => t !== 'log') };
 }
 
+/** A client whose kept part is open, on a kernel that answers as `script` once `cut` was called. */
+async function opened(script: (request: Request) => ScriptedAnswer) {
+  const storage = new MemoryStorage();
+  storage.content = 'kept';
+  const context = setup(answer, storage);
+  await context.client.connect();
+  await context.client.openKept();
+  const cut = () => context.transport.setScript(script);
+  return { ...context, storage, cut };
+}
+
+/** The parts opened after the kept one. */
+const reopened = (transport: ScriptedTransport) => transport.requestsOf('openPart').slice(1);
+
 describe('KernelClient', () => {
   it('opens a session with the handshake', async () => {
     const { client, transport, events } = setup();
@@ -134,43 +148,43 @@ describe('KernelClient', () => {
 
   it('sends one request at a time, in order', async () => {
     const { client, transport } = setup((request) =>
-      request.body.type === 'undoSketch' ? { kind: 'hold', answer: answer(request) } : answer(request),
+      request.body.type === 'endPreview' ? { kind: 'hold', answer: answer(request) } : answer(request),
     );
     await client.connect();
-    const first = client.request({ type: 'undoSketch' });
-    const second = client.request({ type: 'redoSketch' });
+    const first = client.request({ type: 'endPreview' });
+    const second = client.request({ type: 'endSketchPreview' });
     await settle();
-    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'undoSketch']);
+    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'endPreview']);
     transport.release();
     expect((await first).kind).toBe('ok');
     expect((await second).kind).toBe('ok');
-    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'undoSketch', 'redoSketch']);
+    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'endPreview', 'endSketchPreview']);
   });
 
   it('supersedes a waiting request with the same replace tag', async () => {
     const { client, transport } = setup((request) =>
-      request.body.type === 'undoSketch' ? { kind: 'hold', answer: answer(request) } : answer(request),
+      request.body.type === 'endPreview' ? { kind: 'hold', answer: answer(request) } : answer(request),
     );
     await client.connect();
-    const running = client.request({ type: 'undoSketch' });
+    const running = client.request({ type: 'endPreview' });
     const old = client.request({ type: 'endPreview' }, { replace: 'preview' });
-    const newer = client.request({ type: 'redoSketch' }, { replace: 'preview' });
+    const newer = client.request({ type: 'endSketchPreview' }, { replace: 'preview' });
     expect((await old).kind).toBe('superseded');
     transport.release();
     await running;
     expect((await newer).kind).toBe('ok');
-    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'undoSketch', 'redoSketch']);
+    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'endPreview', 'endSketchPreview']);
   });
 
   it('discards only a tagged waiting request without sending or cancelling anything', async () => {
     const { client, transport } = setup((request) =>
-      request.body.type === 'undoSketch' ? { kind: 'hold', answer: answer(request) } : answer(request),
+      request.body.type === 'endPreview' ? { kind: 'hold', answer: answer(request) } : answer(request),
     );
     await client.connect();
     expect(client.discardPending('preview')).toBe(false);
-    const running = client.request({ type: 'undoSketch' });
+    const running = client.request({ type: 'endPreview' });
     const dropped = client.request({ type: 'endPreview' }, { replace: 'preview' });
-    const kept = client.request({ type: 'redoSketch' });
+    const kept = client.request({ type: 'endSketchPreview' });
     expect(client.discardPending('preview')).toBe(true);
     expect(await dropped).toEqual({ kind: 'superseded' });
     expect(client.discardPending('preview')).toBe(false);
@@ -178,7 +192,7 @@ describe('KernelClient', () => {
     transport.release();
     await running;
     await kept;
-    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'undoSketch', 'redoSketch']);
+    expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'endPreview', 'endSketchPreview']);
   });
 
   it('reports the names of a reply before the reply itself', async () => {
@@ -641,6 +655,59 @@ describe('KernelClient', () => {
     expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'kept', quality: null }]);
   });
 
+  describe('connecting again after the kernel could not be reached', () => {
+    it('opens the part as the kernel still holds it in a new session', async () => {
+      const { client, transport, events, storage, cut } = await opened((request) =>
+        request.body.type === 'undo' ? { kind: 'transport', failure: 'unreachable' } : answer(request),
+      );
+      cut();
+      expect((await client.request({ type: 'undo', quality: null })).kind).toBe('unavailable');
+      await client.reconnect();
+      expect(transport.renewals).toBe(1);
+      expect(events).toContainEqual({ type: 'sessionLost', cause: 'disconnected' });
+      expect(reopened(transport)).toEqual([{ type: 'openPart', content: storage.content, quality: null }]);
+      expect(storage.content).toMatch(/^file after/);
+    });
+
+    it('opens the kept part when the kernel started anew', async () => {
+      const { client, transport, events, cut } = await opened((request) => {
+        if (transport.renewals === 0) {
+          return request.body.type === 'undo'
+            ? { kind: 'transport', failure: 'unreachable' }
+            : { kind: 'failed', error: { type: 'sessionLost' } };
+        }
+        return answer(request);
+      });
+      cut();
+      await client.request({ type: 'undo', quality: null });
+      await client.reconnect();
+      expect(transport.renewals).toBe(1);
+      expect(events).toContainEqual({ type: 'sessionLost', cause: 'expired' });
+      expect(reopened(transport)).toEqual([{ type: 'openPart', content: 'kept', quality: null }]);
+    });
+
+    it('changes nothing while the kernel still cannot be reached', async () => {
+      const { client, transport, events, cut } = await opened(() => ({ kind: 'transport', failure: 'unreachable' }));
+      cut();
+      await client.request({ type: 'undo', quality: null });
+      await client.reconnect();
+      expect(events.filter((event) => event.type === 'unreachable')).toHaveLength(2);
+      expect(events.some((event) => event.type === 'sessionLost')).toBe(false);
+      expect(reopened(transport)).toEqual([]);
+    });
+
+    it('opens the kept part when the reply lost was that of a request for another part', async () => {
+      const { client, transport, cut } = await opened((request) =>
+        request.body.type === 'newPart' ? { kind: 'transport', failure: 'unreachable' } : answer(request),
+      );
+      cut();
+      await client.request({ type: 'newPart', quality: null });
+      await client.reconnect();
+      expect(transport.requestsOf('savePart')).toEqual([]);
+      expect(reopened(transport)).toEqual([{ type: 'openPart', content: 'kept', quality: null }]);
+    });
+  });
+
   it('cannot cancel when nothing runs', async () => {
     const { client } = setup();
     await client.connect();
@@ -684,10 +751,10 @@ describe('KernelClient', () => {
   it('logs every request with its end', async () => {
     const { client } = setup();
     await client.connect();
-    await client.request({ type: 'redoSketch' });
+    await client.request({ type: 'endSketchPreview' });
     expect(client.log.map((entry) => [entry.type, entry.status, entry.purpose])).toEqual([
       ['hello', 'ok', 'handshake'],
-      ['redoSketch', 'ok', 'user'],
+      ['endSketchPreview', 'ok', 'user'],
     ]);
   });
 
@@ -715,7 +782,7 @@ describe('KernelClient', () => {
     await expect(client.request({ type: 'newPart', quality: null })).rejects.toBe(bug);
     expect(events.some((event) => event.type === 'unreachable')).toBe(false);
     // The queue keeps running after the bug.
-    expect((await client.request({ type: 'redoSketch' })).kind).toBe('ok');
+    expect((await client.request({ type: 'endSketchPreview' })).kind).toBe('ok');
   });
 
   it('reports a reply that is no valid envelope as unavailable', async () => {
@@ -767,8 +834,8 @@ describe('KernelClient', () => {
     expect(sent()).toEqual(['hello', 'A.ttf', 'B.ttf', 'openPart', 'newPart']);
     crash = true;
     await client.request({ type: 'undo', quality: null });
-    await client.request({ type: 'redoSketch' });
-    expect(sent().slice(5)).toEqual(['undo', 'hello', 'A.ttf', 'B.ttf', 'openPart', 'newPart', 'redoSketch']);
+    await client.request({ type: 'endSketchPreview' });
+    expect(sent().slice(5)).toEqual(['undo', 'hello', 'A.ttf', 'B.ttf', 'openPart', 'newPart', 'endSketchPreview']);
   });
 
   it('autosaves an assembly as an assembly after a change of it, and restores it by its format', async () => {
@@ -863,6 +930,16 @@ describe('KernelClient', () => {
     expect(changesDocument({ type: 'assembly', request: { type: 'endDrag', quality: null } }, assembly)).toBe(true);
     expect(changesDocument({ type: 'undo', quality: null }, assembly)).toBe(true);
     expect(changesDocument({ type: 'refresh', quality: { chord: 1, angle: 1 } }, assembly)).toBe(false);
+  });
+
+  it('autosaves after what changes the open sketch or cage or drops its changes, not after a drag or a preview', () => {
+    const closed = { type: 'sketchClosed' as const, part: null, views: [], around: null };
+    expect(changesDocument({ type: 'editSketch', ops: [] }, closed)).toBe(true);
+    expect(changesDocument({ type: 'undoSketch' }, closed)).toBe(true);
+    expect(changesDocument({ type: 'cancelSketch' }, closed)).toBe(true);
+    expect(changesDocument({ type: 'editSubd', ops: [], quality: null }, closed)).toBe(true);
+    expect(changesDocument({ type: 'previewSketch', ops: [] }, closed)).toBe(false);
+    expect(changesDocument({ type: 'openSketch', feature: 1, quality: null }, closed)).toBe(false);
   });
 
   it('names the part of a reply only when its request changed the part', () => {

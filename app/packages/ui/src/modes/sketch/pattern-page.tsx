@@ -3,10 +3,10 @@
 // Escape of the tool. Also the list of the patterns the selection belongs to, on the page of the sketch.
 import type { NameId, Revived, SketchPatternView, SketchView } from '@purrametric/protocol';
 import { named } from '@purrametric/store';
-import type { KeyboardEvent } from 'react';
 
 import { commandById } from '../../commands/registry';
 import { ErrorBox, PageHeader } from '../../components/PageHeader';
+import { PageKeys } from '../../components/PageKeys';
 import { useNameLabel, useTranslate, useUi, useUiContext } from '../../context';
 import {
   CheckField,
@@ -303,19 +303,13 @@ export function PatternPage({ draft }: { readonly draft: PatternDraft }) {
       }
     });
   const makes = patternOps(draft) !== null && refused === null;
-  const keyed = (event: KeyboardEvent<HTMLElement>) => {
-    // A button and a list take the keys themselves, and what a method of input still composes takes them to end it.
-    if (!(event.target instanceof HTMLInputElement) || event.nativeEvent.isComposing) {
-      return;
-    }
-    if (event.key === 'Escape') {
-      ui.getState().sketchKey?.('escape');
-    } else if (event.key === 'Enter' && makes && event.currentTarget.querySelector(UNSETTLED_ENTRY) === null) {
+  const enter = (page: HTMLElement) => {
+    if (makes && page.querySelector(UNSETTLED_ENTRY) === null) {
       ui.getState().sketchKey?.('enter');
     }
   };
   return (
-    <div className="pm-keyed" onKeyDown={keyed}>
+    <PageKeys enter={enter} escape={() => ui.getState().sketchKey?.('escape')}>
       <PageHeader
         icon={command.icon}
         title={pattern === null ? t(command.label) : nameLabel(pattern)}
@@ -346,7 +340,7 @@ export function PatternPage({ draft }: { readonly draft: PatternDraft }) {
           change={(_, index) => change((now) => changedPattern(now, { skipped: withoutSkip(now.skipped, index) }))}
         />
       </Section>
-    </div>
+    </PageKeys>
   );
 }
 

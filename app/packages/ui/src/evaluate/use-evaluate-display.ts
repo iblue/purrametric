@@ -7,6 +7,7 @@ import type { NameId } from '@purrametric/protocol';
 import { activeView, basePlanesOf, type EvaluationQuery, viewObjects } from '@purrametric/store';
 import type { CurvatureAnalysis, FaceAnalysis, ValueRange, Viewer } from '@purrametric/viewer/api';
 import { useEffect, useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useStrainTint } from '../components/use-strain-tint';
 import { useAppState, useUi, useUiContext } from '../context';
@@ -43,24 +44,26 @@ function facesAmong(names: readonly NameId[], objects: ReadonlyMap<NameId, { rea
 
 /**
  * Keeps the curvature map asked of the kernel while it colours the faces: for the meshes of the view shown, and for
- * the selected faces only if the user chose so (none then without a selected face). The answer stays in the store's
- * evaluations for the panel's legend.
+ * the selected faces only if the user chose so (none then without a selected face). It is asked again when the meshes
+ * or the faces it is asked for change, not with every selection. The answer stays in the store's evaluations for the
+ * panel's legend.
  */
 function useCurvatureMap(on: boolean): void {
   const { app } = useUiContext();
   const mode = useAppState((state) => state.mode);
   const shown = useAppState((state) => state.views[activeView(state.mode)]);
   const kind = evaluatedView(mode);
-  const selection = useAppState((state) => state.selection);
   const onlySelected = useUi((state) => state.evaluateSettings.curvature.onlySelected);
+  const faces = useAppState(
+    useShallow((state) => (onlySelected ? facesAmong(state.selection, viewObjects(shown)) : [])),
+  );
   const ready = useAppState((state) => state.connection.status === 'ready');
   const query = useMemo((): EvaluationQuery<'curvatureMap'> | null => {
     if (!on || !ready || shown.faces.size === 0) {
       return null;
     }
-    const faces = onlySelected ? facesAmong(selection, viewObjects(shown)) : [];
     return onlySelected && faces.length === 0 ? null : { type: 'curvatureMap', view: kind, faces };
-  }, [on, ready, shown, onlySelected, selection, kind]);
+  }, [on, ready, shown, onlySelected, faces, kind]);
   useEffect(() => {
     void app.actions.evaluate('curvatureMap', query);
   }, [app, query]);

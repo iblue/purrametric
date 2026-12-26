@@ -136,14 +136,15 @@ export function isDecided(draft: FeatureDraft): boolean {
 
 /**
  * The mode of the application. In `sketch` and `subd` the store holds the open sketch (`AppState.sketch`) or the open
- * cage (`AppState.subd`) that the mode edits; in `assembly` a page of the assembly is open (see `AssemblyPage`).
+ * cage (`AppState.subd`) that the mode edits; in `assembly` a page of the assembly is open (see `AssemblyPage`), and
+ * `steps` counts the steps of the history made for it and on it, which its Cancel takes back.
  */
 export type Mode =
   | { readonly kind: 'model' }
   | { readonly kind: 'sketch'; readonly feature: NameId }
   | { readonly kind: 'subd'; readonly feature: NameId }
   | { readonly kind: 'editFeature'; readonly draft: FeatureDraft }
-  | { readonly kind: 'assembly'; readonly page: AssemblyPage };
+  | { readonly kind: 'assembly'; readonly page: AssemblyPage; readonly steps: number };
 
 /** The mode at the start and after leaving a sketch or a page. */
 export const MODEL_MODE: Mode = { kind: 'model' };

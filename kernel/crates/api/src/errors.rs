@@ -232,6 +232,11 @@ impl Coded for ImportError {
             ImportError::Unbounded(face) => {
                 data.segment("Unbounded").index(*face);
             }
+            ImportError::OutsideModel { coordinate } => {
+                data.segment("OutsideModel")
+                    .number(*coordinate)
+                    .number(pm_numerics::MODEL_EXTENT);
+            }
             ImportError::OutOfTolerance { cell, deviation } => {
                 let (kind, index) = match cell {
                     ImportCell::Body(i) => ("Body", i),
@@ -745,8 +750,10 @@ impl Coded for ParameterError {
             ParameterError::ReferenceBehind { distance } => {
                 data.segment("ReferenceBehind").number(*distance);
             }
-            ParameterError::TooManyInstances => {
-                data.segment("TooManyInstances");
+            ParameterError::TooManyInstances { count, limit } => {
+                data.segment("TooManyInstances")
+                    .number(*count as f64)
+                    .number(f64::from(*limit));
             }
             ParameterError::IncrementNotApplicable => {
                 data.segment("IncrementNotApplicable");

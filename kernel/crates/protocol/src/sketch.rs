@@ -1448,6 +1448,11 @@ pub struct SketchEntityView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub fullness: Option<f64>,
+    /// The characters of a text its font has no glyph for, each once, in the order in which they first appear: a box
+    /// stands in the place of each. Absent for a text the font has all characters of and for every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing_characters: Option<String>,
 }
 
 /// One end of a bridge.

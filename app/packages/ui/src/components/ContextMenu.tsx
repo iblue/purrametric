@@ -2,7 +2,7 @@
 // opens down and to the right of the pointer, moved up and to the left as far as it must be to lie inside the window;
 // one taller than the window scrolls.
 import type { ScreenPoint } from '@purrametric/viewer/api';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import { sectioned } from '../commands/command';
 import { commandById } from '../commands/registry';
@@ -11,6 +11,7 @@ import type { ContextMenu as ContextMenuState } from '../ui-store';
 import { CommandMenu } from './CommandMenu';
 import { MENU_MARGIN, placedWithin } from './menu-place';
 import { useCommandContext } from './use-commands';
+import { useWindowResize } from './use-window-resize';
 
 /** The top left corner of the window, where a menu is measured before it is placed. */
 const CORNER: ScreenPoint = { x: 0, y: 0 };
@@ -33,7 +34,7 @@ function OpenContextMenu({ menu }: { readonly menu: ContextMenuState }) {
   // it has the whole width of the window and so its own size, measured before it is painted.
   const [placed, setPlaced] = useState<{ readonly opens: ScreenPoint; readonly at: ScreenPoint } | null>(null);
   const at = placed !== null && placed.opens === menu.at ? placed.at : CORNER;
-  useLayoutEffect(() => {
+  const placeInWindow = useCallback(() => {
     const size = place.current?.getBoundingClientRect();
     setPlaced({
       opens: menu.at,
@@ -43,6 +44,8 @@ function OpenContextMenu({ menu }: { readonly menu: ContextMenuState }) {
       },
     });
   }, [menu.at]);
+  useLayoutEffect(placeInWindow, [placeInWindow]);
+  useWindowResize(placeInWindow);
   return (
     <div className="ctx-back" onPointerDown={close} onContextMenu={(event) => event.preventDefault()}>
       <div

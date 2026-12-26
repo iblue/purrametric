@@ -12,6 +12,7 @@ use pm_numerics::{MEASURE_ACCURACY, Transform, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, Facing, World};
 
+use crate::body_mesh::cut_at;
 use crate::prelude::*;
 use crate::tests::{add_box, crescent_prism, frame, name, solid_ball, solid_box, solid_cylinder};
 use crate::{BodyMesh, BodyMeshError, FaceMesh, MeshQuality, Tessellation};
@@ -421,5 +422,39 @@ fn joining_a_body_mesh_by_a_key_that_tells_its_points_apart_keeps_it_and_its_fac
     for t in 0..mesh.mesh().triangles().len() as u32 {
         let face = mesh.face_of(t);
         assert!(mesh.faces().iter().any(|&(f, first)| f == face && first <= t));
+    }
+}
+
+/// The directed sides of `triangles` that are not paired by one running the other way, sorted.
+fn open_sides(triangles: &[[u32; 3]]) -> Vec<(u32, u32)> {
+    let sides: Vec<(u32, u32)> = triangles
+        .iter()
+        .flat_map(|t| (0..3).map(|s| (t[s], t[(s + 1) % 3])))
+        .collect();
+    let mut open: Vec<_> = sides
+        .iter()
+        .copied()
+        .filter(|&(a, b)| !sides.contains(&(b, a)))
+        .collect();
+    open.sort_unstable();
+    open
+}
+
+#[test]
+fn a_triangle_cut_at_points_on_its_sides_keeps_its_boundary_and_the_way_around() {
+    let corners = [10, 20, 30];
+    for held in 0..8u32 {
+        let on_sides = [0, 1, 2].map(|s| (held & (1 << s) != 0).then_some(s + 1));
+        let pieces = cut_at(corners, on_sides);
+        assert_eq!(pieces.len(), 1 + held.count_ones() as usize, "{on_sides:?}");
+        // The boundary of the pieces: every side of the triangle, over its point if it has one.
+        let mut boundary: Vec<(u32, u32)> = (0..3)
+            .flat_map(|s| {
+                let (from, to) = (corners[s], corners[(s + 1) % 3]);
+                on_sides[s].map_or(vec![(from, to)], |point| vec![(from, point), (point, to)])
+            })
+            .collect();
+        boundary.sort_unstable();
+        assert_eq!(open_sides(&pieces), boundary, "{on_sides:?}");
     }
 }

@@ -19,6 +19,7 @@ const ENVIRONMENT: UiEnvironment = {
   nextFrame: () => () => undefined,
   motion: () => 'full',
   onMotionChange: () => () => undefined,
+  onPixelRatioChange: () => () => undefined,
 };
 
 /** The context of the commands of an application that has not started, with bug reports. */

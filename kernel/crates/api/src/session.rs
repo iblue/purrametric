@@ -168,6 +168,13 @@ impl<S: Clone> History<S> {
     }
 }
 
+/// The reply to closing the open sketch where the part stays as it is.
+const SKETCH_CLOSED_UNCHANGED: ReplyBody = ReplyBody::SketchClosed {
+    part: None,
+    views: Vec::new(),
+    around: None,
+};
+
 /// The sketch open for editing.
 ///
 /// Invariant: `feature` names a sketch feature of the current part, which does not change while the sketch is open
@@ -505,7 +512,7 @@ impl SessionState {
                 Ok(self.part_changed(quality, writer))
             }
             RequestBody::SavePart => Ok(ReplyBody::PartFile {
-                content: write_part(&self.step().part),
+                content: write_part(&self.drawn_part()),
             }),
             RequestBody::ExportStep {
                 file_name,
@@ -945,11 +952,7 @@ impl SessionState {
             RequestBody::CancelSketch => {
                 self.open()?;
                 self.sketch = None;
-                Ok(ReplyBody::SketchClosed {
-                    part: None,
-                    views: Vec::new(),
-                    around: None,
-                })
+                Ok(SKETCH_CLOSED_UNCHANGED)
             }
         }
     }
@@ -1146,6 +1149,20 @@ impl SessionState {
             Document::Assembly(assembly) => assembly
                 .edited_step()
                 .expect("a request of a part acts on a part: the dispatch refuses it in an assembly outside an edit"),
+        }
+    }
+
+    /// The part as the user has it before them: the applied part, with the open sketch or the open cage as its history
+    /// has it now in place of that of its feature. Not regenerated; a drag in progress and a preview are left out.
+    ///
+    /// # Preconditions
+    /// A part is open ([`SessionState::part_open`]).
+    fn drawn_part(&self) -> Part {
+        let part = self.step().part;
+        match (&self.sketch, &self.subd) {
+            (Some(open), _) => with_open_sketch(&part, open).0,
+            (None, Some(open)) => subd::with_open_cage(&part, open),
+            (None, None) => part,
         }
     }
 
@@ -1412,9 +1429,14 @@ impl SessionState {
     }
 
     /// Closes the open sketch: its feature takes the edited sketch (a drag in progress or a preview is dropped) and
-    /// the part regenerates as one step of the history. The main view changes at `quality`.
+    /// the part regenerates as one step of the history. The main view changes at `quality`. A sketch that is as it was
+    /// opened leaves the part and its history as they are.
     fn finish_sketch(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         let open = self.open()?.clone();
+        if open.history.is_as_opened() {
+            self.sketch = None;
+            return Ok(SKETCH_CLOSED_UNCHANGED);
+        }
         let (mut part, followed) = with_open_sketch(&self.step().part, &open);
         let failure = part.update().err();
         let step = Step { part, failure };

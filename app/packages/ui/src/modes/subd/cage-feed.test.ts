@@ -110,6 +110,20 @@ describe('a change of the cage', () => {
   });
 });
 
+describe('an empty cage', () => {
+  it('is none for the viewer, however often a request that changes nothing answers with it', async () => {
+    const context = await fed();
+    context.kernel.next = { ...cageView([], []), reset: true, surface: [], removedSurface: [7] };
+    await edited(context);
+    context.sync();
+    expect(context.viewer.cage).toBeNull();
+    await edited(context);
+    context.sync();
+    expect(context.viewer.cage).toBeNull();
+    expect(context.viewer.cageChanges).toEqual([]);
+  });
+});
+
 describe('what is shown beside the cage', () => {
   it('dims the surface while the cage cannot be converted, and shows it again after', async () => {
     const context = await fed();

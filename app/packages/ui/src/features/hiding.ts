@@ -3,8 +3,15 @@
 // construction curve of a curve feature (a helix, a projection of curves, an Edit Curve). The modules of those kinds
 // take their commands to hide and show the selected feature from here, so that they act alike; hiding regenerates
 // nothing.
-import type { FeatureSpec, FeatureView, NameId, Revived } from '@purrametric/protocol';
-import { type AppState, inputView, selectedFeature, sketchOfCurve, sketchOfRegion } from '@purrametric/store';
+import type { FeatureEdit, FeatureSpec, FeatureView, NameId, Revived } from '@purrametric/protocol';
+import {
+  type AppState,
+  inputView,
+  selectedFeature,
+  selectedFeatures,
+  sketchOfCurve,
+  sketchOfRegion,
+} from '@purrametric/store';
 
 import { type Command, command, type CommandContext, inModel } from '../commands/command';
 import type { MessageKey } from '../i18n/i18n';
@@ -107,14 +114,20 @@ export function selectedOfKinds(state: AppState, kinds: readonly HideableKind[])
   return selectedOf(state, ofKinds(kinds));
 }
 
-/** Whether the selected feature passes `test` and is hidden as `hidden` says. */
-function selectedHidden(context: CommandContext, test: FeatureTest, hidden: boolean): boolean {
-  return inModel(context) && selectedOf(context.state, test)?.hidden === hidden;
+/** The changes that hide or show the selected features that are not so already; none unless all of them pass `test`. */
+function hiding(context: CommandContext, test: FeatureTest, hidden: boolean): readonly Revived<FeatureEdit>[] {
+  const features = inModel(context) ? selectedFeatures(context.state) : [];
+  if (!features.every((feature) => test(feature.spec))) {
+    return [];
+  }
+  return features
+    .filter((feature) => feature.hidden !== hidden)
+    .map(({ name }) => ({ type: 'hide', feature: name, hidden }));
 }
 
 /**
- * The commands that hide the selected feature that passes `test` (enabled while it is shown) and show it again
- * (enabled while it is hidden), in this order.
+ * The commands that hide the selected features, which all pass `test` (enabled while one is shown), and show them again
+ * (enabled while one is hidden), in this order.
  *
  * # Preconditions
  * The kernel hides every feature that passes `test`.
@@ -125,13 +138,8 @@ export function hideCommands(test: FeatureTest, hide: HideTexts, show: HideTexts
     return command({
       ...texts,
       icon: hidden ? 'hide' : 'show',
-      enabled: (context) => selectedHidden(context, test, !hidden),
-      run({ app, state }) {
-        const feature = selectedOf(state, test);
-        if (feature) {
-          void app.actions.edit({ type: 'hide', feature: feature.name, hidden });
-        }
-      },
+      enabled: (context) => hiding(context, test, hidden).length > 0,
+      run: (context) => void context.app.actions.editAll(hiding(context, test, hidden)),
     });
   });
 }

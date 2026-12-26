@@ -100,6 +100,25 @@ describe('curvature map', () => {
   });
 });
 
+describe('the faces of a curvature map', () => {
+  it('are asked for again when they change, not with every selection', async () => {
+    const { app, transport } = await openTool('Curvature');
+    await waitFor(() => expect(transport.requestsOf('curvatureMap')).toHaveLength(1));
+    await act(async () => app.actions.select([15]));
+    await act(async () => app.actions.select([13]));
+    expect(transport.requestsOf('curvatureMap')).toHaveLength(1);
+    fireEvent.click(screen.getByLabelText('Only the selected faces'));
+    await waitFor(() =>
+      expect(transport.requestsOf('curvatureMap').at(-1)).toEqual({ type: 'curvatureMap', view: 'Main', faces: [13] }),
+    );
+    await act(async () => app.actions.select([15]));
+    await waitFor(() =>
+      expect(transport.requestsOf('curvatureMap').at(-1)).toEqual({ type: 'curvatureMap', view: 'Main', faces: [15] }),
+    );
+    expect(transport.requestsOf('curvatureMap')).toHaveLength(3);
+  });
+});
+
 describe('measure', () => {
   it('measures the last two selected faces and draws their distance', async () => {
     const { app, viewer, transport } = await openTool('Measure');
@@ -120,6 +139,17 @@ describe('measure', () => {
     // The tool closed, the marks go.
     fireEvent.click(screen.getByRole('button', { name: 'Measure' }));
     await waitFor(() => expect(viewer.marks).toBeNull());
+  });
+});
+
+describe('a third object to measure', () => {
+  it('drops the oldest from the selection as well, so that two are measured and shown', async () => {
+    const { app } = await openTool('Measure', { answer: threeSolidsAnswer });
+    await act(async () => app.actions.select([13, 15]));
+    await act(async () => app.actions.toggleSelected(SECOND_SOLID.face));
+    expect(app.store.getState().selection).toEqual([15, SECOND_SOLID.face]);
+    await act(async () => app.actions.toggleSelected(15));
+    expect(app.store.getState().selection).toEqual([SECOND_SOLID.face]);
   });
 });
 

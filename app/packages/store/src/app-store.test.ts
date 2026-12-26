@@ -526,6 +526,18 @@ function extrusion(length: number) {
   };
 }
 
+/** A fillet of no edge, which the kernel refuses. */
+const REFUSED_FILLET = {
+  type: 'fillet' as const,
+  sets: [],
+  sizeKind: 'radius' as const,
+  propagate: true,
+  propagatesOver: 'bodyAsRounded' as const,
+  overflow: 'byConvexity' as const,
+  crossSection: { type: 'circular' as const },
+  transition: 'straight' as const,
+};
+
 async function openNewSketch(app: App): Promise<void> {
   app.actions.beginFeature({ type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false }, null, false);
   await app.actions.commitFeature();
@@ -1318,6 +1330,23 @@ describe('createApp', () => {
     expect(app.store.getState().partNumber).toBe(first + 1);
   });
 
+  it('counts a document when it takes the place of the one held, and not when its session is replaced', async () => {
+    const { app, transport, kernel } = await started();
+    const first = app.store.getState().documentNumber;
+    transport.setScript((request) =>
+      request.body.type === 'undo' ? { kind: 'transport', failure: 'sessionLost' } : kernel.answer(request),
+    );
+    await app.actions.undo();
+    await settle();
+    expect(app.store.getState().notices.map(({ message }) => message.kind)).toContain('sessionLost');
+    expect(app.store.getState().part).not.toBeNull();
+    expect(app.store.getState().documentNumber).toBe(first);
+    await app.actions.newPart();
+    expect(app.store.getState().documentNumber).toBe(first + 1);
+    await app.actions.openPart('bracket', 'Bracket');
+    expect(app.store.getState().documentNumber).toBe(first + 2);
+  });
+
   it('asks where the Faces of the open Surface Sketch lie at a stage, quietly, and has none where it is refused', async () => {
     const { app, transport } = await started();
     const before = app.store.getState().notices.length;
@@ -1408,22 +1437,39 @@ describe('createApp', () => {
     expect(await app.actions.commitFeature()).toBe(true);
   });
 
+  it('makes one feature of two calls on one page, and applies the page after it', async () => {
+    const { app, transport } = await started();
+    app.actions.beginFeature(extrusion(1), null, false);
+    const both = [app.actions.commitFeature(), app.actions.commitFeature()];
+    expect(await Promise.all(both)).toEqual([true, true]);
+    expect(transport.requestsOf('edit')).toHaveLength(1);
+    app.actions.beginFeature(extrusion(2), null, false);
+    expect(await app.actions.commitFeature()).toBe(true);
+    expect(transport.requestsOf('edit')).toHaveLength(2);
+  });
+
+  it('applies a page opened while the one before is still on its way', async () => {
+    const { app, transport } = await started();
+    app.actions.beginFeature(extrusion(1), null, false);
+    const first = app.actions.commitFeature();
+    app.actions.beginFeature(extrusion(2), null, false);
+    const second = app.actions.commitFeature();
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(transport.requestsOf('edit')).toHaveLength(2);
+  });
+
+  it('takes the page again after the kernel refused it', async () => {
+    const { app, transport } = await started();
+    app.actions.beginFeature(REFUSED_FILLET, 4, false);
+    expect(await app.actions.commitFeature()).toBe(false);
+    // Not the answer of before once more: the kernel is asked again.
+    expect(await app.actions.commitFeature()).toBe(false);
+    expect(transport.requestsOf('edit')).toHaveLength(2);
+  });
+
   it('keeps the page open when the kernel refuses the edit', async () => {
     const { app } = await started();
-    app.actions.beginFeature(
-      {
-        type: 'fillet',
-        sets: [],
-        sizeKind: 'radius',
-        propagate: true,
-        propagatesOver: 'bodyAsRounded',
-        overflow: 'byConvexity',
-        crossSection: { type: 'circular' },
-        transition: 'straight',
-      },
-      4,
-      false,
-    );
+    app.actions.beginFeature(REFUSED_FILLET, 4, false);
     expect(await app.actions.commitFeature()).toBe(false);
     expect(app.store.getState().mode.kind).toBe('editFeature');
     expect(app.store.getState().notices).toHaveLength(1);
@@ -1489,6 +1535,34 @@ describe('createApp', () => {
     expect(results.filter((result) => result.kind === 'superseded').length).toBeGreaterThan(0);
     expect(results.at(-1)?.kind).toBe('ok');
     expect(transport.requestsOf('previewSketch').length).toBeLessThan(3);
+  });
+
+  it('tries again after the kernel could not be reached, and opens the part and its sketch again', async () => {
+    const kernel = new FakeKernel();
+    const { app, transport } = await started(kernel);
+    await openNewSketch(app);
+    const before = app.store.getState().mode;
+    transport.setScript(() => ({ kind: 'transport', failure: 'unreachable' }));
+    await app.actions.editSketch([{ type: 'addPoint', position: [0, 0, 0] }]);
+    expect(app.store.getState().connection).toEqual({ status: 'unreachable' });
+    await app.actions.start();
+    expect(app.store.getState().connection).toEqual({ status: 'unreachable' });
+    expect(app.store.getState().part?.features).toHaveLength(1);
+    transport.setScript(kernel.answer);
+    await app.actions.start();
+    await settle();
+    const state = app.store.getState();
+    expect(state.connection.status).toBe('ready');
+    expect(state.part?.features).toHaveLength(1);
+    expect(state.mode).toEqual(before);
+    expect(state.notices.map((notice) => notice.message)).toContainEqual({
+      kind: 'sessionLost',
+      cause: 'disconnected',
+    });
+    // A start that holds connects no second time.
+    const sent = transport.requestsOf('hello').length;
+    await app.actions.start();
+    expect(transport.requestsOf('hello')).toHaveLength(sent);
   });
 
   it('drops the session state when the kernel dies, takes the restored part and opens the sketch again', async () => {
@@ -1984,6 +2058,8 @@ describe('documents', () => {
     kernel.opensParts = false;
     await app.actions.openStored('Gear');
     expect(app.store.getState().document).toEqual(BRACKET);
+    // What is wrong is the content, not what the application asked.
+    expect(messages(app).at(-1)).toEqual({ kind: 'notOpened' });
   });
 
   it('opens a file with its name, not stored, and starts a new part unnamed', async () => {

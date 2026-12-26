@@ -42,7 +42,7 @@ import { instanceMarks, patternPicks, revisedPattern } from './pattern-draft';
 import { isPatternTool, openingPattern, patternOnPage, seedsThere } from './pattern-tool';
 import { type SketchDrawing, wrappedProjection } from './projection';
 import { EMPTY_INDEX, nearest, type ScreenIndex } from './screen-index';
-import { framePlaneOf, lookupSketch, outsideKind, type Seen, type SketchLookup } from './sketch-model';
+import { drawnPoints, framePlaneOf, lookupSketch, outsideKind, type Seen, type SketchLookup } from './sketch-model';
 import {
   heldBy,
   hitName,
@@ -1165,6 +1165,11 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         return true;
       }
       return false;
+    },
+    reach() {
+      const open = sketch();
+      // On its Faces it reaches no farther than they do.
+      return open === null || drawnOn(open) !== null ? [] : drawnPoints(open);
     },
     paint(overlay: OverlayContext) {
       pixel = overlay.pixel;

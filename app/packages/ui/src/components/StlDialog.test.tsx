@@ -127,9 +127,12 @@ describe('The export as STL', () => {
     fireEvent.click(choice(dialog, t('stl.ascii')));
     fireEvent.change(within(dialog).getByLabelText(t('stl.deviation')), { target: { value: '0.05' } });
     fireEvent.change(within(dialog).getByLabelText(t('stl.angle')), { target: { value: '9' } });
-    // An angle of a right angle or more is no angle between neighbouring normals: it is not taken.
+    // An angle of a right angle or more is no angle between neighbouring normals: it is not taken, and nothing written.
     fireEvent.change(within(dialog).getByLabelText(t('stl.angle')), { target: { value: '90' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: t('command.exportStl') }));
+    const write = within(dialog).getByRole('button', { name: t('command.exportStl') });
+    expect(write).toHaveProperty('disabled', true);
+    fireEvent.change(within(dialog).getByLabelText(t('stl.angle')), { target: { value: '9' } });
+    fireEvent.click(write);
     await waitFor(() => expect(transport.requestsOf('exportStl')).toHaveLength(1));
     const [request] = transport.requestsOf('exportStl');
     expect(request?.format).toBe('ascii');
