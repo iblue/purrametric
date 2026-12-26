@@ -9,14 +9,14 @@ use pm_numerics::Vec3;
 
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SketchEdit, SplitPlace};
-use crate::entity::{CircleEntity, EntityGeometry, LineEntity};
+use crate::entity::{CircleEntity, ControlPointSplineEntity, EntityGeometry, LineEntity};
 use crate::id::{EntityId, PatternId, SketchPointId};
 use crate::pattern::{PatternAxis, PatternSpec};
 use crate::pattern_tests::{about, add, change, edited, in_space, instance, instances, kept_row, repeated, row};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::test_support::{
-    SOLVED, assert_rows_match_quotients, build, circle, condition, constrain, created, dimension, empty, entity_id,
-    ground, line, named, point, rectangle, sketch_name,
+    SOLVED, assert_rows_match_quotients, build, circle, condition, constrain, created, dimension, empty, entity,
+    entity_id, ground, line, named, point, rectangle, sketch_name,
 };
 
 /// How near a drag of a few millimetres takes a point to its target, which pulls it without holding it there.
@@ -126,6 +126,34 @@ fn direction(s: &Sketch, line: EntityId) -> Vec3 {
 /// The sketch with a point dragged to `target`.
 fn dragged(s: &Sketch, point: SketchPointId, target: Vec3) -> Sketch {
     s.drag(&s.point(point).name, target).expect("the drag goes there")
+}
+
+#[test]
+fn a_pattern_of_two_splines_that_were_dragged_into_a_cusp_is_dissolved() {
+    // Both splines leave the point they share along the x axis, with the same curvature there: the one does not go on
+    // where the other ends, and the equations of the continuity hold all the same.
+    let mut s = empty();
+    let places = [(15.0, 8.0), (10.0, 0.0), (0.0, 0.0), (10.0, 0.0), (20.0, 8.0)];
+    let [far, leg, shared, other_leg, other_far] = places.map(|(x, y)| point(&mut s, x, y));
+    let spline = |points: [SketchPointId; 3]| {
+        EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points: points.to_vec(),
+            degree: 2,
+            closed: false,
+            knots: None,
+        })
+    };
+    let first = entity(&mut s, spline([far, leg, shared]));
+    let second = entity(&mut s, spline([shared, other_leg, other_far]));
+    let continuity =
+        |curve_a: EntityId, curve_b: EntityId| Constraint::Geometric(G::CurvatureContinuous { curve_a, curve_b });
+    constrain(&mut s, continuity(first, second));
+    let (s, id) = repeated(&s, &[first, second], row(40.0, 3));
+    let copies = [2, 3].map(|k| [first, second].map(|seed| instance(&s, seed, (k, 1)).expect("an instance")));
+    let after = dissolved(&s, id);
+    for [a, b] in copies {
+        assert!(after.constraints().any(|(_, c)| c.constraint == continuity(a, b)));
+    }
 }
 
 #[test]
