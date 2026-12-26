@@ -1163,7 +1163,8 @@ export const en = {
   'extendSurface.targetHint': 'Pick a plane or a planar face. Each new face ends where it reaches it.',
   'offsetSurface.section': 'Offset surface',
   'offsetSurface.faces': 'Faces to offset',
-  'offsetSurface.facesHint': 'Pick faces of surface bodies or solids. Their offset is a new surface body.',
+  'offsetSurface.facesHint':
+    'Pick faces of surface bodies or solids. Their offset is a new surface body, at the distance 0 a copy of them.',
   'offsetSurface.distance': 'Distance',
   'subd.section': 'SubD',
   'subd.faces': 'Faces',
