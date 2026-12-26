@@ -1,0 +1,52 @@
+blend.A | chain of 8 edges, convex, cross section None
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 0.0, y: 10.0 }, Vec2 { x: 0.0, y: 4.0 }]), radius 2
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 32 spans, deviation 7.477e-7, of the contact points 7.477e-7
+fold.symmetry | Translation(Vec3 { x: 1.0, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; EdgeChord(Lengths([1.0, 2.0]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | plane
+fold.facing | normal Vec3 { x: 0.0, y: -0.44721359549995804, z: 0.8944271909999161 }, towards the edge Vec3 { x: 0.0, y: -0.4472135954999579, z: 0.8944271909999159 }: reversed false
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 0.0, y: 10.0 }, Vec2 { x: 16.0, y: 0.0 }]), radius 2
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 32 spans, deviation 7.477e-7, of the contact points 7.477e-7
+fold.symmetry | Translation(Vec3 { x: 0.0, y: 1.0, z: 0.0 }), both supports keep their shape: plane, plane; EdgeChord(Lengths([1.0, 2.0]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | plane
+fold.facing | normal Vec3 { x: 0.44721359549995804, y: -0.0, z: 0.8944271909999161 }, towards the edge Vec3 { x: 0.4472135954999579, y: -0.0, z: 0.8944271909999159 }: reversed false
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 0.0, y: 10.0 }, Vec2 { x: 20.0, y: 6.0 }]), radius 2
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 32 spans, deviation 7.477e-7, of the contact points 7.477e-7
+fold.symmetry | Translation(Vec3 { x: -1.0, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; EdgeChord(Lengths([1.0, 2.0]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | plane
+fold.facing | normal Vec3 { x: 0.0, y: 0.44721359549995804, z: 0.8944271909999161 }, towards the edge Vec3 { x: 0.0, y: 0.4472135954999579, z: 0.8944271909999159 }: reversed false
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 0.0, y: 10.0 }, Vec2 { x: 4.0, y: 10.0 }]), radius 2
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 32 spans, deviation 7.477e-7, of the contact points 7.477e-7
+fold.symmetry | Translation(Vec3 { x: 0.0, y: -1.0, z: 0.0 }), both supports keep their shape: plane, plane; EdgeChord(Lengths([1.0, 2.0]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | plane
+fold.facing | normal Vec3 { x: -0.44721359549995804, y: 0.0, z: 0.8944271909999161 }, towards the edge Vec3 { x: -0.4472135954999579, y: 0.0, z: 0.8944271909999159 }: reversed false
+blend.B1 | blend along nurbs degree 3 with 4 points: normal_reversed false, radius 2, width 2.0000
+blend.B1 | plane: normal_reversed false, radius 2, width 2.0000
+blend.B1 | blend along nurbs degree 3 with 4 points: normal_reversed false, radius 2, width 2.0000
+blend.B1 | plane: normal_reversed false, radius 2, width 2.0000
+blend.B1 | blend along nurbs degree 3 with 4 points: normal_reversed false, radius 2, width 2.0000
+blend.B1 | plane: normal_reversed false, radius 2, width 2.0000
+blend.B1 | blend along nurbs degree 3 with 4 points: normal_reversed false, radius 2, width 2.0000
+blend.B1 | plane: normal_reversed false, radius 2, width 2.0000
+blend.B4 | edge over [0.000, 1.000], piece over [0.000, 1.000]; edge over [0.000, 12.000], piece over [0.000, 12.000]; edge over [0.000, 1.000], piece over [0.000, 1.000]; edge over [0.000, 2.000], piece over [0.000, 2.000]; edge over [0.000, 1.000], piece over [0.000, 1.000]; edge over [0.000, 12.000], piece over [0.000, 12.000]; edge over [0.000, 1.000], piece over [0.000, 1.000]; edge over [0.000, 2.000], piece over [0.000, 2.000]
+blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 0 side 1 on FaceId(2): []; piece 1 side 0 on FaceId(4): [Entering, Leaving]; piece 1 side 1 on FaceId(2): []; piece 2 side 0 on FaceId(5): [Entering, Leaving]; piece 2 side 1 on FaceId(2): []; piece 3 side 0 on FaceId(6): [Entering, Leaving]; piece 3 side 1 on FaceId(2): []; piece 4 side 0 on FaceId(7): [Entering, Leaving]; piece 4 side 1 on FaceId(2): []; piece 5 side 0 on FaceId(8): [Entering, Leaving]; piece 5 side 1 on FaceId(2): []; piece 6 side 0 on FaceId(9): [Entering, Leaving]; piece 6 side 1 on FaceId(2): []; piece 7 side 0 on FaceId(10): [Entering, Leaving]; piece 7 side 1 on FaceId(2): []
+blend.B6 | 8 pieces, 24 curves, 16 corners, supports [FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(7), FaceId(8), FaceId(9), FaceId(10)]
+blend.C1 | 16 corners became vertices, 8 edges of the body split at them, 24 curves became edges
+blend.C2 | 0 cuts: ; 16 points
+blend.C3 | 16 points in 16 groups
+blend.C4 | 9 strips: [FaceId(2), FaceId(41), FaceId(42), FaceId(43), FaceId(44), FaceId(45), FaceId(46), FaceId(47), FaceId(48)]
+blend.C5 | rerouted {}, lost {FaceId(2), FaceId(41), FaceId(42), FaceId(43), FaceId(44), FaceId(45), FaceId(46), FaceId(47), FaceId(48)}
+blend.C6 | 8 regions, 8 kept
+blend.C7 | 8 new faces
+blend.D | check_topology: 0 errors

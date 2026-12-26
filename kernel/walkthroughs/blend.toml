@@ -116,6 +116,14 @@ part = "chamfer/edge-of-a-cube-with-two-offsets"
 stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"]]
 
 [[case]]
+id = "chamfer-wider-than-an-arc"
+title = "Chamfer wider than the corners are round"
+group = "ladder"
+why = "The corners of the plate are arcs of radius 3. Reaching farther than that on the top, their cones end in an apex below it, and the planes of the straight edges beside them meet each other in a sharp edge from there to the top."
+part = "bugs/chamfer-3-5-by-1-5-around-the-corners-of-radius-3-of-a-plate"
+stops = [[2.0, "Built"], [3.0, "Built"], [3.5, "Built"], [4.5, "Built"]]
+
+[[case]]
 id = "chamfer-lengths-along-a-changing-opening"
 title = "Two lengths where the faces open differently"
 group = "ladder"
@@ -234,6 +242,14 @@ group = "error"
 why = "The contact curve would lie beyond the far side of the face: no support left to touch."
 part = "fillet/round-of-an-edge-of-a-cube-r12"
 stops = [[6.0, "Built"], [12.0, "Operation.Blend.TooBig"]]
+
+[[case]]
+id = "fold"
+title = "Chamfer wider than a spline is bent"
+group = "error"
+why = "The corners are splines, bent most in their middles. From 2.21 on the top the contact point runs back there while the chamfer goes forward beside it: it exists, but the trim of such a fold is built only at a circular arc."
+part = "bugs/chamfer-3-by-1-5-around-corners-drawn-as-splines-of-least-radius-2-2"
+stops = [[1.0, "Built"], [2.0, "Built"], [3.0, "Operation.Blend.Unsupported.Fold"]]
 
 [[case]]
 id = "unresolved-section"
@@ -462,10 +478,6 @@ reason = "Needs rounds whose regions all lose their boundary, or a choice of reg
 [[uncovered]]
 error = "Operation.Blend.Unsupported.Ring"
 reason = "Needs a closed contact curve that runs along the boundary of its support for a stretch, crosses a smooth edge, or whose ball rolls along a cliff edge where another contact curve meets it. No model in the parts and the radius scans reached it since the closed curves are split at their meetings."
-
-[[uncovered]]
-error = "Operation.Blend.Unsupported.Fold"
-reason = "Needs a band that folds beyond its axis between two blends whose contact curves do not cross: the unit test of a stadium rounded wider than its half circles reaches it, no part of the suite does yet."
 
 [[uncovered]]
 error = "Operation.Blend.Unsupported.Surface"

@@ -626,6 +626,48 @@ fn a_part_edited_in_context_is_shown_edited_in_every_occurrence_and_undo_crosses
 }
 
 #[test]
+fn an_assembly_saved_while_a_sketch_is_open_in_context_holds_the_sketch_as_it_is() {
+    let saved = |ui: &mut Ui| match assembly_request(ui, AssemblyRequest::SaveAssembly) {
+        ReplyBody::AssemblyFile { content } => content,
+        other => panic!("not an assembly file: {other:?}"),
+    };
+    let (content, _) = block_file(10.0);
+    let mut ui = new_assembly();
+    let (view, _) = insert(&mut ui, &content, "Block", [0.0; 3]);
+    let path = view.occurrences[0].path.clone();
+    let before = saved(&mut ui);
+    let ReplyBody::Part { part: edited, .. } =
+        assembly_request(&mut ui, AssemblyRequest::EditInContext { path, quality: None })
+    else {
+        panic!("the part in context")
+    };
+    let feature = edited.features[0].name;
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [3.0, 4.0, 0.0],
+        }],
+    });
+    let content = saved(&mut ui);
+    let mut again = Ui::new();
+    let (read, _) = assembly(assembly_request(
+        &mut again,
+        AssemblyRequest::OpenAssembly { content, quality: None },
+    ));
+    let path = read.occurrences[0].path.clone();
+    let ReplyBody::Part { part: edited, .. } =
+        assembly_request(&mut again, AssemblyRequest::EditInContext { path, quality: None })
+    else {
+        panic!("the part in context")
+    };
+    let feature = edited.features[0].name;
+    let (reopened, _) = sketch(again.send(RequestBody::OpenSketch { feature, quality: None }));
+    assert_eq!(reopened.points.len(), opened.points.len() + 1);
+    ui.send(RequestBody::CancelSketch);
+    assert_eq!(saved(&mut ui), before);
+}
+
+#[test]
 fn a_plane_taken_in_context_is_fixed_where_the_face_of_the_other_occurrence_lies() {
     let (content, top) = block_file(10.0);
     let mut ui = new_assembly();

@@ -1,28 +1,24 @@
 // The dialogs about the part as the user's document: the library of the parts stored in the browser, to open one from
 // (or a file instead) and to remove parts from, the naming of an unnamed part before it is stored, downloaded or
 // exported, the variables of the part (see `EquationsDialog`), the choices of an export as STL (`StlDialog`), and the
-// bill of materials of an assembly (`BomDialog`). All are modal: they take the keys while they are open (the shortcuts
-// of the commands wait), and Escape closes them wherever the focus is.
+// bill of materials of an assembly (`BomDialog`). All are modal (see `ModalDialog`).
 import { partName, type StoredPart } from '@purrametric/store';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { BomDialog } from '../assembly/BomDialog';
 import { dialogAfterNaming, nameAnd, openFromFile } from '../commands/part-document';
 import { EquationsDialog } from './EquationsDialog';
-import { useUi, useUiContext } from '../context';
+import { useUi } from '../context';
 import { formatTime, type MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
 import type { NamingPurpose, PartDialog } from '../ui-store';
+import { FIRST_FOCUS, ModalDialog } from './ModalDialog';
 import { StlDialog } from './StlDialog';
 import { useCommandContext } from './use-commands';
-import { useEscape } from './use-escape';
 
 /** The open dialog about the part, or nothing. */
 export function PartDialogs() {
-  const { ui } = useUiContext();
   const dialog = useUi((state) => state.partDialog);
-  const close = useCallback(() => ui.setState({ partDialog: null }), [ui]);
-  useEscape(dialog !== null, close);
   if (dialog === null) {
     return null;
   }
@@ -69,69 +65,63 @@ function LibraryDialog() {
     }
   };
   return (
-    <div className="dialog-backdrop">
-      <section className="dialog part-dialog" role="dialog" aria-modal="true" aria-labelledby="library-title">
-        <h2 id="library-title" className="dialog-title">
-          <Icon name="open" />
-          {t('library.title')}
-        </h2>
-        {entries === undefined ? (
-          <p className="dialog-hint">{t('library.loading')}</p>
-        ) : entries === null ? (
-          <p className="dialog-error">{t('library.unreadable')}</p>
-        ) : entries.length === 0 ? (
-          <p className="dialog-hint">{t('library.empty')}</p>
-        ) : (
-          <ul className="library-list" aria-label={t('library.list')}>
-            {entries.map((entry, index) => (
-              <li key={entry.name} className="library-entry">
-                <button
-                  type="button"
-                  className="library-open"
-                  // The newest part is the one most likely opened; Enter opens it.
-                  // oxlint-disable-next-line jsx-a11y/no-autofocus
-                  autoFocus={index === 0}
-                  onClick={() => {
-                    close();
-                    void app.actions.openStored(entry.name);
-                  }}
-                >
-                  <span className="library-name">{entry.name}</span>
-                  {document.stored && document.name === entry.name && (
-                    <span className="library-current">{t('library.current')}</span>
-                  )}
-                  <span className="library-saved">{formatTime(uiState.locale, entry.saved)}</span>
-                </button>
-                <button
-                  type="button"
-                  className="library-remove"
-                  title={t('library.remove', { name: entry.name })}
-                  aria-label={t('library.remove', { name: entry.name })}
-                  onClick={() => remove(entry.name)}
-                >
-                  <Icon name="trash" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="dialog-buttons">
-          <button
-            type="button"
-            className="dialog-button"
-            onClick={() => {
-              close();
-              void openFromFile(context);
-            }}
-          >
-            {t('library.openFile')}
-          </button>
-          <button type="button" className="dialog-button" onClick={close}>
-            {t('common.cancel')}
-          </button>
-        </div>
-      </section>
-    </div>
+    <ModalDialog className="part-dialog" icon="open" title={t('library.title')} close={close}>
+      {entries === undefined ? (
+        <p className="dialog-hint">{t('library.loading')}</p>
+      ) : entries === null ? (
+        <p className="dialog-error">{t('library.unreadable')}</p>
+      ) : entries.length === 0 ? (
+        <p className="dialog-hint">{t('library.empty')}</p>
+      ) : (
+        <ul className="library-list" aria-label={t('library.list')}>
+          {entries.map((entry, index) => (
+            <li key={entry.name} className="library-entry">
+              <button
+                type="button"
+                className="library-open"
+                // The newest part is the one most likely opened; Enter opens it.
+                // oxlint-disable-next-line jsx-a11y/no-autofocus
+                autoFocus={index === 0}
+                onClick={() => {
+                  close();
+                  void app.actions.openStored(entry.name);
+                }}
+              >
+                <span className="library-name">{entry.name}</span>
+                {document.stored && document.name === entry.name && (
+                  <span className="library-current">{t('library.current')}</span>
+                )}
+                <span className="library-saved">{formatTime(uiState.locale, entry.saved)}</span>
+              </button>
+              <button
+                type="button"
+                className="library-remove"
+                title={t('library.remove', { name: entry.name })}
+                aria-label={t('library.remove', { name: entry.name })}
+                onClick={() => remove(entry.name)}
+              >
+                <Icon name="trash" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="dialog-buttons">
+        <button
+          type="button"
+          className="dialog-button"
+          onClick={() => {
+            close();
+            void openFromFile(context);
+          }}
+        >
+          {t('library.openFile')}
+        </button>
+        <button type="button" className="dialog-button" onClick={close}>
+          {t('common.cancel')}
+        </button>
+      </div>
+    </ModalDialog>
   );
 }
 
@@ -164,48 +154,40 @@ function NamingDialog({ dialog }: NamingDialogProps) {
   const close = () => ui.setState({ partDialog: null });
   const texts = NAMING_TEXTS[dialog.purpose];
   return (
-    <div className="dialog-backdrop">
-      <form
-        className="dialog part-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="naming-title"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (name === null || working) {
-            return;
-          }
-          setWorking(true);
-          void nameAnd(context, name, dialog.purpose).then((done) =>
-            done ? ui.setState({ partDialog: dialogAfterNaming(dialog.purpose) }) : setWorking(false),
-          );
-        }}
-      >
-        <h2 id="naming-title" className="dialog-title">
-          <Icon name={texts.icon} />
-          {t(texts.title)}
-        </h2>
-        <label className="dialog-label">
-          {t('naming.name')}
-          <input
-            className="dialog-input"
-            // The dialog is opened to type the name.
-            // oxlint-disable-next-line jsx-a11y/no-autofocus
-            autoFocus
-            value={text}
-            onFocus={(event) => event.currentTarget.select()}
-            onChange={(event) => setText(event.target.value)}
-          />
-        </label>
-        <div className="dialog-buttons">
-          <button type="submit" className="dialog-button primary" disabled={name === null || working}>
-            {t(texts.button)}
-          </button>
-          <button type="button" className="dialog-button" onClick={close}>
-            {t('common.cancel')}
-          </button>
-        </div>
-      </form>
-    </div>
+    <ModalDialog
+      className="part-dialog"
+      icon={texts.icon}
+      title={t(texts.title)}
+      close={close}
+      submit={() => {
+        if (name === null || working) {
+          return;
+        }
+        setWorking(true);
+        void nameAnd(context, name, dialog.purpose).then((done) =>
+          done ? ui.setState({ partDialog: dialogAfterNaming(dialog.purpose) }) : setWorking(false),
+        );
+      }}
+    >
+      <label className="dialog-label">
+        {t('naming.name')}
+        <input
+          className="dialog-input"
+          // The dialog is opened to type the name.
+          {...FIRST_FOCUS}
+          value={text}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => setText(event.target.value)}
+        />
+      </label>
+      <div className="dialog-buttons">
+        <button type="submit" className="dialog-button primary" disabled={name === null || working}>
+          {t(texts.button)}
+        </button>
+        <button type="button" className="dialog-button" onClick={close}>
+          {t('common.cancel')}
+        </button>
+      </div>
+    </ModalDialog>
   );
 }

@@ -47,6 +47,7 @@ fn every_failure_of_an_import_has_its_code_and_its_numbers() {
             error: IntersectionError::NotConverged(Vec3::ZERO),
         }),
         import(ImportError::Unbounded(4)),
+        import(ImportError::OutsideModel { coordinate: 1e6 }),
         import(ImportError::OutOfTolerance {
             cell: ImportCell::Body(0),
             deviation: 0.5,
@@ -64,7 +65,7 @@ fn every_failure_of_an_import_has_its_code_and_its_numbers() {
             deviation: 0.5,
         }),
     ];
-    let expected: [(&str, &[f64]); 20] = [
+    let expected: [(&str, &[f64]); 21] = [
         ("Import.Invalid", &[1.0, 0.0]),
         ("Import.Step.Syntax", &[12.0]),
         ("Import.Step.Missing", &[7.0]),
@@ -81,6 +82,7 @@ fn every_failure_of_an_import_has_its_code_and_its_numbers() {
         ("Import.Step.Import.NonManifold", &[3.0]),
         ("Import.Step.Import.Fit", &[4.0]),
         ("Import.Step.Import.Unbounded", &[4.0]),
+        ("Import.Step.Import.OutsideModel", &[1e6, 5e5]),
         ("Import.Step.Import.OutOfTolerance.Body", &[0.0, 0.5]),
         ("Import.Step.Import.OutOfTolerance.Face", &[4.0, 0.5]),
         ("Import.Step.Import.OutOfTolerance.Edge", &[3.0, 0.5]),

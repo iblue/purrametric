@@ -15,13 +15,19 @@
 //! samples, so every side on a lane runs between two consecutive samples and the other face has the same side running
 //! the other way; inside a face the mesh is one triangulation in which the plane holds some points more than once
 //! (the copies along a period, the points on a pole), and taking those as one point closes it there.
+//!
+//! What a side inside a face can share: at a coarse quality the meshes of two faces may both cut across from one point
+//! of the boundary to another one, e.g. between the ends of an edge sampled at three points, whose two faces then hold
+//! the same flat triangle back to back. The side would have four triangles, and which of them continue each other could
+//! not be told. Every face that holds such a side inside gets a point of its own there, on its surface at the middle of
+//! the side in (u, v), and its two triangles at the side are cut in two: every side has two triangles again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::TriangleMesh;
-use pm_geometry::CurveEval;
-use pm_numerics::Vec3;
+use pm_geometry::{CurveEval, SurfaceEval};
+use pm_numerics::{Vec2, Vec3, total_order_key};
 use pm_topology::{BodyKind, BodyRef, EdgeId, FaceId, FaceRef, VertexId};
 use pm_trace::Module;
 
@@ -71,6 +77,18 @@ enum Joined {
     Inner(u32),
 }
 
+/// A side between two points of the boundary of faces, in either direction: the smaller one first.
+type Chord = (Sampled, Sampled);
+
+/// The sides of the triangles of a face along one [`Chord`] the face holds inside: per direction the side `s` (from
+/// corner `s` to the next) of the triangle `t` of its mesh, with the way from the first point of the chord to the
+/// second in (u, v).
+#[derive(Default)]
+struct Inside {
+    along: Vec<(Vec2, usize, usize)>,
+    against: Vec<(Vec2, usize, usize)>,
+}
+
 impl BodyMesh {
     /// The mesh of the solid `body` at `quality`, of at most `budget` triangles: the meshes of its faces as the
     /// tessellation makes them ([`crate::Tessellation`]: the samples of every edge decided once for all faces at it,
@@ -81,14 +99,16 @@ impl BodyMesh {
     /// met first in the body gets a new point (the point of the vertex, or the point of the curve of the edge at the
     /// sample), a point of the face that samples nothing a new point at its first copy, and every triangle takes the
     /// points of its corners and is left out if two of them are one point. After every face the triangles so far are
-    /// held against `budget`; at the end the mesh is checked to be closed.
+    /// held against `budget`; at the end the mesh is checked to be closed. Sides between two points of the boundary
+    /// that more than two triangles share are cut in the faces that hold them inside (see the module): the meshes are
+    /// joined once more with these sides known.
     ///
     /// # Postconditions
     /// No side is unpaired ([`TriangleMesh::unpaired_sides`]); no triangle has two corners at one point; every point
     /// of a vertex is the point of the vertex and every point of a sample the point of the curve of its edge at the
-    /// sample, to the bit; the triangles of a face in the order of its mesh, counterclockwise seen from outside the
-    /// material; the same body at the same quality gives the same mesh in every family of IDs and with any number of
-    /// threads.
+    /// sample, to the bit; the triangles of a face in the order of its mesh, those cut in place of the one they are cut
+    /// from, counterclockwise seen from outside the material; the same body at the same quality gives the same mesh in
+    /// every family of IDs and with any number of threads.
     ///
     /// # Preconditions
     /// The body is a valid solid (its full check is empty).
@@ -101,7 +121,7 @@ impl BodyMesh {
     /// # Cost
     /// The tessellation of every face at `quality`, as for the view (per face O(points · log points), the faces in
     /// parallel), all meshes at once; one evaluation of a curve per sample of an edge; O(triangles · log triangles)
-    /// for the check. The mesh about 36 bytes per triangle.
+    /// for the check. The mesh about 36 bytes per triangle. All but the tessellation twice where sides are cut.
     pub fn new(body: BodyRef<'_>, quality: MeshQuality, budget: usize) -> Result<BodyMesh, BodyMeshError> {
         assert!(
             body.kind() == BodyKind::Solid,
@@ -113,30 +133,45 @@ impl BodyMesh {
         faces.sort_by(|a, b| a.name().cmp(b.name()));
         let ids: Vec<FaceId> = faces.iter().map(|f| f.id()).collect();
         let groups = tessellate::tessellate_some(world, &ids, quality);
-        let mut joining = Joining {
-            body,
-            groups: &groups,
-            points: Vec::new(),
-            triangles: Vec::new(),
-            faces: Vec::new(),
-            sampled: BTreeMap::new(),
-        };
-        for id in &ids {
-            let mesh = groups.meshes.get(id).expect("a face of the body is tessellated");
-            if !mesh.complete {
-                return Err(BodyMeshError::Incomplete(mesh.face));
+        let mut cut = BTreeSet::new();
+        loop {
+            let mut joining = Joining {
+                body,
+                groups: &groups,
+                cut: &cut,
+                points: Vec::new(),
+                triangles: Vec::new(),
+                faces: Vec::new(),
+                sampled: BTreeMap::new(),
+            };
+            for id in &ids {
+                let mesh = groups.meshes.get(id).expect("a face of the body is tessellated");
+                if !mesh.complete {
+                    return Err(BodyMeshError::Incomplete(mesh.face));
+                }
+                joining.join(mesh);
+                if joining.triangles.len() > budget {
+                    return Err(BodyMeshError::TooLarge);
+                }
             }
-            joining.join(mesh);
-            if joining.triangles.len() > budget {
-                return Err(BodyMeshError::TooLarge);
+            let sampled = joining.sampled;
+            let body_mesh = BodyMesh {
+                mesh: TriangleMesh::new(joining.points, joining.triangles),
+                faces: joining.faces,
+                quality,
+            };
+            let unpaired = body_mesh.mesh.unpaired_sides();
+            let Some(&side) = unpaired.first() else {
+                return Ok(body_mesh);
+            };
+            if cut.is_empty() {
+                let what: BTreeMap<u32, Sampled> = sampled.into_iter().map(|(what, point)| (point, what)).collect();
+                let between = |(from, to): (u32, u32)| Some(chord(*what.get(&from)?, *what.get(&to)?));
+                cut = unpaired.into_iter().filter_map(between).collect();
+                if !cut.is_empty() {
+                    continue;
+                }
             }
-        }
-        let body_mesh = BodyMesh {
-            mesh: TriangleMesh::new(joining.points, joining.triangles),
-            faces: joining.faces,
-            quality,
-        };
-        if let Some(&side) = body_mesh.mesh.unpaired_sides().first() {
             let face = world.face(body_mesh.face_at_side(side));
             Bug::raise(
                 BugKind::Inconsistent,
@@ -150,7 +185,6 @@ impl BodyMesh {
                 ),
             );
         }
-        Ok(body_mesh)
     }
 
     /// The mesh.
@@ -231,6 +265,8 @@ impl BodyMesh {
 struct Joining<'w, 'b> {
     body: BodyRef<'w>,
     groups: &'b Groups,
+    /// The sides that every face that holds them inside cuts at a point of its own (see the module).
+    cut: &'b BTreeSet<Chord>,
     points: Vec<Vec3>,
     triangles: Vec<[u32; 3]>,
     faces: Vec<(FaceId, u32)>,
@@ -239,10 +275,11 @@ struct Joining<'w, 'b> {
 
 impl Joining<'_, '_> {
     /// Joins the mesh of a face of the body: every point takes what it samples or its first copy, a class of copies
-    /// what one of its points samples; every triangle with three different points is added.
+    /// what one of its points samples; every triangle with three different points is added, cut at the points of the
+    /// face on its sides ([`Joining::middles`]).
     ///
     /// # Cost
-    /// O(points of the mesh) and O(boundary points · log samples of the body).
+    /// O(points and triangles of the mesh) and O(boundary points · log samples of the body).
     fn join(&mut self, mesh: &FaceMesh) {
         let world = self.body.world();
         let mut first: Vec<u32> = (0..mesh.points.len() as u32).collect();
@@ -279,9 +316,10 @@ impl Joining<'_, '_> {
                 None => Joined::Inner(class),
             }
         };
+        let middles = self.middles(mesh, joined);
         let mut inner: Vec<Option<u32>> = vec![None; mesh.points.len()];
         let start = self.triangles.len() as u32;
-        for corners in mesh.triangles.as_chunks::<3>().0 {
+        for (t, corners) in mesh.triangles.as_chunks::<3>().0.iter().enumerate() {
             let [a, b, c] = corners.map(joined);
             if a == b || b == c || c == a {
                 continue;
@@ -293,11 +331,73 @@ impl Joining<'_, '_> {
                     (self.points.len() - 1) as u32
                 }),
             });
-            self.triangles.push(triangle);
+            match middles.get(&t) {
+                None => self.triangles.push(triangle),
+                Some(&on_sides) => self.triangles.extend(cut_at(triangle, on_sides)),
+            }
         }
         if self.triangles.len() as u32 > start {
             self.faces.push((mesh.face, start));
         }
+    }
+
+    /// New points of the mesh of the body for the sides the face holds inside and has to cut: per triangle of the mesh
+    /// of the face with such a side, the point on each of its sides, if any. The two triangles along a side share its
+    /// point: the point of the surface at the middle of the side in (u, v). Where the face holds a chord more than
+    /// once inside (one side each way around a period), the sides of both directions belong together in the order of
+    /// their ways in (u, v), which are the same up to the rounding of a period.
+    ///
+    /// # Cost
+    /// None without sides to cut; else O(triangles · log sides to cut) and one evaluation of the surface per side.
+    fn middles(&mut self, mesh: &FaceMesh, joined: impl Fn(u32) -> Joined) -> BTreeMap<usize, [Option<u32>; 3]> {
+        let mut middles: BTreeMap<usize, [Option<u32>; 3]> = BTreeMap::new();
+        if self.cut.is_empty() {
+            return middles;
+        }
+        let lanes: BTreeSet<(u32, u32)> = mesh
+            .edges
+            .iter()
+            .flat_map(|lane| lane.indices.windows(2).map(|side| (side[0], side[1])))
+            .collect();
+        let mut held: BTreeMap<Chord, Inside> = BTreeMap::new();
+        for (t, corners) in mesh.triangles.as_chunks::<3>().0.iter().enumerate() {
+            let [a, b, c] = corners.map(&joined);
+            if a == b || b == c || c == a {
+                continue;
+            }
+            for s in 0..3 {
+                let (from, to) = (corners[s], corners[(s + 1) % 3]);
+                let (Joined::Sampled(start), Joined::Sampled(end)) = (joined(from), joined(to)) else {
+                    continue;
+                };
+                let chord = chord(start, end);
+                if lanes.contains(&(from, to)) || !self.cut.contains(&chord) {
+                    continue;
+                }
+                let way = mesh.uvs[to as usize] - mesh.uvs[from as usize];
+                let inside = held.entry(chord).or_default();
+                if chord == (start, end) {
+                    inside.along.push((way, t, s));
+                } else {
+                    inside.against.push((-way, t, s));
+                }
+            }
+        }
+        let surface = self.body.world().face(mesh.face).surface();
+        for Inside { mut along, mut against } in held.into_values() {
+            for sides in [&mut along, &mut against] {
+                sides.sort_by_key(|&(way, t, s)| (total_order_key(way.x), total_order_key(way.y), t, s));
+            }
+            for (&(_, t, s), &(_, other, side)) in along.iter().zip(&against) {
+                let ends = [mesh.triangles[3 * t + s], mesh.triangles[3 * t + (s + 1) % 3]];
+                let middle = (mesh.uvs[ends[0] as usize] + mesh.uvs[ends[1] as usize]) * 0.5;
+                let point = self.points.len() as u32;
+                self.points.push(surface.eval(middle.x, middle.y));
+                middles.entry(t).or_default()[s] = Some(point);
+                middles.entry(other).or_default()[side] = Some(point);
+            }
+        }
+        middles
     }
 
     /// What the point at the sample `k` of the lane samples: the start vertex of the edge at the first sample and the
@@ -345,5 +445,29 @@ impl Joining<'_, '_> {
         let point = (self.points.len() - 1) as u32;
         self.sampled.insert(what, point);
         point
+    }
+}
+
+/// The chord between two points of the boundary of faces, whichever way it runs.
+fn chord(a: Sampled, b: Sampled) -> Chord {
+    if a <= b { (a, b) } else { (b, a) }
+}
+
+/// The triangle cut at the points on its sides, `on_sides[s]` on the side from corner `s` to the next: along the lines
+/// between them, so that every piece runs around as the triangle does and has its corners at three different points not
+/// all on one side.
+pub(crate) fn cut_at(triangle: [u32; 3], on_sides: [Option<u32>; 3]) -> Vec<[u32; 3]> {
+    // Turned so that the sides without a point come last.
+    let turn = match on_sides {
+        [Some(_), _, None] | [Some(_), Some(_), Some(_)] | [None, None, None] => 0,
+        [None, Some(_), _] => 1,
+        [_, None, Some(_)] => 2,
+    };
+    let [a, b, c] = [0, 1, 2].map(|k| triangle[(turn + k) % 3]);
+    match [0, 1, 2].map(|k| on_sides[(turn + k) % 3]) {
+        [Some(ab), Some(bc), Some(ca)] => vec![[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]],
+        [Some(ab), Some(bc), None] => vec![[ab, b, bc], [a, ab, bc], [a, bc, c]],
+        [Some(ab), None, None] => vec![[a, ab, c], [ab, b, c]],
+        _ => vec![[a, b, c]],
     }
 }

@@ -204,6 +204,20 @@ export function selectedFeature(
 }
 
 /**
+ * The selected features, in the order of the feature list, if nothing but features is selected; else none.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(features · selected names).
+ */
+export function selectedFeatures(state: Pick<AppState, 'part' | 'selection'>): readonly Revived<FeatureView>[] {
+  const features = (state.part?.features ?? []).filter((feature) => state.selection.includes(feature.name));
+  return features.length === state.selection.length ? features : [];
+}
+
+/**
  * The feature `name` of the part, followed back through Transform Sketches whose result lies where their source lies
  * to the feature that decides where it lies: a sketch feature, or a copy placed on its own. None if the part has no
  * feature on the way.

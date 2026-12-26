@@ -103,6 +103,9 @@ class Environment implements UiEnvironment {
   onMotionChange(): () => void {
     return () => undefined;
   }
+  onPixelRatioChange(): () => void {
+    return () => undefined;
+  }
 }
 
 /** A started application with its parts in `library` on a kernel that answers as `kernel`, and the context of its commands. */

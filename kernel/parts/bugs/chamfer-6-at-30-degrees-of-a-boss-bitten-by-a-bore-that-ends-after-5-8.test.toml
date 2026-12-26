@@ -1,0 +1,18 @@
+description = "A boss of radius 4, 5 high, into which a bore of radius 6 beside it bites, its axis 8 away. One of the two upright Edges between them, chamfered 6 on the wall of the bore at 30 degrees. That wall ends after 5.81 at the other Edge, and the contact point lies on its continuation behind it: the chamfer takes the whole wall, and the shape exists. Its strip is not closed yet. Not too big."
+# The Body is that before the chamfer. The chamfer would take 51.965, the area of the boss on the side of the Edge of the chord
+# times 5; one of 5.8 is built and takes 48.8927 of 48.8925 by hand.
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.Unclosed"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 19
+vertices = 12
+genus = 1
+volume = 3246.0448982666035
+area = 2065.776002462818
+centroid = [-4.115279590920815, -0.00000000000000004147994589670309, -2.1741702863911043]

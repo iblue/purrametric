@@ -16,7 +16,7 @@ export const DEFAULT_PLANE_CHOICE: Choice = { type: 'base', plane: 'Top' };
 
 /**
  * The choice a picked object stands for: a base plane, or a face or a construction plane by its name; none for any
- * other object. Whether a face is planar is the kernel's decision when the feature regenerates (see `canStandOn`).
+ * other object. Whether a face is planar is another question (see `isRoundFace`).
  *
  * # Preconditions
  * None.
@@ -29,6 +29,13 @@ export function pickedChoice(on: PickedObject): Choice | null {
     return null;
   }
   return on.kind === 'face' || on.kind === 'plane' ? { type: 'on', reference: on.name } : null;
+}
+
+/**
+ * Whether a picked object is a face the kernel reports as not planar, on which nothing that takes a plane can stand.
+ */
+export function isRoundFace(hit: PickedObject, state: AppState): boolean {
+  return hit.kind === 'face' && inputView(state).faces.get(hit.name)?.planar === false;
 }
 
 /**
@@ -64,8 +71,8 @@ export function canStandOn(state: AppState, on: PickedObject): boolean {
 }
 
 /**
- * The choice of the selection: the one selected object if it is a face or a construction plane of the main view; none
- * otherwise.
+ * The choice of the selection: the one selected object if it is a planar face or a construction plane of the main view;
+ * none otherwise.
  *
  * # Cost
  * O(planes).
@@ -76,13 +83,13 @@ function selectedChoice(state: AppState): Choice | null {
     return null;
   }
   const main = inputView(state);
-  const known = main.faces.has(name) || main.planes.some((plane) => plane.name === name);
+  const known = main.faces.get(name)?.planar === true || main.planes.some((plane) => plane.name === name);
   return known ? { type: 'on', reference: name } : null;
 }
 
 /**
  * The plane the user points at: `on` if it is a base plane, a face or a construction plane (e.g. what a context menu
- * was opened on), else the one selected face or construction plane; none otherwise.
+ * was opened on), else the one selected planar face or construction plane; none otherwise.
  *
  * # Preconditions
  * None.
@@ -104,8 +111,8 @@ export function startingChoice(state: AppState, on: PickedObject | null): Choice
 
 /**
  * The selection field of a choice of a plane, on parameters of type `S` that hold it where `get` and `set` say. It
- * holds exactly one item: removing it falls back to the default plane. Its hint is that of `texts`, by default the
- * general one of a plane to pick.
+ * takes no face that is not planar and holds exactly one item: removing it falls back to the default plane. Its hint is
+ * that of `texts`, by default the general one of a plane to pick.
  *
  * # Preconditions
  * None.
@@ -126,8 +133,8 @@ export function planeChoiceField<S>(
         ? [{ kind: 'basePlane', plane: choice.plane }]
         : [{ kind: 'name', name: choice.reference }];
     },
-    pick(spec, hit) {
-      const choice = pickedChoice(hit);
+    pick(spec, hit, state) {
+      const choice = isRoundFace(hit, state) ? null : pickedChoice(hit);
       return choice === null ? null : set(spec, choice);
     },
     remove: (spec) => set(spec, DEFAULT_PLANE_CHOICE),
@@ -149,7 +156,7 @@ export function samePlane(a: Choice | null, b: Choice): boolean {
 /**
  * The selection field of an optional choice of a plane, on parameters of type `S` that hold it where `get` and `set`
  * say: no plane, a base plane, or a planar Face or a construction plane. A pick replaces the plane, or clears it if it
- * is the same; removing the item clears it.
+ * is the same (a face that is not planar does not fit); removing the item clears it.
  *
  * # Preconditions
  * None.
@@ -171,8 +178,8 @@ export function optionalPlaneChoiceField<S>(
         ? [{ kind: 'basePlane', plane: choice.plane }]
         : [{ kind: 'name', name: choice.reference }];
     },
-    pick(spec, hit) {
-      const choice = pickedChoice(hit);
+    pick(spec, hit, state) {
+      const choice = isRoundFace(hit, state) ? null : pickedChoice(hit);
       if (choice === null) {
         return null;
       }

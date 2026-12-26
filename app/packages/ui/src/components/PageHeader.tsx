@@ -46,7 +46,9 @@ export function PageHeader({ icon, title, ok, cancel }: PageHeaderProps) {
         <span className="pm-head-icon">
           <Icon name={icon} />
         </span>
-        <span className="pm-title">{title}</span>
+        <span className="pm-title" title={title}>
+          {title}
+        </span>
       </div>
       <div className="pm-actions">
         <button className="pm-ok" title={ok.label} aria-label={ok.label} disabled={!ok.enabled} onClick={ok.run}>

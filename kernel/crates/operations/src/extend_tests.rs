@@ -27,7 +27,7 @@ fn name(token: Token, n: u32) -> Name {
 }
 
 /// The arc about `centre` of radius `r` from the angle `from` to `to`, counterclockwise seen from +z.
-fn arc(centre: (f64, f64), r: f64, from: f64, to: f64, n: u32) -> ProfileSegment {
+pub(crate) fn arc(centre: (f64, f64), r: f64, from: f64, to: f64, n: u32) -> ProfileSegment {
     let frame = Frame::new(Vec3::new(centre.0, centre.1, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
     ProfileSegment {
         curve: Curve::Circle(Circle::new(frame, r)),

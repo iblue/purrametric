@@ -65,7 +65,8 @@ function baseText(base: Revived<BaseGeometryView>, t: Translate): string {
 /**
  * The text of a reference of a mate: a base object of the assembly by its own text, one of a component with the
  * component's, a face, an edge or a vertex as that of its component (by the meshes of the component's definition; an
- * object of a definition without them as an object of the component), a component as a whole as the component.
+ * object of a definition without them as an object of the component), a component as a whole as the component, and one
+ * of a component that is no longer there as deleted.
  *
  * # Preconditions
  * None.
@@ -84,7 +85,10 @@ export function mateReferenceText(
   const { view } = assembly;
   const path = reference.type === 'base' ? reference.path : reference.source.path;
   const occurrence = occurrenceAt(view, path);
-  const component = occurrence === null ? '' : occurrenceText(view, occurrence, t);
+  if (occurrence === null) {
+    return t('asm.onDeleted');
+  }
+  const component = occurrenceText(view, occurrence, t);
   if (reference.type === 'base') {
     return t('mate.baseOf', { base: baseText(reference.base, t), component });
   }
@@ -92,7 +96,7 @@ export function mateReferenceText(
   if (object === null) {
     return component;
   }
-  const meshes = occurrence === null ? undefined : assembly.meshes.get(occurrence.definition);
+  const meshes = assembly.meshes.get(occurrence.definition);
   switch (meshes === undefined ? null : meshObjectKind(meshes, object)) {
     case 'face':
       return t('asm.onFace', { component });

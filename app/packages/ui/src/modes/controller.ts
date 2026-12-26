@@ -1,7 +1,7 @@
 // The controller of a mode: pointer and key events of the 3D view go to the controller of the active mode, which
 // decides what they mean (selecting in the model, picking into a page's field, drawing in a sketch).
 import type { App } from '@purrametric/store';
-import type { OverlayContext, PickHit, PickKind, ScreenPoint, Viewer } from '@purrametric/viewer/api';
+import type { OverlayContext, PickHit, PickKind, ScreenPoint, Vec3, Viewer } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { UiEnvironment } from '../commands/command';
@@ -48,6 +48,11 @@ export interface ModeController {
   keyDown(input: KeyInput): boolean;
   /** Draws the mode's overlay, or nothing. */
   paint(overlay: OverlayContext): void;
+  /**
+   * The points up to which the overlay draws something of the document, in world coordinates, which a fit of the camera
+   * shows with the model (see `Viewer.addOverlay`); left out by a mode whose overlay draws only marks.
+   */
+  reach?(): readonly Vec3[];
   /** Releases subscriptions. */
   dispose(): void;
 }

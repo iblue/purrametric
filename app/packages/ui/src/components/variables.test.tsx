@@ -134,6 +134,30 @@ describe('a number field', () => {
     });
   });
 
+  it('keeps an expression the kernel refuses as it was typed when the field is left', async () => {
+    const error = { code: 'Expression.UnknownName', objects: [], numbers: [0, 3], position: null };
+    renderShell({ answer: scripted({ abc: { result: { type: 'error', error }, namesVariable: false } }) });
+    const field = await lengthField();
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: 'abc' } });
+    await waitFor(() => expect(field.classList).toContain('invalid'));
+    fireEvent.blur(field);
+    expect(field.value).toBe('abc');
+    expect(field.classList).toContain('invalid');
+    // No mark of a number that follows an expression: this one has none to follow.
+    expect(screen.queryByText(t('field.drivenMark'))).toBeNull();
+  });
+
+  it('shows a number as the field reads it, without separators between thousands', async () => {
+    renderShell({ answer: scripted({ '=w*2': length(1234.5, true) }) });
+    const field = await lengthField();
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: '=w*2' } });
+    await waitFor(() => expect(field.classList).not.toContain('pending'));
+    fireEvent.blur(field);
+    expect(field.value).toBe('1234,5');
+  });
+
   it('marks the place of an error under the text and leaves the caret where the user types', async () => {
     // The kernel reads the text without its trailing space, so an operand missing at the end lies on that space.
     const error = { code: 'Expression.Syntax', objects: [], numbers: [4], position: null };

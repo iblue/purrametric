@@ -21,7 +21,7 @@ export type NoticeMessage =
   | { readonly kind: 'unreachable' }
   /** A request could not be answered (no kernel, or a broken reply). */
   | { readonly kind: 'unavailable' }
-  /** The part was opened, from a file or from the library. */
+  /** A part or an assembly was opened, from a file or from the library. */
   | { readonly kind: 'opened' }
   /**
    * The translation of a file of the earlier application ended at one of the features of the file, or of a part
@@ -34,6 +34,8 @@ export type NoticeMessage =
   | { readonly kind: 'stlWritten'; readonly file: string; readonly triangles: number; readonly deviation: number }
   /** The library of parts could not be read or written, e.g. because the browser's storage is full or disabled. */
   | { readonly kind: 'libraryFailed'; readonly operation: 'read' | 'write' }
+  /** What was to be opened is neither a part nor an assembly, or not in a form the kernel reads. */
+  | { readonly kind: 'notOpened' }
   /** The file the user chose could not be read. */
   | { readonly kind: 'fileUnreadable' }
   /** The file `file` could not be written where the user chose to save it. */

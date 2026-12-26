@@ -209,6 +209,20 @@ function toggle(item: HTMLElement): void {
   fireEvent.click(chevron);
 }
 
+describe('row of a feature', () => {
+  it('has its name as the tooltip, so that a name cut off can be read, or why it failed', async () => {
+    const { tree } = await treeFixture();
+    const rows = Array.from(tree.querySelectorAll<HTMLElement>('[data-feature-index] .tree-row'));
+    const failed = rows.filter((row) => row.classList.contains('has-error'));
+    expect([rows.length, failed.length]).toEqual([3, 1]);
+    for (const row of rows) {
+      const name = row.querySelector('.tree-name')?.textContent;
+      expect(row.title === name).toBe(!failed.includes(row));
+      expect(row.title).not.toBe('');
+    }
+  });
+});
+
 describe('consumed features', () => {
   it('nests each consumed feature inside its consumer, in the order of the features', () => {
     expect(featureTree([])).toEqual([]);

@@ -14,7 +14,14 @@ import {
   shownAnswer,
   visibleViews,
 } from '@purrametric/store';
-import { type EmphasisSet, type PickKind, type ScreenPoint, staysClick, type Viewer } from '@purrametric/viewer/api';
+import {
+  type CameraState,
+  type EmphasisSet,
+  type PickKind,
+  type ScreenPoint,
+  staysClick,
+  type Viewer,
+} from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -28,7 +35,7 @@ import {
 import { shallow } from 'zustand/vanilla/shallow';
 
 import { runShortcut } from '../commands/current-context';
-import { currentCommandContext, ENTER_KEY, SEPARATOR, SPACE_KEY } from '../commands/command';
+import { ctrl, currentCommandContext, ENTER_KEY, matches, SEPARATOR, SPACE_KEY } from '../commands/command';
 import {
   CURVE_MENU,
   DISPLAY_STYLE_COMMANDS,
@@ -60,6 +67,7 @@ import { ConnectionBanner } from './ConnectionBanner';
 import { DebugHoverCard } from './DebugHoverCard';
 import { useShownDebugValues } from './debug-values';
 import { DimensionEditor } from './DimensionEditor';
+import { modalOpen } from './ModalDialog';
 import { RequestLog } from './RequestLog';
 import { StrainLegend } from './StrainLegend';
 import { Toasts } from './Toasts';
@@ -98,9 +106,14 @@ function pointerInput(event: ReactPointerEvent | ReactMouseEvent): PointerInput 
   };
 }
 
-/** Creates the viewer with the model views of the moment; the UI's state holds it while it lives. */
+/**
+ * Creates the viewer with the model views of the moment; the UI's state holds it while it lives. When the browser took
+ * the graphics context away and gives it back, another viewer takes its place, which looks from where the first did.
+ */
 function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement | null): Viewer | null {
-  const { app, ui, createViewer } = useUiContext();
+  const { app, ui, createViewer, environment } = useUiContext();
+  /** Where the viewer looked from whose graphics context came back, for the one after it. */
+  const [lostCamera, setLostCamera] = useState<CameraState | null>(null);
   useEffect(() => {
     if (!createViewer || !model || !overlay) {
       return;
@@ -121,22 +134,26 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
     // The viewer measures its canvases only when told to; the layout decides their size.
     const observer = new ResizeObserver(() => created.resize());
     observer.observe(model);
-    // After a reload the view starts where it was; otherwise isometric.
-    const restored = ui.getState().restoring?.camera ?? null;
+    // The layout stays the same on a screen with another scale, the pixels it covers do not.
+    const stopPixelRatio = environment.onPixelRatioChange(() => created.resize());
+    const stopRestoring = created.onContextRestored(() => setLostCamera(created.camera()));
+    // After a reload the view starts where it was (see `useDocumentView`); otherwise isometric.
+    const restored = lostCamera ?? ui.getState().restoring?.camera ?? null;
     if (restored === null) {
       created.showStandardView('isometric');
     } else {
       created.setCamera(restored);
-      forgetCamera(ui);
     }
     ui.setState({ viewer: created });
     return () => {
       stopPixelSize();
+      stopPixelRatio();
+      stopRestoring();
       observer.disconnect();
       ui.setState({ viewer: null });
       created.dispose();
     };
-  }, [app, ui, createViewer, model, overlay]);
+  }, [app, ui, createViewer, environment, model, overlay, lostCamera]);
   return useUi((state) => state.viewer);
 }
 
@@ -367,6 +384,30 @@ function useAssemblyDrawing(viewer: Viewer | null) {
 }
 
 /**
+ * Shows each document that takes the place of the one held (a new, an opened or, when the application starts, the kept
+ * one) isometrically and as a whole; after a reload the kept one stays where the camera saw it before.
+ *
+ * # Preconditions
+ * Called after what gives the viewer the document (`useViewerState`, `useAssemblyDrawing`), so that it is fitted to it.
+ */
+function useDocumentView(viewer: Viewer | null) {
+  const { app, ui } = useUiContext();
+  const number = useAppState((state) => state.documentNumber);
+  const seen = useRef(0);
+  useEffect(() => {
+    if (viewer === null || seen.current === number) {
+      return;
+    }
+    seen.current = number;
+    const restored = (ui.getState().restoring?.camera ?? null) !== null;
+    forgetCamera(ui);
+    if (!restored || app.store.getState().unopened !== null) {
+      viewer.showStandardView('isometric');
+    }
+  }, [viewer, number, app, ui]);
+}
+
+/**
  * Keeps the debug values in the view (the variables the debugger draws and the inspected object), and hides the model
  * while the Debug tab asks so.
  */
@@ -406,7 +447,10 @@ function useController(viewer: Viewer | null): RefObject<ModeController | null> 
         ? bugReportController(dependencies, bugReporter)
         : MODES[modeKind].createController(dependencies);
     controller.current = created;
-    const removeOverlay = viewer.addOverlay((overlay) => created.paint(overlay));
+    const removeOverlay = viewer.addOverlay(
+      (overlay) => created.paint(overlay),
+      () => created.reach?.() ?? [],
+    );
     // On the Debug tab the drawn debug values are pickable too, so that hovering one tells what it is.
     const kinds = (): readonly PickKind[] =>
       ui.getState().commandTab === 'debug' ? [...created.pickable(), 'debug'] : created.pickable();
@@ -477,20 +521,23 @@ function useWheel(viewport: HTMLElement | null, overlay: HTMLCanvasElement | nul
   }, [viewport, overlay, controllers]);
 }
 
+/** What the browser takes to select all text of the page, which the frame has none of: it does nothing by itself. */
+const SELECT_ALL = ctrl('a');
+
 /** Passes keys to the controller first, then to the shortcuts of the commands. */
 function useKeyboard(controllers: Controllers) {
   const { app, ui, environment, debugger: debug, partTests, bugReporter } = useUiContext();
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
-      // A dimension being typed and an open dialog about the part take the keys themselves.
-      const { dimension, partDialog } = ui.getState();
-      if (event.defaultPrevented || event.isComposing || typing(event.target) || dimension || partDialog) {
+      // A dimension being typed and an open modal dialog take the keys themselves.
+      const { dimension } = ui.getState();
+      if (event.defaultPrevented || event.isComposing || typing(event.target) || dimension || modalOpen()) {
         return;
       }
       // Space and Enter belong to a focused control, which they press; held down, Space must not show and hide the
-      // view selector in turn.
+      // view selector in turn, nor Enter apply the page it has just opened.
       if (
-        (event.key === SPACE_KEY && event.repeat) ||
+        ((event.key === SPACE_KEY || event.key === ENTER_KEY) && event.repeat) ||
         ((event.key === SPACE_KEY || event.key === ENTER_KEY) &&
           event.target instanceof Element &&
           event.target.closest('button, a[href], summary, [role="button"], dialog, [role="dialog"]') !== null)
@@ -499,7 +546,11 @@ function useKeyboard(controllers: Controllers) {
       }
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
       const handled = plain && (activeController(controllers)?.keyDown({ key: event.key }) ?? false);
-      if (handled || runShortcut(event, currentCommandContext(app, ui, environment, debug, partTests, bugReporter))) {
+      if (
+        handled ||
+        runShortcut(event, currentCommandContext(app, ui, environment, debug, partTests, bugReporter)) ||
+        matches(SELECT_ALL, event)
+      ) {
         event.preventDefault();
       }
     };
@@ -803,6 +854,7 @@ export function Viewport() {
   const controllers = useMemo(() => ({ mode: controller, selector }), [controller, selector]);
   useViewerState(viewer);
   useAssemblyDrawing(viewer);
+  useDocumentView(viewer);
   useEvaluateDisplay(viewer);
   useDebugDrawing(viewer);
   useKeyboard(controllers);
@@ -825,6 +877,8 @@ export function Viewport() {
         aria-label={t('viewport.label')}
         onPointerDown={(event) => {
           event.currentTarget.focus({ preventScroll: true });
+          // Until the button is released the pointer is the view's, wherever it goes: a drag ends where it is released.
+          event.currentTarget.setPointerCapture(event.pointerId);
           menu.down(event);
           activeController(controllers)?.pointerDown(pointerInput(event));
         }}
@@ -837,6 +891,7 @@ export function Viewport() {
           activeController(controllers)?.pointerUp(pointerInput(event));
           menu.up(event);
         }}
+        onPointerCancel={(event) => activeController(controllers)?.pointerUp(pointerInput(event))}
         onPointerLeave={() => {
           pointer.current = null;
           activeController(controllers)?.pointerLeave();

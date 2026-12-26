@@ -34,8 +34,7 @@ export const SPATIAL_SKETCH_FEATURE: FeatureModule<'spatialSketch'> = {
       label: 'token.SpatialSketch',
       tip: 'tip.spatialSketch',
       enabled: inModel,
-      run({ app, ui }) {
-        ui.setState({ sketchTool: 'select' });
+      run({ app }) {
         // Nothing to set: the feature is inserted at once, and the new sketch opens.
         app.actions.beginFeature({ type: 'spatialSketch' }, null, false);
         void app.actions.commitFeature();

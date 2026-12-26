@@ -61,7 +61,8 @@ pub enum RequestBody {
         /// The quality of the meshes of the views the reply changes; none for the kernel's default.
         quality: Option<MeshQualityView>,
     },
-    /// Write the session's part in the kernel's file format.
+    /// Write the session's part in the kernel's file format, with the open sketch or the open cage as it is now in
+    /// place of that of its feature; a drag in progress and a preview are left out.
     SavePart,
     /// Write solids of the part in the state the main view shows as a STEP file (AP214, in millimetres), for other
     /// systems. Changes nothing. The reply is [`ReplyBody::StepFile`].
@@ -203,7 +204,8 @@ pub enum RequestBody {
     UndoSketch,
     /// Go forward one step in the open sketch's history.
     RedoSketch,
-    /// Close the open sketch; its feature takes the edited sketch and the part regenerates.
+    /// Close the open sketch; its feature takes the edited sketch and the part regenerates. A sketch that is as it was
+    /// opened changes nothing.
     FinishSketch {
         /// The quality of the meshes of the views the reply changes; none for the kernel's default.
         quality: Option<MeshQualityView>,
@@ -280,7 +282,7 @@ pub enum RequestBody {
         what: SubdExport,
     },
     /// Close the open cage; its feature takes the edited cage (a preview is dropped) and the part regenerates as one
-    /// step of its history.
+    /// step of its history. A cage that is as it was opened changes nothing, unless its feature had none before.
     FinishSubd {
         /// The quality of the meshes of the views the reply changes; none for the kernel's default.
         quality: Option<MeshQualityView>,
@@ -648,6 +650,12 @@ pub enum FeatureEdit {
         /// Whether its sketch or plane is hidden afterwards.
         hidden: bool,
     },
+    /// Several changes as one, e.g. deleting every selected feature: each is applied to the list the one before left,
+    /// and the part regenerates once after the last. If one of them is refused, none is applied.
+    Several {
+        /// The changes, in order; at least one.
+        edits: Vec<FeatureEdit>,
+    },
     /// Set a look for the part, features or faces, or clear their looks. Nothing is regenerated: a look changes how
     /// faces show, not what they are.
     SetAppearance {
@@ -867,8 +875,8 @@ pub enum ReplyBody {
         /// The text of the OBJ file. The UI saves it as it is.
         content: String,
     },
-    /// The open cage was closed. After [`RequestBody::FinishSubd`], and after [`RequestBody::CancelSubd`] of a feature
-    /// that is removed with it, the part changed as well.
+    /// The open cage was closed. After [`RequestBody::FinishSubd`] of an edited cage, and after
+    /// [`RequestBody::CancelSubd`] of a feature that is removed with it, the part changed as well.
     SubdClosed {
         /// The part, if it changed.
         part: Option<PartView>,
@@ -997,7 +1005,7 @@ pub enum ReplyBody {
         /// Per row its expression after the renames.
         expressions: Vec<String>,
     },
-    /// The open sketch was closed. After [`RequestBody::FinishSketch`] the part changed as well.
+    /// The open sketch was closed. After [`RequestBody::FinishSketch`] of an edited sketch the part changed as well.
     SketchClosed {
         /// The part, if it changed.
         part: Option<PartView>,

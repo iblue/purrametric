@@ -58,10 +58,16 @@ export function viewerOnFakes(
   fake: FakeGl;
   frames: () => void;
   /** The model canvas: its `clientWidth` and `clientHeight` may be changed before `Viewer.resize`. */
-  model: { clientWidth: number; clientHeight: number };
+  model: EventTarget & { clientWidth: number; clientHeight: number };
 } {
   const fake = fakeGl(options);
-  const model = { clientWidth: 1000, clientHeight: 1000, width: 1000, height: 1000, getContext: () => fake.gl };
+  const model = Object.assign(new EventTarget(), {
+    clientWidth: 1000,
+    clientHeight: 1000,
+    width: 1000,
+    height: 1000,
+    getContext: () => fake.gl,
+  });
   const overlay = {
     clientWidth: 1000,
     clientHeight: 1000,

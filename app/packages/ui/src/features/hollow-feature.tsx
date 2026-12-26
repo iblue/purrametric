@@ -2,7 +2,7 @@
 // opened; every solid one of them lies on is hollowed. A solid picked without such a face is hollowed closed, around a
 // cavity. Where the walls meet and where they end at an opening the kernel decides.
 import type { FeatureParameter, Revived } from '@purrametric/protocol';
-import type { AppState } from '@purrametric/store';
+import { type AppState, bodyOfFace, inputView } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox } from './fields';
@@ -14,6 +14,7 @@ import {
   ON_FEATURES_TAB,
   openPage,
   pickedSolid,
+  selectedBodies,
   selectedSolidFaces,
   type SpecOf,
 } from './feature-module';
@@ -58,14 +59,18 @@ function complete(spec: HollowSpec): boolean {
 }
 
 /**
- * The parameters of a new hollow feature: the selected faces of solids opened, walls of `DEFAULT_WALL` inside.
+ * The parameters of a new hollow feature: the selected faces of solids opened, the solids selected without a face of
+ * them hollowed closed, walls of `DEFAULT_WALL` inside.
  *
  * # Preconditions
  * None.
  */
 export function newHollow(state: AppState): HollowSpec {
   const faces = selectedSolidFaces(state);
-  return { type: 'hollow', faces, bodies: [], thickness: DEFAULT_WALL, side: DEFAULT_HOLLOW_SIDE };
+  const view = inputView(state);
+  const opened = new Set(faces.map((face) => bodyOfFace(view, face)));
+  const bodies = selectedBodies(state, true).filter((body) => !opened.has(body));
+  return { type: 'hollow', faces, bodies, thickness: DEFAULT_WALL, side: DEFAULT_HOLLOW_SIDE };
 }
 
 function HollowPage({ spec, failure, change }: FeaturePageProps<'hollow'>) {

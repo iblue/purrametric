@@ -103,6 +103,7 @@ The name of an instance depends only on its index, not on n or on skipped instan
 | `LengthNotPositive`, `AngleNotPositive` | s ≤ 0, Δ ≤ 0 or θ ≤ 0, also not a finite number |
 | `AngleAboveFullTurn` | θ > 2π (equal spacing) |
 | `InstanceCountZero` | n < 1 |
+| `TooManyInstances { count, limit }` | more than `MAX_INSTANCES` = 10,000 instances in all, the seed and the skipped ones included, by the numbers or by the spacing up to a reference |
 | `DirectionsParallel` | two directions of a linear pattern parallel |
 | `SkipSeed` | the seed is in Instances to Skip |
 | `GeometryVaried` | a Geometry pattern varies numbers of its seed features (section 9) |
@@ -185,7 +186,7 @@ Instead of Spacing and instances, a reference determines where the last instance
 - **Reference:** a vertex or point of a sketch (point q), a planar face or construction plane (plane through q with normal m).
 - **Length:** L = distance from the seed point p to the reference along d. Point: L = (q − p) · d. Plane: L = ((q − p) · m) / (d · m); d parallel to the plane (|d · m| · extent of a plane ≤ linear resolution) is `ReferenceParallel`. The last instance lies at L − o (Reverse offset: L + o); o ≥ 0, otherwise `DistanceNegative`.
 - **Seed point:** the center of the box of the seed (the same point as for markers and coinciding instances) or a selected vertex or point of a sketch (Selected reference). One rule for all kinds of seeds (bodies, features, planes) instead of three centroids.
-- **Spacing given:** n = ⌊(L − o) / s⌋ + 1, an instance exactly at L − o (within the linear resolution) counts; more instances than a counter holds: `TooManyInstances`. **Number given:** s = (L − o) / (n − 1).
+- **Spacing given:** n = ⌊(L − o) / s⌋ + 1, an instance exactly at L − o (within the linear resolution) counts; more than `MAX_INSTANCES`: `TooManyInstances`. **Number given:** s = (L − o) / (n − 1).
 - L − o ≤ linear resolution (reference behind or at the seed) is `ReferenceBehind`.
 
 UI: per direction the choice "spacing and number" / "up to reference"; the reference is awaited until it is selected (like an end Up to vertex for the extrude).

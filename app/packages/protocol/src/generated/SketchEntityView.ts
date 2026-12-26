@@ -47,4 +47,9 @@ instance: InstanceOfView | null,
 /**
  * How full a conic is ([`ConstraintSpec::Rho`]), whether a dimension holds it or not; absent for every other kind.
  */
-fullness?: number, };
+fullness?: number, 
+/**
+ * The characters of a text its font has no glyph for, each once, in the order in which they first appear: a box
+ * stands in the place of each. Absent for a text the font has all characters of and for every other kind.
+ */
+missingCharacters?: string, };

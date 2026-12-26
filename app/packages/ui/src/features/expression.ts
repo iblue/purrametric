@@ -6,6 +6,7 @@
 // wire value is in grams per cubic millimetre. Curvatures (1/mm), Gaussian curvatures (1/mm²), percentages, factors
 // and numbers of revolutions are plain numbers too; a percentage is sent as a share.
 import type { ErrorView, NumberKindView, Revived } from '@purrametric/protocol';
+import type { MessageKey } from '../i18n/i18n';
 
 /**
  * Whether a number is a length, an angle, a density, a curvature, a Gaussian curvature, a percentage, a factor or a
@@ -179,35 +180,69 @@ export function plainNumber(text: string): number | null {
   return PLAIN_NUMBER.test(text) ? Number(text.trim().replace(',', '.')) : null;
 }
 
+/** The ends of a range of values on the wire, and whether each end belongs to it; an end at infinity never does. */
+interface Bounds {
+  readonly low: number;
+  readonly lowIncluded: boolean;
+  readonly high: number;
+  readonly highIncluded: boolean;
+}
+
+/** The ends of every range (see `ValueRange`). */
+const BOUNDS: Readonly<Record<ValueRange, Bounds>> = {
+  positive: { low: 0, lowIncluded: false, high: Infinity, highIncluded: false },
+  nonNegative: { low: 0, lowIncluded: true, high: Infinity, highIncluded: false },
+  any: { low: -Infinity, lowIncluded: false, high: Infinity, highIncluded: false },
+  acute: { low: 0, lowIncluded: false, high: RIGHT_ANGLE, highIncluded: false },
+  belowHalfTurn: { low: 0, lowIncluded: false, high: HALF_TURN, highIncluded: false },
+  upToHalfTurn: { low: 0, lowIncluded: false, high: HALF_TURN, highIncluded: true },
+  belowFullTurn: { low: 0, lowIncluded: false, high: FULL_TURN, highIncluded: false },
+  share: { low: 0, lowIncluded: true, high: 1, highIncluded: true },
+  fraction: { low: 0, lowIncluded: false, high: 1, highIncluded: false },
+  shareBelowWhole: { low: 0, lowIncluded: true, high: 1, highIncluded: false },
+};
+
 /**
- * Whether a value on the wire lies in `range` (see `ValueRange`).
+ * Whether a value on the wire lies in `range` (see `ValueRange`). No range holds an infinite value or one that is no
+ * number, e.g. that of a text of more digits than a number holds.
  *
  * # Preconditions
  * None.
  */
 export function withinRange(range: ValueRange, value: number): boolean {
-  switch (range) {
-    case 'positive':
-      return value > 0;
-    case 'nonNegative':
-      return value >= 0;
-    case 'any':
-      return Number.isFinite(value);
-    case 'acute':
-      return value > 0 && value < RIGHT_ANGLE;
-    case 'belowHalfTurn':
-      return value > 0 && value < HALF_TURN;
-    case 'upToHalfTurn':
-      return value > 0 && value <= HALF_TURN;
-    case 'belowFullTurn':
-      return value > 0 && value < FULL_TURN;
-    case 'share':
-      return value >= 0 && value <= 1;
-    case 'fraction':
-      return value > 0 && value < 1;
-    case 'shareBelowWhole':
-      return value >= 0 && value < 1;
-  }
+  const { low, lowIncluded, high, highIncluded } = BOUNDS[range];
+  return (lowIncluded ? value >= low : value > low) && (highIncluded ? value <= high : value < high);
+}
+
+/** What a field says of an entry outside its range: the text and the ends it names, on the wire. */
+export interface RangeRefusal {
+  readonly key: MessageKey;
+  readonly low: number;
+  readonly high: number;
+}
+
+/**
+ * What a field of `range` says of an entry it does not take. The text names only ends that are finite.
+ *
+ * # Preconditions
+ * None.
+ */
+export function rangeRefusal(range: ValueRange): RangeRefusal {
+  const { low, lowIncluded, high, highIncluded } = BOUNDS[range];
+  const key = !Number.isFinite(low)
+    ? 'entry.number'
+    : !Number.isFinite(high)
+      ? lowIncluded
+        ? 'entry.from'
+        : 'entry.above'
+      : lowIncluded
+        ? highIncluded
+          ? 'entry.fromTo'
+          : 'entry.fromBelow'
+        : highIncluded
+          ? 'entry.aboveTo'
+          : 'entry.aboveBelow';
+  return { key, low, high };
 }
 
 /**

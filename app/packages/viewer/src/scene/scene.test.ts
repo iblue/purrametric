@@ -838,6 +838,14 @@ describe('Scene', () => {
     expect(scene.sceneBounds()?.max).toEqual([MIN_PLANE_HALF_SIZE, MIN_PLANE_HALF_SIZE, MIN_PLANE_HALF_SIZE]);
   });
 
+  it('fits what is drawn over the view with the model, and without one instead of the base planes', () => {
+    const scene = new Scene();
+    scene.setBasePlanes(BASE_PLANES);
+    expect(scene.fitPoints([[2000, 0, 0]])).toEqual([[2000, 0, 0]]);
+    scene.setModelViews(modelViews({ Main: composedView({ bodies: [box], faces }) }));
+    expect(scene.fitPoints([[2000, 0, 0]])).toEqual([...scene.fitPoints(), [2000, 0, 0]]);
+  });
+
   it('draws the construction planes of the active view after the base planes, and hides them with the model', () => {
     const scene = new Scene();
     scene.setBasePlanes(BASE_PLANES);

@@ -405,10 +405,16 @@ export class CageFeed {
     this.dimmed = false;
   }
 
-  /** Gives the viewer the cage as changes if only positions and tags changed, else whole; whether it was whole. */
+  /**
+   * Gives the viewer the cage as changes if only positions and tags changed, else whole; whether it was whole. An
+   * empty cage is none for the viewer, which takes no changes of it.
+   */
   private syncCage(next: HeldCage): boolean {
     const layout = this.layout;
-    const changes = this.cage === null || layout === null ? null : changesBetween(this.cage, next, layout);
+    const changes =
+      this.cage === null || layout === null || next.vertices.size === 0
+        ? null
+        : changesBetween(this.cage, next, layout);
     if (changes !== null) {
       this.viewer.updateCage(changes);
       this.cage = next;

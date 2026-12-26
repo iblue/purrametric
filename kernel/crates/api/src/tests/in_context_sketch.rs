@@ -488,7 +488,17 @@ fn a_link_is_broken_for_good_and_one_from_another_occurrence_only_from_there() {
     };
     let refused = context.ui.refused(hold.clone());
     assert_eq!(code(refused), "InContext.Elsewhere");
-    // Finished from there, the link stays.
+    // Closed from there untouched, the part stays as it is, with the link; no step of the history is made.
+    let closed = context.ui.send(RequestBody::FinishSketch { quality: None });
+    assert!(
+        matches!(closed, ReplyBody::SketchClosed { part: None, .. }),
+        "{closed:?}"
+    );
+    // Changed and finished from there, the link stays as well.
+    context.open();
+    context.edit(vec![SketchOp::AddPoint {
+        position: [50.0, 50.0, 0.0],
+    }]);
     context.finish();
     context.exit();
     let edited = context.edited.clone();

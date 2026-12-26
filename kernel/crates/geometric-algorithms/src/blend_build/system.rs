@@ -930,10 +930,26 @@ impl Build<'_> {
         }
     }
 
-    /// The ways of the moving points ([`Self::moving_points`]) over the step from `from` to `to` ([`way_of`]).
+    /// The ways of the moving points ([`Self::moving_points`]) over the step from `from` to `to` ([`way_of`]), the way
+    /// each is moved at least as long as that of the ball.
+    ///
+    /// A contact point of a chord measured from its edge stands still where the edge is curved with a radius as large
+    /// as its distance from there, and runs back beyond. Its rate vanishes there, and no step is so short that the rate
+    /// does not change by a large part of itself. It is the edge, whose point stands for the ball of such a chord, that
+    /// goes on: a change of the rate that is small against its way tells no turn.
     fn ways(&self, from: &SectionSolution, to: &SectionSolution) -> [[f64; 3]; 2] {
         let (before, after) = (self.moving_points(from), self.moving_points(to));
-        [0, 1].map(|k| way_of(before[k], after[k], to.u - from.u))
+        let du = to.u - from.u;
+        let along = (from.ball_rate * du).length();
+        [0, 1].map(|k| {
+            let [moved, corrected, turned] = way_of(before[k], after[k], du);
+            let moved = larger_exact(
+                moved,
+                along,
+                "the ways of two points over one step, the larger of which measures it; a tie is either",
+            );
+            [moved, corrected, turned]
+        })
     }
 
     /// Whether `to` is the cross section the march from `from` leads to: over the step the rate of the ball changed by

@@ -30,7 +30,7 @@ import {
   withinRange,
 } from '../features/expression';
 import { errorMessage } from '../i18n/errors';
-import { formatNumber, messageText } from '../i18n/i18n';
+import { formatEntry, formatRoundedEntry, messageText } from '../i18n/i18n';
 import { Icon } from '../icons';
 import { type DimensionDraft, dimensionExpressionOps, dimensionOps, isSigned } from '../modes/sketch/dimensions';
 import { editInTurn } from '../modes/sketch/edit-in-turn';
@@ -58,9 +58,9 @@ function isExisting(draft: DimensionDraft): boolean {
 
 /**
  * The batch of a plain value of `draft` whose text `text` is the one the editor opened with: the value is shown rounded
- * (see `formatNumber`). A new value becomes what is shown, so that a dimension placed on what was drawn by hand gets a
- * round number, and the exact one only where the rounded one lies outside its range, as a fullness of 0.998 shown as 1.
- * One that exists stays exact. None for a value outside its range.
+ * (see `formatEntry`, `formatRoundedEntry`). A new value becomes what is shown, so that a dimension placed on what was
+ * drawn by hand gets a round number, and the exact one only where the rounded one lies outside its range, as a fullness
+ * of 0.998 shown as 1. One that exists stays exact. None for a value outside its range.
  */
 export function openedBatch(draft: DimensionDraft, text: string): readonly Op[] | null {
   const shown = isExisting(draft) ? null : dimensionBatch(draft, text, draft.value < 0);
@@ -140,7 +140,7 @@ export function useValueEntry(editing: DimensionEditing, previewed: boolean): Va
   const { draft } = editing;
   const [opened] = useState(() =>
     draft.expression === null
-      ? formatNumber(locale, displayValue(draft.unit, Math.abs(draft.value)))
+      ? (isExisting(draft) ? formatEntry : formatRoundedEntry)(locale, displayValue(draft.unit, Math.abs(draft.value)))
       : drivenText(draft.expression),
   );
   const [text, setText] = useState(opened);

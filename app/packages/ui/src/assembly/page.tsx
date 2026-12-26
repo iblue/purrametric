@@ -38,6 +38,7 @@ import { useEffect, useState } from 'react';
 import { DOCUMENT_TEXTS, nameOfFile, OPENED_FILE_EXTENSIONS } from '../commands/part-document';
 import { InterferenceList, regionMarks } from '../components/evaluate/InterferenceList';
 import { commandAction, PageHeader } from '../components/PageHeader';
+import { PageKeys } from '../components/PageKeys';
 import { useCommandContext } from '../components/use-commands';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { ArmRows, SecondArmRows } from '../features/circular-pattern-feature';
@@ -125,16 +126,13 @@ function OpenPage({ page, confirmation }: { readonly page: AssemblyPage; readonl
   const t = useTranslate();
   const context = useCommandContext();
   const head = pageHead(page, t);
+  const ok = commandAction(context, confirmation.ok);
+  const cancel = commandAction(context, confirmation.cancel);
   return (
-    <>
-      <PageHeader
-        icon={head.icon}
-        title={head.title}
-        ok={commandAction(context, confirmation.ok)}
-        cancel={commandAction(context, confirmation.cancel)}
-      />
+    <PageKeys enter={() => ok.enabled && ok.run()} escape={cancel.run}>
+      <PageHeader icon={head.icon} title={head.title} ok={ok} cancel={cancel} />
       <PageBody page={page} />
-    </>
+    </PageKeys>
   );
 }
 
@@ -916,7 +914,7 @@ function InterferencePage({ page }: { readonly page: AssemblyPage & { kind: 'int
           </button>
         </div>
       </Section>
-      <div aria-live="polite" aria-busy={check?.pending === true}>
+      <div className="pm-sec-body" aria-live="polite" aria-busy={check?.pending === true}>
         {check?.pending === true && <p className="evaluate-hint">{t('interf.pending')}</p>}
         {check !== null && !check.pending && answer === null && (
           <p className="evaluate-hint">{t('interf.unavailable')}</p>
@@ -1321,6 +1319,22 @@ function MatePage({ page }: { readonly page: AssemblyPage & { kind: 'mate' } }) 
           );
         })}
         <KindValues draft={draft} setDraft={setDraft} completed={completed} />
+        {(draft.alignment !== null || completed?.alignment != null) && (
+          <ChoiceField
+            label="mate.alignment"
+            value={draft.alignment ?? AUTO}
+            options={ALIGNMENT_OPTIONS}
+            change={(value) => setDraft({ ...draft, alignment: value === AUTO ? null : value })}
+          />
+        )}
+        {(draft.side !== null || completed?.side != null) && (
+          <ChoiceField
+            label="mate.side"
+            value={draft.side ?? AUTO}
+            options={sides}
+            change={(value) => setDraft({ ...draft, side: value === AUTO ? null : value })}
+          />
+        )}
       </Section>
       {measure !== null && (
         <Section title={draft.kind.type === 'angle' ? 'mate.angle' : 'mate.distance'} icon="dimension">
@@ -1355,22 +1369,6 @@ function MatePage({ page }: { readonly page: AssemblyPage & { kind: 'mate' } }) 
             </>
           )}
         </Section>
-      )}
-      {(draft.alignment !== null || completed?.alignment != null) && (
-        <ChoiceField
-          label="mate.alignment"
-          value={draft.alignment ?? AUTO}
-          options={ALIGNMENT_OPTIONS}
-          change={(value) => setDraft({ ...draft, alignment: value === AUTO ? null : value })}
-        />
-      )}
-      {(draft.side !== null || completed?.side != null) && (
-        <ChoiceField
-          label="mate.side"
-          value={draft.side ?? AUTO}
-          options={sides}
-          change={(value) => setDraft({ ...draft, side: value === AUTO ? null : value })}
-        />
       )}
     </>
   );

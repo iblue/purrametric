@@ -12,7 +12,16 @@ import type {
   ThinWallSpec,
   ToolOperation,
 } from '@purrametric/protocol';
-import { inputView, type AppState, bodyNames, type PreviewMode, sketchOfRegion, viewObjects } from '@purrametric/store';
+import {
+  type AppState,
+  bodyNames,
+  inputView,
+  type PreviewMode,
+  sketchCurves,
+  sketchOfRegion,
+  sketchProfile,
+  viewObjects,
+} from '@purrametric/store';
 
 import { useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
@@ -317,7 +326,8 @@ export interface ProfileOptions {
 /**
  * What a new feature that builds `kind` takes of the selection as its profile, in the order selected: what a profile
  * of the kind takes (see `profileTakes`; for sheets the curves of the kinds in `options.curves`, by default the curves of
- * sketches) that no other field of the feature takes (`taken`, e.g. the axis of a revolution or the path of a sweep).
+ * sketches) that no other field of the feature takes (`taken`, e.g. the axis of a revolution or the path of a sweep). A
+ * selected sketch stands for its profile as a whole, or, if it encloses no region, for its curves.
  *
  * # Preconditions
  * None.
@@ -329,7 +339,13 @@ export function selectedProfile(
   options: ProfileOptions = {},
 ): readonly NameId[] {
   const takes = profileTakes(state, kind, options);
-  return state.selection.filter((name) => takes(name) && !taken.includes(name));
+  const view = inputView(state);
+  const selected = state.selection.flatMap((name) => {
+    const regions = sketchProfile(view, name);
+    const parts = regions.length > 0 ? regions : sketchCurves(view, name);
+    return parts.length > 0 ? parts : [name];
+  });
+  return [...new Set(selected)].filter((name) => takes(name) && !taken.includes(name));
 }
 
 /** Whether the scope of the operation is set where it needs one. */

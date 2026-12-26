@@ -144,8 +144,8 @@ pub trait GeometricAlgorithmsBlended {
     /// is checked at the knots of its fit ([`BlendSurface::band_folds`]); a cylinder never folds; a torus or a sphere
     /// folds along its whole length where the band crosses the axis, R + r · cos w < 0 over its arc (R the radius of
     /// the path of the centre, w the place on the circle of the torus), and touches it in a pole where that is 0 within
-    /// the linear resolution, no fold. A folded chord never folds: its contact points lie on one side of the axis, and
-    /// a line between them stays there.
+    /// half the linear resolution, no fold; so does the cone of a chord with a contact point beyond the axis
+    /// ([`Blended::apex`]).
     ///
     /// A curvature strip must already have passed the inverse check
     /// over its complete represented domain.
@@ -153,6 +153,19 @@ pub trait GeometricAlgorithmsBlended {
     /// # Cost
     /// A blend surface: an exact cross section and the first derivatives of its fit per knot. Folded: O(1).
     fn band_folds(&self, from: f64, to: f64) -> Option<f64>;
+
+    /// Whether the contact point with the support on `side` goes forward nowhere from `from` to `to`: a blend surface as
+    /// [`BlendSurface::contact_runs_back_throughout`] says; one about an axis where the point lies beyond the axis
+    /// ([`Blended::apex`]).
+    ///
+    /// What says that a fold leaves nothing of the contact curve on a face that this curve would have to bound alone.
+    ///
+    /// # Preconditions
+    /// `from` < `to`.
+    ///
+    /// # Cost
+    /// That of [`BlendSurface::contact_runs_back_throughout`]. Folded: O(1).
+    fn contact_runs_back_throughout(&self, side: SupportSide, from: f64, to: f64) -> bool;
 
     /// Returns the rolling centre and both contact points in world coordinates
     /// at one station, ordered left then right. All three share one cross section.
@@ -464,6 +477,13 @@ impl GeometricAlgorithmsBlended for Blended {
         // The inverse of a fitted curvature strip has already been
         // certified over the complete net including its extensions.
         self.symmetry.and_then(|_| self.folded_band_folds(from))
+    }
+
+    fn contact_runs_back_throughout(&self, side: SupportSide, from: f64, to: f64) -> bool {
+        match &self.surface {
+            Surface::Blend(b) => b.contact_runs_back_throughout(side, from, to),
+            _ => self.apex().is_some_and(|apex| apex.side == side),
+        }
     }
 
     fn ball_and_contacts(&self, u: f64) -> Result<(Vec3, [Vec3; 2]), BlendSurfaceError> {

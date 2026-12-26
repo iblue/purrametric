@@ -40,6 +40,7 @@ use pm_trace::{Counter, Span, Trace, TraceItem};
 mod assembly;
 mod evaluate;
 mod extrude_curves;
+mod held_references;
 mod import_codes;
 mod in_context_sketch;
 mod shared_stretches;
@@ -805,6 +806,46 @@ fn a_removed_feature_leaves_the_part_and_its_body_the_view_and_undo_brings_both_
 }
 
 #[test]
+fn several_changes_are_one_step_and_refused_as_a_whole() {
+    let mut ui = Ui::new();
+    let (_, extrude, _) = block(&mut ui, 10.0);
+    let (before, _) = part(ui.send(RequestBody::EndPreview));
+    let sketch = before.features[0].name;
+    let several = |edits: Vec<FeatureEdit>| RequestBody::Edit {
+        edit: FeatureEdit::Several { edits },
+        quality: None,
+    };
+    let suppress = |feature: NameId| FeatureEdit::Suppress {
+        feature,
+        suppressed: true,
+    };
+    // The sketch cannot move behind the extrusion: the extrusion is not suppressed either.
+    let refused = ui.refused(several(vec![
+        suppress(extrude),
+        FeatureEdit::Move { feature: sketch, to: 1 },
+    ]));
+    assert!(
+        matches!(refused, RequestError::Refused { ref error } if error.code == "Reorder.DependsOn"),
+        "{refused:?}"
+    );
+    assert!(matches!(
+        ui.refused(several(Vec::new())),
+        RequestError::BadRequest { .. }
+    ));
+    let (same, _) = part(ui.send(RequestBody::EndPreview));
+    assert_eq!(same, before);
+    // The sketch goes before the extrusion that needs it: the part is only regenerated without both.
+    let (left, views) = part(ui.send(several(vec![
+        FeatureEdit::Remove { feature: sketch },
+        FeatureEdit::Remove { feature: extrude },
+    ])));
+    assert!(left.features.is_empty() && views[0].bodies.is_empty());
+    let (back, views) = part(ui.send(RequestBody::Undo { quality: None }));
+    assert_eq!(back.features, before.features);
+    assert_eq!(views[0].bodies.len(), 1);
+}
+
+#[test]
 fn an_unchanged_view_sends_no_mesh_again() {
     let mut ui = Ui::new();
     let (_, extrude, _) = block(&mut ui, 10.0);
@@ -894,6 +935,11 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
         feature: sketch_feature,
         quality: None,
     }));
+    ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [30.0, 0.0, 0.0],
+        }],
+    });
     let (finished, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
     assert!(finished.features[0].hidden, "an edited sketch stays hidden");
     assert!(views[0].sketches.is_empty());
@@ -2814,13 +2860,10 @@ fn assert_middles_of_sides(middles: &[[f64; 3]]) {
 #[test]
 fn edges_and_curves_of_sketches_carry_their_middle() {
     let mut ui = Ui::new();
-    let (region, drawn) = rectangle_on_top(&mut ui);
-    // Opened and finished again, for the views of the finished sketch.
-    ui.send(RequestBody::OpenSketch {
-        feature: drawn.feature,
-        quality: None,
-    });
-    let (_, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let (region, _) = rectangle_on_top(&mut ui);
+    // Undone and redone, for the views of the finished sketch.
+    part(ui.send(RequestBody::Undo { quality: None }));
+    let (_, views) = part(ui.send(RequestBody::Redo { quality: None }));
     let curves = &views[0].sketches[0].curves;
     assert_eq!(curves.len(), 4);
     let middles: Vec<[f64; 3]> = curves.iter().map(|c| c.middle.expect("a line has a curve")).collect();
@@ -13156,6 +13199,30 @@ fn the_solids_of_the_part_are_exported_as_an_stl_file_in_the_envelope() {
 }
 
 #[test]
+fn a_solid_is_exported_closed_where_the_coarse_meshes_of_two_faces_cut_across_the_same_corner() {
+    // The rounds of the lid meet over the corners of the block in arcs of ellipses, which the coarse accuracy samples
+    // at three points: the mesh of the round on either side has the triangle between them.
+    let mut ui = Ui::new();
+    let (_, views) = rounded_block(&mut ui);
+    let solid = NamedBody {
+        body: views[0].bodies[0].name,
+        name: "Rounded".to_string(),
+    };
+    let deviation = 1.0;
+    let coarse = StlDeviationView::Absolute { mm: deviation };
+    for angle in [0.3, 1.0, 3.0] {
+        let (reply, header, envelope) =
+            ui.send_raw(export_stl(vec![solid.clone()], coarse, angle, StlFormatView::Binary));
+        assert!(matches!(reply.result, ReplyResult::Ok { .. }), "{:?}", reply.result);
+        let bytes = u8s(&envelope, &header["result"]["body"]["content"]);
+        let read = pm_exchange::read_stl(bytes).expect("the file reads back");
+        assert!(read[0].mesh.unpaired_sides().is_empty(), "at the angle {angle}");
+        // Within the deviation all over the block of 20 × 10 × 10, whose box has an area of 1000.
+        assert!((read[0].mesh.volume() - 2000.0).abs() < 1000.0 * deviation);
+    }
+}
+
+#[test]
 fn a_transform_moves_or_copies_bodies_reports_its_failures_as_codes_and_survives_the_file() {
     // The block 20 × 10 × 10 with its centre at (10, 5, 5).
     let mut ui = Ui::new();
@@ -13826,6 +13893,19 @@ fn a_text_arrives_over_the_wire_bounds_regions_changes_and_survives_the_part_fil
         }],
     }));
     assert_eq!(texts(&changed), vec![("A\nA".to_string(), "Sample.ttf".to_string(), 2)]);
+    // The view tells the characters the font lacks, as it draws a box for each.
+    let missing = |view: &SketchView| view.entities.iter().find_map(|e| e.missing_characters.clone());
+    assert_eq!(missing(&changed), None);
+    let (typed, _) = sketch(ui.send(RequestBody::PreviewSketch {
+        ops: vec![SketchOp::SetText {
+            entity: SketchRef::Name { name: text },
+            text: "本A本".to_string(),
+            font: "Sample.ttf".to_string(),
+        }],
+    }));
+    assert_eq!(missing(&typed), Some("本".to_string()));
+    assert_eq!(texts(&typed)[0].2, 3);
+    ui.send(RequestBody::EndSketchPreview);
     part(ui.send(RequestBody::FinishSketch { quality: None }));
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")

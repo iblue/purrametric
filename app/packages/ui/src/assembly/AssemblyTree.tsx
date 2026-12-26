@@ -10,6 +10,7 @@ import { type App, contentHash, definitionOf, rootComponent, samePath } from '@p
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { DOCUMENT_TEXTS } from '../commands/part-document';
+import { Tree } from '../components/Tree';
 import { TreeRow } from '../components/TreeRow';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { errorMessage } from '../i18n/errors';
@@ -242,10 +243,10 @@ export function AssemblyTree({ view }: { readonly view: Revived<AssemblyView> })
   const explodesOpen = open.has('explodes');
   const matesOpen = open.has('mates');
   return (
-    <div className="tree" role="tree" aria-label={t('left.assemblyTree')}>
+    <Tree label={t('left.assemblyTree')}>
       <TreeRow
         icon="assembly"
-        text={documentName ?? definitionOf(view, view.root)?.label ?? t(DOCUMENT_TEXTS.assembly.unnamed)}
+        text={documentName ?? t(DOCUMENT_TEXTS.assembly.unnamed)}
         depth={0}
         className="tree-root"
       />
@@ -342,6 +343,6 @@ export function AssemblyTree({ view }: { readonly view: Revived<AssemblyView> })
             </Fragment>
           );
         })}
-    </div>
+    </Tree>
   );
 }

@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 3,
     "name": "Fillet 1",
-    "error": "Operation.Blend.TooBig"
+    "error": "Operation.Blend.Unsupported.Fold"
   },
   "bodies": [
     {
@@ -69,14 +69,15 @@
       "feature": "Fillet 1",
       "counters": {
         "BlendSections": 877,
-        "CurveEvaluations": 18467,
+        "Classifications": 1,
+        "CurveEvaluations": 19101,
         "Fits": 1,
         "MatrixRounds": 814,
-        "NewtonSolves": 1711,
-        "NewtonSteps": 1996,
+        "NewtonSolves": 1723,
+        "NewtonSteps": 2008,
         "NotConverged": 4,
-        "Projections": 2,
-        "SurfaceEvaluations": 10706
+        "Projections": 7,
+        "SurfaceEvaluations": 11008
       }
     }
   ]

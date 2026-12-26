@@ -1,5 +1,6 @@
 // Files, pages and questions in a browser: a file input to open, a download to save, a new tab for a page, the
-// browser's confirmation dialog, the clipboard, its frames, and whether the user asked the system to reduce motion.
+// browser's confirmation dialog, the clipboard, its frames, whether the user asked the system to reduce motion, and the
+// pixels of the screen the page is on.
 import type { Motion } from '@purrametric/viewer/api';
 
 import type { UiEnvironment } from './commands/command';
@@ -16,6 +17,14 @@ const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 /** The motion a state of the reduced-motion query asks for. */
 function motionOf(reduced: boolean): Motion {
   return reduced ? 'reduced' : 'full';
+}
+
+/**
+ * The query that holds while the screen shows as many pixels per pixel of the page as now. It ends to hold when that
+ * changes; the change after needs a query of its own.
+ */
+function pixelRatioQuery(): MediaQueryList {
+  return window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
 }
 
 /** Lets the user choose a file with an extension; none if they cancelled. */
@@ -93,6 +102,17 @@ export function browserEnvironment(): UiEnvironment {
     onMotionChange(listener) {
       const query = window.matchMedia(REDUCED_MOTION_QUERY);
       const changed = (event: MediaQueryListEvent) => listener(motionOf(event.matches));
+      query.addEventListener('change', changed);
+      return () => query.removeEventListener('change', changed);
+    },
+    onPixelRatioChange(listener) {
+      let query = pixelRatioQuery();
+      const changed = () => {
+        query.removeEventListener('change', changed);
+        query = pixelRatioQuery();
+        query.addEventListener('change', changed);
+        listener();
+      };
       query.addEventListener('change', changed);
       return () => query.removeEventListener('change', changed);
     },

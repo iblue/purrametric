@@ -9,8 +9,9 @@
 // feature offers both, as its plane and as a feature. The rollback bar can be dragged between the features at the top;
 // dropped before one, it rolls back what that feature consumes too. Hovering a row emphasizes what it stands for in the
 // 3D view; hovering an object anywhere lights up the rows of the features that made it and of the body it belongs to.
+// The keys go through the rows (see `Tree`) and move the focused rollback bar from feature to feature.
 import type { BasePlane, FeatureView, NameId, Revived } from '@purrametric/protocol';
-import { hoveredRows } from '@purrametric/store';
+import { hoveredRows, selectedFeatures } from '@purrametric/store';
 import { Fragment, type PointerEvent, type ReactNode, useMemo, useRef, useState } from 'react';
 
 import { SEPARATOR } from '../commands/command';
@@ -21,6 +22,7 @@ import { pickIntoDraft } from '../features/pages';
 import { treeNote } from '../features/transform-sketch-feature';
 import { framePlaneOf } from '../modes/sketch/sketch-model';
 import { inTurn } from '../sketch-turn';
+import { Tree } from './Tree';
 import { TreeRow, type TreeTag } from './TreeRow';
 import { errorMessage, warningMessage } from '../i18n/errors';
 import { messageText } from '../i18n/i18n';
@@ -67,6 +69,35 @@ function firstIndex(node: TreeNode): number {
   return node.children.reduce((first, child) => Math.min(first, firstIndex(child)), node.index);
 }
 
+/**
+ * The positions the rollback marker goes to in the tree of `roots`, the features of a part of `count`: before each
+ * feature at the top, where it rolls back what that feature consumes too, as far as the features at the top above it
+ * stay computed; and at the end.
+ *
+ * # Preconditions
+ * `roots` are the nodes of `featureTree` of those features.
+ */
+export function rollbackStops(roots: readonly TreeNode[], count: number): readonly number[] {
+  return [...roots.map((node, slot) => Math.max(firstIndex(node), (roots[slot - 1]?.index ?? -1) + 1)), count];
+}
+
+/**
+ * The stop of `stops` the key `key` moves the rollback marker to from `position`: the next one up or down, the first or
+ * the last; none for another key and where the marker is there already.
+ *
+ * # Preconditions
+ * `stops` ascend.
+ */
+export function rollbackAfter(key: string, stops: readonly number[], position: number): number | null {
+  const stop = {
+    ArrowUp: stops.findLast((other) => other < position),
+    ArrowDown: stops.find((other) => other > position),
+    Home: stops[0],
+    End: stops.at(-1),
+  }[key];
+  return stop === undefined || stop === position ? null : stop;
+}
+
 /** Whether `node` consumes, directly or through a consumed feature, a feature whose name `lit` holds. */
 function consumesLit(node: TreeNode, lit: ReadonlySet<NameId>): boolean {
   return node.children.some((child) => lit.has(child.feature.name) || consumesLit(child, lit));
@@ -106,7 +137,10 @@ export function FeatureTree() {
   const rollbackDrag = useRef<RollbackDrag | null>(null);
   const features = useMemo(() => part?.features ?? [], [part]);
   const roots = useMemo(() => featureTree(features), [features]);
+  const stops = useMemo(() => rollbackStops(roots, features.length), [roots, features]);
   const rollback = part?.rollback ?? 0;
+  // Where the keys move the bar to: it keeps the focus, although it is a new element at its new place.
+  const barTo = useRef<number | null>(null);
   const lit = useMemo(
     () => hoveredRows({ hover, hoverReference, views, part, mode, names }),
     [hover, hoverReference, views, part, mode, names],
@@ -183,10 +217,29 @@ export function FeatureTree() {
   const bar = (position: number) => (
     <div
       key={`rollback-${position}`}
+      ref={(element) => {
+        if (element !== null && barTo.current === position) {
+          barTo.current = null;
+          element.focus();
+        }
+      }}
       className={`rollback${dropAt === null ? '' : ' dragging'}`}
       title={t('tree.rollbackTip')}
       role="separator"
+      aria-orientation="horizontal"
       aria-label={t('tree.rollback')}
+      aria-valuemin={0}
+      aria-valuemax={features.length}
+      aria-valuenow={position}
+      tabIndex={0}
+      onKeyDown={(event) => {
+        const next = rollbackAfter(event.key, stops, rollback);
+        if (modeKind === 'model' && next !== null && !event.repeat) {
+          event.preventDefault();
+          barTo.current = next;
+          void app.actions.edit({ type: 'setRollback', position: next });
+        }
+      }}
       onPointerDown={(event) => {
         const container = tree.current;
         if (modeKind !== 'model' || event.button !== 0 || rollbackDrag.current !== null || container === null) {
@@ -254,7 +307,7 @@ export function FeatureTree() {
           {...rowHover}
           hovered={hovered}
           error={failed}
-          warning={warned}
+          warning={warned === '' ? null : warned}
           expanded={expanded}
           onClick={(multiple) => {
             if (modeKind === 'editFeature' && feature.spec.type === 'plane') {
@@ -266,18 +319,21 @@ export function FeatureTree() {
             }
           }}
           onToggle={parent ? () => toggle(feature.name) : undefined}
-          onDoubleClick={() => {
-            if (modeKind === 'model') {
-              openFeature(app, ui, feature);
-            }
-          }}
+          onDoubleClick={modeKind === 'model' ? () => openFeature(app, ui, feature) : undefined}
           onMenu={(at) => {
             if (modeKind === 'model') {
-              app.actions.select([feature.name]);
+              // The menu of one of several selected features acts on all of them.
+              if (!selectedFeatures(app.store.getState()).includes(feature)) {
+                app.actions.select([feature.name]);
+              }
+              const chosen = selectedFeatures(app.store.getState());
               // A plane feature is also its plane: its menu offers what a plane's does before the feature commands.
-              const target = feature.spec.type === 'plane' ? ({ kind: 'plane', name: feature.name } as const) : null;
+              const target =
+                feature.spec.type === 'plane' && chosen.length === 1
+                  ? ({ kind: 'plane', name: feature.name } as const)
+                  : null;
               const placed = target === null ? [] : placementCommands(app.store.getState(), target);
-              const own = featureMenu(feature.spec.type);
+              const own = featureMenu(chosen.map((selected) => selected.spec.type));
               const commands = target === null ? own : [...placed, SEPARATOR, ...PLANE_MENU, SEPARATOR, ...own];
               ui.setState({ menu: { at, commands, target, occurrence: null } });
             }
@@ -290,11 +346,9 @@ export function FeatureTree() {
 
   const barAt = dropAt ?? rollback;
   return (
-    <div
-      ref={tree}
-      className="tree"
-      role="tree"
-      aria-label={t('left.tree')}
+    <Tree
+      label={t('left.tree')}
+      element={tree}
       onPointerMove={moveRollback}
       onPointerUp={(event) => endRollback(event, true)}
       onPointerCancel={(event) => endRollback(event, false)}
@@ -344,11 +398,7 @@ export function FeatureTree() {
           onClick={() => basePlane(plane)}
           onPointerEnter={() => ui.setState({ hoverPlane: plane })}
           onPointerLeave={() => ui.setState({ hoverPlane: null })}
-          onDoubleClick={() => {
-            if (modeKind === 'model') {
-              openPlacedOn(app, ui, { kind: 'basePlane', plane });
-            }
-          }}
+          onDoubleClick={modeKind === 'model' ? () => openPlacedOn(app, ui, { kind: 'basePlane', plane }) : undefined}
           onMenu={(at) => {
             if (modeKind === 'model') {
               const target = { kind: 'basePlane', plane } as const;
@@ -361,12 +411,10 @@ export function FeatureTree() {
       ))}
       {roots.map((node, slot) => {
         // The bar stands before the first feature at the top whose position is not before the marker; the consumed
-        // features inside show by their own positions whether they are computed. Dropped before a feature at the top,
-        // it rolls back what that feature consumes too, as far as the features at the top above it stay computed.
+        // features inside show by their own positions whether they are computed.
         const previous = roots[slot - 1]?.index ?? -1;
-        const before = Math.max(firstIndex(node), previous + 1);
         return (
-          <div key={node.feature.name} data-feature-index={node.index} data-rollback-before={before}>
+          <div key={node.feature.name} data-feature-index={node.index} data-rollback-before={stops[slot]}>
             {barAt > previous && barAt <= node.index && bar(barAt)}
             {featureRows(node, 1)}
           </div>
@@ -375,6 +423,6 @@ export function FeatureTree() {
       <div data-feature-index={features.length} data-rollback-before={features.length}>
         {barAt >= features.length && bar(barAt)}
       </div>
-    </div>
+    </Tree>
   );
 }
