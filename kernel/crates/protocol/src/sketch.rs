@@ -96,13 +96,14 @@ pub enum SketchOp {
         /// Where the user clicked, in the sketch's coordinates.
         pick: [f64; 3],
     },
-    /// Extend a line or an arc at one end up to `target`. Creates the constraint that keeps the end on the target, if the
-    /// target takes one; then, for an arc whose middle is held or used by something else, a new middle and, if the old
-    /// one stays, the constraint that holds it on the circle.
+    /// Extend a line, an arc or an open spline at one end up to `target`. A spline keeps its shape and its old end and
+    /// goes on to a new one: creates its new points and the legs of its new handles. Then creates the constraint that
+    /// keeps the end on the target, if the target takes one; then, for an arc whose middle is held or used by something
+    /// else, a new middle and, if the old one stays, the constraint that holds it on the circle.
     Extend {
         /// The entity.
         entity: SketchRef,
-        /// The end point of the entity that moves.
+        /// The end point of the entity to go on from; that of a line or an arc moves.
         end: SketchRef,
         /// The entity it extends to.
         target: SketchRef,

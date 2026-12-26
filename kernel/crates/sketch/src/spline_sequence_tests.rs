@@ -189,13 +189,13 @@ impl Hand {
             },
             3 => G::PointOnCurve {
                 point: named(&s.point(self.point(s)).name),
-                curve: name(self.entity(s, |g| !is_spline(g))?),
+                curve: name(self.entity(s, |g| !g.is_spline())?),
             },
             _ => {
                 let ends = |e: EntityId| s.entity(e).geometry.ends().map(|(a, b)| [a, b]);
                 let splines = s
                     .entities()
-                    .filter(|(_, e)| is_spline(&e.geometry) && e.geometry.ends().is_some());
+                    .filter(|(_, e)| e.geometry.is_spline() && e.geometry.ends().is_some());
                 let pairs: Vec<(EntityId, EntityId)> = splines
                     .flat_map(|(spline, _)| {
                         let own = ends(spline).expect("an open spline");
@@ -247,21 +247,21 @@ impl Hand {
                 }
             }
             8 | 9 => {
-                let (entity, near) = self.on_spline(s, is_spline)?;
+                let (entity, near) = self.on_spline(s, EntityGeometry::is_spline)?;
                 SketchEdit::InsertSplinePoint { entity, near }
             }
             10 => SketchEdit::RaiseSplineDegree {
                 entity: named(&s.entity(self.entity(s, by_control_points)?).name),
             },
             11 => SketchEdit::ConvertSpline {
-                entity: named(&s.entity(self.entity(s, is_spline)?).name),
+                entity: named(&s.entity(self.entity(s, EntityGeometry::is_spline)?).name),
             },
             12 => {
-                let (entity, pick) = self.on_spline(s, is_spline)?;
+                let (entity, pick) = self.on_spline(s, EntityGeometry::is_spline)?;
                 SketchEdit::Trim { entity, pick }
             }
             13 => {
-                let (entity, place) = self.on_spline(s, is_spline)?;
+                let (entity, place) = self.on_spline(s, EntityGeometry::is_spline)?;
                 SketchEdit::Split {
                     entity,
                     at: SplitPlace::Nearest(place),
@@ -288,7 +288,7 @@ impl Hand {
                 SketchEdit::Bridge { ends }
             }
             15 => {
-                let id = self.entity(s, is_spline)?;
+                let id = self.entity(s, EntityGeometry::is_spline)?;
                 let points = s.entity(id).geometry.points();
                 SketchEdit::RemovePoint {
                     point: named(&s.point(self.of(&points)?).name),
@@ -314,7 +314,7 @@ impl Hand {
                 entity: named(&s.entity(self.entity(s, |_| true)?).name),
             },
             23 => {
-                let id = self.entity(s, is_spline)?;
+                let id = self.entity(s, EntityGeometry::is_spline)?;
                 let points = s.entity(id).geometry.points();
                 SketchEdit::MergePoints {
                     keep: named(&s.point(self.point(s)).name),
@@ -322,7 +322,10 @@ impl Hand {
                 }
             }
             24 | 25 => {
-                let sources = [self.entity(s, is_spline)?, self.entity(s, |g| g.ends().is_some())?];
+                let sources = [
+                    self.entity(s, EntityGeometry::is_spline)?,
+                    self.entity(s, |g| g.ends().is_some())?,
+                ];
                 let line = self.entity(s, |g| matches!(g, EntityGeometry::Line(_)))?;
                 let mut entities = vec![named(&s.entity(sources[0]).name)];
                 if sources[1] != sources[0] && sources[1] != line {
@@ -334,7 +337,7 @@ impl Hand {
                 }
             }
             26 => SketchEdit::AddPattern {
-                seeds: vec![named(&s.entity(self.entity(s, is_spline)?).name)],
+                seeds: vec![named(&s.entity(self.entity(s, EntityGeometry::is_spline)?).name)],
                 layout: PatternSpec::Circular {
                     axis: PatternAxis::Center(named(&s.point(self.point(s)).name)),
                     count: 2 + self.below(3) as u32,
@@ -344,7 +347,7 @@ impl Hand {
                 skipped: Vec::new(),
             },
             27 => {
-                let id = self.entity(s, |g| is_spline(g) && g.ends().is_some())?;
+                let id = self.entity(s, |g| g.is_spline() && g.ends().is_some())?;
                 let (first, last) = s.entity(id).geometry.ends().expect("an open spline");
                 SketchEdit::Extend {
                     entity: named(&s.entity(id).name),
@@ -353,7 +356,7 @@ impl Hand {
                 }
             }
             _ => {
-                let id = self.entity(s, is_spline)?;
+                let id = self.entity(s, EntityGeometry::is_spline)?;
                 let points = s.entity(id).geometry.points();
                 let point = self.of(&points).filter(|&p| p != s.origin())?;
                 let reach = [2.0, 20.0, 80.0][self.below(3)];
@@ -365,13 +368,6 @@ impl Hand {
         };
         Some(Act::Edit(vec![edit]))
     }
-}
-
-fn is_spline(geometry: &Geometry) -> bool {
-    matches!(
-        geometry,
-        EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_)
-    )
 }
 
 fn curve_of(s: &Sketch, e: EntityId, case: &str) -> Option<EntityCurve> {
@@ -579,7 +575,7 @@ fn assert_left_alone(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     let mut pieces = Vec::new();
     let drawn = after
         .entities()
-        .filter(|(_, e)| is_spline(&e.geometry) && e.instance.is_none());
+        .filter(|(_, e)| e.geometry.is_spline() && e.instance.is_none());
     for (id, e) in drawn {
         if is_new(&e.name) || e.name == before.entity(kept).name {
             let curve = curve_of(after, id, case).expect("a spline has a curve");

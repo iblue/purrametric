@@ -168,6 +168,8 @@ mod end_legs_tests;
 #[cfg(test)]
 mod end_relation_tests;
 #[cfg(test)]
+mod extend_tests;
+#[cfg(test)]
 mod fixed_curve_tests;
 #[cfg(test)]
 mod linked_tests;

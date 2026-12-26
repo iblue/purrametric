@@ -584,11 +584,25 @@ export function letsGoOf(points: ReadonlySet<NameId>, geometry: ViewGeometry): b
   }
 }
 
-/** The kinds of entities that can be extended beyond their ends. */
-export function isExtendable(
-  geometry: ViewGeometry,
-): geometry is Extract<ViewGeometry, { readonly type: 'line' | 'arc' }> {
-  return geometry.type === 'line' || geometry.type === 'arc';
+/** Whether an entity is of a kind that can be extended beyond its ends: a line, an arc or an open spline. */
+export function isExtendable(geometry: ViewGeometry): boolean {
+  switch (geometry.type) {
+    case 'line':
+    case 'arc':
+      return true;
+    case 'interpolatingSpline':
+    case 'controlPointSpline':
+      return hasTwoEnds(geometry);
+    case 'point':
+    case 'circle':
+    case 'ellipse':
+    case 'ellipticalArc':
+    case 'conic':
+    case 'text':
+    case 'fixedCurve':
+    case 'fixedPlane':
+      return false;
+  }
 }
 
 /**

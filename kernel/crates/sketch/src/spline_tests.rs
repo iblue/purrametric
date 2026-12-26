@@ -542,6 +542,20 @@ fn a_line_is_extended_to_a_spline_and_its_end_is_free_there() {
     assert_eq!(extended.constraints().count(), s.constraints().count());
 }
 
+#[test]
+fn only_a_spline_is_converted() {
+    let mut edits = line_edits(0, 0.0, 0.0, 9.0, 0.0);
+    edits.extend(crate::test_support::circle_edits(3, 20.0, 0.0, 4.0));
+    let (s, c) = build(&edits);
+    for name in [&c[2][0], &c[4][0]] {
+        let refused = s.edit(&[SketchEdit::ConvertSpline { entity: named(name) }]);
+        assert!(
+            matches!(&refused, Err(SketchError::WrongEntityKind(of)) if of == name),
+            "{refused:?}"
+        );
+    }
+}
+
 /// An open spline with natural ends through four points: its points are the edits 0 to 3, the spline 4.
 fn natural() -> (Sketch, Vec<Vec<Name>>) {
     build(&spline_edits(
