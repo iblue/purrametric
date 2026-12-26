@@ -70,12 +70,37 @@ export function ladderChord(chord: number): number {
   return Math.max(step, FINEST_CHORD);
 }
 
-/** The quality of the views at rest for a pixel of `pixel` mm on the model: half a pixel, on the ladder. */
-export function fineQuality(pixel: number): MeshQualityView {
-  return { chord: ladderChord(pixel * FINE_PIXELS), angle: MESH_ANGLE };
+/**
+ * How much finer the chords are while the surfaces are judged by lines laid over them (contour lines, zebra stripes): a
+ * line of equal height moves on the screen by the error of the height over the slope of the surface, so that on a flat
+ * place an error far below a pixel bends it by many. Four, as a quarter of the chord halves the sides of the triangles:
+ * at most about four times the triangles, on faces curved in both directions.
+ */
+export const JUDGED_REFINEMENT = 4;
+
+/** The chord for a pixel of `pixel` mm on the model, `pixels` pixels long, finer where the surfaces are judged. */
+function chordFor(pixel: number, pixels: number, judged: boolean): number {
+  return ladderChord((pixel * pixels) / (judged ? JUDGED_REFINEMENT : 1));
 }
 
-/** The quality of a preview while a value is dragged, for a pixel of `pixel` mm on the model. */
-export function dragQuality(pixel: number): MeshQualityView {
-  return { chord: ladderChord(pixel * DRAG_PIXELS), angle: DRAG_MESH_ANGLE };
+/**
+ * The quality of the views at rest for a pixel of `pixel` mm on the model: half a pixel, on the ladder; finer by
+ * `JUDGED_REFINEMENT` where the surfaces are `judged` by lines over them.
+ *
+ * # Preconditions
+ * `pixel` is positive and finite.
+ */
+export function fineQuality(pixel: number, judged = false): MeshQualityView {
+  return { chord: chordFor(pixel, FINE_PIXELS, judged), angle: MESH_ANGLE };
+}
+
+/**
+ * The quality of a preview while a value is dragged, for a pixel of `pixel` mm on the model; finer by
+ * `JUDGED_REFINEMENT` where the surfaces are `judged` by lines over them.
+ *
+ * # Preconditions
+ * `pixel` is positive and finite.
+ */
+export function dragQuality(pixel: number, judged = false): MeshQualityView {
+  return { chord: chordFor(pixel, DRAG_PIXELS, judged), angle: DRAG_MESH_ANGLE };
 }
