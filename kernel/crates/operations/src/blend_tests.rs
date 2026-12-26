@@ -3639,20 +3639,258 @@ fn area_of_two_discs([a, b]: [f64; 2], apart: f64) -> f64 {
 #[test]
 fn diag_the_rounds_of_two_crossing_columns() {
     for r in [0.5, 1.0, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 1.98, 2.02, 2.1, 2.5, 3.0, 4.0] {
+        for (radii, apart) in [
+            ([10.0, 10.0], 16.0),
+            ([10.0, 7.0], 14.0),
+            ([10.0, 10.0], 10.0 * sqrt(2.0)),
+            ([10.0, 5.0], sqrt(125.0)),
+        ] {
+            let mut world = World::new();
+            let (body, arcs) = crossing_columns(&mut world, radii, apart, 10.0);
+            let volume = |world: &World| world.body(body).mass_properties(1e-7).expect("converges").volume;
+            let before = volume(&world);
+            let result = fillet(&mut world, body, &[(arcs.to_vec(), r)]);
+            let area = |d: f64| area_of_two_discs(radii.map(|x| x - d), apart);
+            let closed = (radii[0] + radii[1] - apart) / 2.0;
+            let split = if closed < r { f64::asin(1.0 - closed / r) } else { 0.0 };
+            let lost = |t: f64| (area(0.0) - area(r - r * sin(t))) * r * sin(t);
+            let taken = integral(lost, 0.0, split) + integral(lost, split, PI / 2.0);
+            match result {
+                Ok(done) => {
+                    name_all(&mut world);
+                    let got = before - volume(&world);
+                    println!(
+                        "r {r} {radii:?} {apart}: {} faces, taken {got} by hand {taken} {} check {}",
+                        done.faces.len(),
+                        if (got - taken).abs() < 1e-5 { "" } else { "WRONG" },
+                        world.deep_check(Some(body)).len()
+                    );
+                }
+                Err(e) => println!("r {r} {radii:?} {apart}: {e:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn diag_the_neck_of_two_columns_as_it_closes() {
+    for (radii, apart) in [
+        ([10.0, 10.0], 16.0),
+        ([10.0, 7.0], 14.0),
+        ([10.0, 5.0], sqrt(125.0)),
+        ([40.558, 37.639], 64.806),
+    ] {
+        let closed: f64 = (radii[0] + radii[1] - apart) / 2.0;
+        for share in [
+            0.8, 0.9, 0.95, 0.97, 0.98, 0.985, 0.99, 0.992, 0.994, 0.995, 0.996, 0.998, 0.999, 0.9995, 0.9999, 1.0001,
+            1.0005, 1.001, 1.002, 1.005, 1.01, 1.02, 1.05, 1.1,
+        ] {
+            for round in [true, false] {
+                let r = closed * share;
+                let mut world = World::new();
+                let (body, arcs) = crossing_columns(&mut world, radii, apart, 3.0 * closed);
+                let volume = |world: &World| world.body(body).mass_properties(1e-7).expect("converges").volume;
+                let before = volume(&world);
+                let result = if round {
+                    fillet(&mut world, body, &[(arcs.to_vec(), r)])
+                } else {
+                    chamfer(&mut world, body, arcs.to_vec(), r, r)
+                };
+                let area = |d: f64| area_of_two_discs(radii.map(|x| x - d), apart);
+                let taken = if round {
+                    let split = if closed < r { f64::asin(1.0 - closed / r) } else { 0.0 };
+                    let lost = |t: f64| (area(0.0) - area(r - r * sin(t))) * r * sin(t);
+                    integral(lost, 0.0, split) + integral(lost, split, PI / 2.0)
+                } else {
+                    let lost = |t: f64| area(0.0) - area(t);
+                    integral(lost, 0.0, closed.min(r)) + integral(lost, closed.min(r), r)
+                };
+                match result {
+                    Ok(done) => {
+                        name_all(&mut world);
+                        let got = before - volume(&world);
+                        println!(
+                            "neck {radii:?} {share} {round}: {} faces, off by {:.2e} {} check {:?}",
+                            done.faces.len(),
+                            got - taken,
+                            if (got - taken).abs() < 1e-6 * taken {
+                                ""
+                            } else {
+                                "WRONG"
+                            },
+                            world.deep_check(Some(body))
+                        );
+                    }
+                    Err(e) => println!("neck {radii:?} {share} {round}: {e:?}"),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn diag_one_neck() {
+    let (radii, apart) = ([10.0, 5.0], sqrt(125.0));
+    for r in [1.9_f64, 1.9 * 0.999] {
         let mut world = World::new();
-        let (body, arcs) = crossing_columns(&mut world, [10.0, 10.0], 16.0, 10.0);
+        let (body, arcs) = crossing_columns(&mut world, radii, apart, 6.0);
+        let done = fillet(&mut world, body, &[(arcs.to_vec(), r)]).expect("built");
+        name_all(&mut world);
+        println!(
+            "one neck {r}: check {:?}, new {:?}",
+            world.deep_check(Some(body)),
+            done.faces
+        );
+        for e in world.body(body).edges() {
+            let (a, m, b) = (e.curve().eval(e.t0()), e.middle(), e.curve().eval(e.t1()));
+            let faces: Vec<_> = e.faces().map(|f| f.id()).collect();
+            println!(
+                "one neck   {:?} tol {:.2e} faces {faces:?} from ({:.5}, {:.5}, {:.6}) over ({:.5}, {:.5}, {:.6}) to ({:.5}, {:.5}, {:.6})",
+                e.id(),
+                e.tolerance(),
+                a.x,
+                a.y,
+                a.z,
+                m.x,
+                m.y,
+                m.z,
+                b.x,
+                b.y,
+                b.z
+            );
+            if faces.iter().all(|f| done.faces.contains(f)) {
+                println!("one neck     {:?}", e.curve());
+                for i in 0..=60 {
+                    let share = f64::from(i) / 60.0;
+                    let share = if a.z > b.z { share * share } else { 1.0 - share * share };
+                    let p = e.curve().eval(e.t0() + (e.t1() - e.t0()) * share);
+                    let (d1, d2) = (sqrt(p.x * p.x + p.y * p.y), sqrt((p.x - apart).powi(2) + p.y * p.y));
+                    let s = (radii[0] - r - d1, radii[1] - r - d2);
+                    println!(
+                        "one neck     {share:.5} at ({:.5}, {:.5}, {:.7}) beyond the contacts {:.6} {:.6} off {:.2e}",
+                        p.x,
+                        p.y,
+                        p.z,
+                        -s.0,
+                        -s.1,
+                        s.0 - s.1
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn diag_a_thin_bridge_behind_a_notch() {
+    // A plate over [-20, 20] x [-10, b] with a notch from below whose tip is the origin.
+    for degrees in [20u32, 30, 50, 90] {
+        let (sin, cos) = sin_cos(f64::from(degrees).to_radians() / 2.0);
+        for back in [0.5, 1.5, 3.0, 6.0] {
+            for round in [true, false] {
+                let mut world = World::new();
+                let foot = 10.0 * sin / cos;
+                let corners = [
+                    (-20.0, -10.0),
+                    (-foot, -10.0),
+                    (0.0, 0.0),
+                    (foot, -10.0),
+                    (20.0, -10.0),
+                    (20.0, back),
+                    (-20.0, back),
+                ];
+                let body = prism_at(&mut world, 1, &corners, -10.0, 10.0);
+                name_all(&mut world);
+                let edges =
+                    [-1.0, 1.0].map(|s| edge_between(&world, body, Vec3::ZERO, Vec3::new(s * foot, -10.0, 0.0)));
+                let volume = |world: &World| world.body(body).mass_properties(1e-7).expect("converges").volume;
+                let before = volume(&world);
+                let result = if round {
+                    fillet(&mut world, body, &[(vec![edges[0]], 1.0), (vec![edges[1]], 1.0)])
+                } else {
+                    chamfer(&mut world, body, edges.to_vec(), 1.0, 1.0)
+                };
+                // What both bands take at the depth where they have moved the walls by d.
+                let area = |d: f64| {
+                    let up = f64::min(back, d / sin);
+                    let beside = 2.0 * 10.0 * d / cos;
+                    beside + 2.0 / cos * (d * up - sin * up * up / 2.0)
+                };
+                let taken = if round {
+                    integral(
+                        |t| area(1.0 - sin_cos(t).0) * sin_cos(t).0,
+                        0.0,
+                        f64::asin(1.0 - f64::min(1.0, back * sin)),
+                    ) + integral(
+                        |t| area(1.0 - sin_cos(t).0) * sin_cos(t).0,
+                        f64::asin(1.0 - f64::min(1.0, back * sin)),
+                        PI / 2.0,
+                    )
+                } else {
+                    integral(area, 0.0, f64::min(1.0, back * sin)) + integral(area, f64::min(1.0, back * sin), 1.0)
+                };
+                match result {
+                    Ok(done) => {
+                        name_all(&mut world);
+                        println!(
+                            "bridge {degrees} {back} {round}: {} faces, taken {} by hand {taken} check {:?}",
+                            done.faces.len(),
+                            before - volume(&world),
+                            world.deep_check(Some(body)).len()
+                        );
+                    }
+                    Err(e) => println!("bridge {degrees} {back} {round}: {e:?}"),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn diag_a_column_at_the_side_of_a_block() {
+    // A block over [-20, 20] x [0, 20] and a column of radius 6 about (0, -2): the arc of its top between the vertices on y = 0.
+    for r in [0.5, 1.0, 1.5, 1.9, 2.1, 3.0] {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::new(-20.0, 0.0, 0.0), Vec3::new(20.0, 20.0, 10.0));
+        let other = column(&mut world, 2, 0.0, -2.0, 6.0, 0.0, 10.0);
+        let united = world
+            .boolean(body, &[other], BoolOp::Unite)
+            .expect("a column at a block");
+        world.merge_faces_along(&united.edges);
+        name_all(&mut world);
+        let edges: Vec<EdgeId> = world
+            .body(body)
+            .edges()
+            .filter(|e| (e.middle().z - 10.0).abs() < 1e-9)
+            .map(|e| e.id())
+            .collect();
         let volume = |world: &World| world.body(body).mass_properties(1e-7).expect("converges").volume;
         let before = volume(&world);
-        let result = fillet(&mut world, body, &[(arcs.to_vec(), r)]);
-        let area = |d: f64| area_of_two_discs([10.0 - d, 10.0 - d], 16.0);
+        let n = edges.len();
+        let result = fillet(&mut world, body, &[(edges, r)]);
+        // The area of the block moved inwards by d, and of the part of the disc of radius 6 - d below the moved side.
+        let area = |d: f64| {
+            let rho = 6.0 - d;
+            let h = 2.0 + d;
+            let segment = if h < rho {
+                rho * rho * acos(h / rho) - h * sqrt(rho * rho - h * h)
+            } else {
+                0.0
+            };
+            (40.0 - 2.0 * d) * (20.0 - 2.0 * d) + PI * rho * rho - segment
+        };
         let taken = integral(|t| (area(0.0) - area(r - r * sin(t))) * r * sin(t), 0.0, PI / 2.0);
         match result {
-            Ok(done) => println!(
-                "r {r}: {} faces, taken {} by hand {taken}",
-                done.faces.len(),
-                before - volume(&world)
-            ),
-            Err(e) => println!("r {r}: {e:?}"),
+            Ok(done) => {
+                name_all(&mut world);
+                println!(
+                    "side {r} ({n} edges): {} faces, taken {} by hand {taken} check {}",
+                    done.faces.len(),
+                    before - volume(&world),
+                    world.deep_check(Some(body)).len()
+                );
+            }
+            Err(e) => println!("side {r} ({n} edges): {e:?}"),
         }
     }
 }
@@ -5486,7 +5724,9 @@ fn blended_corner(degrees: u32, along: f64, outer: bool, sections: [BlendSection
 
 /// The openings at which the blends of two walls are asked for, in degrees. The smaller the opening, the farther beyond
 /// the corner the contact curves on the top cross: 11.4 widths at 10°.
-const OPENINGS: [u32; 17] = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170];
+const OPENINGS: [u32; 17] = [
+    10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170,
+];
 
 #[test]
 fn chamfers_of_any_two_lengths_meet_at_a_corner_of_every_opening_in_the_material_and_in_the_air() {

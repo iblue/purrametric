@@ -3,8 +3,8 @@
 use super::*;
 
 /// How much longer the way beyond the Vertex becomes with each search for the place where a mitre begins
-/// ([`crossing_beyond`]): twice as long. The first search covers what the sheets reach anyway, and a way that is found
-/// is at most twice as long as it has to be.
+/// ([`MitredEnd::crossing`]): twice as long. The first search covers what the sheets reach anyway, and a way that is
+/// found is at most twice as long as it has to be.
 const SEARCH_GROWTH: f64 = 2.0;
 
 /// The end of a chain whose blend meets that of another chain in a mitre at the Vertex there.
@@ -20,13 +20,61 @@ pub(super) struct MitredEnd<'a> {
     pub(super) width: f64,
 }
 
+/// Where the contact curves of two blends whose chains end at one Vertex cross on a support they share: there their
+/// mitre begins ([`crossing_beyond`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum MitreStart {
+    /// Before the Vertex on both Edges, or nowhere because the two chains continue each other there or have no contact
+    /// curves on a common support. Neither sheet has to reach beyond the Vertex for it.
+    Within,
+    /// Beyond the Vertex on one Edge at least: how far beyond it on each, in the parameter of the Edge, zero where it
+    /// lies before it.
+    Beyond([f64; 2]),
+    /// Nowhere: the contact curves run past each other on this support as far as it goes. The strips of both blends take
+    /// all of it between them (the neck between two columns that run into each other, less wide than the strips), and
+    /// the bands cut each other below it.
+    Nowhere(FaceId),
+    /// Beyond the Vertex, if anywhere: the blends end, or a contact curve cannot be fitted, before they have crossed.
+    Unseen,
+}
+
+impl MitreStart {
+    /// What two supports that both blends share say together: the place farthest beyond the Vertex on each Edge, and
+    /// one support on which the contact curves cross answers the question for the others.
+    fn with(self, other: Self) -> Self {
+        match (self, other) {
+            (MitreStart::Beyond(a), MitreStart::Beyond(b)) => MitreStart::Beyond([0, 1].map(|n| {
+                larger_exact(
+                    a[n],
+                    b[n],
+                    "ways beyond the Vertex, the longest of which the sheet needs; a tie changes nothing",
+                )
+            })),
+            (found @ MitreStart::Beyond(_), _) | (_, found @ MitreStart::Beyond(_)) => found,
+            (none @ MitreStart::Nowhere(_), _) | (_, none @ MitreStart::Nowhere(_)) => none,
+            (MitreStart::Unseen, _) | (_, MitreStart::Unseen) => MitreStart::Unseen,
+            (MitreStart::Within, MitreStart::Within) => MitreStart::Within,
+        }
+    }
+}
+
 /// A contact curve about the end of a chain.
 struct ContactAbout {
     curve: ContactCurve,
     range: (f64, f64),
-    /// Whether it reaches past the end as far as it was asked to, and not only as far as the blend or the free part of a
-    /// closed Edge.
-    whole: bool,
+    /// How it ends beyond the Vertex.
+    far: FarSide,
+}
+
+/// How a contact curve that is followed beyond the end of its chain ends there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FarSide {
+    /// As far beyond it as was asked for.
+    Asked,
+    /// At the other end of the Edge, around the closed curve it lies on: there is no more of it.
+    Around,
+    /// Where the blend has no cross sections any more.
+    Ended,
 }
 
 impl MitredEnd<'_> {
@@ -40,15 +88,24 @@ impl MitredEnd<'_> {
     }
 
     /// The contact point of `side` at the end, and the direction in which the Edge leaves the chain there. None where
-    /// the blend has no cross section there or the Edge no direction.
+    /// that side has no contact curve (a pole, an apex), the blend no cross section there or the Edge no direction.
+    ///
+    /// # Cost
+    /// One cross section.
     fn leaves(&self, side: SupportSide) -> Option<(Vec3, Vec3)> {
+        let blended = &self.blend.blended;
+        if self.blend.apex.is_some_and(|a| a.side == side) || blended.touch(side).and_then(Touch::point).is_some() {
+            return None;
+        }
         let (t, inwards) = self.edge.leaving_end(self.end == 1);
-        Some((self.blend.blended.contact_at(side, t).ok()?, -inwards.normalized()?))
+        Some((blended.contact_at(side, t).ok()?, -inwards.normalized()?))
     }
 
-    /// The contact curve of `side` from `back` before the end to `beyond` past it, both as lengths along it. Before the
-    /// end it stops at the other end of the Edge, past it at the far side of the free part of a closed one and where the
-    /// blend has no cross sections any more. None where the side has no contact curve or no curve can be fitted.
+    /// The contact curve of `side` from `back` before the end to `beyond` past it, both as lengths along it; before the
+    /// end not beyond the other end of the Edge. None where no curve can be fitted.
+    ///
+    /// # Preconditions
+    /// The side has a contact curve ([`MitredEnd::leaves`]).
     ///
     /// # Cost
     /// The blend over that range, and the fit of one contact curve.
@@ -56,29 +113,30 @@ impl MitredEnd<'_> {
         let (curve, (t, sign)) = (self.edge.curve(), self.outwards());
         let (t0, t1) = (self.edge.t0(), self.edge.t1());
         let blended = &self.blend.blended;
-        if self.blend.apex.is_some_and(|a| a.side == side) || blended.touch(side).and_then(Touch::point).is_some() {
-            return None;
-        }
-        let free = curve.period().map_or(f64::INFINITY, |period| rest_of_period(t0, t1, period));
-        let past = contact_reach(blended, curve, t, sign, beyond);
-        let within_period = compare_exact(
-            past,
-            free,
-            "a way past the end against the free part of a closed curve: at a tie both ends are the same",
-        ) != Ordering::Greater;
+        let asked = contact_reach(blended, curve, t, sign, beyond);
+        let free = curve.period().map(|period| rest_of_period(t0, t1, period));
+        let (past, mut far) = match free {
+            Some(free) if compare_parameters(asked, free) != Comparison::Less => (free, FarSide::Around),
+            Some(_) | None => (asked, FarSide::Asked),
+        };
         let (lo, hi) = self.blend.holds(self.edge);
-        let before = curve.parameter_reach(t, back);
-        let past = if within_period { past } else { free };
-        let held = |u: f64| clamp_exact(u, lo, hi, "a place before the end, held on the part of the Edge the blend holds");
+        let before = clamp_exact(
+            t - sign * curve.parameter_reach(t, back),
+            lo,
+            hi,
+            "a place before the end, held on the part of the Edge that the blend holds",
+        );
         let range = if self.end == 0 {
-            (t - past, held(t + before))
+            (t - past, before)
         } else {
-            (held(t - before), t + past)
+            (before, t + past)
         };
         let window = sheet_window(curve, (t0, t1), range, self.width);
         let blended = blended.extended(window.0, window.1);
         let limits = blended.ends_within(range);
-        let whole = within_period && limits[self.end].is_none();
+        if limits[self.end].is_some() {
+            far = FarSide::Ended;
+        }
         let range = (
             limits[0].map_or(range.0, |(_, u)| u),
             limits[1].map_or(range.1, |(_, u)| u),
@@ -86,8 +144,79 @@ impl MitredEnd<'_> {
         Some(ContactAbout {
             curve: blended.contact(side, range.0, range.1).ok()?,
             range,
-            whole,
+            far,
         })
+    }
+
+    /// Where the contact curve of `side` crosses that of the side `other_side` of `other`, both on `support`, as
+    /// [`crossing_beyond`] says.
+    ///
+    /// # Cost
+    /// That of [`crossing_beyond`] for one support.
+    fn crossing(
+        &self,
+        side: SupportSide,
+        (other, other_side): (&MitredEnd<'_>, SupportSide),
+        support: FaceId,
+        first: f64,
+        longest: &impl Fn() -> f64,
+    ) -> MitreStart {
+        let (Some(from), Some(from_other)) = (self.leaves(side), other.leaves(other_side)) else {
+            return MitreStart::Within;
+        };
+        let width = larger_exact(self.width, other.width, "the wider strip; a tie changes nothing");
+        let Some(back) = sought_from([from, from_other], width) else {
+            return MitreStart::Within;
+        };
+        let past = |end: &MitredEnd<'_>, u: f64| {
+            let (t, sign) = end.outwards();
+            (u - t) * sign
+        };
+        let mut length = first;
+        loop {
+            let (Some(a), Some(b)) = (
+                self.contact(side, (back[0], length)),
+                other.contact(other_side, (back[1], length)),
+            ) else {
+                return MitreStart::Unseen;
+            };
+            let tol = larger_tolerance(a.curve.tolerance(), b.curve.tolerance());
+            let Ok(met) =
+                a.curve
+                    .curve
+                    .intersect_curve(&b.curve.curve, a.range.0, a.range.1, b.range.0, b.range.1, tol)
+            else {
+                return MitreStart::Unseen;
+            };
+            let first_met = met.points.iter().min_by(|p, q| {
+                compare_exact(
+                    past(self, p.t),
+                    past(self, q.t),
+                    "crossings along one contact curve, the first of which begins the mitre; at a tie they are one place",
+                )
+            });
+            if let Some(p) = first_met {
+                return MitreStart::Beyond([past(self, p.t), past(other, p.s)].map(|way| {
+                    larger_exact(
+                        way,
+                        0.0,
+                        "a way beyond the Vertex, none for a place before it; a tie changes nothing",
+                    )
+                }));
+            }
+            let searched = compare_exact(
+                length,
+                longest(),
+                "a length searched against the longest there is: at a tie nothing is left to search",
+            ) != Ordering::Less;
+            match (a.far, b.far) {
+                (FarSide::Asked, _) | (_, FarSide::Asked) if !searched => length *= SEARCH_GROWTH,
+                (FarSide::Ended, _) | (_, FarSide::Ended) => return MitreStart::Unseen,
+                (FarSide::Asked | FarSide::Around, FarSide::Asked | FarSide::Around) => {
+                    return MitreStart::Nowhere(support);
+                }
+            }
+        }
     }
 }
 
@@ -102,19 +231,25 @@ fn sought_from([(p, along), (q, other)]: [(Vec3, Vec3); 2], width: f64) -> Optio
     if along.is_parallel_within(other, width, LINEAR_RESOLUTION) {
         // Two Edges that leave the Vertex along each other, the outline turns back on itself: the contact curves cross
         // where the Edges bend apart, if they do.
-        return along.is_same_direction_within(other, width, LINEAR_RESOLUTION).then_some([width; 2]);
+        return along
+            .is_same_direction_within(other, width, LINEAR_RESOLUTION)
+            .then_some([width; 2]);
     }
     let (s, t) = Vec3::nearest_on_lines(p, along, q, other);
     let beyond = [s, t].map(|way| classify(way, LINEAR_RESOLUTION));
     beyond.contains(&Comparison::Greater).then(|| {
-        [s, t].map(|way| larger_exact(width - way, 0.0, "a way back from the Vertex, none where the search begins there"))
+        [s, t].map(|way| {
+            larger_exact(
+                width - way,
+                0.0,
+                "a way back from the Vertex, none where the search begins there; a tie changes nothing",
+            )
+        })
     })
 }
 
-/// How far beyond the Vertex, in the parameter of its Edge, each of two blends reaches the place where their contact
-/// curves cross on a support they share: there their mitre begins, and both sheets have to reach it. Zero for an Edge on
-/// which it lies before the Vertex. None where that is so on both, where they share no support, and where the contact
-/// curves cross nowhere up to `longest` beyond the Vertex.
+/// Where the contact curves of two blends whose chains end at one Vertex cross on a support they share. Both sheets have
+/// to reach that place, for their mitre begins there.
 ///
 /// Where the outline of the support turns back at the Vertex (the tip of a notch, the neck between two columns that run
 /// into each other), each contact curve goes on past the Vertex, inside the support, and they cross beyond it on both
@@ -129,73 +264,14 @@ fn sought_from([(p, along), (q, other)]: [(Vec3, Vec3); 2], width: f64) -> Optio
 /// # Cost
 /// O(1) where the contact curves cross before the Vertex. Otherwise per search the fits of two contact curves and one
 /// intersection of them, a search more for every doubling of `first` until the way is long enough.
-pub(super) fn crossing_beyond(
-    ends: [MitredEnd<'_>; 2],
-    first: f64,
-    longest: impl Fn() -> f64,
-) -> Option<[f64; 2]> {
-    let [a, b] = ends;
+pub(super) fn crossing_beyond([a, b]: [MitredEnd<'_>; 2], first: f64, longest: impl Fn() -> f64) -> MitreStart {
     const SIDES: [SupportSide; 2] = [SupportSide::Left, SupportSide::Right];
-    let mut found: Option<[f64; 2]> = None;
+    let mut start = MitreStart::Within;
     for (i, j) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-        if a.blend.supports[i] != b.blend.supports[j] {
-            continue;
-        }
-        let (Some(from_a), Some(from_b)) = (a.leaves(SIDES[i]), b.leaves(SIDES[j])) else {
-            continue;
-        };
-        let Some(back) = sought_from([from_a, from_b], larger_exact(a.width, b.width, "the wider strip")) else {
-            continue;
-        };
-        let mut length = first;
-        let reached = loop {
-            let (Some(on_a), Some(on_b)) = (
-                a.contact(SIDES[i], (back[0], length)),
-                b.contact(SIDES[j], (back[1], length)),
-            ) else {
-                break None;
-            };
-            let tol = larger_tolerance(on_a.curve.tolerance(), on_b.curve.tolerance());
-            let (r, s) = (on_a.range, on_b.range);
-            let Ok(met) = on_a.curve.curve.intersect_curve(&on_b.curve.curve, r.0, r.1, s.0, s.1, tol) else {
-                break None;
-            };
-            let past = |end: &MitredEnd<'_>, u: f64| {
-                let (t, sign) = end.outwards();
-                (u - t) * sign
-            };
-            let nearest = met.points.iter().min_by(|p, q| {
-                compare_exact(
-                    past(&a, p.t),
-                    past(&a, q.t),
-                    "crossings along one contact curve, the first of which begins the mitre; at a tie they are one place",
-                )
-            });
-            if let Some(p) = nearest {
-                break Some([past(&a, p.t), past(&b, p.s)]);
-            }
-            let goes_on = (on_a.whole || on_b.whole)
-                && compare_exact(
-                    length,
-                    longest(),
-                    "a length searched against the longest there is: at a tie nothing is left to search",
-                ) == Ordering::Less;
-            if !goes_on {
-                break None;
-            }
-            length *= SEARCH_GROWTH;
-        };
-        if let Some(reached) = reached {
-            let so_far = found.unwrap_or_default();
-            found = Some([0, 1].map(|n| {
-                larger_exact(
-                    so_far[n],
-                    reached[n],
-                    "ways beyond the Vertex, the longest of which the sheet needs, none for a place before it; a tie \
-                     changes nothing",
-                )
-            }));
+        let support = a.blend.supports[i];
+        if support == b.blend.supports[j] {
+            start = start.with(a.crossing(SIDES[i], (&b, SIDES[j]), support, first, &longest));
         }
     }
-    found
+    start
 }

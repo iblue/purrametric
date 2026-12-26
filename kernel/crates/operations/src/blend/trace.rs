@@ -3639,7 +3639,7 @@ mod wall_ahead;
 use advance::{Advanced, CornerInputs, FlatEnd};
 use end_surface::EndSurface;
 use envelope::{Envelope, Ridge, Supports};
-use mitre_reach::{MitredEnd, crossing_beyond};
+use mitre_reach::{MitreStart, MitredEnd, crossing_beyond};
 
 /// The face as a support of the ball of a corner, with a place near its touch and the bounds the surface puts on the
 /// feet near that place: the centre lies at the radius from the vertex, whose foot on the face lies near the vertex,
@@ -5774,7 +5774,8 @@ fn trace_guided(
             builder.reaches.insert((edge, k), reach);
         }
     }
-    // Where two blends meet in a mitre that begins beyond their vertex, both sheets go on past that place.
+    // Where two blends meet in a mitre that begins beyond their vertex, both sheets go on past that place, and no end
+    // face stands in front of it.
     for pair in mitred {
         let [(i, k), (j, l)] = pair;
         let PieceEnd::Open(v) = ends[i][k] else {
@@ -5799,7 +5800,11 @@ fn trace_guided(
                 "lengths beyond the end; a tie changes nothing",
             )
         };
-        let Some(places) = crossing_beyond(at, first, longest) else {
+        let start = crossing_beyond(at, first, longest);
+        if start != MitreStart::Within {
+            builder.cut_beyond.extend(pair.map(|(i, k)| (edges[i].1, k)));
+        }
+        let MitreStart::Beyond(places) = start else {
             continue;
         };
         for ((i, k), place) in pair.into_iter().zip(places) {
@@ -5925,7 +5930,11 @@ fn trace_guided(
             if crease && !chain.section.is_chord() {
                 creases.push(((i, k), v));
             }
-            let mut section = builder.rim_end((i, piece), k, v, &meets, crease)?;
+            let mut section = if builder.cut_beyond.contains(&(piece.edge, k)) {
+                None
+            } else {
+                builder.rim_end((i, piece), k, v, &meets, crease)?
+            };
             if section.is_none() && crease && !mitre_ends.contains_key(&(piece.edge, v)) {
                 section = match builder.end_at_cross_section((i, piece), k, v, &meets, SectionAsked::AtCrease) {
                     Ok(found) => found,
@@ -5994,6 +6003,9 @@ fn trace_guided(
                         None if tangent => BlendError::NoCap(v),
                         None => failure,
                     };
+                    if builder.cut_beyond.contains(&(edge, k)) {
+                        return Err(failure);
+                    }
                     let FreeClosure { section, mate } =
                         match builder.section_end(&traced, &ends, &sections, (i, k), v, &meets) {
                             Ok(Some(section)) => section,
@@ -10370,6 +10382,9 @@ struct Builder<'w> {
     /// Per blended edge and end (0 at t0, 1 at t1) of its chain, how far the sheet reaches beyond it as a length
     /// ([`cap_reach`]): also how far the continuations of the edges at the vertex are sought ([`Builder::continued`]).
     reaches: BTreeMap<(EdgeId, usize), f64>,
+    /// The ends of chains, by edge and end (0 at t0, 1 at t1), beyond whose vertex the band of another chain that ends
+    /// there cuts this one ([`crossing_beyond`]): no end face stands at the vertex, in front of that band.
+    cut_beyond: BTreeSet<(EdgeId, usize)>,
     /// Per blended edge and end, why the range of its blend surface ends before the reach there: a contact curve that
     /// nothing ends up to that place fails with [`BlendError::CannotExtend`] instead of [`BlendError::NoCap`].
     bounded: ReachLimits,
@@ -10580,6 +10595,7 @@ impl<'w> Builder<'w> {
             beyond: BTreeSet::new(),
             ends_before: BTreeMap::new(),
             reaches: BTreeMap::new(),
+            cut_beyond: BTreeSet::new(),
             bounded: BTreeMap::new(),
             tangent: BTreeSet::new(),
             wall_feet: BTreeSet::new(),
@@ -13262,7 +13278,9 @@ impl<'w> Builder<'w> {
     /// chain of one edge, both of whose ends are open, on a curve with a period, and that no contact curve of another
     /// blend meets. None unless exactly one contact curve, closed over that period, stays inside its support, the other
     /// one meets the boundary of its support, and the rest of the rim of that support, beyond the blended edge, lies in
-    /// the strip of the ring ([`in_strip`]).
+    /// the strip of the ring ([`in_strip`]) or along the blends of other chains, whose strips take the support beside it
+    /// and whose bands cut the ring (the round of a column that runs into another one, where the rounds of both tops
+    /// leave nothing of the neck between them).
     ///
     /// The question is asked after the search for a cap has failed, so a curve over the period that cannot be fitted or
     /// crossed answers it with none, and the failure of that search stands.
@@ -13341,7 +13359,7 @@ impl<'w> Builder<'w> {
         let in_strip = blended
             .r#loop()
             .lanes()
-            .filter(|l| l.edge().id() != piece.edge)
+            .filter(|l| !self.chains.iter().any(|c| c.edges.contains(&l.edge().id())))
             .all(|l| {
                 let x = l.edge();
                 part_bounds(x.t0(), x.t1(), RIM_PROBES).all(|t| in_strip(self.world, &ring, support, x.curve().eval(t)))
