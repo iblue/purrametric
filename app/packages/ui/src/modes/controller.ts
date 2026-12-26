@@ -21,6 +21,8 @@ export interface PointerInput {
   readonly suppressSnap: boolean;
   /** Whether the pointer reaches for what lies behind the nearest object under it (Alt held), where that means something. */
   readonly behind: boolean;
+  /** Whether a drag of a handle follows the pointer a tenth of its way (Shift held), see `followFine`. */
+  readonly fine: boolean;
 }
 
 /** A turn of the wheel over the 3D view. */

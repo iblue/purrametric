@@ -26,6 +26,7 @@ const at = (x: number, y: number): PointerInput => ({
   toggle: false,
   suppressSnap: false,
   behind: false,
+  fine: false,
 });
 
 /** The frame the handles stand at in the tests of the gizmo: at (11, 0, 0), along the axes of the world. */

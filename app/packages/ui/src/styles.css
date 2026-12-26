@@ -1496,6 +1496,31 @@ button {
   display: block;
 }
 
+/* ---------- value of the handle dragged last, beside the handle ---------- */
+.handle-value {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 8px;
+  z-index: 5;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #9fb9dc;
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+}
+.handle-value[hidden] {
+  display: none;
+}
+.handle-value-label {
+  font-size: 11px;
+  color: var(--text-2);
+}
+.handle-value .pm-unit-input {
+  flex: none;
+  width: 96px;
+}
+
 /* ---------- busy badge ---------- */
 /* Top left, where the viewport shows nothing else, so that it covers neither the HUD nor the model in the middle. */
 .busy-badge {

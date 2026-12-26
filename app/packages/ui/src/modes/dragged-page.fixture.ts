@@ -69,5 +69,5 @@ export function draggedPage(spec: Spec, reports: Reports) {
 
 /** The pointer with the left button at a point of the model seen from above. */
 export function pointerAt(x: number, y: number): PointerInput {
-  return { screen: { x, y: -y }, button: 0, toggle: false, suppressSnap: false, behind: false };
+  return { screen: { x, y: -y }, button: 0, toggle: false, suppressSnap: false, behind: false, fine: false };
 }

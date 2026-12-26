@@ -39,6 +39,7 @@ import {
 import type { Placing } from './assembly/shown';
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
+import type { HandleValue } from './modes/handle-value';
 import { type ChamferOptions, DEFAULT_CHAMFER } from './modes/sketch/chamfer-tool';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
 import type { MirrorPicks } from './modes/sketch/mirror-tool';
@@ -400,6 +401,8 @@ export interface UiState {
   /** The view selector while the 3D view shows it, or none; never restored across a reload. */
   readonly viewSelector: ViewSelectorState | null;
   readonly dimension: DimensionEditing | null;
+  /** The value of the handle dragged last in the 3D view, which the user can type (see `showHandleValue`), or none. */
+  readonly handleValue: HandleValue | null;
   /** The 3D view once the viewport created it, or none. */
   readonly viewer: Viewer | null;
   /** Set when the browser cannot run the 3D view (no WebGL 2). */
@@ -744,6 +747,7 @@ export function createUiStore(
     placing: null,
     viewSelector: null,
     dimension: null,
+    handleValue: null,
     viewer: null,
     viewerUnavailable: false,
     panels,

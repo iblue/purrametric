@@ -19,6 +19,7 @@ const at = (x: number, y: number, behind = false): PointerInput => ({
   toggle: false,
   suppressSnap: false,
   behind,
+  fine: false,
 });
 
 /** Where the arrow along x of a manipulator at the centre of the first face is grabbed: on its shaft. */

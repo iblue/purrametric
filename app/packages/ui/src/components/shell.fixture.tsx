@@ -856,7 +856,8 @@ export class ViewerDouble implements Viewer {
   readonly #painters = new Set<OverlayPainter>();
   readonly #overlay: OverlayContext = {
     context: recordingContext(),
-    project: (point) => ({ x: point[0], y: -point[1] }),
+    // A point above where the rays start lies behind the camera.
+    project: (point) => (point[2] > RAY_HEIGHT ? null : { x: point[0], y: -point[1] }),
     pixel: 1,
     occluded: () => this.occluded(),
   };

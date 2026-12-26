@@ -929,6 +929,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'chamfer.options': 'Optionen',
   'chamfer.addSet': 'Satz mit anderem Maß hinzufügen',
   'chamfer.propagate': 'Tangentiale Kanten mitnehmen',
+  'handle.moved': 'Verschoben',
+  'handle.turned': 'Gedreht',
+  'handle.scaled': 'Skaliert',
+  'handle.tip':
+    'Einen Wert eintippen, um den letzten Zug genau so groß zu machen. Eingabe wendet ihn an, Escape lässt den Zug, wie er ist.',
   'hole.locationsSection': 'Position',
   'hole.locations': 'Punkte',
   'hole.locationsHint': 'Punkte von Skizzen wählen; jede Bohrung verläuft entlang der Normale ihrer Skizze.',

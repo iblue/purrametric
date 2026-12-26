@@ -1,7 +1,8 @@
 // The 3D view with what floats over it: the buttons of the view (HUD), in the corner OK and Cancel of the open page or
 // sketch and the commands the mode offers there, the messages, the badge of a running request, the editor of a
-// dimension and the request log. The viewport creates the viewer on its canvases, feeds it the model views, tells the
-// store the size of a pixel on the model, and passes pointer, wheel and key events to the controller of the mode.
+// dimension, the value of the handle dragged last and the request log. The viewport creates the viewer on its canvases,
+// feeds it the model views, tells the store the size of a pixel on the model, and passes pointer, wheel and key events to
+// the controller of the mode.
 import {
   activeView,
   type AppState,
@@ -50,6 +51,7 @@ import { Icon, type IconName } from '../icons';
 import type { PickedObject } from '../features/feature-module';
 import { draftBasePlanes, draftNames, focusOf, placementCommands } from '../features/registry';
 import { pickableIn } from '../features/pages';
+import { HandleValueField } from '../modes/handle-value-field';
 import { MODES } from '../modes/registry';
 import { SketchComb } from '../modes/sketch/sketch-comb';
 import { facesOfSurfaceSketch, flatView, stagedView, withRegions, wrappedView } from '../modes/sketch/flat';
@@ -88,11 +90,12 @@ function typing(target: EventTarget | null): boolean {
 /** What the modifiers held during an event of the pointer or a key say to a pointer input. */
 function modifiersOf(
   event: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>,
-): Pick<PointerInput, 'toggle' | 'suppressSnap' | 'behind'> {
+): Pick<PointerInput, 'toggle' | 'suppressSnap' | 'behind' | 'fine'> {
   return {
     toggle: event.ctrlKey || event.metaKey || event.shiftKey,
     suppressSnap: event.ctrlKey || event.metaKey,
     behind: event.altKey,
+    fine: event.shiftKey,
   };
 }
 
@@ -572,7 +575,12 @@ function useModifiers(controllers: Controllers, pointer: RefObject<PointerInput 
         return;
       }
       const now = { ...resting, ...modifiersOf(event) };
-      if (now.toggle !== resting.toggle || now.suppressSnap !== resting.suppressSnap || now.behind !== resting.behind) {
+      if (
+        now.toggle !== resting.toggle ||
+        now.suppressSnap !== resting.suppressSnap ||
+        now.behind !== resting.behind ||
+        now.fine !== resting.fine
+      ) {
         pointer.current = now;
         activeController(controllers)?.pointerMove(now);
       }
@@ -915,6 +923,7 @@ export function Viewport() {
       <BusyBadge />
       <DebugHoverCard />
       <DimensionEditor />
+      <HandleValueField view={overlay} />
       <ViewSelectorTag />
       {logOpen && <RequestLog />}
     </section>
