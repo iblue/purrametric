@@ -9,7 +9,7 @@ use pm_numerics::{
     compare_exact, compare_with_tolerance, larger_exact, sin_cos,
 };
 
-use crate::analytic_box::{box3, conic_box, union3};
+use crate::analytic_box::{box3, conic_box, segment, union3};
 use crate::approximation::HigherDerivativeBounds;
 use crate::circle::Circle;
 use crate::curve::Curve;
@@ -22,6 +22,7 @@ use crate::normal_cone::NormalCone;
 use crate::periodic::{ANGLE_SPAN, angle_spans, single_span, unroll};
 use crate::singularity::{Singularity, SingularityKind, across, poles_in, seams_in};
 use crate::surface::Surface;
+use crate::wave::Wave;
 
 /// The half of a cone with the axis through the origin of `frame` along z, the radius `radius` at v = 0 and the half
 /// opening angle α; it widens towards +z for a right-handed frame. Periodic in u, in v bounded by the apex at v =
@@ -225,6 +226,38 @@ impl SurfaceEval for Cone {
             )
         };
         box3(union3(arc(v0), arc(v1)))
+    }
+
+    /// Exact up to rounding: d · S = d · o + R a(u) + v (sin α · a(u) + cos α (d · z)) with a(u) = d · r(u) is linear
+    /// in a and in v, so its extremes lie where both are at an end of their range ([`Wave::range`] for a); also for an
+    /// unbounded v. The region ends at the apex.
+    ///
+    /// # Cost
+    /// O(1).
+    fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
+        let v0 = larger_exact(
+            region.min.y,
+            self.apex_v(),
+            "the region cut at the apex, where the surface ends; a tie changes nothing",
+        );
+        let v1 = larger_exact(
+            region.max.y,
+            v0,
+            "a region beyond the apex is the apex; a tie changes nothing",
+        );
+        let (s, c) = sin_cos(self.half_angle);
+        let f = &self.frame;
+        let radial = Wave::new(0.0, d.dot(f.x()), d.dot(f.y())).range(region.min.x, region.max.x);
+        let generator = |a: f64| {
+            let [along] = segment(
+                [d.dot(f.origin()) + self.radius * a],
+                [s * a + c * d.dot(f.z())],
+                v0,
+                v1,
+            );
+            along
+        };
+        generator(radial.lo()).union(generator(radial.hi())).ends()
     }
 
     /// Axis the normal at the middle of [u0, u1], half angle the angle to the normals at the ends; from a width of π
@@ -528,6 +561,27 @@ mod tests {
     fn derivatives_match_differences() {
         check_surface_derivatives(&cone(), 0.8, -0.4);
         check_surface_derivatives(&cone(), 5.0, 3.0);
+    }
+
+    #[test]
+    fn the_extent_along_a_direction_is_that_of_the_points_from_the_apex_on() {
+        let apex = cone().apex_v();
+        for (low, high) in [
+            ((0.3, 1.0), (0.35, 1.05)),
+            ((-1.0, 0.5), (2.5, 3.0)),
+            ((0.0, apex), (TAU, 1.0)),
+        ] {
+            check_extent_along(&cone(), Box2::new(Vec2::new(low.0, low.1), Vec2::new(high.0, high.1)));
+        }
+        // What lies beyond the apex does not count: the surface ends there.
+        let (whole, from_apex) = (Vec2::new(0.0, apex - 5.0), Vec2::new(0.0, apex));
+        let end = Vec2::new(TAU, 1.0);
+        assert_eq!(
+            cone().extent_along(Box2::new(whole, end), Vec3::X),
+            cone().extent_along(Box2::new(from_apex, end), Vec3::X)
+        );
+        let endless = Box2::new(from_apex, Vec2::new(TAU, f64::INFINITY));
+        assert_eq!(cone().extent_along(endless, cone().frame().z()).1, f64::INFINITY);
     }
 
     #[test]

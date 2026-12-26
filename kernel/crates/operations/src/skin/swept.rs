@@ -26,10 +26,8 @@
 use std::collections::BTreeMap;
 
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{CurveEval, Surface, SurfaceEval};
-use pm_numerics::{
-    Comparison, Vec3, classify, compare_with_tolerance, larger_exact, larger_tolerance, part_bounds, smaller_exact,
-};
+use pm_geometry::{Surface, SurfaceEval};
+use pm_numerics::{Comparison, Vec3, classify, compare_with_tolerance, larger_tolerance, part_bounds};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, FaceId, FaceRef, LaneRef, World};
 
@@ -116,39 +114,11 @@ fn passed(face: FaceRef<'_>, moving: &[Moving], index: &BTreeMap<FaceId, usize>)
     let at = plane.surface.eval(0.0, 0.0);
     let moved = plane.surface.normal(0.0, 0.0) * plane.signed;
     let (motion, distance) = (moved.normalized()?, moved.length());
-    let (near, far) = extent_of(face, motion);
+    let (near, far) = face.extent_along(motion);
     let start = at.dot(motion);
     let between = classify(near - start, tol) != Comparison::Less
         && compare_with_tolerance(far - start, distance, tol) == Comparison::Less;
     between.then_some(Sweep { edge, motion, distance })
-}
-
-/// The least and the largest p · `d` over the points p of `face`: those of its edges, where its surface is nowhere
-/// perpendicular to `d` and so has no extremum inside its loops; otherwise those of its surface over its box, which
-/// enclose them (exact for a plane perpendicular to `d`).
-///
-/// # Preconditions
-/// `d` has length 1; the face has a loop, or a surface that is bounded over its box.
-///
-/// # Cost
-/// A normal cone of the surface and per edge the extent of its curve; otherwise one extent of the surface.
-fn extent_of(face: FaceRef<'_>, d: Vec3) -> (f64, f64) {
-    let cone = face.surface().normal_cone(face.uv_box());
-    if face.lanes().next().is_none() || cone.contains(d) || cone.contains(-d) {
-        return face.surface().extent_along(face.uv_box(), d);
-    }
-    face.lanes()
-        .map(|lane| {
-            let edge = lane.edge();
-            edge.curve().extent_along(edge.t0(), edge.t1(), d)
-        })
-        .reduce(|a, b| {
-            (
-                smaller_exact(a.0, b.0, "the least of the extents of the edges of one face"),
-                larger_exact(a.1, b.1, "the largest of the extents of the edges of one face"),
-            )
-        })
-        .expect("the face has a lane")
 }
 
 /// Whether the plane of `sweep` reaches all of `face` through faces of `swept`, the third condition of the module: at

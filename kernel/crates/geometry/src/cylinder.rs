@@ -7,7 +7,7 @@ use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, classify, compare_exact,
 };
 
-use crate::analytic_box::{box3, conic_box, plus3, sweep3};
+use crate::analytic_box::{box3, conic_box, plus3, segment, sweep3};
 use crate::approximation::HigherDerivativeBounds;
 use crate::circle::Circle;
 use crate::curve::Curve;
@@ -20,6 +20,7 @@ use crate::normal_cone::NormalCone;
 use crate::periodic::{ANGLE_SPAN, angle_spans, single_span, unroll};
 use crate::singularity::{Singularity, across, seams_in};
 use crate::surface::Surface;
+use crate::wave::Wave;
 
 /// The cylinder with the axis through the origin of `frame` along z and the given radius. Periodic in u with 2π,
 /// unbounded in v. The normal σ·r(u) points away from the axis for a right-handed frame.
@@ -118,6 +119,21 @@ impl SurfaceEval for Cylinder {
             region.max.x,
         );
         box3(plus3(arc, sweep3(f.z(), region.min.y, region.max.y)))
+    }
+
+    /// Exact up to rounding: the arc over [u0, u1] seen along `d`, moved by v (d · z), also for an unbounded v.
+    ///
+    /// # Cost
+    /// O(1).
+    fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
+        let f = &self.frame;
+        let arc = Wave::new(
+            d.dot(f.origin()),
+            self.radius * d.dot(f.x()),
+            self.radius * d.dot(f.y()),
+        );
+        let [along_v] = segment([0.0], [d.dot(f.z())], region.min.y, region.max.y);
+        arc.range(region.min.x, region.max.x).plus(along_v).ends()
     }
 
     /// Axis σ·r(u_m) at the middle of [u0, u1], half angle (u1 − u0) / 2; from a width of π on, the axis z with the
@@ -363,6 +379,20 @@ mod tests {
     fn derivatives_match_differences() {
         check_surface_derivatives(&cylinder(), 0.8, -0.4);
         check_surface_derivatives(&cylinder(), 4.0, 2.0);
+    }
+
+    #[test]
+    fn the_extent_along_a_direction_is_that_of_the_points() {
+        for (low, high) in [
+            ((0.3, -2.0), (0.35, -1.95)),
+            ((-1.0, 0.5), (2.5, 3.0)),
+            ((0.0, 0.0), (TAU, 1.0)),
+        ] {
+            check_extent_along(
+                &cylinder(),
+                Box2::new(Vec2::new(low.0, low.1), Vec2::new(high.0, high.1)),
+            );
+        }
     }
 
     #[test]
