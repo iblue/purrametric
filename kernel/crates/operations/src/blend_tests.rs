@@ -3607,7 +3607,7 @@ fn both_edges_that_close_the_top_of_a_half_cylinder_meet_in_mitres_at_both_ends(
 
 /// The union of two upright columns of `radii` about the z axis and the axis at x = `apart`, `height` high from z = 0,
 /// with the two arcs of its top. They meet at the concave upright edges where both circles cross.
-fn crossing_columns(world: &mut World, radii: [f64; 2], apart: f64, height: f64) -> (BodyId, [EdgeId; 2]) {
+pub(crate) fn crossing_columns(world: &mut World, radii: [f64; 2], apart: f64, height: f64) -> (BodyId, [EdgeId; 2]) {
     let body = column(world, 1, 0.0, 0.0, radii[0], 0.0, height);
     let other = column(world, 2, apart, 0.0, radii[1], 0.0, height);
     let united = world
@@ -3624,7 +3624,7 @@ fn crossing_columns(world: &mut World, radii: [f64; 2], apart: f64, height: f64)
     (body, arcs)
 }
 
-/// The area of the union of two discs of `radii` whose centres lie `apart`.
+/// The area two discs of the radii `a` and `b` cover together, their centres `apart`.
 fn area_of_two_discs([a, b]: [f64; 2], apart: f64) -> f64 {
     let both = PI * (a * a + b * b);
     if a + b <= apart {
@@ -3636,160 +3636,88 @@ fn area_of_two_discs([a, b]: [f64; 2], apart: f64) -> f64 {
     both - segment(a, to_chord) - segment(b, apart - to_chord)
 }
 
-#[test]
-fn diag_the_rounds_of_two_crossing_columns() {
-    for r in [0.5, 1.0, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 1.98, 2.02, 2.1, 2.5, 3.0, 4.0] {
-        for (radii, apart) in [
-            ([10.0, 10.0], 16.0),
-            ([10.0, 7.0], 14.0),
-            ([10.0, 10.0], 10.0 * sqrt(2.0)),
-            ([10.0, 5.0], sqrt(125.0)),
-        ] {
-            let mut world = World::new();
-            let (body, arcs) = crossing_columns(&mut world, radii, apart, 10.0);
-            let volume = |world: &World| world.body(body).mass_properties(1e-7).expect("converges").volume;
-            let before = volume(&world);
-            let result = fillet(&mut world, body, &[(arcs.to_vec(), r)]);
-            let area = |d: f64| area_of_two_discs(radii.map(|x| x - d), apart);
-            let closed = (radii[0] + radii[1] - apart) / 2.0;
-            let split = if closed < r { f64::asin(1.0 - closed / r) } else { 0.0 };
-            let lost = |t: f64| (area(0.0) - area(r - r * sin(t))) * r * sin(t);
-            let taken = integral(lost, 0.0, split) + integral(lost, split, PI / 2.0);
-            match result {
-                Ok(done) => {
-                    name_all(&mut world);
-                    let got = before - volume(&world);
-                    println!(
-                        "r {r} {radii:?} {apart}: {} faces, taken {got} by hand {taken} {} check {}",
-                        done.faces.len(),
-                        if (got - taken).abs() < 1e-5 { "" } else { "WRONG" },
-                        world.deep_check(Some(body)).len()
-                    );
-                }
-                Err(e) => println!("r {r} {radii:?} {apart}: {e:?}"),
-            }
-        }
+/// What a round of the radius `size` along the rim of a top takes off the body, without `round` a chamfer of that length
+/// on both sides: `lost` is the area the top loses where its rim has moved inwards by a length, smooth but at the length
+/// `kink`. At the depth r · (1 − cos t) the round has moved it by r · (1 − sin t).
+fn taken_along_a_rim(round: bool, size: f64, lost: impl Fn(f64) -> f64, kink: f64) -> f64 {
+    let kink = f64::min(kink, size);
+    if round {
+        let at = |t: f64| lost(size * (1.0 - sin(t))) * size * sin(t);
+        let split = f64::asin(1.0 - kink / size);
+        integral(at, 0.0, split) + integral(at, split, PI / 2.0)
+    } else {
+        integral(&lost, 0.0, kink) + integral(&lost, kink, size)
     }
 }
 
-#[test]
-fn diag_the_neck_of_two_columns_as_it_closes() {
-    for (radii, apart) in [
-        ([10.0, 10.0], 16.0),
-        ([10.0, 7.0], 14.0),
-        ([10.0, 5.0], sqrt(125.0)),
-        ([40.558, 37.639], 64.806),
-    ] {
-        let closed: f64 = (radii[0] + radii[1] - apart) / 2.0;
-        for share in [
-            0.8, 0.9, 0.95, 0.97, 0.98, 0.985, 0.99, 0.992, 0.994, 0.995, 0.996, 0.998, 0.999, 0.9995, 0.9999, 1.0001,
-            1.0005, 1.001, 1.002, 1.005, 1.01, 1.02, 1.05, 1.1,
-        ] {
-            for round in [true, false] {
-                let r = closed * share;
-                let mut world = World::new();
-                let (body, arcs) = crossing_columns(&mut world, radii, apart, 3.0 * closed);
-                let volume = |world: &World| world.body(body).mass_properties(1e-7).expect("converges").volume;
-                let before = volume(&world);
-                let result = if round {
-                    fillet(&mut world, body, &[(arcs.to_vec(), r)])
-                } else {
-                    chamfer(&mut world, body, arcs.to_vec(), r, r)
-                };
-                let area = |d: f64| area_of_two_discs(radii.map(|x| x - d), apart);
-                let taken = if round {
-                    let split = if closed < r { f64::asin(1.0 - closed / r) } else { 0.0 };
-                    let lost = |t: f64| (area(0.0) - area(r - r * sin(t))) * r * sin(t);
-                    integral(lost, 0.0, split) + integral(lost, split, PI / 2.0)
-                } else {
-                    let lost = |t: f64| area(0.0) - area(t);
-                    integral(lost, 0.0, closed.min(r)) + integral(lost, closed.min(r), r)
-                };
-                match result {
-                    Ok(done) => {
-                        name_all(&mut world);
-                        let got = before - volume(&world);
-                        println!(
-                            "neck {radii:?} {share} {round}: {} faces, off by {:.2e} {} check {:?}",
-                            done.faces.len(),
-                            got - taken,
-                            if (got - taken).abs() < 1e-6 * taken {
-                                ""
-                            } else {
-                                "WRONG"
-                            },
-                            world.deep_check(Some(body))
-                        );
-                    }
-                    Err(e) => println!("neck {radii:?} {share} {round}: {e:?}"),
-                }
-            }
-        }
-    }
+/// Blends `edges`, each a chain of its own, with a round of the radius `size`, without `round` with a chamfer of that
+/// length on both sides, and checks the body: what it lost is `taken`, and nothing in it is wrong.
+fn assert_blended_apart(world: &mut World, body: BodyId, edges: &[EdgeId], (round, size): (bool, f64), taken: f64) {
+    let volume = |world: &World| {
+        world
+            .body(body)
+            .mass_properties(VOLUME_TARGET)
+            .expect("converges")
+            .volume
+    };
+    let before = volume(world);
+    let section = if round {
+        BlendSection::circular(Law::Constant(size))
+    } else {
+        BlendSection::Chamfer(Law::Constant(size), Law::Constant(size))
+    };
+    let chains: Vec<_> = edges
+        .iter()
+        .map(|&edge| (vec![edge], Arc::new(section.clone())))
+        .collect();
+    blend_sections(world, body, &chains, BlendOptions::default())
+        .unwrap_or_else(|failure| panic!("round {round}, size {size}: {failure:?}"));
+    name_all(world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "round {round}, size {size}");
+    let got = before - volume(world);
+    assert!(
+        (got - taken).abs() < 1e-5,
+        "round {round}, size {size}: {got} taken, {taken} by hand"
+    );
 }
 
 #[test]
-fn diag_one_neck() {
-    let (radii, apart) = ([10.0, 5.0], sqrt(125.0));
-    for r in [1.9_f64, 1.9 * 0.999] {
-        let mut world = World::new();
-        let (body, arcs) = crossing_columns(&mut world, radii, apart, 6.0);
-        let done = fillet(&mut world, body, &[(arcs.to_vec(), r)]).expect("built");
-        name_all(&mut world);
-        println!(
-            "one neck {r}: check {:?}, new {:?}",
-            world.deep_check(Some(body)),
-            done.faces
-        );
-        for e in world.body(body).edges() {
-            let (a, m, b) = (e.curve().eval(e.t0()), e.middle(), e.curve().eval(e.t1()));
-            let faces: Vec<_> = e.faces().map(|f| f.id()).collect();
-            println!(
-                "one neck   {:?} tol {:.2e} faces {faces:?} from ({:.5}, {:.5}, {:.6}) over ({:.5}, {:.5}, {:.6}) to ({:.5}, {:.5}, {:.6})",
-                e.id(),
-                e.tolerance(),
-                a.x,
-                a.y,
-                a.z,
-                m.x,
-                m.y,
-                m.z,
-                b.x,
-                b.y,
-                b.z
-            );
-            if faces.iter().all(|f| done.faces.contains(f)) {
-                println!("one neck     {:?}", e.curve());
-                for i in 0..=60 {
-                    let share = f64::from(i) / 60.0;
-                    let share = if a.z > b.z { share * share } else { 1.0 - share * share };
-                    let p = e.curve().eval(e.t0() + (e.t1() - e.t0()) * share);
-                    let (d1, d2) = (sqrt(p.x * p.x + p.y * p.y), sqrt((p.x - apart).powi(2) + p.y * p.y));
-                    let s = (radii[0] - r - d1, radii[1] - r - d2);
-                    println!(
-                        "one neck     {share:.5} at ({:.5}, {:.5}, {:.7}) beyond the contacts {:.6} {:.6} off {:.2e}",
-                        p.x,
-                        p.y,
-                        p.z,
-                        -s.0,
-                        -s.1,
-                        s.0 - s.1
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn diag_a_thin_bridge_behind_a_notch() {
-    // A plate over [-20, 20] x [-10, b] with a notch from below whose tip is the origin.
-    for degrees in [20u32, 30, 50, 90] {
-        let (sin, cos) = sin_cos(f64::from(degrees).to_radians() / 2.0);
-        for back in [0.5, 1.5, 3.0, 6.0] {
+fn the_blends_of_two_crossing_columns_meet_where_their_contact_curves_cross_until_the_neck_between_them_closes() {
+    // The contact curves on the top are the circles of the radii R − r. The larger r, the farther beyond the corner of
+    // the columns they cross, up to 2.8 widths where the neck of the top between the two strips has all but closed.
+    // Where it closes they part: the top is two discs, each with a ring about it, and the crease of both bands runs from
+    // the one corner to the other.
+    for (radii, apart) in [([10.0, 10.0], 16.0), ([10.0, 7.0], 14.0), ([10.0, 5.0], sqrt(125.0))] {
+        let closes = (radii[0] + radii[1] - apart) / 2.0;
+        for share in [0.5, 0.9, 0.99, 1.01, 1.5] {
             for round in [true, false] {
                 let mut world = World::new();
-                let foot = 10.0 * sin / cos;
+                let (body, arcs) = crossing_columns(&mut world, radii, apart, 10.0);
+                let area = |inwards: f64| area_of_two_discs(radii.map(|r| r - inwards), apart);
+                let taken = taken_along_a_rim(round, share * closes, |d| area(0.0) - area(d), closes);
+                assert_blended_apart(&mut world, body, &arcs, (round, share * closes), taken);
+                let tops = if share < 1.0 { 1 } else { 2 };
+                assert_eq!(
+                    world.body(body).faces().count(),
+                    5 + tops,
+                    "{radii:?}, {share} of the neck: the walls, the ground, the bands and what is left of the top"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_blends_of_a_pointed_notch_meet_beyond_its_tip_and_run_out_over_the_far_rim_of_a_bridge_thinner_than_that() {
+    // A plate over [−20, 20] × [−10, back] with a notch from the side at y = −10, whose tip is the origin. The contact
+    // curves of the blends along its two sides cross 1 / sin(opening / 2) widths beyond the tip. Over a bridge thinner
+    // than that they leave the top across its far rim, and the bands cut each other down to that rim.
+    for degrees in [20.0_f64, 50.0, 90.0] {
+        let (sin, cos) = sin_cos(degrees.to_radians() / 2.0);
+        let foot = 10.0 * sin / cos;
+        for back in [0.5, 1.5, 6.0] {
+            for round in [true, false] {
+                let mut world = World::new();
                 let corners = [
                     (-20.0, -10.0),
                     (-foot, -10.0),
@@ -3801,97 +3729,67 @@ fn diag_a_thin_bridge_behind_a_notch() {
                 ];
                 let body = prism_at(&mut world, 1, &corners, -10.0, 10.0);
                 name_all(&mut world);
-                let edges =
+                let sides =
                     [-1.0, 1.0].map(|s| edge_between(&world, body, Vec3::ZERO, Vec3::new(s * foot, -10.0, 0.0)));
-                let volume = |world: &World| world.body(body).mass_properties(1e-7).expect("converges").volume;
-                let before = volume(&world);
-                let result = if round {
-                    fillet(&mut world, body, &[(vec![edges[0]], 1.0), (vec![edges[1]], 1.0)])
-                } else {
-                    chamfer(&mut world, body, edges.to_vec(), 1.0, 1.0)
+                // Both sides moved outwards by d take a strip each and what lies between them beyond the tip, which
+                // the far rim cuts off.
+                let lost = |d: f64| {
+                    let beyond = f64::min(back, d / sin);
+                    (20.0 * d + 2.0 * d * beyond - sin * beyond * beyond) / cos
                 };
-                // What both bands take at the depth where they have moved the walls by d.
-                let area = |d: f64| {
-                    let up = f64::min(back, d / sin);
-                    let beside = 2.0 * 10.0 * d / cos;
-                    beside + 2.0 / cos * (d * up - sin * up * up / 2.0)
-                };
-                let taken = if round {
-                    integral(
-                        |t| area(1.0 - sin_cos(t).0) * sin_cos(t).0,
-                        0.0,
-                        f64::asin(1.0 - f64::min(1.0, back * sin)),
-                    ) + integral(
-                        |t| area(1.0 - sin_cos(t).0) * sin_cos(t).0,
-                        f64::asin(1.0 - f64::min(1.0, back * sin)),
-                        PI / 2.0,
-                    )
-                } else {
-                    integral(area, 0.0, f64::min(1.0, back * sin)) + integral(area, f64::min(1.0, back * sin), 1.0)
-                };
-                match result {
-                    Ok(done) => {
-                        name_all(&mut world);
-                        println!(
-                            "bridge {degrees} {back} {round}: {} faces, taken {} by hand {taken} check {:?}",
-                            done.faces.len(),
-                            before - volume(&world),
-                            world.deep_check(Some(body)).len()
-                        );
-                    }
-                    Err(e) => println!("bridge {degrees} {back} {round}: {e:?}"),
-                }
+                let taken = taken_along_a_rim(round, 1.0, lost, back * sin);
+                assert_blended_apart(&mut world, body, &sides, (round, 1.0), taken);
             }
         }
     }
 }
 
 #[test]
-fn diag_a_column_at_the_side_of_a_block() {
-    // A block over [-20, 20] x [0, 20] and a column of radius 6 about (0, -2): the arc of its top between the vertices on y = 0.
-    for r in [0.5, 1.0, 1.5, 1.9, 2.1, 3.0] {
-        let mut world = World::new();
-        let body = block(&mut world, 1, Vec3::new(-20.0, 0.0, 0.0), Vec3::new(20.0, 20.0, 10.0));
-        let other = column(&mut world, 2, 0.0, -2.0, 6.0, 0.0, 10.0);
+fn a_neck_that_closes_between_a_ring_and_two_straight_bands_is_refused_at_its_corner_and_ends_nothing_flat() {
+    // A column of the radius 6 stands 2 before the side of a block, its axis outside of it, and is part of it. The
+    // contact curve on its part of the top is a circle of the radius 6 − r, those along the side of the block lie r
+    // behind it: at r = 2 the neck between them closes. Up to there the bands meet in the corners beside the column.
+    // Beyond it the two bands along the side would run on into each other behind the column, which nothing here builds.
+    let top_of = |world: &mut World| {
+        let body = block(world, 1, Vec3::new(-20.0, 0.0, 0.0), Vec3::new(20.0, 20.0, 10.0));
+        let other = column(world, 2, 0.0, -2.0, 6.0, 0.0, 10.0);
         let united = world
             .boolean(body, &[other], BoolOp::Unite)
             .expect("a column at a block");
         world.merge_faces_along(&united.edges);
-        name_all(&mut world);
-        let edges: Vec<EdgeId> = world
-            .body(body)
-            .edges()
-            .filter(|e| (e.middle().z - 10.0).abs() < 1e-9)
-            .map(|e| e.id())
-            .collect();
-        let volume = |world: &World| world.body(body).mass_properties(1e-7).expect("converges").volume;
-        let before = volume(&world);
-        let n = edges.len();
-        let result = fillet(&mut world, body, &[(edges, r)]);
-        // The area of the block moved inwards by d, and of the part of the disc of radius 6 - d below the moved side.
-        let area = |d: f64| {
-            let rho = 6.0 - d;
-            let h = 2.0 + d;
-            let segment = if h < rho {
-                rho * rho * acos(h / rho) - h * sqrt(rho * rho - h * h)
-            } else {
-                0.0
-            };
-            (40.0 - 2.0 * d) * (20.0 - 2.0 * d) + PI * rho * rho - segment
+        name_all(world);
+        let rim = world.body(body).edges().filter(|e| (e.middle().z - 10.0).abs() < 1e-9);
+        let rim: Vec<EdgeId> = rim.map(|e| e.id()).collect();
+        (body, rim)
+    };
+    // The block, moved inwards by d on every side, and the part of the disc of the radius 6 − d before it.
+    let area = |d: f64| {
+        let (radius, inside) = (6.0 - d, 2.0 + d);
+        let segment = if inside < radius {
+            radius * radius * acos(inside / radius) - inside * sqrt(radius * radius - inside * inside)
+        } else {
+            0.0
         };
-        let taken = integral(|t| (area(0.0) - area(r - r * sin(t))) * r * sin(t), 0.0, PI / 2.0);
-        match result {
-            Ok(done) => {
-                name_all(&mut world);
-                println!(
-                    "side {r} ({n} edges): {} faces, taken {} by hand {taken} check {}",
-                    done.faces.len(),
-                    before - volume(&world),
-                    world.deep_check(Some(body)).len()
-                );
-            }
-            Err(e) => println!("side {r} ({n} edges): {e:?}"),
+        (40.0 - 2.0 * d) * (20.0 - 2.0 * d) + PI * radius * radius - segment
+    };
+    for size in [0.5, 1.9] {
+        for round in [true, false] {
+            let mut world = World::new();
+            let (body, rim) = top_of(&mut world);
+            let taken = taken_along_a_rim(round, size, |d| area(0.0) - area(d), 2.0);
+            assert_blended_apart(&mut world, body, &rim, (round, size), taken);
         }
+    }
+    let corners = [-1.0, 1.0].map(|s| Vec3::new(s * sqrt(32.0), 0.0, 10.0));
+    for size in [2.1, 3.0] {
+        let mut world = World::new();
+        let (body, rim) = top_of(&mut world);
+        let rounded = fillet(&mut world, body, &[(rim, size)]);
+        let Err(BlendError::NoCap(v)) = rounded else {
+            panic!("r = {size}: {rounded:?}")
+        };
+        let at = world.vertex(v).point();
+        assert!(corners.iter().any(|c| c.dist(at) < 1e-6), "r = {size}: {at:?}");
     }
 }
 
@@ -5665,7 +5563,7 @@ fn between_two_chamfers(opens: f64, along: f64, chamfers: [(f64, f64); 2]) -> f6
 /// prism below z = 0 whose outline has an inner corner there, with `outer` of a boss with that corner on a plate whose
 /// top is the plane z = 0. With the edges of both walls in that plane, first the one along +y. The faces at the far ends
 /// of the walls stand square to them.
-fn corner_of_two_walls(world: &mut World, degrees: u32, along: f64, outer: bool) -> (BodyId, [EdgeId; 2]) {
+pub(crate) fn corner_of_two_walls(world: &mut World, degrees: u32, along: f64, outer: bool) -> (BodyId, [EdgeId; 2]) {
     let (sin, cos) = sin_cos(f64::from(degrees).to_radians());
     // The second wall runs from the origin at the angle of the opening from the first; `out` points from it into the
     // opening.

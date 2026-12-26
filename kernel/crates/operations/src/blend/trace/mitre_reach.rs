@@ -275,3 +275,185 @@ pub(super) fn crossing_beyond([a, b]: [MitredEnd<'_>; 2], first: f64, longest: i
     }
     start
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pm_geometry::{BlendSection, Law};
+    use pm_numerics::{LINEAR_RESOLUTION, Vec3, atan2, cos, sin, sqrt};
+    use pm_topology::{BodyId, EdgeId, FaceId, World};
+
+    use super::{MitreStart, MitredEnd, crossing_beyond, sought_from};
+    use crate::blend::definition::chains_of_whole_edges as chains;
+    use crate::blend::trace::{Continuations, blend_of_edge};
+    use crate::blend_tests::{corner_of_two_walls, crossing_columns};
+    use crate::boolean_tests::block;
+    use crate::{BlendChainSpec, SectionCourses};
+
+    /// Where the mitre of the rounds of `edges` with `radii`, each a chain of its own, begins at the vertex at `corner`,
+    /// followed over 2 widths first and up to `longest`. The strip of a round between square faces is as wide as its
+    /// radius.
+    fn start_of(
+        world: &World,
+        body: BodyId,
+        (edges, radii): ([EdgeId; 2], [f64; 2]),
+        corner: Vec3,
+        longest: f64,
+    ) -> MitreStart {
+        let specs = [0, 1].map(|n| BlendChainSpec {
+            edges: vec![edges[n]],
+            section: Arc::new(BlendSection::circular(Law::Constant(radii[n]))),
+            skip_unblendable: false,
+            courses: SectionCourses::default(),
+        });
+        let found = chains(world, body, &specs, (|_| false, crate::blend::NARROW_KINK)).expect("both can be rounded");
+        let blends = [0, 1].map(|n| {
+            let chain = found
+                .iter()
+                .find(|c| c.edges.contains(&edges[n]))
+                .expect("a chain per edge");
+            blend_of_edge(world, edges[n], chain, &Continuations::new()).expect("the blend of the edge")
+        });
+        let width = radii[0].max(radii[1]);
+        let ends = [0, 1].map(|n| {
+            let edge = world.edge(edges[n]);
+            let at_end = edge.end().is_some_and(|v| v.point().dist(corner) < LINEAR_RESOLUTION);
+            MitredEnd {
+                edge,
+                end: usize::from(at_end),
+                blend: &blends[n],
+                width,
+            }
+        });
+        crossing_beyond(ends, 2.0 * width, || longest)
+    }
+
+    #[track_caller]
+    fn assert_beyond(start: MitreStart, want: [f64; 2], what: &str) {
+        let MitreStart::Beyond(found) = start else {
+            panic!("{what}: {start:?}, want {want:?} beyond")
+        };
+        for (found, want) in found.into_iter().zip(want) {
+            assert!((found - want).abs() < 1e-6, "{what}: {found} beyond, {want} by hand");
+        }
+    }
+
+    #[test]
+    fn two_strips_along_straight_edges_cross_beyond_a_corner_that_turns_back_as_far_as_their_widths_and_its_opening_say()
+     {
+        // At an inner corner of the outline that opens by φ the contact line of the width a crosses that of the width b
+        // at (b + a · cos φ) / sin φ beyond the corner on its own edge, for equal widths a / tan(φ / 2). Where the
+        // wider strip has passed the corner before it meets the narrow one, the place lies before the corner on the
+        // edge of the narrow one.
+        for degrees in [10, 50, 90, 130, 170] {
+            for widths in [[1.0, 1.0], [1.0, 0.7], [0.1, 1.0]] {
+                let mut world = World::new();
+                let (body, edges) = corner_of_two_walls(&mut world, degrees, 30.0, false);
+                let opens = f64::from(degrees).to_radians();
+                let beyond = |a: f64, b: f64| ((b + a * cos(opens)) / sin(opens)).max(0.0);
+                let [a, b] = widths;
+                assert_beyond(
+                    start_of(&world, body, (edges, widths), Vec3::ZERO, 100.0),
+                    [beyond(a, b), beyond(b, a)],
+                    &format!("{degrees}°, widths {widths:?}"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn two_strips_cross_before_a_corner_that_does_not_turn_back() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let corner = Vec3::new(0.0, 0.0, 10.0);
+        let edges = [Vec3::X, Vec3::Y].map(|along| {
+            let middle = corner + along * 5.0;
+            let found = world
+                .body(body)
+                .edges()
+                .find(|e| e.middle().dist(middle) < LINEAR_RESOLUTION);
+            found.expect("an edge of the top").id()
+        });
+        assert_eq!(
+            start_of(&world, body, (edges, [1.0, 2.0]), corner, 100.0),
+            MitreStart::Within
+        );
+    }
+
+    #[test]
+    fn strips_that_bend_towards_each_other_cross_farther_beyond_and_nowhere_once_they_take_the_whole_neck() {
+        // The contact curves on the top of two columns are circles of the radii R − r about their axes. They cross
+        // while the neck of the top is wider than both strips, up to r = 1.5, on each arc as far beyond the corner as
+        // the place of their crossing is turned from it about the axis.
+        let (columns, apart) = ([10.0, 7.0], 14.0);
+        let crossing = |[a, b]: [f64; 2]| {
+            let x = (apart * apart + a * a - b * b) / (2.0 * apart);
+            (x, sqrt(a * a - x * x))
+        };
+        let turned = |(x, y): (f64, f64)| [atan2(y, x), atan2(y, apart - x)];
+        let corner = crossing(columns);
+        for r in [0.5, 1.2, 1.49, 1.51, 3.0] {
+            let mut world = World::new();
+            let (body, arcs) = crossing_columns(&mut world, columns, apart, 10.0);
+            let at = Vec3::new(corner.0, corner.1, 10.0);
+            let start = start_of(&world, body, (arcs, [r; 2]), at, 100.0);
+            if r < 1.5 {
+                let (from, to) = (turned(corner), turned(crossing(columns.map(|radius| radius - r))));
+                assert_beyond(start, [from[0] - to[0], from[1] - to[1]], &format!("r = {r}"));
+            } else {
+                let top = world.body(body).faces().find(|f| {
+                    let shared = |edge: EdgeId| world.edge(edge).faces().any(|g| g.id() == f.id());
+                    arcs.into_iter().all(shared)
+                });
+                let top: FaceId = top.expect("both arcs bound the top").id();
+                assert_eq!(start, MitreStart::Nowhere(top), "r = {r}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_search_begins_one_width_before_the_place_where_the_lines_of_both_contacts_cross() {
+        // An inner corner at the origin between walls along +y and +x: the contacts lie one width inside the material,
+        // at (−1, 0) and (0, −1), leave along −y and −x, and their lines cross 1 beyond.
+        let (left, below) = (Vec3::new(-1.0, 0.0, 0.0), Vec3::new(0.0, -1.0, 0.0));
+        let inner = [(left, below), (below, left)];
+        assert_eq!(sought_from(inner, 1.0), Some([0.0, 0.0]), "from the vertex on");
+        assert_eq!(sought_from(inner, 3.0), Some([2.0, 2.0]));
+        // At an outer corner the contacts lie at (1, 0) and (0, 1), and the lines cross before it on both.
+        assert_eq!(sought_from([(-left, below), (-below, left)], 1.0), None);
+        // Strips that go on along each other: one chain continues the other, and nothing crosses.
+        assert_eq!(sought_from([(below, Vec3::X), (below, -Vec3::X)], 1.0), None);
+        // An outline that turns back on itself: only the bends of the edges tell where the contacts cross.
+        assert_eq!(
+            sought_from([(below, Vec3::X), (-below, Vec3::X)], 1.5),
+            Some([1.5, 1.5])
+        );
+    }
+
+    #[test]
+    fn of_two_common_supports_the_one_on_which_the_contacts_cross_answers_and_the_farther_place_counts() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+        let (face, other) = (faces[0], faces[1]);
+        let near_and_far = [MitreStart::Beyond([1.0, 4.0]), MitreStart::Beyond([2.0, 3.0])];
+        let in_order = [
+            MitreStart::Beyond([2.0, 4.0]),
+            MitreStart::Nowhere(face),
+            MitreStart::Unseen,
+            MitreStart::Within,
+        ];
+        assert_eq!(near_and_far[0].with(near_and_far[1]), in_order[0]);
+        for (k, &first) in in_order.iter().enumerate() {
+            for &second in &in_order[k..] {
+                assert_eq!(first.with(second), first);
+                assert_eq!(second.with(first), first);
+            }
+        }
+        assert_eq!(
+            MitreStart::Nowhere(face).with(MitreStart::Nowhere(other)),
+            MitreStart::Nowhere(face)
+        );
+    }
+}

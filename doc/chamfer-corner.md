@@ -90,7 +90,7 @@ The two Surfaces cut each other in one Curve, which the points where it crosses 
 
 The rule holds for rounds as well. A wall thinner than the radius of the round of its rim has no contact line on its far side, and the mitres of the rounds cross it; the rounds of two Edges opposite each other at a Vertex of four, which roll on two bands of a chamfer, meet over the mitre of that chamfer.
 
-Tests (`blend_tests.rs`): two chamfers of 1 by 0.7 with every order of their lengths, and equal chamfers, at inner and outer corners of 60° to 170°, against the volume in closed form.
+Tests (`blend_tests.rs`): two chamfers of 1 by 0.7 with every order of their lengths, and equal chamfers, at inner and outer corners of 10° to 170°, and rounds of 1 by 1 and 1 by 0.7 there, against the volume in closed form. The smaller the opening, the farther beyond the Vertex the mitre begins ([fillet-centres.md](fillet-centres.md)): 11.4 widths at 10°.
 
 ## What the reference and the earlier application build
 
