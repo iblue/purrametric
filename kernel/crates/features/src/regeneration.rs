@@ -52,8 +52,11 @@ pub struct Regeneration<'a> {
     /// The bodies the feature read from a file, in the order of the file ([`Regeneration::read_from_file`]).
     read: Vec<BodyId>,
     /// The tools the feature handed to its operation, kept in the state instead of applied, where the context only
-    /// builds them ([`Regeneration::of_earlier`] with `tools`); none where the feature regenerates.
+    /// builds them ([`Regeneration::keeping_tools`]); none where the feature regenerates.
     kept: Option<Vec<BodyId>>,
+    /// Whether the naming at the end of the feature had to tell objects of one name apart
+    /// ([`Regeneration::told_apart`]).
+    told_apart: bool,
 }
 
 /// What a feature leaves when it is done ([`Regeneration::into_parts`]).
@@ -133,17 +136,24 @@ impl<'a> Regeneration<'a> {
             "the context of an earlier feature needs its input: index {index}, {} inputs",
             self.inputs.len()
         );
-        let mut ctx = Regeneration::new(
+        let ctx = Regeneration::new(
             &self.earlier[index],
             &self.inputs[index],
             &self.earlier[..index],
             &self.inputs[..index],
             self.operation,
         );
-        if tools {
-            ctx.kept = Some(Vec::new());
-        }
-        ctx
+        if tools { ctx.keeping_tools() } else { ctx }
+    }
+
+    /// This context, which only builds the tools of its feature: the feature keeps the tools it hands to its operation
+    /// in its state instead of applying them ([`Regeneration::keep`], [`Regeneration::into_tools`]).
+    ///
+    /// # Preconditions
+    /// The feature builds tools ([`Feature::tool_operation`]) and has not regenerated yet.
+    pub(crate) fn keeping_tools(mut self) -> Regeneration<'a> {
+        self.kept = Some(Vec::new());
+        self
     }
 
     /// The context of `feature` on `input`, naming with `creator`.
@@ -171,6 +181,7 @@ impl<'a> Regeneration<'a> {
             owns_scope: false,
             read: Vec::new(),
             kept: None,
+            told_apart: false,
         }
     }
 
@@ -180,7 +191,7 @@ impl<'a> Regeneration<'a> {
     }
 
     /// Keeps `tools`, the tool bodies the feature hands to its operation, where the context only builds them
-    /// ([`Regeneration::of_earlier`] with `tools`): they stay bodies of the state, untouched, and the operation is not
+    /// ([`Regeneration::keeping_tools`]): they stay bodies of the state, untouched, and the operation is not
     /// applied. Returns whether it kept them; false where the feature regenerates, whose operation applies them.
     ///
     /// # Cost
@@ -199,13 +210,25 @@ impl<'a> Regeneration<'a> {
     /// them over, when the feature is done; the scope of the feature ends with it, if this context began it.
     ///
     /// # Preconditions
-    /// The context only builds the tools of its feature ([`Regeneration::of_earlier`] with `tools`).
+    /// The context only builds the tools of its feature ([`Regeneration::keeping_tools`]).
     pub(crate) fn into_tools(mut self) -> (State, Vec<BodyId>) {
         let kept = self
             .kept
             .take()
             .expect("a context keeps tools only where it was made to build them");
         (self.into_parts().state, kept)
+    }
+
+    /// Notes that the naming had to tell objects of one name apart.
+    pub(crate) fn note_told_apart(&mut self) {
+        self.told_apart = true;
+    }
+
+    /// Whether the naming at the end of the feature had to tell objects of one name apart, the pieces of an object the
+    /// feature divided or several objects that arose with one name: their names say which feature or copy divided them
+    /// and what lay around them then, so they depend on the steps in which the feature was made.
+    pub(crate) fn told_apart(&self) -> bool {
+        self.told_apart
     }
 
     /// Records what the feature has to say about its result.
