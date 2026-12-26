@@ -181,7 +181,9 @@ pub use comb::{COMB_END_INSET, COMB_LENGTH_CHORDS, COMB_MIN_TEETH_PER_SPAN, Comb
 pub use cone::Cone;
 pub use continuity::Continuity;
 pub use curve::{Carrier, Continuation, Curve, CurveContinuation, CurvePlane, CurveSeparation, SEPARATION_ORDER};
-pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, JointKind, continued_chain, link_chains};
+pub use curve_chain::{
+    ChainBranch, ChainLinks, ChainPiece, CurveChain, JointKind, WIDE_KINK, continued_chain, link_chains,
+};
 pub use curve_support::{CurveSupport, CurveSupportPoint};
 pub use curves_plane::{CurvePart, CurvesPlane, PlaneHeight};
 pub use cylinder::Cylinder;
@@ -254,7 +256,10 @@ pub use spline_data::{
     over_range, same_knot, same_weight,
 };
 pub use spline_map::{SPLINE_MAP_DEGREE, SPLINE_MAP_SUPPORT, SplineMap, SplineWeights};
-pub use square_map::{SQUARE_SIDES, SidePiece, SidesMap, SquareMapError, coons_derivatives, coons_point};
+pub use square_map::{
+    SIDE_KINK_SHARE, SQUARE_SIDES, SidePiece, SidesMap, SquareMapError, coons_derivatives, coons_point, is_corner,
+    square_corners,
+};
 pub use squared_distance::{SquaredDistance, SquaredPatchDistance};
 pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Surface};
 pub use surface_curve::{ContactBounds, SurfaceCurve, UnverifiedContact, UnverifiedInterval, Winding};

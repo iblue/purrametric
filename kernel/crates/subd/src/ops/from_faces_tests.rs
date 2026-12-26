@@ -1,6 +1,6 @@
 //! Tests of the tool From Faces: a plane, a cylinder patch, a NURBS patch and Faces side by side.
 
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
 use pm_geometry::{Cylinder, Frame, KnotVector, Line2, NurbsSurface, PCurve, Plane, Surface, SurfaceEval};
@@ -35,6 +35,7 @@ fn rectangle(surface: &Surface, (u0, u1): (f64, f64), (v0, v1): (f64, f64)) -> F
             side((u0, v1), (u0, v0)),
         ],
         reversed: false,
+        tolerance: LINEAR_RESOLUTION,
     }
 }
 
@@ -147,7 +148,7 @@ fn a_cylinder_patch_has_every_limit_point_on_the_cylinder_and_equal_steps_along_
     let chains: Vec<_> = face
         .sides
         .iter()
-        .map(|pieces| side_of(0, &face.surface, pieces, false).expect("a side").chain)
+        .map(|pieces| side_of(0, &face, pieces, false).expect("a side").chain)
         .collect();
     let deviation = farthest_from(&sharp_edge_points(cage), &chains);
     // A quarter of a circle of radius 5 in 6 faces: the corners of the boundary have the curvature 0, and the cubic spline
@@ -204,10 +205,35 @@ fn the_sides_of_two_faces_agree_whichever_way_they_run() {
             side((4.0, 2.0), (2.0, 2.0)),
         ],
         reversed: false,
+        tolerance: LINEAR_RESOLUTION,
     };
     let cage = built(&Cage::new(), from_faces(vec![first, second], [2, 2])).cage;
     assert_eq!(cage.vertex_count(), 9 + 9 - 3, "the common side of 3 points");
     assert_eq!(cage.topology().component_count(), 1);
+}
+
+#[test]
+fn neighbours_take_the_counts_so_that_a_common_side_has_one() {
+    // Three squares in a row; the sides of the middle one begin a quarter turn further, so that the sides it shares are
+    // its first and third, and those of the others their second and fourth.
+    let squares = [(0.0, 2.0), (2.0, 4.0), (4.0, 6.0)].map(|u| rectangle(&plane(), u, (0.0, 2.0)));
+    let [first, mut middle, last] = squares;
+    middle.sides.rotate_left(1);
+    let counts = [3, 2];
+    let row = built(
+        &Cage::new(),
+        from_faces(vec![first.clone(), middle.clone(), last.clone()], counts),
+    )
+    .cage;
+    assert_eq!((row.vertex_count(), row.face_count()), ((3 * 3 + 1) * 3, 3 * 3 * 2));
+    assert_eq!(row.topology().component_count(), 1);
+    // The first Face of the list decides: with the middle one first, two faces run along the row on each.
+    let turned = built(&Cage::new(), from_faces(vec![middle, last, first], counts)).cage;
+    assert_eq!(
+        (turned.vertex_count(), turned.face_count()),
+        ((3 * 2 + 1) * 4, 3 * 3 * 2)
+    );
+    assert_eq!(turned.topology().component_count(), 1);
 }
 
 #[test]
@@ -247,99 +273,107 @@ fn it_adds_components_and_names_no_element_for_a_symmetry() {
     assert_eq!(snapshot(&a.cage), snapshot(&b.cage), "deterministic");
 }
 
-#[test]
-fn what_is_no_four_sided_face_is_refused_with_its_position() {
-    let base = Cage::new();
+/// What From Faces refuses a Face with, given as the second of two.
+fn refused(face: FaceSource) -> CageError {
     let good = rectangle(&plane(), (0.0, 2.0), (0.0, 2.0));
-    let op = |face: FaceSource| from_faces(vec![good.clone(), face], [2, 2]);
-    let broken = CageError::NotFourSided(1);
-    // Three sides, and five.
-    let triangle = FaceSource {
-        sides: good.sides[..3].to_vec(),
-        ..good.clone()
+    fails(&Cage::new(), from_faces(vec![good, face], [2, 2]))
+}
+
+#[test]
+fn a_boundary_that_makes_no_closed_ring_is_refused_with_the_position_of_the_face() {
+    let good = rectangle(&plane(), (0.0, 2.0), (0.0, 2.0));
+    let with = |change: &dyn Fn(&mut Vec<Vec<SidePiece>>)| {
+        let mut face = good.clone();
+        change(&mut face.sides);
+        refused(face)
     };
-    assert_eq!(fails(&base, op(triangle)), broken);
-    let mut five = good.sides.clone();
-    five.push(side((0.0, 0.0), (0.0, 0.0 + 1.0)));
+    let broken = CageError::FaceNotClosed(1);
+    // The last side ends away from the start of the first; two pieces of one side do not meet; a side without a piece;
+    // a piece whose range does not ascend.
+    assert_eq!(with(&|sides| sides[3] = side((0.0, 2.0), (0.0, 0.5))), broken);
     assert_eq!(
-        fails(
-            &base,
-            op(FaceSource {
-                sides: five,
-                ..good.clone()
-            })
-        ),
+        with(&|sides| sides[0] = [side((0.0, 0.0), (0.9, 0.0)), side((1.0, 0.0), (2.0, 0.0))].concat()),
         broken
     );
-    // A loop that does not close.
-    let mut open = good.sides.clone();
-    open[3] = side((0.0, 2.0), (0.0, 0.5));
-    assert_eq!(
-        fails(
-            &base,
-            op(FaceSource {
-                sides: open,
-                ..good.clone()
-            })
-        ),
-        broken
-    );
-    // A side with a corner in it: two lines at an angle in one side.
-    let mut bent = good.sides.clone();
-    bent[0] = [side((0.0, 0.0), (1.0, 0.5)), side((1.0, 0.5), (2.0, 0.0))].concat();
-    assert_eq!(
-        fails(
-            &base,
-            op(FaceSource {
-                sides: bent,
-                ..good.clone()
-            })
-        ),
-        broken
-    );
-    // A side without a piece, and a piece whose range does not ascend.
-    let mut empty = good.sides.clone();
-    empty[1] = Vec::new();
-    assert_eq!(
-        fails(
-            &base,
-            op(FaceSource {
-                sides: empty,
-                ..good.clone()
-            })
-        ),
-        broken
-    );
-    let mut backwards = good.sides.clone();
-    backwards[0][0].t1 = -1.0;
-    assert_eq!(
-        fails(
-            &base,
-            op(FaceSource {
-                sides: backwards,
-                ..good.clone()
-            })
-        ),
-        broken
-    );
-    // A loop without area: the first and the third side lie on one line.
-    let flat = FaceSource {
+    assert_eq!(with(&|sides| sides[1].clear()), broken);
+    assert_eq!(with(&|sides| sides[0][0].t1 = -1.0), broken);
+}
+
+#[test]
+fn four_corners_on_one_line_and_a_side_at_a_pole_are_refused_by_their_cause() {
+    let line = FaceSource {
         sides: vec![
-            side((0.0, 0.0), (2.0, 0.0)),
-            side((2.0, 0.0), (2.0, 0.0 + 1e-3)),
-            side((2.0, 1e-3), (0.0, 0.0)),
-            side((0.0, 0.0), (0.0, 0.0 + 1e-3)),
+            side((0.0, 0.0), (1.0, 0.0)),
+            side((1.0, 0.0), (2.0, 0.0)),
+            side((2.0, 0.0), (3.0, 0.0)),
+            side((3.0, 0.0), (0.0, 0.0)),
         ],
-        ..good.clone()
+        ..rectangle(&plane(), (0.0, 1.0), (0.0, 1.0))
     };
-    assert!(matches!(fails(&base, op(flat)), CageError::NotFourSided(_)));
-    // A side that collapses to a point on its Surface: the line of latitude at the pole of a sphere is one point.
+    assert_eq!(refused(line), CageError::CornersInLine(1));
+    // The line of latitude at the pole of a sphere is one point.
     let sphere = Surface::Sphere(pm_geometry::Sphere::new(
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
         2.0,
     ));
-    let apex = rectangle(&sphere, (0.0, 1.0), (0.5, FRAC_PI_2));
-    assert_eq!(fails(&base, from_faces(vec![apex], [2, 2])), CageError::NotFourSided(0));
+    assert_eq!(
+        refused(rectangle(&sphere, (0.0, 1.0), (0.5, FRAC_PI_2))),
+        CageError::SideCollapses(1)
+    );
+}
+
+#[test]
+#[should_panic(expected = "a Face has four sides or two rims")]
+fn a_source_with_three_sides_is_a_bug_of_its_maker() {
+    let mut face = rectangle(&plane(), (0.0, 2.0), (0.0, 2.0));
+    face.sides.pop();
+    let _ = refused(face);
+}
+
+#[test]
+fn a_side_with_a_kink_is_one_side_and_the_surface_passes_through_its_samples() {
+    // The first side runs up and down again by a tenth over its length of two: a turn of 11 degrees in its middle.
+    let mut face = rectangle(&plane(), (0.0, 2.0), (0.0, 2.0));
+    face.sides[0] = [side((0.0, 0.0), (1.0, 0.1)), side((1.0, 0.1), (2.0, 0.0))].concat();
+    let applied = built(&Cage::new(), from_faces(vec![face], [4, 2]));
+    assert_eq!((applied.cage.vertex_count(), applied.cage.face_count()), (5 * 3, 4 * 2));
+    for (point, expected) in limits(&applied.cage)
+        .iter()
+        .zip([(0.0, 0.0), (0.5, 0.05), (1.0, 0.1), (1.5, 0.05)])
+    {
+        assert!(
+            point.coincides(Vec3::new(expected.0, expected.1, 0.0), LINEAR_RESOLUTION),
+            "{point:?} at {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn gaps_and_common_sides_are_judged_by_the_tolerance_of_the_boundary() {
+    // Half a tolerance beside its place, a piece of the first side still follows the one before it; two and a half
+    // tolerances beside it no longer.
+    const TOLERANCE: f64 = 1e-3;
+    let shifted = |by: f64| {
+        let mut face = rectangle(&plane(), (0.0, 2.0), (0.0, 2.0));
+        face.sides[0] = [side((0.0, 0.0), (1.0, 0.0)), side((1.0, by), (2.0, by))].concat();
+        face.tolerance = TOLERANCE;
+        face
+    };
+    let one = built(&Cage::new(), from_faces(vec![shifted(0.5 * TOLERANCE)], [2, 2])).cage;
+    assert_eq!(one.vertex_count(), 9);
+    assert_eq!(
+        fails(&Cage::new(), from_faces(vec![shifted(2.5 * TOLERANCE)], [2, 2])),
+        CageError::FaceNotClosed(0)
+    );
+    // Two Faces whose common side differs by less than the sum of their tolerances share its vertices, by more not.
+    let beside = |gap: f64| {
+        let [first, mut second] = [(0.0, 2.0), (2.0 + gap, 4.0)].map(|u| rectangle(&plane(), u, (0.0, 2.0)));
+        second.tolerance = TOLERANCE;
+        let cage = built(&Cage::new(), from_faces(vec![first, second], [2, 2])).cage;
+        (cage.vertex_count(), cage.topology().component_count())
+    };
+    assert_eq!(beside(0.9 * TOLERANCE), (9 + 9 - 3, 1));
+    assert_eq!(beside(1.5 * TOLERANCE), (9 + 9, 2));
 }
 
 /// A circular rim split into quadrants, with its seam at the requested quarter turn.
@@ -372,6 +406,7 @@ fn the_two_smooth_rims_of_a_sheet_give_a_periodic_cage_without_a_seam() {
             surface: plane(),
             sides: vec![rim(5.0, 0, false), rim(3.0, 1, true)],
             reversed,
+            tolerance: LINEAR_RESOLUTION,
         };
         let applied = built(&Cage::new(), from_faces(vec![face], [3, 2]));
         let cage = &applied.cage;
@@ -391,20 +426,93 @@ fn the_two_smooth_rims_of_a_sheet_give_a_periodic_cage_without_a_seam() {
     }
 }
 
+/// The largest distance of the outer boundary of the cage of a band from its rim, as a share of the distance of its
+/// columns: a rim of two arcs of radius 5 that meet at two kinks of `turn` radians, each half way between two columns.
+fn rounding_of_kinks(turn: f64) -> f64 {
+    use pm_geometry::{Circle2, Frame2};
+    use pm_numerics::{cos, sin};
+
+    const RADIUS: f64 = 5.0;
+    const PER_QUARTER: u32 = 6;
+    const COLUMNS: usize = 24;
+    const PLACES: usize = 20;
+    // Each arc spans the half angle on both sides of its middle; its centre lies on the other side of the axis.
+    let half = 0.5 * (PI - turn);
+    let centre = RADIUS * sin(0.5 * turn);
+    let arc = |x: f64, t0: f64, t1: f64| SidePiece {
+        curve: PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(x, 0.0), Vec2::X, Vec2::Y), RADIUS)),
+        t0,
+        t1,
+        reversed: false,
+    };
+    let column = 4.0 * half / COLUMNS as f64;
+    let start = -half + 0.5 * column;
+    let outer = vec![
+        arc(-centre, start, half),
+        arc(centre, PI - half, PI + half),
+        arc(-centre, -half, start),
+    ];
+    let face = FaceSource {
+        surface: plane(),
+        sides: vec![outer, rim(3.0, 1, true)],
+        reversed: false,
+        tolerance: LINEAR_RESOLUTION,
+    };
+    let cage = built(&Cage::new(), from_faces(vec![face], [PER_QUARTER, 2])).cage;
+    let ring: Vec<Vec3> = cage.vertices().take(COLUMNS).map(|(_, v)| v.position()).collect();
+    // The boundary of the surface is the uniform cubic B-spline of the outer ring.
+    let mut largest = 0.0;
+    for i in 0..COLUMNS {
+        for place in 0..PLACES {
+            let u = place as f64 / PLACES as f64;
+            let weights = [
+                (1.0 - u) * (1.0 - u) * (1.0 - u),
+                3.0 * u * u * u - 6.0 * u * u + 4.0,
+                -3.0 * u * u * u + 3.0 * u * u + 3.0 * u + 1.0,
+                u * u * u,
+            ];
+            let p = (0..weights.len()).fold(Vec3::ZERO, |sum, k| sum + ring[(i + k) % COLUMNS] * (weights[k] / 6.0));
+            let own = if p.x < 0.0 { centre } else { -centre };
+            let off = ((p - Vec3::new(own, 0.0, 0.0)).length() - RADIUS).abs();
+            largest = f64::max(largest, off);
+        }
+    }
+    // The angles at the ends are what the lens is made from.
+    assert!((RADIUS * cos(half) - centre).abs() < LINEAR_RESOLUTION);
+    largest / (RADIUS * column)
+}
+
+#[test]
+fn the_cage_rounds_the_kinks_of_a_rim_in_proportion_to_their_angle_without_a_jump_at_the_bound() {
+    let bound = pm_geometry::WIDE_KINK;
+    let share = |degrees: f64| rounding_of_kinks(degrees.to_radians());
+    let [slight, below, above] = [3.0, bound.to_degrees() - 0.1, bound.to_degrees() + 0.1].map(share);
+    // 1.5 % of the distance of the columns at the bound; the arcs themselves add less than a thousandth.
+    assert!((0.013..0.0155).contains(&below), "{below}");
+    assert!((above - below).abs() < 1e-3, "{below} below, {above} above");
+    assert!(
+        (slight / below - 3.0 / 4.9).abs() < 0.05,
+        "{slight} at 3 degrees, {below} at 4.9"
+    );
+}
+
 #[test]
 fn the_rims_of_a_periodic_grid_must_close_and_bound_an_unfolded_band() {
     let mut open = rim(3.0, 0, true);
     open.pop();
-    for inner in [open, rim(5.0, 0, true), rim(3.0, 0, false)] {
+    // A rim with a gap; two rims on the same circle; two that run the same way round.
+    for (inner, expected) in [
+        (open, CageError::FaceNotClosed(0)),
+        (rim(5.0, 0, true), CageError::RimsFold(0)),
+        (rim(3.0, 0, false), CageError::RimsFold(0)),
+    ] {
         let source = FaceSource {
             surface: plane(),
             sides: vec![rim(5.0, 0, false), inner],
             reversed: false,
+            tolerance: LINEAR_RESOLUTION,
         };
-        assert_eq!(
-            fails(&Cage::new(), from_faces(vec![source], [2, 2])),
-            CageError::NotFourSided(0)
-        );
+        assert_eq!(fails(&Cage::new(), from_faces(vec![source], [2, 2])), expected);
     }
 }
 

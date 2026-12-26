@@ -29,7 +29,7 @@ use crate::prelude::*;
 use crate::test_support::{ROUND_RANGE, on_top, top_and_round};
 use crate::{
     Containment, Containment3, Convexity, Cusp, EnclosedFace, FaceExtent, FaceIndex, FaceIntersection, LaneIndex,
-    LineCrossingError, Passage, SelfContact, Transition, settle_uncertain,
+    LineCrossingError, NoSides, Passage, SelfContact, Transition, settle_uncertain,
 };
 
 fn name(n: u32) -> Name {
@@ -257,16 +257,123 @@ fn holed_at(world: &mut World, body: BodyId, centre: Vec3, r: f64) -> (FaceId, F
     (top, disk)
 }
 
+/// The regular polygon of `corners` corners on the unit circle.
+fn regular(corners: usize) -> Vec<(f64, f64)> {
+    (0..corners)
+        .map(|k| {
+            let angle = TAU * k as f64 / corners as f64;
+            (cos(angle), sin(angle))
+        })
+        .collect()
+}
+
 #[test]
-fn the_two_trims_of_a_holed_face_are_returned_as_separate_chains() {
+fn the_two_trims_of_a_holed_face_are_separate_chains_unless_one_has_a_corner() {
+    // A polygon of 120 corners turns by 3 degrees at each: kinks, no corners.
+    let round = regular(120);
+    let small = |scale: f64, points: &[(f64, f64)]| -> Vec<(f64, f64)> {
+        points.iter().rev().map(|&(x, y)| (scale * x, scale * y)).collect()
+    };
+    let mut world = World::new();
+    let band = polygon_sheet(&mut world, &[&round, &small(0.5, &round)]);
+    let sides = world.face(band).sides().expect("two rims without a corner");
+    assert_eq!(sides.iter().map(Vec::len).collect::<Vec<_>>(), [120, 120]);
+    assert!(world.face(band).side_lanes().is_empty());
+    let holed = polygon_sheet(&mut world, &[&round, &small(0.5, &regular(4))]);
+    assert_eq!(world.face(holed).sides(), Err(NoSides::RimCorners(4)));
+    // Just below, at and just above the bound of 5 degrees: 73, 72 and 71 corners turn by 4.93, 5 and 5.07.
+    for (corners, expected) in [(73, Ok(73)), (72, Ok(72)), (71, Err(NoSides::RimCorners(71)))] {
+        let holed = polygon_sheet(&mut world, &[&round, &small(0.5, &regular(corners))]);
+        let hole = world.face(holed).sides().map(|sides| sides[1].len());
+        assert_eq!(hole, expected, "{corners} corners");
+    }
+}
+
+#[test]
+fn a_loop_is_cut_at_its_four_clear_corners_and_its_kinks_stay_within_the_sides() {
+    // A rectangle whose lower side has a kink of 1 degree in its middle and whose right one bends by 20, wherever the
+    // loop starts.
+    let kink = 0.5 * 1f64.to_radians();
+    let bend = 0.5 * 20f64.to_radians();
+    let outline = [
+        (0.0, 0.0),
+        (2.0, -2.0 * kink),
+        (4.0, 0.0),
+        (4.0 + bend, 1.0),
+        (4.0, 2.0),
+        (0.0, 2.0),
+    ];
+    for start in 0..outline.len() {
+        let mut world = World::new();
+        let mut turned = outline;
+        turned.rotate_left(start);
+        let face = polygon_sheet(&mut world, &[&turned]);
+        let sides = world.face(face).sides().expect("four corners");
+        let mut pieces: Vec<usize> = sides.iter().map(Vec::len).collect();
+        assert_eq!(pieces.len(), 4, "from {start}");
+        assert_eq!(
+            world.face(face).side_lanes().iter().map(Vec::len).collect::<Vec<_>>(),
+            pieces
+        );
+        pieces.sort_unstable();
+        assert_eq!(pieces, [1, 1, 2, 2], "from {start}");
+        // Every side begins at a corner of the rectangle.
+        for lanes in world.face(face).side_lanes() {
+            let point = world.lane(lanes[0]).start_vertex().expect("a vertex").point();
+            assert!(
+                [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)]
+                    .iter()
+                    .any(|&(x, y)| point.coincides(Vec3::new(x, y, 0.0), LINEAR_RESOLUTION)),
+                "from {start}: {point:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_loop_that_turns_at_four_vertices_only_is_cut_there_and_a_fifth_kink_leaves_it_open() {
+    // A triangle whose lower side has a kink of 2 degrees in its middle, then one with a second kink beside it.
+    let depth = 2.0 * 1f64.to_radians();
+    let mut world = World::new();
+    let four = polygon_sheet(&mut world, &[&[(0.0, 0.0), (2.0, -depth), (4.0, 0.0), (2.0, 3.0)]]);
+    let sides = world.face(four).sides().expect("four vertices at which it turns");
+    assert_eq!(sides.iter().map(Vec::len).collect::<Vec<_>>(), [1; 4]);
+    let five = polygon_sheet(
+        &mut world,
+        &[&[(0.0, 0.0), (1.0, -depth), (3.0, -depth), (4.0, 0.0), (2.0, 3.0)]],
+    );
+    assert_eq!(world.face(five).sides(), Err(NoSides::Corners(3)));
+}
+
+#[test]
+fn a_face_without_sides_says_how_many_corners_and_loops_it_has() {
+    let of = |loops: &[&[(f64, f64)]]| {
+        let mut world = World::new();
+        let face = polygon_sheet(&mut world, loops);
+        assert!(world.face(face).side_lanes().is_empty());
+        world.face(face).sides().expect_err("no four sides")
+    };
+    assert_eq!(of(&[&regular(3)]), NoSides::Corners(3));
+    assert_eq!(of(&[&regular(5)]), NoSides::Corners(5));
+    // A rectangle with a corner cut off.
+    assert_eq!(
+        of(&[&[(0.0, 0.0), (3.0, 0.0), (4.0, 1.0), (4.0, 4.0), (0.0, 4.0)]]),
+        NoSides::Corners(5)
+    );
+    let hole = |x: f64| [(x, 0.4), (x, 0.6), (x + 0.2, 0.6), (x + 0.2, 0.4)];
+    assert_eq!(
+        of(&[
+            &[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
+            &hole(0.2),
+            &hole(0.6)
+        ]),
+        NoSides::Loops(3)
+    );
+    // The disk cut out of a square: one closed Edge without a Vertex.
     let mut world = World::new();
     let body = unit(&mut world);
-    let (top, _) = holed(&mut world, body);
-    let sides = world.face(top).sides();
-    let mut pieces: Vec<_> = sides.iter().map(Vec::len).collect();
-    pieces.sort_unstable();
-    assert_eq!(pieces, [1, 4]);
-    assert!(world.face(top).side_lanes().is_empty());
+    let (_, disk) = holed(&mut world, body);
+    assert_eq!(world.face(disk).sides(), Err(NoSides::Corners(0)));
 }
 
 #[test]

@@ -49,6 +49,7 @@ pub use enclosed_face::EnclosedFace;
 pub use face_face::{pair_tolerance, settle_uncertain};
 pub use lanes::LaneIndex;
 pub use self_contact::SelfContact;
+pub use sides::NoSides;
 
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
@@ -978,18 +979,24 @@ pub trait FaceAlgorithmsFaceRef {
     fn section(self, plane: &Plane) -> Result<Vec<FaceSection>, IntersectionError>;
 
     /// The boundary chains of the Face in its parameter plane, in the order round its loop, each a chain of pieces (the
-    /// curve of a lane over the range of its edge, run as the lane runs): of one loop cut at its four corners, a vertex
-    /// where the lane that arrives and the one that leaves do not join tangentially ([`FaceAlgorithmsVertexRef::joint`]),
-    /// the first side beginning at the first corner after the start of the Loop. Two Loops with zero winding give
-    /// the two closed chains in their traversal order. For two winding Loops of one Lane each (the
-    /// rings of a tube), the first ring, the segment of the parameter plane to the start of the second, the second ring
-    /// and the segment back. Empty for any other face. What SubD From Faces and the sides map of a Freeform take.
+    /// curve of a lane over the range of its edge, run as the lane runs). One loop is cut at its four corners, told
+    /// from the kinks within a side by how far the edges turn at each vertex ([`pm_geometry::square_corners`]); the
+    /// first side begins at the first corner after the start of the Loop. Two Loops with zero winding and without a
+    /// corner give the two closed chains in their traversal order. For two winding Loops of one Lane each (the rings of
+    /// a tube), the first ring, the segment of the parameter plane to the start of the second, the second ring and the
+    /// segment back. What SubD From Faces and the sides map of a Freeform take.
+    ///
+    /// The pieces of a side follow each other within the tolerances of the vertices between them. A side may have
+    /// kinks: whoever fits it decides whether to follow them or to round them.
     ///
     /// # Returns
-    /// Four sides, two closed rims, or none.
+    /// Four sides or two closed rims.
+    ///
+    /// # Errors
+    /// [`NoSides`]: why the Face has neither.
     ///
     /// # Cost
-    /// A joint per vertex of the loop; a clone of every curve in the parameter plane.
+    /// Two derivatives per vertex of the loop; a clone of every curve in the parameter plane.
     ///
     /// # Examples
     /// ```
@@ -1020,18 +1027,18 @@ pub trait FaceAlgorithmsFaceRef {
     /// let square = world.add_face(shell, Surface::Plane(plane), Facing::Outward, name, None, vec![LoopSpec { lanes }]);
     ///
     /// // Four sides of one edge each, the lanes of the loop in its order.
-    /// let sides = world.face(square).sides();
+    /// let sides = world.face(square).sides().expect("four corners");
     /// assert_eq!(sides.len(), 4);
     /// assert!(sides.iter().all(|side| side.len() == 1));
     /// assert_eq!(world.face(square).side_lanes().concat().len(), 4);
     /// ```
-    fn sides(self) -> Vec<Vec<SidePiece>>;
+    fn sides(self) -> Result<Vec<Vec<SidePiece>>, NoSides>;
 
     /// The lanes of the pieces of [`FaceAlgorithmsFaceRef::sides`] of a face of one loop cut at four corners, in the
     /// same order. Empty for any other face, the tube included, whose segments are no lanes.
     ///
     /// # Cost
-    /// A joint per vertex of the loop.
+    /// Two derivatives per vertex of the loop.
     fn side_lanes(self) -> Vec<Vec<LaneId>>;
 }
 
@@ -1819,7 +1826,7 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
         section::section(self, plane)
     }
 
-    fn sides(self) -> Vec<Vec<SidePiece>> {
+    fn sides(self) -> Result<Vec<Vec<SidePiece>>, NoSides> {
         sides::face_sides(self)
     }
 

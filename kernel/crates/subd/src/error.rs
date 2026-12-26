@@ -389,9 +389,18 @@ pub enum CageError {
     RailDegenerate,
     /// The closed result encloses no volume beyond the linear resolution of its area, so it has no outside.
     ZeroVolume,
-    /// A Face of From Faces (its position in the list) does not have four sides: its loop of curves has another number of
-    /// corners, or does not close.
-    NotFourSided(usize),
+    /// The sides of a Face of From Faces (its position in the list) make no closed ring: one of them has no extent, or
+    /// does not begin where the one before it ends.
+    FaceNotClosed(usize),
+    /// A side of a Face of From Faces (its position in the list) comes to rest in a point of its Surface, a pole, so it
+    /// has no direction there.
+    SideCollapses(usize),
+    /// The four corners of a Face of From Faces (its position in the list) lie on one line of the parameter plane, so
+    /// no grid spans the Face.
+    CornersInLine(usize),
+    /// No band runs between the two rims of a Face of From Faces (its position in the list) without folding over
+    /// itself.
+    RimsFold(usize),
     /// The vertex has more than one edge into the surface besides the chain, so it has no row of quads beside the
     /// boundary: a Match with continuity cannot place the row inward of it.
     NotARow(CageVertexId),
@@ -518,15 +527,18 @@ impl CageError {
             | CageError::SweepFolds
             | CageError::RailDegenerate
             | CageError::ZeroVolume
-            | CageError::NotFourSided(_)
+            | CageError::FaceNotClosed(_)
+            | CageError::SideCollapses(_)
+            | CageError::CornersInLine(_)
+            | CageError::RimsFold(_)
             | CageError::TargetEmpty
             | CageError::TargetMismatch
             | CageError::ShapeOutsideModel => Vec::new(),
         }
     }
 
-    /// The numbers the error carries, in the order of the fields of the variant: counts, positions in a list, the number
-    /// of a face.
+    /// The numbers the error carries, in the order of the fields of the variant: counts, the number of a face. The
+    /// position in a list is [`CageError::position`].
     ///
     /// # Examples
     /// ```
@@ -543,10 +555,29 @@ impl CageError {
                 vec![first as f64, second as f64]
             }
             CageError::SymmetryAnchorMissing(number) => vec![f64::from(number)],
-            CageError::SectionMismatch(at) | CageError::SectionsTouch(at) | CageError::NotFourSided(at) => {
-                vec![at as f64]
-            }
             _ => Vec::new(),
+        }
+    }
+
+    /// The position, from 0, of what the error is about in the list of the geometry the operation takes: a section of a
+    /// Loft, a Face of From Faces. Whoever built the operation knows which object of the model it is.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_subd::CageError;
+    ///
+    /// assert_eq!(CageError::RimsFold(2).position(), Some(2));
+    /// assert_eq!(CageError::ZeroVolume.position(), None);
+    /// ```
+    pub fn position(&self) -> Option<usize> {
+        match *self {
+            CageError::SectionMismatch(at)
+            | CageError::SectionsTouch(at)
+            | CageError::FaceNotClosed(at)
+            | CageError::SideCollapses(at)
+            | CageError::CornersInLine(at)
+            | CageError::RimsFold(at) => Some(at),
+            _ => None,
         }
     }
     /// The invariant the error reports a violation of; empty for the failures of an operation.
@@ -643,7 +674,10 @@ impl CageError {
             | CageError::SweepFolds
             | CageError::RailDegenerate
             | CageError::ZeroVolume
-            | CageError::NotFourSided(_)
+            | CageError::FaceNotClosed(_)
+            | CageError::SideCollapses(_)
+            | CageError::CornersInLine(_)
+            | CageError::RimsFold(_)
             | CageError::NotARow(_)
             | CageError::TargetEmpty
             | CageError::NoTangentPlane(_)

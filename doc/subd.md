@@ -532,7 +532,7 @@ A vertex with exactly two edges inside the surface (not on a boundary) is remove
 | Sweep | the fitted profile carried along the fitted path in the frame the Sweep feature uses for rigid profiles; a closed path in space whose frame comes back turned about the tangent at its start has the turn taken away evenly along its length by a twist, so that the last row meets the first; with a second rail the profile is scaled and turned about the path so that its marked point lies on the point of the rail at the same share of its length. Before the profile is fitted the tool refuses (`Cage.SweepFolds`) a profile whose surface those rows fold over itself, by the rule below the table, the decision that sits with the motion of a sweep |
 | Loft | every section fitted with the same count, from corresponding start points (the first point of each chain as chosen; for closed sections the point nearest to the start of the previous section), rows between sections by fitting chains through corresponding points |
 | Pipe | a ring of the radius rule around the path at each of its fitted points, in the rotation-minimizing frame, mitred at kinks of the path; ends open, closed by a disc, or round: a disc of quads lifted onto a hemisphere (the rim of a half Quadball does not lie at equal angles, so it cannot continue the rings); the cage of a round end keeps its faces by the rule of section 6.3 |
-| From Faces | a grid of samples on each four-sided Face or annulus, then Interpolate so that the limit points are the samples. Adjacent Faces share the vertices on their common Edge when their counts agree. Fails with `NotFourSided` |
+| From Faces | a grid of samples on each four-sided Face or annulus, then Interpolate so that the limit points are the samples. Adjacent Faces share the vertices on their common Edge (section [From Faces: corners, sides and neighbours](#from-faces-corners-sides-and-neighbours)). Fails by cause: `FaceNotClosed`, `SideCollapses`, `CornersInLine`, `RimsFold`; a Face without sides is refused before, where the model is read |
 | Import Mesh | faces by index; fails with `NotManifold` or `NotOrientable` naming the faces; orientation made consistent per component from its first face; optionally edges whose two faces do not share vertex indices in the file become creases after welding |
 
 **The side of the plane to which a Sweep carries a profile** (signed off by the user on 2026-12-08). The rows of a Sweep carry a point q of the profile to X(s, q) at the arc length s of the path. A piece of the profile lies in a plane Π (a straight piece in the plane through it that the path crosses most squarely at its start, whose normal is the part of the tangent of the path across the piece); at the row s the plane is Π(s) with the unit normal n(s), the one the motion turns. The surface of the piece folds where its points do not all pass through the moving plane to the same side.
@@ -782,16 +782,49 @@ pub trait GeometrySource {
 
 An operation of the open mode that uses such geometry stores positions only: the cage does not remember the target. The exception is an associative Match, which the feature stores as a reference with the numbers of the chain (section 8.1).
 
+### From Faces: corners, sides and neighbours
+
+**Principle.** What a user sees as a side is a side, whatever number of Edges it has. The Loop decides once, by how far it turns at each Vertex; whoever fits a cage or a net afterwards takes the sides as they are and does not ask again.
+
+The rule (`pm_geometry::square_corners`, applied by `FaceAlgorithmsFaceRef::sides`), with the turn measured between the tangents of the two Edges in space:
+
+| Joints of the Loop that turn by more than 5° (`WIDE_KINK`) | Sides |
+| --- | --- |
+| four | cut there |
+| more than four, but each beside the four that turn most turns by at most a quarter (`SIDE_KINK_SHARE`) of the least of the four | cut at the four that turn most |
+| fewer than four, but the Loop turns at exactly four Vertices in all (more than their tolerance explains) | cut at these four, however slight two of them are |
+| otherwise | none: refused with the number of corners, the joints above 5° |
+
+5° is the kink over which a blend reads a chain of Edges as going on (`WIDE_KINK`). The third row is the Face that can be cut nowhere else, e.g. a patch of four Edges that runs out almost tangentially at two of its corners; Freeform lays its net the same way, so its edits stay where they are. The share keeps a rectangle with a slight bend in one side four-sided (up to 22.5° beside right angles) and a rectangle with a corner cut off (two turns of 45°) five-cornered. The turns do not depend on where the Loop starts, so neither do the corners.
+
+Nothing jumps at the 5°. The corners are always the joints that turn most, so a joint that comes to turn a little more than the bound decides at most whether a Face is taken, never where it is cut. Below the bound and above it the cage would round a kink alike, by an amount in proportion to the angle.
+
+Joints within a side or a rim are not judged by a tolerance: a kink between the Edges, or between their curves on the Surface, is rounded by the cage, whose boundary passes through the samples of the side. Between two samples it leaves the Edge there by up to 0.9 % of their distance for a kink of 3°, 1.5 % for 5° and 6.5 % for 22.5°; more cage Faces make it less. A rim has the bound of 5° alone: its columns belong to the other rim as well, so none of them can be laid on a corner. Gaps are judged by the tolerance of the boundary, the largest of the Edges and Vertices of the Face: two pieces that meet lie within it of one Vertex, so within twice it of each other.
+
+**Neighbours.** Two sides of different Faces are one if their samples lie within the sum of the tolerances of the two boundaries of each other. The two counts belong to the first Face; each neighbour takes them exchanged where its common side runs along the other direction of its grid, so a common side always has one count in a row or a block of Faces. Where three Faces meet round a corner and the counts differ, one of the common sides can ask for both counts; the Face then follows its first neighbour, and the other side stays open. Equal counts always close.
+
+| The Face | What the user is told |
+| --- | --- |
+| one Loop without four clear corners | `Subd.FaceCorners`, with their number |
+| two trims, a corner on one of them | `Subd.FaceRimCorners`, with their number |
+| three Loops or more | `Subd.FaceLoops`, with their number |
+| closed round the Surface, a ring of several Edges | `Subd.FaceRings` |
+| sides that leave a gap, a side at a pole, four corners in one line, rims with no band between them | `Cage.FaceNotClosed`, `Cage.SideCollapses`, `Cage.CornersInLine`, `Cage.RimsFold` |
+
+Each names the Face, and the page lights it up. The errors of the cage carry a position in the list the operation takes; the session, which knows the operation, turns it into the objects (`ModelRefs::chosen_at`). The sections of a Loft use the same way.
+
+**Three, five and more corners are refused, for now.** A Face with n corners could carry a cage of n patches round a middle vertex. That needs one count for all sides instead of two, an even one, so that each side is cut at its middle, and the neighbours would have to take it over. It is a tool of its own to design, not a case of this one; until then a Split Line through the Face gives parts with four corners.
+
 ### From Faces on a sheet with a hole
 
 Keep both boundaries of an annulus. A closed row of the cage follows each rim, with no duplicated column at the join. The first count specifies faces per quarter of the circumference, so the default of four produces sixteen columns. The limit per direction applies to the whole circumference. The second count specifies faces across the band.
 
 | Boundary | Grid |
 | --- | --- |
-| Four smooth chains meeting at corners | Interpolate the four sides in the parameter plane. |
+| Four chains meeting at corners | Interpolate the four sides in the parameter plane. |
 | Two winding rings of one Lane each | Open the tube between the rings and use the four sides of the resulting patch. |
-| Two non-winding, smooth closed Loops | Match the rims cyclically and build a periodic grid. |
-| Broken or kinked rims, no consistent orientation, or other boundary structure | Refuse the fit before changing the cage. |
+| Two non-winding closed Loops without a corner | Match the rims cyclically and build a periodic grid. |
+| Rims with a gap or a corner, no consistent orientation, or other boundary structure | Refuse the fit before changing the cage. |
 
 Sample each rim at equal fractions of its arc length in space. Traverse the second rim in reverse. For each cyclic shift, check the sign of the bilinear Jacobian at the four corners of every cell between the sampled rims. A zero or change of sign rules out the shift, since the determinant is affine on each cell. Choose the shortest total length of the straight segments between paired samples, keeping the smaller shift on a tie within the sum of the linear resolutions. Interpolate each pair in the parameter plane and evaluate the Surface at the resulting grid points. This checks the sampled grid. It cannot certify the shape of the subdivision limit between samples.
 

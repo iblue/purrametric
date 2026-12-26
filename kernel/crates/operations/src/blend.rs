@@ -124,7 +124,7 @@ use pm_face_algorithms::{FaceAlgorithmsBodyRef, FaceAlgorithmsEdgeRef};
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{BlendSection, Coincidence, DomainLimit, Surface, SurfaceEval};
-use pm_geometry::{CurveEval, SectionStop};
+use pm_geometry::{CurveEval, SectionStop, WIDE_KINK};
 use pm_naming::Name;
 use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, equal_exact};
 use pm_oriented_geometry::OrientedFaceRef;
@@ -196,7 +196,9 @@ pub enum Propagation {
     /// Along none: the edges given, and in a second round the edges the first round created, which the caller could
     /// not name.
     None,
-    /// Along the tangential edges of the body as it is given, over kinks up to [`WIDE_KINK`]. A second round goes on
+    /// Along the tangential edges of the body as it is given, over kinks up to [`WIDE_KINK`], between the tangents of
+    /// both edges and across the edge between their side faces. The rounds of edges that meet at such a kink stay two
+    /// rounds that meet in a mitre, but the second edge is rounded although it was not named. A second round goes on
     /// over the edges the first round created and no farther.
     BodyAsGiven,
     /// Along the tangential edges of the body as the rounds of the blend leave it, over kinks up to [`NARROW_KINK`]: a
@@ -204,12 +206,6 @@ pub enum Propagation {
     #[default]
     BodyAsRounded,
 }
-
-/// The largest kink of a chain at a vertex over which a blend that reads the body as given goes on along the next edge,
-/// in radians: 5 degrees, between the tangents of both edges and across the edge between their side faces. The rounds
-/// of edges that meet at such a kink stay two rounds that meet in a mitre, but the second edge is rounded although it
-/// was not named.
-pub const WIDE_KINK: f64 = std::f64::consts::PI / 36.0;
 
 /// The largest kink of a chain at a vertex over which every other blend goes on along the next edge, in radians: a
 /// tenth of a degree, whatever the radius. Beyond it the round ends at the vertex, capped by the faces there that reach

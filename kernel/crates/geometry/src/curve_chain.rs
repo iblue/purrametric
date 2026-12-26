@@ -50,6 +50,14 @@ use crate::periodic::{periods_up_to, representative_from};
 /// [`MAX_DERIVATIVE_ORDER`]. Follows from it.
 const JET: usize = MAX_DERIVATIVE_ORDER + 1;
 
+/// The largest kink of a chain of edges over which the chain reads as going on, in radians: 5 degrees between the
+/// tangents at the joint ([`ChainPiece::turn_to`]); beyond it the chain has a corner there. One bound for the whole
+/// kernel: a blend that reads the body as given goes on over such a kink, and the outline of a face has no corner at it.
+/// A choice. What is laid along the chain does not jump at it: a cubic spline through points at equal distances along
+/// the chain rounds a kink by an amount that grows in proportion to the angle, at this bound to at most 1.5 % of the
+/// distance between the points.
+pub const WIDE_KINK: f64 = PI / 36.0;
+
 /// How two pieces of a chain meet at a joint ([`CurveChain::joint`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JointKind {
@@ -207,9 +215,7 @@ impl ChainPiece {
     /// assert_eq!(line.joint_with(&up, LINEAR_RESOLUTION), JointKind::Corner);
     /// ```
     pub fn joint_with(&self, next: &ChainPiece, tol: f64) -> JointKind {
-        let angle = self
-            .tangent_at(self.end_parameter())
-            .angle(next.tangent_at(next.start_parameter()));
+        let angle = self.turn_to(next);
         let length = |p: &ChainPiece| p.length().unwrap_or(f64::INFINITY);
         let shorter = smaller_exact(
             length(self),
@@ -228,6 +234,30 @@ impl ChainPiece {
         } else {
             JointKind::Corner
         }
+    }
+
+    /// The angle in radians by which the direction of travel turns where `next` begins: 0 where the chain runs straight
+    /// on, π where it runs back.
+    ///
+    /// # Preconditions
+    /// `next` begins where this piece ends; both have a tangent there.
+    ///
+    /// # Cost
+    /// Two derivatives.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ChainPiece, Curve, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line along x, then one along y: a right angle.
+    /// let along = |from: Vec3, d: Vec3| ChainPiece::new(Curve::Line(Line::new(from, d)), 0.0, 1.0, false);
+    /// let turn = along(Vec3::ZERO, Vec3::X).turn_to(&along(Vec3::X, Vec3::Y));
+    /// assert!((turn - std::f64::consts::FRAC_PI_2).abs() < 1e-15);
+    /// ```
+    pub fn turn_to(&self, next: &ChainPiece) -> f64 {
+        self.tangent_at(self.end_parameter())
+            .angle(next.tangent_at(next.start_parameter()))
     }
 
     /// The same piece under the similarity `t`: the image of the curve ([`CurveEval::similar`]), the range times its

@@ -3,6 +3,7 @@
 // display, history flags, findings). Nothing here knows the 3D view; the UI maps what is held onto the viewer.
 import type {
   NameId,
+  RequestError,
   Revived,
   SubdCounts,
   SubdElement,
@@ -252,6 +253,12 @@ export function holdsElement(cage: HeldCage, element: Pick<SubdElement, 'kind' |
   }
 }
 
+/**
+ * Why a request on the open cage was refused, for the page of the cage to show: `subd` where the cage or an operation on
+ * it refuses, `refused` where the geometry of the model that a tool takes does not suit it.
+ */
+export type SubdRefusal = Extract<Revived<RequestError>, { readonly type: 'subd' | 'refused' }>;
+
 /** The selection: elements by their keys, in the order they were selected. */
 export type SubdSelection = ReadonlyMap<number, Revived<SubdElement>>;
 
@@ -352,7 +359,7 @@ export interface SubdState {
   /** Why the cage cannot be converted into a surface, or none; the last surface stays while it is set. */
   readonly error: Revived<SubdErrorView> | null;
   /** Why the last request on the cage failed, or none after one that did not. */
-  readonly refusal: Revived<SubdErrorView> | null;
+  readonly refusal: SubdRefusal | null;
   /** What the last Check found with its elements, or none if it was not asked since the cage changed. */
   readonly checked: Revived<SubdFindingsView> | null;
   /** The elements under the pointer or named by the error under it, drawn as hovered. */

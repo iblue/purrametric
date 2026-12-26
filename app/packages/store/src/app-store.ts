@@ -1627,7 +1627,8 @@ export function createApp(dependencies: AppDependencies): App {
 
   /**
    * Sends a request on the open cage and takes the cage of its reply. A refusal of the cage (an operation that fails, an
-   * element it does not have) is kept as the refusal of the cage for its page; any other failure is told as a notice.
+   * element it does not have) or of the geometry of the model a tool takes is kept as the refusal of the cage for its
+   * page; any other failure is told as a notice.
    */
   const subdRequest = async (
     body: Revived<RequestBody>,
@@ -1639,13 +1640,13 @@ export function createApp(dependencies: AppDependencies): App {
       return { kind: 'superseded' };
     }
     if (outcome.kind === 'failed') {
-      if (outcome.error.type === 'subd') {
-        const { error } = outcome.error;
+      const { error } = outcome;
+      if (error.type === 'subd' || error.type === 'refused') {
         changeCage(() => ({ refusal: error }));
       } else {
-        notify('error', refusalNotice(outcome.error));
+        notify('error', refusalNotice(error));
       }
-      return { kind: 'refused', error: outcome.error };
+      return { kind: 'refused', error };
     }
     if (outcome.kind !== 'ok' || outcome.body.type !== 'subd') {
       return { kind: 'failed' };
