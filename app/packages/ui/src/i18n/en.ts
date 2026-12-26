@@ -793,8 +793,8 @@ export const en = {
   'loft.sections': 'Sections',
   'loft.sectionsHint': 'Pick planar faces or sketch regions in loft order. Each face or sketch makes one section.',
   'loft.contourSectionsHint':
-    'Pick planar faces, sketch regions, sketch curves or edges in loft order. Each face, sketch or chain of ' +
-    'edges makes one section. All sections must be open or all closed.',
+    'Pick planar faces, sketch regions, sketch curves or edges in loft order. Each face, the regions of a sketch ' +
+    'and each chain of joined curves or edges make one section. All sections must be open or all closed.',
   'loft.start': 'Start',
   'loft.startHint':
     'Optional: pick a corner point or a vertex at a corner of a section where the matching of the sections begins.',
@@ -2016,13 +2016,13 @@ export const en = {
   'error.Parameter.AngleNotPositive': 'The angle must be greater than 0.',
   'error.Parameter.AngleAboveFullTurn': 'The angle must be at most a full turn (360°).',
   'error.Parameter.TooFewSections':
-    'A loft needs at least two sections: regions or curves of two sketches or chains of edges, one section per ' +
-    'sketch or chain.',
+    'A loft needs at least two sections: the regions of two sketches, or chains of curves or edges. Each face, the ' +
+    'regions of each sketch and each chain make one section.',
   'error.Parameter.SectionBranches':
     '{objects} meet at one vertex. The edges of a section form one chain, which cannot branch.',
   'error.Parameter.SectionNotConnected':
-    'What is chosen in {o0} forms more than one profile or chain, or holds both regions and curves. A section is ' +
-    'one connected profile or one chain of curves.',
+    'The regions chosen in {o0} form more than one profile, or curves are chosen beside them. The regions of a ' +
+    'sketch make one connected section.',
   'error.Parameter.SectionsOpenAndClosed':
     'Some sections are open chains of curves and others are closed. A loft runs through closed sections or through ' +
     'open ones, not both.',

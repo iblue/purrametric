@@ -311,10 +311,25 @@ The Loft visits sections in the order of their first selection. All sections mus
 
 | Selection | Section | Result kinds |
 | --- | --- | --- |
-| Connected regions of one planar Sketch | One profile, including holes | Solid or surface |
+| Regions of one planar Sketch that form one profile | That profile, including holes | Solid or surface |
 | One planar Face | Complete Face, including holes | Solid or surface |
-| Curves of one Sketch | One chain | Surface |
+| Curves of one Sketch, planar or 3D | One section per chain joined at shared points | Surface |
 | Model Edges | One section per chain joined at Vertices | Surface |
+
+How the choice in one Sketch gives its sections:
+
+| Chosen in one Sketch | Sections |
+| --- | --- |
+| Regions that form one profile | One |
+| Regions that form several profiles | None, `SectionNotConnected`: they lie in one plane, which no Loft leaves |
+| Regions and curves | None, `SectionNotConnected` |
+| One chain of curves | One |
+| Several chains, all open or all closed | One each, in the order of the first reference of each chain |
+| An open chain beside a closed one | None, `SectionsOpenAndClosed` |
+| Curves that cross or touch without a common point | One each. Only shared points join curves. The Loft fails where it cannot run between them |
+| More than two curves at one point | None, `SketchError::NotAChain` |
+
+A connection names a point per section, on a curve of the chain of that section. A start on a point of a Sketch belongs to the first chain with a corner there. A failure names a section by its Sketch, or by its first chosen curve where the Sketch gives several. The names of Faces and Edges come from the curves and points of the chains. A curve belongs to one chain only, so two sections of one Sketch never share a name.
 
 Selecting a planar Face keeps its inner Loops in the same section as its outer Loop. To follow only part of the boundary, select a chain of Edges for a surface. A curved Face has no section plane. A repeated Edge or Vertex in a Face boundary gives a branch, so it cannot bound a Loft cap.
 
@@ -345,11 +360,11 @@ The corner of a radial connector stays at its Vertex. Drag the circular end to p
 | all closed (regions, or one closed chain each) | like the solid: via the centroids of the areas the contours enclose | the side faces of the solid without caps: one sheet for the outer contour, one per chain of holes |
 | all open (one open chain each) | ends onto ends, in between like the arcs between two connections (`in_order`): equally many pieces in order, otherwise by the fraction of arc length | one sheet; the side edges at the ends are boundary edges |
 | open and closed mixed | | `ParameterError::SectionsOpenAndClosed` |
-| several chains in a section of curves, several profiles of regions, or regions and curves in one section | | `ParameterError::SectionNotConnected` |
+| several profiles of the regions of one sketch, or regions and curves of one sketch | | `ParameterError::SectionNotConnected` |
 
 #### Closed sections (built)
 
-A section is what the profile contains from one sketch: its regions, which form one profile with its holes, or its curves, which form one closed chain. The chain is the loop of the region it encloses (counterclockwise, without holes); the loft reads it like that one. Therefore start, connections, guides and connectors address a closed contour unchanged: as the outer loop of the profile of the section.
+A section is what the regions chosen in one sketch form, one profile with its holes, or one closed chain of the curves chosen in it. The chain of a planar sketch is the loop of the region it encloses (counterclockwise, without holes); the loft reads it like that one. Therefore start, connections, guides and connectors address a closed contour unchanged: as the outer loop of the profile of the section.
 
 | Cell | Name |
 |---|---|
@@ -386,20 +401,22 @@ A consequence of the rule for the start: two connections whose points lie on a s
 
 **Goal:** a surface loft takes as its sections not only curves of sketches but edges of bodies too, in a plane or not (bug report 2026-11-29-204710), e.g. to bridge the boundary edges of two sheets. Decided by the user on 2026-11-29: chains of edges that lie in no plane are sections too; a straight chain of edges takes the plane steepest to the course (D2 below).
 
-**Principle 1, what a section is:** one chain of the chosen curves, as a guide already is: the entities of one sketch (as today), or edges joined at their vertices (`World::edge_chains`, as for guides). Entities and edges, or edges of chains that only coincide in space, are not joined.
+**Principle 1, what a section is:** one chain of the chosen curves, as a guide already is: entities of one sketch joined at the points they share, or edges joined at their vertices (`World::edge_chains`, as for guides). Entities and edges, or edges of chains that only coincide in space, are not joined.
 
 **Principle 2, how the loft reads a section: over its plane.** Every section has a plane: that of its sketch; for a chain of edges the plane it lies in, and where it lies in none, its best-fit plane (the least squares of its points by length; the plane it lies in where it does). Everything the loft takes of a section it takes of the chain projected onto that plane: the normal and with it the course and whether the section is read backwards (step 2 of the matching), the distance from the plane of the section before (`TooShort`), the area and centroid of a closed loop, the centroid of an open chain, the front side of an open sheet. The side faces run through the chain itself, not through its projection. For a section in a plane the projection is the identity: every loft of sketches stays as it is.
 
 | Case | Plane | Result |
 |---|---|---|
-| sketch curves, regions | the plane of the sketch | as today |
+| regions, a closed chain of a planar sketch, or an open one that is the only chain chosen there | the plane of the sketch | as today |
+| one of several open chains of a planar sketch | read from the chain, as for edges | straight chains loft into a planar sheet; bent ones lie in one plane: `LoftError::TooShort` |
+| a chain of a 3D sketch, open or closed | read from the chain, as for edges | as a chain of edges |
 | a chain of edges in a plane, open or closed | that plane | as a section of sketch curves: a closed chain is read as the loop of the area it bounds (its area and centroid those a planar sheet of it would have), an open one as a profile of curves |
 | a chain of edges in no plane, open | its best-fit plane | a profile of curves, read over the plane |
 | a chain of edges in no plane, closed | its best-fit plane | a closed profile of curves without a face, its loop area and centroid those of its projection; the sheet of the loft has no cap (a surface loft has none) |
 | a straight chain of edges | the plane through the line whose normal is the course at the section (the direction between the centroids of its neighbours) without its part along the line: the plane the course leaves most steeply (D2) | as an open section; a course along the line: `LoftError::SectionAlongLoft` |
 | a closed chain that encloses no area over its plane (it folds back onto itself, e.g. a bowtie, or is straight) | | `LoftError::SectionFolds` (new) naming the section: the loop has no side to run around the loft by |
 | a closed chain whose projection crosses itself but encloses an area | its best-fit plane | read over the area it encloses; side faces that run through each other fail as every loft does (`LoftError::CrossesItself`) |
-| edges of several chains, or edges and entities of a sketch, picked as one section | | each chain is a section of its own, in the order of its first reference (the sections follow the order of the choice, as sketches do) |
+| several chains of edges or of one sketch, or edges and entities of a sketch | | each chain is a section of its own, in the order of its first reference (the sections follow the order of the choice, as sketches do) |
 | a chain of edges that branches | | `ParameterError::SectionBranches` (new) with the edges at the vertex, as `GuidesBranch` names the curves of guides |
 | edges for a solid loft | | not offered: as today, only regions make a solid |
 | start | | a vertex at a corner of the chain (by identity, the vertex of one of its edges), besides a point of a sketch |
@@ -1069,7 +1086,7 @@ What came along in building and follows from the principle, without a rule of it
 - Side faces on the same surface merge as for the solid (`merge_swept`), e.g. bottom and top of a square along a line and an arc in the same plane; the merged face carries both names.
 - For half a turn the copies of a radial line at the start and at the end lie on one straight line; they become one edge with both names.
 - The error for a profile from several sketches is now called `ProfileFromDifferentSketches` (before `RegionsFromDifferentSketches`), because it also concerns curves.
-- The profile of a feature is resolved at one place per sketch (`resolve_profiles`): one group for a profile that is swept, one per section for the loft.
+- The profile of a feature is resolved at one place per sketch (`resolve_profiles`): one group for a profile that is swept; the loft makes one section of the regions of a group and one of each chain of its curves.
 
 A deviation from the signed-off draft: there `Surface { curves }` stood next to the regions of the feature. But two lists lose the order in which regions and curves were selected, and the loft reads it as the order of its sections. Built is therefore one list `profile` and `Surface` without data (see section 3).
 
@@ -1079,5 +1096,5 @@ A deviation from the signed-off draft: there `Surface { curves }` stood next to 
 - Ends of an extrude that trim a sheet (see table).
 - A vertex on the axis between two edges next to the axis: would need one vertex per fan of faces.
 - STEP export of sheets (`StepWriteError::NotSolid` stays).
-- A loft between curves that lie in one plane (`TooShort`): the course of the loft leaves the plane of each section, as for the solid.
+- A loft between curves that lie in one plane (`SectionAlongLoft`, `TooShort`), other than straight ones whose plane is read from them: the course of the loft leaves the plane of each section, as for the solid.
 - A loft through closed chains of curves without an area as reference, e.g. mixed with open ones (`SectionsOpenAndClosed`).

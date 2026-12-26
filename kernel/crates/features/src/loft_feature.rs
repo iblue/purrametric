@@ -1,8 +1,8 @@
-//! Loft sections from planar Faces and Sketches, one per Face or Sketch, and for a surface chains of Edges of
-//! bodies, one section per chain, lofted through the sections in the order they were chosen. As a solid, the regions of
-//! the sections give one tool body, which becomes a body of its own or is united with, subtracted from or intersected
-//! with the bodies of a scope ([`crate::ToolOperation`]); as a surface, the contours of the sections give sheets
-//! ([`ProfileResult`]). With connections the user sets to match points of the
+//! Loft sections from planar Faces and the regions of Sketches, one per Face or Sketch, and for a surface chains of
+//! curves of Sketches and of Edges of bodies, one section per chain, lofted through the sections in the order they were
+//! chosen. As a solid, the regions of the sections give one tool body, which becomes a body of its own or is united
+//! with, subtracted from or intersected with the bodies of a scope ([`crate::ToolOperation`]); as a surface, the
+//! contours of the sections give sheets ([`ProfileResult`]). With connections the user sets to match points of the
 //! sections, the connectors an application shows to let the user set them ([`LoftFeature::connectors`]), guides,
 //! curves of sketches or edges of bodies the side of the loft follows, and points it begins or ends in, before its
 //! first section and after its last ([`LoftPoints`]).
@@ -148,12 +148,15 @@ pub struct LoftConnectors {
 /// A Loft through planar Faces and Sketch profiles, and for a surface also through chains of Edges.
 ///
 /// A Face supplies a complete section with its holes. The regions of a Sketch must form one connected
-/// profile. For a surface, one chain of Sketch curves can form a section, as can model Edges joined
-/// at their vertices ([`World::edge_chains`]), in a plane or not. Entities and edges, or edges of chains that only
-/// coincide in space, are not joined. All chains are closed, each read as the loop of the area it bounds, or all are
-/// open, and the loft runs from their ends to their ends. The sections follow the order in which the profile first
-/// names their sketches and chains. A section of edges is read over the plane it lies in or fits best, a straight one
-/// over the plane its course leaves most steeply ([`OperationsWorld::loft_surface`]); its edges stay as they are.
+/// profile. For a surface, every chain of Sketch curves joined at the points they share ([`pm_sketch::Sketch::paths`])
+/// forms a section, however many chains one Sketch gives, as does every chain of model Edges joined at their vertices
+/// ([`World::edge_chains`]), in a plane or not. Entities and edges, or curves that only cross or coincide in space,
+/// are not joined. All chains are closed, each read as the loop of the area it bounds, or all are open, and the
+/// loft runs from their ends to their ends. The sections follow the order in which the profile first names their Faces,
+/// regions and chains. A section of edges is read over the plane it lies in or fits best, a straight one over the plane
+/// its course leaves most steeply ([`OperationsWorld::loft_surface`]); its edges stay as they are. So is a chain of a spatial Sketch, and an open chain of a planar Sketch that gives several: the course from one
+/// chain to the next runs along the plane of that Sketch, so two straight chains of it still loft into a planar sheet,
+/// and curved ones fail.
 ///
 /// A loft may begin or end in a point ([`LoftPoints`]): the side of the loft runs from every piece of the section
 /// beside it into the point, as from a section whose curve has shrunk to it.
@@ -167,8 +170,8 @@ pub struct LoftConnectors {
 /// not joined into one guide where they only coincide in space. How far the move of a guide reaches across the sections,
 /// to the next sharp side edge (the default) or to the next guide, is its influence ([`GuideInfluence`]).
 ///
-/// Invariant: at least one reference of the profile. Established by [`LoftFeature::new`]. That they lie in two
-/// sketches at least, or one beside a point, is checked when the feature regenerates
+/// Invariant: at least one reference of the profile. Established by [`LoftFeature::new`]. That they give two sections
+/// at least, or one beside a point, is checked when the feature regenerates
 /// ([`ParameterError::TooFewSections`]), so that a feature the user is still choosing for fails there and not where it
 /// is built.
 #[derive(Clone, Debug, PartialEq)]
@@ -195,8 +198,9 @@ impl LoftFeature {
     /// The kinds a reference of a guide resolves to: an entity of a sketch, an edge, a construction curve.
     pub const GUIDE_KINDS: [EntityKind; 3] = [EntityKind::SketchEntity, EntityKind::Edge, EntityKind::Curve];
 
-    /// A loft named `name` (e.g. Loft 1), not suppressed, through the profile `profile`, grouped by sketch into
-    /// sections in the order the sketches are first hit, its matching begun at `start` or run through `connections`.
+    /// A loft named `name` (e.g. Loft 1), not suppressed, through the profile `profile`, grouped into sections
+    /// in the order they are first hit ([`LoftFeature::regenerate`]), its matching begun at `start` or run through
+    /// `connections`.
     ///
     /// # Parameters
     /// - `name`: the name of the feature.
@@ -316,24 +320,25 @@ impl LoftFeature {
 
     /// Regenerates the loft:
     ///
-    /// 1. **Sections:** resolve the references with [`Need::Many`]. Each planar Face, each Sketch and each
-    ///    chain of model Edges ([`World::edge_chains`], surface only) gives one section in order of first
-    ///    selection. A Face must have disjoint simple Loops. A branch in a chain or Face boundary gives
-    ///    [`ParameterError::SectionBranches`]. Fewer than two sections including the points ([`LoftPoints`])
-    ///    gives [`ParameterError::TooFewSections`].
+    /// 1. **Sections:** resolve the references with [`Need::Many`]. Each planar Face, the regions of each Sketch, each
+    ///    chain of curves of a Sketch and each chain of model Edges ([`World::edge_chains`]), chains for a surface only,
+    ///    give one section in order of first selection. A Face must have disjoint simple Loops. A branch in a chain of
+    ///    Edges or a Face boundary gives [`ParameterError::SectionBranches`], three curves of a Sketch at one point
+    ///    [`SketchError::NotAChain`]. Fewer than two sections including the points ([`LoftPoints`]) gives
+    ///    [`ParameterError::TooFewSections`].
     /// 2. **Scope** of a solid: as for the extrusion ([`crate::ToolOperation`]).
     /// 3. **Profiles:** per section the profile of its regions ([`pm_sketch::Sketch::profiles`]), or for a surface
-    ///    without regions there the chain of its curves ([`pm_sketch::Sketch::contours`]): a closed chain as a profile
-    ///    of that one loop, which runs counterclockwise as the loop of the region it bounds, an open one as it is.
-    ///    More than one profile or chain, or regions and curves in one section:
+    ///    without regions there every chain of its curves ([`pm_sketch::Sketch::contours`]): a closed chain of a planar
+    ///    sketch as a profile of that one loop, which runs counterclockwise as the loop of the region it bounds, any
+    ///    other as it is. More than one profile, which would lie in one plane, or regions and curves of one sketch:
     ///    [`ParameterError::SectionNotConnected`]; a chain of edges is one section as it is. Open chains beside closed
     ///    sections: [`ParameterError::SectionsOpenAndClosed`]. What start, connections and connectors address of a
     ///    section is its contour in space: the outer loop of its profile, its chain of curves, or its chain of edges.
     /// 4. **Start:** the point of a sketch or the vertex resolved with [`Need::One`]; a point must belong to the sketch
-    ///    of a section and lie at a corner of the outer loop of its profile, within the linear resolution, the accuracy
-    ///    to which sketches are solved; a vertex must be one at a corner of the section boundary; otherwise
-    ///    [`ParameterError::StartNotOnSection`]. Its corner becomes a vertex of the section in the world, where the
-    ///    matching begins.
+    ///    of a section and lie at a corner of its contour, within the linear resolution, the accuracy to which sketches
+    ///    are solved; the first such section where the sketch gives several; a vertex must be one at a
+    ///    corner of the section boundary; otherwise [`ParameterError::StartNotOnSection`]. Its corner becomes a vertex of
+    ///    the section in the world, where the matching begins.
     /// 5. **Connections:** every point resolved with [`Need::One`] to an entity of the sketch of its section or to an
     ///    edge of its chain (point k to section k); the parameter at its fraction of the range of the curve of the
     ///    entity or of the edge ([`Range::at_fraction`]; on a circle or a ring edge moved by whole periods) must lie on
@@ -351,9 +356,10 @@ impl LoftFeature {
     ///    ([`PointChoice`], the reference resolved with [`Need::One`]), with the tolerance of a vertex or the linear
     ///    resolution of a point of a sketch or the origin ([`LoftEnds`]). Points beside guides:
     ///    [`ParameterError::PointWithGuides`]; beside open chains: [`ParameterError::PointBesideOpenSections`].
-    /// 7. **Sections in the world:** per profile of a sketch a planar sheet in the plane of its sketch, per open chain
-    ///    of a sketch its curves as a profile of curves on that plane, per chain of edges copies of its edges as a
-    ///    profile of curves ([`OperationsWorld::edge_profile`]), so that the loft splits the copies, not the edges.
+    /// 7. **Sections in the world:** per profile of a sketch a planar sheet in the plane of its sketch, per chain of a
+    ///    sketch its curves as a profile of curves, on that plane or with the plane read from them, per chain of edges
+    ///    copies of its edges as a profile of curves ([`OperationsWorld::edge_profile`]), so that the loft
+    ///    splits the copies, not the edges.
     /// 8. **Loft** through the sections, the connections and the guides under the influence of the feature
     ///    ([`GuideInfluence`]): a solid ([`OperationsWorld::loft`]), or for a
     ///    surface the side faces alone ([`OperationsWorld::loft_surface`]), a sheet for the outer contours and one per
@@ -363,7 +369,8 @@ impl LoftFeature {
     ///    of the first section)` and `End(regions of the last section)`; the edges of a surface at the first and the
     ///    last section `StartEdge(entity)` and `EndEdge(entity)`; the other edges and the vertices stay implicit. An end
     ///    with a point has no cap and no copies: the side edges end in its apex. A failure names a section by its
-    ///    sketch or by the first reference of its edges, a cap by its section, a point by the section beside it.
+    ///    sketch, by its first chosen curve where the sketch gives several, by its Face or by the first reference of its
+    ///    edges, a cap by its section, a point by the section beside it.
     /// 9. **Tool:** side faces on one surface merged ([`Regeneration::merge_swept`]), e.g. the pieces of a cone between
     ///    two circles; the sections in the world removed.
     /// 10. **Result** of a solid by the operation ([`crate::ToolOperation`]). The tool stands for the regions of all
@@ -439,7 +446,7 @@ impl LoftFeature {
         let bodies = match lofted {
             Ok(bodies) => bodies,
             Err(error) => {
-                let failure = loft_failure(ctx, &sections, &guides, error);
+                let failure = loft_failure(&sections, &guides, error);
                 placed.remove(ctx);
                 return Err(failure);
             }
@@ -502,7 +509,7 @@ impl LoftFeature {
         let rails = match world.loft_rails(&placed.profiles, ends, start, &connections, &sheet_guides) {
             Ok(rails) => rails,
             Err(error) => {
-                let failure = loft_failure(ctx, &sections, &guides, error);
+                let failure = loft_failure(&sections, &guides, error);
                 placed.remove(ctx);
                 return Err(failure);
             }
@@ -699,8 +706,9 @@ impl LoftFeature {
         Ok(guides.into_iter().map(|(_, guide)| guide).collect())
     }
 
-    /// The sections (steps 1 and 3 of [`LoftFeature::regenerate`]): per sketch hit and per chain of the edges hit one
-    /// section, in the order of their first references, each with its contour in space.
+    /// The sections (steps 1 and 3 of [`LoftFeature::regenerate`]): per Face hit, per profile or chain of the sketches
+    /// hit and per chain of the edges hit one section, in the order of their first references, each with its contour in
+    /// space.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a reference of the profile; [`ParameterError::SectionBranches`];
@@ -722,7 +730,11 @@ impl LoftFeature {
             let references: Vec<usize> = branch.items.iter().map(|&i| chosen.edges[i].1).collect();
             FeatureError::Parameter(ParameterError::SectionBranches(names(&references)))
         })?;
-        let count = chosen.sketches.len() + chains.len() + chosen.faces.len();
+        let mut of_sketches: Vec<(usize, Section)> = Vec::new();
+        for group in &chosen.sketches {
+            of_sketches.extend(sketch_sections(ctx, group)?);
+        }
+        let count = of_sketches.len() + chains.len() + chosen.faces.len();
         if count + self.points.count() < MIN_SECTIONS || count == 0 {
             return Err(FeatureError::Parameter(ParameterError::TooFewSections));
         }
@@ -730,11 +742,7 @@ impl LoftFeature {
         for (face, first) in chosen.faces {
             list.push((first, Section::on_face(ctx.state().world(), face)?));
         }
-        for group in &chosen.sketches {
-            let kind = sketch_section(ctx, group)?;
-            let contour = sketch_contour(ctx, &kind)?;
-            list.push((group.first, Section { kind, contour }));
-        }
+        list.extend(of_sketches);
         for chain in chains {
             let reference_of = |edge: &EdgeId| {
                 chosen
@@ -755,8 +763,9 @@ impl LoftFeature {
             list.push((
                 first,
                 Section {
-                    kind: SectionKind::Edges { chain, name },
+                    kind: SectionKind::Edges { chain },
                     contour,
+                    name,
                 },
             ));
         }
@@ -838,22 +847,21 @@ impl LoftFeature {
         let not_on_section = || FeatureError::Parameter(ParameterError::StartNotOnSection);
         let (section, corner) = match resolution.hits[..] {
             [Located::SketchPoint(sketch, point)] => {
-                let section = sections
-                    .list
-                    .iter()
-                    .position(|s| s.kind.sketch() == Some(sketch))
-                    .ok_or_else(not_on_section)?;
                 let entry = &ctx.input().sketch_at(sketch).sketch;
                 let position = entry.frame().to_world().apply_point(entry.point(point).position);
                 // The corners of a loop lie further apart than the minimum size, so at most one lies at the point,
                 // within the accuracy to which sketches are solved.
-                let corner = sections.list[section]
-                    .contour
-                    .corners
+                let corner_of = |s: &Section| {
+                    let corners = &s.contour.corners;
+                    corners.iter().position(|&c| c.coincides(position, LINEAR_RESOLUTION))
+                };
+                sections
+                    .list
                     .iter()
-                    .position(|&c| c.coincides(position, LINEAR_RESOLUTION))
-                    .ok_or_else(not_on_section)?;
-                (section, corner)
+                    .enumerate()
+                    .filter(|(_, s)| s.kind.sketch() == Some(sketch))
+                    .find_map(|(k, s)| corner_of(s).map(|corner| (k, corner)))
+                    .ok_or_else(not_on_section)?
             }
             [Located::Vertex(vertex)] => {
                 let world = ctx.state().world();
@@ -912,6 +920,9 @@ struct Section {
     kind: SectionKind,
     /// Its contour, which start, connections and connectors address.
     contour: Contour,
+    /// The name by which a failure refers to the section: of its Face or of its Sketch, of its first chosen curve where
+    /// the Sketch gives several sections, of the first reference that chose one of its Edges.
+    name: Name,
 }
 
 impl Section {
@@ -933,8 +944,13 @@ impl Section {
             .map(|lane| (lane.edge().id(), lane.direction() == Direction::Against));
         let contour = edge_contour(world, edges, true);
         Ok(Self {
-            kind: SectionKind::Face { id, name, outer },
+            kind: SectionKind::Face {
+                id,
+                name: name.clone(),
+                outer,
+            },
             contour,
+            name,
         })
     }
 
@@ -954,14 +970,14 @@ impl Section {
     fn closed(&self) -> bool {
         match &self.kind {
             SectionKind::Profile { .. } | SectionKind::Face { .. } => true,
-            SectionKind::Chain { .. } => false,
-            SectionKind::Edges { chain, .. } => chain.chain.is_closed(),
+            SectionKind::Chain { chain, .. } => chain.ends.is_none(),
+            SectionKind::Edges { chain } => chain.chain.is_closed(),
         }
     }
 }
 
-/// What a section of a loft is (principle 1: one chain of the chosen curves, of one sketch or of edges joined at their
-/// vertices).
+/// What a section of a loft is: a Face, the profile of the regions of a sketch, or one chain of the chosen curves, of
+/// one sketch joined at the points they share or of edges joined at their vertices.
 enum SectionKind {
     /// A planar Face of the model, including its holes.
     Face {
@@ -972,27 +988,29 @@ enum SectionKind {
         /// The index of the outside Loop to which a connector refers.
         outer: usize,
     },
-    /// The profile of the regions chosen in a sketch, or a closed chain of its curves as a profile of that one loop
-    /// without regions, which runs counterclockwise as the loop of the region it bounds.
+    /// The profile of the regions chosen in a sketch, or a closed chain of curves of a planar one as a profile of that
+    /// one loop without regions, which runs counterclockwise as the loop of the region it bounds.
     Profile {
         /// The index of the sketch in the state.
         sketch: u32,
         /// The profile.
         profile: SketchProfile,
     },
-    /// The open chain of the curves chosen in a sketch.
+    /// A chain of curves chosen in a sketch: an open one, or a closed one of a spatial sketch, which bounds no area of
+    /// a plane of the sketch.
     Chain {
         /// The index of the sketch in the state.
         sketch: u32,
         /// The chain.
         chain: SketchContour,
+        /// The plane the loft reads the chain over comes from its curves, not from the sketch: of a chain of a spatial
+        /// sketch, and of one of several chains of a planar sketch.
+        plane_of_curves: bool,
     },
     /// A chain of chosen edges of the state, open or closed, in a plane or not.
     Edges {
         /// The chain.
         chain: EdgeChain,
-        /// The name of the first reference that chose one of its edges, by which a failure names the section.
-        name: Name,
     },
 }
 
@@ -1019,16 +1037,6 @@ impl SectionKind {
             SectionKind::Profile { profile, .. } => &profile.sources,
             SectionKind::Face { name, .. } => std::slice::from_ref(name),
             SectionKind::Chain { .. } | SectionKind::Edges { .. } => &[],
-        }
-    }
-
-    /// The name of the section in a failure, taken from its Sketch, Face or first selected Edge.
-    fn name(&self, ctx: &Regeneration<'_>) -> Name {
-        match self {
-            SectionKind::Profile { sketch, .. } | SectionKind::Chain { sketch, .. } => {
-                ctx.input().sketch_at(*sketch).name.clone()
-            }
-            SectionKind::Edges { name, .. } | SectionKind::Face { name, .. } => name.clone(),
         }
     }
 }
@@ -1138,54 +1146,87 @@ impl ContourPiece {
     }
 }
 
-/// The section of the regions and curves `group` of one sketch hit by the profile (step 3 of
-/// [`LoftFeature::regenerate`]): the profile of its regions, or the chain of its curves, a closed one as a profile of
-/// that one loop.
+/// The sections of the regions or curves `group` of one sketch hit by the profile (step 3 of
+/// [`LoftFeature::regenerate`]), each with the index of its first reference:
+///
+/// | Chosen in the sketch | Sections |
+/// |---|---|
+/// | regions that form one profile | that profile |
+/// | regions that form several profiles, which lie in one plane | none, a failure |
+/// | regions and curves | none, a failure |
+/// | curves of a planar sketch | per chain one, in the order of their first references: a closed chain as the profile of that one loop, an open one as its curves, on the plane of the sketch where it is the only chain, otherwise with the plane read from its curves |
+/// | curves of a spatial sketch | per chain one, in the same order, as its curves, with the plane read from them |
+///
+/// Curves join at the points they share alone; two that cross elsewhere are two chains.
 ///
 /// # Errors
-/// [`ParameterError::SectionNotConnected`] for more than one profile or chain, or regions and curves;
-/// [`FeatureError::Sketch`] if no profile or chain can be formed.
+/// [`ParameterError::SectionNotConnected`] for more than one profile, or regions and curves; [`FeatureError::Sketch`]
+/// if no profile or chain can be formed.
 ///
 /// # Cost
-/// The profile or the chains of the sketch.
-fn sketch_section(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<SectionKind, FeatureError> {
+/// The profile or the chains of the sketch, and O(chosen curves²) name comparisons to order the chains.
+fn sketch_sections(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Vec<(usize, Section)>, FeatureError> {
     let entry = ctx.input().sketch_at(group.sketch);
+    let sketch = group.sketch;
     let not_connected = || {
         FeatureError::Parameter(ParameterError::SectionNotConnected {
             sketch: entry.name.clone(),
         })
     };
-    if !group.regions.is_empty() && !group.entities.is_empty() {
-        return Err(not_connected());
-    }
-    let sketch = group.sketch;
-    if group.entities.is_empty() {
+    let section = |kind: SectionKind, name: Name| -> Result<Section, FeatureError> {
+        let contour = sketch_contour(ctx, &kind)?;
+        Ok(Section { kind, contour, name })
+    };
+    if !group.regions.is_empty() {
+        if !group.entities.is_empty() {
+            return Err(not_connected());
+        }
         let mut found = entry.sketch.profiles(&group.regions).map_err(FeatureError::Sketch)?;
         if found.len() != 1 {
             return Err(not_connected());
         }
         let profile = found.remove(0);
-        return Ok(SectionKind::Profile { sketch, profile });
+        let kind = SectionKind::Profile { sketch, profile };
+        return Ok(vec![(group.first, section(kind, entry.name.clone())?)]);
     }
-    let mut found = entry
+    let mut chains: Vec<(usize, SketchContour)> = entry
         .sketch
         .contours(&[], &group.entities)
-        .map_err(FeatureError::Sketch)?;
-    if found.len() != 1 {
-        return Err(not_connected());
-    }
-    let chain = found.remove(0);
-    if chain.ends.is_some() {
-        return Ok(SectionKind::Chain { sketch, chain });
-    }
-    let profile = SketchProfile {
-        loops: vec![SketchLoop {
-            segments: chain.segments,
-            corners: chain.corners,
-        }],
-        sources: Vec::new(),
-    };
-    Ok(SectionKind::Profile { sketch, profile })
+        .map_err(FeatureError::Sketch)?
+        .into_iter()
+        .map(|chain| {
+            let first = group.curves.iter().position(|curve| chain.sources.contains(curve));
+            (first.expect("a chain consists of chosen curves"), chain)
+        })
+        .collect();
+    chains.sort_by_key(|&(first, _)| first);
+    let several = chains.len() > 1;
+    let spatial = entry.sketch.space() == SketchSpace::Spatial;
+    chains
+        .into_iter()
+        .map(|(first, chain)| {
+            let name = if several { &group.curves[first] } else { &entry.name };
+            let kind = if chain.ends.is_none() && !spatial {
+                SectionKind::Profile {
+                    sketch,
+                    profile: SketchProfile {
+                        loops: vec![SketchLoop {
+                            segments: chain.segments,
+                            corners: chain.corners,
+                        }],
+                        sources: Vec::new(),
+                    },
+                }
+            } else {
+                SectionKind::Chain {
+                    sketch,
+                    chain,
+                    plane_of_curves: spatial || several,
+                }
+            };
+            Ok((group.curve_references[first], section(kind, name.clone())?))
+        })
+        .collect()
 }
 
 /// The contour of the section `kind` of a sketch in space: the segments of the outer loop of its profile or of its
@@ -1203,7 +1244,7 @@ fn sketch_section(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Sectio
 fn sketch_contour(ctx: &Regeneration<'_>, kind: &SectionKind) -> Result<Contour, FeatureError> {
     let (sketch, segments, corners) = match kind {
         SectionKind::Profile { sketch, profile } => (*sketch, &profile.loops[0].segments, &profile.loops[0].corners),
-        SectionKind::Chain { sketch, chain } => (*sketch, &chain.segments, &chain.corners),
+        SectionKind::Chain { sketch, chain, .. } => (*sketch, &chain.segments, &chain.corners),
         SectionKind::Edges { .. } | SectionKind::Face { .. } => {
             panic!("the contour of a sketch is asked for a section of a sketch")
         }
@@ -1296,7 +1337,7 @@ struct Placed {
 
 impl Placed {
     /// Copies each planar Face into its own sheet. Places Sketch profiles in their planes and the curves
-    /// of an open chain of a sketch as a profile of curves on that plane, the copies of a chain of edges as a profile
+    /// of a chain of a sketch as a profile of curves, on that plane or with a plane the loft reads from them, the copies of a chain of edges as a profile
     /// of curves whose plane the loft reads from them ([`OperationsWorld::edge_profile`]).
     ///
     /// # Cost
@@ -1315,22 +1356,21 @@ impl Placed {
                     let frame = *ctx.input().sketch_at(*sketch).sketch.frame();
                     LoftProfile::Sheet(profile_sheet(ctx, profile, &frame.to_world(), Plane::new(frame)))
                 }
-                SectionKind::Chain { sketch, chain } => {
-                    let entry = &ctx.input().sketch_at(*sketch).sketch;
-                    let (frame, space) = (*entry.frame(), entry.space());
+                SectionKind::Chain {
+                    sketch,
+                    chain,
+                    plane_of_curves,
+                } => {
+                    let frame = *ctx.input().sketch_at(*sketch).sketch.frame();
                     let contours = profile_contours(std::slice::from_ref(chain), &frame.to_world());
                     let profile = ctx
                         .operation(OperationKind::CurveProfile, |world| {
                             world.curve_profile(Plane::new(frame), &contours)
                         })
                         .unwrap_or_else(|e| impossible(OperationError::Profile(e)));
-                    // The curves of a spatial sketch lie in no plane of it.
-                    LoftProfile::Curves(match space {
-                        SketchSpace::Planar => profile,
-                        SketchSpace::Spatial => profile.of_curves(),
-                    })
+                    LoftProfile::Curves(if *plane_of_curves { profile.of_curves() } else { profile })
                 }
-                SectionKind::Edges { chain, .. } => {
+                SectionKind::Edges { chain } => {
                     LoftProfile::Curves(ctx.operation(OperationKind::CurveProfile, |world| {
                         world.edge_profile(std::slice::from_ref(chain), &Transform::IDENTITY)
                     }))
@@ -1557,18 +1597,13 @@ fn cell_name(
 }
 
 /// The failure of the feature from the failed loft through the sections `sections` along the guides `guides`: a
-/// section by the name of its sketch or of the first reference of its edges, a cap by that of its section, a guide by
+/// section by its name ([`Section::name`]), a cap by that of its section, a guide by
 /// the names its curves are referred to by in the order of its chain (after the section it misses), a corner of a
 /// guide by the names of the two curves that meet there, a matched piece and a crossing by nothing. Where the failure
 /// has a place, the position marks it: connections that cross where they share a point or where the first is out of
 /// order, a corner of a guide at its joint.
-fn loft_failure(
-    ctx: &Regeneration<'_>,
-    sections: &Sections,
-    guides: &[ResolvedGuide],
-    error: LoftError,
-) -> FeatureError {
-    let section = |k: u32| sections.list[k as usize].kind.name(ctx);
+fn loft_failure(sections: &Sections, guides: &[ResolvedGuide], error: LoftError) -> FeatureError {
+    let section = |k: u32| sections.list[k as usize].name.clone();
     let last = u32::try_from(sections.list.len() - 1).expect("a loft has fewer than 2³² sections");
     let guide = |g: u32| guides[g as usize].names.clone();
     let (objects, position) = match error {

@@ -214,10 +214,11 @@ pub enum ParameterError {
         angle: f64,
     },
     /// Loft: the profile gives fewer than two sections, a point at an end counted as one. A loft takes one section
-    /// per sketch and per chain of edges and needs two at least.
+    /// per Face, per sketch whose regions it has and per chain of curves of a sketch or of edges, and needs two at
+    /// least.
     TooFewSections,
-    /// Loft: the regions chosen in this sketch form more than one profile, its curves more than one chain, or it has
-    /// both regions and curves; a section is one connected profile or one chain.
+    /// Loft: the regions chosen in this sketch form more than one profile, or it has both regions and curves; the
+    /// regions of a sketch give one section, a connected profile.
     SectionNotConnected {
         /// The sketch.
         sketch: Name,

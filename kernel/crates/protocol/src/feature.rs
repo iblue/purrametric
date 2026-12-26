@@ -120,12 +120,12 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         /// perpendicular to the tangent. None for the frame that does not turn about the path there.
         direction: Option<AxisChoice<R, N>>,
     },
-    /// The profiles of planar sketches lofted through their sections, one section per sketch.
+    /// Sections lofted through: planar faces, the regions of sketches, and for a surface chains of curves and edges.
     Loft {
-        /// The profile, grouped into sections: per sketch its regions, which form one profile, or for a surface its
-        /// curves, entities of the sketch that form one chain; for a surface also edges of bodies, a section per
-        /// chain they form at their vertices. The sections follow the order in which their sketches and chains are
-        /// first hit, the order of the choice.
+        /// The profile, grouped into sections: per planar face one, per sketch its regions, which form one profile, and
+        /// for a surface a section per chain the chosen curves of a sketch form at the points they share and per chain
+        /// the chosen edges of bodies form at their vertices. The sections follow the order in which their faces,
+        /// regions and chains are first hit, the order of the choice.
         profile: Vec<R>,
         /// A point of a sketch of a section at a corner of the outer loop of its profile, or a vertex at a corner of a
         /// section of edges, where the matching of the sections begins; none for the default, the start of the outer
