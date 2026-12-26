@@ -7,11 +7,11 @@ use std::sync::Arc;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Circle, Continuity, CubicEnds, Curve, CurveEval, Frame};
 use pm_naming::Name;
-use pm_numerics::{Vec3, sin_cos};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, sin_cos};
 
 use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint};
-use crate::edit::SketchEdit;
+use crate::edit::{SketchEdit, SplitPlace};
 use crate::entity::{
     ArcEntity, ControlPointSplineEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity, LineEntity,
 };
@@ -1462,4 +1462,82 @@ fn a_bridge_from_inside_a_curve_to_its_own_end_takes_g1_there_and_no_more() {
     assert!(tangents[0].cross(tangents[1]).length() < 1e-9);
     let refused = s.edit(&[bridge(Continuity::G2, Continuity::G1)]);
     assert_eq!(refused.err(), Some(SketchError::MeetsTwice(curve.clone())));
+}
+
+#[test]
+fn a_spline_with_a_continuity_stays_where_it_is_when_it_is_cut_or_given_a_point_close_to_a_knot() {
+    // A span as short as a millionth of the spline: its first control points lie closer to each other than a
+    // curvature of the size of the spline can be told by.
+    let places = [
+        (0.0, 0.0),
+        (-30.0, 10.0),
+        (-60.0, -20.0),
+        (-80.0, 30.0),
+        (-120.0, 25.0),
+        (-150.0, 60.0),
+    ];
+    let shared_by = |s: &Sketch, after: &Sketch, case: &str| {
+        for (_, p) in s.points() {
+            if let Ok(now) = after.point_id(&p.name) {
+                let moved = after.point(now).position.dist(p.position);
+                assert!(
+                    moved < LINEAR_RESOLUTION,
+                    "{case}: {} moves by {moved}",
+                    p.name.to_text()
+                );
+            }
+        }
+    };
+    for spatial in [false, true] {
+        let mut s = match spatial {
+            true => Sketch::new_spatial(sketch_name(), ground()),
+            false => empty(),
+        };
+        let points: Vec<SketchPointId> = places
+            .iter()
+            .map(|&(x, y)| point(&mut s, Vec3::new(x, y, 0.0), spatial))
+            .collect();
+        let end = point(&mut s, Vec3::new(40.0, -10.0, 0.0), spatial);
+        let start = points[0];
+        let spline = entity(
+            &mut s,
+            EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+                points,
+                degree: 5,
+                closed: false,
+                knots: None,
+            }),
+        );
+        let line = entity(&mut s, EntityGeometry::Line(LineEntity { start, end }));
+        let [spline, line] = [spline, line].map(|e| s.entity(e).name.clone());
+        let goes_on = G::G3 {
+            curve_a: named(&spline),
+            curve_b: named(&line),
+        };
+        let s = s.edit(&[condition(goes_on)]).expect("it bends").0;
+        let near = |s: &Sketch, t: f64| {
+            let id = s.entity_id(&spline).expect("the spline stays");
+            s.entity_curve(id).expect("a curve").expect("a curve").curve.eval(t)
+        };
+        for share in [1e-3, 1e-4, 1e-5, 1e-6] {
+            let case = format!("spatial {spatial}, {share}");
+            // Close to the end that goes on into the line.
+            let insert = |s: &Sketch, t: f64| SketchEdit::InsertSplinePoint {
+                entity: named(&spline),
+                near: near(s, t),
+            };
+            let after = s.edit(&[insert(&s, share)]).expect("a point close to the end").0;
+            shared_by(&s, &after, &case);
+            // Close to a knot inside: the pieces go on into each other with the same curvature.
+            let knotted = s.edit(&[insert(&s, 0.5)]).expect("a point in the middle").0;
+            for t in [0.5 - share, 0.5 + share] {
+                let split = SketchEdit::Split {
+                    entity: named(&spline),
+                    at: SplitPlace::Nearest(near(&knotted, t)),
+                };
+                let after = knotted.edit(&[split]).expect("two pieces").0;
+                shared_by(&knotted, &after, &case);
+            }
+        }
+    }
 }

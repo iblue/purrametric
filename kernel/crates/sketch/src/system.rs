@@ -47,8 +47,8 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_numerics::{
-    LINEAR_RESOLUTION, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, equal_exact, larger_exact, part_bounds,
-    smaller_exact,
+    CONSTRAINT_TARGET, LINEAR_RESOLUTION, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, equal_exact,
+    larger_exact, part_bounds, smaller_exact,
 };
 
 use pm_geometric_algorithms::CurveFoot;
@@ -302,6 +302,12 @@ const JET_ORDERS: usize = 4;
 /// The chords of equal steps of the parameter whose length stands for that of a fixed curve where it scales a row
 /// ([`Builder::scale_of`]): enough that an S and a loop are not cut short by more than a few percent.
 const SCALE_CHORDS: usize = 16;
+
+/// A bound of the rounding of a coordinate of a point, in units of its spacing ε = 2u, as the rows of a continuity take
+/// it ([`Builder::known_scale`]): the point as it is stored and as the cut or the refinement of its spline gave it, a few
+/// combinations of its neighbours at a rounding or two each, and its product and sum in the derivatives of the jet. Four
+/// spacings are eight such roundings.
+const COORDINATE_ROUNDING: f64 = 4.0;
 
 /// A curve at one place as continuity there and a point held there take it: its first three derivatives by a parameter
 /// that runs from that place to the side its curve comes from (into the curve at an end, see [`Builder::sides`] inside
@@ -587,7 +593,8 @@ enum Equation {
     /// the jets of the system), both running to the sides their curves come from: the components across the tangent
     /// of the first of T_a × T_b (order 1), of κB_a + κB_b (order 2; κB changes its sign with the sense
     /// of travel) or of d(κB_a)/ds − d(κB_b)/ds (order 3), times `scale`, the Taylor factor L^order / order! of a
-    /// length L, so that a row is the length by which the curves part over L.
+    /// length L, so that a row is the length by which the curves part over L; less where the row would not be known to
+    /// the target of a solve then ([`Builder::known_scale`]).
     EndContinuity {
         order: usize,
         a: usize,
@@ -2049,7 +2056,7 @@ impl Builder<'_> {
     /// their centre, in space also their plane (the tangent of the one in the plane of the other); for them G3 is G2,
     /// because their curvature is constant. Every other pair takes every order from 1 on by the rows of
     /// [`Equation::EndContinuity`] from the jets there ([`Builder::jets_at`]), scaled by the length of the shorter curve
-    /// ([`Builder::scale_of`], at least the linear resolution).
+    /// ([`Builder::scale_of`], at least the linear resolution) as far as they are known ([`Builder::known_scale`]).
     fn continuous(&mut self, owner: ConstraintId, a: EntityId, b: EntityId, order: usize) {
         let is_alike = matches!(
             (self.geometry(a), self.geometry(b)),
@@ -2073,16 +2080,15 @@ impl Builder<'_> {
             for j in 1..=order {
                 let factorial: f64 = (1..=j).map(|k| k as f64).product();
                 let scale = (0..j).fold(1.0, |s, _| s * length) / factorial;
-                self.push(
-                    Some(owner),
-                    Equation::EndContinuity {
-                        order: j,
-                        a: ja,
-                        b: jb,
-                        across,
-                        scale,
-                    },
-                );
+                let scaled = |scale: f64| Equation::EndContinuity {
+                    order: j,
+                    a: ja,
+                    b: jb,
+                    across,
+                    scale,
+                };
+                let scale = self.known_scale(&scaled(1.0), scale);
+                self.push(Some(owner), scaled(scale));
             }
             return;
         }
@@ -2107,6 +2113,38 @@ impl Builder<'_> {
             };
             self.push(Some(owner), equation);
         }
+    }
+
+    /// The factor for the rows of `unscaled`, at most `scale`, at which their rounding where the solve starts stays
+    /// within the target of a solve ([`CONSTRAINT_TARGET`]). A curvature is a quotient of the points by the square of
+    /// the length they lie apart, its change one by the cube. Where a spline has been cut or given a point close to one
+    /// of its knots, these are thousands of times shorter than the curve, and its length as the scale would ask for more
+    /// than the coordinates say: the solve would move the sketch far for the rounding of a row that holds.
+    ///
+    /// The rounding of a row is that of the coordinates ([`COORDINATE_ROUNDING`]) times its derivatives by them.
+    ///
+    /// # Cost
+    /// An evaluation of the rows, with a dense Jacobian of theirs.
+    fn known_scale(&self, unscaled: &Equation, scale: f64) -> f64 {
+        let count = unscaled.rows(self.dimension);
+        let mut residuals = Vector::zeros(count);
+        let mut jacobian = Matrix::zeros(count, self.start.len());
+        let mut rows = Rows::new(&mut residuals, &mut jacobian);
+        unscaled.evaluate(self.starts(), &self.curves, &self.jets, &mut rows);
+        let rounding = (0..count).map(|row| {
+            let by_coordinates = (0..self.start.len()).map(|c| (jacobian[(row, c)] * self.start[c]).abs());
+            by_coordinates.sum::<f64>() * COORDINATE_ROUNDING * f64::EPSILON
+        });
+        rounding.fold(scale, |scale, rounding| {
+            match compare_exact(
+                rounding * scale,
+                CONSTRAINT_TARGET,
+                "a bound of a rounding against the target it has to stay within; at a tie the scale is the same",
+            ) {
+                Ordering::Greater => CONSTRAINT_TARGET / rounding,
+                Ordering::Less | Ordering::Equal => scale,
+            }
+        })
     }
 
     /// Two lines on the same straight line: both points of `b` on the straight line through `a`.
