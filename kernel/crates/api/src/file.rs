@@ -26,9 +26,9 @@
 //! fields of the types of this module and of the wire are stored by their names, so a name that changes needs a new
 //! version. A field or a variant that is added needs none: a file from before lacks the field, which then stands for
 //! what held before it, and a kernel from before refuses a file that has one it does not know. E.g. an offset without
-//! `awayFromAreas` moves its open chains to the left of their order, and a Surface Sketch with `turnMotion` in place of
-//! `turns` counts its turns the shorter way round. A file of version 1 is brought to the current version before it is
-//! read ([`version_1`]).
+//! `awayFromAreas` moves its open chains to the left of their order, one without `released` has everything it yields,
+//! and a Surface Sketch with `turnMotion` in place of `turns` counts its turns the shorter way round. A file of version
+//! 1 is brought to the current version before it is read ([`version_1`]).
 //!
 //! The file of an assembly document, which embeds part files, is read and written by the submodule [`assembly`].
 //!
@@ -58,7 +58,7 @@ use pm_sketch::{
     ArcEntity, CircleEntity, ConicEntity, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces,
     ContentPoint, ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry,
     FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity, KeptTurns, LineEntity, OffsetSides, PointEntity,
-    PointPlace, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy,
+    PointPlace, ReleasedEntity, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy,
 };
 use pm_subd::{
     Cage, CageContent, EdgeContent, FaceContent, MatchContinuity, Sharpness, Symmetry, SymmetryKind, VertexContent,
@@ -787,6 +787,19 @@ struct DerivationFile {
     /// held, and not written where it is not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     held: bool,
+    /// What the user took over from an offset, which it yields no more. Missing where that is nothing, as in every file
+    /// from before entities of an offset were taken over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    released: Vec<ReleasedFile>,
+}
+
+/// An entity of an offset that the user took over ([`ReleasedEntity`]).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReleasedFile {
+    name: NameIndex,
+    /// Where the offset yielded it: three points of the plane of the sketch.
+    place: [[f64; 2]; 3],
 }
 
 /// What a derivation does.
@@ -1823,6 +1836,14 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                 sources: d.sources.iter().map(|r| reference_file(r, table)).collect(),
                 construction: d.construction,
                 held: d.held,
+                released: d
+                    .released
+                    .iter()
+                    .map(|r| ReleasedFile {
+                        name: table.name(&r.name),
+                        place: r.place.map(|p| p.xy().into()),
+                    })
+                    .collect(),
             })
             .collect(),
         points: content
@@ -2786,6 +2807,11 @@ impl<'f> NameReader<'f> {
                             .to_string(),
                     ));
                 }
+                if !d.released.is_empty() && !matches!(d.kind, DerivationKindFile::Offset { .. }) {
+                    return Err(Refusal::BadRequest(
+                        "a derivation other than an offset with entities the user took over".to_string(),
+                    ));
+                }
                 let kind = match d.kind {
                     DerivationKindFile::Convert => DerivationKind::Convert,
                     DerivationKindFile::Offset {
@@ -2810,6 +2836,16 @@ impl<'f> NameReader<'f> {
                     sources: d.sources.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
                     construction: d.construction,
                     held: d.held,
+                    released: d
+                        .released
+                        .iter()
+                        .map(|r| {
+                            Ok(ReleasedEntity {
+                                name: self.at(r.name)?,
+                                place: r.place.map(|[x, y]| Vec3::new(x, y, 0.0)),
+                            })
+                        })
+                        .collect::<Result<_, Refusal>>()?,
                 })
             })
             .collect::<Result<_, Refusal>>()?;

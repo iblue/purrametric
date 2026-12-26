@@ -9,7 +9,8 @@ import {
   entityPoints,
   isLeg,
   isPlane,
-  isSpline,
+  isEditable,
+  isFreeform,
   letsGoOf,
   outsideKind,
   type SketchLookup,
@@ -85,24 +86,26 @@ export function handleOps(selection: readonly NameId[], lookup: SketchLookup): r
 }
 
 /**
- * The operations that raise the degree of the splines by control points among the selection by one, one per spline;
- * the kernel keeps their curves and refuses a spline of the highest degree. None if the selection holds no such spline.
+ * The operations that raise the degree of the splines by control points among the selection by one, one per spline, and
+ * of the freeform curves of an offset, which become ones; the kernel keeps their curves and refuses a spline of the
+ * highest degree. None if the selection holds no such curve.
  *
  * # Cost
  * O(selection).
  */
 export function raiseDegreeOps(selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
-  return selection.flatMap((name): Op[] =>
-    lookup.entity(name)?.geometry.type === 'controlPointSpline'
-      ? [{ type: 'raiseSplineDegree', entity: named(name) }]
-      : [],
-  );
+  return selection.flatMap((name): Op[] => {
+    const type = lookup.entity(name)?.geometry.type;
+    const raises = type === 'controlPointSpline' || (type === 'fixedCurve' && isEditable(name, lookup));
+    return raises ? [{ type: 'raiseSplineDegree', entity: named(name) }] : [];
+  });
 }
 
 /**
  * The operations that convert the splines among the selection into the other kind, one per spline: one through points
- * into the cubic by control points it is, a cubic by control points into one through points; the kernel keeps their
- * curves and refuses a spline by control points of another degree. None if the selection holds no spline.
+ * into the cubic by control points it is, a cubic by control points into one through points, a freeform curve of an
+ * offset into one by control points of the user; the kernel keeps their curves and refuses a spline by control points
+ * of another degree. None if the selection holds no such curve.
  *
  * # Cost
  * O(selection).
@@ -110,7 +113,9 @@ export function raiseDegreeOps(selection: readonly NameId[], lookup: SketchLooku
 export function convertSplineOps(selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
   return selection.flatMap((name): Op[] => {
     const geometry = lookup.entity(name)?.geometry;
-    return geometry && isSpline(geometry) ? [{ type: 'convertSpline', entity: named(name) }] : [];
+    return geometry && isFreeform(geometry) && isEditable(name, lookup)
+      ? [{ type: 'convertSpline', entity: named(name) }]
+      : [];
   });
 }
 

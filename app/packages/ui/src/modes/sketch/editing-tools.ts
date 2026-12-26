@@ -25,12 +25,13 @@ import {
   hasRelation,
   hasTwoEnds,
   isCurveEntity,
+  isEditable,
   isExtendable,
   isFixed,
+  isFreeform,
   isLeg,
   legsOf,
   linesOnLegs,
-  isSpline,
   outsideKind,
   piecesThrough,
   type Seen,
@@ -428,11 +429,11 @@ function pickTool(
   };
 }
 
-/** Which curves are the user's own, so that a tool can change them, of the kinds it `takes`. */
+/** Which curves a tool can change (see `isEditable`), of the kinds it `takes`. */
 function changeable(takes: (geometry: ViewGeometry) => boolean, lookup: SketchLookup): (curve: NameId) => boolean {
   return (curve) => {
     const geometry = lookup.entity(curve)?.geometry;
-    return geometry !== undefined && takes(geometry) && !isFixed(curve, lookup);
+    return geometry !== undefined && takes(geometry) && isEditable(curve, lookup);
   };
 }
 
@@ -460,7 +461,7 @@ export const INSERT_SPLINE_POINT_TOOL: SketchTool<null> = {
     () => true,
     (entity, position) => ({ type: 'insertSplinePoint', entity, position }),
   ),
-  prefers: (_, { lookup }) => pointsAnd(changeable(isSpline, lookup), lookup),
+  prefers: (_, { lookup }) => pointsAnd(changeable(isFreeform, lookup), lookup),
 };
 
 /** How many pieces a split creates; the new point between them is the next object it creates. */
@@ -584,7 +585,7 @@ export interface ExtendState {
 const NO_END: ExtendState = { picked: null, target: null };
 
 /**
- * The end of a curve of the sketch of a kind `takes` that is meant under the pointer (see `curveEnds`), on the turn it
+ * The end of a curve of the sketch that `takes` says that is meant under the pointer (see `curveEnds`), on the turn it
  * is found on: of a curve hit its end nearer to where it is hit; at a point of the sketch that of the only such curve
  * that ends there, where a leg stands for no curve of its own (see `isLeg`) and what a preview adds is none, as the
  * tool finds the same end while it shows what a click there makes. None if no end is meant.
@@ -592,17 +593,13 @@ const NO_END: ExtendState = { picked: null, target: null };
  * # Cost
  * O(entities) for a point, and for every line that ends there that of `isLeg`; O(1) for a curve.
  */
-function pickedEnd(
-  hit: SketchHit | null,
-  lookup: SketchLookup,
-  takes: (geometry: ViewGeometry) => boolean,
-): PickedEnd | null {
-  const endsOf = (geometry: ViewGeometry) => (takes(geometry) ? curveEnds(geometry) : null);
+function pickedEnd(hit: SketchHit | null, lookup: SketchLookup, takes: (curve: NameId) => boolean): PickedEnd | null {
+  const endsOf = (curve: NameId, geometry: ViewGeometry) => (takes(curve) ? curveEnds(geometry) : null);
   if (hit?.kind === 'point') {
     const { entities, previewed } = lookup.sketch;
     const ending = entities.filter(
       (entity) =>
-        endsOf(entity.geometry)?.includes(hit.name) === true &&
+        endsOf(entity.name, entity.geometry)?.includes(hit.name) === true &&
         !isLeg(entity, lookup.sketch) &&
         !previewed.includes(entity.name),
     );
@@ -613,7 +610,7 @@ function pickedEnd(
     return null;
   }
   const geometry = lookup.entity(hit.name)?.geometry;
-  const ends = geometry && endsOf(geometry);
+  const ends = geometry && endsOf(hit.name, geometry);
   if (!ends) {
     return null;
   }
@@ -626,15 +623,15 @@ function pickedEnd(
 }
 
 /**
- * The end a click picks to extend: of a line, an arc or a spline, else of another curve with two ends, e.g. a conic, of
- * which the kernel says at the click on the curve to extend to that it stays as it is. None where `pickedEnd` finds
- * neither.
+ * The end a click picks to extend: of a line, an arc or a spline that can be changed, else of another curve with two
+ * ends, e.g. a conic, of which the kernel says at the click on the curve to extend to that it stays as it is. None
+ * where `pickedEnd` finds neither.
  *
  * # Cost
  * That of `pickedEnd`.
  */
 function endToExtend(hit: SketchHit | null, lookup: SketchLookup): PickedEnd | null {
-  return pickedEnd(hit, lookup, isExtendable) ?? pickedEnd(hit, lookup, hasTwoEnds);
+  return pickedEnd(hit, lookup, changeable(isExtendable, lookup)) ?? pickedEnd(hit, lookup, () => true);
 }
 
 /**
@@ -717,8 +714,7 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
     // A leg is extended where it alone is meant, not in the place of its curve, which it runs along at its end.
     // A point several curves end at names none of them: there the curve under the pointer does.
     return (name) =>
-      (extendable(name) && !legs.has(name)) ||
-      pickedEnd({ kind: 'point', name, turn: 0 }, lookup, isExtendable) !== null;
+      (extendable(name) && !legs.has(name)) || pickedEnd({ kind: 'point', name, turn: 0 }, lookup, extendable) !== null;
   },
   revised: (state, lookup) =>
     state.picked && lookup.entity(state.picked.entity) && lookup.point(state.picked.end) ? state : NO_END,
@@ -761,7 +757,7 @@ function touched(hit: SketchHit | null, lookup: SketchLookup): BridgeTouch | nul
   }
   const geometry = lookup.entity(hit.name)?.geometry;
   if (hit.kind === 'point' || (geometry && !TOUCHED_INSIDE.has(geometry.type))) {
-    const end = pickedEnd(hit, lookup, hasTwoEnds);
+    const end = pickedEnd(hit, lookup, () => true);
     return end ? { entity: end.entity, turn: end.turn, contact: { type: 'end', point: end.end } } : null;
   }
   const outside = lookup.outside(hit.name);

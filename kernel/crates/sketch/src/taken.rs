@@ -50,6 +50,7 @@ use crate::derivation::{
 use crate::entity::{Entity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::{DerivationId, EntityId, SketchObject, SketchPointId};
+use crate::released::ReleasedEntity;
 use crate::sketch::Sketch;
 use crate::solve::{Diagnosis, solve};
 use crate::tracking::{Image, Place, Tracked, nearest, tracked};
@@ -446,11 +447,26 @@ impl Sketch {
                 names.push((object, now.clone()));
             }
         }
-        if names.is_empty() {
+        // What the user took over, where every name of it may be taken as well: with the pieces it is in now.
+        let released: Vec<(DerivationId, &Vec<ReleasedEntity>)> = self
+            .derivations()
+            .filter_map(|(id, d)| {
+                let now = &solved.derivations_arena().try_get(id)?.released;
+                let named = || d.released.iter().zip(now);
+                let is_other = d.released.len() != now.len() || named().any(|(had, now)| had.name != now.name);
+                let is_taken =
+                    is_other && named().all(|(had, now)| had.name == now.name || is_refreshed(&had.name, &now.name));
+                is_taken.then_some((id, now))
+            })
+            .collect();
+        if names.is_empty() && released.is_empty() {
             return None;
         }
         let mut refreshed = self.clone();
         refreshed.rename(names);
+        for (id, now) in released {
+            refreshed.derivations_arena_mut().get_mut(id).released.clone_from(now);
+        }
         Some(refreshed)
     }
 
@@ -482,6 +498,7 @@ impl Sketch {
             sources,
             construction,
             held: false,
+            released: Vec::new(),
         });
         let (taken, _) = self.bring_up_to_date(&[(id, derived)], &unrelated)?;
         let taken = &taken[0];
@@ -512,15 +529,7 @@ impl Sketch {
             self.remove_entity_only(e);
         }
         for p in self.derived_points(id) {
-            let others = without(&self.point(p).derivations, id);
-            if !others.is_empty() {
-                self.set_point_derivations(p, others);
-            } else if !self.is_point_used(p) {
-                self.remove_point(p);
-            } else {
-                let (free, _) = self.insert_point(self.point(p).position);
-                self.replace_point(free, p);
-            }
+            self.leave_point(p, id);
         }
         self.remove_derivation_only(id);
     }
@@ -816,13 +825,13 @@ fn with(derivations: &[DerivationId], id: DerivationId) -> Vec<DerivationId> {
 }
 
 /// `derivations` without `id`.
-fn without(derivations: &[DerivationId], id: DerivationId) -> Vec<DerivationId> {
+pub(crate) fn without(derivations: &[DerivationId], id: DerivationId) -> Vec<DerivationId> {
     derivations.iter().copied().filter(|&d| d != id).collect()
 }
 
 /// No object is another one under another name: how names relate where what is yielded is named as the sketch knows it,
 /// while the sketch is edited.
-fn unrelated(_: &Name, _: &Name) -> Relation {
+pub(crate) fn unrelated(_: &Name, _: &Name) -> Relation {
     Relation::Disjoint
 }
 
@@ -868,9 +877,15 @@ impl Sketch {
         relate: &impl Fn(&Name, &Name) -> Relation,
     ) -> Result<(Vec<Taken>, Update), SketchError> {
         let mut update = Update::default();
-        let mut plans: Vec<Plan<'_>> = yields
+        let mut left = Vec::with_capacity(yields.len());
+        for &(id, derived) in yields {
+            let (derived, released) = self.still_yielded(id, derived, relate);
+            self.derivations_arena_mut().get_mut(id).released = released;
+            left.push((id, derived));
+        }
+        let mut plans: Vec<Plan<'_>> = left
             .iter()
-            .map(|&(id, derived)| self.plan_wholes(id, derived))
+            .map(|(id, derived)| self.plan_wholes(*id, derived))
             .collect();
         let wholes = GoingOnWhole::of(&plans);
         for n in 0..plans.len() {
@@ -1543,7 +1558,7 @@ impl Sketch {
     }
 
     /// What the entities `derived` yields are found by, named after the derivation `id`.
-    fn entity_images(&self, id: DerivationId, derived: &Derived) -> Vec<Image> {
+    pub(crate) fn entity_images(&self, id: DerivationId, derived: &Derived) -> Vec<Image> {
         let of = |e: &DerivedEntity| self.image(id, &e.key, place(&e.geometry, |&i| derived.points[i].position));
         derived.entities.iter().map(of).collect()
     }
@@ -1565,18 +1580,22 @@ impl Sketch {
     /// What a point of the sketch is found by among what the derivation `id` yields; none for one no derivation named.
     fn point_image(&self, id: DerivationId, point: SketchPointId) -> Option<Image> {
         let p = self.point(point);
-        let had = TakenName::of(&p.name)?;
-        let key = DerivedKey::new(had.role, had.sources);
-        Some(self.image(id, &key, Place([p.position; 3])))
+        self.named_image(id, &p.name, Place([p.position; 3]))
     }
 
     /// What an entity of the sketch is found by among what the derivation `id` yields; none for one no derivation
     /// named.
-    fn entity_image(&self, id: DerivationId, entity: EntityId) -> Option<Image> {
+    pub(crate) fn entity_image(&self, id: DerivationId, entity: EntityId) -> Option<Image> {
         let e = self.entity(entity);
-        let had = TakenName::of(&e.name)?;
+        self.named_image(id, &e.name, place(&e.geometry, |&p| self.point(p).position))
+    }
+
+    /// What an object of the derivation `id` called `name` that lies at `at` is found by among what it yields; none for
+    /// a name no derivation gives.
+    pub(crate) fn named_image(&self, id: DerivationId, name: &Name, at: Place) -> Option<Image> {
+        let had = TakenName::of(name)?;
         let key = DerivedKey::new(had.role, had.sources);
-        Some(self.image(id, &key, place(&e.geometry, |&p| self.point(p).position)))
+        Some(self.image(id, &key, at))
     }
 
     /// The point of another derivation that is the one `image` is found by, if the derivation `id` may share it: from

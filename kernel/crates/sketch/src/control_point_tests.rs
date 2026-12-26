@@ -8,8 +8,9 @@ use pm_numerics::Vec3;
 use crate::constraint::{Constraint, GeometricConstraint};
 use crate::edit::{SketchEdit, SplitPlace};
 use crate::entity::{ControlPointSplineEntity, EntityGeometry, LineEntity};
+use crate::error::SketchError;
 use crate::sketch::Sketch;
-use crate::test_support::{build, created, entity_id, ground, named, position, sketch_name};
+use crate::test_support::{SOLVED, build, created, entity_id, ground, line_edits, named, position, sketch_name};
 
 /// How far a piece may lie from the curve it was cut from, in mm: far below the linear resolution, as it is the same
 /// polynomial up to the rounding of the knot insertion.
@@ -335,6 +336,41 @@ fn splines_among(s: &Sketch, made: &[Name]) -> Vec<Name> {
         })
         .cloned()
         .collect()
+}
+
+#[test]
+fn the_polygon_of_a_spline_does_not_cut_it() {
+    // An S, which crosses the middle leg of its polygon in the middle.
+    let s_shape = [(0.0, 0.0), (4.0, 6.0), (8.0, -6.0), (12.0, 0.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let (s, names) = build(&spline_edits(&s_shape, 3, false, None));
+    let spline = names[4][0].clone();
+    assert_eq!(legs(&s).len(), 3);
+    let trim = |spline: &Name, pick: Vec3| SketchEdit::Trim {
+        entity: named(spline),
+        pick,
+    };
+    let refused = s.edit(&[trim(&spline, Vec3::ZERO)]).err();
+    assert_eq!(refused, Some(SketchError::NoIntersection(spline.clone())));
+    // A line across it at x = 9 does, and what is left goes on over the middle.
+    let mut edits = spline_edits(&s_shape, 3, false, None);
+    edits.extend(line_edits(5, 9.0, -8.0, 9.0, 8.0));
+    let (s, names) = build(&edits);
+    let (trimmed, made) = s.edit(&[trim(&names[4][0], s_shape[3])]).expect("trims");
+    let pieces = splines_among(&trimmed, &made[0]);
+    let ends = |piece: &Name| {
+        let (start, end) = trimmed
+            .entity(entity_id(&trimmed, piece))
+            .geometry
+            .ends()
+            .expect("open");
+        [start, end].map(|p| trimmed.point(p).position)
+    };
+    assert_eq!(pieces.len(), 1);
+    let [start, end] = ends(&pieces[0]);
+    assert!(
+        start.dist(s_shape[0]) < SOLVED && (end.x - 9.0).abs() < SOLVED,
+        "{start:?} {end:?}"
+    );
 }
 
 #[test]

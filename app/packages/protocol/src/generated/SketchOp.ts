@@ -82,7 +82,7 @@ pick: [number, number, number], } | { "type": "extend",
  */
 entity: SketchRef, 
 /**
- * The end point of the entity that moves.
+ * The end point of the entity to go on from; that of a line or an arc moves.
  */
 end: SketchRef, 
 /**

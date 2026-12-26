@@ -20,7 +20,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Matrix, SolveError, Vec3, compare_exact, compare_with_tolerance};
 
 use crate::curve::Curve;
 use crate::curve_chain::{ChainPiece, CurveChain};
@@ -654,19 +654,92 @@ impl SplineData {
     /// assert!(data.eval(0.5).dist(Vec3::new(1.0, 1.0, 0.0)) < 1e-15);
     /// ```
     pub fn eval(&self, t: f64) -> Vec3 {
+        let (mut sum, mut weight) = (Vec3::ZERO, 0.0);
+        for (i, value) in self.shares_at(t) {
+            let w = if self.weights.is_empty() { 1.0 } else { self.weights[i] };
+            sum = sum + self.points[i] * (value * w);
+            weight += value * w;
+        }
+        sum * (1.0 / weight)
+    }
+
+    /// The control points whose basis functions do not vanish at `t`, by their indices, each with the value of its
+    /// function there. Of periodic data with no more points than the degree + 1 one may come twice, its values adding
+    /// up.
+    ///
+    /// # Preconditions
+    /// `t` lies in the range within the parameter resolution.
+    ///
+    /// # Cost
+    /// One basis, O(log n + degree²), without allocation.
+    fn shares_at(&self, t: f64) -> impl Iterator<Item = (usize, f64)> {
         let basis = self.unrolled_basis(t, 0);
         let n = self.points.len();
         let lead = if self.periodic { self.degree } else { 0 };
         let first =
             usize::try_from(basis.first()).expect("the first basis function of open data has an index") + n - lead;
-        let (mut sum, mut weight) = (Vec3::ZERO, 0.0);
-        for r in 0..=self.degree {
-            let i = (first + r) % n;
-            let w = if self.weights.is_empty() { 1.0 } else { self.weights[i] };
-            sum = sum + self.points[i] * (basis.at(0, r) * w);
-            weight += basis.at(0, r) * w;
+        (0..=self.degree).map(move |r| ((first + r) % n, basis.at(0, r)))
+    }
+
+    /// The data on the same knots whose curve passes through `places`, with the least change of the control points: of
+    /// all moves of them that put the curve there, the one with the smallest sum of squares. The curve moves nowhere by
+    /// more than the farthest control point does, as its points are means of them.
+    ///
+    /// # Parameters
+    /// - `places`: a parameter each and where the curve is to be there.
+    /// - `held`: how many control points at each end of open data stay as they are: 1 keeps the ends, 2 the tangents
+    ///   there as well. Periodic data have no end, and none of theirs is held.
+    ///
+    /// # Preconditions
+    /// The data are not rational; every parameter lies in the range within the parameter resolution.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] where the control points that may move cannot put the curve there: more places than
+    /// such points on a stretch of the curve, two places at one parameter, or one at a held end.
+    ///
+    /// # Cost
+    /// For k places and n control points O(k · degree² + k² · n + k³), and three allocations of k · n and k² numbers.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SplineData;
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A straight cubic lifted by 0.1 in its middle; its ends stay.
+    /// let points = (0..5).map(|i| Vec3::new(f64::from(i), 0.0, 0.0)).collect();
+    /// let knots = vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0];
+    /// let data = SplineData::new(3, knots, false, points, Vec::new());
+    /// let middle = Vec3::new(2.0, 0.1, 0.0);
+    /// let lifted = data.through(&[(0.5, middle)], 1)?;
+    /// assert!(lifted.eval(0.5).dist(middle) < 1e-15);
+    /// assert_eq!([lifted.points()[0], lifted.points()[4]], [data.points()[0], data.points()[4]]);
+    /// # Ok::<(), pm_numerics::SolveError>(())
+    /// ```
+    pub fn through(&self, places: &[(f64, Vec3)], held: usize) -> Result<SplineData, SolveError> {
+        assert!(
+            self.weights.is_empty(),
+            "the points of a rational curve are no means of its control points alone"
+        );
+        let n = self.points.len();
+        let moves = |i: usize| self.periodic || (i >= held && i + held < n);
+        let mut shares = Matrix::zeros(places.len(), n);
+        for (k, &(t, _)) in places.iter().enumerate() {
+            for (i, value) in self.shares_at(t).filter(|&(i, _)| moves(i)) {
+                shares[(k, i)] += value;
+            }
         }
-        sum * (1.0 / weight)
+        let missing: Vec<Vec3> = places.iter().map(|&(t, place)| place - self.eval(t)).collect();
+        // The least move m with S · m = missing is Sᵀ · (S · Sᵀ)⁻¹ · missing.
+        let transposed = shares.transposed();
+        let by = shares.times(&transposed).cholesky()?.solve_points(&missing);
+        let points = self.points.iter().enumerate().map(|(i, &point)| {
+            let shares = transposed.row(i).iter().zip(&by);
+            shares.fold(point, |at, (&share, &by)| at + by * share)
+        });
+        Ok(SplineData {
+            points: points.collect(),
+            ..self.clone()
+        })
     }
 
     /// The curve of the data as the chain of its pieces: one NURBS over the whole range where no knot has a multiplicity

@@ -88,8 +88,8 @@ pub enum SketchError {
     /// chosen together with others. The chosen entities, sorted.
     NotAChain(Vec<Name>),
     /// The object belongs to a derivation and follows what it is derived from, or is the copy of an entity on another
-    /// turn and follows its original: it cannot be deleted, split, trimmed, extended or moved on its own, and two of
-    /// its points (or one and the origin) cannot be merged.
+    /// turn and follows its original: it cannot be deleted or moved on its own, nor split, trimmed or extended unless
+    /// the derivation is an offset, and two of its points (or one and the origin) cannot be merged.
     Derived(Name),
     /// The offset of the entity taken from this source degenerates: an arc or a circle whose radius would not stay above
     /// the linear resolution, a line cut back to nothing at a corner, or neighbours whose offsets cross nowhere.

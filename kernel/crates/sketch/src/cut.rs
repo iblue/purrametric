@@ -30,6 +30,9 @@
 //! - **On every turn:** a constraint on the copy of the original on another turn of a Surface Sketch goes to the copy
 //!   of the piece there by the same rules; an operand on another turn of the same original lies on the same carrier.
 //!
+//! Every curve of the sketch cuts, construction geometry as well, but not the legs of the curve itself: they are how it
+//! is shaped.
+//!
 //! A cut that falls within the linear resolution of a point that exists uses that point instead of a new one, the same
 //! tolerance at which `regions` joins points into one node: a point of the curve at the parameter of the cut (a fit point
 //! of a spline), an end point of the cutting entity, or the point of another cut of the same operation (where a spline
@@ -847,15 +850,18 @@ impl Sketch {
     /// The points where every other curve entity cuts `entity`, ascending by parameter (for a closed curve within
     /// one period from t0), without those at the ends of an open curve, and without duplicates within the linear
     /// resolution (the cutting entity with the smaller ID wins, one that follows from `entity` only where no other cuts).
+    /// Its own legs, the control polygon or the handles that shape a spline, cut it nowhere, though it crosses them
+    /// where it turns the other way.
     fn cuts(&self, entity: EntityId, curve: &EntityCurve) -> Result<Vec<Cut>, SketchError> {
-        // The entity first, then every other curve entity, also construction geometry: it cuts as well.
+        // The entity first, then every other curve entity but its legs, also construction geometry: it cuts as well.
+        let legs = self.legs_of(entity);
         let mut ids = vec![entity];
         let mut curves = vec![NamedCurve {
             name: self.entity(entity).name.clone(),
             curve: curve.clone(),
         }];
         for (other, _) in self.own_entities() {
-            if other != entity {
+            if other != entity && !legs.contains(&other) {
                 for curve in self.entity_curves(other)? {
                     ids.push(other);
                     curves.push(curve);

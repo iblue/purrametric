@@ -26,6 +26,9 @@
 //! The names depend on the sources, not on a counter, so the same source yields the same object at every
 //! regeneration: an edge that is added to a face adds an entity, and the end points of two edges that meet at a
 //! vertex are one point.
+//!
+//! **Taken over.** An entity of an offset that the user changes on its own is one of the user from then on, and the
+//! derivation notes that it does not yield it any more ([`Derivation::released`], [`crate::released`]).
 
 use std::cmp::Ordering;
 
@@ -35,6 +38,7 @@ use pm_numerics::{Vec3, compare_exact, same_parameter};
 
 use crate::entity::EntityGeometry;
 use crate::id::{DerivationId, EntityId, SketchPointId};
+use crate::released::ReleasedEntity;
 use crate::sketch::{Sketch, SketchSpace};
 
 /// To which side an offset by a positive distance moves an open chain ([`Derived::offset`]); a negative distance moves
@@ -226,11 +230,11 @@ impl DerivationKind {
 /// A derivation of a sketch.
 ///
 /// Invariant: every point and entity that belongs to this derivation was yielded by it, and is named by the derivation
-/// that took it first ([`Derivation::yielded_name`]), also after that one was removed; a held derivation has no sources
-/// and is no boundary, every other one has at least one source, the boundary none; an object belongs to held
-/// derivations or to others, never to both. Established by the editing methods of the sketch, by
-/// [`Sketch::with_derived`], [`Sketch::held_where`] and [`Sketch::following`], and by [`Sketch::from_content`], which
-/// checks all but the last.
+/// that took it first ([`Derivation::yielded_name`]), also after that one was removed; only an offset has released
+/// entities; a held derivation has no sources and is no boundary, every other one has at least one source, the
+/// boundary none; an object belongs to held derivations or to others, never to both. Established by the editing
+/// methods of the sketch, by [`Sketch::with_derived`], [`Sketch::held_where`] and [`Sketch::following`], and by
+/// [`Sketch::from_content`], which checks all but the last.
 ///
 /// # Cost
 /// About 60 bytes inline, a reference per source on the heap.
@@ -249,6 +253,9 @@ pub struct Derivation {
     /// Whether the derivation is held (module doc): it has no sources and keeps what it yields, fixed, as it was when
     /// it was held.
     pub held: bool,
+    /// The entities of an offset that the user took over ([`crate::released`]): the derivation yields them no more.
+    /// Empty for every other kind.
+    pub released: Vec<ReleasedEntity>,
 }
 
 impl Derivation {
@@ -561,6 +568,50 @@ impl Derived {
         }
         if self.entities.iter().all(|e| e.key != key) {
             self.entities.push(DerivedEntity { key, geometry });
+        }
+    }
+
+    /// This yield without the entities `is_out` says, and without the points only those are on. A point no entity is on
+    /// stays.
+    ///
+    /// # Preconditions
+    /// `is_out` has one entry per entity; the yield has no wholes, as that of an offset.
+    ///
+    /// # Cost
+    /// O(points + entities), and the yield that is left.
+    pub(crate) fn without_entities(&self, is_out: &[bool]) -> Derived {
+        assert!(
+            is_out.len() == self.entities.len() && self.wholes.is_none(),
+            "every entity of a yield without wholes is in it or out of it"
+        );
+        let mut on = vec![[false; 2]; self.points.len()];
+        for (entity, &out) in self.entities.iter().zip(is_out) {
+            for p in entity.geometry.points() {
+                on[p][usize::from(out)] = true;
+            }
+        }
+        let stays: Vec<bool> = on.iter().map(|&[left, out]| left || !out).collect();
+        let index: Vec<usize> = stays
+            .iter()
+            .scan(0, |next, &stays| {
+                let at = *next;
+                *next += usize::from(stays);
+                Some(at)
+            })
+            .collect();
+        let points = self.points.iter().zip(&stays).filter(|&(_, &stays)| stays);
+        let entities = self.entities.iter().zip(is_out).filter(|&(_, &out)| !out);
+        Derived {
+            space: self.space,
+            points: points.map(|(point, _)| point.clone()).collect(),
+            entities: entities
+                .map(|(entity, _)| DerivedEntity {
+                    key: entity.key.clone(),
+                    geometry: entity.geometry.map(|&p| index[p]),
+                })
+                .collect(),
+            double: self.double.iter().filter(|&&p| stays[p]).map(|&p| index[p]).collect(),
+            wholes: None,
         }
     }
 

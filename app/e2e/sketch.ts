@@ -359,12 +359,12 @@ export async function clickWorld(page: Page, point: WorldPoint, beside: Position
   await settled(page);
 }
 
-/** The field `label` of the open page of a pattern, the one of the second direction if `at` is 1. */
+/** The field `label` of the open page of a tool, of a pattern the one of the second direction if `at` is 1. */
 export function field(page: Page, label: string, at = 0) {
   return page.getByRole('textbox', { name: label, exact: true }).nth(at);
 }
 
-/** Types a number into a field of the open page of a pattern and waits for the preview. */
+/** Types a number into a field of the open page of a tool and waits for the preview. */
 export async function enter(page: Page, label: string, value: number, at = 0): Promise<void> {
   await field(page, label, at).fill(String(value));
   await settled(page);

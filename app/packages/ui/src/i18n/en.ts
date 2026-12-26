@@ -355,7 +355,8 @@ export const en = {
     'sketches cross the plane of the sketch into it.',
   'tip.offsetEntities':
     'Take the selected faces and edges of the model into the sketch moved sideways by a distance: outward of a ' +
-    'closed chain, to the left of an open one; a negative distance moves the other way.',
+    'closed chain, to the left of an open one; a negative distance moves the other way. A curve of it follows the ' +
+    'model until you trim, extend or reshape it.',
   'tip.silhouetteEntities':
     'Take the outline of the selected curved faces, seen along the normal of the sketch, into it, e.g. the sides of ' +
     'a shaft to dimension to.',
@@ -629,7 +630,8 @@ export const en = {
   'command.convertSpline': 'Convert spline',
   'tip.convertSpline':
     'Turn the selected splines through points into cubic splines by control points, and cubic splines by control ' +
-    'points into splines through points. They keep their shape.',
+    'points into splines through points. They keep their shape. A curve of an offset becomes a spline by control ' +
+    'points of your own.',
   'sketch.grid': 'Show the grid',
   'sketch.polygonSides': 'Sides',
   'sketch.splineDegree': 'Degree',

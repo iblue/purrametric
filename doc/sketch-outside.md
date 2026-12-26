@@ -147,6 +147,57 @@ The side of an open chain used to be the left of its first curve in every case, 
 
 A normal per lane of the faces taken, and per curve of an open chain a projection of its middle and its length.
 
+### What the user takes over from an offset
+
+**Status:** built (2026-12-26), to be signed off.
+
+#### Goal
+
+The curves of an offset can be trimmed, extended, split, rounded and reshaped like curves of the user, without breaking the link of the whole offset first, and what was not changed goes on following the model.
+
+#### Principle
+
+**An offset follows until it is edited, curve by curve.** Its curves lie where the sources and the distance put them; what gives one of them another extent or another shape contradicts that, so the edit makes that curve one of the user. An instance of a pattern behaves the same way ([sketch-mirror-pattern.md](sketch-mirror-pattern.md)). The distance of the rest stays editable.
+
+| What is done to a curve of an offset | What happens |
+|---|---|
+| Trim, Split, Extend, Sketch Fillet and Sketch Chamfer at a corner | the curve, at a corner both, is the user's and is cut or extended as theirs |
+| Insert spline point, Raise degree on the parallel of a freeform curve | it is a spline by control points of the user, then the edit |
+| Convert spline on it | it is a spline by control points of the user, and no more than that |
+| dragging it | nothing moves, as before: it follows |
+| a relation, a dimension, a pattern of it | it follows on; these do not change its extent |
+| the distance of the offset, or the model, changes | the curves that follow move; those of the user stay, and none comes back in their place |
+| deleting it | deletes the offset, as before; a curve that is the user's is deleted alone |
+| any of this on a curve of Convert, Intersection or Silhouette | refused (`Derived`): it is the image of an object of the model |
+
+**The curve stays in the chain.** It keeps the points it shares with its neighbours in the offset, and those go on following: the chain stays closed, and the curve goes along with that end. Extend moves the end of a line or an arc, so it gets an end of its own there. A point no curve of the offset ends at any more is the user's.
+
+**A freeform parallel becomes a spline that can be shaped.** The parallel is held exact to a tenth of the linear resolution, which takes many control points; nobody shapes a curve with a hundred of them. So its place is taken by a cubic over even knots that deviates by a ten-thousandth of its length, at most 0.01 mm. Half of the deviation is for the fit, half for the condition below.
+
+| Curve, distance | Control points of the exact parallel | within 0.00002 mm | 0.0001 mm | 0.001 mm | 0.005 mm | 0.01 mm |
+|---|---|---|---|---|---|---|
+| spline through 4 points, 36 mm long, 1.11 mm | 165 | 85 | 51 | 19 | 19 | 16 |
+| the same, −1.11 mm | 165 | 83 | 72 | 32 | 21 | 18 |
+| spline through 3 points, 60 mm long, 1.8 mm | 97 | 39 | 29 | 19 | 15 | 13 |
+| the same, −1.8 mm | 97 | 45 | 33 | 21 | 15 | 11 |
+
+**It passes exactly through every point of the sketch that lies on the parallel** (`SplineData::through`: the smallest change of the control points that puts it there). A line snapped onto the parallel ends on it by a relation that no spline takes; the relation goes, and without this rule the line would end up to 0.01 mm beside the curve: Trim would not find it, and an area it closed would be open. Where so many points lie on the parallel that the control points do not suffice, the deviation is lowered until they do.
+
+| Rule considered | Why not |
+|---|---|
+| the whole offset becomes the user's at the first edit | the other curves would stop following, though nobody touched them |
+| the edit is refused and the message says to break the link | two steps for one intention, and the link of the whole offset is lost |
+| the edit is kept as a step on top of the offset and repeated after every change | a pick has no place on a curve of another shape; what comes out would be a guess |
+| the exact parallel is kept as the spline | a hundred control points and more |
+
+#### What the offset remembers
+
+The offset still yields the curve whenever it is made again, and leaves it out: the derivation keeps the name it had and where it lay (`Derivation::released`). It is found among what is yielded now by the same rules as the curves of the sketch, and together with them ([Linked to the model](#linked-to-the-model)); where its source was cut into pieces, all of them were taken over. The file has it as `released`, an additive field: a file without it has everything the offset yields, and the version of the format stays.
+
+#### Cost
+
+72 bytes and a name per curve taken over. Taking a line, an arc or a circle over costs a pass over the entities and relations, a freeform parallel a rebuild of about ten fits (130 to 540 ms for the curves above at 0.005 mm in the test build).
+
 ### Pierce points
 
 The place where a curve pierces the plane anywhere along its length is given by the derivation `Intersection` (command Intersection Points) for every kind of curve: it puts one fixed point per piercing into the sketch, which then becomes coincident like any point. In one step, for one point, the relation Pierce does it.

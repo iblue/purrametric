@@ -20,6 +20,7 @@ use crate::entity::{EntityGeometry, TurnCopy};
 use crate::error::SketchError;
 use crate::pattern::{PatternExpressions, PatternLayout, Steps};
 use crate::place::{FacesMemory, KeptPlaces, KeptTurns, PointPlace};
+use crate::released::ReleasedEntity;
 use crate::sketch::{Sketch, SketchSpace};
 
 /// A point of the content: its name and its solved position in the coordinates of the sketch.
@@ -107,6 +108,8 @@ pub struct ContentDerivation {
     /// Whether it is held ([`crate::Derivation::held`]): it keeps what the points and entities of the content name it
     /// for.
     pub held: bool,
+    /// The entities of an offset that the user took over ([`crate::Derivation::released`]).
+    pub released: Vec<ReleasedEntity>,
 }
 
 /// A constraint of the content, on the names of its points and entities.
@@ -172,6 +175,7 @@ impl Sketch {
                     sources: d.sources.clone(),
                     construction: d.construction,
                     held: d.held,
+                    released: d.released.clone(),
                 })
                 .collect(),
             points: self
@@ -259,8 +263,8 @@ impl Sketch {
     /// # Preconditions
     /// `frame` is right-handed; every name of the content is unique; positions and radii are finite; every
     /// derivation has at least one source but the boundary and a held derivation, which have none, and the boundary is
-    /// not held; at most one derivation is the boundary,
-    /// and only in a planar sketch, which it makes a Surface Sketch; the content keeps Faces (`faces`) exactly if it
+    /// not held; only an offset has released entities; at most one derivation is the boundary, and only in a planar
+    /// sketch, which it makes a Surface Sketch; the content keeps Faces (`faces`) exactly if it
     /// has the boundary, and only a point of a Surface Sketch that is no copy and repeats no other in a pattern has a
     /// place.
     ///
@@ -311,12 +315,17 @@ impl Sketch {
                 boundary || derivation.held,
                 "a derivation has at least one source, the boundary and a held derivation none"
             );
+            assert!(
+                derivation.released.is_empty() || matches!(derivation.kind, DerivationKind::Offset { .. }),
+                "the user takes over entities of an offset alone"
+            );
             let id = sketch.insert_derivation(Derivation {
                 name: derivation.name,
                 kind: derivation.kind,
                 sources: derivation.sources,
                 construction: derivation.construction,
                 held: derivation.held,
+                released: derivation.released,
             });
             if boundary {
                 sketch.set_boundary(id);
