@@ -128,6 +128,12 @@ const BAND_PARTS: usize = 8;
 /// curvature of the wall downwards, so this reaches them where the round is up to a thousand times as large.
 const SMALLER_BALLS: usize = 10;
 
+/// Into how many parts an edge is divided to ask at the places between them, its ends included, why its blend failed
+/// all along it ([`failing_places`]): 8. The surfaces beside the edge are the same everywhere, but not where their faces
+/// end, so that a contact point may be missing on a part of the edge only. A choice between how short a part is found
+/// and nine walks over the body.
+const ASKED_PARTS: usize = 8;
+
 /// The roles of the curves of a sheet in a walkthrough.
 fn curve_role(kind: &SheetCurveKind) -> &'static str {
     match kind {
@@ -5133,47 +5139,51 @@ pub(super) fn trace(
 /// calculation stays.
 ///
 /// A chamfer measured from its Edge has its contact points at every place of it, on any chain. So the places at which
-/// its construction failed may prove that there is none ([`refusal`]), wherever the band ends. Around a ring that bounds
-/// a cone alone there is none as well where the contact point would lie beyond its apex, all around: every point of the
-/// cone lies closer to the ring ([`takes_a_face_whole`]).
+/// its construction failed may prove that there is none ([`refusal`]), wherever the band ends, and where it folds as
+/// well: a contact point beyond the axis is one, and the cross sections of other places take away what it leaves.
+/// Around a ring that bounds a cone alone there is none as well where the contact point would lie beyond its apex, all
+/// around: every point of the cone lies closer to the ring ([`takes_a_face_whole`]).
 ///
 /// # Cost
-/// O(edges of the chains), and for an unresolved [`BlendError::NoSection`] the refusal at the failing places and on a
-/// closed chain what is asked of the ball ([`ball_on`], [`fits_nowhere`]).
+/// O(edges of the chains), and for an unresolved [`BlendError::NoSection`] or a fold the refusal at the failing places,
+/// for the former on a closed chain what is asked of the ball ([`ball_on`], [`fits_nowhere`]).
 fn reported(world: &World, chains: &[Chain], failure: BlendError) -> BlendError {
-    let BlendError::NoSection(edge, stop) = &failure else {
+    let (edge, stop) = match &failure {
+        BlendError::NoSection(edge, stop) if stop.rejection.is_some() => (*edge, Some(stop)),
+        BlendError::Unsupported(BlendUnsupported::Fold(edge)) => (*edge, None),
+        _ => return failure,
+    };
+    let Some(chain) = chains.iter().find(|c| c.edges.contains(&edge)) else {
         return failure;
     };
-    if stop.rejection.is_none() {
-        return failure;
-    }
-    let Some(chain) = chains.iter().find(|c| c.edges.contains(edge)) else {
-        return failure;
-    };
-    if let Some(SectionRejection::Supports {
-        ends_at_axis: Some(side),
-    }) = stop.rejection
-        && encloses(world, (*edge, chain), side).is_some()
+    if let Some(SectionStop {
+        at,
+        rejection: Some(SectionRejection::Supports {
+            ends_at_axis: Some(side),
+        }),
+        ..
+    }) = stop
+        && encloses(world, (edge, chain), *side).is_some()
     {
-        return BlendError::NoSection(*edge, SectionStop::limit(stop.at));
+        return BlendError::NoSection(edge, SectionStop::limit(*at));
     }
-    let section = chain.section_along(*edge);
-    let places = failing_places(world.edge(*edge), stop);
-    if let Some(refusal) = refusal(world, (*edge, chain.convex), &section, places) {
+    let section = chain.section_along(edge);
+    let places = failing_places(world.edge(edge), stop);
+    if let Some(refusal) = refusal(world, (edge, chain.convex), &section, places) {
         return refusal;
     }
-    if !chain.closed || chain.run_outs.values().flatten().any(Option::is_some) {
+    if stop.is_none() || !chain.closed || chain.run_outs.values().flatten().any(Option::is_some) {
         return failure;
     }
     let Some(radius) = section.constant_ball_radius() else {
         return failure;
     };
-    let (Some((at, place)), room) = ball_on(world, chain, *edge, radius) else {
+    let (Some((at, place)), room) = ball_on(world, chain, edge, radius) else {
         return failure;
     };
     let mut faces = chain.edges.iter().flat_map(|&e| world.edge(e).faces());
     if faces.any(|face| bounded_by(face, chain))
-        && fits_nowhere(room, radius, |radius| ball_on(world, chain, *edge, radius).1)
+        && fits_nowhere(room, radius, |radius| ball_on(world, chain, edge, radius).1)
     {
         BlendError::NoSection(at, SectionStop::limit(place))
     } else {
@@ -5238,19 +5248,23 @@ fn ball_on(world: &World, chain: &Chain, from: EdgeId, radius: f64) -> (Option<(
     (crossed, room)
 }
 
-/// The places in the range of `edge` at which the construction that ended at `stop` failed: the one the failed
-/// calculation sought, then half the way back to the last one it had, then that one. Where the calculation names no
-/// place, only the one where the cross sections ended.
+/// The places in the range of `edge` to ask why the construction of its blend failed, in this order.
+///
+/// | It ended | The places |
+/// |---|---|
+/// | At `stop`, in a calculation that sought a place | That one, half the way back to the last one it had, then that one |
+/// | At `stop`, in one that names no place | Where the cross sections ended |
+/// | On the surfaces of the supports alone, or at a fold (without `stop`) | The ends of the edge and those between its [`ASKED_PARTS`] parts |
 ///
 /// # Cost
 /// O(1), no allocation.
-fn failing_places(edge: EdgeRef<'_>, stop: &SectionStop) -> impl Iterator<Item = f64> {
-    let (had, sought) = match stop.rejection {
-        Some(SectionRejection::Solve { at, .. } | SectionRejection::Layout { at, .. }) => (stop.at, at),
-        Some(SectionRejection::March { from, to, .. }) => (from, to),
-        Some(SectionRejection::Fit { interval, .. }) => interval,
-        // The same all along the edge: the faces beside it differ from place to place.
-        Some(SectionRejection::Supports { .. }) => (edge.t1(), edge.t0()),
+fn failing_places(edge: EdgeRef<'_>, stop: Option<&SectionStop>) -> impl Iterator<Item = f64> {
+    let named = stop.and_then(|stop| match stop.rejection {
+        Some(SectionRejection::Solve { at, .. } | SectionRejection::Layout { at, .. }) => Some((stop.at, at)),
+        Some(SectionRejection::March { from, to, .. }) => Some((from, to)),
+        Some(SectionRejection::Fit { interval, .. }) => Some(interval),
+        // The faces beside the edge differ from place to place, not their surfaces.
+        Some(SectionRejection::Supports { .. }) => None,
         Some(
             SectionRejection::Inverse { .. }
             | SectionRejection::Spring { .. }
@@ -5261,15 +5275,18 @@ fn failing_places(edge: EdgeRef<'_>, stop: &SectionStop) -> impl Iterator<Item =
             | SectionRejection::Interpolation(_)
             | SectionRejection::Contact(_),
         )
-        | None => (stop.at, stop.at),
-    };
+        | None => Some((stop.at, stop.at)),
+    });
     let range = Range::new(edge.t0(), edge.t1());
-    [sought, (had + sought) / 2.0, had]
+    let everywhere = named.is_none().then(|| part_bounds(edge.t0(), edge.t1(), ASKED_PARTS));
+    named
         .into_iter()
+        .flat_map(|(had, sought)| [sought, (had + sought) / 2.0, had])
         .filter(move |&t| match range.holds(t) {
             Placement::Within => true,
             Placement::Before | Placement::Beyond => false,
         })
+        .chain(everywhere.into_iter().flatten())
 }
 
 /// What the supports of the round of the radius `radius` along `edge`, on the convex or the concave side as `convex`
@@ -18690,6 +18707,16 @@ mod tests {
             assert!(of == edge && stop.rejection.is_none(), "{stop:?}");
             assert!((stop.at - named).abs() < 1e-3, "had {had}, sought {sought}: {stop:?}");
         }
+        // A band that folds has both its contact points at every place, or there is none.
+        let folds = BlendError::Unsupported(BlendUnsupported::Fold(edge));
+        let BlendError::NoSection(of, stop) = reported(&world, &too_long, folds.clone()) else {
+            panic!("a limit of the round side");
+        };
+        assert!(
+            of == edge && stop.rejection.is_none() && (stop.at - start).abs() < 1e-3,
+            "{stop:?}"
+        );
+        assert_eq!(reported(&world, &chained(1.9), folds.clone()), folds);
         // No place on the Edge, and a length that the round side has.
         let beyond = failed(end + 1.0, end + 2.0);
         assert_eq!(reported(&world, &too_long, beyond.clone()), beyond);

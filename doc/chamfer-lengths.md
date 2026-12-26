@@ -74,7 +74,7 @@ Whether it does so on the Edge or only beyond it is told apart on the ridge betw
 
 ### What one place of the Edge proves
 
-The measures determine both contact points in the plane across the Edge, and with them the chord. So a single place where there is no such chord proves that the chamfer does not exist, whatever the rest of its band does and however far its construction came. The places asked are the one where the Faces turn least, before anything is built, and those at which a construction failed. At an end of the Edge a Face can stand across it, and the plane there would run along the rims of the Faces beside the Edge, so the place just inside is asked.
+The measures determine both contact points in the plane across the Edge, and with them the chord. So a single place where there is no such chord proves that the chamfer does not exist, whatever the rest of its band does and however far its construction came. The places asked are the one where the Faces turn least, before anything is built, and those at which a construction failed. Where it failed all along the Edge alike, as at a [fold](blend-folds.md#when-a-blend-is-too-big), these are the ends of the Edge and the places between eight equal parts of it. At an end of the Edge a Face can stand across it, and the plane there would run along the rims of the Faces beside the Edge, so the place just inside is asked.
 
 The proof is the definition itself, walked: on each side of the Edge a way leads over the Body in the plane across the Edge, and the first point of it at the length, or on the chord at the angle, is the contact point. The way is the curve in which the plane cuts one Face after the other.
 

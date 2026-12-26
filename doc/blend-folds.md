@@ -48,7 +48,9 @@ The other way to read the size was to end the chain at the joint before the arc,
 | The Edge has ends, and the chain does not go on | the Faces that stand across it there: they can end the cross sections before their contact points come to the axis. A pocket whose floor is cut off by the outline of the part has, around a corner of radius 1.5, floor for 1 only; a chamfer of 3 on it ends at the outline as any other that is wider than its Face |
 | The Face has another loop | the wall that stands there. The end of a tube of radius 10 with a wall of 2 has a chamfer of 12: the wall of the bore ends it |
 
-At a place of an Edge alone, that a contact point lies beyond a centre of curvature proves nothing: it is where a fold begins. The ellipse shows both limits. On a rod whose section is an ellipse with the half axes 12 and 10 the least radius of curvature is 10² / 12 = 8.33, at the tips, and the largest 12² / 10 = 14.4, in the middle of the flat sides.
+At a place of an Edge alone, that a contact point lies beyond a centre of curvature proves nothing: it is where a fold begins. That a place has no contact point at all proves of a chamfer that there is none, beside a fold as anywhere else ([What one place of the Edge proves](chamfer-lengths.md#what-one-place-of-the-edge-proves)). On the floor of a hole of radius 2.25 whose rim a wall cuts off to three quarters of a circle, the way across the floor comes back to the rim after 4.5 where the opposite side is still there, and a chamfer of 12 on the floor is refused with `Blend.TooBig`; one of 3 is a fold.
+
+The ellipse shows both limits. On a rod whose section is an ellipse with the half axes 12 and 10 the least radius of curvature is 10² / 12 = 8.33, at the tips, and the largest 12² / 10 = 14.4, in the middle of the flat sides.
 
 | Size on the top | Chamfer | Round |
 |---|---|---|
