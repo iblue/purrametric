@@ -1,0 +1,30 @@
+description = "Round by 0.5 mm four edges of a loft that was offset by 3 mm and thickened to both sides. The first one ends at a corner of the loft: the plane beside it goes over into the end face of the corner there, which stands at 5 degrees against that plane and ends the round, for one of its contacts comes to that face at the end of the edge and the other one 5.6 mm before it. A flat face at the end of the edge would stand in front of it, so the round is refused for that face, although another of the four edges has a reason of its own to fail."
+
+# Checked by hand: at the end (36.5, 29.74578, -1.65193) of the first edge the plane beside it and the end face of the
+# corner meet in a line across the band, at 5.114 degrees. The contact of the round on that plane, 0.5 mm from the edge,
+# lies on this line, and the one on the side comes to the plane of the end face 0.5 / tan 5.114 = 5.587 mm before the end
+# of the edge. The values of the bodies, which the round has to leave as they are, are those of the kernel.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.WallBeyondEnd"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 32
+edges = 64
+vertices = 32
+genus = 1
+volume = 38264.41619161224
+area = 15782.231009422367
+centroid = [-0.000000000000002516309326920836, -0.0000000000000021277615632051184, 10.464848943093271]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 405.8991495305475

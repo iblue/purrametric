@@ -1,0 +1,184 @@
+{
+  "test": "bugs/round-r0-5-of-four-edges-of-a-thickened-loft-one-of-which-ends-at-a-crease",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 6,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.WallBeyondEnd"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 32,
+      "edges": 64,
+      "vertices": 32,
+      "genus": 1,
+      "volume": 38264.41619161224,
+      "area": 15782.231009422367,
+      "centroid": [
+        -2.516309326920836e-15,
+        -2.1277615632051184e-15,
+        10.464848943093271
+      ],
+      "min": [
+        -47.50000000000132,
+        -35.25000000000209,
+        -3.000000000002151
+      ],
+      "max": [
+        47.50000000000132,
+        35.25000000000209,
+        25.000000000023324
+      ],
+      "faceNames": [
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Arc 3))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Arc 4))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 3))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 4))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Arc 3))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Arc 4))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 3))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 4))",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Arc 1))",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Arc 2))",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Arc 3))",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Arc 4))",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Line 1))",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Line 2))",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Line 3))",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Line 4))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 1))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 2))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 3))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 4))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 1))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 2))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 3))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 4))"
+      ]
+    },
+    {
+      "name": "OffsetSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 405.8991495305475,
+      "centroid": [
+        -37.91249999999308,
+        -21.74374999998895,
+        11.000000000010587
+      ],
+      "min": [
+        -47.50000000000132,
+        -35.25000000000209,
+        -3.000000000002151
+      ],
+      "max": [
+        -28.324999999984836,
+        -8.237499999975812,
+        25.000000000023324
+      ],
+      "faceNames": [
+        "OffsetSurface 1 · Face(Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Arc 4))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 120
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 124,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 18674,
+        "CurveSurfaceIntersections": 16,
+        "Fits": 8,
+        "MatrixRounds": 1208,
+        "Projections": 20,
+        "QuadratureIntervals": 16,
+        "RootSteps": 18268,
+        "SurfaceEvaluations": 11338
+      }
+    },
+    {
+      "feature": "OffsetSurface 1",
+      "counters": {
+        "CurveEvaluations": 3950,
+        "NewtonSolves": 8,
+        "NewtonSteps": 16,
+        "Projections": 46,
+        "QuadratureIntervals": 88,
+        "RootSteps": 6,
+        "SurfaceEvaluations": 2968
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "Classifications": 48,
+        "CurveEvaluations": 164984,
+        "CurveSurfaceIntersections": 84,
+        "FaceIntersections": 24,
+        "Fits": 8,
+        "LeafCopies": 15,
+        "MatrixRounds": 376,
+        "NewtonSolves": 360,
+        "NewtonSteps": 200,
+        "Projections": 2792,
+        "QuadratureIntervals": 704,
+        "RootSteps": 42,
+        "SurfaceEvaluations": 149380,
+        "SurfaceIntersections": 24
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 4247,
+        "Classifications": 258,
+        "CurveEvaluations": 374009,
+        "CurveSurfaceIntersections": 164,
+        "Fits": 188,
+        "IsolationParts": 2606,
+        "LeafCopies": 27,
+        "MarchingSteps": 320,
+        "MatrixRounds": 5766,
+        "NewtonSolves": 14486,
+        "NewtonSteps": 14380,
+        "NotConverged": 29,
+        "Projections": 5311,
+        "RootSteps": 2394,
+        "SurfaceEvaluations": 368699,
+        "SurfaceIntersections": 16
+      }
+    }
+  ]
+}
