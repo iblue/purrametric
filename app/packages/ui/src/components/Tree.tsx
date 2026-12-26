@@ -1,6 +1,6 @@
 // The frame of a tree of the left column (the feature tree of a part, the tree of an assembly): it is one stop of the
-// Tab key, from which the arrow keys move between its rows. The pointer leaves the focus where a click on the empty page
-// would, so that the keys go on to the shortcuts of the commands.
+// Tab key, from which the arrow keys move between its rows. The pointer leaves the focus where a click on the empty
+// page would, so that the keys go on to the shortcuts of the commands.
 import {
   type FocusEvent,
   type KeyboardEvent,

@@ -13200,8 +13200,8 @@ fn the_solids_of_the_part_are_exported_as_an_stl_file_in_the_envelope() {
 
 #[test]
 fn a_solid_is_exported_closed_where_the_coarse_meshes_of_two_faces_cut_across_the_same_corner() {
-    // The rounds of the lid meet over the corners of the block in arcs of ellipses, which the coarse accuracy samples at
-    // three points: the mesh of the round on either side has the triangle between them.
+    // The rounds of the lid meet over the corners of the block in arcs of ellipses, which the coarse accuracy samples
+    // at three points: the mesh of the round on either side has the triangle between them.
     let mut ui = Ui::new();
     let (_, views) = rounded_block(&mut ui);
     let solid = NamedBody {

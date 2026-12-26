@@ -1274,8 +1274,8 @@ pub fn sketch_feature(part: &Part, at: usize) -> Result<&Feature, Refusal> {
 /// # Errors
 /// [`Refusal::BadRequest`] for a feature that does not exist, a feature to hide that shows nothing of its own
 /// ([`Feature::is_hideable`]), a position outside the list or no change among several, and those of [`build_feature`]
-/// and [`Input::state`]; [`Refusal::Reorder`] for a feature that cannot move there. A refused edit may leave `part` with
-/// the first of several changes: the caller applies it to a clone.
+/// and [`Input::state`]; [`Refusal::Reorder`] for a feature that cannot move there. A refused edit may leave `part`
+/// with the first of several changes: the caller applies it to a clone.
 ///
 /// # Cost
 /// The input of the changed feature if its parameters have references (see [`Input::state`]) plus O(features) and

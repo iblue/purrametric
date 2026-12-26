@@ -712,10 +712,10 @@ pub fn fit_breaks(spans: &[f64], longer: impl Fn(usize, usize) -> bool) -> Vec<u
     breaks
 }
 
-/// The breaks a fit starts from ([`fit_breaks`]), a piece measured by the exact points at its ends and its middle: it is
-/// longer than the accuracy where, at one of the `N` places across it (one for a curve, several across a surface), the
-/// point at its end or at its middle deviates from the one at its start by more than the accuracy. A point that cannot
-/// be found keeps the break.
+/// The breaks a fit starts from ([`fit_breaks`]), a piece measured by the exact points at its ends and its middle: it
+/// is longer than the accuracy where, at one of the `N` places across it (one for a curve, several across a surface),
+/// the point at its end or at its middle deviates from the one at its start by more than the accuracy. A point that
+/// cannot be found keeps the break.
 ///
 /// # Parameters
 /// - `given`: per break the exact points across, empty where there is none.
@@ -1342,9 +1342,9 @@ impl NurbsSurface {
     /// sum of both (the basis functions in u sum to 1), so one of them misses half the accuracy, or both are halved.
     /// The knots are simple, so that the surface is C2 as every NURBS of the kernel ([`KnotVector`]).
     ///
-    /// As for a curve, a break that bounds a piece within the accuracy, at both sides of the rectangle and in the middle
-    /// between them, is left out and the piece joins the span beside it ([`fit_breaks`]): the range of what is fitted
-    /// may end anywhere beside a boundary of its spans.
+    /// As for a curve, a break that bounds a piece within the accuracy, at both sides of the rectangle and in the
+    /// middle between them, is left out and the piece joins the span beside it ([`fit_breaks`]): the range of what is
+    /// fitted may end anywhere beside a boundary of its spans.
     ///
     /// # Parameters
     /// - `u_breaks`: where the fit starts its knots in u, e.g. the spans of the surface; their range is the range of
@@ -1372,8 +1372,8 @@ impl NurbsSurface {
     /// Per round `exact` at about 4 · [`FIT_SAMPLES_PER_SPAN`]² places per patch (each once over all rounds), the
     /// normal equations decomposed once along u and once along v, one solve along u per row of samples and one along
     /// v per column of control points, and the surface at 3 · [`FIT_SAMPLES_PER_SPAN`]² places per patch on grids of
-    /// its parameters ([`NurbsSurface::grid`]), a basis per parameter. Before the first round, in a direction with inner
-    /// breaks, `exact` three times per break and up to six times per inner one.
+    /// its parameters ([`NurbsSurface::grid`]), a basis per parameter. Before the first round, in a direction with
+    /// inner breaks, `exact` three times per break and up to six times per inner one.
     ///
     /// # Examples
     /// ```

@@ -463,8 +463,8 @@ impl SessionState {
     }
 
     /// Closes the open cage: its feature takes the cage the history has (a preview is dropped) and the part regenerates
-    /// as one step of its history. The main view changes at `quality`. A cage that is as it was opened leaves the part and
-    /// its history as they are, unless its feature is a draft, which finishing keeps.
+    /// as one step of its history. The main view changes at `quality`. A cage that is as it was opened leaves the part
+    /// and its history as they are, unless its feature is a draft, which finishing keeps.
     pub(super) fn finish_subd(
         &mut self,
         quality: Option<pm_protocol::model::MeshQualityView>,

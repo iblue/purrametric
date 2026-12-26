@@ -31,7 +31,9 @@ export function pickedChoice(on: PickedObject): Choice | null {
   return on.kind === 'face' || on.kind === 'plane' ? { type: 'on', reference: on.name } : null;
 }
 
-/** Whether a picked object is a face the kernel reports as not planar, on which nothing that takes a plane can stand. */
+/**
+ * Whether a picked object is a face the kernel reports as not planar, on which nothing that takes a plane can stand.
+ */
 export function isRoundFace(hit: PickedObject, state: AppState): boolean {
   return hit.kind === 'face' && inputView(state).faces.get(hit.name)?.planar === false;
 }
@@ -109,8 +111,8 @@ export function startingChoice(state: AppState, on: PickedObject | null): Choice
 
 /**
  * The selection field of a choice of a plane, on parameters of type `S` that hold it where `get` and `set` say. It
- * takes no face that is not planar and holds exactly one item: removing it falls back to the default plane. Its hint is that of `texts`, by default the
- * general one of a plane to pick.
+ * takes no face that is not planar and holds exactly one item: removing it falls back to the default plane. Its hint is
+ * that of `texts`, by default the general one of a plane to pick.
  *
  * # Preconditions
  * None.

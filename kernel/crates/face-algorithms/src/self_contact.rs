@@ -125,8 +125,8 @@ pub(crate) fn self_contacts(body: BodyRef<'_>, asked: &BTreeSet<FaceId>) -> Vec<
 
 /// The boundary of a face with the boxes that say what of it can meet another face.
 ///
-/// Invariant: every list ascends by ID and holds each object once; a tree holds the boxes of the list of its name in the
-/// order of that list. Established by [`Boundary::of`].
+/// Invariant: every list ascends by ID and holds each object once; a tree holds the boxes of the list of its name in
+/// the order of that list. Established by [`Boundary::of`].
 struct Boundary<'w> {
     /// The box of the face, grown by the tolerance of its edges and the linear resolution.
     space: Box3,

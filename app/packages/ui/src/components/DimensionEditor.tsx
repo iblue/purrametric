@@ -58,9 +58,9 @@ function isExisting(draft: DimensionDraft): boolean {
 
 /**
  * The batch of a plain value of `draft` whose text `text` is the one the editor opened with: the value is shown rounded
- * (see `formatEntry`, `formatRoundedEntry`). A new value becomes what is shown, so that a dimension placed on what was drawn by hand gets a
- * round number, and the exact one only where the rounded one lies outside its range, as a fullness of 0.998 shown as 1.
- * One that exists stays exact. None for a value outside its range.
+ * (see `formatEntry`, `formatRoundedEntry`). A new value becomes what is shown, so that a dimension placed on what was
+ * drawn by hand gets a round number, and the exact one only where the rounded one lies outside its range, as a fullness
+ * of 0.998 shown as 1. One that exists stays exact. None for a value outside its range.
  */
 export function openedBatch(draft: DimensionDraft, text: string): readonly Op[] | null {
   const shown = isExisting(draft) ? null : dimensionBatch(draft, text, draft.value < 0);

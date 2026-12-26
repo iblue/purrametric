@@ -8,7 +8,8 @@
 // along its axes by the travel of the pointer, as the manipulator measures it on the screen; dragging a picked knob
 // moves the points in the plane of the two axes the view sees broadest. A drag changes the last enabled entry made on
 // the current net that moves exactly the picked points, or a new entry in the axes of the world that its first step
-// appends; a press alone picks and changes nothing. Every component a drag changes lands on the steps of a length; the kernel builds the net.
+// appends; a press alone picks and changes nothing. Every component a drag changes lands on the steps of a length; the
+// kernel builds the net.
 import type { FreeformFaceView, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 import {
@@ -298,9 +299,9 @@ export interface NetDrag extends OffsetDrag {
  * drag of the picked points (the knob's alone, unless it is picked already) in the plane of `knobPlane`, a press on an
  * arrow or a square of the manipulator a drag along its axes. Both change the entry a drag of the picked points
  * changes (see `entryOf`), or a new entry of them in the axes of the world, which the first step that moves them
- * appends to the draft: a press alone changes nothing. Every step changes the draft (see `draggedOffset`) until the button is released or the pointer leaves the view; the drag
- * tells the store while it lasts (`setDragging`), which previews coarse meanwhile. The picked points end with the page
- * and when the net changes its size.
+ * appends to the draft: a press alone changes nothing. Every step changes the draft (see `draggedOffset`) until the
+ * button is released or the pointer leaves the view; the drag tells the store while it lasts (`setDragging`), which
+ * previews coarse meanwhile. The picked points end with the page and when the net changes its size.
  *
  * # Preconditions
  * None; without a Freeform's page the nets are none and take no input.

@@ -1,8 +1,8 @@
 // The messages of the kernel's errors and of the store's notices. The kernel sends codes with data; the text is chosen
 // by the code, and the data fill its parameters: `{o0}`, `{o1}`, … are the objects in order, `{objects}` all of them,
 // `{rest}` all of them after the first (e.g. the curves of a guide after the sketch it misses), `{n0}`, `{n1}`, … the
-// numbers, `{a0}`, `{a1}`, … the same as angles in degrees. An object stands in the message as a piece of its own, by the label the caller gives it, so that the page
-// can show it as a reference to the object.
+// numbers, `{a0}`, `{a1}`, … the same as angles in degrees. An object stands in the message as a piece of its own, by
+// the label the caller gives it, so that the page can show it as a reference to the object.
 import {
   PROTOCOL_VERSION,
   type NameId,

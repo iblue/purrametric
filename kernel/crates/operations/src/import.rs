@@ -204,8 +204,8 @@ pub enum ImportError {
         /// The measured deviation.
         deviation: f64,
     },
-    /// The description reaches out of the model space ([`pm_numerics::MODEL_EXTENT`]), e.g. since its file states its lengths in
-    /// the wrong unit.
+    /// The description reaches out of the model space ([`pm_numerics::MODEL_EXTENT`]), e.g. since its file states its
+    /// lengths in the wrong unit.
     OutsideModel {
         /// The largest coordinate found, by its absolute value.
         coordinate: f64,

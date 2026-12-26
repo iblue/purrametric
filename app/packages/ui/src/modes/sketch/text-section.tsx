@@ -75,7 +75,9 @@ function textOp(name: NameId, text: string, font: string): Op {
     : { type: 'setText', entity: named(name), text, font };
 }
 
-/** The characters as a message lists them: one that shows nothing by itself (a space, a mark of control) by its code. */
+/**
+ * The characters as a message lists them: one that shows nothing by itself (a space, a mark of control) by its code.
+ */
 function shownCharacters(characters: string): string {
   return Array.from(characters, (character) =>
     /[\p{Z}\p{C}]/u.test(character)

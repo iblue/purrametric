@@ -138,8 +138,8 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
  * a marker of the page changes the draft as the marker says, e.g. skips an instance of a pattern (see
  * `markersController`); a press on a handle of the manipulator of a motion drags it (see `manipulatorController`), after
  * the knobs, which are smaller and lie in front of it; elsewhere a click puts the object under the pointer into the
- * active selection field, or takes it out; an object the field does not take is not hovered. While a handle has the pointer, the hovered object is the one it stands for,
- * if any.
+ * active selection field, or takes it out; an object the field does not take is not hovered. While a handle has the
+ * pointer, the hovered object is the one it stands for, if any.
  *
  * # Preconditions
  * The mode is `editFeature`.

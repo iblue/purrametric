@@ -1,6 +1,6 @@
 // The frame of a modal dialog: the panel over a backdrop with its icon and title. While it is open the keyboard belongs
-// to it: the focus moves into it, Tab stays inside, Escape closes it wherever the focus is, and no shortcut of a command
-// runs (see `modalOpen`). When it closes, the focus returns to what had it before.
+// to it: the focus moves into it, Tab stays inside, Escape closes it wherever the focus is, and no shortcut of a
+// command runs (see `modalOpen`). When it closes, the focus returns to what had it before.
 import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef } from 'react';
 
 import { Icon, type IconName } from '../icons';

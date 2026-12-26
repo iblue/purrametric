@@ -223,8 +223,8 @@ enum Flat {
 }
 
 /// A set that holds the image of a piece: the points within `radius` of `centre` (and within `flat`), within `aabb`
-/// and, of a piece of a surface, within `oriented`. Every bound is computed in floating point and holds to the rounding of its terms, a few units in the last
-/// place of the coordinates, far below every target.
+/// and, of a piece of a surface, within `oriented`. Every bound is computed in floating point and holds to the rounding
+/// of its terms, a few units in the last place of the coordinates, far below every target.
 #[derive(Clone, Copy, Debug)]
 struct Enclosure {
     centre: Vec3,
@@ -286,8 +286,8 @@ impl Enclosure {
 }
 
 /// The most directions along which two enclosures are tried apart ([`lower_bound`]): the line of the centres, two per
-/// flattening (its axis and the perpendicular to it) or one per flattening and the common normal of two tubes, and three
-/// axes per oriented box.
+/// flattening (its axis and the perpendicular to it) or one per flattening and the common normal of two tubes, and
+/// three axes per oriented box.
 const LOWER_BOUND_DIRECTIONS: usize = 1 + 2 * 2 + 1 + 2 * 3;
 
 /// A lower bound of the distance between any point of `a` and any point of `b`: the largest separation along the line
@@ -365,10 +365,10 @@ fn enclosure(cell: Cell<'_>, piece: Piece) -> Enclosure {
     }
 }
 
-/// The enclosure about `centre` within `aabb` and `oriented`, whose points are reached from the centre along paths no longer than
-/// `path` (∞ where no bound of the derivatives is known) with every direction of the path in `cone` (the tangents of a
-/// curve) or perpendicular to a direction of it (the normals of a surface); `flat` makes the flattening from the axis
-/// of the cone and the thickness.
+/// The enclosure about `centre` within `aabb` and `oriented`, whose points are reached from the centre along paths no
+/// longer than `path` (∞ where no bound of the derivatives is known) with every direction of the path in `cone` (the
+/// tangents of a curve) or perpendicular to a direction of it (the normals of a surface); `flat` makes the flattening
+/// from the axis of the cone and the thickness.
 fn enclosed(
     centre: Vec3,
     aabb: Box3,

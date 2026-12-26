@@ -13,7 +13,8 @@ pub const HISTORY_DEPTH: usize = 100;
 /// The states of a value being edited and which one is current.
 ///
 /// Invariant: `states` is not empty and `current` < `states.len()` ≤ `depth` + 1 states; `revision` grows with every
-/// change of the current state; `opened` tells whether `states` still begins with the state that was opened. Established by [`History::new`] and [`History::with_depth`] and kept by every method.
+/// change of the current state; `opened` tells whether `states` still begins with the state that was opened.
+/// Established by [`History::new`] and [`History::with_depth`] and kept by every method.
 ///
 /// # Cost
 /// 40 bytes inline, one `T` per state (shared parts counted once).

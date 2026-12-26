@@ -679,8 +679,8 @@ export interface AppActions {
   tryDraft(spec: Spec, preview: boolean, awaiting?: readonly string[]): void;
   /**
    * Applies the draft and closes the page; a new sketch, planar or 3D, opens for editing. Resolves whether it was
-   * applied. A call for the same page before the kernel has answered the one before applies nothing more and resolves as
-   * that one, so that the two clicks of a double click make one feature.
+   * applied. A call for the same page before the kernel has answered the one before applies nothing more and resolves
+   * as that one, so that the two clicks of a double click make one feature.
    *
    * # Errors
    * Resolves false without a request while the draft awaits a field, and when the kernel refused the draft.
@@ -1029,7 +1029,10 @@ export function createApp(dependencies: AppDependencies): App {
   let located = 0;
   /** Counts the drafts, so that the answer to the preview of an older draft is not shown on a newer page. */
   let draftNumber = 0;
-  /** What the page of the number `page` (see `featurePageNumber`) sends to the kernel now, or none (see `commitFeature`). */
+  /**
+   * What the page of the number `page` (see `featurePageNumber`) sends to the kernel now, or none (see
+   * `commitFeature`).
+   */
   let committing: { readonly page: number; readonly applied: Promise<boolean> } | null = null;
   let featurePageNumber = 0;
   /** The size of a CSS pixel on the model in mm, as the UI last told it; none before the viewer measured one. */

@@ -388,7 +388,9 @@ const ANGLE_LINE: SelectionField<'plane'> = {
   vacant: (spec) => ANGLE_AXIS.get(spec) === null,
 };
 
-/** What a picked object means as what an angle is measured from (a round face its axis); none if it can mean nothing. */
+/**
+ * What a picked object means as what an angle is measured from (a round face its axis); none if it can mean nothing.
+ */
 function pickedFrom(hit: PickedObject, state: AppState): From {
   if (hit.kind === 'face' && isRoundFace(hit, state)) {
     return { type: 'line', line: hit.name };

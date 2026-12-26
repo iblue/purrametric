@@ -737,7 +737,8 @@ fn up_to_a_reference_the_spacing_gives_the_count_and_the_count_gives_the_spacing
         let layout = up_to_x(plane, 5.0, crate::UpToGiven::Spacing, spacing, 0, None);
         let refused = parameter_error(pattern(&mut block.part, layout, vec![body], Vec::new()));
         assert!(
-            matches!(refused, ParameterError::TooManyInstances { count, limit: crate::MAX_INSTANCES } if count >= least),
+            matches!(refused, ParameterError::TooManyInstances { count, limit }
+                if count >= least && limit == crate::MAX_INSTANCES),
             "{refused:?}"
         );
     }

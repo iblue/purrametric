@@ -516,7 +516,7 @@ describe('an assembly in the store', () => {
     expect(transport.requestsOf('assembly').map((body) => body.request.type)).toContain('newAssembly');
   });
 
-  it('takes back on Cancel what was changed for a page and on it, and keeps it when the page closes otherwise', async () => {
+  it('takes back on Cancel what was changed for a page and on it, and keeps it when the page closes', async () => {
     const { app, transport } = await started();
     await app.actions.newAssembly('Frame');
     const undone = () => transport.requestsOf('undo').length;

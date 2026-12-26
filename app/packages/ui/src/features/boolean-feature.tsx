@@ -99,9 +99,9 @@ export function complete(spec: BooleanSpec): boolean {
 }
 
 /**
- * The parameters of a new boolean of the selected bodies (see `selectedBodies`): a union where new features build solids
- * (`kind`); where they build sheets a subtraction of the others from the first (see `operationOf`), since the kernel
- * unites no sheet, and cuts a solid with a sheet or a sheet with a solid.
+ * The parameters of a new boolean of the selected bodies (see `selectedBodies`): a union where new features build
+ * solids (`kind`); where they build sheets a subtraction of the others from the first (see `operationOf`), since the
+ * kernel unites no sheet, and cuts a solid with a sheet or a sheet with a solid.
  *
  * # Preconditions
  * None.
