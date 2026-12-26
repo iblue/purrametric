@@ -1643,6 +1643,7 @@ export const en = {
   'log.purpose': 'Purpose',
   'log.status': 'Status',
   'log.waited': 'Waited',
+  'log.arrived': 'Arrived',
   'log.ran': 'Ran',
   'log.up': 'Sent (B)',
   'log.down': 'Received (B)',

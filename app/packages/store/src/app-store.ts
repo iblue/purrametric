@@ -11,6 +11,7 @@ import {
   type ClientEvent,
   documentKind,
   type EarlierFiles,
+  type ExchangeTimes,
   isUnlocated,
   KernelClient,
   replacedDocument,
@@ -909,6 +910,8 @@ export interface App {
 /** What the store needs from its environment. */
 export interface AppDependencies {
   readonly transport: Transport;
+  /** Tells the times of the exchanges of `transport` on the network, on the clock `now`; left out where it has none. */
+  readonly observeExchanges?: (report: (times: ExchangeTimes) => void) => void;
   readonly storage: AutosaveStorage | null;
   /** Where the user's parts are stored by name. */
   readonly library: PartLibrary;
@@ -1253,6 +1256,9 @@ export function createApp(dependencies: AppDependencies): App {
     viewQuality,
     () => store.getState().fonts,
   );
+  dependencies.observeExchanges?.((times) => {
+    client.timed(times);
+  });
   store.setState({ canCancel: client.canCancel, document: labelledDocument(client.label) });
 
   /** Gives the part another document, kept with it in the autosave. */

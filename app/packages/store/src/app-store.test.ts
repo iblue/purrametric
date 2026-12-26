@@ -1,4 +1,4 @@
-import type { AutosaveStorage, KeptPart } from '@purrametric/kernel-client';
+import type { AutosaveStorage, ExchangeTimes, KeptPart } from '@purrametric/kernel-client';
 import { type ScriptedAnswer, ScriptedTransport, settle } from '@purrametric/kernel-client/testing';
 import {
   EMPTY_VIEWS,
@@ -1150,6 +1150,28 @@ describe('createApp', () => {
     expect(
       app.store.getState().requestLog.some((entry) => entry.tag === PREVIEW_TAG && entry.status === 'superseded'),
     ).toBe(true);
+  });
+
+  it('takes the times the browser records of an exchange into the log of the requests', async () => {
+    const reports: ((times: ExchangeTimes) => void)[] = [];
+    let clock = 0;
+    const app = createApp({
+      transport: new ScriptedTransport(new FakeKernel().answer),
+      observeExchanges: (report) => reports.push(report),
+      storage: null,
+      library: memoryLibrary(() => 0),
+      fonts: memoryFonts(),
+      now: () => clock++,
+      specNames: REGION_NAMES,
+      specNumbers: () => [],
+      earlier: null,
+    });
+    await app.actions.start();
+    const last = app.store.getState().requestLog.at(-1);
+    expect(last?.network).toBeNull();
+    const times = { startedAt: last?.sentAt ?? 0, requestedAt: 100, answeredAt: 200, receivedAt: 300 };
+    reports[0]?.(times);
+    expect(app.store.getState().requestLog.at(-1)).toEqual({ ...last, network: times });
   });
 
   it('keeps the previous preview in view while the next one is pending', async () => {

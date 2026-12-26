@@ -1697,6 +1697,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.purpose': 'Zweck',
   'log.status': 'Status',
   'log.waited': 'Gewartet',
+  'log.arrived': 'Eingetroffen',
   'log.ran': 'Gelaufen',
   'log.up': 'Gesendet (B)',
   'log.down': 'Empfangen (B)',
