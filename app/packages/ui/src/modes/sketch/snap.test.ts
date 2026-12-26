@@ -206,6 +206,19 @@ describe('snap with guides', () => {
     expect(vertical?.alignments).toEqual([{ axis: 'vertical', point: 9, turn: 0 }]);
   });
 
+  it('leaves an alignment out that what is dragged keeps anyway, and offers the other axis', () => {
+    const options = {
+      ...NO_OPTIONS,
+      alignWith: [{ name: 9, turn: 0, position: [100, 0, 0] as const }],
+      keepsLevel: (axis: 'horizontal' | 'vertical', point: number) => axis === 'horizontal' && point === 9,
+    };
+    const level = snap({ x: 300, y: 3 }, EMPTY_INDEX, toSketch, null, NO_MODEL, options);
+    expect(level?.position).toEqual([300, -3, 0]);
+    expect(level?.alignments).toEqual([]);
+    const above = snap({ x: 103, y: -300 }, EMPTY_INDEX, toSketch, null, NO_MODEL, options);
+    expect(above?.alignments).toEqual([{ axis: 'vertical', point: 9, turn: 0 }]);
+  });
+
   it('puts a position where a guide of the anchor meets a guide of a point', () => {
     const options = { ...NO_OPTIONS, alignWith: [{ name: 9, turn: 0, position: [100, 0, 0] as const }] };
     // Horizontal from the anchor at y = 50, vertical from the point at x = 100.

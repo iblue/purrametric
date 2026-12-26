@@ -6,11 +6,10 @@
 //! does not turn about the tangent. The motion of a piece is the identity at its start, so that the pieces follow each
 //! other without a jump at a joint, tangent or not: what a piece carries is what the pieces before it have carried.
 //!
-//! A piece in space whose tangent turns by more than a right angle has no frame by one reference direction
-//! ([`SweepMotion::minimizing`] needs a tangent cone narrower than a right angle). Such a piece is cut into parts whose
-//! tangent cones are narrower than [`CARRIAGE_CONE_HALF_ANGLE_MAX`] and carried part by part, each from the end of the one
-//! before it. The frame that does not turn about the tangent is unique up to its start, so the parts together are the same
-//! carriage as one motion over the whole piece would give.
+//! A piece in space whose tangent turns far is cut into parts whose tangent cones are narrower than
+//! [`CARRIAGE_CONE_HALF_ANGLE_MAX`] and carried part by part, each from the end of the one before it, so that one
+//! reference direction serves each motion. The frame that does not turn about the tangent is unique up to its start, so
+//! the parts together are the same carriage as one motion over the whole piece.
 //!
 //! **The twist that closes a closed chain.** The frame that does not turn about the tangent comes back from once round a
 //! closed chain turned about the tangent at its start by the holonomy of the chain (0 for a chain in a plane).
@@ -36,17 +35,10 @@ use crate::eval::CurveEval;
 use crate::row_fit::{FitRun, RowFit};
 use crate::sweep_surface::{CarriedCurve, PlaneCrossing, SweepMotion, Twist};
 
-/// The widest half angle of the tangent cone of a part of a piece in space that is carried by one motion: a half of the
-/// right angle [`SweepMotion::minimizing`] needs the cone to stay under, so that the reference direction taken across the
-/// axis of the cone stays at least that far from every tangent and the frame by it is well conditioned. Depends on the
-/// right angle only.
+/// The widest half angle of the tangent cone of a part of a piece in space that is carried by one motion: half a right
+/// angle, so that the reference direction of [`SweepMotion::minimizing`], taken across the axis of the cone, stays at
+/// least that far from every tangent and the frame by it is well conditioned. Depends on the right angle only.
 pub const CARRIAGE_CONE_HALF_ANGLE_MAX: f64 = FRAC_PI_4;
-
-/// How many times a part of a piece is halved at most to bring its tangent cone under [`CARRIAGE_CONE_HALF_ANGLE_MAX`]:
-/// 2²⁰ parts of a piece is far beyond a curve whose tangent turns by a few turns. The curves of the kernel are regular, so
-/// their tangent is continuous and narrows under halving; a piece that needs more has no tangent somewhere, which no curve
-/// of the kernel has.
-const CARRIAGE_HALVINGS_MAX: usize = 20;
 
 /// Why a chain has no carriage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +46,13 @@ pub enum CarriageError {
     /// The curve of the piece has no higher derivatives in closed form (a curve on a surface that is no helix), which
     /// the frame of a sweep needs ([`Curve::has_higher_derivatives`]).
     Unsupported {
+        /// The piece, by its position in the chain.
+        piece: usize,
+    },
+    /// The tangent of the piece turns round on so short a way that no part of it is narrow enough to carry a frame
+    /// ([`CARRIAGE_CONE_HALF_ANGLE_MAX`]): a cusp but for the linear resolution, or a straight line there and back.
+    /// Behind it the frame could stand either way.
+    Turnaround {
         /// The piece, by its position in the chain.
         piece: usize,
     },
@@ -136,7 +135,9 @@ impl ChainCarriage {
     ///   open chain from its start once round.
     ///
     /// # Errors
-    /// [`CarriageError::Unsupported`] for a piece without the higher derivatives of its curve in closed form.
+    /// [`CarriageError::Unsupported`] for a piece without the higher derivatives of its curve in closed form;
+    /// [`CarriageError::Turnaround`] for one in space that is a cusp but for the linear resolution, and for one that
+    /// runs back on itself along a straight line.
     ///
     /// # Cost
     /// A motion per stage; a tangent cone per part tried.
@@ -201,13 +202,14 @@ impl ChainCarriage {
                 );
                 entry = entry.then(&Transform::from_turn_between(p.start(), from, to, None));
             }
-            let mut ascending = parts(p);
+            let mut ascending = parts(p).ok_or(CarriageError::Turnaround { piece })?;
             if p.reversed {
                 ascending.reverse();
             }
-            for (lo, hi) in ascending {
+            for (lo, hi) in ascending.into_iter().map(|part| part.ends()) {
                 let (from, to) = if p.reversed { (hi, lo) } else { (lo, hi) };
-                let motion = SweepMotion::minimizing(p.curve.clone(), (lo, hi), from, Twist::Rate(rate));
+                let motion = SweepMotion::minimizing(p.curve.clone(), (lo, hi), from, Twist::Rate(rate))
+                    .ok_or(CarriageError::Turnaround { piece })?;
                 let next = entry.then(&motion.transform(to));
                 // The motion starts at `from`, so its signed arc length at `to` is the length of the part.
                 let run = motion.spine_length(to).abs();
@@ -501,37 +503,22 @@ impl ChainCarriage {
 }
 
 /// The parts of the range of a piece, ascending in the parameter of its curve, each narrow enough to be carried by one
-/// motion.
+/// motion: those within the cone of [`CARRIAGE_CONE_HALF_ANGLE_MAX`] of a piece in space, the whole range of one in a
+/// plane or straight, whose frame turns about one direction however far. None for a piece in space without them
+/// ([`Curve::parts_within_cone`]).
 ///
-/// # Preconditions
-/// The curve is regular over the range, so that its tangent cone narrows under halving within
-/// [`CARRIAGE_HALVINGS_MAX`] halvings.
-fn parts(p: &ChainPiece) -> Vec<(f64, f64)> {
-    if !matches!(p.curve.plane(LINEAR_RESOLUTION), CurvePlane::Spatial) {
-        return vec![(p.t0, p.t1)];
-    }
-    let mut parts = Vec::new();
-    let mut open = vec![(p.t0, p.t1, 0_usize)];
-    while let Some((lo, hi, depth)) = open.pop() {
-        let half = p.curve.tangent_cone(lo, hi).half_angle();
-        let narrow = compare_exact(
-            half,
-            CARRIAGE_CONE_HALF_ANGLE_MAX - ANGULAR_RESOLUTION,
-            "a half angle of a tangent cone against the width a part may have, grown by the angular resolution",
-        ) == Ordering::Less;
-        if narrow {
-            parts.push((lo, hi));
-        } else {
-            assert!(
-                depth < CARRIAGE_HALVINGS_MAX,
-                "the tangent cone of a regular curve narrows under halving: [{lo}, {hi}] is still {half}"
-            );
-            let middle = lo + (hi - lo) / 2.0;
-            open.push((middle, hi, depth + 1));
-            open.push((lo, middle, depth + 1));
+/// # Cost
+/// The plane of the curve, and a tangent cone per part tried.
+fn parts(p: &ChainPiece) -> Option<Vec<Range>> {
+    match p.curve.plane(LINEAR_RESOLUTION) {
+        CurvePlane::In(_) | CurvePlane::Straight => Some(vec![Range::new(p.t0, p.t1)]),
+        CurvePlane::Spatial => {
+            // Narrower by the angular resolution, by which a cone is grown.
+            let cone = CARRIAGE_CONE_HALF_ANGLE_MAX - ANGULAR_RESOLUTION;
+            let parts = p.curve.parts_within_cone(p.t0, p.t1, cone)?;
+            Some(parts.into_iter().map(|(range, _)| range).collect())
         }
     }
-    parts
 }
 
 #[cfg(test)]

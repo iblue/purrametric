@@ -1,5 +1,6 @@
 // What the end-to-end tests of assemblies share: the left column where the pages and the trees are, a part of the
-// kernel's parts stored in the browser's library, and a stored part inserted into the assembly at the origin.
+// kernel's parts stored in the browser's library, a stored part inserted into the assembly at the origin, and a
+// component moved by a shift typed on its page.
 import { readFile } from 'node:fs/promises';
 
 import type { Locator, Page } from '@playwright/test';
@@ -27,6 +28,16 @@ export async function insert(page: Page, name: string): Promise<void> {
   await choose(page, 'insertComponent');
   const library = leftColumn(page).getByRole('listbox', { name: 'Library', exact: true });
   await library.getByRole('option', { name, exact: true }).click();
+  await leftColumn(page).getByRole('button', { name: 'OK', exact: true }).click();
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
+}
+
+/** Moves the component shown as `name` in the tree, e.g. `pin<1>`, by `shift` mm along x, typed on its page. */
+export async function moveAlongX(page: Page, name: string, shift: number): Promise<void> {
+  await page.getByRole('treeitem', { name }).click();
+  await choose(page, 'moveComponent');
+  await leftColumn(page).getByRole('textbox', { name: 'X', exact: true }).fill(String(shift));
+  await leftColumn(page).getByRole('button', { name: 'Move', exact: true }).click();
   await leftColumn(page).getByRole('button', { name: 'OK', exact: true }).click();
   await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
 }

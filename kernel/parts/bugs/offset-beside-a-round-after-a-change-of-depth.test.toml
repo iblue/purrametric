@@ -1,0 +1,15 @@
+# Checked by hand: the block with its rounded corner holds 3709.912568 mm³. At the depth s below the wall the round is
+# 0.542865 − √(r² − (r − s)²) high and 15.175503 + √(R² − (R − s)²) long, R = 6.000000 the radius of the corner: it takes
+# 1.028097 mm³ away.
+description = "The walls of a block whose top Edge is rounded with 0.54 beside a corner rounded by 6, offset by 0.76 in a sketch on them. The depth of the block came from 18.15 to 21.18 at once, which left the corner 1e-8 mm beside exact tangency."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 3708.8844713848057
+area = 1493.5150513436474
+centroid = [8.78153784314838, 10.395803500267476, 4.998647064033798]

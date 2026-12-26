@@ -10,29 +10,11 @@
 //! that runs through itself, which meet on the same surfaces.
 
 use pm_geometry::{CurveEval, Line2, PCurve, ParameterAxis, Surface, SurfaceEval, SweepSurface};
-use pm_numerics::{Range, Vec2, equal_exact};
+use pm_numerics::{Range, Vec2};
 
 use crate::surface_straight::u_range;
 use crate::surface_surface::{Geometry, Raw, Unclosed, orientation};
 use crate::{CoincidentRegion, GeometricAlgorithmsCurve, SearchRegion};
-
-/// True if the two sweep surfaces move their profiles by the same motion: the same spine, the same direction of its
-/// frame and the same twist, as the pieces of one sweep and the faces merged from them have them.
-fn same_motion(a: &SweepSurface, b: &SweepSurface) -> bool {
-    equal_exact(
-        a.spine(),
-        b.spine(),
-        "stored spines of two sweep surfaces: one motion has the same values in both",
-    ) && equal_exact(
-        &a.direction(),
-        &b.direction(),
-        "stored directions of two motions: one motion has the same values in both",
-    ) && equal_exact(
-        &a.twist(),
-        &b.twist(),
-        "stored twists of two sweep surfaces: one motion has the same values in both",
-    )
-}
 
 /// The family of the common motion for a pair of sweep surfaces; empty for every other pair, and for two sweep surfaces
 /// of different motions, which are traced.
@@ -48,7 +30,7 @@ pub(crate) fn common_motion(
     let (Surface::Sweep(x), Surface::Sweep(y)) = (a, b) else {
         return Ok(None);
     };
-    if !same_motion(x, y) {
+    if !x.motion().moves_as(y.motion()) {
         return Ok(None);
     }
     let (ua, ub) = (region.uv_a, region.uv_b);

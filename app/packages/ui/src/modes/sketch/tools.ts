@@ -10,19 +10,23 @@ import type { ScreenPoint } from '@purrametric/viewer/api';
 import type { ChamferOptions } from './chamfer-tool';
 import type { DimensionGeometry } from './dimension-geometry';
 import type { Candidate, DimensionDraft, ValuePlace } from './dimensions';
+import type { DragWay } from './drag-way';
 import type { OutsideCurves } from './guides';
 import type { MirrorPicks } from './mirror-tool';
 import type { PatternDraft } from './pattern-draft';
 import { type OpConstraint, type Seen, type SketchLookup, SPANNING_DEGREE } from './sketch-model';
 import {
   type Excluded,
+  type KeepsLevel,
   NOTHING_EXCLUDED,
+  NOTHING_LEVEL,
   offeredCurves,
   type SketchHit,
   type Snap,
   type SnapScope,
   WHOLE_SCOPE,
 } from './snap';
+import type { PlaneAxes } from './space';
 
 /** The tools of the sketcher. */
 export type SketchToolId =
@@ -52,7 +56,8 @@ export type SketchToolId =
   | 'bridge'
   | 'mirror'
   | 'linearPattern'
-  | 'circularPattern';
+  | 'circularPattern'
+  | 'curvePattern';
 
 /**
  * What a line being drawn starts on: an existing point, if it starts at one, and the curves its start lies on, each as
@@ -77,6 +82,11 @@ export interface ToolInput {
    */
   readonly instance?: Revived<InstanceIndex> | null;
   readonly screen: ScreenPoint;
+  /**
+   * The way the drag of what the tool holds in a 3D sketch goes (see `DragWay`), with the place of the pointer on it,
+   * whatever object it snaps to; none if not given.
+   */
+  readonly drag?: { readonly way: DragWay; readonly place: SketchPosition | null } | null;
   /** Whether the selection is extended (Ctrl, Shift or Cmd held). */
   readonly toggle: boolean;
 }
@@ -221,6 +231,11 @@ export interface ToolContext {
   readonly activeField: string | null;
   /** The selected objects. */
   readonly selection: readonly NameId[];
+  /**
+   * The directions x and y of the plane free positions go on now, in the sketch's coordinates: those of a planar
+   * sketch, in a 3D sketch those of the work plane.
+   */
+  readonly plane: PlaneAxes;
   readonly lookup: SketchLookup;
   /** What the lookup does not hold of the curves outside the sketch. */
   readonly outside: OutsideCurves;
@@ -270,6 +285,12 @@ export interface SketchTool<S> {
   /** The batch a click at `cursor` would send, for the kernel to preview; none if the click would send none. */
   draft?(state: S, cursor: Snap, context: ToolContext): SketchBatch | null;
   /**
+   * The batch that would end what the tool has drawn so far, as Enter does, for the kernel to preview where a click at
+   * the pointer would send none: on the click placed last, and with the pointer outside the view. None if there is
+   * nothing to end yet, or if not given.
+   */
+  ended?(state: S, context: ToolContext): SketchBatch | null;
+  /**
    * The operations the tool holds ready wherever the pointer is, for the kernel to preview: what its page describes and
    * Enter makes; none if there are none, or if not given.
    */
@@ -279,10 +300,18 @@ export interface SketchTool<S> {
   /** The position the tool draws from, for aligning the pointer with it, or none. */
   anchor(state: S): SketchPosition | null;
   /**
-   * The position of what the tool holds under the pointer (a pressed point, the place a pressed curve was grabbed),
-   * which the work plane of a 3D sketch passes through while there is no anchor; none if not given.
+   * Where the tool took hold of what it moves (a pressed point, the place a pressed curve was grabbed), or the last
+   * place it was given for what it draws: the work plane of a 3D sketch and the axes the pointer follows there pass
+   * through it while there is no anchor; none if not given.
    */
-  held?(state: S, lookup: SketchLookup): SketchPosition | null;
+  held?(state: S): SketchPosition | null;
+  /** The way the drag of what the tool holds goes from there (see `DragWay`); none if it drags nothing or not given. */
+  way?(state: S): DragWay | null;
+  /**
+   * The state after the user took another work plane: what the tool moves goes on from where it is now; unchanged if
+   * not given.
+   */
+  onNewPlane?(state: S, lookup: SketchLookup): S;
   /**
    * The dimension whose label the tool places now: a free position of a 3D sketch goes on its plane (see
    * `dimensionPlane`) instead of the work plane; none if it places none.
@@ -295,6 +324,8 @@ export interface SketchTool<S> {
   lineFrom?(state: S): LineOrigin | null;
   /** The objects that are no targets for the pointer, e.g. what is being dragged; none if not given. */
   excluded?(state: S, lookup: SketchLookup): Excluded;
+  /** The alignments that what the tool moves keeps anyway (see `KeepsLevel`); none if not given. */
+  keepsLevel?(state: S, lookup: SketchLookup): KeepsLevel;
   /** Whether the tool uses what the pointer snaps to now, so that it is marked; yes if not given. */
   marksSnap?(state: S): boolean;
   /** What the pointer can snap to now; everything if not given. */
@@ -313,6 +344,16 @@ export interface SketchTool<S> {
    * command: without what the sketch no longer holds, so that no later batch names it. The state itself if not given.
    */
   revised?(state: S, lookup: SketchLookup): S;
+  /**
+   * The state before the last click the tool holds and has sent nothing for, which an undo takes back before anything
+   * of the sketch; null if it holds none. Never one if not given: a tool that sends every click at once.
+   */
+  back?(state: S): S | null;
+  /**
+   * What the click that `back` takes from `state` changes beyond the state of the tool, once it is taken back; nothing
+   * if not given. For a tool whose page holds what is clicked.
+   */
+  undone?(state: S, context: ToolContext): readonly ToolEffect[];
 }
 
 /** A tool together with its current state, so that tools of different state types can be held alike. */
@@ -323,17 +364,22 @@ export interface ToolInstance {
   handle(event: ToolEvent, context: ToolContext): readonly ToolEffect[];
   /**
    * The operations to preview: those the tool holds ready (see `SketchTool.pending`), else those a click at `cursor`
-   * would send; none without either.
+   * would send, else those that would end what is drawn so far (see `SketchTool.ended`); none without any of them.
    */
   draft(cursor: Snap | null, context: ToolContext): readonly Op[] | null;
   preview(cursor: Snap | null): ToolPreview;
   anchor(): SketchPosition | null;
-  held(lookup: SketchLookup): SketchPosition | null;
+  held(): SketchPosition | null;
+  way(): DragWay | null;
+  /** Takes over another work plane (see `SketchTool.onNewPlane`). */
+  takePlane(lookup: SketchLookup): void;
   labelOf(lookup: SketchLookup): DimensionGeometry | null;
   /** See `SketchTool.lineFrom`. */
   lineFrom(): LineOrigin | null;
   /** See `SketchTool.excluded`. */
   excluded(lookup: SketchLookup): Excluded;
+  /** See `SketchTool.keepsLevel`. */
+  keepsLevel(lookup: SketchLookup): KeepsLevel;
   /** See `SketchTool.marksSnap`. */
   marksSnap(): boolean;
   /** See `SketchTool.snapScope`. */
@@ -344,6 +390,10 @@ export interface ToolInstance {
   placed(): readonly SketchPosition[];
   /** Takes over a change of the history of the sketch that no batch of the tool made (see `SketchTool.revised`). */
   revise(lookup: SketchLookup): void;
+  /** Whether the tool holds a click it can take back (see `SketchTool.back`). */
+  canGoBack(): boolean;
+  /** Takes back the last click the tool holds; nothing without one. Returns what follows (see `SketchTool.undone`). */
+  goBack(context: ToolContext): readonly ToolEffect[];
 }
 
 /**
@@ -367,19 +417,37 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
       return step.effects;
     },
     draft: (cursor, context) =>
-      tool.pending?.(context) ?? (cursor && (tool.draft?.(state, cursor, context)?.ops ?? null)),
+      tool.pending?.(context) ??
+      (cursor && tool.draft?.(state, cursor, context)?.ops) ??
+      tool.ended?.(state, context)?.ops ??
+      null,
     preview: (cursor) => tool.preview(state, cursor),
     anchor: () => tool.anchor(state),
-    held: (lookup) => tool.held?.(state, lookup) ?? null,
+    held: () => tool.held?.(state) ?? null,
+    way: () => tool.way?.(state) ?? null,
+    takePlane(lookup) {
+      state = tool.onNewPlane?.(state, lookup) ?? state;
+    },
     labelOf: (lookup) => tool.labelOf?.(state, lookup) ?? null,
     lineFrom: () => tool.lineFrom?.(state) ?? null,
     excluded: (lookup) => tool.excluded?.(state, lookup) ?? NOTHING_EXCLUDED,
+    keepsLevel: (lookup) => tool.keepsLevel?.(state, lookup) ?? NOTHING_LEVEL,
     marksSnap: () => tool.marksSnap?.(state) ?? true,
     snapScope: () => tool.snapScope?.(state) ?? WHOLE_SCOPE,
     prefers: (context) => tool.prefers?.(state, context) ?? null,
     placed: () => tool.placed?.(state) ?? [],
     revise(lookup) {
       state = tool.revised?.(state, lookup) ?? state;
+    },
+    canGoBack: () => (tool.back?.(state) ?? null) !== null,
+    goBack(context) {
+      const before = tool.back?.(state) ?? null;
+      if (before === null) {
+        return [];
+      }
+      const effects = tool.undone?.(state, context) ?? [];
+      state = before;
+      return effects;
     },
   };
 }
@@ -525,5 +593,5 @@ export function send(batch: SketchBatch): ToolEffect {
 
 /** Whether two positions coincide in the sketch: the same point, so nothing could be drawn between them. */
 export function samePosition(a: SketchPosition, b: SketchPosition): boolean {
-  return a[0] === b[0] && a[1] === b[1];
+  return a.every((coordinate, axis) => coordinate === b[axis]);
 }

@@ -353,7 +353,9 @@ fn joined(a: &SketchSegment, b: &SketchSegment) -> SketchSegment {
     }
 }
 
-/// Step 5: joins consecutive segments of the same entity at corners where no other segment of the loop begins.
+/// Step 5: joins consecutive segments of the same entity at corners where no other segment of the loop begins. A loop
+/// that is one segment all the way around a closed curve has no corner; one that leaves a crossing of a closed curve
+/// with itself and comes back to it keeps that corner.
 fn join(lane: &mut SketchLoop) {
     let mut i = 0;
     while lane.segments.len() > 1 && i < lane.segments.len() {
@@ -383,7 +385,9 @@ fn join(lane: &mut SketchLoop) {
             i += 1;
         }
     }
-    if lane.segments.len() == 1 && lane.segments[0].curve.period().is_some() {
+    if let [all] = lane.segments.as_slice()
+        && continues(all, all)
+    {
         lane.corners.clear();
     }
 }

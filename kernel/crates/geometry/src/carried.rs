@@ -228,7 +228,8 @@ mod tests {
         let meridian = NurbsCurve::interpolating(&nodes, &points, ends).expect("a regular meridian");
         let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
         Surface::Nurbs(Arc::new(
-            NurbsSurface::revolution(&meridian, &axis, TAU, LINEAR_RESOLUTION).expect("a regular dome"),
+            NurbsSurface::revolution(&meridian, &axis, TAU, LINEAR_RESOLUTION, LINEAR_RESOLUTION)
+                .expect("a regular dome"),
         ))
     }
 

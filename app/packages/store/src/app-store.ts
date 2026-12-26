@@ -48,6 +48,7 @@ import {
   type NameId,
   type NumberKindView,
   type OccurrenceSolidView,
+  type OccurrenceView,
   type PartView,
   type PlaneDefinition,
   type SnapPointView,
@@ -74,6 +75,7 @@ import {
   type AssemblyDocument,
   type AssemblyPage,
   composeAssembly,
+  occurrenceAt,
   placedOf,
   withPlaced,
 } from './assembly';
@@ -102,10 +104,11 @@ import { addNames, EMPTY_NAMES, type NameTable, toggled } from './names';
 import { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNames } from './held';
 import type { Notice, NoticeMessage } from './notices';
 import type { PartLibrary, StoredPart, StoreResult } from './part-library';
-import { shownAnswer } from './selectors';
+import { type Neighbour, neighbourAt, outsideObjects } from './outside';
+import { shownAnswer, sketchHolds } from './selectors';
 import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
 import { dragQuality, fineQuality } from './mesh-quality';
-import { isTopologyOf, sketchProfile, viewObjects } from './views';
+import { isTopologyOf, sketchProfile } from './views';
 import { keptFlat, type OpenFlat } from './surface-sketch';
 import {
   ALL_KINDS,
@@ -137,6 +140,9 @@ export const SKETCH_PREVIEW_TAG = 'sketchPreview';
  * waiting, so that a drag sends the newest position only.
  */
 export const SUBD_PREVIEW_TAG = 'subdPreview';
+
+/** The role, in its name, of what a sketch takes an object of the model as: the image of an edge or a vertex. */
+const IMAGE_ROLE = 'Projected';
 
 /** The replace tag of questions about the points to snap to: only the newest question waiting is sent. */
 const SNAP_POINTS_TAG = 'snapPoints';
@@ -248,6 +254,11 @@ export interface AppState {
    * none without an open sketch that lies on Faces.
    */
   readonly flat: OpenFlat | null;
+  /**
+   * The components around the part edited in context that the open sketch knows the objects of, in the order it met
+   * them (see `AppActions.meetNeighbour`); empty without an open sketch and outside an edit in context.
+   */
+  readonly neighbours: readonly Neighbour[];
   /** Messages for the user, oldest first. */
   readonly notices: readonly Notice[];
   readonly requestLog: readonly RequestLogEntry[];
@@ -729,21 +740,35 @@ export interface AppActions {
    */
   unwrapStage(stage: number): Promise<Revived<UnwrapStageView> | null>;
   /**
-   * The points of the open sketch and of the model before it that the pointer snaps to, as the sketch's history has them
-   * now, with the tangent points and feet from where a line starts. None if the kernel did not answer; a refusal is not
+   * Has the open sketch know the objects of the component at `path` around the part edited in context (see
+   * `AppState.neighbours`), so that it can take them. Asks the kernel once per component while the sketch is open.
+   * Resolves whether the sketch knows them; a refusal is not reported, as the component then only offers nothing.
+   */
+  meetNeighbour(path: readonly NameId[]): Promise<boolean>;
+  /**
+   * The points of the open sketch, of the model before it and of the edges of the components around it knows (see
+   * `AppState.neighbours`) that the pointer snaps to, as the sketch's history has them now, with the tangent points and
+   * feet from where a line starts. None if the kernel did not answer; a refusal is not
    * reported, as the pointer then only snaps to less.
    */
   snapPoints(anchor: SketchPosition | null): Promise<readonly Revived<SnapPointView>[] | null>;
   /**
    * Pulls a point of the open sketch towards a position, without a step in the history; only the newest waiting
-   * position is sent.
+   * position is sent. In a 3D sketch `sight` is the direction in which the position is seen: where the constraints keep
+   * the point off the position, it goes to that line of sight. None in every other sketch.
    */
-  dragPoint(point: NameId, target: SketchPosition): Promise<SketchOpResult>;
+  dragPoint(point: NameId, target: SketchPosition, sight: SketchPosition | null): Promise<SketchOpResult>;
   /**
    * Drags an entity of the open sketch from where it was grabbed towards a position, as `dragPoint` does for a point:
-   * a line moves with the pointer, a circle or an arc takes the radius out to it.
+   * a line moves with the pointer, a circle or an arc takes the radius out to it, or moves with it where its radius is
+   * held.
    */
-  dragEntity(entity: NameId, grab: SketchPosition, target: SketchPosition): Promise<SketchOpResult>;
+  dragEntity(
+    entity: NameId,
+    grab: SketchPosition,
+    target: SketchPosition,
+    sight: SketchPosition | null,
+  ): Promise<SketchOpResult>;
   /**
    * Ends a drag: the sketch as dragged, with a batch of operations applied to it, becomes one step of the history. The
    * operations are what letting go means, e.g. the relation with what a point was dropped on. If the kernel refuses them,
@@ -889,6 +914,7 @@ const INITIAL_STATE: AppState = {
   hoverReference: false,
   mode: MODEL_MODE,
   sketch: null,
+  neighbours: [],
   sketchChanges: 0,
   subd: null,
   flat: null,
@@ -1035,6 +1061,7 @@ export function createApp(dependencies: AppDependencies): App {
       hoverReference: false,
       mode: MODEL_MODE,
       sketch: null,
+      neighbours: [],
       subd: null,
       flat: null,
       part: null,
@@ -1269,9 +1296,18 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
-  /** The notice of a request the kernel refused. */
+  /**
+   * The notice of a request the kernel refused. The image of an object of the model that only the refused batch took
+   * into the open sketch is named by that object: it is what the user chose, and the image is nowhere.
+   */
   const refusalNotice = (error: Revived<RequestError>): NoticeMessage => {
     const { sketch, names } = store.getState();
+    const chosen = (name: NameId): NameId => {
+      const node = names.get(name);
+      const [source, further] = node?.type === 'created' && node.role === IMAGE_ROLE ? node.sources : [];
+      const isImageAlone = sketch !== null && !sketchHolds(sketch, name) && further === undefined;
+      return isImageAlone && source !== undefined ? source : name;
+    };
     const isUnmade = (name: NameId) => {
       const node = names.get(name);
       return (
@@ -1280,10 +1316,14 @@ export function createApp(dependencies: AppDependencies): App {
         sketch?.constraints.every((constraint) => constraint.name !== name) === true
       );
     };
+    if (error.type !== 'sketch') {
+      return { kind: 'requestFailed', error, unmade: [] };
+    }
+    const objects = error.error.objects.map(chosen);
     return {
       kind: 'requestFailed',
-      error,
-      unmade: error.type === 'sketch' ? error.error.objects.filter(isUnmade) : [],
+      error: { ...error, error: { ...error.error, objects } },
+      unmade: objects.filter(isUnmade),
     };
   };
 
@@ -1340,13 +1380,14 @@ export function createApp(dependencies: AppDependencies): App {
    * longer hold, e.g. a deleted relation, is neither selected nor hovered any more.
    */
   const setSketch = (sketch: Revived<SketchView>) => {
-    store.setState(({ sketch: before, selection, hover, views }) => {
+    store.setState(({ sketch: before, selection, hover, views, assembly, neighbours }) => {
       if (before === null || before.revision === sketch.revision || (selection.length === 0 && hover === null)) {
         return { sketch };
       }
       const objects = [sketch.points, sketch.entities, sketch.constraints, sketch.derivations].flat();
       const names = new Set(objects.map(({ name }) => name));
-      const held = (name: NameId) => names.has(name) || viewObjects(views.Base).has(name);
+      const outside = outsideObjects({ views, assembly, neighbours });
+      const held = (name: NameId) => names.has(name) || outside.has(name);
       return {
         sketch,
         selection: selection.every(held) ? selection : selection.filter(held),
@@ -1398,6 +1439,7 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState({
       mode: MODEL_MODE,
       sketch: null,
+      neighbours: [],
       subd: null,
       flat: null,
       selection: [],
@@ -1453,14 +1495,34 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
+  /** The components the open sketch was asked to know, by their paths, with the answers; emptied with every sketch. */
+  const meetings = new Map<string, Promise<boolean>>();
+
+  /** Asks the kernel for the names the open sketch of `feature` knows the objects of `occurrence` by. */
+  const meet = async (occurrence: Revived<OccurrenceView>, feature: NameId): Promise<boolean> => {
+    const outcome = await send({ type: 'sketchSurroundings', path: [...occurrence.path] }, {}, false);
+    if (outcome.kind !== 'ok' || outcome.body.type !== 'sketchSurroundings') {
+      return false;
+    }
+    const known = new Map(outcome.body.objects.map(({ object, known: name }) => [object, name]));
+    // The components do not move while the sketch is open, so that the answer holds as long as it is.
+    if (store.getState().sketch?.feature !== feature) {
+      return false;
+    }
+    store.setState(({ neighbours }) => ({ neighbours: [...neighbours, { occurrence, known }] }));
+    return true;
+  };
+
   const openSketch = async (feature: NameId): Promise<boolean> => {
     const outcome = await send({ type: 'openSketch', feature, quality: shown });
     if (outcome.kind !== 'ok' || outcome.body.type !== 'sketch') {
       return false;
     }
+    meetings.clear();
     store.setState({
       mode: { kind: 'sketch', feature },
       sketch: outcome.body.sketch,
+      neighbours: [],
       flat: keptFlat(outcome.body.sketch),
       selection: [],
       hover: null,
@@ -2467,24 +2529,47 @@ export function createApp(dependencies: AppDependencies): App {
       return outcome.kind === 'ok' && outcome.body.type === 'unwrapStage' ? outcome.body.stage : null;
     },
 
+    meetNeighbour(path) {
+      const { sketch, assembly, neighbours } = store.getState();
+      const occurrence = assembly === null ? null : occurrenceAt(assembly.view, path);
+      if (sketch === null || occurrence === null) {
+        return Promise.resolve(false);
+      }
+      if (neighbourAt(neighbours, path) !== null) {
+        return Promise.resolve(true);
+      }
+      const key = path.join();
+      const asked = meetings.get(key) ?? meet(occurrence, sketch.feature);
+      meetings.set(key, asked);
+      return asked;
+    },
+
     async snapPoints(anchor) {
       const outcome = await send(
-        { type: 'snapPoints', anchor: anchor && [anchor[0], anchor[1], anchor[2]] },
+        {
+          type: 'snapPoints',
+          anchor: anchor && [anchor[0], anchor[1], anchor[2]],
+          around: store.getState().neighbours.map(({ occurrence }) => occurrence.path.slice()),
+        },
         { replace: SNAP_POINTS_TAG },
         false,
       );
       return outcome.kind === 'ok' && outcome.body.type === 'snapPoints' ? outcome.body.points : null;
     },
 
-    dragPoint(point, target) {
+    dragPoint(point, target, sight) {
       // A position the solver cannot reach while dragging is no error to report: the sketch stays as last solved.
-      return sketchRequest({ type: 'dragSketch', point, target }, { replace: DRAG_TAG }, false);
+      return sketchRequest(
+        { type: 'dragSketch', point, target: [...target], sight: sight && [...sight] },
+        { replace: DRAG_TAG },
+        false,
+      );
     },
 
-    dragEntity(entity, grab, target) {
+    dragEntity(entity, grab, target, sight) {
       // As for a point: a position the solver cannot reach while dragging is no error to report.
       return sketchRequest(
-        { type: 'dragSketchEntity', entity, grab: [...grab], target: [...target] },
+        { type: 'dragSketchEntity', entity, grab: [...grab], target: [...target], sight: sight && [...sight] },
         { replace: DRAG_TAG },
         false,
       );

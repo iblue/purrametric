@@ -519,7 +519,14 @@ describe('an assembly in the viewer', () => {
   const shown = (origin: Vec3, emphasis: Emphasis | null): ShownAssembly => ({
     definitions,
     placements: [
-      { definition: 1, pose: { origin, x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }, bodies: [], emphasis, look: null },
+      {
+        definition: 1,
+        pose: { origin, x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
+        bodies: [],
+        emphasis,
+        look: null,
+        known: null,
+      },
     ],
     role: 'model',
   });

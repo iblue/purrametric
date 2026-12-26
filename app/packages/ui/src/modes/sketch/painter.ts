@@ -40,7 +40,7 @@ import {
 } from './projection';
 import { isDimension, type ValueConstraint } from './dimensions';
 import { gridLines, gridStep, type PlaneBounds } from './grid';
-import { constrainedNames, isFixed, lookupSketch, sharedEnd, type ViewConstraint } from './sketch-model';
+import { constrainedNames, isFixed, legsOf, lookupSketch, sharedEnd, type ViewConstraint } from './sketch-model';
 import { freeBox, middleOfPath } from './screen-index';
 import type {
   ScreenBox,
@@ -161,8 +161,9 @@ export interface SketchPaint {
   readonly frame: Revived<FrameView>;
   readonly selection: ReadonlySet<NameId>;
   /**
-   * The hovered object; a hovered constraint also emphasizes the objects it constrains, as hover does them, so that the
-   * user sees what it relates (from its label in the view or its row in a list).
+   * The hovered object; a hovered constraint also emphasizes the objects it constrains, as hover does them, and a
+   * derivation the objects it made, so that the user sees what it relates or made (from its label in the view or its
+   * row in a list).
    */
   readonly hover: NameId | null;
   readonly preview: ToolPreview;
@@ -281,6 +282,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   // the pointer would snap to what it is about to create: what the operations of the preview make, and the reference
   // geometry the kernel takes for them from an object outside the sketch, e.g. the point of a vertex under the pointer.
   const previewed = new Set(paint.sketch.previewed);
+  const legs = legsOf(paint.sketch);
   const curves: ScreenCurve[] = [];
   const midpoints: ScreenMidpoint[] = [];
   const points: ScreenSketchPoint[] = [];
@@ -311,6 +313,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
           turn: copy.turn,
           screen: copy.screen.map((at) => (found(at, copy.clip) ? at : null)),
           stroke: entity.geometry.type === 'text',
+          leg: legs.has(entity.name),
           positions: copy.positions,
         });
       }
@@ -355,6 +358,8 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     faded(context, paint.shadows, () => drawTurnLabels(context, surface, paint.labels, project));
   }
   const heldAt = placesHeld(paint.sketch, points, curves);
+  // A label is found before a point: on a point it would keep the pointer from taking hold of that.
+  const pointBoxes = points.map(({ screen }) => pointBox(screen));
   const labels: ScreenLabel[] = [];
   const moved = paint.preview.movedLabel;
   // What a preview adds shows its dimensions, which say what the numbers of the tool measure, and nothing to click on.
@@ -407,9 +412,9 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
         : SKETCH_COLORS.label;
     for (const place of heldAt(constraint.constraint)) {
       const at = { x: place.x + LABEL_OFFSET, y: place.y - LABEL_OFFSET };
-      // Labels near one spot (e.g. of several constraints on one entity) line up instead of covering each other or a
-      // dimension.
-      const placed = labels.map((label) => label.box);
+      // Labels near one spot (e.g. of several constraints on one entity) line up instead of covering each other, a
+      // dimension or a point.
+      const placed = [...labels.map((label) => label.box), ...pointBoxes];
       if (isDimension(constraint.constraint)) {
         // The kernel measures no dimension of this kind: its value stands once, at the first place.
         const text = paint.labels.dimension(constraint.constraint, false);
@@ -498,18 +503,23 @@ function polylinesOf(entity: Revived<SketchEntityView>): readonly (readonly Sket
 }
 
 /**
- * The names the hover emphasizes: the hovered object, and for a constraint of the sketch also the objects it
- * constrains; none without a hover.
+ * The names the hover emphasizes: the hovered object, for a constraint of the sketch also the objects it constrains,
+ * and for a derivation the points and entities it made; none without a hover.
  *
  * # Cost
- * O(constraints) to find a hovered constraint.
+ * O(constraints) to find a hovered constraint, O(points + entities) for a derivation.
  */
 export function hoveredNames(sketch: Revived<SketchView>, hover: NameId | null): ReadonlySet<NameId> {
   if (hover === null) {
     return new Set();
   }
   const constraint = sketch.constraints.find((candidate) => candidate.name === hover);
-  return new Set([hover, ...(constraint ? constrainedNames(constraint.constraint) : [])]);
+  const made = [...sketch.points, ...sketch.entities].filter(({ derivation }) => derivation === hover);
+  return new Set([
+    hover,
+    ...(constraint ? constrainedNames(constraint.constraint) : []),
+    ...made.map(({ name }) => name),
+  ]);
 }
 
 /** The axes of a sketch's origin: its x and y axes. */
@@ -686,10 +696,17 @@ function drawRegions(context: CanvasRenderingContext2D, sketch: Revived<SketchVi
   }
 }
 
+/** The square a point is drawn as. */
+function pointBox({ x, y }: ScreenPoint): ScreenBox {
+  const half = POINT_SIZE / 2;
+  return { left: x - half, top: y - half, right: x + half, bottom: y + half };
+}
+
 /** Draws a point as a small square. */
 function drawPoint(context: CanvasRenderingContext2D, at: ScreenPoint, color: string): void {
+  const { left, top } = pointBox(at);
   context.fillStyle = color;
-  context.fillRect(at.x - POINT_SIZE / 2, at.y - POINT_SIZE / 2, POINT_SIZE, POINT_SIZE);
+  context.fillRect(left, top, POINT_SIZE, POINT_SIZE);
 }
 
 function stroke(

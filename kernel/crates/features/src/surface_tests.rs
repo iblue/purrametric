@@ -711,8 +711,10 @@ fn a_sheet_that_runs_through_itself_and_a_twist_that_does_not_close_fail() {
     let crossing = swept(&mut part, vec![profile], along, 0.0, ProfileResult::Surface);
     assert!(
         matches!(
-            crossing,
-            Err(FeatureError::Parameter(ParameterError::SurfaceCrossesItself))
+            &crossing,
+            Err(FeatureError::Operation(failure))
+                if failure.error == OperationError::Sweep(SweepError::MeetsItself(0, 1))
+                    && failure.objects == [5, 6].map(|i| on_path[i][0].clone())
         ),
         "a solid would be the union of its pieces, which sheets cannot be: {crossing:?}"
     );

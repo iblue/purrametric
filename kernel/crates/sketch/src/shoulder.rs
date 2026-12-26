@@ -37,7 +37,6 @@ use pm_numerics::{
     smaller_exact,
 };
 
-use crate::constraint::{Constraint, ValueConstraint};
 use crate::entity::{ConicEntity, EntityGeometry};
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
@@ -350,16 +349,15 @@ impl Sketch {
     /// O(entities + constraints + n log n) for n conics.
     pub(crate) fn put_shoulders_in_their_triangles(&mut self, before: &Sketch, signs: &Sketch) {
         let mut placed = BTreeSet::new();
-        let (mut conics, mut fullness) = (Vec::new(), Vec::new());
+        let (mut conics, mut was) = (Vec::new(), Vec::new());
         for (id, entity) in self.own_entities() {
             if let EntityGeometry::Conic(conic) = &entity.geometry
-                && let Some(was) = before.conic_with_shoulder(id, conic.shoulder)
+                && let Some(as_it_was) = before.conic_with_shoulder(id, conic.shoulder)
                 && !self.is_held(conic.shoulder)
-                && !self.is_where_it_was(id, before)
                 && placed.insert(conic.shoulder)
             {
                 conics.push(*conic);
-                fullness.push(was.fullness());
+                was.push((id, as_it_was.fullness()));
             }
         }
         if conics.is_empty() {
@@ -369,10 +367,11 @@ impl Sketch {
             placed.remove(&point);
         }
         for k in after_their_corners(&conics) {
-            let shoulder = conics[k].shoulder;
-            if placed.contains(&shoulder) {
+            let (shoulder, (id, fullness)) = (conics[k].shoulder, was[k]);
+            // Asked here, as a corner may be the shoulder of another conic that was just moved.
+            if placed.contains(&shoulder) && !self.is_where_it_was(id, before) {
                 let triangle = conics[k].map(|&p| self.point(p).position);
-                self.set_position(shoulder, triangle.at_fullness(fullness[k]));
+                self.set_position(shoulder, triangle.at_fullness(fullness));
             }
         }
         let conics = self.entities().filter_map(|(_, entity)| match &entity.geometry {
@@ -425,7 +424,7 @@ impl Sketch {
 
     /// The conics of the sketch that `before` has as well, by the places of their points there and here, which may be
     /// other points, e.g. where two were merged ([`Sketch::own_conics`]).
-    fn conics_since<'a>(
+    pub(crate) fn conics_since<'a>(
         &'a self,
         before: &'a Sketch,
     ) -> impl Iterator<Item = (EntityId, ConicEntity<Vec3>, ConicEntity<Vec3>)> + 'a {
@@ -435,11 +434,15 @@ impl Sketch {
 
     /// Where a drag of `point` alone to `target` pulls it if it is the shoulder of a conic of the sketch: to the foot
     /// of the target on the way from the middle of the chord to the apex as they are, no nearer to either than
-    /// [`DRAGGED_FULLNESS`] of it or than it lies already. The target itself for any other point, and for a shoulder
-    /// whose fullness a dimension holds: there it takes the triangle along.
+    /// [`DRAGGED_FULLNESS`] of it or than it lies already. The target itself for any other point, and for the shoulder
+    /// of a conic whose fullness the constraints hold as the last analysis says
+    /// ([`SketchAnalysis::is_fullness_held`]): there it takes the triangle along. A conic of a pattern is as full as
+    /// the first one it repeats, for which that is asked.
+    ///
+    /// [`SketchAnalysis::is_fullness_held`]: crate::analysis::SketchAnalysis::is_fullness_held
     ///
     /// # Cost
-    /// O(entities + constraints).
+    /// O(entities + log n) comparisons of names.
     pub(crate) fn shoulder_pull(&self, point: SketchPointId, target: Vec3) -> Vec3 {
         let conic = self
             .own_entities()
@@ -447,7 +450,13 @@ impl Sketch {
                 EntityGeometry::Conic(conic) if conic.shoulder == point => Some((id, conic)),
                 _ => None,
             })
-            .filter(|&(id, _)| !self.is_fullness_held(id));
+            .filter(|&(id, _)| {
+                let mut first = self.entity(id);
+                while let Some(instance) = first.instance {
+                    first = self.entity(instance.of);
+                }
+                !self.analysis().is_fullness_held(&first.name)
+            });
         let Some((_, conic)) = conic else {
             return target;
         };
@@ -467,26 +476,12 @@ impl Sketch {
         );
         placed.at_fullness(rho)
     }
-
-    /// Whether a dimension of the sketch holds the fullness of the conic: one on it, or on another instance of what it
-    /// repeats, which is as full.
-    fn is_fullness_held(&self, conic: EntityId) -> bool {
-        let first = |mut entity: EntityId| {
-            while let Some(instance) = self.entity(entity).instance {
-                entity = instance.of;
-            }
-            entity
-        };
-        self.constraints().any(|(_, c)| match c.constraint {
-            Constraint::Value(ValueConstraint::Rho { conic: held, .. }) => first(held) == first(conic),
-            _ => false,
-        })
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constraint::{Constraint, ValueConstraint};
     use crate::test_support::{constrain, empty, entity, point};
 
     /// A conic on the points given by their places in `s`: start, end, apex, and a new shoulder at the fullness `rho`.
@@ -568,6 +563,21 @@ mod tests {
                     placed.shoulder.dist(placed.at_fullness(rho)) < 1e-10,
                     "{first_is_carrier}: {placed:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_conic_moved_by_the_shoulder_of_another_alone_gets_its_own_back_in_place() {
+        for first_is_carrier in [true, false] {
+            let (s, conics) = chain(first_is_carrier);
+            let mut moved = s.clone();
+            moved.set_position(conics[0].start, Vec3::new(-7.0, 2.0, 0.0));
+            moved.put_shoulders_in_their_triangles(&s, &s);
+            for (conic, rho) in conics.iter().zip([0.4, 0.7]) {
+                let placed = conic.map(|&p| moved.point(p).position);
+                let off = placed.shoulder.dist(placed.at_fullness(rho));
+                assert!(off < 1e-10, "{first_is_carrier}: {placed:?} is not {rho} full");
             }
         }
     }
@@ -663,6 +673,7 @@ mod tests {
             &mut s,
             Constraint::Value(ValueConstraint::Rho { conic: id, value: 0.5 }),
         );
-        assert_eq!(pulled(&s, 9.0, 6.0), Vec3::new(9.0, 6.0, 0.0));
+        let (held, _) = s.edit(&[]).expect("it holds as it is");
+        assert_eq!(pulled(&held, 9.0, 6.0), Vec3::new(9.0, 6.0, 0.0));
     }
 }

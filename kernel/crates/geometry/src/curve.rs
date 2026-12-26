@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pm_numerics::{
     Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, LowerBound, MODEL_EXTENT, Placement, Quadrature, Range,
-    Roots, SolveError, Transform, UpperBound, Vec3, classify, compare_exact, composed, cos_sin_derivative,
+    Roots, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact, composed, cos_sin_derivative,
     same_parameter, sin, smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
@@ -29,6 +29,12 @@ use crate::plane::Plane;
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
+
+/// How often a range of a curve is halved at most to bring the tangents over a part of it into a cone
+/// ([`Curve::parts_within_cone`]): 2²⁰ parts are far beyond a curve whose tangent turns by a few turns. The tangent of a
+/// regular curve is continuous, so that the cones narrow under halving; one that needs more turns round within a
+/// millionth of the range, as a spline does that is a cusp but for the linear resolution. Depends on nothing else.
+const CONE_HALVINGS_MAX: usize = 20;
 
 /// A curve in space. Only the variants of the types that exist are present; a new type is a new variant.
 ///
@@ -402,6 +408,10 @@ impl CurveEval for Curve {
         each!(self, c => c.length(t0, t1))
     }
 
+    fn speed_spans(&self, t0: f64, t1: f64) -> Vec<f64> {
+        each!(self, c => c.speed_spans(t0, t1))
+    }
+
     fn parameter_is_length(&self) -> bool {
         each!(self, c => c.parameter_is_length())
     }
@@ -495,6 +505,37 @@ impl Curve {
                 _ => CurvePlane::Spatial,
             },
         }
+    }
+
+    /// The parts of [t0, t1], ascending, that halving it gives until the tangents over each lie in a cone of at most
+    /// `half_angle` ([`CurveEval::tangent_cone`]), with that cone: for a frame that is carried along the curve and has
+    /// to know about which directions its tangents lie.
+    ///
+    /// # Returns
+    /// The parts; none where the tangent turns round within a millionth of the range ([`CONE_HALVINGS_MAX`]): a cusp but
+    /// for the linear resolution, or a straight line there and back.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite and in the domain; `half_angle` > 0.
+    ///
+    /// # Cost
+    /// A tangent cone per part tried, about twice as many as there are parts.
+    pub(crate) fn parts_within_cone(&self, t0: f64, t1: f64, half_angle: f64) -> Option<Vec<(Range, NormalCone)>> {
+        let mut parts = Vec::new();
+        let mut pending = vec![(t0, t1, 0)];
+        while let Some((lo, hi, halvings)) = pending.pop() {
+            let cone = self.tangent_cone(lo, hi);
+            if cone.is_within(half_angle) {
+                parts.push((Range::new(lo, hi), cone));
+            } else if halvings == CONE_HALVINGS_MAX {
+                return None;
+            } else {
+                let middle = lo + (hi - lo) / 2.0;
+                pending.push((middle, hi, halvings + 1));
+                pending.push((lo, middle, halvings + 1));
+            }
+        }
+        Some(parts)
     }
 
     /// The unit direction the tangent of the curve turns about over [t0, t1], from which a frame carried along it
@@ -1302,16 +1343,66 @@ impl Curve {
     /// # Errors
     /// As for [`Curve::at_length_share`].
     fn at_length_share_searched(&self, t0: f64, t1: f64, share: f64) -> Result<f64, SolveError> {
-        let target = share * self.length(t0, t1)?;
+        self.at_length_searched(t0, t1, share * self.length(t0, t1)?, LINEAR_RESOLUTION)
+    }
+
+    /// The parameter in [t0, t1] where the arc length from `t0` is `length`: [`Curve::at_length_share`] for whoever
+    /// knows the length of the range already or needs the place more exactly than to the linear resolution. In closed
+    /// form on a line and a circle.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range.
+    /// - `t1`: the end of the range.
+    /// - `length`: the arc length from `t0`.
+    /// - `target`: how far the arc length at the parameter may lie from `length`, unless the parameters there lie
+    ///   closer together than their resolution.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite and in the domain; 0 ≤ `length` ≤ the length over [t0, t1], but for the rounding.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if a length does not converge ([`CurveEval::length`]).
+    ///
+    /// # Cost
+    /// O(1) on a line and a circle; otherwise one length per step of the root search, a few dozen at most.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::{MODEL_SPACING, Vec3};
+    ///
+    /// // On a circle of the radius 2 the length 1 is half a radian.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let t = circle.at_length(0.25, 3.0, 1.0, MODEL_SPACING).expect("closed form");
+    /// assert!((t - 0.75).abs() < 1e-15);
+    /// ```
+    pub fn at_length(&self, t0: f64, t1: f64, length: f64, target: f64) -> Result<f64, SolveError> {
+        match self {
+            Curve::Line(_) | Curve::Circle(_) => Ok(clamp_exact(
+                t0 + length / self.derivative(t0).length(),
+                t0,
+                t1,
+                "a parameter by its length, at an end of the range beyond it by the rounding",
+            )),
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => self.at_length_searched(t0, t1, length, target),
+        }
+    }
+
+    /// [`Curve::at_length`] by the search for the root, on every type.
+    ///
+    /// # Errors
+    /// As for [`Curve::at_length`].
+    fn at_length_searched(&self, t0: f64, t1: f64, length: f64, target: f64) -> Result<f64, SolveError> {
         let mut failed = None;
         let f = |t: f64| match self.arc_length_from(t0, t, 1) {
-            Ok([s, speed, ..]) => (s - target, speed),
+            Ok([s, speed, ..]) => (s - length, speed),
             Err(error) => {
                 failed = Some(error);
                 (f64::NAN, f64::NAN)
             }
         };
-        let root = Roots::find_in(f, t0, t1, LINEAR_RESOLUTION);
+        let root = Roots::find_in(f, t0, t1, target);
         match failed {
             Some(error) => Err(error),
             None => root,
@@ -1680,7 +1771,7 @@ fn flipped(frame: &Frame) -> Frame {
 mod tests {
     use std::f64::consts::{PI, TAU};
 
-    use pm_numerics::{Quadrature, asin};
+    use pm_numerics::{MODEL_SPACING, Quadrature, asin};
 
     use super::*;
 
@@ -1691,6 +1782,27 @@ mod tests {
         Curve::Nurbs(Arc::new(
             NurbsCurve::new(Arc::new(knots), points.to_vec(), Vec::new()).expect("a cubic"),
         ))
+    }
+
+    #[test]
+    fn a_curve_is_divided_until_its_tangents_lie_in_a_cone() {
+        let circle = Curve::Circle(Circle::new(Frame::WORLD, 2.0));
+        let parts = circle.parts_within_cone(0.0, TAU, 0.5).expect("it turns by a round");
+        // A half angle of 0.5 holds an arc of a radian: an eighth of a round, 0.79, and not a quarter.
+        assert_eq!(parts.len(), 8);
+        assert_eq!((parts[0].0.lo(), parts[7].0.hi()), (0.0, TAU));
+        for pair in parts.windows(2) {
+            assert_eq!(pair[0].0.hi(), pair[1].0.lo(), "without a gap");
+        }
+        for (range, cone) in &parts {
+            assert!(cone.is_within(0.5));
+            let tangent = circle.derivative(range.middle()).normalized().expect("regular");
+            assert!(cone.axis().dist(tangent) < 1e-9);
+        }
+        // Ten on and forty back along a line, but for a billionth.
+        let points = vec![Vec3::ZERO, Vec3::new(10.0, 1e-9, 0.0), Vec3::new(-30.0, 2e-9, 0.0)];
+        let back = Curve::Nurbs(Arc::new(NurbsCurve::bezier(points).expect("regular")));
+        assert!(back.parts_within_cone(0.0, 1.0, 0.5).is_none());
     }
 
     #[test]
@@ -2402,6 +2514,48 @@ mod tests {
                 assert!(
                     (part - share * whole).abs() < LINEAR_RESOLUTION,
                     "{share}: {part} of {whole}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_place_by_its_length_is_as_exact_as_asked_also_where_the_curve_is_slow() {
+        // In its middle the curve turns round on a short way, where it is about a hundred thousand times slower than at
+        // its ends: a step of Newton from there leads nowhere.
+        let height = 1e-3;
+        let turn = NurbsCurve::bezier(vec![
+            Vec3::ZERO,
+            Vec3::new(100.0, 100.0, height),
+            Vec3::new(0.0, 100.0, -height),
+            Vec3::new(100.0, 0.0, 0.0),
+        ]);
+        let turn = Curve::Nurbs(Arc::new(turn.expect("regular")));
+        for (curve, t0, t1) in [(tilted_ellipse(), 0.4, 2.9), (quintic(), 0.1, 0.9), (turn, 0.0, 1.0)] {
+            let whole = curve.length(t0, t1).expect("converges");
+            for share in [0.0, 1e-9, 0.25, 0.499_999_99, 0.5, 0.500_01, 0.8, 1.0] {
+                let t = curve
+                    .at_length(t0, t1, share * whole, MODEL_SPACING)
+                    .expect("converges");
+                assert!((t0..=t1).contains(&t));
+                let part = curve.arc_length_from(t0, t, 0).expect("converges")[0];
+                assert!((part - share * whole).abs() < 2.0 * MODEL_SPACING, "{share}: {part}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_closed_form_of_a_place_by_its_length_is_the_searched_one() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Y, Vec3::Z).expect("not parallel");
+        let line = Curve::Line(Line::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.6, 0.0, 0.8)));
+        for (curve, t0, t1) in [(Curve::Circle(Circle::new(frame, 7.0)), -1.0, 4.5), (line, -3.0, 11.0)] {
+            let whole = curve.length(t0, t1).expect("closed form");
+            for length in [0.0, 1.5, 0.5 * whole, whole] {
+                let closed = curve.at_length(t0, t1, length, MODEL_SPACING).expect("closed form");
+                let searched = curve.at_length_searched(t0, t1, length, MODEL_SPACING);
+                assert!(
+                    (closed - searched.expect("converges")).abs() < MODEL_SPACING,
+                    "{length}"
                 );
             }
         }

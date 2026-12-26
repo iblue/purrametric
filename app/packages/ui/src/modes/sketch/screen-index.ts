@@ -25,6 +25,8 @@ export interface ScreenCurve {
   readonly screen: readonly (ScreenPoint | null)[];
   /** Whether it is a stroke of a text, which the pointer finds as the text and which is no curve to snap to. */
   readonly stroke?: boolean;
+  /** Whether it is a leg of another curve (see `isLeg`), which it runs along where that ends. */
+  readonly leg?: boolean;
   /**
    * The points of its polyline in the sketch's coordinates, one per entry of `screen` (none at a break), where they are
    * known: the painter gives them, which a snap in space needs.

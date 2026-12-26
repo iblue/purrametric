@@ -151,6 +151,13 @@ const BODIES = {
     `<path d="M15.6 8.4L14.4 9.6A2.3 2.3 0 0 1 11.15 6.35L12.35 5.15" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<path d="M17.65 6.35L18.85 5.15A2.3 2.3 0 0 0 15.6 1.9L14.4 3.1" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<path d="M14.3 7.7L16.9 5.1" stroke="${A}" stroke-width="${ACTION}"/>`,
+  // The two halves of a chain link pulled apart, and in the accent the break between them: what follows other geometry
+  // no longer does.
+  breakLink:
+    `<path d="M11.6 16.2L8.8 19A3.6 3.6 0 0 1 3.7 13.9L6.5 11.1" stroke="currentColor" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M12.4 7.8L15.2 5A3.6 3.6 0 0 1 20.3 10.1L17.5 12.9" stroke="currentColor"` +
+    ` stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M7.6 7.6L5.6 5.6M16.4 16.4L18.4 18.4" stroke="${A}" stroke-width="${ACTION}"/>`,
   // A small plane of a sketch with its closed curve in grey, an arrow, and the same plane larger in the accent where
   // the arrow points: a sketch moved, copied or linked by a rigid motion.
   transformSketch:
@@ -673,6 +680,11 @@ const BODIES = {
     `<circle cx="12" cy="19.5" r="2.7" fill="${PAPER}" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="4.5" cy="12" r="2.7" fill="${PAPER}" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="12" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  sketchCurvePattern:
+    `<path d="M4.5 18.5C6 7 10.5 5 13 11S19 17 20 6" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.6 1.6"/>` +
+    `<circle cx="4.5" cy="18.5" r="2.7" fill="${PAPER}" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<circle cx="10.2" cy="7.6" r="2.7" fill="${PAPER}" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="19.6" cy="7.2" r="2.7" fill="${PAPER}" stroke="${A}" stroke-width="${ACTION}"/>`,
   dimension:
     `<path d="M4 20V7M20 20V7" stroke="${REFERENCE}" stroke-width="1.3"/>` +
     `<path d="M6 11H18" stroke="${A}" stroke-width="1.5"/>` +

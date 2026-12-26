@@ -5,6 +5,7 @@ use pm_analysis::MeasureError;
 use pm_features::{FeatureError, ReferenceError};
 use pm_naming::Name;
 use pm_operations::Undecided;
+use pm_sketch::SketchError;
 
 use crate::definition::DefinitionId;
 use crate::element::ElementKind;
@@ -107,6 +108,29 @@ pub enum AssemblyError {
     /// An in-context value is to be taken from the occurrence that is edited: that is a reference of the part to
     /// itself, not a value from its context.
     InContextItself,
+    /// A derivation of a sketch is to take objects of several components, or of a component and of the part itself: it
+    /// follows all of its objects or none, and those of one part move together.
+    InContextMixed,
+    /// A sketch cannot take an object of another component: why, under the names of the part of the component.
+    InContextTaken {
+        /// The occurrence the object is of.
+        path: OccurrencePath,
+        /// Why, as for an object of the part itself.
+        error: Box<FeatureError>,
+    },
+    /// A link of a sketch to another component was made while the part was edited from another occurrence, and only
+    /// there can it be changed: its geometry lies where the component lies as seen from there.
+    InContextElsewhere {
+        /// The occurrence the part was edited from.
+        path: OccurrencePath,
+    },
+    /// The sketch of a part cannot follow what its links bring: why. It stays as it was.
+    Sketch(Box<SketchError>),
+    /// A feature of a part was not computed, so that nothing can be brought to where it lies.
+    NotComputed {
+        /// The feature.
+        feature: Name,
+    },
     /// The motion of an explode step has a number out of its range.
     ExplodeMotion,
     /// A component is to place a mirror image directly: a mirror image is placed only by a component mirror.

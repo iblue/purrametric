@@ -9,16 +9,20 @@
 //! leaves the other to the side it did before the change ([`Sketch::hinges`]), and where one does not, the solve starts
 //! once more with what hangs there turned along ([`Sketch::turned`]).
 
+mod back;
 mod start;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::CurveEval;
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec3, classify, compare_with_tolerance, equal_exact};
+use pm_naming::Name;
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_with_tolerance, equal_exact,
+};
 
 use crate::before::Before;
-use crate::constraint::{Constraint, GeometricConstraint as G};
+use crate::constraint::{Constraint, GeometricConstraint as G, SketchConstraint};
 use crate::curve::EntityCurve;
-use crate::id::{EntityId, SketchPointId};
+use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::sketch::{Sketch, SketchSpace};
 
 pub(crate) use start::Turning;
@@ -34,11 +38,11 @@ struct Joint {
 
 /// How a curve leaves a point on it.
 #[derive(Clone, Copy, Debug)]
-struct Leaving {
+pub(crate) struct Leaving {
     /// The place of the point.
     at: Vec3,
     /// The direction there, a unit vector: into the curve where it ends at the point, else along it.
-    along: Vec3,
+    pub(crate) along: Vec3,
     /// The end the curve has there: 1 if it starts there, −1 if it ends there; none for a place inside or beyond.
     end: Option<f64>,
     /// The fraction of the range of the curve at which the point lies ([`EntityCurve::fraction_at`]).
@@ -125,6 +129,56 @@ impl Leaving {
 }
 
 impl Sketch {
+    /// The first constraint of this solution that is to continue a curve in its curvature or in the change of that,
+    /// that `before` does not have, and whose curves turn back into each other in a cusp where they end: the equations
+    /// of the curvature hold there as well, but no curve goes on. A curve related to itself turns back nowhere. One that
+    /// a dissolved pattern leaves between the curves of an instance is none: they lay there as those of the seeds do.
+    ///
+    /// # Cost
+    /// O(constraints), and the curves of the two per such constraint that `before` does not have.
+    pub(crate) fn new_cusp(&self, before: &Sketch) -> Option<&Name> {
+        let turns_back = |&(id, held): &(ConstraintId, &SketchConstraint)| {
+            let curved = held
+                .constraint
+                .smooth_joint()
+                .filter(|&([a, b], order)| order > 1 && a != b);
+            let is_new = |(curves, order)| before.try_constraint(id).is_none() && !before.repeats_joint(curves, order);
+            let leavings = curved.filter(|&joint| is_new(joint)).and_then(|([a, b], _)| {
+                let point = self.common_point(a, b)?;
+                Some([self.leaving(a, point)?, self.leaving(b, point)?])
+            });
+            leavings.is_some_and(|[a, b]| {
+                a.end.and(b.end).is_some()
+                    && a.along.side_within(b.along, 1.0, LINEAR_RESOLUTION) == Comparison::Greater
+            })
+        };
+        self.constraints().find(turns_back).map(|(_, held)| &held.name)
+    }
+
+    /// Whether the two curves lie in one instance of a pattern, and a constraint of the order `order` continues the
+    /// curves they repeat into each other, those of the seeds or of an instance these are repeated from.
+    ///
+    /// # Cost
+    /// O(constraints) per pattern the curves come through.
+    fn repeats_joint(&self, curves: [EntityId; 2], order: usize) -> bool {
+        let mut of = curves;
+        loop {
+            let instances = of.map(|curve| self.try_entity(curve).and_then(|entity| entity.instance));
+            let [Some(a), Some(b)] = instances else { return false };
+            if (a.pattern, a.steps) != (b.pattern, b.steps) {
+                return false;
+            }
+            of = [a.of, b.of];
+            let continues = |id: ConstraintId| {
+                let joint = self.constraint(id).constraint.smooth_joint();
+                joint.is_some_and(|([a, b], has)| has == order && ([a, b] == of || [b, a] == of))
+            };
+            if self.constraints_on_entity(of[0]).into_iter().any(continues) {
+                return true;
+            }
+        }
+    }
+
     /// The joint of a constraint, if it holds the directions of two curves at a point on both. Perpendicular curves
     /// have sides in a plane alone.
     fn joint(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Option<Joint> {
@@ -160,7 +214,7 @@ impl Sketch {
     /// How the curve of `entity` leaves the point, which lies on it: at the fraction a dimension holds it at, else at
     /// its foot on the curve, of a line or an arc also beyond its ends; none for an entity without a curve or a
     /// direction there.
-    fn leaving(&self, entity: EntityId, point: SketchPointId) -> Option<Leaving> {
+    pub(crate) fn leaving(&self, entity: EntityId, point: SketchPointId) -> Option<Leaving> {
         let curve = self.entity_curve(entity).ok().flatten()?;
         let at = self.point(point).position;
         if curve.start == Some(point) {

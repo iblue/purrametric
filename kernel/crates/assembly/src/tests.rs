@@ -115,7 +115,7 @@ pub(crate) fn elliptic(major: f64, minor: f64, height: f64) -> Part {
 
 /// A part of one sketch in the plane Top made by `edits`, whose first `regions` regions are each extruded by
 /// `height` as a body of its own.
-fn extruded(edits: &[SketchEdit], regions: usize, height: f64) -> Part {
+pub(crate) fn extruded(edits: &[SketchEdit], regions: usize, height: f64) -> Part {
     let mut part = Part::new(Arc::new(NoBugs));
     let name = part.new_feature_name(Token::Sketch);
     let (sketch, _) = Sketch::new(name.clone(), BasePlane::Top.frame(false))

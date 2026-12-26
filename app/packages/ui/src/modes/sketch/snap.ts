@@ -44,7 +44,15 @@ import {
 import { offTurn } from './flat';
 import { gridStep, nearestOnGrid } from './grid';
 import { cross, dot, onPlane, type Planar, sub, unit, X_DIRECTION, Y_DIRECTION } from './planar';
-import { inBox, nearest, nearestCurve, type ScreenCurve, type ScreenIndex, type ScreenSnapPoint } from './screen-index';
+import {
+  EMPTY_INDEX,
+  inBox,
+  nearest,
+  nearestCurve,
+  type ScreenCurve,
+  type ScreenIndex,
+  type ScreenSnapPoint,
+} from './screen-index';
 import type { Seen, SketchLookup } from './sketch-model';
 import type { AxisIndex } from './space';
 
@@ -172,6 +180,15 @@ export type Excluded = (name: NameId, turn: number) => boolean;
 export const NOTHING_EXCLUDED: Excluded = () => false;
 
 /**
+ * Whether what the tool moves keeps the alignment along `axis` with the point of this name anyway, so that it is not
+ * offered.
+ */
+export type KeepsLevel = (axis: Alignment['axis'], point: NameId) => boolean;
+
+/** Every alignment is offered. */
+export const NOTHING_LEVEL: KeepsLevel = () => false;
+
+/**
  * A snap as an existing object of the sketch found on the turn `turn` sees it (see `Seen`), which a tool edits where it
  * lies itself: its positions moved back by the motion of the turn, and every object it names counted from the turn, so
  * that what it implies holds between the object itself and the copies that lie to it as the objects the pointer found
@@ -296,9 +313,13 @@ export type ModelPick = (at: ScreenPoint) => ModelTarget | null;
 /** A pick that finds nothing, where no model is shown. */
 export const NO_MODEL: ModelPick = () => null;
 
-/** What a position can snap to: everything, only existing points, or what lies on a circle. */
+/**
+ * What a position can snap to: everything, nothing (in a 3D sketch it still follows the axes), only existing points, or
+ * what lies on a circle (in a 3D sketch as for nothing: seldom does anything meet a circle in space).
+ */
 export type SnapScope =
   | { readonly kind: 'everything' }
+  | { readonly kind: 'nothing' }
   | { readonly kind: 'points' }
   | { readonly kind: 'circle'; readonly center: SketchPosition; readonly radius: number };
 
@@ -318,6 +339,8 @@ export interface SnapOptions {
   readonly placed: readonly SketchPosition[];
   /** The points positions align with. */
   readonly alignWith: readonly AlignmentPoint[];
+  /** The alignments with them that say nothing new for what is being dragged. */
+  readonly keepsLevel: KeepsLevel;
   /** The directions a line from the anchor can follow besides the axes. */
   readonly directions: readonly Direction[];
   /** The paths that go on from the ends of curves. */
@@ -346,6 +369,7 @@ export const NO_OPTIONS: SnapOptions = {
   excluded: NOTHING_EXCLUDED,
   placed: [],
   alignWith: [],
+  keepsLevel: NOTHING_LEVEL,
   directions: [],
   paths: [],
   angleRaster: false,
@@ -388,6 +412,12 @@ function targetsOf(index: ScreenIndex, excluded: Excluded): ScreenIndex {
   };
 }
 
+/** The two alignments with a point, each with the direction of the guide through it. */
+const ALIGNMENT_AXES = [
+  { axis: 'horizontal', direction: X_DIRECTION },
+  { axis: 'vertical', direction: Y_DIRECTION },
+] as const;
+
 /** The guides at a position: through the anchor, in the order of preference, then through the points to align with. */
 function guidesOf(anchor: SketchPosition | null, options: SnapOptions): readonly Guide[] {
   const guides: Guide[] = [];
@@ -402,18 +432,11 @@ function guidesOf(anchor: SketchPosition | null, options: SnapOptions): readonly
     if (options.excluded(name, turn) || (anchor && position[0] === anchor[0] && position[1] === anchor[1])) {
       continue;
     }
-    guides.push(
-      {
-        origin: position,
-        direction: X_DIRECTION,
-        alignment: { axis: 'horizontal', point: name, turn },
-      },
-      {
-        origin: position,
-        direction: Y_DIRECTION,
-        alignment: { axis: 'vertical', point: name, turn },
-      },
-    );
+    for (const { axis, direction } of ALIGNMENT_AXES) {
+      if (!options.keepsLevel(axis, name)) {
+        guides.push({ origin: position, direction, alignment: { axis, point: name, turn } });
+      }
+    }
   }
   for (const { curve, turn, straight, origin, direction } of options.paths) {
     if (!options.excluded(curve, turn) && !(anchor && origin[0] === anchor[0] && origin[1] === anchor[1])) {
@@ -600,11 +623,19 @@ type FoundCurve = Found &
     | { readonly of: 'model'; readonly picked: ModelTarget }
   );
 
-/** The curve near the pointer that is meant (see `meant`), of the sketch before one of the model; none within reach. */
+/**
+ * The curve near the pointer that is meant (see `meant`), of the sketch before one of the model, and of the sketch any
+ * other before a leg: that touches its curve where the curve ends, and belongs to it. None within reach.
+ */
 function curveMeant(at: ScreenPoint, index: ScreenIndex, picked: ModelTarget | null): FoundCurve | null {
-  const found = nearestCurve(index, at, CURVE_PICK_RADIUS);
+  const nearestOf = (legs: boolean): FoundCurve | null => {
+    const curves = index.curves.filter(({ leg }) => (leg ?? false) === legs);
+    const found = nearestCurve({ ...index, curves }, at, CURVE_PICK_RADIUS);
+    return found && { of: 'sketch', at: found.point, curve: found.curve, position: found.position };
+  };
   return meant<FoundCurve>(at, [
-    found && { of: 'sketch', at: found.point, curve: found.curve, position: found.position },
+    nearestOf(false),
+    nearestOf(true),
     picked?.kind === 'curve' ? { of: 'model', at: picked.seen, picked } : null,
   ]);
 }
@@ -878,12 +909,12 @@ export function snap(
   model: ModelPick = NO_MODEL,
   options: SnapOptions = NO_OPTIONS,
 ): Snap | null {
-  if (options.suppressed) {
+  const { scope } = options;
+  if (options.suppressed || scope.kind === 'nothing') {
     const position = toSketch(at);
     return position && plain(position, { kind: 'free' });
   }
   const index = targetsOf(drawn, options.excluded);
-  const { scope } = options;
   if (scope.kind === 'circle') {
     return snapOnCircle(at, index, toSketch, model, options, scope);
   }
@@ -936,6 +967,9 @@ export interface SpaceOptions {
  * the axis alone. Guides of the plane (alignments, directions, paths, the angle raster, the grid) and the points the
  * kernel offers in a plane have no place here.
  *
+ * # Parameters
+ * - `anchor`: where the axes pass through: what the tool draws from, or where it took hold of what it moves.
+ *
  * # Preconditions
  * As for `snap`; `toSketch` puts a position on the work plane, the curves of `drawn` have their positions.
  *
@@ -955,8 +989,9 @@ export function snapInSpace(
     const position = toSketch(at);
     return position && plain(position, { kind: 'free' });
   }
-  const index = targetsOf(drawn, options.excluded);
-  const picked = model(at);
+  const takesObjects = options.scope.kind === 'everything' || options.scope.kind === 'points';
+  const index = takesObjects ? targetsOf(drawn, options.excluded) : EMPTY_INDEX;
+  const picked = takesObjects ? model(at) : null;
   if (options.scope.kind === 'points') {
     return onExistingPoint(at, index, picked, toSketch);
   }
@@ -1011,7 +1046,8 @@ type FoundPoint = Found & { readonly name: NameId; readonly turn: number };
 /**
  * What lies under a screen position: a label, else a point, else an axis of the origin (the origin, which a point lying
  * on it would cover), else a curve, else a face or a plane of the model. Of points and of curves the one meant is found
- * as `snap` finds it: the nearest, and of those that cannot be aimed apart one of the sketch before one of the model.
+ * as `snap` finds it: the nearest, and of those that cannot be aimed apart one of the sketch before one of the model,
+ * and a curve before a leg of one.
  * What the click `prefers` goes before what it does not, e.g. what the tool can change: of several points of the sketch
  * that cannot be aimed apart, of several curves in reach, and a curve before a point the click has no use for, as the
  * end of a line for a tool that takes lines, and before an axis of the origin that is drawn on it. Without any in reach

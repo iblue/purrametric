@@ -28,7 +28,8 @@ use crate::measure::{
 use crate::model::{MeshQualityView, ModelView, ViewKind};
 use crate::name::{NameId, NameNode};
 use crate::sketch::{
-    CopyLossView, DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView, UnwrapStageView,
+    CopyLossView, DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView,
+    SurroundingObjectView, UnwrapStageView,
 };
 use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdView};
 use crate::translation::TranslationView;
@@ -170,10 +171,14 @@ pub enum RequestBody {
         point: NameId,
         /// Where the pointer is, in the sketch's coordinates.
         target: [f64; 3],
+        /// In a 3D sketch the direction in which the pointer is seen, of any length but 0: where the constraints keep
+        /// the point off the target, it goes to the line of sight through it. None in every other sketch.
+        sight: Option<[f64; 3]>,
     },
     /// Drag an entity of the open sketch from where it was grabbed to where the pointer is, and solve, as
     /// [`RequestBody::DragSketch`] does for a point: a line moves with the pointer, a circle or an arc takes the radius
-    /// out to it. Every request of one drag gives the same `grab`.
+    /// out to it, or moves with it where the constraints hold its radius. Every request of one drag gives the same
+    /// `grab`.
     DragSketchEntity {
         /// The entity.
         entity: NameId,
@@ -181,6 +186,8 @@ pub enum RequestBody {
         grab: [f64; 3],
         /// Where the pointer is, in the sketch's coordinates.
         target: [f64; 3],
+        /// As for [`RequestBody::DragSketch`].
+        sight: Option<[f64; 3]>,
     },
     /// End a drag: the sketch as dragged, with a batch of operations applied to it, becomes one step of the history and
     /// is analysed. The operations are what letting go means, e.g. the relation with what the point was dropped on.
@@ -297,10 +304,21 @@ pub enum RequestBody {
     },
     /// The points of the open sketch's curves and of the edges of the model before it that the pointer snaps to, as
     /// the current state of the sketch's history has them: not a preview or a drag, whose own objects are no targets.
+    /// In a 3D sketch only the middles and the centres of the curves outside it.
     SnapPoints {
         /// Where a line being drawn starts, in the sketch's coordinates, if one is: it adds the tangent points and the
-        /// feet from there.
+        /// feet from there. Without effect in a 3D sketch.
         anchor: Option<[f64; 3]>,
+        /// The components of the assembly around the part, each by its path from the root, whose edges the pointer
+        /// snaps to as well; none outside an edit in context.
+        around: Vec<Vec<NameId>>,
+    },
+    /// The names by which the open sketch of a part edited in context knows the faces, the edges and the vertices of
+    /// another component, by which every operation on the sketch takes them. Changes nothing. The reply is
+    /// [`ReplyBody::SketchSurroundings`].
+    SketchSurroundings {
+        /// The component: an occurrence of a part, by its path from the root.
+        path: Vec<NameId>,
     },
     /// Tell what the kernel knows about an object of the model in the state the main view shows (a face, an edge or
     /// a vertex), for the inspectors of the UI (X-Ray, the debug tools).
@@ -878,6 +896,11 @@ pub enum ReplyBody {
     SnapPoints {
         /// The points, in the order the kernel offers them.
         points: Vec<SnapPointView>,
+    },
+    /// The answer to [`RequestBody::SketchSurroundings`].
+    SketchSurroundings {
+        /// The faces, the edges and the vertices of the component.
+        objects: Vec<SurroundingObjectView>,
     },
     /// The answer to [`RequestBody::Inspect`].
     Inspection {

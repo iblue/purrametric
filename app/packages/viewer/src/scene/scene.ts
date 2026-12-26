@@ -49,13 +49,14 @@ const HIDDEN_MODEL = assembleViewGeometry(new ViewState());
 
 /**
  * Objects drawn from another view than the active one, over the model: what is emphasized but absent from the active
- * view (e.g. a selected edge the shown result has rounded away), or hovered explicitly behind it. One per source view,
- * so that the keys bound the GPU copies regardless of how many edits are made.
+ * view (e.g. a selected edge the shown result has rounded away), or hovered explicitly behind it; and the emphasized
+ * objects of the placements of the assembly. One per source, so that the keys bound the GPU copies regardless of how
+ * many edits are made.
  */
 export interface ReferenceOverlay {
-  readonly key: `reference${ViewKind}`;
-  /** The view its objects are taken from. */
-  readonly source: ViewKind;
+  readonly key: `reference${ViewKind | 'Placed'}`;
+  /** The view its objects are taken from; none for those of the assembly. */
+  readonly source: ViewKind | null;
   readonly geometry: ViewGeometry;
 }
 
@@ -136,7 +137,7 @@ export class Scene {
   private drawnViews(): string {
     const kinds = new Set<ViewKind>([this.active]);
     if (this.ghost.length > 0) kinds.add('Preview');
-    for (const layer of this.referenceOverlays()) kinds.add(layer.source);
+    for (const { source } of this.referenceOverlays()) if (source !== null) kinds.add(source);
     return [...kinds].map((kind) => `${kind}:${this.views.get(kind).revision}`).join();
   }
 
@@ -215,15 +216,18 @@ export class Scene {
 
   /**
    * The reference overlays (see `ReferenceOverlay`). A name is taken from the view its emphasis set asks for, else
-   * from the source view of the edit, else from the hidden geometry of the input; hovered, also from the main view.
+   * from the source view of the edit, else from the hidden geometry of the input; hovered, also from the main view. A
+   * name a placement of the assembly knows an object by is taken from there.
    *
    * # Cost
-   * Cached until a view, the emphasis or the shown view changes; otherwise O(emphasized names + selected geometry).
+   * Cached until a view, the assembly, the emphasis or the shown view changes; otherwise O(emphasized names + selected
+   * geometry), and that of `AssemblyScene.knownGeometry`.
    */
   referenceOverlays(): readonly ReferenceOverlay[] {
     if (!this.modelShown || this.emphasis.names.size === 0) return NO_OVERLAYS;
     const revisions = VIEW_KINDS.map((kind) => this.views.get(kind).revision).join();
-    const key = `${revisions}:${this.emphasisRevisionNumber}:${this.reference}:${this.active}`;
+    const { revision } = this.assembly;
+    const key = `${revisions}:${revision}:${this.emphasisRevisionNumber}:${this.reference}:${this.active}`;
     if (this.referenceCache?.key === key) return this.referenceCache.layers;
     const active = this.views.get(this.active).names;
     const wanted = new Map<ViewKind, Set<NameId>>();
@@ -241,6 +245,8 @@ export class Scene {
       source: kind,
       geometry: assembleViewGeometry(this.views.get(kind), names),
     }));
+    const placed = this.assembly.knownGeometry(this.emphasis.names.keys());
+    if (placed !== null) layers.push({ key: 'referencePlaced', source: null, geometry: placed });
     this.referenceCache = { key, layers };
     return layers;
   }

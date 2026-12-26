@@ -53,7 +53,7 @@ pub(super) struct StepPlan {
 /// faces of the skin by their IDs) over the parameters of the edge, which the images keep, and the region of it in
 /// which what ends the step at a vertex is sought, where the two images end at the parameters `ends` of their curves,
 /// the distance `apart` from each other: an analytic surface wherever it has points ([`whole_domain`]), any other
-/// beside these two places, as far as they lie apart. None where the step has no surface.
+/// beside these two places, as far as they lie apart and the surface runs on. None where the step has no surface.
 ///
 /// # Preconditions
 /// `edge` is a step edge between two faces of the skin, `edges` holds both its images, and `ends` names both.
@@ -87,7 +87,8 @@ fn step_side(
             let end = ends.iter().find(|(image, _)| *image == key);
             end.expect("a step ends at a vertex with both its images").1
         });
-        Needed::over(Box2::from_points(side.feet(at))).widened(&side.surface, apart)
+        let beside = Needed::over(Box2::from_points(side.feet(at))).widened(&side.surface, apart);
+        side.surface.domain(beside).range
     };
     Some((side.surface, region))
 }

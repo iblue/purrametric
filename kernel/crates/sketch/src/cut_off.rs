@@ -105,7 +105,7 @@ impl Sketch {
 
     /// [`Sketch::settle_cut_off`] for a point that did not lie on the curve: its relations and its copies go, unless it
     /// is held or another entity is on it.
-    fn let_go_beside(&mut self, point: SketchPointId) {
+    pub(crate) fn let_go_beside(&mut self, point: SketchPointId) {
         let turns = self.on_every_turn(point);
         if self.is_held(point) || self.ends_another(&turns) {
             return;

@@ -76,6 +76,10 @@ fn the_common_point_of_two_curves_is_one_both_are_built_on_or_one_a_constraint_h
         }),
     );
     assert_eq!(s.common_point(first, second), Some(b));
+    // Also behind an end that comes first and that a constraint holds on the other.
+    let fourth = line(&mut s, d, b);
+    assert_eq!(s.common_point(fourth, first), Some(b));
+    assert_eq!(s.common_point(first, fourth), Some(b));
 }
 
 #[test]
@@ -161,8 +165,10 @@ fn a_contradicting_dimension_is_reported_and_changes_nothing() {
     let SketchError::Overconstrained(names) = error else {
         panic!("a contradiction is overconstrained, got {error:?}");
     };
-    assert_eq!(names.len(), 1);
-    assert_eq!(names[0].to_text(), "Sketch 1 / Constraint 8");
+    // With what is in its way: the side is horizontal and has a width.
+    let texts: Vec<String> = names.iter().map(Name::to_text).collect();
+    let [across, width] = [&c[8][0], &c[13][0]].map(Name::to_text);
+    assert_eq!(texts, ["Sketch 1 / Constraint 8", &across, &width]);
     assert_eq!(s.constraints().count(), 7);
     // A consistent redundant dimension is no error.
     let redundant = dimension(V::PointPointDistance {
@@ -1021,12 +1027,67 @@ fn a_dragged_circle_keeps_its_centre_and_takes_the_radius_to_the_pointer() {
 }
 
 #[test]
+fn a_circle_or_an_arc_whose_radius_is_held_is_dragged_as_a_whole() {
+    let shift = Vec3::new(4.0, -3.0, 0.0);
+    // A circle around (1, 1) with a radius of 2 that a dimension holds.
+    let mut edits = circle_edits(0, 1.0, 1.0, 2.0);
+    let ring = created(1, 0);
+    edits.push(dimension(V::Radius {
+        circle: ring,
+        value: 2.0,
+    }));
+    let (s, c) = build(&edits);
+    assert!(s.analysis().is_radius_held(&c[1][0]) && !s.analysis().is_determined(&c[1][0]));
+    let grab = Vec3::new(3.0, 1.0, 0.0);
+    let pulls = s.entity_pulls(&c[1][0], grab, grab + shift).expect("a circle");
+    let dragged = s.drag_pulls(&pulls).expect("solves");
+    assert!(position(&dragged, &c[0][0]).coincides(Vec3::new(5.0, -2.0, 0.0), SOLVED));
+    // The arc of a rounded corner, whose radius the fillet holds: the lines beside it go along.
+    let mut edits = line_edits(0, 0.0, 0.0, 40.0, 0.0);
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(0.0, 30.0, 0.0),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(crate::entity::LineEntity {
+            start: created(0, 0),
+            end: created(3, 0),
+        }),
+        construction: false,
+    });
+    edits.push(SketchEdit::Fillet {
+        corner: created(0, 0),
+        radius: 5.0,
+    });
+    let (s, _) = build(&edits);
+    let round = s
+        .entities()
+        .find(|(_, e)| matches!(e.geometry, EntityGeometry::Arc(_)))
+        .expect("the round");
+    assert!(s.analysis().is_radius_held(&round.1.name));
+    let points = round.1.geometry.points();
+    let grab = s.point(round.1.geometry.arc().mid).position;
+    let pulls = s.entity_pulls(&round.1.name, grab, grab + shift).expect("an arc");
+    let dragged = s.drag_pulls(&pulls).expect("solves");
+    // The far ends follow by turning the lines a little, so the arc goes on its circle by as little.
+    let centre = points[0];
+    assert!(dragged.point(centre).position.dist(s.point(centre).position + shift) < 0.5);
+    let radius = dragged.point(points[1]).position.dist(dragged.point(centre).position);
+    assert!((radius - 5.0).abs() < SOLVED);
+}
+
+#[test]
 fn a_dragged_point_is_the_special_case_of_a_pull() {
     let (s, c) = build(&line_edits(0, 0.0, 0.0, 4.0, 0.0));
     let target = Vec3::new(2.0, 3.0, 0.0);
     let by_point = s.drag(&c[0][0], target).expect("solves");
     let p = s.point_id(&c[0][0]).expect("a point");
-    let by_pull = s.drag_pulls(&[DragPull::Point { point: p, target }]).expect("solves");
+    let by_pull = s
+        .drag_pulls(&[DragPull::Point {
+            point: p,
+            target,
+            sight: None,
+        }])
+        .expect("solves");
     assert_eq!(position(&by_point, &c[0][0]), position(&by_pull, &c[0][0]));
 }
 
@@ -1488,6 +1549,7 @@ fn a_line_dragged_across_the_centre_of_the_circle_it_touches_touches_it_from_the
             let pulls = [a, b].map(|p| DragPull::Point {
                 point: p,
                 target: Vec3::new(from.point(p).position.x, y, 0.0),
+                sight: None,
             });
             shown = from.drag_pulls(&pulls).expect("the circle follows the line");
             let at = shown.point(a).position.y;

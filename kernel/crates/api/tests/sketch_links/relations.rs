@@ -4,9 +4,11 @@
 use std::f64::consts::PI;
 
 use pm_geometric_algorithms::prelude::*;
+use pm_geometry::CurveEval;
 use pm_numerics::{Vec2, Vec3};
 use pm_sketch::{
-    Constraint, EntityGeometry, EntityId, GeometricConstraint as G, Sketch, SketchPointId, ValueConstraint as V,
+    Constraint, EntityGeometry, EntityId, GeometricConstraint as G, Sketch, SketchPointId, SketchSpace,
+    ValueConstraint as V,
 };
 
 /// Where a point lies in the coordinates of the sketch.
@@ -136,6 +138,30 @@ fn from_touching(s: &Sketch, a: EntityId, b: EntityId) -> Option<f64> {
     Some((from_line(center, line) - radius).abs())
 }
 
+/// How far two curves that share an end are from running on in one another there, in mm: how far the shorter one, as long
+/// as its chord, turns from the other. None where they share none or one of them has no curve.
+fn from_running_on(s: &Sketch, a: EntityId, b: EntityId) -> Option<f64> {
+    let ends = |entity: EntityId| s.entity(entity).geometry.ends().map(|(start, end)| [start, end]);
+    let ([a0, a1], of_b) = (ends(a)?, ends(b)?);
+    let shared = [a0, a1].into_iter().find(|p| of_b.contains(p))?;
+    let leaving = |entity: EntityId| {
+        let curve = s.entity_curve(entity).ok()??;
+        let t = if ends(entity)?[0] == shared { curve.t0 } else { curve.t1 };
+        let [start, end] = ends(entity)?.map(|p| place(s, p));
+        Some((curve.curve.derivative(t).normalized()?, start.dist(end)))
+    };
+    let ((u, long), (v, wide)) = (leaving(a)?, leaving(b)?);
+    Some(u.cross(v).length() * long.min(wide))
+}
+
+/// The normal of a plane of the sketch and a point on it; none of another entity.
+fn plane(s: &Sketch, entity: EntityId) -> Option<(Vec3, Vec3)> {
+    match &s.entity(entity).geometry {
+        EntityGeometry::FixedPlane(plane) => Some((plane.normal, plane.origin)),
+        _ => None,
+    }
+}
+
 /// How far a relation is off, in mm: an angle by what it makes at the end of the shorter line. None for a relation that
 /// is not measured here.
 pub fn off(s: &Sketch, relation: &Constraint<SketchPointId, EntityId>) -> Option<f64> {
@@ -150,6 +176,23 @@ pub fn off(s: &Sketch, relation: &Constraint<SketchPointId, EntityId>) -> Option
         Constraint::Geometric(G::VerticalLine { line }) => {
             let d = along(line)?;
             Vec2::new(d.x, d.z).length()
+        }
+        Constraint::Geometric(G::DepthLine { line }) => {
+            let d = along(line)?;
+            Vec2::new(d.x, d.y).length()
+        }
+        Constraint::Geometric(G::DepthPoints { a, b }) => {
+            let d = p(b) - p(a);
+            Vec2::new(d.x, d.y).length()
+        }
+        Constraint::Geometric(G::PointOnPlane { point, plane: on }) => {
+            let (normal, origin) = plane(s, on)?;
+            (p(point) - origin).dot(normal).abs()
+        }
+        Constraint::Geometric(G::LineOnPlane { line: l, plane: on }) => {
+            let (normal, origin) = plane(s, on)?;
+            let [a, b] = line(s, l)?.map(|end| (end - origin).dot(normal).abs());
+            a.max(b)
         }
         Constraint::Geometric(G::Parallel { line_a, line_b }) => {
             let (a, b) = (along(line_a)?, along(line_b)?);
@@ -166,6 +209,10 @@ pub fn off(s: &Sketch, relation: &Constraint<SketchPointId, EntityId>) -> Option
             let (long, short) = if is_first { (a, b) } else { (b, a) };
             from_line(short[0], long).max(from_line(short[1], long))
         }
+        // In space two curves touch where they end together, and circles in two planes are no measure for it.
+        Constraint::Geometric(
+            G::Tangent { curve_a, curve_b } | G::CurvatureContinuous { curve_a, curve_b } | G::G3 { curve_a, curve_b },
+        ) if s.space() == SketchSpace::Spatial => from_running_on(s, curve_a, curve_b)?,
         Constraint::Geometric(G::Tangent { curve_a, curve_b }) => from_touching(s, curve_a, curve_b)?,
         Constraint::Geometric(G::Concentric { a, b }) => round(s, a)?.0.dist(round(s, b)?.0),
         Constraint::Geometric(G::EqualLength { line_a, line_b }) => {
@@ -186,7 +233,18 @@ pub fn off(s: &Sketch, relation: &Constraint<SketchPointId, EntityId>) -> Option
         Constraint::Geometric(G::PointOnCurve { point, curve }) => match (line(s, curve), round(s, curve)) {
             _ if let Some(conic) = conic(s, curve) => from_whole(conic, p(point)),
             (Some(line), _) => from_line(p(point), line),
-            (_, Some((center, radius))) => (p(point).dist(center) - radius).abs(),
+            (_, Some((center, radius))) => {
+                // In space the point also lies in the plane of an arc.
+                let height = match &s.entity(curve).geometry {
+                    EntityGeometry::Arc(arc) => {
+                        let [start, mid, end] = [arc.start, arc.mid, arc.end].map(p);
+                        let normal = (mid - start).cross(end - start).normalized()?;
+                        (p(point) - center).dot(normal).abs()
+                    }
+                    _ => 0.0,
+                };
+                (p(point).dist(center) - radius).abs().max(height)
+            }
             (None, None) => {
                 let curve = s.entity_curve(curve).ok()??;
                 let (t, away) = curve.curve.project(p(point), curve.t0, curve.t1);

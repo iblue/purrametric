@@ -215,6 +215,7 @@ impl Walk {
         Some(SketchOp::AddPattern {
             seeds,
             layout,
+            expressions: Default::default(),
             skipped: Vec::new(),
         })
     }
@@ -358,7 +359,13 @@ impl Walk {
         let mut is_dragged = false;
         for _ in 0..DRAG_STEPS {
             let target = self.place();
-            is_dragged |= self.asked(RequestBody::DragSketch { point, target }).is_some();
+            is_dragged |= self
+                .asked(RequestBody::DragSketch {
+                    point,
+                    target,
+                    sight: None,
+                })
+                .is_some();
         }
         if self.below(3) == 0 {
             return self.stepped(true, case);

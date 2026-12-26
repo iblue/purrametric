@@ -5,6 +5,7 @@ import {
   directionsOf,
   directionsOn,
   leavingCurves,
+  leavingInSpace,
   leavingPoint,
   NEAREST_LINES,
   nearestLines,
@@ -189,6 +190,57 @@ describe('leavingPoint', () => {
   it('offers nothing for a point on no curve', () => {
     expect(leavingPoint(main(20), ARC_AND_LINE, NO_OUTSIDE_CURVES)).toBeNull();
     expect(leavingPoint(main(9999), ARC_AND_LINE, NO_OUTSIDE_CURVES)).toBeNull();
+  });
+});
+
+describe('leavingInSpace', () => {
+  // The quarter from (5, 0, 1) over its middle to (0, 0, 6) about (0, 0, 1), across the y axis, and a line up from its
+  // end.
+  const at = {
+    40: [0, 0, 1],
+    41: [5, 0, 1],
+    42: [Math.sqrt(12.5), 0, 1 + Math.sqrt(12.5)],
+    43: [0, 0, 6],
+    44: [3, 4, 6],
+  };
+  const [bare] = ARC_AND_LINE.sketch.entities;
+  if (!bare) {
+    throw new Error('the sketch has an arc');
+  }
+  const lookup = lookupSketch({
+    ...ARC_AND_LINE.sketch,
+    points: Object.entries(at).map(([name, [x = 0, y = 0, z = 0]]) => ({
+      name: Number(name),
+      position: [x, y, z],
+      defined: false,
+      derivation: null,
+      copy: null,
+      instance: null,
+    })),
+    entities: [
+      { ...bare, name: 50, geometry: { type: 'arc', center: 40, start: 41, mid: 42, end: 43 } },
+      { ...bare, name: 51, geometry: { type: 'line', start: 44, end: 40 } },
+    ],
+  });
+
+  it('runs on from either end of an arc or a line, away from it', () => {
+    const cases = [
+      { point: 41, curve: 50, direction: [0, 0, -1] },
+      { point: 43, curve: 50, direction: [-1, 0, 0] },
+      { point: 40, curve: 51, direction: [-3 / Math.sqrt(50), -4 / Math.sqrt(50), -5 / Math.sqrt(50)] },
+    ];
+    for (const { point, curve, direction } of cases) {
+      const leaving = leavingInSpace(point, lookup);
+      expect(leaving?.curve).toBe(curve);
+      direction.forEach((component, axis) => {
+        expect(leaving?.direction[axis]).toBeCloseTo(component);
+      });
+    }
+  });
+
+  it('starts nowhere but at an end', () => {
+    expect(leavingInSpace(42, lookup)).toBeNull();
+    expect(leavingInSpace(9999, lookup)).toBeNull();
   });
 });
 

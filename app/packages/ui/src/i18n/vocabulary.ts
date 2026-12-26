@@ -1,6 +1,9 @@
-// The words of names in a language: the translated tokens of the kernel and the words of the name's structure.
-import type { NameVocabulary } from '@purrametric/store';
+// The words of names in a language: the translated tokens of the kernel, the words of the name's structure, and what the
+// user calls the components of the assembly shown.
+import type { AssemblyView, NameId, OccurrenceView, Revived } from '@purrametric/protocol';
+import { type NameVocabulary, occurrenceAt } from '@purrametric/store';
 
+import { occurrenceText } from '../assembly/labels';
 import { isMessageKey, listText, type Locale, translate } from './i18n';
 
 /**
@@ -13,13 +16,41 @@ function identifier(locale: Locale, prefix: string, id: string): string {
   return isMessageKey(key) ? translate(locale, key) : id;
 }
 
+/** What the user calls each of `occurrences` of `assembly`. */
+function occurrenceTexts(
+  assembly: Revived<AssemblyView>,
+  occurrences: readonly Revived<OccurrenceView>[],
+  locale: Locale,
+): readonly string[] {
+  return occurrences.map((occurrence) =>
+    occurrenceText(assembly, occurrence, (key, params) => translate(locale, key, params)),
+  );
+}
+
+/** What the user calls the component of `assembly` at `path`; none if there is none. */
+function componentText(assembly: Revived<AssemblyView>, path: readonly NameId[], locale: Locale): string | null {
+  const occurrence = occurrenceAt(assembly, path);
+  return occurrence && (occurrenceTexts(assembly, [occurrence], locale)[0] ?? null);
+}
+
+/** What the user calls the components of `assembly` named `name`; none if there is none, or if the texts differ. */
+function namedText(assembly: Revived<AssemblyView>, name: NameId, locale: Locale): string | null {
+  const named = assembly.occurrences.filter(({ path }) => path.at(-1) === name);
+  const [text, ...others] = new Set(occurrenceTexts(assembly, named, locale));
+  return text === undefined || others.length > 0 ? null : text;
+}
+
 /**
- * The vocabulary of names in a language.
+ * The vocabulary of names in a language, with the components called as `assembly` shows them; without one by their
+ * numbers alone.
  *
  * # Preconditions
  * None.
+ *
+ * # Cost
+ * O(1); each component asked for O(occurrences · path length).
  */
-export function nameVocabulary(locale: Locale): NameVocabulary {
+export function nameVocabulary(locale: Locale, assembly: Revived<AssemblyView> | null = null): NameVocabulary {
   return {
     token: (token) => identifier(locale, 'token', token),
     linkKind: (kind) => identifier(locale, 'link', kind),
@@ -39,5 +70,7 @@ export function nameVocabulary(locale: Locale): NameVocabulary {
     },
     owned: (part, whole) => translate(locale, 'name.owned', { part, whole }),
     list: (items) => listText(locale, items),
+    component: (path) => assembly && componentText(assembly, path, locale),
+    componentNamed: (name) => assembly && namedText(assembly, name, locale),
   };
 }

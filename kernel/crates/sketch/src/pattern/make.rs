@@ -2,23 +2,26 @@
 //!
 //! A step is made from the anchor of the seeds ([`Sketch::anchor`]) to where it lies one step, or the whole row, on: a
 //! construction line, horizontal in the first direction and vertical in the second or parallel to a line that is given,
-//! with the dimension of its length; a construction arc about the centre with the dimension of its opening. Afterwards
-//! it is geometry like any other, and a change of the pattern keeps the steps it has.
+//! with the dimension of its length; a construction arc about the axis with the dimension of its opening. Afterwards it
+//! is geometry like any other, and a change of the pattern keeps the steps it has. A pattern along a curve has none.
 
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Motion2, Vec2};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
-use crate::curve::beyond_resolution;
+use crate::curve::{Degenerate, beyond_resolution};
 use crate::entity::{ArcEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, PatternId, SketchPointId};
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 
-use super::{AngularDirection, LinearDirection, PatternLayout, SketchPattern, Spacing, Steps};
+use super::{
+    AngularDirection, CurveDirection, CurveSpacing, LinearDirection, PatternAxis, PatternExpressions, PatternLayout,
+    PlacedPath, SketchPattern, Spacing, Steps,
+};
 
 /// The step of one direction of a pattern, as an edit gives it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,8 +35,8 @@ pub enum StepSpec<S> {
 /// A new step along a line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LinearStep<E> {
-    /// The line it is parallel to, in the direction from its start to its end; none for horizontal in the first
-    /// direction (to the right) and vertical in the second (upwards).
+    /// The line it is parallel to, in the direction from its start to its end; none for along x in the first direction
+    /// (in the plane to the right) and along y in the second (upwards).
     pub along: Option<E>,
     /// The other way.
     pub reverse: bool,
@@ -41,10 +44,10 @@ pub struct LinearStep<E> {
     pub distance: f64,
 }
 
-/// A new step about the centre.
+/// A new step about the axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AngularStep {
-    /// Clockwise instead of counterclockwise.
+    /// Clockwise instead of counterclockwise; about a line left-handed about its direction instead of right-handed.
     pub reverse: bool,
     /// Its opening, in rad: in (0, 2π).
     pub angle: f64,
@@ -80,15 +83,17 @@ pub enum PatternSpec<P, E> {
         /// The second direction, if there is one.
         second: Option<PatternDirection<E>>,
     },
-    /// About a point.
+    /// About an axis.
     Circular {
-        /// The point.
-        center: P,
+        /// The axis.
+        axis: PatternAxis<P, E>,
         /// The number of instances, the seed included.
         count: u32,
         /// The step; none divides the full turn.
         turn: Option<PatternAngle>,
     },
+    /// Along a curve.
+    Along(CurveDirection<E>),
 }
 
 impl<P, E> PatternSpec<P, E> {
@@ -101,12 +106,12 @@ impl<P, E> PatternSpec<P, E> {
         mut point: impl FnMut(&P) -> Result<Q, X>,
         mut entity: impl FnMut(&E) -> Result<F, X>,
     ) -> Result<PatternSpec<Q, F>, X> {
-        let mut direction = |d: &PatternDirection<E>| {
+        let direction = |d: &PatternDirection<E>, entity: &mut dyn FnMut(&E) -> Result<F, X>| {
             Ok(PatternDirection {
                 step: match &d.step {
                     StepSpec::Kept => StepSpec::Kept,
                     StepSpec::New(step) => StepSpec::New(LinearStep {
-                        along: step.along.as_ref().map(&mut entity).transpose()?,
+                        along: step.along.as_ref().map(entity).transpose()?,
                         reverse: step.reverse,
                         distance: step.distance,
                     }),
@@ -117,14 +122,15 @@ impl<P, E> PatternSpec<P, E> {
         };
         Ok(match self {
             PatternSpec::Linear { first, second } => PatternSpec::Linear {
-                first: direction(first)?,
-                second: second.as_ref().map(direction).transpose()?,
+                first: direction(first, &mut entity)?,
+                second: second.as_ref().map(|d| direction(d, &mut entity)).transpose()?,
             },
-            PatternSpec::Circular { center, count, turn } => PatternSpec::Circular {
-                center: point(center)?,
+            PatternSpec::Circular { axis, count, turn } => PatternSpec::Circular {
+                axis: axis.try_map(&mut point, &mut entity)?,
                 count: *count,
                 turn: *turn,
             },
+            PatternSpec::Along(along) => PatternSpec::Along(along.try_map(entity)?),
         })
     }
 
@@ -132,24 +138,38 @@ impl<P, E> PatternSpec<P, E> {
     fn counts(&self) -> (u32, u32) {
         match self {
             PatternSpec::Linear { first, second } => (first.count, second.as_ref().map_or(1, |s| s.count)),
-            PatternSpec::Circular { count, .. } => (*count, 1),
+            PatternSpec::Circular { count, .. } | PatternSpec::Along(CurveDirection { count, .. }) => (*count, 1),
         }
     }
+}
+
+/// Whether instances can lie this far apart: above 0 by more than the linear resolution.
+pub(super) fn is_distance(distance: f64) -> bool {
+    ValueRange::Positive.contains(distance) && beyond_resolution(distance)
+}
+
+/// Asserts that only a number `layout` has follows an expression.
+fn assert_follows<P, E>(layout: &PatternLayout<P, E>, expressions: &PatternExpressions) {
+    assert!(
+        layout.has_numbers_for(expressions),
+        "a pattern has the numbers that follow an expression, got {expressions:?}"
+    );
 }
 
 impl Sketch {
     /// Makes a pattern of `seeds` with new steps and the instances it has (see [`crate::pattern`]).
     ///
     /// # Returns
-    /// The names created: the pattern, then per direction the step, its new points (the end; of an arc the middle and
-    /// the end), its direction and its dimension.
+    /// The names created: the pattern, then per direction the step, its new points (the end; of an arc about a line the
+    /// centre, and of every arc the middle and the end), its direction and its dimension.
     ///
     /// # Preconditions
-    /// The sketch is planar; there is at least one seed; every step is new; the indices of `skipped` count from 1.
+    /// There is at least one seed; every step is new; the indices of `skipped` count from 1; only a number of `spec`
+    /// follows an expression.
     ///
     /// # Errors
-    /// Those of [`Sketch::checked_seeds`], [`Sketch::checked_numbers`] and [`Sketch::make_linear_step`] and
-    /// [`Sketch::make_angular_step`].
+    /// Those of [`Sketch::checked_seeds`], [`Sketch::checked_numbers`], [`Sketch::check_axis`],
+    /// [`Sketch::check_along`], [`Sketch::make_linear_step`] and [`Sketch::make_angular_step`].
     ///
     /// # Cost
     /// That of [`Sketch::settle_patterns`].
@@ -157,6 +177,7 @@ impl Sketch {
         &mut self,
         seeds: &[EntityId],
         spec: &PatternSpec<SketchPointId, EntityId>,
+        expressions: &PatternExpressions,
         skipped: &[(u32, u32)],
     ) -> Result<Vec<Name>, SketchError> {
         let seeds = self.checked_seeds(seeds, None)?;
@@ -164,14 +185,17 @@ impl Sketch {
         let token = match spec {
             PatternSpec::Linear { .. } => Token::LinearPattern,
             PatternSpec::Circular { .. } => Token::CircularPattern,
+            PatternSpec::Along(_) => Token::CurvePattern,
         };
         let name = self.new_entity_name(token);
         let mut created = vec![name.clone()];
         let layout = self.laid_out(&seeds, spec, None, &mut created)?;
+        assert_follows(&layout, expressions);
         self.insert_pattern(SketchPattern {
             name,
             seeds,
             layout,
+            expressions: expressions.clone(),
             skipped,
             taken: Default::default(),
         });
@@ -179,15 +203,16 @@ impl Sketch {
         Ok(created)
     }
 
-    /// Changes a pattern: its seeds, its numbers, what its steps span and what is skipped. Its kept steps keep what
-    /// drives them, a new one is drawn with its dimension, and one the pattern no longer has goes. An instance brought
-    /// back is whole again: what was taken over in it before it was skipped is made again.
+    /// Changes a pattern: its seeds, its numbers and what they follow, what its steps span and what is skipped. Its
+    /// kept steps keep what drives them, a new one is drawn with its dimension, and one the pattern no longer has goes.
+    /// An instance brought back is whole again: what was taken over in it before it was skipped is made again.
     ///
     /// # Returns
     /// The names of what new steps create, as [`Sketch::add_pattern`] gives them, without the pattern.
     ///
     /// # Preconditions
-    /// The pattern exists; there is at least one seed; the indices of `skipped` count from 1.
+    /// The pattern exists; there is at least one seed; the indices of `skipped` count from 1; only a number of `spec`
+    /// follows an expression.
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] with the pattern for the other kind of layout, or for a kept step it does not
@@ -200,6 +225,7 @@ impl Sketch {
         id: PatternId,
         seeds: &[EntityId],
         spec: &PatternSpec<SketchPointId, EntityId>,
+        expressions: &PatternExpressions,
         skipped: &[(u32, u32)],
     ) -> Result<Vec<Name>, SketchError> {
         let seeds = self.checked_seeds(seeds, Some(id))?;
@@ -207,9 +233,11 @@ impl Sketch {
         let old = self.pattern(id).clone();
         let mut created = Vec::new();
         let layout = self.laid_out(&seeds, spec, Some(&old), &mut created)?;
+        assert_follows(&layout, expressions);
         let pattern = self.patterns_arena_mut().get_mut(id);
         pattern.seeds = seeds;
         pattern.layout = layout;
+        pattern.expressions = expressions.clone();
         pattern.taken.retain(|(_, steps)| !skipped.contains(steps));
         pattern.skipped = skipped;
         for &step in old.layout.steps() {
@@ -246,7 +274,7 @@ impl Sketch {
     ///
     /// # Cost
     /// O(entities + constraints).
-    fn delete_step(&mut self, step: EntityId) {
+    pub(super) fn delete_step(&mut self, step: EntityId) {
         let points = self.entity(step).geometry.points();
         let (start, _) = self.entity(step).geometry.ends().expect("a step has two ends");
         let own = |c: &Constraint<SketchPointId, EntityId>| {
@@ -344,6 +372,108 @@ impl Sketch {
         Ok(skipped)
     }
 
+    /// Checks what a circular pattern is to lie about.
+    ///
+    /// # Errors
+    /// [`SketchError::PlanarOnly`] for a point in a spatial sketch, where it gives no axis;
+    /// [`SketchError::SpatialOnly`] with a line in a planar one, whose turn leads out of the plane;
+    /// [`SketchError::WrongEntityKind`] with an entity that is no line, [`SketchError::Degenerate`] with a line without
+    /// a direction.
+    fn check_axis(&self, axis: &PatternAxis<SketchPointId, EntityId>) -> Result<(), SketchError> {
+        match (*axis, self.space()) {
+            (PatternAxis::Center(_), SketchSpace::Planar) => Ok(()),
+            (PatternAxis::Center(_), SketchSpace::Spatial) => Err(SketchError::PlanarOnly(None)),
+            (PatternAxis::Line(line), SketchSpace::Planar) => {
+                Err(SketchError::SpatialOnly(self.entity(line).name.clone()))
+            }
+            (PatternAxis::Line(line), SketchSpace::Spatial) => self.direction_of(line).map(|_| ()),
+        }
+    }
+
+    /// Checks what the instances of a pattern follow ([`PatternLayout::guide`]) where the entity may have become
+    /// another one, as its source did.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::line`] for the axis of a pattern and of [`Sketch::check_path`] for its curve.
+    ///
+    /// # Cost
+    /// O(patterns), and for each along the entity that of [`Sketch::check_path`].
+    pub(crate) fn check_guide(&self, entity: EntityId) -> Result<(), SketchError> {
+        let of_entity = self.patterns().filter(|(_, p)| p.layout.guide() == Some(&entity));
+        for (_, pattern) in of_entity {
+            match &pattern.layout {
+                PatternLayout::Along(along) => self.check_path(entity, along.turned)?,
+                PatternLayout::Circular { .. } | PatternLayout::Linear { .. } => {
+                    self.line(entity)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks how a pattern is to go along a curve.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::check_path`]; [`SketchError::OutOfRange`] with a distance that is not above the linear
+    /// resolution.
+    ///
+    /// # Cost
+    /// That of [`Sketch::check_path`].
+    pub(super) fn check_along(&self, along: &CurveDirection<EntityId>) -> Result<(), SketchError> {
+        self.check_path(along.path, along.turned)?;
+        match along.spacing {
+            CurveSpacing::Distance(distance) if !is_distance(distance) => {
+                Err(SketchError::OutOfRange(ValueRange::Positive))
+            }
+            CurveSpacing::Distance(_) | CurveSpacing::Even => Ok(()),
+        }
+    }
+
+    /// Checks that a pattern can go along the entity, with its instances `turned` or shifted.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] with an entity that is no line, arc, spline or curve of the model;
+    /// [`SketchError::Degenerate`] with one that has no curve, or one whose length cannot be measured.
+    ///
+    /// # Cost
+    /// That of [`PlacedPath::new`].
+    pub(super) fn check_path(&self, path: EntityId, turned: bool) -> Result<(), SketchError> {
+        let entity = self.entity(path);
+        match &entity.geometry {
+            EntityGeometry::Line(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
+            | EntityGeometry::FixedCurve(_) => {}
+            EntityGeometry::Point(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedPlane(_) => return Err(SketchError::WrongEntityKind(entity.name.clone())),
+        }
+        let placed = entity.geometry.map(|&p| self.point(p).position);
+        match PlacedPath::new(&placed, false, turned) {
+            Ok(_) => Ok(()),
+            Err(Degenerate) => Err(SketchError::Degenerate(entity.name.clone())),
+        }
+    }
+
+    /// The direction of a line from its start to its end, a unit vector.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] with an entity that is no line, [`SketchError::Degenerate`] with one without a
+    /// direction.
+    fn direction_of(&self, id: EntityId) -> Result<Vec3, SketchError> {
+        let line = self.line(id)?;
+        let (start, end) = (self.point(line.start).position, self.point(line.end).position);
+        if start.coincides(end, LINEAR_RESOLUTION) {
+            return Err(SketchError::Degenerate(self.entity(id).name.clone()));
+        }
+        Ok((end - start) * (1.0 / end.dist(start)))
+    }
+
     /// The layout `spec` gives, with its new steps drawn and those kept that `old` has; the names of what is drawn go
     /// to `created`.
     fn laid_out(
@@ -382,23 +512,27 @@ impl Sketch {
                     second: directions.get(1).copied(),
                 })
             }
-            (PatternSpec::Circular { center, count, turn }, None | Some(PatternLayout::Circular { .. })) => {
+            (PatternSpec::Circular { axis, count, turn }, old @ (None | Some(PatternLayout::Circular { .. }))) => {
+                self.check_axis(axis)?;
                 let turn = match turn {
                     None => None,
                     Some(turn) => {
                         let step = match &turn.step {
                             StepSpec::Kept => {
                                 let step = kept(0)?;
-                                if self.entity(step).geometry.arc().center != *center {
+                                if old.and_then(|old| old.axis()) != Some(axis) {
                                     return Err(SketchError::WrongEntityKind(self.entity(step).name.clone()));
                                 }
                                 step
                             }
                             StepSpec::New(step) => {
-                                let anchor = self
-                                    .anchor(seeds, Some(*center))
-                                    .ok_or_else(|| SketchError::Degenerate(self.point(*center).name.clone()))?;
-                                self.make_angular_step(*center, anchor, step, created)?
+                                let anchor = self.anchor(seeds, Some(axis)).ok_or_else(|| {
+                                    SketchError::Degenerate(match *axis {
+                                        PatternAxis::Center(center) => self.point(center).name.clone(),
+                                        PatternAxis::Line(line) => self.entity(line).name.clone(),
+                                    })
+                                })?;
+                                self.make_angular_step(axis, anchor, step, created)?
                             }
                         };
                         Some(AngularDirection {
@@ -408,12 +542,16 @@ impl Sketch {
                     }
                 };
                 Ok(PatternLayout::Circular {
-                    center: *center,
+                    axis: *axis,
                     count: *count,
                     turn,
                 })
             }
-            (PatternSpec::Linear { .. } | PatternSpec::Circular { .. }, _) => {
+            (&PatternSpec::Along(along), None | Some(PatternLayout::Along(_))) => {
+                self.check_along(&along)?;
+                Ok(PatternLayout::Along(along))
+            }
+            (PatternSpec::Linear { .. } | PatternSpec::Circular { .. } | PatternSpec::Along(_), _) => {
                 Err(not_that().expect("a new pattern has the layout it is given"))
             }
         }
@@ -422,8 +560,8 @@ impl Sketch {
     /// Draws the step of direction `k` (0 the first, 1 the second) from `from`: the line, its direction and its length.
     ///
     /// # Errors
-    /// [`SketchError::OutOfRange`] for a length not above the linear resolution; [`SketchError::WrongEntityKind`] with
-    /// an entity to run along that is no line, [`SketchError::Degenerate`] with one without a direction.
+    /// [`SketchError::OutOfRange`] for a length not above the linear resolution; those of [`Sketch::direction_of`] with
+    /// the entity to run along.
     fn make_linear_step(
         &mut self,
         from: SketchPointId,
@@ -431,22 +569,15 @@ impl Sketch {
         k: usize,
         created: &mut Vec<Name>,
     ) -> Result<EntityId, SketchError> {
-        if !(ValueRange::Positive.contains(step.distance) && beyond_resolution(step.distance)) {
+        if !is_distance(step.distance) {
             return Err(SketchError::OutOfRange(ValueRange::Positive));
         }
         let direction = match step.along {
-            None => [Vec2::X, Vec2::Y][k],
-            Some(along) => {
-                let line = self.line(along)?;
-                let (start, end) = (self.point(line.start).position, self.point(line.end).position);
-                if start.coincides(end, LINEAR_RESOLUTION) {
-                    return Err(SketchError::Degenerate(self.entity(along).name.clone()));
-                }
-                (end - start).xy() * (1.0 / end.dist(start))
-            }
+            None => [Vec3::X, Vec3::Y][k],
+            Some(along) => self.direction_of(along)?,
         };
         let way = if step.reverse { -step.distance } else { step.distance };
-        let to = self.point(from).position + (direction * way).with_z(0.0);
+        let to = self.point(from).position + direction * way;
         let (end, end_name) = self.insert_point(to);
         let line = EntityGeometry::Line(LineEntity { start: from, end });
         let id = self.insert_step(line, vec![end_name], created)?;
@@ -467,16 +598,17 @@ impl Sketch {
         Ok(id)
     }
 
-    /// Draws the step of a circular pattern from `from` about `center`: the arc and its opening.
+    /// Draws the step of a circular pattern from `from` about `axis`: the arc and its opening. About a line it lies
+    /// across that, with a centre of its own on it.
     ///
     /// # Errors
     /// [`SketchError::OutOfRange`] for an angle outside (0, 2π), or so near an end of it that the arc has no size.
     ///
     /// # Preconditions
-    /// `from` does not lie on `center`.
+    /// `from` does not lie on `axis`, which [`Sketch::check_axis`] passed.
     fn make_angular_step(
         &mut self,
-        center: SketchPointId,
+        axis: &PatternAxis<SketchPointId, EntityId>,
         from: SketchPointId,
         step: &AngularStep,
         created: &mut Vec<Name>,
@@ -485,15 +617,22 @@ impl Sketch {
         if !ValueRange::BelowFullTurn.contains(step.angle) {
             return Err(out_of_range);
         }
-        let about = self.point(center).position.xy();
-        let start = self.point(from).position.xy();
-        let radius = (start - about).length();
+        let about = self.placed_axis(axis);
+        let start = self.point(from).position;
+        let radius = about.lever(start).length();
         if !(beyond_resolution(radius * step.angle) && beyond_resolution(radius * (TAU - step.angle))) {
             return Err(out_of_range);
         }
         let turned = |share: f64| {
             let angle = if step.reverse { -step.angle } else { step.angle };
-            Motion2::rotation_about(about, angle * share).apply(start).with_z(0.0)
+            about.turn(angle * share).apply_point(start)
+        };
+        let (center, center_name) = match *axis {
+            PatternAxis::Center(center) => (center, None),
+            PatternAxis::Line(_) => {
+                let (center, name) = self.insert_point(about.foot(start));
+                (center, Some(name))
+            }
         };
         let (mid, mid_name) = self.insert_point(turned(0.5));
         let (end, end_name) = self.insert_point(turned(1.0));
@@ -503,7 +642,8 @@ impl Sketch {
             mid,
             end,
         });
-        let id = self.insert_step(arc, vec![mid_name, end_name], created)?;
+        let points = center_name.into_iter().chain([mid_name, end_name]).collect();
+        let id = self.insert_step(arc, points, created)?;
         let opening = Constraint::Value(ValueConstraint::ArcAngle {
             arc: id,
             value: step.angle,

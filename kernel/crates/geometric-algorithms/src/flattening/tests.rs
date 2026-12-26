@@ -2485,7 +2485,8 @@ fn nurbs_dome() -> FlatPatch {
     )
     .expect("a regular meridian");
     let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
-    let dome = pm_geometry::NurbsSurface::revolution(&profile, &axis, TAU, LINEAR_RESOLUTION / pm_numerics::TENTH)
+    let accuracy = LINEAR_RESOLUTION / pm_numerics::TENTH;
+    let dome = pm_geometry::NurbsSurface::revolution(&profile, &axis, TAU, accuracy, LINEAR_RESOLUTION)
         .expect("a regular dome");
     let surface = Surface::Nurbs(std::sync::Arc::new(dome));
     assert!(

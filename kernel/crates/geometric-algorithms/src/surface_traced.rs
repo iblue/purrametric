@@ -56,7 +56,9 @@
 //!    `Junction`. Its four half directions x (Q(x, x) = 0) each have the zone s₀ = √(tol / |Q · x|), in which the
 //!    surfaces lie within the tolerance across the branch; the half directions without a traced branch are traced
 //!    from a seed at s₀ along them, a branch that passes the crossing within the tolerance is split there, and every
-//!    branch ends there with its zone of touch, in which its exact points are the foot of its guide.
+//!    branch ends there with its zone of touch, in which its exact points are the foot of its guide. Its points beside
+//!    the crossing are those of the gap by which the surfaces miss each other there; last of all every end there runs
+//!    into the crossing from beyond them ([`crate::branch_through`]).
 //! 6. **Assembling** into branches with both curves in the parameter planes as sides of the intersection curve, always
 //!    `Transversal`, in the order of their seeds; before them the touches along rims, `Tangential`.
 //! 7. **Undecided regions** instead of a failure of the whole call: the pairs (or pieces) still open where the
@@ -261,6 +263,7 @@ mod radii;
 mod sections;
 mod tubes;
 
+use crate::branch_through::into_crossing;
 use crate::curve_distance::{PreparedCurve, is_longer_than, project, project_from, samples};
 use crate::march::{
     Condition, Direction, GuideNode, GuidePoint, Side, SurfacePair, TouchZone, TracedBranch, implicit_side,
@@ -7385,6 +7388,8 @@ impl<'s> Search<'s> {
         // The junctions resolved, crossings and junctions on a fold: their point, the radius of their zone and the
         // index of their point.
         let mut crossings: Vec<(Vec3, f64, usize)> = Vec::new();
+        // The crossings of branches among them, by the index of their point.
+        let mut crossed: Vec<usize> = Vec::new();
         // The branches that go, removed once every candidate is resolved: the candidates refer to branches by index.
         let mut dropped: Vec<usize> = Vec::new();
         // Whether the corners the pieces share where the surfaces lie on each other are points of the result already:
@@ -7672,6 +7677,7 @@ impl<'s> Search<'s> {
                     );
                 }
                 crossings.push((p.position, radius, points.len()));
+                crossed.push(points.len());
                 points.push(p.as_result(if resolved.isolated {
                     PointKind::Touching
                 } else {
@@ -7749,7 +7755,33 @@ impl<'s> Search<'s> {
             index += 1;
             keep
         });
+        self.run_into_crossings(&crossed, &points, branches);
         Ok(points)
+    }
+
+    /// Lets every end of `branches` at one of the crossings `crossed`, indices of `points`, run into it along the half
+    /// direction it leaves it along ([`into_crossing`]): the last points tracing finds beside a crossing are those of
+    /// the noise by which the surfaces miss each other there. Done once every candidate is resolved, since resolving
+    /// one may trace a branch again.
+    ///
+    /// # Cost
+    /// As for [`into_crossing`] per end at a crossing.
+    fn run_into_crossings(&self, crossed: &[usize], points: &[IntersectionPoint], branches: &mut [Raw]) {
+        for r in branches {
+            for end in 0..2 {
+                let Some(x) = r.ends[end].filter(|j| crossed.contains(j)).map(|j| &points[j]) else {
+                    continue;
+                };
+                let p = GuidePoint {
+                    position: x.position,
+                    uv_a: x.uv_a,
+                    uv_b: x.uv_b,
+                };
+                if let Some(ended) = into_crossing([self.a, self.b], r, end, &p, self.tol) {
+                    *r = ended;
+                }
+            }
+        }
     }
 
     /// Whether a known branch accounts for this candidate. Outside the search ranges,
@@ -8667,7 +8699,7 @@ fn zones_at_ends(curve: &TracedBranch, zones: [Option<TouchZone>; 2], (t0, t1): 
 /// q₂₂) of Q = σ · II_b − II_a, with σ the sign of n_a · n_b, see the module. Empty where a normal or a fundamental
 /// form is not defined.
 #[allow(clippy::type_complexity)]
-fn second_order([a, b]: [&Surface; 2], p: &GuidePoint) -> Option<([Vec3; 2], [f64; 3])> {
+pub(crate) fn second_order([a, b]: [&Surface; 2], p: &GuidePoint) -> Option<([Vec3; 2], [f64; 3])> {
     second_order_at([a, b], [p.uv_a, p.uv_b], None)
 }
 
