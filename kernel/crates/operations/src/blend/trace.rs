@@ -5350,9 +5350,9 @@ enum Attempt {
 }
 
 /// The longest way a contact curve can run on the supports `supports` of a blend from the vertex `v`, to where it has
-/// left them for good: from `v` to the farthest corner of the boxes of the edges of the supports, and one `width` of the
-/// strip beyond, so that the cut across the band lies inside the sheet. An estimate for a curved contact curve, as the
-/// reach itself.
+/// left them for good: from `v` to the farthest corner of the boxes of the edges of the supports, and one `width` of
+/// the strip beyond, so that the cut across the band lies inside the sheet. An estimate for a curved contact curve, as
+/// the reach itself.
 ///
 /// # Cost
 /// O(edges of the two supports).
@@ -13278,8 +13278,8 @@ impl<'w> Builder<'w> {
     /// chain of one edge, both of whose ends are open, on a curve with a period, and that no contact curve of another
     /// blend meets. None unless exactly one contact curve, closed over that period, stays inside its support, the other
     /// one meets the boundary of its support, and the rest of the rim of that support, beyond the blended edge, lies in
-    /// the strip of the ring ([`in_strip`]) or along the blends of other chains, whose strips take the support beside it
-    /// and whose bands cut the ring (the round of a column that runs into another one, where the rounds of both tops
+    /// the strip of the ring ([`in_strip`]) or along the blends of other chains, whose strips take the support beside
+    /// it and whose bands cut the ring (the round of a column that runs into another one, where the rounds of both tops
     /// leave nothing of the neck between them).
     ///
     /// The question is asked after the search for a cap has failed, so a curve over the period that cannot be fitted or

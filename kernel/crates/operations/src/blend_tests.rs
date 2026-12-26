@@ -3636,14 +3636,14 @@ fn area_of_two_discs([a, b]: [f64; 2], apart: f64) -> f64 {
     both - segment(a, to_chord) - segment(b, apart - to_chord)
 }
 
-/// What a round of the radius `size` along the rim of a top takes off the body, without `round` a chamfer of that length
-/// on both sides: `lost` is the area the top loses where its rim has moved inwards by a length, smooth but at the length
-/// `kink`. At the depth r · (1 − cos t) the round has moved it by r · (1 − sin t).
+/// What a round of the radius `size` along the rim of a top takes off the body, without `round` a chamfer of that
+/// length on both sides: `lost` is the area the top loses where its rim has moved inwards by a length, smooth but at
+/// the length `kink`. At the depth r · (1 − cos t) the round has moved it by r · (1 − sin t).
 fn taken_along_a_rim(round: bool, size: f64, lost: impl Fn(f64) -> f64, kink: f64) -> f64 {
     let kink = f64::min(kink, size);
     if round {
         let at = |t: f64| lost(size * (1.0 - sin(t))) * size * sin(t);
-        let split = f64::asin(1.0 - kink / size);
+        let split = asin(1.0 - kink / size);
         integral(at, 0.0, split) + integral(at, split, PI / 2.0)
     } else {
         integral(&lost, 0.0, kink) + integral(&lost, kink, size)
@@ -3685,8 +3685,8 @@ fn assert_blended_apart(world: &mut World, body: BodyId, edges: &[EdgeId], (roun
 fn the_blends_of_two_crossing_columns_meet_where_their_contact_curves_cross_until_the_neck_between_them_closes() {
     // The contact curves on the top are the circles of the radii R − r. The larger r, the farther beyond the corner of
     // the columns they cross, up to 2.8 widths where the neck of the top between the two strips has all but closed.
-    // Where it closes they part: the top is two discs, each with a ring about it, and the crease of both bands runs from
-    // the one corner to the other.
+    // Where it closes they part: the top is two discs, each with a ring about it, and the crease of both bands runs
+    // from the one corner to the other.
     for (radii, apart) in [([10.0, 10.0], 16.0), ([10.0, 7.0], 14.0), ([10.0, 5.0], sqrt(125.0))] {
         let closes = (radii[0] + radii[1] - apart) / 2.0;
         for share in [0.5, 0.9, 0.99, 1.01, 1.5] {
@@ -5561,8 +5561,8 @@ fn between_two_chamfers(opens: f64, along: f64, chamfers: [(f64, f64); 2]) -> f6
 
 /// Two upright walls of the length `along` that meet at an edge through the origin and open there by `degrees`: of a
 /// prism below z = 0 whose outline has an inner corner there, with `outer` of a boss with that corner on a plate whose
-/// top is the plane z = 0. With the edges of both walls in that plane, first the one along +y. The faces at the far ends
-/// of the walls stand square to them.
+/// top is the plane z = 0. With the edges of both walls in that plane, first the one along +y. The faces at the far
+/// ends of the walls stand square to them.
 pub(crate) fn corner_of_two_walls(world: &mut World, degrees: u32, along: f64, outer: bool) -> (BodyId, [EdgeId; 2]) {
     let (sin, cos) = sin_cos(f64::from(degrees).to_radians());
     // The second wall runs from the origin at the angle of the opening from the first; `out` points from it into the

@@ -556,9 +556,9 @@ fn bent_reach(surfaces: [&Surface; 2], p: &GuidePoint) -> Option<f64> {
 /// The branch `raw` of the surfaces with its end `end` (0 its start, 1 its end), which lies at the crossing `p` of
 /// branches, run into `p` along the half direction it leaves it along: its data up to the last break outside the zone
 /// of the crossing ([`crossing_directions`]), the reach of the gap between the surfaces there ([`bent_reach`]) and the
-/// stretch over which tracing only followed its guide ([`crate::march::TracedBranch::zone_ranges`]), then one quintic piece into `p`,
-/// see the module. In `p` it has the direction and the curvature of the branch of surfaces
-/// that touch there ([`curvature_in_crossing`]). The range and the deviation of the branch stay as they are.
+/// stretch over which tracing only followed its guide ([`crate::march::TracedBranch::zone_ranges`]), then one quintic
+/// piece into `p`, see the module. In `p` it has the direction and the curvature of the branch of surfaces that touch
+/// there ([`curvature_in_crossing`]). The range and the deviation of the branch stay as they are.
 ///
 /// Empty, the branch to be kept as it is, where its end does not lie at `p` within the tolerance `tol` or the surfaces
 /// do not cross there, where the branch is not the data of a traced one or has no break that far from `p`, and where

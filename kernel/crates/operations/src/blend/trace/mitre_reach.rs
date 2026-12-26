@@ -30,9 +30,9 @@ pub(super) enum MitreStart {
     /// Beyond the Vertex on one Edge at least: how far beyond it on each, in the parameter of the Edge, zero where it
     /// lies before it.
     Beyond([f64; 2]),
-    /// Nowhere: the contact curves run past each other on this support as far as it goes. The strips of both blends take
-    /// all of it between them (the neck between two columns that run into each other, less wide than the strips), and
-    /// the bands cut each other below it.
+    /// Nowhere: the contact curves run past each other on this support as far as it goes. The strips of both blends
+    /// take all of it between them (the neck between two columns that run into each other, less wide than the strips),
+    /// and the bands cut each other below it.
     Nowhere(FaceId),
     /// Beyond the Vertex, if anywhere: the blends end, or a contact curve cannot be fitted, before they have crossed.
     Unseen,
@@ -192,7 +192,7 @@ impl MitredEnd<'_> {
                 compare_exact(
                     past(self, p.t),
                     past(self, q.t),
-                    "crossings along one contact curve, the first of which begins the mitre; at a tie they are one place",
+                    "crossings along one contact curve, the first of which begins the mitre; at a tie one place",
                 )
             });
             if let Some(p) = first_met {
@@ -248,8 +248,8 @@ fn sought_from([(p, along), (q, other)]: [(Vec3, Vec3); 2], width: f64) -> Optio
     })
 }
 
-/// Where the contact curves of two blends whose chains end at one Vertex cross on a support they share. Both sheets have
-/// to reach that place, for their mitre begins there.
+/// Where the contact curves of two blends whose chains end at one Vertex cross on a support they share. Both sheets
+/// have to reach that place, for their mitre begins there.
 ///
 /// Where the outline of the support turns back at the Vertex (the tip of a notch, the neck between two columns that run
 /// into each other), each contact curve goes on past the Vertex, inside the support, and they cross beyond it on both
@@ -291,9 +291,9 @@ mod tests {
     use crate::boolean_tests::block;
     use crate::{BlendChainSpec, SectionCourses};
 
-    /// Where the mitre of the rounds of `edges` with `radii`, each a chain of its own, begins at the vertex at `corner`,
-    /// followed over 2 widths first and up to `longest`. The strip of a round between square faces is as wide as its
-    /// radius.
+    /// Where the mitre of the rounds of `edges` with `radii`, each a chain of its own, begins at the vertex at
+    /// `corner`, followed over 2 widths first and up to `longest`. The strip of a round between square faces is as wide
+    /// as its radius.
     fn start_of(
         world: &World,
         body: BodyId,
@@ -340,8 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn two_strips_along_straight_edges_cross_beyond_a_corner_that_turns_back_as_far_as_their_widths_and_its_opening_say()
-     {
+    fn strips_along_straight_edges_cross_beyond_a_corner_that_turns_back_as_far_as_widths_and_opening_say() {
         // At an inner corner of the outline that opens by φ the contact line of the width a crosses that of the width b
         // at (b + a · cos φ) / sin φ beyond the corner on its own edge, for equal widths a / tan(φ / 2). Where the
         // wider strip has passed the corner before it meets the narrow one, the place lies before the corner on the
