@@ -1,7 +1,7 @@
 //! Tests of the oriented quantities on the mantle of a cylinder, once `Outward` and once `Inward`, of planned loops
 //! against created ones, and of the layout of faces on periodic surfaces.
 
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 use std::sync::Arc;
 
@@ -295,7 +295,7 @@ fn a_face_reaches_along_a_direction_as_far_as_its_points_do() {
     let mut world = World::new();
     let (mantle, _) = mantle(&mut world, Facing::Outward, Direction::Along);
     let disc = disc(&mut world, Facing::Outward, Direction::Along);
-    let oblique = Vec3::new(1.0, 1.0, 0.0) * (1.0 / 2.0_f64.sqrt());
+    let oblique = Vec3::new(1.0, 1.0, 0.0) * FRAC_1_SQRT_2;
     let is = |(lo, hi): (f64, f64), low: f64, high: f64| (lo - low).abs() < EPS && (hi - high).abs() < EPS;
     // Across the axis both reach their radius (2 and 3) in every direction, where the corners of the box of the disc
     // reach 3 · √2.
@@ -309,9 +309,12 @@ fn a_face_reaches_along_a_direction_as_far_as_its_points_do() {
     let (lo, hi) = world.face(disc).extent_along(Vec3::Z);
     assert!((hi - lo).abs() < EPS);
     // Tilted by 45° the mantle reaches from the bottom rim to the top one.
-    let tilted = (Vec3::X + Vec3::Z) * (1.0 / 2.0_f64.sqrt());
-    let half = 2.0_f64.sqrt() / 2.0;
-    assert!(is(world.face(mantle).extent_along(tilted), -2.0 * half, 3.0 * half));
+    let tilted = (Vec3::X + Vec3::Z) * FRAC_1_SQRT_2;
+    assert!(is(
+        world.face(mantle).extent_along(tilted),
+        -2.0 * FRAC_1_SQRT_2,
+        3.0 * FRAC_1_SQRT_2
+    ));
 }
 
 #[test]

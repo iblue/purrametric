@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::f64::consts::PI;
 
 use pm_naming::Reference;
+use pm_numerics::{asin, sqrt};
 use pm_sketch::SketchEdit;
 
 use crate::regeneration::Regeneration;
@@ -85,12 +86,12 @@ fn holes_side_by_side_oblique_to_the_axes_are_cut_in_one_operation() {
     // the next: along the line between two of them they lie apart, their boxes in space overlap.
     let mut part = block().part;
     let seed = hole(&mut part);
-    let radius = 34.0_f64.sqrt();
+    let radius = sqrt(34.0);
     let row = PatternLayout::Circular {
         axis: AxisChoice::Base(BaseAxis::Z),
         flip: true,
         first: CircularDirection {
-            spacing: AngularSpacing::Instance(2.0 * (2.1 / (2.0 * radius)).asin()),
+            spacing: AngularSpacing::Instance(2.0 * asin(2.1 / (2.0 * radius))),
             count: 3,
             increment: 0.0,
         },
