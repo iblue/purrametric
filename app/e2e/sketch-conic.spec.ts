@@ -396,7 +396,7 @@ test('its fullness is a dimension that is placed, edited and driven by a variabl
   await page.mouse.move(moved.x, moved.y, { steps: 3 });
   await settled(page);
   await page.mouse.dblclick(moved.x, moved.y);
-  await expect(field).toHaveValue('0.41');
+  await expect(field).toHaveValue('0.4142');
   await field.press('Enter');
   await expect(field).toHaveCount(0);
   await settled(page);
