@@ -1033,6 +1033,15 @@ pub trait FaceAlgorithmsFaceRef {
     /// # Cost
     /// A joint per vertex of the loop.
     fn side_lanes(self) -> Vec<Vec<LaneId>>;
+
+    /// The lanes of the only loop of the face cut at the four vertices `corners`, whatever their order: four sides of
+    /// lanes in the order they run, the first behind the first corner the loop comes to. For a face whose loop has more
+    /// or fewer than four corners by [`FaceAlgorithmsFaceRef::side_lanes`]. Empty for a face of more loops and where
+    /// the loop does not come through four of the vertices.
+    ///
+    /// # Cost
+    /// O(lanes of the face).
+    fn side_lanes_at(self, corners: [VertexId; 4]) -> Vec<Vec<LaneId>>;
 }
 
 /// The extension of [`VertexRef`].
@@ -1825,6 +1834,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn side_lanes(self) -> Vec<Vec<LaneId>> {
         sides::side_lanes(self)
+    }
+
+    fn side_lanes_at(self, corners: [VertexId; 4]) -> Vec<Vec<LaneId>> {
+        sides::side_lanes_at(self, corners)
     }
 }
 

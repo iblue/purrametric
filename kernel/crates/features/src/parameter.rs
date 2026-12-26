@@ -175,6 +175,14 @@ pub enum FeatureParameter {
     Width,
     /// The falloff of the entry of a Freeform with this index, in control points.
     MoveRadius(usize),
+    /// How far the nets of a Freeform may leave the Faces to run more evenly, in mm.
+    Softness,
+    /// The length of the derivative across the Edges of the condition of a Freeform with this index, against that of the
+    /// Face.
+    Tension(usize),
+    /// How far the third row at the Edges of the condition of a Freeform with this index slides, in distances of the first
+    /// two rows.
+    Fullness(usize),
 }
 
 /// A number of a feature to read or to write, with its kind: where a feature keeps it.

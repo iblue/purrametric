@@ -36,8 +36,8 @@ use crate::evaluate::{
 use crate::export::{step_file, stl_file};
 use crate::features::{
     Input, apply_edit, base_plane_views, connector_views, curve_preview_view, feature_at, fillet_preview_view,
-    freeform_preview_view, manipulator_view, marker_views, names_in_edit, parameter_views, part_view, plane_ways,
-    seed_parameter_views, shown_in_edit, sketch_feature,
+    freeform_preview_view, lightest_freeform_view, manipulator_view, marker_views, names_in_edit, parameter_views,
+    part_view, plane_ways, seed_parameter_views, shown_in_edit, sketch_feature,
 };
 use crate::file::{FileFormat, open_part, write_part};
 use crate::interference::{body_interference_view, body_region_view};
@@ -721,6 +721,12 @@ impl SessionState {
                 let state = step.part.current();
                 let properties = mass_properties_view(state, bodies, *density, &mut self.names)?;
                 Ok(ReplyBody::MassProperties { properties })
+            }
+            RequestBody::LightestFreeform { edit, face, tolerance } => {
+                let mut part = self.step().part;
+                apply_edit(&mut part, edit, &self.names)?;
+                let net = lightest_freeform_view(&part, edit, *face, *tolerance, &mut self.names)?;
+                Ok(ReplyBody::LightestFreeform { net })
             }
             RequestBody::Interference { bodies, contacts } => {
                 let step = self.step();

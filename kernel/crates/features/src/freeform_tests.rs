@@ -1,17 +1,17 @@
 //! Tests of the Freeform feature over the part: the top of a block rebuilt with the names that stay, its entries and
 //! their warnings, and the failures a user can cause.
 
-use pm_geometric_algorithms::NetSpace;
+use pm_geometric_algorithms::{EditLayer, Evening, NetSpace};
 use pm_geometry::{Continuity, Surface, SurfaceEval};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::Vec3;
-use pm_operations::FreeformError;
+use pm_operations::{FreeformError, TargetPart};
 
 use crate::prelude::*;
 use crate::tests::{block, face_reference, failure, top};
 use crate::{
     Feature, FeatureError, FeatureWarning, FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame,
-    OperationError, ParameterError, Part, State,
+    FreeformLayer, FreeformParameters, FreeformStroke, FreeformTarget, OperationError, ParameterError, Part, State,
 };
 
 /// A space of `degree` and `spans` in both directions.
@@ -25,6 +25,7 @@ fn space(degree: usize, spans: usize) -> NetSpace {
 /// An enabled entry in `space` that moves `points` by `offset` in the axes of the world, without falloff or mirror.
 fn entry(space: NetSpace, points: Vec<[usize; 2]>, offset: Vec3) -> FreeformEntry {
     FreeformEntry {
+        face: 0,
         space,
         points,
         frame: FreeformFrame::World,
@@ -41,9 +42,12 @@ fn freeform(faces: &[Token], net: NetSpace, edges: Vec<FreeformCondition>, edits
     let mut part = block().part;
     let faces = faces.iter().map(|&role| face_reference(&part, 1, role)).collect();
     let name = part.new_feature_name(Token::Freeform);
-    let at = part.insert(Feature::Freeform(FreeformFeature::new(
-        name, faces, net, None, edges, edits,
-    )));
+    let parameters = FreeformParameters {
+        edges,
+        edits,
+        ..FreeformParameters::new(faces, net)
+    };
+    let at = part.insert(Feature::Freeform(FreeformFeature::new(name, parameters)));
     (part, at)
 }
 
@@ -172,37 +176,21 @@ fn conditions_on_edges_of_other_faces_are_unused_and_free_on_a_shared_edge_fails
     };
     let top_face = face_reference(&part, 1, Token::End);
     let name = part.new_feature_name(Token::Freeform);
-    let conditions = vec![FreeformCondition {
-        edge: bottom_edge.clone(),
-        condition: Some(Continuity::G1),
-    }];
-    let at = part.insert(Feature::Freeform(FreeformFeature::new(
-        name.clone(),
-        vec![top_face.clone()],
-        space(3, 1),
-        None,
-        conditions,
-        Vec::new(),
-    )));
+    let conditions = vec![FreeformCondition::new(bottom_edge.clone(), Some(Continuity::G1))];
+    let with = |face: Reference, edges: Vec<FreeformCondition>| {
+        let parameters = FreeformParameters {
+            edges,
+            ..FreeformParameters::new(vec![face], space(3, 1))
+        };
+        Feature::Freeform(FreeformFeature::new(name.clone(), parameters))
+    };
+    let at = part.insert(with(top_face, conditions));
     part.regenerate(at).expect("the top rebuilt");
     assert!(matches!(part.warnings(at), [FeatureWarning::ConditionUnused { .. }]));
     // The bottom rebuilt with that Edge free: it is shared.
     let bottom_face = face_reference(&part, 1, Token::Start);
-    let free = vec![FreeformCondition {
-        edge: bottom_edge,
-        condition: None,
-    }];
-    part.replace(
-        at,
-        Feature::Freeform(FreeformFeature::new(
-            name,
-            vec![bottom_face],
-            space(3, 1),
-            None,
-            free,
-            Vec::new(),
-        )),
-    );
+    let free = vec![FreeformCondition::new(bottom_edge, None)];
+    part.replace(at, with(bottom_face, free));
     let (_, error) = failure(&mut part, at);
     let FeatureError::Operation(failure) = error else {
         panic!("the operation fails, got {error:?}");
@@ -257,18 +245,17 @@ fn parameters_out_of_range_fail_before_anything_is_resolved() {
             "{error:?}"
         );
     }
-    // Entries name control points of one net.
-    let (mut part, at) = freeform(
-        &[Token::End, Token::Start],
-        net,
-        Vec::new(),
-        vec![entry(net, vec![[1, 1]], Vec3::Z)],
-    );
+    // An entry names a Face among those chosen.
+    let nowhere = FreeformEntry {
+        face: 2,
+        ..entry(net, vec![[1, 1]], Vec3::Z)
+    };
+    let (mut part, at) = freeform(&[Token::End, Token::Start], net, Vec::new(), vec![nowhere]);
     let (_, error) = failure(&mut part, at);
     assert!(
         matches!(
             error,
-            FeatureError::Parameter(ParameterError::EditsNeedOneFace { count: 2 })
+            FeatureError::Parameter(ParameterError::EditsNeedOneFace { count: 0 })
         ),
         "{error:?}"
     );
@@ -306,28 +293,198 @@ fn the_references_are_the_faces_the_direction_the_edges_and_the_planes_of_the_en
         symmetric: Some(plane(11)),
         ..entry(net, vec![[1, 1]], Vec3::Z)
     };
-    let conditions = vec![FreeformCondition {
-        edge: edge(2),
-        condition: None,
-    }];
+    let vertex = |n| Reference::restore(EntityKind::Vertex, Name::numbered(None, Token::Line, n));
+    let brought = FreeformCondition {
+        target: Some(FreeformTarget {
+            edge: edge(3),
+            part: TargetPart::Whole,
+        }),
+        ..FreeformCondition::new(edge(2), Some(Continuity::G2))
+    };
     let mut feature = FreeformFeature::new(
         Name::numbered(None, Token::Freeform, 1),
-        vec![face(1)],
-        net,
-        Some(edge(1)),
-        conditions,
-        vec![framed, mirrored],
+        FreeformParameters {
+            direction: Some(edge(1)),
+            corners: (1..5).map(vertex).collect(),
+            edges: vec![brought, FreeformCondition::new(edge(4), None)],
+            edits: vec![framed],
+            strokes: vec![FreeformStroke::Move(mirrored)],
+            ..FreeformParameters::new(vec![face(1)], net)
+        },
     );
     let expected = [
         face(1),
         edge(1),
+        vertex(1),
+        vertex(2),
+        vertex(3),
+        vertex(4),
         edge(2),
+        edge(3),
+        edge(4),
         plane(10).reference().cloned().expect("a reference"),
         face(11),
     ];
     assert_eq!(feature.references(), expected.iter().collect::<Vec<_>>());
-    feature.set_reference(4, face(12));
-    assert_eq!(feature.edits()[1].symmetric, Some(plane(12)));
+    feature.set_reference(10, face(12));
+    let FreeformStroke::Move(stroke) = &feature.parameters().strokes[0] else {
+        panic!("a move")
+    };
+    assert_eq!(stroke.symmetric, Some(plane(12)));
     let feature = Feature::Freeform(feature);
     assert_eq!(feature.parameters().len(), 8);
+}
+
+/// The parameters of the Freeform at `at`.
+fn parameters(part: &Part, at: usize) -> FreeformParameters {
+    match &part.features()[at] {
+        Feature::Freeform(freeform) => freeform.parameters().clone(),
+        other => panic!("a Freeform, not {}", other.name().to_text()),
+    }
+}
+
+/// Replaces the parameters of the Freeform at `at`.
+fn set(part: &mut Part, at: usize, parameters: FreeformParameters) {
+    let name = part.features()[at].name().clone();
+    part.replace(at, Feature::Freeform(FreeformFeature::new(name, parameters)));
+}
+
+#[test]
+fn strokes_become_one_layer_that_gives_the_same_net_and_turns_with_the_face() {
+    let net = space(3, 3);
+    let middle: Vec<[usize; 2]> = (1..5).flat_map(|i| (1..5).map(move |j| [i, j])).collect();
+    let (mut part, at) = freeform(&[Token::End, Token::Start], net, Vec::new(), Vec::new());
+    let plain = parameters(&part, at);
+    let up = FreeformStroke::Move(entry(net, middle.clone(), Vec3::Z));
+    let even = FreeformStroke::Even {
+        face: 0,
+        space: net,
+        points: middle.clone(),
+        part: Evening::Full,
+        share: 0.5,
+    };
+    let below = FreeformStroke::Move(FreeformEntry {
+        face: 1,
+        ..entry(net, middle, -Vec3::Z * 0.5)
+    });
+    let stroked = FreeformParameters {
+        strokes: vec![up, even, below],
+        ..plain.clone()
+    };
+    set(&mut part, at, stroked);
+    part.regenerate(at).expect("two faces shaped");
+    let state = part.state_after(at).expect("computed");
+    let report = &state.freeform().expect("a report").report;
+    let nets: Vec<_> = report.faces.iter().map(|face| face.surface.clone()).collect();
+    let layers: Vec<EditLayer> = report
+        .faces
+        .iter()
+        .map(|face| face.layer.clone().expect("a layer"))
+        .collect();
+    // On the underside the normal points down: the layer holds the way along it, not the way in space.
+    assert!(layers[1].displacements.iter().any(|d| (d.z - 0.5).abs() < 1e-9));
+    let folded = FreeformParameters {
+        layers: layers
+            .into_iter()
+            .enumerate()
+            .map(|(face, layer)| FreeformLayer { face, layer })
+            .collect(),
+        ..plain.clone()
+    };
+    set(&mut part, at, folded.clone());
+    part.regenerate(at).expect("the same from the layers");
+    let state = part.state_after(at).expect("computed");
+    for (face, net) in state.freeform().expect("a report").report.faces.iter().zip(nets) {
+        for (a, b) in face.surface.points().iter().zip(net.points()) {
+            assert!(a.coincides(*b, 1e-12));
+        }
+    }
+    // Two layers of one Face, a layer of another size, a stroke of another net.
+    let mut twice = folded.clone();
+    twice.layers[1].face = 0;
+    let mut short = folded.clone();
+    short.layers[0].layer.displacements.pop();
+    let mut other = plain;
+    other.strokes = vec![FreeformStroke::Even {
+        face: 0,
+        space: space(3, 2),
+        points: vec![[1, 1]],
+        part: Evening::Full,
+        share: 1.0,
+    }];
+    let expected = [
+        (twice, ParameterError::InvalidLayer { layer: 1 }),
+        (short, ParameterError::InvalidLayer { layer: 0 }),
+        (other, ParameterError::InvalidStroke { stroke: 0 }),
+    ];
+    for (parameters, expected) in expected {
+        set(&mut part, at, parameters);
+        let (_, error) = failure(&mut part, at);
+        assert!(
+            matches!(&error, FeatureError::Parameter(e) if *e == expected),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn numbers_of_joints_corners_and_the_softness_are_checked() {
+    let (mut part, at) = freeform(&[Token::End], space(3, 1), Vec::new(), Vec::new());
+    let plain = parameters(&part, at);
+    let edge = Reference::restore(EntityKind::Edge, Name::numbered(None, Token::Line, 1));
+    let corner = Reference::restore(EntityKind::Vertex, Name::numbered(None, Token::Line, 1));
+    let slack = FreeformCondition {
+        tension: 0.0,
+        ..FreeformCondition::new(edge, Some(Continuity::G1))
+    };
+    let cases = [
+        (
+            FreeformParameters {
+                softness: -0.1,
+                ..plain.clone()
+            },
+            ParameterError::SoftnessOutOfRange { value: -0.1 },
+        ),
+        (
+            FreeformParameters {
+                corners: vec![corner],
+                ..plain.clone()
+            },
+            ParameterError::CornersNotFour { count: 1 },
+        ),
+        (
+            FreeformParameters {
+                edges: vec![slack],
+                ..plain
+            },
+            ParameterError::JointOutOfRange {
+                condition: 0,
+                value: 0.0,
+            },
+        ),
+    ];
+    for (parameters, expected) in cases {
+        set(&mut part, at, parameters);
+        let (_, error) = failure(&mut part, at);
+        assert!(
+            matches!(&error, FeatureError::Parameter(e) if *e == expected),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn the_lightest_net_of_a_plane_is_a_single_bilinear_span() {
+    let (part, at) = freeform(&[Token::End], space(5, 2), Vec::new(), Vec::new());
+    let input = part.state_before(at).expect("computed");
+    let feature = &part.features()[at];
+    let (net, direction) = feature.lightest_net(input, 0, 0.01).expect("a face").expect("a net");
+    assert_eq!(net.space, space(1, 1));
+    assert!(direction.is_some());
+    let refused = feature.lightest_net(input, 0, 0.0).err();
+    let expected = ParameterError::SoftnessOutOfRange { value: 0.0 };
+    assert!(
+        matches!(&refused, Some(FeatureError::Parameter(e)) if *e == expected),
+        "{refused:?}"
+    );
 }

@@ -18,15 +18,23 @@
 //! - a shared Edge whose other Face stays to that Face;
 //! - a shared Edge between two rebuilt Faces to the mean of both before the rebuild, so that the result does not
 //!   depend on the order of the Faces;
-//! - a free Edge, which must be open ([`FreeformError::FreeOnSharedEdge`]), to nothing: its curve becomes the curve of
-//!   its PCurve on the new Surface, and a Vertex where only free Edges meet moves onto the new Surface.
+//! - an open Edge with a target ([`EdgeJoint::target`]) to the Face at the target Edge, over the whole of it or the
+//!   part beside the Edge ([`TargetPart`]). The ends that lie nearer to each other come together, and the target is
+//!   seen from the side that continues the rebuilt Face. A target with two Faces gives the one whose continuation runs
+//!   more nearly into the rebuilt Face, the one with the lower ID where both do alike;
+//! - a free Edge, which must be open ([`FreeformError::FreeOnSharedEdge`]), to nothing.
 //!
-//! The tolerance of a held Edge becomes its gap, that of a Vertex at a held Edge covers the ends there.
+//! The curve of an Edge that is free or has a target becomes the curve of its PCurve on the new Surface, and a Vertex
+//! where only such Edges meet moves onto the new Surface. The tolerance of every other held Edge becomes its gap, that
+//! of a Vertex at one covers the ends there.
 //!
-//! **Accepted** is a result whose held Edges and their Vertices stay within [`MAX_LOCAL_TOL`], whose shared held Edges
-//! meet their orders by the kernel's tolerance of continuity ([`AnalysisEdgeRef::missed_continuity`]), and in which
-//! no rebuilt Face cuts a Face of its Body ([`FaceAlgorithmsBodyRef::crossing_faces_of`], which leaves out the Faces
-//! that share an Edge or a Vertex with it).
+//! **Accepted** is a result whose held Edges and their Vertices stay within [`MAX_LOCAL_TOL`] and in which no rebuilt
+//! Face cuts a Face of its Body ([`FaceAlgorithmsBodyRef::crossing_faces_of`], which leaves out the Faces that share an
+//! Edge or a Vertex with it). How far the Faces at a shared held Edge or at a target are from continuing each other is
+//! measured and reported ([`FreeformEdge::joint`], [`FreeformEdge::missed`]), not judged here.
+//!
+//! **The distance** of the new Surface from the Face before is reported with its place ([`FreeformFace::deviation`]).
+//! It is taken over the whole square of the net, which on a rectangular net reaches beyond the trims of the Face.
 //!
 //! A Face with non-winding trims can use a rectangular net over its parameter bounds. The original
 //! free PCurves are mapped into the unit square at the same Edge parameters. Held Edges can occupy
@@ -35,30 +43,116 @@
 //! The remaining limits are trims whose images need another parameter ([`NoChartReason::BoxMap`]),
 //! the tube map ([`NoChartReason::Tube`]), Edges held through spans, the spans chosen by a tolerance, the reliefs at
 //! Vertices where two held Edges are incompatible (the acceptance fails there instead), the continuity of an open
-//! Edge held to the Face before the rebuild (which is gone from the result and is not measured), and the crossings of
-//! a rebuilt Face with the Faces that share an Edge or a Vertex with it.
+//! Edge held to the Face before the rebuild (which is gone from the result and is not measured), targets that are curves
+//! without a Face, and the crossings of a rebuilt Face with the Faces that share an Edge or a Vertex with it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pm_analysis::JointMismatch;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    EditEntry, EntryReport, FreeformBase, FreeformEditError, FreeformFitError, FreeformInput, FreeformPiece, NetSpace,
-    OtherSide, freeform_base, freeform_edited, freeform_places,
+    EditEntry, EditLayer, EditStroke, EntryReport, FoldingEdit, FreeformBase, FreeformDeviation, FreeformEditError,
+    FreeformEdits, FreeformFitError, FreeformInput, FreeformJoint, FreeformPiece, NetSpace, OtherSide, freeform_base,
+    freeform_edited, freeform_places,
 };
 use pm_geometry::{
-    Continuity, Curve, Frame2, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidePiece, SidesMap,
+    Continuity, Curve, CurveEval, Frame2, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidePiece, SidesMap,
     SquareMapError, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, compare_parameters, compare_with_tolerance,
-    same_parameter, total_order_key,
+    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, SolveError, Vec2, Vec3, compare_parameters,
+    compare_with_tolerance, largest_exact, part_bounds, same_parameter, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, FaceId, Facing, LaneId, LaneRef, VertexId, World};
+use pm_topology::{Direction, EdgeId, FaceId, Facing, LaneId, LaneRef, VertexId, World};
 
 use crate::CONVEXITY_SAMPLES;
+
+/// The degrees and spans per direction a lightest net is sought among ([`crate::OperationsWorld::lightest_net`]), from the
+/// one preferred most: a single span at every degree up to 7, beyond which a net sways between its control points, then
+/// quintic spans, which join with four continuous derivatives.
+const LIGHT_SPACES: [(usize, usize); 12] = [
+    (1, 1),
+    (2, 1),
+    (3, 1),
+    (4, 1),
+    (5, 1),
+    (6, 1),
+    (7, 1),
+    (5, 4),
+    (5, 6),
+    (5, 8),
+    (5, 12),
+    (5, 16),
+];
+
+/// Which part of a target Edge a side comes to lie on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetPart {
+    /// All of it: the ends of the side at the ends of the target.
+    Whole,
+    /// The part between the points nearest to the ends of the side.
+    Beside,
+}
+
+/// The Edge a side of a rebuilt Face is brought to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JointTarget {
+    /// The Edge, on no rebuilt Face.
+    pub edge: EdgeId,
+    /// The part of it.
+    pub part: TargetPart,
+}
+
+/// How the rows of a net at an Edge differ from those the Face gives them ([`FreeformJoint`]). Without meaning on a free
+/// Edge.
+///
+/// Invariant: as [`FreeformJoint`]. Established by whoever checks the numbers of the user.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdgeJoint {
+    /// What an open Edge is brought to; none to leave it where it is.
+    pub target: Option<JointTarget>,
+    /// The length of the derivative across, against the one the Face has.
+    pub tension: f64,
+    /// How far the third row slides along the derivative across, in distances of the first two rows.
+    pub fullness: f64,
+    /// The number of rows behind the held ones that follow them.
+    pub blend: usize,
+}
+
+impl EdgeJoint {
+    /// The joint that takes the rows as the Face gives them.
+    pub const NONE: EdgeJoint = EdgeJoint {
+        target: None,
+        tension: FreeformJoint::NONE.tension,
+        fullness: FreeformJoint::NONE.fullness,
+        blend: FreeformJoint::NONE.blend,
+    };
+
+    /// The joint of the fit, over the range `target` of the parameter of the target.
+    fn over(&self, target: Option<[f64; 2]>) -> FreeformJoint {
+        FreeformJoint {
+            target,
+            tension: self.tension,
+            fullness: self.fullness,
+            blend: self.blend,
+        }
+    }
+}
+
+/// The edits of the net of one Face, in the order they apply ([`FreeformEdits`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FreeformFaceEdits {
+    /// The enabled entries, in the order of their list.
+    pub entries: Vec<EditEntry>,
+    /// The layer over them.
+    pub layer: Option<EditLayer>,
+    /// The strokes after the layer.
+    pub strokes: Vec<EditStroke>,
+}
 
 /// What a Freeform rebuilds and how.
 ///
@@ -71,10 +165,47 @@ pub struct FreeformSpec {
     pub space: NetSpace,
     /// The Edge along which the first direction runs; none for the default of the module.
     pub direction: Option<EdgeId>,
-    /// The conditions asked per Edge: an order, or none for free. Edges not listed take the default.
+    /// The Vertices between the four sides, for a Face whose Loop has more or fewer corners; none for the corners the Loop
+    /// has. Only with one Face.
+    pub corners: Option<[VertexId; SQUARE_SIDES]>,
+    /// The conditions asked per Edge: an order, or none for free. Edges not listed take the default, G1 with a target.
     pub conditions: BTreeMap<EdgeId, Option<Continuity>>,
-    /// The enabled edits, in the order of the list; only with one Face.
-    pub edits: Vec<EditEntry>,
+    /// How the rows at an Edge differ from those the Face gives them; [`EdgeJoint::NONE`] for an Edge not listed.
+    pub joints: BTreeMap<EdgeId, EdgeJoint>,
+    /// How far the base nets may leave the Faces to run more evenly, in mm; 0 for the nearest nets.
+    pub softness: f64,
+    /// The edits per Face; a Face not listed has none.
+    pub edits: BTreeMap<FaceId, FreeformFaceEdits>,
+}
+
+impl FreeformSpec {
+    /// The rebuild of `faces` as nets of `space`, nearest to the Faces, with the default conditions, directions and corners
+    /// and without edits.
+    pub fn new(faces: Vec<FaceId>, space: NetSpace) -> FreeformSpec {
+        FreeformSpec {
+            faces,
+            space,
+            direction: None,
+            corners: None,
+            conditions: BTreeMap::new(),
+            joints: BTreeMap::new(),
+            softness: 0.0,
+            edits: BTreeMap::new(),
+        }
+    }
+}
+
+/// Why an Edge is not brought to its target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetReason {
+    /// The Edge has a Face beside it, from which it would come off.
+    Shared,
+    /// The target lies on a rebuilt Face, which is gone when the Edge would come to it.
+    OnRebuilt,
+    /// The target bounds no Face, so nothing continues there.
+    NoFace,
+    /// The points of the target nearest to the ends of the Edge are one: nothing of it lies beside the Edge.
+    NothingBeside,
 }
 
 /// Why a Face has no square map.
@@ -134,20 +265,30 @@ pub enum FreeformError {
         /// Its gap, in mm.
         gap: f64,
     },
-    /// A shared held Edge misses an order of its condition by the kernel's tolerance of continuity.
-    ContinuityMissed {
+    /// An Edge cannot be brought to its target.
+    TargetRefused {
         /// The Edge.
         edge: EdgeId,
-        /// The order missed first.
-        order: Continuity,
-        /// Its largest mismatch: an angle, a difference of curvatures (1/mm) or of rates (1/mm²).
-        measured: f64,
+        /// The target.
+        target: EdgeId,
+        /// Why.
+        reason: TargetReason,
+    },
+    /// The Loop of the Face does not come through the four Vertices picked as its corners.
+    CornersNotOnFace {
+        /// The Face.
+        face: FaceId,
+    },
+    /// The net of a Face is not regular with its layer and its strokes, and is regular with its entries alone.
+    LayerFolds {
+        /// The Face.
+        face: FaceId,
     },
     /// The net of a Face is not regular: the base net, or the sum of the entries up to `entry`.
     Folds {
         /// The Face.
         face: FaceId,
-        /// The first entry whose sum with the ones before folds the net; none where the base net folds.
+        /// The first entry of the Face whose sum with the ones before folds the net; none where the base net folds.
         entry: Option<usize>,
     },
     /// A rebuilt Face cuts another Face of its Body.
@@ -159,7 +300,9 @@ pub enum FreeformError {
     },
     /// The Face is not symmetric to the plane of a mirrored entry in its net.
     NotSymmetric {
-        /// The entry.
+        /// The Face.
+        face: FaceId,
+        /// The entry of the Face, a stroke behind its entries.
         entry: usize,
     },
     /// A least squares, the length of a side or a measure of continuity does not converge.
@@ -170,7 +313,7 @@ pub enum FreeformError {
 }
 
 /// The condition of an Edge of a rebuilt Face.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FreeformEdge {
     /// The Edge.
     pub edge: EdgeId,
@@ -178,6 +321,20 @@ pub struct FreeformEdge {
     pub default: Option<Continuity>,
     /// The condition used (none: free).
     pub used: Option<Continuity>,
+    /// The Edge it is brought to.
+    pub target: Option<EdgeId>,
+    /// How far the Faces are from continuing each other there: at a held Edge between two Faces and at a target.
+    pub joint: Option<JointMismatch>,
+    /// The first order of the condition `joint` misses by the kernel's tolerance of continuity
+    /// ([`JointMismatch::missed`]) with its mismatch, G0 where a target is farther than [`MAX_LOCAL_TOL`].
+    pub missed: Option<(Continuity, f64)>,
+}
+
+impl FreeformEdge {
+    /// Whether the Edge goes with the new Surface instead of staying where it is.
+    fn follows(&self) -> bool {
+        self.used.is_none() || self.target.is_some()
+    }
 }
 
 /// What a Freeform did to one Face.
@@ -195,8 +352,25 @@ pub struct FreeformFace {
     pub surface: Arc<NurbsSurface>,
     /// Its Edges in the order of its sides with their conditions.
     pub edges: Vec<FreeformEdge>,
-    /// Per entry what it moved.
+    /// Per entry of the Face, and then per stroke that moves control points, what it moved.
     pub entries: Vec<EntryReport>,
+    /// The layer and the strokes of the Face as one layer in the space of the net; none where it has neither.
+    pub layer: Option<EditLayer>,
+    /// The degree and spans of the net the Face had; none where it had another Surface.
+    pub own: Option<NetSpace>,
+    /// The largest distance of the new Surface from the Face before.
+    pub deviation: FreeformDeviation,
+}
+
+/// The net with the fewest control points that stays within a tolerance of a Face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightestNet {
+    /// Its space.
+    pub space: NetSpace,
+    /// The Edge its first direction runs along.
+    pub direction: EdgeId,
+    /// Its largest distance from the Face.
+    pub deviation: FreeformDeviation,
 }
 
 /// What a Freeform did.
@@ -225,6 +399,8 @@ struct PlannedLane {
     carried: PCurve,
     /// The Lane.
     lane: LaneId,
+    /// The Lane of the target its Edge is brought to.
+    target: Option<LaneId>,
 }
 
 /// The reason of a sides map that cannot be made.
@@ -280,24 +456,35 @@ fn without_sides(world: &World, face: FaceId) -> FreeformError {
     FreeformError::NoChart { face, reason }
 }
 
-/// Fit along the sides first. A missing or folded sides map leaves the rectangular fit to try.
+/// Fit along the sides first. A missing or folded sides map leaves the rectangular fit to try, unless the corners are
+/// picked.
 fn plan(world: &World, face: FaceId, spec: &FreeformSpec, rebuilt: &BTreeSet<FaceId>) -> Result<Plan, FreeformError> {
     match sides_plan(world, face, spec, rebuilt) {
         Err(FreeformError::NoChart {
             reason: NoChartReason::BoxMap,
             ..
-        }) => box_plan(world, face, spec, rebuilt),
+        }) if spec.corners.is_none() => box_plan(world, face, spec, rebuilt),
         result => result,
     }
 }
 
+/// An Edge of a rebuilt Face as the fit takes it.
+struct Boundary<'a> {
+    condition: FreeformEdge,
+    /// The piece of the net that is held there; none on a free Edge.
+    piece: Option<FreeformPiece<'a>>,
+    /// The Lane of its target.
+    target: Option<LaneId>,
+}
+
 /// Resolve an Edge condition and the Surfaces it must follow. Include all neighbours in the lever.
 fn boundary_piece<'a>(
+    world: &'a World,
     lane: LaneRef<'a>,
     spec: &FreeformSpec,
     rebuilt: &BTreeSet<FaceId>,
     bounds: &mut pm_numerics::Box3,
-) -> Result<(FreeformEdge, Option<FreeformPiece<'a>>), FreeformError> {
+) -> Result<Boundary<'a>, FreeformError> {
     let edge = lane.edge();
     let other = edge.lanes().find(|l| l.id() != lane.id());
     let default = match other {
@@ -305,9 +492,49 @@ fn boundary_piece<'a>(
         Some(_) if edge.joins_smoothly_along(CONVEXITY_SAMPLES) => Some(Continuity::G1),
         Some(_) => Some(Continuity::G0),
     };
-    let used = spec.conditions.get(&edge.id()).copied().unwrap_or(default);
+    let joint = spec.joints.get(&edge.id()).copied().unwrap_or(EdgeJoint::NONE);
+    let asked = spec.conditions.get(&edge.id()).copied();
+    let used = asked.unwrap_or(match joint.target {
+        Some(_) => Some(Continuity::G1),
+        None => default,
+    });
     if other.is_some() && used.is_none() {
         return Err(FreeformError::FreeOnSharedEdge { edge: edge.id() });
+    }
+    let brought = used.and(joint.target);
+    let condition = FreeformEdge {
+        edge: edge.id(),
+        default,
+        used,
+        target: brought.map(|target| target.edge),
+        joint: None,
+        missed: None,
+    };
+    if let (Some(order), Some(target)) = (used, brought) {
+        if other.is_some() {
+            return Err(FreeformError::TargetRefused {
+                edge: edge.id(),
+                target: target.edge,
+                reason: TargetReason::Shared,
+            });
+        }
+        let (beside, range, facing) = target_lane(world, lane, target, rebuilt)?;
+        *bounds = bounds.union(&beside.face().space_box());
+        let piece = FreeformPiece {
+            order: order.order(),
+            curve: beside.edge().curve(),
+            tol: beside.edge().tolerance(),
+            others: vec![OtherSide {
+                facing,
+                ..other_side(beside)
+            }],
+            joint: joint.over(Some(range)),
+        };
+        return Ok(Boundary {
+            condition,
+            piece: Some(piece),
+            target: Some(beside.id()),
+        });
     }
     let others = match (used, other) {
         (None, _) => Vec::new(),
@@ -318,18 +545,87 @@ fn boundary_piece<'a>(
     if let Some(o) = other {
         *bounds = bounds.union(&o.face().space_box());
     }
-    let condition = FreeformEdge {
-        edge: edge.id(),
-        default,
-        used,
-    };
     let piece = used.map(|order| FreeformPiece {
         order: order.order(),
         curve: edge.curve(),
         tol: edge.tolerance(),
         others,
+        joint: joint.over(None),
     });
-    Ok((condition, piece))
+    Ok(Boundary {
+        condition,
+        piece,
+        target: None,
+    })
+}
+
+/// The Lane of `target` whose Face the Face of the open `lane` is to continue, the range of its parameter from the start
+/// to the end of `lane`, and the sign of the normal of its Surface for which both Faces face alike (see the module).
+fn target_lane<'a>(
+    world: &'a World,
+    lane: LaneRef<'a>,
+    target: JointTarget,
+    rebuilt: &BTreeSet<FaceId>,
+) -> Result<(LaneRef<'a>, [f64; 2], f64), FreeformError> {
+    let edge = lane.edge();
+    let beside = world.edge(target.edge);
+    let refused = |reason| FreeformError::TargetRefused {
+        edge: edge.id(),
+        target: target.edge,
+        reason,
+    };
+    if beside.lanes().any(|l| rebuilt.contains(&l.face().id())) {
+        return Err(refused(TargetReason::OnRebuilt));
+    }
+    let curve = beside.curve();
+    let (t0, t1) = (beside.t0(), beside.t1());
+    let nearest = |point: Vec3| curve.project(point, t0, t1).0;
+    let ends = {
+        let (first, last) = (edge.curve().eval(edge.t0()), edge.curve().eval(edge.t1()));
+        match lane.direction() {
+            Direction::Along => [first, last],
+            Direction::Against => [last, first],
+        }
+    };
+    let apart = |[from, to]: [f64; 2]| ends[0].dist(curve.eval(from)) + ends[1].dist(curve.eval(to));
+    let tol = edge.tolerance() + beside.tolerance();
+    let range = match target.part {
+        TargetPart::Whole => match compare_with_tolerance(apart([t0, t1]), apart([t1, t0]), tol) {
+            Comparison::Less | Comparison::Within => [t0, t1],
+            Comparison::Greater => [t1, t0],
+        },
+        TargetPart::Beside => ends.map(nearest),
+    };
+    let rising = match compare_parameters(range[0], range[1]) {
+        Comparison::Less => true,
+        Comparison::Greater => false,
+        Comparison::Within => return Err(refused(TargetReason::NothingBeside)),
+    };
+    // How nearly the Face of a Lane of the target runs on into the Face of `lane`, in the middle of the Edge.
+    let middle = (edge.t0() + edge.t1()) / 2.0;
+    let into = lane.inward(middle).normalized();
+    let at = nearest(edge.curve().eval(middle));
+    let runs_on = |l: LaneRef<'_>| match (into, l.inward(at).normalized()) {
+        (Some(a), Some(b)) => -a.dot(b),
+        _ => 0.0,
+    };
+    let chosen = beside
+        .lanes()
+        .reduce(
+            |best, next| match compare_with_tolerance(runs_on(next), runs_on(best), ANGULAR_RESOLUTION) {
+                Comparison::Greater => next,
+                Comparison::Less => best,
+                Comparison::Within => match next.face().id() < best.face().id() {
+                    true => next,
+                    false => best,
+                },
+            },
+        )
+        .ok_or(refused(TargetReason::NoFace))?;
+    // The rebuilt Face lies left of its side; the other Face continues it where the two sides run in opposite senses.
+    let same_sense = rising == (chosen.direction() == Direction::Along);
+    let sign = if same_sense { -1.0 } else { 1.0 };
+    Ok((chosen, range, sign * chosen.face().facing().normal_sign()))
 }
 
 /// Fit using the four chains of Lanes as the sides of the square.
@@ -340,10 +636,21 @@ fn sides_plan(
     rebuilt: &BTreeSet<FaceId>,
 ) -> Result<Plan, FreeformError> {
     let f = world.face(face);
-    let (sides, side_lanes) = (f.sides(), f.side_lanes());
+    let side_lanes = match spec.corners {
+        Some(corners) => f.side_lanes_at(corners),
+        None => f.side_lanes(),
+    };
     if side_lanes.len() != SQUARE_SIDES {
-        return Err(without_sides(world, face));
+        return Err(match spec.corners {
+            Some(_) => FreeformError::CornersNotOnFace { face },
+            None => without_sides(world, face),
+        });
     }
+    let piece_of = |&lane: &LaneId| world.lane(lane).side_piece();
+    let sides: Vec<Vec<SidePiece>> = side_lanes
+        .iter()
+        .map(|side| side.iter().map(piece_of).collect())
+        .collect();
     let rotation = match spec.direction {
         Some(edge) => (0..SQUARE_SIDES)
             .find(|&k| side_lanes[k].iter().any(|&lane| world.lane(lane).edge().id() == edge))
@@ -361,13 +668,14 @@ fn sides_plan(
     for (side, side_pieces) in pieces.iter_mut().enumerate() {
         for (piece, &id) in side_lanes[turned(side)].iter().enumerate() {
             let lane = world.lane(id);
-            let (condition, data) = boundary_piece(lane, spec, rebuilt, &mut bounds)?;
-            edges.push(condition);
-            side_pieces.push(data);
+            let boundary = boundary_piece(world, lane, spec, rebuilt, &mut bounds)?;
+            edges.push(boundary.condition);
+            side_pieces.push(boundary.piece);
             lanes.push(PlannedLane {
                 axis: side % 2,
                 carried: map.carried(side, piece),
                 lane: id,
+                target: boundary.target,
             });
         }
     }
@@ -377,10 +685,11 @@ fn sides_plan(
         space: spec.space,
         pieces,
         lever: bounds.diagonal(),
+        softness: spec.softness,
     };
     let edge_of = |side: usize, piece: usize| world.lane(side_lanes[turned(side)][piece]).edge().id();
     let base = freeform_base(&input).map_err(|error| fit_error(face, error, edge_of))?;
-    finish_plan(face, spec, edges, lanes, base)
+    finish_plan(world, face, spec, edges, lanes, base, &|s, t| map.point(s, t))
 }
 
 /// A held Lane on the side of a rectangle. Its interval increases along that side, and its reach
@@ -426,14 +735,15 @@ fn box_plan(
     let mut bounds = Box2::empty();
     let mut edges = Vec::new();
     let mut global = f.space_box();
-    let mut held = Vec::new();
+    let (mut held, mut targets) = (Vec::new(), Vec::new());
     for (i, &l) in rim.iter().enumerate() {
         let e = l.edge();
-        let (condition, piece) = boundary_piece(l, spec, rebuilt, &mut global)?;
-        if let Some(piece) = piece {
+        let boundary = boundary_piece(world, l, spec, rebuilt, &mut global)?;
+        if let Some(piece) = boundary.piece {
             held.push((i, piece));
         }
-        edges.push(condition);
+        edges.push(boundary.condition);
+        targets.push(boundary.target);
         let (curve, scale, shift) = l.pcurve().affine_image(local, Vec2::ZERO).ok_or_else(no_map)?;
         bounds = bounds.union(&curve.bounding_box(scale * e.t0() + shift, scale * e.t1() + shift));
     }
@@ -447,7 +757,7 @@ fn box_plan(
     }
     let unit = |p: Vec2| Vec2::new(p.x / size.x, p.y / size.y);
     let mut lanes = Vec::new();
-    for l in rim {
+    for (l, target) in rim.into_iter().zip(targets) {
         let (carried, scale, shift) = l
             .pcurve()
             .affine_image(local.map(unit), -unit(bounds.min))
@@ -459,11 +769,14 @@ fn box_plan(
             lane: l.id(),
             axis: 0,
             carried,
+            target,
         });
     }
-    let base = if held.is_empty() {
-        FreeformBase::in_box(f.surface(), frame, bounds, spec.space)
-            .map_err(|error| fit_error(face, error, |_, _| unreachable!("no held pieces on a free net")))?
+    if held.is_empty() {
+        let base = FreeformBase::in_box(f.surface(), frame, bounds, spec.space, spec.softness)
+            .map_err(|error| fit_error(face, error, |_, _| unreachable!("no held pieces on a free net")))?;
+        let on_surface = |s: f64, t: f64| frame.global(bounds.min + Vec2::new(size.x * s, size.y * t));
+        finish_plan(world, face, spec, edges, lanes, base, &on_surface)
     } else {
         let [a, b, d, c] = bounds.corners().map(|p| frame.global(p));
         let corners = [a, b, c, d];
@@ -559,14 +872,15 @@ fn box_plan(
             space: spec.space,
             pieces,
             lever: global.diagonal(),
+            softness: spec.softness,
         };
         let edge_of = |side: usize, piece: usize| {
             let index = positions[side][piece].expect("only an Edge with a condition can miss a target");
             edges[index].edge
         };
-        freeform_base(&input).map_err(|error| fit_error(face, error, edge_of))?
-    };
-    finish_plan(face, spec, edges, lanes, base)
+        let base = freeform_base(&input).map_err(|error| fit_error(face, error, edge_of))?;
+        finish_plan(world, face, spec, edges, lanes, base, &|s, t| map.point(s, t))
+    }
 }
 
 /// Attribute fit errors to the Face or the Edge whose constraint could not be met.
@@ -585,40 +899,59 @@ fn fit_error(face: FaceId, error: FreeformFitError, edge_of: impl Fn(usize, usiz
     }
 }
 
-/// Apply control net edits after fitting and collect the resulting Face and its boundary.
+/// Apply control net edits after fitting and collect the resulting Face and its boundary. `on_surface` gives the
+/// parameters of the Face before that a place of the square stands for.
 fn finish_plan(
+    world: &World,
     face: FaceId,
     spec: &FreeformSpec,
     edges: Vec<FreeformEdge>,
     lanes: Vec<PlannedLane>,
     base: FreeformBase,
+    on_surface: &dyn Fn(f64, f64) -> Vec2,
 ) -> Result<Plan, FreeformError> {
-    let (surface, entries) = match spec.edits.is_empty() {
-        true => (base.surface.clone(), Vec::new()),
-        false => {
-            let edited = freeform_edited(&base.surface, &base.bound, &spec.edits).map_err(|error| match error {
+    let edited = match spec.edits.get(&face) {
+        None => None,
+        Some(edits) => {
+            let edits = FreeformEdits {
+                entries: &edits.entries,
+                layer: edits.layer.as_ref(),
+                strokes: &edits.strokes,
+            };
+            let edited = freeform_edited(&base.surface, spec.space, &base.bound, &edits);
+            Some(edited.map_err(|error| match error {
                 FreeformEditError::Space { error, .. } => {
-                    panic!("the feature checks the spaces of the entries, refused: {error:?}")
+                    panic!("the feature checks the spaces of the edits, refused: {error:?}")
                 }
-                FreeformEditError::NotSymmetric { entry } => FreeformError::NotSymmetric { entry },
-                FreeformEditError::Folds { entry } => FreeformError::Folds {
-                    face,
-                    entry: Some(entry),
+                FreeformEditError::NotSymmetric { entry } => FreeformError::NotSymmetric { face, entry },
+                FreeformEditError::Folds { edit } => match edit {
+                    FoldingEdit::Entry(entry) => FreeformError::Folds {
+                        face,
+                        entry: Some(entry),
+                    },
+                    FoldingEdit::Layer => FreeformError::LayerFolds { face },
                 },
-                FreeformEditError::Singular { .. } => FreeformError::NotConverged { face },
-            })?;
-            (edited.surface, edited.entries)
+                FreeformEditError::Singular => FreeformError::NotConverged { face },
+            })?)
         }
     };
+    let (surface, entries, layer) = match edited {
+        Some(edited) => (edited.surface, edited.entries, edited.layer),
+        None => (base.surface.clone(), Vec::new(), None),
+    };
     let segments = [0, 1].map(|along| freeform_places(spec.space.degree[along], spec.space.spans[along]).len() - 1);
+    let before = world.face(face).surface();
     let report = FreeformFace {
         face,
         direction: edges[0].edge,
         base: Arc::new(base.surface),
         bound: base.bound,
+        deviation: FreeformDeviation::of(&surface, before, on_surface),
         surface: Arc::new(surface),
         edges,
         entries,
+        layer,
+        own: NetSpace::of(before),
     };
     Ok(Plan {
         report,
@@ -627,7 +960,8 @@ fn finish_plan(
     })
 }
 
-/// The Face of a plan given its new Surface, its Lanes their curves on it and its free Edges the curves of those.
+/// The Face of a plan given its new Surface, its Lanes their curves on it and the Edges that follow it the curves of
+/// those.
 fn apply(world: &mut World, plan: &Plan) {
     let surface = Surface::Nurbs(Arc::clone(&plan.report.surface));
     let face = plan.report.face;
@@ -636,7 +970,7 @@ fn apply(world: &mut World, plan: &Plan) {
     for (planned, condition) in plan.lanes.iter().zip(&plan.report.edges) {
         let carried = planned.carried.clone();
         world.lane_mut(planned.lane).set_pcurve(carried.clone());
-        if condition.used.is_none() {
+        if condition.follows() {
             let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), carried)));
             let mut edge = world.edge_mut(condition.edge);
             edge.set_curve(curve);
@@ -645,46 +979,59 @@ fn apply(world: &mut World, plan: &Plan) {
     }
 }
 
-/// The tolerances of the held Edges from their gaps, their smooth flags by the tangency rule, and the acceptance of
-/// their continuity (see the module).
-fn accept_edges(world: &mut World, plans: &[Plan]) -> Result<(), FreeformError> {
-    let mut seen = BTreeSet::new();
+/// The tolerances of the held Edges from their gaps, their smooth flags by the tangency rule, and how far the Faces
+/// there and at the targets are from continuing each other (see the module), into the reports of `plans`.
+fn accept_edges(world: &mut World, plans: &mut [Plan]) -> Result<(), FreeformError> {
+    let mut joints: BTreeMap<EdgeId, Option<JointMismatch>> = BTreeMap::new();
     for plan in plans {
-        for (planned, condition) in plan.lanes.iter().zip(&plan.report.edges) {
+        let face = plan.report.face;
+        for (planned, condition) in plan.lanes.iter().zip(&mut plan.report.edges) {
             let (Some(order), edge) = (condition.used, condition.edge) else {
                 continue;
             };
-            if !seen.insert(edge) {
-                continue;
-            }
-            let gap = world.edge(edge).deviation();
-            match compare_with_tolerance(gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
-                Comparison::Less => world.edge_mut(edge).set_tol(gap),
-                Comparison::Within | Comparison::Greater => return Err(FreeformError::EdgeOff { edge, gap }),
-            }
-            if world.edge(edge).lanes().count() < 2 {
-                continue;
-            }
-            world.edge_mut(edge).set_smooth(false);
-            let smooth = world.edge(edge).joins_smoothly_along(CONVEXITY_SAMPLES);
-            world.edge_mut(edge).set_smooth(smooth);
             let segments = plan.segments[planned.axis];
-            match world.edge(edge).missed_continuity(order, segments) {
-                Ok(None) => {}
-                Ok(Some((order, measured))) => return Err(FreeformError::ContinuityMissed { edge, order, measured }),
-                Err(_) => return Err(FreeformError::NotConverged { face: plan.report.face }),
+            if let Some(target) = planned.target {
+                let joint = world.lane(planned.lane).joint_mismatch_to(world.lane(target), segments);
+                condition.missed = match compare_with_tolerance(joint.gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
+                    Comparison::Less | Comparison::Within => joint.missed(order, world.edge(edge).tolerance()),
+                    Comparison::Greater => Some((Continuity::G0, joint.gap)),
+                };
+                condition.joint = Some(joint);
+                continue;
             }
+            let joint = match joints.get(&edge) {
+                Some(joint) => *joint,
+                None => {
+                    let gap = world.edge(edge).deviation();
+                    match compare_with_tolerance(gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
+                        Comparison::Less => world.edge_mut(edge).set_tol(gap),
+                        Comparison::Within | Comparison::Greater => return Err(FreeformError::EdgeOff { edge, gap }),
+                    }
+                    let shared = world.edge(edge).lanes().count() > 1;
+                    if shared {
+                        world.edge_mut(edge).set_smooth(false);
+                        let smooth = world.edge(edge).joins_smoothly_along(CONVEXITY_SAMPLES);
+                        world.edge_mut(edge).set_smooth(smooth);
+                    }
+                    let joint = world.edge(edge).joint_mismatch(segments);
+                    let joint = joint.map_err(|_: SolveError| FreeformError::NotConverged { face })?;
+                    joints.insert(edge, joint);
+                    joint
+                }
+            };
+            condition.missed = joint.and_then(|joint| joint.missed(order, world.edge(edge).tolerance()));
+            condition.joint = joint;
         }
     }
     Ok(())
 }
 
-/// Moves the Vertices of the rebuilt Faces where only free Edges meet onto the new Surfaces, and raises the tolerance
+/// Moves the Vertices of the rebuilt Faces where only Edges meet that follow them onto the new Surfaces, and raises the tolerance
 /// of the others to cover the ends of their Edges and Lanes.
 fn settle_vertices(world: &mut World, plans: &[Plan]) -> Result<(), FreeformError> {
     let free: BTreeSet<EdgeId> = plans
         .iter()
-        .flat_map(|plan| plan.report.edges.iter().filter(|e| e.used.is_none()).map(|e| e.edge))
+        .flat_map(|plan| plan.report.edges.iter().filter(|e| e.follows()).map(|e| e.edge))
         .collect();
     let mut moved: BTreeMap<VertexId, Vec3> = BTreeMap::new();
     let mut held: BTreeSet<VertexId> = BTreeSet::new();
@@ -732,10 +1079,14 @@ pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<Freefor
         "a Freeform rebuilds distinct Faces, at least one"
     );
     assert!(
-        spec.edits.is_empty() || spec.faces.len() == 1,
-        "edits name the control points of the net of one Face"
+        spec.corners.is_none() || spec.faces.len() == 1,
+        "corners are those of one Face"
     );
-    let plans = spec
+    assert!(
+        spec.edits.keys().all(|face| rebuilt.contains(face)),
+        "edits are those of a rebuilt Face"
+    );
+    let mut plans = spec
         .faces
         .iter()
         .map(|&face| plan(world, face, spec, &rebuilt))
@@ -744,16 +1095,12 @@ pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<Freefor
         .iter()
         .flat_map(|plan| plan.report.edges.iter().map(|e| e.edge))
         .collect();
-    let unused = spec
-        .conditions
-        .keys()
-        .filter(|edge| !on_faces.contains(edge))
-        .copied()
-        .collect();
+    let asked: BTreeSet<EdgeId> = spec.conditions.keys().chain(spec.joints.keys()).copied().collect();
+    let unused = asked.difference(&on_faces).copied().collect();
     for plan in &plans {
         apply(world, plan);
     }
-    accept_edges(world, &plans)?;
+    accept_edges(world, &mut plans)?;
     settle_vertices(world, &plans)?;
     let bodies: BTreeSet<_> = spec.faces.iter().map(|&face| world.face(face).body().id()).collect();
     for body in bodies {
@@ -765,4 +1112,100 @@ pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<Freefor
         faces: plans.into_iter().map(|plan| plan.report).collect(),
         unused,
     })
+}
+
+/// See [`crate::OperationsWorld::lightest_net`].
+pub(crate) fn lightest_net(
+    world: &World,
+    face: FaceId,
+    spec: &FreeformSpec,
+    tolerance: f64,
+) -> Result<Option<LightestNet>, FreeformError> {
+    let rebuilt: BTreeSet<FaceId> = spec.faces.iter().copied().collect();
+    assert!(rebuilt.contains(&face), "a lightest net is that of a rebuilt Face");
+    let last = LIGHT_SPACES.len() - 1;
+    let space = |u: usize, v: usize| NetSpace {
+        degree: [LIGHT_SPACES[u].0, LIGHT_SPACES[v].0],
+        spans: [LIGHT_SPACES[u].1, LIGHT_SPACES[v].1],
+    };
+    let mut plain = FreeformSpec {
+        faces: vec![face],
+        space: space(last, last),
+        joints: BTreeMap::new(),
+        softness: 0.0,
+        edits: BTreeMap::new(),
+        ..spec.clone()
+    };
+    let finest = plan(world, face, &plain, &rebuilt)?;
+    // The direction the finest net takes by default is the one every other net is measured in.
+    plain.direction = Some(finest.report.direction);
+    let within = |plan: &Plan| {
+        let distances = [plan.report.deviation.distance, largest_gap(world, plan)];
+        distances
+            .into_iter()
+            .all(|distance| compare_with_tolerance(distance, tolerance, LINEAR_RESOLUTION) != Comparison::Greater)
+    };
+    let fits = |u: usize, v: usize| -> Result<Option<LightestNet>, FreeformError> {
+        let tried = FreeformSpec {
+            space: space(u, v),
+            ..plain.clone()
+        };
+        match plan(world, face, &tried, &rebuilt) {
+            Ok(plan) => Ok(within(&plan).then(|| LightestNet {
+                space: tried.space,
+                direction: plan.report.direction,
+                deviation: plan.report.deviation,
+            })),
+            // A net too light for its held rows folds or has no unique fit: not light enough to fail, but no net.
+            Err(FreeformError::Folds { .. } | FreeformError::NotConverged { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    };
+    if !within(&finest) {
+        return Ok(None);
+    }
+    // The least space of each direction beside the finest of the other bounds the pairs from below.
+    let mut least = [last; 2];
+    for (direction, least) in least.iter_mut().enumerate() {
+        for k in 0..last {
+            let pair = if direction == 0 { (k, last) } else { (last, k) };
+            if fits(pair.0, pair.1)?.is_some() {
+                *least = k;
+                break;
+            }
+        }
+    }
+    let mut pairs: Vec<(usize, usize)> = (least[0]..=last)
+        .flat_map(|u| (least[1]..=last).map(move |v| (u, v)))
+        .collect();
+    let points = |&(u, v): &(usize, usize)| {
+        let [nu, nv] = space(u, v).counts();
+        nu * nv
+    };
+    pairs.sort_by_key(|pair| (points(pair), pair.0.max(pair.1), pair.0));
+    for (u, v) in pairs {
+        if let Some(found) = fits(u, v)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// The largest distance of a held Edge that stays where it is from its trim on the net of `plan`, at the places the
+/// Edges are measured at.
+fn largest_gap(world: &World, plan: &Plan) -> f64 {
+    let net = &plan.report.surface;
+    let staying = plan
+        .lanes
+        .iter()
+        .zip(&plan.report.edges)
+        .filter(|(_, edge)| !edge.follows());
+    let gaps = staying.flat_map(|(planned, condition)| {
+        let edge = world.edge(condition.edge);
+        part_bounds(edge.t0(), edge.t1(), plan.segments[planned.axis]).map(move |t| {
+            let st = planned.carried.eval(t);
+            edge.curve().eval(t).dist(net.eval(st.x, st.y))
+        })
+    });
+    largest_exact(gaps, 0.0, "gaps of the Edges of one Face, the largest decides")
 }

@@ -1,26 +1,37 @@
 //! The Freeform feature, also Rebuild Face: chosen Faces rebuilt as B-spline nets of a chosen degree and number of
 //! spans over their square maps, nearest to the Faces while every held Edge keeps its continuity, and the control
-//! points of the net of one Face moved by entries ([`OperationsWorld::freeform`]). No object is created: every Face,
-//! Edge and Vertex keeps its name. The same feature without entries is what the command Rebuild Face makes.
+//! points of their nets moved ([`OperationsWorld::freeform`]). No object is created: every Face, Edge and Vertex keeps
+//! its name. The same feature without edits is what the command Rebuild Face makes.
+//!
+//! What moves the control points of a Face comes in three lists that apply one after the other. The entries are moves
+//! with numbers of their own, which variables can drive. The layer is one displacement per control point, the sum of
+//! everything shaped by hand. The strokes are moves not yet summed: the report gives the layer and the strokes of a Face
+//! as one layer in the space of the net, with which whoever edits replaces both.
 //!
 //! An entry names control points by their indices in the net it was made on, its space: while the net keeps that
 //! space, it moves the same control points whatever happens to the Face upstream; in another space it is expressed in
-//! the current one (exactly where that contains it, by least squares otherwise, with a warning).
+//! the current one (exactly where that contains it, by least squares otherwise, with a warning). So does a layer,
+//! whose displacements lie in the axes of the Surface at its control points and turn with it.
 //!
 //! **Cost:** the operation dominates: per Face the base fit and the gaps and continuity of its held Edges. The report
 //! the feature puts into its state adds the first derivatives of the base net at every control point, and the state
 //! holds it (two nets and three directions per control point) as long as the part holds the state.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use pm_expression::NumberKind;
-use pm_geometric_algorithms::{EditEntry, EditFrame, Mirror, NetSpace, freeform_frames};
+use pm_geometric_algorithms::{
+    EditEntry, EditFrame, EditLayer, EditStroke, Evening, Mirror, NetSpace, freeform_frames,
+};
 use pm_geometry::{Continuity, MAX_NURBS_DEGREE};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::prelude::*;
-use pm_operations::{FreeformError, FreeformReport, FreeformSpec};
-use pm_topology::EdgeId;
+use pm_operations::{
+    EdgeJoint, FreeformError, FreeformFaceEdits, FreeformReport, FreeformSpec, JointTarget, LightestNet, TargetPart,
+};
+use pm_topology::{EdgeId, FaceId, VertexId};
 
 use crate::error::{FeatureError, FeatureWarning, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
@@ -33,6 +44,9 @@ use crate::regeneration::Regeneration;
 /// The most spans of a net per direction: a net of up to 61 × 61 control points at the highest degree, the size whose
 /// base fit stays within a second and at which a user still picks control points by hand.
 pub const FREEFORM_MAX_SPANS: usize = 50;
+
+/// The number of corners of a net, and of the Vertices picked as such.
+pub const FREEFORM_CORNERS: usize = 4;
 
 /// The degree of a new net per direction, as the earlier application offered it.
 pub const FREEFORM_DEFAULT_DEGREE: usize = 5;
@@ -58,7 +72,7 @@ holds_references!(FreeformFrame:
     FreeformFrame::Plane(plane) => [plane],
 );
 
-/// An entry of a Freeform: control points of a net picked and moved together, with a falloff around them.
+/// A move of a Freeform: control points of the net of a Face picked and moved together, with a falloff around them.
 ///
 /// Invariant: none beyond its fields; the space, the points and the radius are checked when the feature regenerates,
 /// so that a value out of range is a failure the user can repair.
@@ -67,6 +81,8 @@ holds_references!(FreeformFrame:
 /// About 120 bytes and 16 per point.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FreeformEntry {
+    /// The Face whose net it moves, as its index among the references to the Faces, which gives one Face then.
+    pub face: usize,
     /// The space of the net the entry was made on.
     pub space: NetSpace,
     /// The picked control points (i, j) of that net, i along the first direction.
@@ -85,34 +101,167 @@ pub struct FreeformEntry {
 
 holds_references!(FreeformEntry { frame, symmetric });
 
+/// The displacements of all control points of the net of a Face.
+///
+/// Invariant: none beyond its fields; that there is one displacement per control point is checked when the feature
+/// regenerates.
+///
+/// # Cost
+/// 24 bytes per control point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FreeformLayer {
+    /// The Face, as [`FreeformEntry::face`].
+    pub face: usize,
+    /// The displacements.
+    pub layer: EditLayer,
+}
+
+/// A change of the net of a Face not yet summed into its layer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FreeformStroke {
+    /// Control points moved.
+    Move(FreeformEntry),
+    /// Control points brought to where the net runs evenly between the others.
+    Even {
+        /// The Face, as [`FreeformEntry::face`].
+        face: usize,
+        /// The space of the net it was made on, which has to be the one of the feature.
+        space: NetSpace,
+        /// The control points (i, j).
+        points: Vec<[usize; 2]>,
+        /// Which part of the way they go.
+        part: Evening,
+        /// The share of the way, from 0 to 1.
+        share: f64,
+    },
+}
+
+holds_references!(FreeformStroke:
+    FreeformStroke::Move(entry) => [entry],
+    FreeformStroke::Even { .. } => [],
+);
+
+impl FreeformStroke {
+    /// The Face it changes, as [`FreeformEntry::face`].
+    fn face(&self) -> usize {
+        match self {
+            FreeformStroke::Move(entry) => entry.face,
+            FreeformStroke::Even { face, .. } => *face,
+        }
+    }
+}
+
+/// The Edge the Edges of a condition are brought to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FreeformTarget {
+    /// The Edge.
+    pub edge: Reference,
+    /// Which part of it.
+    pub part: TargetPart,
+}
+
+holds_references!(FreeformTarget { edge });
+
 /// The condition asked for the Edges a reference resolves to.
 ///
-/// Invariant: none beyond its fields.
+/// Invariant: none beyond its fields; the numbers are checked when the feature regenerates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FreeformCondition {
     /// The Edges.
     pub edge: Reference,
-    /// The order of continuity they keep to what lies beside them; none for free (open Edges only).
+    /// The order of continuity they keep to what lies beside them, or to their target; none for free (open Edges only).
     pub condition: Option<Continuity>,
+    /// What they are brought to; none to leave them where they are.
+    pub target: Option<FreeformTarget>,
+    /// The length of the derivative across, against the one the Face has: above 0, 1 to leave it.
+    pub tension: f64,
+    /// How far the third row slides along the derivative across, in distances of the first two rows; 0 to leave it.
+    pub fullness: f64,
+    /// The number of rows behind the held ones that follow them.
+    pub blend: usize,
 }
 
-holds_references!(FreeformCondition { edge });
+holds_references!(FreeformCondition { edge, target });
+
+impl FreeformCondition {
+    /// The condition `condition` for `edge`, its rows as the Face gives them.
+    pub fn new(edge: Reference, condition: Option<Continuity>) -> FreeformCondition {
+        FreeformCondition {
+            edge,
+            condition,
+            target: None,
+            tension: EdgeJoint::NONE.tension,
+            fullness: EdgeJoint::NONE.fullness,
+            blend: EdgeJoint::NONE.blend,
+        }
+    }
+}
+
+/// What a Freeform rebuilds and how: everything the user sets.
+///
+/// Invariant: none beyond its fields; the numbers and indices are checked when the feature regenerates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FreeformParameters {
+    /// References to the Faces rebuilt, each on its own; each resolved with [`Need::Many`].
+    pub faces: Vec<Reference>,
+    /// The degree and the spans of the nets per direction.
+    pub space: NetSpace,
+    /// The Edge along which the first direction runs, resolved with [`Need::One`]; none for the side along which the
+    /// parameter u of the Surface changes most.
+    pub direction: Option<Reference>,
+    /// The four Vertices between the sides of the net, in any order, each resolved with [`Need::One`]; empty for the
+    /// corners the Loop has. Only with one Face.
+    pub corners: Vec<Reference>,
+    /// How far the base nets may leave the Faces to run more evenly, in mm; 0 for the nearest nets.
+    pub softness: f64,
+    /// The conditions asked, each resolved with [`Need::Many`]; the Edges not named keep their defaults (free where open,
+    /// G1 where smooth, G0 otherwise).
+    pub edges: Vec<FreeformCondition>,
+    /// The entries, in the order they apply.
+    pub edits: Vec<FreeformEntry>,
+    /// The layers, at most one per Face, after the entries.
+    pub layers: Vec<FreeformLayer>,
+    /// The strokes, in the order they apply, after the layers.
+    pub strokes: Vec<FreeformStroke>,
+}
+
+holds_references!(FreeformParameters {
+    faces,
+    direction,
+    corners,
+    edges,
+    edits,
+    strokes
+});
+
+impl FreeformParameters {
+    /// The rebuild of `faces` as nets of `space`, nearest to the Faces and without edits.
+    pub fn new(faces: Vec<Reference>, space: NetSpace) -> FreeformParameters {
+        FreeformParameters {
+            faces,
+            space,
+            direction: None,
+            corners: Vec::new(),
+            softness: 0.0,
+            edges: Vec::new(),
+            edits: Vec::new(),
+            layers: Vec::new(),
+            strokes: Vec::new(),
+        }
+    }
+}
 
 /// Faces rebuilt as nets, their control points moved (see the module).
 ///
-/// Invariant: at least one reference to a Face. Established by [`FreeformFeature::new`]. The space, the entries and
-/// that entries need one Face are checked when it regenerates.
+/// Invariant: at least one reference to a Face. Established by [`FreeformFeature::new`]. The rest of the parameters is
+/// checked when it regenerates.
 ///
 /// # Cost
-/// The header, the space and the lists: about 120 bytes plus 8 per Face, 16 per condition and the entries.
+/// The header, the space and the lists: about 200 bytes plus 8 per Face, 48 per condition, the entries and the layers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FreeformFeature {
     header: FeatureHeader,
-    faces: Vec<Reference>,
-    space: NetSpace,
-    direction: Option<Reference>,
-    edges: Vec<FreeformCondition>,
-    edits: Vec<FreeformEntry>,
+    parameters: FreeformParameters,
 }
 
 /// What a regenerated Freeform reports for its page and its view: the report of the operation and, per Face, the
@@ -127,8 +276,9 @@ pub struct FreeformFeatureReport {
     /// Per Face, row by row, the unit derivative of its base net along s, the outward normal × it and the outward
     /// normal.
     pub frames: Vec<Vec<[Vec3; 3]>>,
-    /// Per entry of the feature its index among the entries the operation got; none for a disabled entry.
-    pub entries: Vec<Option<usize>>,
+    /// Per entry of the feature the Face it moves, as its index in `report`, and its index among the entries of that Face;
+    /// none for a disabled entry.
+    pub entries: Vec<Option<(usize, usize)>>,
     /// Per entry of the feature the axes of its frame where they are the same at every control point: x, y and z of
     /// the world, or the x axis, the y axis and the normal of its plane; none for the frame of the surface, which
     /// `frames` gives per control point, and for a disabled entry.
@@ -138,8 +288,8 @@ pub struct FreeformFeatureReport {
 /// The parameters of a Freeform checked and its references resolved: the input of the operation.
 struct Resolved {
     spec: FreeformSpec,
-    /// Per entry of the operation the index of the entry of the feature.
-    entries: Vec<usize>,
+    /// Per Face with edits the index of the entry of the feature for every entry the operation gets.
+    entries: BTreeMap<FaceId, Vec<usize>>,
 }
 
 /// Checks the space of a net or of an entry: degrees from 1 to [`MAX_NURBS_DEGREE`], spans from 1 to
@@ -159,10 +309,23 @@ fn check_space(space: NetSpace) -> Result<(), ParameterError> {
     Ok(())
 }
 
+/// Checks a number of the user: finite, and where `least` is given not less than it.
+fn in_range(value: f64, least: Option<f64>) -> bool {
+    let reaches = |least| compare_exact(value, least, "a number as given, checked against its range") != Ordering::Less;
+    value.is_finite() && least.is_none_or(reaches)
+}
+
+/// The first point of `points` outside a net of `space`.
+fn outside(space: NetSpace, points: &[[usize; 2]]) -> Option<[usize; 2]> {
+    let counts = space.counts();
+    points.iter().find(|p| p[0] >= counts[0] || p[1] >= counts[1]).copied()
+}
+
 feature_accessors!(
-    /// The references, in the order of the fields: the Faces, the direction (where there is one), the Edges of the
-    /// conditions, then per entry the plane of its frame and the plane of its mirror (where they are references).
-    FreeformFeature { faces, direction, edges, edits }
+    /// The references, in the order of the fields: the Faces, the direction (where there is one), the corners, per
+    /// condition its Edges and its target (where there is one), then per entry and per stroke that moves control points
+    /// the plane of its frame and the plane of its mirror (where they are references).
+    FreeformFeature { parameters }
 );
 
 impl FreeformFeature {
@@ -170,15 +333,6 @@ impl FreeformFeature {
     pub const PLANE_KINDS: [EntityKind; 2] = PlaneChoice::KINDS;
 
     /// The feature named `name` (e.g. Freeform 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
-    ///
-    /// # Parameters
-    /// - `faces`: references to the Faces rebuilt, each on its own.
-    /// - `space`: the degree and the spans of the nets per direction.
-    /// - `direction`: the Edge along which the first direction runs; none for the side along which the parameter u
-    ///   of the Surface changes most.
-    /// - `edges`: the conditions asked; the Edges not named keep their defaults (free where open, G1 where smooth,
-    ///   G0 otherwise).
-    /// - `edits`: the entries; only with one Face.
     ///
     /// # Returns
     /// The feature; nothing is resolved or checked before it regenerates.
@@ -188,65 +342,47 @@ impl FreeformFeature {
     ///
     /// # Examples
     /// ```
-    /// use pm_features::{FREEFORM_DEFAULT_DEGREE, FreeformFeature};
+    /// use pm_features::{FREEFORM_DEFAULT_DEGREE, FreeformFeature, FreeformParameters};
     /// use pm_geometric_algorithms::NetSpace;
     /// use pm_naming::{EntityKind, Name, Reference, Token};
     ///
     /// let name = Name::numbered(None, Token::Freeform, 1);
     /// let face = Reference::restore(EntityKind::Face, Name::numbered(None, Token::Face, 1));
     /// let space = NetSpace { degree: [FREEFORM_DEFAULT_DEGREE; 2], spans: [1, 1] };
-    /// let rebuild = FreeformFeature::new(name.clone(), vec![face.clone()], space, None, Vec::new(), Vec::new());
+    /// let rebuild = FreeformFeature::new(name.clone(), FreeformParameters::new(vec![face.clone()], space));
     /// assert_eq!(rebuild.header().name(), &name);
-    /// assert_eq!((rebuild.faces(), rebuild.space()), (&[face][..], space));
+    /// assert_eq!((&rebuild.parameters().faces, rebuild.parameters().space), (&vec![face], space));
     /// ```
-    pub fn new(
-        name: Name,
-        faces: Vec<Reference>,
-        space: NetSpace,
-        direction: Option<Reference>,
-        edges: Vec<FreeformCondition>,
-        edits: Vec<FreeformEntry>,
-    ) -> FreeformFeature {
-        assert!(!faces.is_empty(), "a Freeform rebuilds at least one face");
+    pub fn new(name: Name, parameters: FreeformParameters) -> FreeformFeature {
+        assert!(!parameters.faces.is_empty(), "a Freeform rebuilds at least one face");
         FreeformFeature {
             header: FeatureHeader::new(name),
-            faces,
-            space,
-            direction,
-            edges,
-            edits,
+            parameters,
         }
     }
 
-    /// The references to the Faces, each resolved with [`Need::Many`].
-    pub fn faces(&self) -> &[Reference] {
-        &self.faces
+    /// What the user set.
+    pub fn parameters(&self) -> &FreeformParameters {
+        &self.parameters
     }
 
-    /// The space of the nets.
-    pub fn space(&self) -> NetSpace {
-        self.space
-    }
-
-    /// The reference to the Edge the first direction runs along, resolved with [`Need::One`]; none for the default.
-    pub fn direction(&self) -> Option<&Reference> {
-        self.direction.as_ref()
-    }
-
-    /// The conditions asked, each resolved with [`Need::Many`] to Edges.
-    pub fn edges(&self) -> &[FreeformCondition] {
-        &self.edges
-    }
-
-    /// The entries, in the order they apply.
-    pub fn edits(&self) -> &[FreeformEntry] {
-        &self.edits
-    }
-
-    /// The numbers of the feature, to read or write: per entry the three coordinates of its offset and its falloff.
+    /// The numbers of the feature, to read or write: the softness, per condition its tension and its fullness, per entry
+    /// the three coordinates of its offset and its falloff.
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
-        let mut numbers = Vec::with_capacity(self.edits.len() * 4);
-        for (k, entry) in self.edits.iter_mut().enumerate() {
+        let parameters = &mut self.parameters;
+        let mut numbers = Vec::with_capacity(1 + parameters.edges.len() * 2 + parameters.edits.len() * 4);
+        numbers.push((FeatureParameter::Softness, NumberSlot::length(&mut parameters.softness)));
+        for (k, condition) in parameters.edges.iter_mut().enumerate() {
+            numbers.push((
+                FeatureParameter::Tension(k),
+                NumberSlot::Real(NumberKind::Plain, &mut condition.tension),
+            ));
+            numbers.push((
+                FeatureParameter::Fullness(k),
+                NumberSlot::Real(NumberKind::Plain, &mut condition.fullness),
+            ));
+        }
+        for (k, entry) in parameters.edits.iter_mut().enumerate() {
             let offset = &mut entry.offset;
             numbers.push((
                 FeatureParameter::MoveOffset(k, Coordinate::X),
@@ -270,22 +406,28 @@ impl FreeformFeature {
 
     /// Regenerates the feature:
     ///
-    /// 1. **Checking** the space of the net and of every entry ([`ParameterError::DegreeOutOfRange`],
+    /// 1. **Checking** the space of the net and of every edit ([`ParameterError::DegreeOutOfRange`],
     ///    [`ParameterError::SpansOutOfRange`], [`ParameterError::SpansBelowCubic`]), the points of every entry (at
     ///    least one, [`ParameterError::EntryWithoutPoints`]; inside its space, [`ParameterError::EntryPointOutside`])
-    ///    and its falloff (finite and not negative, [`ParameterError::RadiusOutOfRange`]).
-    /// 2. **Resolving:** the Faces with [`Need::Many`], double hits removed; with entries exactly one Face
-    ///    ([`ParameterError::EditsNeedOneFace`]). The direction with [`Need::One`]; the Edges of the conditions with
-    ///    [`Need::Many`], a later condition on the same Edge replacing an earlier one; the planes of the entries as
-    ///    [`PlaneChoice`] resolves them.
-    /// 3. **Rebuilding** ([`OperationsWorld::freeform`]) with the enabled entries in their order.
-    /// 4. **Warning** for a condition on an Edge of no chosen Face ([`FeatureWarning::ConditionUnused`]), an entry
-    ///    expressed by least squares ([`FeatureWarning::EditsReplaced`]) and an entry all of whose control points the
-    ///    held Edges bind ([`FeatureWarning::EditsBound`]).
+    ///    and its falloff (finite and not negative, [`ParameterError::RadiusOutOfRange`]), and the same of every stroke
+    ///    ([`ParameterError::InvalidStroke`]); the layers ([`ParameterError::InvalidLayer`]), the softness
+    ///    ([`ParameterError::SoftnessOutOfRange`]), the numbers of the joints ([`ParameterError::JointOutOfRange`]) and
+    ///    the number of corners ([`ParameterError::CornersNotFour`]).
+    /// 2. **Resolving:** the Faces with [`Need::Many`], double hits removed; a reference whose Face is edited gives
+    ///    exactly one, and corners are picked on one Face ([`ParameterError::EditsNeedOneFace`]). The direction and the
+    ///    corners with [`Need::One`]; the Edges of the conditions with [`Need::Many`], a later condition on the same
+    ///    Edge replacing an earlier one, their targets with [`Need::One`]; the planes of the entries as [`PlaneChoice`]
+    ///    resolves them.
+    /// 3. **Rebuilding** ([`OperationsWorld::freeform`]) with the enabled entries in their order, the layers and the
+    ///    strokes.
+    /// 4. **Warning** for a condition on an Edge of no chosen Face ([`FeatureWarning::ConditionUnused`]), an Edge that
+    ///    misses its condition ([`FeatureWarning::ContinuityMissed`]), an entry expressed by least squares
+    ///    ([`FeatureWarning::EditsReplaced`]) and an entry all of whose control points the held Edges bind
+    ///    ([`FeatureWarning::EditsBound`]).
     /// 5. **Reporting** into the state it makes ([`crate::State::freeform`], [`FreeformFeatureReport`]): per Face the
-    ///    base net, the bound control points, the new net, the conditions of its Edges, what each entry moved and the
-    ///    frames of the base net at its control points; per entry its index among those in use and the axes of its
-    ///    frame where they are the same at every control point.
+    ///    base net, the bound control points, the new net, the conditions of its Edges, what each entry moved, the
+    ///    layer and the strokes as one layer, and the frames of the base net at its control points; per entry where it is
+    ///    among those in use and the axes of its frame where they are the same at every control point.
     ///
     /// # Errors
     /// The parameter errors above; [`FeatureError::Reference`] for a reference that does not resolve;
@@ -301,15 +443,17 @@ impl FreeformFeature {
             .iter()
             .map(|face| freeform_frames(&face.base, &[face.base.u_knots().clone(), face.base.v_knots().clone()]))
             .collect();
-        let mut entries = vec![None; self.edits.len()];
-        let mut axes = vec![None; self.edits.len()];
-        for (k, &entry) in resolved.entries.iter().enumerate() {
-            entries[entry] = Some(k);
-            axes[entry] = match resolved.spec.edits[k].frame {
-                EditFrame::World => Some([Vec3::X, Vec3::Y, Vec3::Z]),
-                EditFrame::Plane { x, y, normal } => Some([x, y, normal]),
-                EditFrame::Surface => None,
-            };
+        let mut entries = vec![None; self.parameters.edits.len()];
+        let mut axes = vec![None; self.parameters.edits.len()];
+        for (at, face) in report.faces.iter().enumerate() {
+            for (k, &entry) in resolved.entries.get(&face.face).into_iter().flatten().enumerate() {
+                entries[entry] = Some((at, k));
+                axes[entry] = match resolved.spec.edits[&face.face].entries[k].frame {
+                    EditFrame::World => Some([Vec3::X, Vec3::Y, Vec3::Z]),
+                    EditFrame::Plane { x, y, normal } => Some([x, y, normal]),
+                    EditFrame::Surface => None,
+                };
+            }
         }
         ctx.state_mut().set_freeform(FreeformFeatureReport {
             report,
@@ -320,6 +464,43 @@ impl FreeformFeature {
         Ok(())
     }
 
+    /// The net with the fewest control points that stays within `tolerance` of the Face of the reference `face`, with the
+    /// directions, corners and conditions of the feature ([`OperationsWorld::lightest_net`]); none where the finest one
+    /// sought does not.
+    ///
+    /// # Errors
+    /// As [`FreeformFeature::regenerate`]; a tolerance that is not above 0 is
+    /// [`ParameterError::SoftnessOutOfRange`], an index beyond the references [`ParameterError::EditsNeedOneFace`].
+    ///
+    /// # Cost
+    /// That of [`OperationsWorld::lightest_net`].
+    pub(crate) fn lightest_net(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        face: usize,
+        tolerance: f64,
+    ) -> Result<Option<(LightestNet, Option<Name>)>, FeatureError> {
+        self.check().map_err(FeatureError::Parameter)?;
+        if compare_exact(tolerance, 0.0, "a tolerance as given, checked against its range") != Ordering::Greater
+            || !tolerance.is_finite()
+        {
+            return Err(FeatureError::Parameter(ParameterError::SoftnessOutOfRange {
+                value: tolerance,
+            }));
+        }
+        let resolved = self.resolved(ctx)?;
+        let of_reference = ctx.resolve_faces(face..(face + 1).min(self.parameters.faces.len()))?;
+        let [chosen] = of_reference[..] else {
+            return Err(FeatureError::Parameter(ParameterError::EditsNeedOneFace {
+                count: of_reference.len(),
+            }));
+        };
+        let world = ctx.state().world();
+        let found = world.lightest_net(chosen, &resolved.spec, tolerance);
+        let found = found.map_err(|error| self.failure(ctx, &resolved, error))?;
+        Ok(found.map(|net| (net, world.edge_name(net.direction))))
+    }
+
     /// The checks, the resolution and the operation of [`FreeformFeature::regenerate`].
     fn rebuilt(&self, ctx: &mut Regeneration<'_>) -> Result<(FreeformReport, Resolved), FeatureError> {
         self.check().map_err(FeatureError::Parameter)?;
@@ -328,133 +509,230 @@ impl FreeformFeature {
         let report = ctx
             .operation(OperationKind::Freeform, |world| world.freeform(spec))
             .map_err(|error| self.failure(ctx, &resolved, error))?;
+        let mut warnings = Vec::new();
         let world = ctx.state().world();
-        let unused: Vec<Name> = report.unused.iter().filter_map(|&edge| world.edge_name(edge)).collect();
-        for edge in unused {
-            ctx.warn(FeatureWarning::ConditionUnused { edge });
+        let unused = report.unused.iter().filter_map(|&edge| world.edge_name(edge));
+        warnings.extend(unused.map(|edge| FeatureWarning::ConditionUnused { edge }));
+        let mut missed: BTreeMap<EdgeId, (Continuity, f64)> = BTreeMap::new();
+        for face in &report.faces {
+            missed.extend(face.edges.iter().filter_map(|edge| Some((edge.edge, edge.missed?))));
         }
-        if let Some(face) = report.faces.first() {
-            for (k, entry) in face.entries.iter().enumerate() {
-                let index = resolved.entries[k];
+        for (edge, (order, measured)) in missed {
+            warnings.extend(world.edge_name(edge).map(|edge| FeatureWarning::ContinuityMissed {
+                edge,
+                order,
+                measured,
+            }));
+        }
+        for face in &report.faces {
+            let entries = resolved.entries.get(&face.face).into_iter().flatten();
+            for (&index, entry) in entries.zip(&face.entries) {
                 if entry.replaced {
-                    ctx.warn(FeatureWarning::EditsReplaced { entry: index });
+                    warnings.push(FeatureWarning::EditsReplaced { entry: index });
                 }
                 if !entry.moved.is_empty() && entry.moved.iter().all(|&point| face.bound[point]) {
-                    ctx.warn(FeatureWarning::EditsBound { entry: index });
+                    warnings.push(FeatureWarning::EditsBound { entry: index });
                 }
             }
+        }
+        for warning in warnings {
+            ctx.warn(warning);
         }
         Ok((report, resolved))
     }
 
     /// The checks of the parameters (step 1 of [`FreeformFeature::regenerate`]).
     fn check(&self) -> Result<(), ParameterError> {
-        check_space(self.space)?;
-        for (entry, e) in self.edits.iter().enumerate() {
-            check_space(e.space)?;
-            if e.points.is_empty() {
-                return Err(ParameterError::EntryWithoutPoints { entry });
+        let parameters = &self.parameters;
+        check_space(parameters.space)?;
+        if !in_range(parameters.softness, Some(0.0)) {
+            return Err(ParameterError::SoftnessOutOfRange {
+                value: parameters.softness,
+            });
+        }
+        if ![0, FREEFORM_CORNERS].contains(&parameters.corners.len()) {
+            return Err(ParameterError::CornersNotFour {
+                count: parameters.corners.len(),
+            });
+        }
+        for (condition, joint) in parameters.edges.iter().enumerate() {
+            let positive = compare_exact(joint.tension, 0.0, "a tension as given, checked against its range");
+            let tension = joint.tension.is_finite() && positive == Ordering::Greater;
+            if !tension || !joint.fullness.is_finite() {
+                let value = if tension { joint.fullness } else { joint.tension };
+                return Err(ParameterError::JointOutOfRange { condition, value });
             }
-            let counts = e.space.counts();
-            if let Some(&point) = e.points.iter().find(|p| p[0] >= counts[0] || p[1] >= counts[1]) {
-                return Err(ParameterError::EntryPointOutside { entry, point });
+        }
+        for (entry, e) in parameters.edits.iter().enumerate() {
+            self.check_move(entry, e)?;
+        }
+        for (k, FreeformLayer { face, layer }) in parameters.layers.iter().enumerate() {
+            check_space(layer.space)?;
+            let [nu, nv] = layer.space.counts();
+            let given = &layer.displacements;
+            let valid = *face < parameters.faces.len()
+                && given.len() == nu * nv
+                && given.iter().all(|d| d.is_finite())
+                && parameters.layers[..k].iter().all(|other| other.face != *face);
+            if !valid {
+                return Err(ParameterError::InvalidLayer { layer: k });
             }
-            let radius = e.radius;
-            let in_range = radius.is_finite()
-                && compare_exact(radius, 0.0, "a falloff as given, checked against its range") != Ordering::Less;
-            if !in_range {
-                return Err(ParameterError::RadiusOutOfRange { entry, value: radius });
+        }
+        for (stroke, s) in parameters.strokes.iter().enumerate() {
+            let valid = match s {
+                FreeformStroke::Move(entry) => self.check_move(stroke, entry).is_ok(),
+                FreeformStroke::Even {
+                    face,
+                    space,
+                    points,
+                    share,
+                    ..
+                } => {
+                    let to_one = compare_exact(*share, 1.0, "a share as given, checked against its range");
+                    *face < parameters.faces.len()
+                        && *space == parameters.space
+                        && outside(*space, points).is_none()
+                        && in_range(*share, Some(0.0))
+                        && to_one != Ordering::Greater
+                }
+            };
+            if !valid {
+                return Err(ParameterError::InvalidStroke { stroke });
             }
+        }
+        Ok(())
+    }
+
+    /// The checks of the move `e`, the entry or stroke `entry`.
+    fn check_move(&self, entry: usize, e: &FreeformEntry) -> Result<(), ParameterError> {
+        check_space(e.space)?;
+        if e.face >= self.parameters.faces.len() {
+            return Err(ParameterError::EditsNeedOneFace { count: 0 });
+        }
+        if e.points.is_empty() {
+            return Err(ParameterError::EntryWithoutPoints { entry });
+        }
+        if let Some(point) = outside(e.space, &e.points) {
+            return Err(ParameterError::EntryPointOutside { entry, point });
+        }
+        if !in_range(e.radius, Some(0.0)) {
+            return Err(ParameterError::RadiusOutOfRange { entry, value: e.radius });
         }
         Ok(())
     }
 
     /// The resolution of the references into the input of the operation (step 2 of [`FreeformFeature::regenerate`]).
     fn resolved(&self, ctx: &mut Regeneration<'_>) -> Result<Resolved, FeatureError> {
-        let faces = ctx.resolve_faces(0..self.faces.len())?;
-        if !self.edits.is_empty() && faces.len() != 1 {
-            return Err(FeatureError::Parameter(ParameterError::EditsNeedOneFace {
+        let parameters = &self.parameters;
+        let one_of = |faces: &[FaceId]| match faces {
+            [face] => Ok(*face),
+            _ => Err(FeatureError::Parameter(ParameterError::EditsNeedOneFace {
                 count: faces.len(),
-            }));
-        }
-        let mut index = self.faces.len();
-        let edge_of = |ctx: &mut Regeneration<'_>, index: usize, need: Need| -> Result<Vec<EdgeId>, FeatureError> {
-            Ok(ctx
-                .resolve(index, EntityKind::Edge, need)?
-                .hits
-                .into_iter()
-                .map(|hit| match hit {
-                    Located::Edge(edge) => edge,
-                    other => panic!("a reference to an edge resolves to edges, not {other:?}"),
-                })
-                .collect())
+            })),
         };
-        let direction = match &self.direction {
-            Some(_) => {
-                let edges = edge_of(ctx, index, Need::One)?;
-                index += 1;
-                Some(edges[0])
-            }
+        let mut of_references = Vec::with_capacity(parameters.faces.len());
+        let mut faces: Vec<FaceId> = Vec::new();
+        for index in 0..parameters.faces.len() {
+            let found = ctx.resolve_faces(index..index + 1)?;
+            faces.extend(
+                found
+                    .iter()
+                    .filter(|face| !of_references.iter().flatten().any(|f| f == *face)),
+            );
+            of_references.push(found);
+        }
+        let mut index = parameters.faces.len();
+        let mut next = || {
+            index += 1;
+            index - 1
+        };
+        let direction = match &parameters.direction {
+            Some(_) => Some(one_edge(ctx, next())?),
             None => None,
         };
-        let mut conditions = std::collections::BTreeMap::new();
-        for condition in &self.edges {
-            for edge in edge_of(ctx, index, Need::Many)? {
-                conditions.insert(edge, condition.condition);
-            }
-            index += 1;
-        }
-        let mut edits = Vec::new();
-        let mut entries = Vec::new();
-        for (k, entry) in self.edits.iter().enumerate() {
-            let mut plane = |ctx: &mut Regeneration<'_>, choice: &PlaneChoice| {
-                let at = index;
-                index += usize::from(choice.reference().is_some());
-                let input = ctx.input();
-                choice
-                    .chosen(input, |_| ctx.resolve_among(at, &PlaneChoice::KINDS, Need::One))
-                    .map(|chosen| chosen.frame(false))
-            };
-            let frame = match &entry.frame {
-                FreeformFrame::World => EditFrame::World,
-                FreeformFrame::Surface => EditFrame::Surface,
-                FreeformFrame::Plane(choice) => {
-                    let frame = plane(ctx, choice)?;
-                    EditFrame::Plane {
-                        x: frame.x(),
-                        y: frame.y(),
-                        normal: frame.z(),
+        let corners = match parameters.corners.is_empty() {
+            true => None,
+            false => {
+                one_of(&faces)?;
+                let mut corner = || -> Result<VertexId, FeatureError> {
+                    match ctx.resolve(next(), EntityKind::Vertex, Need::One)?.hits[0] {
+                        Located::Vertex(vertex) => Ok(vertex),
+                        other => panic!("a reference to a vertex resolves to vertices, not {other:?}"),
                     }
-                }
-            };
-            let mirror = match &entry.symmetric {
-                Some(choice) => {
-                    let frame = plane(ctx, choice)?;
-                    Some(Mirror {
-                        origin: frame.origin(),
-                        normal: frame.z(),
-                    })
-                }
+                };
+                Some([corner()?, corner()?, corner()?, corner()?])
+            }
+        };
+        let (mut conditions, mut joints) = (BTreeMap::new(), BTreeMap::new());
+        for condition in &parameters.edges {
+            let at = next();
+            let edges = ctx.resolve_edges(at..at + 1)?;
+            let target = match &condition.target {
+                Some(target) => Some(JointTarget {
+                    edge: one_edge(ctx, next())?,
+                    part: target.part,
+                }),
                 None => None,
             };
-            if entry.enabled {
-                entries.push(k);
-                edits.push(EditEntry {
-                    space: entry.space,
-                    nodes: entry.points.clone(),
-                    frame,
-                    offset: entry.offset,
-                    radius: entry.radius,
-                    mirror,
-                });
+            let joint = EdgeJoint {
+                target,
+                tension: condition.tension,
+                fullness: condition.fullness,
+                blend: condition.blend,
+            };
+            for edge in edges {
+                conditions.insert(edge, condition.condition);
+                joints.insert(edge, joint);
             }
+        }
+        let mut edits: BTreeMap<FaceId, FreeformFaceEdits> = BTreeMap::new();
+        let mut entries: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
+        for (k, entry) in parameters.edits.iter().enumerate() {
+            let moved = resolved_move(ctx, &mut next, entry)?;
+            if entry.enabled {
+                let face = one_of(&of_references[entry.face])?;
+                entries.entry(face).or_default().push(k);
+                edits.entry(face).or_default().entries.push(moved);
+            }
+        }
+        for (k, layer) in parameters.layers.iter().enumerate() {
+            let own = edits.entry(one_of(&of_references[layer.face])?).or_default();
+            if own.layer.replace(layer.layer.clone()).is_some() {
+                // Two references to one Face, each with a layer.
+                return Err(FeatureError::Parameter(ParameterError::InvalidLayer { layer: k }));
+            }
+        }
+        for stroke in &parameters.strokes {
+            let made = match stroke {
+                FreeformStroke::Move(entry) => EditStroke::Move(resolved_move(ctx, &mut next, entry)?),
+                FreeformStroke::Even {
+                    space,
+                    points,
+                    part,
+                    share,
+                    ..
+                } => EditStroke::Even {
+                    space: *space,
+                    nodes: points.clone(),
+                    part: *part,
+                    share: *share,
+                },
+            };
+            edits
+                .entry(one_of(&of_references[stroke.face()])?)
+                .or_default()
+                .strokes
+                .push(made);
         }
         Ok(Resolved {
             spec: FreeformSpec {
                 faces,
-                space: self.space,
+                space: parameters.space,
                 direction,
+                corners,
                 conditions,
+                joints,
+                softness: parameters.softness,
                 edits,
             },
             entries,
@@ -465,33 +743,43 @@ impl FreeformFeature {
     /// of the entry of the feature.
     fn failure(&self, ctx: &Regeneration<'_>, resolved: &Resolved, error: FreeformError) -> FeatureError {
         let world = ctx.state().world();
-        let entry_of = |entry: usize| resolved.entries[entry];
+        // A stroke that is not symmetric stands behind the entries: it is named as the entry it would become.
+        let entry_of = |face: FaceId, entry: usize| {
+            let own = resolved.entries.get(&face).and_then(|entries| entries.get(entry));
+            own.copied().unwrap_or(self.parameters.edits.len())
+        };
         let (error, object) = match error {
             FreeformError::NoChart { face, .. } | FreeformError::DirectionAmbiguous { face } => {
                 (error, world.face_name(face))
             }
-            FreeformError::NotConverged { face } => (error, world.face_name(face)),
-            FreeformError::Crosses { face, .. } => (error, world.face_name(face)),
+            FreeformError::NotConverged { face }
+            | FreeformError::CornersNotOnFace { face }
+            | FreeformError::LayerFolds { face }
+            | FreeformError::Crosses { face, .. } => (error, world.face_name(face)),
             FreeformError::Folds { face, entry } => (
                 FreeformError::Folds {
                     face,
-                    entry: entry.map(entry_of),
+                    entry: entry.map(|entry| entry_of(face, entry)),
                 },
                 world.face_name(face),
             ),
-            FreeformError::NotSymmetric { entry } => (
-                FreeformError::NotSymmetric { entry: entry_of(entry) },
-                resolved.spec.faces.first().and_then(|&face| world.face_name(face)),
+            FreeformError::NotSymmetric { face, entry } => (
+                FreeformError::NotSymmetric {
+                    face,
+                    entry: entry_of(face, entry),
+                },
+                world.face_name(face),
             ),
             FreeformError::DirectionNotOnFace { edge }
             | FreeformError::FreeOnSharedEdge { edge }
             | FreeformError::NoCommonTangentPlane { edge }
             | FreeformError::NoTarget { edge }
             | FreeformError::EdgeOff { edge, .. }
-            | FreeformError::ContinuityMissed { edge, .. } => (error, world.edge_name(edge)),
+            | FreeformError::TargetRefused { edge, .. } => (error, world.edge_name(edge)),
         };
         let other = match error {
             FreeformError::Crosses { other, .. } => world.face_name(other),
+            FreeformError::TargetRefused { target, .. } => world.edge_name(target),
             _ => None,
         };
         FeatureError::Operation(OperationFailure {
@@ -501,4 +789,57 @@ impl FreeformFeature {
             position: None,
         })
     }
+}
+
+/// The Edge reference number `index` resolves to with [`Need::One`].
+fn one_edge(ctx: &mut Regeneration<'_>, index: usize) -> Result<EdgeId, FeatureError> {
+    match ctx.resolve(index, EntityKind::Edge, Need::One)?.hits[0] {
+        Located::Edge(edge) => Ok(edge),
+        other => panic!("a reference to an edge resolves to edges, not {other:?}"),
+    }
+}
+
+/// The input of the operation for the move `entry`, its planes resolved at the indices `next` gives.
+fn resolved_move(
+    ctx: &mut Regeneration<'_>,
+    next: &mut impl FnMut() -> usize,
+    entry: &FreeformEntry,
+) -> Result<EditEntry, FeatureError> {
+    let mut plane = |ctx: &mut Regeneration<'_>, choice: &PlaneChoice| {
+        let at = choice.reference().map(|_| next());
+        let input = ctx.input();
+        let resolve =
+            |_: &_| ctx.resolve_among(at.expect("a plane that is a reference"), &PlaneChoice::KINDS, Need::One);
+        choice.chosen(input, resolve).map(|chosen| chosen.frame(false))
+    };
+    let frame = match &entry.frame {
+        FreeformFrame::World => EditFrame::World,
+        FreeformFrame::Surface => EditFrame::Surface,
+        FreeformFrame::Plane(choice) => {
+            let frame = plane(ctx, choice)?;
+            EditFrame::Plane {
+                x: frame.x(),
+                y: frame.y(),
+                normal: frame.z(),
+            }
+        }
+    };
+    let mirror = match &entry.symmetric {
+        Some(choice) => {
+            let frame = plane(ctx, choice)?;
+            Some(Mirror {
+                origin: frame.origin(),
+                normal: frame.z(),
+            })
+        }
+        None => None,
+    };
+    Ok(EditEntry {
+        space: entry.space,
+        nodes: entry.points.clone(),
+        frame,
+        offset: entry.offset,
+        radius: entry.radius,
+        mirror,
+    })
 }

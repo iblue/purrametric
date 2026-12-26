@@ -49,9 +49,11 @@ mod draft;
 #[cfg(test)]
 mod draft_tests;
 mod enclosed_surface;
+mod fair_net;
 mod flatten;
 mod flattening;
 mod freeform;
+mod freeform_deviation;
 mod freeform_edits;
 #[cfg(test)]
 mod freeform_tests;
@@ -121,12 +123,13 @@ pub use flattening::{
     PartInReach, PiecesError, STRAIN_ACCURACY_SHARE, SWEEP_PARTS, Turns,
 };
 pub use freeform::{
-    FREEFORM_MAX_ORDER, FreeformBase, FreeformFitError, FreeformInput, FreeformPiece, NetSpace, OtherSide,
-    freeform_base, freeform_bound, freeform_places,
+    FREEFORM_MAX_ORDER, FreeformBase, FreeformFitError, FreeformInput, FreeformJoint, FreeformPiece, NetSpace,
+    OtherSide, freeform_base, freeform_bound, freeform_places,
 };
+pub use freeform_deviation::FreeformDeviation;
 pub use freeform_edits::{
-    EditEntry, EditFrame, EntryReport, FreeformEditError, FreeformEdited, Mirror, entry_displacements, freeform_edited,
-    freeform_frames,
+    EditEntry, EditFrame, EditLayer, EditStroke, EntryReport, Evening, FoldingEdit, FreeformEditError, FreeformEdited,
+    FreeformEdits, Mirror, entry_displacements, freeform_edited, freeform_frames,
 };
 pub use image::CurveImage;
 pub use march::IntersectionContinuation;

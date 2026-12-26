@@ -35,7 +35,7 @@ pub use check::DeepCheckError;
 pub use continuity::{
     CONTINUITY_CORNER_FACTOR, CONTINUITY_CURVATURE_FLOOR, CONTINUITY_NEAR_SMOOTH_ANGLE, CONTINUITY_NEAR_SMOOTH_PROBES,
     CONTINUITY_RATE_FLOOR, CONTINUITY_REFINEMENT, CONTINUITY_WARN_FACTOR, ContinuitySample, ContinuityStatus,
-    ContinuityTolerances, EdgeContinuity, EdgeKind, Worst,
+    ContinuityTolerances, EdgeContinuity, EdgeKind, JointMismatch, Worst,
 };
 pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
 pub use inquiry::{PairMeasure, Shape};
@@ -54,7 +54,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CombTooth, Continuity, ParameterAxis};
 use pm_numerics::{Box3, QuadratureTarget, SolveError, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, VertexRef, World};
+use pm_topology::{BodyId, BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexRef, World};
 
 /// The extension of [`FaceRef`].
 pub trait AnalysisFaceRef {
@@ -197,6 +197,31 @@ pub trait AnalysisFaceRef {
     ) -> Result<Vec<Vec<CombTooth>>, IntersectionError>;
 }
 
+/// The extension of [`LaneRef`].
+pub trait AnalysisLaneRef {
+    /// How far the face of this lane is from continuing the face of `target`, a lane of another edge that runs beside
+    /// this one (two sheets that meet without sharing an edge): per level the largest mismatch over the samples of this
+    /// edge, each against the point of the edge of `target` nearest to it. The faces may face either way: which side
+    /// of `target` continues this one follows from the senses of the two lanes.
+    ///
+    /// # Parameters
+    /// - `segments`: the samples lie at `segments` + 1 places at equal steps of the parameter, the ends among them.
+    ///
+    /// # Preconditions
+    /// `segments` ≥ 1.
+    ///
+    /// # Cost
+    /// The boxes of the two faces, and per sample a projection onto the curve of `target` and the derivatives of both
+    /// surfaces up to the third order.
+    fn joint_mismatch_to(self, target: LaneRef<'_>, segments: usize) -> JointMismatch;
+}
+
+impl AnalysisLaneRef for LaneRef<'_> {
+    fn joint_mismatch_to(self, target: LaneRef<'_>, segments: usize) -> JointMismatch {
+        continuity::joint_mismatch_to(self, target, segments)
+    }
+}
+
 /// The extension of [`EdgeRef`].
 pub trait AnalysisEdgeRef {
     /// A conservative box of the curve over [t0, t1] in `frame`, as for a face.
@@ -301,6 +326,19 @@ pub trait AnalysisEdgeRef {
     /// # Cost
     /// The boxes of the two faces, and per sample the derivatives of both surfaces up to the third order.
     fn missed_continuity(self, required: Continuity, segments: usize) -> Result<Option<(Continuity, f64)>, SolveError>;
+
+    /// How far the two faces of the edge are from continuing each other: per level the largest mismatch over the
+    /// samples of [`AnalysisEdgeRef::missed_continuity`], which judges them. None for an edge without two lanes.
+    ///
+    /// # Preconditions
+    /// `segments` ≥ 1.
+    ///
+    /// # Errors
+    /// [`SolveError`] where the length of a piece of the edge does not converge.
+    ///
+    /// # Cost
+    /// As for [`AnalysisEdgeRef::missed_continuity`].
+    fn joint_mismatch(self, segments: usize) -> Result<Option<JointMismatch>, SolveError>;
 
     /// The curvature comb of the curve of the edge over its range ([`pm_geometry::Curve::comb`]): about `density`
     /// teeth, one run per span.
@@ -971,6 +1009,10 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
         continuity::missed_continuity(self, required, segments)
     }
 
+    fn joint_mismatch(self, segments: usize) -> Result<Option<JointMismatch>, SolveError> {
+        continuity::joint_mismatch(self, segments)
+    }
+
     fn joins_near_smoothly(self) -> bool {
         continuity::joins_near_smoothly(self)
     }
@@ -1094,7 +1136,9 @@ impl AnalysisWorld for World {
 
 /// The extensions of this layer, to import with `use pm_analysis::prelude::*`.
 pub mod prelude {
-    pub use crate::{AnalysisBodyRef, AnalysisEdgeRef, AnalysisFaceRef, AnalysisVertexRef, AnalysisWorld};
+    pub use crate::{
+        AnalysisBodyRef, AnalysisEdgeRef, AnalysisFaceRef, AnalysisLaneRef, AnalysisVertexRef, AnalysisWorld,
+    };
 }
 
 #[cfg(test)]

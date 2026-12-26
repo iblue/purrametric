@@ -13,6 +13,13 @@
 //! | the same | identity |
 //! | contained in it ([`KnotVector::contains_space`]) | exactly, by refinement ([`refined_net`]) |
 //! | other | least squares at the places of the current space; reported as replaced |
+//!
+//! **The layer** ([`EditLayer`]) is a displacement per control point of its space in the axes of the Surface there, added
+//! after the entries and expressed by the same table. **A stroke** ([`EditStroke`]) comes after the layer and names
+//! control points of the current net: a move, which is an entry, or an evening out, which draws the picked control
+//! points towards the net that runs most evenly with all others held, on the net the edits before it made. What the
+//! strokes move of the control points no held Edge binds is summed up with the layer into one layer of the current
+//! space ([`FreeformEdited::layer`]), which alone makes the same net as the layer and the strokes.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -20,6 +27,7 @@ use std::sync::Arc;
 use pm_geometry::{KnotVector, NurbsError, NurbsSurface, SurfaceEval, greville_abscissae, net_value, refined_net};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance, sqrt};
 
+use crate::fair_net::fairest_net;
 use crate::freeform::{FreeformFitError, NetSpace, Places};
 
 /// The axes an offset of an entry is given in.
@@ -81,6 +89,71 @@ pub struct EditEntry {
     pub mirror: Option<Mirror>,
 }
 
+/// A displacement for every control point of a net.
+///
+/// Invariant: one displacement per control point of `space`, row by row. Established by the parameter check of the
+/// feature.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditLayer {
+    /// The space of the net the layer was made on.
+    pub space: NetSpace,
+    /// Per control point the displacement along the axes of [`EditFrame::Surface`] there, in mm.
+    pub displacements: Vec<Vec3>,
+}
+
+/// The part of an evening out that is applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Evening {
+    /// All of it.
+    Full,
+    /// The part along the normal of B: the shape gets even, the rows stay where they lie on the Surface.
+    Height,
+    /// The part in the tangent plane of B: the rows get even within the Surface, the shape stays but for what
+    /// sliding along its curvature changes.
+    Flow,
+}
+
+/// A change of the net that is not part of the layer yet.
+///
+/// Invariant: the picked nodes lie in the space, the share in [0, 1]. Established by the parameter check of the
+/// feature.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EditStroke {
+    /// Picked control points moved.
+    Move(EditEntry),
+    /// Picked control points drawn towards the net that runs most evenly.
+    Even {
+        /// The space of the current net.
+        space: NetSpace,
+        /// The picked control points (i, j), i along s.
+        nodes: Vec<[usize; 2]>,
+        /// The part that is applied.
+        part: Evening,
+        /// How far they go: 0 not at all, 1 all the way.
+        share: f64,
+    },
+}
+
+/// The edits of a net, in the order they apply.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FreeformEdits<'a> {
+    /// The enabled entries, in the order of the list.
+    pub entries: &'a [EditEntry],
+    /// The layer.
+    pub layer: Option<&'a EditLayer>,
+    /// The strokes after the layer.
+    pub strokes: &'a [EditStroke],
+}
+
+/// The edits a net folds with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FoldingEdit {
+    /// The first entry whose sum with the ones before is not regular.
+    Entry(usize),
+    /// The layer, or a stroke after it.
+    Layer,
+}
+
 /// Why the edits cannot be applied.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FreeformEditError {
@@ -96,16 +169,13 @@ pub enum FreeformEditError {
         /// The entry.
         entry: usize,
     },
-    /// The edited net is not regular: the entries up to `entry` fold it.
+    /// The edited net is not regular.
     Folds {
-        /// The first entry whose sum with the ones before is not regular.
-        entry: usize,
+        /// The edit from which on it folds.
+        edit: FoldingEdit,
     },
-    /// A least squares into the current space has no unique solution.
-    Singular {
-        /// The entry.
-        entry: usize,
-    },
+    /// A least squares into the current space, or the most even net, has no unique solution.
+    Singular,
 }
 
 /// What an entry did in the current net.
@@ -126,6 +196,8 @@ pub struct FreeformEdited {
     pub surface: NurbsSurface,
     /// Per entry, in the order of the list.
     pub entries: Vec<EntryReport>,
+    /// The layer and the strokes after it as one layer of the current space; none where there are neither.
+    pub layer: Option<EditLayer>,
 }
 
 /// The frames of `base` at the Greville places of the space of `knots`, row by row: per node the unit derivative by s,
@@ -277,85 +349,62 @@ fn symmetry(base: &NurbsSurface, knots: &[Arc<KnotVector>; 2], mirror: &Mirror) 
         .then_some(sigma)
 }
 
-/// The edited net of a base: every entry's displacements expressed in the space of `base` (see the module), summed in
-/// the order of the list, the ones of the `bound` control points dropped, and added to the base.
+/// The edited net of a base: the displacements of every entry, then of the layer, then of every stroke, expressed in
+/// the space of `base` (see the module) and summed, the ones of the `bound` control points dropped, and added to the
+/// base.
 ///
 /// # Parameters
 /// - `base`: the base net B.
+/// - `space`: its space.
 /// - `bound`: per control point of B whether a held Edge binds it.
-/// - `entries`: the enabled entries, in the order of the list.
+/// - `edits`: the entries, the layer and the strokes.
 ///
 /// # Returns
-/// The net S and per entry what it moved.
+/// The net S, per entry what it moved, and the layer that the layer and the strokes add up to.
 ///
 /// # Errors
-/// As [`entry_displacements`]; [`FreeformEditError::Singular`] where a least squares fails;
-/// [`FreeformEditError::Folds`] with the first entry whose sum with the ones before folds the net.
+/// As [`entry_displacements`]; [`FreeformEditError::Singular`] where a least squares or the most even net has no unique
+/// solution; [`FreeformEditError::Folds`] with the first edit whose sum with the ones before folds the net.
 ///
 /// # Preconditions
-/// `bound` has one entry per control point of `base`, which is not rational and clamped over [0, 1]².
+/// `bound` has one entry per control point of `base`, which is not rational and clamped over [0, 1]², in the space
+/// `space`; an evening out names control points of `space`.
 ///
 /// # Cost
-/// Per entry its displacements, their refinement or least squares, and a proof of regularity of the sum
+/// Per edit its displacements, their refinement or least squares, and a proof of regularity of the sum
 /// ([`NurbsSurface::new_from`] B); a second proof per entry only where the sum folds.
 pub fn freeform_edited(
     base: &NurbsSurface,
+    space: NetSpace,
     bound: &[bool],
-    entries: &[EditEntry],
+    edits: &FreeformEdits<'_>,
 ) -> Result<FreeformEdited, FreeformEditError> {
     let knots = [Arc::clone(base.u_knots()), Arc::clone(base.v_knots())];
     assert_eq!(bound.len(), base.points().len(), "a flag per control point of the base");
-    let mut sums = Vec::with_capacity(entries.len());
-    let mut reports = Vec::with_capacity(entries.len());
     let mut total = vec![Vec3::ZERO; bound.len()];
-    for (index, entry) in entries.iter().enumerate() {
-        let own = entry_displacements(entry, index, base)?;
-        let space = entry
-            .space
-            .knots()
-            .map_err(|error| FreeformEditError::Space { entry: index, error })?;
-        let same = space[0] == knots[0] && space[1] == knots[1];
-        let contained = knots[0].contains_space(&space[0]) && knots[1].contains_space(&space[1]);
-        let field = match (same, contained) {
-            (true, _) => own,
-            (false, true) => refined_net(&space[0], &space[1], &own, &knots[0], &knots[1]),
-            (false, false) => expressed(&knots, |s, t| net_value(&space[0], &space[1], &own, s, t))
-                .map_err(|_| FreeformEditError::Singular { entry: index })?,
-        };
-        let moved: Vec<usize> = (0..field.len())
-            .filter(|&k| {
-                compare_exact(
-                    field[k].length(),
-                    0.0,
-                    "a displacement as computed: a node no field reaches is zero",
-                ) == Ordering::Greater
-            })
-            .collect();
-        let whole = sqrt(field.iter().map(|d| d.dot(*d)).sum::<f64>());
-        let projected = sqrt(
-            field
-                .iter()
-                .zip(bound)
-                .filter(|(_, b)| !**b)
-                .map(|(d, _)| d.dot(*d))
-                .sum::<f64>(),
-        );
-        let kept = match compare_exact(whole, 0.0, "a norm of displacements, zero only where none moves") {
-            Ordering::Greater => Some(projected / whole),
-            Ordering::Equal | Ordering::Less => None,
-        };
-        for ((sum, d), b) in total.iter_mut().zip(&field).zip(bound) {
+    let add_free = |sum: &mut [Vec3], field: &[Vec3]| {
+        for ((sum, d), b) in sum.iter_mut().zip(field).zip(bound) {
             if !b {
                 *sum = *sum + *d;
             }
         }
+    };
+    let mut sums = Vec::with_capacity(edits.entries.len());
+    let mut reports = Vec::with_capacity(edits.entries.len());
+    for (index, entry) in edits.entries.iter().enumerate() {
+        let own = entry_displacements(entry, index, base)?;
+        let (field, replaced) = in_space(&knots, entry.space, own, index)?;
+        reports.push(report_of(&field, bound, replaced));
+        add_free(&mut total, &field);
         sums.push(total.clone());
-        reports.push(EntryReport {
-            moved,
-            kept,
-            replaced: !(same || contained),
-        });
     }
+    let layer = match edits.layer.is_some() || !edits.strokes.is_empty() {
+        true => Some(EditLayer {
+            space,
+            displacements: with_layer(base, &knots, bound, edits, &mut total, &add_free)?,
+        }),
+        false => None,
+    };
     let with = |displacements: &[Vec3]| {
         let points = base.points().iter().zip(displacements).map(|(p, d)| *p + *d).collect();
         NurbsSurface::new_from(base, Arc::clone(&knots[0]), Arc::clone(&knots[1]), points, Vec::new())
@@ -364,15 +413,153 @@ pub fn freeform_edited(
         Ok(surface) => Ok(FreeformEdited {
             surface,
             entries: reports,
+            layer,
         }),
-        Err(_) => {
-            let entry = sums
-                .iter()
-                .position(|sum| with(sum).is_err())
-                .unwrap_or(entries.len().saturating_sub(1));
-            Err(FreeformEditError::Folds { entry })
-        }
+        Err(_) => Err(FreeformEditError::Folds {
+            edit: match (sums.iter().position(|sum| with(sum).is_err()), sums.len(), &layer) {
+                (Some(entry), _, _) => FoldingEdit::Entry(entry),
+                (None, _, Some(_)) | (None, 0, None) => FoldingEdit::Layer,
+                (None, entries, None) => FoldingEdit::Entry(entries - 1),
+            },
+        }),
     }
+}
+
+/// Adds the layer and the strokes to `total`, and gives the displacements of the one layer of the current space they
+/// add up to: those of the layer, and those of the strokes at the control points no held Edge binds.
+fn with_layer(
+    base: &NurbsSurface,
+    knots: &[Arc<KnotVector>; 2],
+    bound: &[bool],
+    edits: &FreeformEdits<'_>,
+    total: &mut [Vec3],
+    add_free: &impl Fn(&mut [Vec3], &[Vec3]),
+) -> Result<Vec<Vec3>, FreeformEditError> {
+    let first_stroke = edits.entries.len();
+    let frames = freeform_frames(base, knots);
+    let mut own = vec![Vec3::ZERO; total.len()];
+    if let Some(layer) = edits.layer {
+        let space = layer.space.knots().map_err(|error| FreeformEditError::Space {
+            entry: first_stroke,
+            error,
+        })?;
+        assert_eq!(
+            layer.displacements.len(),
+            space[0].count() * space[1].count(),
+            "a layer has a displacement per control point of its space"
+        );
+        let in_world = |frames: &[[Vec3; 3]]| -> Vec<Vec3> {
+            frames
+                .iter()
+                .zip(&layer.displacements)
+                .map(|([u, v, n], d)| *u * d.x + *v * d.y + *n * d.z)
+                .collect()
+        };
+        let field = match space == *knots {
+            true => in_world(&frames),
+            false => {
+                in_space(
+                    knots,
+                    layer.space,
+                    in_world(&freeform_frames(base, &space)),
+                    first_stroke,
+                )?
+                .0
+            }
+        };
+        add_free(total, &field);
+        own = field;
+    }
+    for (k, stroke) in edits.strokes.iter().enumerate() {
+        let field = match stroke {
+            EditStroke::Move(entry) => {
+                let moved = entry_displacements(entry, first_stroke + k, base)?;
+                in_space(knots, entry.space, moved, first_stroke + k)?.0
+            }
+            EditStroke::Even {
+                space,
+                nodes,
+                part,
+                share,
+            } => {
+                let [nu, nv] = space.counts();
+                assert!(
+                    [nu, nv] == [knots[0].count(), knots[1].count()] && nodes.iter().all(|&[i, j]| i < nu && j < nv),
+                    "an evening out names control points of the current net"
+                );
+                let mut free = vec![false; nu * nv];
+                for &[i, j] in nodes {
+                    free[i * nv + j] = !bound[i * nv + j];
+                }
+                let net: Vec<Vec3> = base.points().iter().zip(&*total).map(|(p, d)| *p + *d).collect();
+                let even = fairest_net(knots, &net, &free).map_err(|_| FreeformEditError::Singular)?;
+                even.iter()
+                    .zip(&net)
+                    .zip(&frames)
+                    .map(|((to, from), [_, _, n])| {
+                        let d = (*to - *from) * *share;
+                        match part {
+                            Evening::Full => d,
+                            Evening::Height => *n * d.dot(*n),
+                            Evening::Flow => d.perpendicular_to(*n),
+                        }
+                    })
+                    .collect()
+            }
+        };
+        add_free(total, &field);
+        add_free(&mut own, &field);
+    }
+    Ok(own
+        .iter()
+        .zip(&frames)
+        .map(|(d, [u, v, n])| Vec3::new(d.dot(*u), d.dot(*v), d.dot(*n)))
+        .collect())
+}
+
+/// The field of the displacements `own` of the control points of `space` in the space of `knots`, and whether it was
+/// expressed by least squares (see the module).
+fn in_space(
+    knots: &[Arc<KnotVector>; 2],
+    space: NetSpace,
+    own: Vec<Vec3>,
+    index: usize,
+) -> Result<(Vec<Vec3>, bool), FreeformEditError> {
+    let from = space
+        .knots()
+        .map_err(|error| FreeformEditError::Space { entry: index, error })?;
+    if from == *knots {
+        return Ok((own, false));
+    }
+    match knots[0].contains_space(&from[0]) && knots[1].contains_space(&from[1]) {
+        true => Ok((refined_net(&from[0], &from[1], &own, &knots[0], &knots[1]), false)),
+        false => expressed(knots, |s, t| net_value(&from[0], &from[1], &own, s, t))
+            .map(|field| (field, true))
+            .map_err(|_| FreeformEditError::Singular),
+    }
+}
+
+/// What the field of an entry moves and how much of it the held Edges leave.
+fn report_of(field: &[Vec3], bound: &[bool], replaced: bool) -> EntryReport {
+    let moved = (0..field.len())
+        .filter(|&k| {
+            compare_exact(
+                field[k].length(),
+                0.0,
+                "a displacement as computed: a node no field reaches is zero",
+            ) == Ordering::Greater
+        })
+        .collect();
+    let norm = |of: &dyn Fn(usize) -> bool| {
+        let squares = (0..field.len()).filter(|&k| of(k)).map(|k| field[k].dot(field[k]));
+        sqrt(squares.sum::<f64>())
+    };
+    let whole = norm(&|_| true);
+    let kept = match compare_exact(whole, 0.0, "a norm of displacements, zero only where none moves") {
+        Ordering::Greater => Some(norm(&|k| !bound[k]) / whole),
+        Ordering::Equal | Ordering::Less => None,
+    };
+    EntryReport { moved, kept, replaced }
 }
 
 /// The field `value` of another space expressed in the space of `knots` by least squares at its places.

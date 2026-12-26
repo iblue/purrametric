@@ -78,7 +78,10 @@ pub use draft::DraftError;
 pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
-pub use freeform::{FreeformEdge, FreeformError, FreeformFace, FreeformReport, FreeformSpec, NoChartReason};
+pub use freeform::{
+    EdgeJoint, FreeformEdge, FreeformError, FreeformFace, FreeformFaceEdits, FreeformReport, FreeformSpec, JointTarget,
+    LightestNet, NoChartReason, TargetPart, TargetReason,
+};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use interference::{
@@ -2944,15 +2947,17 @@ pub trait OperationsWorld {
     /// changes, held Edges keep their curves, free Edges and their Vertices follow the new Surface.
     ///
     /// # Parameters
-    /// - `spec`: the Faces, the space, the direction, the conditions and the edits.
+    /// - `spec`: the Faces, the space, the direction, the corners, the conditions and joints, the softness and the edits.
     ///
     /// # Returns
-    /// Per Face its base net, the control points bound, the new Surface, the conditions of its Edges and what each
-    /// entry moved; the Edges asked for that lie on no chosen Face.
+    /// Per Face its base net, the control points bound, the new Surface, the conditions of its Edges and how far they
+    /// are met, what each entry moved, the edits as one layer, and how far the Face went; the Edges asked for that lie on
+    /// no chosen Face.
     ///
     /// # Preconditions
-    /// The Faces are distinct Faces of the World, at least one; edits only with one Face; the space and every entry
-    /// are valid (the feature checks them: knots the kernel takes, nodes inside their spaces).
+    /// The Faces are distinct Faces of the World, at least one; edits only of these, corners only with one Face; the
+    /// space, the joints, the softness and every edit are valid (the feature checks them: knots the kernel takes, nodes
+    /// inside their spaces, positive tensions, a softness that is not negative).
     ///
     /// # Errors
     /// [`FreeformError`]; the World is changed in part after an error, which the feature discards.
@@ -2965,8 +2970,6 @@ pub trait OperationsWorld {
     ///
     /// # Examples
     /// ```
-    /// use std::collections::BTreeMap;
-    ///
     /// use pm_geometric_algorithms::NetSpace;
     /// use pm_geometry::{CurveEval, SurfaceEval};
     /// use pm_operations::FreeformSpec;
@@ -3000,18 +3003,37 @@ pub trait OperationsWorld {
     /// let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 3.0, 2.0));
     /// let on_top = |f: &pm_topology::FaceRef<'_>| f.lanes().all(|l| (l.edge().curve().eval(l.edge().t0()).z - 2.0).abs() < 1e-9);
     /// let top = world.body(solid).faces().find(on_top).map(|f| f.id()).expect("a top");
-    /// let spec = FreeformSpec {
-    ///     faces: vec![top],
-    ///     space: NetSpace { degree: [3, 3], spans: [1, 1] },
-    ///     direction: None,
-    ///     conditions: BTreeMap::new(),
-    ///     edits: Vec::new(),
-    /// };
+    /// let spec = FreeformSpec::new(vec![top], NetSpace { degree: [3, 3], spans: [1, 1] });
     /// let report = world.freeform(&spec).expect("a plane rebuilt");
     /// assert_eq!(report.faces[0].face, top);
     /// assert!((world.face(top).surface().eval(0.3, 0.6).z - 2.0).abs() < 1e-12);
     /// ```
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError>;
+
+    /// The net with the fewest control points that stays within `tolerance` of `face` and of its held Edges where the
+    /// Freeform `spec` rebuilds it, sought among the nets of one span per direction up to the degree 7 and of quintic
+    /// spans beyond; of two with equally many the one with the plainer directions. The softness, the joints and the
+    /// edits of `spec` do not count. The World is not changed.
+    ///
+    /// # Returns
+    /// Its space with the Edge its first direction runs along and its largest distance from the Face; none where the
+    /// finest net sought is farther than the tolerance.
+    ///
+    /// # Preconditions
+    /// As for [`OperationsWorld::freeform`]; `face` is a Face of `spec`; `tolerance` > 0.
+    ///
+    /// # Errors
+    /// Those of the rebuild of the Face as the finest net.
+    ///
+    /// # Cost
+    /// A base fit and a measure of its distance per net tried: at most 22 to bound each direction, and then the pairs
+    /// from the lightest on, mostly few.
+    fn lightest_net(
+        &self,
+        face: FaceId,
+        spec: &FreeformSpec,
+        tolerance: f64,
+    ) -> Result<Option<LightestNet>, FreeformError>;
 
     /// Splits the band of width `width` along the chains of `edges` off the faces `faces`: the faces are split along
     /// the curve at that distance from the chain, measured across their surface along the geodesics that leave the
@@ -3705,6 +3727,15 @@ impl OperationsWorld for World {
 
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError> {
         freeform::freeform(self, spec)
+    }
+
+    fn lightest_net(
+        &self,
+        face: FaceId,
+        spec: &FreeformSpec,
+        tolerance: f64,
+    ) -> Result<Option<LightestNet>, FreeformError> {
+        freeform::lightest_net(self, face, spec, tolerance)
     }
 
     fn split_band(

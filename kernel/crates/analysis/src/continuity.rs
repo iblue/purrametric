@@ -21,9 +21,10 @@ use std::cmp::Ordering;
 
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Continuity, CurveEval, MAX_DERIVATIVE_ORDER, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    Extremum, SolveError, Vec3, agrees_to_order_within, atan2, compare_exact, larger_exact, largest_exact,
+    Extremum, SolveError, Vec3, agrees_to_order_within, atan2, compare_exact, larger_exact, largest_exact, part_bounds,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, LaneRef, World};
@@ -195,22 +196,54 @@ fn relative(difference: f64, a: f64, b: f64, floor: f64) -> f64 {
     difference.abs() / scale
 }
 
-/// The values of one sample at t, without its judgement and its place along the edge.
-fn measure(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], t: f64) -> ContinuitySample {
-    let side = |lane: LaneRef<'_>| {
+/// What the face of a lane gives at a place of it.
+struct SideSample {
+    /// The point of its surface.
+    point: Vec3,
+    /// The normal of the face.
+    normal: Vec3,
+    /// The normal curvature across the lane signed by the normal, and its rate stepping into the face; none where the
+    /// surface has none (a pole).
+    across: Option<(f64, f64)>,
+}
+
+impl SideSample {
+    /// The sample of `lane` at the parameter t of its edge.
+    fn at(lane: LaneRef<'_>, t: f64) -> SideSample {
         let uv = lane.pcurve().eval(t);
         let surface = lane.face().surface();
-        let point = surface.eval(uv.x, uv.y);
         let normal = OrientedLaneRef::normal(lane, t);
-        let jet = lane.inward(t).normalized().and_then(|across| {
-            surface
-                .derivatives(uv.x, uv.y, MAX_DERIVATIVE_ORDER)
-                .normal_curvature_rate(normal, across)
-        });
-        (point, normal, jet)
-    };
-    let (pa, na, ja) = side(lanes[0]);
-    let (pb, nb, jb) = side(lanes[1]);
+        SideSample {
+            point: surface.eval(uv.x, uv.y),
+            normal,
+            across: lane.inward(t).normalized().and_then(|across| {
+                surface
+                    .derivatives(uv.x, uv.y, MAX_DERIVATIVE_ORDER)
+                    .normal_curvature_rate(normal, across)
+            }),
+        }
+    }
+
+    /// The same side seen from behind: its normal and what is signed by it turned over.
+    fn turned_over(self) -> SideSample {
+        SideSample {
+            normal: -self.normal,
+            across: self.across.map(|(curvature, rate)| (-curvature, -rate)),
+            ..self
+        }
+    }
+}
+
+/// The values of one sample at t, without its judgement and its place along the edge.
+fn measure(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], t: f64) -> ContinuitySample {
+    between(t, edge.point(t), lanes.map(|lane| SideSample::at(lane, t)))
+}
+
+/// The values of a sample at the parameter t and the point `point` of an edge from what its two sides give there,
+/// without its judgement and its place along the edge.
+fn between(t: f64, point: Vec3, [a, b]: [SideSample; 2]) -> ContinuitySample {
+    let (pa, na, ja) = (a.point, a.normal, a.across);
+    let (pb, nb, jb) = (b.point, b.normal, b.across);
     let (curvatures, rates) = match (ja, jb) {
         (Some((ka, ra)), Some((kb, rb))) => (Some([ka, kb]), Some([ra, rb])),
         _ => (None, None),
@@ -218,7 +251,7 @@ fn measure(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], t: f64) -> ContinuitySamp
     ContinuitySample {
         t,
         along: 0.0,
-        point: edge.point(t),
+        point,
         normal: (na + nb).normalized().unwrap_or(na),
         gap: pa.dist(pb),
         angle: atan2(na.cross(nb).length(), na.dot(nb)),
@@ -308,21 +341,129 @@ fn mismatch(sample: &ContinuitySample, level: Continuity) -> f64 {
     }
 }
 
-/// The lowest order from G1 up to `required` that `samples` miss by the kernel's rule (see
-/// [`crate::AnalysisEdgeRef::missed_continuity`]), with its largest mismatch.
-fn missed(samples: &[ContinuitySample], required: Continuity, lever: f64, tol: f64) -> Option<(Continuity, f64)> {
-    Continuity::ALL
-        .into_iter()
-        .filter(|level| (1..=required.order()).contains(&level.order()))
-        .find_map(|level| {
-            let worst = largest_exact(
+/// How far two faces are from continuing each other along an edge: per level the largest mismatch over its samples, in
+/// the units of [`crate::AnalysisEdgeRef::missed_continuity`].
+///
+/// Invariant: no value is negative or NaN; the curvature and its rate are infinite where a sample has none (a pole).
+/// Established by the measures that make it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JointMismatch {
+    /// G0: the gap between the faces, in mm.
+    pub gap: f64,
+    /// G1: the angle between the normals, in rad.
+    pub angle: f64,
+    /// G2: the difference of the normal curvatures across, in 1/mm.
+    pub curvature: f64,
+    /// G3: the sum of the rates of the curvature into each face, in 1/mm².
+    pub rate: f64,
+    /// The extent of the two faces, over which a mismatch parts them: the diagonal of their common box, in mm.
+    pub lever: f64,
+}
+
+impl JointMismatch {
+    /// The largest mismatches of `samples` over `lever`.
+    fn of_samples(samples: &[ContinuitySample], lever: f64) -> JointMismatch {
+        let worst = |level: Continuity| {
+            largest_exact(
                 samples.iter().map(|sample| mismatch(sample, level)),
                 0.0,
                 "mismatches of one edge, the largest decides",
-            );
-            let order = u32::try_from(level.order()).expect("an order of continuity is at most 3");
-            (!agrees_to_order_within(order, worst, lever, tol)).then_some((level, worst))
-        })
+            )
+        };
+        JointMismatch {
+            gap: largest_exact(
+                samples.iter().map(|sample| sample.gap),
+                0.0,
+                "gaps of one edge, the largest decides",
+            ),
+            angle: worst(Continuity::G1),
+            curvature: worst(Continuity::G2),
+            rate: worst(Continuity::G3),
+            lever,
+        }
+    }
+
+    /// The mismatch of `level`.
+    pub fn of(&self, level: Continuity) -> f64 {
+        match level {
+            Continuity::G0 => self.gap,
+            Continuity::G1 => self.angle,
+            Continuity::G2 => self.curvature,
+            Continuity::G3 => self.rate,
+        }
+    }
+
+    /// The lowest order from G1 up to `required` missed by the kernel's rule for an edge of the tolerance `tol`
+    /// ([`crate::AnalysisEdgeRef::missed_continuity`]), with its mismatch; none where all hold.
+    ///
+    /// # Preconditions
+    /// `tol` is finite and not negative.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::JointMismatch;
+    /// use pm_geometry::Continuity;
+    ///
+    /// // A kink of a thousandth over 100 mm parts the faces by a tenth of a millimetre.
+    /// let joint = JointMismatch { gap: 0.0, angle: 1e-3, curvature: 0.0, rate: 0.0, lever: 100.0 };
+    /// assert_eq!(joint.missed(Continuity::G2, 1e-3), Some((Continuity::G1, 1e-3)));
+    /// assert_eq!(joint.missed(Continuity::G2, 0.2), None);
+    /// ```
+    pub fn missed(&self, required: Continuity, tol: f64) -> Option<(Continuity, f64)> {
+        Continuity::ALL
+            .into_iter()
+            .filter(|level| (1..=required.order()).contains(&level.order()))
+            .map(|level| (level, self.of(level)))
+            .find(|&(level, worst)| {
+                let order = u32::try_from(level.order()).expect("an order of continuity is at most 3");
+                !agrees_to_order_within(order, worst, self.lever, tol)
+            })
+    }
+}
+
+/// See [`crate::AnalysisEdgeRef::joint_mismatch`].
+pub(crate) fn joint_mismatch(edge: EdgeRef<'_>, segments: usize) -> Result<Option<JointMismatch>, SolveError> {
+    assert!(segments >= 1, "an edge is sampled in at least one segment");
+    let mut lanes = edge.lanes();
+    let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
+        return Ok(None);
+    };
+    let samples = sampled(edge, [a, b], segments)?;
+    Ok(Some(JointMismatch::of_samples(&samples, lever_of([a, b]))))
+}
+
+/// The diagonal of the common box of the faces of two lanes.
+fn lever_of([a, b]: [LaneRef<'_>; 2]) -> f64 {
+    a.face().space_box().union(&b.face().space_box()).diagonal()
+}
+
+/// The sample of the open edge of `lane` at t against the edge of `target`, at the point of it nearest to the edge at t.
+/// Where both lanes run in the same sense the faces face opposite ways, and the target is seen from behind.
+fn against(lane: LaneRef<'_>, target: LaneRef<'_>, t: f64) -> ContinuitySample {
+    let (edge, beside) = (lane.edge(), target.edge());
+    let point = edge.point(t);
+    let (nearest, _) = beside.curve().project(point, beside.t0(), beside.t1());
+    let other = SideSample::at(target, nearest);
+    let runs = OrientedLaneRef::tangent(lane, t).dot(OrientedLaneRef::tangent(target, nearest));
+    let other = match compare_exact(
+        runs,
+        0.0,
+        "the sense of two edges that run beside each other, far from across",
+    ) {
+        Ordering::Greater => other.turned_over(),
+        Ordering::Less | Ordering::Equal => other,
+    };
+    between(t, point, [SideSample::at(lane, t), other])
+}
+
+/// See [`crate::AnalysisLaneRef::joint_mismatch_to`].
+pub(crate) fn joint_mismatch_to(lane: LaneRef<'_>, target: LaneRef<'_>, segments: usize) -> JointMismatch {
+    assert!(segments >= 1, "an edge is sampled in at least one segment");
+    let edge = lane.edge();
+    let samples: Vec<ContinuitySample> = part_bounds(edge.t0(), edge.t1(), segments)
+        .map(|t| against(lane, target, t))
+        .collect();
+    JointMismatch::of_samples(&samples, lever_of([lane, target]))
 }
 
 /// See [`crate::AnalysisEdgeRef::missed_continuity`].
@@ -331,14 +472,8 @@ pub(crate) fn missed_continuity(
     required: Continuity,
     segments: usize,
 ) -> Result<Option<(Continuity, f64)>, SolveError> {
-    assert!(segments >= 1, "an edge is sampled in at least one segment");
-    let mut lanes = edge.lanes();
-    let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
-        return Ok(None);
-    };
-    let lever = a.face().space_box().union(&b.face().space_box()).diagonal();
-    let samples = sampled(edge, [a, b], segments)?;
-    Ok(missed(&samples, required, lever, edge.tolerance()))
+    let joint = joint_mismatch(edge, segments)?;
+    Ok(joint.and_then(|joint| joint.missed(required, edge.tolerance())))
 }
 
 /// The continuity of one edge: see [`crate::AnalysisWorld::continuity`].

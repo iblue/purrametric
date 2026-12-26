@@ -48,7 +48,7 @@ use pm_expression::{Expression, NumberKind};
 use pm_face_algorithms::FaceAlgorithmsFaceRef;
 use pm_features::{
     Coordinate, Feature, FeatureParameter, FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame,
-    PlaneChoice,
+    FreeformParameters, PlaneChoice,
 };
 use pm_geometric_algorithms::NetSpace;
 use pm_geometry::Continuity;
@@ -188,7 +188,13 @@ impl Builder {
             .map(|&face| self.face_reference(face))
             .collect::<Result<Vec<_>, _>>()?;
         let name = self.part.new_feature_name(Token::Freeform);
-        let mut feature = Feature::Freeform(FreeformFeature::new(name, faces, space, direction, edges, edits));
+        let parameters = FreeformParameters {
+            direction,
+            edges,
+            edits,
+            ..FreeformParameters::new(faces, space)
+        };
+        let mut feature = Feature::Freeform(FreeformFeature::new(name, parameters));
         feature.set_drivers(drivers);
         Ok(self.add(feature))
     }
@@ -242,12 +248,7 @@ impl Builder {
         }
         conditions
             .into_iter()
-            .map(|(edge, condition)| {
-                Ok(FreeformCondition {
-                    edge: self.edge_reference(edge)?,
-                    condition,
-                })
-            })
+            .map(|(edge, condition)| Ok(FreeformCondition::new(self.edge_reference(edge)?, condition)))
             .collect()
     }
 
@@ -387,6 +388,7 @@ impl Builder {
                 Some(plane) => Some(self.plane_choice(f, plane)?.0),
             };
             edits.push(FreeformEntry {
+                face: 0,
                 space: entry_space,
                 points,
                 frame,

@@ -7,6 +7,7 @@ use pm_expression::{Expression, Number, NumberKind};
 use pm_geometry::Frame;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
+use pm_operations::LightestNet;
 use pm_sketch::Sketch;
 
 use crate::boolean_feature::BooleanFeature;
@@ -1006,6 +1007,33 @@ impl Feature {
         };
         let operation = Cell::new(None);
         plane.parameter_marks(&mut Regeneration::new(self, input, &[], &[], &operation))
+    }
+
+    /// The net with the fewest control points that stays within `tolerance` of the Face of the reference `face` of this
+    /// Freeform on `input`, with the Edge its first direction runs along; none where the finest net sought does not
+    /// stay within it ([`OperationsWorld::lightest_net`]). The references resolve as in [`Feature::regenerate`], through
+    /// a context of the feature on `input` whose state is never written.
+    ///
+    /// # Preconditions
+    /// The feature is a Freeform.
+    ///
+    /// # Errors
+    /// As [`Feature::regenerate`], and for a tolerance not above 0 or a reference that gives not one Face.
+    ///
+    /// # Cost
+    /// That of [`OperationsWorld::lightest_net`].
+    pub fn lightest_net(
+        &self,
+        input: &State,
+        face: usize,
+        tolerance: f64,
+    ) -> Result<Option<(LightestNet, Option<Name>)>, FeatureError> {
+        let Feature::Freeform(freeform) = self else {
+            panic!("{} is no Freeform", self.name().to_text());
+        };
+        let operation = Cell::new(None);
+        let mut ctx = Regeneration::new(self, input, &[], &[], &operation);
+        freeform.lightest_net(&mut ctx, face, tolerance)
     }
 
     /// Where the lengths and angles of the parameters lie in `input`, the state before the feature, so that an

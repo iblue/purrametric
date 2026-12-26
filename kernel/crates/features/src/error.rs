@@ -15,6 +15,7 @@ use std::f64::consts::FRAC_PI_2;
 use pm_errors::{BugId, BugKind, BugPayload};
 use pm_expression::VariableTable;
 use pm_face_algorithms::LineCrossingError;
+use pm_geometry::Continuity;
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
@@ -709,7 +710,37 @@ pub enum ParameterError {
         /// The falloff, in control points.
         value: f64,
     },
-    /// Freeform: entries name control points of one net, and the Faces resolve to another number than one.
+    /// Freeform: how far the net may leave the Face, or the tolerance of the lightest net, negative or not a number.
+    SoftnessOutOfRange {
+        /// The value as given, in mm.
+        value: f64,
+    },
+    /// Freeform: another number of corners than four.
+    CornersNotFour {
+        /// Their number.
+        count: usize,
+    },
+    /// Freeform: the tension of a condition not above 0, or its fullness not a number.
+    JointOutOfRange {
+        /// The index of the condition.
+        condition: usize,
+        /// The number that is out of range, as given.
+        value: f64,
+    },
+    /// Freeform: a layer names no Face, has another number of displacements than its net has control points or one that is
+    /// not finite, or is the second one of its Face. Only a program makes one.
+    InvalidLayer {
+        /// The index of the layer.
+        layer: usize,
+    },
+    /// Freeform: a stroke names no Face, control points its net does not have, another net than the one of the feature or
+    /// numbers out of range. Only a program makes one.
+    InvalidStroke {
+        /// The index of the stroke.
+        stroke: usize,
+    },
+    /// Freeform: entries name control points of one net, or corners those of one Face, and the reference resolves to
+    /// another number of Faces than one.
     EditsNeedOneFace {
         /// The Faces resolved.
         count: usize,
@@ -1118,6 +1149,16 @@ pub enum FeatureWarning {
     ConditionUnused {
         /// The Edge.
         edge: Name,
+    },
+    /// Freeform: the Faces at an Edge do not continue each other as its condition asks; the net is the nearest to it, and
+    /// more control points across the Edge bring it nearer.
+    ContinuityMissed {
+        /// The Edge.
+        edge: Name,
+        /// The order missed first, G0 for an Edge that does not reach its target.
+        order: Continuity,
+        /// Its largest mismatch: a gap (mm), an angle, a difference of curvatures (1/mm) or of rates (1/mm²).
+        measured: f64,
     },
     /// Freeform: an entry was made on a net of another space that the current one does not contain; it is applied as
     /// the nearest field in the current net.

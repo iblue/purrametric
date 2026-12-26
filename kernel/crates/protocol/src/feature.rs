@@ -399,11 +399,12 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         /// What the fill is faired by.
         fairing: Fairing,
     },
-    /// Faces rebuilt as B-spline nets of a chosen degree and number of spans, their control points moved by entries,
-    /// every held edge kept with its continuity to the face beside it. No object is created; without entries it is
-    /// what Rebuild Face makes.
+    /// Faces rebuilt as B-spline nets of a chosen degree and number of spans, their control points moved, every held
+    /// edge kept with its continuity to the face beside it. No object is created; without edits it is what Rebuild
+    /// Face makes. The edits of a face apply in the order entries, layer, strokes; what is edited names the face by its
+    /// index in `faces`, whose reference then gives one face.
     Freeform {
-        /// The faces, each rebuilt on its own; at least one, exactly one with entries. Empty while a draft awaits them.
+        /// The faces, each rebuilt on its own; at least one. Empty while a draft awaits them.
         faces: Vec<R>,
         /// The degree of the nets along U and along V, 1 to the highest degree of the kernel.
         degree: [u32; 2],
@@ -412,11 +413,28 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         /// The edge along which U runs; none for the side along which the face's surface changes most in its first
         /// parameter.
         direction: Option<R>,
+        /// The four vertices between the sides of the net, in any order, for a face with more or fewer corners; empty
+        /// for the corners the face has.
+        #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<R>>")]
+        corners: Vec<R>,
+        /// How far the nets may leave the faces to run more evenly, in millimetres; 0 for the nearest nets.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        #[ts(optional, as = "Option<f64>")]
+        softness: f64,
         /// The conditions asked per edge; the edges not named keep their defaults (free where open, G1 where smooth,
         /// G0 otherwise).
         edges: Vec<FreeformEdgeSpec<R>>,
-        /// The entries, in the order they apply.
+        /// The entries, in the order they apply: moves with numbers of their own.
         edits: Vec<FreeformEntrySpec<R>>,
+        /// The layers, at most one per face: everything shaped by hand.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<FreeformLayerSpec>>")]
+        layers: Vec<FreeformLayerSpec>,
+        /// The strokes not yet summed into the layers, in the order they apply.
+        #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<FreeformStrokeSpec<R>>>")]
+        strokes: Vec<FreeformStrokeSpec<R>>,
     },
     /// Surface bodies joined along the boundary edges they share into one surface body, or into a solid where the
     /// result is closed. No face is lost and none is created.
@@ -1904,8 +1922,124 @@ pub enum BooleanOperation<R = NameId> {
 pub struct FreeformEdgeSpec<R = NameId> {
     /// The edges, by a reference to an edge.
     pub edge: R,
-    /// The continuity they keep to the face beside them; none for free, which only an open edge may be.
+    /// The continuity they keep to the face beside them, or to that of their target; none for free, which only an open
+    /// edge may be.
     pub condition: Option<ContinuityLevel>,
+    /// The edge they are brought to, only for open edges; none to leave them where they are.
+    #[serde(default = "Option::default", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target: Option<FreeformTargetSpec<R>>,
+    /// The length of the derivative across, against the one the face has: above 0, 1 to leave it.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    #[ts(optional, as = "Option<f64>")]
+    pub tension: f64,
+    /// How far the third row slides along the derivative across, in distances of the first two rows; 0 to leave it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(optional, as = "Option<f64>")]
+    pub fullness: f64,
+    /// The number of rows behind the held ones that follow them.
+    #[serde(default, skip_serializing_if = "is_none_of_them")]
+    #[ts(optional, as = "Option<u32>")]
+    pub blend: u32,
+}
+
+/// The edge an edge of a Freeform is brought to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId))]
+pub struct FreeformTargetSpec<R = NameId> {
+    /// The edge, on no face of the Freeform.
+    pub edge: R,
+    /// Which part of it.
+    pub part: FreeformTargetPart,
+}
+
+/// The part of a target edge an edge of a Freeform comes to lie on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum FreeformTargetPart {
+    /// All of it, end to end.
+    Whole,
+    /// The part between the points nearest to the ends of the edge.
+    Beside,
+}
+
+/// The displacements of all control points of the net of a face of a Freeform.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct FreeformLayerSpec {
+    /// The index of the face in the faces of the feature.
+    pub face: u32,
+    /// The degree of the net it was made on, along U and V.
+    pub degree: [u32; 2],
+    /// The spans of the net it was made on, along U and V.
+    pub spans: [u32; 2],
+    /// Per control point (i, j) of that net, at i · (degree V + spans V) + j, its displacement along U on the base net,
+    /// across it and along its outward normal, in millimetres.
+    pub displacements: Vec<[f64; 3]>,
+}
+
+/// A change of the net of a face of a Freeform not yet summed into its layer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum FreeformStrokeSpec<R = NameId> {
+    /// Control points moved.
+    Move {
+        /// The move, as an entry; its `enabled` does not count.
+        entry: FreeformEntrySpec<R>,
+    },
+    /// Control points brought to where the net runs evenly between the others.
+    Even {
+        /// The index of the face in the faces of the feature.
+        face: u32,
+        /// The control points (i, j), i along U, of the net of the degree and the spans of the feature.
+        points: Vec<[u32; 2]>,
+        /// Which part of the way they go.
+        part: FreeformEvening,
+        /// The share of the way, from 0 to 1.
+        share: f64,
+    },
+}
+
+/// Which part of the way to the even net control points go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum FreeformEvening {
+    /// All of it.
+    Full,
+    /// Only along the normals: the heights even out, the rows stay where they are.
+    Height,
+    /// Only along the surface: the rows even out, the shape stays nearly as it is.
+    Flow,
+}
+
+/// What a number of a Freeform is where a file does not name it: a tension that changes nothing.
+fn one() -> f64 {
+    1.0
+}
+
+/// Whether a number is the one [`one`] stands for, bit for bit, for which it is left out of a file.
+fn is_one(value: &f64) -> bool {
+    value.to_bits() == one().to_bits()
+}
+
+/// Whether a number is 0, bit for bit, for which it is left out of a file.
+fn is_zero(value: &f64) -> bool {
+    value.to_bits() == 0.0_f64.to_bits()
+}
+
+/// Whether a count is 0, for which it is left out of a file.
+fn is_none_of_them(count: &u32) -> bool {
+    *count == 0
 }
 
 /// An entry of a Freeform: control points of a net moved together.
@@ -1913,6 +2047,10 @@ pub struct FreeformEdgeSpec<R = NameId> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, concrete(R = NameId))]
 pub struct FreeformEntrySpec<R = NameId> {
+    /// The index of the face whose net it moves in the faces of the feature.
+    #[serde(default, skip_serializing_if = "is_none_of_them")]
+    #[ts(optional, as = "Option<u32>")]
+    pub face: u32,
     /// The degree of the net the entry was made on, along U and V.
     pub degree: [u32; 2],
     /// The spans of the net the entry was made on, along U and V.
@@ -1982,12 +2120,60 @@ pub struct FreeformFaceView {
     pub frames: Vec<[[f64; 3]; 3]>,
     /// The edges of the face in the order of its sides, with their conditions.
     pub edges: Vec<FreeformEdgeView>,
-    /// Per entry of the definition what it moved; none for a disabled entry.
+    /// Per entry of the definition what it moved; none for a disabled entry and one of another face.
     pub entries: Vec<Option<FreeformEntryView>>,
+    /// The layer and the strokes of the face as one layer of its net, which gives the same net in place of both; none
+    /// where it has neither.
+    pub layer: Option<FreeformLayerSpec>,
+    /// The degree and spans of the net the face had before; none where its surface is no net.
+    pub own: Option<FreeformSpaceView>,
+    /// The largest distance of the new surface from the face before, in millimetres.
+    pub deviation: f64,
+    /// The point of the new surface where it is.
+    pub deviation_at: [f64; 3],
+}
+
+/// The degree and the number of spans of a net per direction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FreeformSpaceView {
+    /// The degree along U and V.
+    pub degree: [u32; 2],
+    /// The spans along U and V.
+    pub spans: [u32; 2],
+}
+
+/// How far two faces are from continuing each other along an edge: the largest mismatch per level.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FreeformJointView {
+    /// The gap, in millimetres.
+    pub gap: f64,
+    /// The angle between the normals, in radians.
+    pub angle: f64,
+    /// The difference of the normal curvatures across, in 1/mm; none where a face has none (a pole).
+    pub curvature: Option<f64>,
+    /// The sum of the rates of the curvature into each face, in 1/mm²; none where a face has none.
+    pub rate: Option<f64>,
+}
+
+/// The net with the fewest control points that stays within a tolerance of a face.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LightestNetView {
+    /// The degree and spans of the net.
+    pub space: FreeformSpaceView,
+    /// The edge along which U runs, by which the two directions are told apart.
+    pub direction: NameId,
+    /// Its largest distance from the face, in millimetres.
+    pub deviation: f64,
 }
 
 /// An edge of a face a Freeform rebuilt and its condition.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct FreeformEdgeView {
@@ -1997,6 +2183,12 @@ pub struct FreeformEdgeView {
     pub default: Option<ContinuityLevel>,
     /// The condition used; none for free.
     pub used: Option<ContinuityLevel>,
+    /// The edge it is brought to; none where it stays.
+    pub target: Option<NameId>,
+    /// How far the faces are from continuing each other there; none for a free edge and one held to the face before.
+    pub joint: Option<FreeformJointView>,
+    /// The first level up to `used` the joint misses by the tolerance of the kernel; none where it holds.
+    pub missed: Option<ContinuityLevel>,
 }
 
 /// What an entry of a Freeform moved.
@@ -3275,6 +3467,18 @@ pub enum FeatureParameter {
     MoveRadius {
         /// The index of the entry.
         entry: u32,
+    },
+    /// How far the nets of a Freeform may leave the faces to run more evenly.
+    Softness,
+    /// The tension of a condition of a Freeform.
+    Tension {
+        /// The index of the condition.
+        condition: u32,
+    },
+    /// The fullness of a condition of a Freeform.
+    Fullness {
+        /// The index of the condition.
+        condition: u32,
     },
 }
 

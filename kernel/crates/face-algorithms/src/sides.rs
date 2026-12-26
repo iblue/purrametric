@@ -12,7 +12,7 @@
 use pm_geometry::{JointKind, Line2, PCurve, SQUARE_SIDES, SidePiece, SurfaceEval};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2};
 use pm_oriented_geometry::OrientedLaneRef;
-use pm_topology::{FaceRef, LaneId, LaneRef};
+use pm_topology::{FaceRef, LaneId, LaneRef, VertexId};
 
 use crate::FaceAlgorithmsVertexRef;
 
@@ -45,6 +45,23 @@ pub(crate) fn side_lanes(face: FaceRef<'_>) -> Vec<Vec<LaneId>> {
     }
 }
 
+/// See [`crate::FaceAlgorithmsFaceRef::side_lanes_at`].
+pub(crate) fn side_lanes_at(face: FaceRef<'_>, corners: [VertexId; SQUARE_SIDES]) -> Vec<Vec<LaneId>> {
+    let loops: Vec<_> = face.loops().collect();
+    let [outer] = loops[..] else {
+        return Vec::new();
+    };
+    let lanes: Vec<LaneRef<'_>> = outer.lanes().collect();
+    let ends: Vec<usize> = (0..lanes.len())
+        .filter(|&k| {
+            lanes[k]
+                .end_vertex()
+                .is_some_and(|vertex| corners.contains(&vertex.id()))
+        })
+        .collect();
+    cut_at(&lanes, &ends, |lane| lane.id())
+}
+
 /// The Lanes of a Loop cut at its four corners, each side as `of` makes it of its Lanes in the order they run: empty for
 /// a Loop with another number of corners.
 fn per_side<'a, T>(lanes: &[LaneRef<'a>], of: impl Fn(LaneRef<'a>) -> T) -> Vec<Vec<T>> {
@@ -61,6 +78,13 @@ fn per_side<'a, T>(lanes: &[LaneRef<'a>], of: impl Fn(LaneRef<'a>) -> T) -> Vec<
             })
         })
         .collect();
+    cut_at(lanes, &corners, of)
+}
+
+/// The Lanes of a Loop cut behind the Lanes `corners`, each side as `of` makes it of its Lanes in the order they run:
+/// empty unless there are four.
+fn cut_at<'a, T>(lanes: &[LaneRef<'a>], corners: &[usize], of: impl Fn(LaneRef<'a>) -> T) -> Vec<Vec<T>> {
+    let count = lanes.len();
     if corners.len() != SQUARE_SIDES {
         return Vec::new();
     }

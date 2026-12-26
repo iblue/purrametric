@@ -1,22 +1,24 @@
 //! Tests of the operation Freeform: the rows of the table of cases of the feature that the operation decides.
 
-use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{EditEntry, EditFrame, NetSpace};
-use pm_geometry::{Circle, Continuity, Curve, CurveEval, Frame, NurbsSurface, Plane, Surface, SurfaceEval};
+use pm_geometry::{Circle, Continuity, Curve, CurveEval, Cylinder, Frame, NurbsSurface, Plane, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
 use pm_numerics::{MAX_LOCAL_TOL, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, CheckScope, Direction, EdgeId, FaceId, Facing, World};
+use pm_topology::{BodyId, CheckScope, Direction, EdgeId, FaceId, Facing, VertexId, World};
 
 use crate::boolean_tests::{block, extruded_from, name_all, tube};
 use crate::prelude::*;
 use crate::tests::segment;
-use crate::{FreeformError, FreeformSpec, NoChartReason, ProfileLoop, ProfileSegment};
+use crate::{
+    EdgeJoint, FreeformError, FreeformSpec, JointTarget, NoChartReason, ProfileLoop, ProfileSegment, TargetPart,
+    TargetReason,
+};
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -24,13 +26,7 @@ fn name(token: Token, n: u32) -> Name {
 
 /// A Freeform of `faces` into nets of `degree` and `spans`, without direction, conditions or edits.
 fn spec(faces: Vec<FaceId>, degree: [usize; 2], spans: [usize; 2]) -> FreeformSpec {
-    FreeformSpec {
-        faces,
-        space: NetSpace { degree, spans },
-        direction: None,
-        conditions: BTreeMap::new(),
-        edits: Vec::new(),
-    }
+    FreeformSpec::new(faces, NetSpace { degree, spans })
 }
 
 /// An entry in `space` that moves `nodes` by `offset` in the axes of the World, without falloff.
@@ -43,6 +39,11 @@ fn entry(space: NetSpace, nodes: Vec<[usize; 2]>, offset: Vec3) -> EditEntry {
         radius: 0.0,
         mirror: None,
     }
+}
+
+/// Adds `entry` to the entries of `face`.
+fn edit(asked: &mut FreeformSpec, face: FaceId, entry: EditEntry) {
+    asked.edits.entry(face).or_default().entries.push(entry);
 }
 
 /// The Face of `body` whose normal at its inner point is `normal`.
@@ -253,13 +254,16 @@ fn a_round_is_held_tangent_to_its_planes_and_to_its_ends_in_position() {
     // In three spans the arcs lie within their tolerance, but the derivative across the lines at their ends is the
     // end tangent of the fitted arc, off by 10⁻⁵ rad: over the lever of the faces more than the tolerance of G1.
     let (world, _, round, result) = rebuilt([5, 5], [3, 1]);
-    match result {
-        Err(FreeformError::ContinuityMissed { edge, order, measured }) => {
-            assert!(!arcs_of(&world, round).contains(&edge));
-            assert_eq!(order, Continuity::G1);
-            assert!(measured > 1e-6 && measured < 1e-4, "{measured}");
-        }
-        other => panic!("G1 missed, got {other:?}"),
+    let missed: Vec<_> = result.expect("a round rebuilt").faces[0]
+        .edges
+        .iter()
+        .filter_map(|e| e.missed.map(|missed| (e.edge, missed)))
+        .collect();
+    assert_eq!(missed.len(), 2);
+    for (edge, (order, measured)) in missed {
+        assert!(!arcs_of(&world, round).contains(&edge));
+        assert_eq!(order, Continuity::G1);
+        assert!(measured > 1e-6 && measured < 1e-4, "{measured}");
     }
     // A bilinear net cuts the arcs by their sagitta.
     let (world, _, round, result) = rebuilt([1, 1], [1, 1]);
@@ -279,18 +283,28 @@ fn an_order_the_net_cannot_carry_misses_the_continuity_and_one_it_can_holds() {
     let (_, plane, _, shared) = plane_and_round(&mut world);
     let mut asked = spec(vec![plane], [1, 1], [1, 1]);
     asked.conditions.insert(shared, Some(Continuity::G2));
-    match world.freeform(&asked) {
-        Err(FreeformError::ContinuityMissed { edge, order, measured }) => {
-            assert_eq!((edge, order), (shared, Continuity::G2));
-            assert!((measured - 0.25).abs() < 1e-6, "{measured}");
-        }
-        other => panic!("G2 missed, got {other:?}"),
-    }
+    let report = world.freeform(&asked).expect("a miss is reported, not refused");
+    let held = report.faces[0]
+        .edges
+        .iter()
+        .find(|e| e.edge == shared)
+        .expect("the shared edge");
+    let (order, measured) = held.missed.expect("G2 missed");
+    assert_eq!(order, Continuity::G2);
+    assert!((measured - 0.25).abs() < 1e-6, "{measured}");
+    assert_eq!(held.joint.expect("measured").curvature, measured);
     let mut world = World::new();
     let (body, plane, _, shared) = plane_and_round(&mut world);
     let mut asked = spec(vec![plane], [5, 5], [1, 1]);
     asked.conditions.insert(shared, Some(Continuity::G2));
+    let pulled = EdgeJoint {
+        tension: 1.5,
+        fullness: 0.5,
+        ..EdgeJoint::NONE
+    };
+    asked.joints.insert(shared, pulled);
     let report = world.freeform(&asked).expect("G2 held");
+    assert!(report.faces[0].edges.iter().all(|e| e.missed.is_none()));
     checked(&mut world, body);
     assert_eq!(world.edge(shared).missed_continuity(Continuity::G2, 16), Ok(None));
     // The open Edges were free: they lie on the new Face exactly, with no tolerance.
@@ -464,7 +478,7 @@ fn free_edges_and_their_corners_follow_an_edit_and_a_held_one_stays() {
     let mut asked = spec(vec![face], [3, 3], [1, 1]);
     asked.direction = Some(first);
     asked.conditions.insert(held, Some(Continuity::G0));
-    asked.edits.push(entry(space, vec![[0, 0]], Vec3::Z));
+    edit(&mut asked, face, entry(space, vec![[0, 0]], Vec3::Z));
     let report = world.freeform(&asked).expect("an edited sheet");
     checked(&mut world, body);
     let surface = net(&world, face);
@@ -490,7 +504,7 @@ fn an_edit_keeps_the_bound_control_points_and_reports_the_share_it_kept() {
         spans: [1, 1],
     };
     let mut asked = spec(vec![top], [3, 3], [1, 1]);
-    asked.edits.push(entry(space, vec![[0, 0], [1, 1]], Vec3::Z * 0.5));
+    edit(&mut asked, top, entry(space, vec![[0, 0], [1, 1]], Vec3::Z * 0.5));
     let report = world.freeform(&asked).expect("an edited top");
     checked(&mut world, body);
     let face = &report.faces[0];
@@ -512,8 +526,8 @@ fn an_edit_that_folds_the_net_or_drives_it_through_the_body_fails() {
         spans: [1, 1],
     };
     let mut asked = spec(vec![face], [3, 3], [1, 1]);
-    asked.edits.push(entry(space, vec![[1, 1]], Vec3::X));
-    asked.edits.push(entry(space, vec![[1, 1]], Vec3::X * 20.0));
+    edit(&mut asked, face, entry(space, vec![[1, 1]], Vec3::X));
+    edit(&mut asked, face, entry(space, vec![[1, 1]], Vec3::X * 20.0));
     assert_eq!(
         world.freeform(&asked).map(|_| ()),
         Err(FreeformError::Folds { face, entry: Some(1) })
@@ -528,11 +542,227 @@ fn an_edit_that_folds_the_net_or_drives_it_through_the_body_fails() {
     };
     let mut asked = spec(vec![top], [3, 3], [3, 3]);
     let middle = (1..5).flat_map(|i| (1..5).map(move |j| [i, j])).collect();
-    asked.edits.push(entry(space, middle, -Vec3::Z * 6.0));
+    edit(&mut asked, top, entry(space, middle, -Vec3::Z * 6.0));
     match world.freeform(&asked) {
         Err(FreeformError::Crosses { face, other }) => {
             assert!([face, other] == [top, bottom] || [face, other] == [bottom, top])
         }
         other => panic!("the top through the bottom, got {other:?}"),
     }
+}
+
+/// The radius of the cylinder of [`beside`].
+const BESIDE_RADIUS: f64 = 5.0;
+
+/// The sheet [0, 4] × [0, 3] of z = 0 ([`flat`]) and beside it one of the cylinder of [`BESIDE_RADIUS`] about the line
+/// x = 5, z = −4 along y, from its top line x = 5, z = 1 half a radian down towards +x and over `y`. Returns the flat
+/// Face, its Edge at x = 4, that at y = 0, and the Edge of the cylinder on its top line.
+fn beside(world: &mut World, y: (f64, f64), facing: Facing) -> (FaceId, EdgeId, EdgeId, EdgeId) {
+    let (_, face) = flat(world, &[(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]);
+    let frame = Frame::new(Vec3::new(5.0, 0.0, -4.0), Vec3::Y, Vec3::Z).expect("not parallel");
+    let corners = [(0.0, y.0), (0.5, y.0), (0.5, y.1), (0.0, y.1)].map(|(u, v)| Vec2::new(u, v));
+    let body = world
+        .surface_sheet(
+            Surface::Cylinder(Cylinder::new(frame, BESIDE_RADIUS)),
+            &[corners.to_vec()],
+            facing,
+            name(Token::Face, 2),
+            name(Token::Body, 2),
+        )
+        .expect("corners apart");
+    let other = world.body(body).faces().next().expect("one face").id();
+    let at = |face: FaceId, holds: &dyn Fn(Vec3) -> bool| {
+        let mut lanes = world.face(face).lanes().map(|l| l.edge());
+        let found = lanes.find(|e| holds(e.curve().eval(e.t0())) && holds(e.curve().eval(e.t1())));
+        found.expect("a side there").id()
+    };
+    let right = at(face, &|p| (p.x - 4.0).abs() < 1e-9);
+    let front = at(face, &|p| p.y.abs() < 1e-9);
+    let top = at(other, &|p| (p.x - 5.0).abs() < 1e-9);
+    (face, right, front, top)
+}
+
+/// A joint to all or a part of `edge`.
+fn to(edge: EdgeId, part: TargetPart) -> EdgeJoint {
+    EdgeJoint {
+        target: Some(JointTarget { edge, part }),
+        ..EdgeJoint::NONE
+    }
+}
+
+#[test]
+fn an_open_edge_is_brought_to_a_face_beside_it_and_continues_it() {
+    let cases = [
+        (TargetPart::Whole, (0.0, 3.0), Facing::Outward, (0.0, 3.0)),
+        (TargetPart::Whole, (-1.0, 5.0), Facing::Inward, (-1.0, 5.0)),
+        (TargetPart::Beside, (-1.0, 5.0), Facing::Outward, (0.0, 3.0)),
+    ];
+    for (part, y, facing, expected) in cases {
+        let mut world = World::new();
+        let (face, right, front, top) = beside(&mut world, y, facing);
+        let mut asked = spec(vec![face], [5, 3], [1, 1]);
+        asked.direction = Some(front);
+        asked.conditions.insert(right, Some(Continuity::G2));
+        asked.joints.insert(right, to(top, part));
+        let report = world.freeform(&asked).expect("brought to the cylinder");
+        name_all(&mut world);
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+        let found = report.faces[0]
+            .edges
+            .iter()
+            .find(|e| e.edge == right)
+            .expect("the edge");
+        assert_eq!(
+            (found.target, found.missed),
+            (Some(top), None),
+            "{part:?}, {facing:?}: {found:?}"
+        );
+        let joint = found.joint.expect("measured");
+        assert!(
+            joint.gap < 1e-9 && joint.angle < 1e-9 && joint.curvature < 1e-9,
+            "{joint:?}"
+        );
+        let surface = net(&world, face);
+        for (t, along) in [(0.0, expected.0), (1.0, expected.1)] {
+            assert!(surface.eval(1.0, t).coincides(Vec3::new(5.0, along, 1.0), 1e-9));
+        }
+        // The Edge and its Vertices went along, and the opposite side stayed where it was.
+        let edge = world.edge(right);
+        assert!((edge.curve().eval(edge.t0()).x - 5.0).abs() < 1e-9 && edge.tol().is_none());
+        assert!(edge.start().expect("a vertex").point().z > 0.9);
+        assert!(surface.eval(0.0, 0.5).coincides(Vec3::new(0.0, 1.5, 0.0), 1e-12));
+    }
+}
+
+#[test]
+fn a_target_a_net_cannot_follow_is_measured_and_one_that_cannot_be_is_refused() {
+    let mut world = World::new();
+    let (face, right, front, top) = beside(&mut world, (0.0, 3.0), Facing::Outward);
+    let mut asked = spec(vec![face], [1, 1], [1, 1]);
+    asked.direction = Some(front);
+    asked.conditions.insert(right, Some(Continuity::G2));
+    asked.joints.insert(right, to(top, TargetPart::Whole));
+    let report = world.clone().freeform(&asked).expect("reported");
+    let found = report.faces[0]
+        .edges
+        .iter()
+        .find(|e| e.edge == right)
+        .expect("the edge");
+    assert!(
+        matches!(found.missed, Some((Continuity::G1, angle)) if angle > 1e-3),
+        "{found:?}"
+    );
+    let refusal = |world: &World, asked: &FreeformSpec| match world.clone().freeform(asked) {
+        Err(FreeformError::TargetRefused { reason, .. }) => reason,
+        other => panic!("refused, got {other:?}"),
+    };
+    // An Edge of the Face itself, and one that lies all beyond the end.
+    asked.joints.insert(right, to(front, TargetPart::Whole));
+    assert_eq!(refusal(&world, &asked), TargetReason::OnRebuilt);
+    let mut far = World::new();
+    let (face, right, _, top) = beside(&mut far, (10.0, 12.0), Facing::Outward);
+    let mut asked = spec(vec![face], [3, 3], [1, 1]);
+    asked.joints.insert(right, to(top, TargetPart::Beside));
+    assert_eq!(refusal(&far, &asked), TargetReason::NothingBeside);
+    // An Edge of a solid has a neighbour it would come off.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 3.0, 2.0));
+    let (upper, lower) = (facing(&world, body, Vec3::Z), facing(&world, body, -Vec3::Z));
+    let of = |face: FaceId| world.face(face).lanes().next().expect("a lane").edge().id();
+    let mut asked = spec(vec![upper], [3, 3], [1, 1]);
+    asked.joints.insert(of(upper), to(of(lower), TargetPart::Whole));
+    assert_eq!(refusal(&world, &asked), TargetReason::Shared);
+}
+
+#[test]
+fn a_face_of_five_corners_is_shaped_over_four_picked_ones() {
+    let mut world = World::new();
+    let (body, face) = flat(
+        &mut world,
+        &[(0.0, 0.0), (4.0, 0.0), (5.0, 1.5), (4.0, 3.0), (0.0, 3.0)],
+    );
+    let at = |world: &World, x: f64, y: f64| -> VertexId {
+        let mut vertices = world.body(body).vertices();
+        let found = vertices.find(|v| v.point().coincides(Vec3::new(x, y, 0.0), 1e-9));
+        found.expect("a corner there").id()
+    };
+    let corners = [(4.0, 3.0), (0.0, 0.0), (4.0, 0.0), (0.0, 3.0)].map(|(x, y)| at(&world, x, y));
+    let mut asked = spec(vec![face], [3, 3], [1, 1]);
+    asked.corners = Some(corners);
+    let mut wrong = asked.clone();
+    wrong.corners = Some([corners[0], corners[0], corners[1], corners[2]]);
+    assert_eq!(
+        world.clone().freeform(&wrong).map(|_| ()),
+        Err(FreeformError::CornersNotOnFace { face })
+    );
+    let report = world.freeform(&asked).expect("four sides, one of two edges");
+    assert_eq!(report.faces[0].edges.len(), 5);
+    let surface = net(&world, face);
+    let ends: Vec<Vec3> = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+        .map(|(s, t)| surface.eval(s, t))
+        .to_vec();
+    for corner in corners {
+        let point = world.vertex(corner).point();
+        assert!(
+            ends.iter().any(|end| end.coincides(point, 1e-9)),
+            "a corner of the net at {point:?}"
+        );
+    }
+    assert!(report.faces[0].deviation.distance < 1e-9);
+}
+
+#[test]
+fn every_face_takes_its_own_edits_and_reports_how_far_it_went() {
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 3.0, 2.0));
+    let (top, bottom) = (facing(&world, body, Vec3::Z), facing(&world, body, -Vec3::Z));
+    let space = NetSpace {
+        degree: [3, 3],
+        spans: [1, 1],
+    };
+    let inner = vec![[1, 1], [1, 2], [2, 1], [2, 2]];
+    let mut asked = spec(vec![top, bottom], [3, 3], [1, 1]);
+    edit(&mut asked, top, entry(space, inner.clone(), Vec3::Z * 0.8));
+    edit(&mut asked, bottom, entry(space, inner, -Vec3::Z * 0.4));
+    let report = world.freeform(&asked).expect("both edited");
+    checked(&mut world, body);
+    // The four inner control points weigh 9/16 in the middle.
+    for (face, height) in report.faces.iter().zip([0.8, 0.4]) {
+        assert!(
+            (face.deviation.distance - height * 9.0 / 16.0).abs() < 1e-6,
+            "{:?}",
+            face.deviation
+        );
+        assert_eq!((face.entries.len(), face.own), (1, None));
+    }
+    // Rebuilt once more, the Face has a net of its own, and that net is what it gives.
+    let again = world.freeform(&spec(vec![top], [3, 3], [1, 1])).expect("rebuilt again");
+    assert_eq!(again.faces[0].own, Some(space));
+    assert!(again.faces[0].deviation.distance < 1e-9);
+}
+
+#[test]
+fn the_lightest_net_is_straight_where_the_face_is_and_no_lighter_one_holds_the_tolerance() {
+    const TOLERANCE: f64 = 1e-3;
+    let mut world = World::new();
+    let body = rounded_block(&mut world);
+    let (round, plane) = (round_of(&world, body), facing(&world, body, Vec3::Y));
+    let of = |face: FaceId, tolerance: f64| {
+        let asked = spec(vec![face], [3, 3], [1, 1]);
+        world
+            .lightest_net(face, &asked, tolerance)
+            .expect("a face of four sides")
+    };
+    let flat = of(plane, TOLERANCE).expect("a plane");
+    assert_eq!((flat.space.degree, flat.space.spans), ([1, 1], [1, 1]));
+    let found = of(round, TOLERANCE).expect("a quarter cylinder");
+    assert!(found.deviation.distance <= TOLERANCE + 1e-5);
+    // The direction along the arcs needs the points, the one along the axis two.
+    let along_arcs = arcs_of(&world, round).contains(&found.direction);
+    let [first, second] = found.space.counts();
+    let (arc, axis) = if along_arcs { (first, second) } else { (second, first) };
+    assert_eq!(axis, 2);
+    assert!((4..=8).contains(&arc), "{:?}", found.space);
+    let coarse = of(round, 0.1).expect("a quarter cylinder");
+    assert!(coarse.space.counts().iter().product::<usize>() < arc * axis);
 }

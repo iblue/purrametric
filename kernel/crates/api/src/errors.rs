@@ -34,7 +34,7 @@ use pm_numerics::Vec3;
 use pm_operations::{
     BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, ImportError, KnitError,
     LoftError, MeowError, NoChartReason, OffsetFacesError, PatchError, PipeCutError, PlanarError, ProfileError,
-    RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
+    RebuildError, SkinError, SweepEnd, SweepError, TargetReason, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -558,6 +558,21 @@ impl Coded for ParameterError {
             ParameterError::RadiusOutOfRange { entry, value } => {
                 data.segment("RadiusOutOfRange").index(entry + 1).number(*value);
             }
+            ParameterError::SoftnessOutOfRange { value } => {
+                data.segment("SoftnessOutOfRange").number(*value);
+            }
+            ParameterError::CornersNotFour { count } => {
+                data.segment("CornersNotFour").index(*count);
+            }
+            ParameterError::JointOutOfRange { condition, value } => {
+                data.segment("JointOutOfRange").index(condition + 1).number(*value);
+            }
+            ParameterError::InvalidLayer { layer } => {
+                data.segment("InvalidLayer").index(layer + 1);
+            }
+            ParameterError::InvalidStroke { stroke } => {
+                data.segment("InvalidStroke").index(stroke + 1);
+            }
             ParameterError::EditsNeedOneFace { count } => {
                 data.segment("EditsNeedOneFace").index(*count);
             }
@@ -1048,8 +1063,19 @@ impl Coded for OperationFailure {
                     FreeformError::EdgeOff { gap, .. } => {
                         data.segment("EdgeOff").number(gap);
                     }
-                    FreeformError::ContinuityMissed { order, measured, .. } => {
-                        data.segment("ContinuityMissed").index(order.order()).number(measured);
+                    FreeformError::TargetRefused { reason, .. } => {
+                        data.segment("TargetRefused").segment(match reason {
+                            TargetReason::Shared => "Shared",
+                            TargetReason::OnRebuilt => "OnRebuilt",
+                            TargetReason::NoFace => "NoFace",
+                            TargetReason::NothingBeside => "NothingBeside",
+                        });
+                    }
+                    FreeformError::CornersNotOnFace { .. } => {
+                        data.segment("CornersNotOnFace");
+                    }
+                    FreeformError::LayerFolds { .. } => {
+                        data.segment("LayerFolds");
                     }
                     FreeformError::Folds { entry: None, .. } => {
                         data.segment("BaseFolds");
@@ -1060,7 +1086,7 @@ impl Coded for OperationFailure {
                     FreeformError::Crosses { .. } => {
                         data.segment("Crosses");
                     }
-                    FreeformError::NotSymmetric { entry } => {
+                    FreeformError::NotSymmetric { entry, .. } => {
                         data.segment("NotSymmetric").index(entry + 1);
                     }
                     FreeformError::NotConverged { .. } => {
@@ -1650,6 +1676,12 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             code: "Freeform.ConditionUnused".to_string(),
             objects: vec![names.id(edge)],
             numbers: Vec::new(),
+            position: None,
+        },
+        FeatureWarning::ContinuityMissed { edge, order, measured } => ErrorView {
+            code: format!("Freeform.ContinuityMissed.G{}", order.order()),
+            objects: vec![names.id(edge)],
+            numbers: vec![*measured],
             position: None,
         },
         FeatureWarning::EditsReplaced { entry } => ErrorView {
@@ -3327,13 +3359,13 @@ mod tests {
                 vec![0.25],
             ),
             (
-                FreeformError::ContinuityMissed {
+                FreeformError::TargetRefused {
                     edge,
-                    order: Continuity::G1,
-                    measured: 0.5,
+                    target: edge,
+                    reason: TargetReason::NothingBeside,
                 },
-                "Operation.Freeform.ContinuityMissed",
-                vec![1.0, 0.5],
+                "Operation.Freeform.TargetRefused.NothingBeside",
+                vec![],
             ),
             (
                 FreeformError::Folds {
@@ -3352,7 +3384,10 @@ mod tests {
                 vec![3.0],
             ),
             (
-                FreeformError::NotSymmetric { entry: 0 },
+                FreeformError::NotSymmetric {
+                    face: face_id,
+                    entry: 0,
+                },
                 "Operation.Freeform.NotSymmetric",
                 vec![1.0],
             ),
@@ -3366,6 +3401,14 @@ mod tests {
                 ParameterError::SpansBelowCubic { degree: 2, spans: 3 },
                 "Parameter.SpansBelowCubic",
                 vec![2.0, 3.0],
+            ),
+            (
+                ParameterError::JointOutOfRange {
+                    condition: 0,
+                    value: -2.0,
+                },
+                "Parameter.JointOutOfRange",
+                vec![1.0, -2.0],
             ),
             (
                 ParameterError::RadiusOutOfRange { entry: 1, value: -1.0 },
@@ -3388,6 +3431,16 @@ mod tests {
         assert_eq!(
             (view.code.as_str(), view.objects),
             ("Freeform.ConditionUnused", vec![names.id(&face())])
+        );
+        let missed = FeatureWarning::ContinuityMissed {
+            edge: face(),
+            order: Continuity::G1,
+            measured: 0.5,
+        };
+        let view = warning_view(&missed, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.numbers),
+            ("Freeform.ContinuityMissed.G1", vec![0.5])
         );
         for (warning, code) in [
             (FeatureWarning::EditsReplaced { entry: 0 }, "Freeform.EditsReplaced"),

@@ -11,10 +11,13 @@ use pm_geometry::{
 use pm_numerics::{Vec2, Vec3};
 
 use crate::freeform::{
-    FreeformBase, FreeformFitError, FreeformInput, FreeformPiece, NetSpace, OtherSide, freeform_base, freeform_bound,
+    FreeformBase, FreeformFitError, FreeformInput, FreeformJoint, FreeformPiece, NetSpace, OtherSide, freeform_base,
+    freeform_bound,
 };
+use crate::freeform_deviation::FreeformDeviation;
 use crate::freeform_edits::{
-    EditEntry, EditFrame, EntryReport, FreeformEditError, FreeformEdited, Mirror, freeform_edited,
+    EditEntry, EditFrame, EditLayer, EditStroke, EntryReport, Evening, FoldingEdit, FreeformEditError, FreeformEdited,
+    FreeformEdits, Mirror, freeform_edited,
 };
 
 /// The radius and the height of the quarter cylinder of the tests.
@@ -118,6 +121,7 @@ impl Face {
                 curve: &self.edges[k],
                 tol: 1e-6,
                 others,
+                joint: FreeformJoint::NONE,
             })]
         })
     }
@@ -140,7 +144,7 @@ fn a_box_fit_maps_the_unit_square_in_the_selected_frame_without_binding_its_rows
         degree: [3, 3],
         spans: [1, 2],
     };
-    let base = FreeformBase::in_box(&face.surface, frame, bounds, space).expect("a finite rectangle");
+    let base = FreeformBase::in_box(&face.surface, frame, bounds, space, 0.0).expect("a finite rectangle");
     assert!(base.bound.iter().all(|&b| !b));
     for (s, t) in grid(8) {
         let expected = face.surface.eval(1.0 + 3.0 * t, 3.0 + 2.0 * s);
@@ -151,15 +155,15 @@ fn a_box_fit_maps_the_unit_square_in_the_selected_frame_without_binding_its_rows
         ..space
     };
     assert!(matches!(
-        FreeformBase::in_box(&face.surface, frame, bounds, invalid),
+        FreeformBase::in_box(&face.surface, frame, bounds, invalid, 0.0),
         Err(FreeformFitError::Space(_))
     ));
     // The fitted plane extends regularly beyond its knot square. A sphere ends at its poles.
     let extended = Surface::Nurbs(std::sync::Arc::new(base.surface));
-    assert!(FreeformBase::in_box(&extended, frame, bounds, space).is_ok());
+    assert!(FreeformBase::in_box(&extended, frame, bounds, space, 0.0).is_ok());
     let limited = Surface::Sphere(pm_geometry::Sphere::new(Frame::WORLD, 1.0));
     assert!(matches!(
-        FreeformBase::in_box(&limited, frame, bounds, space),
+        FreeformBase::in_box(&limited, frame, bounds, space, 0.0),
         Err(FreeformFitError::Map(_))
     ));
 }
@@ -178,6 +182,7 @@ fn a_plane_is_fitted_exactly_free_or_held() {
             },
             pieces: face.pieces(orders),
             lever: 5.0,
+            softness: 0.0,
         };
         let base = freeform_base(&input).expect("a net");
         for (s, t) in grid(12) {
@@ -201,6 +206,7 @@ fn a_quarter_cylinder_held_on_its_arcs_is_tangent_there_and_near_everywhere() {
         },
         pieces: face.pieces([Some(1), None, Some(2), None]),
         lever: 30.0,
+        softness: 0.0,
     };
     let base = freeform_base(&input).expect("a net");
     let radial = |p: Vec3| pm_numerics::sqrt(p.x * p.x + p.y * p.y);
@@ -322,6 +328,7 @@ fn an_order_above_the_degree_across_leaves_the_side_to_the_acceptance() {
         },
         pieces: face.pieces([Some(3), None, None, None]),
         lever: 5.0,
+        softness: 0.0,
     };
     let base = freeform_base(&input).expect("a net");
     assert!(base.surface.eval(0.5, 0.5).dist(Vec3::new(2.0, 1.5, 1.0)) < 1e-12);
@@ -340,6 +347,7 @@ fn a_space_the_kernel_refuses_is_reported() {
         },
         pieces: face.pieces([None; 4]),
         lever: 5.0,
+        softness: 0.0,
     };
     assert!(matches!(freeform_base(&input), Err(FreeformFitError::Space(_))));
 }
@@ -364,6 +372,7 @@ fn two_other_sides_that_fold_back_have_no_common_tangent_plane() {
         },
         pieces,
         lever: 5.0,
+        softness: 0.0,
     };
     assert_eq!(
         freeform_base(&input).err(),
@@ -394,6 +403,7 @@ fn rectangle_base(orders: [Option<usize>; SQUARE_SIDES]) -> (Face, FreeformBase)
         },
         pieces: face.pieces(orders),
         lever: 5.0,
+        softness: 0.0,
     };
     let base = freeform_base(&input).expect("a net");
     (Face::rectangle(), base)
@@ -414,6 +424,21 @@ fn entry(nodes: &[[usize; 2]], offset: Vec3, radius: f64) -> EditEntry {
     }
 }
 
+/// The base of [`rectangle_base`] edited by `entries` alone.
+fn with_entries(base: &FreeformBase, entries: &[EditEntry]) -> Result<FreeformEdited, FreeformEditError> {
+    let edits = FreeformEdits {
+        entries,
+        ..FreeformEdits::default()
+    };
+    freeform_edited(&base.surface, RECTANGLE_SPACE, &base.bound, &edits)
+}
+
+/// The space of [`rectangle_base`].
+const RECTANGLE_SPACE: NetSpace = NetSpace {
+    degree: [3, 3],
+    spans: [2, 2],
+};
+
 /// The displacement of every control point from the base to the edited net.
 fn moves(base: &FreeformBase, edited: &FreeformEdited) -> Vec<Vec3> {
     edited
@@ -429,7 +454,7 @@ fn moves(base: &FreeformBase, edited: &FreeformEdited) -> Vec<Vec3> {
 fn an_entry_in_the_space_of_the_net_moves_its_nodes_by_the_offset_and_the_falloff() {
     let (_, base) = rectangle_base([None; 4]);
     let up = Vec3::new(0.0, 0.0, 1.0);
-    let edited = freeform_edited(&base.surface, &base.bound, &[entry(&[[2, 2]], up, 0.0)]).expect("regular");
+    let edited = with_entries(&base, &[entry(&[[2, 2]], up, 0.0)]).expect("regular");
     let moved = moves(&base, &edited);
     for (k, d) in moved.iter().enumerate() {
         let expected = if k == 2 * 5 + 2 { up } else { Vec3::ZERO };
@@ -444,7 +469,7 @@ fn an_entry_in_the_space_of_the_net_moves_its_nodes_by_the_offset_and_the_fallof
         }
     );
     // The falloff of radius 2: (1 − (d / 3)²)² at the distance d, nothing beyond 2.
-    let edited = freeform_edited(&base.surface, &base.bound, &[entry(&[[2, 2]], up, 2.0)]).expect("regular");
+    let edited = with_entries(&base, &[entry(&[[2, 2]], up, 2.0)]).expect("regular");
     let moved = moves(&base, &edited);
     let weight = |d2: f64| (1.0 - d2 / 9.0) * (1.0 - d2 / 9.0);
     for (i, j, d2) in [(3, 2, 1.0), (3, 3, 2.0), (4, 2, 4.0)] {
@@ -460,7 +485,7 @@ fn an_entry_moves_along_the_normal_of_the_surface_frame() {
         frame: EditFrame::Surface,
         ..entry(&[[1, 3]], Vec3::new(0.0, 0.0, 2.0), 0.0)
     };
-    let edited = freeform_edited(&base.surface, &base.bound, &[push]).expect("regular");
+    let edited = with_entries(&base, &[push]).expect("regular");
     assert!(moves(&base, &edited)[5 + 3].dist(Vec3::new(0.0, 0.0, 2.0)) < 1e-12);
 }
 
@@ -488,7 +513,7 @@ fn an_entry_of_a_contained_space_is_refined_exactly_and_of_another_fitted() {
             space,
             ..entry(&[[1, 2]], up, 0.0)
         };
-        let edited = freeform_edited(&base.surface, &base.bound, std::slice::from_ref(&coarse)).expect("regular");
+        let edited = with_entries(&base, std::slice::from_ref(&coarse)).expect("regular");
         assert_eq!(edited.entries[0].replaced, replaced);
         let own = crate::freeform_edits::entry_displacements(&coarse, 0, &base.surface).expect("in its space");
         let knots = space.knots().expect("knots");
@@ -509,11 +534,11 @@ fn the_bound_control_points_keep_their_place_and_the_share_kept_is_reported() {
     let (_, base) = rectangle_base([Some(1), None, None, None]);
     let up = Vec3::new(0.0, 0.0, 1.0);
     // On the row next to the held side: nothing moves.
-    let edited = freeform_edited(&base.surface, &base.bound, &[entry(&[[2, 1]], up, 0.0)]).expect("regular");
+    let edited = with_entries(&base, &[entry(&[[2, 1]], up, 0.0)]).expect("regular");
     assert!(moves(&base, &edited).iter().all(|d| d.length() == 0.0));
     assert_eq!(edited.entries[0].kept, Some(0.0));
     // A falloff that reaches the held rows: what lies on them is dropped, the rest kept exactly.
-    let edited = freeform_edited(&base.surface, &base.bound, &[entry(&[[2, 3]], up, 2.0)]).expect("regular");
+    let edited = with_entries(&base, &[entry(&[[2, 3]], up, 2.0)]).expect("regular");
     let moved = moves(&base, &edited);
     assert_eq!(moved[2 * 5 + 1], Vec3::ZERO);
     assert_eq!(moved[2 * 5 + 3], up);
@@ -537,7 +562,7 @@ fn a_mirrored_entry_moves_the_mirror_nodes_and_the_nodes_on_the_mirror_by_their_
         mirror,
         ..entry(&[[2, 4]], Vec3::new(1.0, 0.0, 1.0), 0.0)
     };
-    let edited = freeform_edited(&base.surface, &base.bound, &[side, middle]).expect("regular");
+    let edited = with_entries(&base, &[side, middle]).expect("regular");
     let moved = moves(&base, &edited);
     assert!(moved[2].dist(Vec3::new(1.0, 0.0, 1.0)) < 1e-15);
     assert!(moved[4 * 5 + 2].dist(Vec3::new(-1.0, 0.0, 1.0)) < 1e-15);
@@ -552,7 +577,7 @@ fn a_mirrored_entry_moves_the_mirror_nodes_and_the_nodes_on_the_mirror_by_their_
         ..entry(&[[0, 2]], Vec3::new(1.0, 0.0, 1.0), 0.0)
     };
     assert_eq!(
-        freeform_edited(&base.surface, &base.bound, &[off]).err(),
+        with_entries(&base, &[off]).err(),
         Some(FreeformEditError::NotSymmetric { entry: 0 })
     );
 }
@@ -563,7 +588,302 @@ fn entries_that_fold_the_net_name_the_first_whose_sum_folds() {
     let gentle = entry(&[[2, 2]], Vec3::new(0.0, 0.0, 0.5), 0.0);
     let across = entry(&[[1, 2]], Vec3::new(10.0, 0.0, 0.0), 0.0);
     assert_eq!(
-        freeform_edited(&base.surface, &base.bound, &[gentle, across]).err(),
-        Some(FreeformEditError::Folds { entry: 1 })
+        with_entries(&base, &[gentle, across]).err(),
+        Some(FreeformEditError::Folds {
+            edit: FoldingEdit::Entry(1)
+        })
+    );
+}
+
+#[test]
+fn a_tension_and_a_fullness_move_the_held_rows_and_keep_tangent_and_curvature() {
+    let face = Face::quarter_cylinder();
+    let map = face.map();
+    let with = |tension: f64, fullness: f64| {
+        let mut pieces = face.pieces([None, Some(2), None, None]);
+        pieces[1][0].as_mut().expect("held").joint = FreeformJoint {
+            tension,
+            fullness,
+            ..FreeformJoint::NONE
+        };
+        let input = FreeformInput {
+            surface: &face.surface,
+            map: &map,
+            space: NetSpace {
+                degree: [7, 3],
+                spans: [1, 1],
+            },
+            pieces,
+            lever: 30.0,
+            softness: 0.0,
+        };
+        freeform_base(&input).expect("a net").surface
+    };
+    let (plain, pulled) = (with(1.0, 0.0), with(1.5, 0.75));
+    let row = |net: &pm_geometry::NurbsSurface, k: usize| net.points()[(7 - k) * 4 + 1];
+    let arm = |net: &pm_geometry::NurbsSurface| row(net, 1) - row(net, 0);
+    assert!(arm(&pulled).dist(arm(&plain) * 1.5) < 1e-9);
+    assert!(row(&pulled, 3).dist(row(&plain, 3)) < 1e-12, "the rows further in stay");
+    for t in [0.0, 0.3, 1.0] {
+        let d = pulled.derivatives(1.0, t, 2);
+        let (across, bend) = (d.at(1, 0), d.at(2, 0));
+        // At the angle π/2 the cylinder's normal is +y, and it bends away from it at 1 / RADIUS around.
+        assert!(across.y.abs() < 1e-9, "tangent at {t}: {across:?}");
+        let curvature = bend.y / across.dot(across);
+        assert!((curvature + 1.0 / RADIUS).abs() < 1e-9, "curvature at {t}: {curvature}");
+    }
+}
+
+/// The cylinder of radius 5 about the line x = 4, z = −3.5 along y, whose top line x = 4, z = 1.5 lies half a
+/// millimetre over the second side of the rectangle, with that line in space and in its parameter plane.
+fn cylinder_beside_the_rectangle() -> (Surface, Curve, PCurve) {
+    let frame = Frame::new(Vec3::new(4.0, 0.0, -3.5), Vec3::Y, Vec3::Z).expect("a frame");
+    (
+        Surface::Cylinder(Cylinder::new(frame, 5.0)),
+        Curve::Line(Line::new(Vec3::new(4.0, 0.0, 1.5), Vec3::Y)),
+        PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y)),
+    )
+}
+
+#[test]
+fn a_side_with_a_target_comes_to_lie_on_it_with_its_tangent_and_curvature() {
+    let face = Face::rectangle();
+    let map = face.map();
+    let (surface, curve, pcurve) = cylinder_beside_the_rectangle();
+    for (range, blend) in [([0.0, 3.0], 0), ([0.5, 2.0], 1), ([0.0, 3.0], 9)] {
+        let mut pieces = face.pieces([None; 4]);
+        pieces[1][0] = Some(FreeformPiece {
+            order: 2,
+            curve: &curve,
+            tol: 1e-6,
+            others: vec![OtherSide {
+                surface: &surface,
+                pcurve: &pcurve,
+                facing: 1.0,
+            }],
+            joint: FreeformJoint {
+                target: Some(range),
+                blend,
+                ..FreeformJoint::NONE
+            },
+        });
+        let input = FreeformInput {
+            surface: &face.surface,
+            map: &map,
+            space: NetSpace {
+                degree: [5, 3],
+                spans: [1, 1],
+            },
+            pieces,
+            lever: 10.0,
+            softness: 0.0,
+        };
+        let base = freeform_base(&input).expect("a net");
+        for t in [0.0, 0.25, 1.0] {
+            let d = base.surface.derivatives(1.0, t, 2);
+            let on = Vec3::new(4.0, range[0] + (range[1] - range[0]) * t, 1.5);
+            assert!(d.at(0, 0).dist(on) < 1e-9, "position at {t}: {:?}", d.at(0, 0));
+            let (across, bend) = (d.at(1, 0), d.at(2, 0));
+            assert!(across.z.abs() < 1e-9 && across.x > 0.0, "tangent at {t}: {across:?}");
+            let curvature = bend.z / across.dot(across);
+            assert!((curvature + 0.2).abs() < 1e-9, "curvature at {t}: {curvature}");
+        }
+        // The fourth row from the target, the first behind the held ones, and the opposite side.
+        let z = |row: usize| base.surface.points()[(5 - row) * 4 + 1].z - 1.0;
+        let last = z(2);
+        let behind = if blend == 0 {
+            0.0
+        } else {
+            last * blend as f64 / (blend + 1) as f64
+        };
+        assert!((z(3) - behind).abs() < 1e-9, "blend {blend}: {} against {behind}", z(3));
+        assert_eq!(base.bound.iter().filter(|&&b| b).count(), 3 * 4);
+    }
+}
+
+#[test]
+fn a_softened_net_runs_more_evenly_and_stays_within_the_softness() {
+    // A net over the rectangle with its inner control points up and down by a tenth.
+    let (_, base) = rectangle_base([None; 4]);
+    let points = base.surface.points().iter().enumerate().map(|(k, &p)| {
+        let inner = (1..4).contains(&(k / 5)) && (1..4).contains(&(k % 5));
+        p + Vec3::Z * if inner { 0.1 * [1.0, -1.0][k % 2] } else { 0.0 }
+    });
+    let wavy = pm_geometry::NurbsSurface::new(
+        std::sync::Arc::clone(base.surface.u_knots()),
+        std::sync::Arc::clone(base.surface.v_knots()),
+        points.collect(),
+        Vec::new(),
+    );
+    let surface = Surface::Nurbs(std::sync::Arc::new(wavy.expect("regular")));
+    let face = Face::rectangle();
+    let unit = [Vec2::ZERO, Vec2::X, Vec2::new(1.0, 1.0), Vec2::Y];
+    let sides = [0, 1, 2, 3].map(|k| {
+        vec![SidePiece {
+            curve: PCurve::Line2(Line2::new(unit[k], unit[(k + 1) % 4] - unit[k])),
+            t0: 0.0,
+            t1: 1.0,
+            reversed: false,
+        }]
+    });
+    let map = SidesMap::new(&surface, sides).expect("four sides");
+    let heights = |softness: f64| {
+        let input = FreeformInput {
+            surface: &surface,
+            map: &map,
+            space: RECTANGLE_SPACE,
+            pieces: face.pieces([None; 4]),
+            lever: 5.0,
+            softness,
+        };
+        let net = freeform_base(&input).expect("a net").surface;
+        let off = FreeformDeviation::of(&net, &surface, &|s, t| map.point(s, t)).distance;
+        let uneven: f64 = net
+            .points()
+            .windows(3)
+            .map(|w| (w[0] - w[1] * 2.0 + w[2]).z.abs())
+            .sum();
+        (off, uneven)
+    };
+    let (nearest, little, more) = (heights(0.0), heights(0.005), heights(0.01));
+    assert!(nearest.0 < 1e-9, "the net itself: {nearest:?}");
+    for (softness, found) in [(0.005, little), (0.01, more)] {
+        assert!(
+            found.0 <= softness + 1e-5 && found.0 > 0.7 * softness,
+            "{softness}: {found:?}"
+        );
+    }
+    assert!(
+        nearest.1 > little.1 && little.1 > more.1,
+        "{nearest:?}, {little:?}, {more:?}"
+    );
+}
+
+#[test]
+fn a_layer_moves_along_the_surface_and_takes_in_the_strokes_after_it() {
+    let (_, base) = rectangle_base([Some(1), None, None, None]);
+    let mut displacements = vec![Vec3::ZERO; 25];
+    displacements[2 * 5 + 3] = Vec3::new(0.1, 0.2, 0.5);
+    displacements[2 * 5 + 1] = Vec3::new(0.0, 0.0, 0.4);
+    let layer = EditLayer {
+        space: RECTANGLE_SPACE,
+        displacements,
+    };
+    let strokes = [
+        EditStroke::Move(entry(&[[2, 2], [2, 0]], Vec3::new(0.0, 0.0, 1.0), 0.0)),
+        EditStroke::Even {
+            space: RECTANGLE_SPACE,
+            nodes: vec![[2, 3]],
+            part: Evening::Height,
+            share: 0.5,
+        },
+    ];
+    let apply = |layer: &EditLayer, strokes: &[EditStroke]| {
+        let edits = FreeformEdits {
+            entries: &[],
+            layer: Some(layer),
+            strokes,
+        };
+        freeform_edited(&base.surface, RECTANGLE_SPACE, &base.bound, &edits).expect("regular")
+    };
+    let first = apply(&layer, &[]);
+    let moved = moves(&base, &first);
+    assert!(
+        moved[2 * 5 + 3].dist(Vec3::new(0.1, 0.2, 0.5)) < 1e-12,
+        "u along x, v along y, up"
+    );
+    assert_eq!(moved[2 * 5 + 1], Vec3::ZERO, "a bound control point stays");
+    let same = first.layer.as_ref().expect("a layer");
+    let nearly = |(a, b): (&Vec3, &Vec3)| a.dist(*b) < 1e-15;
+    assert!(
+        same.displacements.iter().zip(&layer.displacements).all(nearly),
+        "a layer alone is reported as it is"
+    );
+    let both = apply(&layer, &strokes);
+    let folded = both.layer.clone().expect("a layer");
+    assert!(folded.displacements[2 * 5 + 2].dist(Vec3::Z) < 1e-12);
+    assert!(
+        folded.displacements[2 * 5].length() < 1e-15,
+        "a stroke on a bound control point adds nothing"
+    );
+    assert!(
+        folded.displacements[2 * 5 + 1].dist(Vec3::Z * 0.4) < 1e-12,
+        "the layer keeps what an Edge binds now"
+    );
+    let alone = apply(&folded, &[]);
+    for (a, b) in alone.surface.points().iter().zip(both.surface.points()) {
+        assert!(a.dist(*b) < 1e-12);
+    }
+}
+
+#[test]
+fn an_evening_out_moves_the_picked_points_alone_and_only_in_the_part_asked_for() {
+    let (_, base) = rectangle_base([None; 4]);
+    let bump = [EditEntry {
+        offset: Vec3::new(0.3, 0.0, 0.6),
+        ..entry(&[[2, 2]], Vec3::ZERO, 0.0)
+    }];
+    let after = |part: Evening, share: f64, nodes: Vec<[usize; 2]>| {
+        let strokes = [EditStroke::Even {
+            space: RECTANGLE_SPACE,
+            nodes,
+            part,
+            share,
+        }];
+        let edits = FreeformEdits {
+            entries: &bump,
+            layer: None,
+            strokes: &strokes,
+        };
+        let edited = freeform_edited(&base.surface, RECTANGLE_SPACE, &base.bound, &edits).expect("regular");
+        moves(&base, &edited)
+    };
+    let picked = vec![[2, 2]];
+    let middle = 2 * 5 + 2;
+    assert!(after(Evening::Full, 1.0, picked.clone())[middle].length() < 1e-12);
+    assert!(after(Evening::Height, 1.0, picked.clone())[middle].dist(Vec3::X * 0.3) < 1e-12);
+    assert!(after(Evening::Flow, 1.0, picked.clone())[middle].dist(Vec3::Z * 0.6) < 1e-12);
+    assert!(after(Evening::Full, 0.5, picked)[middle].dist(Vec3::new(0.15, 0.0, 0.3)) < 1e-12);
+    let beside = after(Evening::Full, 1.0, vec![[1, 2]]);
+    assert!(
+        beside[middle].dist(Vec3::new(0.3, 0.0, 0.6)) < 1e-12,
+        "a point not picked stays"
+    );
+    assert!(
+        beside[5 + 2].z > 0.05,
+        "a picked neighbour comes along: {:?}",
+        beside[5 + 2]
+    );
+}
+
+#[test]
+fn a_layer_of_a_coarser_space_is_refined_and_one_that_folds_is_named() {
+    let (_, base) = rectangle_base([None; 4]);
+    let coarse = NetSpace {
+        degree: [3, 3],
+        spans: [1, 1],
+    };
+    let layer = |height: Vec3| EditLayer {
+        space: coarse,
+        displacements: (0..16).map(|k| if k == 5 { height } else { Vec3::ZERO }).collect(),
+    };
+    let apply = |layer: &EditLayer| {
+        let edits = FreeformEdits {
+            entries: &[],
+            layer: Some(layer),
+            strokes: &[],
+        };
+        freeform_edited(&base.surface, RECTANGLE_SPACE, &base.bound, &edits)
+    };
+    let edited = apply(&layer(Vec3::Z)).expect("regular");
+    // The basis function (1, 1) of one span of degree 3 is (4 / 9)² at a third.
+    let at = edited.surface.eval(1.0 / 3.0, 1.0 / 3.0).z - 1.0;
+    assert!((at - (4.0f64 / 9.0).powi(2)).abs() < 1e-12, "{at}");
+    assert_eq!(edited.layer.expect("a layer").space, RECTANGLE_SPACE);
+    assert_eq!(
+        apply(&layer(Vec3::new(40.0, 0.0, 0.0))).err(),
+        Some(FreeformEditError::Folds {
+            edit: FoldingEdit::Layer
+        })
     );
 }

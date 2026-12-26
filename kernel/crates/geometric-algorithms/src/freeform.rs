@@ -31,21 +31,49 @@
 //! | a piece between two rebuilt Faces | the mean of their targets; a fold back of their normals fails |
 //! | the sides map folds, or leaves the Surface, at a place | [`FreeformFitError::Map`] |
 //! | the net B is not regular | [`FreeformFitError::Folds`] |
+//!
+//! **Softness.** With a softness δ above 0 the free control points of the last pass have the least sum of the squared
+//! distances and λ times the unevenness of the net ([`FairNet`]), λ the largest of a ladder with which the net stays
+//! within δ of the Surface ([`crate::FreeformDeviation`]); a net that leaves the Surface farther without it is not softened.
+//!
+//! **Joints** ([`FreeformJoint`]) are set after that, on the net the pieces without them make. A piece with a target, a
+//! tension or a fullness of its own is left out of the passes above (with a target) or taken without them; then the
+//! passes run once more for the held rows alone, with the joints, and every other control point stays. The derivative
+//! across that a piece asks for is scaled by the tension; the second derivative gets the derivative across added so
+//! that the third row moves by the fullness times the distance of the first two. Both lie in the tangent plane of the
+//! other side and leave the condition met. The `blend` rows behind the held ones follow the last held row by a share
+//! that falls off evenly.
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
     Basis, Curve, CurveEval, Frame2, KnotVector, NurbsError, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidesMap,
-    SquareMapError, Surface, SurfaceDerivatives, SurfaceEval,
+    SquareMapError, Surface, SurfaceDerivatives, SurfaceEval, net_value,
 };
 use pm_numerics::{
-    Box2, Comparison, SolveError, SymmetricEnvelope, Vec2, Vec3, classify, compare_parameters, part_bound, part_bounds,
+    Box2, Comparison, LINEAR_RESOLUTION, SolveError, SymmetricEnvelope, Vec2, Vec3, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, equal_exact, part_bound, part_bounds,
 };
 
+use crate::fair_net::{FAIR_REACH, FairNet, unknowns_of};
+use crate::freeform_deviation::largest_distance;
 use crate::rebuild::REBUILD_PLACES_PER_POINT;
 
 /// The highest order of continuity a held Edge asks: G3, the rate of curvature.
 pub const FREEFORM_MAX_ORDER: usize = 3;
+
+/// The least weight of the unevenness against the squared distances that softening tries: a millionth moves the control
+/// points by a millionth of what they are off the even net.
+const SOFTENING_LEAST: f64 = 1e-6;
+
+/// The ratio of a weight softening tries to the one before: a net of the next weight leaves the Surface at most a
+/// quarter farther, so that a softness is used to four fifths at least. Exact in binary, so the weights are too.
+const SOFTENING_RATIO: f64 = 1.25;
+
+/// The number of weights softening tries: the last is about 10¹² times the least, at which only the held rows shape
+/// the net.
+const SOFTENING_WEIGHTS: usize = 124;
 
 /// The space of a net over the unit square: its degree and its number of equal spans per direction (u = s first).
 ///
@@ -77,6 +105,52 @@ impl NetSpace {
     pub fn counts(&self) -> [usize; 2] {
         [self.degree[0] + self.spans[0], self.degree[1] + self.spans[1]]
     }
+
+    /// The degree and the number of spans of the net a Surface has already; none for a Surface that is no NURBS. A net
+    /// of this space with equal spans and without weights is the net itself.
+    pub fn of(surface: &Surface) -> Option<NetSpace> {
+        match surface {
+            Surface::Nurbs(net) => Some(NetSpace {
+                degree: [net.u_knots().degree(), net.v_knots().degree()],
+                spans: [net.u_knots().intervals().count(), net.v_knots().intervals().count()],
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// How the rows of a net at a held piece differ from those the Face alone gives them (see the module).
+///
+/// Invariant: the tension is positive, the other numbers finite. Established by the parameter check of the feature.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FreeformJoint {
+    /// The range of the parameter of `curve` the piece comes to lie on, at the start and at the end of the piece in the
+    /// sense of its side; none where `curve` is the Edge of the piece.
+    pub target: Option<[f64; 2]>,
+    /// The length of the derivative across, against the one the Surface has.
+    pub tension: f64,
+    /// How far the third row slides along the derivative across, in distances of the first two rows.
+    pub fullness: f64,
+    /// The number of rows behind the held ones that follow them.
+    pub blend: usize,
+}
+
+impl FreeformJoint {
+    /// The joint that takes the rows as the Face gives them.
+    pub const NONE: FreeformJoint = FreeformJoint {
+        target: None,
+        tension: 1.0,
+        fullness: 0.0,
+        blend: 0,
+    };
+
+    /// Whether the rows differ from those the Face gives them.
+    fn is_set(&self) -> bool {
+        const TYPED: &str = "a number of the user against its default: no measured quantity";
+        self.target.is_some()
+            || !equal_exact(&self.tension, &FreeformJoint::NONE.tension, TYPED)
+            || !equal_exact(&self.fullness, &FreeformJoint::NONE.fullness, TYPED)
+    }
 }
 
 /// What lies on the other side of a held piece: a Surface with the curve of the piece's Edge in its parameter plane
@@ -96,13 +170,16 @@ pub struct OtherSide<'a> {
 pub struct FreeformPiece<'a> {
     /// The order the piece is held to, 0 (position) to [`FREEFORM_MAX_ORDER`].
     pub order: usize,
-    /// The curve of the Edge, at the parameter of the piece.
+    /// The curve of the Edge, at the parameter of the piece; with a target the curve of the target.
     pub curve: &'a Curve,
     /// The tolerance of the Edge: the scale of the decision whether two normals of the other side fold back.
     pub tol: f64,
     /// The other side: one Surface (a Face that stays, or the Face itself for an open Edge), or two (the mean of two
-    /// rebuilt Faces).
+    /// rebuilt Faces). With a target the Surface of its Face, `facing` the sign for which that Face and the rebuilt one
+    /// continue each other.
     pub others: Vec<OtherSide<'a>>,
+    /// How its rows differ from those the Face gives them.
+    pub joint: FreeformJoint,
 }
 
 /// What the base fit of a Face takes.
@@ -120,6 +197,8 @@ pub struct FreeformInput<'a> {
     pub pieces: [Vec<Option<FreeformPiece<'a>>>; SQUARE_SIDES],
     /// The lever of the decisions on directions: the diagonal of the box of the Faces involved.
     pub lever: f64,
+    /// How far the net may leave the Surface to become more even, in mm; 0 for the nearest net.
+    pub softness: f64,
 }
 
 /// Why a base net cannot be made.
@@ -443,25 +522,22 @@ impl Places {
     /// equations of the tensor product restricted to the free control points, G_u(i, k) · G_v(j, l), with the
     /// projection less the share of the kept ones on the right, in the envelope of the order row by row.
     pub(crate) fn fit_free(&self, net: &mut [Vec3], kept: &[bool]) -> Result<(), FreeformFitError> {
+        self.fit_fair(net, kept, None)
+    }
+
+    /// The least squares of [`Places::fit_free`], with the unevenness of the net added to it at a weight: that against
+    /// the mean of the squares a control point has in the least squares, so that it means the same for every space.
+    fn fit_fair(&self, net: &mut [Vec3], kept: &[bool], fair: Option<(&FairNet, f64)>) -> Result<(), FreeformFitError> {
         let [nu, nv] = self.counts;
         let (pu, pv) = (self.knots[0].degree(), self.knots[1].degree());
-        let free: Vec<usize> = (0..nu * nv).filter(|&k| !kept[k]).collect();
+        let reach = match fair {
+            Some(_) => [pu.max(FAIR_REACH), pv.max(FAIR_REACH)],
+            None => [pu, pv],
+        };
+        let (number, free, first) = unknowns_of(self.counts, |k| !kept[k], reach);
         if free.is_empty() {
             return Ok(());
         }
-        let mut number = vec![usize::MAX; nu * nv];
-        for (r, &k) in free.iter().enumerate() {
-            number[k] = r;
-        }
-        let first: Vec<usize> = free
-            .iter()
-            .enumerate()
-            .map(|(r, &k)| {
-                let (i, j) = (k / nv, k % nv);
-                let lowest = i.saturating_sub(pu) * nv + j.saturating_sub(pv);
-                free.partition_point(|&other| other < lowest).min(r)
-            })
-            .collect();
         let mut matrix = SymmetricEnvelope::zeros(first);
         let mut rhs = vec![Vec3::ZERO; free.len()];
         let (gu, gv) = (&self.gram[0], &self.gram[1]);
@@ -481,9 +557,59 @@ impl Places {
             }
             rhs[r] = right;
         }
+        if let Some((fair, weight)) = fair {
+            let trace = |g: &[f64], n: usize| (0..n).map(|i| g[i * n + i]).sum::<f64>() / n as f64;
+            let scale = trace(gu, nu) * trace(gv, nv);
+            fair.add_to(&mut matrix, &mut rhs, &number, net, weight * scale);
+        }
         let factor = matrix.cholesky().map_err(|_: SolveError| FreeformFitError::Singular)?;
         for (&k, point) in free.iter().zip(factor.solve_points(&rhs)) {
             net[k] = point;
+        }
+        Ok(())
+    }
+
+    /// Replaces the control points of `net` that are not `kept` by those of the most even net that stays within
+    /// `softness` of the Surface: the largest of the weights from [`SOFTENING_LEAST`] on that does, by bisection.
+    /// Leaves the net where the least weight leaves the Surface farther.
+    ///
+    /// # Preconditions
+    /// `net` is the least squares of [`Places::fit_free`]; `softness` > 0; `on_surface` gives the parameters a place of
+    /// the square stands for.
+    ///
+    /// # Cost
+    /// 7 least squares and measures of the distance.
+    fn soften(
+        &self,
+        net: &mut [Vec3],
+        kept: &[bool],
+        softness: f64,
+        surface: &Surface,
+        on_surface: &dyn Fn(f64, f64) -> Vec2,
+    ) -> Result<(), FreeformFitError> {
+        let fair = FairNet::new(&self.knots);
+        let softened = |step: usize| -> Result<Option<Vec<Vec3>>, FreeformFitError> {
+            let weight = (0..step).fold(SOFTENING_LEAST, |weight, _| weight * SOFTENING_RATIO);
+            let mut tried = net.to_vec();
+            self.fit_fair(&mut tried, kept, Some((&fair, weight)))?;
+            let at = |s: f64, t: f64| net_value(&self.knots[0], &self.knots[1], &tried, s, t);
+            let distance = largest_distance(self.counts, &at, surface, on_surface).distance;
+            Ok(match compare_with_tolerance(distance, softness, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => Some(tried),
+                Comparison::Greater => None,
+            })
+        };
+        // The weight below `low` stays within the softness, the weight `high` does not.
+        let (mut best, mut low, mut high) = (None, 0, SOFTENING_WEIGHTS);
+        while low < high {
+            let middle = (low + high) / 2;
+            match softened(middle)? {
+                Some(found) => (best, low) = (Some(found), middle + 1),
+                None => high = middle,
+            }
+        }
+        if let Some(best) = best {
+            net.copy_from_slice(&best);
         }
         Ok(())
     }
@@ -514,12 +640,6 @@ impl Places {
 /// O(N · b²) for N control points and the half bandwidth b = p_u · n_v + p_v; the proof of regularity of B.
 pub fn freeform_base(input: &FreeformInput<'_>) -> Result<FreeformBase, FreeformFitError> {
     let knots = input.space.knots().map_err(FreeformFitError::Space)?;
-    let orders: [Vec<Option<usize>>; SQUARE_SIDES] = [0, 1, 2, 3].map(|side| {
-        input.pieces[side]
-            .iter()
-            .map(|piece| piece.as_ref().map(|held| held.order))
-            .collect()
-    });
     for (side, pieces) in input.pieces.iter().enumerate() {
         assert_eq!(
             pieces.len(),
@@ -533,24 +653,104 @@ pub fn freeform_base(input: &FreeformInput<'_>) -> Result<FreeformBase, Freeform
             );
         }
     }
-    let bound = freeform_bound(input.map, &orders, &knots);
     let places = Places::new(input.surface, input.map, knots.clone())?;
-    let [nu, nv] = places.counts;
-    let mut net = vec![Vec3::ZERO; nu * nv];
-    let mut kept = vec![false; nu * nv];
-    let highest = orders.iter().flatten().flatten().max().copied();
+    let on_surface = |s: f64, t: f64| input.map.point(s, t);
+    // The net the Face alone gives, its pieces without their joints.
+    let plain = FreeformInput {
+        pieces: input.pieces.clone().map(|pieces| {
+            pieces
+                .into_iter()
+                .map(|piece| {
+                    piece
+                        .filter(|held| held.joint.target.is_none())
+                        .map(|held| FreeformPiece {
+                            joint: FreeformJoint::NONE,
+                            ..held
+                        })
+                })
+                .collect()
+        }),
+        ..input.clone()
+    };
+    let (bound, highest) = bound_by(&plain, &knots);
+    let mut net = vec![Vec3::ZERO; bound.len()];
+    let mut kept = vec![false; bound.len()];
     for m in 0..=highest.unwrap_or(0) {
         if highest.is_some() {
-            fit_rows(input, &places, m, &bound, &mut net, &mut kept)?;
+            fit_rows(&plain, &places, m, &bound, &mut net, &mut kept)?;
         }
         places.fit_free(&mut net, &kept)?;
     }
+    if compare_exact(input.softness, 0.0, "a number of the user, none at 0") == Ordering::Greater {
+        places.soften(&mut net, &kept, input.softness, input.surface, &on_surface)?;
+    }
+    if !input
+        .pieces
+        .iter()
+        .flatten()
+        .flatten()
+        .any(|piece| piece.joint.is_set())
+    {
+        return FreeformBase::from_net(knots, net, bound.iter().map(Option::is_some).collect());
+    }
+    let (bound, highest) = bound_by(input, &knots);
+    let before = net.clone();
+    let mut kept = vec![false; bound.len()];
+    for m in 0..=highest.expect("a piece with a joint is held") {
+        fit_rows(input, &places, m, &bound, &mut net, &mut kept)?;
+    }
+    blend_rows(input, places.counts, &bound, &before, &mut net);
     FreeformBase::from_net(knots, net, bound.iter().map(Option::is_some).collect())
+}
+
+/// The control points the held pieces of `input` bind ([`freeform_bound`]) and the highest order one is held to.
+fn bound_by(input: &FreeformInput<'_>, knots: &[Arc<KnotVector>; 2]) -> (Vec<Option<usize>>, Option<usize>) {
+    let orders: [Vec<Option<usize>>; SQUARE_SIDES] = [0, 1, 2, 3].map(|side| {
+        input.pieces[side]
+            .iter()
+            .map(|piece| piece.as_ref().map(|held| held.order))
+            .collect()
+    });
+    let highest = orders.iter().flatten().flatten().max().copied();
+    (freeform_bound(input.map, &orders, knots), highest)
+}
+
+/// Moves the rows behind the held rows of a side with a joint along with them: row r behind the last held row k by
+/// 1 − (r − k) / (blend + 1) of what k moved from `before`, at every control point no held piece binds. What two sides
+/// ask of a control point adds up.
+fn blend_rows(
+    input: &FreeformInput<'_>,
+    counts: [usize; 2],
+    bound: &[Option<usize>],
+    before: &[Vec3],
+    net: &mut [Vec3],
+) {
+    let moved: Vec<Vec3> = net.iter().zip(before).map(|(now, before)| *now - *before).collect();
+    for (side, pieces) in input.pieces.iter().enumerate() {
+        let joined = || pieces.iter().flatten().filter(|piece| piece.joint.is_set());
+        let (Some(held), Some(blend)) = (
+            joined().map(|piece| piece.order).max(),
+            joined().map(|piece| piece.joint.blend).max(),
+        ) else {
+            continue;
+        };
+        let (along, across) = directions(side);
+        for behind in 1..=blend.min(counts[across].saturating_sub(held + 1)) {
+            let share = 1.0 - behind as f64 / (blend + 1) as f64;
+            for q in 0..counts[along] {
+                let k = row_point(side, held + behind, q, counts);
+                if bound[k].is_none() {
+                    net[k] = net[k] + moved[row_point(side, held, q, counts)] * share;
+                }
+            }
+        }
+    }
 }
 
 impl FreeformBase {
     /// Fit a free net to the rectangle `bounds` in the parameter frame `frame` of `surface`.
-    /// The two unit intervals of the net run along the two sides from the low corner.
+    /// The two unit intervals of the net run along the two sides from the low corner. With a softness above 0 the net
+    /// is the most even one within that distance of the Surface, as in [`freeform_base`].
     ///
     /// # Preconditions
     /// The rectangle is finite with positive width and height.
@@ -561,7 +761,13 @@ impl FreeformBase {
     ///
     /// # Cost
     /// A Surface evaluation per fit place and the unbound solve of [`freeform_base`].
-    pub fn in_box(surface: &Surface, frame: Frame2, bounds: Box2, space: NetSpace) -> Result<Self, FreeformFitError> {
+    pub fn in_box(
+        surface: &Surface,
+        frame: Frame2,
+        bounds: Box2,
+        space: NetSpace,
+        softness: f64,
+    ) -> Result<Self, FreeformFitError> {
         let span = bounds.max - bounds.min;
         assert!(
             bounds.is_finite()
@@ -574,14 +780,18 @@ impl FreeformBase {
             return Err(FreeformFitError::Map(SquareMapError::OutsideSurface));
         }
         let knots = space.knots().map_err(FreeformFitError::Space)?;
+        let on_surface = |s: f64, t: f64| frame.global(bounds.min + Vec2::new(span.x * s, span.y * t));
         let places = Places::with_values(knots.clone(), Places::of(&knots), |s, t| {
-            let uv = frame.global(bounds.min + Vec2::new(span.x * s, span.y * t));
+            let uv = on_surface(s, t);
             surface.eval(uv.x, uv.y)
         });
         let [nu, nv] = places.counts;
         let mut net = vec![Vec3::ZERO; nu * nv];
         let bound = vec![false; net.len()];
         places.fit_free(&mut net, &bound)?;
+        if compare_exact(softness, 0.0, "a number of the user, none at 0") == Ordering::Greater {
+            places.soften(&mut net, &bound, softness, surface, &on_surface)?;
+        }
         Self::from_net(knots, net, bound)
     }
 
@@ -668,8 +878,19 @@ fn fit_rows(
             let (piece, tau) = input.map.on_side(side, share_of(side, x));
             let target = match &input.pieces[side][piece] {
                 Some(condition) if condition.order >= m => match m {
-                    0 => condition.curve.eval(tau),
-                    _ => matched(input, side, piece, tau, m, &(1..=m).map(own).collect::<Vec<_>>())?,
+                    0 => condition
+                        .curve
+                        .eval(on_curve(condition, input.map, side, piece, share_of(side, x), tau)),
+                    _ => {
+                        let at = on_curve(condition, input.map, side, piece, share_of(side, x), tau);
+                        let own = (1..=m).map(own).collect::<Vec<_>>();
+                        let across = matched(input, side, piece, at, m, &own)?;
+                        match m {
+                            1 => across * condition.joint.tension,
+                            2 => across + own[0] * (condition.joint.fullness * c(2, 2) / c(1, 1)),
+                            _ => across,
+                        }
+                    }
                 },
                 _ => match m {
                     0 => places.on_side(side, a),
@@ -716,7 +937,19 @@ fn fit_rows(
     Ok(())
 }
 
-/// The target of order `m` ≥ 1 of piece `piece` of side `side` at the parameter `tau` of its Edge, from the derivatives
+/// The parameter of the curve of `condition` at the share `share` of side `side`: that of its Edge, `tau`, or the place
+/// of the range of its target that lies as far along the range as the share along the piece.
+fn on_curve(condition: &FreeformPiece<'_>, map: &SidesMap, side: usize, piece: usize, share: f64, tau: f64) -> f64 {
+    match condition.joint.target {
+        None => tau,
+        Some([from, to]) => {
+            let shares = map.shares(side);
+            from + (to - from) * ((share - shares[piece]) / (shares[piece + 1] - shares[piece]))
+        }
+    }
+}
+
+/// The target of order `m` ≥ 1 of piece `piece` of side `side` at the parameter `tau` of its curve, from the derivatives
 /// `own` into the square. For m = 1 the derivative comes from the mapped Surface, otherwise from the previous net.
 fn matched(
     input: &FreeformInput<'_>,
@@ -730,11 +963,11 @@ fn matched(
         .as_ref()
         .expect("only a held piece asks for a match");
     let missing = FreeformFitError::NoTarget { side, piece };
-    let turned = if input.map.pieces(side)[piece].reversed {
-        -1.0
-    } else {
-        1.0
+    let against = match condition.joint.target {
+        None => input.map.pieces(side)[piece].reversed,
+        Some([from, to]) => compare_parameters(from, to) == Comparison::Greater,
     };
+    let turned = if against { -1.0 } else { 1.0 };
     let tangent = (condition.curve.derivative(tau) * turned).normalized().ok_or(missing)?;
     let mut sides = [SurfaceDerivatives::new(m); 2];
     let mut sum = Vec3::ZERO;

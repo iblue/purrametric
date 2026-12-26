@@ -17,8 +17,8 @@ use crate::debug::{DebugField, DebugInspection};
 use crate::envelope::U8Buffer;
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{
-    BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, FreeformView, InstanceMarkerView, LoftConnectorsView,
-    ParameterView, PlaneDefinition, PlanePick, SeedParameterView,
+    BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, FreeformView, InstanceMarkerView, LightestNetView,
+    LoftConnectorsView, ParameterView, PlaneDefinition, PlanePick, SeedParameterView,
 };
 use crate::interference::{AssemblyInterferenceView, BodyInterferenceView, InterferenceRegionView};
 use crate::measure::{
@@ -337,6 +337,18 @@ pub enum RequestBody {
         /// The density of every solid: a mass per mm³, above 0, in a unit of mass of the UI's choice, in which the
         /// masses and the moments of inertia of the reply come (e.g. 0.001 g/mm³ for water, and grams back).
         density: f64,
+    },
+    /// The net with the fewest control points that stays within a tolerance of a face of a Freeform, with the
+    /// directions, corners and conditions of the Freeform; its softness and its edits do not count. Changes nothing.
+    /// The reply is [`ReplyBody::LightestFreeform`]. A Freeform whose references do not resolve or whose face has no
+    /// net is refused with the code of that failure.
+    LightestFreeform {
+        /// The edit that inserts or replaces the Freeform.
+        edit: FeatureEdit,
+        /// The index of the face in its faces.
+        face: u32,
+        /// The tolerance, above 0, in millimetres.
+        tolerance: f64,
     },
     /// Which solids of the part in the state the main view shows share volume, by how much and where, and with
     /// `contacts` which touch: every pair of them, decided by the boolean's classification of the pair. Changes
@@ -929,6 +941,11 @@ pub enum ReplyBody {
     AssemblyInterference {
         /// The solids checked and the pairs found.
         interference: AssemblyInterferenceView,
+    },
+    /// The answer to [`RequestBody::LightestFreeform`].
+    LightestFreeform {
+        /// The net; none where the finest one the search takes does not stay within the tolerance.
+        net: Option<LightestNetView>,
     },
     /// The answer to [`RequestBody::InterferenceRegion`] and to
     /// [`crate::assembly::AssemblyRequest::InterferenceRegion`].
