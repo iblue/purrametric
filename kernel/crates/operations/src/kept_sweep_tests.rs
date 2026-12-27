@@ -5,11 +5,11 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
-use pm_analysis::ContinuityTolerances;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{
-    ChainPiece, Continuity, Curve, CurveChain, CurveEval, Ellipse, Frame, KnotVector, NurbsCurve, Surface, SurfaceEval,
+    ChainPiece, Continuity, ContinuityTolerances, Curve, CurveChain, CurveEval, Ellipse, Frame, KnotVector, NurbsCurve,
+    Surface, SurfaceEval,
 };
 use pm_naming::Token;
 use pm_numerics::{Vec3, sin, sqrt};
