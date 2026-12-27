@@ -36,6 +36,7 @@
 
 mod band;
 mod border;
+mod closed;
 mod course;
 mod domain;
 mod dome;
@@ -60,6 +61,7 @@ use pm_numerics::{
 };
 
 use band::Band;
+use closed::Closed;
 use domain::{chain_order, fill_plane, four_sides, kinks_of, polys_of, ring_steepness, ring_width, table_at};
 use dome::dome_walls;
 use policy::Policy;
@@ -746,6 +748,7 @@ struct Setup<'a> {
     loops: &'a [Vec<FillEdge>],
     chain: Vec<FillEdge>,
     next: Vec<usize>,
+    closed: Closed,
     pts: Vec<Vec3>,
     size: f64,
     tol: f64,
@@ -804,6 +807,7 @@ impl<'a> Setup<'a> {
         let mut s = Setup {
             src,
             loops,
+            closed: Closed::new(src, &chain, &next),
             chain,
             next,
             pts,
@@ -993,8 +997,13 @@ impl<'a> Setup<'a> {
         match &self.over {
             Over::Rectangle(sd) => sd.uv(pi, t),
             Over::Band(band) => band.uv(pi, t),
-            Over::Plane => self.dm.at(self.src.curve(self.chain[pi].edge).eval(t)),
+            Over::Plane => self.dm.at(self.point(pi, t)),
         }
+    }
+
+    /// Piece pi's point at its parameter t: that of the closed chain ([`Closed`]).
+    fn point(&self, pi: usize, t: f64) -> Vec3 {
+        self.closed.point(self.src, &self.chain, pi, t)
     }
 
     /// The grid for a span count along the longer side: over a rectangle and a band, whose sides are lines of the grid,
@@ -1212,7 +1221,7 @@ fn refine(s: &Setup, guides: &Guides, position_rounds: usize, height: bool) -> R
             return Err(MeowFailure::ContinuityNotMet);
         }
         // (the worst miss against what is accepted of it)
-        let miss = (out.dev / s.tol).max(out.g1 / Policy::DEFAULT.g1_fail);
+        let miss = (out.off / s.tol).max(out.g1 / Policy::DEFAULT.g1_fail);
         let halved = spans.halve(&out.missed, |axis, interval| s.halves(&grid, axis, interval));
         if best.as_ref().is_none_or(|b| miss < b.0) {
             best = Some((miss, grid, out));
@@ -1241,10 +1250,12 @@ fn accept(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure>
     build(s.src, &s.chain, &s.dm, &s.poly, s.tol, grid, out)
 }
 
-/// A solved fill: control points, the boundary's deviation (G0), the worst G1 angle, and where it misses.
+/// A solved fill: control points, how far it lies from its edges, how far from the closed chain it is laid through
+/// ([`Closed`]), the worst G1 angle, and where it misses that chain or the angle.
 struct Solved {
     x: Vec<f64>,
     dev: f64,
+    off: f64,
     g1: f64,
     missed: Vec<Miss>,
 }
@@ -1414,6 +1425,7 @@ fn range(src: &MeowSource, fe: &FillEdge) -> (f64, f64) {
 fn samples_of(
     src: &MeowSource,
     chain: &[FillEdge],
+    closed: &Closed,
     uv_at: &dyn Fn(usize, f64) -> Vec2,
     spans: &Spans,
 ) -> (Vec<Sample>, Vec<f64>, Vec<f64>, Vec<f64>) {
@@ -1452,7 +1464,7 @@ fn samples_of(
                 continue;
             }
             let t = at(0.0);
-            let pt = src.curve(fe.edge).eval(t);
+            let pt = closed.point(src, chain, pi, t);
             let uv = uv_at(pi, t);
             // (along the chain, in the domain; inward: to its left)
             // (a central difference, one-sided at the piece's ends: the curve is not evaluated beyond its range)
@@ -1493,6 +1505,7 @@ fn samples_of(
 fn finish(
     src: &MeowSource,
     chain: &[FillEdge],
+    closed: &Closed,
     next: &[usize],
     dm: &Domain,
     grid: &Grid,
@@ -1507,7 +1520,7 @@ fn finish(
         feet[s.piece].push((t, s.uv));
     }
     let mut missed = Vec::new();
-    let mut dev: f64 = 0.0;
+    let (mut dev, mut off): (f64, f64) = (0.0, 0.0);
     for (pi, fe) in chain.iter().enumerate() {
         let (a, b) = range(src, fe);
         // four points from each sample to the next, the piece's end after the last
@@ -1518,11 +1531,13 @@ fn finish(
             .flat_map(|w| (0..4).map(move |k| w[0] + (w[1] - w[0]) * f64::from(k) / 4.0))
             .chain([b]);
         for t in params {
-            let pt = src.curve(fe.edge).eval(t);
+            let pt = closed.point(src, chain, pi, t);
             let hint = hint_at(grid, &feet, next, pi, t, a, b);
             let q = foot(grid, &x, dm.o, pt, hint);
-            let d = (grid.point(&x, &grid.at(q, 0), 0, 0) + dm.o).dist3(pt);
-            dev = dev.max(d);
+            let on = grid.point(&x, &grid.at(q, 0), 0, 0) + dm.o;
+            let d = on.dist3(pt);
+            off = off.max(d);
+            dev = dev.max(on.dist3(src.curve(fe.edge).eval(t)));
             if d > tol {
                 // (its direction over the domain from the samples' feet)
                 let step = (b - a) * DIRECTION_STEP;
@@ -1561,7 +1576,13 @@ fn finish(
             }
         }
     }
-    Solved { x, dev, g1, missed }
+    Solved {
+        x,
+        dev,
+        off,
+        g1,
+        missed,
+    }
 }
 
 /// A domain point near the foot of piece pi's point at t (in [a, b]): the samples' feet interpolated (the next

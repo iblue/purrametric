@@ -889,14 +889,16 @@ fn every_interval_along_an_edge_has_its_samples() {
     let src = MeowSource {
         edges: vec![segment(Vec3::ZERO, Vec3::X * 24.0)],
     };
-    let chain = [FillEdge {
+    // (there and back, so that the chain is closed)
+    let chain = [true, false].map(|forward| FillEdge {
         edge: 0,
-        forward: true,
+        forward,
         continuity: Continuity::G0,
         joins: true,
         joint_tolerance: LINEAR_RESOLUTION,
-    }];
-    let (samples, _, _, shares) = samples_of(&src, &chain, &|_, t| v2(t, 0.0), &spans);
+    });
+    let closed = Closed::new(&src, &chain, &[1, 0]);
+    let (samples, _, _, shares) = samples_of(&src, &chain[..1], &closed, &|_, t| v2(t, 0.0), &spans);
     let held = |from: f64, to: f64| samples.iter().filter(|s| from <= s.uv.x && s.uv.x < to).count();
     let per_interval: Vec<usize> = spans.ends[0].windows(2).map(|w| held(w[0], w[1])).collect();
     assert!(per_interval.iter().all(|&count| count >= 3), "{per_interval:?}");

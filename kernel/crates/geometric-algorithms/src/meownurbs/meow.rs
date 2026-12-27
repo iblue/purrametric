@@ -210,7 +210,7 @@ impl Setup<'_> {
         let energy = FairingEnergy::new(height, area);
         let k0 = meow_energy(grid, poly, energy);
         // the samples along the chain; the first of each piece its vertex
-        let (samples, ts, hs, shares) = samples_of(src, chain, &|pi, t| self.uv_at(pi, t), spans);
+        let (samples, ts, hs, shares) = samples_of(src, chain, &self.closed, &|pi, t| self.uv_at(pi, t), spans);
         if height && self.top > Continuity::G0 {
             let axis = dm.e1.cross(dm.e2);
             if samples
@@ -341,7 +341,18 @@ impl Setup<'_> {
                 }
             })
             .collect();
-        Ok(finish(src, chain, next, dm, grid, x, &measured, &ts, self.tol))
+        Ok(finish(
+            src,
+            chain,
+            &self.closed,
+            next,
+            dm,
+            grid,
+            x,
+            &measured,
+            &ts,
+            self.tol,
+        ))
     }
 }
 

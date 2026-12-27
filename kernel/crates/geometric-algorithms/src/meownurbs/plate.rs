@@ -154,6 +154,7 @@ struct Plate<'a> {
     src: &'a MeowSource,
     chain: Vec<FillEdge>,
     next: Vec<usize>,
+    closed: Closed,
     size: f64,
     tol: f64,
     dm: Domain,
@@ -228,6 +229,7 @@ impl<'a> Plate<'a> {
         };
         let mut plate = Plate {
             src,
+            closed: Closed::new(src, &chain, &next),
             chain,
             next,
             size,
@@ -330,7 +332,7 @@ impl<'a> Plate<'a> {
     fn uv_at(&self, pi: usize, t: f64) -> Vec2 {
         match &self.sides {
             Some(sd) => sd.uv(pi, t),
-            None => self.dm.at(self.src.curve(self.chain[pi].edge).eval(t)),
+            None => self.dm.at(self.closed.point(self.src, &self.chain, pi, t)),
         }
     }
 
@@ -379,7 +381,7 @@ impl<'a> Plate<'a> {
                 Err(failure) => return Err(failure),
             };
             // (how far off its edges and their tangency, against the tolerances: the full plate meets tangency exactly)
-            let miss = (out.dev / self.tol).max(if self.height || self.dome {
+            let miss = (out.off / self.tol).max(if self.height || self.dome {
                 out.g1 / Policy::DEFAULT.g1_tol
             } else {
                 0.0
@@ -421,7 +423,7 @@ impl<'a> Plate<'a> {
     /// [`Plate::samples`] with `ends` in place of the pieces' starts: a dome holds G2 and up through the vertices where
     /// the chain runs on smoothly.
     fn samples_with_ends(&self, spans: &Spans, ends: &[Vec2]) -> (Vec<Sample>, Vec<f64>) {
-        let (mut samples, ts, _, _) = samples_of(self.src, &self.chain, &|i, t| self.uv_at(i, t), spans);
+        let (mut samples, ts, _, _) = samples_of(self.src, &self.chain, &self.closed, &|i, t| self.uv_at(i, t), spans);
         let reach = Policy::DEFAULT.corner_spans * spans.shorter_base();
         for s in &mut samples {
             let relaxed = self.corners.iter().any(|&q| q.dist(s.uv) < reach);
@@ -461,6 +463,7 @@ impl<'a> Plate<'a> {
         finish(
             self.src,
             &self.chain,
+            &self.closed,
             &self.next,
             &self.dm,
             grid,

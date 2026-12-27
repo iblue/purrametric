@@ -35,6 +35,20 @@ Use the selected ranges and join their endpoints within the sum of endpoint tole
 
 Compute the matches on the original ranges before trimming any of them, then join the ends again. Only the fill uses the reduced intervals, with the original Curve, PCurve and continuity. The source Body and references to its Edges stay unchanged. A remaining open chain can close by a segment only if it is now the sole chain. For m loose ends on n pieces the extra work is at most m² Curve projections, each followed by at most n pairs of corner tests. The match list takes O(m) space. A gap shorter than a thousandth of the selected length can follow part of a free Edge, subject to the same limit on arc length as for a path of whole Edges. Project the opposite terminal once per unused incident free Edge and require the foot to meet its corner alone. In the tolerance zone of the length limit, use the straight segment. A closed contour needs no projections.
 
+### The steps between the curves
+
+**Status: built, to be confirmed by the user.** Two curves that meet at a Vertex end within its tolerance of each other, not in one point: the pieces of a cut loft miss each other by 0.0001 to 0.0012 mm. A fill held to both has to climb that step within no length. No grid does, and as the refinement halves the intervals where the fill misses, it goes on halving there and the fill climbs more steeply each time, until it folds. **Rule: a fill is laid through the chain without its steps. At a step the curves on both sides move by half of it towards each other, and what they are moved by fades along the chain over an eighth of its length, however many pieces that is.**
+
+- What moves the points is the least change of the chain that takes the steps away: it has no kink anywhere, not at the joints either, so it adds no bend the fill would have to follow (module `closed`).
+- It depends on the chain and not on how it is split. Moved within its own piece only, a short piece is tilted, and a fill carries a tilt of its boundary on over its whole width (the table).
+- A miss is measured against the closed chain, the deviation of the fill, which becomes the tolerance of its Edges, against the curves themselves. It is about half the largest step or more where steps of one direction follow each other closely.
+- A chain without steps is left as it is.
+
+| A flat rectangle 100 × 60 with corners of radius 0.5, one side raised by 0.0005 | The fill in its middle |
+|---|---|
+| each piece moved within its own length | sinks by 0.108 |
+| moved along the chain over 0.03, 1/16, 1/8, 1/4 or all of its length | stays within 0.0005 of the plane |
+
 ### 1. One energy over one space
 
 **Rule: the fill is the B-spline surface S = R + Δ that minimizes the energy of Δ, of what it adds to the surface R its sides span,**
@@ -308,6 +322,7 @@ A strip 50 long and 3 wide that is held at a short side to a face turning by 10�
 |---|---|
 | the first grid meets the tolerance | no refinement; the result is that of today |
 | a joint of the chain | the intervals beside its line are as narrow as its jump asks for from the first grid on |
+| two curves that end within the tolerance of their Vertex, not in one point | the fill passes between their ends; the step is no miss, and nothing is halved for it |
 | a strip | 16 spans along it however narrow it is, 6 across; the first interval beside a short side at most two widths long |
 | misses along some pieces | the intervals of those places that miss by themselves are halved |
 | a short feature in the middle of a long side | the intervals at it are halved, those beside it wait until it is met |

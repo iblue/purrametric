@@ -3,7 +3,6 @@
 
 use std::cmp::Ordering;
 
-use pm_geometry::CurveEval;
 use pm_numerics::{Vec3, compare_exact};
 
 use super::{Over, Setup};
@@ -104,6 +103,6 @@ impl<'a> Border<'a> {
         };
         let share = ((at - step.from) / (step.to - step.from)).clamp(0.0, 1.0);
         let t = step.t[0] + (step.t[1] - step.t[0]) * share;
-        self.setup.src.curve(self.setup.chain[step.piece].edge).eval(t)
+        self.setup.point(step.piece, t)
     }
 }
