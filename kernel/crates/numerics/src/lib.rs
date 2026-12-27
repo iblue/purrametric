@@ -156,7 +156,7 @@ pub use solve::{
     GN_PART_STEPS, GN_SHRINK, GN_SLIDE_FALL, GN_SLIDE_RATIO, GN_SLIDE_SHRINKS, GaussNewton, GaussNewtonResult,
     LeastSquares, Minimum, NEWTON_MAX_STEPS, Newton, SMALL_SYSTEM, SolveError, solve_small, solve_small_over,
 };
-pub use swings::swings;
+pub use swings::{swings, swings_above};
 pub use traced::{TracedPoints, TracedPolyline, TracedSegments, TracedVector};
 pub use transform::Transform;
 pub use trig::TrigPolynomial;

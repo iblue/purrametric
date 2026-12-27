@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_geometry::{Circle, Cylinder, Frame, GRADED_RATIO, KnotVector, Line, Line2, NurbsCurve, Plane, Sphere, Torus};
-use pm_numerics::{asin, atan2, cos, sin, sqrt};
+use pm_numerics::{asin, atan2, cos, sin, sqrt, swings_above};
 
 use super::meow::widest_along;
 use super::spanned::spanned;
@@ -1323,45 +1323,9 @@ fn a_jump_of_curvature_turns_with_the_sides_that_have_it() {
     }
 }
 
-/// How often `values` turn from rising to falling or back, by more than a fiftieth of their range each time.
-fn turning_points(values: &[f64]) -> usize {
-    let (low, high) = values
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), &v| {
-            (low.min(v), high.max(v))
-        });
-    let least = 0.02 * (high - low);
-    // the lowest and the highest value since the last turn, and the way the values go
-    let (mut least_since, mut most_since, mut way, mut turns) = (values[0], values[0], 0, 0);
-    for &value in values {
-        (least_since, most_since) = (least_since.min(value), most_since.max(value));
-        if way <= 0 && value > least_since + least {
-            turns += usize::from(way < 0);
-            (way, most_since) = (1, value);
-        } else if way >= 0 && value < most_since - least {
-            turns += usize::from(way > 0);
-            (way, least_since) = (-1, value);
-        }
-    }
-    turns
-}
-
-#[test]
-fn turning_points_are_counted_without_the_noise() {
-    let wave = |periods: f64| {
-        (0..=200)
-            .map(|i| sin(TAU * periods * f64::from(i) / 200.0))
-            .collect::<Vec<f64>>()
-    };
-    assert_eq!(turning_points(&wave(1.0)), 2);
-    assert_eq!(turning_points(&wave(3.0)), 6);
-    let rising: Vec<f64> = (0..=200).map(|i| f64::from(i) + f64::from(i % 2)).collect();
-    assert_eq!(turning_points(&rising), 0);
-}
-
-/// The turning points of the mean curvature on the isoline at the share `fixed` of the other parameter, away from its
-/// ends.
-fn turns_of_curvature(s: &NurbsSurface, along_u: bool, fixed: f64) -> usize {
+/// How often the mean curvature swings by more than a fiftieth of its range on the isoline at the share `fixed` of the
+/// other parameter, away from its ends.
+fn swings_of_curvature(s: &NurbsSurface, along_u: bool, fixed: f64) -> usize {
     let range = s.knot_range();
     let curvature = |i: i32| {
         let share = 0.02 + 0.96 * f64::from(i) / 400.0;
@@ -1370,7 +1334,7 @@ fn turns_of_curvature(s: &NurbsSurface, along_u: bool, fixed: f64) -> usize {
         let d = s.derivatives(at((range.min.x, range.max.x), u), at((range.min.y, range.max.y), v), 2);
         d.fundamental_forms().expect("a regular fill").mean_curvature()
     };
-    turning_points(&(0..=400).map(curvature).collect::<Vec<f64>>())
+    swings_above(&(0..=400).map(curvature).collect::<Vec<f64>>(), 0.02).len()
 }
 
 #[test]
@@ -1393,14 +1357,14 @@ fn a_joint_on_one_side_adds_no_waves_to_the_curvature_of_a_fill() {
             let fill = between_sides(side(), (vec![other], end), across);
             let along_u = fill.surface.u_knots().count() > fill.surface.v_knots().count();
             for share in [0.25, 0.5, 0.75] {
-                let turns = turns_of_curvature(&fill.surface, along_u, share);
+                let swings = swings_of_curvature(&fill.surface, along_u, share);
                 assert!(
-                    turns <= 1,
-                    "{name} {across} apart, at {share}: {turns}, on the side 1 for its arc"
+                    swings <= 1,
+                    "{name} {across} apart, at {share}: {swings}, on the side 1 for its arc"
                 );
             }
-            let turns = turns_of_curvature(&fill.surface, !along_u, 0.5);
-            assert_eq!(turns, 0, "{name} {across} apart, in the middle across");
+            let swings = swings_of_curvature(&fill.surface, !along_u, 0.5);
+            assert_eq!(swings, 0, "{name} {across} apart, in the middle across");
         }
     }
 }

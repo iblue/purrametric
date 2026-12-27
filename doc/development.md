@@ -292,8 +292,11 @@ The tests compare nothing digit by digit. Counts, names and the outcome of a tes
 | Area | 1% |
 | Center of mass, corners of the box | 1% of the diagonal of the box |
 | Counters of a feature | ±60% of the snapshot, at least 20 counts |
+| Swings of the curvature along a line of the parameters | at most the number expected; a swing counts from 2% of the range of the curvature along the line |
 | two runs of the same part (trace off, on, full) | every vertex within the distance of two equal shapes (twice the largest local tolerance) |
 | result of an SSI test | every point and every sample point within the same distance |
+
+A Face that ripples has the volume and the area of one that does not. Where fairness is what a test is about, `curvature_swings` of a body says how often the mean curvature of its Faces may go to and fro along lines of their parameters: `along_u = [[0.5, 1]]` allows one swing on the line on which u runs and v lies at the middle of its range. One hump is one swing, a curvature that only rises has none, and each ripple on the way adds one ([fairness.rs](../kernel/crates/testing/src/fairness.rs)).
 
 Three things hold for every part, whatever its test expects, and the run checks them behind every feature: every Body is valid, the trace changes nothing, and no feature turns around an Edge it keeps ([names.md](names.md#the-direction-of-an-edge); the check is [directions.rs](../kernel/crates/testing/src/directions.rs)). The check asks the geometry where the naming asks the topology: an Edge that keeps its name and lies on a Face that keeps its own is turned where its Lane on that Face runs the other way and its Curve does so too. A rim, whose name is that of its one Face, is compared only where it still passes through its place: a trim leaves another rim under the same name.
 

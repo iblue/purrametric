@@ -66,6 +66,7 @@ use crate::budget::{Budget, RELEASE, Timing, median_times};
 use crate::calls::IntersectionCall;
 use crate::certify::Certification;
 use crate::directions::turned_edges;
+use crate::fairness::curvature_swings;
 use crate::intersection::IntersectionTest;
 use crate::library::panic_text;
 use crate::parallel::in_parallel;
@@ -374,6 +375,7 @@ impl TestRunner {
         failures.extend(invalid);
         failures.extend(turned(&main.part));
         failures.extend(expectations(&test.expectations, &outcome, &bodies));
+        failures.extend(swinging(&test.expectations, state));
         let snapshot = Snapshot {
             test: test.name.clone(),
             outcome,
@@ -1277,7 +1279,8 @@ fn expectations(expectations: &[Expectation], outcome: &TestOutcome, bodies: &[B
             | Expectation::FaceNames { body, .. }
             | Expectation::Volume { body, .. }
             | Expectation::Area { body, .. }
-            | Expectation::Centroid { body, .. } => body,
+            | Expectation::Centroid { body, .. }
+            | Expectation::CurvatureSwings { body, .. } => body,
         };
         let Some(b) = bodies.iter().find(|b| &b.name == body_name) else {
             failures.push(failure(format!("there is no body {body_name}")));
@@ -1292,6 +1295,42 @@ fn expectations(expectations: &[Expectation], outcome: &TestOutcome, bodies: &[B
                 },
                 counter: false,
             });
+        }
+    }
+    failures
+}
+
+/// The failures of the expected fairness: the faces of the bodies of `state` whose mean curvature swings more often
+/// along a line of their parameters than [`Expectation::CurvatureSwings`] allows. A body that does not exist fails
+/// among the other expectations.
+///
+/// # Cost
+/// That of [`curvature_swings`] per line and face.
+fn swinging(expectations: &[Expectation], state: &State) -> Vec<TestFailure> {
+    let bodies = || state.bodies().iter().map(|&b| state.world().body(b));
+    let mut failures = Vec::new();
+    for expectation in expectations {
+        let Expectation::CurvatureSwings {
+            body: name,
+            along,
+            share,
+            most,
+        } = expectation
+        else {
+            continue;
+        };
+        for face in bodies()
+            .filter(|b| &b.name().to_text() == name)
+            .flat_map(BodyRef::faces)
+        {
+            let swings = curvature_swings(face, *along, *share);
+            if swings > *most {
+                failures.push(failure(format!(
+                    "{name}: the curvature of {} swings {swings} times along {along:?} at {share} of the other \
+                     parameter, at most {most} expected",
+                    face.name().to_text()
+                )));
+            }
         }
     }
     failures
@@ -1323,7 +1362,8 @@ pub(crate) fn within_reach(p: [f64; 3], q: [f64; 3], size: f64, tolerance: f64) 
 pub(crate) fn violation(expectation: &Expectation, b: &BodySnapshot) -> Option<String> {
     let diagonal = Vec3::from(b.max).dist(Vec3::from(b.min));
     match expectation {
-        Expectation::Fails { .. } => None,
+        // (the fairness is that of the surfaces and not of the figures of a body, [`swinging`])
+        Expectation::Fails { .. } | Expectation::CurvatureSwings { .. } => None,
         Expectation::Count { kind, count, .. } => {
             let got = kind.count(b);
             (got != *count).then(|| format!("{got} {} instead of {count}", kind.plural()))

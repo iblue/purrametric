@@ -20,6 +20,9 @@
 //!   area = 2800.0
 //!   centroid = [20.0, 10.0, 5.0]
 //!   face_names = ["…"]
+//!   [bodies.curvature_swings]     # how often the mean curvature of each of its faces may swing along lines of its
+//!   along_u = [[0.5, 1]]          # parameters: on which u runs and v lies at 0.5 of its range, at most once
+//!   along_v = [[0.25, 1], [0.5, 0]]
 //!
 //!   [budget]                      # the bounds of the work and the time, see the budgets
 //!   surface_evaluations = 20000
@@ -40,6 +43,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use pm_geometry::ParameterAxis;
 use pm_protocol::testing::{BodySnapshot, Snapshot, TestOutcome};
 use serde::{Deserialize, Serialize};
 
@@ -133,6 +137,18 @@ pub enum Expectation {
         body: String,
         /// The centroid.
         centroid: [f64; 3],
+    },
+    /// On no face of the body the mean curvature swings more often along a line of its parameters
+    /// ([`crate::curvature_swings`]).
+    CurvatureSwings {
+        /// The text of the name of the body.
+        body: String,
+        /// The parameter that runs along the line.
+        along: ParameterAxis,
+        /// Where the other one is fixed, as a share of its range in [0, 1].
+        share: f64,
+        /// The number of swings that are allowed.
+        most: usize,
     },
 }
 
@@ -234,9 +250,46 @@ struct BodyFile {
     area: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     centroid: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    curvature_swings: Option<SwingsFile>,
+}
+
+/// The swings allowed along lines of the parameters as written: per line the share of the range of the other parameter
+/// at which it lies, and the number.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SwingsFile {
+    #[serde(default)]
+    along_u: Vec<(f64, usize)>,
+    #[serde(default)]
+    along_v: Vec<(f64, usize)>,
+}
+
+impl SwingsFile {
+    /// The lines with the parameter that runs along them.
+    fn lines(&self) -> impl Iterator<Item = (ParameterAxis, f64, usize)> + '_ {
+        let of = |along: ParameterAxis, lines: &'_ [(f64, usize)]| {
+            let lines = lines.to_vec();
+            lines.into_iter().map(move |(share, most)| (along, share, most))
+        };
+        of(ParameterAxis::U, &self.along_u).chain(of(ParameterAxis::V, &self.along_v))
+    }
 }
 
 impl TestFile {
+    /// What is written and no file of expectations may say: a line of the parameters outside the range.
+    fn mistake(&self) -> Option<String> {
+        let lines = self
+            .bodies
+            .iter()
+            .filter_map(|b| b.curvature_swings.as_ref())
+            .flat_map(SwingsFile::lines);
+        lines
+            .map(|(_, share, _)| share)
+            .find(|share| !(0.0..=1.0).contains(share))
+            .map(|share| format!("a line at the share {share} of a parameter lies outside its range"))
+    }
+
     /// The expectations in the order of the file: the failure, then per body its counts, genus, names and figures.
     fn expectations(self) -> Vec<Expectation> {
         let mut list = Vec::new();
@@ -292,6 +345,13 @@ impl TestFile {
                     centroid,
                 });
             }
+            let lines = b.curvature_swings.iter().flat_map(SwingsFile::lines);
+            list.extend(lines.map(|(along, share, most)| Expectation::CurvatureSwings {
+                body: b.name.clone(),
+                along,
+                share,
+                most,
+            }));
         }
         list
     }
@@ -319,6 +379,9 @@ impl PartTest {
             }
             let parsed: TestFile =
                 toml::from_str(&text).map_err(|e| DiscoveryError::Expectations(file.clone(), e.to_string()))?;
+            if let Some(mistake) = parsed.mistake() {
+                return Err(DiscoveryError::Expectations(file, mistake));
+            }
             let budget = match &parsed.budget {
                 Some(table) => Budget::read(table, None).map_err(|e| DiscoveryError::Expectations(file.clone(), e))?,
                 None => Budget::default(),
@@ -390,6 +453,7 @@ pub fn proposed_expectations(description: &str, snapshot: &Snapshot) -> Result<S
             volume: b.solid.then_some(b.volume),
             area: Some(b.area),
             centroid: b.solid.then_some(b.centroid),
+            curvature_swings: None,
         })
         .collect();
     let file = TestFile {
@@ -489,7 +553,8 @@ mod tests {
         fs::write(
             dir.join("extrude/blind/box.test.toml"),
             "description = \"a box\"\n[fails]\nfeature = \"Extrude 1\"\nerror = \"Parameter.LengthNotPositive\"\n\
-             [[bodies]]\nname = \"B\"\nfaces = 6\nvertices = 8\ngenus = 0\nvolume = 1.5\ncentroid = [1.0, 2.0, 3.0]\n",
+             [[bodies]]\nname = \"B\"\nfaces = 6\nvertices = 8\ngenus = 0\nvolume = 1.5\ncentroid = [1.0, 2.0, 3.0]\n\
+             curvature_swings.along_v = [[0.5, 2]]\n",
         )
         .expect("writes");
         fs::write(dir.join("a.part.json"), "{}").expect("writes");
@@ -528,6 +593,12 @@ mod tests {
                 Expectation::Centroid {
                     body: body(),
                     centroid: [1.0, 2.0, 3.0]
+                },
+                Expectation::CurvatureSwings {
+                    body: body(),
+                    along: ParameterAxis::V,
+                    share: 0.5,
+                    most: 2
                 },
             ]
         );
@@ -644,11 +715,14 @@ mod tests {
         fs::write(dir.join("a.test.toml"), "description = \"x\"\n").expect("writes");
         assert!(matches!(PartTest::discover(&dir), Err(DiscoveryError::NoPart(_))));
         fs::write(dir.join("a.part.json"), "{}").expect("writes");
-        fs::write(dir.join("a.test.toml"), "description = \"x\"\nunknown = 1\n").expect("writes");
-        assert!(matches!(
-            PartTest::discover(&dir),
-            Err(DiscoveryError::Expectations(..))
-        ));
+        for written in [
+            "unknown = 1\n",
+            "[[bodies]]\nname = \"B\"\ncurvature_swings.along_u = [[1.5, 0]]\n",
+        ] {
+            fs::write(dir.join("a.test.toml"), format!("description = \"x\"\n{written}")).expect("writes");
+            let read = PartTest::discover(&dir);
+            assert!(matches!(read, Err(DiscoveryError::Expectations(..))), "{written}");
+        }
         fs::remove_dir_all(&dir).expect("removes");
     }
 
