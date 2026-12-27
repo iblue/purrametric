@@ -5,11 +5,14 @@ use std::f64::consts::FRAC_PI_2;
 
 use pm_geometry::ParameterAxis;
 use pm_numerics::{Vec2, Vec3};
-use pm_topology::World;
+use pm_topology::{FaceId, World};
 
 use crate::distance_tests::{mantle, sphere, square};
 use crate::prelude::*;
-use crate::{CurvatureRanges, MeshQuality, RADIUS_RANGE_OF_ONE_RADIUS, RADIUS_RANGE_WITHOUT_CURVATURE};
+use crate::{
+    CURVATURE_RANGE_WITHOUT_CURVATURE, CurvatureQuantity, CurvatureRanges, MeshQuality, RADIUS_RANGE_OF_ONE_RADIUS,
+    RADIUS_RANGE_WITHOUT_CURVATURE,
+};
 
 #[test]
 fn a_sphere_bulges_out_by_its_inverse_radius_also_at_its_pole() {
@@ -55,15 +58,56 @@ fn the_curvatures_of_a_mesh_give_ranges_about_their_values() {
     assert!((ranges.gaussian[1] - 0.25).abs() < 1e-9);
     let one = RADIUS_RANGE_OF_ONE_RADIUS.map(|f| f * 2.0);
     assert!((ranges.radius[0] - one[0]).abs() < 1e-9 && (ranges.radius[1] - one[1]).abs() < 1e-9);
-    // A flat square has no radius on the scale.
+}
+
+/// The automatic ranges over the faces `faces` of `world`, meshed as a display does.
+fn ranges_of(world: &World, faces: &[FaceId]) -> CurvatureRanges {
+    let measured: Vec<_> = faces
+        .iter()
+        .map(|&f| {
+            let mesh = world.face(f).mesh(MeshQuality::new(0.05, 0.3));
+            let curvatures = world.face(f).mesh_curvatures(&mesh);
+            (mesh, curvatures)
+        })
+        .collect();
+    let measured: Vec<_> = measured.iter().map(|(mesh, k)| (mesh, k.as_slice())).collect();
+    CurvatureRanges::of(&measured)
+}
+
+#[test]
+fn a_flat_face_has_the_fixed_ranges() {
+    let mut world = World::new();
     let flat = square(&mut world, 0.0, 0.0, 0.0, 10.0, 7);
-    let flat = world.face(flat);
-    let mesh = flat.mesh(MeshQuality::new(0.05, 0.3));
-    let curvatures = flat.mesh_curvatures(&mesh);
-    assert_eq!(
-        CurvatureRanges::of(&[(&mesh, &curvatures)]).radius,
-        RADIUS_RANGE_WITHOUT_CURVATURE
-    );
+    let ranges = ranges_of(&world, &[flat]);
+    let reach = CURVATURE_RANGE_WITHOUT_CURVATURE;
+    assert_eq!(ranges.radius, RADIUS_RANGE_WITHOUT_CURVATURE);
+    assert_eq!([ranges.mean, ranges.max, ranges.min], [[-reach, reach]; 3]);
+    assert_eq!(ranges.gaussian, [-reach * reach, reach * reach]);
+}
+
+#[test]
+fn flat_faces_leave_the_whole_range_to_the_curved_ones() {
+    let mut world = World::new();
+    // A square of 100 × 100 beside a mantle of radius 1.5 and height 4: 0.4 % of the area is curved.
+    let flat = square(&mut world, 0.0, 0.0, 0.0, 100.0, 7);
+    let round = mantle(&mut world, 1.5, 4.0);
+    let both = ranges_of(&world, &[flat, round]);
+    assert_eq!(both, ranges_of(&world, &[round]));
+    assert!((both.max[1] - 1.0 / 1.5).abs() < 1e-9 && (both.mean[1] - 0.5 / 1.5).abs() < 1e-9);
+    // Along its axis the mantle is as flat as the square, so its smaller and its Gaussian curvature are 0.
+    let reach = CURVATURE_RANGE_WITHOUT_CURVATURE;
+    assert_eq!(both.min, [-reach, reach]);
+    assert_eq!(both.gaussian, [-reach * reach, reach * reach]);
+}
+
+#[test]
+fn every_quantity_is_made_of_the_principal_curvatures() {
+    let at = [0.5, -0.25];
+    let values = CurvatureQuantity::ALL.map(|quantity| quantity.of(at));
+    assert_eq!(values, [-0.125, 0.125, 0.5, -0.25, 2.0]);
+    assert_eq!(CurvatureQuantity::Radius.of([0.0, 0.0]), f64::INFINITY);
+    // The radius is that of the stronger curvature, whichever of the two it is.
+    assert_eq!(CurvatureQuantity::Radius.of([0.25, -0.5]), 2.0);
 }
 
 #[test]

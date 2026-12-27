@@ -1,0 +1,15 @@
+description = "A block of 69 × 59.5 × 40 with a round of radius 2 between its top and its open front, with a wall of 3. The image of the round is turned inside out: it drops out, and the wall below the top goes on up to the open front."
+
+# Checked by hand: the cavity is 63 wide, 56.5 deep and 34 high, up to the image of the top at z = 37 and to the front
+# all over: 164,160.770 − 63 · 56.5 · 34 = 43,137.770.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 27
+vertices = 18
+genus = 0
+volume = 43137.7698930977
+area = 29391.053078404882
+centroid = [0.0, 4.248484238306979, 19.973152485000696]

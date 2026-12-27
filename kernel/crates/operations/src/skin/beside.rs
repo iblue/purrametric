@@ -149,15 +149,14 @@ pub(super) fn beside(
             let uv = images.uv;
             // Where both Faces take the same offset, an end shared up to the tolerance of
             // the Edge remains a contact if the two normals also agree over the displacement.
-            let common_end = (k == 0 || k == EDGE_PLACES)
-                && a.shares_offset(b)
-                && images.points[0].coincides(images.points[1], edge.tolerance())
-                && images.touch(edge, [a, b], room, edge.tolerance());
+            let smooth = edge.is_smooth();
+            let common_end =
+                (k == 0 || k == EDGE_PLACES) && images.is_shared_touch(smooth, [a, b], room, edge.tolerance());
             if common_end || images.agree() {
                 return Some(Beside {
                     position: images.points[0],
                     uv: [a.carry.point(uv[0]), b.carry.point(uv[1])],
-                    tangent: common_end || images.touch(edge, [a, b], room, LINEAR_RESOLUTION),
+                    tangent: common_end || images.touch(smooth, [a, b], room, LINEAR_RESOLUTION),
                 });
             }
             let across = Surface::Plane(Plane::across(

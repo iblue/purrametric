@@ -12,10 +12,9 @@ use pm_features::{
     ReferenceError, SketchFeature, SketchPlacement, SketchResult as KernelSketchResult, State, SubdFeature,
     SurfacePlacement, copy_of, resolve_faces, seed_numbers,
 };
-use pm_geometry::CarriedParameters;
+use pm_geometry::{CarriedParameters, JOINT_LIMITS};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Range, Vec2, Vec3, compare_exact};
-use pm_operations::FREEFORM_JOINT_LIMITS;
 use pm_protocol::NameId;
 use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
@@ -1024,9 +1023,7 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
             .map(|&vertex| id(before.vertex_name(vertex), names))
             .collect(),
         angle: cut.missed.map(|missed| missed.value.to_degrees()),
-        sharp: cut
-            .missed
-            .is_some_and(|missed| !missed.is_within(&FREEFORM_JOINT_LIMITS)),
+        sharp: cut.missed.is_some_and(|missed| !missed.is_within(&JOINT_LIMITS)),
     });
     let cuts = cuts.collect();
     Some(FreeformView { faces, cuts })

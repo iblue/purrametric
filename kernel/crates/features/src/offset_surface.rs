@@ -169,13 +169,17 @@ pub(crate) fn skin_objects(world: &World, error: SkinError) -> Vec<Name> {
         }
         SkinError::Collapses(edge) | SkinError::EdgeLost(edge) | SkinError::Steps(edge) => vec![world.edge_name(edge)],
         SkinError::VertexSplits(vertex) | SkinError::OverlapsAtRim(vertex) => vec![world.vertex_name(vertex)],
-        SkinError::Crosses(a, b) => {
-            let name = |face| match face {
-                SkinFace::Image(face) => world.face_name(face),
-                SkinFace::Step(edge) => world.edge_name(edge),
-            };
-            if a == b { vec![name(a)] } else { vec![name(a), name(b)] }
-        }
+        SkinError::Crosses(a, b) if a == b => vec![skin_face_name(world, a)],
+        SkinError::Crosses(a, b) => vec![skin_face_name(world, a), skin_face_name(world, b)],
     };
     named.into_iter().flatten().collect()
+}
+
+/// The name of what the face `of` of a skin comes from: the face it is the image of, the edge it stands over; none
+/// where that has no name yet.
+pub(crate) fn skin_face_name(world: &World, of: SkinFace) -> Option<Name> {
+    match of {
+        SkinFace::Image(face) => world.face_name(face),
+        SkinFace::Step(edge) => world.edge_name(edge),
+    }
 }

@@ -171,6 +171,7 @@ export const REQUEST_ROLES: Readonly<Record<RequestBody['type'], RequestRole>> =
   massProperties: 'display',
   curvatureAt: 'display',
   curvatureMap: 'display',
+  normalMap: 'display',
   comb: 'display',
   continuity: 'display',
   interference: 'display',

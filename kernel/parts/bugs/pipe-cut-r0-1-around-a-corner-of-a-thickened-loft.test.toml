@@ -1,0 +1,22 @@
+description = "A Loft from a square of 40 with corners rounded by 4 to an ellipse of 15 × 14, 20 high, thickened by 1, and a pipe cut r = 0.1 around the rim face of one corner. Two tubes of the pipe cross at a corner of that face, and their cut runs so flat into a face beside it that it meets the face farther from the corner than the tolerances reach."
+
+# Checked by hand: on fine triangles of the faces before the cut, what lies nearer than 0.1 to the four edges of the rim
+# face has 3.178. The two sheets have 5,601.9676 − 3.1782 = 5,598.7895 together.
+
+[[bodies]]
+name = "Loft 1 · Body() ‹PipeCut 1: Piece, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Ellipse 1), Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Ellipse 1))›"
+shells = 1
+faces = 31
+edges = 74
+vertices = 42
+genus = 1
+area = 5593.364099483571
+
+[[bodies]]
+name = "Loft 1 · Body() ‹PipeCut 1: Piece, Around(Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 3)))›"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 5.425354229986568

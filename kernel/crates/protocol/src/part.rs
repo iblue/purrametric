@@ -23,7 +23,8 @@ use crate::feature::{
 use crate::interference::{AssemblyInterferenceView, BodyInterferenceView, InterferenceRegionView};
 use crate::measure::{
     CombView, ContinuityLevel, ContinuityScope, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
-    CurvatureMapView, DirectionTarget, DirectionView, IsolineDirections, MassPropertiesView, MeasureView,
+    CurvatureMapView, CurvatureScaleView, DirectionTarget, DirectionView, IsolineDirections, MassPropertiesView,
+    MeasureView, NormalMapView,
 };
 use crate::model::{MeshQualityView, ModelView, ViewKind};
 use crate::name::{NameId, NameNode};
@@ -451,9 +452,21 @@ pub enum RequestBody {
         /// Which parameter lines of a face.
         directions: IsolineDirections,
     },
-    /// The principal curvatures at every point of the meshes the UI holds of the view `view`, with automatic ranges
-    /// of the quantities a map colours by. Changes nothing. The reply is [`ReplyBody::CurvatureMap`].
+    /// The principal curvatures over the meshes the UI holds of the view `view`, dense enough for a map of colours of
+    /// every quantity over its automatic range, with these ranges. Changes nothing. The reply is
+    /// [`ReplyBody::CurvatureMap`].
     CurvatureMap {
+        /// The view whose meshes are mapped: `main` or `preview`.
+        view: ViewKind,
+        /// The faces; empty for every face of the view.
+        faces: Vec<NameId>,
+        /// The colours shown where they are not those over an automatic range: the values are dense enough for them as
+        /// well.
+        scale: Option<CurvatureScaleView>,
+    },
+    /// The unit normals over the meshes the UI holds of the view `view`, dense enough for stripes, isophotes and the
+    /// draft against a direction. Changes nothing. The reply is [`ReplyBody::NormalMap`].
+    NormalMap {
         /// The view whose meshes are mapped: `main` or `preview`.
         view: ViewKind,
         /// The faces; empty for every face of the view.
@@ -994,6 +1007,11 @@ pub enum ReplyBody {
     CurvatureMap {
         /// The curvatures and their ranges.
         map: CurvatureMapView,
+    },
+    /// The answer to [`RequestBody::NormalMap`].
+    NormalMap {
+        /// The normals.
+        map: NormalMapView,
     },
     /// The answer to [`RequestBody::CurvatureAt`].
     CurvatureAt {

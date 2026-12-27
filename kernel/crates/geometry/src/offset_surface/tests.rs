@@ -4,13 +4,15 @@ use pm_numerics::{LINEAR_RESOLUTION, asin, sin_cos, sqrt};
 
 use super::*;
 use crate::circle::Circle;
+use crate::cone::Cone;
 use crate::cylinder::Cylinder;
 use crate::ellipse::Ellipse;
 use crate::extrusion::ExtrusionSurface;
 use crate::frame::Frame;
 use crate::knots::KnotVector;
 use crate::line::Line;
-use crate::nurbs::NurbsCurve;
+use crate::loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
+use crate::nurbs::{NurbsCurve, NurbsCurve2};
 use crate::nurbs_surface::NurbsSurface;
 use crate::sweep_surface::{SweepSurface, Twist};
 use crate::test_support::*;
@@ -385,6 +387,52 @@ fn the_bounds_of_a_wall_are_finite_and_do_not_grow_with_its_height() {
         let o = offset(elliptical_wall(10.5, lean), -2.5);
         for region in [around(25.6, 25.6), around(0.0, 25.6), around(0.0, 3.2)] {
             check_surface_derivative_bounds(&o, region, Vec2::new(1.5, 2.0));
+        }
+    }
+}
+
+/// The side of a pocket sunk into a cone along its normals: the ruled surface from a curve on the cone inwards to the
+/// curve above it on the cone 0.5 inside. Both are cubics with a knot at the middle of u in the parameter planes of
+/// their cones.
+fn side_of_a_pocket_in_a_cone() -> Surface {
+    let along = |radius: f64| {
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+        let points = [(0.0, 0.0), (0.0, -0.3), (0.05, -0.8), (0.1, -1.0), (0.13, -1.0)]
+            .map(|(u, v)| Vec2::new(u, v))
+            .to_vec();
+        let pcurve = NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("regular");
+        let cone = Surface::Cone(Cone::new(frame(), radius, 0.1));
+        let map = SectionMap::Affine {
+            t_start: 0.0,
+            t_end: 1.0,
+        };
+        LoftSection::new(
+            Curve::Surface(Arc::new(SurfaceCurve::new(cone, PCurve::Nurbs2(Arc::new(pcurve))))),
+            map,
+        )
+    };
+    Surface::Loft(Arc::new(LoftSurface::new(
+        vec![along(7.0), along(7.5)],
+        LoftBlend::new(&[0.0, 1.0]),
+    )))
+}
+
+#[test]
+fn a_line_along_the_rulings_of_the_offset_of_a_wall_between_curves_on_cones_has_a_bound_of_its_speed() {
+    let o = offset(side_of_a_pocket_in_a_cone(), 2.5);
+    // Within a span of the sections and on their knot, over the wall and beyond its foot.
+    for u in [0.3, 0.5] {
+        let line = o.parameter_line(ParameterAxis::V, u).expect("a line");
+        for (low, high) in [(0.0, 1.0), (-1.0, 1.0)] {
+            let bound = line.derivative_bound(low, high).expect("a bound");
+            let fastest = (0..=16)
+                .map(|k| low + (high - low) * f64::from(k) / 16.0)
+                .map(|v| line.derivatives(v, 1).at(1).length())
+                .fold(0.0, f64::max);
+            assert!(
+                fastest <= bound && bound <= 1.1 * fastest,
+                "u = {u} from {low} to {high}: {fastest} against the bound {bound}"
+            );
         }
     }
 }

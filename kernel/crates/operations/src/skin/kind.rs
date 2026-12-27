@@ -66,7 +66,15 @@ pub(super) struct PlaceImages {
 impl PlaceImages {
     /// The images of the place `t` of the edge of the lanes `lanes` under `moving`, the two faces of the lanes.
     fn at(t: f64, point: Vec3, lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> PlaceImages {
-        let uv = [lanes[0].pcurve().eval(t), lanes[1].pcurve().eval(t)];
+        PlaceImages::of_place(t, point, [lanes[0].pcurve().eval(t), lanes[1].pcurve().eval(t)], moving)
+    }
+
+    /// The images under `moving` of the place `point`, which has the parameter `t` on its edge and lies at `uv` on the
+    /// two faces.
+    ///
+    /// # Cost
+    /// The displacement of both faces.
+    pub(super) fn of_place(t: f64, point: Vec3, uv: [Vec2; 2], moving: [&Moving; 2]) -> PlaceImages {
         PlaceImages {
             t,
             uv,
@@ -155,22 +163,33 @@ impl PlaceImages {
     /// cross there. The normals at a touch point the same way within `tol`
     /// over `room`, the longest distance by which an image moves a place of the edge ([`PlaceImages::along`]).
     /// Where no image moves a place of the edge (`room` 0), the images are the faces themselves, which touch where
-    /// the solid records the edge smooth: over no room the normals tell nothing.
+    /// the solid records them so (`smooth`): over no room the normals tell nothing.
     ///
     /// # Cost
     /// The normals of both image surfaces where `room` is not 0; O(1) otherwise.
-    pub(super) fn touch(&self, edge: EdgeRef<'_>, [a, b]: [&Moving; 2], room: f64, tol: f64) -> bool {
+    pub(super) fn touch(&self, smooth: bool, [a, b]: [&Moving; 2], room: f64, tol: f64) -> bool {
         match compare_exact(
             room,
             0.0,
             "the room of an edge is 0 exactly where no image moves a place of it",
         ) {
-            Ordering::Equal => edge.is_smooth(),
+            Ordering::Equal => smooth,
             Ordering::Less | Ordering::Greater => {
                 a.normal_of(self.uv[0])
                     .is_same_direction_within(b.normal_of(self.uv[1]), room, tol)
             }
         }
+    }
+
+    /// Whether the place, an end of the new curve between the two faces, is a touch of theirs: both take the same
+    /// offset, the images of the place agree within `tol`, and the image surfaces touch there within `tol`
+    /// ([`PlaceImages::touch`], with `smooth` and `room` as there). `tol` is what the end holds: the faces may meet
+    /// there no more exactly than that.
+    ///
+    /// # Cost
+    /// That of [`PlaceImages::touch`].
+    pub(super) fn is_shared_touch(&self, smooth: bool, [a, b]: [&Moving; 2], room: f64, tol: f64) -> bool {
+        a.shares_offset(b) && self.points[0].coincides(self.points[1], tol) && self.touch(smooth, [a, b], room, tol)
     }
 }
 
@@ -372,7 +391,7 @@ pub(super) fn kind_along(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, mov
         return agreeing(
             places
                 .iter()
-                .all(|place| place.touch(edge, [a, b], lever, LINEAR_RESOLUTION)),
+                .all(|place| place.touch(edge.is_smooth(), [a, b], lever, LINEAR_RESOLUTION)),
         );
     }
     if is_crease(edge, [a, b]) {
@@ -415,6 +434,10 @@ pub(super) fn kind_along(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, mov
 /// the bound included, either image lies on both offsets, and the place where they cross is not known any better: the
 /// image is the new edge, as along an edge stored as smooth. Above it the edge is where the offsets cross: a sharp edge
 /// moved by less than an edge may be off has no side over the distance, but its offsets cross at a known place.
+///
+/// The angle is that across the edge ([`FaceAlgorithmsEdgeRef::opening`]). What the normals of the faces differ along
+/// the edge moves its images along themselves: the edge has its image all the same, and only the images of its ends
+/// part, which the new vertices hold or refuse.
 ///
 /// # Cost
 /// Four normals per place up to the first that does not go on.
@@ -534,7 +557,7 @@ pub(super) fn crease_kind(
         && edge.start().is_some()
         && places[1..EDGE_PLACES]
             .iter()
-            .all(|p| p.agree() && p.touch(edge, [a, b], p.lever, LINEAR_RESOLUTION));
+            .all(|p| p.agree() && p.touch(edge.is_smooth(), [a, b], p.lever, LINEAR_RESOLUTION));
     ((!closes && !touches_inside) || (unheld(lanes, [a, b]) && unheld([lanes[1], lanes[0]], [b, a])))
         .then_some(EdgeKind::Sharp)
 }
@@ -612,6 +635,35 @@ mod tests {
     use crate::skin::image::FaceImage;
     use crate::skin::needed::face_plan;
     use crate::skin::plan::FacePlan;
+
+    #[test]
+    fn a_place_is_a_shared_touch_where_both_faces_have_one_normal_and_take_one_offset() {
+        // The walls beside the ridge of a column become tangent at its ends and open between them.
+        let mut world = World::new();
+        let (_, ridge) = crate::skin_tests::ridged_column(&mut world, 2.0);
+        let edge = world.edge(ridge);
+        let lanes: Vec<LaneRef<'_>> = edge.lanes().collect();
+        let lanes: [LaneRef<'_>; 2] = lanes.try_into().expect("an edge between two walls");
+        let shared = |by: [f64; 2]| -> Vec<bool> {
+            let [a, b] = [0, 1].map(|k| Moving::of(lanes[k].face(), &FaceImage::offset(by[k])));
+            let (places, room) = PlaceImages::along(edge, lanes, [&a, &b]);
+            let touches =
+                |place: &PlaceImages| place.is_shared_touch(edge.is_smooth(), [&a, &b], room, edge.tolerance());
+            places.iter().map(touches).collect()
+        };
+        let one = shared([-1.0, -1.0]);
+        assert!(one[0] && one[EDGE_PLACES], "the ends: {one:?}");
+        assert!(
+            !one[1..EDGE_PLACES].contains(&true),
+            "between them the walls cross: {one:?}"
+        );
+        assert!(
+            !shared([-1.0, -2.0]).contains(&true),
+            "the images of one place lie apart"
+        );
+        // With both walls at rest nothing measures an angle, and the edge is no smooth one.
+        assert!(!shared([0.0, 0.0]).contains(&true));
+    }
 
     #[test]
     fn a_crease_cut_before_its_plan_is_one_its_plan_does_not_hold() {

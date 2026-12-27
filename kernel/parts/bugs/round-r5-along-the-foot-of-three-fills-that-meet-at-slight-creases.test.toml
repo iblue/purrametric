@@ -1,0 +1,20 @@
+description = "The part of bug report 2026-12-26-210657 with a radius of 5: the first crease between two fills opens so far under the round that the bands on both sides share no cross section and meet in a mitre."
+
+# By hand the round takes 43.88159 of 656873.14694, which leaves 656829.26535: balls rolled along the foot on the exact
+# surfaces, apart from the kernel, the amount summed over the planes across the path of their centre. The kernel takes
+# 2.0e-4 less, 6e-7 over the area of the round.
+# The round adds five Faces to 13: on the wall and each of the fills, on the front plane and the last fill, and on both
+# planes. Of the four Edges of the foot the first keeps a piece up to the start of the round, where a contact curve
+# leaves it; the others go, and the five Faces have 17 Edges, two of them along the second and the third fill for the
+# third Face: 34 - 3 + 17 = 48.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 48
+vertices = 32
+genus = 0
+volume = 656829.2655498531
+area = 55340.96925639935
+centroid = [26.573658587411458, -38.329412302948874, 25.474907670557766]

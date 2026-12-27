@@ -1,0 +1,15 @@
+description = "A disc of radius 30 and 25 high with a round of 2 around its open end and a wall of 3.5. The image of the round is turned inside out and drops out, and that of the side goes on up to the open end, which it cuts inside the ring in which the round touches it."
+
+# Checked by hand: the disc has π · 30² · 25 = 70,685.835, of which the round takes 159.396, and the cavity is a column
+# of radius 26.5 and 21.5 high, 47,432.944. 23,093.494 are left.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 5
+vertices = 0
+genus = 0
+volume = 23093.4942362739
+area = 13783.51530705442
+centroid = [-0.0000000000000029465456967076745, 0.000000000000007994077292249213, 16.177592175868586]

@@ -724,7 +724,7 @@ impl Curve {
         }
     }
 
-    /// `t`, or the end of the curve ([`CurveEval::domain`]) it lies beyond by at most `slack`. For a curve asked
+    /// `t`, or the end of the curve it lies beyond by at most `slack` ([`CurveDomain::end_within`]). For a curve asked
     /// through a map from another parameter: that parameter is known to its own resolution, which the map may stretch
     /// past the resolution of the parameter of the curve, beyond which a curve whose data end is not evaluated.
     ///
@@ -735,27 +735,7 @@ impl Curve {
     /// # Cost
     /// That of [`CurveEval::domain`] over the whole parameter line, which a curve on a surface keeps.
     pub(crate) fn end_within(&self, t: f64, slack: f64) -> f64 {
-        let domain = self.domain(f64::NEG_INFINITY, f64::INFINITY);
-        if domain.start.is_none() && domain.end.is_none() {
-            return t;
-        }
-        let Some(range) = domain.range else {
-            return t;
-        };
-        let held = clamp_exact(
-            t,
-            range.lo(),
-            range.hi(),
-            "a parameter held in the range of a curve; a tie changes nothing",
-        );
-        match compare_exact(
-            (held - t).abs(),
-            slack,
-            "how far a parameter lies beyond an end, against its slack",
-        ) {
-            Ordering::Less | Ordering::Equal => held,
-            Ordering::Greater => t,
-        }
+        self.domain(f64::NEG_INFINITY, f64::INFINITY).end_within(t, slack)
     }
 
     /// The range of the curve that a search for its nearest point covers where the search has no start value, as a
