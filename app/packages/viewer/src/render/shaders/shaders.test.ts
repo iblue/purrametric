@@ -26,6 +26,7 @@ describe('faceVertex', () => {
   it('hands on the values of a face analysis only where asked', () => {
     expect(faceVertex('corners')).toContain('in vec3 aValues');
     expect(faceVertex('lattice')).toContain('flat out uvec2 vLattice');
+    expect(faceVertex('lattice')).toContain('centroid out vec3 vPlace');
     expect(SURFACE_VERTEX).not.toContain('aValues');
     expect(SURFACE_VERTEX).not.toContain('vLattice');
     expect(SURFACE_VERTEX).toContain('invariant gl_Position');
@@ -37,7 +38,7 @@ describe('the shaders of the analyses', () => {
     for (const kind of ['curvature', 'zebra', 'draft'] as const) {
       expect(analysisVertex(kind)).toContain('vLattice');
       expect(analysisVertex(kind)).not.toContain('aValues');
-      expect(analysisFragment(kind)).toContain('latticeValue(vBarycentric)');
+      expect(analysisFragment(kind)).toContain('latticeValue()');
     }
     expect(analysisFragment('zebra')).toContain('uStripes');
     expect(analysisFragment('draft')).toContain('uPull');

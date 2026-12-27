@@ -33,10 +33,15 @@ export function needsValues(kind: AnalysisKind): boolean {
 
 /**
  * The value of an analysis at a pixel between the nodes of its triangle (see `FaceValues`, `layOutLattices`):
- * `hasLattice` tells whether the triangle has values, `latticeValue` gives the numbers at the weights of its corners.
+ * `hasLattice` tells whether the triangle has values, `latticeValue` gives the numbers at the place of the pixel.
+ *
+ * That place is one the triangle covers. A pixel at a side of the triangle may have its middle beyond it, and the weights
+ * of the corners there are no place of the triangle; brought back into it they are one far along the side where the
+ * triangle is narrow.
  */
 export const LATTICE_VALUE = `
 flat in uvec2 vLattice;
+centroid in vec3 vPlace;
 uniform sampler2D uLatticeNodes;
 bool hasLattice() {
   return vLattice.x != 0u;
@@ -46,11 +51,11 @@ vec3 latticeNode(int m, ivec2 ab) {
   int node = ab.y * (2 * m + 1) - ab.y * (ab.y - 1) / 2 + ab.x;
   return tableTexel(uLatticeNodes, int(vLattice.x) - 1 + node).xyz;
 }
-vec3 latticeValue(vec3 barycentric) {
+vec3 latticeValue() {
   int m = int(vLattice.y);
   if (m == 0) return latticeNode(0, ivec2(0));
-  // A pixel at the rim of a triangle is shaded at its middle, which may lie beyond: it takes the value of the rim.
-  vec3 inside = max(barycentric, 0.0);
+  // The place lies in the triangle but for the rounding.
+  vec3 inside = max(vPlace, 0.0);
   vec2 at = inside.yz / (inside.x + inside.y + inside.z) * float(m);
   // The small triangle: the lower half of the cell, or the upper one, which is the lower one turned by half a turn.
   int column = min(int(at.x), m - 1);
@@ -189,7 +194,7 @@ float rampPosition(float k1, float k2) {
 }
 vec3 analysisColor(vec3 world, vec3 n) {
   if (!hasLattice()) return NONE * (SHADE_EDGE_ON + SHADE_FACING * abs(n.z));
-  vec2 k = latticeValue(vBarycentric).xy;
+  vec2 k = latticeValue().xy;
   float t = rampPosition(k.x, k.y);
   if (t < 0.0) return FLAT * (FLAT_SHADE_EDGE_ON + FLAT_SHADE_FACING * abs(n.z));
   return ramp(t) * (SHADE_EDGE_ON + SHADE_FACING * abs(n.z));
@@ -224,7 +229,7 @@ vec3 analysisColor(vec3 world, vec3 n) {
  * The normal in world coordinates each kind colours by: for stripes and draft that of the surface where the face has it
  * over its triangles, the quadratic normal of the mesh else.
  */
-const SURFACE_NORMAL = 'hasLattice() ? normalize(latticeValue(vBarycentric)) : mesh';
+const SURFACE_NORMAL = 'hasLattice() ? normalize(latticeValue()) : mesh';
 const SEEN_NORMAL: Readonly<Record<AnalysisKind, string>> = {
   zebra: SURFACE_NORMAL,
   draft: SURFACE_NORMAL,

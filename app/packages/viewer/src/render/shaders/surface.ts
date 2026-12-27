@@ -46,7 +46,9 @@ const VALUE_DECLARATIONS: Readonly<Record<VertexValues, string>> = {
   corners: `layout(location = ${ATTRIBUTE_VALUES}) in vec3 aValues;\nout vec3 vValues;`,
   lattice: `uniform usampler2D uLatticeTriangles;
 // 1 + the number of the first node of the triangle, 0 for one without values; its level.
-flat out uvec2 vLattice;`,
+flat out uvec2 vLattice;
+// The weights of the corners at a place of the pixel the triangle covers: the middle of the pixel may lie beyond it.
+centroid out vec3 vPlace;`,
 };
 
 /** The statements that hand on each kind of values. */
@@ -56,14 +58,15 @@ const VALUE_STATEMENTS: Readonly<Record<VertexValues, string>> = {
   lattice: `int triangle = gl_VertexID / 3;
   // Beyond the rows of the table lie triangles without values, as in a view that has none.
   ivec2 texel = ivec2(triangle % SLOT_TEXTURE_WIDTH, triangle / SLOT_TEXTURE_WIDTH);
-  vLattice = texel.y < textureSize(uLatticeTriangles, 0).y ? texelFetch(uLatticeTriangles, texel, 0).xy : uvec2(0);`,
+  vLattice = texel.y < textureSize(uLatticeTriangles, 0).y ? texelFetch(uLatticeTriangles, texel, 0).xy : uvec2(0);
+  vPlace = vBarycentric;`,
 };
 
 /**
  * The vertex shader of the faces: world position, normal data, the sags of the triangle's sides (`vSag`, in the order
  * of the sides) and the face's state for the fragments. Its position is
  * invariant, so that the passes of glass, which compare depths across programs, see the same depths. For a face analysis
- * it also hands on `values`, as `vValues` or `vLattice`.
+ * it also hands on `values`, as `vValues` or as `vLattice` and `vPlace`.
  */
 export function faceVertex(values: VertexValues): string {
   return `${HEADER}

@@ -68,7 +68,7 @@ The automatic range of a quantity goes from the 5th to the 95th percentile of th
 ## In the application
 
 - The UI asks for the values of the meshes it shows (`CurvatureMap`, `NormalMap`), and again when these change. It computes no value itself.
-- The viewer writes them into two textures, a record per triangle and the nodes of all, and the fragment shader reads six nodes per pixel.
+- The viewer writes them into two textures, a record per triangle and the nodes of all, and the fragment shader reads six nodes per pixel. The place in the triangle is one the triangle covers (`centroid`): the middle of a pixel at a side may lie beyond it, and on a triangle narrower than a pixel the weights of the corners there, brought back into the triangle, name a place many pixels away along the side.
 - While an answer is awaited the values shown before stay, so changing the range or the selection does not blank the map.
 - A zoom brings finer meshes, and values belong to the triangles of one mesh. The view keeps the meshes it shows, with their values, until the values of the finer ones are there, and then takes both in one frame. So no Face is grey after a zoom; for that moment its rim is as coarse as before. The store marks the change: `viewsShape` counts the changes of the views that are more than other meshes of the same objects, and every answer is kept with the views and the number it came with.
 - After a change of the model the new shape is shown at once. The Faces whose meshes stayed keep their values, the changed ones have none until their answer: grey under curvature, the normals of the mesh under stripes and draft. An old value is never drawn on a new mesh.
