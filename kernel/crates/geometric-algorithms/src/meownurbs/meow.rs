@@ -113,7 +113,7 @@
     )
 )]
 
-use pm_numerics::{Extremum, SolveError, acos, atan2, sin};
+use pm_numerics::{Extremum, SolveError, acos, atan2, equal_exact, sin};
 
 use super::dome::ribbon;
 use super::jumps::UNTURNED;
@@ -469,6 +469,19 @@ struct Meow<'a> {
     energy: FairingEnergy,
     /// The net the energy counts from: that of the difference of the fill from it. Zero at first.
     reference: Vec<f64>,
+    /// The system of the last pass: the next one takes it as it is where its rows have the same weights.
+    decomposed: Option<Decomposed>,
+}
+
+/// The system of a pass, decomposed, and what it was built from besides the energy and the places of the samples, which
+/// are the same for every pass.
+///
+/// Invariant: `system` is the decomposition of the energy with the boundary's rows at the `weights` and the rows of the
+/// `guides`. Established by [`Meow::decompose`].
+struct Decomposed {
+    weights: Vec<f64>,
+    guides: Rows,
+    system: Banded,
 }
 
 impl<'a> Meow<'a> {
@@ -611,6 +624,7 @@ impl<'a> Meow<'a> {
             k0,
             energy,
             reference,
+            decomposed: None,
         }
     }
 
@@ -701,6 +715,35 @@ impl<'a> Meow<'a> {
         Ok(())
     }
 
+    /// Decompose the system of the boundary's rows at their weights and of the rows of the guides, unless the last pass
+    /// left it: what the energy counts from and the targets change its right-hand side only.
+    ///
+    /// # Errors
+    /// [`MeowFailure::Singular`] where it is not positive definite within rounding.
+    ///
+    /// # Cost
+    /// O(N b²) for N control points and the half bandwidth b, O(N) where the system is there.
+    fn decompose(&mut self, guides: &Rows) -> Result<(), MeowFailure> {
+        let reason = "with the same numbers in its rows a system is the same";
+        let is_there = self.decomposed.as_ref().is_some_and(|last| {
+            equal_exact(&last.weights, &self.rows.w, reason) && equal_exact(&last.guides, guides, reason)
+        });
+        if is_there {
+            return Ok(());
+        }
+        // (the last one is dropped first: two of them are the most memory a fill takes)
+        self.decomposed = None;
+        let layout = Layout::Scalar { band: self.k0.band() };
+        let mut system = penalty_system(&self.k0, &[guides, &self.rows], self.f.grid, layout, 1.0, 0.0);
+        system.factor().map_err(|_: SolveError| MeowFailure::Singular)?;
+        self.decomposed = Some(Decomposed {
+            weights: self.rows.w.clone(),
+            guides: guides.clone(),
+            system,
+        });
+        Ok(())
+    }
+
     /// One pass: the energy of the fill less the reference, with the rows of the orders up to `upto`
     /// (`soft`: per sample and order the share of its weight its row has:
     /// less within a relief) and the guides' pull, solved for the three
@@ -733,9 +776,9 @@ impl<'a> Meow<'a> {
                 self.rows.w[4 * n + si] = self.rows.w[4 * si + 1];
             }
         }
+        self.decompose(&gr.rows)?;
         let layout = Layout::Scalar { band: self.k0.band() };
-        let mut k = penalty_system(&self.k0, &[&gr.rows, &self.rows], grid, layout, 1.0, 0.0);
-        k.factor().map_err(|_: SolveError| MeowFailure::Singular)?;
+        let k = &self.decomposed.as_ref().expect("just decomposed").system;
         let dimensions = if normal.is_some() { 1 } else { 3 };
         let coords = |p: &Vec3| {
             let components = normal.map_or([p.x, p.y, p.z], |n| [n.dot(*p), 0.0, 0.0]);
@@ -765,7 +808,7 @@ impl<'a> Meow<'a> {
         let limit = self.f.position_rounds;
         let y = {
             alm(
-                &k,
+                k,
                 &[&gr.rows, rows],
                 grid,
                 layout,
@@ -790,11 +833,7 @@ impl<'a> Meow<'a> {
                             // a corner relief remain soft through every round.
                             for (order, index) in [(1, 4 * si + 1), (1, 4 * n + si), (2, 4 * si + 2), (3, 4 * si + 3)] {
                                 if order <= held
-                                    && pm_numerics::equal_exact(
-                                        &soft[si][order],
-                                        &1.0,
-                                        "discrete choice of full or relieved weight",
-                                    )
+                                    && equal_exact(&soft[si][order], &1.0, "discrete choice of full or relieved weight")
                                 {
                                     let error = t.t[1][index] - rows.value(grid, layout, index, &y[0]);
                                     t.mu[1][index] -= error;

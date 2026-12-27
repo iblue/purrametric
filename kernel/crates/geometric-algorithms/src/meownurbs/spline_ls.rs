@@ -1098,6 +1098,7 @@ pub enum Op {
 /// values of its operator there (from control point (su, sv) on), the
 /// direction in space it measures (the full fill: dir · S), and its weight.
 /// A row of a scalar field (`Layout::Scalar`) measures the field itself.
+#[derive(Clone, PartialEq)]
 pub struct Rows {
     p: usize,
     first: Vec<(usize, usize)>,
