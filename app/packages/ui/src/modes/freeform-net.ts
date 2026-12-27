@@ -15,9 +15,9 @@ import {
   type FreeformReport,
   freeformReportOf,
   type FreeformSpec,
-  type MoveSettings,
   type NetPoint,
 } from '../features/freeform';
+import type { FreeformTools, HandCentre } from '../features/freeform-tools';
 import { KNOB_HIT_PX } from './knob';
 import { distanceToSegment, type ManipulatorFrame, type Projection, type Vec, WORLD_FRAME_AXES } from './manipulator';
 
@@ -208,6 +208,21 @@ export function pickedAfter(
   return next.length === 0 ? null : { face, nodes: next };
 }
 
+/**
+ * The control point of `net` under the pointer at `screen`, whatever it does, the nearest within `KNOB_HIT_PX`; none if
+ * none.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * A projection per control point.
+ */
+export function nodeUnder(project: Projection, net: FaceNet, screen: ScreenPoint): number | null {
+  const nodes = net.nodes.map((at, node) => ({ at, node }));
+  return nearestOnScreen(nodes, screen, KNOB_HIT_PX, ({ at }) => project(at))?.item.node ?? null;
+}
+
 /** What of the nets lies under the pointer: a control point, or a line whose free control points a click picks. */
 export type NetHit =
   | { readonly kind: 'node'; readonly net: FaceNet; readonly node: number }
@@ -324,10 +339,53 @@ function middleOf(net: FaceNet, nodes: readonly number[]): Vec | null {
   return [sum[0] / points.length, sum[1] / points.length, sum[2] / points.length];
 }
 
+/** The node among `nodes` nearest to the point `to`, of equally near ones the one with the lowest index. */
+function nearestTo(net: FaceNet, nodes: readonly number[], to: Vec): number | null {
+  let nearest: { readonly node: number; readonly distance: number } | null = null;
+  for (const node of nodes.toSorted((a, b) => a - b)) {
+    const at = net.nodes[node];
+    const distance = at === undefined ? Infinity : Math.hypot(at[0] - to[0], at[1] - to[1], at[2] - to[2]);
+    if (distance < (nearest?.distance ?? Infinity)) {
+      nearest = { node, distance };
+    }
+  }
+  return nearest?.node ?? null;
+}
+
 /**
- * The frame of the manipulator at the control points `nodes` of `net`: at their middle, in the axes of the world, or
- * those of the surface as the kernel reports them at the first of them: along U, across it, along the outward normal.
- * Each control point then moves in the axes of its own place. None for no control point.
+ * The control point the picked ones are turned about and scaled from; none for their middle, and for a control point
+ * the net does not have.
+ *
+ * # Preconditions
+ * There is a node.
+ */
+export function centreNode(net: Pick<FaceNet, 'nodes'>, nodes: readonly number[], centre: HandCentre): number | null {
+  switch (centre) {
+    case 'middle':
+      return null;
+    case 'start':
+      return Math.min(...nodes);
+    case 'end':
+      return Math.max(...nodes);
+    default:
+      return centre < net.nodes.length ? centre : null;
+  }
+}
+
+/** Where the manipulator stands on the picked control points of a net, and what of the net that depends on. */
+export interface NetFrame {
+  readonly frame: ManipulatorFrame;
+  /** The picked control point nearest the middle, whose axes the frame has where they differ from one to the next. */
+  readonly at: number;
+  /** The control point the frame stands on; none for the middle of the picked ones. */
+  readonly centre: number | null;
+}
+
+/**
+ * The frame of the manipulator for the picked control points `nodes` of `net`: at the centre, in the axes chosen: those
+ * of the world, those of the view (`view`), or as the kernel reports them at one picked control point those of the
+ * surface (along U, across it, the outward normal) or of the rows (along the row of U, along that of V, the outward
+ * normal). A shift moves each control point in the axes of its own place. None for no control point.
  *
  * # Preconditions
  * None.
@@ -335,12 +393,35 @@ function middleOf(net: FaceNet, nodes: readonly number[]): Vec | null {
 export function netFrame(
   net: FaceNet,
   nodes: readonly number[],
-  frame: MoveSettings['frame'],
-): ManipulatorFrame | null {
-  const origin = middleOf(net, nodes);
-  const [first] = nodes;
-  if (origin === null || first === undefined) {
+  { frame, centre }: Pick<FreeformTools, 'frame' | 'centre'>,
+  view: ManipulatorFrame['axes'],
+): NetFrame | null {
+  const middle = middleOf(net, nodes);
+  const at = middle === null ? null : nearestTo(net, nodes, middle);
+  if (middle === null || at === null) {
     return null;
   }
-  return { origin, axes: (frame === 'surface' ? net.frames[first] : undefined) ?? WORLD_FRAME_AXES };
+  const about = centreNode(net, nodes, centre);
+  const axes = { surface: net.frames[at], rows: net.rows[at], world: WORLD_FRAME_AXES, view }[frame];
+  const origin = about === null ? middle : (net.nodes[about] ?? middle);
+  return { frame: { origin, axes: axes ?? WORLD_FRAME_AXES }, at, centre: about };
+}
+
+/**
+ * The direction in which all of the control points `nodes` lie in one row of the net: 0 for a row along U, 1 for one
+ * along V; none for a single one and for several that share no row.
+ *
+ * # Preconditions
+ * None.
+ */
+export function rowOf(net: Pick<FaceNet, 'counts'>, nodes: readonly number[]): 0 | 1 | null {
+  const points = nodes.map((node) => netPoint(net, node));
+  const [first] = points;
+  if (first === undefined || points.length === 1) {
+    return null;
+  }
+  if (points.every(([, j]) => j === first[1])) {
+    return 0;
+  }
+  return points.every(([i]) => i === first[0]) ? 1 : null;
 }

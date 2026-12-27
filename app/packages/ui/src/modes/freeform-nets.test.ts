@@ -2,6 +2,7 @@
 // makes, the tension and the fullness a slide sets, the box, what happens to a stroke once the kernel answered or could
 // not build it, the value that can be typed, and what is let go when.
 import type { ErrorView, FeatureView, Revived } from '@purrametric/protocol';
+import type { ScreenPoint, Vec3 } from '@purrametric/viewer/api';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -10,12 +11,16 @@ import {
   type FreeformSpec,
   newEntry,
   newFreeform,
+  type NetPoint,
   withStroke,
 } from '../features/freeform';
 import { edgeView, NET, nodeAt, REPORT } from '../features/freeform.fixture';
+import type { HandAxes, HandCentre } from '../features/freeform-tools';
 import { draggedPage, pointerAt } from './dragged-page.fixture';
+import { netFrame } from './freeform-net';
 import { freeformNetsController } from './freeform-nets';
 import { LOOK_BACK_KEY } from './look-back';
+import { type Handle, handleAt, offeredHandles, sameHandle, type ShownHandle, viewAxes } from './manipulator';
 
 /** The feature of the page as the kernel reports it, for the errors it fails with. */
 const FEATURE: Omit<Revived<FeatureView>, 'status'> = {
@@ -86,9 +91,21 @@ function open(report: FreeformReport = REPORT, spec: FreeformSpec = newFreeform(
   return { ...page, handles, now, drag, answer, picked };
 }
 
+/** The places a handle can be grabbed at: its box or tip, and the points of its path. */
+function placesOf(shown: ShownHandle | undefined): readonly ScreenPoint[] {
+  return shown === undefined ? [] : [...(shown.at === null ? [] : [shown.at]), ...shown.path];
+}
+
+/** The free control points of the row 2, along V. */
+const ROW = [
+  [2, 3],
+  [2, 4],
+  [2, 5],
+] as const;
+
 /** The move by `offset` of the control points `points` in the axes of the world. */
 function moveBy(offset: readonly [number, number, number], points: readonly (readonly [number, number])[]) {
-  const entry = newEntry(NET, 0, points, { frame: 'world', falloff: 0 });
+  const entry = newEntry(NET, 0, points, { frame: { type: 'world' }, falloff: 0 });
   return { type: 'move', entry: { ...entry, offset } };
 }
 
@@ -207,6 +224,165 @@ describe('a drag of a control point', () => {
     page.app.actions.undoDraft();
     expect(page.now()).toEqual(newFreeform([7]));
     page.handles.dispose();
+  });
+});
+
+/** The pointer with the left button at a place of the screen. */
+function input(screen: ScreenPoint) {
+  return { ...pointerAt(0, 0), screen };
+}
+
+/** The page with `points` picked, their handles in the axes `frame` about `centre`, and where each is grabbed. */
+function withPicked(points: readonly NetPoint[], frame: HandAxes, centre: HandCentre, falloff: number) {
+  const page = open();
+  points.forEach(([i, j], k) => page.drag({ ...over(i, j), toggle: k > 0 }));
+  page.ui.setState({ freeform: { ...page.ui.getState().freeform, frame, centre, falloff } });
+  const tools = page.ui.getState().freeform;
+  const project = (point: Vec3) => page.viewer.project(point);
+  const stood = netFrame(NET, tools.picked?.nodes ?? [], tools, viewAxes(page.viewer.camera().orientation));
+  if (stood === null) {
+    throw new Error('the row is picked');
+  }
+  const shown = offeredHandles(project, stood.frame, 1, true);
+  const middle = project(stood.frame.origin);
+  /** Where a handle is grabbed: a place on it where no other one is nearer. */
+  const grabOf = (wanted: Handle) => {
+    const own = shown.find(({ handle }) => sameHandle(handle, wanted));
+    const at = placesOf(own).find((point) => sameHandle(handleAt(shown, point), wanted));
+    if (at === undefined) {
+      throw new Error('the handle is shown');
+    }
+    return at;
+  };
+  return { page, middle, grabOf };
+}
+
+/** The page with the row picked (see `withPicked`). */
+function withRow(frame: HandAxes = 'world', centre: HandCentre = 'middle') {
+  return withPicked(ROW, frame, centre, 0);
+}
+
+/** The transform of the row the strokes hold, by its motion, with the centre `centre`. */
+const transform = (motion: object, more: object = {}) => ({
+  type: 'transform',
+  face: 0,
+  points: ROW,
+  frame: { type: 'world' },
+  at: [2, 4],
+  centre: null,
+  radius: 0,
+  motion,
+  ...more,
+});
+
+describe('a drag of a handle on a picked row', () => {
+  it('scales along one axis by the box at its end, and flattens where the box comes to the centre', () => {
+    const { page, middle, grabOf } = withRow();
+    const grab = grabOf({ kind: 'scale', axis: 0 });
+    const half = { x: middle.x + (grab.x - middle.x) / 2, y: grab.y };
+    page.drag(input(grab), input(half));
+    expect(page.now().strokes).toMatchObject([transform({ type: 'scale', axis: 'x', factor: 0.5 })]);
+    page.app.actions.undoDraft();
+    expect(page.now()).toEqual(newFreeform([7]));
+    page.handles.dispose();
+    const flat = withRow();
+    flat.page.drag(input(grab), input({ x: middle.x - 30, y: grab.y }));
+    expect(flat.page.now().strokes).toMatchObject([transform({ type: 'scale', axis: 'x', factor: 0 })]);
+    flat.page.handles.dispose();
+  });
+
+  it('scales as a whole by the box beside the centre, about the point chosen', () => {
+    const { page, middle, grabOf } = withRow('world', 'end');
+    const grab = grabOf({ kind: 'scaleAll' });
+    const twice = { x: middle.x + 2 * (grab.x - middle.x), y: middle.y + 2 * (grab.y - middle.y) };
+    page.drag(input(grab), input(twice));
+    expect(page.now().strokes).toMatchObject([transform({ type: 'scale', axis: null, factor: 2 }, { centre: [2, 5] })]);
+    page.handles.dispose();
+  });
+
+  it('turns by an arc, a step to take back, and an angle can be typed in its place', () => {
+    const { page, middle, grabOf } = withRow();
+    const grab = grabOf({ kind: 'turn', axis: 2 });
+    // A quarter turn counter-clockwise as the eye sees it: y runs down the screen.
+    const [x, y] = [grab.x - middle.x, grab.y - middle.y];
+    page.drag(input(grab), input({ x: middle.x + y, y: middle.y - x }));
+    const [stroke] = page.now().strokes ?? [];
+    expect(stroke).toMatchObject(transform({ type: 'turn', axis: 'z' }));
+    expect(stroke?.type === 'transform' && stroke.motion.type === 'turn' ? stroke.motion.angle : NaN).toBeCloseTo(
+      Math.PI / 2,
+    );
+    const value = page.ui.getState().handleValue;
+    expect(value).toMatchObject({ label: 'handle.turned', unit: 'angle', range: 'any' });
+    value?.apply?.(0.25);
+    expect(page.now().strokes).toMatchObject([transform({ type: 'turn', axis: 'z', angle: 0.25 })]);
+    // Nothing typed is no stroke, and leaves nothing to type.
+    page.ui.getState().handleValue?.apply?.(0);
+    expect(page.now()).toEqual(newFreeform([7]));
+    expect(page.ui.getState().handleValue).toBeNull();
+    page.handles.dispose();
+  });
+
+  it('moves along the rows and in the view, by an arrow as by the point itself', () => {
+    const rows = withRow('rows');
+    // All picked ones lie in one row along V, so that the point itself runs along it: across it nothing happens.
+    rows.page.drag(over(2, 4), pointerAt(47, 26));
+    expect(rows.page.now().strokes).toMatchObject([
+      { type: 'move', entry: { frame: { type: 'rows' }, offset: [0, 7, 0] } },
+    ]);
+    rows.page.handles.dispose();
+    const view = withRow('view');
+    view.page.drag(over(2, 4), pointerAt(47, 26));
+    const [stroke] = view.page.now().strokes ?? [];
+    expect(stroke).toMatchObject({ type: 'move', entry: { offset: [7, 6, 0] } });
+    expect(stroke?.type === 'move' && stroke.entry.frame).toEqual({ type: 'axes', x: [1, 0, 0], y: [0, 1, 0] });
+    view.page.handles.dispose();
+  });
+
+  it('that goes nowhere is a click on what lies under the handle', () => {
+    const { page } = withRow();
+    // The arrow along y runs over the control point (4, 4).
+    page.drag(over(4, 4));
+    expect(page.picked()).toEqual([nodeAt(4, 4)]);
+    expect(page.now().strokes ?? []).toEqual([]);
+    page.handles.dispose();
+  });
+
+  it.each([
+    { falloff: 0, centre: 'middle', turns: false },
+    { falloff: 2, centre: 'middle', turns: true },
+    { falloff: 0, centre: nodeAt(4, 4), turns: true },
+  ] as const)(
+    'turns a single control point only where something moves: $falloff, $centre',
+    ({ falloff, centre, turns }) => {
+      const { page, middle, grabOf } = withPicked([[2, 3]], 'world', centre, falloff);
+      const grab = grabOf({ kind: 'turn', axis: 2 });
+      page.drag(input(grab), input({ x: middle.x + (grab.y - middle.y), y: middle.y - (grab.x - middle.x) }));
+      expect((page.now().strokes ?? []).filter(({ type }) => type === 'transform')).toHaveLength(turns ? 1 : 0);
+      page.handles.dispose();
+    },
+  );
+});
+
+describe('the centre of a turn and a scaling', () => {
+  it('is the control point clicked with Alt, held or not, and the middle again by another click or another pick', () => {
+    const page = open();
+    const centre = () => page.ui.getState().freeform.centre;
+    const alt = { ...over(0, 0), behind: true };
+    // Without a pick Alt is the view's.
+    expect(page.viewer.altPressTaken?.(alt.screen)).toBe(false);
+    page.drag(over(2, 3));
+    expect(page.viewer.altPressTaken?.(alt.screen)).toBe(true);
+    page.drag(alt);
+    expect([centre(), page.picked()]).toEqual([nodeAt(0, 0), [nodeAt(2, 3)]]);
+    page.drag(alt);
+    expect(centre()).toBe('middle');
+    page.drag(alt);
+    page.drag({ ...over(4, 5), toggle: true });
+    expect(centre()).toBe(nodeAt(0, 0));
+    page.handles.keyDown?.({ key: 'Escape' });
+    expect(centre()).toBe('middle');
+    page.handles.dispose();
+    expect(page.viewer.altPressTaken).toBeNull();
   });
 });
 

@@ -1,36 +1,42 @@
-// The handles of the open Freeform page in the 3D view: the nets the kernel reports with the preview, and what a drag of
-// them does. A click on a control point picks it, a click on a line of a net its row, a box drawn from beside the nets
-// what lies in it; with the modifier that extends a selection each adds or takes away. A drag of a picked control point
-// pushes along the normal of the face (in the axes of the world: in the plane the view sees broadest), one of an arrow
-// or a square of the manipulator along its axes; Shift makes it ten times finer. A drag of a diamond slides a control
-// point an edge binds along the derivative across the edge and sets the tension or the fullness of the edge.
+// The handles of the open Freeform page in the 3D view: the nets the kernel reports with the preview, and what a drag
+// of them does. A click on a control point picks it, a click on a line of a net its row, a box drawn from beside the
+// nets what lies in it; with the modifier that extends a selection each adds or takes away. The picked control points
+// carry the manipulator: an arrow or a square moves them, an arc turns and a box scales them about the centre, which a
+// click with Alt puts on any control point; a press on a handle that goes nowhere is a click on what lies under it. A
+// drag of a picked control point itself moves them as the axes chosen say (see `knobHandle`). Shift makes a drag ten
+// times finer. A drag of a diamond slides a control point an edge binds along the derivative across the edge and sets
+// the tension or the fullness of the edge.
 //
 // A drag is one stroke: every step of it changes the draft, from what it was at the press, by the whole way of the
 // pointer, and the kernel builds the net. Once the drag ended and the kernel answered, the layer it reported takes the
 // place of the stroke. Where the kernel cannot build the net, e.g. because it folds, the stroke is taken back. While B is
 // held the view shows the faces as they were before the feature.
-import type { ErrorView, Revived } from '@purrametric/protocol';
+import type { ErrorView, FreeformFrame, FreeformMotion, Revived } from '@purrametric/protocol';
 import type { AppState, Spec } from '@purrametric/store';
-import type { OverlayContext, ScreenPoint, Vec3 } from '@purrametric/viewer/api';
+import { type OverlayContext, type ScreenPoint, staysClick, type Vec3 } from '@purrametric/viewer/api';
 
 import {
   type Component,
   COMPONENT_AXES,
-  type Entry,
   type FaceNet,
   freeformReportOf,
   type FreeformReport,
   type FreeformSpec,
   MIN_TENSION,
+  type NetPoint,
   NEUTRAL_TENSION,
   newEntry,
+  newTransform,
   settled,
+  type Stroke,
+  type TransformSettings,
   withComponent,
   withEdge,
   withStroke,
 } from '../features/freeform';
 import { ESCAPE_KEY } from '../commands/command';
 import { type FreeformTools, PAGE_FREEFORM_TOOLS } from '../features/freeform-tools';
+import { RADIANS_PER_DEGREE } from '../features/expression';
 import { changeDraft } from '../features/pages';
 import { onSteps } from '../features/stepping';
 import { formatRoundedEntry, translate } from '../i18n/i18n';
@@ -43,9 +49,11 @@ import {
   faceIndex,
   freeOf,
   netFrame,
+  type NetFrame,
   type NetHit,
   netHitAt,
   netPoint,
+  nodeUnder,
   pageNets,
   type PageNets,
   pickedAfter,
@@ -53,24 +61,39 @@ import {
   type PickedPoints,
   type Role,
   roleOf,
+  rowOf,
   sameHit,
   type SlideKind,
 } from './freeform-net';
 import { paintNeedles, paintNets } from './freeform-paint';
+import {
+  type DraggedMotion,
+  draggedMotion,
+  type HandleDrag,
+  isStill,
+  lengthOf,
+  numberOfMotion,
+  withNumber,
+} from './handle-drag';
 import { hideHandleValue, showHandleValue } from './handle-value';
 import type { HandlesController, HandlesDependencies } from './handles';
+import { KNOB_HIT_PX } from './knob';
 import {
+  type AxisIndex,
   type Handle,
-  handleAt,
+  handleBesideCentre,
   type ManipulatorFrame,
   moveAlong,
+  offeredHandles,
   type Projection,
   sameHandle,
   screenPerMillimetre,
+  type ShownHandle,
   shownHandles,
   type Vec,
+  viewAxes,
 } from './manipulator';
-import { changedComponents, draggedOffset, knobPlane, type Offset, type OffsetDrag, shifting } from './offset-drag';
+import { knobPlane } from './offset-drag';
 
 /** How far the pointer goes from a press beside the nets before it draws a box, in CSS pixels: past a shaky click. */
 const BOX_FROM_PX = 4;
@@ -78,20 +101,41 @@ const BOX_FROM_PX = 4;
 /** The step of a tension and a fullness a drag sets: a hundredth, which moves a row by less than a pixel mostly. */
 const JOINT_STEP = 0.01;
 
-/** The axis of the frame of the surface along its outward normal. */
+/** The step of a turn a drag makes, in radians: a tenth of a degree, about what a pixel turns at the arcs. */
+const TURN_STEP = RADIANS_PER_DEGREE / 10;
+
+/** The step of a factor a drag makes: a hundredth, about what a pixel scales at the boxes. */
+const SCALE_STEP = 0.01;
+
+/** The smallest factor of a scaling along one axis: nothing, which flattens the control points. */
+const FLAT = 0;
+
+/** The falloff from which on other control points follow the picked ones, in control points: the next one. */
+const NEXT_POINT = 1;
+
+/** The axis of the frames of the surface and of the rows along the outward normal. */
 const NORMAL_AXIS = 2;
 
-/** A drag of the picked control points: what the draft was, and the move it adds to it. */
-interface MoveDrag extends OffsetDrag {
-  readonly kind: 'move';
+/** The picked control points as a stroke names them, with the axes, the centre and the falloff of the stroke. */
+interface Held extends TransformSettings {
+  readonly net: FaceNet;
+  /** The index of the face among those of the parameters. */
+  readonly face: number;
+  readonly points: readonly NetPoint[];
+}
+
+/** A drag of the picked control points: what the draft was, and what a stroke added to it names. */
+interface HandDrag extends HandleDrag {
+  readonly kind: 'hand';
   readonly before: FreeformSpec;
-  /** The move, by no offset. */
-  readonly entry: Entry;
+  readonly held: Held;
+  /** What the press is where it goes nowhere: a click on what lies under the handle; none for a press on the net. */
+  readonly click: { readonly input: PointerInput; readonly hit: NetHit | null } | null;
   readonly pointer: FinePointer;
 }
 
-/** A move a drag made, for which the user can type a length. */
-type MadeMove = Pick<MoveDrag, 'entry' | 'before' | 'frame' | 'handle'>;
+/** A stroke a drag made, for which the user can type a number. */
+type MadeStroke = Pick<HandDrag, 'before' | 'held' | 'frame' | 'handle'>;
 
 /** A drag of a control point that slides. */
 interface SlideDrag {
@@ -117,7 +161,7 @@ interface BoxDrag {
 }
 
 /** What the pointer drags. */
-type NetDrag = MoveDrag | SlideDrag | BoxDrag;
+type NetDrag = HandDrag | SlideDrag | BoxDrag;
 
 /** What the draft of the open Freeform page is; none without one. */
 function openSpec(state: Pick<AppState, 'mode'>): FreeformSpec | null {
@@ -147,19 +191,58 @@ function between(a: Vec3, b: Vec3): Vec {
 }
 
 /** The point `way` mm along the axes of `frame` from its origin. */
-function pointAt({ origin, axes: [x, y, z] }: ManipulatorFrame, way: Offset): Vec {
+function pointAt({ origin, axes: [x, y, z] }: ManipulatorFrame, way: Vec): Vec {
   const along = (k: Component) => origin[k] + x[k] * way[0] + y[k] * way[1] + z[k] * way[2];
   return [along(0), along(1), along(2)];
 }
 
-/** The length of a vector. */
-function lengthOf(v: Vec): number {
-  return Math.hypot(v[0], v[1], v[2]);
+/** The coordinate that names an axis of a frame on the wire. */
+const coordinateOf = (axis: AxisIndex) => (['x', 'y', 'z'] as const)[axis];
+
+/** The stroke that moves, turns or scales the control points `held` by `motion`. */
+function strokeOf(held: Held, motion: DraggedMotion): Stroke {
+  const { net, face, points } = held;
+  const transform = (made: Revived<FreeformMotion>) => newTransform(net, face, points, held, made);
+  switch (motion.kind) {
+    case 'shift': {
+      const still = newEntry(net, face, points, held);
+      const entry = COMPONENT_AXES.reduce((next, { c }) => withComponent(next, c, motion.shift[c]), still);
+      return { type: 'move', entry };
+    }
+    case 'turn':
+      return transform({ type: 'turn', axis: coordinateOf(motion.axis), angle: motion.angle });
+    case 'scale': {
+      const axis = motion.axis === null ? null : coordinateOf(motion.axis);
+      return transform({ type: 'scale', axis, factor: motion.factor });
+    }
+  }
 }
 
-/** `entry` moved by `offset`. */
-function movedBy(entry: Entry, offset: Offset): Entry {
-  return COMPONENT_AXES.reduce((next, { c }) => withComponent(next, c, offset[c]), entry);
+/** The parameters `before` with the stroke of `motion`; as they are for one that moves nothing. */
+function withMotion({ before, held }: Pick<MadeStroke, 'before' | 'held'>, motion: DraggedMotion): FreeformSpec {
+  return isStill(motion) ? before : withStroke(before, strokeOf(held, motion));
+}
+
+/**
+ * The motion on whole steps: of `length` mm, of `TURN_STEP` and of `SCALE_STEP`, the two times `share`, by which the
+ * drag is finer.
+ */
+function stepped(motion: DraggedMotion, length: number, share: number): DraggedMotion {
+  switch (motion.kind) {
+    case 'shift': {
+      const [x, y, z] = motion.shift;
+      return { kind: 'shift', shift: [onSteps(x, length), onSteps(y, length), onSteps(z, length)] };
+    }
+    case 'turn':
+      return { ...motion, angle: onSteps(motion.angle, TURN_STEP * share) };
+    case 'scale':
+      return { ...motion, factor: onSteps(motion.factor, SCALE_STEP * share) };
+  }
+}
+
+/** The axes of a stroke for the axes chosen, those of the view as `axes` has them. */
+function wireFrame(chosen: FreeformTools['frame'], [x, y]: ManipulatorFrame['axes']): Revived<FreeformFrame> {
+  return chosen === 'view' ? { type: 'axes', x, y } : { type: chosen };
 }
 
 /** A tension or a fullness as a drag or an entry may set it. */
@@ -173,14 +256,26 @@ function withSlide(spec: FreeformSpec, role: SlideDrag['role'], value: number): 
 }
 
 /**
- * The handle of the manipulator a drag of a picked control point stands for: along the normal in the axes of the
- * surface, unless it is seen nearly end on; else the plane the view sees broadest.
+ * The handle of the manipulator a drag of a picked control point itself stands for: in the axes of the surface the arrow
+ * along the normal; in those of the rows the arrow along the row all the picked ones lie in (`row`), or the plane of the
+ * two rows; in those of the view the plane of the view; in those of the world, and where the one named is seen on end or
+ * on edge, the plane the view sees broadest.
  */
-function knobHandle(project: Projection, frame: ManipulatorFrame, axes: FreeformTools['frame'], pixel: number): Handle {
-  const normal = shownHandles(project, frame, pixel).find(
-    ({ handle }) => handle.kind === 'move' && handle.axis === NORMAL_AXIS,
-  );
-  return axes === 'surface' && normal !== undefined ? normal.handle : knobPlane(project, frame);
+function knobHandle(
+  project: Projection,
+  frame: ManipulatorFrame,
+  axes: FreeformTools['frame'],
+  row: 0 | 1 | null,
+  pixel: number,
+): Handle {
+  const wanted: Readonly<Record<FreeformTools['frame'], Handle | null>> = {
+    surface: { kind: 'move', axis: NORMAL_AXIS },
+    rows: row === null ? { kind: 'plane', axes: [0, 1] } : { kind: 'move', axis: row },
+    view: { kind: 'plane', axes: [0, 1] },
+    world: null,
+  };
+  const shown = shownHandles(project, frame, pixel).find(({ handle }) => sameHandle(handle, wanted[axes]));
+  return shown?.handle ?? knobPlane(project, frame);
 }
 
 /** The drag of the control point `node` of `net`, which slides as `role` says; none where its direction has no length. */
@@ -258,8 +353,10 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
     hovered = hit;
     hotHandle = handle;
   };
-  const pick = (picked: PickedPoints | null) => {
-    setTools({ picked });
+  /** Picks control points; with others than before a centre on one of the net goes back to the middle. */
+  const pick = (picked: PickedPoints | null, extended: boolean) => {
+    const { centre } = tools();
+    setTools({ picked, centre: extended || typeof centre !== 'number' ? centre : 'middle' });
     viewer.requestPaint();
   };
   /** Changes the parameters of the page as a step of a drag or of a typed value. */
@@ -272,36 +369,44 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
     hideHandleValue(ui);
   };
 
-  /** The frame of the manipulator at the picked control points, or none. */
-  const manipulatorFrame = (report: FreeformReport): ManipulatorFrame | null => {
-    const { picked, frame } = tools();
+  /** Where the manipulator stands on the picked control points, or none. */
+  const standing = (report: FreeformReport): (NetFrame & { readonly net: FaceNet }) | null => {
+    const { picked } = tools();
     const net = pickedNet(report, picked);
-    return net === null || picked === null ? null : netFrame(net, picked.nodes, frame);
+    const stood =
+      net === null || picked === null
+        ? null
+        : netFrame(net, picked.nodes, tools(), viewAxes(viewer.camera().orientation));
+    return net === null || stood === null ? null : { ...stood, net };
   };
 
-  /** Shows how far the move `drag` went, or lets the user type it once it ended. */
-  const showMove = (move: MadeMove, offset: Offset, ended: boolean) => {
-    const { entry, before, frame, handle } = move;
-    const [single, second] = changedComponents(handle);
-    if (single === undefined) {
-      return;
-    }
-    const value = second === undefined ? offset[single] : lengthOf(offset);
+  /**
+   * The handles at the picked control points. A single one is not turned or scaled about itself, unless others follow
+   * it.
+   */
+  const handlesAt = (seen: Projection, { frame, at, centre }: NetFrame, size: number): readonly ShownHandle[] => {
+    const { picked, falloff } = tools();
+    const alone = picked?.nodes.length === 1 && (centre === null || centre === at) && falloff < NEXT_POINT;
+    return offeredHandles(seen, frame, size, !alone);
+  };
+
+  /** Shows how far the stroke `made` went, or lets the user type it once it ended. */
+  const showStroke = (made: MadeStroke, motion: DraggedMotion, ended: boolean) => {
+    const { frame, handle } = made;
     const typed = (wanted: number) => {
-      // An arrow moves one component, a square two, whose direction stays.
-      const to = (c: Component) => (second === undefined ? (c === single ? wanted : 0) : offset[c] * (wanted / value));
-      const next: Offset = [to(0), to(1), to(2)];
+      const next = withNumber(handle, motion, wanted);
       app.actions.undoDraft();
+      if (isStill(next)) {
+        dropValue();
+        return;
+      }
       undecided = true;
-      change(withStroke(before, { type: 'move', entry: movedBy(entry, next) }));
-      showMove(move, next, true);
+      change(withMotion(made, next));
+      showStroke(made, next, true);
     };
     showHandleValue(ui, {
-      label: 'freeform.moved',
-      unit: 'length',
-      value,
-      range: second === undefined ? 'any' : 'positive',
-      at: pointAt(frame, offset),
+      ...numberOfMotion(handle, motion, true),
+      at: motion.kind === 'shift' ? pointAt(frame, motion.shift) : frame.origin,
       apply: ended ? typed : null,
     });
   };
@@ -326,41 +431,55 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
     });
   };
 
-  /** The drag of the picked control points of `net` by `handle`. */
-  const moveOf = (found: PageNets, net: FaceNet, handle: Handle, grab: ScreenPoint): MoveDrag | null => {
+  /** The drag of the picked control points by `handle`; `click` is what a press that goes nowhere clicks. */
+  const handOf = (
+    found: PageNets,
+    { net, frame, at, centre }: NetFrame & { readonly net: FaceNet },
+    handle: Handle,
+    grab: ScreenPoint,
+    click: HandDrag['click'],
+  ): HandDrag | null => {
     const { picked, frame: axes, falloff } = tools();
     const face = faceIndex(found, net);
-    const frame = picked === null ? null : netFrame(net, picked.nodes, axes);
-    if (picked === null || frame === null || face === null) {
+    if (picked === null || face === null) {
       return null;
     }
-    const points = picked.nodes.map((node) => netPoint(net, node));
-    const entry = newEntry(net, face, points, { frame: axes, falloff });
+    const held: Held = {
+      net,
+      face,
+      points: picked.nodes.map((node) => netPoint(net, node)),
+      frame: wireFrame(axes, frame.axes),
+      falloff,
+      at: netPoint(net, at),
+      centre: centre === null ? null : netPoint(net, centre),
+    };
     return {
-      kind: 'move',
+      kind: 'hand',
       before: found.spec,
-      entry,
+      held,
       handle,
       frame,
       grab,
-      offset: [0, 0, 0],
+      last: grab,
+      turn: 0,
+      click,
       pointer: followFine(grab),
     };
   };
 
-  /** Follows the pointer with the drag of a move or a slide. */
-  const follow = (dragged: MoveDrag | SlideDrag, input: PointerInput) => {
+  /** Follows the pointer with the drag of the picked control points or of a slide. */
+  const follow = (dragged: HandDrag | SlideDrag, input: PointerInput) => {
     const at = dragged.pointer.move(input.screen, input.fine);
     const share = input.fine ? FINE_SHARE : 1;
-    if (dragged.kind === 'move') {
-      const offset = draggedOffset(project, dragged, at, roundStep(pixel * share));
-      if (offset !== null) {
-        const still = offset.every((way) => way === 0);
-        change(
-          still ? dragged.before : withStroke(dragged.before, { type: 'move', entry: movedBy(dragged.entry, offset) }),
-        );
-        reached = { kind: 'move', offset };
-        showMove(dragged, offset, false);
+    if (dragged.kind === 'hand') {
+      const step = draggedMotion(viewer, dragged, at, FLAT);
+      drag = step.drag;
+      const motion = step.motion === null ? null : stepped(step.motion, roundStep(pixel * share), share);
+      // Up to the first step there is no change to take back.
+      if (motion !== null && !(reached === null && isStill(motion))) {
+        change(withMotion(dragged, motion));
+        reached = { kind: 'hand', motion };
+        showStroke(dragged, motion, false);
       }
       return;
     }
@@ -373,10 +492,20 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
       showSlide(dragged, value, false);
     }
   };
-  /** Where the drag of a move or a slide got to, none before it moved. */
+  /** Where the drag of the picked control points or of a slide got to, none before it changed something. */
   let reached:
-    { readonly kind: 'move'; readonly offset: Offset } | { readonly kind: 'slide'; readonly value: number } | null =
-    null;
+    | { readonly kind: 'hand'; readonly motion: DraggedMotion }
+    | { readonly kind: 'slide'; readonly value: number }
+    | null = null;
+
+  /** Whether the pointer went farther since the press than a click does. */
+  let travelled = false;
+
+  /** Picks what a click on the net hit: a control point, or the free ones of a line. */
+  const click = ({ net, ...hit }: NetHit, toggle: boolean) => {
+    const nodes = hit.kind === 'node' ? [hit.node] : freeOf(net, hit.line.nodes);
+    pick(pickedAfter(tools().picked, net.face, nodes, toggle), toggle);
+  };
 
   /** Ends the drag in progress, if one is: a stroke waits for its answer, a box picks what lies in it. */
   const endDrag = () => {
@@ -391,21 +520,29 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
       const inside = far && found !== null ? boxed(project, found.report, ended) : null;
       const before = tools().picked;
       if (inside !== null) {
-        pick(pickedAfter(before, inside.face, inside.nodes, ended.toggle));
+        pick(pickedAfter(before, inside.face, inside.nodes, ended.toggle), ended.toggle);
       } else if (!ended.toggle) {
-        pick(null);
+        pick(null, false);
       }
     } else {
       if (reached !== null) {
         undecided = true;
-        if (ended.kind === 'move' && reached.kind === 'move') {
-          showMove(ended, reached.offset, true);
+        if (ended.kind === 'hand' && reached.kind === 'hand') {
+          showStroke(ended, reached.motion, true);
         } else if (ended.kind === 'slide' && reached.kind === 'slide') {
           showSlide(ended, reached.value, true);
         }
       }
       reached = null;
       app.actions.setDragging(false);
+      if (!travelled && ended.kind === 'hand' && ended.click !== null) {
+        const { hit, input } = ended.click;
+        if (hit === null && !input.toggle) {
+          pick(null, false);
+        } else if (hit !== null && !(hit.kind === 'node' && roleOf(hit.net, hit.node).kind !== 'free')) {
+          click(hit, input.toggle);
+        }
+      }
     }
     viewer.requestPaint();
   };
@@ -469,7 +606,7 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
       const was = last?.faces.find((face) => face.face === picked?.face);
       last = report;
       if (picked !== null && (net === null || (was !== undefined && was.counts.some((n, k) => n !== net.counts[k])))) {
-        setTools({ picked: null });
+        pick(null, false);
       }
     }
     viewer.requestPaint();
@@ -482,19 +619,30 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
     }
   });
 
-  /** What of the nets and the manipulator lies under the pointer: a control point goes first, a line last. */
+  /**
+   * What of the nets and of the handles lies under the pointer: a handle goes first, but at the centre, where the control
+   * points themselves are dragged.
+   */
   const under = (
     found: PageNets,
     screen: ScreenPoint,
   ): { readonly hit: NetHit | null; readonly handle: Handle | null } => {
-    const hit = netHitAt(project, found.report, screen);
-    if (hit?.kind === 'node') {
-      return { hit, handle: null };
-    }
-    const frame = manipulatorFrame(found.report);
-    const handle = frame === null ? null : handleAt(shifting(shownHandles(project, frame, pixel)), screen);
-    return handle === null ? { hit, handle } : { hit: null, handle };
+    const stood = standing(found.report);
+    const handle =
+      stood === null
+        ? null
+        : handleBesideCentre(project, stood.frame, handlesAt(project, stood, pixel), screen, KNOB_HIT_PX);
+    return { hit: netHitAt(project, found.report, screen), handle };
   };
+
+  /** The control point a click with Alt at `screen` makes the centre: any of the net with the picked ones. */
+  const centreUnder = (screen: ScreenPoint): number | null => {
+    const found = current();
+    const net = found === null ? null : pickedNet(found.report, tools().picked);
+    return net === null ? null : nodeUnder(project, net, screen);
+  };
+  // With Alt the view turns, but for a press that is the net's.
+  viewer.setAltPressTaken((at) => centreUnder(at) !== null);
 
   /** Whether a press where nothing of the nets lies is for the active field of the page: an object it takes is there. */
   const forField = (found: PageNets, screen: ScreenPoint): boolean => {
@@ -514,10 +662,14 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
     const { picked } = tools();
     const already = picked?.face === net.face && nodes.every((node) => picked.nodes.includes(node));
     if (input.toggle || !already) {
-      pick(pickedAfter(picked, net.face, nodes, input.toggle));
+      click(hit, input.toggle);
     }
-    const frame = input.toggle ? null : manipulatorFrame(found.report);
-    drag = frame === null ? null : moveOf(found, net, knobHandle(project, frame, tools().frame, pixel), input.screen);
+    const stood = input.toggle ? null : standing(found.report);
+    const row = rowOf(net, tools().picked?.nodes ?? []);
+    drag =
+      stood === null
+        ? null
+        : handOf(found, stood, knobHandle(project, stood.frame, tools().frame, row, pixel), input.screen, null);
   };
 
   return {
@@ -526,10 +678,18 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
       if (input.button !== PRIMARY_BUTTON || found === null) {
         return false;
       }
+      const centre = input.behind ? centreUnder(input.screen) : null;
+      if (centre !== null) {
+        // On the centre itself it goes back to the middle.
+        setTools({ centre: tools().centre === centre ? 'middle' : centre });
+        viewer.requestPaint();
+        return true;
+      }
+      travelled = false;
       const { hit, handle } = under(found, input.screen);
-      const net = pickedNet(found.report, tools().picked);
-      if (handle !== null && net !== null) {
-        drag = moveOf(found, net, handle, input.screen);
+      const stood = standing(found.report);
+      if (handle !== null && stood !== null) {
+        drag = handOf(found, stood, handle, input.screen, { input, hit });
       } else if (hit !== null && !(hit.kind === 'line' && forField(found, input.screen))) {
         pressNet(found, hit, input);
       } else if (forField(found, input.screen)) {
@@ -540,7 +700,7 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
       if (drag !== null && drag.kind !== 'box') {
         app.actions.setDragging(true);
       }
-      setHovered(hit, handle);
+      setHovered(handle === null ? hit : null, handle);
       viewer.requestPaint();
       return true;
     },
@@ -549,13 +709,15 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
         const found = current();
         const { hit, handle } = found === null ? { hit: null, handle: null } : under(found, input.screen);
         const line = hit?.kind === 'line' && found !== null && forField(found, input.screen);
-        setHovered(line ? null : hit, handle);
+        setHovered(line || handle !== null ? null : hit, handle);
         return handle !== null || (hit !== null && !line);
       }
       if (drag.kind === 'box') {
         drag = { ...drag, to: input.screen };
         viewer.requestPaint();
-      } else if (reached !== null || input.screen.x !== drag.grab.x || input.screen.y !== drag.grab.y) {
+      } else if (travelled || drag.kind === 'slide' || !staysClick(drag.grab, input.screen)) {
+        // A press on a control point that slides is no click, so that it follows from the first pixel.
+        travelled = true;
         follow(drag, input);
       }
       return true;
@@ -577,7 +739,7 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
       }
       const given = current() !== null && tools().picked !== null && key === ESCAPE_KEY;
       if (given) {
-        pick(null);
+        pick(null, false);
       }
       return given;
     },
@@ -587,7 +749,7 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
       }
     },
     paint(overlay: OverlayContext) {
-      const { picked, net, needles, frame } = tools();
+      const { picked, net, needles } = tools();
       const { mode } = app.store.getState();
       const spec = openSpec(app.store.getState());
       const report = spec === null ? null : (freeformReportOf(app.store.getState()) ?? (drag === null ? null : last));
@@ -604,13 +766,16 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
         );
       }
       if (net) {
-        const shaped = pickedNet(report, picked);
-        const at = shaped === null || picked === null ? null : netFrame(shaped, picked.nodes, frame);
+        const stood = standing(report);
+        const hand = drag?.kind === 'hand' ? drag : null;
+        // The axes a drag began with stay while it lasts, as the drag is read in them.
+        const at =
+          stood === null || hand === null ? stood : { ...stood, frame: { ...stood.frame, axes: hand.frame.axes } };
+        const shown = at === null ? [] : handlesAt((point) => overlay.project(point), at, overlay.pixel);
         paintNets(overlay, report, {
           picked,
           hovered,
-          manipulator:
-            at === null ? null : { frame: at, hovered: hotHandle, dragged: drag?.kind === 'move' ? drag.handle : null },
+          manipulator: at === null ? null : { shown, hovered: hotHandle, dragged: hand?.handle ?? null },
           box: drag?.kind === 'box' ? drag : null,
         });
       }
@@ -621,6 +786,7 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
       drag = null;
       app.actions.setDragging(false);
       dropValue();
+      viewer.setAltPressTaken(null);
       stopPixel();
       unsubscribe();
       unsubscribeTools();

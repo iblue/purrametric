@@ -3,8 +3,7 @@
 // the frame and the number; another number with the same direction is the same drag of another size.
 import type { SubdValue } from '@purrametric/store';
 
-import type { ExpressionUnit, ValueRange } from '../../features/expression';
-import type { MessageKey } from '../../i18n/i18n';
+import { MOTION_NUMBERS, type MotionNumber } from '../handle-drag';
 import { AXIS_INDICES, type AxisIndex, type ManipulatorFrame, type Vec } from '../manipulator';
 import type { Values } from './tool';
 
@@ -22,12 +21,7 @@ export const NEUTRAL_AMOUNT: Readonly<Record<string, SubdValue>> = {
 };
 
 /** The amount of a drag of the handle. */
-export interface HandleAmount {
-  /** What the number is, for the field at the handle. */
-  readonly label: MessageKey;
-  readonly unit: ExpressionUnit;
-  /** The numbers that can be typed for it. */
-  readonly range: ValueRange;
+export interface HandleAmount extends MotionNumber {
   /** The number reached, on the wire: millimetres, radians, a factor. */
   readonly value: number;
   /** The values of the tool Transform for the same drag with another number in its place. */
@@ -48,9 +42,7 @@ function vectorValues(prefix: string, vector: Vec): Values {
  */
 export function movedBy(direction: Vec, length: number, signed: boolean): HandleAmount {
   return {
-    label: 'handle.moved',
-    unit: 'length',
-    range: signed ? 'any' : 'nonNegative',
+    ...(signed ? MOTION_NUMBERS.along : MOTION_NUMBERS.within),
     value: length,
     valuesFor: (mm) => ({
       ...NEUTRAL_AMOUNT,
@@ -79,9 +71,7 @@ export function movedTo(shift: Vec): HandleAmount {
  */
 export function turnedBy(axis: Vec, angle: number): HandleAmount {
   return {
-    label: 'handle.turned',
-    unit: 'angle',
-    range: 'any',
+    ...MOTION_NUMBERS.turn,
     value: angle,
     valuesFor: (turn) => ({ ...NEUTRAL_AMOUNT, about: 'drag', turn, ...vectorValues('axis', axis) }),
   };
@@ -96,9 +86,7 @@ export function turnedBy(axis: Vec, angle: number): HandleAmount {
 export function scaledBy(axes: ManipulatorFrame['axes'], along: AxisIndex | null, factor: number): HandleAmount {
   const names = ['scaleX', 'scaleY', 'scaleZ'] as const;
   return {
-    label: 'handle.scaled',
-    unit: 'factor',
-    range: 'positive',
+    ...MOTION_NUMBERS.scale,
     value: factor,
     valuesFor: (by) => ({
       ...NEUTRAL_AMOUNT,

@@ -1,7 +1,7 @@
-// The drag of an offset by the manipulator, shared by the handles that move control points (those of an Edit Curve and
-// those of the net of a Freeform): which handles of the manipulator move a point (the arrows and the squares), the
-// plane a drag of the knob of a point moves it in, and the offset a drag reaches, each component it changes on whole
-// steps. Screen work alone: the travel of the pointer along the projected axes; the kernel moves the points.
+// The drag of the offset of a control point by the manipulator: the plane a drag of the knob of a point moves it in,
+// for the control points of an Edit Curve and of the net of a Freeform, and the offset a drag of an Edit Curve reaches,
+// each component it changes on whole steps. Screen work alone: the travel of the pointer along the projected axes; the
+// kernel moves the points.
 import { screenLength, type ScreenPoint } from '@purrametric/viewer/api';
 
 import { onSteps, VALUE_STEPS } from '../features/stepping';
@@ -14,22 +14,11 @@ import {
   type Projection,
   screenPerMillimetre,
   shiftOf,
-  type ShownHandle,
   WORLD_FRAME_AXES,
 } from './manipulator';
 
 /** An offset along the three axes of a frame, in millimetres. */
 export type Offset = readonly [number, number, number];
-
-/**
- * The handles of the manipulator a control point takes: the arrows and the squares, which shift it.
- *
- * # Preconditions
- * None.
- */
-export function shifting(shown: readonly ShownHandle[]): readonly ShownHandle[] {
-  return shown.filter(({ handle }) => handle.kind === 'move' || handle.kind === 'plane');
-}
 
 /**
  * The plane a drag of a knob moves its control point in: that of the two axes of `frame` other than the one whose

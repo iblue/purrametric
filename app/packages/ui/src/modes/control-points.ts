@@ -40,11 +40,12 @@ import {
   type ManipulatorFrame,
   type Projection,
   sameHandle as sameManipulatorHandle,
+  shifting,
   shownHandles,
   WORLD_FRAME_AXES,
 } from './manipulator';
 import { paintHandles } from './manipulator-paint';
-import { changedComponents, draggedOffset, knobPlane, type OffsetDrag, shifting } from './offset-drag';
+import { changedComponents, draggedOffset, knobPlane, type OffsetDrag } from './offset-drag';
 import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR, MARK_LINE_WIDTH, paintKnob } from './knob';
 import { DASH, SKETCH_COLORS } from './sketch/painter';
 

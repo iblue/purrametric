@@ -85,7 +85,7 @@ import {
   withSpansMethod,
   withStroke,
 } from './freeform';
-import { PAGE_FREEFORM_TOOLS } from './freeform-tools';
+import { type HandAxes, type HandCentre, PAGE_FREEFORM_TOOLS } from './freeform-tools';
 import { DegreeFields, type NetSize, SpansFields, withDegree } from './net-space';
 import { DEFAULT_PLANE_CHOICE, optionalPlaneChoiceField, planeChoiceField } from './plane-choice';
 
@@ -120,15 +120,31 @@ const MAX_BLEND = 8;
 /** The frames of an entry, as the page offers them. */
 const FRAMES: readonly ChoiceOption<FreeformFrame['type']>[] = [
   { value: 'surface', label: 'freeform.frameSurface' },
+  { value: 'rows', label: 'freeform.frameRows' },
   { value: 'world', label: 'freeform.frameWorld' },
   { value: 'plane', label: 'freeform.framePlane' },
 ];
 
-/** The axes a drag moves along, as the page offers them. */
-const DRAG_FRAMES: readonly ChoiceOption<'surface' | 'world'>[] = [
+/** The axes of an entry that has some of its own, which the page shows but does not offer. */
+const OWN_AXES: ChoiceOption<FreeformFrame['type']> = { value: 'axes', label: 'freeform.frameAxes' };
+
+/** The axes of the handles, as the page offers them. */
+const HAND_AXES: readonly ChoiceOption<HandAxes>[] = [
   { value: 'surface', label: 'freeform.frameSurface' },
+  { value: 'rows', label: 'freeform.frameRows' },
   { value: 'world', label: 'freeform.frameWorld' },
+  { value: 'view', label: 'freeform.frameView' },
 ];
+
+/** The centres of a turn and a scaling, as the page offers them. */
+const CENTRES: readonly ChoiceOption<Exclude<HandCentre, number>>[] = [
+  { value: 'middle', label: 'freeform.centreMiddle' },
+  { value: 'start', label: 'freeform.centreStart' },
+  { value: 'end', label: 'freeform.centreEnd' },
+];
+
+/** The centre on a control point clicked in the view, which the page shows while it is one. */
+const CLICKED_CENTRE = { value: 'clicked', label: 'freeform.centreClicked' } as const;
 
 /** The ways the spans of the nets are given, as the page offers them. */
 const SPANS_METHODS: readonly ChoiceOption<SpansMethod>[] = [
@@ -447,9 +463,17 @@ function CompareButton() {
   );
 }
 
+/** The note of the share of a move the control points that edges hold leave. */
+function KeptNote({ label, kept }: { readonly label: MessageKey; readonly kept: number }) {
+  const t = useTranslate();
+  const locale = useUi((state) => state.locale);
+  return <div className="pm-note">{t(label, { n0: formatNumber(locale, Math.round(kept * PERCENT_PER_SHARE)) })}</div>;
+}
+
 /**
- * The tools of the hand: what is picked, the axes and the falloff of a drag and the plane it is mirrored about, the
- * tools that act on the picked control points or, without any, on all of a face, and how far the faces went.
+ * The tools of the hand: what is picked, the axes, the centre and the falloff of a drag, the plane it is mirrored about
+ * and the share of the last one that edges left, the tools that act on the picked control points or, without any, on
+ * all of a face, and how far the faces went.
  */
 function ShapeSection({ spec, change }: Omit<SectionProps, 'failure'>) {
   const t = useTranslate();
@@ -477,10 +501,14 @@ function ShapeSection({ spec, change }: Omit<SectionProps, 'failure'>) {
   const name = () => {
     const [moved] = net === null ? [] : reached();
     if (moved !== undefined) {
-      change({ ...spec, edits: [...spec.edits, newEntry(moved.face, moved.at, moved.points, tools)] });
+      // An entry has numbers of its own, which the axes of a passing view would leave without a meaning.
+      const frame = { type: tools.frame === 'view' ? ('world' as const) : tools.frame };
+      const entry = newEntry(moved.face, moved.at, moved.points, { frame, falloff: tools.falloff });
+      change({ ...spec, edits: [...spec.edits, entry] });
     }
   };
   const finer = withMoreRows(spec, report?.faces ?? []);
+  const kept = net?.strokeKept ?? null;
   const farthest = report === null ? null : Math.max(0, ...report.faces.map((face) => face.deviation));
   return (
     <Section title="freeform.shape" icon="freeform">
@@ -489,11 +517,12 @@ function ShapeSection({ spec, change }: Omit<SectionProps, 'failure'>) {
           ? t('freeform.shapeHint')
           : t(picked === 1 ? 'freeform.pickedHint.one' : 'freeform.pickedHint', { n0: picked })}
       </div>
+      <ChoiceField label="freeform.axes" value={tools.frame} options={HAND_AXES} change={(frame) => set({ frame })} />
       <ChoiceField
-        label="freeform.along"
-        value={tools.frame}
-        options={DRAG_FRAMES}
-        change={(frame) => set({ frame })}
+        label="freeform.centre"
+        value={typeof tools.centre === 'number' ? CLICKED_CENTRE.value : tools.centre}
+        options={typeof tools.centre === 'number' ? [...CENTRES, CLICKED_CENTRE] : CENTRES}
+        change={(centre) => centre !== CLICKED_CENTRE.value && set({ centre })}
       />
       <SliderField
         label="freeform.radius"
@@ -505,6 +534,7 @@ function ShapeSection({ spec, change }: Omit<SectionProps, 'failure'>) {
         change={(falloff) => set({ falloff })}
       />
       <SelectionBox field={SYMMETRIC} spec={spec} change={change} />
+      {kept !== null && kept < 1 && <KeptNote label="freeform.strokeKept" kept={kept} />}
       <div className="pm-selwrap">
         <div className="pm-label">{t('freeform.even')}</div>
         <div className="pm-buttons">
@@ -902,7 +932,6 @@ interface EntryRowsProps {
 function EntryRows({ spec, k, entry, kept, failure, change }: EntryRowsProps) {
   const t = useTranslate();
   const { app } = useUiContext();
-  const locale = useUi((state) => state.locale);
   const set = (next: Entry) => change(withEntry(spec, k, next));
   const remove = () => {
     // The expressions of the numbers of later entries follow them to their new indices.
@@ -910,7 +939,7 @@ function EntryRows({ spec, k, entry, kept, failure, change }: EntryRowsProps) {
     change(withoutEntry(spec, k));
   };
   const frame = (type: FreeformFrame['type']) => {
-    if (type !== entry.frame.type) {
+    if (type !== entry.frame.type && type !== 'axes') {
       set({ ...entry, frame: type === 'plane' ? { type, plane: DEFAULT_PLANE_CHOICE } : { type } });
     }
   };
@@ -928,7 +957,12 @@ function EntryRows({ spec, k, entry, kept, failure, change }: EntryRowsProps) {
           {t('pm.removeSymbol')}
         </button>
       </div>
-      <ChoiceField label="freeform.along" value={entry.frame.type} options={FRAMES} change={frame} />
+      <ChoiceField
+        label="freeform.along"
+        value={entry.frame.type}
+        options={entry.frame.type === 'axes' ? [...FRAMES, OWN_AXES] : FRAMES}
+        change={frame}
+      />
       {entry.frame.type === 'plane' && <SelectionBox field={framePlaneField(k)} spec={spec} change={change} />}
       {COMPONENT_AXES.map(({ c, axis }) => (
         <MeasureField
@@ -952,11 +986,7 @@ function EntryRows({ spec, k, entry, kept, failure, change }: EntryRowsProps) {
       />
       <SelectionBox field={symmetricField(k)} spec={spec} change={change} />
       <CheckField label="freeform.enabled" checked={entry.enabled} change={(enabled) => set({ ...entry, enabled })} />
-      {kept !== null && (
-        <div className="pm-note">
-          {t('freeform.kept', { n0: formatNumber(locale, Math.round(kept * PERCENT_PER_SHARE)) })}
-        </div>
-      )}
+      {kept !== null && <KeptNote label="freeform.kept" kept={kept} />}
     </div>
   );
 }

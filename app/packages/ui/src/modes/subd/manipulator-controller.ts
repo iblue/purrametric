@@ -18,23 +18,18 @@ import type { StoreApi } from 'zustand/vanilla';
 import type { UiState } from '../../ui-store';
 import type { PointerInput } from '../controller';
 import { type FinePointer, followFine } from '../fine-drag';
+import { draggedMotion, type HandleDrag } from '../handle-drag';
 import {
-  centreBoxAside,
   type Handle,
-  handleAt,
+  handleBesideCentre,
   handleLength,
   type ManipulatorFrame,
   MIN_AXIS_PX,
+  offeredHandles,
   type Projection,
   sameHandle,
-  scaleAbout,
-  scaleAlong,
   type ShownHandle,
-  shownHandles,
   screenPerMillimetre,
-  shiftOf,
-  towardViewer,
-  turnAbout,
   type Vec,
   viewAxes,
   WORLD_FRAME_AXES,
@@ -54,14 +49,9 @@ import { TRANSFORM_TOOL } from './tools-shape';
 const NORMAL_ARROW: Handle = { kind: 'move', axis: 2 };
 
 /** A drag in progress. */
-interface Drag {
-  readonly handle: Handle;
+interface Drag extends HandleDrag {
   /** The space the amount is given in, which stays while the drag lasts. */
   readonly space: HandleSpace;
-  /** The frame at the start: its axes stay while the drag lasts, also if the camera moves. */
-  readonly frame: ManipulatorFrame;
-  /** Where the drag grabbed. */
-  readonly grab: ScreenPoint;
   /** The pointer the drag computes with, finer than the real one while Shift is held. */
   readonly pointer: FinePointer;
   /**
@@ -69,10 +59,6 @@ interface Drag {
    * element dragged along a normal that is seen end on, which has no direction on the screen.
    */
   readonly upward: boolean;
-  /** Where the pointer of the drag was at the last step. */
-  last: ScreenPoint;
-  /** The turn so far, in radians. */
-  turn: number;
 }
 
 /** An element grabbed whose drag waits for the kernel: for the normal there, or for the cage a tool makes. */
@@ -214,15 +200,11 @@ export function createManipulator(app: App, ui: StoreApi<UiState>, viewer: Viewe
   };
 
   /**
-   * The handles that move something, for a frame: all of them, but for one vertex that nothing follows the arrows and the
-   * squares. The box that scales along every axis stands beside the centre, where the selection itself is dragged.
+   * The handles that move something, for a frame (see `offeredHandles`): one vertex that nothing follows is not turned or
+   * scaled.
    */
-  const handlesFor = (seen: Projection, frame: ManipulatorFrame, pixel: number): readonly ShownHandle[] => {
-    const shown = centreBoxAside(shownHandles(seen, frame, pixel));
-    return isOneVertex() && !isSoft(settings().softness)
-      ? shown.filter(({ handle }) => handle.kind === 'move' || handle.kind === 'plane')
-      : shown;
-  };
+  const handlesFor = (seen: Projection, frame: ManipulatorFrame, pixel: number): readonly ShownHandle[] =>
+    offeredHandles(seen, frame, pixel, !isOneVertex() || isSoft(settings().softness));
 
   /** The size of a CSS pixel on the model, as the last frame the viewer drew told it. */
   let pixel = 1;
@@ -239,52 +221,38 @@ export function createManipulator(app: App, ui: StoreApi<UiState>, viewer: Viewe
     if (frame === null) {
       return null;
     }
-    const origin = project(frame.origin);
-    if (origin === null || screenLength({ x: at.x - origin.x, y: at.y - origin.y }) <= CAGE_VERTEX_PICK_RADIUS) {
-      return null;
-    }
-    const handle = handleAt(handlesFor(project, frame, pixel), at);
+    const handle = handleBesideCentre(project, frame, handlesFor(project, frame, pixel), at, CAGE_VERTEX_PICK_RADIUS);
     return handle === null ? null : { handle, frame };
   };
 
   /**
-   * The amount a drag has with its pointer at `at`; none where the screen gives none. The motion is given in the axes of
-   * the space of the drag: of the frame shown, or, in the space Normal, in coordinates of the frame (the axes of the world
-   * as the coordinates), which the kernel reads in the frame of each vertex.
+   * The amount a drag has with its pointer at `at`, none where the screen gives none, and the drag as it goes on. The
+   * motion is given in the axes of the space of the drag: of the frame shown, or, in the space Normal, in coordinates of
+   * the frame (the axes of the world as the coordinates), which the kernel reads in the frame of each vertex.
    */
-  const amountOf = (current: Drag, at: ScreenPoint): HandleAmount | null => {
+  const amountOf = (current: Drag, at: ScreenPoint): { readonly amount: HandleAmount | null; readonly drag: Drag } => {
     const { handle, frame, grab } = current;
     const axes = current.space === 'normal' ? WORLD_FRAME_AXES : frame.axes;
-    const centre = project(frame.origin);
-    if (centre === null) {
-      return null;
+    if (current.upward && handle.kind === 'move') {
+      return { amount: movedBy(axes[handle.axis], (grab.y - at.y) * pixel, true), drag: current };
     }
-    switch (handle.kind) {
-      case 'move': {
-        const travel = current.upward
-          ? (grab.y - at.y) * pixel
-          : (shiftOf(project, frame, handle, WORLD_FRAME_AXES, grab, at)?.[handle.axis] ?? null);
-        return travel === null ? null : movedBy(axes[handle.axis], travel, true);
+    const { motion, drag: next } = draggedMotion(viewer, current, at);
+    switch (motion?.kind) {
+      case undefined:
+        return { amount: null, drag: next };
+      case 'shift': {
+        const [a, b, c] = motion.shift;
+        const along = (k: 0 | 1 | 2) => axes[0][k] * a + axes[1][k] * b + axes[2][k] * c;
+        const amount =
+          handle.kind === 'move'
+            ? movedBy(axes[handle.axis], motion.shift[handle.axis], true)
+            : movedTo([along(0), along(1), along(2)]);
+        return { amount, drag: next };
       }
-      case 'plane': {
-        const shift = shiftOf(project, frame, handle, axes, grab, at);
-        return shift === null ? null : movedTo(shift);
-      }
-      case 'turn': {
-        // The sense of the turn on the screen follows the axis as it is drawn.
-        const facing = towardViewer(frame.axes[handle.axis], viewer.viewDirection());
-        current.turn += turnAbout(centre, current.last, at, facing);
-        return turnedBy(axes[handle.axis], current.turn);
-      }
-      case 'scale': {
-        const along = screenPerMillimetre(project, frame, handle.axis);
-        const factor = along === null ? null : scaleAlong(along, centre, grab, at);
-        return factor === null ? null : scaledBy(axes, handle.axis, factor);
-      }
-      case 'scaleAll': {
-        const factor = scaleAbout(centre, grab, at);
-        return factor === null ? null : scaledBy(axes, null, factor);
-      }
+      case 'turn':
+        return { amount: turnedBy(axes[motion.axis], motion.angle), drag: next };
+      case 'scale':
+        return { amount: scaledBy(axes, motion.axis, motion.factor), drag: next };
     }
   };
 
@@ -307,11 +275,10 @@ export function createManipulator(app: App, ui: StoreApi<UiState>, viewer: Viewe
 
   /** Follows the pointer with the drag under way. */
   const follow = (current: Drag, input: PointerInput) => {
-    const at = current.pointer.move(input.screen, input.fine);
-    const amount = amountOf(current, at);
-    current.last = at;
-    if (amount !== null) {
-      moves.reach(amount);
+    const reached = amountOf(current, current.pointer.move(input.screen, input.fine));
+    drag = reached.drag;
+    if (reached.amount !== null) {
+      moves.reach(reached.amount);
     }
   };
 

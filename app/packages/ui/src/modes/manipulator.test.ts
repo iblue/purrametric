@@ -7,6 +7,7 @@ import {
   centreBoxAside,
   HANDLE_LENGTH_PX,
   handleAt,
+  handleBesideCentre,
   handles,
   type ManipulatorFrame,
   MIN_AXIS_PX,
@@ -14,6 +15,7 @@ import {
   MIN_SCALE,
   moveAlong,
   moveInPlane,
+  offeredHandles,
   otherAxes,
   type Projection,
   remainingAxis,
@@ -23,6 +25,7 @@ import {
   screenAngle,
   screenPerMillimetre,
   shiftOf,
+  shifting,
   type ShownHandle,
   shownHandles,
   towardViewer,
@@ -131,6 +134,27 @@ describe('the centre box moved aside', () => {
   it('stands below the centre where the arrows have no mean direction', () => {
     const at = { x: 0, y: 0 };
     expect(box([{ handle: { kind: 'scaleAll' }, path: [at], at }])?.at).toEqual({ x: 0, y: ASIDE_PX });
+  });
+});
+
+describe('the handles on what is dragged at the centre', () => {
+  it('are all of them with the centre box aside, or those that shift where nothing would turn or be scaled', () => {
+    const shown = shownHandles(FROM_ABOVE, FRAME, PIXEL);
+    expect(offeredHandles(FROM_ABOVE, FRAME, PIXEL, true)).toEqual(centreBoxAside(shown));
+    const kinds = offeredHandles(FROM_ABOVE, FRAME, PIXEL, false).map(({ handle }) => handle.kind);
+    expect(new Set(kinds)).toEqual(new Set(['move', 'plane']));
+    expect(shifting(shown)).toHaveLength(kinds.length);
+  });
+
+  it('do not take the pointer near the centre, nor where the centre is not seen', () => {
+    const shown = offeredHandles(FROM_ABOVE, FRAME, PIXEL, true);
+    const [within, beyond] = [
+      { x: 108, y: -100 },
+      { x: 112, y: -100 },
+    ] as const;
+    expect(handleBesideCentre(FROM_ABOVE, FRAME, shown, within, 10)).toBeNull();
+    expect(handleBesideCentre(FROM_ABOVE, FRAME, shown, beyond, 10)).toEqual({ kind: 'move', axis: 0 });
+    expect(handleBesideCentre(() => null, FRAME, shown, beyond, 10)).toBeNull();
   });
 });
 

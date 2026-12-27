@@ -1512,6 +1512,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.frameWorld': 'Welt',
   'freeform.frameSurface': 'Fläche',
   'freeform.framePlane': 'Ebene',
+  'freeform.frameRows': 'Reihen',
+  'freeform.frameView': 'Ansicht',
+  'freeform.frameAxes': 'Eigene Achsen',
   'freeform.plane': 'Ebene',
   'freeform.offsetX': 'dx',
   'freeform.offsetY': 'dy',
@@ -1521,6 +1524,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.enabled': 'Aktiv',
   'freeform.deleteEntry': 'Bewegung löschen',
   'freeform.kept': '{n0} % bleiben',
+  'freeform.strokeKept': 'Letzter Zug: {n0} % bleiben. Kanten halten die anderen Kontrollpunkte.',
   'freeform.alignCommand': 'Ausrichten',
   'freeform.reopened':
     'Diese Freiform hat die Fläche schon geformt. Es geht hier weiter, statt eine zweite hinzuzufügen.',
@@ -1529,10 +1533,17 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.shape': 'Formen',
   'freeform.shapeHint':
     'Einen Punkt des Netzes entlang der Flächennormalen ziehen. Klick auf eine Linie wählt ihre Reihe, ein Rahmen beginnt neben dem Netz, Umschalt zieht fein.',
-  'freeform.pickedHint.one': 'Ein Kontrollpunkt gewählt. An ihm oder an einem Pfeil ziehen; Escape lässt ihn los.',
+  'freeform.pickedHint.one':
+    'Ein Kontrollpunkt gewählt. An ihm oder an einem Pfeil ziehen. Alt+Klick auf einen anderen Punkt, um ihn darum zu drehen oder zu skalieren. Escape lässt ihn los.',
   'freeform.pickedHint':
-    '{n0} Kontrollpunkte gewählt. An einem davon oder an einem Pfeil ziehen; Escape lässt sie los.',
+    '{n0} Kontrollpunkte gewählt. An einem davon oder an einem Pfeil ziehen bewegt, an einem Bogen dreht, an einem Kästchen skaliert. Alt+Klick auf einen Punkt macht ihn zur Mitte von Drehung und Skalierung. Escape lässt sie los.',
   'freeform.along': 'Bewegen entlang',
+  'freeform.axes': 'Achsen',
+  'freeform.centre': 'Drehen, skalieren um',
+  'freeform.centreMiddle': 'Mitte',
+  'freeform.centreStart': 'Ersten Punkt',
+  'freeform.centreEnd': 'Letzten Punkt',
+  'freeform.centreClicked': 'Angeklickten Punkt',
   'freeform.even': 'Glätten',
   'freeform.evenFull': 'Beides',
   'freeform.evenFullTip':
@@ -1556,7 +1567,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.deviation': 'Größter Abstand zu vorher',
   'freeform.farthest': '{n0} mm',
   'freeform.farthestScaled': '{n0} mm, gezeigt × {n1}',
-  'freeform.moved': 'Verschoben',
   'freeform.corners': 'Ecken',
   'freeform.cornersHint':
     'Optional: die vier Eckpunkte wählen, zwischen denen die Seiten des Netzes laufen, für eine Fläche ohne vier klare Ecken.',
