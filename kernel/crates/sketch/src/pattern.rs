@@ -66,7 +66,6 @@ use pm_numerics::{
 
 use crate::constraint::{Constraint, ValueConstraint};
 use crate::curve::beyond_resolution;
-use crate::curve_change::LaidCurve;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, PatternId, SketchObject, SketchPointId};
@@ -76,7 +75,7 @@ use along::{Along, Reach};
 pub(crate) use along::{PlacedPath, PlacedPaths};
 pub use make::{AngularStep, LinearStep, PatternAngle, PatternDirection, PatternSpec, StepSpec};
 use motion::StepShift;
-pub(crate) use motion::{Axis, InstanceMotion, Lead, TurnAxis};
+pub(crate) use motion::{Axis, InstanceMotion, TurnAxis};
 pub use numbers::{PatternExpressions, PatternNumbers};
 
 /// The most instances of one pattern, the seed and the skipped ones included. A regeneration, the regions and the
@@ -1079,10 +1078,8 @@ impl Sketch {
                     Some(_) | None => along.count,
                 };
                 InstanceMotion::Along(Along {
-                    path: LaidCurve {
-                        geometry: Arc::new(geometry),
-                        laid: laid.map(Arc::new),
-                    },
+                    path: Arc::new(geometry),
+                    laid: laid.map(Arc::new),
                     reach: match along.spacing {
                         CurveSpacing::Distance(distance) => Reach::Length(f64::from(steps.first) * distance),
                         CurveSpacing::Even => Reach::Share(f64::from(steps.first) / f64::from(gaps.max(1))),
@@ -1198,8 +1195,8 @@ impl Sketch {
 
     /// The points of instances that need no unknown of their own: those that nothing but instances uses and that are
     /// not `pulled`. Every other one is named by a relation (itself or through an entity), ends an entity that is no
-    /// instance, has a copy on another turn of a Surface Sketch, or is what an offset or another pattern follows from:
-    /// an original, an end of a step or a point of an axis.
+    /// instance, has a copy on another turn of a Surface Sketch, or is what another pattern follows from: an original,
+    /// an end of a step or a point of an axis.
     ///
     /// # Cost
     /// O(points + entities + constraints); nothing in a sketch without patterns.
@@ -1207,15 +1204,12 @@ impl Sketch {
         if self.patterns().next().is_none() {
             return BTreeSet::new();
         }
-        let of_offsets = self.own_offsets().flat_map(|(_, d)| &d.own);
-        let of_offsets = of_offsets.filter_map(|s| self.try_entity(s.entity));
-        let of_offsets: Vec<SketchPointId> = of_offsets.flat_map(|e| e.geometry.points()).collect();
         let mut followers: BTreeSet<SketchPointId> = self
             .points()
             .filter(|(_, p)| p.instance.is_some())
             .map(|(id, _)| id)
             .collect();
-        for p in pulled.iter().chain(&of_offsets) {
+        for p in pulled {
             followers.remove(p);
         }
         for (_, p) in self.points() {

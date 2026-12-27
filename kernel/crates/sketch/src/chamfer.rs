@@ -108,7 +108,6 @@ impl Sketch {
         let name = self.new_entity_name(geometry.token());
         let chamfer = self.insert_checked_entity(name.clone(), geometry, construction)?;
         self.join_seeds(corner.curves, chamfer)?;
-        self.join_in_offsets(corner.curves, chamfer);
         let distance = |end, value| {
             Constraint::Value(ValueConstraint::PointPointDistance {
                 a: corner.point,

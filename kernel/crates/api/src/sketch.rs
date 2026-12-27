@@ -596,12 +596,6 @@ impl<'a> Translation<'a> {
                         name.to_text()
                     )));
                 }
-                if let (DerivationKind::Offset { distance, .. }, false) = (kind, old.own.is_empty()) {
-                    return Ok(SketchEdit::SetOffsetDistance {
-                        derivation: SketchRef::Name(name),
-                        distance,
-                    });
-                }
                 SketchEdit::SetDerivationKind {
                     derivation: SketchRef::Name(name),
                     kind,
@@ -843,11 +837,10 @@ fn reference_image(scope: SketchScope<'_>, kind: DerivationKind, source: &Name) 
 }
 
 /// The edit that adds a derivation of `kind` from the objects named `sources` outside the sketch, with what it yields
-/// in the plane of the sketch now; an offset of entities of the sketch is found by the sketch itself.
+/// in the plane of the sketch now.
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] without sources, and for an offset of some of the sketch and some outside; those of
-/// [`SketchScope::references`] and [`SketchScope::yielded`].
+/// [`Refusal::BadRequest`] without sources; those of [`SketchScope::references`] and [`SketchScope::yielded`].
 fn derivation_edit(
     kind: DerivationKind,
     sources: &[Name],
@@ -856,19 +849,6 @@ fn derivation_edit(
 ) -> Result<SketchEdit, Refusal> {
     if sources.is_empty() {
         return Err(Refusal::BadRequest("a derivation without sources".to_string()));
-    }
-    let own = sources.iter().filter(|name| scope.sketch.object(name).is_ok()).count();
-    if let (DerivationKind::Offset { distance, .. }, true) = (kind, own > 0) {
-        if own < sources.len() {
-            return Err(Refusal::BadRequest(
-                "an offset of entities of the sketch and of objects outside it".to_string(),
-            ));
-        }
-        return Ok(SketchEdit::OffsetEntities {
-            distance,
-            entities: sources.iter().cloned().map(SketchRef::Name).collect(),
-            construction,
-        });
     }
     let references = scope.references(sources)?;
     let derived = scope.yielded(kind, &references, None)?;
@@ -2072,10 +2052,7 @@ pub fn sketch_view(
             .map(|(_, d)| SketchDerivationView {
                 name: names.id(&d.name),
                 kind: kind_spec(d.kind),
-                sources: match &d.own[..] {
-                    [] => d.sources.iter().map(|r| names.id(r.name())).collect(),
-                    own => own.iter().map(|s| names.id(&sketch.entity(s.entity).name)).collect(),
-                },
+                sources: d.sources.iter().map(|r| names.id(r.name())).collect(),
                 construction: d.construction,
                 held: d.held,
                 link: parts

@@ -49,12 +49,6 @@ use crate::system::System;
 /// the last one but where a spline unfolds from a point.
 const RESCALINGS: usize = 4;
 
-/// How often a solve goes on at most because an offset of entities of the sketch, computed anew where the solve ended,
-/// lies elsewhere than what hangs on its curve ([`solve_with_signs`]). The points of an offset are held to its entities
-/// in the solve, so that after the first time only what lies on a parallel without a closed form is left, and that is
-/// followed as by Newton's method: each time leaves about the square of what was off.
-const OFFSET_ROUNDS: usize = 8;
-
 /// A solved sketch with its system and the Jacobian at the solution, for the analysis.
 pub(crate) struct Solved {
     pub(crate) sketch: Sketch,
@@ -410,19 +404,11 @@ fn solve_from(
 /// they should where that length grew: with the points of a spline on each other a continuity holds however it runs on.
 /// So a solution is asked by the system of its own state, and where it is none there, the solve goes on from it.
 ///
-/// So it is with the offsets of entities of the sketch, which are computed anew where these come to lie
-/// ([`Sketch::bring_offsets`]): what hangs on a curve of one follows it there. They are brought up to date before the
-/// solve as well, as its equations are taken from them; where that fails, the entities may still come to lie where they
-/// have a parallel.
-///
 /// # Errors
-/// Those of [`solve`]; [`SketchError::NotConverged`] where [`RESCALINGS`] solves leave the lengths still growing, or
-/// [`OFFSET_ROUNDS`] what hangs on an offset still off it; those of [`Sketch::bring_offsets`] where the solution leaves
-/// an entity without its parallel.
+/// Those of [`solve`]; [`SketchError::NotConverged`] where [`RESCALINGS`] solves leave the lengths still growing.
 ///
 /// # Cost
-/// That of [`solve`], without its second start; with scaled rows a system is built and evaluated once more, and so it
-/// is with offsets of entities of the sketch, which are computed before and after.
+/// That of [`solve`], without its second start; with scaled rows a system is built and evaluated once more.
 fn solve_with_signs(
     sketch: &Sketch,
     was: &Sketch,
@@ -430,16 +416,7 @@ fn solve_with_signs(
     drag: &[DragPull],
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
-    let brought = sketch.own_offsets().next().is_some().then(|| {
-        let mut brought = sketch.clone();
-        let is_whole = brought.bring_offsets().is_ok();
-        is_whole.then_some(brought)
-    });
-    let start = brought.as_ref().and_then(Option::as_ref);
-    let mut solved = solve_at_scale(start.unwrap_or(sketch), was, before, drag, diagnosis)?;
-    if brought.is_some() {
-        solved = on_its_offsets(solved, drag)?;
-    }
+    let mut solved = solve_at_scale(sketch, was, before, drag, diagnosis)?;
     let mut rescaled = 0;
     while solved.system.is_scaled_by_state() {
         let system = System::new(&solved.sketch);
@@ -453,61 +430,8 @@ fn solve_with_signs(
         rescaled += 1;
         let there = solved.sketch;
         solved = solve_at_scale(&there, &there, (&there).into(), drag, Diagnosis::Worst)?;
-        if brought.is_some() {
-            solved = on_its_offsets(solved, drag)?;
-        }
     }
     Ok(solved)
-}
-
-/// `solved` with the offsets of entities of the sketch where these came to lie, and what hangs on them there.
-///
-/// # Errors
-/// Those of [`Sketch::bring_offsets`] and of [`solve`]; [`SketchError::NotConverged`] with the constraint that is
-/// farthest off after [`OFFSET_ROUNDS`].
-///
-/// # Cost
-/// The offsets and a system with one evaluation, and a solve more per round; the first is the last one where nothing
-/// but the ends of an offset is held.
-fn on_its_offsets(mut solved: Solved, drag: &[DragPull]) -> Result<Solved, SketchError> {
-    for round in 0..=OFFSET_ROUNDS {
-        let mut there = solved.sketch.clone();
-        there.bring_offsets()?;
-        let system = System::new(&there);
-        let signs = there.clone();
-        there.place_images(system.followers(), &signs);
-        let (residuals, jacobian) = system.evaluate(&system.start());
-        let largest = residuals.max_abs();
-        let target = match system.measures_lengths() {
-            true => SKETCH_METRIC_TARGET,
-            false => CONSTRAINT_TARGET,
-        };
-        let is_exact = compare_exact(
-            largest,
-            target,
-            "the largest residual against the target of a solve, as the solver compares them",
-        ) != Ordering::Greater;
-        if is_exact || (round == OFFSET_ROUNDS && is_met(largest)) {
-            return Ok(Solved {
-                sketch: there,
-                system,
-                jacobian,
-                ..solved
-            });
-        }
-        if round == OFFSET_ROUNDS {
-            return Err(SketchError::NotConverged(worst(&there, &system, &residuals)));
-        }
-        // What is dragged stays where the drag took it.
-        let pulls: Vec<DragPull> = drag.iter().map(|pull| there.pulled_there(pull)).collect();
-        let next = solve_at_scale(&there, &there, (&there).into(), &pulls, Diagnosis::Worst)?;
-        solved = Solved {
-            is_followed: solved.is_followed || next.is_followed,
-            vanished: solved.vanished.max(next.vanished),
-            ..next
-        };
-    }
-    unreachable!("the last round returns")
 }
 
 /// [`solve_with_signs`] with the rows scaled as `sketch` lies.
@@ -543,10 +467,6 @@ fn solve_at_scale(
         let start = sights.seen(&system.start());
         let mut anchor = start.clone();
         let mut weights = Vector::from_values(vec![1.0; n]);
-        // What follows entities of the sketch has no say in how these move.
-        for c in system.columns_of_offsets() {
-            weights[c] = LED_WEIGHT;
-        }
         for point in sketch.led_about_lines() {
             let c = system.point_column(point);
             for k in 0..system.dimension() {
@@ -875,29 +795,6 @@ impl Sketch {
         });
         let mut run_back = steps.filter(|&step| self.runs_back(step, signs));
         run_back.next().map(|step| &self.entity(step).name)
-    }
-
-    /// The pull that keeps what `pull` pulls where it is in this sketch.
-    fn pulled_there(&self, pull: &DragPull) -> DragPull {
-        match *pull {
-            DragPull::Point { point, sight, .. } => DragPull::Point {
-                point,
-                target: self.point(point).position,
-                sight,
-            },
-            DragPull::Line { point, along, .. } => DragPull::Line {
-                point,
-                through: self.point(point).position,
-                along,
-            },
-            DragPull::Radius { circle, target } => DragPull::Radius {
-                circle,
-                target: match &self.entity(circle).geometry {
-                    EntityGeometry::Circle(circle) => circle.radius,
-                    _ => target,
-                },
-            },
-        }
     }
 
     /// This sketch with what `drag` pulls at its target, and nothing else moved. A point that no solve moves stays

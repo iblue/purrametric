@@ -143,7 +143,7 @@ export function existingDimension(
   };
 }
 
-/** The draft of the distance of an offset of curves of the sketch or of the model, starting at `DEFAULT_OFFSET`. */
+/** The draft of the distance of an offset of objects of the model, starting at `DEFAULT_OFFSET`. */
 export function offsetDraft(sources: readonly NameId[], construction: boolean): DimensionDraft {
   return {
     target: { kind: 'offset', sources, construction },

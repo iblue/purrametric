@@ -249,16 +249,9 @@ impl Walk {
             },
             6 => self.pattern()?,
             7 | 8 => {
-                let (kind, source) = match self.below(4) {
+                let (kind, source) = match self.below(3) {
                     0 => (DerivationKindSpec::Convert, self.of(&self.edges.clone())?),
                     1 => (DerivationKindSpec::Convert, self.face),
-                    2 => {
-                        let SketchRef::Name { name } = self.entity(false)? else {
-                            unreachable!("an entity of the sketch goes by its name")
-                        };
-                        let distance = self.random.between(-3.0, 3.0);
-                        (DerivationKindSpec::Offset { distance }, name)
-                    }
                     _ => {
                         let distance = self.random.between(-3.0, 6.0);
                         (DerivationKindSpec::Offset { distance }, self.face)

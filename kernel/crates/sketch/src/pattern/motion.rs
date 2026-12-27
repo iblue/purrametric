@@ -190,7 +190,7 @@ pub(crate) struct Moved {
 }
 
 /// How the angle of a turn follows from the ends of an arc about its axis.
-pub(crate) struct Lead {
+pub(super) struct Lead {
     /// The derivatives of the angle from the start to the end by the places of the two.
     pub by_start: Vec3,
     pub by_end: Vec3,

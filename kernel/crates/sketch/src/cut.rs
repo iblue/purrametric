@@ -1111,14 +1111,13 @@ impl Sketch {
         // The pieces of a seed are seeds in its place, and a pattern about an axis or along a curve follows one of its
         // pieces. Where a relation is on an instance of it, or a later pattern repeats that or lies about it, the
         // entities of the pieces there take its place by the same rules, and so on through the patterns; the other
-        // instances follow when the patterns are settled. An offset takes the pieces in the place of the original too.
+        // instances follow when the patterns are settled.
         self.replace_in_patterns(original, &ids);
-        self.replace_in_offsets(original, &ids);
         self.replace_seed_legs(&e.geometry, &ids)?;
         let mut cut = vec![(original, ids.clone())];
         while let Some((seed, seed_pieces)) = cut.pop() {
             for (copy, instance) in self.instances_of_entity(seed) {
-                let is_followed = self.is_seed(copy) || self.is_guide_of_pattern(copy) || self.is_offset(copy);
+                let is_followed = self.is_seed(copy) || self.is_guide_of_pattern(copy);
                 if self.constraints_on_entity(copy).is_empty() && !is_followed {
                     continue;
                 }
@@ -1131,7 +1130,6 @@ impl Sketch {
                 }
                 let geometry = self.entity(copy).geometry.clone();
                 self.replace_in_patterns(copy, &repeated);
-                self.replace_in_offsets(copy, &repeated);
                 self.replace_seed_legs(&geometry, &repeated)?;
                 let pieces = repeated
                     .iter()

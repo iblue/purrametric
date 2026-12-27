@@ -2,14 +2,7 @@ import type { NameId, Revived, SketchView, SplineEndsSpec } from '@purrametric/p
 import { named, type Op } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
-import {
-  convertSplineOps,
-  derivationOps,
-  deletionOps,
-  handleOps,
-  offsetSources,
-  raiseDegreeOps,
-} from './selection-ops';
+import { convertSplineOps, derivationOps, deletionOps, handleOps, raiseDegreeOps } from './selection-ops';
 import { lookupSketch, type SketchLookup } from './sketch-model';
 import {
   LINE_1,
@@ -247,24 +240,6 @@ describe('derivationOps', () => {
 
   it('takes nothing from a selection of the sketch alone', () => {
     expect(derivationOps([LINE_1, 13], MODEL_LOOKUP, { type: 'convert' }, false)).toEqual([]);
-  });
-});
-
-describe('offsetSources', () => {
-  it('takes the curves of the sketch, a spline among them, without its points', () => {
-    const lookup = withSpline({ type: 'open', start: null, end: null });
-    expect(offsetSources([510, LINE_1, 500], lookup)).toEqual([510, LINE_1]);
-    expect(offsetSources([500, 501], lookup)).toEqual([]);
-  });
-
-  it('takes the faces and curves outside the sketch', () => {
-    expect(offsetSources([MODEL.face, MODEL.vertex, MODEL.line], MODEL_LOOKUP)).toEqual([MODEL.face, MODEL.line]);
-  });
-
-  it('takes nothing from a selection of both, and no point entity', () => {
-    expect(offsetSources([MODEL.face, LINE_1], MODEL_LOOKUP)).toEqual([]);
-    const sketch = { ...TEST_SKETCH, entities: [...TEST_SKETCH.entities, pointEntity(520, 5)] };
-    expect(offsetSources([520], lookupSketch(sketch, TEST_OUTSIDE))).toEqual([]);
   });
 });
 

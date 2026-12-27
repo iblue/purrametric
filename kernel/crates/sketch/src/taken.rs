@@ -493,28 +493,16 @@ impl Sketch {
         );
         let name = self.new_entity_name(kind.token());
         let id = self.insert_derivation(Derivation {
-            name,
+            name: name.clone(),
             kind,
             sources,
-            own: Vec::new(),
             construction,
             held: false,
             released: Vec::new(),
         });
-        self.first_yield(id, derived)
-    }
-
-    /// Adds what the new derivation `id` yields.
-    ///
-    /// # Returns
-    /// The names of the derivation, of its entities and of its points, each in the order of `derived`.
-    ///
-    /// # Errors
-    /// [`SketchError::Degenerate`] for a yielded entity that is degenerate.
-    pub(crate) fn first_yield(&mut self, id: DerivationId, derived: &Derived) -> Result<Vec<Name>, SketchError> {
         let (taken, _) = self.bring_up_to_date(&[(id, derived)], &unrelated)?;
         let taken = &taken[0];
-        let mut names = vec![self.derivation(id).name.clone()];
+        let mut names = vec![name];
         names.extend(taken.entities.iter().map(|&e| self.entity(e).name.clone()));
         names.extend(taken.points.iter().map(|&p| self.point(p).name.clone()));
         Ok(names)
@@ -532,25 +520,18 @@ impl Sketch {
                 self.set_entity_derivations(e, others, construction);
                 continue;
             }
-            self.remove_taken_entity(e);
+            for copy in self.copies_of_entity(e) {
+                self.delete_entity(copy);
+            }
+            for c in self.constraints_on_entity(e) {
+                self.delete_constraint(c);
+            }
+            self.remove_entity_only(e);
         }
         for p in self.derived_points(id) {
             self.leave_point(p, id);
         }
         self.remove_derivation_only(id);
-    }
-
-    /// Removes an entity of a derivation with its copies on other turns, the constraints on it and what offsets have of
-    /// it.
-    pub(crate) fn remove_taken_entity(&mut self, e: EntityId) {
-        for copy in self.copies_of_entity(e) {
-            self.delete_entity(copy);
-        }
-        self.let_go_of_offsets(e);
-        for c in self.constraints_on_entity(e) {
-            self.delete_constraint(c);
-        }
-        self.remove_entity_only(e);
     }
 
     /// Changes what a derivation does within its kind (e.g. the distance of an offset) and brings it up to date with
@@ -592,7 +573,7 @@ impl Sketch {
 
 /// What an update of derivations has done so far.
 #[derive(Default)]
-pub(crate) struct Update {
+struct Update {
     /// The points that lie where a derivation puts them now.
     points: BTreeSet<SketchPointId>,
     /// The entities that are up to date, and whether a derivation yields them as they are: an entity that is there only
@@ -603,9 +584,9 @@ pub(crate) struct Update {
     /// The names of what is lost.
     lost: Vec<Name>,
     /// What no derivation yields any more and is there only for what uses it, next to the object it goes on with.
-    pub(crate) accompanying: Vec<SketchObject>,
+    accompanying: Vec<SketchObject>,
     /// Whether an object was added or removed.
-    pub(crate) changed: bool,
+    changed: bool,
 }
 
 impl Update {
@@ -702,23 +683,23 @@ fn ends_seen<P: Clone>(geometry: &EntityGeometry<P>) -> Option<(P, P)> {
 }
 
 /// The objects of the sketch that are what a derivation yields, in the order in which it yields them.
-pub(crate) struct Taken {
+struct Taken {
     points: Vec<SketchPointId>,
     entities: Vec<EntityId>,
 }
 
 /// The name of an object of a derivation, taken apart.
-pub(crate) struct TakenName {
+struct TakenName {
     /// The derivation that took it first.
     creator: Name,
-    pub(crate) role: Token,
-    pub(crate) sources: Vec<Name>,
+    role: Token,
+    sources: Vec<Name>,
     rank: u32,
 }
 
 impl TakenName {
     /// The parts of `name`; none for a name no derivation gives.
-    pub(crate) fn of(name: &Name) -> Option<TakenName> {
+    fn of(name: &Name) -> Option<TakenName> {
         let NameBody::Created { creator, role, sources } = name.stem().body().clone() else {
             return None;
         };
@@ -890,7 +871,7 @@ impl Sketch {
     /// [`SketchError::Lost`] with what is lost; [`SketchError::Degenerate`] for a yielded entity that is degenerate;
     /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it, or a pattern about it,
     /// needs the old one.
-    pub(crate) fn bring_up_to_date(
+    fn bring_up_to_date(
         &mut self,
         yields: &[(DerivationId, &Derived)],
         relate: &impl Fn(&Name, &Name) -> Relation,
@@ -954,7 +935,7 @@ impl Sketch {
     ///
     /// # Cost
     /// O(`accompanying` · (entities + constraints + points)).
-    pub(crate) fn let_go_unused(&mut self, accompanying: &[SketchObject]) -> bool {
+    fn let_go_unused(&mut self, accompanying: &[SketchObject]) -> bool {
         let mut changed = false;
         for &object in accompanying {
             match object {

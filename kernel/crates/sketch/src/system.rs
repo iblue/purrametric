@@ -21,8 +21,7 @@
 //! entity of an instance of a pattern has none, it follows its original), every copy of a point at its original moved
 //! by Rᵗᵘʳⁿ ascending by ID (a copy of a circle shares the radius of its original), every point of an instance that
 //! something holds at its original moved to the instance ascending by ID, the held points (the origin at (0, 0), then
-//! every point of a derivation where it lies, ascending by ID) and the radii of the circles of derivations, what holds
-//! an offset of entities of the sketch to these ([`crate::own_offset`]), then the
+//! every point of a derivation where it lies, ascending by ID) and the radii of the circles of derivations, then the
 //! constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the
 //! order they were added, so the newer of two contradicting constraints is the one reported.
 //!
@@ -62,7 +61,6 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{ArcEntity, Entity, EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, PatternId, SketchPointId};
 use crate::lengths::Lengths;
-use crate::own_offset::{OffsetCondition, OffsetFoot};
 use crate::pattern::{InstanceMotion, InstanceOf, PlacedPaths, Steps};
 use crate::quantity::{
     Across, Axis, Grad, RowRef, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space,
@@ -593,22 +591,6 @@ enum Equation {
         original: usize,
         motion: usize,
     },
-    /// p − e − α t − δ n: a point of an offset at the distance δ to the left of the end e of an entity, and α along it,
-    /// t and n the unit tangent and normal there; `foot` indexes the feet of the system.
-    AtOffsetEnd {
-        point: usize,
-        end: usize,
-        foot: usize,
-        along: f64,
-        across: f64,
-    },
-    /// n · (p − c) − δ: a point of an offset at the distance δ to the left of an entity, by the tangent at a place c of
-    /// it that stays at its share of the curve.
-    BesideCurve { point: usize, foot: usize, across: f64 },
-    /// |mid − c| = |start − c| and |mid − start| = |mid − end|: the middle of an arc whose ends lie on its circle.
-    ArcMiddle(ArcColumns),
-    /// ρ − r − δ: the radius of a circle of an offset against that of the circle it is of.
-    OffsetRadius { radius: usize, of: usize, by: f64 },
     /// Continuity of `order` (1, 2 or 3) of two curves at their common point, by their jets there (`a` and `b` index
     /// the jets of the system), both running to the sides their curves come from: the components across the tangent
     /// of the first of T_a × T_b (order 1), of κB_a + κB_b (order 2; κB changes its sign with the sense
@@ -640,14 +622,10 @@ impl Equation {
             | Equation::Fix { .. }
             | Equation::OnTurn { .. }
             | Equation::InInstance { .. }
-            | Equation::AtOffsetEnd { .. }
             | Equation::AtJet { .. } => dimension,
-            Equation::ArcMiddle(_) => 2,
             Equation::Coordinate { .. }
             | Equation::AxisDistance { .. }
             | Equation::HeldRadius { .. }
-            | Equation::OffsetRadius { .. }
-            | Equation::BesideCurve { .. }
             | Equation::OnPlane { .. }
             | Equation::Perpendicular { .. }
             | Equation::LineDistance { .. }
@@ -676,16 +654,18 @@ impl Equation {
         }
     }
 
-    /// Stage 2: writes the residuals and the rows of the Jacobian at `at`, with `given` what the equations of the
-    /// system name by an index; `placed` keeps the curves the motions of instances go along from one equation to the
-    /// next.
-    fn evaluate(&self, at: At<'_>, given: Given<'_>, placed: &mut PlacedPaths, rows: &mut Rows<'_>) {
-        let Given {
-            curves,
-            jets,
-            motions,
-            feet,
-        } = given;
+    /// Stage 2: writes the residuals and the rows of the Jacobian at `at`, with `curves` the fixed curves, `jets` the
+    /// jets and `motions` the motions of instances of the system; `placed` keeps the curves these go along from one
+    /// equation to the next.
+    fn evaluate(
+        &self,
+        at: At<'_>,
+        curves: &[Arc<Curve>],
+        jets: &[Jet],
+        motions: &[HeldMotion],
+        placed: &mut PlacedPaths,
+        rows: &mut Rows<'_>,
+    ) {
         match *self {
             Equation::Arc {
                 center,
@@ -887,63 +867,6 @@ impl Equation {
                 for k in 0..at.dimension {
                     rows.set_residual(k, at.x[point + k] - moved.place[k]);
                 }
-            }
-            Equation::AtOffsetEnd {
-                point,
-                end,
-                foot,
-                along,
-                across,
-            } => {
-                let place = |column: usize| at.point(column).value;
-                let laid = feet[foot].laid(place);
-                let mut rows = rows.vector(at.dimension);
-                rows.by_point(1.0, point, &Mat3::IDENTITY);
-                rows.by_point(-1.0, end, &Mat3::IDENTITY);
-                let mut way = place(point) - place(end);
-                // An entity that gives no curve on the way of a solve has no direction to go along: it is refused.
-                if let Some(laid) = laid {
-                    way = way - laid.tangent * along - Vec3::Z.cross(laid.tangent) * across;
-                    let turned = Mat3::IDENTITY * along + Mat3::cross_product(Vec3::Z) * across;
-                    for (column, change) in laid.changes {
-                        rows.by_point(-1.0, column, &(turned * change.rate));
-                    }
-                }
-                for k in 0..at.dimension {
-                    rows.set_residual(k, way[k]);
-                }
-            }
-            Equation::BesideCurve { point, foot, across } => {
-                let place = |column: usize| at.point(column).value;
-                let Some(laid) = feet[foot].laid(place) else {
-                    rows.row(-across);
-                    return;
-                };
-                let normal = Vec3::Z.cross(laid.tangent);
-                let way = place(point) - laid.place;
-                let mut row = rows.row(normal.dot(way) - across);
-                row.spatial(normal, &at.point(point));
-                // n · δ(p − c) with δn = z × δt: (z × δt) · w = δt · (w × z).
-                let by_tangent = way.cross(Vec3::Z);
-                for (column, change) in laid.changes {
-                    let by = change.rate.transposed() * by_tangent - change.place.transposed() * normal;
-                    row.spatial(by, &at.point(column));
-                }
-            }
-            Equation::ArcMiddle(arc) => {
-                let [center, start, mid, end] = [arc.center, arc.start, arc.mid, arc.end].map(|c| at.point(c));
-                let apart = |a: &Spatial, b: &Spatial| a.minus(b).length();
-                for (a, b) in [
-                    (apart(&mid, &center), apart(&start, &center)),
-                    (apart(&mid, &start), apart(&mid, &end)),
-                ] {
-                    rows.row(a.value - b.value).scalar(1.0, &a).scalar(-1.0, &b);
-                }
-            }
-            Equation::OffsetRadius { radius, of, by } => {
-                rows.row(at.x[radius] - at.x[of] - by)
-                    .grad(1.0, &Grad::unit(radius))
-                    .grad(-1.0, &Grad::unit(of));
             }
             Equation::SamePlace { a, b } => {
                 for k in 0..at.dimension {
@@ -1233,23 +1156,6 @@ pub(crate) struct System {
     /// The motions to the instances that something holds, by the index in their equations: one for all points of an
     /// instance.
     motions: Vec<HeldMotion>,
-    /// The places on entities that points of their offsets are measured from, by the index in their equation.
-    feet: Vec<OffsetFoot<usize>>,
-    /// The columns of the points and radii of offsets of entities of the sketch.
-    of_offsets: BTreeSet<usize>,
-}
-
-/// What the equations of a system name by an index.
-#[derive(Clone, Copy)]
-struct Given<'a> {
-    /// The fixed curves.
-    curves: &'a [Arc<Curve>],
-    /// The jets of curves.
-    jets: &'a [Jet],
-    /// The motions of instances.
-    motions: &'a [HeldMotion],
-    /// The places on entities that points of their offsets are measured from.
-    feet: &'a [OffsetFoot<usize>],
 }
 
 /// The motion to an instance of which something holds a point.
@@ -1425,14 +1331,13 @@ impl System {
             curves: Vec::new(),
             jets: Vec::new(),
             motions: Vec::new(),
-            feet: Vec::new(),
         };
         // A rigid motion keeps an arc an arc: an entity of an instance needs no equation of its own. Nor does an edge
         // of the model that is held point by point; on a way that takes the model back it would contradict its points,
         // which go straight where the arc turns. One that was cut back has an end of the sketch, which its equation
-        // keeps on it. What an offset of entities of the sketch yields is held to these.
+        // keeps on it.
         let is_held = |e: &Entity| e.is_taken() && e.geometry.points().into_iter().all(|p| sketch.is_fixed(p));
-        let has_equations = |e: &Entity| e.instance.is_none() && !is_held(e) && !sketch.follows_own(&e.derivations);
+        let has_equations = |e: &Entity| e.instance.is_none() && !is_held(e);
         for (id, e) in sketch.own_entities().filter(|(_, e)| has_equations(e)) {
             match &e.geometry {
                 EntityGeometry::Arc(a) => {
@@ -1539,7 +1444,7 @@ impl System {
         // What derivations yield stays where they put it, owned by no constraint as the origin: a constraint that
         // contradicts the model is the one in conflict.
         for (id, p) in sketch.points() {
-            if p.is_taken() && !sketch.follows_own(&p.derivations) {
+            if p.is_taken() {
                 builder.push(
                     None,
                     Equation::Fix {
@@ -1550,8 +1455,7 @@ impl System {
             }
         }
         for (id, e) in sketch.entities() {
-            let is_given = e.is_taken() && !sketch.follows_own(&e.derivations);
-            if let (true, EntityGeometry::Circle(c)) = (is_given, &e.geometry) {
+            if let (true, EntityGeometry::Circle(c)) = (e.is_taken(), &e.geometry) {
                 builder.push(
                     None,
                     Equation::HeldRadius {
@@ -1561,22 +1465,11 @@ impl System {
                 );
             }
         }
-        for condition in sketch.offset_conditions(&of_steps) {
-            builder.offset(condition);
-        }
         for (id, c) in sketch.constraints() {
             builder.constraint(id, &c.constraint);
         }
         let (equations, owners) = (builder.equations, builder.owners);
-        let points_of_offsets = points
-            .iter()
-            .filter(|&(&p, _)| sketch.follows_own(&sketch.point(p).derivations));
-        let radii_of_offsets = radii
-            .iter()
-            .filter(|&(&e, _)| sketch.follows_own(&sketch.entity(e).derivations));
-        let of_offsets = points_of_offsets.flat_map(|(_, &column)| column..column + dimension);
-        let of_offsets = of_offsets.chain(radii_of_offsets.map(|(_, &column)| column)).collect();
-        let (curves, jets, motions, feet) = (builder.curves, builder.jets, builder.motions, builder.feet);
+        let (curves, jets, motions) = (builder.curves, builder.jets, builder.motions);
         System {
             dimension,
             metric,
@@ -1589,8 +1482,6 @@ impl System {
             curves,
             jets,
             motions,
-            feet,
-            of_offsets,
         }
     }
 
@@ -1614,33 +1505,26 @@ impl System {
         Vector::from_values(self.start.clone())
     }
 
-    /// The unknowns as they stand in `sketch`: the places of its points and the radii of its circles. What an offset of
-    /// entities of the sketch did not have there, as a corner that is rounded only since, stands where the system
-    /// starts.
+    /// The unknowns as they stand in `sketch`: the places of its points and the radii of its circles.
     ///
     /// # Preconditions
-    /// `sketch` has the points and circles of the sketch of the system but for those of offsets of its entities.
+    /// `sketch` has the points and circles of the sketch of the system.
     ///
     /// # Cost
     /// O(unknowns · log(points + entities)).
     pub(crate) fn state_of(&self, sketch: &Sketch) -> Vector {
-        let mut state = self.start();
+        let mut state = Vector::zeros(self.unknowns());
         for (point, column) in self.point_columns() {
-            let place = match sketch.try_point(point) {
-                Some(point) => point.position,
-                None if self.of_offsets.contains(&column) => continue,
-                None => unreachable!("only a point of an offset comes and goes with what it follows"),
-            };
+            let place = sketch.point(point).position;
             for k in 0..self.dimension {
                 state[column + k] = place[k];
             }
         }
         for (circle, column) in self.radius_columns() {
-            state[column] = match sketch.try_entity(circle).map(|e| &e.geometry) {
-                Some(EntityGeometry::Circle(circle)) => circle.radius,
-                None if self.of_offsets.contains(&column) => continue,
-                _ => unreachable!("only a circle has a radius among the unknowns, and only an offset loses one"),
+            let EntityGeometry::Circle(circle) = &sketch.entity(circle).geometry else {
+                unreachable!("only a circle has a radius among the unknowns");
             };
+            state[column] = circle.radius;
         }
         state
     }
@@ -1729,11 +1613,6 @@ impl System {
         self.radii.iter().map(|(&id, &c)| (id, c))
     }
 
-    /// The columns of the points and radii of offsets of entities of the sketch, ascending.
-    pub(crate) fn columns_of_offsets(&self) -> impl Iterator<Item = usize> + '_ {
-        self.of_offsets.iter().copied()
-    }
-
     /// How the condition that `point` lies on `curve`, on all of the straight line or the circle it is a part of,
     /// changes with the unknowns where `sketch` lies: per equation of it the columns it depends on with its derivatives
     /// by them, ascending. The condition need not be one of the sketch.
@@ -1766,7 +1645,6 @@ impl System {
             curves: Vec::new(),
             jets: Vec::new(),
             motions: Vec::new(),
-            feet: Vec::new(),
         };
         builder.on_curve(None, point, curve);
         let (_, jacobian) = self.evaluated(&builder.equations, builder.owners.len(), &state);
@@ -1815,17 +1693,7 @@ impl System {
         };
         let mut placed = PlacedPaths::default();
         for e in equations {
-            e.evaluate(
-                at,
-                Given {
-                    curves: &self.curves,
-                    jets: &self.jets,
-                    motions: &self.motions,
-                    feet: &self.feet,
-                },
-                &mut placed,
-                &mut rows,
-            );
+            e.evaluate(at, &self.curves, &self.jets, &self.motions, &mut placed, &mut rows);
         }
         assert_eq!(rows.written(), count, "every equation writes its rows");
         (residuals, jacobian)
@@ -1857,53 +1725,9 @@ struct Builder<'a> {
     jets: Vec<Jet>,
     /// The motions to the instances of the equations so far.
     motions: Vec<HeldMotion>,
-    /// The places on entities of the equations so far that points of their offsets are measured from.
-    feet: Vec<OffsetFoot<usize>>,
 }
 
 impl Builder<'_> {
-    /// Holds a point or a radius of an offset to the entities of the sketch it follows from.
-    fn offset(&mut self, condition: OffsetCondition) {
-        let equation = match condition {
-            OffsetCondition::End {
-                point,
-                end,
-                foot,
-                along,
-                across,
-            } => Equation::AtOffsetEnd {
-                point: self.column(point),
-                end: self.column(end),
-                foot: self.foot_of(&foot),
-                along,
-                across,
-            },
-            OffsetCondition::Beside { point, foot, across } => Equation::BesideCurve {
-                point: self.column(point),
-                foot: self.foot_of(&foot),
-                across,
-            },
-            OffsetCondition::At { point, of } => Equation::SamePlace {
-                a: self.column(point),
-                b: self.column(of),
-            },
-            OffsetCondition::Middle { arc } => Equation::ArcMiddle(self.arc(arc)),
-            OffsetCondition::Radius { circle, of, by } => Equation::OffsetRadius {
-                radius: self.radii[&circle],
-                of: self.radii[&of],
-                by,
-            },
-        };
-        self.push(None, equation);
-    }
-
-    /// The index of a place on an entity among the feet of the system.
-    fn foot_of(&mut self, foot: &OffsetFoot<SketchPointId>) -> usize {
-        let foot = foot.map(|p| self.column(p));
-        self.feet.push(foot);
-        self.feet.len() - 1
-    }
-
     fn push(&mut self, owner: Option<ConstraintId>, equation: Equation) {
         for _ in 0..equation.rows(self.dimension) {
             self.owners.push(owner);
@@ -2363,12 +2187,9 @@ impl Builder<'_> {
         let placed = &mut PlacedPaths::default();
         unscaled.evaluate(
             self.starts(),
-            Given {
-                curves: &self.curves,
-                jets: &self.jets,
-                motions: &self.motions,
-                feet: &self.feet,
-            },
+            &self.curves,
+            &self.jets,
+            &self.motions,
             placed,
             &mut rows,
         );

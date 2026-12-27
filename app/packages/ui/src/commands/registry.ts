@@ -36,9 +36,9 @@ import { OFFSET_PAGE, offsetDraft } from '../modes/sketch/dimensions';
 import {
   convertSplineOps,
   derivationOps,
+  derivationSources,
   deletionOps,
   handleOps,
-  offsetSources,
   raiseDegreeOps,
 } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
@@ -422,10 +422,10 @@ function derivation(kind: DerivationKindSpec, { state, uiState }: CommandContext
   return lookup ? derivationOps(state.selection, lookup, kind, uiState.construction, componentOf) : [];
 }
 
-/** What an offset takes among the open sketch's selection. */
-function offsetSelection({ state }: CommandContext): readonly number[] {
+/** The objects outside the sketch among the open sketch's selection that an offset takes. */
+function offsetSources({ state }: CommandContext): readonly number[] {
   const lookup = openLookup(state);
-  return lookup ? offsetSources(state.selection, lookup) : [];
+  return lookup ? derivationSources(state.selection, lookup, 'offset') : [];
 }
 
 const SKETCH_COMMANDS: readonly Command[] = [
@@ -625,11 +625,11 @@ const SKETCH_COMMANDS: readonly Command[] = [
     icon: 'offset',
     label: 'command.offsetEntities',
     tip: 'tip.offsetEntities',
-    enabled: (context) => inPlanarSketch(context) && offsetSelection(context).length > 0,
+    enabled: (context) => inPlanarSketch(context) && offsetSources(context).length > 0,
     run: (context) =>
       context.ui.setState({
         dimension: {
-          draft: offsetDraft(offsetSelection(context), context.uiState.construction),
+          draft: offsetDraft(offsetSources(context), context.uiState.construction),
           place: OFFSET_PAGE,
         },
       }),
