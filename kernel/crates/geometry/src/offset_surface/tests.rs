@@ -1,6 +1,6 @@
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use pm_numerics::{asin, sin_cos, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, asin, sin_cos, sqrt};
 
 use super::*;
 use crate::circle::Circle;
@@ -557,6 +557,35 @@ fn an_offset_short_of_the_centres_of_curvature_is_proven_regular() {
     // Outwards a cylinder has an offset by any distance, inwards by less than its radius.
     assert!(offset(extruded_circle(2.0), 30.0).is_regular_over(around));
     assert!(offset(extruded_circle(2.0), -1.9).is_regular_over(around));
+}
+
+#[test]
+fn one_look_at_a_piece_tells_whether_the_offset_is_regular_ends_at_its_middle_or_must_be_halved() {
+    let half_turn = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(PI, 1.0));
+    let [quarter, _] = ParameterAxis::U.halves(half_turn);
+    let at = |distance: f64, piece: Box2| offset(extruded_circle(2.0), distance).regularity_in(piece);
+    let open = |ends_at_middle: bool| Regularity::Open {
+        ends_at_middle,
+        halve: Some(ParameterAxis::U),
+    };
+    // The general case: clear of the axis by a half and proven over a small piece, not yet over a long one. The normal
+    // turns along the circle alone, however tall the piece is.
+    let small = Box2::new(Vec2::new(0.4, -1.0), Vec2::new(0.6, 1.0));
+    assert_eq!(at(-1.0, small), Regularity::Regular);
+    assert_eq!(at(-1.0, quarter), open(false));
+    // On the axis, beyond it, and nearer to it than the least size of a feature.
+    for distance in [-2.0, -3.0, -2.0 + 5.0 * LINEAR_RESOLUTION] {
+        assert_eq!(at(distance, small), open(true), "{distance}");
+    }
+    // The middle tells of itself alone: here it is clear, and an end of the piece is not. An ellipse of the half axes 4
+    // and 2 is bent by a radius of 1 at its vertex u = 0, by 2.2 at 0.5 and by 8 at π / 2.
+    let ellipse = Curve::Ellipse(Ellipse::new(frame(), 4.0, 2.0));
+    let side = Surface::Extrusion(Arc::new(ExtrusionSurface::new(ellipse, Vec3::Z)));
+    let inside = offset(side, -1.5);
+    let bent = |from: f64, to: f64| inside.regularity_in(Box2::new(Vec2::new(from, 0.0), Vec2::new(to, 1.0)));
+    assert_eq!(bent(0.0, 1.0), open(false));
+    assert_eq!(bent(0.0, 0.2), open(true));
+    assert_eq!(bent(0.8, 0.9), Regularity::Regular);
 }
 
 /// The side of a pipe of radius 31.75 bent about an axis 116.47 away, its circle leaning against the path by 0.128: on

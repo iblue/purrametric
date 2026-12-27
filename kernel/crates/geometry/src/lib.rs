@@ -268,7 +268,9 @@ pub use square_map::{
     square_corners,
 };
 pub use squared_distance::{SquaredDistance, SquaredPatchDistance};
-pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Surface};
+pub use surface::{
+    DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Regularity, Surface,
+};
 pub use surface_curve::{ContactBounds, SurfaceCurve, UnverifiedContact, UnverifiedInterval, Winding};
 pub use surface_graph::{GraphHeights, SurfaceGraph};
 pub use sweep_surface::{
