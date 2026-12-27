@@ -339,6 +339,8 @@ A strip 50 long and 3 wide that is held at a short side to a face turning by 10�
 | 0.01 | 300 | 25 × 23 | 0.0173 |
 | 0.005 | 300 | 25 × 23 | 0.0173 |
 
+  The squared change of the curvature compares fills over the same boundary, but it does not judge a fill whose profile is itself unevenly curved: one that carries the profile from end to end has more of it than one that flattens the profile on the way.
+
   The rule is one of the third order. Beside a side held to its curvature at most, a fill that turns towards that curvature within less than an interval still swings; no interval is narrowed for it.
 
 - **The largest grid.** A solve costs O(N b²) for N control points and half bandwidth b (section Costs). The largest grid allowed is any whose N b² is at most that of the square grid of 72 spans at the same degree. For a square domain this is the limit of today; a narrow domain may take far more spans along its length. The memory N b of such a grid is then at most that of the square one as well.
