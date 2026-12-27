@@ -194,6 +194,23 @@ pub(super) struct CapEnd {
 }
 
 impl CapEnd {
+    /// Per side, left and right, how far beyond the Vertex of the end the foot of a wall runs on inside the support up
+    /// to its cap point, as a length at the speed of the Edge at that Vertex. None where the cap point lies on an Edge
+    /// or at a Vertex.
+    ///
+    /// # Cost
+    /// A derivative per side.
+    pub(super) fn feet_beyond(&self) -> [Option<f64>; 2] {
+        [0, 1].map(|side| match &self.points[side].on {
+            CapPointOn::Continued(_, s, foot) => Some((s - foot.s_v).abs() * foot.curve.derivative(foot.s_v).length()),
+            CapPointOn::Joint(_)
+            | CapPointOn::Edge(..)
+            | CapPointOn::Vertex(_)
+            | CapPointOn::Interior
+            | CapPointOn::Over(_) => None,
+        })
+    }
+
     /// Whether the way runs over one smooth wall with both cap points on the edges at its foot: every joint is smooth,
     /// and no cap point lies at a vertex, on a continuation or beyond an exit. The division of such a wall into faces
     /// is no part of its shape: a contact curve that leaves its support over any edge of the foot ends on the wall as
@@ -3730,6 +3747,47 @@ mod tests {
             assert_eq!(cap.feet[on_top], [near, far]);
             assert_eq!(cap.feet[1 - on_top].len(), 1);
             assert_eq!(cap.is_one_smooth_wall(&world), smooth);
+        }
+    }
+
+    #[test]
+    fn the_foot_of_a_wall_runs_on_from_the_vertex_up_to_the_cap_point_on_the_support() {
+        // The end of the top edge along y = 0 at the inner corner of an L, whose wall goes from there to y = −5, away
+        // from the front by `lean` per length. Its foot on the top, carried on behind the vertex, comes to the contact
+        // of the ball at y = RADIUS. On the front the cap point lies on the concave edge.
+        for lean in [-1.0, 0.0, 1.0, 2.5] {
+            let mut world = World::new();
+            let outline = [
+                (0.0, 0.0),
+                (10.0, 0.0),
+                (10.0 + 5.0 * lean, -5.0),
+                (30.0, -5.0),
+                (30.0, 10.0),
+                (0.0, 10.0),
+            ];
+            let body = prism(&mut world, 1, &outline);
+            let corner = Vec3::new(10.0, 0.0, 30.0);
+            let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 30.0), corner);
+            let spec = BlendChainSpec {
+                edges: vec![edge],
+                section: Arc::new(BlendSection::circular(Law::Constant(RADIUS))),
+                skip_unblendable: false,
+                courses: SectionCourses::default(),
+            };
+            let along = Continuations::new();
+            let found = chains(&world, body, &[spec], (|_| false, crate::blend::NARROW_KINK)).expect("a chain");
+            let blend = blend_of_edge(&world, edge, &found[0], &along).expect("a ball fits");
+            let k = usize::from(world.edge(edge).end().is_some_and(|v| v.point().dist(corner) < NEAR));
+            let section = found[0].section_along(edge);
+            let cap = cap_points(&world, edge, k, (&blend, &section, true), &along).expect("the wall caps the round");
+            let feet = cap.feet_beyond();
+            let on_top = usize::from(cap.points[1].position.z > 30.0 - NEAR);
+            let way = feet[on_top].expect("the foot runs on on the top");
+            assert!(
+                (way - RADIUS * sqrt(1.0 + lean * lean)).abs() < NEAR,
+                "lean {lean}: {way}"
+            );
+            assert_eq!(feet[1 - on_top], None, "lean {lean}");
         }
     }
 
