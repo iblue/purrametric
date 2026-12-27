@@ -78,8 +78,8 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Containment3, FaceExtent, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, BranchGuess, Contact, CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, Hints,
-    IntersectionBranch, IntersectionError, Origin, PointKind, SearchRegion, SurfaceIntersection,
+    BranchEnds, BranchGuess, Contact, CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DistanceCheck,
+    Hints, IntersectionBranch, IntersectionError, Origin, PointKind, SearchRegion, SurfaceIntersection,
 };
 use pm_geometry::{
     Carrier, Curve, CurveContinuation, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval, unroll,
@@ -329,6 +329,25 @@ impl SewCut {
             .into_iter()
             .find(|&(at, _)| on_surface(at) && on_surface((at + t) / 2.0))
             .map(|(_, point)| point)
+    }
+
+    /// The point at the end of this cut from which the cut runs along `curve` (over the range `range`) up to its
+    /// parameter `t`, if any: over that whole stretch it stays within `tol` of the curve. Where the two leave their
+    /// common end along each other, they are told apart only beyond this stretch: a crossing found on it can lie
+    /// anywhere on it, and is one place with that end.
+    ///
+    /// # Cost
+    /// Per end one measurement of the largest distance over the stretch
+    /// ([`GeometricAlgorithmsCurve::max_distance_to_piece`]), which stops at the first point off the curve.
+    fn end_along(&self, t: f64, curve: &Curve, range: (f64, f64), tol: f64) -> Option<usize> {
+        let [start, end] = self.ends?;
+        [(start, self.t0, t), (end, t, self.t1)]
+            .into_iter()
+            .find(|&(_, from, to)| {
+                let farthest = self.curve.max_distance_to_piece(curve, from, to, range.0, range.1, tol);
+                matches!(farthest, DistanceCheck::Within(_))
+            })
+            .map(|(point, ..)| point)
     }
 }
 
@@ -4063,7 +4082,9 @@ fn hits_inside_a_third_piece(
 /// curve of its piece outwards ([`leaves_its_piece_at_an_end`]) crosses a contact curve of its piece on a support
 /// inside its range, away from its ends: there the cut crosses the rim of its piece, and [`split_cuts`] splits it
 /// once C3 has grouped the points and drops what lies outside the piece. Each crossing is a point of the table on the
-/// edge of the contact curve (of `curve_edges`), its tolerance the sum of those of the two curves.
+/// edge of the contact curve (of `curve_edges`), its tolerance the sum of those of the two curves. A crossing up to
+/// which the cut runs along the contact curve from one of its ends is that end ([`SewCut::end_along`]): the cut of two
+/// bands that touch one support can leave the place where their contact curves cross along one of them.
 ///
 /// Not covered: a cut that leaves the piece and enters it again between two ends inside it.
 ///
@@ -4073,7 +4094,7 @@ fn hits_inside_a_third_piece(
 /// # Cost
 /// Per cut with a face the places of its ends on the piece and, at an end on a contact curve, the direction across
 /// it; for a cut that leaves an end outwards one intersection of two curves per contact curve of its piece whose box
-/// meets the cut.
+/// meets the cut, and per crossing away from its ends [`SewCut::end_along`].
 fn contact_crossings_of_cuts(
     traced: &Traced,
     cuts: &[SewCut],
@@ -4123,7 +4144,10 @@ fn contact_crossings_of_cuts(
                 }
                 let at_end = ends
                     .iter()
-                    .any(|&e| points[e].position.coincides(p.position, points[e].tol + tol));
+                    .any(|&e| points[e].position.coincides(p.position, points[e].tol + tol))
+                    || cut
+                        .end_along(p.s, &contact.curve, (contact.t0, contact.t1), tol)
+                        .is_some();
                 if at_end {
                     continue;
                 }
@@ -7244,8 +7268,8 @@ mod tests {
     use pm_geometric_algorithms::prelude::*;
     use pm_geometric_algorithms::{Contact, CurveSurfacePoint};
     use pm_geometry::{
-        BlendSection, Circle, Circle2, Curve, CurveEval, Cylinder, EdgeChord, Frame, Frame2, Law, Line, Line2, PCurve,
-        PCurveEval, Plane, SupportSide, Surface, SurfaceCurve, SurfaceEval,
+        BlendSection, Circle, Circle2, Curve, CurveEval, Cylinder, EdgeChord, Frame, Frame2, Law, Line, Line2,
+        NurbsCurve, PCurve, PCurveEval, Plane, SupportSide, Surface, SurfaceCurve, SurfaceEval,
     };
     use pm_naming::Token;
     use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3};
@@ -7941,6 +7965,58 @@ mod tests {
         assert_eq!(cut.end_within_tolerance_from(0.0, &cylinder, uv), Some(7));
         assert_eq!(cut.end_within_tolerance_from(-0.5, &cylinder, uv), None);
         assert_eq!(closed.end_within_tolerance_from(-0.001, &cylinder, uv), None);
+    }
+
+    #[test]
+    fn a_cut_runs_along_a_curve_from_the_end_it_shares_with_it_up_to_where_they_part() {
+        // Cuts x = f(y) over y in [0, 1] beside the line x = 0, each a cubic in the plane z = 0 through the line at
+        // its start and at one place inside its range.
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
+        let range = (0.0, 1.0);
+        let plane = Surface::Plane(Plane::new(axes()));
+        let across = |controls: [f64; 4]| {
+            let points = (0..4).map(|k| Vec3::new(controls[k], k as f64 / 3.0, 0.0)).collect();
+            SewCut {
+                piece: 0,
+                other: SewOther::Piece(1),
+                curve: Curve::Nurbs(Arc::new(NurbsCurve::bezier(points).expect("a regular cubic"))),
+                on_piece: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y)),
+                on_other: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y)),
+                surfaces: [plane.clone(), plane.clone()],
+                t0: 0.0,
+                t1: 1.0,
+                ends: Some([3, 7]),
+                deviation: LINEAR_RESOLUTION,
+                edge: None,
+                own: None,
+            }
+        };
+        // x = y² (y − c) leaves the line along it and crosses it at y = c, three tolerances from its start: up to
+        // there, and up to y = 0.02, it lies at most 10⁻⁵ from the line.
+        let c = 3.0 * LINEAR_RESOLUTION;
+        let flat = across([0.0, 0.0, -c / 3.0, 1.0 - c]);
+        for t in [0.0, c, 0.02] {
+            assert_eq!(flat.end_along(t, &line, range, LINEAR_RESOLUTION), Some(3), "up to {t}");
+        }
+        assert_eq!(flat.end_along(0.5, &line, range, LINEAR_RESOLUTION), None);
+        // x = y (y − 0.5) crosses the line at y = 0.5 and lies far off it between.
+        let wide = across([0.0, -1.0 / 6.0, 0.0, 0.5]);
+        assert_eq!(wide.end_along(0.5, &line, range, LINEAR_RESOLUTION), None);
+        // x = y (y − 0.25) (y − 0.5) lies on the line at its start, halfway and at y = 0.5, but not between.
+        let winding = across([0.0, 1.0 / 24.0, -1.0 / 6.0, 0.375]);
+        assert_eq!(winding.end_along(0.5, &line, range, LINEAR_RESOLUTION), None);
+        // The same from the other end of a cut that runs the other way.
+        let back = SewCut {
+            curve: flat.curve.reversed(),
+            t0: -1.0,
+            t1: 0.0,
+            ..flat.clone()
+        };
+        assert_eq!(back.end_along(-c, &line, range, LINEAR_RESOLUTION), Some(7));
+        assert_eq!(back.end_along(-0.5, &line, range, LINEAR_RESOLUTION), None);
+        // A closed cut has no end.
+        let closed = SewCut { ends: None, ..flat };
+        assert_eq!(closed.end_along(c, &line, range, LINEAR_RESOLUTION), None);
     }
 
     /// Two pieces of a sheet beside each other on the plane z = 0, x in [0, 2] and [2, 4], joined by their cross
