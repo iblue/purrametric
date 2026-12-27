@@ -446,7 +446,7 @@ A consequence of the rule for the start: two connections whose points lie on a s
 
 The command toolbar has a tab "Surfaces" next to "Features". **Rule:** the tab on which the user last worked (`featureTab`) says what a new feature builds: on "Features" solids, on "Surfaces" sheets. This also applies while another tab is in front (Sketch, Evaluate), and after a sketch the command toolbar returns to this tab.
 
-The tab lists the commands of the features that work with sheets, plus Sketch and Plane, on which they build. Both tabs of features list the commands in groups, separated by a line: sketches (Sketch, 3D Sketch, Surface Sketch), reference geometry (Plane, Point, Helix), shapes (Extrude, Revolve, Sweep, Loft, Hole), boundaries (Planar Surface, meowNURBS), edges (Fillet, Chamfer), modify (Shell, Offset, Extend, Freeform, Rebuild Face, Trim, Knit, Thicken), copies (Mirror, Linear Pattern, Circular Pattern, Transform) and combine (Boolean, Cut With Surface, Delete Face, Delete Body, Split Line). A tab shows the groups that have a feature on it; each feature module names its group, and the groups have one order for both tabs. Which these are, each feature module says itself (`FeatureModule.tabs`: the tabs that carry its commands; a feature that works only with sheets is only on "Surfaces"); it is checked against the kernel:
+The tab lists the commands of the features that work with sheets, plus Sketch and Plane, on which they build. Both tabs of features list the commands in groups, separated by a line: sketches (Sketch, 3D Sketch, Surface Sketch), reference geometry (Plane, Point, Helix), shapes (Extrude, Revolve, Sweep, Loft, Hole), boundaries (Planar Surface, meowNURBS), edges (Fillet, Chamfer), modify (Shell, Offset, Extend, Freeform, Rebuild Face, Trim, Knit, Unknit, Thicken), copies (Mirror, Linear Pattern, Circular Pattern, Transform) and combine (Boolean, Cut With Surface, Delete Face, Delete Body, Split Line). A tab shows the groups that have a feature on it; each feature module names its group, and the groups have one order for both tabs. Which these are, each feature module says itself (`FeatureModule.tabs`: the tabs that carry its commands; a feature that works only with sheets is only on "Surfaces"); it is checked against the kernel:
 
 | Feature | On the tab | With sheets | New on the tab "Surfaces" |
 |---|---|---|---|
@@ -460,6 +460,7 @@ The tab lists the commands of the features that work with sheets, plus Sketch an
 | Freeform, Rebuild Face | only there | rebuild faces of sheets and solids as B-spline nets and move their control points, the edges held to the faces beside them ([freeform.md](freeform.md)) | |
 | Planar Surface | only there | builds a planar face from closed curves in a plane | |
 | Knit | only there | sews sheets together at common boundary edges; closed, a solid results | |
+| Unknit | only there | takes faces of solids and sheets off as sheets, or copies them; takes a body apart into its faces | |
 | Offset Surface | only there | builds a sheet at a distance from faces | |
 | Thicken | only there | makes a solid of the thickness from a sheet | |
 | Delete Face, Delete Body | yes | remove faces and bodies of solids and sheets | as on "Features" |
@@ -933,6 +934,33 @@ A correction to the arrangement came along in building: in stamping, each partic
 **Intended:** whoever requests a solid and cannot get one receives an error with the open edges instead of a sheet.
 
 **Not planned in this step:** the merging of faces on the same surface (`merge_faces_along` exists; the faces keep their names here), several closed shells inside each other (cavity).
+
+### Unknit
+
+A feature of its own, only on the tab "Surfaces", the inverse of Knit: faces come off their bodies as sheets, or a body comes apart into its faces.
+
+**Rule:** Unknit takes apart along edges and changes no geometry. The edge between two faces that come apart becomes two boundary edges on the same curve, one per face, and so do its vertices; every face keeps its name. Knit therefore finds the edges on each other and joins them again: the knit of all sheets of an Unknit is the body it came from, with its faces, edges, vertices and volume.
+
+| Chosen | The sheets that come off | What is left of the body |
+|---|---|---|
+| faces of a solid or a sheet, neighbours together (the default) | one per connected piece of the chosen faces | a sheet with its name; in several pieces, a sheet per piece under that name |
+| the same, neighbours apart | one per face | the same |
+| all faces of a body, neighbours together | the skin of the body as one sheet; of a solid a closed one | nothing, the body is gone |
+| a body | one per face, all under the name of the body, so that a reference to it names every piece (a later Knit of "the body" takes all of them) | nothing, it is the pieces |
+| a face of a chosen body as well | as for the body alone | nothing |
+| a sheet from which nothing comes off (a single face; all faces of a sheet, together) | none, it stays as it is; where nothing at all comes off, error `Parameter.NothingToUnknit` with what was chosen | the sheet, untouched |
+
+**Keep the original** makes copies instead: the bodies stay as they are, and the sheets are the skin of the chosen faces at distance 0 (see Offset Surface), named after the feature and the faces they copy, taken apart as in the table. A copy of a single face of a sheet is no error, since something new results.
+
+**What Knit cannot join again.** Unknit takes every body apart; the way back is Knit's, with its limits. A body with two vertices at one place (a bore that touches a wall from inside, two cuts that touch in a point: the body is pinched there) is refused by Knit with the error for vertices below the minimum size, since it tells vertices apart by their place. Two faces that come close to each other over a distance without a common edge or corner, e.g. a face and the inside of a very thin wall, can end in a failed intersection. Edges that run within the tolerance of each other near a corner can be split there into pieces below the minimum size. In the round trip over all part tests (`pm-testing unknit`, [development.md](development.md)) these are 12, 6 and 3 of 1478 bodies.
+
+**Two faces on one surface.** Knit makes one face of two that lie side by side on one surface (see above). A body can hold such faces side by side (Split Line made them); taken apart and knit again, they are one face afterwards.
+
+**Tangent edges.** An edge along which faces join tangentially may carry that as a mark (`EdgeRef::is_smooth`). A boundary edge does not, and Knit sets none: after Unknit and Knit the faces join as they did, but only by measurement (`joins_smoothly_along`).
+
+**In the kernel:** `OperationsWorld::unknit(faces, together, name)` detaches the lanes along which the faces part (`World::detach_lane`), moves the faces into a new sheet per body, divides it into its connected pieces, and treats what is left as Delete Face does (`remaining_sheets`: a sheet per piece, a vertex per fan). The feature `UnknitFeature` (token `Unknit`) holds the references of the faces and of the bodies and the two options; with "Keep the original" it copies through the same function as Offset Surface (`sheets_beside`). In the protocol `FeatureSpec::Unknit { faces, bodies, together, keep }`.
+
+**The page** has a field for the faces with the check box "Keep neighbouring faces together", a field for the bodies (each picked by a face) and the check box "Keep the original". It starts with the selection: selected faces are taken off, a body selected as such comes apart. The search finds the command by its names in other software as well ([ui/command-toolbar.md](ui/command-toolbar.md)).
 
 ### Offset Surface and Thicken
 

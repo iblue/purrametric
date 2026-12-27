@@ -60,6 +60,7 @@ import { SWEEP_FEATURE } from './sweep-feature';
 import { TRANSFORM_FEATURE } from './transform-feature';
 import { TRANSFORM_SKETCH_FEATURE } from './transform-sketch-feature';
 import { TRIM_SURFACE_FEATURE } from './trim-surface-feature';
+import { UNKNIT_FEATURE } from './unknit-feature';
 
 /**
  * The module of every kind: a kind missing here is a type error, so no feature drops out of the command toolbar and the
@@ -96,6 +97,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   freeform: FREEFORM_FEATURE,
   trimSurface: TRIM_SURFACE_FEATURE,
   knit: KNIT_FEATURE,
+  unknit: UNKNIT_FEATURE,
   thicken: THICKEN_FEATURE,
   mirror: MIRROR_FEATURE,
   linearPattern: LINEAR_PATTERN_FEATURE,
@@ -193,6 +195,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.freeform, spec);
     case 'knit':
       return apply(FEATURES.knit, spec);
+    case 'unknit':
+      return apply(FEATURES.unknit, spec);
     case 'thicken':
       return apply(FEATURES.thicken, spec);
     case 'transform':

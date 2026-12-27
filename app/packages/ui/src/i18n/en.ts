@@ -314,6 +314,9 @@ export const en = {
   'tip.circularPattern': 'Copy bodies about an axis, each copy a body of its own.',
   'search.construction': 'Construction geometry',
   'search.transform': 'Transform (Move and Copy)',
+  // What a command is called in other software, by the id of the command: the search finds it by these names as well.
+  'find.unknit':
+    'Unstitch, Unsew, Unjoin, Explode, Disassemble, Separate faces, Extract face, Extract surface, Detach face, Copy face, Copy surface',
   'tip.transform': 'Move, turn or copy bodies; a copy is a body of its own.',
   'tip.deleteFace':
     'Remove faces from their bodies. What remains of a body is a surface, or the faces around close the hole.',
@@ -324,6 +327,8 @@ export const en = {
   'tip.offsetSurface': 'Copy faces at a distance along their normals as a new surface body.',
   'tip.knit':
     'Join surface bodies along the boundary edges they share into one surface body, or into a solid where they close.',
+  'tip.unknit':
+    'Take faces off their bodies as surface bodies of their own, or copy them; take a body apart into its faces.',
   'tip.thicken': 'Make a solid of a surface body by giving it a thickness in front, behind or on both sides.',
   'tip.hollow': 'Turn a solid into walls of a thickness, open at the faces picked or closed around a cavity.',
   'tip.moveFace':
@@ -1160,6 +1165,13 @@ export const en = {
   'knit.result.sheet': 'Surface body',
   'knit.gapControl': 'Gap control',
   'knit.tolerance': 'Knitting tolerance',
+  'unknit.section': 'Unknit',
+  'unknit.faces': 'Faces to take off',
+  'unknit.facesHint': 'Pick faces. What is left of their body stays as a surface body.',
+  'unknit.together': 'Keep neighbouring faces together',
+  'unknit.bodies': 'Bodies to take apart',
+  'unknit.bodiesHint': 'Pick a face of each body. Every face of it becomes a surface body.',
+  'unknit.keep': 'Keep the original',
   'thicken.section': 'Thicken',
   'thicken.bodies': 'Surfaces to thicken',
   'thicken.bodiesHint': 'Pick a face of each surface body. It becomes a solid under its name.',
@@ -1817,6 +1829,7 @@ export const en = {
   'token.DeleteFace': 'Delete face',
   'token.PipeCut': 'Pipe Cut',
   'token.Knit': 'Knit',
+  'token.Unknit': 'Unknit',
   'token.MergeFaces': 'Merge faces',
   'token.Import': 'Import',
   'token.Point': 'Point',
@@ -2096,6 +2109,8 @@ export const en = {
   'error.Parameter.TooFewBodies': 'Too few bodies ({n0}).',
   'error.Parameter.BodyInBothRoles': '{o0} is both target and tool.',
   'error.Parameter.NotSheet': '{o0} is a solid; this feature works on surface bodies only.',
+  'error.Parameter.NothingToUnknit':
+    '{objects}: already a surface body of its own, so nothing comes off. Pick a face beside others, or keep the original to copy it.',
   'error.Parameter.NothingTrimmed': 'The tool does not cut {o0}: it would stay whole or go whole.',
   'error.Parameter.NothingMerged': 'No body touches another; nothing was united.',
   'error.Parameter.EdgeInTwoSets': '{o0} is in two sets with different measures.',

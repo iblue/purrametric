@@ -441,6 +441,9 @@ pub enum ParameterError {
     },
     /// Trim surface: no tool cuts these sheets, which would stay whole or go as a whole. The sheets, sorted.
     NothingTrimmed(Vec<Name>),
+    /// Unknit: every Face and Body chosen is a sheet of its own already, a sheet of a single Face or all Faces of a sheet
+    /// that are to stay together. The Faces and the Bodies, in the order chosen.
+    NothingToUnknit(Vec<Name>),
     /// Extrude with `Add`, or a pattern or a mirror whose copies of bodies are added: a tool touches no body of the
     /// scope, or only in an edge or a point, and would stay a body of its own. The regions of the profiles, or the
     /// copies, whose tools stay separate, sorted.
@@ -953,6 +956,8 @@ pub enum OperationKind {
     Freeform,
     /// Knitting sheets.
     Knit,
+    /// Taking Faces off their Bodies as sheets.
+    Unknit,
     /// The skin of faces: their offset by a distance.
     OffsetFaces,
     /// The offset of a solid, each face carried by its own image: offset by a distance (Hollow, Move Face) or carried

@@ -253,10 +253,12 @@ pub enum Token {
     Conic = 113,
     /// Pattern of a sketch along a curve.
     CurvePattern = 114,
+    /// Feature: Faces taken off their Bodies as sheets of their own, or copies of them.
+    Unknit = 115,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::CurvePattern as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Unknit as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -375,6 +377,7 @@ impl Token {
         Token::TransformSketch,
         Token::Conic,
         Token::CurvePattern,
+        Token::Unknit,
     ];
 
     /// The stored value.
@@ -514,6 +517,7 @@ impl Token {
             Token::TransformSketch => "TransformSketch",
             Token::Conic => "Conic",
             Token::CurvePattern => "CurvePattern",
+            Token::Unknit => "Unknit",
         }
     }
 }
@@ -589,7 +593,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 114] = [
+    const STORED: [(Token, u16); 115] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -704,6 +708,7 @@ mod tests {
         (Token::TransformSketch, 112),
         (Token::Conic, 113),
         (Token::CurvePattern, 114),
+        (Token::Unknit, 115),
     ];
 
     #[test]

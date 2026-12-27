@@ -327,6 +327,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.circularPattern': 'Körper um eine Achse kopieren, jede Kopie ein eigener Körper.',
   'search.construction': 'Konstruktionsgeometrie',
   'search.transform': 'Transformation (Verschieben und Kopieren)',
+  // What a command is called in other software, by the id of the command: the search finds it by these names as well.
+  'find.unknit':
+    'Trennen, Zerlegen, Auflösen, Vernähung aufheben, Flächen lösen, Fläche extrahieren, Fläche ableiten, Fläche ablösen, Fläche kopieren, ' +
+    'Unstitch, Unsew, Explode, Disassemble, Extract face, Extract surface, Detach, Copy surface',
   'tip.transform': 'Körper verschieben, drehen oder kopieren; eine Kopie ist ein eigener Körper.',
   'tip.deleteFace':
     'Flächen aus ihren Körpern entfernen. Was von einem Körper bleibt, ist eine Fläche, oder die Flächen ringsum schließen das Loch.',
@@ -338,6 +342,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.offsetSurface': 'Flächen in einem Abstand entlang ihrer Normalen als neuen Flächenkörper kopieren.',
   'tip.knit':
     'Flächenkörper entlang ihrer gemeinsamen Randkanten zu einem Flächenkörper zusammenfügen, oder zu einem Volumenkörper, wenn sie sich schließen.',
+  'tip.unknit':
+    'Flächen als eigene Flächenkörper aus ihren Körpern lösen oder kopieren; einen Körper in seine Flächen zerlegen.',
   'tip.thicken': 'Aus einem Flächenkörper einen Volumenkörper machen: eine Dicke vorn, hinten oder auf beiden Seiten.',
   'tip.hollow':
     'Aus einem Volumenkörper Wände einer Dicke machen, offen an den gewählten Flächen oder geschlossen um einen Hohlraum.',
@@ -1182,6 +1188,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'knit.result.sheet': 'Flächenkörper',
   'knit.gapControl': 'Spaltkontrolle',
   'knit.tolerance': 'Zusammenfügetoleranz',
+  'unknit.section': 'Auftrennen',
+  'unknit.faces': 'Zu lösende Flächen',
+  'unknit.facesHint': 'Flächen wählen. Der Rest ihres Körpers bleibt als Flächenkörper.',
+  'unknit.together': 'Benachbarte Flächen zusammenlassen',
+  'unknit.bodies': 'Zu zerlegende Körper',
+  'unknit.bodiesHint': 'Eine Fläche jedes Körpers wählen. Jede seiner Flächen wird ein Flächenkörper.',
+  'unknit.keep': 'Original behalten',
   'thicken.section': 'Aufdicken',
   'thicken.bodies': 'Aufzudickende Flächen',
   'thicken.bodiesHint': 'Eine Fläche jedes Flächenkörpers wählen. Er wird ein Volumenkörper unter seinem Namen.',
@@ -1880,6 +1893,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.DeleteFace': 'Fläche löschen',
   'token.PipeCut': 'Rohrschnitt',
   'token.Knit': 'Zusammenfügen',
+  'token.Unknit': 'Auftrennen',
   'token.MergeFaces': 'Flächen vereinigen',
   'token.Import': 'Import',
   'token.Point': 'Punkt',
@@ -2172,6 +2186,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.NotDraftable':
     '{o0} lässt sich nicht neigen: Nur Ebenen und Zylinder, Kegel und entlang der Entformungsrichtung extrudierte Flächen lassen sich neigen.',
   'error.Parameter.NotSheet': '{o0} ist ein Volumenkörper; dieses Feature arbeitet nur mit Flächenkörpern.',
+  'error.Parameter.NothingToUnknit':
+    '{objects}: schon ein eigener Flächenkörper, es löst sich also nichts. Eine Fläche neben anderen wählen oder das Original behalten, um sie zu kopieren.',
   'error.Parameter.NothingTrimmed': 'Das Werkzeug schneidet {o0} nicht: Es bliebe ganz oder ginge ganz verloren.',
   'error.Parameter.NoContact': 'Der Körper von {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',
   'error.Parameter.RibOpen':

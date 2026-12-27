@@ -1,11 +1,11 @@
 // The search of commands: which commands match, and in which order.
 import { describe, expect, it } from 'vitest';
 
-import { type SearchEntry, searchCommands } from './search';
+import { foundAs, type SearchEntry, searchCommands } from './search';
 
 /** A command as the search sees it; enabled unless it says it is not. */
-function entry(id: string, name: string, tip = '', enabled = true): SearchEntry {
-  return { id, name, tip, enabled };
+function entry(id: string, name: string, tip = '', enabled = true, alsoCalled = ''): SearchEntry {
+  return { id, name, alsoCalled, tip, enabled };
 }
 
 /** The ids of the matches of a query among entries. */
@@ -79,5 +79,36 @@ describe('searchCommands', () => {
     expect(found('prü', entries)).toEqual(['measure']);
     expect(found('MASSE', entries)).toEqual([]);
     expect(found('maße', entries)).toEqual(['measure']);
+  });
+
+  it('finds a command by the start of a word of a further name: after its own name, before a tooltip', () => {
+    const entries = [
+      entry('tip', 'Alpha', 'Explode a body.'),
+      entry('further', 'Unknit', '', true, 'Unstitch, Explode, Extract face'),
+      entry('named', 'Explode view'),
+    ];
+    expect(found('explode', entries)).toEqual(['named', 'further', 'tip']);
+    expect(found('extract face', entries)).toEqual(['further']);
+    // The middle of a word of a further name is no match, and neither is the comma between two names.
+    expect(found('stitch', entries)).toEqual([]);
+    expect(found(',', entries)).toEqual([]);
+  });
+});
+
+describe('foundAs', () => {
+  const unknit = entry('unknit', 'Unknit', 'Take faces off.', true, 'Unstitch, Extract surface, Extract face');
+
+  it('is the further name that holds most of the words the own name does not', () => {
+    expect(foundAs('unst', unknit)).toBe('Unstitch');
+    expect(foundAs('extract', unknit)).toBe('Extract surface');
+    expect(foundAs('EXTRACT face', unknit)).toBe('Extract face');
+    expect(foundAs('unknit face', unknit)).toBe('Extract face');
+  });
+
+  it('is none where the own name holds every word, only the tooltip does, or there is no further name', () => {
+    expect(foundAs('unknit', unknit)).toBeNull();
+    expect(foundAs('take', unknit)).toBeNull();
+    expect(foundAs('explode', entry('a', 'Alpha'))).toBeNull();
+    expect(foundAs('', unknit)).toBeNull();
   });
 });

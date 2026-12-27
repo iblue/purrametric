@@ -24,12 +24,11 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, World};
 
+use crate::TestRunner;
 use crate::library::panic_text;
-use crate::parallel::in_parallel;
 use crate::runner::MASS_TARGET;
 use crate::step_round_trip::surface_kinds;
 use crate::test::PartTest;
-use crate::{TestRunner, unmatched_filters};
 
 /// The deviation of the files: 1/2500 of the diagonal of the box of the solid, the accuracy of the preset Standard of
 /// the dialog of the export, which is that of the earlier application.
@@ -253,11 +252,10 @@ fn written(
 /// # Cost
 /// Two regenerations of the part (the second the rebuild), per solid two files and a measurement.
 pub fn stl_export(runner: &TestRunner, test: &PartTest, out: Option<&Path>) -> TestStl {
-    let mut part = match catch_unwind(AssertUnwindSafe(|| runner.regenerated(test))) {
-        Ok(Ok(part)) if part.first_uncomputed().is_none() => part,
-        Ok(Ok(_)) => return TestStl::NotBuilt,
-        Ok(Err(reason)) => return TestStl::Failed(reason, BTreeMap::new()),
-        Err(panic) => return TestStl::Failed(format!("not built: {}", panic_text(&*panic)), BTreeMap::new()),
+    let mut part = match runner.built(test) {
+        Ok(Some(part)) => part,
+        Ok(None) => return TestStl::NotBuilt,
+        Err(reason) => return TestStl::Failed(reason, BTreeMap::new()),
     };
     let (solids, sheets): (Vec<BodyId>, Vec<BodyId>) = {
         let state = part.current();
@@ -288,15 +286,7 @@ pub fn stl_exports(
     filters: &[String],
     out: Option<&Path>,
 ) -> Result<Vec<(String, TestStl)>, String> {
-    let tests = PartTest::discover(runner.parts()).map_err(|e| format!("the tests cannot be read: {e:?}"))?;
-    let unmatched = unmatched_filters(filters, tests.iter().map(|t| t.name.as_str()));
-    if !unmatched.is_empty() {
-        return Err(format!("no test matches {unmatched:?}"));
-    }
-    let matching: Vec<&PartTest> = tests.iter().filter(|t| t.matches(filters)).collect();
-    Ok(in_parallel(&matching, runner.jobs(), |test| {
-        (test.name.clone(), stl_export(runner, test, out))
-    }))
+    runner.over_part_tests(filters, |test| stl_export(runner, test, out))
 }
 
 /// The text of a run: a summary (tests, solids written, solids that are closed, solids that agree, triangles, the

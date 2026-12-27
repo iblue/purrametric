@@ -11,7 +11,7 @@ use crate::tests::{faces_only, name, rectangle, sheet, slot};
 
 /// A box of 4 by 2 by 3 from the origin; its faces named `Start`, `End` and `Side(line)` after the four lines of its
 /// rectangle.
-fn block(world: &mut World) -> BodyId {
+pub(crate) fn block(world: &mut World) -> BodyId {
     let profile = sheet(world, &[rectangle(4.0, 2.0)]);
     let solid = world
         .extrude(profile, Vec3::new(0.0, 0.0, 3.0), name(Token::Body, 2), faces_only)
@@ -21,7 +21,7 @@ fn block(world: &mut World) -> BodyId {
 }
 
 /// The faces of `body` whose name has the role `role`.
-fn faces_with_role(world: &World, body: BodyId, role: Token) -> Vec<FaceId> {
+pub(crate) fn faces_with_role(world: &World, body: BodyId, role: Token) -> Vec<FaceId> {
     let faces = world.body(body).faces();
     faces
         .filter(|f| matches!(f.name().body(), pm_naming::NameBody::Created { role: r, .. } if *r == role))
@@ -30,14 +30,14 @@ fn faces_with_role(world: &World, body: BodyId, role: Token) -> Vec<FaceId> {
 }
 
 /// The faces, edges, vertices and boundary edges (those with one lane) of `body`.
-fn counts(world: &World, body: BodyId) -> (usize, usize, usize, usize) {
+pub(crate) fn counts(world: &World, body: BodyId) -> (usize, usize, usize, usize) {
     let b = world.body(body);
     let boundary = b.edges().filter(|e| e.data().lane_count() == 1).count();
     (b.faces().count(), b.edges().count(), b.vertices().count(), boundary)
 }
 
 /// Asserts that the world is valid and `body` an open sheet of one shell.
-fn assert_open_sheet(world: &World, body: BodyId) {
+pub(crate) fn assert_open_sheet(world: &World, body: BodyId) {
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     let b = world.body(body);
     assert_eq!((b.kind(), b.data().shells().len()), (BodyKind::Sheet, 1));

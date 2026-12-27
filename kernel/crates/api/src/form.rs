@@ -32,7 +32,7 @@ use pm_features::{
     ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     TransformPlacement as KernelTransformPlacement, TransformSketchFeature, Transition as KernelTransition,
-    TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
+    TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UnknitFeature, UpTo as KernelUpTo,
     UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary,
 };
 use pm_geometric_algorithms::{NetSpace, Rebuild as KernelRebuild, RebuildMethod as KernelRebuildMethod};
@@ -639,6 +639,12 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
                 KernelKnitResult::Solid => KnitResult::Solid,
             },
             tolerance: f.tolerance(),
+        },
+        Feature::Unknit(f) => FeatureSpec::Unknit {
+            faces: f.faces().iter().map(|r| to.reference(r)).collect(),
+            bodies: f.bodies().iter().map(|r| to.reference(r)).collect(),
+            together: f.together(),
+            keep: f.keep(),
         },
         Feature::Thicken(f) => FeatureSpec::Thicken {
             bodies: f.sheets().iter().map(|r| to.reference(r)).collect(),
@@ -1584,6 +1590,23 @@ pub(crate) fn references<O: ReadObjects>(
         return Err(Refusal::BadRequest(empty.to_string()));
     }
     ids.iter().map(|id| read.reference(id)).collect()
+}
+
+/// The references the names `faces` and `bodies` stand for, of a feature that takes either: at least one in both.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] with `empty` where both are empty; those of `read`.
+fn faces_or_bodies<O: ReadObjects>(
+    faces: &[O::Reference],
+    bodies: &[O::Reference],
+    empty: &str,
+    read: &mut O,
+) -> Result<(Vec<Reference>, Vec<Reference>), Refusal> {
+    if faces.is_empty() && bodies.is_empty() {
+        return Err(Refusal::BadRequest(empty.to_string()));
+    }
+    let mut each = |ids: &[O::Reference]| ids.iter().map(|id| read.reference(id)).collect::<Result<_, _>>();
+    Ok((each(faces)?, each(bodies)?))
 }
 
 /// The form of the index of a set of a fillet or a chamfer.
@@ -2624,25 +2647,26 @@ pub(crate) fn feature_of<O: ReadObjects>(
             };
             Ok(Feature::Thicken(ThickenFeature::new(name, sheets, *thickness, side)))
         }
+        FeatureSpec::Unknit {
+            faces,
+            bodies,
+            together,
+            keep,
+        } => {
+            let rule = "an unknit feature takes at least one face off or one body apart";
+            let (faces, bodies) = faces_or_bodies(faces, bodies, rule, read)?;
+            Ok(Feature::Unknit(UnknitFeature::new(
+                name, faces, bodies, *together, *keep,
+            )))
+        }
         FeatureSpec::Hollow {
             faces,
             bodies,
             thickness,
             side,
         } => {
-            if faces.is_empty() && bodies.is_empty() {
-                return Err(Refusal::BadRequest(
-                    "a hollow feature opens at least one face or hollows at least one solid".to_string(),
-                ));
-            }
-            let faces = faces
-                .iter()
-                .map(|id| read.reference(id))
-                .collect::<Result<Vec<Reference>, Refusal>>()?;
-            let bodies = bodies
-                .iter()
-                .map(|id| read.reference(id))
-                .collect::<Result<Vec<Reference>, Refusal>>()?;
+            let rule = "a hollow feature opens at least one face or hollows at least one solid";
+            let (faces, bodies) = faces_or_bodies(faces, bodies, rule, read)?;
             let side = match side {
                 HollowSide::Inside => KernelHollowSide::Inside,
                 HollowSide::Outside => KernelHollowSide::Outside,

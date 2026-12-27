@@ -176,6 +176,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::MeowNurbs { .. } => Token::MeowNurbs,
         FeatureSpec::Freeform { .. } => Token::Freeform,
         FeatureSpec::Knit { .. } => Token::Knit,
+        FeatureSpec::Unknit { .. } => Token::Unknit,
         FeatureSpec::Thicken { .. } => Token::Thicken,
         FeatureSpec::Transform { .. } => Token::Transform,
         FeatureSpec::Hollow { .. } => Token::Hollow,
@@ -743,7 +744,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             }
         }
         Some(FeatureSpec::Knit { bodies, .. }) | Some(FeatureSpec::Thicken { bodies, .. }) => found.extend(bodies),
-        Some(FeatureSpec::Hollow { faces, bodies, .. }) => {
+        Some(FeatureSpec::Hollow { faces, bodies, .. }) | Some(FeatureSpec::Unknit { faces, bodies, .. }) => {
             found.extend(faces);
             found.extend(bodies);
         }

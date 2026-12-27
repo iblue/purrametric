@@ -699,6 +699,9 @@ impl Coded for ParameterError {
             ParameterError::NothingTrimmed(sheets) => {
                 data.segment("NothingTrimmed").objects(sheets);
             }
+            ParameterError::NothingToUnknit(objects) => {
+                data.segment("NothingToUnknit").objects(objects);
+            }
             ParameterError::NoContact(regions) => {
                 data.segment("NoContact").objects(regions);
             }

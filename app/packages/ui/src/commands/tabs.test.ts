@@ -4,12 +4,13 @@ import { describe, expect, it } from 'vitest';
 
 import { FEATURE_GROUP_ORDER, FEATURE_GROUP_PANELS, type FeatureGroup } from '../features/feature-module';
 import { featurePanels, FEATURES } from '../features/registry';
-import { DICTIONARIES } from '../i18n/i18n';
+import { DICTIONARIES, LOCALES, translate } from '../i18n/i18n';
 import { SUBD_COMMANDS, SUBD_TAB_PANELS } from '../modes/subd/commands';
 import { SUBD_TOOLS, TOOL_PANELS } from '../modes/subd/tool-registry';
 import type { CommandTab } from '../ui-store';
 import { MAX_PROMOTED } from './panel';
 import { COMMAND_TAB_PANELS, commandById, commandsOnTab, tabCommands } from './registry';
+import { FURTHER_NAMES_PREFIX, furtherNamesKey } from './search';
 
 const TABS = [
   'features',
@@ -206,5 +207,33 @@ describe('the panels of the tabs of the command toolbar', () => {
       ['zebra', 'draftAnalysis', 'curvature', 'comb', 'continuity'],
     ]);
     expect(COMMAND_TAB_PANELS.evaluate.map((entry) => entry.sections)).toContainEqual([['appearance', 'xray']]);
+  });
+});
+
+describe('the further names of the commands', () => {
+  const keys = Object.keys(DICTIONARIES.en).filter((key) => key.startsWith(FURTHER_NAMES_PREFIX));
+
+  it('belong to commands the search lists', () => {
+    const listed = new Set(tabCommands(TABS, 'features').map(({ id }) => id));
+    for (const key of keys) {
+      const id = key.slice(FURTHER_NAMES_PREFIX.length);
+      expect([id, listed.has(id)]).toEqual([id, true]);
+      expect(furtherNamesKey(id)).toBe(key);
+    }
+    expect(furtherNamesKey('noSuchCommand')).toBeNull();
+  });
+
+  it('are names, each once, and none is the name of the command itself', () => {
+    for (const locale of LOCALES) {
+      for (const key of keys) {
+        const id = key.slice(FURTHER_NAMES_PREFIX.length);
+        const command = commandById(id);
+        const names = (DICTIONARIES[locale] as Readonly<Record<string, string>>)[key]?.split(',') ?? [];
+        const trimmed = names.map((name) => name.trim().toLowerCase());
+        const own = translate(locale, command.searchLabel ?? command.label).toLowerCase();
+        expect([locale, id, trimmed.filter((name) => name === '' || name === own)]).toEqual([locale, id, []]);
+        expect([locale, id, new Set(trimmed).size]).toEqual([locale, id, trimmed.length]);
+      }
+    }
   });
 });
