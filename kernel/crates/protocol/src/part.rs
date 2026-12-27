@@ -814,8 +814,9 @@ pub enum ReplyBody {
         /// be placed.
         instances: Vec<InstanceMarkerView>,
         /// The pieces the sheets of a changed or inserted mutual trim cut each other into, those of a sheet one after
-        /// the other, also if the feature fails because of what is picked; empty for other changes and other features,
-        /// and where the state before the feature is not computed or its sheets cannot be cut.
+        /// the other, or the regions the sheets of a changed or inserted enclose enclose, also if the feature fails
+        /// because of what is picked; empty for other changes and other features, and where the state before the
+        /// feature is not computed or its sheets cannot be cut.
         pieces: Vec<TrimPieceView>,
         /// The numbers of the seed features of a changed or inserted pattern of features, in the order of the part and
         /// of their numbers, for the user to pick those to vary; empty for other changes, other features and other

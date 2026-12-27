@@ -1,0 +1,26 @@
+# Checked by hand: the block of 40 · 40 · 2 stays as it was, volume 3200, area 2 · 1600 + 4 · 80. Between its top at
+# z = 2, the deck at z = 8 and the walls lie two regions divided at x = 1; the one of 7 · 10 · 6 is dropped, and the one
+# of 5 · 10 · 6 becomes a solid with the area 2 · (50 + 30 + 60).
+description = "Four walls that stand in a block, a deck over them and a wall between: the top of the block closes two regions, of which one is dropped by a click on its tag."
+
+[[bodies]]
+name = "Extrude 7 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 3200.0
+area = 3520.0
+centroid = [0.0, -20.0, 1.0]
+
+[[bodies]]
+name = "Enclose 1 · Body() ‹Enclose 1: Twin, Bounded(Extrude 2 · Side(Sketch 2 / Line 1) Left, Extrude 3 · Side(Sketch 3 / Line 1) Left, Extrude 4 · Side(Sketch 4 / Line 1) Right, Extrude 5 · Side(Sketch 5 / Line 1) Left, Extrude 6 · Side(Sketch 6 / Line 1) Right, Extrude 7 · End(Sketch 7 · Region() ‹Sketch 7: Twin, Bounded(Sketch 7 / Line 1 Left, Sketch 7 / Line 2 Left, Sketch 7 / Line 3 Left, Sketch 7 / Line 4 Left)›) Left)›"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 300.0
+area = 280.0
+centroid = [3.5, -15.0, 5.0]

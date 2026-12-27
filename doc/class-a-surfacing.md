@@ -129,3 +129,4 @@ See the end of the work on the branch; this section is written with it. What cut
 |---|---|
 | Cut along a line of constant u or v, exactly on the Surface | built as a second way of Split Line ([surface-features.md](surface-features.md#split-line-along-a-line-of-the-surface)) |
 | Mutual trim of several sheets, optionally with a solid that cuts, and the join of what stays | built as a feature of its own ([surface-features.md](surface-features.md#mutual-trim)) |
+| Solids from the regions sheets enclose, without trimming them first | built as a feature of its own ([surface-features.md](surface-features.md#enclose)) |

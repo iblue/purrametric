@@ -16,6 +16,7 @@ use crate::delete_body::DeleteBodyFeature;
 use crate::delete_face::DeleteFaceFeature;
 use crate::draft::DraftFeature;
 use crate::edit_curve::EditCurveFeature;
+use crate::enclose::EncloseFeature;
 use crate::error::FeatureError;
 use crate::extend_surface::ExtendSurfaceFeature;
 use crate::extrude::ExtrudeFeature;
@@ -32,10 +33,11 @@ use crate::loft_feature::{LoftConnectors, LoftFeature};
 use crate::meownurbs::MeowNurbsFeature;
 use crate::mirror::MirrorFeature;
 use crate::move_face::MoveFaceFeature;
-use crate::mutual_trim::{MutualTrimFeature, TrimPiece};
+use crate::mutual_trim::MutualTrimFeature;
 use crate::offset_surface::OffsetSurfaceFeature;
 use crate::parameter::{FeatureParameter, NumberSlot, ParameterLocation};
 use crate::pattern::{InstanceMarker, PatternFeature};
+use crate::piece_picks::TrimPiece;
 use crate::pipe_cut::PipeCutFeature;
 use crate::planar_surface::PlanarSurfaceFeature;
 use crate::plane_feature::PlaneFeature;
@@ -217,6 +219,8 @@ pub enum Feature {
     PipeCut(PipeCutFeature),
     /// Sheets that cut each other along their intersections, of whose pieces some stay, joined where they meet.
     MutualTrim(MutualTrimFeature),
+    /// Solids from the regions that sheets enclose together, of which some stay.
+    Enclose(EncloseFeature),
     /// Faces of solids tilted to a draft angle about a neutral plane, the faces around them following.
     Draft(DraftFeature),
     /// The Faces of a Surface Sketch split along its curves.
@@ -266,6 +270,7 @@ macro_rules! of_every_kind {
             Feature::Lip($f) => $value,
             Feature::PipeCut($f) => $value,
             Feature::MutualTrim($f) => $value,
+            Feature::Enclose($f) => $value,
             Feature::Draft($f) => $value,
             Feature::SplitLine($f) => $value,
             Feature::Subd($f) => $value,
@@ -327,6 +332,7 @@ impl Feature {
             Feature::Lip(_) => Token::Lip,
             Feature::PipeCut(_) => Token::PipeCut,
             Feature::MutualTrim(_) => Token::MutualTrim,
+            Feature::Enclose(_) => Token::Enclose,
             Feature::Draft(_) => Token::Draft,
             Feature::SplitLine(_) => Token::SplitLine,
             Feature::Subd(_) => Token::Subd,
@@ -645,6 +651,7 @@ impl Feature {
             | Feature::PlanarSurface(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::Enclose(_)
             | Feature::Subd(_)
             | Feature::Import(_) => Vec::new(),
         }
@@ -692,6 +699,7 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
@@ -748,6 +756,7 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
@@ -807,6 +816,7 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_) => {}
         }
@@ -852,6 +862,7 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
@@ -970,6 +981,7 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::Knit(_) => Vec::new(),
         };
@@ -1073,6 +1085,7 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
+            | Feature::Enclose(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
@@ -1151,28 +1164,31 @@ impl Feature {
         f.markers(&mut ctx).map(Some)
     }
 
-    /// The pieces the sheets of a mutual trim cut each other into in `input`, the state before the feature, with where
-    /// they lie and which are picked, so that an application can show them and let the user pick; none for the other
-    /// kinds. The references resolve as in [`Feature::regenerate`], through a context of the feature on `input` whose
-    /// state is dropped afterwards. The pieces are found also where the feature fails because of what is picked.
+    /// The pieces the sheets of a mutual trim cut each other into in `input`, the state before the feature, or the
+    /// regions the sheets of an enclose enclose there, with where they lie and which are picked, so that an application
+    /// can show them and let the user pick; none for the other kinds. The references resolve as in
+    /// [`Feature::regenerate`], through a context of the feature on `input` whose state is dropped afterwards. The
+    /// pieces are found also where the feature fails because of what is picked.
     ///
     /// # Returns
-    /// The pieces, those of a sheet one after the other, in the order of the names of the sheets.
+    /// The pieces, those of a sheet one after the other, in the order of the names of the sheets; the regions in the
+    /// order of the first sheet around them.
     ///
     /// # Errors
-    /// The failures of finding the pieces: the sheets or the solid do not resolve, are of the wrong kind or too few, or
-    /// cannot be intersected.
+    /// The failures of finding the pieces: the sheets or the solids do not resolve, are of the wrong kind or too few,
+    /// or cannot be intersected.
     ///
     /// # Cost
-    /// The arrangement of the sheets ([`pm_operations::OperationsWorld::divide_sheets`]); the context clones `input` in
-    /// O(1).
+    /// The arrangement of the sheets ([`pm_operations::OperationsWorld::divide_sheets`],
+    /// [`pm_operations::OperationsWorld::enclosed_regions`]); the context clones `input` in O(1).
     pub fn trim_pieces(&self, input: &State) -> Result<Option<Vec<TrimPiece>>, FeatureError> {
-        let Feature::MutualTrim(f) = self else {
-            return Ok(None);
-        };
         let operation = Cell::new(None);
         let mut ctx = Regeneration::new(self, input, &[], &[], &operation);
-        f.pieces(&mut ctx).map(Some)
+        match self {
+            Feature::MutualTrim(f) => f.pieces(&mut ctx).map(Some),
+            Feature::Enclose(f) => f.pieces(&mut ctx).map(Some),
+            _ => Ok(None),
+        }
     }
 
     /// The control places of the courses of a fillet in `input`, the state before the feature, after the features

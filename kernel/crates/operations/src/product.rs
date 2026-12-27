@@ -17,10 +17,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_face_algorithms::prelude::*;
+use pm_face_algorithms::{Containment3, FaceIndex};
 use pm_geometric_algorithms::{Extruded, Lofted, Revolved, SweptAlong};
 use pm_geometry::{CurveEval, JointKind, PCurve, Plane, Surface};
 use pm_naming::Name;
-use pm_numerics::{Box3, Vec2, Vec3, largest_tolerance};
+use pm_numerics::{Box3, Vec2, Vec3, compare_exact, largest_tolerance};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneId, LaneSpec, LoopSpec, ShellId, VertexId, World,
@@ -790,4 +791,51 @@ pub(crate) fn give_bodies(
         }
     }
     result
+}
+
+/// The outer shell of `outer` that the faces `faces`, a shell of another part of the space, lie in, e.g. a cavity in
+/// its solid: the smallest one that holds a point of them; none where none holds one, or where every point of them
+/// asked lies on one of them.
+///
+/// A point on an outer shell decides nothing, since the two may only touch there (a ball in a cylinder of its diameter,
+/// along its equator): the next inner point of the faces is asked.
+///
+/// # Parameters
+/// - `world`: the world of the shells.
+/// - `faces`: the faces asked for.
+/// - `outer`: the outer shells, each with an index over its faces.
+///
+/// # Returns
+/// The place in `outer`.
+///
+/// # Preconditions
+/// The shells of `outer` are closed and point outwards; `faces` hang together and cross none of them.
+///
+/// # Cost
+/// A classification against every outer shell per point asked, one point where the first decides, and the box of every
+/// shell that holds it.
+pub(crate) fn container_of(world: &World, faces: &[FaceId], outer: &[(ShellId, &FaceIndex)]) -> Option<usize> {
+    let points = faces.iter().map(|&face| world.face(face));
+    let classes = points
+        .flat_map(|face| face.inner_points().map(move |uv| face.point(uv)))
+        .find_map(|x| {
+            let classes: Vec<Containment3> = outer
+                .iter()
+                .map(|&(around, index)| world.shell(around).classify(x, Some(index)))
+                .collect();
+            let on_a_shell = classes.iter().any(|class| matches!(class, Containment3::OnFace(..)));
+            (!on_a_shell).then_some(classes)
+        })?;
+    // Of two outer shells that hold it, the inner one has the smaller box.
+    let size = |k: usize| world.shell(outer[k].0).space_box().diagonal();
+    (0..outer.len())
+        .filter(|&k| classes[k] == Containment3::Inside)
+        .min_by(|&a, &b| {
+            compare_exact(
+                size(a),
+                size(b),
+                "sizes of the shells around another one, the smallest of which holds it; a tie keeps the first",
+            )
+            .then(a.cmp(&b))
+        })
 }

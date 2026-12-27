@@ -5,27 +5,19 @@
 //!
 //! **Names of the pieces.** The user picks pieces of the sheets as they lie between the two operations, of which the
 //! result holds only some. So the feature names them there: a piece carries the name of its sheet with a link `Piece`
-//! in this feature whose key is [`Evidence::Bounded`] of the faces that cut it from the rest, each with the side the
-//! piece lies on ([`RegionSide::Left`] in front of the face, [`RegionSide::Right`] behind it). Pieces with the same
-//! bounds, e.g. the crests of a wave above a plane, are told apart by their place, as the members of every split group.
-//! A sheet that nothing divides is one piece under its own name. The picks are references to these names, resolved
-//! against the pieces of the regeneration ([`Regeneration::resolve_in`]).
-//!
-//! | A picked piece | Counts as |
-//! |---|---|
-//! | is there | itself |
-//! | was cut further since | all pieces cut from it, also those that no longer border on what bounded it ([`cut_from`]) |
-//! | is part of a larger piece now, because a cut is gone or no longer goes through | lost: the larger piece holds more than was picked |
-//! | cannot be told from another one | unclear |
+//! in this feature whose key is [`pm_naming::Evidence::Bounded`] of the faces that cut it from the rest, each with the
+//! side the piece lies on ([`crate::piece_picks`]). Pieces with the same bounds, e.g. the crests of a wave above a
+//! plane, are told apart by their place, as the members of every split group. A sheet that nothing divides is one piece
+//! under its own name.
 
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_naming::{Bound, EntityKind, Evidence, Link, LinkKind, Name, Reference, RegionSide, Relation, SplitGroup};
-use pm_numerics::{Box3, Vec3};
+use pm_naming::{Link, LinkKind, Name, Reference, SplitGroup};
+use pm_numerics::Box3;
 use pm_operations::prelude::*;
-use pm_operations::{FaceSide, KnitError, SheetDivision, SheetPiece};
+use pm_operations::{KnitError, SheetDivision, SheetPiece};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind};
 
@@ -33,32 +25,9 @@ use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::held_references::feature_accessors;
 use crate::knit::knit_failure;
-use crate::reference::{Located, Need, ReferenceError};
+use crate::piece_picks::{PiecePick, TrimPiece, bounded_by, cutting_bodies, resolve_picks};
 use crate::regeneration::Regeneration;
 use crate::state::State;
-
-/// What picking a piece of a mutual trim means.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PiecePick {
-    /// The picked pieces stay, all others go.
-    Keep,
-    /// The picked pieces go, all others stay.
-    Drop,
-}
-
-/// A piece of the sheets of a mutual trim, for an application that shows the pieces and lets the user pick them
-/// ([`crate::Feature::trim_pieces`]).
-#[derive(Clone, Debug, PartialEq)]
-pub struct TrimPiece {
-    /// The name a pick of it refers to (see the module).
-    pub name: Name,
-    /// The name of the sheet it is a piece of.
-    pub sheet: Name,
-    /// A point inside it, in world coordinates.
-    pub position: Vec3,
-    /// Whether it is picked.
-    pub picked: bool,
-}
 
 /// Sheets that trim each other, and the pieces that stay.
 ///
@@ -211,13 +180,7 @@ impl MutualTrimFeature {
                 picked[piece] = true;
             }
         }
-        let keep: Vec<bool> = picked
-            .into_iter()
-            .map(|picked| match self.meaning {
-                PiecePick::Keep => picked,
-                PiecePick::Drop => !picked,
-            })
-            .collect();
+        let keep: Vec<bool> = picked.into_iter().map(|picked| self.meaning.stays(picked)).collect();
         if !keep.contains(&true) {
             let body = sheets[0].0.clone();
             return Err(FeatureError::Parameter(ParameterError::NothingLeft { body }));
@@ -258,7 +221,7 @@ impl MutualTrimFeature {
                 let face = world.face(piece.faces[0]);
                 TrimPiece {
                     name,
-                    sheet: sheet_name(&sheets, piece.sheet).clone(),
+                    sheet: Some(sheet_name(&sheets, piece.sheet).clone()),
                     position: face.point(face.inner_point()),
                     picked: picked.contains(&k),
                 }
@@ -268,19 +231,8 @@ impl MutualTrimFeature {
 
     /// Steps 1 and 2 of [`MutualTrimFeature::regenerate`], and the names of the pieces.
     fn divided(&self, ctx: &mut Regeneration<'_>) -> Result<Divided, FeatureError> {
-        let sheets = ctx.resolve_bodies(0..self.sheets.len())?;
-        let solids = ctx.resolve_bodies(self.sheets.len()..self.sheets.len() + self.solid.iter().len())?;
-        let world = ctx.input().world();
-        let other_than = |bodies: &[(Name, BodyId)], kind: BodyKind| {
-            let other = bodies.iter().find(|(_, body)| world.body(*body).kind() != kind);
-            other.map(|(name, _)| name.clone())
-        };
-        if let Some(body) = other_than(&sheets, BodyKind::Sheet) {
-            return Err(FeatureError::Parameter(ParameterError::NotSheet { body }));
-        }
-        if let Some(body) = other_than(&solids, BodyKind::Solid) {
-            return Err(FeatureError::Parameter(ParameterError::NotSolid { body }));
-        }
+        let of_sheets = self.sheets.len();
+        let (sheets, solids) = cutting_bodies(ctx, 0..of_sheets, of_sheets..of_sheets + self.solid.iter().len())?;
         let count = sheets.len() + solids.len();
         if sheets.is_empty() || count < 2 {
             return Err(FeatureError::Parameter(ParameterError::TooFewBodies { count }));
@@ -301,10 +253,7 @@ impl MutualTrimFeature {
         })
     }
 
-    /// Per pick the pieces of `division`, named `names`, that it picks, as their places (see the module).
-    ///
-    /// # Cost
-    /// A clone of the state, a body per piece, and a resolution per pick; nothing without picks.
+    /// Per pick the pieces of `division`, named `names`, that it picks, as their places ([`resolve_picks`]).
     fn resolve_picks(
         &self,
         ctx: &mut Regeneration<'_>,
@@ -314,62 +263,11 @@ impl MutualTrimFeature {
         if self.picks.is_empty() {
             return Vec::new();
         }
-        let (state, bodies) = state_of_pieces(ctx.state(), division, names);
+        let pieces = state_of_pieces(ctx.state(), division, names);
+        let neighbours: Vec<_> = division.pieces().iter().map(|piece| &piece.neighbours[..]).collect();
         let first = self.sheets.len() + self.solid.iter().len();
-        (first..first + self.picks.len())
-            .map(|index| {
-                let resolution = ctx.resolve_in(index, &[EntityKind::Body], &state, Need::Many)?;
-                let whole = |relation: &Relation| matches!(relation, Relation::Contains | Relation::Overlaps);
-                if resolution.relations.iter().any(whole) {
-                    return Err(FeatureError::Reference(index, ReferenceError::Lost));
-                }
-                let place = |hit: &Located| bodies.iter().position(|&body| *hit == Located::Body(body));
-                let hits: Vec<usize> = resolution.hits.iter().filter_map(place).collect();
-                if !resolution.relations.contains(&Relation::Inside) {
-                    return Ok(hits);
-                }
-                let pick = self.picks[index - first].name();
-                cut_from(ctx.input(), division, pick, hits).ok_or(FeatureError::Reference(index, ReferenceError::Lost))
-            })
-            .collect()
+        resolve_picks(ctx, &self.picks, first, pieces, &neighbours)
     }
-}
-
-/// All pieces of `division` cut from the piece `pick` names, of which `hits` are those that still border on what bounded
-/// it: the ones reached from them across cuts that faces of other names than those bounds made since. None if they reach
-/// around one of the bounds, so that it bounds no longer and the pick is part of a larger piece.
-///
-/// # Cost
-/// O(cuts of the pieces reached · bounds), a comparison of names each.
-fn cut_from(input: &State, division: &SheetDivision, pick: &Name, hits: Vec<usize>) -> Option<Vec<usize>> {
-    let links = pick.links();
-    let bounds: Vec<Name> = match links.last().map(|link| &link.key().evidence) {
-        Some(Evidence::Bounded(bounds)) => bounds.iter().map(|bound| bound.entity.root()).collect(),
-        // A whole sheet: every piece of it is a hit.
-        _ => return Some(hits),
-    };
-    let bounded = |face| bounds.contains(&input.name_of(Located::Face(face)).root());
-    let mut reached = hits;
-    let mut next = 0;
-    while next < reached.len() {
-        for &(piece, face) in &division.pieces()[reached[next]].neighbours {
-            if !bounded(face) && !reached.contains(&piece) {
-                reached.push(piece);
-            }
-        }
-        next += 1;
-    }
-    let around = |&piece: &usize| {
-        let neighbours = &division.pieces()[piece].neighbours;
-        neighbours
-            .iter()
-            .any(|&(other, face)| bounded(face) && reached.contains(&other))
-    };
-    if reached.iter().any(around) {
-        return None;
-    }
-    reached.sort_unstable();
-    Some(reached)
 }
 
 /// The sheets of a mutual trim divided in the world of the state, and the names of their pieces.
@@ -403,17 +301,7 @@ fn piece_names(ctx: &Regeneration<'_>, sheets: &[(Name, BodyId)], division: &She
             names.push(base.clone());
             continue;
         }
-        let bound = |&(face, side): &(_, FaceSide)| Bound {
-            entity: ctx.input().name_of(Located::Face(face)),
-            side: match side {
-                FaceSide::Front => RegionSide::Left,
-                FaceSide::Behind => RegionSide::Right,
-            },
-        };
-        let evidence = |piece: &SheetPiece| {
-            let bounds = piece.bounds.iter().map(bound);
-            Evidence::bounded(bounds.filter(|bound| !bound.entity.is_ambiguous()).collect())
-        };
+        let evidence = |piece: &SheetPiece| bounded_by(ctx.input(), &piece.bounds);
         let frame = ctx.input().frame_of(base);
         let extent = |piece: &SheetPiece| {
             let boxes = piece.faces.iter().map(|&face| world.face(face).bounding_box(&frame));

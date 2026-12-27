@@ -1010,6 +1010,13 @@ const BODIES = {
     ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>` +
     `<path d="M12 6L3.34 1L3.34 8L12 13Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M12 6L3.34 11L3.34 18L12 13Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  // The cube of `part` in the accent, the region, between two sheets in grey that hang over it: below and above.
+  enclose:
+    `<path d="M12 23.4L1 17L12 10.6L23 17Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.5 8.5L12 12.2L12 20.2L5.5 16.5Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M18.5 8.5L12 12.2L12 20.2L18.5 16.5Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 13.4L1 7L12 0.6L23 7Z" fill="${GREY_LIGHT}" fill-opacity="0.75" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>`,
   // The cube of `part` cut by a sheet across its middle: the lower part stays grey, the sheet in the accent reaches
   // beyond it, and the upper part that goes is a dashed outline in the accent.
   cutWithSurface:

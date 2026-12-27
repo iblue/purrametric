@@ -702,6 +702,9 @@ impl Coded for ParameterError {
             ParameterError::NothingDivided(sheets) => {
                 data.segment("NothingDivided").objects(sheets);
             }
+            ParameterError::NothingEnclosed(sheets) => {
+                data.segment("NothingEnclosed").objects(sheets);
+            }
             ParameterError::PiecesCrowded(faces) => {
                 data.segment("PiecesCrowded").objects(faces);
             }
@@ -990,6 +993,12 @@ impl Coded for OperationFailure {
                     }
                     KnitError::NotClosed(_) => {
                         data.segment("NotClosed");
+                    }
+                    KnitError::Tangent(_) => {
+                        data.segment("Tangent");
+                    }
+                    KnitError::Pinched(_) => {
+                        data.segment("Pinched");
                     }
                     KnitError::Unresolved(_) => {
                         data.segment("Unresolved");
@@ -3530,6 +3539,34 @@ mod tests {
                 }),
                 "Operation.Knit.Unresolved",
             ),
+        ] {
+            let view = error_view(&error, &mut names);
+            assert_eq!((view.code.as_str(), view.objects), (code, vec![names.id(&face())]));
+        }
+    }
+
+    #[test]
+    fn an_enclose_codes_what_closes_nothing_and_faces_that_leave_no_region_between_them() {
+        use pm_arena::Id;
+        use pm_topology::FaceId;
+
+        let mut names = NameTable::new();
+        let ids = vec![FaceId::from_index(1)];
+        let failed = |error: KnitError| {
+            FeatureError::Operation(OperationFailure {
+                operation: OperationKind::Enclose,
+                error: OperationError::Knit(Box::new(error)),
+                objects: vec![face()],
+                position: None,
+            })
+        };
+        for (error, code) in [
+            (
+                FeatureError::Parameter(ParameterError::NothingEnclosed(vec![face()])),
+                "Parameter.NothingEnclosed",
+            ),
+            (failed(KnitError::Tangent(ids.clone())), "Operation.Knit.Tangent"),
+            (failed(KnitError::Pinched(ids)), "Operation.Knit.Pinched"),
         ] {
             let view = error_view(&error, &mut names);
             assert_eq!((view.code.as_str(), view.objects), (code, vec![names.id(&face())]));

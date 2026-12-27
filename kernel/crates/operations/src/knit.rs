@@ -71,6 +71,12 @@ pub enum KnitError {
     BelowMinimumSize(VertexId, VertexId),
     /// A ring edge that another sheet splits has a curve that does not repeat over its range.
     SeamedRing(EdgeId),
+    /// More than two faces, these, meet in one edge, and two of them touch there, so that which lies beside which is
+    /// within the tolerances. Only where regions are looked for between sheets.
+    Tangent(Vec<FaceId>),
+    /// A region between sheets touches itself in an edge or a corner where these faces meet: its solid would have no
+    /// thickness there. Only where regions are looked for between sheets.
+    Pinched(Vec<FaceId>),
     /// The cuts bound a piece of this face without area: what the intersections give for sheets that touch within their
     /// tolerances need not be consistent. Only where the sheets are cut, not where they are knit as they are.
     Unresolved(FaceId),
@@ -236,28 +242,18 @@ pub(crate) fn knit_survey(world: &World, sheets: &[BodyId], tolerance: Option<f6
 /// a T of three sheets, or the interior of one sheet and the rim of another. Edges that are gone have no face.
 ///
 /// # Cost
-/// O(pairs · log pairs).
+/// O(lanes of the faces + pairs) · log ([`Stamped::curves`]).
 fn crowded(world: &World, stamped: &Stamped) -> Option<Vec<EdgeId>> {
-    let mut edges: Vec<EdgeId> = stamped.pairs.iter().flat_map(|pair| pair.edges).collect();
-    edges.retain(|&edge| world.edges().try_get(edge).is_some());
-    edges.sort_unstable();
-    edges.dedup();
-    let mut curves = DisjointSets::new(edges.len());
-    for pair in &stamped.pairs {
-        if let [Ok(a), Ok(b)] = pair.edges.map(|edge| edges.binary_search(&edge)) {
-            curves.union(a, b);
-        }
-    }
-    let faces = |curve: &[EdgeId]| {
-        curve
-            .iter()
-            .map(|&edge| world.edge(edge).lanes().count())
-            .sum::<usize>()
-    };
-    curves
-        .groups_of(&edges)
+    let faces: Vec<FaceId> = stamped.root.keys().copied().collect();
+    let alive: Vec<FaceId> = faces
         .into_iter()
-        .find(|curve| curve.len() > 1 && faces(curve) > 2)
+        .filter(|&face| world.faces().try_get(face).is_some())
+        .collect();
+    stamped.curves(world, &alive).into_iter().find_map(|lanes| {
+        let mut edges: Vec<EdgeId> = lanes.iter().map(|(lane, _)| lane.edge().id()).collect();
+        edges.dedup();
+        (edges.len() > 1 && lanes.len() > 2).then_some(edges)
+    })
 }
 
 /// The shells of `bodies` to reverse so that at every pair of counterparts the lanes of the two shells run against

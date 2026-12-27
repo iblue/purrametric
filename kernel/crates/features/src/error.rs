@@ -404,7 +404,8 @@ pub enum ParameterError {
     },
     /// Move Face, Draft: nothing of the solid is left where its faces moved, the result of the local operation is
     /// empty (the boolean of the pieces of a decomposed solid leaves nothing). Pipe Cut: nothing of any Body is left
-    /// outside the zone; the first Body. Mutual trim: no piece stays; the first sheet.
+    /// outside the zone; the first Body. Mutual trim, enclose: no piece stays; the first
+    /// sheet.
     NothingLeft {
         /// The solid.
         body: Name,
@@ -448,6 +449,9 @@ pub enum ParameterError {
     /// Mutual trim: more than two of the pieces that stay meet along a cut, which no sheet does. The faces that meet
     /// there, sorted.
     PiecesCrowded(Vec<Name>),
+    /// Enclose: the sheets, with the faces of the solids, enclose no region: they leave gaps, or lie apart. The sheets,
+    /// sorted.
+    NothingEnclosed(Vec<Name>),
     /// Extrude with `Add`, or a pattern or a mirror whose copies of bodies are added: a tool touches no body of the
     /// scope, or only in an edge or a point, and would stay a body of its own. The regions of the profiles, or the
     /// copies, whose tools stay separate, sorted.
@@ -465,7 +469,7 @@ pub enum ParameterError {
     /// with `Intersect`: the bodies share no volume, all would be removed; the bodies.
     NoOverlap(Vec<Name>),
     /// Boolean: a union or an intersection with fewer than two bodies, a subtraction without a target or a tool.
-    /// Mirror, pattern, transform: no body. Mutual trim: no sheet, or a single one and no solid.
+    /// Mirror, pattern, transform, enclose: no body. Mutual trim: no sheet, or a single one and no solid.
     TooFewBodies {
         /// The bodies the short list resolved to.
         count: usize,
@@ -985,6 +989,8 @@ pub enum OperationKind {
     ParameterCut,
     /// Dividing sheets by each other and by solids, and joining the pieces that stay.
     MutualTrim,
+    /// Finding the regions sheets enclose, and making solids of them.
+    Enclose,
 }
 
 /// The error of an operation, as the operation reports it.

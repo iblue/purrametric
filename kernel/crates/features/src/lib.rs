@@ -42,6 +42,7 @@ mod draft;
 mod drivers;
 mod edge_piece;
 mod edit_curve;
+mod enclose;
 mod error;
 mod extend_surface;
 mod extrude;
@@ -68,6 +69,7 @@ mod offset_surface;
 mod parameter;
 mod part;
 mod pattern;
+mod piece_picks;
 mod pipe_cut;
 mod planar_surface;
 mod plane_choice;
@@ -110,6 +112,7 @@ pub use draft::DraftFeature;
 pub use drivers::{DriverRefusal, VariableRefusal};
 pub use edge_piece::EdgePiece;
 pub use edit_curve::{ControlMove, EditCurveFeature, EditCurveReport, MoveFrame, MoveTarget};
+pub use enclose::EncloseFeature;
 pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning, HoleMeasure,
     OperationError, OperationFailure, OperationKind, ParameterError,
@@ -139,7 +142,7 @@ pub use loft_feature::{
 pub use meownurbs::{MeowBoundary, MeowNurbsFeature};
 pub use mirror::MirrorFeature;
 pub use move_face::{FaceMotion, MotionSpace, MoveFaceFeature};
-pub use mutual_trim::{MutualTrimFeature, PiecePick, TrimPiece};
+pub use mutual_trim::MutualTrimFeature;
 pub use namer::Namer;
 pub use offset_surface::OffsetSurfaceFeature;
 pub use parameter::{Coordinate, FeatureParameter, OfTwo, ParameterGeometry, ParameterLocation};
@@ -148,6 +151,7 @@ pub use pattern::{
     AngularSpacing, CircularDirection, CircularSecond, InstanceMarker, LinearDirection, MAX_INSTANCES,
     ModifiedInstance, PatternFeature, PatternLayout, Reach, SEED, UpTo, UpToGiven, Variation, Vary,
 };
+pub use piece_picks::{PiecePick, TrimPiece};
 pub use pipe_cut::PipeCutFeature;
 pub use planar_surface::PlanarSurfaceFeature;
 pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PlanePlace, PointChoice};
@@ -205,6 +209,8 @@ mod delete_tests;
 mod draft_tests;
 #[cfg(test)]
 mod edge_piece_tests;
+#[cfg(test)]
+mod enclose_tests;
 #[cfg(test)]
 mod extend_tests;
 #[cfg(test)]

@@ -1,0 +1,176 @@
+{
+  "test": "enclose/a-sheet-divides-the-box-in-two",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Enclose 1 · Body() ‹Enclose 1: Twin, Bounded(Extrude 1 · Side(Sketch 1 / Line 1) Right, Extrude 3 · Side(Sketch 3 / Line 1) Left, Extrude 4 · Side(Sketch 4 / Line 1) Right, Extrude 5 · Side(Sketch 5 / Line 1) Right, Extrude 6 · Side(Sketch 6 / Line 1) Left, Extrude 7 · Side(Sketch 7 / Line 1) Left)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 420.00000000000017,
+      "area": 344.00000000000006,
+      "centroid": [
+        -2.5,
+        -15.0,
+        5.0
+      ],
+      "min": [
+        -6.0,
+        -20.0,
+        2.0
+      ],
+      "max": [
+        1.0,
+        -10.0,
+        8.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 3 · Side(Sketch 3 / Line 1) ‹Enclose 1: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 7 · Side(Sketch 7 / Line 1) ‹Enclose 1: Twin, Bounded(Extrude 7 · Side(Sketch 7 / Line 1) Left)›)›",
+        "Extrude 4 · Side(Sketch 4 / Line 1) ‹Enclose 1: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 7 · Side(Sketch 7 / Line 1) ‹Enclose 1: Twin, Bounded(Extrude 7 · Side(Sketch 7 / Line 1) Left)›)›",
+        "Extrude 5 · Side(Sketch 5 / Line 1) ‹Enclose 1: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 7 · Side(Sketch 7 / Line 1) ‹Enclose 1: Twin, Bounded(Extrude 7 · Side(Sketch 7 / Line 1) Left)›)›",
+        "Extrude 6 · Side(Sketch 6 / Line 1) ‹Enclose 1: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 7 · Side(Sketch 7 / Line 1) ‹Enclose 1: Twin, Bounded(Extrude 7 · Side(Sketch 7 / Line 1) Left)›)›",
+        "Extrude 7 · Side(Sketch 7 / Line 1) ‹Enclose 1: Twin, Bounded(Extrude 7 · Side(Sketch 7 / Line 1) Left)›"
+      ]
+    },
+    {
+      "name": "Enclose 1 · Body() ‹Enclose 1: Twin, Bounded(Extrude 2 · Side(Sketch 2 / Line 1) Left, Extrude 3 · Side(Sketch 3 / Line 1) Left, Extrude 4 · Side(Sketch 4 / Line 1) Right, Extrude 5 · Side(Sketch 5 / Line 1) Right, Extrude 6 · Side(Sketch 6 / Line 1) Left, Extrude 7 · Side(Sketch 7 / Line 1) Right)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 300.0000000000001,
+      "area": 280.0000000000001,
+      "centroid": [
+        3.5,
+        -15.0,
+        5.0
+      ],
+      "min": [
+        1.0,
+        -20.0,
+        2.0
+      ],
+      "max": [
+        6.0,
+        -10.0,
+        8.0
+      ],
+      "faceNames": [
+        "Extrude 2 · Side(Sketch 2 / Line 1)",
+        "Extrude 3 · Side(Sketch 3 / Line 1) ‹Enclose 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 7 · Side(Sketch 7 / Line 1) ‹Enclose 1: Twin, Bounded(Extrude 7 · Side(Sketch 7 / Line 1) Right)›)›",
+        "Extrude 4 · Side(Sketch 4 / Line 1) ‹Enclose 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 7 · Side(Sketch 7 / Line 1) ‹Enclose 1: Twin, Bounded(Extrude 7 · Side(Sketch 7 / Line 1) Right)›)›",
+        "Extrude 5 · Side(Sketch 5 / Line 1) ‹Enclose 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 7 · Side(Sketch 7 / Line 1) ‹Enclose 1: Twin, Bounded(Extrude 7 · Side(Sketch 7 / Line 1) Right)›)›",
+        "Extrude 6 · Side(Sketch 6 / Line 1) ‹Enclose 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 7 · Side(Sketch 7 / Line 1) ‹Enclose 1: Twin, Bounded(Extrude 7 · Side(Sketch 7 / Line 1) Right)›)›",
+        "Extrude 7 · Side(Sketch 7 / Line 1) ‹Enclose 1: Twin, Bounded(Extrude 7 · Side(Sketch 7 / Line 1) Right)›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 4",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 5",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 6",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 7",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 7",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Enclose 1",
+      "counters": {
+        "CandidatePairs": 72,
+        "Classifications": 172,
+        "CurveEvaluations": 1748,
+        "CurveSurfaceIntersections": 131,
+        "FaceIntersections": 16,
+        "LeafCopies": 63,
+        "Projections": 459,
+        "SurfaceEvaluations": 1481,
+        "SurfaceIntersections": 16
+      }
+    }
+  ]
+}

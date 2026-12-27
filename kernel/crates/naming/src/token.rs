@@ -255,10 +255,12 @@ pub enum Token {
     CurvePattern = 114,
     /// Feature: sheets that cut each other along their intersections, of whose pieces some stay.
     MutualTrim = 115,
+    /// Feature: solids from the regions that sheets enclose together.
+    Enclose = 116,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::MutualTrim as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Enclose as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -378,6 +380,7 @@ impl Token {
         Token::Conic,
         Token::CurvePattern,
         Token::MutualTrim,
+        Token::Enclose,
     ];
 
     /// The stored value.
@@ -518,6 +521,7 @@ impl Token {
             Token::Conic => "Conic",
             Token::CurvePattern => "CurvePattern",
             Token::MutualTrim => "MutualTrim",
+            Token::Enclose => "Enclose",
         }
     }
 }
@@ -593,7 +597,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 115] = [
+    const STORED: [(Token, u16); 116] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -709,6 +713,7 @@ mod tests {
         (Token::Conic, 113),
         (Token::CurvePattern, 114),
         (Token::MutualTrim, 115),
+        (Token::Enclose, 116),
     ];
 
     #[test]

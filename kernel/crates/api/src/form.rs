@@ -11,7 +11,7 @@ use pm_features::{
     ChamferSet as KernelChamferSet, CircularDirection as KernelCircular, CircularSecond as KernelSecond,
     ControlMove as KernelControlMove, ControlPlace as KernelControlPlace, Coordinate as KernelCoordinate,
     CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption,
-    Draft as KernelDraft, DraftFeature, EditCurveFeature, EndCondition as KernelEnd, EndObject,
+    Draft as KernelDraft, DraftFeature, EditCurveFeature, EncloseFeature, EndCondition as KernelEnd, EndObject,
     ExtendEnd as KernelExtendEnd, ExtendShape as KernelExtendShape, ExtendSurfaceFeature,
     ExtrudeExtent as KernelExtent, ExtrudeFeature, ExtrudeStart as KernelStart, FaceMotion as KernelFaceMotion,
     FaceScope, Fairing as KernelFairing, Feature, FeatureParameter as KernelParameter, FilletControl,
@@ -723,11 +723,14 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
             sheets: f.sheets().iter().map(|r| to.reference(r)).collect(),
             solid: f.solid().map(|r| to.reference(r)),
             picks: f.picks().iter().map(|r| to.reference(r)).collect(),
-            meaning: match f.meaning() {
-                KernelPiecePick::Keep => PiecePick::Keep,
-                KernelPiecePick::Drop => PiecePick::Drop,
-            },
+            meaning: pick_view(f.meaning()),
             join: f.join(),
+        },
+        Feature::Enclose(f) => FeatureSpec::Enclose {
+            sheets: f.sheets().iter().map(|r| to.reference(r)).collect(),
+            solids: f.solids().iter().map(|r| to.reference(r)).collect(),
+            picks: f.picks().iter().map(|r| to.reference(r)).collect(),
+            meaning: pick_view(f.meaning()),
         },
         Feature::Draft(f) => FeatureSpec::Draft {
             neutral: choice_view(f.neutral(), to),
@@ -1134,6 +1137,22 @@ pub(crate) fn move_view<O: WriteObjects>(m: &KernelControlMove, to: &mut O) -> C
         to: m.to().map(|r| to.reference(r)),
         weight: m.weight(),
         active: m.is_active(),
+    }
+}
+
+/// What picking a piece means, for the wire.
+fn pick_view(meaning: KernelPiecePick) -> PiecePick {
+    match meaning {
+        KernelPiecePick::Keep => PiecePick::Keep,
+        KernelPiecePick::Drop => PiecePick::Drop,
+    }
+}
+
+/// What picking a piece means, from the wire.
+fn pick(meaning: PiecePick) -> KernelPiecePick {
+    match meaning {
+        PiecePick::Keep => KernelPiecePick::Keep,
+        PiecePick::Drop => KernelPiecePick::Drop,
     }
 }
 
@@ -2756,14 +2775,23 @@ pub(crate) fn feature_of<O: ReadObjects>(
             let sheets = references(sheets, "a mutual trim trims at least one sheet", read)?;
             let solid = solid.as_ref().map(|id| read.reference(id)).transpose()?;
             let picks = picks.iter().map(|id| read.piece(id)).collect::<Result<_, _>>()?;
-            let meaning = match meaning {
-                PiecePick::Keep => KernelPiecePick::Keep,
-                PiecePick::Drop => KernelPiecePick::Drop,
-            };
             Ok(Feature::MutualTrim(
                 MutualTrimFeature::new(name, sheets, solid)
-                    .with_picks(picks, meaning)
+                    .with_picks(picks, pick(*meaning))
                     .with_join(*join),
+            ))
+        }
+        FeatureSpec::Enclose {
+            sheets,
+            solids,
+            picks,
+            meaning,
+        } => {
+            let sheets = references(sheets, "at least one sheet encloses a region", read)?;
+            let solids = solids.iter().map(|id| read.reference(id)).collect::<Result<_, _>>()?;
+            let picks = picks.iter().map(|id| read.piece(id)).collect::<Result<_, _>>()?;
+            Ok(Feature::Enclose(
+                EncloseFeature::new(name, sheets, solids).with_picks(picks, pick(*meaning)),
             ))
         }
         FeatureSpec::Draft {

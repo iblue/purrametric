@@ -182,6 +182,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Lip { .. } => Token::Lip,
         FeatureSpec::PipeCut { .. } => Token::PipeCut,
         FeatureSpec::MutualTrim { .. } => Token::MutualTrim,
+        FeatureSpec::Enclose { .. } => Token::Enclose,
         FeatureSpec::Draft { .. } => Token::Draft,
         FeatureSpec::SplitLine { .. } => Token::SplitLine,
         FeatureSpec::Subd { .. } => Token::Subd,
@@ -773,6 +774,13 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(solid);
             found.extend(picks);
         }
+        Some(FeatureSpec::Enclose {
+            sheets, solids, picks, ..
+        }) => {
+            found.extend(sheets);
+            found.extend(solids);
+            found.extend(picks);
+        }
         None => {}
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -864,10 +872,10 @@ pub fn marker_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Vec<I
         .collect()
 }
 
-/// The pieces of the sheets of the mutual trim that `edit` inserts or replaces in `part` (the part with the edit applied
-/// and regenerated), in the state before it ([`Feature::trim_pieces`]), for the reply to a preview. Empty for other
-/// edits and other features, if the state before the feature is not computed, and if the sheets cannot be cut: the
-/// status of the feature tells the user why then.
+/// The pieces of the sheets of the mutual trim, or the regions of the enclose, that `edit` inserts or replaces in
+/// `part` (the part with the edit applied and regenerated), in the state before it ([`Feature::trim_pieces`]), for the
+/// reply to a preview. Empty for other edits and other features, if the state before the feature is not computed, and
+/// if the sheets cannot be cut: the status of the feature tells the user why then.
 ///
 /// # Cost
 /// That of [`Feature::trim_pieces`]; finding a replaced feature is O(features).
@@ -880,7 +888,7 @@ pub fn trim_piece_views(part: &Part, edit: &FeatureEdit, names: &mut NameTable) 
         .iter()
         .map(|piece| TrimPieceView {
             piece: names.id(&piece.name),
-            sheet: names.id(&piece.sheet),
+            sheet: piece.sheet.as_ref().map(|sheet| names.id(sheet)),
             position: piece.position.into(),
             picked: piece.picked,
         })

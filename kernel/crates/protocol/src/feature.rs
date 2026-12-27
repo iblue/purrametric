@@ -523,6 +523,18 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         /// Whether the pieces that stay are joined where they meet; else every sheet stays one of its own.
         join: bool,
     },
+    /// Solids from the regions that sheets enclose together, which need no trimming before; the sheets are used up.
+    /// Solids may take part with their faces and stay as they are.
+    Enclose {
+        /// The sheets; at least one.
+        sheets: Vec<R>,
+        /// The solids whose faces take part.
+        solids: Vec<R>,
+        /// The picked regions, by the names the preview gives them ([`TrimPieceView`]).
+        picks: Vec<R>,
+        /// What picking a region means.
+        meaning: PiecePick,
+    },
     /// Faces of solids tilted to a draft angle against a pull direction, about the curve in which they cross a
     /// neutral plane, so that the part narrows along the pull; the faces around them grow or are cut back to meet
     /// them. Every face keeps its name, every solid its name.
@@ -1422,14 +1434,15 @@ pub struct InstanceMarkerView {
     pub position: [f64; 3],
 }
 
-/// A piece of sheets that cut each other, for the UI to show it and for the user to pick it.
+/// A piece of sheets that cut each other, or a region that sheets enclose, for the UI to show it and for the user to
+/// pick it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct TrimPieceView {
     /// The name a pick of it goes by; no object of the part carries it.
     pub piece: NameId,
-    /// The sheet it is a piece of.
-    pub sheet: NameId,
+    /// The sheet it is a piece of; none for a region.
+    pub sheet: Option<NameId>,
     /// A point inside it, in mm.
     pub position: [f64; 3],
     /// Whether it is picked, by its own name or by that of a piece it was cut from.

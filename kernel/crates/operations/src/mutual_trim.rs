@@ -157,20 +157,7 @@ pub(crate) fn divide_sheets(
         );
         cutters.push(world.copy_body_mapped(solid));
     }
-    let of_sheet = |sheet: &BodyId| ParticipantSpec {
-        faces: world.body(*sheet).faces().map(|f| f.id()).collect(),
-        imprint: Imprint::Faces,
-        embedded: true,
-    };
-    let mut specs: Vec<ParticipantSpec> = sheets.iter().map(of_sheet).collect();
-    specs.extend(cutters.iter().map(|cutter| ParticipantSpec {
-        faces: cutter.faces.iter().map(|&(_, copy)| copy).collect(),
-        imprint: Imprint::EdgesOnly,
-        embedded: true,
-    }));
-    let participants = Participants::new(world, specs);
-    let table = Table::build(world, &participants, Neighbours::Intersected)?;
-    let mut stamped = Stamping::plan(world, &participants, &table)?.imprint(world)?;
+    let (faces_of, mut stamped) = cut_apart(world, sheets, &cutters)?;
     let original: BTreeMap<FaceId, FaceId> = cutters
         .iter()
         .flat_map(|cutter| cutter.faces.iter().map(|&(face, copy)| (copy, face)))
@@ -178,8 +165,7 @@ pub(crate) fn divide_sheets(
     let seams = stamped.seams();
     let mut pieces = Vec::new();
     let mut sheet_of = BTreeMap::new();
-    for (k, &sheet) in sheets.iter().enumerate() {
-        let faces = stamped.faces_of(&participants, ParticipantId(k));
+    for (k, (&sheet, faces)) in sheets.iter().zip(faces_of).enumerate() {
         sheet_of.extend(faces.iter().map(|&face| (face, k)));
         let of_sheet = pieces_between(world, &faces, |edge| seams.contains_key(&edge));
         let first = pieces.len();
@@ -213,6 +199,42 @@ pub(crate) fn divide_sheets(
         stamped,
         sheet_of,
     })
+}
+
+/// The sheets `sheets` divided by each other and by `cutters`, copies of solids, which only cut: the faces of every
+/// sheet after it, ascending, and what stamping them left. A sheet alone is cut by nothing.
+///
+/// # Errors
+/// Those of the arrangement.
+///
+/// # Cost
+/// The arrangement of the bodies: the pairs of faces whose boxes meet, and the split of every face a cut runs through.
+pub(crate) fn cut_apart(
+    world: &mut World,
+    sheets: &[BodyId],
+    cutters: &[BodyCopy],
+) -> Result<(Vec<Vec<FaceId>>, Stamped), KnitError> {
+    let of_sheet = |sheet: &BodyId| ParticipantSpec {
+        faces: world.body(*sheet).faces().map(|f| f.id()).collect(),
+        imprint: Imprint::Faces,
+        embedded: true,
+    };
+    let mut specs: Vec<ParticipantSpec> = sheets.iter().map(of_sheet).collect();
+    specs.extend(cutters.iter().map(|cutter| ParticipantSpec {
+        faces: cutter.faces.iter().map(|&(_, copy)| copy).collect(),
+        imprint: Imprint::EdgesOnly,
+        embedded: true,
+    }));
+    if let [alone] = &specs[..] {
+        let mut faces = alone.faces.clone();
+        faces.sort_unstable();
+        return Ok((vec![faces.clone()], Stamped::untouched(faces)));
+    }
+    let participants = Participants::new(world, specs);
+    let table = Table::build(world, &participants, Neighbours::Intersected)?;
+    let stamped = Stamping::plan(world, &participants, &table)?.imprint(world)?;
+    let faces = (0..sheets.len()).map(|k| stamped.faces_of(&participants, ParticipantId(k)));
+    Ok((faces.collect(), stamped))
 }
 
 /// What lies around the piece `faces` at the cuts `seams`: [`SheetPiece::bounds`] and [`SheetPiece::neighbours`],

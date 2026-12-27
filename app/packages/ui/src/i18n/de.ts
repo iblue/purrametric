@@ -360,6 +360,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Flächen als NURBS-Flächen mit gewähltem Grad und gewählter Zahl von Abschnitten neu aufbauen; Kanten und Stetigkeit bleiben.',
   'tip.mutualTrim':
     'Flächenkörper einander dort schneiden lassen, wo sie sich kreuzen, überstehende Stücke entfernen und den Rest zu einem Flächenkörper verbinden.',
+  'tip.enclose':
+    'Aus den Bereichen, die Flächenkörper zusammen einschließen, Volumenkörper machen, ohne vorher zu trimmen.',
   'tip.trimSurface': 'Flächenkörper an einem Körper oder einer Ebene trimmen und die Stücke auf einer Seite behalten.',
   'tip.cutWithSurface':
     'Volumenkörper an einer Fläche oder einer Ebene schneiden und den Teil auf einer Seite behalten.',
@@ -1396,13 +1398,25 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'mutualTrim.pieces': 'Stücke, die bleiben',
   'mutualTrim.piecesHint': 'Die Stücke erscheinen, sobald die Flächen einander schneiden.',
   'mutualTrim.piece': '{sheet}: Stück {number}',
-  'mutualTrim.stays': 'Behalten',
-  'mutualTrim.goes': 'Entfernen',
-  'mutualTrim.meaning': 'Spätere Änderungen',
-  'mutualTrim.meaning.drop': 'Neue Stücke behalten',
-  'mutualTrim.meaning.keep': 'Neue Stücke entfernen',
-  'mutualTrim.lost': 'Auswahlen, deren Stück es nicht mehr gibt',
+  'pieces.stays': 'Behalten',
+  'pieces.goes': 'Entfernen',
+  'pieces.meaning': 'Spätere Änderungen',
+  'mutualTrim.meaning.drop': 'Neue behalten',
+  'mutualTrim.meaning.keep': 'Neue entfernen',
+  'pieces.lost': 'Auswahlen, deren Stück es nicht mehr gibt',
   'mutualTrim.join': 'Stücke verbinden',
+  'enclose.section': 'Eingeschlossene Bereiche',
+  'enclose.sheets': 'Flächen',
+  'enclose.sheetsHint': 'Eine Fläche jedes Flächenkörpers um die Bereiche wählen. Sie dürfen überstehen.',
+  'enclose.solids': 'Volumenkörper',
+  'enclose.solidsHint':
+    'Eine Fläche eines Volumenkörpers wählen, dessen Flächen einen Bereich mit schließen. Optional.',
+  'enclose.result': 'Bereiche',
+  'enclose.regions': 'Bereiche, die Volumenkörper werden',
+  'enclose.regionsHint': 'Die Bereiche erscheinen, sobald die Flächen einen einschließen.',
+  'enclose.region': 'Bereich {number}',
+  'enclose.meaning.drop': 'Neue behalten',
+  'enclose.meaning.keep': 'Neue entfernen',
   'trimSurface.section': 'Fläche trimmen',
   'trimSurface.targets': 'Zu trimmende Flächen',
   'trimSurface.targetsHint': 'Eine Fläche jedes Flächenkörpers wählen, der getrimmt wird.',
@@ -1969,6 +1983,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.TakenPlane': 'Übernommene Ebene',
   'token.Stroke': 'Strich',
   'token.MutualTrim': 'Gegenseitig trimmen',
+  'token.Enclose': 'Einschließen',
   'token.TrimSurface': 'Fläche trimmen',
   'token.CutWithSurface': 'Mit Fläche schneiden',
   'role.Side': 'Seitenfläche',
@@ -2209,6 +2224,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.BodyInBothRoles': '{o0} ist zugleich Ziel und Werkzeug.',
   'error.Parameter.NothingDivided':
     'Die Flächen teilen einander nicht: Kein Schnitt läuft von Kante zu Kante durch eine von ihnen.',
+  'error.Parameter.NothingEnclosed':
+    'Die Flächen schließen nichts ein: Sie lassen eine Lücke oder enden, bevor sie sich treffen. Sie verlängern oder die fehlenden wählen.',
   'error.Parameter.PiecesCrowded':
     'Wo sich {objects} kreuzen, treffen mehr als zwei der Stücke zusammen, die bleiben. Stücke entfernen, bis an jedem Schnitt höchstens zwei übrig sind, oder sie nicht verbinden.',
   'error.Parameter.NothingMerged': 'Kein Körper berührt einen anderen; nichts wurde vereinigt.',
@@ -2561,6 +2578,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Flächen lassen sich nicht so drehen, dass alle in dieselbe Richtung zeigen: An {o0} widersprechen sie sich.',
   'error.Operation.Knit.NotClosed':
     'Die Flächen schließen sich nicht: {objects} bleiben offen, deshalb entsteht kein Volumenkörper. Mit dem Ergebnis „Flächenkörper“ werden sie so verbunden, wie sie sind.',
+  'error.Operation.Knit.Tangent':
+    'In einer Kante von {objects} treffen mehr als zwei Flächen zusammen, und zwei davon berühren sich dort: Was zwischen ihnen liegt, ist nicht zu entscheiden.',
+  'error.Operation.Knit.Pinched':
+    'Ein Bereich berührt sich selbst, wo {objects} zusammentreffen: Sein Volumenkörper hätte dort keine Dicke.',
   'error.Operation.Knit.Unresolved': 'Die Schnitte lassen ein Stück von {o0} ohne Fläche übrig.',
   'error.Operation.Knit.ToleranceExceeded':
     'Die Flächen träfen sich erst mit einer Toleranz von {n0} mm, mehr als das Modell zulässt.',

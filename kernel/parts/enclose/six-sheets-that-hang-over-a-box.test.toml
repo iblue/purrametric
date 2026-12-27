@@ -1,0 +1,14 @@
+# Checked by hand: the walls at x = -6 and 6 and at y = -20 and -10 and the decks at z = 2 and 8 reach beyond the box of
+# 12 · 10 · 6 they enclose: volume 720, area 2 · (120 + 72 + 60). The six sheets are used up.
+description = "Six flat sheets that all reach beyond the box between them; the box becomes a solid without a trim."
+
+[[bodies]]
+name = "Enclose 1 · Body() ‹Enclose 1: Twin, Bounded(Extrude 1 · Side(Sketch 1 / Line 1) Right, Extrude 2 · Side(Sketch 2 / Line 1) Left, Extrude 3 · Side(Sketch 3 / Line 1) Left, Extrude 4 · Side(Sketch 4 / Line 1) Right, Extrude 5 · Side(Sketch 5 / Line 1) Right, Extrude 6 · Side(Sketch 6 / Line 1) Left)›"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 720.0
+area = 504.0
+centroid = [0.0, -15.0, 5.0]

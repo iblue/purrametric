@@ -439,6 +439,7 @@ The tab lists the commands of the features that work with sheets, plus Sketch an
 | Boolean | yes | intersects a solid with a sheet, a sheet with a solid and a sheet with a sheet; no union with a sheet (`SheetOperands`) | subtract |
 | Trim Surface | only there | trims sheets at bodies or a plane | |
 | Mutual Trim | only there | sheets cut each other, pieces are dropped, the rest is joined | |
+| Enclose | only there | makes solids of the regions sheets enclose, without trimming them | |
 | Cut With Surface | yes | cuts solids at a sheet or a plane, of which one side remains | as on "Features" |
 | Extend Surface | only there | pushes boundary edges of sheets outward along their surface | |
 | Freeform, Rebuild Face | only there | rebuild faces of sheets and solids as B-spline nets and move their control points, the edges held to the faces beside them ([freeform.md](freeform.md)) | |
@@ -579,7 +580,7 @@ A feature of its own, only on the tab "Surfaces": sheets cut each other along th
 
 With nothing picked every piece stays, and four meet at the cut of two sheets that cross. The page then says so and shows the pieces; it is the state in which the user starts to pick.
 
-**The solid** only cuts. It stays in the part unchanged, and no piece of it goes into the result: a sheet closed by a solid's Face is the work of Cut With Surface or of a solid from sheets.
+**The solid** only cuts. It stays in the part unchanged, and no piece of it goes into the result: a sheet closed by a solid's Face is the work of Cut With Surface or of [Enclose](#enclose).
 
 **What a pick is.** A piece is named by its sheet and by the Faces that cut it from the rest, each with the side the piece lies on: "the piece of A in front of B". The name is that of the regions of a sketch, with Faces in place of the entities, and resolves by the same rules. So a pick holds while the sheets move, bend and grow, and changes only with the cuts:
 
@@ -593,6 +594,41 @@ With nothing picked every piece stays, and four meet at the cut of two sheets th
 **Names of the result:** the pieces keep the names of their Faces; a joined sheet has the name of the first of its sheets, in the order of their names. New Edges are named by the Faces that meet there.
 
 **Page:** the surfaces, the cutting solid (optional), and the pieces, each with a box that is checked while it stays. In the 3D view every piece has a tag, "Keep" or "Drop", at a point inside it; a click on the tag or the box turns it over. "Later changes" says what happens to pieces that a later change of the sheets adds, and with it whether the picks name the pieces that go or those that stay; switching it keeps the choice. The preview shows the result over the sheets as they were.
+
+### Enclose
+
+A feature of its own, only on the tab "Surfaces": the regions of space that sheets enclose together are found and become solids, without the sheets being trimmed first. The faces of solids may close a region too. The user leaves out the regions that are not wanted.
+
+**Rule:** every Face has two sides. Around an Edge the Faces that meet there divide the space into wedges, and the two sides that look into a wedge look into the same region; at the rim of a sheet, where a single Face ends, both of its sides do. The sides that hang together so are the boundary of one region. A Face with both sides in it does not bound the region, it only stands in it: a part that hangs over, or a fin. It is left out, and what is left is closed.
+
+| Step | What |
+|---|---|
+| 1 Cutting | the sheets, and copies of the Faces of the solids, divided along all their intersections, as Mutual Trim divides sheets |
+| 2 Regions | `enclosed_regions`: the sides joined around every Edge, per set the Faces with one side in it, copies of them joined as Knit joins sheets |
+| 3 Cavities | a closed boundary that faces outward from another region is a cavity of the innermost region around it |
+| 4 Choosing | the picks resolved to regions; the picked ones go or stay, as the feature says |
+| 5 Merging | Faces that lie side by side on one Surface, where a sheet stood that was left out, become one |
+
+| The sheets | Result |
+|---|---|
+| close, whether they hang over or not | a solid per region |
+| a sheet runs all the way through a region | two solids that share a wall; each has a Face of its own there |
+| a sheet ends inside a region | one solid; the sheet leaves nothing in it |
+| a closed sheet lies inside a region and touches nothing | two solids, one of them with the cavity the other fills |
+| a sheet that closes by itself | its inside |
+| two regions touch along an Edge | two solids |
+| a gap, or a sheet that ends before it meets the others | no region there; `Parameter.NothingEnclosed` where none is left. Gaps are not bridged: Extend Surface closes them, or Knit with a gap tolerance |
+| three Faces or more meet at an Edge, and two of them are tangent there or lie on each other | `Operation.Knit.Tangent` with the Faces there: which lies beside which is not decided within the tolerances |
+| one region touches itself along an Edge | `Operation.Knit.Pinched` with the Faces there: its solid would have no thickness |
+| every region is left out | `Parameter.NothingLeft` |
+
+**The solids** take part with the outside of their Faces and stay as they are; what lies inside one is no region. **The sheets** are used up, those that enclose nothing as well.
+
+**What a pick is.** A region is named by the Faces around it, each with the side the region lies on, as a region of a sketch by its curves and a piece of Mutual Trim by the Faces that cut it. A pick resolves by the rules of the table there: it holds while the sheets move, takes all parts of a region that was divided since, and is lost where a wall is gone.
+
+**Names of the result:** a solid has the name of its region. Its Faces keep the names of the Faces they come from, so that references to the sheets hold. A Face between two regions exists twice and has the side added to its name, whichever regions stay; a Face, Edge or Vertex taken from a solid is marked as the copy, since the solid keeps the original.
+
+**Page:** the surfaces, the solids (optional), and the regions, each with a box that is checked while it becomes a solid. Tags, "Later changes" and the list of lost picks are those of Mutual Trim.
 
 ### Cut With Surface
 

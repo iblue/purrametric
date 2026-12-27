@@ -33,6 +33,7 @@ mod convex;
 mod delete;
 mod draft;
 mod drafted;
+mod enclosed;
 mod extend;
 mod extend_beside;
 mod face_motion;
@@ -77,6 +78,7 @@ pub use boolean::shared::{ContactCurve, Contacts, SharedRegion};
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
 pub use chains::{BoundaryChain, ChainBranch};
 pub use draft::DraftError;
+pub use enclosed::EnclosedRegion;
 pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
@@ -2096,6 +2098,81 @@ pub trait OperationsWorld {
     /// ```
     fn keep_pieces(&mut self, division: &SheetDivision, keep: &[bool], join: bool) -> Result<KeptPieces, KnitError>;
 
+    /// The regions of space that `sheets` enclose together, with the faces of `solids`, each as a new solid. The sheets
+    /// need no trimming before: they are cut where they cross, what hangs over or only stands in a region is left out,
+    /// and where two regions share a wall, each has a copy of it. Nothing between the sheets is a region where they
+    /// leave a gap. What lies in the material of a solid is none.
+    ///
+    /// Faces that lie side by side on one surface, across an edge from which a sheet that stands there was left out,
+    /// are not merged: the caller does so along [`EnclosedRegion::edges`] ([`OperationsWorld::merge_faces_along`]).
+    ///
+    /// # Parameters
+    /// - `sheets`: the sheets; they are used up.
+    /// - `solids`: solids whose faces take part as walls; they stay as they are.
+    ///
+    /// # Returns
+    /// The regions, those of the sheets named first before the others; none where the sheets enclose nothing. The
+    /// solids and their faces, edges and vertices have the names of what they are copies of.
+    ///
+    /// # Preconditions
+    /// The bodies are of this world, each named once; `sheets` are sheets, at least one, `solids` solids.
+    ///
+    /// # Errors
+    /// The failures of the arrangement, as [`OperationsWorld::divide_sheets`]; [`KnitError::Tangent`] where three faces
+    /// or more meet along an edge and two of them touch there; [`KnitError::Pinched`] for a region that touches
+    /// itself along an edge; [`KnitError::Unresolved`] for one thinner than the tolerances. The world may be changed
+    /// after them and is to be given up.
+    ///
+    /// # Cost
+    /// The arrangement of the bodies, a question per pair of their objects whose boxes meet; per region a copy of every
+    /// body with a wall of it, and the join along its cuts; for a region inside another a point classified against it.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileLoop, ProfileSegment};
+    /// use pm_topology::{BodyKind, Direction, World};
+    ///
+    /// let named = |token, n: u32| Name::numbered(None, token, n);
+    /// let triangle = |world: &mut World, corners: [Vec3; 3], normal: Vec3, n: u32| {
+    ///     let segments = (0..3)
+    ///         .map(|i| {
+    ///             let d = corners[(i + 1) % 3] - corners[i];
+    ///             ProfileSegment {
+    ///                 curve: Curve::Line(Line::new(corners[i], d * (1.0 / d.length()))),
+    ///                 t0: 0.0,
+    ///                 t1: d.length(),
+    ///                 direction: Direction::Along,
+    ///                 name: named(Token::Line, 10 * n + i as u32),
+    ///             }
+    ///         })
+    ///         .collect();
+    ///     let frame = Frame::new(corners[0], normal, corners[1] - corners[0]).expect("not parallel");
+    ///     let loops = [ProfileLoop { segments, corners: corners.to_vec() }];
+    ///     world
+    ///         .planar_sheet(Plane::new(frame), &loops, named(Token::Face, n), named(Token::Body, n))
+    ///         .expect("the corners match")
+    /// };
+    /// // Three coordinate planes and a slanted one, all far larger than the tetrahedron of side 6 between them.
+    /// let p = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    /// let mut world = World::new();
+    /// let sheets = [
+    ///     triangle(&mut world, [p(-1.0, -1.0, 0.0), p(20.0, -1.0, 0.0), p(-1.0, 20.0, 0.0)], Vec3::Z, 1),
+    ///     triangle(&mut world, [p(0.0, -1.0, -1.0), p(0.0, 20.0, -1.0), p(0.0, -1.0, 20.0)], Vec3::X, 2),
+    ///     triangle(&mut world, [p(-1.0, 0.0, -1.0), p(-1.0, 0.0, 20.0), p(20.0, 0.0, -1.0)], Vec3::Y, 3),
+    ///     triangle(&mut world, [p(8.0, -1.0, -1.0), p(-1.0, 8.0, -1.0), p(-1.0, -1.0, 8.0)], p(1.0, 1.0, 1.0), 4),
+    /// ];
+    /// let regions = world.enclosed_regions(&sheets, &[]).expect("four planes cross");
+    /// assert_eq!(regions.len(), 1);
+    /// let solid = world.body(regions[0].body);
+    /// assert_eq!((solid.kind(), solid.faces().count(), solid.edges().count()), (BodyKind::Solid, 4, 6));
+    /// assert_eq!(world.bodies().live(), 1);
+    /// ```
+    fn enclosed_regions(&mut self, sheets: &[BodyId], solids: &[BodyId]) -> Result<Vec<EnclosedRegion>, KnitError>;
+
     /// What [`OperationsWorld::knit`] of `sheets` with `tolerance` would meet in its first steps, without changing the
     /// world: the groups of the sheets that hang together through the boundary edges they share, directly or through
     /// others (the sheets it would join into one body, where it does not refuse them for lying apart), and the pairs
@@ -3896,6 +3973,10 @@ impl OperationsWorld for World {
         mutual_trim::keep_pieces(self, division, keep, join)
     }
 
+    fn enclosed_regions(&mut self, sheets: &[BodyId], solids: &[BodyId]) -> Result<Vec<EnclosedRegion>, KnitError> {
+        enclosed::enclosed_regions(self, sheets, solids)
+    }
+
     fn knit_survey(&self, sheets: &[BodyId], tolerance: Option<f64>) -> Result<KnitSurvey, KnitError> {
         knit::knit_survey(self, sheets, tolerance)
     }
@@ -4048,6 +4129,8 @@ mod draft_tests;
 mod drafted_tests;
 #[cfg(test)]
 mod edit_face_fuzz_tests;
+#[cfg(test)]
+mod enclosed_tests;
 #[cfg(test)]
 mod extend_beside_tests;
 #[cfg(test)]

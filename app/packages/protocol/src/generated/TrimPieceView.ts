@@ -2,7 +2,8 @@
 import type { NameId } from "./NameId";
 
 /**
- * A piece of sheets that cut each other, for the UI to show it and for the user to pick it.
+ * A piece of sheets that cut each other, or a region that sheets enclose, for the UI to show it and for the user to
+ * pick it.
  */
 export type TrimPieceView = { 
 /**
@@ -10,9 +11,9 @@ export type TrimPieceView = {
  */
 piece: NameId, 
 /**
- * The sheet it is a piece of.
+ * The sheet it is a piece of; none for a region.
  */
-sheet: NameId, 
+sheet: NameId | null, 
 /**
  * A point inside it, in mm.
  */

@@ -7701,6 +7701,66 @@ fn a_sheet_is_trimmed_at_a_plane_by_a_feature_that_survives_the_file() {
 }
 
 #[test]
+fn the_regions_of_an_enclose_come_with_the_preview_and_the_picked_ones_survive_the_file() {
+    // Six sheets around a box and one across it, every region a solid.
+    let mut ui = Ui::new();
+    let content = include_str!("../../../parts/enclose/a-sheet-divides-the-box-in-two.part.json").to_owned();
+    let (opened, views) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(views[0].bodies.len(), 2);
+    let enclose = opened.features.last().expect("the enclose").clone();
+    let FeatureSpec::Enclose { sheets, solids, .. } = enclose.spec else {
+        panic!("an enclose: {:?}", enclose.spec);
+    };
+    assert_eq!((sheets.len(), solids.len()), (7, 0));
+    let replaced = |picks: Vec<NameId>| FeatureEdit::Replace {
+        feature: enclose.name,
+        spec: FeatureSpec::Enclose {
+            sheets: sheets.clone(),
+            solids: Vec::new(),
+            picks,
+            meaning: PiecePick::Keep,
+        },
+        expressions: Vec::new(),
+    };
+    let regions = |ui: &mut Ui, picks: Vec<NameId>| {
+        let reply = ui.send(RequestBody::Preview {
+            edit: replaced(picks),
+            quality: None,
+        });
+        let ReplyBody::Previewed { pieces, .. } = reply else {
+            panic!("a preview: {reply:?}");
+        };
+        pieces
+    };
+    // With none kept the feature fails, and the regions are there to pick from.
+    let found = regions(&mut ui, Vec::new());
+    assert_eq!(found.len(), 2);
+    assert!(found.iter().all(|region| region.sheet.is_none() && !region.picked));
+    let kept = found
+        .iter()
+        .find(|region| region.position[0] > 1.0)
+        .expect("a region beyond the divider");
+    let picked: Vec<TrimPieceView> = regions(&mut ui, vec![kept.piece]);
+    let of_picked: Vec<NameId> = picked
+        .iter()
+        .filter(|region| region.picked)
+        .map(|region| region.piece)
+        .collect();
+    assert_eq!(of_picked, [kept.piece]);
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: replaced(vec![kept.piece]),
+        quality: None,
+    }));
+    assert_eq!(views[0].bodies.len(), 1);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (again, views) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(again.features.last().expect("the enclose").status, FeatureStatus::Ok);
+    assert_eq!(views[0].bodies.len(), 1);
+}
+
+#[test]
 fn the_pieces_of_a_mutual_trim_come_with_the_preview_and_the_picked_ones_survive_the_file() {
     // Two walls 10 high that cross in the z axis, along x from −15 to 10 and along y from −10 to 20, not joined and with
     // nothing picked.
@@ -7741,7 +7801,7 @@ fn the_pieces_of_a_mutual_trim_come_with_the_preview_and_the_picked_ones_survive
     assert!(
         pieces
             .iter()
-            .all(|piece| !piece.picked && sheets.contains(&piece.sheet))
+            .all(|piece| !piece.picked && piece.sheet.is_some_and(|sheet| sheets.contains(&sheet)))
     );
     let FeatureStatus::Failed { error } = status else {
         panic!("four pieces meet in one edge: {status:?}");

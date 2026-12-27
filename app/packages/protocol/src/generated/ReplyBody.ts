@@ -160,7 +160,7 @@ manipulator: FrameView | null,
 /**
  * The connectors of a changed or inserted loft in the state before it, also if the loft fails after its
  * matching; none for other changes and other features, and where the state before the loft is not computed or
- * its sections cannot be matched.
+ * its sections cannot be matched. Boxed, because almost no reply has them.
  */
 connectors: LoftConnectorsView | null, 
 /**
@@ -172,8 +172,9 @@ connectors: LoftConnectorsView | null,
 instances: Array<InstanceMarkerView>, 
 /**
  * The pieces the sheets of a changed or inserted mutual trim cut each other into, those of a sheet one after
- * the other, also if the feature fails because of what is picked; empty for other changes and other features,
- * and where the state before the feature is not computed or its sheets cannot be cut.
+ * the other, or the regions the sheets of a changed or inserted enclose enclose, also if the feature fails
+ * because of what is picked; empty for other changes and other features, and where the state before the
+ * feature is not computed or its sheets cannot be cut.
  */
 pieces: Array<TrimPieceView>, 
 /**

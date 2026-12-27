@@ -3,6 +3,8 @@
 //! a joined edge become one, as a union merges them ([`knit_merged`]). The result is the body of the first chosen
 //! sheet, and the other bodies go.
 
+use std::collections::BTreeSet;
+
 use pm_naming::{Name, Reference};
 use pm_numerics::Vec3;
 use pm_operations::prelude::*;
@@ -221,6 +223,11 @@ pub(crate) fn knit_failure(
         KnitError::NonManifold(joined) | KnitError::NotClosed(joined) => (edges(joined), None),
         KnitError::Unresolved(face) => (vec![world.face_name(*face)], None),
         KnitError::NotOrientable(edge) | KnitError::SeamedRing(edge) => (vec![world.edge_name(*edge)], None),
+        KnitError::Tangent(faces) | KnitError::Pinched(faces) => {
+            // The pieces of one face have its name, which is told once.
+            let names: BTreeSet<Name> = faces.iter().filter_map(|&face| world.face_name(face)).collect();
+            (names.into_iter().map(Some).collect(), None)
+        }
         KnitError::IntersectionFailed(pair, why) => (pair.names(world), Some(why.near())),
         KnitError::ToleranceExceeded(at, _) => (Vec::new(), Some(*at)),
         KnitError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),

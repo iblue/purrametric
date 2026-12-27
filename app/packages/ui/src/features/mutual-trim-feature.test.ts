@@ -4,17 +4,16 @@ import { createApp, memoryFonts, memoryLibrary, type Mode, MODEL_MODE } from '@p
 import { describe, expect, it } from 'vitest';
 
 import type { SpecOf } from './feature-module';
+import { MUTUAL_TRIM_FEATURE, newMutualTrim } from './mutual-trim-feature';
 import {
   DEFAULT_MEANING,
   earlierPicks,
   lostPicks,
-  MUTUAL_TRIM_FEATURE,
-  newMutualTrim,
   pickedPieces,
   pieceTags,
   withMeaning,
   withPieceToggled,
-} from './mutual-trim-feature';
+} from './piece-picks';
 import { SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
 type MutualTrimSpec = SpecOf<'mutualTrim'>;
@@ -124,16 +123,16 @@ describe('the tags of the pieces', () => {
       [22, 22],
     ]);
     expect(tags.map(({ look }) => (look.kind === 'tag' ? look.text : null))).toEqual([
-      'mutualTrim.stays',
-      'mutualTrim.goes',
-      'mutualTrim.stays',
-      'mutualTrim.stays',
+      'pieces.stays',
+      'pieces.goes',
+      'pieces.stays',
+      'pieces.stays',
     ]);
     expect(tags.map(({ clicked }) => clicked.picks)).toEqual([[12, 11], [], [12, 21], [12, 22]]);
     const keep = { ...spec, meaning: 'keep' as const };
     const looks = pieceTags(previewing(keep, pieces([12])), keep).map(({ look }) => look);
-    expect(looks[0]).toEqual({ kind: 'tag', text: 'mutualTrim.goes' });
-    expect(looks[1]).toEqual({ kind: 'tag', text: 'mutualTrim.stays' });
+    expect(looks[0]).toEqual({ kind: 'tag', text: 'pieces.goes' });
+    expect(looks[1]).toEqual({ kind: 'tag', text: 'pieces.stays' });
   });
 
   it('are none without a page', () => {

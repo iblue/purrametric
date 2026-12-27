@@ -212,7 +212,10 @@ fn a_pick_whose_cut_no_longer_goes_through_is_lost() {
     part.regenerate(wall).expect("a lower wall");
     let trim = mutual(&mut part, &[&x, &y, &shelf], None).with_picks(arm, PiecePick::Drop);
     let found = pieces(&part, &trim);
-    assert!(found.iter().filter(|piece| piece.sheet == x).count() == 2, "{found:?}");
+    assert!(
+        found.iter().filter(|piece| piece.sheet.as_ref() == Some(&x)).count() == 2,
+        "{found:?}"
+    );
     assert!(found.iter().all(|piece| !piece.picked));
     let error = insert(&mut part, trim).expect_err("the piece is part of a larger one");
     assert!(

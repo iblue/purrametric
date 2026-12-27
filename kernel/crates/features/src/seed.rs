@@ -771,6 +771,7 @@ fn without_effect(error: &FeatureError) -> bool {
                 | ParameterError::NoOverlap(_)
                 | ParameterError::NothingTrimmed(_)
                 | ParameterError::NothingDivided(_)
+                | ParameterError::NothingEnclosed(_)
         )
     )
 }

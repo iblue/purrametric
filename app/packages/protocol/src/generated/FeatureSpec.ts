@@ -713,7 +713,23 @@ meaning: PiecePick,
 /**
  * Whether the pieces that stay are joined where they meet; else every sheet stays one of its own.
  */
-join: boolean, } | { "type": "draft", 
+join: boolean, } | { "type": "enclose", 
+/**
+ * The sheets; at least one.
+ */
+sheets: Array<NameId>, 
+/**
+ * The solids whose faces take part.
+ */
+solids: Array<NameId>, 
+/**
+ * The picked regions, by the names the preview gives them ([`TrimPieceView`]).
+ */
+picks: Array<NameId>, 
+/**
+ * What picking a region means.
+ */
+meaning: PiecePick, } | { "type": "draft", 
 /**
  * The neutral plane: a base plane, a planar face or a construction plane. The pull is its normal, against it
  * for a face (away from the material of the face).

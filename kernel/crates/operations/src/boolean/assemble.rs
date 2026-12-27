@@ -29,10 +29,10 @@
 use std::collections::BTreeSet;
 
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Containment3, FaceIndex};
+use pm_face_algorithms::{Containment, FaceIndex};
 use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
-use pm_numerics::{Box3, Comparison, Vec3, classify, compare_exact};
+use pm_numerics::{Box3, Comparison, Vec3, classify};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, FaceRef, ShellId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
@@ -42,7 +42,7 @@ use crate::arrangement::stamp::Stamped;
 use crate::arrangement::table::Table;
 use crate::boolean::regions::{Class, Classes};
 use crate::boolean::{BoolOp, BooleanError, Operands};
-use crate::product::{arrange_sheets, give_bodies};
+use crate::product::{arrange_sheets, container_of, give_bodies};
 
 /// Whether a piece of `side` (0 the target, 1 the tool) with `class` stays for `op`, by the table of the module.
 pub(crate) fn kept(op: BoolOp, side: usize, class: Class) -> bool {
@@ -258,46 +258,12 @@ fn arrange(world: &mut World, ops: &Operands, stamped: &Stamped) -> Result<Vec<B
             .collect()
     };
     for c in cavities {
-        // The cavity lies in the smallest outer shell that holds a point of it. A point of the cavity on an outer shell
-        // decides nothing, since the cavity may only touch that shell there (a ball in a cylinder of its diameter, along
-        // its equator): the next inner point of its faces is asked.
-        let first = world.shell(c).faces().next().expect("a shell has faces");
-        let decided = world
-            .shell(c)
-            .faces()
-            .flat_map(|face| face.inner_points().map(move |uv| face.point(uv)))
-            .find_map(|x| {
-                let classes: Vec<Containment3> = outer
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (s, _))| world.shell(*s).classify(x, Some(&indices[i])))
-                    .collect();
-                let on_a_shell = classes.iter().any(|class| matches!(class, Containment3::OnFace(..)));
-                (!on_a_shell).then_some(classes)
-            });
-        let container = decided
-            .and_then(|classes| {
-                (0..outer.len())
-                    .filter(|&i| classes[i] == Containment3::Inside)
-                    .min_by(|i, j| {
-                        let size = |k: usize| shell_size(world, outer[k].0);
-                        compare_exact(
-                            size(*i),
-                            size(*j),
-                            "sizes of the shells around a cavity, the smallest of which holds it; a tie keeps the first",
-                        )
-                        .then(i.cmp(j))
-                    })
-            })
-            .ok_or_else(|| BooleanError::Unresolved(stamped.root[&first.id()]))?;
+        let faces: Vec<FaceId> = world.shell(c).faces().map(|face| face.id()).collect();
+        let shells: Vec<(ShellId, &FaceIndex)> = outer.iter().map(|(s, _)| *s).zip(&indices).collect();
+        let container =
+            container_of(world, &faces, &shells).ok_or_else(|| BooleanError::Unresolved(stamped.root[&faces[0]]))?;
         outer[container].1.push(c);
     }
     let origin = |face: FaceId| ops.origin[&stamped.root[&face]];
     Ok(give_bodies(world, &ops.bodies, BodyKind::Solid, outer, origin))
-}
-
-/// The diagonal of the box of the faces of a shell: of two outer shells that contain a cavity, the inner one is the
-/// smaller.
-fn shell_size(world: &World, shell: ShellId) -> f64 {
-    world.shell(shell).space_box().diagonal()
 }
