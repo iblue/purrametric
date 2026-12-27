@@ -1750,15 +1750,29 @@ impl<P: InnerProductSpace> Nurbs<P> {
         )
     }
 
-    /// The one polynomial that the curve is over `part` ([`Nurbs::single_piece`]); none also of a rational curve.
+    /// The one polynomial that the curve is over `part`, whole (not cut to `part`, so that no subdivision rounds its
+    /// points), and what is to be added to a parameter of the polynomial for that of the curve: 0 but over a period
+    /// beyond the knots of a closed curve. None over a knot and for a rational curve.
     ///
     /// # Preconditions
     /// `part` is finite and has a width.
     ///
     /// # Cost
-    /// As [`Nurbs::single_piece`].
-    pub(crate) fn single_polynomial(&self, part: Range) -> Option<Segment<P>> {
-        self.single_piece(part).filter(|segment| !segment.is_rational())
+    /// One extraction of a knot interval, O(degree²), no allocation.
+    pub(crate) fn whole_polynomial(&self, part: Range) -> Option<(Segment<P>, f64)> {
+        let mut only = None;
+        let mut count = 0;
+        self.moved_pieces(part.lo(), part.hi(), |segment, (a, b), turn, shift| {
+            if compare_exact(a, b, "the ends of a part of a piece as cut from the range") == Ordering::Less {
+                count += 1;
+                let mut piece = *segment;
+                for point in piece.points.iter_mut().take(segment.degree + 1) {
+                    *point = *point + turn;
+                }
+                only = Some((piece, shift));
+            }
+        });
+        only.filter(|(piece, _)| count == 1 && !piece.is_rational())
     }
 
     /// The one polynomial or rational piece that the curve is over `part`, in Bernstein form there, homogeneous where
