@@ -22,6 +22,9 @@ const QUIET_MS = 1500;
 /** The HTTP status the server answers a request with whose handling panicked. */
 const PANICKED = 500;
 
+/** How long a click on the button that connects again may take, in ms, before the state of the page is looked at anew. */
+const CLICK_MS = 1000;
+
 /** Makes the kernel of the page die on every preview, also after a reload. */
 async function dieOnPreviews(page: Page, kernel: TestOptions['kernel']): Promise<void> {
   if (kernel === 'wasm') {
@@ -69,6 +72,20 @@ function previews(page: Page) {
   });
 }
 
+/**
+ * Waits until the page is back after the preview ended the kernel. The kernel as WebAssembly is started anew by the page
+ * itself. That the session of the native kernel is gone the page learns from the next request: from one that waited
+ * behind the preview, or, where none did, from the one the user makes by asking to connect again.
+ */
+async function comesBack(page: Page): Promise<void> {
+  await expect(async () => {
+    if ((await snapshot(page)).connection === 'unreachable') {
+      await page.getByRole('button', { name: 'Try again', exact: true }).click({ timeout: CLICK_MS });
+    }
+    expect((await previews(page)).status).toBe('lost');
+  }).toPass();
+}
+
 test('a preview that ends the kernel is asked for once, and the page comes back with its values', async ({
   page,
   kernel,
@@ -81,11 +98,7 @@ test('a preview that ends the kernel is asked for once, and the page comes back 
   await expect.poll(async () => (await snapshot(page)).bodies).toBe(1);
   const opened = (await snapshot(page)).features;
   await page.getByRole('treeitem', { name: 'Thicken 1', exact: true }).dblclick();
-  if (kernel === 'http') {
-    // The native kernel is not started anew by the page: the user asks to connect again.
-    await page.getByRole('button', { name: 'Try again', exact: true }).click();
-  }
-  await expect.poll(async () => (await previews(page)).status).toBe('lost');
+  await comesBack(page);
   await page.waitForTimeout(QUIET_MS);
   const after = await previews(page);
   expect(after).toMatchObject({ sent: 1, status: 'lost' });

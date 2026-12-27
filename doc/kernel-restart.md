@@ -33,7 +33,7 @@ After two sessions ended without an action of the user, the client sends only `r
 
 ## The native kernel
 
-The native kernel answers a request that panicked outside a feature with the HTTP status 500 and no longer knows the session. A process that died answers nothing. In both cases the client reports the kernel unreachable and does nothing before the user asks to connect again. It then treats the request that got no reply as the one that ended the session, unless the session turns out to live. Opening the kept part counts as deadly only when it got no reply twice in a row, because a single missing reply can be the network.
+The native kernel answers a request that panicked outside a feature with the HTTP status 500 and no longer knows the session. A process that died answers nothing. In both cases the client reports the kernel unreachable. That the session is gone it learns from the next request: from one that waited behind the request without a reply, and then it opens the part again at once, or, where none waited, when the user asks to connect again. Either way it treats the request that got no reply as the one that ended the session, unless the session turns out to live, so the way back on its own is bounded as every restart is. Opening the kept part counts as deadly only when it got no reply twice in a row, because a single missing reply can be the network.
 
 ## A reload of the browser's page
 

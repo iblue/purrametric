@@ -1029,6 +1029,26 @@ describe('KernelClient', () => {
       expect(transport.requestsOf('refresh')).toHaveLength(1);
     });
 
+    it('is withheld as well where a request that waited behind it told that the session is gone', async () => {
+      const { client, transport, events, cut } = await opened((request) => {
+        if (request.body.type === 'refresh') {
+          return { kind: 'transport', failure: 'unreachable' };
+        }
+        return transport.renewals === 0 ? { kind: 'failed', error: { type: 'sessionLost' } } : answer(request);
+      });
+      cut();
+      const deadly = client.request({ type: 'refresh', quality: QUALITY });
+      const waiting = client.request({ type: 'endPreview' });
+      expect((await deadly).kind).toBe('unavailable');
+      expect((await waiting).kind).toBe('lost');
+      await settle();
+      // The part is back without `reconnect`.
+      expect(events).toContainEqual({ type: 'sessionLost', cause: 'expired', endedOn: 'refresh' });
+      expect(reopened(transport)).toHaveLength(1);
+      expect((await client.request({ type: 'refresh', quality: QUALITY })).kind).toBe('withheld');
+      expect(transport.requestsOf('refresh')).toHaveLength(1);
+    });
+
     it('does not ask a kernel for the part again that did not answer the autosave', async () => {
       const { client, transport, cut } = await opened((request) =>
         request.body.type === 'savePart' ? { kind: 'transport', failure: 'unreachable' } : answer(request),
