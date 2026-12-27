@@ -15,7 +15,8 @@
 //! the edge it runs straight on, each image along its tangent at the end: continued each by its own curve they would
 //! leave the rulings at different rates, which creases the surface beside the face. Special cases are analytic
 //! surfaces that are that loft within the tolerance, taken for the closed forms of what follows; each is taken only
-//! where both images lie on it and it meets the loft at [`SIDE_PLACES`] parts along and across:
+//! where both images and what closes the side at the ends of the edge lie on it and it meets the loft at
+//! [`SIDE_PLACES`] parts along and across:
 //!
 //! | Edge | Side surface |
 //! |---|---|
@@ -365,7 +366,9 @@ pub(crate) struct SideSurface {
     pub(crate) surface: Surface,
     /// The curves of the images in the parameter plane of the surface, in the order given.
     images: [PCurve; 2],
-    /// How far the images may lie from the surface.
+    /// The curves that close the side in the parameter plane of the surface, in the order given.
+    closing: Vec<PCurve>,
+    /// How far the images and the closing curves may lie from the surface.
     deviation: f64,
     /// The place of the middle of the side on the surface.
     middle: Vec2,
@@ -376,6 +379,33 @@ impl SideSurface {
     /// given.
     pub(crate) fn feet(&self, at: [f64; 2]) -> [Vec2; 2] {
         [0, 1].map(|k| self.images[k].eval(at[k]))
+    }
+
+    /// This side, between `images` and closed by no curve yet, closed by the curves `closing`.
+    ///
+    /// # Errors
+    /// [`SideMiss::Closing`] with the first of them that lies farther than its tolerance from the surface.
+    ///
+    /// # Cost
+    /// Per curve its curve on the surface: between the ends of the images for a ruling at an end of the edge
+    /// ([`SideSurface::ruling`]), else as [`on_side`] finds it.
+    fn closed_by(self, images: &[SideImage<'_>; 2], closing: &[SideClosing<'_>]) -> Result<SideSurface, SideMiss> {
+        let mut deviation = self.deviation;
+        let mut across = Vec::with_capacity(closing.len());
+        for (k, &(curve, range, tol)) in closing.iter().enumerate() {
+            let (pcurve, off) = self
+                .ruling(images, (curve, range, tol))
+                .or_else(|| on_side(&self.surface, curve, range, false))
+                .filter(|&(_, off)| classify(off, tol) != Comparison::Greater)
+                .ok_or(SideMiss::Closing(k))?;
+            deviation = larger_tolerance(deviation, off);
+            across.push(pcurve);
+        }
+        Ok(SideSurface {
+            closing: across,
+            deviation,
+            ..self
+        })
     }
 
     /// The curve on the surface of the line `curve` over `range`, in its parameter, and how far the line lies from the
@@ -435,23 +465,31 @@ pub(crate) enum SideMiss {
 }
 
 /// The surface of the side at the edge of `lane` over its parameters `along` between its two `images`: a special case
-/// ([`SideKind::ALL`], [`candidate`]) on which both images (each over its range) lie within `tol` and which meets the
-/// ruled loft at [`SIDE_PLACES`] parts along and across within `tol`; otherwise the ruled loft itself ([`ruled_loft`]).
+/// ([`SideKind::ALL`], [`candidate`]) on which both images (each over its range) lie within `tol` and the curves of
+/// `closing`, which close the side at the ends of the edge, each within its own tolerance, and which meets the ruled
+/// loft at [`SIDE_PLACES`] parts along and across within `tol`; otherwise the ruled loft itself ([`ruled_loft`]).
+///
+/// The images lie on the loft, on a special case within `tol` only: a closing curve that ends beside an image by the
+/// whole of its own tolerance can lie beside a special case by the sum of the two, and on the loft within its own.
 ///
 /// # Preconditions
-/// `along` and the ranges of the images are not empty.
+/// `along` and the ranges of the images and of the closing curves are not empty.
 ///
 /// # Errors
-/// [`SideMiss::Image`].
+/// [`SideMiss::Image`]; [`SideMiss::Closing`] where neither a special case that holds the images nor the ruled loft
+/// is closed: with the first closing curve that lies farther than its tolerance from the first such special case, or
+/// from the loft where there is none.
 ///
 /// # Cost
-/// The loft; per special case the curves of the images on it and [`SIDE_PLACES`]² evaluations of the loft and
-/// projections onto the analytic surface. No fit of a surface; on the loft no projection and no fit of a curve where
-/// the images keep the parameter of the edge.
+/// The loft; per special case the curves of the images and the closing curves on it and [`SIDE_PLACES`]² evaluations
+/// of the loft and projections onto the analytic surface. No fit of a surface; on the loft no projection and no fit of
+/// a curve where the images keep the parameter of the edge, and per closing curve the cost of
+/// [`SideSurface::closed_by`].
 pub(crate) fn side_surface(
     lane: LaneRef<'_>,
     along: (f64, f64),
     images: &[SideImage<'_>; 2],
+    closing: &[SideClosing<'_>],
     tol: f64,
 ) -> Result<SideSurface, SideMiss> {
     let holds = |off: f64| classify(off, tol) != Comparison::Greater;
@@ -459,12 +497,16 @@ pub(crate) fn side_surface(
     let closed = edge.is_ring();
     let (loft, on_loft) = ruled_loft(images, edge.curve(), along).ok_or(SideMiss::Image)?;
     let ruling = loft.eval(MIDDLE_SHARE, 1.0) - loft.eval(MIDDLE_SHARE, 0.0);
-    let special = SideKind::ALL.into_iter().find_map(|kind| {
-        let proposed = candidate(kind, lane, along, images, ruling, tol)?;
-        special_surface(proposed, &loft, images, closed, &holds)
-    });
-    if let Some(found) = special {
-        return Ok(found);
+    // What misses the first special case that holds the images.
+    let mut missed = None;
+    for kind in SideKind::ALL {
+        let special = candidate(kind, lane, along, images, ruling, tol)
+            .and_then(|proposed| special_surface(proposed, &loft, images, closed, &holds));
+        match special.map(|side| side.closed_by(images, closing)) {
+            Some(Ok(side)) => return Ok(side),
+            Some(Err(miss)) => missed = missed.or(Some(miss)),
+            None => {}
+        }
     }
     let surface = lane.face().world().shared_surface(Surface::Loft(Arc::new(loft)));
     let mut deviation: f64 = 0.0;
@@ -487,12 +529,15 @@ pub(crate) fn side_surface(
         deviation = larger_tolerance(deviation, off);
         on.push(pcurve);
     }
-    Ok(SideSurface {
+    SideSurface {
         surface,
         images: <[PCurve; 2]>::try_from(on).expect("a curve per image"),
+        closing: Vec::new(),
         deviation,
         middle: Vec2::new(MIDDLE_SHARE, MIDDLE_SHARE),
-    })
+    }
+    .closed_by(images, closing)
+    .map_err(|miss| missed.unwrap_or(miss))
 }
 
 /// The side on the surface `proposed` where that is the ruled `loft` of the images within the tolerance (`holds`): both
@@ -551,6 +596,7 @@ fn special_surface(
     Some(SideSurface {
         surface,
         images: <[PCurve; 2]>::try_from(on).ok()?,
+        closing: Vec::new(),
         deviation,
         middle,
     })
@@ -564,12 +610,10 @@ fn special_surface(
 /// `along` and the ranges of the images and of the closing curves are not empty.
 ///
 /// # Errors
-/// [`SideMiss::Image`]; [`SideMiss::Closing`] with the first closing curve that lies farther than its tolerance from
-/// the side; [`SideMiss::Facing`] where `facing` tells no side.
+/// Those of [`side_surface`]; [`SideMiss::Facing`] where `facing` tells no side.
 ///
 /// # Cost
-/// That of [`side_surface`], and per closing curve its curve on the surface: between the ends of the images for a
-/// ruling at an end of the edge ([`SideSurface::ruling`]), else as [`on_side`] finds it.
+/// That of [`side_surface`].
 pub(crate) fn ruled_side(
     lane: LaneRef<'_>,
     along: (f64, f64),
@@ -578,25 +622,14 @@ pub(crate) fn ruled_side(
     tol: f64,
     facing: impl Fn(&Surface, Vec2) -> Option<Facing>,
 ) -> Result<RuledSide, SideMiss> {
-    let side = side_surface(lane, along, images, tol)?;
-    let mut deviation = side.deviation;
-    let mut across = Vec::with_capacity(closing.len());
-    for (k, &(curve, range, tol)) in closing.iter().enumerate() {
-        let (pcurve, off) = side
-            .ruling(images, (curve, range, tol))
-            .or_else(|| on_side(&side.surface, curve, range, false))
-            .filter(|&(_, off)| classify(off, tol) != Comparison::Greater)
-            .ok_or(SideMiss::Closing(k))?;
-        deviation = larger_tolerance(deviation, off);
-        across.push(pcurve);
-    }
+    let side = side_surface(lane, along, images, closing, tol)?;
     let facing = facing(&side.surface, side.middle).ok_or(SideMiss::Facing)?;
     Ok(RuledSide {
         surface: side.surface,
         facing,
         images: side.images,
-        closing: across,
-        deviation,
+        closing: side.closing,
+        deviation: side.deviation,
     })
 }
 
@@ -820,6 +853,46 @@ mod tests {
     }
 
     #[test]
+    fn a_closing_line_beside_the_images_that_misses_the_plane_leaves_the_ruled_loft() {
+        // The edge along x over [0, 10] and its image 2 above it, which leans over the edge from y = −0.8 to y = 0.8 of
+        // the tolerance: the upright plane through the edge holds both within the tolerance, and is the side as long as
+        // nothing closes it. The line that closes it at x = 10 lies 0.9 of the tolerance beside the ends of both, which
+        // it may. From the plane it lies 1.7 at its upper end, from the loft of the images 0.9. A line 1.1 beside them
+        // closes neither.
+        const TOL: f64 = 1e-3;
+        let mut world = World::new();
+        let lane = square(&mut world);
+        let lane = world.lane(lane);
+        let along = (lane.edge().t0(), lane.edge().t1());
+        let lean = Vec3::Y * (0.8 * TOL);
+        let from = Vec3::new(0.0, 0.0, 2.0) - lean;
+        let to = Vec3::new(10.0, 0.0, 2.0) + lean;
+        let image = Curve::Line(Line::new(from, (to - from).normalized().expect("apart")));
+        let images = [
+            SideImage::keeping(lane.edge().curve(), along),
+            SideImage::keeping(&image, along),
+        ];
+        let open = side_surface(lane, along, &images, &[], TOL).expect("a side");
+        assert!(matches!(open.surface, Surface::Plane(_)), "{}", open.surface);
+        let line = |beside: f64| {
+            let beside = Vec3::Y * (beside * TOL);
+            Line::from_to(Vec3::X * 10.0 + beside, to + beside).expect("apart")
+        };
+        let (near, length) = line(0.9);
+        let near = Curve::Line(near);
+        let side = side_surface(lane, along, &images, &[(&near, (0.0, length), TOL)], TOL).expect("a side");
+        assert!(matches!(side.surface, Surface::Loft(_)), "{}", side.surface);
+        assert!((side.deviation - 0.9 * TOL).abs() < 1e-6 * TOL, "{}", side.deviation);
+        assert!((off_surface(&side.surface, &side.closing[0], &near, (0.0, length)) - 0.9 * TOL).abs() < 1e-6 * TOL);
+        let (far, length) = line(1.1);
+        let far = Curve::Line(far);
+        assert!(matches!(
+            side_surface(lane, along, &images, &[(&far, (0.0, length), TOL)], TOL),
+            Err(SideMiss::Closing(0))
+        ));
+    }
+
+    #[test]
     fn a_curve_on_another_surface_that_is_straight_has_a_plane_for_its_side() {
         // A ruling of the cylinder of radius 5 about the line y = 0, z = −5, as a curve in its parameter plane that
         // runs along the ruling up to a rounding of its direction, so that it has no closed form; the edge of a square
@@ -838,7 +911,7 @@ mod tests {
         for (turn, plane) in [(1e-18, true), (0.02, false)] {
             let (upper, lower) = (on(5.0, turn), on(3.0, turn));
             let images = [SideImage::keeping(&upper, along), SideImage::keeping(&lower, along)];
-            let side = side_surface(lane, along, &images, LINEAR_RESOLUTION).expect("a side");
+            let side = side_surface(lane, along, &images, &[], LINEAR_RESOLUTION).expect("a side");
             assert_eq!(
                 matches!(side.surface, Surface::Plane(_)),
                 plane,
@@ -964,7 +1037,7 @@ mod tests {
         let (swaying, _) = NurbsCurve::fit(quarters, |t| Ok(sways(t)), |_, a, b| a.dist(b)).expect("a smooth curve");
         for image in [turned, Curve::Nurbs(Arc::new(swaying))] {
             let images = [SideImage::keeping(&low, along), SideImage::keeping(&image, along)];
-            let side = side_surface(lane, along, &images, 1e-9).expect("a side");
+            let side = side_surface(lane, along, &images, &[], 1e-9).expect("a side");
             assert!(matches!(side.surface, Surface::Loft(_)), "{}", side.surface);
         }
     }
@@ -989,8 +1062,11 @@ mod tests {
             SideImage::keeping(lane.edge().curve(), along),
             SideImage::keeping(&image, along),
         ];
-        assert!(side_surface(lane, along, &within, 1e-8).is_ok());
+        assert!(side_surface(lane, along, &within, &[], 1e-8).is_ok());
         let beyond = [within[0], SideImage::keeping(&image, (0.0, 12.0))];
-        assert!(matches!(side_surface(lane, along, &beyond, 1e-8), Err(SideMiss::Image)));
+        assert!(matches!(
+            side_surface(lane, along, &beyond, &[], 1e-8),
+            Err(SideMiss::Image)
+        ));
     }
 }

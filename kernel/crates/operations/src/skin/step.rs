@@ -79,7 +79,7 @@ fn step_side(
     let range = (edge.t0(), edge.t1());
     let images = plans.map(|plan| SideImage::keeping(&plan.curve, range));
     let tol = floored_tolerance(larger_tolerance(plans[0].tol, plans[1].tol));
-    let side = side_surface(a, range, &images, tol).ok()?;
+    let side = side_surface(a, range, &images, &[], tol).ok()?;
     let region = if side.surface.is_analytic() {
         whole_domain(&side.surface)
     } else {
