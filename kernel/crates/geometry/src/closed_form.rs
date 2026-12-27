@@ -60,10 +60,71 @@ pub(crate) fn value<const N: usize>(
     control: impl Fn(usize) -> Jet3<Range, N>,
     t: Jet<Range, N>,
 ) -> Jet3<Range, N> {
-    let h = t.minus(<Jet<Range, N> as JetScalar>::constant(0.5));
+    horner(count, control, t.minus(<Jet<Range, N> as JetScalar>::constant(0.5)))
+}
+
+/// The polynomial with the coefficients `control` in powers of `h`.
+fn horner<const N: usize>(count: usize, control: impl Fn(usize) -> Jet3<Range, N>, h: Jet<Range, N>) -> Jet3<Range, N> {
     (0..count - 1)
         .rev()
-        .fold(control(count - 1), |acc, i| acc.times(h).plus(control(i)))
+        .fold(control(count - 1), |sum, i| sum.times(h).plus(control(i)))
+}
+
+/// A polynomial of one variable t and its derivatives, `K` in all, each in powers of h = (t − `about`) / `width`, the
+/// displacement from a place in widths of the piece it comes from.
+///
+/// The derivatives are formed on the whole piece, so that their rounding goes with its width: those of a short part
+/// of it would carry the rounding of its points divided by the width of the part, once per order. The powers count from
+/// a place in the middle of the part the polynomial is needed over, so that its ranges there stay narrow.
+pub(crate) struct Powers<const K: usize> {
+    about: f64,
+    width: Range,
+    nets: [Vec<[Range; 3]>; K],
+}
+
+impl<const K: usize> Powers<K> {
+    /// The polynomial with the Bernstein coefficients `controls` over `over`, for every parameter, in powers about the
+    /// place `about`. `shift` is added to a parameter over `over` for that of the polynomial made
+    /// ([`crate::Nurbs::whole_polynomial`]).
+    ///
+    /// # Preconditions
+    /// The ends of `over` are finite and apart, `shift` and `about` are finite; 1 to [`SEGMENT_CAPACITY`] finite
+    /// controls.
+    ///
+    /// # Cost
+    /// O(K · n²) operations on ranges for n controls.
+    fn new(controls: &[[Range; 3]], over: (f64, f64), shift: f64, about: f64) -> Self {
+        let [start, end, shift, place] = [over.0, over.1, shift, about].map(Range::point);
+        let width = end.minus(start);
+        let from_middle = place.minus(shift).minus(start).over(width).minus(Range::point(0.5));
+        let mut nets = std::array::from_fn(|_| Vec::new());
+        derivative_coefficient_ranges::<3, K>(controls, over, over, |k, cs| {
+            nets[k].extend_from_slice(cs);
+            centred_coefficients(&mut nets[k]);
+            moved_coefficients(&mut nets[k], from_middle);
+        });
+        Self { about, width, nets }
+    }
+
+    /// The polynomial and its derivatives at `t`.
+    fn at<const N: usize>(&self, t: Jet<Range, N>) -> [Jet3<Range, N>; K] {
+        let h = t.minus(constant(self.about)).over(Jet::constant(self.width));
+        self.nets
+            .each_ref()
+            .map(|cs| horner(cs.len(), |i| Jet3::constant(cs[i]), h))
+    }
+}
+
+/// The coefficients `cs` in powers of h turned into those in powers of h − `by`, by repeated division by h − `by`.
+fn moved_coefficients(cs: &mut [[Range; 3]], by: Range) {
+    for i in 1..cs.len() {
+        for j in (i..cs.len()).rev() {
+            let next = cs[j];
+            for (c, d) in cs[j - 1].iter_mut().zip(next) {
+                *c = c.plus(d.times(by));
+            }
+        }
+    }
 }
 
 fn constant<const N: usize>(value: f64) -> Jet<Range, N> {
@@ -80,11 +141,8 @@ pub(crate) enum CurveMap {
     Line { origin: Vec3, direction: Vec3 },
     /// c + a cos t + b sin t.
     Conic { centre: Vec3, cosine: Vec3, sine: Vec3 },
-    /// One polynomial piece: the coefficients of the curve and its derivatives in powers about the middle of `over`.
-    Polynomial {
-        over: (f64, f64),
-        nets: [Vec<[Range; 3]>; CURVE_PARTIALS],
-    },
+    /// One polynomial piece with its derivatives.
+    Polynomial(Powers<CURVE_PARTIALS>),
 }
 
 impl CurveMap {
@@ -110,19 +168,13 @@ impl CurveMap {
                 sine: e.frame().y() * e.minor(),
             },
             Curve::Nurbs(nurbs) => {
-                let piece = nurbs.single_polynomial(interval)?;
-                let count = piece.degree() + 1;
+                let (piece, shift) = nurbs.whole_polynomial(interval)?;
                 let mut controls = [[Range::point(0.0); 3]; SEGMENT_CAPACITY];
                 for (slot, p) in controls.iter_mut().zip(piece.hull()) {
                     *slot = Range::coordinates_of(p);
                 }
-                let over = interval.ends();
-                let mut nets: [Vec<[Range; 3]>; CURVE_PARTIALS] = std::array::from_fn(|_| Vec::new());
-                derivative_coefficient_ranges::<3, CURVE_PARTIALS>(&controls[..count], over, over, |k, cs| {
-                    nets[k].extend_from_slice(cs);
-                    centred_coefficients(&mut nets[k]);
-                });
-                Self::Polynomial { over, nets }
+                let controls = &controls[..=piece.degree()];
+                Self::Polynomial(Powers::new(controls, piece.range(), shift, interval.middle()))
             }
             Curve::Surface(_) => return None,
         })
@@ -145,10 +197,7 @@ impl CurveMap {
                     out.times(constant(-1.0)),
                 ]
             }
-            Self::Polynomial { over, nets } => {
-                let x = coordinate(t, *over);
-                nets.each_ref().map(|cs| value(cs.len(), |i| Jet3::constant(cs[i]), x))
-            }
+            Self::Polynomial(powers) => powers.at(t),
         }
     }
 }
@@ -434,11 +483,8 @@ pub(crate) enum PlaneCurveMap {
     Line { origin: Vec2, direction: Vec2 },
     /// c + a cos t + b sin t.
     Conic { centre: Vec2, cosine: Vec2, sine: Vec2 },
-    /// One polynomial piece: its coefficients in powers about the middle of `over`.
-    Polynomial {
-        over: (f64, f64),
-        coefficients: Vec<[Range; 3]>,
-    },
+    /// One polynomial piece.
+    Polynomial(Powers<1>),
 }
 
 impl PlaneCurveMap {
@@ -463,16 +509,10 @@ impl PlaneCurveMap {
                 sine: e.frame().y() * e.minor(),
             },
             PCurve::Nurbs2(nurbs) => {
-                let piece = nurbs.single_polynomial(interval)?;
-                let mut coefficients: Vec<[Range; 3]> = piece
-                    .hull()
-                    .map(|p| [Range::point(p.x), Range::point(p.y), Range::point(0.0)])
-                    .collect();
-                centred_coefficients(&mut coefficients);
-                Self::Polynomial {
-                    over: interval.ends(),
-                    coefficients,
-                }
+                let (piece, shift) = nurbs.whole_polynomial(interval)?;
+                let lifted = |p: Vec2| [Range::point(p.x), Range::point(p.y), Range::point(0.0)];
+                let controls: Vec<[Range; 3]> = piece.hull().map(lifted).collect();
+                Self::Polynomial(Powers::new(&controls, piece.range(), shift, interval.middle()))
             }
             PCurve::Sinusoid2(_) => return None,
         })
@@ -491,12 +531,8 @@ impl PlaneCurveMap {
                 let ([x, y], [a, b], [d, e]) = (plane(*centre), plane(*cosine), plane(*sine));
                 [x.plus(a.times(c)).plus(d.times(s)), y.plus(b.times(c)).plus(e.times(s))]
             }
-            Self::Polynomial { over, coefficients } => {
-                let point = value(
-                    coefficients.len(),
-                    |i| Jet3::constant(coefficients[i]),
-                    coordinate(t, *over),
-                );
+            Self::Polynomial(powers) => {
+                let [point] = powers.at(t);
                 [point.coordinate(0), point.coordinate(1)]
             }
         }
@@ -527,9 +563,14 @@ mod tests {
 
     /// A narrow range that holds the value.
     fn holds(range: [Range; 3], v: Vec3) {
+        holds_within(range, v, 1e-13);
+    }
+
+    /// A range that holds the value within `rounding` and is at most ten times as wide.
+    fn holds_within(range: [Range; 3], v: Vec3, rounding: f64) {
         for (r, x) in range.into_iter().zip([v.x, v.y, v.z]) {
-            assert!(r.lo() <= x + 1e-13 && x - 1e-13 <= r.hi(), "{r:?} {x}");
-            assert!(r.hi() - r.lo() < 1e-12, "{r:?}");
+            assert!(r.lo() <= x + rounding && x - rounding <= r.hi(), "{r:?} {x}");
+            assert!(r.hi() - r.lo() < 10.0 * rounding, "{r:?}");
         }
     }
 
@@ -609,9 +650,11 @@ mod tests {
             PCurve::Ellipse2(Ellipse2::new(turned, 3.0, 1.5)),
             spline.clone(),
         ];
-        for curve in &curves {
-            let map = PlaneCurveMap::over(curve, Range::new(0.25, 0.75)).unwrap();
-            for t in [0.25, 0.4, 0.75] {
+        // The derivatives over a millionth of a piece are as exact as over half of it.
+        let parts = [Range::new(0.25, 0.75), Range::around(0.4, 1e-6)];
+        for (curve, part) in curves.iter().flat_map(|c| parts.map(|part| (c, part))) {
+            let map = PlaneCurveMap::over(curve, part).unwrap();
+            for t in [part.lo(), 0.4, part.hi()] {
                 let [x, y] = map.at(Jet::<Range, 3>::variable(Range::point(t)));
                 let d = curve.derivatives(t, 2);
                 for k in 0..3 {
@@ -624,6 +667,66 @@ mod tests {
         assert!(PlaneCurveMap::over(&spline, Range::new(0.75, 1.25)).is_none());
         let wave = PCurve::Sinusoid2(Sinusoid2::new(Vec2::ZERO, 1.0, 1.0, 0.0));
         assert!(PlaneCurveMap::over(&wave, Range::new(0.25, 0.75)).is_none());
+    }
+
+    /// Over a part of any length, far from the origin, a piece of a spline has the derivatives of the curve as exactly
+    /// as over the whole piece, and over the part itself they spread no further than about as far as they travel.
+    #[test]
+    fn a_short_part_has_the_derivatives_of_the_whole_piece() {
+        const ROUNDING: f64 = 1e-11;
+        const PLACE: f64 = 0.375;
+        let away = Vec3::new(64.0, -48.0, 32.0);
+        let Curve::Nurbs(near) = spline() else {
+            unreachable!("a spline")
+        };
+        let points = near.points().iter().map(|&p| p + away).collect();
+        let curve = Curve::Nurbs(Arc::new(NurbsCurve::new(near.knots().clone(), points, vec![]).unwrap()));
+        let d = curve.derivatives(PLACE, 3);
+        let width = |r: Range| r.hi() - r.lo();
+        for halvings in [1, 8, 16, 24] {
+            let part = Range::around(PLACE, (0..halvings).fold(0.5, |w, _| w * 0.5));
+            let map = CurveMap::over(&curve, part).unwrap();
+            let at = map.at(Jet::<Range, 2>::variable(Range::point(PLACE)));
+            let over = map.at(Jet::<Range, 1>::constant(part));
+            for (k, (jet, spread)) in at.into_iter().zip(over).enumerate() {
+                holds_within(jet.ranges(0), d.at(k), ROUNDING);
+                holds_within(jet.ranges(1), d.at(k + 1), ROUNDING);
+                // The third derivative of a cubic is constant, and that of the lower ones changes little over the part.
+                let travel = (d.at(k + 1).length() + 4.0 * d.at(3).length() * width(part)) * width(part);
+                for r in spread.ranges(0) {
+                    assert!(
+                        width(r) <= 1.5 * travel + ROUNDING,
+                        "{k}, {part:?}: {r:?} against {travel}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Beyond the knots of a closed spline the closed form is that of the piece one period before, moved by the
+    /// winding.
+    #[test]
+    fn a_wound_spline_goes_on_beyond_its_knots() {
+        const PERIOD: f64 = 4.0;
+        let knots = Arc::new(KnotVector::new(3, vec![0.0, 1.0, 2.5, 3.0, PERIOD], true).unwrap());
+        let points = vec![Vec3::X * 2.0, Vec3::Y * 3.0, Vec3::X * -2.0, Vec3::Y * -1.0];
+        let rise = Vec3::new(0.0, 0.0, 5.0);
+        let curve = Curve::Nurbs(Arc::new(NurbsCurve::wound(knots, points, vec![], rise).unwrap()));
+        for turns in [0.0, 1.0, -2.0] {
+            let part = Range::new(1.25, 2.25);
+            let map = CurveMap::over(
+                &curve,
+                Range::new(part.lo() + turns * PERIOD, part.hi() + turns * PERIOD),
+            )
+            .unwrap();
+            for t in [1.25, 1.75, 2.25] {
+                let at = map.at(Jet::<Range, 1>::constant(Range::point(t + turns * PERIOD)));
+                let d = curve.derivatives(t, 2);
+                holds(at[0].ranges(0), d.at(0) + rise * turns);
+                holds(at[1].ranges(0), d.at(1));
+                holds(at[2].ranges(0), d.at(2));
+            }
+        }
     }
 
     /// The polynomial of a piece of a spline surface has its partials; across a knot the surface has none.
