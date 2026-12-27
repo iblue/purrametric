@@ -275,7 +275,8 @@ Every solver's energy is integrated inside the chain's outline at 16 points per 
 | a chain with a sliver between two edges | G1 | the sliver holds position; the pieces either side meet across it |
 | a corner of two pieces on one planar face (the V of a rim cut by a plane) | G0 | the fill leaves the corner in the wedge away from the face, continuing it, not folded back over it |
 | any boundary with guides | as asked | drawn toward the guides by their strength |
-| a chain that is not closed, or branches | | `NotClosed`, `Branches`, naming the vertex |
+| a chain that is not closed | | `NotClosed`, naming the loose end, what lies next to it and how far away (below) |
+| a chain that branches | | `NotAChain`, naming the pieces that meet |
 | a chain that folds over every plane it could be filled over, or lies on itself and encloses no area over any | | `NoDomain` |
 | continuity the fill cannot meet (walls round a gap it would run back between) | | `ContinuityNotMet`, naming the piece |
 | the fill folds over itself | | `Folds` |
@@ -285,6 +286,15 @@ Every solver's energy is integrated inside the chain's outline at 16 points per 
 | by the thin plate: one chain over walls standing round its gap | G1 and up | the dome (section 9.2) |
 | by the thin plate: one chain whose faces beside lean on its plane | G0 to G3 per edge | the height field (section 9.2) |
 | by the thin plate, with guides | | `Parameter.GuidesWithThinPlate` |
+
+**A boundary that stays open names its gap.** Of the loose ends the failure names the one whose gap is the smallest: the distance to the nearest other piece, over its whole range, where it is beyond the reach within which two ends meet (within one's own chain only the other loose end counts). The smallest gap is the one that was meant to be closed. If no loose end has such a gap, it names the first that lies on another piece. The position of the failure is the loose end, which the viewer marks; the objects are the piece with the loose end and the other piece.
+
+| The loose end | Error (`Operation.Meow.…`, for a planar surface `Operation.Planar.…`) |
+|---|---|
+| lies beside another piece | `NotClosed.Apart`, with the distance: "an end of X lies 0.017 mm beside Y" |
+| lies on another piece that closes by itself (a whole circle) | `NotClosed.OnClosed`: a piece of the closed curve has to be picked ([boundary-pieces.md](boundary-pieces.md)). Also where the end lies at the place where the closed curve starts, so that three ends meet there: that is no branch |
+| lies on another piece that is open | `NotClosed.OnPiece`: the pieces between the ends have to be picked |
+| no other piece is left to measure against | `NotClosed` |
 
 ## Layers
 
