@@ -1,0 +1,130 @@
+{
+  "test": "enclose/six-sheets-that-hang-over-a-box",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Enclose 1 · Body() ‹Enclose 1: Twin, Bounded(Extrude 1 · Side(Sketch 1 / Line 1) Right, Extrude 2 · Side(Sketch 2 / Line 1) Left, Extrude 3 · Side(Sketch 3 / Line 1) Left, Extrude 4 · Side(Sketch 4 / Line 1) Right, Extrude 5 · Side(Sketch 5 / Line 1) Right, Extrude 6 · Side(Sketch 6 / Line 1) Left)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 720.0000000000001,
+      "area": 504.0000000000001,
+      "centroid": [
+        0.0,
+        -15.0,
+        5.0
+      ],
+      "min": [
+        -6.0,
+        -20.0,
+        2.0
+      ],
+      "max": [
+        6.0,
+        -10.0,
+        8.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 2 · Side(Sketch 2 / Line 1)",
+        "Extrude 3 · Side(Sketch 3 / Line 1)",
+        "Extrude 4 · Side(Sketch 4 / Line 1)",
+        "Extrude 5 · Side(Sketch 5 / Line 1)",
+        "Extrude 6 · Side(Sketch 6 / Line 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 4",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 5",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 6",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Enclose 1",
+      "counters": {
+        "CandidatePairs": 52,
+        "Classifications": 119,
+        "CurveEvaluations": 1084,
+        "CurveSurfaceIntersections": 82,
+        "FaceIntersections": 12,
+        "LeafCopies": 54,
+        "Projections": 314,
+        "SurfaceEvaluations": 920,
+        "SurfaceIntersections": 12
+      }
+    }
+  ]
+}

@@ -422,6 +422,19 @@ pub(crate) fn uv_layout(face: FaceRef<'_>) -> UvLayout {
     }
 }
 
+/// The first edge the loops `a` and `b` of one face both run along, as the point of the parameter plane at the start of
+/// the edge on a lane of `a` and on one of `b`; empty where they share none.
+///
+/// # Cost
+/// O(lanes of `a` · lanes of `b`), no allocation.
+fn along_one_edge(a: LoopRef<'_>, b: LoopRef<'_>) -> Option<[Vec2; 2]> {
+    a.lanes().find_map(|first| {
+        let edge = first.edge();
+        let second = b.lanes().find(|lane| lane.edge().id() == edge.id())?;
+        Some([first, second].map(|lane| lane.pcurve().eval(edge.t0())))
+    })
+}
+
 /// The shifts of the loops of `face` and the range they cover, the box of the curves of its lanes where they bound it.
 fn placed(face: FaceRef<'_>) -> UvLayout {
     let surface = face.surface();
@@ -461,19 +474,19 @@ fn placed(face: FaceRef<'_>) -> UvLayout {
         let range = surface.domain(line).range;
         (range.min.component(d), range.max.component(d))
     };
-    // Moves loop `i` by whole periods along `d` so that the middle of its box lies in the period above `base`, the
-    // lower end of the box of the loop it is placed against. The middle, not the end: the box of a curve may reach
-    // beyond the curve (that of a NURBS is the box of its control points), and only the middle of a loop that lies
-    // inside the other surely lies above that end.
-    let mut place = |i: usize, d: usize, base: f64, boxes: &mut [Box2]| {
+    // Moves loop `i` by whole periods along `d` so that its place `at` lies in the period above `base`.
+    let mut place_at = |i: usize, d: usize, at: f64, base: f64, boxes: &mut [Box2]| {
         if let Some(p) = period(d) {
-            let middle = (boxes[i].min.component(d) + boxes[i].max.component(d)) / 2.0;
-            let by = periods_from(middle, base, p) * p;
+            let by = periods_from(at, base, p) * p;
             let shift = Vec2::ZERO.with_component(d, by);
             shifts[i] = shifts[i] + shift;
             boxes[i] = Box2::new(boxes[i].min + shift, boxes[i].max + shift);
         }
     };
+    // The place of a loop is the middle of its box, against the lower end of the box of the loop it is placed against.
+    // The middle, not the end: the box of a curve may reach beyond the curve (that of a NURBS is the box of its control
+    // points), and only the middle of a loop that lies inside the other surely lies above that end.
+    let middle = |i: usize, d: usize, boxes: &[Box2]| (boxes[i].min.component(d) + boxes[i].max.component(d)) / 2.0;
     let windings: Vec<(i32, i32)> = loops.iter().map(|&l| uv_winding(l)).collect();
     let range = if let Some(w) = windings.iter().find(|w| **w != (0, 0)) {
         // A band: the loops that wind run along `d`; across it the face lies between a loop that bounds it from
@@ -486,7 +499,22 @@ fn placed(face: FaceRef<'_>) -> UvLayout {
         if let Some(l) = lower {
             let base = boxes[l].min.component(o);
             for i in (0..loops.len()).filter(|&i| i != l) {
-                place(i, o, base, &mut boxes);
+                let at = middle(i, o, &boxes);
+                place_at(i, o, at, base, &mut boxes);
+            }
+            // Two loops along one edge bound the face from both sides of it: it goes around across them (a torus cut
+            // open along a ring), so the upper one lies a period above the lower one, not on it.
+            if let (Some(u), Some(p)) = (upper, period(o))
+                && let Some([below, above]) = along_one_edge(loops[l], loops[u])
+            {
+                let moved = boxes[u].min.component(o) - loops[u].uv_box().min.component(o);
+                place_at(
+                    u,
+                    o,
+                    above.component(o) + moved,
+                    below.component(o) + p / 2.0,
+                    &mut boxes,
+                );
             }
         }
         let all = union(&boxes);
@@ -525,7 +553,8 @@ fn placed(face: FaceRef<'_>) -> UvLayout {
                 for d in 0..2 {
                     let base = boxes[k].min.component(d);
                     for i in (0..loops.len()).filter(|&i| i != k) {
-                        place(i, d, base, &mut boxes);
+                        let at = middle(i, d, &boxes);
+                        place_at(i, d, at, base, &mut boxes);
                     }
                 }
                 boxes[k]

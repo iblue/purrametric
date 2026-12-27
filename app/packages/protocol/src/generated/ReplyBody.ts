@@ -45,6 +45,7 @@ import type { SubdFindingsView } from "./SubdFindingsView";
 import type { SubdView } from "./SubdView";
 import type { SurroundingObjectView } from "./SurroundingObjectView";
 import type { TranslationView } from "./TranslationView";
+import type { TrimPieceView } from "./TrimPieceView";
 import type { U32Buffer } from "./U32Buffer";
 import type { U8Buffer } from "./U8Buffer";
 import type { UnwrapStageView } from "./UnwrapStageView";
@@ -162,7 +163,7 @@ manipulator: FrameView | null,
 /**
  * The connectors of a changed or inserted loft in the state before it, also if the loft fails after its
  * matching; none for other changes and other features, and where the state before the loft is not computed or
- * its sections cannot be matched.
+ * its sections cannot be matched. Boxed, because almost no reply has them.
  */
 connectors: LoftConnectorsView | null, 
 /**
@@ -172,6 +173,13 @@ connectors: LoftConnectorsView | null,
  * be placed.
  */
 instances: Array<InstanceMarkerView>, 
+/**
+ * The pieces the sheets of a changed or inserted mutual trim cut each other into, those of a sheet one after
+ * the other, or the regions the sheets of a changed or inserted enclose enclose, also if the feature fails
+ * because of what is picked; empty for other changes and other features, and where the state before the
+ * feature is not computed or its sheets cannot be cut.
+ */
+pieces: Array<TrimPieceView>, 
 /**
  * The numbers of the seed features of a changed or inserted pattern of features, in the order of the part and
  * of their numbers, for the user to pick those to vary; empty for other changes, other features and other

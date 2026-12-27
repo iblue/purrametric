@@ -13,6 +13,7 @@ use std::cmp::Ordering;
 use pm_numerics::{Box2, Comparison, Range, Vec2, compare_exact, compare_parameters};
 
 use crate::eval::SurfaceEval;
+use crate::line2::Line2;
 use crate::surface::Surface;
 
 /// How many spans of a surface ([`SurfaceEval::span_widths`]) the window about the start of a search near it reaches in
@@ -81,12 +82,61 @@ impl ParameterAxis {
         }
     }
 
+    /// The value of this parameter among those of both, (that of u, that of v), e.g. the period of this parameter among
+    /// [`SurfaceEval::periods`].
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::ParameterAxis;
+    ///
+    /// assert_eq!(ParameterAxis::ALL.map(|axis| axis.of((Some(1.0), None))), [Some(1.0), None]);
+    /// ```
+    pub fn of<T>(self, (u, v): (T, T)) -> T {
+        match self {
+            ParameterAxis::U => u,
+            ParameterAxis::V => v,
+        }
+    }
+
     /// The other axis.
     pub fn other(self) -> ParameterAxis {
         match self {
             ParameterAxis::U => ParameterAxis::V,
             ParameterAxis::V => ParameterAxis::U,
         }
+    }
+
+    /// The parameter line along this axis at the value `at` of the other parameter, as the curve in the parameter plane
+    /// that belongs to the curve in space of [`SurfaceEval::parameter_line`]: this parameter is its parameter.
+    ///
+    /// # Parameters
+    /// - `at`: the parameter that is constant on the line, v for the axis U and u for the axis V.
+    ///
+    /// # Returns
+    /// The line through `at` on the other axis with the speed 1.
+    ///
+    /// # Preconditions
+    /// `at` is finite.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{PCurveEval, ParameterAxis};
+    /// use pm_numerics::Vec2;
+    ///
+    /// assert_eq!(ParameterAxis::U.line_at(3.0).eval(0.5), Vec2::new(0.5, 3.0));
+    /// assert_eq!(ParameterAxis::V.line_at(3.0).eval(0.5), Vec2::new(3.0, 0.5));
+    /// ```
+    pub fn line_at(self, at: f64) -> Line2 {
+        Line2::new(
+            Vec2::ZERO.with_component(self.other().index(), at),
+            Vec2::ZERO.with_component(self.index(), 1.0),
+        )
     }
 
     /// The band of the parameter plane over `range` in this parameter, unbounded in the other: e.g. to cut a box at the

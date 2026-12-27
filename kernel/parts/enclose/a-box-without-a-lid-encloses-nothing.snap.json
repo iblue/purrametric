@@ -1,0 +1,232 @@
+{
+  "test": "enclose/a-box-without-a-lid-encloses-nothing",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 10,
+    "name": "Enclose 1",
+    "error": "Parameter.NothingEnclosed"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 160.0,
+      "centroid": [
+        -6.0,
+        -15.0,
+        5.0
+      ],
+      "min": [
+        -6.0,
+        -23.0,
+        0.0
+      ],
+      "max": [
+        -6.0,
+        -7.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)"
+      ]
+    },
+    {
+      "name": "Extrude 2 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 160.0,
+      "centroid": [
+        6.0,
+        -15.0,
+        5.0
+      ],
+      "min": [
+        6.0,
+        -23.0,
+        0.0
+      ],
+      "max": [
+        6.0,
+        -7.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 2 · Side(Sketch 2 / Line 1)"
+      ]
+    },
+    {
+      "name": "Extrude 3 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 180.0,
+      "centroid": [
+        0.0,
+        -10.0,
+        5.0
+      ],
+      "min": [
+        -9.0,
+        -10.0,
+        0.0
+      ],
+      "max": [
+        9.0,
+        -10.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 3 · Side(Sketch 3 / Line 1)"
+      ]
+    },
+    {
+      "name": "Extrude 4 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 180.0,
+      "centroid": [
+        0.0,
+        -20.0,
+        5.0
+      ],
+      "min": [
+        -9.0,
+        -20.0,
+        0.0
+      ],
+      "max": [
+        9.0,
+        -20.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 4 · Side(Sketch 4 / Line 1)"
+      ]
+    },
+    {
+      "name": "Extrude 5 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 900.0,
+      "centroid": [
+        0.0,
+        -15.0,
+        2.0
+      ],
+      "min": [
+        -15.0,
+        -30.0,
+        2.0
+      ],
+      "max": [
+        15.0,
+        0.0,
+        2.0
+      ],
+      "faceNames": [
+        "Extrude 5 · Side(Sketch 5 / Line 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 4",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 5",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Enclose 1",
+      "counters": {
+        "CandidatePairs": 40,
+        "Classifications": 73,
+        "CurveEvaluations": 448,
+        "CurveSurfaceIntersections": 36,
+        "FaceIntersections": 8,
+        "LeafCopies": 35,
+        "Projections": 180,
+        "SurfaceEvaluations": 313,
+        "SurfaceIntersections": 8
+      }
+    }
+  ]
+}

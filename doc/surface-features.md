@@ -438,6 +438,8 @@ The tab lists the commands of the features that work with sheets, plus Sketch an
 | Mirror | yes | mirrors sheets, but does not unite them with their image (`NotSolid`) | without uniting |
 | Boolean | yes | intersects a solid with a sheet, a sheet with a solid and a sheet with a sheet; no union with a sheet (`SheetOperands`) | subtract |
 | Trim Surface | only there | trims sheets at bodies or a plane | |
+| Mutual Trim | only there | sheets cut each other, pieces are dropped, the rest is joined | |
+| Enclose | only there | makes solids of the regions sheets enclose, without trimming them | |
 | Cut With Surface | yes | cuts solids at a sheet or a plane, of which one side remains | as on "Features" |
 | Extend Surface | only there | pushes boundary edges of sheets outward along their surface | |
 | Freeform, Rebuild Face | only there | rebuild faces of sheets and solids as B-spline nets and move their control points, the edges held to the faces beside them ([freeform.md](freeform.md)) | |
@@ -447,6 +449,7 @@ The tab lists the commands of the features that work with sheets, plus Sketch an
 | Thicken | only there | makes a solid of the thickness from a sheet | |
 | Delete Face, Delete Body | yes | remove faces and bodies of solids and sheets | as on "Features" |
 | Pipe Cut | yes | removes from solids and sheets everything within a radius of chosen edges; the rest are sheets ([pipe-cut.md](pipe-cut.md)) | as on "Features" |
+| Split Line | yes | splits Faces of sheets and solids along a Surface Sketch or along a line of constant u or v | as on "Features" |
 | Fillet, Chamfer | no | the edge of a sheet is not manifold for the blend (`NotManifold`) | |
 | Hole | no | the scope takes only solids (`NotSolid`) | |
 
@@ -471,6 +474,33 @@ Pipe Cut also turns a solid into sheets: it removes everything of the faces with
 **Delete Body** removes the selected bodies, solids or sheets, with everything that belongs to them. The other bodies stay as they are; a part may be left without a body.
 
 Both pages open with the preview "Full": they only take away, a ghost over the input would have nothing to show. The option "Delete and Patch" closes the hole again with the faces around it; its rule and cases are in [delete-and-patch.md](delete-and-patch.md). Not built is "Delete and Fill" (a new face over the hole).
+
+### Split Line along a line of the surface
+
+Split Line splits Faces along curves that lie on them. The curves come from a Surface Sketch ([surface-sketch.md](surface-sketch.md#12-what-a-body-takes-from-a-surface-sketch)), or are one **line of the Surface** of one Face, on which a parameter is constant. Both answer the same question (where on its Faces is a Body split), give the same kind of result (new Edges in the role `SplitLine`) and differ only in where the curve comes from, so they are one feature with a choice "Split along", not two.
+
+**Rule:** a line of constant u or v is given by a Face, the parameter held constant and its place, a share from 0 to 1 of the range of the Face in that parameter. The new Edges are the parts of that line inside the Face, and each is the parameter line of the Surface itself: a line, a circle, or the NURBS curve the control points give, with a straight line as its curve in the parameter plane. Nothing is fitted, so the two pieces lie on the unchanged Surface and meet exactly.
+
+The share counts over the range of the **Face**, not of its Surface: on a trimmed Face 0 and 1 are where the Face begins and ends. A cut Face has pieces with ranges of their own, so a second cut counts over the piece it splits. The share is a number like any other: a variable can drive it.
+
+| The line at the place | Result |
+|---|---|
+| crosses the Face from Edge to Edge | one Edge; the Face becomes two |
+| crosses holes or notches | an Edge per stretch inside the Face, nothing across the holes; the Face falls into as many pieces as they separate |
+| runs partly along an Edge of the Face, partly through its inside | Edges only inside |
+| closes on a periodic Surface (a ring around a cylinder, a circle of a torus) and meets no Edge | a ring Edge without a Vertex; a cylinder falls into two bands, a torus stays one Face until the second ring |
+| closes and meets the boundary in one place | one Edge from its Vertex around to it |
+| runs open where the Face goes all the way around (a straight line of a whole cylinder) | one Edge, the Face stays one piece, cut open; a second one divides it. This is no failure: two cuts are two features, and the first would otherwise never be possible |
+| runs into a pole inside the Face (the top of a sphere, the tip of a cone) | an Edge that ends in a Vertex at the pole; a second one ends at the same Vertex and divides the Face |
+| is the pole itself (constant v at the top of a sphere) | `Operation.ParameterCut.AtPole` |
+| runs along Edges only, or beside the Face (the share 0 or 1 of a Face with four sides along its lines) | `Parameter.LineCutsNothing` |
+| ends within the tolerances of a Vertex | ends at that Vertex |
+| ends beside a Vertex, neither on it nor apart from it | `Operation.ParameterCut.BelowMinimumSize` or `ToleranceExceeded`; a longer sliver is refused by the check of the result (`EdgeTooShort`) |
+| a share outside [0, 1], from a variable | `Parameter.ShareOutOfRange` |
+
+The operation is `cut_along_parameter` in `pm-operations`. Where a curve on a Face ends at the lanes of the Face is decided by one function for both ways of Split Line (`FaceAlgorithmsFaceRef::cuts`).
+
+**Page:** the choice "Split along", the Face, the parameter the position counts along, and the position as a slider and as a percentage; the preview follows the slider. While a variable drives the position, the slider only shows it. A new Split Line takes a selected Surface Sketch, else a selected Face, else what the part has to offer.
 
 ### Trim Surface
 
@@ -516,17 +546,89 @@ An interval is short when both its middle and its end lie within the search tole
 
 **On the page** the tool has one field, whatever its kind. A base plane or a plane selected into this field is the tool: the choice "trim at" does not have to be switched beforehand, and the field stays active. A face stands for its body as long as trimming at bodies, and for its plane as soon as trimming at a plane; only for this the choice is needed. A plane can also be selected in the feature tree while a page is open, like a base plane.
 
-**Mutual trimming** is not an option of its own: features of the kernel build it. Two sheets A and B that trim each other, each keeping its pieces on one side of the other, and that are joined along the cut, are:
+The translation of the earlier application's mutual trim builds the result from other features (a copy, two trims at each other, Delete Body and Knit, [fwpart-compatibility.md](fwpart-compatibility.md)); in this application the feature is Mutual Trim.
 
-1. a copy A′ of A in place (Transform with the vector 0 and Copy);
-2. Trim Surface of A at B, keeping the side of B that A keeps;
-3. Trim Surface of B at A′, keeping the side of A that B keeps;
-4. Delete Body of A′;
-5. Knit of what remains of A and B into a sheet.
+### Mutual Trim
 
-The copy is needed because a trim leaves its tool as it is but changes its target: A, trimmed, ends at B and no longer divides it. Where one sheet does not divide the other (it ends inside the other's faces), that one cannot be trimmed (`NotDividing` or `NothingTrimmed`) and could not be knit along a rim that ends inside a face either (`Crosses`); a mutual trim is then not built. The translation of the earlier application's mutual trim builds exactly these five features ([fwpart-compatibility.md](fwpart-compatibility.md)).
+A feature of its own, only on the tab "Surfaces": sheets cut each other along their intersections all at once, a solid may cut them too, the user picks the pieces to drop or to keep, and what stays is joined where it meets.
 
-**Not built:** a sketch as tool (today: extrude its curves as a surface and trim at that), an edge of the sheet that lies along an edge of the tool (only an edge on a face of the tool is a cut of the sheet; the other stamps nothing, and what the result is there was not tested) and the choice of individual pieces by clicking; whoever does not want one of several pieces of a side deletes it with Delete Body.
+**Rule:** all cuts are made first, on the sheets as they are; only then pieces are dropped. So no sheet has to be trimmed at one that is itself already cut back, and the order of the sheets does not matter for the shape. The operation is the arrangement of the Boolean with every sheet as a participant of its own, and the join is that of Knit: neither has a second implementation.
+
+| Step | What |
+|---|---|
+| 1 Dividing | `divide_sheets`: the sheets imprinted with the intersections of each other and of the solid; a piece is what hangs together across Edges that are no cuts |
+| 2 Choosing | the picks resolved to pieces; the picked ones go or stay, as the feature says |
+| 3 Keeping | `keep_pieces`: the Faces of the other pieces go, the rest is turned to face one way and joined along the cuts, and cuts that divide nothing are removed |
+| 4 Merging | Faces that lie side by side on one Surface across a cut become one |
+
+| Position of the sheets | Pieces |
+|---|---|
+| a cut runs from boundary to boundary, or closes | two pieces |
+| a cut ends inside a Face, because the other sheet ends there | it separates nothing there: one piece, and no Edge is left of it |
+| no other body divides the sheet | one piece; it can be picked like the others |
+| nothing is divided at all | `Parameter.NothingDivided` |
+| two sheets lie on each other in part | the rim of the common part is the cut, where both have an Edge there; else `Operation.Knit.IntersectionFailed.Coincident` |
+
+| The pieces that stay | Joined | Not joined |
+|---|---|---|
+| one of either sheet at a cut | one sheet with an Edge there | two sheets that touch |
+| both of one sheet at a cut, none of the other | the sheet runs on; the cut leaves no Edge | alike |
+| three or four at a cut | `Parameter.PiecesCrowded` with the Faces there: an Edge has two Faces at most | sheets that cross |
+| pieces that meet nothing that stays | sheets of their own | alike |
+| pieces that face against each other | the later ones are turned | as they were |
+| none | `Parameter.NothingLeft` | alike |
+
+With nothing picked every piece stays, and four meet at the cut of two sheets that cross. The page then says so and shows the pieces; it is the state in which the user starts to pick.
+
+**The solid** only cuts. It stays in the part unchanged, and no piece of it goes into the result: a sheet closed by a solid's Face is the work of Cut With Surface or of [Enclose](#enclose).
+
+**What a pick is.** A piece is named by its sheet and by the Faces that cut it from the rest, each with the side the piece lies on: "the piece of A in front of B". The name is that of the regions of a sketch, with Faces in place of the entities, and resolves by the same rules. So a pick holds while the sheets move, bend and grow, and changes only with the cuts:
+
+| Since the pick | The pick |
+|---|---|
+| the sheets changed, the cuts are the same | the same piece |
+| the piece was cut further, e.g. by a sheet that joined the list | all pieces it was cut into |
+| the cut that made the piece is gone, so that it is part of a larger one | lost (`Reference.Lost`): the larger piece holds more than was picked. The page lists it, and the next pick or its button drops it |
+| two pieces have the same Faces on the same sides, e.g. the crests of a wave above a plane | told apart by their places, as pieces of a split are |
+
+**Names of the result:** the pieces keep the names of their Faces; a joined sheet has the name of the first of its sheets, in the order of their names. New Edges are named by the Faces that meet there.
+
+**Page:** the surfaces, the cutting solid (optional), and the pieces, each with a box that is checked while it stays. In the 3D view every piece has a tag, "Keep" or "Drop", at a point inside it; a click on the tag or the box turns it over. "Later changes" says what happens to pieces that a later change of the sheets adds, and with it whether the picks name the pieces that go or those that stay; switching it keeps the choice. The preview shows the result over the sheets as they were.
+
+### Enclose
+
+A feature of its own, only on the tab "Surfaces": the regions of space that sheets enclose together are found and become solids, without the sheets being trimmed first. The faces of solids may close a region too. The user leaves out the regions that are not wanted.
+
+**Rule:** every Face has two sides. Around an Edge the Faces that meet there divide the space into wedges, and the two sides that look into a wedge look into the same region; at the rim of a sheet, where a single Face ends, both of its sides do. The sides that hang together so are the boundary of one region. A Face with both sides in it does not bound the region, it only stands in it: a part that hangs over, or a fin. It is left out, and what is left is closed.
+
+| Step | What |
+|---|---|
+| 1 Cutting | the sheets, and copies of the Faces of the solids, divided along all their intersections, as Mutual Trim divides sheets |
+| 2 Regions | `enclosed_regions`: the sides joined around every Edge, per set the Faces with one side in it, copies of them joined as Knit joins sheets |
+| 3 Cavities | a closed boundary that faces outward from another region is a cavity of the innermost region around it |
+| 4 Choosing | the picks resolved to regions; the picked ones go or stay, as the feature says |
+| 5 Merging | Faces that lie side by side on one Surface, where a sheet stood that was left out, become one |
+
+| The sheets | Result |
+|---|---|
+| close, whether they hang over or not | a solid per region |
+| a sheet runs all the way through a region | two solids that share a wall; each has a Face of its own there |
+| a sheet ends inside a region | one solid; the sheet leaves nothing in it |
+| a closed sheet lies inside a region and touches nothing | two solids, one of them with the cavity the other fills |
+| a sheet that closes by itself | its inside |
+| two regions touch along an Edge | two solids |
+| a gap, or a sheet that ends before it meets the others | no region there; `Parameter.NothingEnclosed` where none is left. Gaps are not bridged: Extend Surface closes them, or Knit with a gap tolerance |
+| three Faces or more meet at an Edge, and two of them are tangent there or lie on each other | `Operation.Knit.Tangent` with the Faces there: which lies beside which is not decided within the tolerances |
+| one region touches itself along an Edge | `Operation.Knit.Pinched` with the Faces there: its solid would have no thickness |
+| every region is left out | `Parameter.NothingLeft` |
+
+**The solids** take part with the outside of their Faces and stay as they are; what lies inside one is no region. **The sheets** are used up, those that enclose nothing as well.
+
+**What a pick is.** A region is named by the Faces around it, each with the side the region lies on, as a region of a sketch by its curves and a piece of Mutual Trim by the Faces that cut it. A pick resolves by the rules of the table there: it holds while the sheets move, takes all parts of a region that was divided since, and is lost where a wall is gone.
+
+**Names of the result:** a solid has the name of its region. Its Faces keep the names of the Faces they come from, so that references to the sheets hold. A Face between two regions exists twice and has the side added to its name, whichever regions stay; a Face, Edge or Vertex taken from a solid is marked as the copy, since the solid keeps the original.
+
+**Page:** the surfaces, the solids (optional), and the regions, each with a box that is checked while it becomes a solid. Tags, "Later changes" and the list of lost picks are those of Mutual Trim.
 
 ### Cut With Surface
 

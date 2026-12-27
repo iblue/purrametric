@@ -16,6 +16,7 @@ import { DELETE_BODY_FEATURE } from './delete-body-feature';
 import { DELETE_FACE_FEATURE } from './delete-face-feature';
 import { DRAFT_FEATURE } from './draft-feature';
 import { EDIT_CURVE_FEATURE } from './edit-curve-feature';
+import { ENCLOSE_FEATURE } from './enclose-feature';
 import { EXTEND_SURFACE_FEATURE } from './extend-surface-feature';
 import { FREEFORM_FEATURE } from './freeform-feature';
 import { OFFSET_SURFACE_FEATURE } from './offset-surface-feature';
@@ -44,6 +45,7 @@ import { MEOW_NURBS_FEATURE } from './meownurbs-feature';
 import { MIRROR_FEATURE } from './mirror-feature';
 import { LIP_FEATURE } from './lip-feature';
 import { MOVE_FACE_FEATURE } from './move-face-feature';
+import { MUTUAL_TRIM_FEATURE } from './mutual-trim-feature';
 import { PIPE_CUT_FEATURE } from './pipe-cut-feature';
 import { PLANAR_SURFACE_FEATURE } from './planar-surface-feature';
 import { PLANE_FEATURE } from './plane-feature';
@@ -95,6 +97,8 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   extendSurface: EXTEND_SURFACE_FEATURE,
   freeform: FREEFORM_FEATURE,
   trimSurface: TRIM_SURFACE_FEATURE,
+  mutualTrim: MUTUAL_TRIM_FEATURE,
+  enclose: ENCLOSE_FEATURE,
   knit: KNIT_FEATURE,
   thicken: THICKEN_FEATURE,
   mirror: MIRROR_FEATURE,
@@ -179,6 +183,10 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.deleteBody, spec);
     case 'cutWithSurface':
       return apply(FEATURES.cutWithSurface, spec);
+    case 'mutualTrim':
+      return apply(FEATURES.mutualTrim, spec);
+    case 'enclose':
+      return apply(FEATURES.enclose, spec);
     case 'trimSurface':
       return apply(FEATURES.trimSurface, spec);
     case 'extendSurface':

@@ -18,7 +18,7 @@ use crate::envelope::{F32Buffer, U8Buffer, U32Buffer};
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{
     BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, FreeformView, InstanceMarkerView, LightestNetView,
-    LoftConnectorsView, ParameterView, PlaneDefinition, PlanePick, SeedParameterView,
+    LoftConnectorsView, ParameterView, PlaneDefinition, PlanePick, SeedParameterView, TrimPieceView,
 };
 use crate::interference::{AssemblyInterferenceView, BodyInterferenceView, InterferenceRegionView};
 use crate::measure::{
@@ -838,13 +838,18 @@ pub enum ReplyBody {
         manipulator: Option<Box<FrameView>>,
         /// The connectors of a changed or inserted loft in the state before it, also if the loft fails after its
         /// matching; none for other changes and other features, and where the state before the loft is not computed or
-        /// its sections cannot be matched.
-        connectors: Option<LoftConnectorsView>,
+        /// its sections cannot be matched. Boxed, because almost no reply has them.
+        connectors: Option<Box<LoftConnectorsView>>,
         /// The markers of the instances of a changed or inserted pattern in the state before it, in the order of their
         /// indices, also if the pattern fails after placing them (e.g. for coinciding instances); empty for other
         /// changes and other features, and where the state before the pattern is not computed or its instances cannot
         /// be placed.
         instances: Vec<InstanceMarkerView>,
+        /// The pieces the sheets of a changed or inserted mutual trim cut each other into, those of a sheet one after
+        /// the other, or the regions the sheets of a changed or inserted enclose enclose, also if the feature fails
+        /// because of what is picked; empty for other changes and other features, and where the state before the
+        /// feature is not computed or its sheets cannot be cut.
+        pieces: Vec<TrimPieceView>,
         /// The numbers of the seed features of a changed or inserted pattern of features, in the order of the part and
         /// of their numbers, for the user to pick those to vary; empty for other changes, other features and other
         /// seeds.

@@ -195,6 +195,9 @@ The distance is the smallest of 1, 2 and 5 times a power of ten that lays about 
 | joints with target, tension, fullness; corners; the lightest net | `freeform.rs` in `pm-operations` |
 | the chosen net of a fill | `meownurbs.rs` in `pm-operations`, on the same functions |
 | open Edges judged against each other | `continuity.rs` in `pm-analysis` |
+| a Face cut along a line of its Surface | `parameter_cut.rs` in `pm-operations`, as a second way of Split Line ([surface-features.md](surface-features.md#split-line-along-a-line-of-the-surface)) |
+| sheets that cut each other, and the join of what stays | `mutual_trim.rs` there, Mutual Trim ([surface-features.md](surface-features.md#mutual-trim)) |
+| solids from the regions that sheets enclose | `enclosed.rs` there, Enclose ([surface-features.md](surface-features.md#enclose)) |
 | the page, the handles in the view, Align | `freeform-feature.tsx`, `freeform.ts`, `modes/freeform-nets.ts` in the UI |
 | undo and redo of an open page | the store (`draftHistory`) and `modes/history.ts` |
 

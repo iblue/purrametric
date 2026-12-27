@@ -11,7 +11,7 @@ use pm_features::{
     ChamferSet as KernelChamferSet, CircularDirection as KernelCircular, CircularSecond as KernelSecond,
     ControlMove as KernelControlMove, ControlPlace as KernelControlPlace, Coordinate as KernelCoordinate,
     CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption,
-    Draft as KernelDraft, DraftFeature, EditCurveFeature, EndCondition as KernelEnd, EndObject,
+    Draft as KernelDraft, DraftFeature, EditCurveFeature, EncloseFeature, EndCondition as KernelEnd, EndObject,
     ExtendEnd as KernelExtendEnd, ExtendShape as KernelExtendShape, ExtendSurfaceFeature,
     ExtrudeExtent as KernelExtent, ExtrudeFeature, ExtrudeStart as KernelStart, FaceMotion as KernelFaceMotion,
     FaceScope, Fairing as KernelFairing, Feature, FeatureParameter as KernelParameter, FilletControl,
@@ -22,14 +22,15 @@ use pm_features::{
     KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LipFeature, LipKind as KernelLipKind,
     LoftConnection, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature,
     ModifiedInstance as KernelModified, Motion as KernelMotion, MotionAxes as KernelMotionAxes,
-    MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame, OfTwo as KernelOfTwo,
-    OffsetSurfaceFeature, Overflow as KernelOverflow, PatternFeature, PatternLayout, PipeCutFeature,
-    PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
-    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
-    ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense,
-    RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind,
-    SketchMotion as KernelSketchMotion, SketchPlacement, SketchResult as KernelSketchResult, SplitLineFeature,
-    SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread,
+    MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame, MutualTrimFeature,
+    OfTwo as KernelOfTwo, OffsetSurfaceFeature, Overflow as KernelOverflow, PatternFeature, PatternLayout,
+    PiecePick as KernelPiecePick, PipeCutFeature, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
+    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
+    PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
+    ProjectCurveFeature, ProjectionSense as KernelSense, RevolveExtent as KernelRevolveExtent, RevolveFeature,
+    RibFeature, Seed as KernelSeed, SizeKind, SketchMotion as KernelSketchMotion, SketchPlacement,
+    SketchResult as KernelSketchResult, SplitAlong, SplitLineFeature, SurfaceLine as KernelSurfaceLine, SweepFeature,
+    ThickenFeature, ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread,
     ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     TransformPlacement as KernelTransformPlacement, TransformSketchFeature, Transition as KernelTransition,
@@ -39,6 +40,7 @@ use pm_features::{
 use pm_geometric_algorithms::{
     EditLayer, Evening, NetSpace, Rebuild as KernelRebuild, RebuildMethod as KernelRebuildMethod,
 };
+use pm_geometry::ParameterAxis;
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::Vec3;
 use pm_operations::{GuideInfluence as KernelInfluence, Propagation, TargetPart};
@@ -53,11 +55,11 @@ use pm_protocol::feature::{
     FreeformLayerSpec, FreeformStrokeSpec, FreeformTargetPart, FreeformTargetSpec, GuideInfluence, HelixSize, HoleEnd,
     HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind,
     LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionAxes, MotionSpace, MoveFrame, OfTwo, Overflow,
-    ParameterValue, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
-    ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed,
-    SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
-    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformPlacement, TrimKeep, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    ParameterValue, PiecePick, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
+    ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
+    Seed, SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceLine, SurfaceOrigin, SurfaceParameter,
+    ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    TransformPlacement, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_sketch::SurfacePlace;
 use pm_subd::SubdFaces;
@@ -92,6 +94,12 @@ pub(crate) trait ReadObjects {
     /// # Errors
     /// A refusal where it stands for none.
     fn reference(&mut self, form: &Self::Reference) -> Result<Reference, Refusal>;
+
+    /// The reference `form` stands for to a piece that a feature makes on its way and picks from, which no state holds.
+    ///
+    /// # Errors
+    /// A refusal where it stands for no name.
+    fn piece(&mut self, form: &Self::Reference) -> Result<Reference, Refusal>;
 
     /// The name `form` stands for.
     ///
@@ -542,8 +550,22 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
         Feature::DeleteBody(f) => FeatureSpec::DeleteBody {
             bodies: f.bodies().iter().map(|r| to.reference(r)).collect(),
         },
-        Feature::SplitLine(f) => FeatureSpec::SplitLine {
-            sketch: Some(to.reference(f.sketch())),
+        Feature::SplitLine(f) => match f.along() {
+            SplitAlong::Sketch(sketch) => FeatureSpec::SplitLine {
+                sketch: Some(to.reference(sketch)),
+                line: None,
+            },
+            SplitAlong::SurfaceLine(line) => FeatureSpec::SplitLine {
+                sketch: None,
+                line: Some(SurfaceLine {
+                    face: Some(to.reference(&line.face)),
+                    held: match line.held {
+                        ParameterAxis::U => SurfaceParameter::U,
+                        ParameterAxis::V => SurfaceParameter::V,
+                    },
+                    share: line.share,
+                }),
+            },
         },
         Feature::Subd(f) => FeatureSpec::Subd {
             faces: match f.faces() {
@@ -722,6 +744,19 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
             edges: f.edges().iter().map(|r| to.reference(r)).collect(),
             faces: f.faces().iter().map(|r| to.reference(r)).collect(),
             radius: f.radius(),
+        },
+        Feature::MutualTrim(f) => FeatureSpec::MutualTrim {
+            sheets: f.sheets().iter().map(|r| to.reference(r)).collect(),
+            solid: f.solid().map(|r| to.reference(r)),
+            picks: f.picks().iter().map(|r| to.reference(r)).collect(),
+            meaning: pick_view(f.meaning()),
+            join: f.join(),
+        },
+        Feature::Enclose(f) => FeatureSpec::Enclose {
+            sheets: f.sheets().iter().map(|r| to.reference(r)).collect(),
+            solids: f.solids().iter().map(|r| to.reference(r)).collect(),
+            picks: f.picks().iter().map(|r| to.reference(r)).collect(),
+            meaning: pick_view(f.meaning()),
         },
         Feature::Draft(f) => FeatureSpec::Draft {
             neutral: choice_view(f.neutral(), to),
@@ -1128,6 +1163,22 @@ pub(crate) fn move_view<O: WriteObjects>(m: &KernelControlMove, to: &mut O) -> C
         to: m.to().map(|r| to.reference(r)),
         weight: m.weight(),
         active: m.is_active(),
+    }
+}
+
+/// What picking a piece means, for the wire.
+fn pick_view(meaning: KernelPiecePick) -> PiecePick {
+    match meaning {
+        KernelPiecePick::Keep => PiecePick::Keep,
+        KernelPiecePick::Drop => PiecePick::Drop,
+    }
+}
+
+/// What picking a piece means, from the wire.
+fn pick(meaning: PiecePick) -> KernelPiecePick {
+    match meaning {
+        PiecePick::Keep => KernelPiecePick::Keep,
+        PiecePick::Drop => KernelPiecePick::Drop,
     }
 }
 
@@ -2561,10 +2612,24 @@ pub(crate) fn feature_of<O: ReadObjects>(
             let bodies = references(bodies, "a delete body feature removes at least one body", read)?;
             Ok(Feature::DeleteBody(DeleteBodyFeature::new(name, bodies)))
         }
-        FeatureSpec::SplitLine { sketch } => Ok(Feature::SplitLine(SplitLineFeature::new(
-            name,
-            awaited(sketch.as_ref(), "a split line needs its sketch", read)?,
-        ))),
+        FeatureSpec::SplitLine { sketch, line } => {
+            let along = match (sketch, line) {
+                (Some(_), Some(_)) => {
+                    let both = "a split line splits along a sketch or along a line of a surface, not both";
+                    return Err(Refusal::BadRequest(both.to_string()));
+                }
+                (sketch, None) => SplitAlong::Sketch(awaited(sketch.as_ref(), "a split line needs its sketch", read)?),
+                (None, Some(line)) => SplitAlong::SurfaceLine(KernelSurfaceLine {
+                    face: awaited(line.face.as_ref(), "a split line along a surface needs its face", read)?,
+                    held: match line.held {
+                        SurfaceParameter::U => ParameterAxis::U,
+                        SurfaceParameter::V => ParameterAxis::V,
+                    },
+                    share: line.share,
+                }),
+            };
+            Ok(Feature::SplitLine(SplitLineFeature::new(name, along)))
+        }
         FeatureSpec::Transform { bodies, motion, copy } => {
             let bodies = references(bodies, "a transform moves at least one body", read)?;
             let motion = kernel_motion(motion, read)?;
@@ -2853,6 +2918,35 @@ pub(crate) fn feature_of<O: ReadObjects>(
                 .map(|id| read.reference(id))
                 .collect::<Result<Vec<Reference>, Refusal>>()?;
             Ok(Feature::PipeCut(PipeCutFeature::new(name, edges, faces, *radius)))
+        }
+        FeatureSpec::MutualTrim {
+            sheets,
+            solid,
+            picks,
+            meaning,
+            join,
+        } => {
+            let sheets = references(sheets, "a mutual trim trims at least one sheet", read)?;
+            let solid = solid.as_ref().map(|id| read.reference(id)).transpose()?;
+            let picks = picks.iter().map(|id| read.piece(id)).collect::<Result<_, _>>()?;
+            Ok(Feature::MutualTrim(
+                MutualTrimFeature::new(name, sheets, solid)
+                    .with_picks(picks, pick(*meaning))
+                    .with_join(*join),
+            ))
+        }
+        FeatureSpec::Enclose {
+            sheets,
+            solids,
+            picks,
+            meaning,
+        } => {
+            let sheets = references(sheets, "at least one sheet encloses a region", read)?;
+            let solids = solids.iter().map(|id| read.reference(id)).collect::<Result<_, _>>()?;
+            let picks = picks.iter().map(|id| read.piece(id)).collect::<Result<_, _>>()?;
+            Ok(Feature::Enclose(
+                EncloseFeature::new(name, sheets, solids).with_picks(picks, pick(*meaning)),
+            ))
         }
         FeatureSpec::Draft {
             neutral,

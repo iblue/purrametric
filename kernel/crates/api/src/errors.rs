@@ -32,9 +32,10 @@ use pm_geometric_algorithms::{IntersectionError, MeowFailure};
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
-    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, ImportError, KnitError,
-    LoftError, MeowError, NetFailure, NoChartReason, OffsetFacesError, PatchError, PipeCutError, PlanarError,
-    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, TargetReason, ThickenError, Undecided,
+    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, GroupError, ImportError,
+    KnitError, LoftError, MeowError, NetFailure, NoChartReason, OffsetFacesError, ParameterCutError, PatchError,
+    PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd, SweepError, TargetReason, ThickenError,
+    Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -672,6 +673,9 @@ impl Coded for ParameterError {
             ParameterError::NothingSplit { sketch } => {
                 data.segment("NothingSplit").objects([sketch]);
             }
+            ParameterError::LineCutsNothing { face } => {
+                data.segment("LineCutsNothing").objects([face]);
+            }
             ParameterError::EmptyScope => {
                 data.segment("EmptyScope");
             }
@@ -710,6 +714,15 @@ impl Coded for ParameterError {
             }
             ParameterError::NothingTrimmed(sheets) => {
                 data.segment("NothingTrimmed").objects(sheets);
+            }
+            ParameterError::NothingDivided(sheets) => {
+                data.segment("NothingDivided").objects(sheets);
+            }
+            ParameterError::NothingEnclosed(sheets) => {
+                data.segment("NothingEnclosed").objects(sheets);
+            }
+            ParameterError::PiecesCrowded(faces) => {
+                data.segment("PiecesCrowded").objects(faces);
             }
             ParameterError::NoContact(regions) => {
                 data.segment("NoContact").objects(regions);
@@ -962,6 +975,23 @@ impl Coded for OperationFailure {
                     ThickenError::SideFails(_) => "SideFails",
                 });
             }
+            OperationError::ParameterCut(error) => {
+                data.segment("ParameterCut");
+                match &**error {
+                    ParameterCutError::AtPole => {
+                        data.segment("AtPole");
+                    }
+                    ParameterCutError::IntersectionFailed(why) => {
+                        data.segment("IntersectionFailed").segment(intersection_why(why));
+                    }
+                    ParameterCutError::Crowded(GroupError::ToleranceExceeded(_, needed)) => {
+                        data.segment("ToleranceExceeded").number(*needed);
+                    }
+                    ParameterCutError::Crowded(GroupError::BelowMinimumSize(..)) => {
+                        data.segment("BelowMinimumSize");
+                    }
+                }
+            }
             OperationError::Knit(error) => {
                 data.segment("Knit");
                 match &**error {
@@ -979,6 +1009,15 @@ impl Coded for OperationFailure {
                     }
                     KnitError::NotClosed(_) => {
                         data.segment("NotClosed");
+                    }
+                    KnitError::Tangent(_) => {
+                        data.segment("Tangent");
+                    }
+                    KnitError::Pinched(_) => {
+                        data.segment("Pinched");
+                    }
+                    KnitError::Unresolved(_) => {
+                        data.segment("Unresolved");
                     }
                     KnitError::ToleranceExceeded(_, needed) => {
                         data.segment("ToleranceExceeded").number(*needed);
@@ -3505,6 +3544,98 @@ mod tests {
             let view = error_view(&failure, &mut names);
             assert_eq!((view.code.as_str(), view.numbers), (code, numbers));
             assert_eq!(view.objects, vec![names.id(&face())]);
+        }
+    }
+
+    #[test]
+    fn a_cut_along_a_line_of_a_surface_codes_its_failures_with_the_tolerance_they_name() {
+        use pm_arena::Id;
+        use pm_numerics::Vec3;
+        use pm_topology::VertexId;
+
+        let mut names = NameTable::new();
+        let (a, b) = (VertexId::from_index(1), VertexId::from_index(2));
+        for (error, code, numbers) in [
+            (ParameterCutError::AtPole, "Operation.ParameterCut.AtPole", vec![]),
+            (
+                ParameterCutError::Crowded(GroupError::ToleranceExceeded(Vec3::ZERO, 0.25)),
+                "Operation.ParameterCut.ToleranceExceeded",
+                vec![0.25],
+            ),
+            (
+                ParameterCutError::Crowded(GroupError::BelowMinimumSize(a, b)),
+                "Operation.ParameterCut.BelowMinimumSize",
+                vec![],
+            ),
+        ] {
+            let failure = FeatureError::Operation(OperationFailure {
+                operation: OperationKind::ParameterCut,
+                error: OperationError::ParameterCut(Box::new(error)),
+                objects: vec![face()],
+                position: None,
+            });
+            let view = error_view(&failure, &mut names);
+            assert_eq!((view.code.as_str(), view.numbers), (code, numbers));
+            assert_eq!(view.objects, vec![names.id(&face())]);
+        }
+    }
+
+    #[test]
+    fn a_mutual_trim_codes_what_does_not_divide_what_crowds_and_a_piece_without_area() {
+        use pm_arena::Id;
+        use pm_topology::FaceId;
+
+        let mut names = NameTable::new();
+        let parameter = FeatureError::Parameter;
+        for (error, code) in [
+            (
+                parameter(ParameterError::NothingDivided(vec![face()])),
+                "Parameter.NothingDivided",
+            ),
+            (
+                parameter(ParameterError::PiecesCrowded(vec![face()])),
+                "Parameter.PiecesCrowded",
+            ),
+            (
+                FeatureError::Operation(OperationFailure {
+                    operation: OperationKind::MutualTrim,
+                    error: OperationError::Knit(Box::new(KnitError::Unresolved(FaceId::from_index(1)))),
+                    objects: vec![face()],
+                    position: None,
+                }),
+                "Operation.Knit.Unresolved",
+            ),
+        ] {
+            let view = error_view(&error, &mut names);
+            assert_eq!((view.code.as_str(), view.objects), (code, vec![names.id(&face())]));
+        }
+    }
+
+    #[test]
+    fn an_enclose_codes_what_closes_nothing_and_faces_that_leave_no_region_between_them() {
+        use pm_arena::Id;
+        use pm_topology::FaceId;
+
+        let mut names = NameTable::new();
+        let ids = vec![FaceId::from_index(1)];
+        let failed = |error: KnitError| {
+            FeatureError::Operation(OperationFailure {
+                operation: OperationKind::Enclose,
+                error: OperationError::Knit(Box::new(error)),
+                objects: vec![face()],
+                position: None,
+            })
+        };
+        for (error, code) in [
+            (
+                FeatureError::Parameter(ParameterError::NothingEnclosed(vec![face()])),
+                "Parameter.NothingEnclosed",
+            ),
+            (failed(KnitError::Tangent(ids.clone())), "Operation.Knit.Tangent"),
+            (failed(KnitError::Pinched(ids)), "Operation.Knit.Pinched"),
+        ] {
+            let view = error_view(&error, &mut names);
+            assert_eq!((view.code.as_str(), view.objects), (code, vec![names.id(&face())]));
         }
     }
 

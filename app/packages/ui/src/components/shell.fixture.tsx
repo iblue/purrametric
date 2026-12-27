@@ -566,6 +566,7 @@ export function answer(request: Request): ScriptedAnswer {
           parameters: [...PREVIEWED_PARAMETERS],
           connectors: spec?.type === 'loft' ? PREVIEWED_CONNECTORS : null,
           instances: spec?.type === 'linearPattern' || spec?.type === 'circularPattern' ? [...PREVIEWED_INSTANCES] : [],
+          pieces: [],
           seedParameters:
             (spec?.type === 'linearPattern' || spec?.type === 'circularPattern') && spec.seed.type === 'features'
               ? [...PREVIEWED_SEED_NUMBERS]

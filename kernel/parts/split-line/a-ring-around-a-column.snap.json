@@ -1,0 +1,64 @@
+{
+  "test": "split-line/a-ring-around-a-column",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 3,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 3141.5926535897943,
+      "area": 1256.6370614359175,
+      "centroid": [
+        -1.1137959280332595e-15,
+        -2.4962132269451285e-16,
+        5.0
+      ],
+      "min": [
+        -10.0,
+        -10.0,
+        0.0
+      ],
+      "max": [
+        10.0,
+        10.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1) ‹SplitLine 1: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›",
+        "Extrude 1 · Side(Sketch 1 / Circle 1) ‹SplitLine 1: Piece, Around(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 8
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 85,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "SplitLine 1",
+      "counters": {
+        "Classifications": 1,
+        "CurveEvaluations": 36,
+        "LeafCopies": 3,
+        "SurfaceEvaluations": 67
+      }
+    }
+  ]
+}

@@ -6,9 +6,13 @@
 //! there and lets the user drag it to change the value. The feature decides where, because only it knows from which
 //! objects it builds; the application only evaluates the line or the circle at the value it shows.
 
+use std::cmp::Ordering;
+
 use pm_expression::{Number, NumberKind};
 use pm_geometry::Frame;
-use pm_numerics::{Vec3, cos, sin};
+use pm_numerics::{Vec3, compare_exact, cos, sin};
+
+use crate::error::{FeatureError, ParameterError};
 
 /// Which of two: the first or the second side or end of an extrusion, direction of a linear pattern or arm of a
 /// circular one. A feature of one side has only the first.
@@ -157,7 +161,8 @@ pub enum FeatureParameter {
     Vector(Coordinate),
     /// The factor of the scaling of a transform.
     Factor,
-    /// The share of the length of a curve at which a construction point lies.
+    /// The share of the length of a curve at which a construction point lies, or of the range of a Face at which a line
+    /// of its Surface splits it.
     Share,
     /// The degree of a rebuilt curve: of an Edit Curve, of the rebuild of a Project Curve.
     Degree,
@@ -324,6 +329,20 @@ pub struct ParameterLocation {
     pub geometry: ParameterGeometry,
 }
 
+/// Checks a share as the user gave it ([`FeatureParameter::Share`]): from 0, the start, to 1, the end, both included.
+///
+/// # Errors
+/// [`ParameterError::ShareOutOfRange`] for a share below 0, above 1 or not a number.
+pub(crate) fn check_share(share: f64) -> Result<(), FeatureError> {
+    let outside = share.is_nan()
+        || compare_exact(share, 0.0, "a share as the user gave it, against the start") == Ordering::Less
+        || compare_exact(share, 1.0, "a share as the user gave it, against the end") == Ordering::Greater;
+    if outside {
+        return Err(FeatureError::Parameter(ParameterError::ShareOutOfRange { share }));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::FRAC_PI_2;
@@ -385,5 +404,20 @@ mod tests {
             ParameterGeometry::angular(Vec3::ZERO, Vec3::Z, Vec3::Z * 3.0, 1.0),
             None
         );
+    }
+
+    #[test]
+    fn a_share_lies_between_both_ends_included() {
+        for share in [0.0, 0.5, 1.0] {
+            assert!(check_share(share).is_ok(), "{share}");
+        }
+        for share in [-0.1, 1.1, f64::INFINITY] {
+            let refused = check_share(share).expect_err("outside");
+            assert!(
+                matches!(&refused, FeatureError::Parameter(ParameterError::ShareOutOfRange { share: named }) if *named == share),
+                "{refused:?}"
+            );
+        }
+        assert!(check_share(f64::NAN).is_err());
     }
 }

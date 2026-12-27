@@ -1,5 +1,5 @@
-//! The context of one feature while it regenerates: its input, the state it builds, the resolutions of its
-//! references, and the end of every feature (naming and the check of the result).
+//! The context of one feature while it regenerates: its input, the state it builds, what its references
+//! became, and the end of every feature (naming and the check of the result).
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -30,7 +30,7 @@ use crate::state::State;
 /// a cell in which it notes the operation that is running, so that the boundary can name it if a bug aborts the
 /// feature.
 ///
-/// Invariants: `state` starts as a clone of `input` (O(1)), so the input is never written; `resolutions` has one slot
+/// Invariants: `state` starts as a clone of `input` (O(1)), so the input is never written; `refreshed` has one slot
 /// per reference of the feature; the world of `state` has the scope of the feature while it runs, which the context
 /// that began it ends ([`Regeneration::into_parts`]), and the contexts of a copy share it; `inputs` is empty or holds
 /// the input of every feature of `earlier`, in their order. Established by the part, which creates the context for
@@ -45,7 +45,7 @@ pub struct Regeneration<'a> {
     input: &'a State,
     state: State,
     references: Vec<&'a Reference>,
-    resolutions: Vec<Option<Resolution>>,
+    refreshed: Vec<Option<Reference>>,
     operation: &'a Cell<Option<OperationKind>>,
     /// True for the context that began the scope of the feature in the world of its state.
     owns_scope: bool,
@@ -63,8 +63,9 @@ pub struct Regeneration<'a> {
 pub(crate) struct Regenerated {
     /// The state after the feature.
     pub(crate) state: State,
-    /// Per reference of the feature what it resolved to, none where it was not asked for.
-    pub(crate) resolutions: Vec<Option<Resolution>>,
+    /// Per reference of the feature the one that replaces it after this regeneration
+    /// ([`FeaturesReference::refreshed`]), none where it stays.
+    pub(crate) refreshed: Vec<Option<Reference>>,
     /// The scope of the feature, for the feature run after it ([`Regeneration::following`]); none for a context that
     /// works in the scope of another one.
     pub(crate) kept: Option<Arc<Scope>>,
@@ -175,7 +176,7 @@ impl<'a> Regeneration<'a> {
             inputs,
             input,
             state,
-            resolutions: vec![None; references.len()],
+            refreshed: vec![None; references.len()],
             references,
             operation,
             owns_scope: false,
@@ -284,8 +285,29 @@ impl<'a> Regeneration<'a> {
         kinds: &[EntityKind],
         need: Need,
     ) -> Result<Resolution, FeatureError> {
-        let resolution = resolve_parameter(self.references[index], index, kinds, self.input, need)?;
-        self.resolutions[index] = Some(resolution.clone());
+        let input = self.input;
+        self.resolve_in(index, kinds, input, need)
+    }
+
+    /// Resolves reference number `index` as [`Regeneration::resolve_among`] does, against `state` instead of the input:
+    /// for a reference to what the feature itself makes on its way, e.g. a piece of a sheet it divides, of which the
+    /// result keeps only some.
+    ///
+    /// # Preconditions
+    /// `index` is below the number of references of the feature.
+    ///
+    /// # Errors
+    /// Those of [`Regeneration::resolve_among`].
+    pub(crate) fn resolve_in(
+        &mut self,
+        index: usize,
+        kinds: &[EntityKind],
+        state: &State,
+        need: Need,
+    ) -> Result<Resolution, FeatureError> {
+        let reference = self.references[index];
+        let resolution = resolve_parameter(reference, index, kinds, state, need)?;
+        self.refreshed[index] = reference.refreshed(state, &resolution);
         Ok(resolution)
     }
 
@@ -469,7 +491,7 @@ impl<'a> Regeneration<'a> {
         };
         Regenerated {
             state: self.state,
-            resolutions: self.resolutions,
+            refreshed: self.refreshed,
             kept,
         }
     }

@@ -3,6 +3,8 @@
 //! a joined edge become one, as a union merges them ([`knit_merged`]). The result is the body of the first chosen
 //! sheet, and the other bodies go.
 
+use std::collections::BTreeSet;
+
 use pm_naming::{Name, Reference};
 use pm_numerics::Vec3;
 use pm_operations::prelude::*;
@@ -173,7 +175,7 @@ impl KnitFeature {
         });
         knitted
             .map(|_| ())
-            .map_err(|error| knit_failure(ctx.state().world(), &sheets, error))
+            .map_err(|error| knit_failure(OperationKind::Knit, ctx.state().world(), &sheets, error))
     }
 }
 
@@ -197,11 +199,16 @@ pub(crate) fn knit_merged(
         .inspect(|knitted| world.merge_faces_along(&knitted.joined))
 }
 
-/// The failure of a feature for the failure `error` of knitting the sheets `sheets` (each with the name it was chosen
-/// by), with what the error names: a sheet that lies apart by the name it was chosen by (its body may be gone from the
-/// world of the failure), the faces, edges and vertices by their names, a failed intersection or a tolerance by its
-/// place.
-pub(crate) fn knit_failure(world: &World, sheets: &[(Name, BodyId)], error: KnitError) -> FeatureError {
+/// The failure of a feature for the failure `error` of the operation `operation`, which joins the sheets `sheets` (each
+/// with the name it was chosen by), with what the error names: a sheet that lies apart by the name it was chosen by (its
+/// body may be gone from the world of the failure), the faces, edges and vertices by their names, a failed intersection
+/// or a tolerance by its place.
+pub(crate) fn knit_failure(
+    operation: OperationKind,
+    world: &World,
+    sheets: &[(Name, BodyId)],
+    error: KnitError,
+) -> FeatureError {
     let edges = |edges: &[pm_topology::EdgeId]| edges.iter().map(|&e| world.edge_name(e)).collect();
     let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
         KnitError::Apart(body) => (
@@ -214,13 +221,19 @@ pub(crate) fn knit_failure(world: &World, sheets: &[(Name, BodyId)], error: Knit
         ),
         KnitError::Crosses(a, b) => (vec![world.face_name(*a), world.face_name(*b)], None),
         KnitError::NonManifold(joined) | KnitError::NotClosed(joined) => (edges(joined), None),
+        KnitError::Unresolved(face) => (vec![world.face_name(*face)], None),
         KnitError::NotOrientable(edge) | KnitError::SeamedRing(edge) => (vec![world.edge_name(*edge)], None),
+        KnitError::Tangent(faces) | KnitError::Pinched(faces) => {
+            // The pieces of one face have its name, which is told once.
+            let names: BTreeSet<Name> = faces.iter().filter_map(|&face| world.face_name(face)).collect();
+            (names.into_iter().map(Some).collect(), None)
+        }
         KnitError::IntersectionFailed(pair, why) => (pair.names(world), Some(why.near())),
         KnitError::ToleranceExceeded(at, _) => (Vec::new(), Some(*at)),
         KnitError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),
     };
     FeatureError::Operation(OperationFailure {
-        operation: OperationKind::Knit,
+        operation,
         error: OperationError::Knit(Box::new(error)),
         objects: objects.into_iter().flatten().collect(),
         position,

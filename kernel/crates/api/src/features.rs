@@ -24,7 +24,7 @@ use pm_protocol::feature::{
     FreeformView, InstanceIndex, InstanceMarkerView, LightestNetView, LoftConnectorView, LoftConnectorsView,
     MoveTargetView, NetSpace as WireNetSpace, OutlinePointView, ParameterGeometryView, ParameterView, PlaneChoice,
     PlaneDefinition, PlaneMiddle, PlanePick, PointChoice, SeedParameterView, SketchResult, SpringView, SurfaceOrigin,
-    TransformPlacement, Vary,
+    TransformPlacement, TrimPieceView, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_protocol::sketch::FrameView;
@@ -184,6 +184,8 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::MoveFace { .. } => Token::MoveFace,
         FeatureSpec::Lip { .. } => Token::Lip,
         FeatureSpec::PipeCut { .. } => Token::PipeCut,
+        FeatureSpec::MutualTrim { .. } => Token::MutualTrim,
+        FeatureSpec::Enclose { .. } => Token::Enclose,
         FeatureSpec::Draft { .. } => Token::Draft,
         FeatureSpec::SplitLine { .. } => Token::SplitLine,
         FeatureSpec::Subd { .. } => Token::Subd,
@@ -217,6 +219,14 @@ impl ReadObjects for FromWire<'_, '_> {
 
     fn reference(&mut self, &id: &NameId) -> Result<Reference, Refusal> {
         reference(id, self.input, self.names)
+    }
+
+    fn piece(&mut self, &id: &NameId) -> Result<Reference, Refusal> {
+        let name = known(id, self.names)?;
+        Ok(self
+            .input
+            .kept(&name)
+            .unwrap_or_else(|| Reference::restore(EntityKind::Body, name)))
     }
 
     fn name(&mut self, &id: &NameId) -> Result<Name, Refusal> {
@@ -698,7 +708,10 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         }
         Some(FeatureSpec::DeleteFace { faces, .. }) => found.extend(faces),
         Some(FeatureSpec::DeleteBody { bodies }) => found.extend(bodies),
-        Some(FeatureSpec::SplitLine { sketch }) => found.extend(sketch),
+        Some(FeatureSpec::SplitLine { sketch, line }) => {
+            found.extend(sketch);
+            found.extend(line.as_ref().and_then(|line| line.face));
+        }
         Some(FeatureSpec::Subd { .. }) | Some(FeatureSpec::Import { .. }) => {}
         Some(FeatureSpec::Transform { bodies, motion, .. }) => {
             found.extend(bodies);
@@ -766,6 +779,20 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::PipeCut { edges, faces, .. }) => {
             found.extend(edges);
             found.extend(faces);
+        }
+        Some(FeatureSpec::MutualTrim {
+            sheets, solid, picks, ..
+        }) => {
+            found.extend(sheets);
+            found.extend(solid);
+            found.extend(picks);
+        }
+        Some(FeatureSpec::Enclose {
+            sheets, solids, picks, ..
+        }) => {
+            found.extend(sheets);
+            found.extend(solids);
+            found.extend(picks);
         }
         None => {}
     }
@@ -854,6 +881,29 @@ pub fn marker_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Vec<I
                 second: marker.index.1,
             },
             position: marker.point.into(),
+        })
+        .collect()
+}
+
+/// The pieces of the sheets of the mutual trim, or the regions of the enclose, that `edit` inserts or replaces in
+/// `part` (the part with the edit applied and regenerated), in the state before it ([`Feature::trim_pieces`]), for the
+/// reply to a preview. Empty for other edits and other features, if the state before the feature is not computed, and
+/// if the sheets cannot be cut: the status of the feature tells the user why then.
+///
+/// # Cost
+/// That of [`Feature::trim_pieces`]; finding a replaced feature is O(features).
+pub fn trim_piece_views(part: &Part, edit: &FeatureEdit, names: &mut NameTable) -> Vec<TrimPieceView> {
+    let pieces = edited_at(part, edit, names)
+        .and_then(|at| Some((&part.features()[at], part.state_before(at)?)))
+        .and_then(|(feature, input)| feature.trim_pieces(input).ok().flatten())
+        .unwrap_or_default();
+    pieces
+        .iter()
+        .map(|piece| TrimPieceView {
+            piece: names.id(&piece.name),
+            sheet: piece.sheet.as_ref().map(|sheet| names.id(sheet)),
+            position: piece.position.into(),
+            picked: piece.picked,
         })
         .collect()
 }
@@ -1257,15 +1307,24 @@ impl<'a> Input<'a> {
     /// # Cost
     /// The references of the feature and, for the one of that name, [`FeaturesReference::resolve`].
     pub fn held(&mut self, name: &Name) -> Result<Option<Reference>, Refusal> {
-        if !self.changes {
+        let Some(held) = self.kept(name) else {
             return Ok(None);
+        };
+        let state = self.state()?;
+        Ok((held.resolve(state, Need::Many) != Err(ReferenceError::Lost)).then_some(held))
+    }
+
+    /// The reference by the name `name` that the feature being changed holds, whether or not anything of the input
+    /// corresponds to it; none for a feature being inserted.
+    ///
+    /// # Cost
+    /// The references of the feature.
+    fn kept(&self, name: &Name) -> Option<Reference> {
+        if !self.changes {
+            return None;
         }
         let references = self.part.features()[self.at].references();
-        let state = self.state()?;
-        let held = references.into_iter().find(|reference| reference.name() == name);
-        Ok(held
-            .filter(|reference| reference.resolve(state, Need::Many) != Err(ReferenceError::Lost))
-            .cloned())
+        references.into_iter().find(|held| held.name() == name).cloned()
     }
 
     /// The state.

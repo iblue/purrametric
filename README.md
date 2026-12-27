@@ -22,7 +22,8 @@ The goal is a kernel that can stand beside the commercial ones.
 
 - **Sketch** in 2D and 3D with geometric constraints, dimensions, splines and text.
 - **Model solids:** extrude, revolve, sweep, loft, fillet, chamfer, hole, rib, shell, draft, Boolean, patterns and mirror.
-- **Model surfaces:** trim, extend, knit, offset and thicken, and fill a boundary with a smooth NURBS surface.
+- **Model surfaces:** trim, trim with each other, extend, knit, offset and thicken, make solids of what they enclose, and fill a boundary with a smooth NURBS surface.
+- **Shape surfaces at their control points:** drag the net of any face, soften it or lower its degree, align it with another sheet up to G3, and judge it with zebra stripes, contours and the deviation.
 - **Sculpt free-form shapes** with SubD modeling, as part of the same history.
 - **Edit directly:** move or delete faces, also on imported bodies.
 - **Assemble** parts with mates, patterns, exploded views and interference detection.

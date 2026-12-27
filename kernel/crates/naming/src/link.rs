@@ -348,7 +348,8 @@ impl Similarity {
 pub enum Evidence {
     /// Stored numbers: a piece in a sketch, an instance of a pattern, an index in a file.
     Stored(Vec<u32>),
-    /// A region: the bounding entities with the side the region lies on.
+    /// A region: the bounding entities with the side the region lies on; a piece of a sheet that others cut: the faces
+    /// that cut it, with the side of them it lies on.
     Bounded(Vec<Bound>),
     /// The neighbourhood without what the group has in common, the smallest names.
     Around(Vec<Name>),
@@ -432,22 +433,24 @@ impl EvidenceKind {
     }
 }
 
-/// A bounding entity of a region with the side the region lies on. Ordered by entity, then side.
+/// A bounding entity of a region, or a face that bounds a piece of a sheet, with the side the region or the piece lies
+/// on. Ordered by entity, then side.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Bound {
-    /// The entity of the sketch.
+    /// The entity of the sketch, or the face.
     pub entity: Name,
-    /// The side of the entity the region lies on.
+    /// The side of it the region or the piece lies on.
     pub side: RegionSide,
 }
 
-/// The side of an entity, seen in its direction; for circles counterclockwise, so the inside lies to the left.
+/// The side of an entity, seen in its direction; for circles counterclockwise, so the inside lies to the left. Of a
+/// face, left is in front of it, where its normal points, and right behind it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum RegionSide {
-    /// The region lies to the left of the entity.
+    /// To the left of the entity; in front of the face.
     Left = 1,
-    /// The region lies to the right of the entity.
+    /// To the right of the entity; behind the face.
     Right = 2,
 }
 

@@ -40,6 +40,7 @@ import type { MotionAxes } from "./MotionAxes";
 import type { NameId } from "./NameId";
 import type { NetSpace } from "./NetSpace";
 import type { Overflow } from "./Overflow";
+import type { PiecePick } from "./PiecePick";
 import type { PlaneChoice } from "./PlaneChoice";
 import type { PlaneDefinition } from "./PlaneDefinition";
 import type { PointChoice } from "./PointChoice";
@@ -53,6 +54,7 @@ import type { Seed } from "./Seed";
 import type { SketchMotion } from "./SketchMotion";
 import type { SketchResult } from "./SketchResult";
 import type { SubdFaces } from "./SubdFaces";
+import type { SurfaceLine } from "./SurfaceLine";
 import type { SurfaceOrigin } from "./SurfaceOrigin";
 import type { ThickenSide } from "./ThickenSide";
 import type { ThinWallSpec } from "./ThinWallSpec";
@@ -720,7 +722,43 @@ faces: Array<NameId>,
 /**
  * The radius of the zone, in mm; above 0.
  */
-radius: number, } | { "type": "draft", 
+radius: number, } | { "type": "mutualTrim", 
+/**
+ * The sheets; at least one, and two or more without a solid.
+ */
+sheets: Array<NameId>, 
+/**
+ * The solid that cuts the sheets.
+ */
+solid: NameId | null, 
+/**
+ * The picked pieces, by the names the preview gives them ([`TrimPieceView`]).
+ */
+picks: Array<NameId>, 
+/**
+ * What picking a piece means.
+ */
+meaning: PiecePick, 
+/**
+ * Whether the pieces that stay are joined where they meet; else every sheet stays one of its own.
+ */
+join: boolean, } | { "type": "enclose", 
+/**
+ * The sheets; at least one.
+ */
+sheets: Array<NameId>, 
+/**
+ * The solids whose faces take part.
+ */
+solids: Array<NameId>, 
+/**
+ * The picked regions, by the names the preview gives them ([`TrimPieceView`]).
+ */
+picks: Array<NameId>, 
+/**
+ * What picking a region means.
+ */
+meaning: PiecePick, } | { "type": "draft", 
 /**
  * The neutral plane: a base plane, a planar face or a construction plane. The pull is its normal, against it
  * for a face (away from the material of the face).
@@ -743,9 +781,14 @@ flip: boolean,
  */
 propagate: boolean, } | { "type": "splitLine", 
 /**
- * The Surface Sketch. None while a draft awaits it.
+ * The Surface Sketch. None while a draft awaits it, and where the feature splits along `line`.
  */
-sketch: NameId | null, } | { "type": "subd", 
+sketch: NameId | null, 
+/**
+ * The line of the Surface of a Face to split along, instead of a sketch; absent in files written before a Split
+ * Line could take one.
+ */
+line: SurfaceLine | null, } | { "type": "subd", 
 /**
  * Whether a face of the result may reach across the edges of the cage.
  */

@@ -42,6 +42,7 @@ mod draft;
 mod drivers;
 mod edge_piece;
 mod edit_curve;
+mod enclose;
 mod error;
 mod extend_surface;
 mod extrude;
@@ -62,11 +63,13 @@ mod loft_feature;
 mod meownurbs;
 mod mirror;
 mod move_face;
+mod mutual_trim;
 mod namer;
 mod offset_surface;
 mod parameter;
 mod part;
 mod pattern;
+mod piece_picks;
 mod pipe_cut;
 mod planar_surface;
 mod plane_choice;
@@ -109,6 +112,7 @@ pub use draft::DraftFeature;
 pub use drivers::{DriverRefusal, VariableRefusal};
 pub use edge_piece::EdgePiece;
 pub use edit_curve::{ControlMove, EditCurveFeature, EditCurveReport, MoveFrame, MoveTarget};
+pub use enclose::EncloseFeature;
 pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning, HoleMeasure,
     OperationError, OperationFailure, OperationKind, ParameterError,
@@ -139,6 +143,7 @@ pub use loft_feature::{
 pub use meownurbs::{MeowBoundary, MeowNurbsFeature};
 pub use mirror::MirrorFeature;
 pub use move_face::{FaceMotion, MotionSpace, MoveFaceFeature};
+pub use mutual_trim::MutualTrimFeature;
 pub use namer::Namer;
 pub use offset_surface::OffsetSurfaceFeature;
 pub use parameter::{Coordinate, FeatureParameter, OfTwo, ParameterGeometry, ParameterLocation};
@@ -147,6 +152,7 @@ pub use pattern::{
     AngularSpacing, CircularDirection, CircularSecond, InstanceMarker, LinearDirection, MAX_INSTANCES,
     ModifiedInstance, PatternFeature, PatternLayout, Reach, SEED, UpTo, UpToGiven, Variation, Vary,
 };
+pub use piece_picks::{PiecePick, TrimPiece};
 pub use pipe_cut::PipeCutFeature;
 pub use planar_surface::PlanarSurfaceFeature;
 pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PlanePlace, PointChoice};
@@ -162,7 +168,7 @@ pub use revolve::{RevolveExtent, RevolveFeature};
 pub use rib::RibFeature;
 pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
 pub use sketch_feature::{SketchFeature, SketchPlacement, resolve_faces};
-pub use split_line::SplitLineFeature;
+pub use split_line::{SplitAlong, SplitLineFeature, SurfaceLine};
 pub use state::{PlacedCurve, PlacedSketch, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
 pub use subd::{SubdFailure, SubdFeature, SubdMatch};
 pub use subd_geometry::{SUBD_CURVE_KINDS, SurfaceTargets};
@@ -205,6 +211,8 @@ mod draft_tests;
 #[cfg(test)]
 mod edge_piece_tests;
 #[cfg(test)]
+mod enclose_tests;
+#[cfg(test)]
 mod extend_tests;
 #[cfg(test)]
 mod extrude_curves_tests;
@@ -246,6 +254,8 @@ mod mirror_tests;
 mod move_face_sweep_tests;
 #[cfg(test)]
 mod move_face_tests;
+#[cfg(test)]
+mod mutual_trim_tests;
 #[cfg(test)]
 mod offset_surface_tests;
 #[cfg(test)]

@@ -351,7 +351,8 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
 /// lanes and with the segments `openings` that close their loops ([`openings`]); empty
 /// if the path is degenerate: through a vertex, touching or along a lane, or ending exactly on a lane in (u, v). The
 /// path begins on the left of the reference lane, the side of the face: at the start, the reference lane counts only
-/// if the path leaves to its right, the partner on a slit only if it leaves to its left.
+/// if the path leaves to its right, the partner of an edge with the face on both sides (a slit, or the ring along which a
+/// torus is cut open) only if it leaves to its left.
 ///
 /// A path that leaves its lane at a small angle stays within the tolerance of it over a stretch far longer than the
 /// tolerance ([`first_order_reach`]), and the intersection reports the one meeting of that stretch anywhere in it, not
@@ -409,8 +410,10 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
             "the cross product of a path and a lane it is not tangent to, which is not zero",
         ) == Ordering::Greater;
         let at_start = at_path_start(hit.t, tol);
-        let on_own_edge = !hit.shifted && source.lane_edge(hit.lane).id() == reference_edge;
         let own = usize::from(hit.lane != reference);
+        // The partner runs along the reference lane in any turn of the surface: where the face goes all the way around
+        // to the other side of the edge, a period away. Another turn of the reference lane itself is another place.
+        let on_own_edge = (own == 1 || !hit.shifted) && source.lane_edge(hit.lane).id() == reference_edge;
         if on_own_edge && at_start {
             met_at_start[own] = true;
             if hit.contact == Contact::Tangential {

@@ -1,0 +1,20 @@
+# Checked by hand: the walls of 25 · 10 and 30 · 10 keep one Face and four Edges each; the cut leaves nothing.
+description = "Two walls that cross, trimmed with each other with nothing dropped and not joined: they stay as they are."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 250.0
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 300.0

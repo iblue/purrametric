@@ -1,0 +1,25 @@
+# Checked by hand: the box of 12 · 10 · 6 divided at x = 1. Beside each other lie 7 · 10 · 6 with the area
+# 2 · (70 + 42 + 60) and 5 · 10 · 6 with 2 · (50 + 30 + 60); each has the wall between them as a Face of its own.
+description = "Six flat sheets around a box and a seventh across it: two solids that share a wall."
+
+[[bodies]]
+name = "Enclose 1 · Body() ‹Enclose 1: Twin, Bounded(Extrude 1 · Side(Sketch 1 / Line 1) Right, Extrude 3 · Side(Sketch 3 / Line 1) Left, Extrude 4 · Side(Sketch 4 / Line 1) Right, Extrude 5 · Side(Sketch 5 / Line 1) Right, Extrude 6 · Side(Sketch 6 / Line 1) Left, Extrude 7 · Side(Sketch 7 / Line 1) Left)›"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 420.0
+area = 344.0
+centroid = [-2.5, -15.0, 5.0]
+
+[[bodies]]
+name = "Enclose 1 · Body() ‹Enclose 1: Twin, Bounded(Extrude 2 · Side(Sketch 2 / Line 1) Left, Extrude 3 · Side(Sketch 3 / Line 1) Left, Extrude 4 · Side(Sketch 4 / Line 1) Right, Extrude 5 · Side(Sketch 5 / Line 1) Right, Extrude 6 · Side(Sketch 6 / Line 1) Left, Extrude 7 · Side(Sketch 7 / Line 1) Right)›"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 300.0
+area = 280.0
+centroid = [3.5, -15.0, 5.0]

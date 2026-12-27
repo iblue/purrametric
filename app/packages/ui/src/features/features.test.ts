@@ -1395,6 +1395,8 @@ describe('the registry of features', () => {
           'rebuildFace',
           'alignSurface',
           'trimSurface',
+          'mutualTrim',
+          'enclose',
           'knit',
           'thicken',
         ],

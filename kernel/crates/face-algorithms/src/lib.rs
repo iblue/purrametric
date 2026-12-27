@@ -26,6 +26,7 @@ mod chains;
 mod classify;
 mod convexity;
 mod crossings;
+mod cuts;
 mod enclosed_body;
 mod enclosed_face;
 mod face_face;
@@ -281,6 +282,43 @@ pub struct Stretch {
     pub t1: f64,
     /// Whether it runs along the boundary, within the tolerances there, else inside the face.
     pub is_along_boundary: bool,
+}
+
+/// A place where a Curve lying on the Surface of a Face is cut by the boundary of the Face, or where the range asked of
+/// it ends ([`FaceAlgorithmsFaceRef::cuts`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CutPlace {
+    /// The parameter of the Curve.
+    pub t: f64,
+    /// The end of the range the place is, 0 for the start and 1 for the end, if any.
+    pub end: Option<usize>,
+    /// The lane of the Face it lies on, with the parameter of the lane's Edge there, if any.
+    pub on: Option<(LanePos, f64)>,
+}
+
+/// What the two ends of the range of a Curve cut by a Face are ([`FaceAlgorithmsFaceRef::cuts`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeEnds {
+    /// Two places of the Curve.
+    Apart,
+    /// One place of the Curve, at which it is cut: the Curve and its curve in the parameter plane repeat over the range.
+    OnePlace,
+    /// One point and no place of the Curve, which is closed, has no start and repeats over the range with its curve in
+    /// the parameter plane: it runs on across it.
+    NoPlace,
+}
+
+/// A stretch of a Curve on a Face with the places it ends at ([`FaceAlgorithmsFaceRef::cuts`]).
+///
+/// Invariant: from.t < to.t. Established by [`FaceAlgorithmsFaceRef::cuts`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceCut {
+    /// Where it begins.
+    pub from: CutPlace,
+    /// Where it ends.
+    pub to: CutPlace,
+    /// The lane it runs along; empty for a stretch inside the Face.
+    pub along: Option<LanePos>,
 }
 
 impl Crossing {
@@ -749,6 +787,52 @@ pub trait FaceAlgorithmsFaceRef {
         t1: f64,
         tol: f64,
     ) -> Result<Vec<Stretch>, IntersectionError>;
+
+    /// The stretches of `curve` over `range` that lie on the face, whose surface it lies on, ascending, with the places
+    /// they end at: those inside it between the places where the curve meets the boundary
+    /// ([`FaceAlgorithmsFaceRef::crossings`]), decided by their middles, each ending where it meets the lane there; and
+    /// those along a lane, with that lane. Unlike [`FaceAlgorithmsFaceRef::stretches`] it says where on which edge a
+    /// stretch ends, for the caller that splits the edges there. A stretch that ends at a place where the curve meets
+    /// the boundary is none where it is no longer than `tol`: there the curve only passes the boundary. So the first
+    /// place on the boundary is the start of the range where no stretch lies before it, and the last one its end where
+    /// none lies after it.
+    ///
+    /// Where the curve and its curve in the parameter plane repeat over the range, its ends are one point, and a place
+    /// on the boundary at one end is the place at the other ([`RangeEnds::OnePlace`]). Where they are moreover no place
+    /// of the curve ([`RangeEnds::NoPlace`]), it is not cut there: the stretch after the last place on the boundary
+    /// runs on across the end of the range to the first one, which it reaches a period later. Without a place on the
+    /// boundary the stretch is the whole range, as otherwise.
+    ///
+    /// # Parameters
+    /// - `curve`: the curve in space.
+    /// - `pcurve`: the same curve in the parameter plane of the face, in the same parameter.
+    /// - `range`: the start and the end of the range asked for.
+    /// - `ends`: what the ends of the range are.
+    /// - `tol`: the tolerance of the curve.
+    ///
+    /// # Returns
+    /// The stretches, the end of one the start of the next where the curve goes on across a lane.
+    ///
+    /// # Preconditions
+    /// Those of [`FaceAlgorithmsFaceRef::crossings`]; unless `ends` is [`RangeEnds::Apart`], both curves repeat over the
+    /// range ([`pm_geometry::Curve::repeats_over`]).
+    ///
+    /// # Errors
+    /// Those of [`FaceAlgorithmsFaceRef::crossings`], and [`IntersectionError::NotConverged`] where the length of a
+    /// stretch cannot be measured.
+    ///
+    /// # Cost
+    /// That of [`FaceAlgorithmsFaceRef::crossings`]; a length of the curve (in closed form on a line or a circle) per
+    /// stretch that ends at a place on the boundary and per hit on the first and the last place, from the end of the
+    /// range; a classification per stretch between the places.
+    fn cuts(
+        self,
+        curve: &Curve,
+        pcurve: &PCurve,
+        range: (f64, f64),
+        ends: RangeEnds,
+        tol: f64,
+    ) -> Result<Vec<FaceCut>, IntersectionError>;
 
     /// True if `curve` over [t0, t1], whose curve on the surface of the face is `pcurve`, has a point on the face:
     /// its middle on the face or on its boundary, or a place where it meets the boundary
@@ -1756,6 +1840,17 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
         tol: f64,
     ) -> Result<Vec<Stretch>, IntersectionError> {
         crossings::stretches(self, curve, pcurve, t0, t1, tol)
+    }
+
+    fn cuts(
+        self,
+        curve: &Curve,
+        pcurve: &PCurve,
+        range: (f64, f64),
+        ends: RangeEnds,
+        tol: f64,
+    ) -> Result<Vec<FaceCut>, IntersectionError> {
+        cuts::cuts(self, curve, pcurve, range, ends, tol)
     }
 
     fn meets(self, curve: &Curve, pcurve: &PCurve, t0: f64, t1: f64, tol: f64) -> Result<bool, IntersectionError> {

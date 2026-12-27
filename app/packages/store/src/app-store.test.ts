@@ -287,6 +287,7 @@ class FakeKernel {
             parameters: [PARAMETER],
             connectors: null,
             instances: [],
+            pieces: [],
             seedParameters: [],
             fillet: null,
             curve: null,

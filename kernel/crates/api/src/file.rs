@@ -2889,6 +2889,10 @@ impl ReadObjects for &NameReader<'_> {
         NameReader::reference(self, form)
     }
 
+    fn piece(&mut self, form: &ReferenceFile) -> Result<Reference, Refusal> {
+        NameReader::reference(self, form)
+    }
+
     fn name(&mut self, form: &NameIndex) -> Result<Name, Refusal> {
         self.at(*form)
     }

@@ -230,7 +230,6 @@ impl Side {
             let at = a.component(across);
             if let Some(curve) = surface.parameter_line(axis, at) {
                 let (from, to) = (a.component(along), b.component(along));
-                let origin = Vec2::ZERO.with_component(across, at);
                 return Side {
                     curve,
                     t0: smaller_exact(
@@ -244,7 +243,7 @@ impl Side {
                     } else {
                         Direction::Against
                     },
-                    pcurve: PCurve::Line2(Line2::new(origin, Vec2::ZERO.with_component(along, 1.0))),
+                    pcurve: PCurve::Line2(axis.line_at(at)),
                 };
             }
         }

@@ -20,8 +20,8 @@ use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
     BandError, BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MAX_KNIT_TOLERANCE,
-    MeowError, OffsetFacesError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError,
-    SweepError, ThickenError,
+    MeowError, OffsetFacesError, ParameterCutError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError,
+    SkinError, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -302,9 +302,10 @@ pub enum ParameterError {
         /// The radius at the end, r + h·tan α.
         radius: f64,
     },
-    /// Construction point on a curve: the share of its length is below 0, above 1 or not a number.
+    /// Construction point on a curve, Split Line along a line of the Surface: the share of the length of the curve or of
+    /// the range of the Face is below 0, above 1 or not a number.
     ShareOutOfRange {
-        /// The share, 0 at the start of the curve and 1 at its end.
+        /// The share, 0 at the start and 1 at the end.
         share: f64,
     },
     /// meowNURBS: the strength of the guides is below 0, above 1 or not a number.
@@ -373,6 +374,12 @@ pub enum ParameterError {
         /// The sketch.
         sketch: Name,
     },
+    /// Split Line along a line of the Surface: no stretch of the line lies inside the Face, as where it runs along Edges
+    /// of the Face or beyond it.
+    LineCutsNothing {
+        /// The Face.
+        face: Name,
+    },
     /// Extrude with `Add`, `Remove` or `Intersect`: no reference in the scope.
     EmptyScope,
     /// Lip, Pipe Cut: no edge of a chain is chosen, or no Edge is chosen or lies on a chosen Face.
@@ -398,7 +405,8 @@ pub enum ParameterError {
     },
     /// Move Face, Draft: nothing of the solid is left where its faces moved, the result of the local operation is
     /// empty (the boolean of the pieces of a decomposed solid leaves nothing). Pipe Cut: nothing of any Body is left
-    /// outside the zone; the first Body.
+    /// outside the zone; the first Body. Mutual trim, enclose: no piece stays; the first
+    /// sheet.
     NothingLeft {
         /// The solid.
         body: Name,
@@ -428,13 +436,23 @@ pub enum ParameterError {
         /// The face.
         face: Name,
     },
-    /// Trim surface, knit: a resolved body to trim or to knit is a solid, and only sheets are trimmed and knit.
+    /// Trim surface, mutual trim, knit: a resolved body to trim or to knit is a solid, and only sheets are trimmed and
+    /// knit.
     NotSheet {
         /// The body.
         body: Name,
     },
     /// Trim surface: no tool cuts these sheets, which would stay whole or go as a whole. The sheets, sorted.
     NothingTrimmed(Vec<Name>),
+    /// Mutual trim: no cut runs through one of the sheets from boundary to boundary or closes in it, so that each is
+    /// one piece. The sheets, sorted.
+    NothingDivided(Vec<Name>),
+    /// Mutual trim: more than two of the pieces that stay meet along a cut, which no sheet does. The faces that meet
+    /// there, sorted.
+    PiecesCrowded(Vec<Name>),
+    /// Enclose: the sheets, with the faces of the solids, enclose no region: they leave gaps, or lie apart. The sheets,
+    /// sorted.
+    NothingEnclosed(Vec<Name>),
     /// Extrude with `Add`, or a pattern or a mirror whose copies of bodies are added: a tool touches no body of the
     /// scope, or only in an edge or a point, and would stay a body of its own. The regions of the profiles, or the
     /// copies, whose tools stay separate, sorted.
@@ -452,7 +470,7 @@ pub enum ParameterError {
     /// with `Intersect`: the bodies share no volume, all would be removed; the bodies.
     NoOverlap(Vec<Name>),
     /// Boolean: a union or an intersection with fewer than two bodies, a subtraction without a target or a tool.
-    /// Mirror, pattern, transform: no body.
+    /// Mirror, pattern, transform, enclose: no body. Mutual trim: no sheet, or a single one and no solid.
     TooFewBodies {
         /// The bodies the short list resolved to.
         count: usize,
@@ -998,6 +1016,12 @@ pub enum OperationKind {
     Projection,
     /// Removing what lies within a radius of Edges from the Faces of their Bodies.
     PipeCut,
+    /// Cutting a Face along a line of its Surface.
+    ParameterCut,
+    /// Dividing sheets by each other and by solids, and joining the pieces that stay.
+    MutualTrim,
+    /// Finding the regions sheets enclose, and making solids of them.
+    Enclose,
 }
 
 /// The error of an operation, as the operation reports it.
@@ -1046,6 +1070,8 @@ pub enum OperationError {
     /// Removing what lies within a radius of Edges; boxed, as the error of knitting, whose failures of the arrangement
     /// it shares.
     PipeCut(Box<PipeCutError>),
+    /// Cutting a Face along a line of its Surface; boxed for the reason of the boolean.
+    ParameterCut(Box<ParameterCutError>),
 }
 
 /// The result of a feature does not keep the minimum size.

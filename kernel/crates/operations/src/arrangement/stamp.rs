@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::Contact;
 use pm_geometry::{Curve, CurveEval, PCurve, representative_in};
-use pm_numerics::compare_exact;
-use pm_topology::{EdgeId, FaceId, VertexId, World};
+use pm_numerics::{DisjointSets, compare_exact};
+use pm_topology::{Direction, EdgeId, FaceId, LaneRef, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
 use crate::OperationsWorld;
@@ -85,6 +85,122 @@ pub(crate) struct Stamped {
 }
 
 impl Stamped {
+    /// What stamping nothing leaves: the faces `faces`, each as it was.
+    ///
+    /// # Cost
+    /// O(faces · log).
+    pub(crate) fn untouched(faces: Vec<FaceId>) -> Stamped {
+        Stamped {
+            pairs: Vec::new(),
+            root: faces.into_iter().map(|face| (face, face)).collect(),
+            group_vertex: Vec::new(),
+            lonely: BTreeMap::new(),
+        }
+    }
+
+    /// Per edge that a participant was cut or met another one along, what it lies on there: its counterpart of every
+    /// pair, and what a lonely edge lies on.
+    ///
+    /// # Cost
+    /// O(pairs + lonely edges) · log.
+    pub(crate) fn seams(&self) -> BTreeMap<EdgeId, Vec<Against>> {
+        let mut seams: BTreeMap<EdgeId, Vec<Against>> = BTreeMap::new();
+        for p in &self.pairs {
+            seams.entry(p.edges[0]).or_default().push(Against::Edge(p.edges[1]));
+            seams.entry(p.edges[1]).or_default().push(Against::Edge(p.edges[0]));
+        }
+        for (&edge, against) in &self.lonely {
+            seams.entry(edge).or_default().push(against.clone());
+        }
+        seams
+    }
+
+    /// The curves along which `faces` have edges, each as the lanes of all its edges with whether they run along it: an
+    /// edge of its own, or the edges the pairs of counterparts join. The direction of a curve is that of its first
+    /// edge.
+    ///
+    /// # Preconditions
+    /// Every lane at an edge of `faces` is of one of them; nothing changed the edges of the pairs since the stamping
+    /// but the removal of faces.
+    ///
+    /// # Cost
+    /// O(lanes + pairs) · log.
+    pub(crate) fn curves<'w>(&self, world: &'w World, faces: &[FaceId]) -> Vec<Vec<(LaneRef<'w>, bool)>> {
+        let lanes = faces.iter().flat_map(|&face| world.face(face).lanes());
+        let mut edges: Vec<EdgeId> = lanes.map(|lane| lane.edge().id()).collect();
+        edges.sort_unstable();
+        edges.dedup();
+        let mut curves = DisjointSets::new(edges.len());
+        for pair in &self.pairs {
+            if let [Ok(a), Ok(b)] = pair.edges.map(|edge| edges.binary_search(&edge)) {
+                curves.union_oriented(a, b, !pair.opposite);
+            }
+        }
+        let groups = curves.groups();
+        groups
+            .into_iter()
+            .map(|group| {
+                let mut lanes = Vec::with_capacity(group.len());
+                for member in group {
+                    let (_, against) = curves.find_oriented(member);
+                    let of_edge = world.edge(edges[member]).lanes();
+                    lanes.extend(of_edge.map(|lane| (lane, (lane.direction() == Direction::Along) != against)));
+                }
+                lanes
+            })
+            .collect()
+    }
+
+    /// What stamping left as it holds for copies of some of the faces: the pairs of which both edges have a copy in
+    /// `edges`, and the vertices of the groups that have one in `vertices`, `root` giving every copied face the face
+    /// before imprinting. Lonely edges have none: they are cut edges on a body that is not joined.
+    ///
+    /// # Cost
+    /// O(pairs + groups) · log.
+    pub(crate) fn copied(
+        &self,
+        edges: &BTreeMap<EdgeId, EdgeId>,
+        vertices: &BTreeMap<VertexId, VertexId>,
+        root: BTreeMap<FaceId, FaceId>,
+    ) -> Stamped {
+        let pairs = self.pairs.iter().filter_map(|pair| {
+            let [Some(&a), Some(&b)] = pair.edges.map(|edge| edges.get(&edge)) else {
+                return None;
+            };
+            Some(EdgePair {
+                edges: [a, b],
+                ..pair.clone()
+            })
+        });
+        let of_groups = |groups: &BTreeMap<usize, VertexId>| {
+            let copies = groups
+                .iter()
+                .filter_map(|(&group, vertex)| Some((group, *vertices.get(vertex)?)));
+            copies.collect()
+        };
+        Stamped {
+            pairs: pairs.collect(),
+            root,
+            group_vertex: self.group_vertex.iter().map(of_groups).collect(),
+            lonely: BTreeMap::new(),
+        }
+    }
+
+    /// The faces after imprinting whose face before is one of the participant `participant`, ascending.
+    ///
+    /// # Preconditions
+    /// `participants` are those that were stamped.
+    ///
+    /// # Cost
+    /// O(faces of all participants · log).
+    pub(crate) fn faces_of(&self, participants: &Participants, participant: ParticipantId) -> Vec<FaceId> {
+        self.root
+            .iter()
+            .filter(|&(_, root)| participants.of_face(*root) == Some(participant))
+            .map(|(&f, _)| f)
+            .collect()
+    }
+
     /// The edges that still exist at the cut edges and their counterparts, and at the vertices of the groups: what
     /// stamping created or changed.
     ///
@@ -412,6 +528,29 @@ impl Stamping {
             Ok(stamped)
         })
     }
+}
+
+/// The pieces `faces` fall into along the edges for which `is_seam` holds: faces that hang together across other edges
+/// are one piece. The pieces are in the order of their first face.
+///
+/// # Preconditions
+/// `faces` are ascending.
+///
+/// # Cost
+/// O(lanes of the faces · log).
+pub(crate) fn pieces_between(world: &World, faces: &[FaceId], is_seam: impl Fn(EdgeId) -> bool) -> Vec<Vec<FaceId>> {
+    let mut sets = DisjointSets::new(faces.len());
+    for (i, &f) in faces.iter().enumerate() {
+        for lane in world.face(f).lanes() {
+            if !is_seam(lane.edge().id())
+                && let Some(partner) = lane.partner()
+                && let Ok(j) = faces.binary_search(&partner.face().id())
+            {
+                sets.union(i, j);
+            }
+        }
+    }
+    sets.groups_of(faces)
 }
 
 /// Whether the participant of the index `side` takes part in the group `g`: one of the events of the group lies on

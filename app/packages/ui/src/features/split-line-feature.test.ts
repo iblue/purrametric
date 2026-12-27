@@ -1,9 +1,12 @@
 // Tests of the split line page: how a new one starts, when it is complete, what its field takes from the tree and the
 // 3D view, and its names.
+import { composeView } from '@purrametric/protocol';
+import { change, mesh } from '@purrametric/protocol/testing';
+import type { AppState } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { FEATURES, SPEC_NAMES } from './registry';
-import { complete, hasSurfaceSketch, newSplitLine, pickedSurfaceSketch } from './split-line-feature';
+import { complete, hasFace, hasSurfaceSketch, newSplitLine, pickedSurfaceSketch } from './split-line-feature';
 import {
   FACE,
   featureRow,
@@ -17,15 +20,34 @@ import {
 } from './testing';
 import { newTransformSketch } from './transform-sketch-feature';
 
+/** A split line along the Surface Sketch, and one awaiting its sketch. */
+const ALONG = { type: 'splitLine', sketch: SURFACE_SKETCH, line: null } as const;
+const AWAITING = { ...ALONG, sketch: null } as const;
+/** A split line along a line in the middle of the face of the part, and one awaiting its face. */
+const ACROSS = { type: 'splitLine', sketch: null, line: { face: FACE, held: 'u', share: 0.5 } } as const;
+const ACROSS_AWAITING = { ...ACROSS, line: { ...ACROSS.line, face: null } } as const;
+
+/** The name of the body of the face. */
+const BODY = 70;
+
+/** The state of `stateWithSketches` whose model has the face of the part. */
+function stateWithFace(selection: readonly number[], surface = true): AppState {
+  const state = stateWithSketches(selection, surface);
+  return {
+    ...state,
+    views: { ...state.views, Main: composeView(state.views.Main, change({ faces: [mesh(FACE, BODY)] })) },
+  };
+}
+
 describe('the split line feature', () => {
   it('starts along the selected Surface Sketch, else awaits its sketch', () => {
-    expect(newSplitLine(stateWithSketches([SURFACE_SKETCH]))).toEqual({ type: 'splitLine', sketch: SURFACE_SKETCH });
-    expect(newSplitLine(stateWithSketches([PLANAR_SKETCH]))).toEqual({ type: 'splitLine', sketch: null });
-    expect(newSplitLine(stateWithSketches([]))).toEqual({ type: 'splitLine', sketch: null });
+    expect(newSplitLine(stateWithSketches([SURFACE_SKETCH]))).toEqual(ALONG);
+    expect(newSplitLine(stateWithSketches([PLANAR_SKETCH]))).toEqual(AWAITING);
+    expect(newSplitLine(stateWithSketches([]))).toEqual(AWAITING);
   });
 
   it('is complete and previewable with its sketch, and shows what it splits in full', () => {
-    const along = { type: 'splitLine' as const, sketch: SURFACE_SKETCH };
+    const along = ALONG;
     expect(complete(along)).toBe(true);
     expect(complete({ ...along, sketch: null })).toBe(false);
     expect(FEATURES.splitLine.previewable({ ...along, sketch: null })).toBe(false);
@@ -46,15 +68,15 @@ describe('the split line feature', () => {
 
   it('replaces its sketch with the one picked, and clears it when the same one is picked again', () => {
     const state = stateWithSketches([]);
-    const awaiting = { type: 'splitLine' as const, sketch: null };
+    const awaiting = AWAITING;
     const [field] = FEATURES.splitLine.fields(awaiting);
     const picked = field?.pick(awaiting, { kind: 'region', name: SURFACE_REGION }, state);
-    expect(picked).toEqual({ type: 'splitLine', sketch: SURFACE_SKETCH });
+    expect(picked).toEqual(ALONG);
     expect(picked && field?.pick(picked, { kind: 'feature', name: SURFACE_SKETCH }, state)).toEqual(awaiting);
     expect(field?.pick(awaiting, { kind: 'sketchCurve', name: PLANAR_CURVE }, state)).toBeNull();
-    expect(SPEC_NAMES.names({ type: 'splitLine', sketch: SURFACE_SKETCH })).toEqual([SURFACE_SKETCH]);
-    expect(SPEC_NAMES.renamed({ type: 'splitLine', sketch: SURFACE_SKETCH }, (name) => name + 100)).toEqual({
-      type: 'splitLine',
+    expect(SPEC_NAMES.names(ALONG)).toEqual([SURFACE_SKETCH]);
+    expect(SPEC_NAMES.renamed(ALONG, (name) => name + 100)).toEqual({
+      ...ALONG,
       sketch: SURFACE_SKETCH + 100,
     });
   });
@@ -82,5 +104,31 @@ describe('the split line feature', () => {
   it('is offered where the part has a sketch on Faces', () => {
     expect(hasSurfaceSketch(stateWithSketches([]))).toBe(true);
     expect(hasSurfaceSketch(stateWithSketches([], false))).toBe(false);
+  });
+
+  it('starts across the selected face, and across one to pick where the part has no sketch on Faces', () => {
+    expect(newSplitLine(stateWithFace([FACE]))).toEqual(ACROSS);
+    expect(newSplitLine(stateWithFace([], false))).toEqual(ACROSS_AWAITING);
+    expect(newSplitLine(stateWithFace([]))).toEqual(AWAITING);
+    expect(hasFace(stateWithFace([], false))).toBe(true);
+    expect(hasFace(stateWithSketches([], false))).toBe(false);
+  });
+
+  it('is complete along a line with its face, and has the place of the line as its number', () => {
+    expect(complete(ACROSS)).toBe(true);
+    expect(complete(ACROSS_AWAITING)).toBe(false);
+    expect(FEATURES.splitLine.numbers(ACROSS)).toEqual([{ type: 'share' }]);
+    expect(FEATURES.splitLine.numbers(ALONG)).toEqual([]);
+  });
+
+  it('takes one face for its line, and keeps the direction and the place with it', () => {
+    const state = stateWithSketches([]);
+    const placed = { ...ACROSS_AWAITING, line: { face: null, held: 'v', share: 0.2 } } as const;
+    const [field] = FEATURES.splitLine.fields(placed);
+    const picked = field?.pick(placed, { kind: 'face', name: FACE }, state);
+    expect(picked).toEqual({ ...placed, line: { face: FACE, held: 'v', share: 0.2 } });
+    expect(field?.pick(placed, { kind: 'edge', name: 5 }, state)).toBeNull();
+    expect(SPEC_NAMES.names(ACROSS)).toEqual([FACE]);
+    expect(SPEC_NAMES.renamed(ACROSS, (name) => name + 100)).toMatchObject({ line: { face: FACE + 100 } });
   });
 });

@@ -2,9 +2,10 @@
 //! with the new Edges named after their entities; the curves that split nothing, the sketches it refuses, and Faces
 //! changed between the sketch and the feature.
 
+use pm_expression::{Expression, Number, NumberKind, Variable, VariableTable};
 use pm_geometric_algorithms::Turns;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval};
+use pm_geometry::{Curve, CurveEval, ParameterAxis};
 use pm_naming::{EntityKind, Name, NameBody, Reference, Token};
 use pm_numerics::{Vec2, Vec3};
 use pm_sketch::{DerivationKind, Derived, SketchEdit, SurfacePlace};
@@ -12,12 +13,13 @@ use pm_topology::BodyKind;
 
 use crate::prelude::*;
 use crate::surface_sketch_tests::{
-    CARRIED, RADIUS, cylinder, line_edits, line_edits_after, middle_of, sketch_on_cylinder, slot, surface_sketch,
+    CARRIED, HEIGHT, RADIUS, cylinder, line_edits, line_edits_after, middle_of, sketch_on_cylinder, slot,
+    surface_sketch,
 };
 use crate::tests::{circle, created, face_reference, sketch_on};
 use crate::{
-    BasePlane, Feature, FeatureError, ParameterError, Part, PlaneChoice, ReferenceError, SplitLineFeature,
-    SurfacePlacement, resolve_faces,
+    BasePlane, Feature, FeatureError, FeatureParameter, ParameterError, Part, PlaneChoice, ReferenceError, SplitAlong,
+    SplitLineFeature, SurfaceLine, SurfacePlacement, resolve_faces,
 };
 
 /// The height of a ring around the mantle of [`cylinder`] above the origin of a sketch in the middle of the mantle.
@@ -27,7 +29,10 @@ const RING: f64 = 0.5;
 pub(crate) fn split_line(part: &mut Part, sketch: usize) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(Token::SplitLine);
     let reference = Reference::restore(EntityKind::Sketch, part.features()[sketch].name().clone());
-    let at = part.insert(Feature::SplitLine(SplitLineFeature::new(name, reference)));
+    let at = part.insert(Feature::SplitLine(SplitLineFeature::new(
+        name,
+        SplitAlong::Sketch(reference),
+    )));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
 
@@ -420,4 +425,101 @@ fn a_curve_converted_from_another_surface_sketch_splits_the_faces_exactly_along_
             off(p, &circle_image)
         );
     }
+}
+
+/// Inserts a Split Line along the line of the Surface of `face` at `share` of `held` at the marker and regenerates it:
+/// its index, or the error.
+fn split_across(part: &mut Part, face: Reference, held: ParameterAxis, share: f64) -> Result<usize, FeatureError> {
+    let name = part.new_feature_name(Token::SplitLine);
+    let along = SplitAlong::SurfaceLine(SurfaceLine { face, held, share });
+    let at = part.insert(Feature::SplitLine(SplitLineFeature::new(name, along)));
+    part.regenerate(at).map(|()| at).map_err(|f| f.error)
+}
+
+#[test]
+fn a_line_of_the_surface_splits_its_face_and_the_edge_is_named_after_it() {
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let before = faces_of_solid(&part, at);
+    let split = split_across(&mut part, mantle.clone(), ParameterAxis::V, 0.25).expect("a ring");
+    assert_eq!(faces_of_solid(&part, split), before + 1);
+    assert_eq!(split_edges(&part, split), vec![vec![mantle.name().clone()]]);
+    // Nothing is consumed: the Face stays in the Body, in two pieces a later feature refers to.
+    assert_eq!(part.features()[split].consumes(), Vec::new());
+    let world = part.state_after(split).expect("computed").world();
+    let names: Vec<&Name> = world
+        .faces()
+        .iter()
+        .map(|(_, face)| face.name())
+        .filter(|name| name.stem() == mantle.name().stem())
+        .collect();
+    assert!(names.len() == 2 && names[0] != names[1], "{names:?}");
+}
+
+#[test]
+fn the_place_of_a_line_is_a_share_that_a_variable_can_drive() {
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let split = split_across(&mut part, mantle, ParameterAxis::V, 0.25).expect("a ring");
+    assert_eq!(
+        part.features()[split].parameters(),
+        [(FeatureParameter::Share, NumberKind::Percent, Number::Real(0.25))]
+    );
+    // The rings before and after lie as far from the two ends of the cylinder.
+    let height = |part: &Part| {
+        let split_name = part.features()[split].name();
+        let edges = part.state_after(split).expect("computed").world().edges();
+        let mut rings = edges
+            .iter()
+            .filter(|(_, e)| e.name().and_then(|n| n.owning_feature()).as_ref() == Some(split_name));
+        let (_, ring) = rings.next().expect("the ring");
+        ring.curve().eval(ring.t0()).z
+    };
+    let before = height(&part);
+    let table = VariableTable::new(vec![Variable {
+        name: "place".into(),
+        expression: "3 / 4 * 100".into(),
+    }]);
+    part.set_variables(table, &[]).expect("a valid table");
+    let mut driven = part.features()[split].with_number(FeatureParameter::Share, Number::Real(0.75));
+    driven.set_drivers(vec![(
+        FeatureParameter::Share,
+        Expression::parse("place").expect("an expression"),
+    )]);
+    part.replace(split, driven);
+    part.regenerate(0).expect("the ring moves");
+    let after = height(&part);
+    assert!(
+        ((before - after).abs() - HEIGHT / 2.0).abs() < 1e-9,
+        "from {before} to {after}"
+    );
+}
+
+#[test]
+fn a_line_that_cuts_nothing_and_a_share_beyond_the_face_are_refused() {
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let error = split_across(&mut part, mantle.clone(), ParameterAxis::V, 1.0).expect_err("the rim");
+    let face = mantle.name().clone();
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::LineCutsNothing { face: named }) if *named == face),
+        "{error:?}"
+    );
+    part.remove(part.features().len() - 1);
+    let error = split_across(&mut part, mantle, ParameterAxis::V, 1.5).expect_err("beyond the rim");
+    assert!(
+        matches!(
+            error,
+            FeatureError::Parameter(ParameterError::ShareOutOfRange { share: 1.5 })
+        ),
+        "{error:?}"
+    );
+    part.remove(part.features().len() - 1);
+    // A sketch is no Face.
+    let sketch = Reference::restore(EntityKind::Sketch, part.features()[0].name().clone());
+    let error = split_across(&mut part, sketch, ParameterAxis::V, 0.5).expect_err("no Face");
+    assert!(
+        matches!(error, FeatureError::Reference(0, ReferenceError::WrongKind)),
+        "{error:?}"
+    );
 }
