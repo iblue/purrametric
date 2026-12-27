@@ -10829,3 +10829,236 @@ fn a_round_from_a_wall_to_a_smooth_edge_is_the_same_in_whatever_order_the_faces_
         assert_valid_with_volume(&mut world, body, expected);
     }
 }
+
+/// A block with a level deck over x from −5 to 0 and beside it a slope z = −x·([`SLOPE_TILT`] + [`SLOPE_RATE`]·y³) over
+/// x from 0 to 5, both over y from 0 to [`RIDGE_LENGTH`], 8 deep; and the ridge between them, a convex edge along y. At y = 0 the slope
+/// is tangent to the deck but for the tilt, and from there the two open like the third power of the distance, as a
+/// filled face does that goes on from a wall with its curvature. The surface of the deck is raised by `gap`: the ridge
+/// keeps its place, lies on the deck within its tolerance `tol`, and the intersection of the two surfaces passes beside
+/// it.
+pub(crate) fn block_with_a_slope_leaving_its_deck(world: &mut World, gap: f64, tol: f64) -> (BodyId, EdgeId) {
+    use pm_topology::Direction::{Against, Along};
+    let p = Vec3::new;
+    let height = |x: f64, y: f64| -x * (SLOPE_TILT + SLOPE_RATE * y * y * y);
+    let vertices = vec![
+        p(-5.0, 0.0, 0.0),
+        p(-5.0, RIDGE_LENGTH, 0.0),
+        p(0.0, 0.0, 0.0),
+        p(0.0, RIDGE_LENGTH, 0.0),
+        p(5.0, 0.0, height(5.0, 0.0)),
+        p(5.0, RIDGE_LENGTH, height(5.0, RIDGE_LENGTH)),
+        p(-5.0, 0.0, -8.0),
+        p(-5.0, RIDGE_LENGTH, -8.0),
+        p(5.0, 0.0, -8.0),
+        p(5.0, RIDGE_LENGTH, -8.0),
+    ];
+    let line = |start: usize, end: usize| {
+        let along = vertices[end] - vertices[start];
+        BoundaryEdge {
+            curve: Curve::Line(Line::new(vertices[start], along * (1.0 / along.length()))),
+            start,
+            end,
+        }
+    };
+    let cubic = || Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("one span"));
+    let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("one span"));
+    // The Bézier points of y³ over the length of the ridge: of the third power only the last lies off the deck.
+    let row = |x: f64| {
+        let flat = height(x, 0.0);
+        [
+            (0.0, flat),
+            (RIDGE_LENGTH / 3.0, flat),
+            (2.0 * RIDGE_LENGTH / 3.0, flat),
+            (RIDGE_LENGTH, height(x, RIDGE_LENGTH)),
+        ]
+        .map(|(y, z)| p(x, y, z))
+    };
+    let slope = NurbsSurface::new(linear, cubic(), [row(0.0), row(5.0)].concat(), Vec::new()).expect("regular");
+    let rim = NurbsCurve::new(cubic(), row(5.0).to_vec(), Vec::new()).expect("regular");
+    let mut edges: Vec<BoundaryEdge> = [
+        (2, 3),
+        (0, 1),
+        (0, 2),
+        (1, 3),
+        (2, 4),
+        (3, 5),
+        (4, 5),
+        (6, 0),
+        (7, 1),
+        (8, 4),
+        (9, 5),
+        (6, 7),
+        (8, 9),
+        (6, 8),
+        (7, 9),
+    ]
+    .into_iter()
+    .map(|(start, end)| line(start, end))
+    .collect();
+    edges[6].curve = Curve::Nurbs(Arc::new(rim));
+    let face = |surface: Surface, lanes: Vec<(usize, Direction)>| BoundaryFace {
+        surface,
+        facing: Facing::Outward,
+        loops: vec![lanes],
+        points: Vec::new(),
+    };
+    let plane = |origin: Vec3, normal: Vec3, x: Vec3| {
+        Surface::Plane(Plane::new(Frame::new(origin, normal, x).expect("not parallel")))
+    };
+    let faces = vec![
+        face(
+            plane(Vec3::ZERO, Vec3::Z, Vec3::X),
+            vec![(2, Along), (0, Along), (3, Against), (1, Against)],
+        ),
+        face(
+            Surface::Nurbs(Arc::new(slope)),
+            vec![(4, Along), (6, Along), (5, Against), (0, Against)],
+        ),
+        face(
+            plane(Vec3::ZERO, -Vec3::Y, Vec3::X),
+            vec![(13, Along), (9, Along), (4, Against), (2, Against), (7, Against)],
+        ),
+        face(
+            plane(p(0.0, RIDGE_LENGTH, 0.0), Vec3::Y, Vec3::X),
+            vec![(14, Against), (8, Along), (3, Along), (5, Along), (10, Against)],
+        ),
+        face(
+            plane(p(-5.0, 0.0, 0.0), -Vec3::X, Vec3::Y),
+            vec![(11, Against), (7, Along), (1, Along), (8, Against)],
+        ),
+        face(
+            plane(p(5.0, 0.0, 0.0), Vec3::X, Vec3::Y),
+            vec![(12, Along), (10, Along), (6, Against), (9, Against)],
+        ),
+        face(
+            plane(p(0.0, 0.0, -8.0), -Vec3::Z, Vec3::X),
+            vec![(11, Along), (14, Along), (12, Against), (13, Against)],
+        ),
+    ];
+    let spec = BoundarySpec {
+        vertices,
+        edges,
+        solids: vec![BoundarySolid { shells: vec![faces] }],
+        sheets: Vec::new(),
+    };
+    let named = |cell: ImportCell| {
+        let (kind, n) = match cell {
+            ImportCell::Body(i) => (Token::Body, i),
+            ImportCell::Face(i) => (Token::Face, i),
+            ImportCell::Edge(i) => (Token::Line, i),
+            ImportCell::Vertex(i) => (Token::Point, i),
+        };
+        Some(Name::numbered(None, kind, n as u32 + 1))
+    };
+    let body = world.import_bodies(&spec, named).expect("a closed block")[0];
+    let ridge = edge_between(world, body, Vec3::ZERO, p(0.0, RIDGE_LENGTH, 0.0));
+    let deck = world
+        .edge(ridge)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Plane(_)))
+        .expect("the deck")
+        .id();
+    world.face_mut(deck).set_surface(plane(Vec3::Z * gap, Vec3::Z, Vec3::X));
+    world.edge_mut(ridge).set_tol(tol);
+    name_all(world);
+    (body, ridge)
+}
+
+/// The rate of the slope of [`block_with_a_slope_leaving_its_deck`], in 1/mm³: the faces open by 10⁻³ at 1 mm from the
+/// tangent end and by 53° at the other end of the ridge.
+pub(crate) const SLOPE_RATE: f64 = 1e-3;
+
+/// The angle the slope of [`block_with_a_slope_leaving_its_deck`] lacks at its end to be tangent to the deck, as a fitted
+/// face does: over the millimetre and a half up to where the faces open clearly it moves a point by three times the
+/// accuracy of a fit, 10⁻⁶ mm, and at the end no band of a few millimetres is wider than the tolerance of the ridge by it.
+const SLOPE_TILT: f64 = 2e-6;
+
+/// The length of the ridge of [`block_with_a_slope_leaving_its_deck`], in mm: at the first place inside it at which the
+/// check of an edge asks for the opening, a seventh of it, the faces open clearly.
+const RIDGE_LENGTH: f64 = 11.0;
+
+/// The tolerance of the ridge in the tests of a round that runs out along it, in mm: its minimum size, ten times that,
+/// lies above the largest local tolerance, so that some widths are too long for a vertex and too short for an edge.
+pub(crate) const RIDGE_TOL: f64 = 1.7e-4;
+
+/// By what share of itself, per millimetre of its radius, the volume a round takes from the ridge may differ from the
+/// integral over cross sections that stand still beside each other: the slope is twisted, the plane of a section turns
+/// with it along the ridge, and that shifts what the section takes in proportion to how far it reaches. A choice a
+/// little above the 3.6 % per millimetre measured; a round on the wrong side or over a part of the ridge misses it by far.
+const SLOPE_TWIST_SHARE: f64 = 0.04;
+
+#[test]
+fn a_round_whose_supports_close_within_the_tolerance_of_the_edge_leaves_no_short_edge() {
+    // With the surfaces `gap` apart at the ridge a contact curve of the round crosses it where the two open by
+    // √(2·gap / r), in a cross section √(2·gap·r) wide. A vertex holds 0.83 µm beside the tolerance of the ridge, and an
+    // edge needs 1.7 µm: the widths here lie between, from 0.86 to 1.5 µm.
+    for (gap, radii) in [(3.7e-7, [1.0, 1.5, 3.0]), (1e-6, [0.4, 0.5, 1.0])] {
+        for (gap, radius) in [gap, -gap]
+            .into_iter()
+            .flat_map(|gap| radii.map(|radius| (gap, radius)))
+        {
+            let case = format!("gap {gap}, radius {radius}");
+            let mut world = World::new();
+            let (body, ridge) = block_with_a_slope_leaving_its_deck(&mut world, gap, RIDGE_TOL);
+            let before = world.body(body).mass_properties(1e-6).expect("a solid").volume;
+            let result = fillet(&mut world, body, &[(vec![ridge], radius)]).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            assert_eq!(result.faces.len(), 1, "{case}");
+            name_all(&mut world);
+            assert_eq!(world.deep_check(Some(body)), vec![], "{case}");
+            for e in world.body(body).edges() {
+                let least = MIN_FEATURE_FACTOR * e.largest_tolerance();
+                assert!(
+                    e.length() > least,
+                    "{case}: an edge {} long of at least {least}",
+                    e.length()
+                );
+            }
+            // The round takes r²·(tan(θ/2) − θ/2) of every cross section, θ = SLOPE_RATE·y³, as far as it goes on; what
+            // it leaves within 1.5 mm of the tangent end, where θ is below 0.0034, is below 10⁻⁷ mm³.
+            let section = |y: f64| {
+                let half = atan2(SLOPE_RATE * y * y * y, 1.0) / 2.0;
+                radius * radius * (tan(half) - half)
+            };
+            let taken = Quadrature::integrate(section, 0.0, RIDGE_LENGTH, 1e-9).expect("a smooth integrand converges");
+            let after = world.body(body).mass_properties(1e-6).expect("a solid").volume;
+            assert!(
+                (before - after - taken).abs() < SLOPE_TWIST_SHARE * radius * taken,
+                "{case}: takes {} of {taken}",
+                before - after
+            );
+        }
+    }
+}
+
+#[test]
+fn a_round_that_runs_out_across_its_edge_leaves_the_rest_of_it_and_two_edges_to_the_vertex() {
+    let mut world = World::new();
+    let (body, ridge) = block_with_a_slope_leaving_its_deck(&mut world, 3.7e-7, RIDGE_TOL);
+    let round = fillet(&mut world, body, &[(vec![ridge], 1.0)])
+        .expect("the round ends before the tangent end")
+        .faces[0];
+    // The rest of the ridge, from the tangent end to a vertex where two edges of the round begin, one on the deck and
+    // one on the slope.
+    let rest = world
+        .body(body)
+        .edges()
+        .find(|e| {
+            let from = |inside: bool| {
+                e.vertices()
+                    .any(|v| v.point().x.abs() < 1e-6 && (v.point().y > 1e-3) == inside)
+            };
+            from(false) && from(true) && e.vertices().all(|v| v.point().z.abs() < 1e-6)
+        })
+        .expect("the rest of the ridge");
+    let vertex = rest
+        .vertices()
+        .find(|v| v.point().y > 1e-3)
+        .expect("the vertex inside the ridge");
+    assert!((1.0..4.0).contains(&vertex.point().y), "at {:?}", vertex.point());
+    let ends: Vec<EdgeRef<'_>> = vertex.edges().filter(|e| e.id() != rest.id()).collect();
+    assert_eq!(ends.len(), 2);
+    for end in ends {
+        assert!(end.faces().any(|f| f.id() == round), "an edge of the round");
+        assert!(end.length() > MIN_FEATURE_FACTOR * RIDGE_TOL, "{}", end.length());
+    }
+}

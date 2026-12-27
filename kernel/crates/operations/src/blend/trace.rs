@@ -111,7 +111,7 @@ use super::{
 const BALLS: usize = 5;
 
 /// At how many places, both ends included, the distance of the cross curve of a blend that runs out with one contact
-/// curve on its edge from the support it lies on is measured ([`Builder::run_out_curve`]): 8. The arc leaves the
+/// curve on its edge from the support it lies on is measured ([`Builder::run_out_use`]): 8. The arc leaves the
 /// support by the second order of their curvatures from its contact point there, most at its other end on the edge,
 /// one of the samples; the places between bound the fit of its curve on the support.
 const RUN_OUT_CURVE_SAMPLES: usize = 8;
@@ -636,7 +636,7 @@ pub(super) fn ball_crosses(face: FaceRef<'_>, uv: Vec2, convex: bool, radius: f6
 /// How the blend of an edge over (t0, t1) ends at its ends where it runs out there (`run_outs`, by phase A): where the
 /// supports become tangent ([`RunOut::Tangent`]) in the limit of its cross section, whose system is seeded by `seeds` at
 /// that end, the places of the edge on the faces whose touch it is; where a contact curve meets the edge while they still
-/// open, at the cross section solved there ([`RunOutEnd::Meets`]).
+/// open, or the band ends across it, at the cross section solved there ([`RunOutEnd::Meets`]).
 ///
 /// # Cost
 /// O(1) and `seeds` at an end that becomes tangent.
@@ -648,7 +648,7 @@ fn run_out_ends(
     let end = |k: usize, t: f64| {
         run_outs[k].map(|how| match how {
             RunOut::Tangent => RunOutEnd::Tangent(seeds(t)),
-            RunOut::Point | RunOut::Section(_) => RunOutEnd::Meets,
+            RunOut::Point | RunOut::Section(_) | RunOut::Across => RunOutEnd::Meets,
         })
     };
     [end(0, t0), end(1, t1)]
@@ -3457,14 +3457,35 @@ pub(super) enum PieceEnd {
     /// refused.
     Mitre(usize, usize, VertexId),
     /// The blend runs out at the vertex at this end of the edge ([`RunOut`]): a contact curve meets the edge there, and
-    /// the piece reaches no further than the cross section through the vertex. Without a side the cross section
-    /// closes the band in a point at the vertex (the supports become tangent there, or the other contact point lies
-    /// within the minimum size), and the piece has no cross curve there; with a side it is the cross curve from the
-    /// vertex to the contact point of that side, an edge of the blend on the support of that side
-    /// ([`SheetCurveKind::RunOut`]).
-    RunOut(VertexId, Option<usize>),
+    /// the piece reaches no further than the cross section through the vertex, which closes the band as said.
+    RunOut(VertexId, Closing),
     /// The edge is a ring: the piece closes on itself, its end is its start.
     Around,
+}
+
+/// How the cross section through the vertex closes the band of a piece that runs out there ([`PieceEnd::RunOut`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Closing {
+    /// In a point at the vertex: the supports become tangent there, or the other contact point lies within the minimum
+    /// size. The piece has no cross curve there.
+    Point,
+    /// As the cross curve from the vertex to the contact point of this side, an edge of the blend on the support of that
+    /// side ([`SheetCurveKind::RunOut`]).
+    Edge(usize),
+    /// As two such edges: from the contact point of each side to the vertex, on the support of that side.
+    Across,
+}
+
+impl Closing {
+    /// Whether the contact curve of the side `side` ends at its contact point of the cross section, away from the
+    /// vertex.
+    fn ends_apart(self, side: usize) -> bool {
+        match self {
+            Closing::Point => false,
+            Closing::Edge(far) => far == side,
+            Closing::Across => true,
+        }
+    }
 }
 
 /// B1 at a fold: the blends whose bands fold beyond the axis they cross ([`EdgeBlended::apex`]), checked to be trimmed
@@ -5623,10 +5644,10 @@ fn trace_guided(
         ends.push([0, 1].map(|k| {
             at[k].unwrap_or(match blends[i].run_outs[k] {
                 None => PieceEnd::Open(vertex(k)),
-                Some(RunOut::Tangent | RunOut::Point) => PieceEnd::RunOut(vertex(k), None),
+                Some(RunOut::Tangent | RunOut::Point) => PieceEnd::RunOut(vertex(k), Closing::Point),
                 Some(RunOut::Section(face)) => PieceEnd::RunOut(
                     vertex(k),
-                    Some(
+                    Closing::Edge(
                         blends[i]
                             .faces
                             .iter()
@@ -5634,6 +5655,7 @@ fn trace_guided(
                             .expect("phase A names a face of the edge as the support of the cross section"),
                     ),
                 ),
+                Some(RunOut::Across) => PieceEnd::RunOut(vertex(k), Closing::Across),
             })
         }));
     }
@@ -5839,7 +5861,7 @@ fn trace_guided(
         // the supports still open, at the cross section through the vertex there.
         let mut cut = [0, 1].map(|k| corner_at.get(&(i, k)).copied());
         for (k, slot) in cut.iter_mut().enumerate() {
-            if let (Some(RunOut::Point | RunOut::Section(_)), PieceEnd::RunOut(v, _)) =
+            if let (Some(RunOut::Point | RunOut::Section(_) | RunOut::Across), PieceEnd::RunOut(v, closing)) =
                 (blends[i].run_outs[k], ends[i][k])
             {
                 *slot = Some(closing_place(
@@ -5848,7 +5870,7 @@ fn trace_guided(
                     k,
                     world.vertex(v).point(),
                     SectionSearch::RunOut {
-                        section: matches!(blends[i].run_outs[k], Some(RunOut::Section(_))),
+                        section: closing != Closing::Point,
                     },
                 )?);
             }
@@ -6735,9 +6757,9 @@ fn change_supports(
             // ends there by itself too.
             let (p, k) = if upper { (traced.len() - 1, 1) } else { (i, 0) };
             if let PieceEnd::Joint(j, kj) = ends[p][k] {
-                ends[j][kj] = PieceEnd::RunOut(v, None);
+                ends[j][kj] = PieceEnd::RunOut(v, Closing::Point);
             }
-            ends[p][k] = PieceEnd::RunOut(v, None);
+            ends[p][k] = PieceEnd::RunOut(v, Closing::Point);
         }
         if let Some(last) = last {
             // The last piece of the walk is the last part above the change, appended, or the first below it, which
@@ -11157,7 +11179,7 @@ impl<'w> Builder<'w> {
                         }
                         PieceEnd::Section => sections[&(i, k)].on[side],
                         // Where the cross section is an edge on a support, its contact point there lies inside it.
-                        PieceEnd::RunOut(_, Some(far)) if far == side => CornerOn::Nothing,
+                        PieceEnd::RunOut(_, closing) if closing.ends_apart(side) => CornerOn::Nothing,
                         PieceEnd::RunOut(v, _) => CornerOn::Vertex(v),
                         PieceEnd::Corner(c) if spheres[c].inherited.is_some() => {
                             let inherited = spheres[c].inherited.as_ref().expect("the corner has earlier rounds");
@@ -11199,7 +11221,7 @@ impl<'w> Builder<'w> {
                     // actual contact and both lifted PCurves instead of adding the entire contact
                     // tolerance to the distance from the Vertex.
                     let bound = match (ends[i][k], &piece.contacts[side]) {
-                        (PieceEnd::RunOut(_, Some(far)), Some(contact)) if side != far => {
+                        (PieceEnd::RunOut(_, Closing::Edge(far)), Some(contact)) if side != far => {
                             let a = contact.on_support.eval(u);
                             let b = contact.on_blend.eval(u);
                             let support = self.world.face(piece.supports[side]).surface();
@@ -11223,17 +11245,33 @@ impl<'w> Builder<'w> {
                     PieceEnd::Section => SheetCurveKind::Section,
                     PieceEnd::Open(_) | PieceEnd::Mitre(..) | PieceEnd::Cap | PieceEnd::Around => SheetCurveKind::Free,
                     // The contact curves meet at the vertex: no cross curve closes the band there.
-                    PieceEnd::RunOut(_, None) => continue,
+                    PieceEnd::RunOut(_, Closing::Point) => continue,
                     // The cross curve from the vertex to the contact point on the support of `far`, an edge of the
                     // blend on that support.
-                    PieceEnd::RunOut(_, Some(far)) => {
-                        let curve = self.run_out_curve(piece, u, corners[k], far)?;
-                        closings[k] = vec![SheetUse {
-                            curve,
-                            direction: Direction::Along,
-                            pcurve: piece.blended.cross(u),
-                            proven: None,
-                        }];
+                    PieceEnd::RunOut(_, Closing::Edge(far)) => {
+                        let places = (piece.rim_place(0, u), piece.rim_place(1, u));
+                        closings[k] = vec![self.run_out_use(piece, u, places, corners[k], far)?];
+                        continue;
+                    }
+                    // Both halves of the cross section, from the contact point on the left over the vertex to that on
+                    // the right.
+                    PieceEnd::RunOut(v, Closing::Across) => {
+                        let (left, right) = (piece.rim_place(0, u), piece.rim_place(1, u));
+                        let vertex = self.world.vertex(v).point();
+                        let curve = piece.blended.cross_curve(u);
+                        let (at, _) = curve.project(
+                            vertex,
+                            smaller_exact(left, right, "the places of both contact points on one cross section"),
+                            larger_exact(left, right, "the places of both contact points on one cross section"),
+                        );
+                        let tol = larger_tolerance(piece.contact_tolerance(0), piece.contact_tolerance(1));
+                        let middle = self
+                            .corners
+                            .add(vertex, tol + vertex.dist(curve.eval(at)), CornerOn::Vertex(v));
+                        closings[k] = vec![
+                            self.run_out_use(piece, u, (left, at), [corners[k][0], middle], 0)?,
+                            self.run_out_use(piece, u, (at, right), [middle, corners[k][1]], 1)?,
+                        ];
                         continue;
                     }
                 };
@@ -12205,35 +12243,35 @@ impl<'w> Builder<'w> {
         uses
     }
 
-    /// The cross curve of a piece at u where it runs out with one contact curve on its edge
-    /// ([`PieceEnd::RunOut`]): from the corner at the vertex to the contact point of the side `far`, on the support of
-    /// that side ([`SheetCurveKind::RunOut`]) with the curve of the feet of its points there
-    /// ([`GeometricAlgorithmsCurve::pcurve_on`]). The arc of the cross section leaves that support by at most the
-    /// tolerance of the edge at the vertex, where its other end lies on the edge; its tolerance is that of the contact
-    /// curves or its distance from its feet, measured at [`RUN_OUT_CURVE_SAMPLES`] places, plus the deviation of the
-    /// fit of the curve of the feet, whichever is larger.
+    /// The part of the cross curve of a piece at u where it runs out ([`PieceEnd::RunOut`]) over the places [v0, v1] on
+    /// its cross section, between the corners `corners`: between the corner at the vertex and the contact point of the
+    /// side `far`, on the support of that side ([`SheetCurveKind::RunOut`]) with the curve of the feet of its points
+    /// there ([`GeometricAlgorithmsCurve::pcurve_on`]). The arc of the cross section leaves that support by at most the
+    /// tolerance of the edge at the vertex; its tolerance is that of the contact curves or its distance from its feet,
+    /// measured at [`RUN_OUT_CURVE_SAMPLES`] places, plus the deviation of the fit of the curve of the feet, whichever is
+    /// larger.
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] where the curve on the support cannot be fitted.
     ///
     /// # Cost
     /// The fit of the curve on the support and as many evaluations of both as the samples.
-    fn run_out_curve(
+    fn run_out_use(
         &mut self,
         piece: &TracedPiece,
         u: f64,
+        (v0, v1): (f64, f64),
         corners: [usize; 2],
         far: usize,
-    ) -> Result<usize, BlendError> {
-        let (v0, v1) = (piece.rim_place(0, u), piece.rim_place(1, u));
+    ) -> Result<SheetUse, BlendError> {
         let curve = piece.blended.cross_curve(u);
         let support = self.world.face(piece.supports[far]);
         let failed = |why| {
             BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Face(support.id()), why)
         };
         let (lo, hi) = (
-            smaller_exact(v0, v1, "the places of both contact points on one cross section"),
-            larger_exact(v0, v1, "the places of both contact points on one cross section"),
+            smaller_exact(v0, v1, "two places on one cross section"),
+            larger_exact(v0, v1, "two places on one cross section"),
         );
         let (pcurve, deviation) = curve.pcurve_on(support.surface(), lo, hi, false).map_err(failed)?;
         let off = largest_exact(
@@ -12257,7 +12295,12 @@ impl<'w> Builder<'w> {
             kind: SheetCurveKind::RunOut(piece.supports[far], pcurve),
             beyond_data: None,
         });
-        Ok(self.curves.len() - 1)
+        Ok(SheetUse {
+            curve: self.curves.len() - 1,
+            direction: Direction::Along,
+            pcurve: piece.blended.cross(u),
+            proven: None,
+        })
     }
 
     /// The part of the cross curve of a piece at u over the places [v0, v1] on its cross section, between the corners
