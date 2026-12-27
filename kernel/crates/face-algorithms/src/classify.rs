@@ -651,9 +651,10 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
             "a shift by whole periods, exactly 0 where there is none",
         );
         let on_lane = |t: f64| prepared.curve().eval(t) + shift;
-        // On a ring whose curve in the parameter plane winds (it ends one period on from its start), the end is the
-        // start of the next copy, which reports the same hit.
-        let wound = edge.is_ring() && !on_lane(t1).coincides(on_lane(t0), tol);
+        // On a ring whose curve in the parameter plane winds (it ends whole periods on from its start), the end is the
+        // start of the next copy, which reports the same hit. The ends of any other ring are one place, but only as
+        // near as its curve was fitted, which can be farther than `tol`.
+        let wound = edge.is_ring() && source.surface().turns_between(on_lane(t0), on_lane(t1)) != (0, 0);
         for p in &points {
             let at = p.position.xy() + shift;
             let near = |t: f64| on_lane(t).coincides(at, tol);

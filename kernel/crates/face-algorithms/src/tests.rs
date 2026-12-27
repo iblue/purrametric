@@ -598,6 +598,83 @@ fn loose_l(world: &mut World, facing: Facing, over: f64, tol: f64, cut: f64) -> 
 }
 
 #[test]
+fn a_ring_whose_ends_lie_farther_apart_than_the_finest_tolerance_does_not_wind() {
+    // A disk of radius 2 in a flat patch 4000 wide over [-1/2, 1/2]². Its one edge ends 2·10⁻⁸ farther out than it
+    // starts: a ring closed far within the linear resolution, but in the parameters of the patch not within the finest
+    // tolerance of a path, about 10⁻¹². A short path that starts less than that before its end meets it there; it goes
+    // around no period, and there is no next copy that would report that. The last piece of the edge is short, so that
+    // the place beside a point is found that near to the end, and the ends lie at the origin of the parameter plane,
+    // where the numbers tell such places apart.
+    const WIDE: f64 = 4000.0;
+    const GAP: f64 = 2e-8;
+    const PIECES: usize = 40;
+    const LAST: f64 = 1.0 / 2000.0;
+    let length = 2.0 * TAU;
+    let breaks: Vec<f64> = (0..PIECES)
+        .map(|k| length * k as f64 / PIECES as f64)
+        .chain([length * (1.0 - LAST), length])
+        .collect();
+    let around = |size: f64| {
+        // The place at t, and what it moves by per unit of t and per square of it.
+        let at = |t: f64| {
+            let (along, across) = (
+                Vec3::new(cos(t / 2.0), sin(t / 2.0), 0.0),
+                Vec3::new(-sin(t / 2.0), cos(t / 2.0), 0.0),
+            );
+            let (radius, growth) = (2.0 + GAP * t / length, GAP / length);
+            let place = along * radius - Vec3::X * 2.0;
+            let (speed, turn) = (
+                along * growth + across * (radius / 2.0),
+                across * growth - along * (radius / 4.0),
+            );
+            [place * size, speed * size, turn * size]
+        };
+        let piece = |ends: &[f64]| {
+            let ([p, dp, ddp], [q, dq, ddq]) = (at(ends[0]), at(ends[1]));
+            let h = ends[1] - ends[0];
+            let (from, to) = (p + dp * (h / 5.0), q - dq * (h / 5.0));
+            let beside = |near: Vec3, end: Vec3, bend: Vec3| near * 2.0 - end + bend * (h * h / 20.0);
+            [p, from, beside(from, p, ddp), beside(to, q, ddq), to, q]
+        };
+        let pieces: Vec<[Vec3; 6]> = breaks.windows(2).map(piece).collect();
+        Curve::Nurbs(Arc::new(
+            NurbsCurve::from_c2_quintics(&breaks, &pieces, None).expect("regular"),
+        ))
+    };
+    let rim = around(1.0);
+    assert!(rim.eval(0.0).coincides(rim.eval(length), LINEAR_RESOLUTION));
+    let knots = || Arc::new(KnotVector::new(1, vec![-0.5, -0.5, 0.5, 0.5], false).expect("knots"));
+    let corners = [(-0.5, -0.5), (-0.5, 0.5), (0.5, -0.5), (0.5, 0.5)];
+    let corners = corners.map(|(x, y)| Vec3::new(x, y, 0.0) * WIDE).to_vec();
+    let patch = NurbsSurface::new(knots(), knots(), corners, Vec::new()).expect("regular");
+    let mut world = World::new();
+    let body = world.add_body(BodyKind::Sheet, name(8));
+    let shell = world.add_shell(body);
+    let lane = LaneSpec {
+        pcurve: around(1.0 / WIDE).on_plane(&Plane::new(Frame::WORLD), 0.0, length).0,
+        edge: world.add_edge(rim.clone(), 0.0, length, None, None, None, None),
+        direction: Direction::Along,
+    };
+    let loops = vec![LoopSpec { lanes: vec![lane] }];
+    let patch = Surface::Nurbs(Arc::new(patch));
+    let disk = world.add_face(shell, patch, Facing::Outward, name(80), None, loops);
+    let face = world.face(disk);
+    let index = LaneIndex::new(face);
+    for from_end in [0.0, 1e-9, 1e-3] {
+        for at in [rim.eval(from_end), rim.eval(length - from_end)] {
+            for off in [2e-5, 1e-3, 1e-2] {
+                let place = |by: f64| (Vec2::new(at.x, at.y) + Vec2::new(at.x + 2.0, at.y) * (by / 2.0)) * (1.0 / WIDE);
+                for (uv, expected) in [(place(off), Containment::Outside), (place(-off), Containment::Inside)] {
+                    let context = format!("{off} beside the ring {from_end} from an end, at {uv:?}");
+                    assert_eq!(face.classify_with(uv, &index), expected, "{context}");
+                    assert_eq!(face.classify(uv), expected, "{context} without an index");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_point_near_a_vertex_is_told_though_the_lanes_run_past_each_other_there_or_end_apart() {
     // Where the lanes end apart a path passes between them, and where they run past each other it crosses one of them
     // beyond the other: the segment that closes the loop there counts for the side that is missing.
