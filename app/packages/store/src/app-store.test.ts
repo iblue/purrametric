@@ -402,6 +402,7 @@ class FakeKernel {
       case 'continuity':
       case 'comb':
       case 'curvatureMap':
+      case 'normalMap':
       case 'curvatureAt':
       case 'interference':
       case 'interferenceRegion':
@@ -622,19 +623,22 @@ describe('createApp', () => {
     const { app, transport } = await started();
     const query = { type: 'massProperties', bodies: [9], density: 0.001 } as const;
     const measured = app.actions.evaluate('massProperties', query);
-    expect(app.store.getState().evaluations.massProperties).toEqual({ query, pending: true, value: null, error: null });
+    const asked = { query, pending: true, value: null, shown: null, error: null };
+    expect(app.store.getState().evaluations.massProperties).toEqual(asked);
     await measured;
     expect(transport.requestsOf('massProperties')).toEqual([query]);
-    expect(app.store.getState().evaluations.massProperties).toEqual({
-      query,
-      pending: false,
-      value: { type: 'massProperties', properties: { bodies: [9], density: 0.001, area: 600, solids: null } },
-      error: null,
-    });
+    const value = { type: 'massProperties', properties: { bodies: [9], density: 0.001, area: 600, solids: null } };
+    const answered = { query, pending: false, value, shown: value, error: null };
+    expect(app.store.getState().evaluations.massProperties).toEqual(answered);
+    // The next question shows the answer to the one before until its own is there.
+    const again = app.actions.evaluate('massProperties', { ...query });
+    expect(app.store.getState().evaluations.massProperties).toEqual({ ...asked, shown: value });
+    await again;
+    expect(app.store.getState().evaluations.massProperties).toEqual(answered);
     // None ends the evaluation without a request.
     await app.actions.evaluate('massProperties', null);
     expect(app.store.getState().evaluations.massProperties).toBeNull();
-    expect(transport.requestsOf('massProperties')).toHaveLength(1);
+    expect(transport.requestsOf('massProperties')).toHaveLength(2);
   });
 
   it('keeps the refusal of an evaluation for whoever shows it, without a notice', async () => {

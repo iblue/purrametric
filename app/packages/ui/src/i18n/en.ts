@@ -176,6 +176,7 @@ export const en = {
   'log.request.continuity': 'Check continuity',
   'log.request.comb': 'Curvature combs',
   'log.request.curvatureMap': 'Curvature map',
+  'log.request.normalMap': 'Normals of the faces',
   'log.request.curvatureAt': 'Curvature at a point',
   'log.request.interference': 'Interference detection',
   'log.request.interferenceRegion': 'Region of a pair of solids',

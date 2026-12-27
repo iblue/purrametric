@@ -2,6 +2,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import type { FaceAnalysis } from '@purrametric/viewer/api';
+
 import { translate } from '../../i18n/i18n';
 import { EVALUATE_SETTINGS_KEY, parseEvaluateSettings } from '../../evaluate/settings';
 import {
@@ -55,15 +57,26 @@ describe('section view', () => {
   });
 });
 
+/** The normals an analysis colours by; none for one that colours by something else. */
+function normalsOf(analysis: FaceAnalysis | null): ReadonlyMap<number, unknown> {
+  return analysis?.kind === 'zebra' || analysis?.kind === 'draft' ? analysis.normals : new Map();
+}
+
 describe('zebra stripes', () => {
   it('colours the faces by stripes of the settings, one analysis at a time', async () => {
-    const { viewer } = await openTool('Zebra stripes');
+    const { viewer, transport } = await openTool('Zebra stripes');
     await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'zebra', mode: 'reflection', stripes: 16 }));
+    // The stripes follow the normals of the surface, which the kernel gives for the meshes shown.
+    expect(transport.requestsOf('normalMap')).toEqual([{ type: 'normalMap', view: 'Main', faces: [] }]);
+    await waitFor(() => expect([...normalsOf(viewer.analysis).keys()]).toEqual([15]));
     fireEvent.change(screen.getByLabelText('Number of stripes'), { target: { value: '24' } });
     await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'zebra', stripes: 24 }));
     // Another analysis replaces it.
     fireEvent.click(screen.getByRole('button', { name: 'Draft analysis' }));
     await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'draft', pull: [0, 0, 1] }));
+    // It colours by the same normals.
+    expect([...normalsOf(viewer.analysis).keys()]).toEqual([15]);
+    expect(transport.requestsOf('normalMap')).toHaveLength(1);
     fireEvent.click(screen.getByRole('switch', { name: 'Show in the view' }));
     await waitFor(() => expect(viewer.analysis).toBeNull());
   });
@@ -87,7 +100,9 @@ describe('curvature map', () => {
   it('asks the kernel for the curvatures of the meshes shown and colours the faces over the automatic range', async () => {
     const { viewer, transport } = await openTool('Curvature');
     await waitFor(() =>
-      expect(transport.requestsOf('curvatureMap')).toEqual([{ type: 'curvatureMap', view: 'Main', faces: [] }]),
+      expect(transport.requestsOf('curvatureMap')).toEqual([
+        { type: 'curvatureMap', view: 'Main', faces: [], scale: null },
+      ]),
     );
     await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'curvature', range: { min: -0.01, max: 0.01 } }));
     const analysis = viewer.analysis;
@@ -95,6 +110,10 @@ describe('curvature map', () => {
     // A fixed range starts from the automatic one.
     fireEvent.click(screen.getByLabelText('Automatic range'));
     expect(screen.getByLabelText('Minimum')).toBeDefined();
+    // The kernel is told the range, for which its values must be dense enough, and the map stays while it answers.
+    const scale = { quantity: 'gaussian', range: [-0.01, 0.01] };
+    await waitFor(() => expect(transport.requestsOf('curvatureMap').at(-1)).toMatchObject({ scale }));
+    expect(viewer.analysis?.kind === 'curvature' ? [...viewer.analysis.values.keys()] : null).toEqual([15]);
     fireEvent.change(screen.getByLabelText('Quantity'), { target: { value: 'radius' } });
     await waitFor(() => expect(viewer.analysis).toMatchObject({ quantity: 'radius', range: { min: 5, max: 20 } }));
   });
@@ -108,13 +127,9 @@ describe('the faces of a curvature map', () => {
     await act(async () => app.actions.select([13]));
     expect(transport.requestsOf('curvatureMap')).toHaveLength(1);
     fireEvent.click(screen.getByLabelText('Only the selected faces'));
-    await waitFor(() =>
-      expect(transport.requestsOf('curvatureMap').at(-1)).toEqual({ type: 'curvatureMap', view: 'Main', faces: [13] }),
-    );
+    await waitFor(() => expect(transport.requestsOf('curvatureMap').at(-1)).toMatchObject({ faces: [13] }));
     await act(async () => app.actions.select([15]));
-    await waitFor(() =>
-      expect(transport.requestsOf('curvatureMap').at(-1)).toEqual({ type: 'curvatureMap', view: 'Main', faces: [15] }),
-    );
+    await waitFor(() => expect(transport.requestsOf('curvatureMap').at(-1)).toMatchObject({ faces: [15] }));
     expect(transport.requestsOf('curvatureMap')).toHaveLength(3);
   });
 });

@@ -282,8 +282,8 @@ export interface AppState {
 /**
  * The questions about the model that the Evaluate tools ask the kernel, each answered by a reply of the same type: mass
  * properties, the measure of picked objects, the direction of a plane or line, the continuity of edges, curvature
- * combs, the curvature map of the shown meshes, the curvature at a point, which solids interfere, and the region of a
- * pair of them.
+ * combs, the maps of the curvatures and of the normals over the shown meshes, the curvature at a point, which solids
+ * interfere, and the region of a pair of them.
  */
 export type EvaluationKind =
   | 'massProperties'
@@ -292,6 +292,7 @@ export type EvaluationKind =
   | 'continuity'
   | 'comb'
   | 'curvatureMap'
+  | 'normalMap'
   | 'curvatureAt'
   | 'interference'
   | 'interferenceRegion';
@@ -304,6 +305,7 @@ export const EVALUATION_KINDS: readonly EvaluationKind[] = [
   'continuity',
   'comb',
   'curvatureMap',
+  'normalMap',
   'curvatureAt',
   'interference',
   'interferenceRegion',
@@ -343,6 +345,11 @@ export interface Evaluation<K extends EvaluationKind> {
   readonly pending: boolean;
   /** What the kernel answered, of the part as it was when asked. */
   readonly value: EvaluationAnswer<K> | null;
+  /**
+   * What to show that must not go blank while an answer is awaited: the answer; while `pending`, and after a request that
+   * got none, the one shown for the question before; none after a refusal.
+   */
+  readonly shown: EvaluationAnswer<K> | null;
   /** Why the kernel refused, e.g. a body whose integrals do not converge or an object without a direction. */
   readonly error: Revived<RequestError> | null;
 }
@@ -358,6 +365,7 @@ export const NO_EVALUATIONS: Evaluations = {
   continuity: null,
   comb: null,
   curvatureMap: null,
+  normalMap: null,
   curvatureAt: null,
   interference: null,
   interferenceRegion: null,
@@ -1328,12 +1336,14 @@ export function createApp(dependencies: AppDependencies): App {
       keepEvaluation(kind, null);
       return;
     }
-    keepEvaluation(kind, { query, pending: true, value: null, error: null });
+    const before = store.getState().evaluations[kind]?.shown ?? null;
+    keepEvaluation(kind, { query, pending: true, value: null, shown: before, error: null });
     const outcome = await send(query, { replace: tag }, false);
     if (asked === evaluationCounts.get(kind)) {
       const value = outcome.kind === 'ok' && isAnswerOf(kind, outcome.body) ? outcome.body : null;
       const error = outcome.kind === 'failed' ? outcome.error : null;
-      keepEvaluation(kind, { query, pending: false, value, error });
+      const unanswered = value === null && error === null;
+      keepEvaluation(kind, { query, pending: false, value, shown: unanswered ? before : value, error });
     }
   };
 

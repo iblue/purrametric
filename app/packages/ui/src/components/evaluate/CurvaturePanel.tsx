@@ -1,10 +1,10 @@
-// Curvature map: the faces coloured by a quantity of their principal curvatures (the kernel computes them at the points
-// of the meshes shown, and the automatic range), with the legend of the ramp, a fixed range if the user sets one, and
+// Curvature map: the faces coloured by a quantity of their principal curvatures (the kernel computes them over the
+// meshes shown, and the automatic range), with the legend of the ramp, a fixed range if the user sets one, and
 // the curvature under the pointer with its principal directions.
 import type { CurvatureAtView, Revived } from '@purrametric/protocol';
 import { type EvaluationQuery } from '@purrametric/store';
 import { CURVATURE_FLAT_CSS, CURVATURE_RAMP_CSS, type CurvatureQuantity, type Viewer } from '@purrametric/viewer/api';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { useAppState, useTranslate, useUi, useUiContext } from '../../context';
 import { changeEvaluateSettings } from '../../ui-store';
@@ -74,12 +74,7 @@ function useCurvatureUnderPointer(viewer: Viewer | null): Revived<CurvatureAtVie
   useEffect(() => () => void app.actions.evaluate('curvatureAt', null), [app]);
   // The last answer stays until the next is there, so that the cross and the values do not blink while the pointer
   // moves over the faces; it goes when the pointer leaves them.
-  const [last, setLast] = useState<Revived<CurvatureAtView> | null>(null);
-  const answered = answer?.value?.curvature ?? null;
-  if (answered !== null && answered !== last) {
-    setLast(answered);
-  }
-  const value = query === null ? null : (answered ?? last);
+  const value = query === null ? null : (answer?.shown?.curvature ?? null);
   useEffect(() => {
     if (viewer === null || value === null) {
       return;
@@ -159,7 +154,7 @@ export function CurvaturePanel() {
   const on = useUi((state) => state.faceAnalysis === 'curvature');
   const settings = useUi((state) => state.evaluateSettings.curvature);
   const map = useAppState((state) => state.evaluations.curvatureMap);
-  const auto = map?.value?.map.ranges ?? null;
+  const auto = map?.shown?.map.ranges ?? null;
   const range = curvatureRange(settings, auto);
   const under = useCurvatureUnderPointer(on ? viewer : null);
   const unit = QUANTITY_UNITS[settings.quantity];

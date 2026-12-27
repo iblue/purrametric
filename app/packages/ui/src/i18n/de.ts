@@ -178,6 +178,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.continuity': 'Stetigkeit prüfen',
   'log.request.comb': 'Krümmungskämme',
   'log.request.curvatureMap': 'Krümmungskarte',
+  'log.request.normalMap': 'Normalen der Flächen',
   'log.request.curvatureAt': 'Krümmung an einem Punkt',
   'log.request.interference': 'Kollisionsprüfung',
   'log.request.interferenceRegion': 'Bereich eines Paars von Volumenkörpern',
