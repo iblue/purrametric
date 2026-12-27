@@ -98,7 +98,7 @@ use super::cap::{
     PieceCap, SideWay, UnitedFaces, cap_points, side_way, walks_to_contacts,
 };
 use super::chord::{leads_out, refusal};
-use super::definition::{Chain, End, RunOut, ends_in_a_crease, opens_within, smooth_for_ball};
+use super::definition::{Chain, End, RunOut, ends_in_a_crease, opens_within};
 use super::sheet::{
     AcrossTheData, CornerOn, Proof, RimUses, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse,
     align_uses, band_region, centre_side, inside, mitre_limit, reversed, tight_band_region, widened_band_region,
@@ -2132,6 +2132,18 @@ pub(super) struct Traced {
 }
 
 impl Traced {
+    /// The largest radius of its pieces, 0 without one: how far its bands reach where no single one is meant.
+    ///
+    /// # Cost
+    /// Linear in the pieces.
+    pub(super) fn largest_radius(&self) -> f64 {
+        largest_exact(
+            self.pieces.iter().map(|piece| piece.radius),
+            0.0,
+            "the radii of the pieces of one sheet, the largest of which counts",
+        )
+    }
+
     /// One splice per section with its anchors on different Faces of a
     /// common oriented wall. A cap carries the splice of its walk. At an
     /// excursion in the middle of a run the two strip rims meet at the
@@ -2213,7 +2225,8 @@ impl Traced {
             (lane.next(), lane.end_vertex()?)
         };
         let wall = lane.partner()?.face();
-        (beside.edge().id() == piece.edge && growing_band(edge) == Some(piece.convex)).then_some((v.id(), wall.id()))
+        (beside.edge().id() == piece.edge && growing_band(edge, piece.radius) == Some(piece.convex))
+            .then_some((v.id(), wall.id()))
     }
 
     /// The reason the continuation stopped at this end of a band, if bounded.
@@ -3788,7 +3801,7 @@ fn rolling_corner(
         return Ok(None);
     }
     let blended: Vec<EdgeId> = here.iter().map(|&(i, _)| edges[i].1).collect();
-    if !all_sharp_blended(world, v, &blended) {
+    if !all_sharp_blended(world, v, &blended, chain_of(here[0].0).radius) {
         return Ok(None);
     }
     let unsupported = || BlendError::Unsupported(BlendUnsupported::Vertex(v));
@@ -4548,14 +4561,14 @@ const RIM_PARTS: usize = 4;
 /// than their common faces.
 const CORNER_MIN_CHAINS: usize = 3;
 
-/// Whether every sharp edge at `v` is one of `blended`: every other edge there is smooth, stored so or by its opening
-/// at `v`. A corner face needs that: its rim runs over the cross curves of the blends and would be broken by an edge
-/// left sharp.
-pub(super) fn all_sharp_blended(world: &World, v: VertexId, blended: &[EdgeId]) -> bool {
+/// Whether every sharp edge at `v` is one of `blended`: every other edge there is smooth for a blend of the size
+/// `size`, stored so or by its opening at `v`. A corner face needs that: its rim runs over the cross curves of the
+/// blends and would be broken by an edge left sharp.
+pub(super) fn all_sharp_blended(world: &World, v: VertexId, blended: &[EdgeId], size: f64) -> bool {
     world
         .vertex(v)
         .edges()
-        .all(|x| blended.contains(&x.id()) || x.joins_smoothly_at(x.leaving(v).0))
+        .all(|x| blended.contains(&x.id()) || x.joins_smoothly_at(x.leaving(v).0, size))
 }
 
 /// An end Face through the terminal Vertex and the two contacts, planar where no curved rim bounds it
@@ -8966,7 +8979,7 @@ fn overflowed(options: &BlendOptions, chain: &Chain, crossed: EdgeRef<'_>, place
     if place == OverflowPlace::ChainEnd {
         return if named { Overflowed::Cliff } else { Overflowed::Notch };
     }
-    if of_opposite_convexity(convex, crossed) && options.overflow.cliff {
+    if of_opposite_convexity(convex, crossed, chain.radius) && options.overflow.cliff {
         Overflowed::Cliff
     } else if (options.overflow.keep || (place == OverflowPlace::Beyond && !options.notch_beyond))
         && options.overflow.cliff
@@ -9008,25 +9021,24 @@ fn rolls_onto_opposite_round(
     !options.overflow.keep_before_rounds && opposite
 }
 
-/// Whether the edge `crossed` has the opposite convexity to a blend of the convexity `convex`, by its convexity at its
-/// middle: a convex blend at a concave edge (the foot of a wall), a concave blend at a convex one (the rim of a block).
-/// Behind such an edge the face grows up to a notch; behind one of the same convexity it shrinks. An edge of the rim of
-/// a sheet has no convexity, so not the opposite one either.
+/// Whether the edge `crossed` has the opposite convexity to a blend of the convexity `convex` and the size `size`, by
+/// its convexity at its middle: a convex blend at a concave edge (the foot of a wall), a concave blend at a convex one
+/// (the rim of a block). Behind such an edge the face grows up to a notch; behind one of the same convexity it shrinks.
+/// An edge of the rim of a sheet has no convexity, so not the opposite one either.
 ///
 /// # Cost
 /// The convexity of the edge at its middle.
-fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>) -> bool {
-    growing_band(crossed) == Some(convex)
+fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>, size: f64) -> bool {
+    growing_band(crossed, size) == Some(convex)
 }
 
-/// The convexity of the band that exposes a wall beyond this Edge. A smooth
-/// joint exposes no sector, and neither does an Edge of the rim of a sheet, which has one Lane: no Face stands
-/// beyond it.
-pub(super) fn growing_band(crossed: EdgeRef<'_>) -> Option<bool> {
+/// The convexity of the band of the size `size` that exposes a wall beyond this Edge. A joint that is smooth over that
+/// size exposes no sector, and neither does an Edge of the rim of a sheet, which has one Lane: no Face stands beyond it.
+pub(super) fn growing_band(crossed: EdgeRef<'_>, size: f64) -> Option<bool> {
     if crossed.data().lane_count() < 2 {
         return None;
     }
-    match crossed.convexity((crossed.t0() + crossed.t1()) / 2.0) {
+    match crossed.convexity((crossed.t0() + crossed.t1()) / 2.0, size) {
         Convexity::Convex(_) => Some(false),
         Convexity::Concave(_) => Some(true),
         Convexity::Smooth => None,
@@ -9131,7 +9143,7 @@ fn place_of_rim(world: &World, piece: &TracedPiece, side: usize, rim: LaneRef<'_
 /// # Cost
 /// The outer loop of each support that holds the edge.
 fn bounds_a_hole_of_a_support(piece: &TracedPiece, crossed: EdgeRef<'_>) -> bool {
-    of_opposite_convexity(false, crossed)
+    of_opposite_convexity(false, crossed, piece.radius)
         && crossed.lanes().any(|l| {
             piece.supports.contains(&l.face().id())
                 && l.face()
@@ -9181,7 +9193,7 @@ fn is_cliff_edge(
         world,
         options,
         piece.convex,
-        (edge, smooth_for_ball(edge, at, piece.radius)),
+        (edge, edge.joins_smoothly_at(at, piece.radius)),
         piece.supports[side],
         along,
     ) || at_chain_end
@@ -10043,7 +10055,8 @@ fn changes(
 /// # Cost
 /// The convexity of the edge at its middle and the outer loop of each support that holds it.
 fn returns_over(piece: &TracedPiece, edge: EdgeRef<'_>) -> bool {
-    !edge.is_smooth() && (!of_opposite_convexity(piece.convex, edge) || bounds_a_hole_of_a_support(piece, edge))
+    !edge.is_smooth()
+        && (!of_opposite_convexity(piece.convex, edge, piece.radius) || bounds_a_hole_of_a_support(piece, edge))
 }
 
 /// Tells the changes of `out` on `side` onto an edge the ball returns over ([`returns_over`]) where it comes back: at
@@ -10145,9 +10158,9 @@ fn covered_edge(
 /// support across edges it passes over, with the parameters of the crossing on it: across a single edge the face beyond
 /// it (`lane_t` the parameter of the crossing on that edge), through a vertex the face its continuation enters if it
 /// passes over every edge it crosses on the way there ([`through_vertex`]). It passes over an edge that is smooth for
-/// the ball at the crossing ([`smooth_for_ball`]), and the contact of a chord measured from the edge over one between
-/// the supports of two edges at a joint of the chain ([`Chain::passes_between_supports`]). None where it crosses any
-/// other edge (an overflow, which the segments resolve) or enters no face.
+/// the ball at the crossing ([`FaceAlgorithmsEdgeRef::joins_smoothly_at`]), and the contact of a chord measured from
+/// the edge over one between the supports of two edges at a joint of the chain ([`Chain::passes_between_supports`]).
+/// None where it crosses any other edge (an overflow, which the segments resolve) or enters no face.
 ///
 /// # Cost
 /// Across an edge one point of a pcurve and the joints of the chain; through a vertex that of [`through_vertex`].
@@ -10160,7 +10173,7 @@ fn support_beyond(
     lane_t: f64,
 ) -> Option<(FaceId, Vec2)> {
     let passes = |edge: EdgeRef<'_>, t: f64| {
-        smooth_for_ball(edge, t, piece.radius)
+        edge.joins_smoothly_at(t, piece.radius)
             || (chain.section.edge_chord().is_some() && chain.passes_between_supports(world, edge))
     };
     piece.contact_on(side).goes_on_to(world, crossing, lane_t, passes)
@@ -14131,7 +14144,7 @@ impl<'w> Builder<'w> {
         // Behind an edge of the same convexity the face behind shrinks to its cut, and only an edge along a face at an
         // end of the blended edge that meets a support there in a corner of the opposite convexity grows: the wall the
         // edge ends at.
-        let opposite = of_opposite_convexity(piece.convex, crossed);
+        let opposite = of_opposite_convexity(piece.convex, crossed, piece.radius);
         let ends: Vec<VertexId> = self.world.edge(piece.edge).vertices().map(|v| v.id()).collect();
         let grows_at_an_end = |f: FaceId| {
             !piece.supports.contains(&f)
@@ -14140,7 +14153,7 @@ impl<'w> Builder<'w> {
                         y.id() != piece.edge
                             && y.lane_in(f).is_some()
                             && piece.supports.iter().any(|&s| y.lane_in(s).is_some())
-                            && of_opposite_convexity(piece.convex, y)
+                            && of_opposite_convexity(piece.convex, y, piece.radius)
                     })
                 })
         };
@@ -14407,7 +14420,8 @@ impl<'w> Builder<'w> {
         // while this round is built, and its blend then ends at the face that capped this one.
         let saddle = |l: LaneRef<'_>| {
             let e = l.edge().id();
-            of_opposite_convexity(piece.convex, l.edge()) && !self.chains.iter().any(|c| c.edges.contains(&e))
+            of_opposite_convexity(piece.convex, l.edge(), piece.radius)
+                && !self.chains.iter().any(|c| c.edges.contains(&e))
         };
         let (lane, across) = match at_v(support, false) {
             Some(lane) => (lane, false),
@@ -14917,7 +14931,7 @@ impl<'w> Builder<'w> {
             if !across {
                 return false;
             }
-            match (edge.convexity(t), piece.convex) {
+            match (edge.convexity(t, piece.radius), piece.convex) {
                 (Convexity::Concave(_), true) | (Convexity::Convex(_), false) => return true,
                 (Convexity::Convex(_), true) | (Convexity::Concave(_), false) | (Convexity::Smooth, _) => {}
             }
@@ -16195,7 +16209,7 @@ impl<'w> Builder<'w> {
                     .crossed
                     .into_iter()
                     .map(|e| self.world.edge(e))
-                    .find(|e| !smooth_for_ball(*e, e.leaving(through.vertex).0, piece.radius))
+                    .find(|e| !e.joins_smoothly_at(e.leaving(through.vertex).0, piece.radius))
             })
             .unwrap_or(first)
     }
@@ -17950,12 +17964,13 @@ fn on_support(world: &World, (support, uv): (FaceId, Vec2)) -> bool {
 }
 
 /// The parameter of `edge` at which the contact point `p` lies on it: within the tolerance `tol` of the contact curve
-/// and that of the edge; on an edge smooth for the ball of radius `radius` there ([`smooth_for_ball`]: its faces move
-/// the contact points of that ball apart by no more than the largest local tolerance) also up to the largest local
-/// tolerance off it, as long as no other edge of the faces of `edge` lies nearer to `p`; none farther off. The one question whether a contact point
-/// lies on an edge it crosses: where the support changes at a joint ([`support_change`]) and where a piece rolled on
-/// from a change begins on the edge it crossed ([`changes`]). The corner there takes the gap into its tolerance
-/// ([`Corners::add`]), which C3 bounds by the largest local tolerance as for every group of points.
+/// and that of the edge; on an edge smooth for the ball of radius `radius` there
+/// ([`FaceAlgorithmsEdgeRef::joins_smoothly_at`]: its faces move the contact points of that ball apart by no more than
+/// the largest local tolerance) also up to the largest local tolerance off it, as long as no other edge of the faces of
+/// `edge` lies nearer to `p`; none farther off. The one question whether a contact point lies on an edge it crosses:
+/// where the support changes at a joint ([`support_change`]) and where a piece rolled on from a change begins on the
+/// edge it crossed ([`changes`]). The corner there takes the gap into its tolerance ([`Corners::add`]), which C3 bounds
+/// by the largest local tolerance as for every group of points.
 ///
 /// # Cost
 /// A projection onto the edge; beyond the tolerances one onto every other edge of its faces.
@@ -17972,7 +17987,7 @@ fn on_edge_within(edge: EdgeRef<'_>, p: Vec3, (tol, radius): (f64, f64)) -> Opti
         "a gap that a corner takes into its tolerance against the upper bound of a tolerance, which the world checks \
          exactly: at the bound it is allowed",
     ) == Ordering::Greater;
-    if beyond_bound || !smooth_for_ball(edge, t, radius) {
+    if beyond_bound || !edge.joins_smoothly_at(t, radius) {
         return None;
     }
     let nearer = edge.lanes().flat_map(|lane| lane.face().lanes()).any(|lane| {
@@ -19666,11 +19681,11 @@ mod tests {
     const KINK: f64 = 1e-6;
 
     /// The radius of a ball for which the kink of [`kinked_prism`] is smooth: it moves the contact points on both sides
-    /// apart by far less than the largest local tolerance ([`smooth_for_ball`]).
+    /// apart by far less than the largest local tolerance ([`FaceAlgorithmsEdgeRef::joins_smoothly_at`]).
     const SMALL_BALL: f64 = 1.0;
 
     /// The radius of a ball for which the kink of [`kinked_prism`] is sharp: over it the kink moves the contact points
-    /// on both sides apart by twice the largest local tolerance ([`smooth_for_ball`]).
+    /// on both sides apart by twice the largest local tolerance ([`FaceAlgorithmsEdgeRef::joins_smoothly_at`]).
     const BALL_THE_KINK_MOVES: f64 = 2.0 * MAX_LOCAL_TOL / KINK;
 
     /// The half width of [`kinked_prism`] in x: the length of each side that meets at the kink.

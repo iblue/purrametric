@@ -160,7 +160,7 @@ There is no radius, no cross section and no transition. The feature has no numer
 | the band of a sample against the tolerance of the Edge | length | as for every blend (`check`) | not open |
 | r at the end Vertex of the guide where the Edge of side set 2 ends too | – | none: the apex is given by the Vertex | – |
 | the symmetry of the three supports | as today's fold | as today | as today |
-| the opening of an Edge inside a set where a contact crosses it | angle times r | `classify(opening · r, MAX_LOCAL_TOL)`, as `smooth_for_ball` | smooth: a change of support |
+| the opening of an Edge inside a set where a contact crosses it | angle times r | `joins_smoothly_at(t, r)`, the [side of an Edge](edge-side.md) | smooth: a change of support |
 
 ### Representation of the surfaces
 

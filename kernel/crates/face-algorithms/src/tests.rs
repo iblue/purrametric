@@ -956,18 +956,51 @@ fn the_edges_of_a_box_and_a_cylinder_are_convex() {
     let mut world = World::new();
     let body = unit(&mut world);
     for edge in world.body(body).edges() {
-        let Convexity::Convex(angle) = edge.convexity((edge.t0() + edge.t1()) / 2.0) else {
+        let Convexity::Convex(angle) = edge.convexity((edge.t0() + edge.t1()) / 2.0, 1.0) else {
             panic!("a box is convex");
         };
         assert!((angle - FRAC_PI_2).abs() < 1e-12);
     }
     let round = cylinder(&mut world);
     for edge in world.body(round).edges() {
-        assert!(matches!(edge.convexity(1.0), Convexity::Convex(a) if (a - FRAC_PI_2).abs() < 1e-12));
+        assert!(matches!(edge.convexity(1.0, 1.0), Convexity::Convex(a) if (a - FRAC_PI_2).abs() < 1e-12));
+        assert_eq!(
+            edge.convexity(1.0, 0.0),
+            Convexity::Smooth,
+            "over no size nothing parts"
+        );
     }
     let edge = world.body(round).edges().next().expect("edges").id();
     world.edge_mut(edge).set_smooth(true);
-    assert_eq!(world.edge(edge).convexity(1.0), Convexity::Smooth);
+    assert_eq!(world.edge(edge).convexity(1.0, 1.0), Convexity::Smooth);
+    assert_eq!(world.edge(edge).opening(1.0), 0.0);
+}
+
+#[test]
+fn an_edge_has_a_side_from_the_size_on_over_which_its_faces_part_by_more_than_an_edge_may_be_off() {
+    // Two faces that turn by 10⁻⁴ rad, either way: over 10 mm they part by the largest tolerance of an edge.
+    for rise in [1e-4, -1e-4] {
+        let mut world = World::new();
+        let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([rise; 3]), 1.0);
+        let edge = world.edge(edge);
+        let opening = edge.opening(0.5);
+        assert!((opening + rise).abs() < 1e-11, "a strip that rises makes a valley: {opening}");
+        for size in [0.0, 1.0, 9.9] {
+            assert_eq!(edge.convexity(0.5, size), Convexity::Smooth, "over {size} mm");
+            assert!(edge.joins_smoothly_at(0.5, size));
+        }
+        for size in [10.1, 1000.0] {
+            let side = edge.convexity(0.5, size);
+            assert_eq!(
+                (side.is_convex(), side.is_concave()),
+                (rise < 0.0, rise > 0.0),
+                "over {size} mm"
+            );
+            assert!(!edge.joins_smoothly_at(0.5, size));
+        }
+        // Over its own extent of 1 mm it has none.
+        assert!(edge.middle_convexity().is_smooth());
+    }
 }
 
 /// A sheet of the plane y = 0 over x in [0, 5] and a quarter of the cylinder of radius 5 about x = 0, y = 5 that rises
@@ -1060,7 +1093,8 @@ fn a_knife_is_convex_and_a_crack_concave_though_their_normals_are_opposite_alike
         let edge = tangent_walls(&mut world, outward);
         let edge = world.edge(edge);
         assert_eq!(edge.cusp_at(1.0, LINEAR_RESOLUTION), Some(cusp));
-        assert_eq!(edge.convexity(1.0), convexity);
+        assert_eq!(edge.convexity(1.0, 1.0), convexity);
+        assert_eq!(edge.opening(1.0), if outward { PI } else { -PI });
     }
 }
 
@@ -1078,13 +1112,6 @@ fn an_edge_has_a_cusp_only_where_its_faces_fold_onto_each_other_and_part() {
         None,
         "faces that do not part within the tolerance"
     );
-}
-
-#[test]
-fn the_signed_angle_of_an_opening_is_positive_where_convex_negative_where_concave_and_zero_where_smooth() {
-    assert_eq!(Convexity::Convex(0.25).signed_angle(), 0.25);
-    assert_eq!(Convexity::Concave(0.25).signed_angle(), -0.25);
-    assert_eq!(Convexity::Smooth.signed_angle(), 0.0);
 }
 
 /// The sheet of the squares [0, 1]² and [1, 2] × [0, 1] in the ground plane, both facing up, with the edge they share
@@ -1147,20 +1174,20 @@ fn an_edge_joins_smoothly_at_a_place_where_it_is_stored_so_or_its_faces_are_tang
         let e = world.edge(edge);
         (e.t0() + e.t1()) / 2.0
     };
-    assert!(!world.edge(edge).joins_smoothly_at(middle(&world)));
+    assert!(!world.edge(edge).joins_smoothly_at(middle(&world), 1.0));
     world.edge_mut(edge).set_smooth(true);
-    assert!(world.edge(edge).joins_smoothly_at(middle(&world)));
+    assert!(world.edge(edge).joins_smoothly_at(middle(&world), 1.0));
     let shared = two_squares(&mut world);
     assert!(!world.edge(shared).is_smooth());
     for t in [0.0, 0.5, 1.0] {
-        assert!(world.edge(shared).joins_smoothly_at(t));
+        assert!(world.edge(shared).joins_smoothly_at(t, 1.0));
     }
     let rim = world
         .edge(shared)
         .start()
         .and_then(|v| v.edges().find(|e| e.lanes().count() == 1))
         .expect("an edge of the rim at the shared edge");
-    assert!(!rim.joins_smoothly_at(rim.t0()));
+    assert!(!rim.joins_smoothly_at(rim.t0(), 1.0));
 }
 
 /// The tilt of the control points of the curve of [`two_faces_along_the_y_axis`] off the line of its edge: its end
@@ -1292,11 +1319,11 @@ fn the_opening_in_the_middle_of_an_edge_speaks_for_the_whole_only_where_the_edge
     let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([1.0, -3.0, 1.0]), 1.0);
     let edge = world.edge(edge);
     for t in [0.0, 1.0] {
-        assert!(edge.convexity(t).is_concave(), "{:?}", edge.convexity(t));
+        assert!(edge.convexity(t, 1.0).is_concave(), "{:?}", edge.convexity(t, 1.0));
     }
     let middle = edge.middle_convexity();
-    assert_eq!(middle, edge.convexity(0.5));
-    assert!((middle.signed_angle() - FRAC_PI_4).abs() < 1e-12, "{middle:?}");
+    assert_eq!(middle, edge.convexity(0.5, 1.0));
+    assert!((edge.opening(0.5) - FRAC_PI_4).abs() < 1e-12, "{middle:?}");
     assert!(middle.is_convex() && !middle.is_concave() && !middle.is_smooth());
     // 1 − 2 y, which passes 0 in the middle.
     let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([1.0, 0.0, -1.0]), 1.0);
@@ -1736,7 +1763,7 @@ fn a_concave_edge_bends_into_the_material() {
         None,
         vec![LoopSpec { lanes: wall_loop }],
     );
-    assert!(matches!(world.edge(hollow).convexity(0.5), Convexity::Concave(a) if (a - FRAC_PI_2).abs() < 1e-12));
+    assert!(matches!(world.edge(hollow).convexity(0.5, 1.0), Convexity::Concave(a) if (a - FRAC_PI_2).abs() < 1e-12));
 }
 
 #[test]

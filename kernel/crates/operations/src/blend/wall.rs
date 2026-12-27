@@ -86,7 +86,7 @@ impl Wall {
             if fa == fb {
                 continue;
             }
-            match e.convexity(e.leaving(vertex).0) {
+            match e.convexity(e.leaving(vertex).0, reach) {
                 Convexity::Convex(_) | Convexity::Smooth => sets.union(fa, fb),
                 Convexity::Concave(_) => {}
             }

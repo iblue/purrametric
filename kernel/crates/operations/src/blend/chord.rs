@@ -114,7 +114,7 @@ pub(super) fn refusal(
                     }
                 }
                 let Some(other) = other else {
-                    return match chord.lengths_at(across.edge.convexity(across.t).signed_angle().abs()) {
+                    return match chord.lengths_at(across.edge.opening(across.t).abs()) {
                         Some(_) => limit(),
                         None => Some(BlendError::AngleMisses(edge, across.t)),
                     };
