@@ -19,12 +19,12 @@ fn near(size: f64) -> f64 {
     10.0 * tol_of(size)
 }
 
-fn segment(a: Vec3, b: Vec3) -> MeowEdge {
+pub(super) fn segment(a: Vec3, b: Vec3) -> MeowEdge {
     let d = b - a;
     edge(Curve::Line(Line::new(a, d.normalize())), 0.0, d.len())
 }
 
-fn edge(curve: Curve, t0: f64, t1: f64) -> MeowEdge {
+pub(super) fn edge(curve: Curve, t0: f64, t1: f64) -> MeowEdge {
     MeowEdge {
         curve,
         t0,
@@ -45,14 +45,14 @@ fn arc(centre: Vec3, radius: f64, t0: f64, t1: f64) -> MeowEdge {
 }
 
 /// The cubic with the four control points, over 0 to 1.
-fn cubic(points: [Vec3; 4]) -> MeowEdge {
+pub(super) fn cubic(points: [Vec3; 4]) -> MeowEdge {
     let knots = KnotVector::new(3, [[0.0; 4], [1.0; 4]].concat(), false).expect("knots");
     let curve = NurbsCurve::new(Arc::new(knots), points.to_vec(), Vec::new()).expect("a curve");
     edge(Curve::Nurbs(Arc::new(curve)), 0.0, 1.0)
 }
 
 /// One closed chain of the edges, each with whether the chain runs along its curve, and its continuity.
-fn chain_of(edges: Vec<(MeowEdge, bool, Continuity)>) -> (MeowSource, Vec<FillEdge>) {
+pub(super) fn chain_of(edges: Vec<(MeowEdge, bool, Continuity)>) -> (MeowSource, Vec<FillEdge>) {
     let chain = edges
         .iter()
         .enumerate()
@@ -69,16 +69,16 @@ fn chain_of(edges: Vec<(MeowEdge, bool, Continuity)>) -> (MeowSource, Vec<FillEd
 }
 
 /// A chain of edges held in position.
-fn in_position(edges: Vec<(MeowEdge, bool)>) -> (MeowSource, Vec<FillEdge>) {
+pub(super) fn in_position(edges: Vec<(MeowEdge, bool)>) -> (MeowSource, Vec<FillEdge>) {
     chain_of(edges.into_iter().map(|(e, way)| (e, way, Continuity::G0)).collect())
 }
 
-fn filled((src, chain): &(MeowSource, Vec<FillEdge>)) -> MeowFill {
+pub(super) fn filled((src, chain): &(MeowSource, Vec<FillEdge>)) -> MeowFill {
     meow_fill(src, std::slice::from_ref(chain), &Guides::NONE).expect("a fill")
 }
 
 /// The point of the surface at the shares (a, b) of its ranges.
-fn at_shares(s: &NurbsSurface, a: f64, b: f64) -> Vec3 {
+pub(super) fn at_shares(s: &NurbsSurface, a: f64, b: f64) -> Vec3 {
     let r = s.knot_range();
     s.eval(r.min.x + (r.max.x - r.min.x) * a, r.min.y + (r.max.y - r.min.y) * b)
 }

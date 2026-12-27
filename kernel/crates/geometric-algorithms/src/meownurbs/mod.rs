@@ -1688,6 +1688,8 @@ fn build(
 const BOX_SAMPLES: usize = 16;
 
 #[cfg(test)]
+mod closed_tests;
+#[cfg(test)]
 mod spanned_tests;
 #[cfg(test)]
 mod tests;

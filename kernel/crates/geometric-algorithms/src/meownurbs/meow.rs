@@ -120,8 +120,7 @@ use super::course::carried;
 use super::dome::ribbon;
 use super::spanned::{UNTURNED, spanned, turns};
 use super::spline_ls::{
-    Assembler, Layout, Op, Region, Rows, Rule, Square, Squares, Sum, Targets, TensorGrid, alm, diag_mean,
-    penalty_system,
+    Assembler, Layout, Op, Region, Rows, Rule, Square, Squares, Sum, Targets, TensorGrid, alm, penalty_system,
 };
 use super::support::{Banded, MAX_DERS, MAX_ORDER, ders_basis_funs, find_span, powi, root};
 use super::*;
@@ -257,6 +256,10 @@ impl Setup<'_> {
         } else {
             0
         };
+        // (a plane has no energy: counted from its own the fill is the same, and the unknowns are only what it adds)
+        if matches!(self.over, Over::Plane) {
+            dm.lift_into(grid, &vec![0.0; grid.unknowns() / 3], &mut m.reference);
+        }
         m.pass(first, &tg, &soft, &none, &mut x)?;
         // the surface the sides span, and the natural fill counted from it; over a plane the chain runs across the grid
         // and no line of it is a side
@@ -1476,7 +1479,10 @@ impl FairingEnergy {
 
 /// meowNURBS's energy over the grid: the third derivatives, the plate's share of
 /// the second and the tension on the first. Gauss points per cell, inside the domain in full, outside at
-/// `Policy::outside_meow`; a trace of its scale on the diagonal.
+/// `Policy::outside_meow`.
+///
+/// It is 0 for an even slope only, which the positions along a closed chain determine: with their rows the system is
+/// definite.
 fn meow_energy(grid: &Grid, poly: &Loops2, energy: FairingEnergy) -> Banded {
     let plate = energy.plate;
     let tg = TensorGrid::new(grid, Rule::whole(grid.p, 3));
@@ -1502,7 +1508,7 @@ fn meow_energy(grid: &Grid, poly: &Loops2, energy: FairingEnergy) -> Banded {
         Square::of(1, 0, energy.tension),
         Square::of(0, 1, energy.tension),
     ];
-    let mut k0 = asm.energy(
+    asm.energy(
         &Squares(if energy.height {
             &squares
         } else {
@@ -1512,10 +1518,5 @@ fn meow_energy(grid: &Grid, poly: &Loops2, energy: FairingEnergy) -> Banded {
             band: grid.scalar_band(),
         },
         Sum::PerCell,
-    );
-    let tikhonov = diag_mean(&k0) * Policy::DEFAULT.tikhonov;
-    for i in 0..k0.n() {
-        k0.add(i, i, tikhonov);
-    }
-    k0
+    )
 }
