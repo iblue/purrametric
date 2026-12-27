@@ -891,6 +891,14 @@ impl<'a> Meow<'a> {
         }
     }
 
+    /// How wide the fill is across a piece whose fill has its edges on lines of the grid.
+    fn width_across(&self, pi: usize) -> Option<f64> {
+        let sample = self.f.samples.iter().find(|s| s.piece == pi)?;
+        let along = axis_of(v2(sample.d.y, -sample.d.x));
+        let (start, end) = self.f.grid.rectangle()[1 - along];
+        self.f.aligned.then_some(end - start)
+    }
+
     /// The reliefs of order j: per piece held to it a blend along the piece,
     /// 1 at a vertex where the continuity cannot hold up to it, 0 in full
     /// continuity (its two ends' lengths shares of the piece).
@@ -909,14 +917,16 @@ impl<'a> Meow<'a> {
                     return None;
                 }
                 let len = &self.len;
+                let widest = self
+                    .width_across(pi)
+                    .map_or(f64::MAX, |width| Policy::DEFAULT.relief_widths * width);
                 let mut wid = [0.0; 2];
                 for (e, end) in [false, true].into_iter().enumerate() {
                     let other = self.met_at(pi, end);
                     // (the piece met there asking for this order where it cannot
                     // have it up to the vertex: both give way there)
                     let theirs = g_of(other) >= j && self.face_at(other, !end).is_some() && needs(other, !end);
-                    let (short, long) = (len[pi].min(len[other]), len[pi].max(len[other]));
-                    let lref = root(short * long.min(Policy::DEFAULT.relief_longer * short));
+                    let lref = root(len[pi] * len[other]).min(widest);
                     if needs(pi, end) {
                         wid[e] = (Policy::DEFAULT.relief * misfit[pi][e][0] * lref)
                             .max(Policy::DEFAULT.relief_min[j - 1] * lref)
