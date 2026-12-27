@@ -6232,13 +6232,14 @@ fn the_rounds_of_the_circle_of_a_loft_to_a_rectangle_meet_in_mitres_that_end_bes
 }
 
 #[test]
-fn rounds_whose_mitre_ends_on_both_rims_as_far_as_their_grazing_contact_curves_tell_meet_like_symmetric_ones() {
+fn rounds_whose_rims_end_on_a_side_edge_within_the_largest_local_tolerance_meet_like_symmetric_ones() {
     // The loft of the test before with the upper corner moved off the plane of symmetry by `off`: the side edge leans
     // sideways, and the mitre of the two rounds ends beside it. The contact curve of each round grazes the other
     // round there, at the slight kink of the two side faces, and its place along itself is known that much worse than
-    // the curve. As long as the two places lie within that of each other, the mitre ends on the rims of both bands
-    // in one vertex, as for the symmetric loft; farther apart the band of one round reaches into that of the other,
-    // and the larger one gets a cap edge of its own.
+    // the curve. As long as the rims end on the side edge within the largest local tolerance of each other, one vertex
+    // holds the mitre and both ends, as for the symmetric loft: they are 3·10⁻⁵ mm apart at 0.005 and 3.1·10⁻⁴ mm at
+    // 0.05. At 0.3 they are 1.9·10⁻³ mm apart: the band of one round reaches into that of the other, and the larger one
+    // gets a cap edge of its own.
     let built = |off: f64| {
         let mut world = World::new();
         let body = pentagons_lofted_with_corners(&mut world, (10.0, 5.0), (12.0, 5.0 + off), 0.0);
@@ -6259,13 +6260,11 @@ fn rounds_whose_mitre_ends_on_both_rims_as_far_as_their_grazing_contact_curves_t
     };
     let symmetric = built(0.0);
     assert_eq!(symmetric.0, 2, "a round per half");
+    for off in [0.005, 0.05] {
+        assert_eq!(built(off), symmetric, "one vertex on the side edge at {off}");
+    }
     assert_eq!(
-        built(0.005),
-        symmetric,
-        "the mitre ends beside the side edge within what the grazing contact curves tell: one vertex"
-    );
-    assert_eq!(
-        built(0.05),
+        built(0.3),
         (symmetric.0, symmetric.1 + 1, symmetric.2 + 1),
         "the mitre ends beside the side edge: a cap edge and a vertex more"
     );
@@ -8570,28 +8569,15 @@ fn apart_on_a_hollow_crease((slant, degrees): (f64, f64), r: f64) -> f64 {
 }
 
 #[test]
-fn two_rims_that_end_on_a_crease_farther_apart_than_an_edge_is_long_end_in_a_corner_each() {
-    // Both rims cross the crease within the largest local tolerance of each other, 3.5·10⁻⁴ and 9.8·10⁻⁴ mm apart. The
-    // place where a contact curve pierces the other round is known to several 10⁻³ mm along it, but the crossing with
-    // the crease as well as the curve: the two are two corners with an edge between them, no wider than a crossing needs.
-    for (slant, degrees, r) in [(0.1, 0.1, 1.0), (0.5, 0.05, 1.0)] {
+fn two_rims_that_end_on_a_crease_within_the_largest_local_tolerance_end_in_one_corner_between_them() {
+    // Both rims cross the crease 1.05·10⁻⁵ mm apart, not told from each other, and 1.05·10⁻⁴, 3.5·10⁻⁴ and 9.8·10⁻⁴ mm.
+    // The place where a contact curve pierces the other round is known to several 10⁻³ mm along it, the crossing with
+    // the crease as well as the curve. One corner holds both: on the middle between them it needs half that way and
+    // what each crossing is known to, on one of them it would need the whole way.
+    for (slant, degrees, r) in [(0.01, 0.1, 0.3), (0.01, 0.3, 1.0), (0.1, 0.1, 1.0), (0.5, 0.05, 1.0)] {
         let what = format!("slant {slant}, corner {degrees}°, r = {r}");
         let apart = apart_on_a_hollow_crease((slant, degrees), r);
-        assert!((3e-4..MAX_LOCAL_TOL).contains(&apart), "{what}: {apart}");
-        let (counts, widest) = rounded_at_a_hollow_crease((slant, degrees), LINEAR_RESOLUTION, r);
-        assert_eq!(counts, [21, 14], "{what}");
-        assert!(widest <= 2.0 * LINEAR_RESOLUTION, "{what}: a corner of {widest}");
-    }
-}
-
-#[test]
-fn two_rims_that_end_on_a_crease_nearer_than_an_edge_is_long_end_in_one_corner_between_them() {
-    // Both rims cross the crease 1.05·10⁻⁵ mm apart, not told from each other, and 1.05·10⁻⁴ mm, too near for an edge
-    // between them by its tolerance: one corner holds both. On the middle between them it needs half that way and what
-    // each crossing is known to, on one of them it would need the whole way.
-    for (slant, degrees, r) in [(0.01, 0.1, 0.3), (0.01, 0.3, 1.0)] {
-        let what = format!("slant {slant}, corner {degrees}°, r = {r}");
-        let apart = apart_on_a_hollow_crease((slant, degrees), r);
+        assert!(apart < MAX_LOCAL_TOL, "{what}: {apart}");
         let (counts, widest) = rounded_at_a_hollow_crease((slant, degrees), LINEAR_RESOLUTION, r);
         assert_eq!(counts, [20, 13], "{what}");
         assert!(
@@ -8602,13 +8588,26 @@ fn two_rims_that_end_on_a_crease_nearer_than_an_edge_is_long_end_in_one_corner_b
 }
 
 #[test]
+fn two_rims_that_end_on_a_crease_farther_apart_than_the_largest_local_tolerance_end_in_a_corner_each() {
+    // 1.4·10⁻³ and 2.9·10⁻³ mm apart: two corners with an edge between them, no wider than a crossing needs.
+    for (slant, degrees, r) in [(0.1, 0.4, 1.0), (0.5, 0.05, 3.0)] {
+        let what = format!("slant {slant}, corner {degrees}°, r = {r}");
+        let apart = apart_on_a_hollow_crease((slant, degrees), r);
+        assert!((MAX_LOCAL_TOL..3.0 * MAX_LOCAL_TOL).contains(&apart), "{what}: {apart}");
+        let (counts, widest) = rounded_at_a_hollow_crease((slant, degrees), LINEAR_RESOLUTION, r);
+        assert_eq!(counts, [21, 14], "{what}");
+        assert!(widest <= 2.0 * LINEAR_RESOLUTION, "{what}: a corner of {widest}");
+    }
+}
+
+#[test]
 fn two_rims_that_end_on_a_loose_crease_end_in_one_corner_or_in_two_by_what_its_tolerance_leaves() {
     // The crease is known to 1.5·10⁻⁴ mm, as one between two fitted faces. With r = 1 both rims cross it 9.8·10⁻⁴ mm
-    // apart: an edge there would be shorter than ten times its tolerance, and a corner on one of the crossings would
-    // need 1.13·10⁻³ mm to hold the other, more than a vertex may have. The one between them needs 6.4·10⁻⁴ mm. With
-    // r = 2 they are 1.95·10⁻³ mm apart, and the edge between two corners is long enough.
+    // apart: a corner on one of the crossings would need 1.13·10⁻³ mm to hold the other, more than a vertex may have,
+    // the one between them needs 6.4·10⁻⁴ mm. With r = 1.3 they are 1.27·10⁻³ mm apart, too near for an edge of its
+    // tolerance, and one corner still holds both. With r = 2 they are 1.95·10⁻³ mm apart, and the edge is long enough.
     let (lean, known) = ((0.5, 0.05), 1.5e-4);
-    for (r, counts, held) in [(1.0, [20, 13], 0.5), (2.0, [21, 14], 0.0)] {
+    for (r, counts, held) in [(1.0, [20, 13], 0.5), (1.3, [20, 13], 0.5), (2.0, [21, 14], 0.0)] {
         let apart = apart_on_a_hollow_crease(lean, r);
         assert!(apart + known > MAX_LOCAL_TOL, "r = {r}: {apart}");
         let (found, widest) = rounded_at_a_hollow_crease(lean, known, r);
