@@ -1802,6 +1802,7 @@ export function createApp(dependencies: AppDependencies): App {
     const number = ++draftNumber;
     if (draft.previewMode === 'none') {
       client.discardPending(PREVIEW_TAG);
+      client.giveUp(PREVIEW_TAG);
       if (draft.preview.status !== 'none') {
         setDraft({ ...draft, preview: { status: 'none' } });
       }
@@ -1811,6 +1812,7 @@ export function createApp(dependencies: AppDependencies): App {
       if (draft.preview.status !== 'none') {
         setDraft({ ...draft, preview: { status: 'none' } });
       }
+      client.giveUp(PREVIEW_TAG);
       await endPreview(draft);
       return;
     }
@@ -2445,6 +2447,7 @@ export function createApp(dependencies: AppDependencies): App {
       }
       draftNumber++;
       toModel();
+      client.giveUp(PREVIEW_TAG);
       await endPreview(draft);
     },
 

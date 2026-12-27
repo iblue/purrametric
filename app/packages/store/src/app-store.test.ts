@@ -1218,6 +1218,54 @@ describe('createApp', () => {
     expect(transport.renewals).toBe(0);
   });
 
+  it('returns to the previous preview at once when the reply of the cancelled one is slow to arrive', async () => {
+    const { app, transport } = await started();
+    transport.stopsInPlace = true;
+    transport.stopArrives = false;
+    app.actions.beginFeature(extrusion(1), null, true);
+    await settle();
+    transport.setScript((request) => {
+      const answer = new FakeKernel().answer(request);
+      return request.body.type === 'preview' ? { kind: 'hold', answer } : answer;
+    });
+    app.actions.tryDraft(extrusion(2), true);
+    await settle();
+    app.actions.cancel();
+    await settle();
+    expect(transport.holding).toBe(true);
+    const { mode, notices, busy } = app.store.getState();
+    expect(busy).toBeNull();
+    expect(mode.kind === 'editFeature' && mode.draft).toMatchObject({
+      spec: extrusion(1),
+      preview: { status: 'shown', feature: { status: { type: 'failed' } } },
+    });
+    expect(notices.map((notice) => notice.message)).toEqual([{ kind: 'stopped' }]);
+    // What arrives later is not shown any more.
+    transport.release();
+    await settle();
+    const later = app.store.getState().mode;
+    expect(later.kind === 'editFeature' && later.draft.spec).toEqual(extrusion(1));
+  });
+
+  it('stops the preview the kernel still works on when its page is cancelled, without a notice', async () => {
+    const { app, transport } = await started();
+    transport.stopsInPlace = true;
+    transport.setScript((request) => {
+      const answer = new FakeKernel().answer(request);
+      return request.body.type === 'preview' ? { kind: 'hold', answer } : answer;
+    });
+    app.actions.beginFeature(extrusion(1), null, true);
+    await settle();
+    expect(transport.holding).toBe(true);
+    await app.actions.cancelFeature();
+    expect(transport.holding).toBe(false);
+    const { mode, notices, busy } = app.store.getState();
+    expect(mode.kind).toBe('model');
+    expect(busy).toBeNull();
+    expect(notices).toEqual([]);
+    expect(transport.requestsOf('endPreview')).toHaveLength(1);
+  });
+
   it('keeps the typed parameters of an undecided preview the kernel stopped', async () => {
     const { app, transport } = await started();
     transport.stopsInPlace = true;
