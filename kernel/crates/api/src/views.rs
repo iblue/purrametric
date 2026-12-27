@@ -510,7 +510,7 @@ fn curve_display(
 /// sampled over its range at `quality`, with the middle of its range, by edge and along it.
 ///
 /// # Cost
-/// The pieces of every cut edge and the samples of every piece, one buffer per piece.
+/// The forming of the pieces on first use and the samples of every piece, one buffer per piece.
 pub fn edge_piece_views(
     state: &State,
     quality: MeshQuality,

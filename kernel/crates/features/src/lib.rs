@@ -35,6 +35,7 @@ mod chamfer;
 mod copies;
 mod curves;
 mod cut_with_surface;
+mod cutting;
 mod delete_body;
 mod delete_face;
 mod derive;
