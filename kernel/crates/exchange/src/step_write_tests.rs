@@ -10,8 +10,8 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    BlendSection, ChainPiece, Circle, Coincidence, ConicArc, Curve, CurveChain, Ellipse, Frame, KnotVector, Law, Line,
-    NurbsCurve, NurbsSurface, Plane, Surface, SurfaceEval,
+    BlendSection, ChainPiece, Circle, Coincidence, ConicArc, Curve, CurveChain, Ellipse, FIT_BETWEEN_PLACES, Frame,
+    KnotVector, Law, Line, NurbsCurve, NurbsSurface, Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -19,8 +19,9 @@ use pm_numerics::{
 };
 use pm_operations::prelude::*;
 use pm_operations::{
-    BlendCell, BlendChainSpec, BlendOptions, BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, GuideInfluence,
-    LoftCell, LoftEnds, ProfileLoop, ProfileSegment, SectionCourses, SweepCell, SweepEnd, SweepPath,
+    BlendCell, BlendChainSpec, BlendOptions, BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, FaceImage,
+    GuideInfluence, LoftCell, LoftEnds, ProfileLoop, ProfileSegment, SectionCourses, SkinCell, SweepCell, SweepEnd,
+    SweepPath,
 };
 use pm_topology::{BlendKind, BodyId, Direction, EdgeId, Facing, World};
 
@@ -631,7 +632,10 @@ fn an_extruded_spline_is_a_b_spline_exactly_and_its_fit_is_the_same_solid() {
         face.surface(),
         pm_oriented_geometry::prelude::OrientedFaceRef::uv_layout(face).range,
     );
-    let (fitted, deviation) = face.surface().fitted(region).expect("a smooth surface");
+    let (fitted, deviation) = face
+        .surface()
+        .fitted(region, pm_numerics::FIT_ACCURACY)
+        .expect("a smooth surface");
     assert!(deviation <= pm_numerics::FIT_ACCURACY);
     let Surface::Nurbs(exact) = read
         .body(back[0])
@@ -725,9 +729,74 @@ fn an_extruded_ellipse_is_fitted_within_the_accuracy() {
         (written.exact_faces, written.fitted_faces, written.fitted_edges),
         (2, 1, 0)
     );
-    assert!(written.deviation <= pm_numerics::FIT_ACCURACY);
+    assert!(written.deviation * FIT_BETWEEN_PLACES <= LINEAR_RESOLUTION);
     assert!(written.uncertainty < 2.0 * LINEAR_RESOLUTION);
     assert!(written.text.contains("ELLIPSE"));
+}
+
+#[test]
+fn the_offset_of_a_revolved_spline_is_fitted_within_the_linear_resolution() {
+    // A spindle about the y axis with a side of six cubic spans, half a turn of it, every face moved inwards by 2: the
+    // curvature of the offset of its side jumps at every knot of the side, in both directions.
+    let side = [
+        (23.0, 0.0),
+        (23.5, 10.0),
+        (24.7, 32.0),
+        (33.2, 65.0),
+        (41.4, 101.0),
+        (42.4, 138.0),
+        (41.3, 171.0),
+        (32.4, 188.0),
+        (29.0, 195.0),
+    ];
+    let (bottom, top) = (Vec3::ZERO, Vec3::new(0.0, 195.0, 0.0));
+    let side: Vec<Vec3> = side.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
+    let (first, last) = (side[0], side[side.len() - 1]);
+    let profile = ProfileLoop {
+        segments: vec![
+            segment(bottom, first, 0),
+            ProfileSegment {
+                t0: 0.0,
+                t1: (side.len() - 3) as f64,
+                curve: cubic(side),
+                direction: Direction::Along,
+                name: named(Token::Line, 1),
+            },
+            segment(last, top, 2),
+            segment(top, bottom, 3),
+        ],
+        corners: vec![bottom, first, last, top],
+    };
+    let (mut world, solid) = revolved(&[profile], PI);
+    let inner = world
+        .offset_solid(
+            solid,
+            |_| FaceImage::offset(-2.0),
+            |cell| match cell {
+                SkinCell::Body => named(Token::Body, 2),
+                SkinCell::Face(_, name) => name.clone(),
+                SkinCell::Step(..) => named(Token::Face, 9),
+            },
+        )
+        .expect("the solid is wider than twice the distance");
+    assert!(
+        world
+            .body(inner[0])
+            .faces()
+            .any(|f| matches!(f.surface(), Surface::Offset(_)))
+    );
+    let (written, _, _) = round_trip(&world, &inner);
+    assert_eq!(written.fitted_faces, 1);
+    assert!(
+        written.deviation > pm_numerics::FIT_ACCURACY,
+        "no finer than it has to be"
+    );
+    assert!(written.deviation * FIT_BETWEEN_PLACES <= LINEAR_RESOLUTION);
+    assert!(
+        written.uncertainty <= 2.0 * LINEAR_RESOLUTION,
+        "{}",
+        written.uncertainty
+    );
 }
 
 #[test]

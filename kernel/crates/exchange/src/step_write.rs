@@ -48,9 +48,9 @@
 //! - **Approximated:** every other surface (blend, sweep, loft, guided loft, the extrusion of a conic or of a curve on
 //!   a surface, a NURBS surface used beyond its knots) by the bicubic fit of the geometric algorithms over the region
 //!   of its face ([`GeometricAlgorithmsSurface::fitted`]), and every other curve (a curve on a surface, a NURBS curve
-//!   used beyond its knots) by the cubic fit ([`GeometricAlgorithmsCurve::fitted`]), each within
-//!   [`pm_numerics::FIT_ACCURACY`] at its places of measurement and [`FIT_TRUE_ACCURACY`] between them, a tenth of the
-//!   linear resolution and below.
+//!   used beyond its knots) by the cubic fit ([`GeometricAlgorithmsCurve::fitted`]). A surface lies within the linear
+//!   resolution of the kernel's everywhere ([`SURFACE_ACCURACY`] at its places of measurement), as a face and its edge
+//!   do; a curve within [`FIT_TRUE_ACCURACY`](pm_geometry::FIT_TRUE_ACCURACY), about a tenth of it.
 //! - **Units and accuracy:** millimetres, radians and steradians; the uncertainty of the context is the largest gap the
 //!   file can have between an edge and its faces ([`WrittenStep::uncertainty`]).
 //! - **Header:** the file name and the time stamp of the caller (the kernel has no clock), the schema of AP214
@@ -67,13 +67,13 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    Curve, CurveEval, FIT_SAMPLES_PER_SPAN, FIT_TRUE_ACCURACY, Frame, KnotVector, NurbsCurve, NurbsSurface, PCurveEval,
-    ParameterAxis, Surface, SurfaceEval,
+    Curve, CurveEval, FIT_BETWEEN_PLACES, FIT_SAMPLES_PER_SPAN, Frame, KnotVector, NurbsCurve, NurbsSurface,
+    PCurveEval, ParameterAxis, Surface, SurfaceEval,
 };
 use pm_numerics::{
-    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, clamp_exact, compare_exact,
-    compare_parameters, compare_with_tolerance, equal_exact, exceeds_local_tolerance, larger_exact, larger_tolerance,
-    largest_tolerance, parameter_resolution_at, parameter_step, part_bounds, same_parameter, smaller_exact,
+    Box2, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, clamp_exact, compare_exact, compare_parameters,
+    compare_with_tolerance, equal_exact, exceeds_local_tolerance, larger_exact, larger_tolerance, largest_tolerance,
+    parameter_resolution_at, parameter_step, part_bounds, same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::UvLayout;
 use pm_oriented_geometry::prelude::*;
@@ -121,12 +121,21 @@ pub enum StepWriteError {
 /// between the places of the fits as well.
 const CHECK_PLACES_PER_SPAN: usize = 2 * FIT_SAMPLES_PER_SPAN;
 
+/// The largest deviation of a written surface from the kernel's at the places at which its fit measures, in mm: with
+/// what a fit may deviate more between them ([`FIT_BETWEEN_PLACES`]), the written surface lies within the linear
+/// resolution of the kernel's.
+///
+/// No finer: the kernel tells nothing apart below the linear resolution, the file states the gap between its edges and
+/// its surfaces, and the points of a fit whose surface has jumps of its curvature grow with the accuracy in both
+/// directions ([`NurbsSurface::fit_within`]).
+const SURFACE_ACCURACY: f64 = LINEAR_RESOLUTION / FIT_BETWEEN_PLACES;
+
 /// The factor between what the check measures at places along an edge and what holds between them: the ratio of the true
-/// deviation of a fit to the one measured at its places ([`FIT_TRUE_ACCURACY`] over [`pm_numerics::FIT_ACCURACY`]), as
-/// the gap between the places of the check may exceed the one at them by as much. The distance of the end of an edge
-/// from its vertex is measured at one place and has no between: it takes no margin. Nor does the gap the edge has in the
-/// kernel, which its tolerance bounds all along it ([`Writer::check`]).
-const GAP_MARGIN: f64 = FIT_TRUE_ACCURACY / FIT_ACCURACY;
+/// deviation of a fit to the one measured at its places ([`FIT_BETWEEN_PLACES`]), as the gap between the places of the
+/// check may exceed the one at them by as much. The distance of the end of an edge from its vertex is measured at one
+/// place and has no between: it takes no margin. Nor does the gap the edge has in the kernel, which its tolerance
+/// bounds all along it ([`Writer::check`]).
+const GAP_MARGIN: f64 = FIT_BETWEEN_PLACES;
 
 /// The largest of a kind of gaps in one file, and the edge it lies at.
 ///
@@ -1254,7 +1263,7 @@ impl Writer {
         }
         let (fitted, deviation) = face
             .surface()
-            .fitted(fit_region(face.surface(), region))
+            .fitted(fit_region(face.surface(), region), SURFACE_ACCURACY)
             .map_err(|_| StepWriteError::Surface(face.id()))?;
         self.fitted_faces += 1;
         self.fitted(deviation);

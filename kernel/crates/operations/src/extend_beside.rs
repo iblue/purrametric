@@ -328,7 +328,7 @@ fn planned(world: &World, edge: EdgeId, shape: BesideShape, length: &SectionLeng
         Ok(Nurbs::bezier(points).map_err(|_| SolveError::Singular)?.eval(s))
     };
     let spans = e.curve().spans(range.0, range.1);
-    let fitted = NurbsSurface::fit_over_spans(spans, vec![0.0, 1.0], [closed, false], exact);
+    let fitted = NurbsSurface::fit_over_spans(spans, vec![0.0, 1.0], [closed, false], FIT_ACCURACY, exact);
     let (surface, deviation) = fitted.map_err(|_| {
         // A surface whose rows turn back between the edge and the far ends of the sections is not regular where they
         // turn: no fit of it converges.
