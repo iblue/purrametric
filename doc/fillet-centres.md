@@ -330,11 +330,15 @@ A contact crosses the crease at a large angle. The crossing is therefore known a
 
 | The two crossings on the crease | Corners |
 |---|---|
-| The Edge between them is longer than ten times the tolerance the first corner needs | One on each. The larger round goes on from the first along the crease to the second |
-| Nearer, and one corner within the largest local tolerance holds both | One for both. It lies on the crossing where the two are not told apart, otherwise in the middle between them, where it needs the least tolerance |
-| Neither | None. The sewing ends both rounds where they meet |
+| Within the largest local tolerance of each other | One for both. It lies on the crossing where the two are not told apart, otherwise in the middle between them, where it needs the least tolerance |
+| Farther apart, and the Edge between them is longer than ten times the tolerance the first corner needs | One on each. The larger round goes on from the first along the crease to the second |
+| Farther apart, and too near for that Edge by the tolerance of the crease | One for both, in the middle |
 
-The middle matters on a crease between two fitted Faces. Two rounds of 1 mm cross one that is known to 1.55 × 10⁻⁴ mm at places 8.7 × 10⁻⁴ mm apart. An Edge between them would be too short, and a corner on either crossing would need 1.02 × 10⁻³ mm. The one between them needs 5.9 × 10⁻⁴ mm, and it lies within 10⁻⁷ mm of both rounds.
+Where no corner within the largest local tolerance holds the crossings one way, the other way is taken. Where neither holds them, there is no corner on the crease, and the sewing ends both rounds where they meet.
+
+One corner for near crossings is right because of what it leaves to the next operation. Between two corners stands an Edge as long as their distance d, and a later operation may widen them to a tenth of d before that Edge is too short. One corner in the middle takes d / 2 and what the crossings are known to, and leaves the rest of the largest local tolerance. For crossings 3 × 10⁻⁴ mm apart that is 3 × 10⁻⁵ mm against 8.4 × 10⁻⁴ mm. A round that grows also changes its topology only once this way.
+
+The middle matters most on a crease between two fitted Faces. Two rounds of 1 mm cross one that is known to 1.55 × 10⁻⁴ mm at places 8.7 × 10⁻⁴ mm apart. A corner on either crossing would need 1.02 × 10⁻³ mm to hold the other. The one between them needs 5.9 × 10⁻⁴ mm, and it lies within 10⁻⁷ mm of both rounds.
 
 | The corner on the crease | The mitre |
 |---|---|

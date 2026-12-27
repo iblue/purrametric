@@ -2675,13 +2675,16 @@ impl PieceCap {
     /// hold how well the end of the cut is known, the mitre is the section of p by the plane through X, Y and the
     /// centre of the ball both share at X, which ends in Y itself ([`PieceCap::mitre_to`]).
     ///
-    /// **Two rims that end on one Edge** end there in two places or in one:
+    /// **Two rims that end on one Edge** end there in one place or in two:
     ///
     /// | The ends of both rims | Y |
     /// |---|---|
-    /// | so far apart that the Edge between them stays longer than [`MIN_FEATURE_FACTOR`] times the tolerance the corner at Y needs | the end of p; the cap of q goes on from there along the Edge to its own end ([`edge_segment`]) |
-    /// | nearer, and one corner of at most the largest local tolerance holds both | one place for both: the crossing where they are not told apart, otherwise the middle between them ([`MitreTip::shared`]) |
-    /// | neither | none |
+    /// | within the largest local tolerance of each other | one place for both: the crossing where they are not told apart, otherwise the middle between them ([`MitreTip::shared`]) |
+    /// | farther apart, and the Edge between them stays longer than [`MIN_FEATURE_FACTOR`] times the tolerance the corner at Y needs | the end of p; the cap of q goes on from there along the Edge to its own end ([`edge_segment`]) |
+    /// | farther apart, and too near for that Edge by the tolerance of the crease | one place for both, as above |
+    ///
+    /// In each case the other way is taken where no corner of at most the largest local tolerance holds the ends that
+    /// way, and there is no Y where neither does.
     ///
     /// None where the contact curves meet the other band nowhere or more than once, none meets it inside but both
     /// meet it on its rim at different places, the first face of the way of q is not the other support of p, the
@@ -2698,9 +2701,9 @@ impl PieceCap {
     /// # Cost
     /// Per piece one intersection of a contact curve with the other blend, the crossings of the curve with the boundary
     /// of its support, and per place where it pierces the other blend beyond its support one projection of the end of
-    /// the rim onto it; the tracing of the mitre between two points, a second time where one corner takes the place of
-    /// two, and of one cut per face of the way of q ([`PieceCap::traced`]), or of one plane section and the fit of its
-    /// curve on the other blend.
+    /// the rim onto it; the tracing of the mitre between two points, a second time where it does not end the first way
+    /// of the table, and of one cut per face of the way of q ([`PieceCap::traced`]), or of one plane section and the
+    /// fit of its curve on the other blend.
     pub fn mitred(
         world: &World,
         ends: [MitreEnd<'_>; 2],
@@ -2872,7 +2875,7 @@ impl PieceCap {
                 matches!(point.on, CapPointOn::Edge(edge, _) if edge == c.edge).then_some((point.position, point.tol))
             })
         };
-        // Where both rims end on one Edge, in two places or, where no Edge fits between them, in one.
+        // Where both rims end on one Edge: in one place or in two.
         let (own, rims) = match smaller {
             Some(s) => (s, on_that_edge(&ends[1 - s]).map(|other| [y, other])),
             None => (0, on_that_edge(a).zip(on_that_edge(b)).map(<[_; 2]>::from)),
@@ -2887,8 +2890,14 @@ impl PieceCap {
         };
         let together = on_edge.zip(rims).map(|(c, rims)| MitreTip::shared(world, &c, rims));
         let apart = (smaller.is_some() || together.is_none()).then_some(apart);
+        let is_one_place = rims.is_some_and(|[p, q]| !exceeds_local_tolerance(p.0.dist(q.0)));
+        let tips = if is_one_place {
+            [together, apart]
+        } else {
+            [apart, together]
+        };
         let mut closed = None;
-        for tip in [apart, together].into_iter().flatten() {
+        for tip in tips.into_iter().flatten() {
             if let Some((mitre, tol)) = Self::mitre_to([a, b], own, meeting, (&tip, pierces)).map_err(fail(a, b))? {
                 closed = Some((mitre, MitreTip { tol, ..tip }));
                 break;
