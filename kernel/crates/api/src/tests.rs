@@ -8891,6 +8891,65 @@ fn a_block_is_hollowed_by_a_feature_that_survives_the_file() {
 }
 
 #[test]
+fn faces_come_off_their_body_and_survive_the_file_and_a_sheet_of_one_face_is_refused_by_name() {
+    // The block 20 × 10 × 10 without its lid: an open box of five faces under the name of the block, and the lid under
+    // its own name as a sheet of the feature.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, lid) = (views[0].bodies[0].name, face_named(&ui, &views[0], "· End("));
+    let unknit = |faces: Vec<NameId>, bodies: Vec<NameId>| FeatureSpec::Unknit {
+        faces,
+        bodies,
+        together: true,
+        keep: false,
+    };
+    let insert = |spec: FeatureSpec| RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    };
+
+    let refused = ui.refused(insert(unknit(Vec::new(), Vec::new())));
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    let spec = unknit(vec![lid], Vec::new());
+    let (built, views) = part(ui.send(insert(spec.clone())));
+    assert_eq!(built.features[2].status, FeatureStatus::Ok);
+    assert_eq!(built.features[2].spec, spec);
+    assert_eq!(ui.text(built.features[2].name), "Unknit 1");
+    let bodies = &views[0].bodies;
+    assert!(bodies.iter().all(|b| !b.solid));
+    let faces_of = |name: NameId| bodies.iter().find(|b| b.name == name).map(|b| b.faces.len());
+    assert_eq!((bodies.len(), faces_of(body)), (2, Some(5)));
+    let sheet = bodies.iter().find(|b| b.name != body).expect("the lid as a sheet");
+    assert_eq!(sheet.faces, [lid]);
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"unknit""#), "{content}");
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+
+    // The lid is a sheet of its own now: a second feature has nothing to take off and names it.
+    let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[3].status else {
+        panic!("{:?}", failed.features[3].status);
+    };
+    assert_eq!(error.code, "Parameter.NothingToUnknit");
+    assert_eq!(error.objects, [lid]);
+}
+
+#[test]
 fn faces_are_moved_by_a_feature_that_keeps_their_names_and_survives_the_file() {
     // The block 20 × 10 × 10 with its lid moved 2 out of the material, then into it: the solid keeps its name and its
     // six faces with theirs. The side is written only where the faces move into the material.

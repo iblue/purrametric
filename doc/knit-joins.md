@@ -21,8 +21,11 @@ The rule follows from what a crossing of two neighbours away from their join loo
 | Two faces that share a joined edge | face × face with the edge as a known branch | edges and vertices of each against the other face only |
 | Two faces that share a joined edge and leave it on the same side (folded back onto each other, e.g. a sheet mirrored onto itself) | face × face | face × face, unchanged: they are no neighbours that continue each other |
 | Two faces that share only a vertex of a joined edge | face × face | edges and vertices of each against the other face only |
+| Two faces that share only a corner and are linked there through the faces between them, by joins that end at that corner (the faces across a corner where four sheets meet) | face × face | edges and vertices of each against the other face only |
 | Two faces that share nothing, boxes overlapping | face × face | face × face, unchanged |
 | A vertex that coincides with a corner of a face | projection onto the surface, then the loops | on the rim at once (the vertices answer) |
+
+**Around a corner.** Where sheets of one face each meet at a corner, the faces across it lie in different sheets that share no edge and no vertex, only the place. They are neighbours all the same: every join that ends at the place links the faces at its two sides, and what is linked there, directly or through others, is one fan. A smooth surface made of patches (a SubD body taken apart by Unknit, sheets modelled one by one) has a common tangent plane at every such corner, where the surfaces of the faces across it touch: an intersection finds no end of the band there and fails as `NotConverged`. In the round trip of all part tests through Unknit and Knit this was the reason for 130 of 152 bodies that could not be knit again. Two faces that lie on each other at a common edge (folded back) are no neighbours through a corner either, and two sheets that only touch at a point, with no join there, are intersected as before.
 
 ## Limit
 

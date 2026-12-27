@@ -429,6 +429,19 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         /// at most the bound of a stored tolerance. None: within the tolerances of the surface bodies.
         tolerance: Option<f64>,
     },
+    /// Faces taken off their bodies as surface bodies of their own, or copies of them: the inverse of a knit. No face
+    /// changes, and each keeps its name.
+    Unknit {
+        /// The faces to take off, of solids or surface bodies; what is left of a body is a surface body with its name.
+        /// May be empty if `bodies` is not.
+        faces: Vec<R>,
+        /// Bodies taken apart into a surface body per face. May be empty if `faces` is not.
+        bodies: Vec<R>,
+        /// Whether faces of `faces` that share an edge stay one surface body; otherwise each is one of its own.
+        together: bool,
+        /// Whether the bodies stay as they are and the surface bodies are copies.
+        keep: bool,
+    },
     /// Surface bodies made solids of a thickness: the solid between the offset of a surface body in front of it and
     /// the one behind it, closed along its boundary. The solid takes the place of its surface body.
     Thicken {

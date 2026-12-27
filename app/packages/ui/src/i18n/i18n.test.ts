@@ -1,6 +1,7 @@
 import { PROTOCOL_VERSION, SUBD_ERROR_CODES, SUBD_FEATURE_CODES, SUBD_PARAMETERS } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
+import { FURTHER_NAMES_PREFIX } from '../commands/search';
 import { plainNumber } from '../features/expression';
 import {
   errorMessage,
@@ -88,9 +89,12 @@ describe('the dictionaries', () => {
 
   it('call a sketch and what holds it by one word each', () => {
     const others = { en: /\brelations?\b/iu, de: /\bSketch(?:e|es|s)?\b|\bRelation(?:en)?\b/u };
-    // The relation of a mate, between components, is a word of its own.
+    // The relation of a mate, between components, is a word of its own; and what a command is called elsewhere, by which
+    // the search finds it, is in the words of others.
     const said = (locale: Locale) =>
-      Object.entries(DICTIONARIES[locale]).filter(([key, text]) => others[locale].test(text) && key !== 'tip.mate');
+      Object.entries(DICTIONARIES[locale]).filter(
+        ([key, text]) => others[locale].test(text) && key !== 'tip.mate' && !key.startsWith(FURTHER_NAMES_PREFIX),
+      );
     expect(LOCALES.map((locale) => said(locale))).toEqual(LOCALES.map(() => []));
     const constraints = Object.entries(DICTIONARIES.de).filter(([key]) => /constraint/iu.test(key));
     expect(constraints.filter(([, text]) => text.includes('Bedingung'))).toEqual([]);

@@ -19,11 +19,12 @@
 //! between stamping and joining. Knitting selects nothing: every face stays.
 //!
 //! **What is asked at step 2.** Two boundary edges that are the same edge (a copy: the same curve over the same range,
-//! the ends coinciding) are joined by identity, nothing intersected along them. Two faces that a join of boundary
-//! edges makes neighbours (the faces of the two edges and those at the ends of the join), leaving it on different
-//! sides, are not intersected with each other: near the join they lie within the tolerance of each other over a band as wide as the join is close to
-//! tangent, where an intersection decides nothing. They are asked by their boundaries, each edge and vertex of one
-//! against the other face; a curve along which they cross away from the join leaves through an edge of one of them.
+//! the ends coinciding) are joined by identity, nothing intersected along them. Two faces that joins of boundary edges
+//! make neighbours are not intersected with each other: the faces of the two edges, where they leave the join on
+//! different sides, and the faces that joins link around a place where they end, e.g. those across a corner where four
+//! sheets meet. Near the join, or the corner, they lie within the tolerance of each other over a band as wide as they
+//! are close to tangent there, where an intersection decides nothing. They are asked by their boundaries, each edge and
+//! vertex of one against the other face; a curve along which they cross elsewhere leaves through an edge of one of them.
 //! **Limit:** a ring along which two neighbours cross inside both is not seen. Every other pair of faces is
 //! intersected, also faces that leave a join on the same side, folded back onto each other.
 //!

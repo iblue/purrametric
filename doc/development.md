@@ -277,6 +277,13 @@ cargo run --release -p pm-testing -- step --out <directory> loft  # the tests un
 cargo test --release -p pm-testing --test step -- --ignored        # the same run as a test
 ```
 
+The round trip through Unknit and Knit (`unknit`) runs the same way after a change to one of the two: every body of every part test that builds is taken apart into a sheet per face, knit again and compared: the names of its faces, its counts, volume and area, and the full check of the kernel. Sheets of one face and bodies of several shells are left out and counted. In the gate it runs on six part tests (`crates/testing/tests/unknit.rs`).
+
+```sh
+cargo run --release -p pm-testing -- unknit                       # all part tests
+cargo run --release -p pm-testing -- unknit loft                  # the tests under loft/
+```
+
 The tests compare nothing digit by digit. Counts, names and the outcome of a test are exact; everything measured has a tolerance, against the expectations as against the snapshot:
 
 | Quantity | Tolerance |
