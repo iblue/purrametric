@@ -177,16 +177,17 @@ fn the_side_across_an_edge_ends_its_blend_at_both_ends() {
 }
 
 #[test]
-fn a_wall_carried_on_ends_a_blend_before_its_vertex_up_to_the_middle_of_the_chain() {
+fn a_wall_carried_on_ends_a_blend_before_its_vertex_wherever_it_crosses_the_chain() {
     // The front turns outwards at the Vertex. The contact on the front ends there; the one on the top lies inside it,
     // and the plane beyond the corner, carried on into the block, has cut it SIZE / tan before the Vertex: 4.3 at 25°,
-    // and beyond the middle of the chain at 20°. It is the same where the front is parted, so that the last Edge is
-    // shorter than that way, and where its parts meet right at that place.
-    for (turn, reaches) in [(25.0, true), (20.0, false)] {
+    // and 5.5 at 20°, beyond the middle of the chain. It is the same where the front is parted, so that the last Edge
+    // is shorter than that way, and where its parts meet right at that place. At 10° it would do so 1.3 before the
+    // chain starts, and crosses it nowhere.
+    for (turn, reaches) in [(25.0, true), (20.0, true), (10.0, false)] {
         let (sin, cos) = sin_cos(f64::to_radians(turn));
         let far = (END.x + 20.0 * cos, -20.0 * sin);
         let crossed = END.x - SIZE * cos / sin;
-        for joint in [None, Some(END.x - 0.5), Some(crossed)] {
+        for joint in [None, Some(END.x - 0.5), reaches.then_some(crossed)] {
             let mut world = World::new();
             let starts = [Some(0.0), joint].into_iter().flatten().map(|x| (x, 0.0));
             let rest = [(END.x, 0.0), far, (far.0, BLOCK.y), (0.0, BLOCK.y)];

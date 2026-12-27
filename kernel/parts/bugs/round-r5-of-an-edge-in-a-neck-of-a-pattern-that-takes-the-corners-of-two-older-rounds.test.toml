@@ -1,0 +1,17 @@
+description = "Three discs of the radius 36.75 in a row, 62.475 apart, their rims rounded (r = 4 at the bottom, 0.5 at the top); a round r = 5 on one of the upright edges between two of them. The rounds of the rims take whole what that edge has left: a blend of it alone has no cross section, and planning its band once aborted. The rounds of the rims are taken out and built again around the new one. At the other three edges their mitre begins 2.3 widths beyond the corner, farther than the sheets reached, and the round was refused as too big for the edge (Operation.Blend.TooBig)."
+
+# By hand: the round fills what lies between both discs and an arc of the radius 5 around the point 5 away from both.
+# Along the rims the discs shrink and the arc grows by the same amount. With a(d) the area between the three arcs once
+# they have moved by d, the round adds 10.5 a(0) in the middle and the integral of a(r − √(2rz − z²)) over the height z
+# of each rim: 152.898506 of 180564.821554 in all.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 17
+edges = 35
+vertices = 20
+genus = 0
+volume = 180564.82154986486
+area = 31184.14848429336
+centroid = [0.018020541118113312, 62.501451260250995, 7.564630605450354]

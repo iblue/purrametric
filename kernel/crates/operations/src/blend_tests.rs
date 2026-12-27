@@ -3851,6 +3851,151 @@ fn a_neck_that_closes_between_a_ring_and_two_straight_bands_is_refused_at_its_co
     }
 }
 
+/// A rib of the height 10 on a plate, whose end Face of `width` stands at x = 0 before the rest of it. Carried on
+/// before that Face, the wall beside it at y = 0 comes in over it by `leans[0]` per length, that at y = `width` by
+/// `leans[1]`, or goes away from it where that is negative. The plate goes on before x = 0.3 as far as the line `front`
+/// ([`tongue`]). With the Edge at the foot of the end Face, and the square upright Edge at the back of the first wall.
+fn rib_on_a_plate(world: &mut World, (width, front): (f64, &[(f64, f64)]), leans: [f64; 2]) -> (BodyId, [EdgeId; 2]) {
+    let behind = [(0.3, 100.0), (-100.0, 100.0), (-100.0, -100.0), (0.3, -100.0)];
+    let outline = [front, &behind].concat();
+    let plate = prism_at(world, 1, &outline, -5.0, 5.0);
+    let back = Vec2::new(-20.0, -20.0 * leans[0]);
+    let corner = back + Vec2::new(-10.0 * leans[0], 10.0);
+    let outline = [
+        (0.0, 0.0),
+        (0.0, width),
+        (-1.0, width + leans[1]),
+        (-1.0, 40.0),
+        (corner.x, 40.0),
+        (corner.x, corner.y),
+        (back.x, back.y),
+    ];
+    let rib = prism_at(world, 2, &outline, -2.0, 12.0);
+    world.boolean(plate, &[rib], BoolOp::Unite).expect("a rib on a plate");
+    name_all(world);
+    let foot = edge_through(world, plate, Vec3::new(0.0, width / 2.0, 0.0));
+    let upright = edge_through(world, plate, Vec3::new(back.x, back.y, 5.0));
+    (plate, [foot, upright])
+}
+
+/// The rim of the plate of [`rib_on_a_plate`] where it goes on for 20 before the end Face, for `beside` to either side
+/// of it.
+fn tongue(width: f64, beside: f64) -> [(f64, f64); 4] {
+    let (low, high) = (-beside, width + beside);
+    [(0.3, low), (20.0, low), (20.0, high), (0.3, high)]
+}
+
+/// What a blend of the size `size` takes off the rib of [`rib_on_a_plate`]: its section along the upright Edge. At the
+/// foot of the end Face it adds its section between both walls carried on, over the width less what they come in at the
+/// distance of each point before the Face.
+fn taken_off_the_rib(width: f64, leans: [f64; 2], (round, size): (bool, f64)) -> f64 {
+    let (area, moment) = if round {
+        (
+            (1.0 - PI / 4.0) * size * size,
+            (5.0 / 6.0 - PI / 4.0) * size * size * size,
+        )
+    } else {
+        (size * size / 2.0, size * size * size / 6.0)
+    };
+    area * 10.0 - (area * width - moment * (leans[0] + leans[1]))
+}
+
+/// How far a wall at the angle `degrees` to an Edge comes in along it per length away from it.
+fn lean(degrees: f64) -> f64 {
+    cos(degrees.to_radians()) / sin(degrees.to_radians())
+}
+
+#[test]
+fn a_wall_that_leans_in_ends_a_band_beyond_the_middle_of_its_edge_and_beyond_its_other_end() {
+    // The blend of the upright Edge takes a strip of the wall beside the end Face, so that no cap is built there and
+    // each contact curve is ended by the wall carried on by itself. On the plate it comes to the contact curve at
+    // `lean` · r of the width: before its middle, beyond that, and beyond its other end, where the other wall leans
+    // away by as much. At 20° to the Edge it runs over 2.9 widths of the strip up to there, more than the sheet
+    // reaches.
+    for (width, leans, sizes) in [
+        (2.5, [lean(40.0), -lean(40.0)], &[0.8, 1.2, 2.0, 2.6][..]),
+        (2.5, [lean(40.0), lean(40.0)], &[0.8, 1.04]),
+        (2.5, [lean(40.0), 0.0], &[1.2, 2.0]),
+        (12.0, [lean(20.0), 0.0], &[1.0]),
+        (12.0, [lean(20.0), -lean(20.0)], &[1.0]),
+    ] {
+        for &size in sizes {
+            for round in [true, false] {
+                let mut world = World::new();
+                let (body, edges) = rib_on_a_plate(&mut world, (width, &tongue(width, 90.0)), leans);
+                let taken = taken_off_the_rib(width, leans, (round, size));
+                assert_blended_apart(&mut world, body, &edges, (round, size), taken);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_band_that_two_walls_close_before_its_contact_ends_in_no_flat_face() {
+    // Both walls carried on meet before the contact curve on the plate: the band runs out in the point where their feet
+    // cross, which nothing here builds. A flat Face at an end of the foot would stand in front of a wall that leans in,
+    // or behind the one that leans away and is met beyond the end of the Edge. The contact may leave the plate beside
+    // the rib as well.
+    for (leans, size) in [
+        ([lean(40.0), lean(40.0)], 1.1),
+        ([lean(40.0), lean(40.0)], 1.5),
+        ([lean(40.0), lean(100.0)], 2.5),
+    ] {
+        for (alone, beside) in [(true, 90.0), (false, 90.0), (true, 1.5), (false, 1.5)] {
+            let mut world = World::new();
+            let (body, [foot, upright]) = rib_on_a_plate(&mut world, (2.5, &tongue(2.5, beside)), leans);
+            let edges = if alone { vec![foot] } else { vec![foot, upright] };
+            let chains: Vec<_> = edges.iter().map(|&edge| (vec![edge], size)).collect();
+            let rounded = fillet(&mut world, body, &chains);
+            let at_the_foot = |v: VertexId, y: f64| world.vertex(v).point().dist(Vec3::new(0.0, y, 0.0)) < 1e-9;
+            // The wall at the end `n` of the foot, carried on before the end Face, runs through both places.
+            let on_wall = |p: Vec3, n: usize| [p.y - leans[0] * p.x, 2.5 - leans[1] * p.x - p.y][n].abs() < 1e-6;
+            match rounded {
+                Err(BlendError::WallBeyondEnd(v, wall, contacts)) => {
+                    let n = usize::from(at_the_foot(v, 2.5));
+                    assert!(n == 1 || at_the_foot(v, 0.0));
+                    assert!(contacts.into_iter().all(|p| on_wall(p, n)), "{contacts:?}");
+                    assert!(
+                        world.vertex(v).faces().any(|f| f.id() == wall),
+                        "the wall stands at the end"
+                    );
+                }
+                Err(BlendError::NoCap(v)) => assert!(leans[1] < 0.0 && at_the_foot(v, 2.5)),
+                other => panic!("leans {leans:?}, r = {size}, alone {alone}, beside {beside}: {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wall_that_comes_to_the_rim_of_a_support_on_which_the_ball_rolls_ends_the_band() {
+    // Before the end Face the plate narrows by 5 / 9 per length along it. The contact on the plate comes to its rim at
+    // y = 1.6, and the ball rolls on along the rim. The wall at y = 0 leans in over the band and would meet the contact
+    // line only at y = 1.79, where that runs beside the plate. It crosses the rim before, and ends the band between the
+    // foot of the end Face and that place. Nothing here builds that end, and a flat Face at y = 0 would stand in front
+    // of the wall.
+    let (size, lean) = (1.5, lean(40.0));
+    let rim = |x: f64| (x, 1.6 + (size - x) * 1.8);
+    let front = [(0.3, -90.0), (20.0, -90.0), rim(20.0), rim(0.3)];
+    for alone in [true, false] {
+        let mut world = World::new();
+        let (body, [foot, upright]) = rib_on_a_plate(&mut world, (2.5, &front), [lean, -lean]);
+        let edges = if alone { vec![foot] } else { vec![foot, upright] };
+        let chains: Vec<_> = edges.iter().map(|&edge| (vec![edge], size)).collect();
+        let rounded = fillet(&mut world, body, &chains);
+        let Err(BlendError::WallBeyondEnd(v, _, contacts)) = rounded else {
+            panic!("alone {alone}: {rounded:?}")
+        };
+        assert!(world.vertex(v).point().dist(Vec3::ZERO) < 1e-9);
+        let x = (1.6 + size * 1.8) / (lean + 1.8);
+        let on_rim = Vec3::new(x, lean * x, 0.0);
+        assert!(
+            contacts.iter().any(|p| p.dist(on_rim) < 1e-6),
+            "{contacts:?}, expected {on_rim:?}"
+        );
+    }
+}
+
 /// Samples per direction of the parameter box of a blend face whose points the tests check against the cross
 /// section: 16 give points all around a closed blend and across it, enough to see a wrong cross section anywhere.
 const FACE_SAMPLES: usize = 16;
