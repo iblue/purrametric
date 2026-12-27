@@ -12,20 +12,29 @@ This document specifies Project Curve: a curve of a sketch, or a curve feature, 
 
 ## Principle
 
-### 1. The projected curve is the part of the Faces that projects onto the source
+### 1. The projected curve is the part of the Faces that projects onto the source, on the side that faces it
 
-Let d be the unit direction of the projection and P the plane of the source, normal to d. π is the projection along d onto P, and h(x) = (x − o) · d is the height of a point over P. The **source** C is a chain of curves; its image in P is C′ = π(C). The **projected curve** is the set of points x of the chosen Faces with π(x) on C′ and h(x) in the range of the sense: any height (Both), h ≥ 0 (Along), h ≤ 0 (Against).
+Let d be the unit direction of the projection and P the plane of the source, normal to d. π is the projection along d onto P, and h(x) = (x − o) · d is the height of a point over P. The **source** C is a chain of curves; its image in P is C′ = π(C). The **projection** is the set of points x of the chosen Faces with π(x) on C′ and h(x) in the range of the sense: any height (Both), h ≥ 0 (Along), h ≤ 0 (Against).
 
-That set is the intersection of the Faces with the extrusion of C′ along d over those heights. The projected curve exists where that set is one chain in the sense of [curve-features.md](curve-features.md), principle 2: one connected set of curves, without a point where more than two of them meet, open or closed. Everything below follows from this definition:
+That set is the intersection of the Faces with the extrusion of C′ along d over those heights. Its connected parts are chains in the sense of [curve-features.md](curve-features.md), principle 2: connected sets of curves, without a point where more than two of them meet, open or closed. The **projected curve** is the one of these chains that faces the source (below); where there is only one, it is that one. Everything below follows from this definition:
 
 - A Face crossing the extrusion contributes the curve where they cross.
 - A Face containing d (a wall parallel to the projection) contributes the segment above the point where its trace in P crosses C′, or passes through an end or a corner of C′. That segment is part of the set, and the curve runs up or down the wall.
 - A Face that closes around the direction (a full cylinder across d) is met on its near and its far side; the two runs join where the Face turns away from d (its silhouette), where the tangent of the curve lies along d. The set is one closed curve.
 - A Face lying on the extrusion over a region contributes a region, not a curve: no projected curve.
 - A Face that only touches the extrusion, at a point or along a curve at which no crossing ends (a cylinder the extrusion grazes), contributes nothing. Within the tolerance the two may as well not meet, so nothing can be built on the touch that holds when the part changes within its tolerance. It is the rule by which a touch makes no Edge in a Boolean, and the set is meant as the kernel takes every incidence of two sets of Faces. A touch along a curve at which crossings end is part of the curve: it joins them.
-- Faces the projection meets twice without such a join (the top and the bottom of a solid), or a hole on the way, give more than one connected set: no projected curve.
+- Faces the projection meets twice without such a join (the top and the bottom of a solid), or a hole on the way, give several chains.
 
-The definition takes every point of the set, not only the first one a ray along d meets: what hides what is no question of an intersection. Whether a "nearest only" projection is wanted beside it is open point 1.
+**Of several chains the one that faces the source.** A designer who draws a line just above a tube and projects it means the side of the tube the line lies on, not the far one behind it. The source C lies in space, so over every point of C′ a point of the set has a **gap** to it: its height minus that of the source there, signed along d. The chain b lies **behind** the chain a where
+
+1. every gap of b lies on one side of the source, beyond the tolerance;
+2. no gap of a lies on the other side beyond the tolerance (a source that lies on a Face has the gap 0 there, and that Face is the nearest on either side);
+3. a and b lie over a common part of C′ longer than their tolerances;
+4. at every place of that part the nearest point of a is nearer to the source than the nearest point of b, beyond the tolerance.
+
+Chains behind another one fall out, whole: also where they reach beyond the other one, as the far side of a leaning tube does. The one chain left is the projected curve. Several left are no projected curve: one ahead of the source and one behind it (the sense chooses), or beside each other with a gap between them (the Faces choose).
+
+Whole chains are compared, and no part of a chain is hidden by another one: that would be a question of visibility, in which pieces end where one Face hides another. Two chains share no point and each is connected, so over a common stretch of C′ their order does not change, and it is enough to compare them at places of every stretch. About a closed source two chains can have two common stretches that say opposite things, and three can each lie behind the next one: then neither of the two, and none of the three, falls out.
 
 ### 2. It is computed by the arrangement, not stamped
 
@@ -38,7 +47,7 @@ The pieces of the set are what the arrangement reports between a Face of the she
 
 ### 3. The pieces join where they share a group
 
-Two pieces join where they end at one group of the arrangement. That group is the one decision about the point, made for both. A group where more than two ends meet is a branch. Pieces that join into more than one chain give no projected curve.
+Two pieces join where they end at one group of the arrangement. That group is the one decision about the point, made for both. A group where more than two ends meet is a branch. Pieces that join into more than one chain give the chains of principle 1, of which the one that faces the source is the curve.
 
 **Direction and start.** The source parameter s(x) of a point is the parameter, along the source chain, of its image π(x). Points are ordered by s, and, where s is equal (on a wall parallel to d), by h. An open curve starts at the first of its two ends in that order. A closed curve starts at the first of its joints in that order (over every corner and joint of the source the sheet has an Edge, and a piece ends where it crosses an Edge). The start of a closed source of one segment (a circle of a sketch, which has no point on it) counts as a corner: the sheet has an Edge over it too, so a curve that goes around the extrusion once has a joint there and starts at it. A closed curve without any joint is one piece that does not go around the extrusion (a line across a full cylinder, whose curve closes over the near and the far side): it starts at its first point in (s, h), the place where s is least, where its tangent lies along d. Its start is a name only, since no two pieces meet there, but a geometric one: it stays where it is when the Faces change a little (see Open points, settled by a measurement). From its start a curve runs in the direction in which s grows, or, where s stays, in which h grows; at the first point of a piece without a joint s stays, and the curve runs the way along which h grows. A curve over the source in the ordinary case therefore runs as its source runs.
 
@@ -64,12 +73,15 @@ A translated old file always asks for the rebuild, because the earlier applicati
 | Source closed, its projection partly off the Faces | open curve | 1 |
 | Source with a corner (two sketch lines) | the projections of the two lines join at the group where the sheet's Edge between them crosses the Face; joint `Corner` | 2, 3 |
 | A Face that closes around the direction (a full cylinder across d), the source across it | one closed curve over its near and its far side, with its tangent along d where the Face turns away from d; a piece ends there only where an Edge of the Face lies there | 1, 3 |
-| Projection meets the Faces twice along d without a join (front and back of a solid, a Face with a hole between) | `Curve.ProjectionSeveral` with the count and a loose end | 1, 3 |
+| Projection meets the Faces twice along d without a join, both on one side of the source (the near and the far side of a tube or of a solid) | the curve on the near side, whole, and nothing of the far one | 1 |
+| The same, the source on one of the Faces | the curve on the Face the source lies on | 1 |
+| The same, the source between the two (front and back) | `Curve.ProjectionSeveral` with the count and a loose end; with the sense Along or Against the curve on that side | 1, 3 |
+| The source runs through a Face to its other side, another Face lies beyond it | `Curve.ProjectionSeveral`: neither lies behind the other over the whole of their common part | 1 |
 | Projection over a closed set of Faces around the source (top, walls and bottom of a box, all chosen) | one closed curve around them, run from its first joint in (s, h) | 1, 3 |
 | A wall parallel to d crossed by C′ | a segment of the curve up or down the wall, joined to the pieces on the Faces above and below it | 1, 2 |
 | A wall parallel to d through an end or a corner of C′ | the same segment, from the section of the sheet's Edge on the wall | 1, 2 |
 | The source runs exactly over an Edge of the chosen Faces, none of which lies on the extrusion | the curve runs along the Edge there, from the section of that Edge on the sheet | 1, 2 |
-| The source has a hole or a gap between chosen Faces in its way | `Curve.ProjectionSeveral` | 1, 3 |
+| The source has a hole or a gap between chosen Faces in its way | `Curve.ProjectionSeveral`, with the chains beside each other; one behind them falls out | 1, 3 |
 | A Face lies on the extrusion over a region (a wall whose trace runs along C′) | `Curve.FaceOnProjection` with the Face and the source piece | 1 |
 | A Face touches the extrusion at a point, or along a curve no other piece ends at (a cylinder grazing a plane of the sheet) | no piece there | 1, 2 |
 | A Face is tangent to the extrusion along a curve at which transversal pieces end | that curve is a piece | 1, 2 |
@@ -104,7 +116,7 @@ A translated old file always asks for the rebuild, because the earlier applicati
 
 `Rebuild` is the type Edit Curve uses (degree, method, held ends, held tangents, kept corners). Project Curve sets the method to `Tolerance`, keeps the ends and corners, and holds no tangents. The page shows only the degree and the tolerance. One type, so that the rebuild of both features is one function with one definition. The rebuild stays inside Project Curve instead of a second feature on top of it (an Edit Curve without moves): one old feature stays one new feature with the same name in the tree, and what refers to it keeps its target.
 
-`Every` exists for old files, whose default it was, and for the toggle of the page. With `Both` it fails on every solid the projection passes through (front and back), so a new feature starts with `Chosen`.
+`Every` exists for old files, whose default it was, and for the toggle of the page. With `Both` it fails on every solid the source lies inside of (front and back), and on several Bodies beside each other, so a new feature starts with `Chosen`.
 
 The sense of d is that of the plane: the normal of the sketch's frame, of the chosen plane or planar Face, or of the plane the kernel finds for a curve. The preview shows it as an arrow, and the user turns Along into Against where it points the wrong way.
 
@@ -133,16 +145,17 @@ Those of every curve feature ([curve-features.md](curve-features.md)).
 3. **Flattening.** Each piece is moved onto P along d: `Curve::projected_along(d, P)`, exact for lines, conics and NURBS. A curve without an exact image (a Curve on a Surface, the Helix) is fitted first (`GeometricAlgorithmsCurve::fitted`) and its fit moved. A piece whose tangent lies along d somewhere (`CurveEval::tangent_along(d, t0, t1)`) has an image with a cusp or a stop: `Curve.SourceAlongDirection` with the point. A planar source in P is its own image.
 4. **Heights.** [h0, h1] is the extent of the boxes of the chosen Faces along d over P (`extent_along`), grown on both sides by `THROUGH_ALL_MARGIN`, the length by which a tool through all leaves the Bodies so that its end meets none of their Faces within any tolerance. With `Along` it is cut to h ≥ 0, with `Against` to h ≤ 0. Empty: `Curve.ProjectionMisses`.
 
-Steps 5 to 9 are one new public operation of pm-operations, `OperationsWorld::projection(plane, contours, heights, faces) -> Result<Projection, ProjectionError>`. The arrangement's types stay private to their crate, the World is changed and restored inside the operation only, and `ProjectionError` is the error enum of the operation's layer, which the feature maps onto the codes under Contracts.
+Steps 5 to 9 are one new public operation of pm-operations, `OperationsWorld::projection(plane, contours, heights, faces) -> Result<Vec<Projection>, ProjectionError>`, which returns every chain. The arrangement's types stay private to their crate, the World is changed and restored inside the operation only, and `ProjectionError` is the error enum of the operation's layer, which the feature maps onto the codes under Contracts.
 
 5. **Sheet.** The image C′ as a profile of curves on P moved to the height h0 (`OperationsWorld::curve_profile`), extruded by (h1 − h0) · d (`OperationsWorld::extrude_curves`, the operation a surface Extrude builds its sheets with). One Face per piece of C′. The profile and the sheet are removed again before the operation returns, also where it fails, so the World after the feature is the World before it.
 6. **Arrangement.** `Participants::new` with two participants: the sheet's Faces (not embedded: nothing proves beforehand that C′ does not meet itself, and the questions among its own Faces are those among neighbours only where it does not) and the chosen Faces (embedded where they belong to one Body, not embedded otherwise), both `Imprint::EdgesOnly`. No continued Faces, `Neighbours::Intersected`. `Table::build` runs phases 1 to 4. A failed intersection is `Curve.ProjectionFailed` with the two Faces.
 7. **Pieces.** By principle 2: the imprinted cut pieces between a sheet Face and a chosen Face, `Placement::Inside` in both, and the sections between the sheet and the chosen Faces. A piece along an Edge of the Faces lies on the chosen Face of that Edge with the smaller name. `CoincidentFaces` of a sheet Face and a chosen Face is `Curve.FaceOnProjection`; of two sheet Faces `Curve.SourceImageOverlaps`. Cut pieces between two sheet Faces, or between two chosen Faces, are no pieces of the curve; the events they make on the pieces are (a branch).
-8. **Chains.** The pieces are joined at their end groups (`CutPiece::ends`, `Section::ends`, `Table::group_of_event`). A group with more than two ends is `Curve.ProjectionBranches`. No piece is `Curve.ProjectionMisses`. More than one chain is `Curve.ProjectionSeveral` with the count and the first loose end in the order of step 9.
-9. **Order.** s and h of every end and joint. Both are known without a projection: the sheet Face a piece lies on is an extrusion, whose parameters are the parameter of the profile (s, mapped into the source chain) and the height (h), and the piece's curve in its parameter plane gives them at every point. The start and the direction follow from principle 3. Each piece is returned with its Curve by principle 4, its Face, its curve in the parameter plane of that Face, the source piece, and for each end the group (place and tolerance) and what bounds it.
-10. **Joints.** `ChainPiece::joint_with` at every joint, with the tolerance of its group. A `Reversal` is `Curve.TurnsBack`.
-11. **Rebuild** (if asked): by principle 4, per run between `Corner` joints, the rebuild of [edit-curve.md](edit-curve.md) on every run that is not one analytic curve.
-12. **Entry.** `CurveEntry::new` with the names of the section Naming. The report for the page is: the number of pieces, the corners, the length (`MeasuredChain`), closed or not, and, rebuilt, the number of control points and the deviation.
+8. **Chains.** The pieces are joined at their end groups (`CutPiece::ends`, `Section::ends`, `Table::group_of_event`). A group with more than two ends is `Curve.ProjectionBranches`. No piece is `Curve.ProjectionMisses`.
+9. **Order.** s and h of every end and joint. Both are known without a projection: the sheet Face a piece lies on is an extrusion, whose parameters are the parameter of the profile (s, mapped into the source chain) and the height (h), and the piece's curve in its parameter plane gives them at every point. The start and the direction follow from principle 3. Each piece is returned with its Curve by principle 4, its Face, its curve in the parameter plane of that Face, the source piece, and for each end the group (place and tolerance) and what bounds it. The chains come in the order of their starts.
+10. **The chain that faces the source** (`facing` in pm-features, which knows the source in space; only for several chains). Every chain is taken at the places where it or the source turns: the ends of chords within a ten-thousandth of the size of each. The parameter of the image under a place is its foot on the image, the point of the source over it follows by the map of the parameter (`CurveImage::source`), and the gap is their distance along d. Between two chains the stops of both and of the source are put in one order, and the order of the chains is asked in the middle of every stretch both lie over, the nearest point of each where one folds. One chain left goes on; several are `Curve.ProjectionSeveral` with the first Face of each, the count, and the start of the first open one.
+11. **Joints.** `ChainPiece::joint_with` at every joint, with the tolerance of its group. A `Reversal` is `Curve.TurnsBack`.
+12. **Rebuild** (if asked): by principle 4, per run between `Corner` joints, the rebuild of [edit-curve.md](edit-curve.md) on every run that is not one analytic curve.
+13. **Entry.** `CurveEntry::new` with the names of the section Naming. The report for the page is: the number of pieces, the corners, the length (`MeasuredChain`), closed or not, and, rebuilt, the number of control points and the deviation.
 
 Tolerances by kind:
 
@@ -150,6 +163,7 @@ Tolerances by kind:
 - **Tangent along d:** `tangent_along`, which halves the range of a piece while its tangent cone contains d or −d, down to the parameter resolution; a place it finds is a tangent along d. A source that comes close to d without reaching it has a regular image, which the sheet's own checks then judge.
 - **Points:** the groups of the arrangement, each with its tolerance (the sum of the tolerances of what meets there, at most `MAX_LOCAL_TOL`). Two ends are one point exactly when they are one group; there is no second test.
 - **Order:** s by `compare_parameters`. `Within` goes on to h, compared by `compare_with_tolerance` with the sum of the tolerances of the two groups. `Within` on both means one group, which cannot be two ends of one open chain, because they would have joined.
+- **Gaps:** the tolerance of the chain (the largest of its groups) and that of the source piece, times the slope of the source against P there, |T| / |T across d|: moved across d by its tolerance, a steep source changes its height over a place by that much more. Two gaps over one place against each other: the tolerances of the two chains, each times the slope of the chain there, because the source under both is the same. `Within` never hides: the other chain stays.
 - **Joints:** `joint_with` with the group's tolerance; `Within` is `Tangent`.
 - **One analytic curve over a run:** `Coincidence` of the definitions of consecutive pieces. Undecided is not one curve: the run is rebuilt.
 
@@ -158,8 +172,8 @@ Tolerances by kind:
 `OperationsWorld::projection(plane, contours, heights, faces)`:
 
 - **Preconditions:** the contours lie on `plane` and are regular (`curve_profile`); `heights` is finite, not empty and longer than the minimum size; every Face is live; at least one Face.
-- **Postconditions:** the World is as before the call; on success the pieces of one chain in its direction, each inside its Face, consecutive pieces ending at one group.
-- **Errors:** `ProjectionError::{Misses, Several, Branches, FaceOnSheet, SourceOverlaps, Intersection, Profile}`, with Faces, source pieces and places.
+- **Postconditions:** the World is as before the call; on success at least one chain, in the order of their starts; of each its pieces in its direction, each inside its Face, consecutive pieces ending at one group.
+- **Errors:** `ProjectionError::{Misses, Branches, FaceOnSheet, SourceOverlaps, Intersection, Profile}`, with Faces, source pieces and places.
 - **Cost:** below.
 
 Errors of the feature (`FeatureError::Curve(CurveFailure)`, code `Curve.<Variant>`):
@@ -171,7 +185,7 @@ Errors of the feature (`FeatureError::Curve(CurveFailure)`, code `Curve.<Variant
 | `Curve.SourceAlongDirection` | the source piece; position | a tangent of the source along d |
 | `Curve.SourceImageOverlaps` | the two source pieces | the image of the source lies on itself |
 | `Curve.ProjectionMisses` | — | no piece; or no height in the sense |
-| `Curve.ProjectionSeveral` | the first Face of each chain; the count; position of the first loose end | the pieces make more than one chain |
+| `Curve.ProjectionSeveral` | the first Face of each chain that faces the source; their count; position of the first loose end of them | more than one chain faces the source: on both sides of it, or beside each other |
 | `Curve.ProjectionBranches` | the Faces at the point; position | more than two pieces meet at a point |
 | `Curve.FaceOnProjection` | the Face, the source piece | a Face lies on the extrusion over a region |
 | `Curve.ProjectionFailed` | the two Faces | an intersection of the arrangement failed |
@@ -187,7 +201,8 @@ Warnings (variants of `FeatureWarning`, coded `Curve.<What>` as `Sweep.SelfInter
 
 - **Sheet:** one Face per source piece, built and removed: O(pieces). Allocations of a small Body.
 - **Arrangement:** phase 1 O(N log N) over the objects of the sheet and the chosen Faces; one intersection per pair whose boxes meet, and each sheet Face meets only the Faces under its own strip. With `Every` on a part of F Faces, the boxes keep it to the Faces under the sheet, not all F. Because the sheet is not embedded, each cut piece is also asked against the third Faces whose boxes meet it (phase 3b). This is the cost of the Boolean's table for the same participants, and nothing is stamped.
-- **Chains and order:** O(pieces log pieces).
+- **Chains and order:** O(pieces log pieces + pieces · chains).
+- **The chain that faces the source:** nothing for one chain. For several with s places together: a foot on the image per place, and per pair of chains on one side of the source a root search per place of their common part and O(s²) comparisons of parameters; s is a few per straight piece and up to about 160 around a full circle.
 - **Rebuild:** that of [edit-curve.md](edit-curve.md), per run.
 - **Result:** a chain of as many pieces as Faces crossed, a few to some tens in a realistic part.
 
@@ -250,10 +265,10 @@ Where the old behaviour differs:
 - **Always rebuilt.** The old curve was always one NURBS (`curve_edit::rebuild` with `Method::Tolerance`, ends held, corners kept as knots of multiplicity p). The translator therefore always sets `rebuild`. The topology built on the curve (one sweep Face per profile edge and run between corners) then matches the old one; exact pieces would split the sweep at every Face crossed.
 - **Straight runs.** The old sweep cut its path at the kinks of the one NURBS and took its straight stretches as lines, so that a path over a ridge was mitred (the finding `sweep-over-a-corner-of-its-path`, fixed there on 2026-10-11). Here a run that is one line stays a line by principle 4, and the sweep mitres it as it mitres the lines of a sketch.
 - **Corners.** The old app kept a joint as a corner where its tangents turned by more than 0.5° (`CORNER_ANGLE`) and fitted smoothly over smaller turns. The kernel keeps a corner by its joint rule (angle times length of the shorter piece against the tolerance), without a threshold of its own: a turn the kernel can tell is a corner, and smoothing over it is an approximation the user did not ask for. No file of the corpus has a joint between the two rules: the only joints are the ridges of 60°, corners by both.
-- **Several runs** were already an error in the old app (`ProjectCurveSeveral`, with the loose ends). The old app joined ends within `JOIN_TOL` = 0.001 mm; the arrangement joins them by its groups. An old curve whose pieces joined only within 0.001 mm but not within the groups' tolerances would fail here. None is known in the corpus.
+- **Several runs** were already an error in the old app (`ProjectCurveSeveral`, with the loose ends), also a near and a far one; here the one that faces the source is the curve, so such an old feature builds. The old app joined ends within `JOIN_TOL` = 0.001 mm; the arrangement joins them by its groups. An old curve whose pieces joined only within 0.001 mm but not within the groups' tolerances would fail here. None is known in the corpus.
 - **The sheet's length.** The old sheet reached the diagonal of the box of the bodies, the distance of its centre from the frame origin and 10 mm beyond on each side. Here it is the extent of the chosen Faces' boxes and the margin. Both reach beyond every Face; the result is the same.
 - **3D sketch.** The old UI refused a 3D sketch as a source. Here a 3D sketch's curves in a plane, or any with a chosen plane, are taken. Old files have none.
-- **Errors.** `ProjectCurveNoFaces` and `ProjectCurveMisses` become `ProjectionMisses`; `ProjectCurvePlane` becomes `ProjectionNoDirection`; `ProjectCurveSeveral` becomes `ProjectionSeveral`; `EditCurveDegree` becomes the rebuild's degree error; `MissingReference` becomes `Reference`; the warning `ProjectCurveTolerance` becomes `ToleranceNotReached`. The translator does not reproduce errors. An old feature that failed fails here by the new rule.
+- **Errors.** `ProjectCurveNoFaces` and `ProjectCurveMisses` become `ProjectionMisses`; `ProjectCurvePlane` becomes `ProjectionNoDirection`; `ProjectCurveSeveral` becomes `ProjectionSeveral`; `EditCurveDegree` becomes the rebuild's degree error; `MissingReference` becomes `Reference`; the warning `ProjectCurveTolerance` becomes `ToleranceNotReached`. The translator does not reproduce errors. An old feature that failed fails here by the new rule, or builds where the new rule gives a curve.
 
 What the translator needs from the `located` block of an old `projectCurve` (today there is none; the exporter must add it):
 
@@ -269,8 +284,12 @@ Unit tests (pm-operations for the operation, pm-features for the feature, with s
 - A line across a full cylinder across d gives one closed curve over both sides (an ellipse), with its tangent along d at two points.
 - A line over a roof ridge (two planes) gives two line pieces with a `Corner` joint at the ridge, named by the Faces and the Edge between them.
 - A line over two Faces of one cylinder split by an Edge gives two pieces with a `Tangent` joint (two sources, C2 across).
-- A line across a solid with `Every` and `Both` (front and back) gives `ProjectionSeveral` with 2. The same with `Along` from above the solid gives `ProjectionSeveral` too, because both Faces lie ahead. Chosen top Face only gives one piece.
-- A line across a top Face with a hole gives `ProjectionSeveral` with 2 and a loose end at the hole.
+- A line between the two sides of a solid with `Every` and `Both` gives `ProjectionSeveral` with 2, with `Along` and `Against` the curve on that side. A line beside the solid, ahead of it or behind it, gives the curve on the near side, a line on one of its Faces the curve on that Face.
+- A leaning body and a line longer than both of its sides give the near side whole and nothing of the far side that sticks out.
+- A bridge on two feet with the feet chosen gives `ProjectionSeveral` with 2, with the top chosen as well still 2; with every Face the near side is one curve through the gap. A step whose wall is not chosen gives 2: the two Faces meet over one place of the source only.
+- A line that runs through a Face gives `ProjectionSeveral` with that Face and the one beyond it, also a wave that dips through it between places where the projected curve is straight.
+- A circle beside a plate gives a closed curve on its near side, a circle inside of it `ProjectionSeveral` with 2.
+- Two chains nearer in turns about a closed source, and three that each lie behind the next one, all stay.
 - A step (top, wall parallel to d, lower top) gives three pieces, the middle one a segment of length equal to the step's height. The same with the line ending exactly over the wall gives the top piece and the segment (a section of the sheet's side Edge).
 - A box with all Faces chosen and a line through it gives one closed curve, started at the first joint in (s, h). A circle of a sketch onto one planar Face gives a closed curve of one piece without a joint.
 - A wall whose trace runs along a sketch line gives `FaceOnProjection`.
@@ -296,7 +315,11 @@ Part tests (translated from the earlier application's corpus):
 
 None is a decision. Decided at the sign-off:
 
-- **The projection has one meaning, principle 1; there is no nearest-only projection.** A line projected onto a full cylindrical Face gives the closed curve over both of its sides, and a projection through a solid whose top and bottom are chosen fails with `ProjectionSeveral`. A user who wants only the side facing the sketch chooses the Faces of that side, or a one-sided sense with the plane between the sides. A projection of which only the first point along each line counts is a question of visibility (pieces end at silhouettes and where one Face hides another), a computation the kernel does not have; no old file needs it, since the earlier application projected as principle 1 does.
+- **The projection has one meaning, principle 1.** A line projected onto a full cylindrical Face gives the closed curve over both of its sides, since it is one chain. A projection of which only the first point along each line counts is a question of visibility (pieces end at silhouettes and where one Face hides another), a computation the kernel does not have; no old file needs it.
+
+Revised after the sign-off:
+
+- **Of several chains the one that faces the source is the curve.** Signed off was that several chains always fail and the user chooses the Faces of one side, or a one-sided sense with the plane between the sides. In use that failed where the wanted curve was plain: a line 0.017 mm above an open tube whose one Face is both its near and its far side, where neither a choice of Faces nor a sense separates the two. Whole chains are compared, which needs no visibility. Rejected: the nearest chain by its least distance alone, which would choose between chains beside each other and on both sides of the source, where the user has to say which is meant.
 
 Settled by a measurement when it was built:
 
