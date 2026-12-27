@@ -11,7 +11,7 @@ import { cameraBasis } from '../packages/viewer/src/camera/camera';
 import { curvaturePosition } from '../packages/viewer/src/render/curvature';
 import { CURVATURE_RAMP, ZEBRA_DARK, ZEBRA_LIGHT } from '../packages/viewer/src/render/palette';
 
-import { appUrl, choose, expect, snapshot, test, viewShown } from './fixtures';
+import { appUrl, awaited, choose, expect, snapshot, test, viewShown } from './fixtures';
 
 /** One sheet, a surface that fills the bend of a groove: a net of 31 by 24 control points. */
 const PART = new URL('files/fill-in-the-bend-of-a-groove.part.json', import.meta.url);
@@ -52,6 +52,8 @@ declare global {
   interface Window {
     /** Called after every callback of an animation frame. */
     afterFrame?: (() => void) | undefined;
+    /** The answer with the map and the meshes a picture is taken of (see `mapOfMeshes`). */
+    pictured?: object | undefined;
   }
 }
 
@@ -74,10 +76,32 @@ async function openSheet(page: Page, kernel: 'wasm' | 'http'): Promise<void> {
   await page.evaluate((camera) => window.purrametricViewer?.setCamera(camera), CAMERA);
 }
 
-/** Pixels all over the sheet, away from its edges and from what lies over the view. */
+/** Remembers the map the view shows as the one pictured, once it is the map of the meshes the store holds. */
+async function mapOfMeshes(page: Page): Promise<void> {
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const { evaluations, views } = window.purrametric?.store.getState() ?? {};
+        const shown = (evaluations?.curvatureMap ?? evaluations?.normalMap)?.shown;
+        window.pictured = shown?.views.Main === views?.Main ? (shown ?? undefined) : undefined;
+        return window.pictured !== undefined;
+      }),
+    )
+    .toBe(true);
+}
+
+/**
+ * Pixels all over the sheet, away from its edges and from what lies over the view. The colours are those of a picture,
+ * the points under them are asked of the view after it: where the meshes changed in between, both are taken again.
+ */
 async function samples(page: Page): Promise<Sample[]> {
-  // The meshes of the zoom and the map of these first.
   await expect.poll(() => page.evaluate(() => window.purrametricViewer?.moving())).toBe(false);
+  return awaited(() => samplesOfPicture(page));
+}
+
+/** The `samples` of one picture; none if the meshes of the view changed since. */
+async function samplesOfPicture(page: Page): Promise<Sample[] | null> {
+  await mapOfMeshes(page);
   await viewShown(page);
   const image = (await page.screenshot()).toString('base64');
   const found = await page.evaluate(
@@ -114,6 +138,9 @@ async function samples(page: Page): Promise<Sample[]> {
           pixels.push({ hit, color: [r, g, b] });
         }
       }
+      const { evaluations, views } = app.store.getState();
+      const shown = (evaluations.curvatureMap ?? evaluations.normalMap)?.shown;
+      if (!shown || shown !== window.pictured || shown.views.Main !== views.Main) return null;
       const known = [];
       for (const { hit, color } of pixels) {
         const point: [number, number, number] = [hit.point[0], hit.point[1], hit.point[2]];
@@ -128,6 +155,7 @@ async function samples(page: Page): Promise<Sample[]> {
     },
     { png: image, step: PIXEL_STEP, clear: CLEAR_PX },
   );
+  if (found === null) return null;
   const { right, up, back } = cameraBasis(CAMERA);
   const white = 255;
   return found.map(({ color: [r = 0, g = 0, b = 0], mean, d1, d2 }) => {
