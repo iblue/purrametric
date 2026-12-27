@@ -894,7 +894,7 @@ impl<'a> ChainEnd<'a> {
         let Some(into) = self.edge.direction_at(self.v).1 else {
             return false;
         };
-        let slight = |x: EdgeRef<'_>, t: f64| smooth_for_ball(x, t, self.radius) || opens_within(x, t, WIDE_KINK);
+        let slight = |x: EdgeRef<'_>, t: f64| x.joins_smoothly_at(t, self.radius) || opens_within(x, t, WIDE_KINK);
         let near = self.fan(self.strips.iter().flatten().copied(), slight);
         let vertex = self.edge.world().vertex(self.v);
         vertex
@@ -1250,13 +1250,13 @@ impl<'a> ChainEnd<'a> {
     }
 
     /// The Face onto which the `contact` of `side` goes on across `hit`, where it leaves its support, with the place
-    /// there: across Edges that are smooth for the ball ([`smooth_for_ball`]). None where that is the support `other`
-    /// of the other side.
+    /// there: across Edges that are smooth for the ball ([`FaceAlgorithmsEdgeRef::joins_smoothly_at`]). None where that
+    /// is the support `other` of the other side.
     ///
     /// # Cost
     /// That of [`ContactOn::goes_on_to`].
     fn next_support(&self, contact: ContactOn<'_>, other: FaceId, hit: &Crossing) -> Option<(FaceId, Vec2)> {
-        let smooth = |edge: EdgeRef<'_>, t: f64| smooth_for_ball(edge, t, self.radius);
+        let smooth = |edge: EdgeRef<'_>, t: f64| edge.joins_smoothly_at(t, self.radius);
         contact
             .goes_on_to(self.edge.world(), hit, hit.lanes.first()?.lane_t0, smooth)
             .filter(|&(face, _)| face != other)
@@ -1325,7 +1325,7 @@ impl<'a> ChainEnd<'a> {
     /// O(Faces · Edges at the Vertex), and per such Face that of [`Self::wall_of`].
     fn barriers(&self, way: Option<Way>) -> Vec<Barrier> {
         let vertex = self.edge.world().vertex(self.v);
-        let smooth = |x: EdgeRef<'_>, t: f64| smooth_for_ball(x, t, self.radius);
+        let smooth = |x: EdgeRef<'_>, t: f64| x.joins_smoothly_at(t, self.radius);
         let fans = [0, 1].map(|side| self.fan(self.strips[side].iter().copied(), smooth));
         let is_wall = |id: &FaceId| {
             let has_rim_on = |fan: &BTreeSet<FaceId>| {

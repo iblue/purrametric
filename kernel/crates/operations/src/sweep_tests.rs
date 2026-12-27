@@ -1678,7 +1678,7 @@ pub(crate) fn square_ring_cut_by(world: &mut World, min: Vec3, max: Vec3) -> (Bo
         .edges()
         .filter(|e| e.lanes().any(|l| matches!(l.face().surface(), Surface::Plane(_))))
         .filter(|e| e.lanes().any(|l| matches!(l.face().surface(), Surface::Sweep(_))))
-        .filter(|e| matches!(e.convexity((e.t0() + e.t1()) / 2.0), Convexity::Convex(_)))
+        .filter(|e| e.middle_convexity().is_convex())
         .map(|e| e.id())
         .collect();
     (body, cut)
@@ -1720,7 +1720,7 @@ fn lost_along(world: &World, edge: EdgeId, area: impl Fn(f64) -> f64) -> f64 {
     (0..LOST_SAMPLES)
         .map(|k| {
             let t = e.t0() + (k as f64 + 0.5) * step;
-            let Convexity::Convex(phi) = e.convexity(t) else {
+            let Convexity::Convex(phi) = e.convexity(t, 1.0) else {
                 panic!("{edge:?} is convex at {t}");
             };
             area(phi) * e.curve().derivative(t).length() * step

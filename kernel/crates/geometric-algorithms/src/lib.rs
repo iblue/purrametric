@@ -129,8 +129,8 @@ pub use flattening::{
     PartInReach, PiecesError, STRAIN_ACCURACY_SHARE, SWEEP_PARTS, Turns,
 };
 pub use freeform::{
-    FREEFORM_MAX_ORDER, FreeformBase, FreeformFitError, FreeformInput, FreeformPiece, NetSpace, OtherSide,
-    freeform_base, freeform_bound, freeform_places,
+    CornerTurn, FREEFORM_MAX_ORDER, FreeformBase, FreeformFitError, FreeformInput, FreeformPiece, NetSpace, OtherSide,
+    SmoothPlanes, freeform_base, freeform_bound, freeform_places,
 };
 pub use freeform_edits::{
     EditEntry, EditFrame, EntryReport, FreeformEditError, FreeformEdited, Mirror, entry_displacements, freeform_edited,

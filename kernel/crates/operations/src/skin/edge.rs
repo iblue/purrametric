@@ -256,38 +256,38 @@ pub(super) fn edge_plan(
                 .collect());
         }
         EdgeKind::Image | EdgeKind::Slide(_) => {
-            // The image on the offset of the face of the first lane; on the offset of a second face tangent along the
-            // edge it is the same curve within what the edge holds, and so is it on that of a second face across a
-            // crease: there its curve is that of the feet of the image, where the image of the edge under the second
-            // face lies beside it by the distance times the angle of the crease.
-            let first = match kind {
-                EdgeKind::Slide(id) => *lanes
-                    .iter()
-                    .find(|l| l.id() == id)
-                    .expect("a sliding Edge keeps its moving Lane"),
-                _ => lanes[0],
-            };
-            let plan = plan_of(first.face().id());
-            let on_offset = moved(&first);
-            let (curve, mut deviation) = image(along.curve(), range, first.face().surface(), plan, &on_offset);
-            let mut on = Vec::with_capacity(lanes.len());
-            for lane in lanes {
-                let there = plan_of(lane.face().id());
-                let mut pcurve = moved(lane);
-                // A stationary Face keeps its PCurve unless the contact has slid along it.
-                if !there.identity || matches!(kind, EdgeKind::Slide(_)) {
-                    let mut off = curve.deviation_on_surface(&there.surface, &pcurve, range.0, range.1);
-                    if classify(off, LINEAR_RESOLUTION) == Comparison::Greater {
-                        (pcurve, off) = feet_of(&curve, range, edge.is_ring(), there, &pcurve)
-                            .ok_or(SkinError::EdgeLost(edge.id()))?;
-                    }
-                    deviation = larger_tolerance(deviation, larger_tolerance(off, there.deviation));
+            // The image on the offset of the face of one lane; on the offset of a second face tangent along the edge it
+            // is the same curve within what the edge holds, and so is it on that of a second face across a crease:
+            // there its curve is that of the feet of the image, where the image of the edge under the second face lies
+            // beside it by the distance times the angle of the crease. The surface of the second face can end at the
+            // edge and have no such feet: then it is the image under that face, with its feet on the first.
+            let under = match kind {
+                EdgeKind::Slide(id) => {
+                    let moving = lanes.iter().position(|lane| lane.id() == id);
+                    let moving = moving.expect("a sliding Edge keeps its moving Lane");
+                    &lanes[moving..=moving]
                 }
-                on.push((lane.id(), pcurve));
-            }
-            return Ok(vec![(
-                Image::Of(edge.id()),
-                EdgePlan {
+                _ => lanes,
+            };
+            let image_under = |first: &LaneRef<'_>| {
+                let on_offset = moved(first);
+                let base = first.face().surface();
+                let (curve, mut deviation) = image(along.curve(), range, base, plan_of(first.face().id()), &on_offset);
+                let mut on = Vec::with_capacity(lanes.len());
+                for lane in lanes {
+                    let there = plan_of(lane.face().id());
+                    let mut pcurve = moved(lane);
+                    // A stationary Face keeps its PCurve unless the contact has slid along it.
+                    if !there.identity || matches!(kind, EdgeKind::Slide(_)) {
+                        let mut off = curve.deviation_on_surface(&there.surface, &pcurve, range.0, range.1);
+                        if classify(off, LINEAR_RESOLUTION) == Comparison::Greater {
+                            (pcurve, off) = feet_of(&curve, range, edge.is_ring(), there, &pcurve)?;
+                        }
+                        deviation = larger_tolerance(deviation, larger_tolerance(off, there.deviation));
+                    }
+                    on.push((lane.id(), pcurve));
+                }
+                Some(EdgePlan {
                     curve,
                     at: [range.0, range.1],
                     lanes: on,
@@ -296,7 +296,12 @@ pub(super) fn edge_plan(
                     around: None,
                     verify_trim: false,
                     tol: floored_tolerance(larger_tolerance(edge.tolerance(), deviation)),
-                },
+                })
+            };
+            let plan = under.iter().find_map(image_under);
+            return Ok(vec![(
+                Image::Of(edge.id()),
+                plan.ok_or(SkinError::EdgeLost(edge.id()))?,
             )]);
         }
         EdgeKind::Sharp => {}

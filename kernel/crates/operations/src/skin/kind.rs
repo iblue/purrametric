@@ -139,7 +139,7 @@ impl PlaceImages {
         if out_of(rest) == Some(adds) {
             return true;
         }
-        let convex = match edge.convexity(self.t) {
+        let convex = match edge.convexity(self.t, self.lever) {
             Convexity::Convex(_) | Convexity::Smooth => true,
             Convexity::Concave(_) => false,
         };
@@ -328,7 +328,8 @@ pub(super) fn free_crease_end(
 /// An edge of one face of the skin, or of one face on both sides, is its image. Special cases that give the same
 /// without an evaluation: between two faces whose images are the identity the images agree, and the image surfaces
 /// are the faces, which touch where the edge is stored as smooth; along an edge stored as smooth between two faces
-/// offset on their own surfaces the normals agree, and the images differ by the difference of the two distances.
+/// offset on their own surfaces the normals agree, and the images differ by the difference of the two distances; so
+/// they do within the tolerance of an edge along one without a side over the distance ([`goes_on_over`]).
 /// Between two faces offset on their own surfaces by one distance along an edge not stored as smooth whose images
 /// differ at a place, a crease, they part there by the distance times the angle between the faces, and the image is
 /// the new edge where the crease closes at its ends and its plan holds it ([`crease_kind`]); otherwise the offsets are
@@ -360,7 +361,7 @@ pub(super) fn kind_along(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, mov
     if a.identity && b.identity {
         return agreeing(edge.is_smooth());
     }
-    if edge.is_smooth() && a.on_own && b.on_own {
+    if (edge.is_smooth() || goes_on_over(edge, [a, b])) && a.on_own && b.on_own {
         return Some(match classify((a.distance - b.distance).abs(), LINEAR_RESOLUTION) {
             Comparison::Less | Comparison::Within => EdgeKind::Image,
             Comparison::Greater => EdgeKind::Step,
@@ -405,6 +406,25 @@ pub(super) fn kind_along(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, mov
         }
     }
     Some(EdgeKind::Step)
+}
+
+/// Whether the faces of `edge`, `a` and `b`, offset on their own surfaces by one distance ([`share_a_distance`]), go on
+/// into each other over that distance along the whole edge: it has no side over it at any of its places
+/// ([`FaceAlgorithmsEdgeRef::joins_smoothly_at`]). Its two images part by the distance times the angle, no more than an
+/// edge may be off. Over that parting the offsets move apart by the parting times the angle. Up to [`LINEAR_RESOLUTION`],
+/// the bound included, either image lies on both offsets, and the place where they cross is not known any better: the
+/// image is the new edge, as along an edge stored as smooth. Above it the edge is where the offsets cross: a sharp edge
+/// moved by less than an edge may be off has no side over the distance, but its offsets cross at a known place.
+///
+/// # Cost
+/// Four normals per place up to the first that does not go on.
+fn goes_on_over(edge: EdgeRef<'_>, [a, b]: [&Moving; 2]) -> bool {
+    let size = a.distance.abs();
+    share_a_distance([a, b])
+        && part_bounds(edge.t0(), edge.t1(), EDGE_PLACES).all(|t| {
+            let angle = edge.opening(t);
+            edge.joins_smoothly_at(t, size) && classify(angle * angle * size, LINEAR_RESOLUTION) != Comparison::Greater
+        })
 }
 
 /// Whether the faces `a` and `b` are offset on their own surfaces by one distance beyond the linear resolution.
@@ -671,5 +691,44 @@ mod tests {
             }
             Err(error) => assert_eq!(error, SkinError::EdgeLost(edge.id()), "no curve of the feet at {above}"),
         }
+    }
+
+    #[test]
+    fn the_image_of_an_edge_without_a_side_is_planned_beside_a_surface_that_ends_at_the_edge() {
+        // Two walls that open by 3·10⁻⁴ towards the offset: over 2 the images of their edge part by 6·10⁻⁴, and the
+        // image under either lies beyond the end of the other. Where the region of the offset of one wall holds the
+        // image, the edge is known to the second order, whichever wall it is; where both offsets end at the edge, it is
+        // on neither.
+        let (angle, distance) = (3e-4, 2.0);
+        let mut world = World::new();
+        let body = crate::skin_tests::creased_walls(&mut world, angle);
+        let edge = world.body(body).edges().find(|e| e.lanes().count() == 2);
+        let edge = edge.expect("the crease");
+        let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+        let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
+        let moving: Vec<Moving> = faces
+            .iter()
+            .map(|&f| Moving::of(world.face(f), &FaceImage::offset(distance)))
+            .collect();
+        assert_eq!(kind_along(edge, &index, &moving), Some(EdgeKind::Image));
+        let ends: Vec<Needed> = moving.iter().map(Needed::of).collect();
+        let mut holds: Vec<Needed> = moving.iter().map(Needed::of).collect();
+        hold_parted_image(edge, &index, &moving, &mut holds);
+        let planned = |held: [bool; 2]| {
+            let plans: Vec<(FaceId, FacePlan)> = (0..2)
+                .map(|k| {
+                    let needed = if held[k] { &holds[k] } else { &ends[k] };
+                    (faces[k], face_plan(faces[k], &moving[k], needed).expect("an offset"))
+                })
+                .collect();
+            let along = Reaching { edge, grown: None };
+            let lanes = lanes_in(edge, &index);
+            edge_plan(along, &lanes, EdgeKind::Image, &index, &plans, [&[], &[]], false)
+        };
+        for held in [[true, true], [true, false], [false, true]] {
+            let tol = planned(held).expect("the image")[0].1.tol;
+            assert!(tol < 2.0 * LINEAR_RESOLUTION, "{held:?}: {tol}");
+        }
+        assert_eq!(planned([false, false]).map(|_| ()), Err(SkinError::EdgeLost(edge.id())));
     }
 }

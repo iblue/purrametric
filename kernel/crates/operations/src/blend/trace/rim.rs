@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_face_algorithms::{Crossing, Transition};
+use pm_face_algorithms::{Crossing, FaceAlgorithmsEdgeRef, Transition};
 use pm_geometry::{PCurve, PCurveEval, SurfaceEval};
 use pm_numerics::{
     Comparison, MODEL_SPACING, Range, clamp_exact, classify, larger_tolerance, same_parameter, total_order_key,
@@ -14,7 +14,7 @@ use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneId, LaneRef, VertexId,
 
 use super::{
     BlendError, Builder, CapPoint, CapPointOn, CornerOn, PieceCap, PieceCaps, PieceEnd, SectionStop, SheetCurveKind,
-    SheetUse, TracedPiece, on_support, smooth_for_ball,
+    SheetUse, TracedPiece, on_support,
 };
 
 /// A contiguous stretch of the sheet rim on one side of the selected Edge. Established by walking the Loops from
@@ -61,7 +61,7 @@ impl RimArm {
                 }
                 Some(partner) => {
                     let reached = if outward { at.range().0 } else { at.range().1 };
-                    if !smooth_for_ball(edge, reached, radius) {
+                    if !edge.joins_smoothly_at(reached, radius) {
                         break;
                     }
                     walked.insert(partner.id());

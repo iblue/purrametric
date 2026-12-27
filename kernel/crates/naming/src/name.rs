@@ -350,6 +350,36 @@ impl Name {
         other.parts().iter().all(|part| own.binary_search(part).is_ok())
     }
 
+    /// Whether this names an edge of the face that a blend made from `edge`: one of its faces was created in the role
+    /// [`Token::Blend`] with `edge` among its sources. The blend runs along `edge` as far as it reaches; where it
+    /// takes `edge` whole, that edge no longer exists, and the edges of its face lie beside where it was.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let [fillet, wall, floor, edge] = [1, 2, 3, 4].map(|k| Name::numbered(None, Token::Face, k));
+    /// let round = Name::created(fillet, Token::Blend, vec![edge.clone()]);
+    /// let contact = Name::edge(vec![round.clone(), wall.clone()]);
+    /// assert!(contact.borders_blend_of(&edge));
+    /// assert!(!contact.borders_blend_of(&wall));
+    /// assert!(!Name::edge(vec![wall, floor]).borders_blend_of(&edge));
+    /// assert!(!round.borders_blend_of(&edge), "a face is no edge");
+    /// ```
+    ///
+    /// # Cost
+    /// Two faces per part of the name, and a comparison per source of theirs.
+    pub fn borders_blend_of(&self, edge: &Name) -> bool {
+        let is_its_blend = |face: &Name| match face.stem().body() {
+            NameBody::Created { role, sources, .. } => *role == Token::Blend && sources.contains(edge),
+            _ => false,
+        };
+        self.parts().iter().any(|part| match part.stem().body() {
+            NameBody::Edge { faces } => faces.iter().any(is_its_blend),
+            _ => false,
+        })
+    }
+
     /// Every choice of one name from each of `places`, the names of a choice in the order of the places, the choices in
     /// the order of the names of the places with the last place varying fastest. Where a place lies on several
     /// objects at once (a stretch several entities share is a piece of each), whatever is named after one name per
