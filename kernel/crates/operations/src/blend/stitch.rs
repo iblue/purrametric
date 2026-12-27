@@ -721,7 +721,7 @@ pub(super) fn boundary<'a>(
     let may_grow: BTreeMap<FaceId, [bool; 2]> = {
         let mut trial = world.clone();
         match imprint_supports(&mut trial, traced, &curve_edges, &split_pieces) {
-            Ok(imprinted) => growing_faces(&trial, body, &imprinted, &strip_barriers_now),
+            Ok(imprinted) => growing_faces(&trial, body, &imprinted, &strip_barriers_now, traced.largest_radius()),
             Err(_) => world
                 .body(body)
                 .faces()
@@ -1311,7 +1311,13 @@ pub(super) fn boundary<'a>(
     let imprinted = imprint_supports(world, traced, &curve_edges, &split_pieces)?;
     second_rim::check(world, (chains, traced), &imprinted, &split_pieces)?;
     // The faces that grow, for the judgment of the cuts: where the trial before the cuts closed, the same as there.
-    let growing = growing_faces(world, body, &imprinted, &strip_barriers(sheet, &curve_edges, &events));
+    let growing = growing_faces(
+        world,
+        body,
+        &imprinted,
+        &strip_barriers(sheet, &curve_edges, &events),
+        traced.largest_radius(),
+    );
     let Imprinted {
         mut support_pieces,
         mut origin,
@@ -2279,6 +2285,7 @@ fn growing_faces(
     body: BodyId,
     imprinted: &Imprinted,
     barriers: &BTreeSet<EdgeId>,
+    size: f64,
 ) -> BTreeMap<FaceId, [bool; 2]> {
     let is_strip = |f: FaceId| imprinted.strips.binary_search(&f).is_ok();
     let mut growth = BTreeMap::new();
@@ -2292,7 +2299,7 @@ fn growing_faces(
                 continue;
             }
             let sectors = growth.entry(original).or_insert([false; 2]);
-            wall::add_sector(sectors, edge);
+            wall::add_sector(sectors, edge, size);
         }
     }
     growth
@@ -5505,7 +5512,7 @@ fn trace_section(
             .flatten(),
     );
     let rings = || mine.iter().copied().filter(|&k| intervals.ends(k).is_none());
-    let exposed = wall::growth(world, from, to, strip_edges);
+    let exposed = wall::growth(world, from, to, strip_edges, traced.largest_radius());
     let section = || {
         let mut wall = wall::WallSection::new(exposed);
         for (i, &id) in imprints.iter().enumerate() {

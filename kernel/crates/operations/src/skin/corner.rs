@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::EDGE_PLACES;
 use super::beside::{KnownEdges, Reaching};
+use super::edge::lever;
 use super::gap::{Gaps, Node};
 use super::kind::{EdgeKind, FACES_OF_A_JOIN};
 use super::lanes::{Corner, at_vertex_of, ends_between, image_key, lane_beyond, lanes_of_new_edge, own_end};
@@ -166,7 +167,9 @@ pub(super) fn corner_point(
             .miss(side, at_vertex(k))
             .map(|miss| miss * other.face().facing().normal_sign());
         let before = miss.map_or(Comparison::Within, |miss| classify(miss, LINEAR_RESOLUTION));
-        match shared.convexity(at_vertex(1 - k)) {
+        let at = at_vertex(1 - k);
+        let size = lever(own.moves(here), of(other).moves(other.pcurve().eval(at)));
+        match shared.convexity(at, size) {
             Convexity::Concave(_) => before == Comparison::Less,
             Convexity::Convex(_) => before == Comparison::Greater,
             Convexity::Smooth => false,

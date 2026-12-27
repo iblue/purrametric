@@ -1,0 +1,35 @@
+description = "The first Face of a sheet lofted along rails that are edges of rounds is rebuilt, so it turns by up to 0.009° against the Faces beside it; then it is offset by 1 with its one neighbour, and the whole sheet is thickened by 1 behind it."
+
+# Checked by hand: the sheet before the Rebuild has the area A = 2191.5296, and over it the mean curvature adds up to
+# 46.609 and the Gaussian one to 0.571, by a sum over a grid on its Faces. A wall of thickness d behind has the volume
+# A d + 46.609 d² + 0.571 d³ / 3 = 2238.329 for d = 1, 0.011 from the measured one, which holds the error of the grid
+# (0.002) and the at most 0.01 the Rebuild may move the Face. The Offset without the Rebuild has the area 1246.0903.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 53
+vertices = 33
+genus = 0
+area = 53789.89751887837
+
+[[bodies]]
+name = "Loft 4 · Body()"
+shells = 1
+faces = 18
+edges = 36
+vertices = 20
+genus = 0
+volume = 2238.3399278214715
+area = 4665.836368311541
+centroid = [7.0894971475103326, -52.70354211454172, 35.96662314539418]
+
+[[bodies]]
+name = "OffsetSurface 2 · Body()"
+shells = 1
+faces = 2
+edges = 7
+vertices = 6
+genus = 0
+area = 1246.0814070402218
