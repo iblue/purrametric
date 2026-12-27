@@ -35,6 +35,7 @@
 )]
 
 mod band;
+mod border;
 mod course;
 mod domain;
 mod dome;

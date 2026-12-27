@@ -115,6 +115,7 @@
 
 use pm_numerics::{Extremum, SolveError, acos, atan2, equal_exact, sin};
 
+use super::border::Border;
 use super::course::carried;
 use super::dome::ribbon;
 use super::spanned::{UNTURNED, spanned, turns};
@@ -259,19 +260,20 @@ impl Setup<'_> {
         m.pass(first, &tg, &soft, &none, &mut x)?;
         // the surface the sides span, and the natural fill counted from it; over a plane the chain runs across the grid
         // and no line of it is a side
-        let mut spanned = if matches!(self.over, Over::Plane) {
-            None
-        } else {
+        let mut spanned = if let Some(border) = Border::new(self) {
             let turns = if matches!(self.over, Over::Band(_)) {
                 UNTURNED
             } else {
                 turns(grid, &x)
             };
-            let sides = carried(grid, &x, &turns).map_err(|_: SolveError| MeowFailure::Singular)?;
+            let sides = carried(grid, &x, &|axis, end, at| border.point(axis, end, at), &turns)
+                .map_err(|_: SolveError| MeowFailure::Singular)?;
             Some(Spanned {
                 net: spanned(grid, sides.as_ref().unwrap_or(&x)),
                 holds: sides.is_none(),
             })
+        } else {
+            None
         };
         let free = x.clone();
         if let Some(spanned) = &spanned {

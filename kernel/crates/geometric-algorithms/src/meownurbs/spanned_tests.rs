@@ -330,6 +330,59 @@ fn a_section_that_turns_with_its_rails_is_the_surface_of_revolution() {
 }
 
 #[test]
+fn between_a_side_and_its_copy_moved_or_tapered_the_fill_is_ruled() {
+    let bulge = [(0.0, 0.0), (7.0, 8.0), (13.0, 8.0), (20.0, 0.0)].map(|(y, z)| Vec3::new(0.0, y, z));
+    for (scale, to) in [
+        (1.0, Vec3::new(40.0, 0.0, 0.0)),
+        (1.0, Vec3::new(40.0, 9.0, -5.0)),
+        (0.6, Vec3::new(40.0, 4.0, 0.0)),
+        (0.2, Vec3::new(40.0, 8.0, 3.0)),
+    ] {
+        // a cubic, and a line, an arc and a line with their two joints
+        let copy = |p: Vec3| p * scale + to;
+        let smooth = |points: [Vec3; 4]| (vec![cubic(points)], points[3]);
+        let jointed = |start: Vec3, scale: f64| {
+            let (first, radius, last) = (12.0 * scale, 20.0 * scale, 16.0 * scale);
+            let corner = start + Vec3::Y * first;
+            let round = arc(corner + Vec3::Z * radius, radius, -FRAC_PI_2, 0.6 - FRAC_PI_2);
+            let from = round.curve.eval(round.t1);
+            let end = from + Vec3::new(0.0, cos(0.6), sin(0.6)) * last;
+            (vec![segment(start, corner), round, segment(from, end)], end)
+        };
+        for (name, one, two) in [
+            ("a cubic", smooth(bulge), smooth(bulge.map(copy))),
+            (
+                "a line, an arc and a line",
+                jointed(Vec3::ZERO, 1.0),
+                jointed(to, scale),
+            ),
+        ] {
+            let mut edges: Vec<(MeowEdge, bool)> = one.0.into_iter().map(|edge| (edge, true)).collect();
+            edges.push((segment(one.1, two.1), true));
+            edges.extend(two.0.into_iter().rev().map(|edge| (edge, false)));
+            edges.push((segment(Vec3::ZERO, to), false));
+            let fill = filled(&in_position(edges));
+            // (the lines from side to side run along one of the two parameters)
+            let off = |along_u: bool| {
+                let away = |(share, fixed): (f64, f64)| {
+                    let at = |t: f64| {
+                        if along_u {
+                            at_shares(&fill.surface, t, fixed)
+                        } else {
+                            at_shares(&fill.surface, fixed, t)
+                        }
+                    };
+                    at(share).dist(at(0.0) * (1.0 - share) + at(1.0) * share)
+                };
+                net().map(away).fold(0.0, f64::max)
+            };
+            let off = f64::min(off(true), off(false));
+            assert!(off < near(40.0), "{name}, {scale} times as large: {off} off the lines");
+        }
+    }
+}
+
+#[test]
 fn two_different_sides_are_nearly_ruled_between_however_the_rails_turn_their_chord() {
     // The surface is ruled between what the sides do over the width of the fill, so that it comes the nearer to the
     // ruled one between the sides themselves the narrower it is: within a share of the 8 that their points lie high.
