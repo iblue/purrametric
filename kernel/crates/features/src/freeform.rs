@@ -3,6 +3,10 @@
 //! points of the net of one Face moved by entries ([`OperationsWorld::freeform`]). No object is created: every Face,
 //! Edge and Vertex keeps its name. The same feature without entries is what the command Rebuild Face makes.
 //!
+//! Where a Face is cut into pieces with a net each, because no net follows its sides, the pieces share the name of the
+//! Face and the parts of a divided Edge that of the Edge, as after a split line. The Edge of a cut is named after the
+//! Face and the Vertices of the input from which it runs, so it keeps its name while they do.
+//!
 //! An entry names control points by their indices in the net it was made on, its space: while the net keeps that
 //! space, it moves the same control points whatever happens to the Face upstream; in another space it is expressed in
 //! the current one (exactly where that contains it, by least squares otherwise, with a warning).
@@ -16,7 +20,7 @@ use std::cmp::Ordering;
 use pm_expression::NumberKind;
 use pm_geometric_algorithms::{EditEntry, EditFrame, Mirror, NetSpace, freeform_frames};
 use pm_geometry::{Continuity, MAX_NURBS_DEGREE};
-use pm_naming::{EntityKind, Name, Reference};
+use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact};
 use pm_operations::prelude::*;
 use pm_operations::{
@@ -107,12 +111,13 @@ pub struct FreeformFeature {
     direction: Option<Reference>,
     edges: Vec<FreeformCondition>,
     edits: Vec<FreeformEntry>,
+    split: bool,
 }
 
 /// What a regenerated Freeform reports for its page and its view: the report of the operation and, per Face, the
 /// frame of its base net at every control point.
 ///
-/// Invariant: one entry of `frames` per Face of `report`, one frame per control point of its net. Established by
+/// Invariant: one entry of `frames` per rebuilt Face of `report`, one frame per control point of its net. Established by
 /// [`FreeformFeature::regenerate`], which puts it into the state it makes ([`crate::State::freeform`]).
 #[derive(Clone, Debug)]
 pub struct FreeformFeatureReport {
@@ -185,7 +190,8 @@ impl FreeformFeature {
     /// The kinds of the planes of the frames and mirrors of the entries.
     pub const PLANE_KINDS: [EntityKind; 2] = PlaneChoice::KINDS;
 
-    /// The feature named `name` (e.g. Freeform 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
+    /// The feature named `name` (e.g. Freeform 1, drawn with [`crate::Part::new_feature_name`]), not suppressed, that
+    /// cuts no Face ([`FreeformFeature::with_split`]).
     ///
     /// # Parameters
     /// - `faces`: references to the Faces rebuilt, each on its own.
@@ -231,7 +237,34 @@ impl FreeformFeature {
             direction,
             edges,
             edits,
+            split: false,
         }
+    }
+
+    /// The feature with the choice whether a Face is cut into pieces where the curvature of its sides jumps so far that
+    /// no net follows them.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::FreeformFeature;
+    /// use pm_operations::FreeformSpace;
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let face = Reference::restore(EntityKind::Face, Name::numbered(None, Token::Face, 1));
+    /// let space = FreeformSpace::Tolerance { degree: [5, 5], tolerance: 0.01 };
+    /// let name = Name::numbered(None, Token::Freeform, 1);
+    /// let rebuild = FreeformFeature::new(name, vec![face], space, None, Vec::new(), Vec::new());
+    /// assert!(!rebuild.splits());
+    /// assert!(rebuild.with_split(true).splits());
+    /// ```
+    pub fn with_split(mut self, split: bool) -> FreeformFeature {
+        self.split = split;
+        self
+    }
+
+    /// Whether a Face is cut where no net follows its sides ([`FreeformFeature::with_split`]).
+    pub fn splits(&self) -> bool {
+        self.split
     }
 
     /// The references to the Faces, each resolved with [`Need::Many`].
@@ -301,7 +334,9 @@ impl FreeformFeature {
     ///    [`PlaneChoice`] resolves them.
     /// 3. **Rebuilding** ([`OperationsWorld::freeform`]) with the enabled entries in their order. With a tolerance the
     ///    net takes the fewest spans that meet it, until there is an entry: from then on it keeps the spans of the net
-    ///    the first entry was made on, enabled or not ([`FreeformSpace::kept_by`]).
+    ///    the first entry was made on, enabled or not ([`FreeformSpace::kept_by`]). With
+    ///    [`FreeformFeature::with_split`] a Face whose sides no net follows is cut, and the Edges of the cuts get their
+    ///    names; an entry on such a Face is refused ([`FreeformError::EditsOnPieces`]).
     /// 4. **Warning** for a condition on an Edge of no chosen Face ([`FeatureWarning::ConditionUnused`]), an entry
     ///    expressed by least squares ([`FeatureWarning::EditsReplaced`]), an entry all of whose control points the
     ///    held Edges bind ([`FeatureWarning::EditsBound`]) and a net without a control point that they leave free
@@ -349,9 +384,21 @@ impl FreeformFeature {
         self.check().map_err(FeatureError::Parameter)?;
         let resolved = self.resolved(ctx)?;
         let spec = &resolved.spec;
+        let creator = ctx.creator().clone();
+        let input = ctx.input();
         let report = ctx
-            .operation(OperationKind::Freeform, |world| world.freeform(spec))
-            .map_err(|error| self.failure(ctx, &resolved, error))?;
+            .operation(OperationKind::Freeform, |world| {
+                let report = world.freeform(spec)?;
+                for cut in &report.cuts {
+                    let named = |name: Option<Name>| name.expect("the Faces and Vertices of the input have names");
+                    let mut after = vec![named(input.world().face_name(cut.face))];
+                    after.extend(cut.jumps.iter().map(|&vertex| named(input.world().vertex_name(vertex))));
+                    let name = creator.created(Token::SplitLine, after);
+                    world.edge_mut(cut.edge).set_name(name);
+                }
+                Ok(report)
+            })
+            .map_err(|error: FreeformError| self.failure(ctx, &resolved, error))?;
         let world = ctx.state().world();
         let unused: Vec<Name> = report.unused.iter().filter_map(|&edge| world.edge_name(edge)).collect();
         let bound = report.faces.iter().filter(|face| face.bound.iter().all(|&bound| bound));
@@ -494,6 +541,7 @@ impl FreeformFeature {
                 direction,
                 conditions,
                 edits,
+                split: self.split,
             },
             entries,
         })
@@ -505,9 +553,9 @@ impl FreeformFeature {
         let world = ctx.state().world();
         let entry_of = |entry: usize| resolved.entries[entry];
         let (error, object) = match error {
-            FreeformError::NoChart { face, .. } | FreeformError::DirectionAmbiguous { face } => {
-                (error, world.face_name(face))
-            }
+            FreeformError::NoChart { face, .. }
+            | FreeformError::DirectionAmbiguous { face }
+            | FreeformError::EditsOnPieces { face } => (error, world.face_name(face)),
             FreeformError::NotConverged { face }
             | FreeformError::ToleranceNotReached { face, .. }
             | FreeformError::NetNotOrdered { face, .. }
@@ -529,6 +577,7 @@ impl FreeformFeature {
             | FreeformError::NoCommonTangentPlane { edge }
             | FreeformError::NoTarget { edge }
             | FreeformError::EdgeOff { edge, .. }
+            | FreeformError::EdgeOffBothWays { edge, .. }
             | FreeformError::ContinuityMissed { edge, .. }
             | FreeformError::CornerOffTangent { edge, .. } => (error, world.edge_name(edge)),
         };

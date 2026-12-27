@@ -1467,6 +1467,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.spansKept': 'Das Netz behält die Abschnitte, die es beim ersten verschobenen Kontrollpunkt hatte.',
   'freeform.netFound': '{n0} × {n1} Abschnitte, {n2} × {n3} Kontrollpunkte, höchstens {n4} mm von der Fläche entfernt.',
   'freeform.netOf': '{o0}: {text}',
+  'freeform.split': 'Teilen, wo sich die Seiten ändern',
+  'freeform.splitInto': '{o0} ist in {n0} Flächen mit je einem Netz geteilt: Kein einzelnes Netz folgt ihren Seiten.',
+  'freeform.cutSmooth':
+    'Geteilt an {text}, wo die Krümmung einer Seite springt. Die Netze gehen glatt ineinander über.',
+  'freeform.cutTangent':
+    'Geteilt an {text}, wo die Krümmung einer Seite springt. Die Netze schließen tangential an, mit bis zu {n0}° Abweichung.',
+  'freeform.cutSharp':
+    'Geteilt an {text}, wo die Krümmung einer Seite springt. Die neue Kante bleibt scharf: Die Netze treffen sich mit bis zu {n0}°.',
   'freeform.spansU': 'Abschnitte U',
   'freeform.spansV': 'Abschnitte V',
   'freeform.direction': 'Richtung',
@@ -1485,6 +1493,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Kontrollpunkte des Netzes wählen (Umschalt fügt hinzu, Alt eine Reihe, Alt + Umschalt eine Spalte) und an den Pfeilen ziehen.',
   'freeform.editsOneFace':
     'Änderungen verschieben die Kontrollpunkte einer Fläche: Eine einzelne Fläche wählen, um ihr Netz zu ändern.',
+  'freeform.editsSplit':
+    'Die Kontrollpunkte einer geteilten Fläche lassen sich noch nicht verschieben. Dafür „Teilen, wo sich die Seiten ändern“ ausschalten.',
   'freeform.entry': 'Eintrag {n0}: {n1} Kontrollpunkte',
   'freeform.frame': 'Achsen',
   'freeform.frameWorld': 'Welt',
@@ -2768,12 +2778,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Freeform.DirectionAmbiguous':
     'Entlang welcher Seite von {o0} U läuft, ist nicht entschieden. Eine Kante als Richtung wählen.',
   'error.Operation.Freeform.FreeOnSharedEdge': '{o0} gehört auch zu einer anderen Fläche und kann nicht frei sein.',
+  'error.Operation.Freeform.EditsOnPieces':
+    'Kein einzelnes Netz folgt den Seiten von {o0}. Die Fläche ist in mehrere Netze geteilt, deren Kontrollpunkte sich noch nicht verschieben lassen. Die Änderungen löschen oder „Teilen, wo sich die Seiten ändern“ ausschalten.',
   'error.Operation.Freeform.NoCommonTangentPlane':
     'Die Flächen an {o0} haben keine gemeinsame Tangentialebene, die sich halten ließe. Für diese Kante G0 wählen.',
   'error.Operation.Freeform.NoTarget':
     'Die Fläche neben {o0} lässt sich entlang der Kante nicht vermessen, um ihre Stetigkeit zu halten.',
   'error.Operation.Freeform.EdgeOff':
     'Das Netz erreicht {o0} nicht: Es bleibt bis zu {n0} mm von der Kante entfernt, erlaubt sind höchstens {n1} mm. Mehr Abschnitte oder ein höherer Grad können helfen. Eine offene Kante lässt sich auch auf „Frei“ stellen: Dann muss das Netz ihr nicht folgen.',
+  'error.Operation.Freeform.EdgeOffBothWays':
+    'Kein Netz erreicht {o0}: Es bleibt bis zu {n0} mm von der Kante entfernt, erlaubt sind höchstens {n1} mm. Die Seiten der Fläche gehen in beiden Richtungen von gerade in gekrümmt über, deshalb lässt sie sich auch nicht in Streifen teilen. Die Fläche selbst mit einer Trennlinie teilen, wo sich eine der Seiten ändert, und die Teile einzeln neu aufbauen. Eine offene Kante lässt sich auch auf „Frei“ stellen.',
   'error.Operation.Freeform.ContinuityMissed.G1':
     'Das Netz ist an {o0} nicht tangential: Es weicht um {n0}° von der Fläche daneben ab, erlaubt sind höchstens {n1}°. Mehr Abschnitte oder ein höherer Grad können helfen; oder diese Kante auf G0 stellen, dann wird nur ihre Lage gehalten.',
   'error.Operation.Freeform.ContinuityMissed.G2':

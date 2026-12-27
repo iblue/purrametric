@@ -10,6 +10,7 @@
 import type {
   ContinuityLevel,
   FeatureParameter,
+  FreeformCutView,
   FreeformEdgeView,
   FreeformEntrySpec,
   FreeformFaceView,
@@ -20,12 +21,12 @@ import type {
   Revived,
 } from '@purrametric/protocol';
 import { type AppState, inputView, selectedFeature, shownAnswer, type Spec, viewMiddle } from '@purrametric/store';
-import { useEffect, useId } from 'react';
+import { Fragment, useEffect, useId } from 'react';
 
 import { command, inModel } from '../commands/command';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { CONTINUITY_LEVELS, CONTINUITY_NAMES } from '../evaluate/settings';
-import { formatNumber, type MessageKey } from '../i18n/i18n';
+import { formatNumber, listText, type MessageKey } from '../i18n/i18n';
 import { MAX_SPLINE_DEGREE } from '../modes/sketch/tools';
 import { displayValue, PERCENT_PER_SHARE } from './expression';
 import {
@@ -160,7 +161,9 @@ export const FACES: SelectionField<'freeform'> = {
   ...FACE_LIST,
   pick(spec, hit, state) {
     const next = FACE_LIST.pick(spec, hit, state);
-    const hasNet = freeformReportOf(state)?.faces.some(({ face }) => spec.faces.includes(face)) === true;
+    const report = freeformReportOf(state);
+    // A face that is split has its nets under the names of its pieces and is named by its cuts.
+    const hasNet = [...(report?.faces ?? []), ...(report?.cuts ?? [])].some(({ face }) => spec.faces.includes(face));
     return next !== null && next.faces.length === 0 && hasNet ? spec : next;
   },
 };
@@ -214,7 +217,7 @@ function symmetricField(k: number): SelectionField<'freeform'> {
 
 /**
  * The parameters of a new Freeform of `faces`: nets of `FREEFORM_DEFAULT_DEGREE` within `FREEFORM_DEFAULT_TOLERANCE`,
- * the kernel's direction, every edge at its default, no entries.
+ * the kernel's direction, every edge at its default, no entries, faces split where no single net follows their sides.
  *
  * # Preconditions
  * None.
@@ -228,6 +231,7 @@ export function newFreeform(faces: readonly NameId[]): FreeformSpec {
     direction: null,
     edges: [],
     edits: [],
+    split: true,
   };
 }
 
@@ -416,6 +420,23 @@ export function reportedEdges(report: FreeformReport): readonly Revived<Freeform
       return first;
     }),
   );
+}
+
+/** A face that is split, with its cuts in their order. */
+export interface SplitFace {
+  readonly face: NameId;
+  readonly cuts: readonly Revived<FreeformCutView>[];
+}
+
+/**
+ * The faces the kernel reports as split, in the order of their cuts, each with its own.
+ *
+ * # Preconditions
+ * None.
+ */
+export function splitFaces(cuts: readonly Revived<FreeformCutView>[]): readonly SplitFace[] {
+  const faces = [...new Set(cuts.map(({ face }) => face))];
+  return faces.map((face) => ({ face, cuts: cuts.filter((cut) => cut.face === face) }));
 }
 
 /**
@@ -718,8 +739,54 @@ function NetNote({ net, named }: { readonly net: Revived<FreeformFaceView>; read
 }
 
 /**
+ * What the kernel reports of a cut: the vertices whose jump of the curvature it starts from, and the angle the nets
+ * meet at where the new edge is not smooth, with whether it is sharp. Hovering it emphasizes the new edge.
+ */
+function CutNote({ cut }: { readonly cut: Revived<FreeformCutView> }) {
+  const t = useTranslate();
+  const nameLabel = useNameLabel();
+  const { app } = useUiContext();
+  const locale = useUi((state) => state.locale);
+  const at = listText(locale, cut.vertices.map(nameLabel));
+  return (
+    <div
+      className="pm-note"
+      onPointerEnter={() => app.actions.setHover(cut.edge, true)}
+      onPointerLeave={() => app.actions.setHover(null)}
+    >
+      {cut.angle === null
+        ? t('freeform.cutSmooth', { text: at })
+        : t(cut.sharp ? 'freeform.cutSharp' : 'freeform.cutTangent', { text: at, n0: formatNumber(locale, cut.angle) })}
+    </div>
+  );
+}
+
+/**
+ * The rows of the splitting: whether a face is split where no single net follows its sides, and what the kernel
+ * reports of it, per split face into how many it comes apart and per cut where.
+ */
+function SplitRows({ spec, change }: Omit<SectionProps, 'failure'>) {
+  const t = useTranslate();
+  const nameLabel = useNameLabel();
+  const report = useAppState(freeformReportOf);
+  return (
+    <>
+      <CheckField label="freeform.split" checked={spec.split} change={(split) => change({ ...spec, split })} />
+      {splitFaces(report?.cuts ?? []).map(({ face, cuts }) => (
+        <Fragment key={face}>
+          <div className="pm-note">{t('freeform.splitInto', { o0: nameLabel(face), n0: cuts.length + 1 })}</div>
+          {cuts.map((cut) => (
+            <CutNote key={cut.edge} cut={cut} />
+          ))}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/**
  * The section of the net: the degree along U and V, the spans (see `SpansRows`), what the kernel reports of the net of
- * every face, and the edge along which U runs.
+ * every face, the splitting (see `SplitRows`) and the edge along which U runs.
  */
 function NetRows({ spec, failure, change }: SectionProps) {
   const report = useAppState(freeformReportOf);
@@ -751,6 +818,7 @@ function NetRows({ spec, failure, change }: SectionProps) {
       {faces.map((net) => (
         <NetNote key={net.face} net={net} named={faces.length > 1} />
       ))}
+      <SplitRows spec={spec} change={change} />
       <SelectionBox field={DIRECTION} spec={spec} change={change} />
     </Section>
   );
@@ -815,18 +883,19 @@ function EdgeRows({ spec, change }: Omit<SectionProps, 'failure'>) {
 
 /**
  * The section of the entries: a row per entry and a hint; with several faces only the hint that entries move the
- * control points of one face.
+ * control points of one face, with a split one that its nets take no entries yet.
  */
 function EntryRowsSection({ spec, failure, change }: SectionProps) {
   const t = useTranslate();
   const { app } = useUiContext();
   const report = useAppState(freeformReportOf);
   const face = report?.faces.length === 1 ? report.faces[0] : undefined;
+  const hint = (report?.cuts.length ?? 0) > 0 ? 'freeform.editsSplit' : 'freeform.editsHint';
   // The section leaves the page with the hovered edge of a row, which then leaves it without an event.
   useEffect(() => () => app.actions.setHover(null), [app]);
   return (
     <Section title="freeform.edits" icon="freeform">
-      <div className="pm-selhint">{t(spec.faces.length > 1 ? 'freeform.editsOneFace' : 'freeform.editsHint')}</div>
+      <div className="pm-selhint">{t(spec.faces.length > 1 ? 'freeform.editsOneFace' : hint)}</div>
       {spec.edits.map((entry, k) => (
         <EntryRows
           // The entries have no identity but their position, by which the kernel numbers them too.
