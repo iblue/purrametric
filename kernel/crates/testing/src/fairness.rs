@@ -5,7 +5,10 @@ use std::cmp::Ordering;
 
 use pm_analysis::prelude::*;
 use pm_geometry::ParameterAxis;
-use pm_numerics::{Vec2, compare_exact, larger_exact, largest_exact, part_bound, smallest_exact, swings_above};
+use pm_numerics::{
+    Vec2, clamp_exact, compare_exact, equal_exact, larger_exact, largest_exact, part_bound, smallest_exact,
+    swings_above,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
 
@@ -63,7 +66,11 @@ pub fn most_curvature_swings(face: FaceRef<'_>, along: ParameterAxis) -> (usize,
 /// [`CURVATURE_PLACES`] evaluations of the second derivatives.
 pub fn curvature_swings(face: FaceRef<'_>, along: ParameterAxis, share: f64) -> usize {
     assert!(
-        (0.0..=1.0).contains(&share),
+        equal_exact(
+            &clamp_exact(share, 0.0, 1.0, "a given share against the bounds the contract names"),
+            &share,
+            "a share inside the bounds is itself after the clamp"
+        ),
         "a share of the range of a parameter lies in [0, 1]"
     );
     let range = face.uv_box();
@@ -82,9 +89,16 @@ pub fn curvature_swings(face: FaceRef<'_>, along: ParameterAxis, share: f64) -> 
         face.curvature_at(at).map(|curvature| curvature.mean())
     };
     let along_line: Vec<f64> = (0..=CURVATURE_PLACES).filter_map(curvature).collect();
-    let reason = "curvatures along one line, the ends of their range";
-    let highest = largest_exact(along_line.iter().copied(), f64::NEG_INFINITY, reason);
-    let lowest = smallest_exact(along_line.iter().copied(), f64::INFINITY, reason);
+    let highest = largest_exact(
+        along_line.iter().copied(),
+        f64::NEG_INFINITY,
+        "curvatures along one line, the upper end of their range",
+    );
+    let lowest = smallest_exact(
+        along_line.iter().copied(),
+        f64::INFINITY,
+        "curvatures along one line, the lower end of their range",
+    );
     let seen = COUNTED_SWING * larger_exact(highest, -lowest, "the largest size of a curvature along the line");
     match compare_exact(
         highest - lowest,
