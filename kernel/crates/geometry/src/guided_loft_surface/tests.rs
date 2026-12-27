@@ -679,11 +679,10 @@ fn the_offset_has_the_third_derivatives_of_the_points_moved_along_the_normal() {
 }
 
 #[test]
-fn a_guide_without_higher_derivatives_keeps_the_loft_on_the_fit_path() {
-    // A straight guide as a curve on a plane, which has no fifth partials.
-    let plane = Surface::Plane(crate::Plane::new(frame(Vec3::ZERO, Vec3::Y, Vec3::Z)));
-    let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
-    let on = Curve::Surface(Arc::new(SurfaceCurve::new(plane, line)));
+fn a_guide_without_a_fourth_derivative_keeps_the_loft_on_the_fit_path() {
+    // A straight guide as a generator of an offset, which has no fourth partials.
+    let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y));
+    let on = Curve::Surface(Arc::new(SurfaceCurve::new(offset_cylinder(), line)));
     let loft = LoftSurface::new(vec![segment(0.0), segment(2.0)], LoftBlend::new(&[0.0, 2.0]));
     let start = LoftAnchor::Guide(guide(on, vec![0.0, 2.0]));
     let s = GuidedLoftSurface::new(loft, span(vec![start, kept_end(&[0.0, 2.0])], 2));
