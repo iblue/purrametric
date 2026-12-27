@@ -579,19 +579,14 @@ pub(super) fn vertex_plan(
             Some(split::Around::Fan(_, false)) => &[false, true][..],
             _ => &[false],
         };
-        let tol = vertex.tolerance();
-        let one = |reach| {
-            let mut ways = refines.iter();
-            ways.find_map(|&refine| one_point(at, edges, steps, gaps, tol, reach, refine))
-        };
-        let crossing = || match at.around {
-            Some(split::Around::Fan(_, true)) => steepest_crossing(at, edges, steps, gaps, tol),
-            _ => None,
-        };
-        // Points as near to each other as the old vertex is known are one before any that need a larger tolerance, and
-        // so is the place where two new edges cross.
-        if let Some(plan) = one(tol).or_else(crossing).or_else(|| one(MAX_LOCAL_TOL)) {
-            return Ok(plan);
+        // Points as near to each other as the old vertex is known are one before any that need a larger tolerance.
+        for reach in [vertex.tolerance(), MAX_LOCAL_TOL] {
+            let plans = refines.iter();
+            let mut plans =
+                plans.filter_map(|&refine| one_point(at, edges, steps, gaps, vertex.tolerance(), reach, refine));
+            if let Some(plan) = plans.next() {
+                return Ok(plan);
+            }
         }
     }
     if let Ends::OnePoint = at.ends {
@@ -720,90 +715,7 @@ fn one_point(
     if classify(apart, larger_tolerance(tol, reach)) == Comparison::Greater {
         return None;
     }
-    through_point(
-        at,
-        edges,
-        steps,
-        gaps,
-        (point, tol, larger_tolerance(tol, apart)),
-        &known,
-    )
-}
-
-/// The plan of a closed fan where every new edge runs through the point in which two of them cross, though the point
-/// its faces were found to meet in lies beside them ([`one_point`]).
-///
-/// Beside a touch of two of the faces the images of both lie on each other within the tolerances, and every point there
-/// at the distance of a third face is a point of the three. The new edge between the two is one curve through that
-/// zone, which crosses the third face at one place. Of the corners at which two new edges meet that are branches, the
-/// one whose edges cross at the largest angle gives the point; at the corner between the two faces that touch the
-/// edges run along each other and tell none.
-///
-/// # Cost
-/// Two projections per corner, the meeting of two curves over their whole length, and one projection per end.
-fn steepest_crossing(
-    at: &VertexPoints<'_>,
-    edges: &BTreeMap<Image, &EdgePlan>,
-    steps: &BTreeSet<EdgeId>,
-    gaps: &Gaps,
-    tol: f64,
-) -> Option<VertexPlan> {
-    let mut steepest: Option<(f64, [&EdgePlan; 2], [f64; 2])> = None;
-    for (corner, found) in at.corners.iter().zip(&at.points) {
-        let Some(found) = found else { continue };
-        let pair = corner.ends(steps, gaps).map(|key| edges[&key.0]);
-        let [Some(first), Some(second)] = pair.map(|plan| plan.span) else {
-            continue;
-        };
-        let feet = [
-            pair[0].curve.project(found.position, first.0, first.1).0,
-            pair[1].curve.project(found.position, second.0, second.1).0,
-        ];
-        let [Some(a), Some(b)] = [0, 1].map(|k| pair[k].curve.derivatives(feet[k], 1).at(1).normalized()) else {
-            continue;
-        };
-        let sine = a.cross(b).length();
-        if steepest.is_none_or(|(most, ..)| {
-            compare_exact(
-                sine,
-                most,
-                "sines between the two new edges of a corner, the largest of which is taken; a tie keeps the first",
-            ) == Ordering::Greater
-        }) {
-            steepest = Some((sine, pair, feet));
-        }
-    }
-    let (_, [first, second], [t, s]) = steepest?;
-    let (within, first_span, second_span) = (first.tol + second.tol, first.span?, second.span?);
-    let (at_first, _, _) = first
-        .curve
-        .meeting_near(first_span, &second.curve, second_span, within, (t, s))
-        .ok()??;
-    through_point(
-        at,
-        edges,
-        steps,
-        gaps,
-        (first.curve.eval(at_first), tol, tol),
-        &BTreeMap::new(),
-    )
-}
-
-/// The plan of a vertex whose one point is `point`: every new edge at it ends there, an image at its parameter in
-/// `known`, a branch at the foot of the point. None where an edge runs past the point by more than `held` besides its
-/// own tolerance. The new vertex takes the tolerance that holds the ends of all its edges, at least `tol`; none where
-/// it exceeds the largest local tolerance ([`exceeds_local_tolerance`]).
-///
-/// # Cost
-/// One projection per branch end.
-fn through_point(
-    at: &VertexPoints<'_>,
-    edges: &BTreeMap<Image, &EdgePlan>,
-    steps: &BTreeSet<EdgeId>,
-    gaps: &Gaps,
-    (point, tol, held): (Vec3, f64, f64),
-    known: &BTreeMap<(Image, usize), f64>,
-) -> Option<VertexPlan> {
+    let held = larger_tolerance(tol, apart);
     let mut tol = tol;
     let mut on = BTreeMap::new();
     for corner in &at.corners {
