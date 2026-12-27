@@ -19,10 +19,10 @@ use crate::{CurvatureQuantity, CurvatureRanges, PointCurvature};
 /// neighbouring places.
 pub const CURVATURE_MAP_TOLERANCE: f64 = 0.002;
 
-/// By how much, in rad, the normals of a normal map may miss those of the surface: half a milliradian. A reflection turns
-/// by twice that, half a hundredth of a stripe with 16 stripes over half a turn, so the edge of a stripe lies less than a
-/// pixel off for a stripe as wide as a fifth of a screen.
-pub const NORMAL_MAP_TOLERANCE: f64 = 5e-4;
+/// By how much, in rad, the normals of a normal map may miss those of the surface: about a minute of arc. A draft is
+/// asked for in tenths of a degree. A reflection turns by twice the angle, which is a three-hundredth of a stripe where
+/// 16 stripes cover half a turn. The six normals of level 1 reach it on a cylinder whose triangles turn by 0.2 rad.
+pub const NORMAL_MAP_TOLERANCE: f64 = 3e-4;
 
 /// A scale of colours for one quantity of the curvature.
 ///
@@ -174,8 +174,8 @@ impl CurvatureMap {
     ///
     /// # Cost
     /// One evaluation of the second derivatives per point of the meshes and the sorting of these curvatures for the
-    /// ranges; then per triangle of a face whose curvature is not constant about thirty evaluations where level 1 is
-    /// enough, about three times as many for every level more. Spread over the threads. The result holds a byte per
+    /// ranges; then per triangle of a face whose curvature is not constant about thirty evaluations where level 1 or 2
+    /// is enough, about three times as many for every level more. Spread over the threads. The result holds a byte per
     /// triangle and 16 bytes per node ([`crate::lattice_nodes`]).
     ///
     /// # Examples

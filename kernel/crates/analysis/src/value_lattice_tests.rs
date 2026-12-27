@@ -309,7 +309,7 @@ fn a_node_shows_the_surface_at_its_foot() {
         let uv = (mesh.uvs[a] + mesh.uvs[b] + mesh.uvs[c]) * (1.0 / 3.0);
         let along = |d: &SurfaceDerivatives| (p - d.at(0, 0)).perpendicular_to(d.normal().expect("regular")).length();
         before = before.max(along(&face.surface().derivatives(uv.x, uv.y, 1)));
-        after = after.max(along(&foot_shown(face, region, p, uv, 1).1));
+        after = after.max(along(&foot_shown(face, region, (p, uv), 0.0, 1).1));
     }
     assert!(before > quality().chord(), "{before}");
     assert!(after < quality().chord() / 100.0, "{after}");
@@ -322,7 +322,7 @@ fn a_foot_beyond_the_end_of_the_surface_is_held_on_it() {
     let region = Box2::new(Vec2::ZERO, Vec2::new(4.0, 4.0));
     let rim = face.surface().derivatives(0.0, 2.0, 1);
     let outside = rim.at(0, 0) - rim.at(1, 0) * 0.01;
-    let (uv, at) = foot_shown(face, region, outside, Vec2::new(0.1, 2.0), 1);
+    let (uv, at) = foot_shown(face, region, (outside, Vec2::new(0.1, 2.0)), 0.0, 1);
     assert_eq!(uv.x, 0.0);
     assert!(at.at(0, 0).dist(rim.at(0, 0)) < 0.01, "{uv:?}");
 }
@@ -363,40 +363,16 @@ fn a_narrower_scale_makes_the_values_finer() {
     assert_eq!(CurvatureMap::of(&meshed, Some(wide)), automatic);
 }
 
-/// The misses of a triangle of `area` whose levels from 0 on miss by `worst`, as much on average.
-fn missing(area: f64, worst: &[f64]) -> Misses {
-    let mut misses = Misses::new(area);
-    for &w in worst {
-        misses.push(w, w);
-    }
-    misses
-}
-
 #[test]
-fn every_triangle_gets_the_first_level_within_the_tolerance() {
-    let misses = [
-        missing(1.0, &[0.0]),
-        missing(1.0, &[9.0, 0.5]),
-        missing(1.0, &[9.0, 4.0, 1.5, 1.0]),
-        missing(1.0, &[9.0, 9.0, 9.0, 9.0, 9.0]),
-    ];
-    assert_eq!(levels_within(&misses, LATTICE_MAX_VALUES), [0, 1, 4, LARGEST_LEVEL]);
-}
-
-#[test]
-fn few_values_go_where_the_error_over_the_area_is_largest() {
-    let small = missing(1.0, &[30.0, 20.0, 5.0, 0.9]);
-    let large = missing(10.0, &[30.0, 20.0, 5.0, 0.9]);
-    // Level 4 for one of them, level 1 for the other.
-    let most = lattice_nodes(4) + lattice_nodes(1);
-    assert_eq!(levels_within(&[small, large], most), [1, 4]);
-    // The order of the triangles does not decide.
-    assert_eq!(levels_within(&[large, small], most), [4, 1]);
-    // Triangles with the same error are treated alike: there is room for one of them only.
-    assert_eq!(levels_within(&[large, large], most), [2, 2]);
-    // No triangle falls below level 1, whatever that takes, and those with one value keep it.
-    let flat = missing(100.0, &[0.0]);
-    assert_eq!(levels_within(&[small, flat, large], 1), [1, 0, 1]);
+fn the_triangles_with_the_largest_errors_rise_where_there_is_no_room_for_all() {
+    let missing = vec![(4, 2.0), (7, 9.0), (8, 5.0), (9, 5.0)];
+    assert_eq!(rising(missing.clone(), 4), [4, 7, 8, 9]);
+    assert_eq!(rising(missing.clone(), 3), [7, 8, 9]);
+    // There is room for one of the two with the same error: neither rises.
+    assert_eq!(rising(missing.clone(), 2), [7]);
+    assert_eq!(rising(missing, 0), Vec::<usize>::new());
+    // The order does not decide.
+    assert_eq!(rising(vec![(1, 5.0), (2, 9.0), (3, 2.0)], 2), [1, 2]);
 }
 
 #[test]
@@ -416,4 +392,13 @@ fn the_lattices_keep_to_the_most_values() {
         half[0].values.len()
     );
     assert!(half[0].levels.iter().zip(&whole[0].levels).all(|(few, all)| few <= all));
+    // Without room every triangle that needs more than one value has those of level 1.
+    let none = lattices_of(&meshed, &quantity, 0);
+    assert!(
+        none[0]
+            .levels
+            .iter()
+            .zip(&whole[0].levels)
+            .all(|(few, all)| *few == (*all).min(1))
+    );
 }

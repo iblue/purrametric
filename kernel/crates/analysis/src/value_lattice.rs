@@ -12,15 +12,15 @@
 //! at a side, on one face or on two, take their values at the same places.
 //!
 //! The level of a triangle is the first at which the quadratics miss the quantity by no more than its tolerance, as
-//! judged at the nodes of the lattice twice as fine ([`Misses`]).
+//! judged at the nodes of the next level ([`Refinement`]). All triangles rise level by level together, and where the
+//! values of a level would be more than a display takes, those with the largest error over their area rise ([`rising`]).
 
-use std::cmp::Ordering;
-use std::ops::Range;
+use std::cmp::{Ordering, Reverse};
 
 use pm_geometry::{SurfaceDerivatives, SurfaceEval};
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance, larger_exact,
-    total_order_key,
+    Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance, floored_tolerance,
+    larger_exact, total_order_key,
 };
 use pm_topology::FaceRef;
 use pm_trace::{Module, map_slots};
@@ -36,12 +36,12 @@ pub const LATTICE_LEVELS: [u8; 6] = [0, 1, 2, 4, 8, 16];
 /// The largest level.
 const LARGEST_LEVEL: u8 = LATTICE_LEVELS[LATTICE_LEVELS.len() - 1];
 
-/// The most values the lattices of one answer hold together where triangles above level 1 are among them: 2²¹, which
-/// are 16 MiB for a pair of single-precision numbers and 24 MiB for three. It is half of what a table of 2048 × 2048
-/// texels holds, the least size every display offers.
+/// The most values the lattices of one answer hold together where triangles above level 1 are among them: 2²¹, the texels
+/// of a texture of 1024 × 2048, which every display can hold. They are 16 MiB for a pair of single-precision numbers and
+/// 24 MiB for three.
 pub const LATTICE_MAX_VALUES: usize = 1 << 21;
 
-/// The triangles judged and evaluated as one item of a parallel phase: enough that the work of an item outweighs its
+/// The triangles evaluated and judged as one item of a parallel phase: enough that the work of an item outweighs its
 /// bookkeeping, few enough that the triangles of one large face spread over the threads.
 const TRIANGLES_PER_ITEM: usize = 32;
 
@@ -242,26 +242,28 @@ impl<'a, Q: Quantity<N>, const N: usize> Sampled<'a, Q, N> {
         }
     }
 
-    /// The point of the flat triangle `triangle` at `node` of the lattice of `parts` parts per side, and the (u, v) that
-    /// lies as far between those of its corners.
+    /// The point of the flat triangle `triangle` at `node` of the lattice of `parts` parts per side, the (u, v) that lies
+    /// as far between those of its corners, and the distance between the corners the point lies between: on a side its
+    /// length, 0 at a corner.
     ///
     /// Both are laid from the corner that comes first in the mesh, of the corners with a weight: the two triangles at a
     /// side get the same numbers for a point of it, bit for bit, and a coordinate all these corners share stays that
     /// number, so that a point of a side along the end of a surface or along a pole lies on it.
-    fn drawn(&self, triangle: usize, [a, b]: [usize; 2], parts: usize) -> (Vec3, Vec2) {
+    fn drawn(&self, triangle: usize, [a, b]: [usize; 2], parts: usize) -> (Vec3, Vec2, f64) {
         let corners = &self.mesh.triangles[3 * triangle..3 * triangle + 3];
         let mut weighted = [(corners[0], parts - a - b), (corners[1], a), (corners[2], b)];
         weighted.sort_unstable_by_key(|&(corner, weight)| (weight == 0, corner));
         let place = |corner: u32| (self.mesh.points[corner as usize], self.mesh.uvs[corner as usize]);
         let (p0, uv0) = place(weighted[0].0);
-        weighted[1..]
-            .iter()
-            .filter(|&&(_, weight)| weight != 0)
-            .fold((p0, uv0), |(p, uv), &(corner, weight)| {
+        weighted[1..].iter().filter(|&&(_, weight)| weight != 0).fold(
+            (p0, uv0, 0.0),
+            |(p, uv, reach), &(corner, weight)| {
                 let share = weight as f64 / parts as f64;
                 let (to, to_uv) = place(corner);
-                (p + (to - p0) * share, uv + (to_uv - uv0) * share)
-            })
+                let apart = larger_exact(reach, to.dist(p0), "lengths of sides, a scale; a tie changes nothing");
+                (p + (to - p0) * share, uv + (to_uv - uv0) * share, apart)
+            },
+        )
     }
 
     /// The value the surface has where `node` of the lattice of `parts` parts per side of `triangle` is drawn.
@@ -269,8 +271,8 @@ impl<'a, Q: Quantity<N>, const N: usize> Sampled<'a, Q, N> {
         if let Some(value) = self.constant {
             return value;
         }
-        let (p, uv) = self.drawn(triangle, node, parts);
-        let (uv, at) = foot_shown(self.face, self.region, p, uv, Q::ORDER);
+        let (p, uv, reach) = self.drawn(triangle, node, parts);
+        let (uv, at) = foot_shown(self.face, self.region, (p, uv), reach, Q::ORDER);
         self.quantity.value(self.face, uv, &at)
     }
 
@@ -280,66 +282,93 @@ impl<'a, Q: Quantity<N>, const N: usize> Sampled<'a, Q, N> {
         (corner(1) - corner(0)).cross(corner(2) - corner(0)).length() / 2.0
     }
 
-    /// How far each level of `triangle` misses the quantity, from level 0 up to the first within the tolerance.
+    /// How far the triangle `triangle` misses the quantity at `level`, judged at the nodes `fine` of the lattice of `parts`
+    /// parts per side, which the lattice of the level is a part of: the largest miss in tolerances, and the mean one times
+    /// the area of the triangle.
+    fn judged(&self, triangle: usize, level: u8, fine: &[[f64; N]], parts: usize) -> (f64, f64) {
+        // A node of the level lies that many nodes of the finer lattice from the next.
+        let step = if level == 0 {
+            parts
+        } else {
+            parts / (2 * usize::from(level))
+        };
+        let (mut worst, mut sum, mut judged) = (0.0, 0.0, 0_usize);
+        for (node, &exact) in nodes(parts).zip(fine) {
+            if level != 0 && node.iter().all(|n| n % step == 0) {
+                continue;
+            }
+            let drawn = weighted(
+                stencil(level, node.map(|n| n as f64 / parts as f64))
+                    .into_iter()
+                    .map(|([a, b], weight)| (fine[node_index(parts, [a * step, b * step])], weight)),
+            );
+            let miss = MISS_BEYOND_JUDGED * self.quantity.miss(drawn, exact);
+            worst = larger_exact(
+                worst,
+                miss,
+                "measures of misses, the largest of which counts; a tie changes nothing",
+            );
+            sum += miss;
+            judged += 1;
+        }
+        (worst, sum / judged as f64 * self.area(triangle))
+    }
+
+    /// The triangle `triangle` at level 0 where one value is enough, at level 1 else.
     ///
     /// # Cost
-    /// For a triangle that ends at level m the nodes of level 2m, each once; none on a face of a constant quantity.
-    fn misses(&self, triangle: usize) -> Misses {
-        let mut misses = Misses::new(self.area(triangle));
-        if self.constant.is_some() {
-            misses.push(0.0, 0.0);
-            return misses;
-        }
-        // Levels 0 and 1 are both judged by the nodes of level 2.
-        let mut parts = 2 * usize::from(LATTICE_LEVELS[2]);
-        let mut fine: Vec<[f64; N]> = nodes(parts).map(|node| self.value(triangle, node, parts)).collect();
-        for (k, &level) in LATTICE_LEVELS[..LATTICE_LEVELS.len() - 1].iter().enumerate() {
-            let judging = 2 * usize::from(LATTICE_LEVELS[(k + 1).max(2)]);
-            if parts != judging {
-                let coarse = std::mem::take(&mut fine);
-                fine = nodes(judging)
-                    .map(|[a, b]| {
-                        if a % 2 == 0 && b % 2 == 0 {
-                            coarse[node_index(parts, [a / 2, b / 2])]
-                        } else {
-                            self.value(triangle, [a, b], judging)
-                        }
-                    })
-                    .collect();
-                parts = judging;
-            }
-            // A node of the level lies that many nodes of the judging lattice from the next.
-            let step = if level == 0 {
-                parts
-            } else {
-                parts / (2 * usize::from(level))
+    /// The 15 nodes of level 2; none on a face of a constant quantity.
+    fn begun(&self, triangle: usize) -> Refinement<N> {
+        if let Some(value) = self.constant {
+            return Refinement {
+                level: 0,
+                values: vec![value],
+                missing: None,
             };
-            let (mut worst, mut sum, mut judged) = (0.0, 0.0, 0_usize);
-            for (node, &exact) in nodes(parts).zip(&fine) {
-                if node[0] % step == 0 && node[1] % step == 0 && level != 0 {
-                    continue;
-                }
-                let at = node.map(|n| n as f64 / parts as f64);
-                let drawn = weighted(
-                    stencil(level, at)
-                        .into_iter()
-                        .map(|([a, b], weight)| (fine[node_index(parts, [a * step, b * step])], weight)),
-                );
-                let miss = MISS_BEYOND_JUDGED * self.quantity.miss(drawn, exact);
-                worst = larger_exact(
-                    worst,
-                    miss,
-                    "measures of misses, the largest of which counts; a tie changes nothing",
-                );
-                sum += miss;
-                judged += 1;
-            }
-            misses.push(worst, sum / judged as f64);
-            if is_met(worst) {
-                break;
-            }
         }
-        misses
+        let [flat, first, next, ..] = LATTICE_LEVELS;
+        let parts = 2 * usize::from(next);
+        let fine: Vec<[f64; N]> = nodes(parts).map(|node| self.value(triangle, node, parts)).collect();
+        if is_met(self.judged(triangle, flat, &fine, parts).0) {
+            return Refinement {
+                level: flat,
+                values: vec![fine[0]],
+                missing: None,
+            };
+        }
+        let step = parts / (2 * usize::from(first));
+        let values = nodes(2 * usize::from(first))
+            .map(|node| fine[node_index(parts, node.map(|n| n * step))])
+            .collect();
+        let (worst, over_area) = self.judged(triangle, first, &fine, parts);
+        Refinement {
+            level: first,
+            values,
+            missing: (!is_met(worst)).then_some((over_area, fine)),
+        }
+    }
+
+    /// What the triangle `triangle` misses at `level`, with the values `values` at its nodes ([`Refinement::missing`]).
+    ///
+    /// # Cost
+    /// The nodes the next level has more; none at the largest level.
+    fn missing(&self, triangle: usize, level: u8, values: &[[f64; N]]) -> Option<(f64, Vec<[f64; N]>)> {
+        if level == LARGEST_LEVEL {
+            return None;
+        }
+        let coarse = 2 * usize::from(level);
+        let parts = 2 * coarse;
+        let fine: Vec<[f64; N]> = nodes(parts)
+            .map(|node| {
+                if node.iter().all(|n| n % 2 == 0) {
+                    values[node_index(coarse, node.map(|n| n / 2))]
+                } else {
+                    self.value(triangle, node, parts)
+                }
+            })
+            .collect();
+        let (worst, over_area) = self.judged(triangle, level, &fine, parts);
+        (!is_met(worst)).then_some((over_area, fine))
     }
 }
 
@@ -359,29 +388,42 @@ fn is_met(miss: f64) -> bool {
 /// visibly.
 const FOOT_STEPS: usize = 2;
 
-/// The place of the surface of `face` that a point of its mesh shows: the foot of the drawn point `p` on the surface,
-/// and the derivatives of the surface there up to `order`.
+/// How far from the foot of a drawn point its place on the surface may lie ([`foot_shown`]), as a share of the distance
+/// between the corners the point lies between: a five-thousandth. The value of a quantity that runs through all its
+/// colours over one triangle is off there by a tenth of the tolerance of a curvature map, and a normal that turns over
+/// one triangle by the angle of a display mesh by about a tenth of its tolerance.
+const FOOT_SHARE: f64 = 2e-4;
+
+/// The place of the surface of `face` that a point of its mesh shows: the foot of the drawn point on the surface, and the
+/// derivatives of the surface there up to `order`.
 ///
-/// `uv`, laid between the (u, v) of the corners as `p` is between the corners, is a place near the foot, but not the
+/// The (u, v) laid between those of the corners as the point is between the corners is a place near the foot, but not the
 /// foot: the parameters run unevenly over a triangle. On an analytic surface the foot has a closed form
-/// ([`pm_geometry::Surface::uv_of`]). On every other it is found from `uv` by at most [`FOOT_STEPS`] steps of Newton on
-/// the tangent plane ([`SurfaceDerivatives::tangent_step_to`]), without a search. The foot is held in `region`, in which
-/// the face lies: beside an edge at the end of the surface it is the place on that end. The steps end at the last place
-/// where the surface has no tangent plane (a pole) or the next place is no nearer to `p`; `uv` itself is the place where
-/// that is so for the first step, and where `p` lies on the surface there (a corner, or a side along a pole, whose
-/// points have their own directions of the normal at the apex of a cone).
+/// ([`pm_geometry::Surface::uv_of`]). On every other it is found from that place by at most [`FOOT_STEPS`] steps of Newton
+/// on the tangent plane ([`SurfaceDerivatives::tangent_step_to`]), without a search, until the next step is at most
+/// [`FOOT_SHARE`] of `reach`. The foot is held in `region`, in which the face lies: beside an edge at the end of the
+/// surface it is the place on that end. The steps end at the last place where the surface has no tangent plane (a pole)
+/// or the next place is no nearer to the point; the laid (u, v) itself is the place where that is so for the first step,
+/// and where the point lies on the surface there (a corner, or a side along a pole, whose points have their own
+/// directions of the normal at the apex of a cone).
 ///
 /// # Parameters
 /// - `face`: the face.
 /// - `region`: the range of the (u, v) of its mesh, without end along a period.
-/// - `p`: the drawn point, on a triangle of the mesh.
-/// - `uv`: the (u, v) laid between those of the corners of that triangle.
+/// - `(p, uv)`: the drawn point, on a triangle of the mesh, and the (u, v) laid between those of its corners.
+/// - `reach`: the distance between the corners the point lies between.
 /// - `order`: the order of the derivatives, at least 1.
 ///
 /// # Cost
-/// One evaluation of the derivatives where `p` lies on the surface at `uv`, two on an analytic surface, at most
-/// 1 + [`FOOT_STEPS`] on every other.
-fn foot_shown(face: FaceRef<'_>, region: Box2, p: Vec3, uv: Vec2, order: usize) -> (Vec2, SurfaceDerivatives) {
+/// One evaluation of the derivatives where the point lies on the surface at `uv`, two on an analytic surface, at most
+/// 1 + [`FOOT_STEPS`] on every other, mostly two.
+fn foot_shown(
+    face: FaceRef<'_>,
+    region: Box2,
+    (p, uv): (Vec3, Vec2),
+    reach: f64,
+    order: usize,
+) -> (Vec2, SurfaceDerivatives) {
     let surface = face.surface();
     let at = |uv: Vec2| (uv, surface.derivatives(uv.x, uv.y, order));
     let mut here = at(region.held(uv));
@@ -391,11 +433,12 @@ fn foot_shown(face: FaceRef<'_>, region: Box2, p: Vec3, uv: Vec2, order: usize) 
     if let Some(foot) = surface.uv_of(p, here.0) {
         return at(region.held(foot));
     }
+    let near = floored_tolerance(FOOT_SHARE * reach);
     for _ in 0..FOOT_STEPS {
         let Some(step) = here.1.tangent_step_to(p) else {
             break;
         };
-        match compare_with_tolerance(here.1.image(step).length(), 0.0, LINEAR_RESOLUTION) {
+        match compare_with_tolerance(here.1.image(step).length(), 0.0, near) {
             Comparison::Less | Comparison::Within => break,
             Comparison::Greater => {}
         }
@@ -408,149 +451,126 @@ fn foot_shown(face: FaceRef<'_>, region: Box2, p: Vec3, uv: Vec2, order: usize) 
     here
 }
 
-/// How far the levels of one triangle miss the quantity, in tolerances: from level 0 up to the first within the
-/// tolerance, or up to the last but one.
-#[derive(Clone, Copy, Debug)]
-struct Misses {
-    /// The largest miss of each level measured and the mean one times the area of the triangle.
-    levels: [(f64, f64); LATTICE_LEVELS.len() - 1],
-    /// How many levels are measured.
-    measured: usize,
-    /// The area of the triangle.
-    area: f64,
+/// A triangle on its way to its level.
+struct Refinement<const N: usize> {
+    /// Its level so far.
+    level: u8,
+    /// The values at the nodes of the level.
+    values: Vec<[f64; N]>,
+    /// Where the values between them miss the tolerance and a higher level is left: the error over the area, and the
+    /// values at the nodes of the next level.
+    missing: Option<(f64, Vec<[f64; N]>)>,
 }
 
-impl Misses {
-    fn new(area: f64) -> Misses {
-        Misses {
-            levels: [(0.0, 0.0); LATTICE_LEVELS.len() - 1],
-            measured: 0,
-            area,
-        }
-    }
-
-    /// Enters the next level with its largest and its mean miss.
-    fn push(&mut self, worst: f64, mean: f64) {
-        self.levels[self.measured] = (worst, mean * self.area);
-        self.measured += 1;
-    }
-
-    /// The error over the area, per level above 0 that misses the tolerance: what a higher level would take away.
-    fn costly(&self) -> impl Iterator<Item = f64> + '_ {
-        self.levels[..self.measured]
-            .iter()
-            .skip(1)
-            .filter(|(worst, _)| !is_met(*worst))
-            .map(|(_, over_area)| *over_area)
-    }
-
-    /// The level where every error over an area up to `spared` is left as it is: the first level within the tolerance,
-    /// or, above level 0, whose error over the area is at most `spared`; the largest where none is. A level of 0 has
-    /// one value, so it is taken only within the tolerance.
-    fn level(&self, spared: Option<f64>) -> u8 {
-        let spares = |over_area: f64| {
-            spared.is_some_and(|spared| {
-                compare_exact(
-                    over_area,
-                    spared,
-                    "errors over areas, against one of them; triangles with the same error are treated alike",
-                ) != Ordering::Greater
-            })
-        };
-        self.levels[..self.measured]
-            .iter()
-            .enumerate()
-            .find(|&(k, &(worst, over_area))| is_met(worst) || (k > 0 && spares(over_area)))
-            .map_or(LARGEST_LEVEL, |(k, _)| LATTICE_LEVELS[k])
-    }
-}
-
-/// The levels of the triangles with the misses `misses`: each the first within the tolerance, or the largest, where
-/// their nodes are at most `most` together. Where they are more, the levels go to the triangles with the largest error over
-/// their area first: the least such error is found up to which triangles stay at the level they have without it, so
-/// that the rest fits. It depends on the errors alone, not on the order of the triangles, and triangles with the same
-/// error are treated alike. No triangle that needs more than one value gets fewer than those of level 1, also where
-/// that takes more than `most`.
+/// Which triangles rise to the next level, of those that miss the tolerance, given as pairs of their number and their
+/// error over their area: all where at most `room` do, else those with the largest errors. It depends on the errors alone,
+/// not on the order of the triangles: those with the same error rise together or not at all.
+///
+/// The error counts over the area, as it is seen, and as a mean over the triangle: a kink or a jump, whose narrow strip no
+/// level clears, so does not come before errors that a level takes away.
 ///
 /// # Cost
-/// O(t log t) for t triangles, only where the nodes are more than `most`.
-fn levels_within(misses: &[Misses], most: usize) -> Vec<u8> {
-    let taken = |spared: Option<f64>| misses.iter().map(|m| lattice_nodes(m.level(spared))).sum::<usize>();
-    let spared = (taken(None) > most).then(|| {
-        let mut errors: Vec<f64> = misses.iter().flat_map(Misses::costly).collect();
-        errors.sort_unstable_by_key(|&error| total_order_key(error));
-        // The more is spared, the fewer nodes are taken.
-        let fits = errors.partition_point(|&error| taken(Some(error)) > most);
-        errors.get(fits).or(errors.last()).copied()
-    });
-    misses.iter().map(|m| m.level(spared.flatten())).collect()
+/// O(n log n) for n triangles, only where they are more than `room`.
+fn rising(missing: Vec<(usize, f64)>, room: usize) -> Vec<usize> {
+    let mut largest: Vec<Reverse<i64>> = Vec::new();
+    if missing.len() > room {
+        largest = missing
+            .iter()
+            .map(|&(_, error)| Reverse(total_order_key(error)))
+            .collect();
+        largest.sort_unstable();
+    }
+    // The largest error there is no room for.
+    let left = largest.get(room).copied();
+    missing
+        .into_iter()
+        .filter(|&(_, error)| left.is_none_or(|left| Reverse(total_order_key(error)) < left))
+        .map(|(triangle, _)| triangle)
+        .collect()
 }
 
 /// The lattices of `quantity` over the meshes of `faces`, in their order: every triangle at the first of the
-/// [`LATTICE_LEVELS`] at which the values between its nodes miss the quantity by at most its tolerance, at the largest
-/// where none does, and at lower ones where together they would hold more than `most` values ([`levels_within`]).
+/// [`LATTICE_LEVELS`] at which the values between its nodes miss the quantity by at most its tolerance, or at the largest.
+/// Where the triangles that would rise to a level bring the values to more than `most`, only those with the largest error
+/// over their area do ([`rising`]). A triangle that needs more than one value has at least those of level 1, also where
+/// that takes more than `most`.
 ///
 /// # Preconditions
 /// Each mesh is one of its face.
 ///
 /// # Cost
-/// Per triangle that ends at level m the nodes of level 2m to judge it (none on a face of a constant quantity) and
-/// those of level m, each up to three evaluations of the derivatives of [`Quantity::ORDER`]; spread over the threads. Besides the
-/// lattices about 100 bytes per triangle while they are made.
+/// Per triangle that ends at level m the nodes of level 2m (at least those of level 2, at most those of the largest
+/// level), each once; none on a face of a constant quantity. A node takes up to three evaluations of the derivatives of
+/// [`Quantity::ORDER`]. Spread over the threads. While they are made, the lattices hold for every triangle that may still
+/// rise the values of its next level besides, about four times those it has.
 pub(crate) fn lattices_of<Q: Quantity<N>, const N: usize>(
     faces: &[Meshed<'_>],
     quantity: &Q,
     most: usize,
 ) -> Vec<ValueLattice<N>> {
     let sampled: Vec<Sampled<'_, Q, N>> = faces.iter().map(|&meshed| Sampled::new(meshed, quantity)).collect();
-    let items: Vec<(usize, Range<usize>)> = sampled
+    let triangles: Vec<(usize, usize)> = faces
         .iter()
         .enumerate()
-        .flat_map(|(f, on)| {
-            let triangles = on.mesh.triangles.len() / 3;
-            (0..triangles)
-                .step_by(TRIANGLES_PER_ITEM)
-                .map(move |first| (f, first..(first + TRIANGLES_PER_ITEM).min(triangles)))
-        })
+        .flat_map(|(f, (_, mesh))| (0..mesh.triangles.len() / 3).map(move |t| (f, t)))
         .collect();
-    let misses: Vec<Misses> = map_slots(Module::Analysis, &items, |(f, triangles)| {
-        triangles.clone().map(|t| sampled[*f].misses(t)).collect::<Vec<_>>()
-    })
+    let mut refined: Vec<Refinement<N>> = map_slots(
+        Module::Analysis,
+        &triangles.chunks(TRIANGLES_PER_ITEM).collect::<Vec<_>>(),
+        |chunk| chunk.iter().map(|&(f, t)| sampled[f].begun(t)).collect::<Vec<_>>(),
+    )
     .into_iter()
     .flatten()
     .collect();
-    let levels = levels_within(&misses, most);
-    // The first triangle of each item among all of them.
-    let mut next = 0;
-    let placed: Vec<(usize, Range<usize>, &[u8])> = items
-        .into_iter()
-        .map(|(f, triangles)| {
-            let first = next;
-            next += triangles.len();
-            (f, triangles, &levels[first..next])
-        })
-        .collect();
-    let values = map_slots(Module::Analysis, &placed, |(f, triangles, levels)| {
-        let mut values = Vec::with_capacity(levels.iter().map(|&level| lattice_nodes(level)).sum());
-        for (t, &level) in triangles.clone().zip(*levels) {
-            // The one node of level 0 is corner 0, which any number of parts places there.
-            let parts = 2 * usize::from(level);
-            values.extend(nodes(parts).map(|node| sampled[*f].value(t, node, parts.max(1))));
+    for pair in LATTICE_LEVELS[1..].windows(2) {
+        let (level, next) = (pair[0], pair[1]);
+        let held: usize = refined.iter().map(|r| r.values.len()).sum();
+        let missing: Vec<(usize, f64)> = refined
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| r.missing.as_ref().map(|&(error, _)| (i, error)))
+            .collect();
+        let room = most.saturating_sub(held) / (lattice_nodes(next) - lattice_nodes(level));
+        let risen = rising(missing, room);
+        for &i in &risen {
+            let (_, values) = refined[i]
+                .missing
+                .take()
+                .expect("a triangle that rises misses the tolerance");
+            (refined[i].level, refined[i].values) = (next, values);
         }
-        values
-    });
-    let mut lattices: Vec<ValueLattice<N>> = faces
-        .iter()
-        .map(|(_, mesh)| ValueLattice {
-            levels: Vec::with_capacity(mesh.triangles.len() / 3),
-            values: Vec::new(),
-        })
-        .collect();
-    for ((f, _, levels), values) in placed.iter().zip(values) {
-        lattices[*f].levels.extend_from_slice(levels);
-        lattices[*f].values.extend(values);
+        // What does not rise now stays where it is: its level is behind the ones to come.
+        for stays in &mut refined {
+            stays.missing = None;
+        }
+        let missing = map_slots(
+            Module::Analysis,
+            &risen.chunks(TRIANGLES_PER_ITEM).collect::<Vec<_>>(),
+            |chunk| {
+                chunk
+                    .iter()
+                    .map(|&i| {
+                        let (f, t) = triangles[i];
+                        sampled[f].missing(t, next, &refined[i].values)
+                    })
+                    .collect::<Vec<_>>()
+            },
+        );
+        for (&i, missing) in risen.iter().zip(missing.into_iter().flatten()) {
+            refined[i].missing = missing;
+        }
     }
-    lattices
+    let mut refined = refined.into_iter();
+    faces
+        .iter()
+        .map(|(_, mesh)| {
+            let of_face: Vec<Refinement<N>> = refined.by_ref().take(mesh.triangles.len() / 3).collect();
+            ValueLattice {
+                levels: of_face.iter().map(|r| r.level).collect(),
+                values: of_face.into_iter().flat_map(|r| r.values).collect(),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
