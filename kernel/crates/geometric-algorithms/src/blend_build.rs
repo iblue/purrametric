@@ -42,8 +42,8 @@ use pm_geometry::{
     SectionRejection, SectionSolution, SupportSide, SurfaceEval,
 };
 use pm_numerics::{
-    Comparison, Placement, Range, SolveError, Vec2, Vec3, clamp_exact, compare_exact, compare_parameters,
-    parameter_resolution_at, same_parameter,
+    Comparison, Placement, Range, SolveError, Vec2, Vec3, compare_exact, compare_parameters, parameter_resolution_at,
+    same_parameter,
 };
 
 mod blended;
@@ -844,17 +844,12 @@ fn grown_section<T>(
 fn solution_at(surface: &BlendSurface, build: &Build<'_>, u: f64) -> Result<SectionSolution, BlendSurfaceError> {
     let resolution = parameter_resolution_at(u);
     let course = build.course().domain(u - resolution, u + resolution);
-    let Some(around) = course.range else {
+    if course.range.is_none() {
         let ended = course.start.or(course.end);
         let why = SectionRejection::Domain(ended.expect("an empty domain names why it ends"));
         return Err(BlendSurfaceError::NoSection(SectionStop::unresolved(u, why)));
-    };
-    let u = clamp_exact(
-        u,
-        around.lo(),
-        around.hi(),
-        "a place held in the course around it, whose ends are those of the edge as they are stored",
-    );
+    }
+    let u = course.end_within(u, resolution);
     let (lo, hi) = surface.data_range();
     let at = if surface.is_closed() {
         Placement::Within
