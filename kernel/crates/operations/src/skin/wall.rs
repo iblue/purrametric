@@ -443,10 +443,10 @@ impl<'w> Wall<'w> {
     /// solid is `nearest`, on the face `of`; none where that is not told. That face is asked first: over most points of
     /// the wall its image passes.
     ///
-    /// A face is asked at the place of it nearest to the point. Where that lies on an opening edge and the point beyond
-    /// it, the face across is asked at that edge as well ([`Wall::sweeps_across`]): of the two images that go on there
-    /// up to where they meet the one that comes last passes over the point, and another edge of its face may lie nearer
-    /// to the point.
+    /// A face is asked at the place of it nearest to the point. Where that lies on an opening edge, at a corner on
+    /// either of the two, and the point beyond it, the face across is asked at that edge as well
+    /// ([`Wall::sweeps_across`]): of the two images that go on there up to where they meet the one that comes last
+    /// passes over the point, and another edge of its face may lie nearer to the point.
     fn is_swept(&self, p: Vec3, nearest: &NearestPlace, of: FaceId) -> Option<bool> {
         let is_reached = |source: &Source, bound: f64| {
             compare_exact(
@@ -462,7 +462,7 @@ impl<'w> Wall<'w> {
         let goes_beyond = |rim: &Rim<'_>| rim.is_inside(p) == Some(false) && rim.opens(self.outward);
         if !first.rests() && is_reached(first, nearest.distance) {
             told = self.sweeps(first, nearest.at, p, Apart::default());
-            beyond.extend(self.place_of(first, nearest.at).filter(goes_beyond));
+            beyond.extend(self.places_of(first, nearest.at).filter(goes_beyond));
         }
         for source in self.sources.values() {
             if told == Some(true) {
@@ -479,7 +479,7 @@ impl<'w> Wall<'w> {
                 told,
                 self.unless_hidden(swept, self.point_of(source, place.at), p, nearest),
             );
-            beyond.extend(self.place_of(source, place.at).filter(goes_beyond));
+            beyond.extend(self.places_of(source, place.at).filter(goes_beyond));
         }
         for rim in &beyond {
             let is_there = |at: &Rim<'_>| at.lane.partner().is_some_and(|across| across.id() == rim.lane.id());
@@ -493,13 +493,14 @@ impl<'w> Wall<'w> {
     /// Whether the image of the face across the opening edge at `rim` passes over `p`, which lies beyond that edge for
     /// the face of `rim`: beyond it for that face as well. False where the point lies over that face, which its own
     /// place nearest to the point tells, and past an end of the edge where that is too far away to have a say
-    /// ([`BESIDE`]): there the point lies beyond other edges.
+    /// ([`BESIDE`]): there the point lies beyond other edges. Past an end not as far away the loop of that face can
+    /// come nearer to the point, and the place there decides ([`Rim::settled`]).
     fn sweeps_across(&self, rim: &Rim<'w>, p: Vec3) -> Option<bool> {
         let other = self.across(rim.lane);
         if other.rests() || rim.is_end() && !p.coincides(rim.at, BESIDE * other.thickness) {
             return Some(false);
         }
-        let there = rim.across()?;
+        let there = rim.across()?.settled(p);
         let swept = || self.sweeps_from(other, &there, p, Apart::default());
         match there.is_inside(p) {
             Some(true) => Some(false),
@@ -865,6 +866,13 @@ impl<'w> Wall<'w> {
         }
     }
 
+    /// The place `at` of the face of `source` on every edge it lies on: none inside the face, two at a corner of it,
+    /// whichever of the two edges the place names.
+    fn places_of(&self, source: &Source, at: FacePlace) -> impl Iterator<Item = Rim<'w>> + use<'w> {
+        let named = self.place_of(source, at);
+        named.into_iter().chain(named.and_then(|rim| rim.beside_end(rim.at)))
+    }
+
     /// The face whose image goes on in the place of that of the face of `rim` where `p` lies beyond that place, one of
     /// a smooth edge to a face of the same thickness, with the place on it. None where `p` lies beyond no such edge.
     fn beyond_smooth(&self, rim: &Rim<'w>, p: Vec3) -> Option<(&Source, Rim<'w>)> {
@@ -1018,6 +1026,7 @@ pub(super) mod tests {
     use pm_geometry::{BlendSection, Frame, Law};
     use pm_naming::Token;
     use pm_numerics::sqrt;
+    use pm_topology::LanePos;
     use std::f64::consts::{PI, TAU};
 
     use super::*;
@@ -1691,6 +1700,9 @@ pub(super) mod tests {
             ([1.6, 2.6, -0.5], Some(false)),
             ([1.6, 2.6, 3.0], Some(false)),
             ([1.4, 3.1, 3.0], Some(true)),
+            // Beyond the image of the mantle, over its end past the cut.
+            ([-3.6, 1.6, -1.2], Some(false)),
+            ([-3.3, 1.8, -1.4], Some(false)),
         ];
         assert_holds(&world, body, true, &|_| 1.5, &at_both_ends(&points));
 
@@ -1708,6 +1720,11 @@ pub(super) mod tests {
             ([1.4, 3.0, -1.275], Some(true)),
             ([1.4, 3.0, -1.6], Some(false)),
             ([0.5, 3.45, -0.9], Some(false)),
+            // Beyond the image of the mantle, whether past the end of the faster plane, or across the column just past
+            // the line of that plane.
+            ([3.3, 2.5, -1.2], Some(false)),
+            ([-3.3984, 1.0011, -1.3981], Some(false)),
+            ([-3.6239, 1.0218, -1.004], Some(false)),
         ];
         assert_holds(&world, body, true, &slower, &at_both_ends(&points));
     }
@@ -1864,6 +1881,101 @@ pub(super) mod tests {
         }
         let told: Vec<([f64; 3], Option<bool>)> = points.into_iter().map(|at| (at, Some(holds(at)))).collect();
         assert_holds(&world, body, true, &|_| t, &told);
+    }
+
+    #[test]
+    fn a_place_at_a_corner_is_told_on_both_edges_whichever_of_them_it_names() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0));
+        let wall = wall_of(&world, body, true, &|_| 1.0);
+        let source = wall.sources.values().next().expect("six faces");
+        let face = world.face(source.face);
+        let on = |at: FacePlace| {
+            let mut edges: Vec<_> = wall.places_of(source, at).map(|rim| rim.lane.edge().id()).collect();
+            edges.sort();
+            edges
+        };
+        let place = |index: usize| LanePos { r#loop: 0, index };
+        let lanes: Vec<_> = face.lanes().enumerate().map(|(k, lane)| (place(k), lane)).collect();
+        for (k, &(position, lane)) in lanes.iter().enumerate() {
+            let (start, end) = lane.range();
+            let (next, after) = lanes[(k + 1) % lanes.len()];
+            let mut both = vec![lane.edge().id(), after.edge().id()];
+            both.sort();
+            assert_eq!(on(FacePlace::Boundary(position, end)), both);
+            assert_eq!(on(FacePlace::Boundary(next, after.range().0)), both);
+            // Off the corners the place is on its edge alone, and inside the face on none.
+            let middle = FacePlace::Boundary(position, (start + end) / 2.0);
+            assert_eq!(on(middle), vec![lane.edge().id()]);
+        }
+        assert!(on(FacePlace::Inside(face.uv_box().center())).is_empty());
+    }
+
+    #[test]
+    fn past_an_end_of_an_opening_edge_the_next_edge_of_the_face_across_tells_whether_its_image_goes_on() {
+        // A bar of radius 12 along x whose end at x = 0 is open, with a slot from above, |y| < 5, that begins at x = 4,
+        // with sharp uprights or with rounds of radius 2 along them. What lies before the open end is past the ends of
+        // the edges along the slot, over the mantle there.
+        for is_rounded in [false, true] {
+            let mut world = World::new();
+            let along = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel");
+            let bar = column_on(&mut world, 1, along, 12.0, 40.0);
+            let slot = block(&mut world, 2, Vec3::new(4.0, -5.0, 7.5), Vec3::new(30.0, 5.0, 20.0));
+            if is_rounded {
+                let uprights = [-5.0, 5.0].map(|y| edge(&world, slot, Vec3::new(4.0, y, 7.5), Vec3::new(4.0, y, 20.0)));
+                blended(&mut world, slot, &uprights, BlendSection::circular(Law::Constant(2.0)));
+            }
+            let body = world.boolean(bar, &[slot], BoolOp::Subtract).expect("a slot").bodies[0];
+            let open = |face: FaceRef<'_>| {
+                let is_open = normal(face).coincides(-Vec3::X, NEAR) && face.edges().count() == 1;
+                if is_open { 0.0 } else { 3.0 }
+            };
+            let points = [
+                ([-0.5, 2.5, 12.3], Some(false)),
+                ([-1.4, -2.9, 12.0], Some(false)),
+                ([-0.9, -0.9, 13.2], Some(false)),
+                ([-0.001, 2.5, 12.3], Some(false)),
+                ([0.001, 2.5, 12.3], Some(true)),
+                // Hardly past the line of the edge along the slot, before the open end.
+                ([-3.0421, 5.6681, 12.4044], Some(false)),
+                ([0.5, 2.5, 15.2], Some(false)),
+                // In the mouth of the slot: over the image of its end, and between those of its sides.
+                ([6.0, 0.0, 12.3], Some(true)),
+                ([8.0, 1.0, 12.3], Some(false)),
+            ];
+            assert_holds(&world, body, true, &open, &points);
+        }
+
+        // A boss on a plate with a round of radius 3 along an upright; its side at y = -10 beside the round is open.
+        // Along that side the image of the top of the plate ends at its foot, below the round it goes on.
+        let mut world = World::new();
+        let plate = block(&mut world, 1, Vec3::new(-50.0, -35.0, 0.0), Vec3::new(50.0, 35.0, 30.0));
+        let boss = block(
+            &mut world,
+            2,
+            Vec3::new(-39.0, -10.0, 30.0),
+            Vec3::new(-11.0, 10.0, 40.0),
+        );
+        let upright = edge(
+            &world,
+            boss,
+            Vec3::new(-39.0, -10.0, 30.0),
+            Vec3::new(-39.0, -10.0, 40.0),
+        );
+        blended(&mut world, boss, &[upright], BlendSection::circular(Law::Constant(3.0)));
+        let body = world.boolean(plate, &[boss], BoolOp::Unite).expect("one solid").bodies[0];
+        let open = |face: FaceRef<'_>| {
+            let is_flat = matches!(face.surface(), Surface::Plane(_));
+            let is_open = is_flat && normal(face).coincides(-Vec3::Y, NEAR) && face.space_box().min.y > -11.0;
+            if is_open { 0.0 } else { 1.8 }
+        };
+        let points = [
+            ([-36.5, -9.3, 29.2], Some(false)),
+            ([-36.001, -9.3, 29.2], Some(false)),
+            ([-35.999, -9.3, 29.2], Some(true)),
+            ([-35.5, -9.3, 29.2], Some(true)),
+        ];
+        assert_holds(&world, body, false, &open, &points);
     }
 
     #[test]

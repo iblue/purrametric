@@ -165,6 +165,27 @@ impl<'w> Rim<'w> {
         Rim::nearest(turn.other, p)
     }
 
+    /// The place at which `p` lies beside the loop of the face, as one comes to it from this one past the end of the
+    /// edge at which it lies: edge by edge as long as the next one comes nearer to `p`. This place where it lies at no
+    /// end, and where the loop comes no nearer past it.
+    ///
+    /// # Cost
+    /// One projection per edge followed.
+    pub(super) fn settled(&self, p: Vec3) -> Rim<'w> {
+        let is_nearer = |next: &Rim<'_>, place: &Rim<'_>| {
+            compare_exact(
+                next.at.dist(p),
+                place.at.dist(p),
+                "distances of which the smallest is sought: every step comes nearer, so that they end; a tie stays",
+            ) == Ordering::Less
+        };
+        let mut place = *self;
+        while let Some(next) = place.beside_end(p).filter(|next| is_nearer(next, &place)) {
+            place = next;
+        }
+        place
+    }
+
     /// Whether the place is an end of the edge.
     pub(super) fn is_end(&self) -> bool {
         self.lane
@@ -500,6 +521,45 @@ mod tests {
         let back = rim.across().expect("a lane with a direction");
         assert!([true, false].map(|outward| back.centre_across(outward)) == [Some(f64::INFINITY); 2]);
         assert!(!back.is_turned_across(-3.0) && !back.is_turned_across(3.0));
+    }
+
+    #[test]
+    fn past_an_end_of_an_edge_the_loop_is_followed_as_long_as_it_comes_nearer_to_a_point() {
+        // The top of the rounded block: its edge along x = 0 from y = 2 on, the arc about (2, 2), its edge along y = 0
+        // from x = 2 on, and sharp corners else.
+        let mut world = World::new();
+        let body = rounded_block(&mut world);
+        let top = face_at(&world, body, Vec3::new(10.0, 10.0, 10.0));
+        let (left, right) = (Vec3::new(0.0, 11.0, 10.0), Vec3::new(20.0, 11.0, 10.0));
+        let settled = |on: Vec3, p: Vec3| {
+            let from = rim_at(&world, top, on, p);
+            (from.at, from.settled(p).at)
+        };
+        let half = sqrt(2.0);
+        for (on, p, from, to) in [
+            // Past the round to the edge after it, onto the round, and onto the edge around a sharp corner.
+            (left, [10.0, -3.0, 12.0], [0.0, 2.0, 10.0], [10.0, 0.0, 10.0]),
+            (
+                left,
+                [-1.0, -1.0, 12.0],
+                [0.0, 2.0, 10.0],
+                [2.0 - half, 2.0 - half, 10.0],
+            ),
+            (right, [18.0, 21.0, 12.0], [20.0, 20.0, 10.0], [18.0, 20.0, 10.0]),
+            // Beyond a sharp corner the corner itself, and beside the edge its own place.
+            (right, [21.0, 22.0, 12.0], [20.0, 20.0, 10.0], [20.0, 20.0, 10.0]),
+            (right, [21.0, 5.0, 12.0], [20.0, 5.0, 10.0], [20.0, 5.0, 10.0]),
+        ] {
+            let [p, from, to] = [p, from, to].map(|[x, y, z]| Vec3::new(x, y, z));
+            let (begins, ends) = settled(on, p);
+            assert!(
+                begins.coincides(from, 1e-9) && ends.coincides(to, 1e-9),
+                "{p:?}: from {begins:?} to {ends:?}"
+            );
+        }
+        // However little the next edge comes nearer: at this point the corner is as near as the place on it to 5e-9.
+        let p = Vec3::new(20.0 - 1e-4, 21.0, 10.0);
+        assert!(settled(right, p).1.coincides(Vec3::new(20.0 - 1e-4, 20.0, 10.0), 1e-9));
     }
 
     #[test]
