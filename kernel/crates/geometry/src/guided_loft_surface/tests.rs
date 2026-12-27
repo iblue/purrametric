@@ -5,6 +5,7 @@ use pm_numerics::sqrt;
 use super::*;
 use crate::circle::Circle;
 use crate::curve_chain::ChainPiece;
+use crate::domain::DomainLimit;
 use crate::eval::CurveEval;
 use crate::frame::Frame;
 use crate::line::Line;

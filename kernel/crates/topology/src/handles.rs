@@ -10,14 +10,13 @@
 //! There is a writing handle for every kind of object that has a setter. Shells and loops have none (they change only
 //! through the methods of the world), so they have no writing handle.
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Box3, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, compare_exact, larger_tolerance,
-    largest_tolerance, same_parameter,
+    Box2, Box3, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, larger_tolerance, largest_tolerance,
+    same_parameter,
 };
 
 use crate::check::euler_terms;
@@ -26,7 +25,7 @@ use crate::objects::{
     BlendKind, BlendSide, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex,
 };
 use crate::spec::{LanePos, LaneSpec, LoopSpec};
-use crate::world::{World, local_invariant, local_tol};
+use crate::world::{World, local_invariant, local_tol, raises};
 
 /// Why a shell has no genus ([`ShellRef::genus_by`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1633,6 +1632,20 @@ impl<'w> EdgeMut<'w> {
         e.tol = local_tol(Some(tol), e.name.as_ref(), bound);
     }
 
+    /// Raises the local tolerance to `tol` if that is coarser than the tolerance that applies; otherwise nothing is
+    /// written (a write copies the leaf of the arena).
+    ///
+    /// # Preconditions
+    /// As [`EdgeMut::set_tol`].
+    ///
+    /// # Cost
+    /// O(1); a leaf of the arena where the tolerance is raised.
+    pub fn raise_tol(&mut self, tol: f64) {
+        if raises(tol, self.world.edges.get(self.id).tol) {
+            self.set_tol(tol);
+        }
+    }
+
     /// Replaces the curve by `curve`, defined over the range of the edge at the same parameter: the same curve with more
     /// of it (the geometry of an edge that grows across an end of its data), or another curve between the points of
     /// its vertices (an edge that follows a face whose surface was replaced). The range and the vertices stay as they
@@ -1710,13 +1723,7 @@ impl<'w> VertexMut<'w> {
     /// # Preconditions
     /// As [`VertexMut::set_tol`].
     pub fn raise_tol(&mut self, tol: f64) {
-        let applies = self.world.vertices.get(self.id).tol.unwrap_or(LINEAR_RESOLUTION);
-        if compare_exact(
-            tol,
-            applies,
-            "stored tolerances, the larger of which the vertex takes; a tie changes nothing",
-        ) == Ordering::Greater
-        {
+        if raises(tol, self.world.vertices.get(self.id).tol) {
             self.set_tol(tol);
         }
     }

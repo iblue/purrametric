@@ -1573,19 +1573,27 @@ struct Parts {
 impl CurvePiece {
     /// See [`LoftSection::point`].
     fn point(&self, u: f64) -> Vec3 {
-        self.curve.eval(self.map.eval(u))
+        self.curve.eval(self.on_curve(u, self.map.derivatives(u))[0])
+    }
+
+    /// The derivatives `map` of the map at u, its value held at the end of the data of the curve where u lies beyond
+    /// the end of the section by no more than the parameter resolution ([`Curve::end_within`]).
+    fn on_curve(&self, u: f64, map: [f64; MAX_DERIVATIVE_ORDER + 1]) -> [f64; MAX_DERIVATIVE_ORDER + 1] {
+        let mut held = map;
+        held[0] = self.curve.end_within(map[0], map[1].abs() * parameter_resolution_at(u));
+        held
     }
 
     /// See [`LoftSection::derivatives`].
     fn derivatives(&self, u: f64, order: usize) -> [Vec3; MAX_DERIVATIVE_ORDER + 1] {
         self.curve
-            .composed_jet(self.map.derivatives(u), order)
+            .composed_jet(self.on_curve(u, self.map.derivatives(u)), order)
             .expect("every curve has derivatives through the third order")
     }
 
     /// See [`LoftSection::fourth_derivative`].
     fn fourth_derivative(&self, u: f64) -> Option<Vec3> {
-        let [f0, f1, f2, f3] = self.map.derivatives(u);
+        let [f0, f1, f2, f3] = self.on_curve(u, self.map.derivatives(u));
         let jet = self.curve.composed_jet([f0, f1, f2, f3, 0.0], NEXT_DERIVATIVE_ORDER)?;
         Some(jet[NEXT_DERIVATIVE_ORDER])
     }

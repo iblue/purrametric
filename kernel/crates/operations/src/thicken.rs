@@ -573,9 +573,10 @@ impl SidePlan {
 ///
 /// # Errors
 /// Those of `closing`; [`ThickenError::SidesDoNotClose`] where a link at a vertex lies off the side by more than the
-/// tolerance; [`ThickenError::SideFails`] where an image does not lie on the side, the side faces no side of the sheet,
-/// or the edge starts and ends at one vertex that marks a place of it: another edge of the boundary passes it as well,
-/// or the edge does not run on across it ([`EdgeRef::repeats_over_range`]).
+/// larger of the tolerances of the edge and of the vertex; [`ThickenError::SideFails`] where an image does not lie on
+/// the side, the side faces no side of the sheet, or the edge starts and ends at one vertex that marks a place of it:
+/// another edge of the boundary passes it as well, or the edge does not run on across it
+/// ([`EdgeRef::repeats_over_range`]).
 fn side_plan(
     lane: LaneRef<'_>,
     images: [SideImage<'_>; 2],
@@ -619,7 +620,14 @@ fn side_plan(
             .iter()
             .flat_map(|(vertex, runs)| runs.iter().map(move |run| (*vertex, run)))
     };
-    let links: Vec<SideClosing<'_>> = runs().map(|(_, run)| (&run.curve, run.range)).collect();
+    // A link starts at the image of its vertex, which is known within the tolerance of the vertex: that of another edge
+    // may be coarser than the one of this edge.
+    let links: Vec<SideClosing<'_>> = runs()
+        .map(|(vertex, run)| {
+            let known = larger_tolerance(tol, edge.world().vertex(vertex).tolerance());
+            (&run.curve, run.range, known)
+        })
+        .collect();
     // The face faces away from the sheet: against the direction into the face of the edge, at the middle of the side.
     let facing = |surface: &Surface, uv: Vec2| {
         let middle = (range.0 + range.1) / 2.0;
@@ -942,6 +950,8 @@ fn between(
     let mut between: Vec<(Link, EdgeId)> = Vec::new();
     let mut edge_of = |world: &mut World, link: Link, tol: f64| {
         if let Some(&(_, edge)) = along.iter().chain(&between).find(|(known, _)| *known == link) {
+            // It lies on the sides over two boundary edges, on each within the tolerance of that one.
+            world.edge_mut(edge).raise_tol(tol);
             return edge;
         }
         match link {
@@ -996,6 +1006,31 @@ fn between(
         let loops = vec![LoopSpec { lanes }];
         let face = world.add_face(shell, mitre.surface, Facing::Outward, mitre_name, None, loops);
         made.push((face, SkinFace::Step(mitre.edge)));
+    }
+    // The lines end at the images of the vertices, which lie on the sides within the tolerances of these only.
+    let mut apart = None;
+    for &(link, edge) in &between {
+        let Link::Line(source, _) = link else {
+            continue;
+        };
+        let ends: Vec<VertexId> = world.edge(edge).vertices().map(|v| v.id()).collect();
+        for vertex in ends {
+            let deviation = world.vertex(vertex).deviation();
+            let beyond = compare_exact(
+                deviation,
+                world.tolerance_bound(),
+                "a measured deviation against the largest tolerance the world stores, which itself it stores",
+            ) == Ordering::Greater;
+            if beyond {
+                apart = apart.or(Some(source));
+            } else {
+                world.vertex_mut(vertex).raise_tol(deviation);
+            }
+        }
+    }
+    if let Some(vertex) = apart {
+        *world = before;
+        return Err(ThickenError::SidesDoNotClose(vertex));
     }
     let folded = || {
         along
