@@ -56,9 +56,9 @@ test('a loft between two sketches is opened, built again from picked regions, un
   const opened = await draftLoft(page);
   expect(opened.profile).toHaveLength(SECTIONS);
   expect(opened.start).not.toBeNull();
-  await previewShown(page);
-  // Its connectors come with the preview, one per corner of the rectangles, none of them a connection.
-  expect(await previewedConnectors(page)).toEqual([null, null, null, null]);
+  // Its connectors come with the preview, one per corner of the rectangles, none of them a connection. They are awaited,
+  // not read once: the page may ask for a preview it shows once more in finer meshes and waits for that answer then.
+  await expect.poll(() => previewedConnectors(page)).toEqual([null, null, null, null]);
   await expect(page.getByRole('button', { name: 'Reset connections', exact: true })).toBeDisabled();
   await page.locator('.pm-cancel').click();
   await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
