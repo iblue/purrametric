@@ -22,6 +22,7 @@ use crate::freeform::FreeformFeatureReport;
 use crate::index::{IndexEntry, NameIndex};
 use crate::plane_choice::PlanePlace;
 use crate::reference::Located;
+use crate::sketch_piece::CutCurves;
 use crate::surface_placement::{ImagePiece, SurfacePlacement};
 use crate::surface_regions::SurfaceRegions;
 use crate::thread::ThreadEntry;
@@ -469,7 +470,8 @@ impl SketchEntry {
         self.faces.clone()
     }
 
-    /// The pieces of the curves of the sketch ([`Sketch::pieces`]), by entity and along it.
+    /// The pieces into which the sketch cuts its own curves ([`Sketch::pieces`]), by entity and along it. In a state
+    /// what lies outside the sketch cuts them further ([`State::sketch_pieces`]).
     ///
     /// # Errors
     /// The error of [`Sketch::pieces`]: the arrangement of the curves with the point entities cannot be formed.
@@ -481,20 +483,6 @@ impl SketchEntry {
             Ok(pieces) => Ok(pieces),
             Err(error) => Err(error.clone()),
         }
-    }
-
-    /// The piece `index` of [`SketchEntry::pieces`].
-    ///
-    /// # Preconditions
-    /// The pieces are formed and `index` is below their number: the index comes from this entry (a
-    /// [`Located::SketchPiece`] of its state).
-    fn piece(&self, index: u32) -> &SketchPiece {
-        let pieces = self
-            .pieces
-            .get()
-            .and_then(|p| p.as_ref().ok())
-            .expect("a located piece comes from the pieces formed in its entry");
-        &pieces[index as usize]
     }
 }
 
@@ -554,15 +542,15 @@ pub struct PointEntry {
 /// of `world` under the roots of their names; no two faces, edges, vertices or bodies carry the same name; every sketch
 /// name occurs once in `sketches`, every plane name once in `planes`, every point name once in `points`, every curve
 /// name once in `curves`, every creator at most once in `threads` and every feature at most once in `propagating`, each
-/// in the order of their features; `features` names every feature that made the state once, in their order; `cut_edges`,
-/// once formed, holds the pieces of the edges of `world` as the other fields are. Established by [`State::empty`], by
-/// the naming at the end of every feature, and for the pieces by every method that changes what they are formed from,
-/// which drops them.
+/// in the order of their features; `features` names every feature that made the state once, in their order; `cut_edges`
+/// and `cut_curves`, once formed, hold the pieces of the edges of `world` and of the curves of `sketches` as the other
+/// fields are, `cut_curves` one entry per sketch. Established by [`State::empty`], by the naming at the end of every
+/// feature, and for the pieces by every method that changes what they are formed from, which drops them.
 ///
 /// # Cost
 /// The world (seven arenas, clone O(1)), 4 bytes per body, the index (clone O(1)), a pointer per sketch, per plane, per
 /// point and per curve, per thread and a name per feature and per propagating feature; once asked for, the pieces of
-/// the edges that are cut. Cloning is O(bodies + sketches + planes + points + curves + threads +
+/// the edges and of the curves that are cut. Cloning is O(bodies + sketches + planes + points + curves + threads +
 /// features) pointers and IDs.
 #[derive(Clone, Debug)]
 pub struct State {
@@ -578,6 +566,8 @@ pub struct State {
     features: Vec<Name>,
     /// The pieces of the edges that something cuts, formed on first use.
     cut_edges: Cache<Arc<CutEdges>>,
+    /// The pieces of the curves of every sketch, in the order of `sketches`, those of each formed on first use.
+    cut_curves: Cache<Arc<[Cache<CutCurves>]>>,
     /// The patterns and mirrors so far whose copies take the looks of their originals, in the order of the features.
     propagating: Vec<Name>,
     /// What the feature that made this state said about it; nothing of the features before it.
@@ -604,6 +594,7 @@ impl State {
             threads: Vec::new(),
             features: Vec::new(),
             cut_edges: Cache::new(),
+            cut_curves: Cache::new(),
             propagating: Vec::new(),
             warnings: Vec::new(),
             freeform: None,
@@ -653,10 +644,25 @@ impl State {
         self.cut_edges.get_or_build(|| Arc::new(self.formed_edge_pieces()))
     }
 
+    /// The pieces of the curves of the sketch `sketch` ([`State::sketch_pieces`]).
+    ///
+    /// # Preconditions
+    /// The index is below the number of sketches.
+    ///
+    /// # Cost
+    /// On the first call for the sketch after a change of the state that of forming them, afterwards two atomic loads.
+    pub(crate) fn cuts_of_sketch(&self, sketch: u32) -> &CutCurves {
+        let of_sketches = self
+            .cut_curves
+            .get_or_build(|| self.sketches.iter().map(|_| Cache::new()).collect());
+        of_sketches[sketch as usize].get_or_build(|| self.formed_sketch_pieces(sketch))
+    }
+
     /// Drops the pieces formed from the state as it was; every method that changes the world, the sketches, the names
     /// or the order of the features calls it.
     fn drop_pieces(&mut self) {
         self.cut_edges = Cache::new();
+        self.cut_curves = Cache::new();
     }
 
     /// Sets the report of the Freeform that makes this state.
@@ -1018,7 +1024,7 @@ impl State {
     /// few bodies, sketches, planes, points and curves by walking them, entities, points, regions and pieces by walking
     /// the sketches whose names occur in `name`. Sorted by [`Located`], without duplicates. The candidates of a piece
     /// are the pieces and the entities that are their own only piece: those cut into pieces where they have cuts
-    /// ([`Sketch::is_cut_into_pieces`]) that have none; a sketch whose pieces cannot be
+    /// ([`Sketch::is_cut_into_pieces`]) that have none ([`State::sketch_pieces`]); a sketch whose pieces cannot be
     /// formed offers none of either ([`State::piece_failure`] tells why). The candidates of a piece of an edge are, per
     /// edge the index offers for `name`, its pieces ([`State::edge_pieces`]), or the edge itself where nothing cuts it,
     /// its own only piece.
@@ -1031,7 +1037,7 @@ impl State {
     /// One lookup per key of the query for faces, edges and vertices ([`NameIndex::offered`]); O(bodies) for bodies;
     /// O(sketches) for sketches; O(planes) for planes; O(points) for points; O(curves) for curves; O(objects of the
     /// named sketches) for the objects of sketches; for pieces also the forming of the pieces of the named sketches on
-    /// first use ([`SketchEntry::pieces`]); for pieces of edges the lookup of the edges and their pieces. The check
+    /// first use ([`State::sketch_pieces`]); for pieces of edges the lookup of the edges and their pieces. The check
     /// relates `name` to every object of the kind in the living bodies.
     pub fn candidates(&self, name: &Name, kind: EntityKind) -> Vec<Located> {
         let query = name.query();
@@ -1101,7 +1107,7 @@ impl State {
                                 .map(|r| Located::Region(s, sketch_index(r))),
                         ),
                         EntityKind::SketchPiece => {
-                            let Ok(pieces) = entry.pieces() else {
+                            let Ok(pieces) = self.sketch_pieces(s) else {
                                 continue;
                             };
                             found.extend(
@@ -1181,7 +1187,7 @@ impl State {
             Located::SketchEntity(s, e) => self.sketch_at(s).sketch.entity(e).name.clone(),
             Located::SketchPoint(s, p) => self.sketch_at(s).sketch.point(p).name.clone(),
             Located::Region(s, r) => self.sketch_at(s).region_name(r as usize).clone(),
-            Located::SketchPiece(s, p) => self.sketch_at(s).piece(p).name.clone(),
+            Located::SketchPiece(s, p) => self.sketch_piece(s, p).name.clone(),
             Located::EdgePiece(e, p) => self.edge_piece(e, p).name.clone(),
             Located::Plane(p) => self.plane_at(p).name.clone(),
             Located::Point(p) => self.point_at(p).name.clone(),
@@ -1311,8 +1317,8 @@ impl State {
     /// # Cost
     /// One lookup in the index ([`NameIndex::offered`]), else O(bodies), else O(planes + points + curves), else for a
     /// name of the form of a piece of an edge the pieces of its edge ([`State::edge_pieces`]), else O(sketches) plus a
-    /// lookup in the named sketches; for a name of the form of a piece ([`SketchPiece::may_name`]) the forming of the
-    /// pieces of the named sketches on first use and O(pieces).
+    /// lookup in the named sketches; for a name of the form of a piece of one of their curves the forming of its pieces
+    /// on first use and O(pieces).
     pub fn locate(&self, name: &Name) -> Option<Located> {
         let in_index = self.locate_indexed(name);
         if in_index.is_some() {
@@ -1355,11 +1361,8 @@ impl State {
                 return Some(Located::Region(s, sketch_index(r)));
             }
             // Only a name of the form of a piece forms the pieces, so that looking for a lost region or entity does not.
-            if SketchPiece::may_name(name, &entry.name)
-                && let Ok(pieces) = entry.pieces()
-                && let Some(p) = pieces.iter().position(|p| p.name == *name)
-            {
-                return Some(Located::SketchPiece(s, sketch_index(p)));
+            if let Some(piece) = self.locate_sketch_piece(s, name) {
+                return Some(piece);
             }
         }
         None
@@ -1438,7 +1441,7 @@ impl State {
             }
             Located::SketchPiece(s, p) => {
                 let entry = self.sketch_at(s);
-                let piece = entry.piece(p);
+                let piece = self.sketch_piece(s, p);
                 let on_faces = entry.sketch.entity(piece.entity).geometry.curve_on_faces();
                 entry
                     .place()
@@ -1516,7 +1519,7 @@ impl State {
             }
             Located::SketchPiece(s, p) => {
                 let entry = self.sketch_at(s);
-                let piece = entry.piece(p);
+                let piece = self.sketch_piece(s, p);
                 let on_faces = entry.sketch.entity(piece.entity).geometry.curve_on_faces();
                 entry
                     .place()

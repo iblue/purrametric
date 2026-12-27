@@ -1,4 +1,5 @@
-//! Cutting a curve into named pieces at what lies on it, once it is known what may cut the curve.
+//! Cutting a curve into named pieces at what lies on it: the part that the pieces of edges and the pieces of the curves
+//! of a sketch have in common, once it is known what may cut the curve.
 //!
 //! **Rule.** Something cuts a curve at the point of the curve nearest to it, where
 //!
@@ -35,7 +36,7 @@ use pm_numerics::{Box3, Placement, Range, Transform, Vec3, compare_exact, larger
 use pm_topology::VertexId;
 
 use crate::reference::Located;
-use crate::state::State;
+use crate::state::{State, sketch_index};
 
 /// The name of what the piece named `name` was cut from, and the feature that cut it: `name` without its outermost
 /// link, if that is a `Piece` with the evidence `Around` as cutting makes it; none for a name of another form. An
@@ -328,15 +329,18 @@ impl CutCurve<'_> {
 }
 
 impl State {
-    /// The pieces of the kind `kind` that lie in the piece named `name`, one of an edge that other features cut as well
-    /// by now (see the module), along the edge; none if the features the name names do not cut such a piece today, or
-    /// for a name or a kind that is not one of a piece of an edge.
+    /// The pieces of the kind `kind` that lie in the piece named `name`, one of an edge or of a curve of a sketch that
+    /// other features cut as well by now (see the module), along the curve; none if the features the name names do not
+    /// cut such a piece today, or for a name or a kind that is not one of a piece.
     ///
     /// # Cost
     /// That of finding the piece by its name and of [`CutCurve::cut`] for its curve.
     pub(crate) fn pieces_within(&self, name: &Name, kind: EntityKind) -> Option<Vec<Located>> {
         match kind {
             EntityKind::EdgePiece => self.edge_pieces_within(name),
+            EntityKind::SketchPiece => {
+                (0..self.sketches().count()).find_map(|s| self.sketch_pieces_within(sketch_index(s), name))
+            }
             EntityKind::Body
             | EntityKind::Face
             | EntityKind::Edge
@@ -344,7 +348,6 @@ impl State {
             | EntityKind::Sketch
             | EntityKind::SketchEntity
             | EntityKind::SketchPoint
-            | EntityKind::SketchPiece
             | EntityKind::Region
             | EntityKind::Plane
             | EntityKind::Point

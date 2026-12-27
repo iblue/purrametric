@@ -13,9 +13,7 @@ use std::sync::Arc;
 use pm_analysis::MeshQuality;
 use pm_assembly::{AssemblyError, Surroundings};
 use pm_expression::{Expression, VariableValues};
-use pm_features::{
-    LaidFaces, LaidRegion, ParameterError, SketchEntry, SketchPlace, State, SurfacePlacement, SurfaceRegions,
-};
+use pm_features::{LaidFaces, LaidRegion, ParameterError, SketchPlace, State, SurfacePlacement, SurfaceRegions};
 use pm_font::FontSource;
 use pm_geometric_algorithms::Turns;
 use pm_geometric_algorithms::prelude::*;
@@ -2287,20 +2285,26 @@ fn surface_view(
     }
 }
 
-/// A solved sketch of a state as a model view shows it, in world coordinates: the entities that are not
+/// The solved sketch `sketch` of `state` as a model view shows it, in world coordinates: the entities that are not
 /// construction geometry as polylines with the middle of each, the regions, and the pieces of the curves as polylines
 /// with the middle of each, all at `quality`. Pieces that cannot be formed leave none to pick; a feature that takes
 /// one reports why.
 ///
+/// # Preconditions
+/// The index `sketch` is below the number of sketches of the state.
+///
 /// # Cost
 /// The sampling of every entity and every piece, the forming of the pieces on first use
-/// ([`SketchEntry::pieces`]), and the triangulation of every region.
+/// ([`State::sketch_pieces`]), and the triangulation of every region.
 pub fn sketch_display(
-    entry: &SketchEntry,
+    state: &State,
+    sketch: u32,
     quality: MeshQuality,
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> SketchDisplay {
+    let entry = state.sketch_at(sketch);
+    let cut = state.sketch_pieces(sketch).unwrap_or_default();
     let sketch = &entry.sketch;
     let place = entry.place();
     let curves = sketch
@@ -2349,9 +2353,7 @@ pub fn sketch_display(
                 })
             })
             .collect(),
-        pieces: entry
-            .pieces()
-            .unwrap_or_default()
+        pieces: cut
             .iter()
             .filter_map(|piece| {
                 // A piece lies on the Faces of a Surface Sketch as a whole or not at all: the boundary cuts it.

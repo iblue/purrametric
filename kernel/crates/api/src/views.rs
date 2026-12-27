@@ -173,10 +173,10 @@ impl ViewCache {
         let removed_faces = self.held.as_ref().map_or_else(Vec::new, |h| {
             h.keys().filter(|f| !faces.contains_key(f)).copied().collect()
         });
-        let sketches = state
-            .sketches()
-            .filter(|s| !hidden.contains(&&s.name))
-            .map(|s| sketch_display(s, quality, names, writer))
+        let sketches = (0..)
+            .zip(state.sketches())
+            .filter(|(_, s)| !hidden.contains(&&s.name))
+            .map(|(sketch, _)| sketch_display(state, sketch, quality, names, writer))
             .collect();
         let planes = state
             .planes()
@@ -420,9 +420,9 @@ pub(crate) fn reference_view(
         bodies: Vec::new(),
         faces: Vec::new(),
         removed_faces: Vec::new(),
-        sketches: state
-            .sketches()
-            .map(|sketch| sketch_display(sketch, quality, names, writer))
+        sketches: (0..)
+            .zip(state.sketches())
+            .map(|(sketch, _)| sketch_display(state, sketch, quality, names, writer))
             .collect(),
         planes: state.planes().map(|plane| plane_display(plane, names)).collect(),
         points: state.points().map(|point| point_display(point, names)).collect(),
