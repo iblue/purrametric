@@ -74,7 +74,7 @@ pub use blend::{
 };
 pub use boolean::shared::{ContactCurve, Contacts, SharedRegion};
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
-pub use chains::{BoundaryChain, ChainBranch};
+pub use chains::{BesideEnd, BoundaryChain, ChainBranch, OpenEnd};
 pub use draft::DraftError;
 pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
@@ -168,7 +168,7 @@ pub trait OperationsWorld {
     /// | closed chains inside each other | the outer one with those directly inside it as holes; a chain inside a hole bounds a further face |
     /// | closed chains beside each other | a face per chain, a sheet per face |
     /// | an end that joins no other curve | [`PlanarError::NotClosed`] |
-    /// | more than two curves at a point | [`PlanarError::NotAChain`] |
+    /// | more than two curves at a point | [`PlanarError::NotAChain`]; if one of them is closed by itself, a whole circle, [`PlanarError::NotClosed`] |
     /// | curves that cross, touch or lie on each other elsewhere than at a common end | [`PlanarError::Crosses`] |
     /// | a loop that encloses no area in the plane | [`PlanarError::NoArea`] |
     /// | curves that lie in no common plane, or on one line | [`PlanarError::NotPlanar`] |

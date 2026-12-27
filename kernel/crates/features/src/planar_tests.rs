@@ -8,7 +8,7 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::Vec3;
-use pm_operations::PlanarError;
+use pm_operations::{BesideEnd, PlanarError};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, EdgeRef};
 
@@ -162,7 +162,9 @@ fn the_curves_of_a_sketch_close_to_the_same_face_as_its_region() {
         matches!(failure.error, OperationError::Planar(PlanarError::NotClosed(_))),
         "{failure:?}"
     );
-    assert_eq!(failure.objects, vec![names[4][0].clone()]);
+    // The first line and the last, whose loose ends lie as far apart as the missing side is long, at the first's.
+    assert_eq!(failure.objects, vec![names[4][0].clone(), names[6][0].clone()]);
+    assert_eq!(failure.position, Some(Vec3::ZERO));
 }
 
 /// A part with the walls over the closed rectangle of 20 by 10 on Top, 10 high: an open box without bottom and top.
@@ -236,10 +238,11 @@ fn a_line_of_a_sketch_and_the_edges_of_a_body_close_a_face_together() {
     let FeatureError::Operation(failure) = alone else {
         panic!("{alone:?}");
     };
-    assert_eq!(
-        failure.error,
-        OperationError::Planar(PlanarError::NotClosed(line.clone()))
-    );
+    let OperationError::Planar(PlanarError::NotClosed(open)) = &failure.error else {
+        panic!("{failure:?}");
+    };
+    assert_eq!((&open.source, &open.beside), (&line, &BesideEnd::Nothing));
+    assert_eq!(failure.objects, vec![line.clone()]);
     part.remove(part.features().len() - 1);
     // With the three edges at the ground it bounds the rectangle, facing as its sketch does.
     let mut boundary = vec![reference(&part, &line)];
