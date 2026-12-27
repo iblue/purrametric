@@ -1,0 +1,88 @@
+{
+  "test": "bugs/hollow-by-the-radius-of-a-round-beside-an-open-face-with-a-draft",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 5,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 22252.629083028103,
+      "area": 22748.475921275483,
+      "centroid": [
+        -2.9419826539223204e-14,
+        -4.556339275441237e-15,
+        20.165927342463036
+      ],
+      "min": [
+        -39.85526257995063,
+        -39.85526257995063,
+        -7.283185307179587e-12
+      ],
+      "max": [
+        39.85526257995063,
+        39.85526257995063,
+        30.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Hollow 1 · Offset(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Circle 1))",
+        "Hollow 1 · Side(Edge(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 8
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 86,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 144,
+        "LeafCopies": 10,
+        "Projections": 6,
+        "SurfaceEvaluations": 173
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "CandidatePairs": 26,
+        "Classifications": 1238,
+        "CurveEvaluations": 10999,
+        "CurveSurfaceIntersections": 12,
+        "FaceIntersections": 14,
+        "Fits": 2,
+        "IsolationParts": 3110,
+        "LeafCopies": 8,
+        "MatrixRounds": 8,
+        "NewtonSolves": 951,
+        "NewtonSteps": 1702,
+        "Projections": 2941,
+        "QuadratureIntervals": 20,
+        "RootSteps": 106,
+        "SurfaceEvaluations": 3781,
+        "SurfaceIntersections": 17
+      }
+    }
+  ]
+}

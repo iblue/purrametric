@@ -931,7 +931,15 @@ fn assemble(
                 uncertain: regions,
                 ..raw.clone()
             };
-            split((a, b), &piece, &hints.through, &mut points, &mut branches, tol);
+            let extent = region.space.diagonal();
+            split(
+                (a, b),
+                &piece,
+                &hints.through,
+                &mut points,
+                &mut branches,
+                (tol, extent),
+            );
         }
     }
     SurfaceIntersection {
@@ -1182,15 +1190,15 @@ fn shared_range(raw: &Raw, k: &IntersectionBranch, zone: impl Fn(f64, f64) -> f6
 /// an end becomes that end, one inside splits it; an open end without a hint point ends at the point it shares with
 /// other branches of a closed form, or else at a new point `Boundary`. A closed piece without hint points stays one
 /// closed branch. Pieces not longer than the tolerance fall away, and leave no point behind. The data of a traced
-/// branch of the surfaces `surfaces` (a, b) get a node of the branch at every hint point it is split at
-/// ([`with_nodes_at`]).
+/// branch of the surfaces `surfaces` (a, b) get a node of the branch at every hint point it is split at, but for one in
+/// a zone of touch ([`with_nodes_at`] with the tolerance `tol` and the diagonal `extent` of the space of the search).
 fn split(
     surfaces: (&Surface, &Surface),
     piece: &Raw,
     through: &[Vec3],
     points: &mut Vec<IntersectionPoint>,
     branches: &mut Vec<IntersectionBranch>,
-    tol: f64,
+    (tol, extent): (f64, f64),
 ) {
     let curve = &piece.curve;
     let period = curve.period().filter(|_| piece.closed);
@@ -1227,7 +1235,7 @@ fn split(
         .chain(inner.iter().map(|&(t, _)| t))
         .chain(end_hint.map(|_| piece.t1))
         .collect();
-    let exact = with_nodes_at(surfaces.0, surfaces.1, piece, &at_hints);
+    let exact = with_nodes_at([surfaces.0, surfaces.1], piece, &at_hints, (tol, extent));
     let piece = exact.as_ref().unwrap_or(piece);
     let curve = &piece.curve;
     // The stops with their points; an open end without a point gets one only if a piece ends there.
@@ -1841,7 +1849,8 @@ mod tests {
             Contact::Transversal,
         );
         let (mut points, mut branches) = (Vec::new(), Vec::new());
-        split((&a, &b), &short, &[], &mut points, &mut branches, TOL);
+        let extent = region(1.0).space.diagonal();
+        split((&a, &b), &short, &[], &mut points, &mut branches, (TOL, extent));
         assert!(branches.is_empty() && points.is_empty(), "{branches:?}, {points:?}");
     }
 

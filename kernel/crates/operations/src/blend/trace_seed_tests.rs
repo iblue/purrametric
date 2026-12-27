@@ -9,7 +9,7 @@ use pm_topology::{BodyId, EdgeId, FaceId, World};
 
 use super::*;
 use crate::blend::NARROW_KINK;
-use crate::blend::definition::chains;
+use crate::blend::definition::chains_as_told;
 use crate::blend_tests::edge_between;
 use crate::boolean_tests::{block, name_all};
 use crate::prelude::*;
@@ -71,7 +71,8 @@ fn a_blend_seeded_by_its_neighbour_stands_on_the_face_its_contact_point_lies_on(
         skip_unblendable: false,
         courses: SectionCourses::default(),
     }];
-    let found = chains(&mut world, body, &specs, (|_| false, NARROW_KINK), &mut Vec::new()).expect("both halves");
+    let found =
+        chains_as_told(&mut world, body, &specs, (|_| false, NARROW_KINK), &mut Vec::new()).expect("both halves");
     assert_eq!(found.len(), 1, "one chain of both halves");
     let chain = &found[0];
     let along = Continuations::new();
@@ -126,7 +127,8 @@ fn a_blend_without_a_neighbour_that_has_a_blend_is_not_seeded() {
         skip_unblendable: false,
         courses: SectionCourses::default(),
     }];
-    let found = chains(&mut world, body, &specs, (|_| false, NARROW_KINK), &mut Vec::new()).expect("both halves");
+    let found =
+        chains_as_told(&mut world, body, &specs, (|_| false, NARROW_KINK), &mut Vec::new()).expect("both halves");
     let seeded = seeded_blend_of_edge(
         &world,
         &BlendOptions::default(),

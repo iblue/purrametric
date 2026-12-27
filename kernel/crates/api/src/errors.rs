@@ -29,14 +29,14 @@ use pm_features::{
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_fwpart::{Cause, Stop, TranslationError};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
-use pm_geometry::Continuity;
+use pm_geometry::{Continuity, JOINT_LIMITS};
 use pm_naming::{Name, NameError};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
 use pm_operations::{
-    BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ClosedGap, ExtendError, FREEFORM_JOINT_LIMITS,
-    FREEFORM_MAX_SPANS, FreeformError, GapClosing, ImportError, KnitError, LoftError, MeowError, NoChartReason,
-    OffsetFacesError, OpenEnd, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd,
-    SweepError, ThickenError, Undecided,
+    BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ClosedGap, ExtendError, FREEFORM_MAX_SPANS,
+    FreeformError, GapClosing, ImportError, KnitError, LoftError, MeowError, NoChartReason, OffsetFacesError, OpenEnd,
+    PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError,
+    Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -947,6 +947,9 @@ impl Coded for OperationFailure {
             OperationError::OffsetFaces(OffsetFacesError::Skin(error)) | OperationError::Skin(error) => {
                 data.segment("Offset").segment(skin_segment(error));
             }
+            OperationError::UnevenWall(_) => {
+                data.segment("Offset").segment("UnevenWall");
+            }
             OperationError::Rebuild(error) => {
                 data.segment("Offset").segment(match error {
                     RebuildError::InTheWay(_) => "BlendInTheWay",
@@ -1095,7 +1098,7 @@ impl Coded for OperationFailure {
                     }
                     FreeformError::ContinuityMissed { order, measured, .. } => {
                         // The angle in degrees, the relative differences in percent, as the user reads them.
-                        let limit = FREEFORM_JOINT_LIMITS.of(order);
+                        let limit = JOINT_LIMITS.of(order);
                         let (level, [measured, limit]) = match order {
                             Continuity::G0 => unreachable!("a gap is an Edge too far off"),
                             Continuity::G1 => ("G1", [measured, limit].map(f64::to_degrees)),
@@ -2911,11 +2914,12 @@ mod tests {
     }
 
     #[test]
-    fn a_move_face_codes_its_offset_and_the_round_it_cannot_build_again_with_their_objects() {
+    fn the_offset_of_a_solid_and_the_round_it_cannot_build_again_are_coded_with_their_objects() {
         // The failures of a Move Face on the ball and the column: the moved faces no longer meet along an edge, the
-        // edges of a face pass each other, a round taken out cannot be built again. Each names its objects.
+        // edges of a face pass each other, a round taken out cannot be built again; and that of a Hollow whose wall is
+        // uneven. Each names its objects.
         use pm_arena::Id;
-        use pm_operations::{BlendError, RebuildError};
+        use pm_operations::{BlendError, RebuildError, SkinFace};
         use pm_topology::{EdgeId, FaceId, VertexId};
         let mut names = NameTable::new();
         let round = Name::numbered(None, Token::Fillet, 1);
@@ -2936,14 +2940,19 @@ mod tests {
                 "Operation.Offset.SurfaceEnds",
             ),
             (
+                OperationError::UnevenWall(SkinFace::Step(EdgeId::from_index(7))),
+                face(),
+                "Operation.Offset.UnevenWall",
+            ),
+            (
                 OperationError::OffsetFaces(OffsetFacesError::Skin(SkinError::SurfaceEnds(FaceId::from_index(0)))),
                 face(),
                 "Operation.Offset.SurfaceEnds",
             ),
             (
                 OperationError::Thicken(ThickenError::Skin(SkinError::Crosses(
-                    pm_operations::SkinFace::Image(FaceId::from_index(0)),
-                    pm_operations::SkinFace::Image(FaceId::from_index(0)),
+                    SkinFace::Image(FaceId::from_index(0)),
+                    SkinFace::Image(FaceId::from_index(0)),
                 ))),
                 face(),
                 "Operation.Thicken.LayersCross",
@@ -3517,7 +3526,7 @@ mod tests {
     #[test]
     fn a_freeform_codes_its_failures_and_warnings_with_entries_numbered_from_one() {
         use pm_arena::Id;
-        use pm_geometry::Continuity;
+        use pm_geometry::{Continuity, JOINT_LIMITS};
         use pm_topology::{EdgeId, FaceId};
 
         let mut names = NameTable::new();
@@ -3580,7 +3589,7 @@ mod tests {
                     measured: std::f64::consts::FRAC_PI_2,
                 },
                 "Operation.Freeform.ContinuityMissed.G1",
-                vec![90.0, FREEFORM_JOINT_LIMITS.angle.to_degrees()],
+                vec![90.0, JOINT_LIMITS.angle.to_degrees()],
             ),
             (
                 FreeformError::ContinuityMissed {
@@ -3699,10 +3708,15 @@ mod tests {
             length: 0.005,
             closing: GapClosing::Line,
         };
-        let mut data = ErrorData::default();
-        MeowError::OverGap(Box::new(gap), MeowFailure::OffEdges).describe(&mut data);
-        assert_eq!(data.segments, ["OverGap", "Operation", "Meow", "OffEdges"]);
-        assert_eq!(data.numbers, [0.005]);
+        let failure = OperationFailure {
+            operation: OperationKind::MeowFill,
+            objects: gap.between.to_vec(),
+            position: Some(gap.at),
+            error: OperationError::Meow(MeowError::OverGap(Box::new(gap), MeowFailure::OffEdges)),
+        };
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Meow.OverGap.Operation.Meow.OffEdges");
+        assert_eq!((view.objects.len(), view.numbers), (2, vec![0.005]));
         let view = warning_view(&FeatureWarning::GuideEdgeTaken { edge: face() }, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects),

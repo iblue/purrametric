@@ -12,7 +12,7 @@ The Faces chosen move by a distance out of the material (the solid grows) or int
 
 **Rule: every chosen Face is replaced by its offset by the distance d along its normal, out of the material, or into it with `flip`; every other Face keeps its Surface. The result is the local operation with these images: the offset of the solid with the distance d on the chosen Faces and 0 on all others, with the rule of rounds and chamfers of the local operations: a blend beside what changes is taken out and built again on the result with its cross section, and a chosen blend gets no offset of its own.**
 
-Without its blends this is exactly the offset O of Hollow with other distances ([hollow.md](hollow.md), Principle): Hollow keeps the difference of the solid and O, Move Face keeps O. So the operation exists (`OperationsWorld::local_operation`, which takes the blends out, calls `offset_solid` and builds them again), and every case follows from its tables, without a rule of Move Face.
+Without its blends this is the offset O of Hollow with other distances ([hollow.md](hollow.md), Principle), the solid read as what it is made of ([local-face-operations.md](local-face-operations.md), "What the solid hides stays hidden"): Hollow keeps the difference of the solid and O, Move Face keeps O. So the operation exists (`OperationsWorld::local_operation`, which takes the blends out, takes the image of the solid and builds them again), and every case follows from its tables, without a rule of Move Face.
 
 ### Cases
 
@@ -285,7 +285,7 @@ An old distance of 0 failed there (`InvalidValue`); the translator writes the fe
 
 ## Tests
 
-**Operation tests** (`pm-operations`, through `offset_solid`) and **feature tests** (`pm-features`), volumes by hand:
+**Operation tests** (`pm-operations`, through `image_of_solid`) and **feature tests** (`pm-features`), volumes by hand:
 
 | Case | Expected |
 |---|---|

@@ -1489,11 +1489,7 @@ fn a_reversed_edge_runs_the_other_way_and_leaves_its_lanes_where_they_are() {
                 .map(|lane| (lane.r#loop().id(), along(lane)))
                 .collect()
         };
-        let ends = |world: &World| {
-            let edge = world.edge(id);
-            [edge.start(), edge.end()].map(|v| v.map(|v| v.id()))
-        };
-        let (lanes, [start, end]) = (travelled(&world), ends(&world));
+        let (lanes, [start, end]) = (travelled(&world), world.edge(id).ends());
         let (before, range) = (
             world.edge(id).curve().clone(),
             (world.edge(id).t0(), world.edge(id).t1()),
@@ -1504,7 +1500,7 @@ fn a_reversed_edge_runs_the_other_way_and_leaves_its_lanes_where_they_are() {
         for t in [range.0, (range.0 + range.1) / 2.0, range.1] {
             assert!(edge.curve().eval(-t).dist(before.eval(t)) < 1e-12, "{id:?} at {t}");
         }
-        assert_eq!(ends(&world), [end, start]);
+        assert_eq!(edge.ends(), [end, start]);
         for ((r#loop, points), (was_in, were)) in travelled(&world).iter().zip(&lanes) {
             assert_eq!(r#loop, was_in);
             assert!(points.iter().zip(were).all(|(p, q)| p.dist(*q) < 1e-12), "{id:?}");
@@ -3872,6 +3868,7 @@ fn an_edge_leaves_each_of_its_vertices_along_its_curve_away_from_it() {
     // By its ends, the same.
     assert_eq!(edge.leaving_end(false), edge.leaving(start));
     assert_eq!(edge.leaving_end(true), edge.leaving(end));
+    assert_eq!(edge.ends(), [Some(start), Some(end)]);
 }
 
 #[test]
@@ -3881,14 +3878,12 @@ fn a_closed_edge_with_one_vertex_leaves_it_along_its_curve_at_both_ends() {
     let mut world = World::new();
     let rim = ring_on_top(&mut world);
     let edge = world.edge(rim);
+    assert_eq!(edge.ends(), [None, None]);
     let t = (edge.t0() + edge.t1()) / 2.0;
     let v = world.add_vertex(edge.curve().eval(t), None, None);
     world.split_edge(rim, t, v);
     let edge = world.edge(rim);
-    assert_eq!(
-        (edge.start().map(|x| x.id()), edge.end().map(|x| x.id())),
-        (Some(v), Some(v))
-    );
+    assert_eq!(edge.ends(), [Some(v), Some(v)]);
     assert_eq!(edge.leaving(v), edge.leaving_end(false));
     let (t1, d) = edge.leaving_end(true);
     assert_eq!(t1, edge.t1());

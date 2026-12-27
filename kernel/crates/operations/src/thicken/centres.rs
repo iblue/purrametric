@@ -15,16 +15,16 @@ use pm_geometry::{Curve, CurveEval, Frame, Line, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{
     Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, classify, compare_with_tolerance,
-    floored_tolerance, larger_tolerance,
+    floored_tolerance,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, CheckScope, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World,
 };
 
-use super::{Link, Run, ThickenCell, ThickenError, Thickened, between, pieces_of, side_plan};
+use super::{Link, ThickenCell, ThickenError, Thickened, between, pieces_of};
 use crate::planar::PolygonEdges;
-use crate::ruled::{ImagePlaces, SideImage, on_side};
+use crate::ruled::{ImagePlaces, Run, SideFace, SideImage, on_side};
 use crate::{EdgePieces, OperationsWorld, SkinCell, SkinError};
 
 /// The sheet of the centres. Each rim Vertex maps to one Vertex. Each noncollapsed rim Edge maps
@@ -466,17 +466,12 @@ pub(super) fn through(
                     },
                 },
             ];
-            let side = side_plan(lane, images, |v, _| {
-                let [low, high] = [centres.vertices[&v], v].map(|v| work.vertex(v));
-                let (line, length) =
-                    Line::from_to(low.point(), high.point()).ok_or(ThickenError::SidesDoNotClose(v))?;
-                Ok(vec![Run {
-                    link: Link::Line(v, [0, 0]),
-                    direction: Direction::Along,
-                    curve: Curve::Line(line),
-                    range: (0.0, length),
-                    tol: larger_tolerance(low.tolerance(), high.tolerance()),
-                }])
+            let side = SideFace::plan(lane, images, |v, _| {
+                let [low, high] = [centres.vertices[&v], v].map(|v| {
+                    let vertex = work.vertex(v);
+                    (vertex.point(), vertex.tolerance())
+                });
+                Some(vec![Run::straight(Link::Line(v, [0, 0]), low, high)?])
             })
             .ok()?;
             ruled.push((lane.start_vertex()?.id(), side));

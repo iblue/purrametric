@@ -42,19 +42,19 @@ use std::collections::BTreeSet;
 use pm_analysis::AnalysisVertexRef;
 use pm_face_algorithms::FaceAlgorithmsBodyRef;
 use pm_geometric_algorithms::GeometricAlgorithmsCurve;
-use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface};
 use pm_naming::Name;
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance,
+    Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_parameters, floored_tolerance,
     larger_tolerance, part_bounds,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneRef, LaneSpec, LoopSpec, ShellId, VertexId, World,
+    BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneRef, LaneSpec, LoopSpec, VertexId, World,
 };
 
 use crate::align::chained;
-use crate::ruled::{SideClosing, SideImage, SideMiss, on_side, ruled_side};
+use crate::ruled::{NoSideFace, Run, SideFace, SideImage, on_side};
 use crate::skin::{self, Closed, FaceImage, Mitre, Plan, Skin, SkinCell, SkinError, SkinFace};
 use crate::{EdgePieces, EdgeSplit, OperationsWorld};
 
@@ -75,6 +75,15 @@ pub enum ThickenError {
     /// ([`EdgeRef::repeats_over_range`]), so that the side would be closed at both ends by the one line between the
     /// images of the vertex.
     SideFails(EdgeId),
+}
+
+impl From<NoSideFace> for ThickenError {
+    fn from(why: NoSideFace) -> ThickenError {
+        match why {
+            NoSideFace::DoesNotClose(vertex) => ThickenError::SidesDoNotClose(vertex),
+            NoSideFace::Fails(edge) => ThickenError::SideFails(edge),
+        }
+    }
 }
 
 /// What of a thickened sheet gets a name from the caller.
@@ -182,16 +191,6 @@ impl Link {
             Link::Line(vertex, _) | Link::Skin(vertex, ..) => vertex,
         }
     }
-}
-
-/// A link as a face of the wall runs it: with its direction in the loop of the face, its curve and the range of that.
-struct Run {
-    link: Link,
-    direction: Direction,
-    curve: Curve,
-    range: (f64, f64),
-    /// Within which the images of the edges at its two ends meet it: the larger of the tolerances of its two points.
-    tol: f64,
 }
 
 /// A line along the normal of a vertex of the boundary that runs along a boundary edge of the sheet itself, which is a
@@ -453,7 +452,7 @@ impl<'p> Layers<'p> {
     /// The link `link` with its direction, its curve and the range of that; none where the two images it joins by a
     /// line coincide. A line along an edge of the boundary ([`AlongRim`]) has the curve of that edge and its direction
     /// on it.
-    fn run(&self, world: &World, (link, direction): (Link, Direction)) -> Option<Run> {
+    fn run(&self, world: &World, (link, direction): (Link, Direction)) -> Option<Run<Link>> {
         let along = self.along.iter().find(|along| along.line == link);
         let (curve, range, direction) = match (link, along) {
             (_, Some(along)) => {
@@ -498,197 +497,6 @@ impl<'p> Layers<'p> {
             tol: larger_tolerance(first, second),
         })
     }
-}
-
-/// The side face at a boundary edge.
-struct SidePlan {
-    edge: EdgeId,
-    /// The direction of the lane of the edge in the sheet as it was given.
-    direction: Direction,
-    /// Whether each image runs against the original Edge.
-    reversed: [bool; 2],
-    surface: Surface,
-    facing: Facing,
-    /// The curves of the image in front and of the image behind on the surface.
-    images: [PCurve; 2],
-    /// What closes the side at the vertex the lane of the edge starts at and at the one it ends at: the links from
-    /// the image behind to the one in front, with their directions on that way and their curves on the surface; none
-    /// for a ring.
-    closing: Option<[Vec<(Link, Direction, PCurve)>; 2]>,
-    /// How far the boundary of the face may lie from the surface.
-    deviation: f64,
-}
-
-impl SidePlan {
-    /// Close the two images with the links from back to front, in the order the original Lane meets their Vertices. The
-    /// back skin is reversed. `images` are the Edges of the image in front and of the one behind, of a divided one its
-    /// pieces in the order of its curve. `edge_of` gives the Edge of a link.
-    fn build(
-        self,
-        world: &mut World,
-        shell: ShellId,
-        name: Name,
-        images: [&[EdgeId]; 2],
-        mut edge_of: impl FnMut(&mut World, Link) -> EdgeId,
-    ) -> FaceId {
-        let (direction, reversed) = (self.direction, self.reversed);
-        // In its skin the image runs as the lane does, turned where its curve runs against the old one.
-        let in_skin = |k: usize| if reversed[k] { direction.reversed() } else { direction };
-        let [in_front, at_back] = self.images;
-        let lanes_over = |pieces: &[EdgeId], direction: Direction, pcurve: PCurve| {
-            let mut lanes: Vec<LaneSpec> = pieces
-                .iter()
-                .map(|&edge| LaneSpec {
-                    edge,
-                    direction,
-                    pcurve: pcurve.clone(),
-                })
-                .collect();
-            if direction == Direction::Against {
-                lanes.reverse();
-            }
-            lanes
-        };
-        let front = lanes_over(images[0], in_skin(0).reversed(), in_front);
-        let back = lanes_over(images[1], in_skin(1), at_back);
-        let loops = match self.closing {
-            // Against the lane in front, down at the vertex the lane starts at, with the lane behind, up at the
-            // vertex it ends at.
-            Some([from, to]) => {
-                let mut lanes = front;
-                for (link, direction, pcurve) in from.into_iter().rev() {
-                    lanes.push(LaneSpec {
-                        edge: edge_of(world, link),
-                        direction: direction.reversed(),
-                        pcurve,
-                    });
-                }
-                lanes.extend(back);
-                for (link, direction, pcurve) in to {
-                    lanes.push(LaneSpec {
-                        edge: edge_of(world, link),
-                        direction,
-                        pcurve,
-                    });
-                }
-                vec![LoopSpec { lanes }]
-            }
-            // A ring: the band between its two images, each a loop of its own.
-            None => [front, back].map(|lanes| LoopSpec { lanes }).to_vec(),
-        };
-        let loops = loops
-            .into_iter()
-            .map(|LoopSpec { lanes }| LoopSpec {
-                lanes: chained(world, &self.surface, self.facing, lanes),
-            })
-            .collect();
-        world.add_face(shell, self.surface, self.facing, name, None, loops)
-    }
-}
-
-/// The side face at the boundary edge of `lane` between the two layers ([`SidePlan`]): the ruled side ([`ruled_side`])
-/// between `images` of the edge, the one in front and the one behind, closed at each of its vertices by the runs of
-/// `closing` from the image behind to the one in front ([`Layers::closing`]), asked with the vertex and whether the
-/// lane ends there.
-///
-/// # Errors
-/// Those of `closing`; [`ThickenError::SidesDoNotClose`] where a link at a vertex lies off the side by more than the
-/// larger of the tolerances of the edge and of the images of the vertex it joins; [`ThickenError::SideFails`] where an
-/// image does not lie on the side, the side faces no side of the sheet, or the edge starts and ends at one vertex that
-/// marks a place of it: another edge of the boundary passes it as well, or the edge does not run on across it
-/// ([`EdgeRef::repeats_over_range`]).
-fn side_plan(
-    lane: LaneRef<'_>,
-    images: [SideImage<'_>; 2],
-    closing: impl Fn(VertexId, bool) -> Result<Vec<Run>, ThickenError>,
-) -> Result<SidePlan, ThickenError> {
-    let edge = lane.edge();
-    let fails = ThickenError::SideFails(edge.id());
-    let ends = match (edge.start(), edge.end()) {
-        // A vertex that marks no place of the edge lies inside the one side of the edge, which is a band: no other
-        // edge of the boundary passes it, and the edge runs on across it as a ring does, so that the images of the edge
-        // and the side between them close on themselves.
-        (Some(start), Some(end)) if start.id() == end.id() => {
-            let alone = start
-                .edges()
-                .all(|other| other.id() == edge.id() || other.lanes().count() != 1);
-            if !(alone && edge.repeats_over_range()) {
-                return Err(fails);
-            }
-            None
-        }
-        (Some(start), Some(end)) => Some([start.id(), end.id()]),
-        _ => None,
-    };
-    let tol = floored_tolerance(edge.tolerance());
-    // What closes the side at the vertex the lane starts at and at the one it ends at.
-    let mut closed: Vec<(VertexId, Vec<Run>)> = Vec::with_capacity(2);
-    if let Some([start, end]) = ends {
-        let ordered = match lane.direction() {
-            Direction::Along => [start, end],
-            Direction::Against => [end, start],
-        };
-        for (k, vertex) in ordered.into_iter().enumerate() {
-            closed.push((vertex, closing(vertex, k == 1)?));
-        }
-    }
-    let range = (edge.t0(), edge.t1());
-    // From the image behind to the one in front.
-    let on_images = [images[1], images[0]];
-    let runs = || {
-        closed
-            .iter()
-            .flat_map(|(vertex, runs)| runs.iter().map(move |run| (*vertex, run)))
-    };
-    // A link runs between images of its vertex, which the images of the edge meet within the tolerances of those: that
-    // of another edge at the vertex may be coarser than the one of this edge.
-    let links: Vec<SideClosing<'_>> = runs()
-        .map(|(_, run)| (&run.curve, run.range, larger_tolerance(tol, run.tol)))
-        .collect();
-    // The face faces away from the sheet: against the direction into the face of the edge, at the middle of the side.
-    let facing = |surface: &Surface, uv: Vec2| {
-        let middle = (range.0 + range.1) / 2.0;
-        let outwards = -lane.inward(middle);
-        match compare_exact(
-            surface.normal(uv.x, uv.y).dot(outwards),
-            0.0,
-            "the normal of a side surface against the direction out of the sheet, which it runs along or against",
-        ) {
-            Ordering::Greater => Some(Facing::Outward),
-            Ordering::Less => Some(Facing::Inward),
-            Ordering::Equal => None,
-        }
-    };
-    let side = ruled_side(lane, range, &on_images, &links, tol, facing).map_err(|miss| match miss {
-        SideMiss::Image | SideMiss::Facing => fails,
-        SideMiss::Closing(k) => {
-            let (vertex, _) = runs().nth(k).expect("one of the links given");
-            ThickenError::SidesDoNotClose(vertex)
-        }
-    })?;
-    let [at_back, in_front] = side.images;
-    let mut on_surface = side.closing.into_iter();
-    let closing: Vec<Vec<(Link, Direction, PCurve)>> = closed
-        .iter()
-        .map(|(_, runs)| {
-            runs.iter()
-                .map(|run| {
-                    let pcurve = on_surface.next().expect("a curve on the side per link given");
-                    (run.link, run.direction, pcurve)
-                })
-                .collect()
-        })
-        .collect();
-    Ok(SidePlan {
-        edge: edge.id(),
-        direction: lane.direction(),
-        reversed: images.map(|image| image.is_reversed()),
-        surface: side.surface,
-        facing: side.facing,
-        images: [in_front, at_back],
-        closing: <[_; 2]>::try_from(closing).ok(),
-        deviation: side.deviation,
-    })
 }
 
 /// The face of a mitre that closes at its vertex ([`Closed::AtVertex`]), in the plane across the edge it stands at.
@@ -866,14 +674,14 @@ fn between(
         let images = images
             .each_ref()
             .map(|(curve, range)| SideImage::keeping(curve, *range));
-        sides.push(side_plan(lane, images, |vertex, arrives| {
+        sides.push(SideFace::plan(lane, images, |vertex, arrives| {
             layers
                 .closing(vertex, edge, arrives)
                 .into_iter()
-                .map(|link| layers.run(world, link).ok_or(ThickenError::SidesDoNotClose(vertex)))
+                .map(|link| layers.run(world, link))
                 .collect()
         })?);
-        rim.extend([edge.start(), edge.end()].into_iter().flatten().map(|v| v.id()));
+        rim.extend(edge.vertices().map(|vertex| vertex.id()));
     }
     let mut mitres = Vec::new();
     for &vertex in &rim {

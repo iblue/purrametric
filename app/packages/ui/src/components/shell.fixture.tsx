@@ -29,6 +29,7 @@ import {
   type SketchView,
   type TurnView,
   type U32Buffer,
+  type U8Buffer,
 } from '@purrametric/protocol';
 import {
   type App,
@@ -635,6 +636,8 @@ export function answer(request: Request): ScriptedAnswer {
       return combAnswer(body.objects);
     case 'curvatureMap':
       return curvatureMapAnswer();
+    case 'normalMap':
+      return normalMapAnswer();
     case 'interference':
       return { kind: 'ok', body: { type: 'interference', interference: interferenceOf(body.contacts) } };
     case 'interferenceRegion':
@@ -754,50 +757,45 @@ export const CONTINUITY_EDGES: readonly EdgeContinuityView[] = [
 ];
 
 /**
- * The buffers of a scripted reply: arrays of floats and of indices packed one after the other at the alignment of an
+ * The buffers of a scripted reply: arrays of floats, of indices and of bytes packed one after the other at the alignment of an
  * envelope, each referred to by its place.
  */
 class BufferPack {
-  /** The values in words of four bytes, each with how it is stored. */
-  readonly #words: { readonly value: number; readonly index: boolean }[] = [];
+  readonly #arrays: { readonly array: Float32Array | Uint32Array | Uint8Array; readonly offset: number }[] = [];
+  #length = 0;
 
   /** Adds an array of floats and returns the reference to it. */
   f32(values: readonly number[]): F32Buffer {
-    return { $buffer: 'f32', offset: this.#add(values, false), len: values.length };
+    return { $buffer: 'f32', offset: this.#add(Float32Array.from(values)), len: values.length };
   }
 
   /** Adds an array of indices and returns the reference to it. */
   u32(values: readonly number[]): U32Buffer {
-    return { $buffer: 'u32', offset: this.#add(values, true), len: values.length };
+    return { $buffer: 'u32', offset: this.#add(Uint32Array.from(values)), len: values.length };
+  }
+
+  /** Adds an array of bytes and returns the reference to it. */
+  u8(values: readonly number[]): U8Buffer {
+    return { $buffer: 'u8', offset: this.#add(Uint8Array.from(values)), len: values.length };
   }
 
   /** The bytes of all arrays added, in the order of the machine. */
   bytes(): Uint8Array {
-    const floats = new Float32Array(this.#words.length);
-    const indices = new Uint32Array(floats.buffer);
-    this.#words.forEach(({ value, index }, i) => {
-      if (index) {
-        indices[i] = value;
-      } else {
-        floats[i] = value;
-      }
-    });
-    return new Uint8Array(floats.buffer);
+    const bytes = new Uint8Array(this.#length);
+    for (const { array, offset } of this.#arrays) {
+      bytes.set(new Uint8Array(array.buffer), offset);
+    }
+    return bytes;
   }
 
-  /** Adds the values and pads to the alignment, so that the next array starts on it; returns where they start. */
-  #add(values: readonly number[], index: boolean): number {
-    const offset = this.#words.length * WORD_BYTES;
-    this.#words.push(...values.map((value) => ({ value, index })));
-    while ((this.#words.length * WORD_BYTES) % BUFFER_ALIGNMENT !== 0) {
-      this.#words.push({ value: 0, index });
-    }
+  /** Adds an array and pads to the alignment, so that the next one starts on it; returns where it starts. */
+  #add(array: Float32Array | Uint32Array | Uint8Array): number {
+    const offset = this.#length;
+    this.#arrays.push({ array, offset });
+    this.#length = Math.ceil((offset + array.byteLength) / BUFFER_ALIGNMENT) * BUFFER_ALIGNMENT;
     return offset;
   }
 }
-
-/** The bytes of a float or an index in a buffer. */
-const WORD_BYTES = Float32Array.BYTES_PER_ELEMENT;
 
 /** The combs of objects: each one run of three teeth on a circle of radius 10 about the z axis, its peak in the middle. */
 function combAnswer(objects: readonly number[]): ScriptedAnswer {
@@ -812,7 +810,30 @@ function combAnswer(objects: readonly number[]): ScriptedAnswer {
   return { kind: 'ok', body: { type: 'comb', combs }, buffers: pack.bytes() };
 }
 
-/** The curvature map of the curved face 15: k1 = 0.1, k2 = 0 at its three points, and the automatic ranges. */
+/** The answer to a refresh in which the curved face 15 comes in a finer mesh, of one triangle. */
+export function finerFaceAnswer(): ScriptedAnswer {
+  const pack = new BufferPack();
+  const points = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+  const normals = [0, 0, 1, 0, 0, 1, 0, 0, 1];
+  const mesh: FaceMesh = {
+    ...face(15, false),
+    positions: pack.f32(points),
+    normals: pack.f32(normals),
+    sideNormals: pack.f32(normals),
+    triangles: pack.u32([0, 1, 2]),
+  };
+  const view: ModelView = { ...MAIN_VIEW, reset: false, faces: [mesh] };
+  return { kind: 'ok', body: { type: 'views', views: [view] }, buffers: pack.bytes() };
+}
+
+/** The normal map of the curved face 15: one normal all over its one triangle. */
+function normalMapAnswer(): ScriptedAnswer {
+  const pack = new BufferPack();
+  const map = { faces: [{ face: 15, levels: pack.u8([0]), values: pack.f32([1, 0, 0]) }] };
+  return { kind: 'ok', body: { type: 'normalMap', map }, buffers: pack.bytes() };
+}
+
+/** The curvature map of the curved face 15: k1 = 0.1, k2 = 0 all over its one triangle, and the automatic ranges. */
 function curvatureMapAnswer(): ScriptedAnswer {
   const pack = new BufferPack();
   return {
@@ -820,7 +841,7 @@ function curvatureMapAnswer(): ScriptedAnswer {
     body: {
       type: 'curvatureMap',
       map: {
-        faces: [{ face: 15, curvatures: pack.f32([0.1, 0, 0.1, 0, 0.1, 0]) }],
+        faces: [{ face: 15, levels: pack.u8([0]), values: pack.f32([0.1, 0]) }],
         ranges: { gaussian: [-0.01, 0.01], mean: [-0.05, 0.05], max: [-0.1, 0.1], min: [-0.1, 0.1], radius: [5, 20] },
         flat: 1e-6,
       },

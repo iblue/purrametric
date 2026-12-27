@@ -374,6 +374,15 @@ describe('the codes of an Offset Surface', () => {
   });
 });
 
+describe('the codes of a Hollow', () => {
+  it('have a text in both languages that names where the walls are uneven', () => {
+    for (const locale of LOCALES) {
+      const text = DICTIONARIES[locale]['error.Operation.Offset.UnevenWall'];
+      expect([locale, text.includes('{o0}')]).toEqual([locale, true]);
+    }
+  });
+});
+
 describe('the codes of a draft', () => {
   it('have a text in both languages', () => {
     const codes = [

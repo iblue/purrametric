@@ -61,7 +61,11 @@ const SETTERS: readonly (readonly [string, (viewer: Viewer, variant: number) => 
   ['setLighting', (viewer, n) => viewer.setLighting({ ...DEFAULT_LIGHTING, exposure: n }), 'draw'],
   ['previewLooks', (viewer, n) => viewer.previewLooks(new Map([[10, look(n === 0 ? 'gold' : 'glass')]])), 'draw'],
   ['setSection', (viewer, n) => viewer.setSection({ normal: [0, 0, 1], offset: n }), 'draw'],
-  ['setFaceAnalysis', (viewer, n) => viewer.setFaceAnalysis({ kind: 'draft', pull: [0, 0, 1], angle: n / 10 }), 'draw'],
+  [
+    'setFaceAnalysis',
+    (viewer, n) => viewer.setFaceAnalysis({ kind: 'draft', pull: [0, 0, 1], angle: n / 10, normals: new Map() }),
+    'draw',
+  ],
   [
     'setAnalysisMarks',
     (viewer, n) =>

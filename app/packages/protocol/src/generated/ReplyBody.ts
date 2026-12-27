@@ -32,6 +32,7 @@ import type { MateView } from "./MateView";
 import type { MeasureView } from "./MeasureView";
 import type { ModelView } from "./ModelView";
 import type { NameId } from "./NameId";
+import type { NormalMapView } from "./NormalMapView";
 import type { OccurrenceView } from "./OccurrenceView";
 import type { ParameterView } from "./ParameterView";
 import type { PartView } from "./PartView";
@@ -350,7 +351,11 @@ combs: Array<CombView>, } | { "type": "curvatureMap",
 /**
  * The curvatures and their ranges.
  */
-map: CurvatureMapView, } | { "type": "curvatureAt", 
+map: CurvatureMapView, } | { "type": "normalMap", 
+/**
+ * The normals.
+ */
+map: NormalMapView, } | { "type": "curvatureAt", 
 /**
  * The curvature at the point.
  */

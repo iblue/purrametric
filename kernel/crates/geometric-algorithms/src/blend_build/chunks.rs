@@ -6,12 +6,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendStart, BlendSupport, DRAWN_CHORDS, DRAWN_STATIONS, DomainLimit, Join, Pieces, SectionFit, SectionPoint,
-    SectionProfile, SectionRejection, SectionSolution, SectionStop,
+    BlendStart, BlendSupport, CARRIED_CONTACT_ACCURACY, ContactError, ContactPoint, DRAWN_CHORDS, DRAWN_STATIONS,
+    DomainLimit, Join, Pieces, SectionFit, SectionPoint, SectionProfile, SectionRejection, SectionSolution,
+    SectionStop,
 };
 use pm_numerics::{
-    Box2, Comparison, Placement, Range, TracedPolyline, Vec3, VectorSpace, compare_exact, compare_parameters,
-    larger_exact, largest_exact, part_bounds, same_parameter, smaller_exact, total_order_key,
+    Box2, Comparison, Placement, Polynomial, Range, TracedPolyline, Vec2, Vec3, VectorSpace, compare_exact,
+    compare_parameters, larger_exact, largest_exact, part_bounds, same_parameter, smaller_exact, total_order_key,
 };
 use pm_trace::{Counter, Module, Tagged, Trace, TraceValue};
 
@@ -25,7 +26,35 @@ struct Fitted {
     spline: Pieces<SectionPoint>,
     winding: SectionPoint,
     error: f64,
-    contact_error: [f64; 2],
+    contact_error: [ContactError; 2],
+}
+
+/// A part of a span of a fit between two knots of the supports that its contact places pass, or between one and an end
+/// of the span ([`Build::parts_between_knots`]).
+struct KnotPart {
+    /// The ends of the part along the blend, ascending.
+    ends: [f64; 2],
+    /// The parameter at its middle.
+    middle: f64,
+    /// Per side how far the images of the contact point the fit carries lie apart there ([`Build::images_apart`]).
+    apart: [Option<f64>; 2],
+}
+
+impl KnotPart {
+    /// Whether on both sides the images lie as close to each other as those of a fit within its budget do, each of
+    /// which may miss the one contact point by the budget ([`CARRIED_CONTACT_ACCURACY`]). Farther apart, one of them
+    /// misses it by more.
+    fn images_meet(&self) -> bool {
+        self.apart.iter().all(|apart| {
+            apart.is_some_and(|apart| {
+                compare_exact(
+                    apart,
+                    CARRIED_CONTACT_ACCURACY,
+                    "a distance against the accuracy it is to meet: a distance at it has met it",
+                ) != Ordering::Greater
+            })
+        })
+    }
 }
 
 /// Why a march to a cross section that counts ended before it ([`Build::counted_march`]), and how far it came.
@@ -281,14 +310,25 @@ impl Build<'_> {
     /// C2; a free end has a vanishing fourth derivative ([`pm_geometry::SplineEnds`]). A closed fit is periodic over one period, its
     /// parameters on periodic supports wound by the march once around.
     ///
-    /// With the fit, the largest distance of the contact points it carries from the exact ones
-    /// ([`Self::contact_error`]), measured at the places of all its exact cross sections, which are at hand only here.
+    /// The middle of a span tells the error over it only where the exact cross sections run smoothly, and their contact
+    /// places do so between the knots of the supports. A blend that models cross sections ([`Self::models_sections`])
+    /// asks its supports for none beside an end, where a fit through solved ones halves its spans until it finds what
+    /// they leave each other by. Its fit is therefore asked once more over the parts between the knots that its contact
+    /// places pass ([`Self::parts_between_knots`]), and solved again with breaks at the ends of those it misses
+    /// ([`Self::breaks_at_knots`]), until it misses none. Each round adds a break at least the linear resolution away
+    /// from every other, which bounds their number; no later merge of spans can take one out as long as the fit would
+    /// miss the middle of the part, which is a known cross section from then on. Where the finer fit does not converge
+    /// the one before stands, with what it misses in its errors.
+    ///
+    /// With the fit, the errors of the contact points it carries ([`Self::contact_error`]), measured at the places of
+    /// all its exact cross sections, which are at hand only here, and where cross sections are modelled between the
+    /// knots of the supports as well.
     ///
     /// The derivatives by u come in closed form from the second order of the system for the motion of the frame
-    /// ([`Self::accelerations`]), not from differences. The radius of a linear course has a kink at each inner sample,
-    /// where the cross section itself jumps: a range with such a sample does not converge and ends before it. Within a
-    /// piece of the course r″ follows from the speed of the edge alone ([`Self::radius`]), and the samples at the ends
-    /// of [t0, t1] are ends of the chunks.
+    /// ([`Self::ball_acceleration`]), not from differences. The radius of a linear course has a kink at each inner
+    /// sample, where the cross section itself jumps: a range with such a sample does not converge and ends before it.
+    /// Within a piece of the course r″ follows from the speed of the edge alone ([`Self::radius`]), and the samples at
+    /// the ends of [t0, t1] are ends of the chunks.
     ///
     /// # Preconditions
     /// `marched` are solutions within [lo, hi], the first at lo or hi, each marched from the one before over at most a
@@ -313,7 +353,8 @@ impl Build<'_> {
     /// # Cost
     /// Per node an exact cross section with its second order (a third derivative of both supports), per span and round
     /// one more at its middle; per round the tridiagonal system of the spline over 13 coordinates, O(n). Then per exact
-    /// cross section an evaluation of the spline and of both supports. A fit that does not converge ends within a few
+    /// cross section an evaluation of the spline and of both supports, and where cross sections are modelled per knot
+    /// of a support passed one more ([`Self::parts_between_knots`]). A fit that does not converge ends within a few
     /// rounds after its deviation stops falling.
     fn fit_over(
         &self,
@@ -327,7 +368,7 @@ impl Build<'_> {
         Trace::count(Counter::Fits, 1);
         let mut stations = Stations::new(self, marched);
         let mut nodes: BTreeMap<i64, [SectionPoint; 2]> = BTreeMap::new();
-        let breaks = self.course().spans(lo, hi);
+        let mut breaks = self.course().spans(lo, hi);
         let mut joins = [None; 2];
         if let Some((jet, at_start)) = join {
             joins[usize::from(!at_start)] = Some(jet);
@@ -344,46 +385,197 @@ impl Build<'_> {
         } else {
             SectionPoint::ZERO
         };
-        let (spline, error, _) = stations.fit(
-            &breaks,
-            &[],
-            |ts, stations| {
-                let columns = SectionFit::interpolate(ts, closed.then_some(winding), joins, |i| {
-                    let u = ts[i];
-                    let entry = nodes.entry(total_order_key(u));
-                    Ok(*match entry {
-                        std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                        std::collections::btree_map::Entry::Vacant(e) => {
-                            let s = stations.exact(u)?;
-                            e.insert(self.node(&s).map_err(solve_error(u))?)
-                        }
-                    })
-                })?;
-                Ok(Pieces::from_bezier(ts.to_vec(), &columns))
-            },
-            super::longitudinal::one_by_one(|spline: &Pieces<SectionPoint>, solution: SectionSolution| {
-                let fitted = spline.eval(solution.u);
-                let section = self
-                    .section_deviation(fitted, &solution)
-                    .map_err(solve_error(solution.u))?;
-                // On an independent roll the two contact normals are
-                // the radii of the exact ball. A small centre speed can
-                // amplify the slope error of a positionally accurate fit.
-                let rate = self.regular_spine().then(|| spline.derivatives_at(solution.u, 1)[1]);
-                Ok(Residual {
-                    section,
-                    contacts: self.contact_residual(&fitted, &solution, rate),
-                })
-            }),
-            super::longitudinal::one_by_one(|_, _: (f64, f64)| Ok(())),
-        )?;
-        let contact_error = self.contact_error(&spline, &stations.known);
+        let mut attempt = |breaks: &[f64], stations: &mut Stations<'_, '_>| {
+            stations.fit(
+                breaks,
+                &[],
+                |ts, stations| {
+                    let columns = SectionFit::interpolate(ts, closed.then_some(winding), joins, |i| {
+                        let u = ts[i];
+                        let entry = nodes.entry(total_order_key(u));
+                        Ok(*match entry {
+                            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                            std::collections::btree_map::Entry::Vacant(e) => {
+                                let s = stations.exact(u)?;
+                                e.insert(self.node(&s).map_err(solve_error(u))?)
+                            }
+                        })
+                    })?;
+                    Ok(Pieces::from_bezier(ts.to_vec(), &columns))
+                },
+                super::longitudinal::one_by_one(|spline: &Pieces<SectionPoint>, solution: SectionSolution| {
+                    self.residual(spline, &solution)
+                }),
+                super::longitudinal::one_by_one(|_, _: (f64, f64)| Ok(())),
+            )
+        };
+        let (mut spline, mut error, _) = attempt(&breaks, &mut stations)?;
+        let mut parts = self.models_sections().then(|| self.parts_between_knots(&spline));
+        while let Some(between) = &parts
+            && let Some(finer) = self.breaks_at_knots(&breaks, (&spline, between), &mut stations)
+            && let Ok((better, its_error, _)) = attempt(&finer, &mut stations)
+        {
+            breaks = finer;
+            (spline, error) = (better, its_error);
+            parts = Some(self.parts_between_knots(&spline));
+        }
+        let contact_error = self.contact_error(&spline, &stations.known, parts.as_deref());
         Ok(Fitted {
             spline,
             winding,
             error,
             contact_error,
         })
+    }
+
+    /// What `spline` misses the exact cross section `s` by: the section and, per side, the contact points it carries.
+    /// On an independent roll the two contact normals are the radii of the exact ball, and a small speed of the centre
+    /// can amplify the slope error of a fit that is accurate in position; there the slope counts as well.
+    ///
+    /// # Errors
+    /// The failure of the measure of the section.
+    ///
+    /// # Cost
+    /// An evaluation of the fit, on an independent roll with its derivatives, and of both supports.
+    fn residual(&self, spline: &Pieces<SectionPoint>, s: &SectionSolution) -> Result<Residual, SectionRejection> {
+        let fitted = spline.eval(s.u);
+        let section = self
+            .section_deviation(fitted, s)
+            .map_err(|error| SectionRejection::Solve { at: s.u, error })?;
+        let rate = self.regular_spine().then(|| spline.derivatives_at(s.u, 1)[1]);
+        Ok(Residual {
+            section,
+            contacts: self.contact_residual(&fitted, s, rate),
+        })
+    }
+
+    /// The parts of the spans of `spline` between the knots of the supports that its contact places pass, each with how
+    /// far the images of the contact points lie apart at its middle; none for a span that passes no knot.
+    ///
+    /// The middle of a span tells the error of its interpolation where the exact cross sections run smoothly over it.
+    /// Their contact places do so only between the knots of the supports: a support that is itself a fit along a curve
+    /// is evenly parametrized only as far as that curve is, and at a short piece of the curve its places go back and
+    /// forth by far more than the accuracy of either. Between the stations of a fit that steps over such a piece the
+    /// place on the support leaves the fitted circle, which this shows without an exact cross section.
+    ///
+    /// # Cost
+    /// Per span the spans of both supports over the places it carries; per knot passed the sign changes of a quintic
+    /// and per part an evaluation of the fit and of both supports.
+    fn parts_between_knots(&self, spline: &Pieces<SectionPoint>) -> Vec<KnotPart> {
+        let breaks = spline.breaks();
+        let mut parts = Vec::new();
+        for i in 0..breaks.len() - 1 {
+            let passed = self.knots_passed(spline, i);
+            if passed.is_empty() {
+                continue;
+            }
+            let start = spline.eval(breaks[i]);
+            let mut ends = vec![breaks[i]];
+            ends.extend(passed);
+            ends.push(breaks[i + 1]);
+            for w in ends.windows(2) {
+                let middle = (w[0] + w[1]) / 2.0;
+                parts.push(KnotPart {
+                    ends: [w[0], w[1]],
+                    middle,
+                    apart: self.images_apart(&spline.eval(middle), [start.left.x, start.right.x]),
+                });
+            }
+        }
+        parts
+    }
+
+    /// The parameters strictly inside the span i of `spline` at which a contact place it carries passes a knot of its
+    /// support ([`BlendSupport::spans`]), ascending.
+    ///
+    /// # Preconditions
+    /// i is a piece of `spline`.
+    ///
+    /// # Cost
+    /// The spans of both supports over the boxes of the places; per knot the sign changes of a quintic.
+    fn knots_passed(&self, spline: &Pieces<SectionPoint>, i: usize) -> Vec<f64> {
+        let piece = spline.segment(i);
+        let (a, b) = piece.range();
+        let start = spline.eval(a);
+        let mut passed = Vec::new();
+        for side in 0..2 {
+            let of = |p: SectionPoint| if side == 0 { p.left } else { p.right };
+            let places = piece.hull().map(of);
+            let region = self
+                .evaluated_near(side, of(start).x)
+                .intersection(&Box2::from_points(places.clone()));
+            if region.is_empty() {
+                continue;
+            }
+            let (us, vs) = self.definition.support_at(side).spans(region);
+            let along: [fn(Vec2) -> f64; 2] = [|place| place.x, |place| place.y];
+            for (knots, coordinate) in [us, vs].into_iter().zip(along) {
+                // Places on one line of the parameters have no width across it, and no knot between the ends there.
+                let [_, inner @ .., _] = &knots[..] else {
+                    continue;
+                };
+                for &knot in inner {
+                    let off: Vec<f64> = places.clone().map(|place| coordinate(place) - knot).collect();
+                    let course = Polynomial::from_bernstein(&off, a, b);
+                    if !course.is_zero() {
+                        passed.extend(course.sign_changes());
+                    }
+                }
+            }
+        }
+        passed.sort_by(|a, b| compare_exact(*a, *b, "places in one span of a fit, sorted"));
+        passed.dedup_by(|b, a| same_parameter(*a, *b));
+        passed.retain(|&u| !same_parameter(u, a) && !same_parameter(u, b));
+        passed
+    }
+
+    /// The breaks for the next round of the fit: `breaks` with the ends of those `parts` over which `spline`, the fit
+    /// from them, misses the exact cross section at the middle ([`Self::misses_between_knots`]); none where it misses
+    /// no part, or only parts whose ends lie at breaks already. Only a part whose images lie farther apart than those
+    /// of a fit within its budget ([`KnotPart::images_meet`]) is asked for its exact cross section.
+    ///
+    /// Beside an end where the supports become tangent the exact cross sections themselves hold the images apart, by
+    /// what the supports leave the ball there; the fit follows them, and no break is added.
+    ///
+    /// # Cost
+    /// A march to the middle of each part whose images lie too far apart, and the measure of the fit there.
+    fn breaks_at_knots(
+        &self,
+        breaks: &[f64],
+        (spline, parts): (&Pieces<SectionPoint>, &[KnotPart]),
+        stations: &mut Stations<'_, '_>,
+    ) -> Option<Vec<f64>> {
+        let mut finer = breaks.to_vec();
+        for part in parts.iter().filter(|part| !part.images_meet()) {
+            if self.misses_between_knots(spline, stations, part) {
+                finer.extend(part.ends);
+            }
+        }
+        finer.sort_by(|a, b| compare_exact(*a, *b, "places along one blend, sorted"));
+        let finer = self.course().apart(finer);
+        (finer.len() > breaks.len()).then_some(finer)
+    }
+
+    /// Whether `spline` misses the exact cross section at the middle of `part`, which joins the stations. Where there
+    /// is none it has nothing to miss.
+    ///
+    /// # Cost
+    /// A march to the middle from the nearest station, and the measure of the fit there.
+    fn misses_between_knots(
+        &self,
+        spline: &Pieces<SectionPoint>,
+        stations: &mut Stations<'_, '_>,
+        part: &KnotPart,
+    ) -> bool {
+        let Ok(residual) = stations.exact(part.middle).and_then(|s| self.residual(spline, &s)) else {
+            return false;
+        };
+        let worst = largest_exact(
+            residual.contacts,
+            residual.section,
+            "the largest discrepancy at one station",
+        );
+        !super::longitudinal::within(worst)
     }
 
     /// What the step of the fit draws: the path of the fitted centre, the contact points the fit carries and the
@@ -456,20 +648,7 @@ impl Build<'_> {
     /// by δ times their opening. Beside that end the opening closes to 0, and with it goes what the equations of the
     /// cross section tell about its place along the supports.
     fn contact_residual(&self, p: &SectionPoint, s: &SectionSolution, rate: Option<SectionPoint>) -> [f64; 2] {
-        let evaluated = |side: usize| {
-            let place = if side == 0 { p.left } else { p.right };
-            match self.definition.support_at(side) {
-                BlendSupport::Curve(curve) => curve.window(s.x[2 * side]).holds(place.x) == Placement::Within,
-                // A support by a surface has no point beyond the ends of its data ([`Surface::held_at_ends`]).
-                BlendSupport::Surface(surface, _) => {
-                    let held = surface.held_at_ends(Box2::unbounded());
-                    !held.is_empty()
-                        && Range::new(held.min.x, held.max.x).holds(place.x) == Placement::Within
-                        && Range::new(held.min.y, held.max.y).holds(place.y) == Placement::Within
-                }
-            }
-        };
-        let contacts = [0, 1].map(|side| evaluated(side).then(|| self.definition.carried_contact(p, side)));
+        let contacts = [0, 1].map(|side| self.carried_near(p, side, s.x[2 * side]));
         let supported = [0, 1].map(|side| self.contact_on_support(s, side));
         let slide = match contacts {
             [Some((left, _)), Some((right, _))] => self.slide_weight(s).map(|weight| {
@@ -510,6 +689,53 @@ impl Build<'_> {
         })
     }
 
+    /// Where the support `side` is evaluated beside the parameter `near`: on a support by a curve the window of a
+    /// search from there ([`pm_geometry::CurveSupport::window`]), at every angle about it; on a surface everywhere up
+    /// to the ends of its data ([`pm_geometry::Surface::held_at_ends`]).
+    ///
+    /// # Cost
+    /// That of the window or of the ends of the data.
+    fn evaluated_near(&self, side: usize, near: f64) -> Box2 {
+        match self.definition.support_at(side) {
+            BlendSupport::Curve(curve) => {
+                let window = curve.window(near);
+                Box2::new(
+                    Vec2::new(window.lo(), f64::NEG_INFINITY),
+                    Vec2::new(window.hi(), f64::INFINITY),
+                )
+            }
+            BlendSupport::Surface(surface, _) => surface.held_at_ends(Box2::unbounded()),
+        }
+    }
+
+    /// The contact point with the support `side` that the fitted point `p` carries and the point of the fitted circle
+    /// nearest to it ([`BlendDefinition::carried_contact`](pm_geometry::BlendDefinition::carried_contact)); none where
+    /// the support has no point there ([`Self::evaluated_near`] the exact place `near`).
+    ///
+    /// # Cost
+    /// An evaluation of the support and an arc tangent.
+    fn carried_near(&self, p: &SectionPoint, side: usize, near: f64) -> Option<(ContactPoint, Vec3)> {
+        let place = if side == 0 { p.left } else { p.right };
+        let held = self.evaluated_near(side, near);
+        let is_held = !held.is_empty()
+            && Range::new(held.min.x, held.max.x).holds(place.x) == Placement::Within
+            && Range::new(held.min.y, held.max.y).holds(place.y) == Placement::Within;
+        is_held.then(|| self.definition.carried_contact(p, side))
+    }
+
+    /// Per side how far the two images of the contact point that the fitted point `p` carries lie apart, the point of
+    /// the support and the point of the fitted circle nearest to it; none where the support has no point there, `near`
+    /// the parameters of exact places beside it.
+    ///
+    /// # Cost
+    /// Per side an evaluation of the support and an arc tangent.
+    fn images_apart(&self, p: &SectionPoint, near: [f64; 2]) -> [Option<f64>; 2] {
+        [0, 1].map(|side| {
+            self.carried_near(p, side, near[side])
+                .map(|(carried, on_circle)| carried.position.dist(on_circle))
+        })
+    }
+
     /// What a cross section beside the solution `s` leaves its supports by, per length it slides along them: the
     /// opening of the supports there. Asked only on a blend with an end where they become tangent, elsewhere none: a
     /// slide counts in full.
@@ -523,21 +749,42 @@ impl Build<'_> {
         self.opening_at(&s.x)
     }
 
-    /// Per side the largest distance of the contact point that `spline` carries ([`Self::contact_deviation`]) from the
-    /// exact one, over the exact cross sections `known`.
+    /// Per side the errors of the contact points that `spline` carries: the largest distance from the exact ones
+    /// ([`Self::contact_deviation`]) over the exact cross sections `known`; where cross sections are modelled, with the
+    /// `parts` between the knots of the supports, that of their images from each other as well, there and at the
+    /// middles of the parts.
     ///
     /// # Cost
-    /// Per solution an evaluation of the spline, and per side one of the support.
-    fn contact_error(&self, spline: &Pieces<SectionPoint>, known: &BTreeMap<i64, SectionSolution>) -> [f64; 2] {
-        let mut worst = [0.0f64; 2];
+    /// Per solution an evaluation of the spline, and per side one of the support, two with `parts`.
+    fn contact_error(
+        &self,
+        spline: &Pieces<SectionPoint>,
+        known: &BTreeMap<i64, SectionSolution>,
+        parts: Option<&[KnotPart]>,
+    ) -> [ContactError; 2] {
+        let mut worst = [ContactError::on_support(0.0); 2];
+        let raise = |held: &mut f64, distance: f64| {
+            *held = larger_exact(
+                *held,
+                distance,
+                "distances, the largest of which bounds all; a tie changes nothing",
+            );
+        };
         for s in known.values() {
-            let deviation = self.contact_deviation(&spline.eval(s.u), s);
-            for (w, d) in worst.iter_mut().zip(deviation) {
-                *w = larger_exact(
-                    *w,
-                    d,
-                    "distances, the largest of which bounds all; a tie changes nothing",
-                );
+            let p = spline.eval(s.u);
+            for (held, off) in worst.iter_mut().zip(self.contact_deviation(&p, s)) {
+                raise(&mut held.off, off);
+            }
+        }
+        let Some(parts) = parts else {
+            return worst;
+        };
+        let at_sections = known
+            .values()
+            .map(|s| self.images_apart(&spline.eval(s.u), [s.x[0], s.x[2]]));
+        for apart in at_sections.chain(parts.iter().map(|part| part.apart)) {
+            for (held, apart) in worst.iter_mut().zip(apart) {
+                raise(&mut held.apart, apart.unwrap_or(0.0));
             }
         }
         worst
@@ -598,7 +845,7 @@ impl Build<'_> {
                             fitted.spline.spans(self.definition.t0(), self.definition.t1()).len() - 1,
                             fitted.error,
                             largest_exact(
-                                fitted.contact_error,
+                                fitted.contact_error.map(|error| error.off),
                                 0.0,
                                 "two errors, the larger of which a report names"
                             ),

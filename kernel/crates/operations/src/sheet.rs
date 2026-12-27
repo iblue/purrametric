@@ -1,13 +1,14 @@
 //! The sheet of a polygon in the parameter plane of a surface: one face on any surface, bounded by straight lines in
 //! (u, v). Tests and tools build bounded pieces of surfaces with it, e.g. to intersect two faces in isolation, as the
-//! kernel intersects them inside a boolean or a blend, where the loops bound the search.
+//! kernel intersects them inside a boolean or a blend, where the loops bound the search. And the loops around a box of
+//! the parameter plane ([`Outline`]), which on a surface that closes on itself are rings, or none.
 
 use std::cmp::Ordering;
 
-use pm_geometry::{Curve, Line2, PCurve, ParameterAxis, Surface, SurfaceEval};
+use pm_geometry::{Curve, Line2, PCurve, ParameterAxis, Surface, SurfaceEval, covers_period};
 use pm_naming::Name;
 use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, larger_exact, smaller_exact};
-use pm_topology::{BodyId, BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+use pm_topology::{BodyId, BodyKind, Direction, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
 /// The smallest number of corners of a polygon: a triangle.
@@ -45,54 +46,130 @@ pub(crate) fn surface_sheet(
         coincident(&points, &along)?;
         let sheet = world.add_body(BodyKind::Sheet, body);
         let shell = world.add_shell(sheet);
-        let mut specs = Vec::with_capacity(loops.len());
-        for ((corners, points), along) in loops.iter().zip(&points).zip(&along) {
-            let n = corners.len();
-            // A corner after a side along a pole is the vertex of the corner before: the side is one point. The walk
-            // starts at a corner after a side that is none (one is, see `check`).
-            let start = (0..n)
-                .find(|&k| !along[(k + n - 1) % n])
-                .expect("a loop runs along poles in part only, checked");
-            let mut vertices = vec![None; n];
-            for step in 0..n {
-                let (k, before) = ((start + step) % n, (start + step + n - 1) % n);
-                vertices[k] = if step > 0 && along[before] {
-                    vertices[before]
-                } else {
-                    Some(world.add_vertex(points[k], None, None))
-                };
-            }
-            let vertices: Vec<_> = vertices
-                .into_iter()
-                .map(|v| v.expect("every corner has its vertex after the walk"))
-                .collect();
-            // The region lies left of the polygon in (u, v); a face `Inward` runs its loops the other way, so that it
-            // lies left of them seen from its own normal.
-            let order: Vec<usize> = match facing {
-                Facing::Outward => (0..n).collect(),
-                Facing::Inward => (0..n).rev().collect(),
-            };
-            // The side from corner i to the next along the polygon, whichever way the loop runs.
-            let pole_side = |i: usize, j: usize| if (i + 1) % n == j { along[i] } else { along[j] };
-            let lanes = (0..n)
-                .filter(|&k| !pole_side(order[k], order[(k + 1) % n]))
-                .map(|k| {
-                    let (i, j) = (order[k], order[(k + 1) % n]);
-                    let side = Side::between(&surface, corners[i], corners[j]);
-                    let (start, end) = side.direction.ordered(vertices[i], vertices[j]);
-                    let edge = world.add_edge(side.curve, side.t0, side.t1, Some(start), Some(end), None, None);
-                    LaneSpec {
-                        edge,
-                        direction: side.direction,
-                        pcurve: side.pcurve,
-                    }
-                })
-                .collect();
-            specs.push(LoopSpec { lanes });
-        }
+        let specs = loops
+            .iter()
+            .zip(points.iter().zip(&along))
+            .map(|(corners, (points, along))| polygon(world, &surface, corners, points, along, facing))
+            .collect();
         world.add_face(shell, surface, facing, face, None, specs);
         Ok(sheet)
     })
+}
+
+/// The loop of a face `facing` on `surface` inside the polygon of the corners `corners`, with its new edges and
+/// vertices. `points` are the corners in space; `along` tells per side whether it runs along a pole ([`check`]).
+fn polygon(
+    world: &mut World,
+    surface: &Surface,
+    corners: &[Vec2],
+    points: &[Vec3],
+    along: &[bool],
+    facing: Facing,
+) -> LoopSpec {
+    let n = corners.len();
+    // A corner after a side along a pole is the vertex of the corner before: the side is one point. The walk starts at
+    // a corner after a side that is none (one is, see `check`).
+    let start = (0..n)
+        .find(|&k| !along[(k + n - 1) % n])
+        .expect("a loop runs along poles in part only, checked");
+    let mut vertices = vec![None; n];
+    for step in 0..n {
+        let (k, before) = ((start + step) % n, (start + step + n - 1) % n);
+        vertices[k] = if step > 0 && along[before] {
+            vertices[before]
+        } else {
+            Some(world.add_vertex(points[k], None, None))
+        };
+    }
+    let vertices: Vec<_> = vertices
+        .into_iter()
+        .map(|v| v.expect("every corner has its vertex after the walk"))
+        .collect();
+    // The region lies left of the polygon in (u, v); a face `Inward` runs its loops the other way, so that it lies left
+    // of them seen from its own normal.
+    let order: Vec<usize> = match facing {
+        Facing::Outward => (0..n).collect(),
+        Facing::Inward => (0..n).rev().collect(),
+    };
+    // The side from corner i to the next along the polygon, whichever way the loop runs.
+    let pole_side = |i: usize, j: usize| if (i + 1) % n == j { along[i] } else { along[j] };
+    let lanes = (0..n)
+        .filter(|&k| !pole_side(order[k], order[(k + 1) % n]))
+        .map(|k| {
+            let (i, j) = (order[k], order[(k + 1) % n]);
+            Side::between(surface, corners[i], corners[j]).lane(world, Some([vertices[i], vertices[j]]))
+        })
+        .collect();
+    LoopSpec { lanes }
+}
+
+/// The loops of a face that covers a box of the parameter plane of its surface.
+#[derive(Clone, Debug)]
+pub(crate) enum Outline {
+    /// The box covers a period of the surface in no direction: the loop around it.
+    Around(LoopSpec),
+    /// It covers a period along the axis: the ring that bounds the face from below across it, and the one that bounds
+    /// it from above, none where the surface closes there at a pole.
+    Rings(ParameterAxis, [Option<LoopSpec>; 2]),
+    /// It covers a period in both directions, where nothing bounds a face.
+    Closed,
+}
+
+impl Outline {
+    /// The outline of the box `region` for a face `facing` on `surface`, with its new edges and vertices. A side of the
+    /// box along a pole of the surface is a point, and none of its edges.
+    ///
+    /// # Preconditions
+    /// `region` is finite, has a width in both directions and lies in the domain of the surface.
+    ///
+    /// # Errors
+    /// [`SheetError::CornersCoincide`] where two of its corners do in space, but not at a pole: it is narrower than the
+    /// linear resolution, or that much short of a period. Nothing is added then.
+    ///
+    /// # Cost
+    /// The four corners and the test for a pole at each; up to four edges.
+    pub(crate) fn of(
+        world: &mut World,
+        surface: &Surface,
+        region: Box2,
+        facing: Facing,
+    ) -> Result<Outline, SheetError> {
+        let (min, max) = (region.min, region.max);
+        let (period_u, period_v) = surface.periods();
+        let covers = |axis: ParameterAxis, period: Option<f64>| {
+            period.filter(|&period| covers_period(min.component(axis.index()), max.component(axis.index()), period))
+        };
+        let (axis, period) = match (covers(ParameterAxis::U, period_u), covers(ParameterAxis::V, period_v)) {
+            (Some(_), Some(_)) => return Ok(Outline::Closed),
+            (Some(period), None) => (ParameterAxis::U, period),
+            (None, Some(period)) => (ParameterAxis::V, period),
+            (None, None) => {
+                let corners = [min, Vec2::new(max.x, min.y), max, Vec2::new(min.x, max.y)].to_vec();
+                let points: Vec<Vec3> = corners.iter().map(|c| surface.eval(c.x, c.y)).collect();
+                let along = check(surface, std::slice::from_ref(&corners));
+                coincident(std::slice::from_ref(&points), &along)?;
+                return Ok(Outline::Around(polygon(
+                    world, surface, &corners, &points, &along[0], facing,
+                )));
+            }
+        };
+        let (along, across) = (axis.index(), axis.other().index());
+        let rings = [(min, true), (max, false)].map(|(end, below)| {
+            let from = min.with_component(across, end.component(across));
+            if surface.pole_axis(from, LINEAR_RESOLUTION) == Some(axis) {
+                return None;
+            }
+            let to = from.with_component(along, from.component(along) + period);
+            // With the box on its left the ring below it runs along u, and against v; an inward face runs it the other
+            // way.
+            let forward = (below == (axis == ParameterAxis::U)) == (facing == Facing::Outward);
+            let (a, b) = if forward { (from, to) } else { (to, from) };
+            Some(LoopSpec {
+                lanes: vec![Side::between(surface, a, b).lane(world, None)],
+            })
+        });
+        Ok(Outline::Rings(axis, rings))
+    }
 }
 
 /// The preconditions that can be checked at the corners: every loop has at least [`MIN_CORNERS`] corners, each in
@@ -258,6 +335,23 @@ impl Side {
             t1: length,
             direction: Direction::Along,
             pcurve,
+        }
+    }
+
+    /// The lane along the side, on a new edge between `ends`, the vertices where the lane starts and ends; a ring edge
+    /// without them, for a side that closes on itself.
+    pub(crate) fn lane(self, world: &mut World, ends: Option<[VertexId; 2]>) -> LaneSpec {
+        let (start, end) = match ends {
+            Some([a, b]) => {
+                let (start, end) = self.direction.ordered(a, b);
+                (Some(start), Some(end))
+            }
+            None => (None, None),
+        };
+        LaneSpec {
+            edge: world.add_edge(self.curve, self.t0, self.t1, start, end, None, None),
+            direction: self.direction,
+            pcurve: self.pcurve,
         }
     }
 }
@@ -525,6 +619,96 @@ mod tests {
         let expected = 0.5 * 2.0 * pm_numerics::sin(half_angle) * 4.0;
         assert!((b.area(1e-9).expect("converges") - expected).abs() < 1e-8);
         on_surface(&world, face);
+    }
+
+    /// The sheet over the box from `min` to `max` of `surface`, inside its [`Outline`], checked like [`sheet`], with
+    /// the number of its loops and its area.
+    fn covering(surface: Surface, min: (f64, f64), max: (f64, f64), facing: Facing) -> (usize, f64) {
+        let mut world = World::new();
+        let region = Box2::new(Vec2::new(min.0, min.1), Vec2::new(max.0, max.1));
+        let loops = match Outline::of(&mut world, &surface, region, facing).expect("an outline") {
+            Outline::Around(around) => vec![around],
+            Outline::Rings(_, rings) => rings.into_iter().flatten().collect(),
+            Outline::Closed => Vec::new(),
+        };
+        let body = world.add_body(BodyKind::Sheet, name(2));
+        let shell = world.add_shell(body);
+        let face = world.add_face(shell, surface, facing, name(1), None, loops);
+        let errors = world.deep_check(Some(body));
+        assert!(
+            errors
+                .iter()
+                .all(|e| matches!(e, DeepCheckError::Topology(CheckError::Unnamed { .. }))),
+            "valid: {errors:?}"
+        );
+        on_surface(&world, face);
+        let area = world.body(body).area(1e-9).expect("converges");
+        (world.face(face).loops().count(), area)
+    }
+
+    #[test]
+    fn the_outline_of_a_box_is_a_loop_around_it() {
+        let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z)));
+        for facing in [Facing::Outward, Facing::Inward] {
+            let (loops, area) = covering(plane.clone(), (-1.0, 2.0), (3.0, 5.0), facing);
+            assert_eq!(loops, 1);
+            assert!((area - 12.0).abs() < 1e-9, "{area}");
+        }
+        // Half of a cylinder covers no period.
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        let (loops, area) = covering(cylinder, (-1.0, 0.0), (1.0, 5.0), Facing::Outward);
+        assert_eq!(loops, 1);
+        assert!((area - 20.0).abs() < 1e-8, "{area}");
+    }
+
+    #[test]
+    fn the_outline_of_a_box_over_a_period_is_two_rings_and_none_at_a_pole() {
+        let r = 2.0;
+        for facing in [Facing::Outward, Facing::Inward] {
+            // Around a cylinder the rings at both ends of the box; the whole turn begins anywhere.
+            let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), r));
+            let (loops, area) = covering(cylinder, (1.0, 0.0), (1.0 + TAU, 5.0), facing);
+            assert_eq!(loops, 2);
+            assert!((area - TAU * r * 5.0).abs() < 1e-7, "{area}");
+            // A half of a sphere closes at its pole; all of it has no edge.
+            let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), r));
+            let (loops, area) = covering(sphere.clone(), (0.0, 0.0), (TAU, FRAC_PI_2), facing);
+            assert_eq!(loops, 1);
+            assert!((area - TAU * r * r).abs() < 1e-7, "{area}");
+            let (loops, area) = covering(sphere, (0.0, -FRAC_PI_2), (TAU, FRAC_PI_2), facing);
+            assert_eq!(loops, 0);
+            assert!((area - 2.0 * TAU * r * r).abs() < 1e-7, "{area}");
+        }
+    }
+
+    #[test]
+    fn the_outline_of_a_box_on_a_torus_goes_by_the_periods_it_covers() {
+        // A torus of the radii 5 and 1: a piece of its tube between two circles around the tube, a band around its
+        // axis, and all of it.
+        let torus = Surface::Torus(pm_geometry::Torus::new(frame(Vec3::ZERO, Vec3::Z), 5.0, 1.0));
+        let whole = TAU * TAU * 5.0;
+        for facing in [Facing::Outward, Facing::Inward] {
+            let (loops, area) = covering(torus.clone(), (0.0, 0.0), (1.0, TAU), facing);
+            assert_eq!(loops, 2);
+            assert!((area - whole / TAU).abs() < 1e-7, "{area}");
+            // The half of the tube away from the axis: 2π · (5π + 2).
+            let (loops, area) = covering(torus.clone(), (0.0, -FRAC_PI_2), (TAU, FRAC_PI_2), facing);
+            assert_eq!(loops, 2);
+            assert!((area - (whole / 2.0 + 2.0 * TAU)).abs() < 1e-7, "{area}");
+            let (loops, area) = covering(torus.clone(), (0.0, 0.0), (TAU, TAU), facing);
+            assert_eq!(loops, 0);
+            assert!((area - whole).abs() < 1e-7, "{area}");
+        }
+    }
+
+    #[test]
+    fn a_box_almost_a_period_wide_has_no_outline() {
+        let mut world = World::new();
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        let region = Box2::new(Vec2::ZERO, Vec2::new(TAU - 1e-6, 1.0));
+        let found = Outline::of(&mut world, &cylinder, region, Facing::Outward);
+        assert!(matches!(found, Err(SheetError::CornersCoincide { .. })), "{found:?}");
+        assert_eq!(world.edges().live(), 0, "nothing is added");
     }
 
     #[test]

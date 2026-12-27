@@ -464,13 +464,19 @@ impl SquareSides<'_> {
     }
 
     /// The image of the straight line of the square across the direction `d` from the place `ends[0]` on its first side
-    /// along `d` to `ends[1]` on the second, over [0, 1].
+    /// along `d` to `ends[1]` on the second, over [0, 1]. It starts and ends on the sides themselves, from which the
+    /// map parts where they leave a gap at a corner ([`SidesMap::side_point`]): by as much as at its ends the image is
+    /// moved, evenly between them.
     fn line(&self, d: usize, ends: [f64; 2]) -> Result<PCurve, SolveError> {
-        let at = |across: f64| {
+        let mapped = |across: f64| {
             let along = ends[0] + (ends[1] - ends[0]) * across;
             let [s, t] = if d == 0 { [along, across] } else { [across, along] };
             self.map.point(s, t)
         };
+        let sides = sides_along(d);
+        let on_side = |k: usize| self.map.side_point(sides[k], turned(sides[k], ends[k]));
+        let gaps = [on_side(0) - mapped(0.0), on_side(1) - mapped(1.0)];
+        let at = |across: f64| mapped(across) + gaps[0] * (1.0 - across) + gaps[1] * across;
         // The sides that run beside the cut meet their Vertices at these places: the image has a joint there.
         let beside = sides_along(1 - d);
         let mut breaks: Vec<f64> = beside

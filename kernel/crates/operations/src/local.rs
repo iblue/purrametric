@@ -1,9 +1,10 @@
 //! The local operation on a solid ([`crate::OperationsWorld::local_operation`]): the faces chosen get an image other
 //! than the identity (moved along their normals, drafted), every other face keeps its place, and the result is the
-//! regularized raw image of the boundary ([`crate::OperationsWorld::offset_solid`]), with one rule for the rounds and
-//! chamfers of the solid: a blend is no face with a shape of its own but the blend of the sharp edge between its two
-//! supports, as the solid records it ([`BlendKind`]). The operation acts on the solid without the blends that touch
-//! what it changes and builds them again on the result:
+//! regularized raw image of the solid, each piece of it moved by its own faces alone
+//! ([`crate::solid_offset::image_of_solid`]), with one rule for the rounds and chamfers of the solid: a blend is no
+//! face with a shape of its own but the blend of the sharp edge between its two supports, as the solid records it
+//! ([`BlendKind`]). The operation acts on the solid without the blends that touch what it changes and builds them again
+//! on the result:
 //!
 //! 1. **The blends taken out** ([`taken_out`]) are the smallest set T of blend faces with: every blend one of whose
 //!    supports is chosen, as its face records them ([`pm_topology::BlendSide`]); every blend that is chosen itself
@@ -105,7 +106,7 @@ use crate::blend::{
 };
 use crate::patch::Patched;
 use crate::skin::{FaceImage, SkinCell, SkinError, SkinFace};
-use crate::solid_offset::{self, Reading, SolidOffsetError};
+use crate::solid_offset::{self, SolidOffsetError};
 
 /// Why a local operation on a solid has no result.
 #[derive(Clone, Debug, PartialEq)]
@@ -773,8 +774,7 @@ fn blends_over(
         if work.edges().try_get(edge).is_none() {
             return [None, None];
         }
-        let edge = work.edge(edge);
-        [edge.start(), edge.end()].map(|end| end.map(|vertex| vertex.id()))
+        work.edge(edge).ends()
     };
     // The blends whose sharp edges end at one of `at`.
     let ending_at = |at: &[VertexId]| -> Vec<FaceId> {
@@ -885,7 +885,6 @@ fn without_blends(
             place.body,
             |f| image_of(place.given_face(f)),
             |cell| name(place.given_cell(cell)),
-            Reading::Pieces,
         )
         .map(Some)
     };
@@ -2267,7 +2266,7 @@ pub(crate) mod tests {
                 FaceImage::identity()
             }
         };
-        let cut = solid_offset::image_of_solid(&mut world, body, image_of, keep, Reading::Pieces)
+        let cut = solid_offset::image_of_solid(&mut world, body, image_of, keep)
             .expect("the solid with the round has an image");
         let beside_the_round: Vec<Name> = world
             .body(cut[0])
@@ -2516,7 +2515,7 @@ pub(crate) mod tests {
                 FaceImage::identity()
             }
         };
-        let cut = solid_offset::image_of_solid(&mut world, body, image_of, keep, Reading::Pieces)
+        let cut = solid_offset::image_of_solid(&mut world, body, image_of, keep)
             .expect("the solid with the round has an image");
         // One solid where the general case has two. Beside the round are the faces that were beside it, and it is
         // no blend of an edge.
