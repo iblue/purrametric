@@ -22,10 +22,10 @@ use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
 use crate::curve::beyond_resolution;
-use crate::derivation::{DerivationKind, Derived};
+use crate::derivation::{DerivationKind, Derived, OffsetSides};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
-use crate::id::{ConstraintId, DerivationId, EntityId, PatternId, SketchPointId};
+use crate::id::{ConstraintId, DerivationId, EntityId, PatternId, SketchObject, SketchPointId};
 use crate::pattern::{PatternExpressions, PatternSpec};
 use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
@@ -370,6 +370,29 @@ pub enum SketchEdit {
         /// What it yields, with the invariants of [`Derived`].
         derived: Derived,
     },
+    /// An offset of entities of the sketch itself, which goes with them ([`crate::OffsetSource`]). Creates the offset,
+    /// its entities and its points.
+    ///
+    /// Refused with [`SketchError::WrongEntityKind`] for a source that is no curve, with
+    /// [`SketchError::NotOffsettable`] for one that has no parallel at the distance.
+    OffsetEntities {
+        /// The entities, at least one; one given twice counts once, and a copy on another turn of a Surface Sketch
+        /// stands for its original.
+        sources: Vec<SketchRef>,
+        /// How far, finite and not zero: positive outward of a closed chain and to the left of an open one, in the
+        /// direction of its first entity.
+        distance: f64,
+        /// Whether the entities of the offset are construction geometry.
+        construction: bool,
+    },
+    /// Change the distance of an offset of entities of the sketch. Refused with [`SketchError::NotOffsettable`] for a
+    /// source that has no parallel there, with [`SketchError::WrongEntityKind`] for another derivation.
+    SetOffsetDistance {
+        /// The offset.
+        offset: SketchRef,
+        /// The new distance, as in [`SketchEdit::OffsetEntities`].
+        distance: f64,
+    },
     /// Delete a derivation with its entities and the constraints on them; a point of it the user still uses becomes
     /// a point of the user.
     RemoveDerivation {
@@ -380,7 +403,8 @@ pub enum SketchEdit {
     /// [`crate::linked`]). Fills a gap: the user breaks the link of what the sketch took from outside. The constraints
     /// on it stay; an object it shares with derivations that go on following stays theirs, and it gets one of its own
     /// there. One that is held already is refused with [`SketchError::Held`], the boundary of a Surface Sketch with
-    /// [`SketchError::Origin`].
+    /// [`SketchError::Origin`]. An offset of entities of the sketch, which nothing outside holds, is taken over as a
+    /// whole: its curves are the user's then, freeform ones as splines.
     HoldDerivation {
         /// The derivation.
         derivation: SketchRef,
@@ -398,6 +422,14 @@ pub enum SketchEdit {
         /// What it yields then, with the invariants of [`Derived`].
         derived: Derived,
     },
+}
+
+/// The kind of an offset of entities of the sketch by `distance`; no area beside its sources says where it goes.
+///
+/// # Preconditions
+/// `distance` is finite and not zero.
+fn offset_by(distance: f64) -> DerivationKind {
+    DerivationKind::offset(distance, OffsetSides::LeftOfOrder).expect("an offset has a finite distance not zero")
 }
 
 impl Sketch {
@@ -430,8 +462,51 @@ impl Sketch {
     /// The edits (each O(1) to O(entities + constraints)), one solve and one QR decomposition of the Jacobian,
     /// O(m · n²).
     pub fn edit(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
-        self.edited(edits)
-            .map_err(|refusal| refusal.map_names(|name| self.uncut(name)))
+        let mut work = self.clone();
+        self.edited(&mut work, edits).map_err(|refusal| {
+            let refusal = match refusal {
+                SketchError::NotOffsettable(source) => SketchError::NotOffsettable(self.known_source(source, &work)),
+                other => other,
+            };
+            refusal.map_names(|name| self.uncut(self.known(name, &work)))
+        })
+    }
+
+    /// The source `name` of an offset of entities of `work`, a working copy of this sketch, or where only that has it,
+    /// as the arc of a new fillet, the first source of the offset that this sketch has. The name itself for any other
+    /// object.
+    ///
+    /// # Cost
+    /// O(sources of the offsets).
+    fn known_source(&self, name: Name, work: &Sketch) -> Name {
+        let is_known = |name: &Name| self.object(&self.uncut(self.known(name.clone(), work))).is_ok();
+        if is_known(&name) {
+            return name;
+        }
+        let Ok(SketchObject::Entity(source)) = work.object(&name) else {
+            return name;
+        };
+        let offsets = work.own_offsets().into_iter().map(|id| &work.derivation(id).own);
+        let mut beside = offsets.filter(|own| own.iter().any(|s| s.entity == source)).flatten();
+        beside
+            .find_map(|s| Some(&work.try_entity(s.entity)?.name).filter(|name| is_known(name)))
+            .map_or(name, Name::clone)
+    }
+
+    /// The name this sketch has the object under that `work`, a working copy of it, calls `name`: an edit gives what it
+    /// takes over from a pattern or an offset another one. The name itself for an object only the working copy has.
+    ///
+    /// # Cost
+    /// Two lookups in the index.
+    fn known(&self, name: Name, work: &Sketch) -> Name {
+        let had = work
+            .object(&name)
+            .ok()
+            .and_then(|object| self.known_as(object).cloned());
+        match self.object(&name) {
+            Ok(_) => name,
+            Err(_) => had.unwrap_or(name),
+        }
     }
 
     /// The object of this sketch that a piece named `piece` was cut off, through pieces of pieces; the name itself for
@@ -450,14 +525,14 @@ impl Sketch {
         whole.clone()
     }
 
-    /// [`Sketch::edit`], an error naming the objects of the working copy.
-    fn edited(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
-        let (work, created) = self.applied(edits)?;
-        let solved = solve(&work, self.into(), &[], Diagnosis::Conflicts).map_err(|refusal| {
-            self.undirected(&work)
-                .unwrap_or_else(|| self.told(refusal, &work, edits, &created))
+    /// [`Sketch::edit`] by way of the working copy `work`, a clone of this sketch, whose objects an error names.
+    fn edited(&self, work: &mut Sketch, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
+        let created = self.apply_to(work, edits)?;
+        let solved = solve(work, self.into(), &[], Diagnosis::Conflicts).map_err(|refusal| {
+            self.undirected(work)
+                .unwrap_or_else(|| self.told(refusal, work, edits, &created))
         })?;
-        if let Some(refusal) = self.collapsing(&work, &solved, edits, &created) {
+        if let Some(refusal) = self.collapsing(work, &solved, edits, &created) {
             return Err(refusal);
         }
         if let Some(refusal) = self.undirected(&solved.sketch) {
@@ -472,7 +547,8 @@ impl Sketch {
         Ok((solved.analyzed(), created))
     }
 
-    /// The working copy with `edits` in it, not solved, and per edit the names of what it created.
+    /// Makes `edits` in the working copy `work`, a clone of this sketch, without solving it. Returns per edit the names
+    /// of what it created.
     ///
     /// # Errors
     /// The first error of an edit (see the single methods).
@@ -480,8 +556,7 @@ impl Sketch {
     /// # Cost
     /// The edits, each O(1) to O(entities + constraints), and after one that takes a pattern away that of
     /// [`Sketch::settle_patterns`].
-    fn applied(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
-        let mut work = self.clone();
+    fn apply_to(&self, work: &mut Sketch, edits: &[SketchEdit]) -> Result<Vec<Vec<Name>>, SketchError> {
         let mut created: Vec<Vec<Name>> = Vec::with_capacity(edits.len());
         for edit in edits {
             let patterns: Vec<PatternId> = work.patterns().map(|(id, _)| id).collect();
@@ -495,13 +570,13 @@ impl Sketch {
         work.release_relations();
         let moved = work.moved_since(self);
         work.lay_out_steps(self);
-        if work.settle_patterns()? {
+        if work.settle_followers()? {
             // A relation on an instance that went, or that stands on other points now, may have lost its contact.
             work.release_relations();
         }
         work.settle_copies()?;
         work.lay_out_followers(&moved, self);
-        Ok((work, created))
+        Ok(created)
     }
 
     /// The sketch solved with other values of its dimensions, for a regeneration, e.g. of an instance of a pattern that
@@ -549,12 +624,67 @@ impl Sketch {
                 value: *value,
             })
             .collect();
-        let (work, _) = self.applied(&edits)?;
+        let mut work = self.clone();
+        self.apply_to(&mut work, &edits)?;
         let solved = solve(&work, self.into(), &[], Diagnosis::Conflicts)?;
         match work.lost_direction(self, &solved) {
             Some(error) => Err(error),
             None => Ok(solved.analyzed()),
         }
+    }
+
+    /// Offsets entities of the sketch by `distance`: curves beside them that go with them and whose distance can be
+    /// changed ([`SketchEdit::OffsetEntities`]).
+    ///
+    /// # Parameters
+    /// - `sources`: the entities, each once.
+    /// - `distance`: how far, positive outward of a closed chain and to the left of an open one.
+    ///
+    /// # Returns
+    /// The sketch and the names of the offset, its entities and its points.
+    ///
+    /// # Preconditions
+    /// There is a source; `distance` is finite and not zero.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] for a name that is no curve of the sketch;
+    /// [`SketchError::NotOffsettable`] for one that has no parallel at the distance; [`SketchError::PlanarOnly`] in a
+    /// spatial sketch; those of the solve ([`Sketch::edit`]).
+    ///
+    /// # Cost
+    /// That of [`Sketch::edit`] and a fit per freeform curve.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{EntityGeometry, LineEntity, Sketch, SketchObject};
+    /// # use pm_geometry::Frame;
+    /// # use pm_naming::{Name, Token};
+    ///
+    /// # let sketch = Sketch::new(Name::numbered(None, Token::Sketch, 1), Frame::WORLD);
+    /// let (sketch, start) = sketch.add_point(Vec3::ZERO)?;
+    /// let (sketch, end) = sketch.add_point(Vec3::new(10.0, 0.0, 0.0))?;
+    /// let line = EntityGeometry::Line(LineEntity { start, end: end.clone() });
+    /// let (sketch, line) = sketch.add_entity(line, false)?;
+    /// let (sketch, names) = sketch.offset_entities(&[line], 2.0)?;
+    ///
+    /// // The offset goes with the line.
+    /// let sketch = sketch.drag(&end, Vec3::new(0.0, 10.0, 0.0))?;
+    /// let at = |name| match sketch.object(name) {
+    ///     Ok(SketchObject::Point(p)) => sketch.point(p).position,
+    ///     _ => unreachable!(),
+    /// };
+    /// assert!(at(&names[2]).dist(Vec3::new(-2.0, 0.0, 0.0)) < 1e-6);
+    /// assert!(at(&names[3]).dist(Vec3::new(-2.0, 10.0, 0.0)) < 1e-6);
+    /// # Ok::<(), pm_sketch::SketchError>(())
+    /// ```
+    pub fn offset_entities(&self, sources: &[Name], distance: f64) -> Result<(Sketch, Vec<Name>), SketchError> {
+        let (sketch, mut created) = self.edit(&[SketchEdit::OffsetEntities {
+            sources: sources.iter().cloned().map(SketchRef::Name).collect(),
+            distance,
+            construction: false,
+        }])?;
+        Ok((sketch, created.remove(0)))
     }
 
     /// Adds a point and returns its name, e.g. Sketch 1 / Point 7. Its z is discarded.
@@ -1125,12 +1255,6 @@ impl Sketch {
             }
             SketchEdit::Chamfer { corner, first, size } => {
                 let (corner, first) = (point(self, corner)?, entity(self, first)?);
-                // The corner makes a side of an instance one of the user; the first one has to be known by it.
-                let first = if self.entity(first).geometry.ends_at(&corner) {
-                    self.own_entity(first)?
-                } else {
-                    first
-                };
                 self.chamfer_corner(corner, first, *size)
             }
             SketchEdit::Mirror { entities, line } => {
@@ -1291,6 +1415,23 @@ impl Sketch {
                 }
                 self.add_derivation(*kind, sources.clone(), *construction, derived)
             }
+            SketchEdit::OffsetEntities {
+                sources,
+                distance,
+                construction,
+            } => {
+                self.refuse_spatial(None)?;
+                let sources = self.resolve_sources(sources, created)?;
+                self.add_own_offset(offset_by(*distance), &sources, *construction)
+            }
+            SketchEdit::SetOffsetDistance { offset, distance } => {
+                let id = self.derivation_id(&self.reference(offset, created)?)?;
+                if self.derivation(id).own_distance().is_none() {
+                    return Err(SketchError::WrongEntityKind(self.derivation(id).name.clone()));
+                }
+                self.set_own_offset(id, offset_by(*distance))?;
+                Ok(Vec::new())
+            }
             SketchEdit::RemoveDerivation { derivation } => {
                 let id = self.derivation_id(&self.reference(derivation, created)?)?;
                 if self.boundary() == Some(id) {
@@ -1301,7 +1442,10 @@ impl Sketch {
             }
             SketchEdit::HoldDerivation { derivation } => {
                 let id = self.followed_derivation(derivation, created)?;
-                self.hold_derivation(id);
+                match self.derivation(id).own_distance() {
+                    Some(_) => self.own_whole_offset(id)?,
+                    None => self.hold_derivation(id),
+                }
                 Ok(Vec::new())
             }
             SketchEdit::SetDerivationKind {
@@ -1892,10 +2036,15 @@ impl Sketch {
     /// [`SketchError::OutOfRange`] for a value outside the range of its dimension (see [`Constraint::check_value`]),
     /// [`SketchError::WrongEntityKind`] with the name of an entity of the wrong kind, [`SketchError::OnlyTangent`] with
     /// a spline through points in a G2 or G3, [`SketchError::Degenerate`] with a fixed curve that a `Midpoint` names
-    /// and whose length does not converge, so that it has no middle.
+    /// and whose length does not converge, so that it has no middle; those of [`Sketch::refuse_linked_parallel`] for
+    /// every constraint but a point on a curve.
     pub(crate) fn check_constraint(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
         use GeometricConstraint as G;
         constraint.check_value()?;
+        if !matches!(constraint, Constraint::Geometric(G::PointOnCurve { .. })) {
+            let entities = constraint.entities();
+            entities.into_iter().try_for_each(|e| self.refuse_linked_parallel(e))?;
+        }
         use ValueConstraint as V;
         let wrong = |e: EntityId| Err(SketchError::WrongEntityKind(self.entity(e).name.clone()));
         let kind = |e: EntityId| &self.entity(e).geometry;

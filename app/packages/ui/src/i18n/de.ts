@@ -491,9 +491,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Punkte, an denen die gewählten Kanten, die Kanten der gewählten Flächen und die gewählten Kurven früherer ' +
     'Skizzen die Ebene der Skizze durchstoßen, in die Skizze übernehmen.',
   'tip.offsetEntities':
-    'Die gewählten Flächen und Kanten des Modells um einen Abstand seitlich versetzt in die Skizze übernehmen: nach ' +
-    'außen bei einer geschlossenen Kette, nach links bei einer offenen; ein negativer Abstand versetzt zur anderen ' +
-    'Seite. Eine Kurve davon folgt dem Modell, bis sie getrimmt, verlängert oder umgeformt wird.',
+    'Die gewählten Kurven der Skizze sowie Flächen und Kanten des Modells um einen Abstand seitlich versetzt ' +
+    'zeichnen: nach außen bei einer geschlossenen Kette, nach links bei einer offenen, oder umgekehrt zur anderen ' +
+    'Seite. Eine Kurve davon folgt ihrer Quelle, bis sie getrimmt, verlängert oder umgeformt wird.',
   'tip.silhouetteEntities':
     'Den Umriss der gewählten gekrümmten Flächen, entlang der Normalen der Skizze gesehen, in die Skizze übernehmen, ' +
     'z. B. die Seiten einer Welle zum Bemaßen.',
@@ -2936,6 +2936,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.SkipSeed': 'Was ein Muster wiederholt, lässt sich nicht überspringen, nur seine Instanzen.',
   'error.Sketch.PatternOfItself':
     '{o0} gehört zum Muster selbst oder hängt von ihm ab; das Muster kann ihm nicht folgen. Etwas anderes wählen.',
+  'error.Sketch.OffsetOfItself':
+    '{o0} würde aus sich selbst folgen: Das, wovon es versetzt ist, hängt von ihm ab. Etwas anderes wählen.',
+  'error.Sketch.FollowsSource':
+    '{o0} folgt der Kurve, von der es versetzt ist, und lässt sich dafür nicht verwenden. Zuerst die Verknüpfung des ' +
+    'Versatzes lösen.',
   'error.Sketch.FollowsSeed': '{o0} ist eine Instanz eines Musters und folgt ihrem Original. Das Original ändern.',
   'error.Sketch.StepOfPattern': '{o0} legt die Teilung eines Musters fest und lässt sich nicht abschneiden.',
   'error.Sketch.NotOnFaces': '{o0} liegt nicht auf den Flächen der Skizze. Nur übernehmen, was auf ihnen liegt.',

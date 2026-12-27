@@ -15,6 +15,7 @@ import {
   isElliptical,
   isFixed,
   isLeg,
+  isLinkedParallel,
   isPlane,
   isRound,
   type OpConstraint,
@@ -124,6 +125,8 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
       lines.push(name);
     } else if ((geometry && isRound(geometry)) || kind === 'round') {
       rounds.push(name);
+    } else if (isLinkedParallel(name, lookup)) {
+      pointOnly.push(name);
     } else if (geometry?.type === 'fixedCurve' || kind === 'fixedCurve') {
       fixedCurves.push(name);
     } else if ((geometry && (isElliptical(geometry) || geometry.type === 'conic')) || kind === 'ellipse') {
@@ -170,13 +173,17 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  *
  * A kind that relates more than two objects relates each to the same one, the pivot (see `pivotPairs`), so that `n`
  * objects take `n − 1` constraints: the fewest that make them all alike, and none of them redundant. A constraint the
- * sketch has already is left out, so that a kind that would add nothing new is not offered.
+ * sketch has already is left out, so that a kind that would add nothing new is not offered. The freeform parallel in an
+ * offset of curves of the sketch takes points on it alone (see `isLinkedParallel`).
  *
  * # Cost
  * O(selection · (constraints + derivations + entities + points)).
  */
 export function constraintOps(kind: ConstraintKind, selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
   if (selection.every((name) => isFixed(name, lookup))) {
+    return [];
+  }
+  if (kind !== 'pointOnCurve' && selection.some((name) => isLinkedParallel(name, lookup))) {
     return [];
   }
   if (kind === 'coincident') {
@@ -458,8 +465,8 @@ function conditions(
   lookup: SketchLookup,
 ): readonly OpConstraint[] {
   const { points, lines, rounds, curves, pointOnly, fixedCurves, planes, other, fixed } = parts(selection, lookup);
-  // An ellipse takes a point and nothing else, a fixed curve also a point in its middle, a plane points and lines on
-  // it.
+  // An ellipse and the linked parallel of a freeform curve take a point and nothing else, a fixed curve also a point in
+  // its middle, a plane points and lines on it.
   if (
     other ||
     selection.length === 0 ||

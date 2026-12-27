@@ -153,7 +153,7 @@ A normal per lane of the faces taken, and per curve of an open chain a projectio
 
 #### Goal
 
-The curves of an offset can be trimmed, extended, split, rounded and reshaped like curves of the user, without breaking the link of the whole offset first, and what was not changed goes on following the model.
+The curves of an offset can be trimmed, extended, split, rounded and reshaped like curves of the user, without breaking the link of the whole offset first, and what was not changed goes on following the model. The same holds for an offset of curves of the sketch itself, which follows these ([sketch-offset.md](sketch-offset.md)).
 
 #### Principle
 
@@ -164,7 +164,7 @@ The curves of an offset can be trimmed, extended, split, rounded and reshaped li
 | Trim, Split, Extend, Sketch Fillet and Sketch Chamfer at a corner | the curve, at a corner both, is the user's and is cut or extended as theirs |
 | Insert spline point, Raise degree on the parallel of a freeform curve | it is a spline by control points of the user, then the edit |
 | Convert spline on it | it is a spline by control points of the user, and no more than that |
-| dragging it | nothing moves, as before: it follows |
+| dragging it | nothing moves, as before: it follows. An offset of curves of the sketch itself takes these along ([sketch-offset.md](sketch-offset.md)) |
 | a relation, a dimension, a pattern of it | it follows on; these do not change its extent |
 | the distance of the offset, or the model, changes | the curves that follow move; those of the user stay, and none comes back in their place |
 | deleting it | deletes the offset, as before; a curve that is the user's is deleted alone |

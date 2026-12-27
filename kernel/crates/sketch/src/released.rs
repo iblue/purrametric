@@ -111,12 +111,7 @@ impl Sketch {
         };
         self.derivations_arena_mut().get_mut(offset).released.push(released);
         self.free_taken_entity(id);
-        for point in self.derived_points(offset) {
-            let mut on = self.entities_on_point(point).into_iter();
-            if !on.any(|e| self.entity(e).derivations.contains(&offset)) {
-                self.leave_point(point, offset);
-            }
-        }
+        self.leave_bare_points(offset);
         if self.derived_entities(offset).is_empty() {
             self.remove_derivation(offset);
         }
@@ -339,6 +334,19 @@ impl Sketch {
     /// The entity is of a kind a derivation yields.
     fn place_of(&self, id: EntityId) -> Place {
         crate::taken::place(&self.entity(id).geometry, |&p| self.point(p).position)
+    }
+
+    /// Lets go of the points of the derivation `id` that no entity of it is on any more ([`Sketch::leave_point`]).
+    ///
+    /// # Cost
+    /// O(points · entities), and that of [`Sketch::leave_point`] per such point.
+    pub(crate) fn leave_bare_points(&mut self, id: DerivationId) {
+        for point in self.derived_points(id) {
+            let mut on = self.entities_on_point(point).into_iter();
+            if !on.any(|e| self.entity(e).derivations.contains(&id)) {
+                self.leave_point(point, id);
+            }
+        }
     }
 
     /// Makes a point of the derivation `id` that nothing of it is on any more one of the user, at its place and with a

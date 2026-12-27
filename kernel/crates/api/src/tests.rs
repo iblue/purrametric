@@ -46,6 +46,7 @@ mod in_context_sketch;
 mod shared_stretches;
 mod sketch_conic;
 mod sketch_history;
+mod sketch_offset;
 mod sketch_pattern;
 mod sketch_tools;
 mod subd;
