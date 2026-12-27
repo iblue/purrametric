@@ -32,6 +32,18 @@ The section maps share speed where the sections join smoothly and the guide corr
 
 Without guides the influence has no effect. A loft with the affine map and two anchors on a straight stretch moves as the blend does: the affine map carries every point of a segment to the same fraction of the way between the targets of its ends (tested against each other in `pm-geometry`).
 
+## Edges of a guide that a blend takes whole
+
+A Fillet that stops short of an end of its Edge leaves a piece of the Edge there, and a guide along both is chosen as two references: the piece, and the Edge where the round meets its support. A small change before it, e.g. a fill that meets a wall more exactly, can let the round reach that end. The piece is then gone, and the Edge of the round goes on in its place, so the chain is whole without it.
+
+| The lost Edge | The other guides | Result |
+|---|---|---|
+| was rounded or chamfered | one of them is an Edge of the Face that blend made from it | it is left out, with the warning `Loft.GuideEdgeTaken` |
+| was rounded or chamfered | none is an Edge of that Face | `Reference.Lost`: nothing runs where the Edge was |
+| is gone for another reason | any | `Reference.Lost` |
+
+The names decide, not positions: the Face of a blend is named after the Edges it was made from (`Name::borders_blend_of`). The loft then checks as always that every chain meets every section, so a chain that is not whole after all is refused.
+
 ## The old loft
 
 The old loft (earlier code base, `fw-ops/src/loft/guides.rs`) gave each guide an influence: `next` (the default) to the next guide or free end, `sharp` to the next sharp joint of the first profile, `global` by the inverse square of the distance to every guide. Its weights were hat functions of the fraction of the loop, falling linearly to the end of the reach, and the sections were the plain loft moved by the weighted moves of the guides. That is the blend of this kernel; with `next` it is `ToNextGuide`, with `sharp` the stretches of `ToNextSharp` with the blend instead of the affine map. Every guide of the files at hand has the default `next`; the column `sharp` is measured with the influence changed by hand. Measured on the same sections and guides (old against this kernel):

@@ -37,6 +37,7 @@ mod extend;
 mod extend_beside;
 mod face_motion;
 mod freeform;
+mod freeform_split;
 mod import;
 mod imprint;
 mod interference;
@@ -80,8 +81,8 @@ pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
 pub use freeform::{
-    FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformEdge, FreeformError, FreeformFace,
-    FreeformReport, FreeformSpace, FreeformSpec, NoChartReason,
+    FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCut, FreeformEdge, FreeformError,
+    FreeformFace, FreeformReport, FreeformSpace, FreeformSpec, NoChartReason,
 };
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
@@ -3095,6 +3096,7 @@ pub trait OperationsWorld {
     ///     direction: None,
     ///     conditions: BTreeMap::new(),
     ///     edits: Vec::new(),
+    ///     split: false,
     /// };
     /// let report = world.freeform(&spec).expect("a plane rebuilt");
     /// assert_eq!(report.faces[0].face, top);

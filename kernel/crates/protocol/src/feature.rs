@@ -417,6 +417,10 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         edges: Vec<FreeformEdgeSpec<R>>,
         /// The entries, in the order they apply.
         edits: Vec<FreeformEntrySpec<R>>,
+        /// Whether a face is cut into pieces with a net each where the curvature of its sides jumps so far that no net
+        /// follows them. False where it is missing.
+        #[serde(default)]
+        split: bool,
     },
     /// Surface bodies joined along the boundary edges they share into one surface body, or into a solid where the
     /// result is closed. No face is lost and none is created.
@@ -1991,8 +1995,28 @@ pub enum FreeformFrame<R = NameId> {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct FreeformView {
-    /// The rebuilt faces, in the order of the definition.
+    /// The rebuilt faces, in the order of the definition; a face that is cut with its pieces, which share its name.
     pub faces: Vec<FreeformFaceView>,
+    /// The cuts, those of one face in their order: a face with n cuts has n + 1 pieces.
+    pub cuts: Vec<FreeformCutView>,
+}
+
+/// A cut between two pieces of a face a Freeform rebuilt.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FreeformCutView {
+    /// The face, as the definition names it.
+    pub face: NameId,
+    /// The edge along the cut.
+    pub edge: NameId,
+    /// The vertices of the face from which it runs, where the curvature of a side jumps: one or two.
+    pub vertices: Vec<NameId>,
+    /// The largest angle between the two nets along it, in degrees, where the edge is not smooth by the kernel's rule;
+    /// none for a smooth edge.
+    pub angle: Option<f64>,
+    /// Whether the edge is sharp: whether that angle is beyond the one at which a net is accepted.
+    pub sharp: bool,
 }
 
 /// The net of a face a Freeform rebuilt.
@@ -2020,7 +2044,8 @@ pub struct FreeformFaceView {
     pub bound: Vec<bool>,
     /// Per control point the frame of the base net there: along U, across it, the outward normal, unit vectors.
     pub frames: Vec<[[f64; 3]; 3]>,
-    /// The edges of the face in the order of its sides, with their conditions.
+    /// The edges of the face in the order of its sides, with their conditions, as the definition names them: a part of
+    /// an edge that a cut divides is that edge. Without the cuts, which take no condition.
     pub edges: Vec<FreeformEdgeView>,
     /// Per entry of the definition what it moved; none for a disabled entry.
     pub entries: Vec<Option<FreeformEntryView>>,
@@ -2493,6 +2518,14 @@ pub enum ThreadStandard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_freeform_without_the_choice_to_cut_cuts_nothing() {
+        let stored =
+            r#"{"type":"freeform","faces":[1],"degree":[5,5],"spans":[2,2],"direction":null,"edges":[],"edits":[]}"#;
+        let spec: FeatureSpec = serde_json::from_str(stored).expect("a Freeform from before the choice");
+        assert!(matches!(spec, FeatureSpec::Freeform { split: false, .. }));
+    }
 
     #[test]
     fn the_spans_of_a_freeform_are_two_numbers_or_a_tolerance() {

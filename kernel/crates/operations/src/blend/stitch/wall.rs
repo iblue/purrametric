@@ -11,22 +11,22 @@ use pm_topology::{Direction, EdgeId, FaceId, LaneId, VertexId, World};
 
 use super::{Link, RerouteTables, SewCut, SewOther, SewPoint};
 
-/// Mark the sector in which a rim Edge can expose a continued wall.
-pub(super) fn add_sector(grows: &mut [bool; 2], edge: pm_topology::EdgeRef<'_>) {
-    if let Some(convex) = super::growing_band(edge) {
+/// Mark the sector in which a rim Edge can expose a continued wall to a band of the size `size`.
+pub(super) fn add_sector(grows: &mut [bool; 2], edge: pm_topology::EdgeRef<'_>, size: f64) {
+    if let Some(convex) = super::growing_band(edge, size) {
         grows[usize::from(convex)] = true;
     }
 }
 
-/// Which wedges can expose material along the removed rim. The entry for a convex
+/// Which wedges can expose material along the removed rim to a band of the size `size`. The entry for a convex
 /// band is set by a concave rim and conversely. A smooth joint exposes no sector.
-pub(super) fn growth(world: &World, from: LaneId, to: LaneId, strips: &BTreeSet<EdgeId>) -> [bool; 2] {
+pub(super) fn growth(world: &World, from: LaneId, to: LaneId, strips: &BTreeSet<EdgeId>, size: f64) -> [bool; 2] {
     let mut grows = [false; 2];
     let mut lane = world.lane(from);
     loop {
         let edge = lane.edge();
         if strips.contains(&edge.id()) {
-            add_sector(&mut grows, edge);
+            add_sector(&mut grows, edge, size);
         }
         if lane.id() == to {
             return grows;

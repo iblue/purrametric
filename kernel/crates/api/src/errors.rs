@@ -1066,6 +1066,9 @@ impl Coded for OperationFailure {
                     FreeformError::FreeOnSharedEdge { .. } => {
                         data.segment("FreeOnSharedEdge");
                     }
+                    FreeformError::EditsOnPieces { .. } => {
+                        data.segment("EditsOnPieces");
+                    }
                     FreeformError::NoCommonTangentPlane { .. } => {
                         data.segment("NoCommonTangentPlane");
                     }
@@ -1074,6 +1077,9 @@ impl Coded for OperationFailure {
                     }
                     FreeformError::EdgeOff { gap, .. } => {
                         data.segment("EdgeOff").number(gap).number(MAX_LOCAL_TOL);
+                    }
+                    FreeformError::EdgeOffBothWays { gap, .. } => {
+                        data.segment("EdgeOffBothWays").number(gap).number(MAX_LOCAL_TOL);
                     }
                     FreeformError::ContinuityMissed { order, measured, .. } => {
                         // The angle in degrees, the relative differences in percent, as the user reads them.
@@ -1401,6 +1407,9 @@ impl Coded for BlendError {
             BlendError::NoCap(_) => {
                 data.segment("NoCap");
             }
+            BlendError::SheetOpen(..) => {
+                data.segment("SheetOpen");
+            }
             BlendError::WallBeyondEnd(..) => {
                 data.segment("WallBeyondEnd");
             }
@@ -1721,6 +1730,12 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
         FeatureWarning::RibPartlyOpen { entities } => ErrorView {
             code: "Rib.PartlyOpen".to_string(),
             objects: entities.iter().map(|e| names.id(e)).collect(),
+            numbers: Vec::new(),
+            position: None,
+        },
+        FeatureWarning::GuideEdgeTaken { edge } => ErrorView {
+            code: "Loft.GuideEdgeTaken".to_string(),
+            objects: vec![names.id(edge)],
             numbers: Vec::new(),
             position: None,
         },
@@ -3188,6 +3203,29 @@ mod tests {
     }
 
     #[test]
+    fn an_end_in_the_opening_of_a_sheet_is_named_by_its_vertex_and_the_free_edge() {
+        let (end, free) = (
+            Name::numbered(None, Token::Point, 5),
+            Name::numbered(None, Token::Line, 6),
+        );
+        let error = BlendError::SheetOpen(
+            <pm_topology::VertexId as pm_arena::Id>::from_index(3),
+            <pm_topology::EdgeId as pm_arena::Id>::from_index(4),
+        );
+        let failure = OperationFailure {
+            operation: OperationKind::Blend,
+            error: OperationError::Blend(Box::new(error)),
+            objects: vec![end.clone(), free.clone()],
+            position: Some(Vec3::X),
+        };
+        let mut names = NameTable::new();
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Blend.SheetOpen");
+        assert_eq!(view.objects, vec![names.id(&end), names.id(&free)]);
+        assert_eq!(view.position, Some([1.0, 0.0, 0.0]));
+    }
+
+    #[test]
     fn an_unverified_boundary_does_not_claim_a_tolerance_violation() {
         let edge = <pm_topology::EdgeId as pm_arena::Id>::from_index(3);
         let interval = pm_geometric_algorithms::UnverifiedInterval {
@@ -3435,6 +3473,11 @@ mod tests {
                 vec![],
             ),
             (
+                FreeformError::EdgeOffBothWays { edge, gap: 0.25 },
+                "Operation.Freeform.EdgeOffBothWays",
+                vec![0.25, MAX_LOCAL_TOL],
+            ),
+            (
                 FreeformError::EdgeOff { edge, gap: 0.25 },
                 "Operation.Freeform.EdgeOff",
                 vec![0.25, MAX_LOCAL_TOL],
@@ -3485,6 +3528,11 @@ mod tests {
                 FreeformError::SidesNotOrdered { face: face_id },
                 "Operation.Freeform.SidesNotOrdered",
                 vec![50.0],
+            ),
+            (
+                FreeformError::EditsOnPieces { face: face_id },
+                "Operation.Freeform.EditsOnPieces",
+                vec![],
             ),
             (
                 FreeformError::CornerOffTangent {
@@ -3555,6 +3603,11 @@ mod tests {
         }
         let view = warning_view(&FeatureWarning::PlaneNearCurves { deviation: 0.02 }, &mut names);
         assert_eq!((view.code.as_str(), view.numbers), ("Plane.CurvesNotFlat", vec![0.02]));
+        let view = warning_view(&FeatureWarning::GuideEdgeTaken { edge: face() }, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects),
+            ("Loft.GuideEdgeTaken", vec![names.id(&face())])
+        );
         let view = warning_view(&FeatureWarning::ConditionUnused { edge: face() }, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects),

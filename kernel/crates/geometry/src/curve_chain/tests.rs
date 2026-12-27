@@ -274,6 +274,34 @@ fn the_curvature_jumps_from_a_line_into_an_arc_but_not_between_arcs_of_one_circl
 }
 
 #[test]
+fn the_curvature_jump_at_a_joint_is_the_difference_of_the_curvature_vectors() {
+    // A line into an arc of radius 3 and out of it.
+    let chain = line_arc_line();
+    for joint in [1, 2] {
+        assert!((chain.curvature_jump(joint) - 1.0 / 3.0).abs() < ROUNDING, "{joint}");
+    }
+    // Arcs of the radii 2 and 5 on the same side of their tangent, then on opposite sides.
+    let arc = |centre: f64, radius: f64, from: f64, against: bool| {
+        let frame = Frame::new(Vec3::new(0.0, centre, 0.0), Vec3::Z, -Vec3::Y * centre.signum()).expect("a frame");
+        ChainPiece::new(Curve::Circle(Circle::new(frame, radius)), from, from + 1.0, against)
+    };
+    let same = CurveChain::new(vec![arc(2.0, 2.0, -1.0, false), arc(5.0, 5.0, 0.0, false)], false);
+    assert!((same.curvature_jump(1) - 0.3).abs() < ROUNDING, "1/2 - 1/5");
+    let opposite = CurveChain::new(vec![arc(2.0, 2.0, -1.0, false), arc(-5.0, 5.0, -1.0, true)], false);
+    assert!((opposite.curvature_jump(1) - 0.7).abs() < ROUNDING, "1/2 + 1/5");
+    // The joint 0 of a closed chain lies between its last piece and its first.
+    let ring = CurveChain::new(vec![arc(2.0, 2.0, 0.0, false), arc(2.0, 2.0, 1.0, false)], false);
+    assert!(ring.curvature_jump(1) < ROUNDING, "one circle");
+    assert!(square().curvature_jump(0) < ROUNDING, "two lines");
+}
+
+#[test]
+#[should_panic(expected = "lies between two of them")]
+fn an_open_chain_has_no_curvature_jump_at_its_start() {
+    let _ = line_arc_line().curvature_jump(0);
+}
+
+#[test]
 fn a_piece_alone_is_the_chain_over_its_range_and_its_curve_beyond() {
     for chain in [line_arc_line(), line_ellipse_line()] {
         let joints = chain.joints();

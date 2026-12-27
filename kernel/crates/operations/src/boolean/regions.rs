@@ -440,6 +440,10 @@ impl<'w> OtherSide<'w> {
 /// perpendicular to the normals by the rule for directions over the seam (the tolerances of both edges, at least the
 /// angular resolution, over its length), and
 /// at an edge whose two faces meet with opposite normals (a cusp).
+///
+/// The size over which that edge has a side ([`FaceAlgorithmsEdgeRef::convexity`]) is the length of the seam, the lever
+/// of the directions here: a Boolean makes nothing at the edge that would have a size of its own. Without a side over
+/// it the edge is no wedge but flat, and both normals must agree on the class.
 fn at_seam(world: &World, lane: LaneRef<'_>, against_other: &Against) -> Option<Class> {
     let edge = lane.edge();
     let t = (edge.t0() + edge.t1()) / 2.0;
@@ -465,15 +469,12 @@ fn at_seam(world: &World, lane: LaneRef<'_>, against_other: &Against) -> Option<
             "unit normals parallel within the angular resolution, whose dot product is ±1 to it",
         ) == Ordering::Less
     };
-    // The convexity of the edge where its two faces meet at an angle; empty where the other operand is flat there.
+    // The side of the edge where the normals of its two faces differ; empty where the other operand has one normal there.
     let wedge = match (normals[..].len(), other.edge) {
         (1, _) => None,
         (2, Some(_)) if parallel(normals[0], normals[1]) && opposite(normals[0], normals[1]) => return None,
         (2, Some(_)) if parallel(normals[0], normals[1]) => None,
-        (2, Some((c, s))) => match c.convexity(s) {
-            Convexity::Smooth => None,
-            convexity => Some(convexity),
-        },
+        (2, Some((c, s))) => Some(c.convexity(s, size)),
         _ => inconsistent(
             face_names(world, other.faces.iter().map(|(face, _)| face.id())),
             "an edge of a solid has one or two lanes".to_string(),
@@ -493,6 +494,8 @@ fn at_seam(world: &World, lane: LaneRef<'_>, against_other: &Against) -> Option<
         Convexity::Convex(_) if d1 == along || d2 == along => Some(Class::Outside),
         Convexity::Concave(_) if d1 == against || d2 == against => Some(Class::Inside),
         Convexity::Concave(_) if d1 == along && d2 == along => Some(Class::Outside),
+        Convexity::Smooth if d1 == against && d2 == against => Some(Class::Inside),
+        Convexity::Smooth if d1 == along && d2 == along => Some(Class::Outside),
         Convexity::Convex(_) | Convexity::Concave(_) | Convexity::Smooth => None,
     }
 }

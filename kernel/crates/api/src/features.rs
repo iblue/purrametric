@@ -2,6 +2,7 @@
 //! [`FeatureEdit`] changes a part, and where a part becomes a [`PartView`].
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pm_features::prelude::*;
@@ -14,12 +15,13 @@ use pm_features::{
 use pm_geometry::CarriedParameters;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Range, Vec2, Vec3, compare_exact};
+use pm_operations::FREEFORM_JOINT_LIMITS;
 use pm_protocol::NameId;
 use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ControlMarkerView, CurveFitView, CurvePreviewView, DeviationView,
     DirectionMarkerView, EditCurveView, EndCondition, ExtendEnd, ExtrudeExtent, FeatureSpec, FilletPreviewView,
-    FreeformEdgeView, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformView, InstanceIndex,
+    FreeformCutView, FreeformEdgeView, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformView, InstanceIndex,
     InstanceMarkerView, LoftConnectorView, LoftConnectorsView, MissedLevelView, MoveTargetView, OutlinePointView,
     ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick, PointChoice,
     SeedParameterView, SketchResult, SpringView, SurfaceOrigin, TransformPlacement, Vary,
@@ -28,7 +30,7 @@ use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, 
 use pm_protocol::sketch::FrameView;
 use pm_sketch::{Sketch, SketchSpace, SurfacePlace};
 use pm_subd::Cage;
-use pm_topology::FaceId;
+use pm_topology::{EdgeId, FaceId};
 
 use crate::errors::{Refusal, error_view, warning_view};
 use crate::evaluate::level_view;
@@ -758,7 +760,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         }
         None => {}
     }
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     found.retain(|id| seen.insert(*id));
     found
 }
@@ -941,12 +943,14 @@ pub fn curve_preview_view(part: &Part, edit: &FeatureEdit, names: &NameTable) ->
 
 /// The nets of the Freeform that `edit` inserts or replaces in `part` (the part with the edit applied), from the report
 /// its regeneration put into the state after it ([`pm_features::State::freeform`]); none for other edits and other
-/// features, and where the Freeform fails. The Faces and Edges it names keep their IDs and names through the feature.
+/// features, and where the Freeform fails. The conditions are those of the Edges before the feature, by their names there,
+/// which the parameters use; the parts of a divided Edge have its condition.
 ///
 /// # Cost
 /// O(control points) for the view: no rebuild.
 pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTable) -> Option<FreeformView> {
     let at = edited_at(part, edit, names)?;
+    let before = part.state_before(at)?.world();
     let state = part.state_after(at)?;
     let report = state.freeform()?;
     let world = state.world();
@@ -954,6 +958,7 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
     let id = |name: Option<pm_naming::Name>, names: &mut NameTable| {
         names.id(&name.expect("the faces and edges of a regenerated state are named"))
     };
+    let cuts: BTreeSet<EdgeId> = report.report.cuts.iter().map(|cut| cut.edge).collect();
     let faces = report
         .report
         .faces
@@ -976,8 +981,9 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
                 edges: face
                     .edges
                     .iter()
+                    .filter(|e| !cuts.contains(&e.edge))
                     .map(|e| FreeformEdgeView {
-                        edge: id(world.edge_name(e.edge), names),
+                        edge: id(before.edge_name(e.whole), names),
                         default: level(e.default),
                         used: level(e.used),
                         missed: e
@@ -1009,7 +1015,21 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
             }
         })
         .collect();
-    Some(FreeformView { faces })
+    let cuts = report.report.cuts.iter().map(|cut| FreeformCutView {
+        face: id(before.face_name(cut.face), names),
+        edge: id(world.edge_name(cut.edge), names),
+        vertices: cut
+            .jumps
+            .iter()
+            .map(|&vertex| id(before.vertex_name(vertex), names))
+            .collect(),
+        angle: cut.missed.map(|missed| missed.value.to_degrees()),
+        sharp: cut
+            .missed
+            .is_some_and(|missed| !missed.is_within(&FREEFORM_JOINT_LIMITS)),
+    });
+    let cuts = cuts.collect();
+    Some(FreeformView { faces, cuts })
 }
 
 /// The wire form of the report of an Edit Curve.
