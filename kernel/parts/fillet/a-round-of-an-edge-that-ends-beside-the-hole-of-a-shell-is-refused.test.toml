@@ -1,0 +1,25 @@
+description = "A straight Edge of a shell ends at a Vertex on the rim of a hole that a fill closes as a Body of its own, not knitted. The contact of the round on the lid passes the hole by, and no Face closes the band: the round is refused and names the opening."
+
+# Knitted with its fill the same Edge takes the round, as the tests of the closed shell show.
+
+[fails]
+feature = "Fillet 12"
+error = "Operation.Blend.SheetOpen"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 59
+vertices = 37
+genus = 0
+area = 56067.51297980833
+
+[[bodies]]
+name = "MeowNurbs 15 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 79.59672071769995

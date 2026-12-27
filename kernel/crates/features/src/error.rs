@@ -1136,6 +1136,12 @@ pub enum FeatureWarning {
         /// The entities of the chain, sorted.
         entities: Vec<Name>,
     },
+    /// Loft: a blend has taken an edge of a guide whole, so it no longer exists; the guide runs along the edges of the
+    /// blend chosen beside it.
+    GuideEdgeTaken {
+        /// The edge.
+        edge: Name,
+    },
     /// Freeform: a condition is asked for an Edge that no chosen Face has; it is not used.
     ConditionUnused {
         /// The Edge.

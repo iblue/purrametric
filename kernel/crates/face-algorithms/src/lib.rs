@@ -141,32 +141,20 @@ pub enum Containment3 {
     OnFace(FaceId, Vec2),
 }
 
-/// The opening of an edge between its two faces at a parameter.
+/// The side to which an edge opens between its two faces at a parameter, over a size
+/// ([`FaceAlgorithmsEdgeRef::convexity`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Convexity {
     /// The faces bend outwards; the angle between their normals, 0 < angle ≤ π.
     Convex(f64),
     /// The faces bend inwards (a hollow edge); the angle between their normals.
     Concave(f64),
-    /// The edge is stored as smooth, or the normals agree within the angular resolution.
+    /// The edge is stored as smooth, or its faces part over the size by no more than an edge may be off: it has no
+    /// side.
     Smooth,
 }
 
 impl Convexity {
-    /// The opening as one signed angle: the angle between the normals, positive where the faces bend outwards,
-    /// negative where they bend inwards, 0 where they are smooth. Along an edge whose faces cross each other's tangent
-    /// plane it changes its sign where they are tangent, and a root search finds that place on it.
-    ///
-    /// # Cost
-    /// O(1).
-    pub fn signed_angle(self) -> f64 {
-        match self {
-            Convexity::Convex(angle) => angle,
-            Convexity::Concave(angle) => -angle,
-            Convexity::Smooth => 0.0,
-        }
-    }
-
     /// Whether the faces bend outwards.
     ///
     /// # Cost
@@ -1096,22 +1084,45 @@ pub trait FaceAlgorithmsEdgeRef {
     /// Per edge of the chain the joints at its vertex.
     fn tangent_chain(self) -> Vec<EdgeId>;
 
-    /// The opening of the edge at t: `Smooth` if it is stored as smooth or the normals of its faces agree within the
-    /// angular resolution; otherwise `Convex` if the direction into the first face points against the normal of the
-    /// second, `Concave` if it points with it, with the angle between the normals. Where the normals are opposite, a
-    /// crack is concave and a knife convex ([`FaceAlgorithmsEdgeRef::cusp_at`]), and faces that do not part from each
-    /// other at all are taken as a knife.
+    /// The side to which the edge opens at t for what reaches `size` beside it: the radius of a round, the distance of
+    /// an offset. By the angle of its [opening](FaceAlgorithmsEdgeRef::opening) its faces part over that size by angle
+    /// times size. Where that is no more than an edge may be off ([`MAX_LOCAL_TOL`](pm_numerics::MAX_LOCAL_TOL)), the
+    /// edge has no side and is `Smooth`: a band on it would be narrower than an edge is known, and the sign of so small
+    /// an angle may be the noise of the normals. Otherwise it is `Convex` or `Concave`, with the angle.
+    ///
+    /// The one place where a side is told from the normals of the faces.
+    ///
+    /// # Parameters
+    /// - `size`: how far what is made at the edge reaches beside it, in mm.
+    ///
+    /// # Preconditions
+    /// Those of [`FaceAlgorithmsEdgeRef::opening`]; `size` is finite and not negative.
+    ///
+    /// # Cost
+    /// That of [`FaceAlgorithmsEdgeRef::opening`].
+    fn convexity(self, t: f64, size: f64) -> Convexity;
+
+    /// The angle between the normals of the faces of the edge at t, with a sign: positive where the direction into the
+    /// first face points against the normal of the second (the faces bend outwards), negative where it points with it
+    /// (inwards), 0 where the edge is stored as smooth or the normals agree within the angular resolution. Where the
+    /// normals are opposite, a crack is negative and a knife positive ([`FaceAlgorithmsEdgeRef::cusp_at`]), and faces
+    /// that do not part from each other at all are taken as a knife.
+    ///
+    /// Along an edge whose faces cross each other's tangent plane it changes its sign where they are tangent, and a
+    /// root search finds that place on it. It is a measured value: whoever asks for the side of the edge asks
+    /// [`FaceAlgorithmsEdgeRef::convexity`], which knows from which angle on the sign means something.
     ///
     /// # Preconditions
     /// The edge has two lanes in different faces.
     ///
     /// # Cost
     /// The normals of both faces; where they are opposite, also their second derivatives.
-    fn convexity(self, t: f64) -> Convexity;
+    fn opening(self, t: f64) -> f64;
 
-    /// The opening of the edge in the middle of its range, by parameter ([`FaceAlgorithmsEdgeRef::convexity`]). It
-    /// speaks for the whole edge where its faces open the same way all along it; an edge that changes between convex
-    /// and concave opens the other way elsewhere.
+    /// The side to which the edge opens in the middle of its range, by parameter, over its own extent, the diagonal of
+    /// its box ([`FaceAlgorithmsEdgeRef::convexity`]): for whoever makes nothing of a size at it. It speaks for the
+    /// whole edge where its faces open the same way all along it; an edge that changes between convex and concave opens
+    /// the other way elsewhere.
     ///
     /// # Preconditions
     /// The edge has two lanes in different faces.
@@ -1194,10 +1205,10 @@ pub trait FaceAlgorithmsEdgeRef {
     /// That of [`FaceAlgorithmsEdgeRef::direction_at`].
     fn direction_at_end(self, at_end: bool) -> (f64, Option<Vec3>);
 
-    /// Whether the faces of the edge join tangentially at t, the one test of smoothness at a place: the edge is stored
-    /// as smooth ([`EdgeRef::is_smooth`]), or it has two lanes that form no slit and the normals of their faces agree
-    /// there within the angular resolution ([`FaceAlgorithmsEdgeRef::convexity`] is `Smooth`). False for an edge with
-    /// one lane and for a slit, which join no two sides.
+    /// Whether the faces of the edge join tangentially at t for what reaches `size` beside it, the one test of
+    /// smoothness at a place: the edge is stored as smooth ([`EdgeRef::is_smooth`]), or it has two lanes that form no
+    /// slit and no side over that size ([`FaceAlgorithmsEdgeRef::convexity`] is `Smooth`). False for an edge with one
+    /// lane and for a slit, which join no two sides.
     ///
     /// The stored flag proves the join along the whole edge, set by the operation that built it. An operation that
     /// cannot prove a join leaves it unset (a side edge of a loft along a guide, whose faces are moved onto the guide
@@ -1205,7 +1216,7 @@ pub trait FaceAlgorithmsEdgeRef {
     ///
     /// # Cost
     /// O(1) for an edge stored as smooth; otherwise two normals.
-    fn joins_smoothly_at(self, t: f64) -> bool;
+    fn joins_smoothly_at(self, t: f64, size: f64) -> bool;
 
     /// Whether the faces of the edge join tangentially along the whole edge, measured: the edge is stored as smooth
     /// ([`EdgeRef::is_smooth`]), or it has two lanes that form no slit, and at each of `samples` places at equal steps
@@ -1215,9 +1226,8 @@ pub trait FaceAlgorithmsEdgeRef {
     ///
     /// The lever is the diagonal of the box around the two faces: by that angle they deviate from one tangential
     /// surface over their whole size. The answer is therefore a property of the body, the same for whoever asks, and
-    /// may be stored as the flag of the edge. Coarser than [`FaceAlgorithmsEdgeRef::joins_smoothly_at`], which asks
-    /// for the angular resolution at one place: the normals of fitted surfaces that join tangentially by their
-    /// construction differ by more than that.
+    /// may be stored as the flag of the edge. [`FaceAlgorithmsEdgeRef::joins_smoothly_at`] asks at one place for the
+    /// size of what is made there, which is mostly far below that of the faces.
     ///
     /// Faces that open between two of the places and close again are taken for smooth.
     ///
@@ -1858,12 +1868,16 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
         chains::tangent_chain(self)
     }
 
-    fn convexity(self, t: f64) -> Convexity {
-        convexity::convexity(self, t)
+    fn convexity(self, t: f64, size: f64) -> Convexity {
+        convexity::convexity(self, t, size)
+    }
+
+    fn opening(self, t: f64) -> f64 {
+        convexity::opening(self, t)
     }
 
     fn middle_convexity(self) -> Convexity {
-        convexity::convexity(self, (self.t0() + self.t1()) / 2.0)
+        convexity::middle_convexity(self)
     }
 
     fn least_turn(self, samples: usize) -> (f64, f64) {
@@ -1882,8 +1896,8 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
         convexity::direction_at_end(self, at_end)
     }
 
-    fn joins_smoothly_at(self, t: f64) -> bool {
-        convexity::joins_smoothly_at(self, t)
+    fn joins_smoothly_at(self, t: f64, size: f64) -> bool {
+        convexity::joins_smoothly_at(self, t, size)
     }
 
     fn joins_smoothly_along(self, samples: usize) -> bool {

@@ -1,7 +1,14 @@
 // Tests of the Freeform page: how a new Freeform starts from the commands, when it is complete, its numbers, how
 // entries are made, found, changed and removed, the conditions of the edges and the steps of their tags, and its place
 // in the registry.
-import { composeView, EMPTY_VIEW, type FeatureView, type FreeformEdgeView, type Revived } from '@purrametric/protocol';
+import {
+  composeView,
+  EMPTY_VIEW,
+  type FeatureView,
+  type FreeformCutView,
+  type FreeformEdgeView,
+  type Revived,
+} from '@purrametric/protocol';
 import { change, mesh } from '@purrametric/protocol/testing';
 import { addNames, type AppState, createApp, memoryFonts, memoryLibrary, type Mode } from '@purrametric/store';
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
@@ -27,6 +34,7 @@ import {
   nextCondition,
   reportedEdges,
   selectedFreeform,
+  splitFaces,
   spansMethod,
   withComponent,
   withCondition,
@@ -41,11 +49,17 @@ function edge(name: number, used: Revived<FreeformEdgeView>['used']): Revived<Fr
   return { edge: name, default: used, used, missed: [] };
 }
 
+/** The smooth cut `name` of the face `face`, from the vertex named one more. */
+function cut(face: number, name: number): Revived<FreeformCutView> {
+  return { face, edge: name, vertices: [name + 1], angle: null, sharp: false };
+}
+
 /** The space of a net as the kernel reports it. */
 const NET: NetSpace = { degree: [5, 4], spans: [3, 1] };
 
 /** A report of one face 7 with a net of 2 × 3 control points and the edges 11 (sharp) and 12 (open). */
 const REPORT: FreeformReport = {
+  cuts: [],
   faces: [
     {
       face: 7,
@@ -132,6 +146,7 @@ describe('newFreeform', () => {
       direction: null,
       edges: [],
       edits: [],
+      split: true,
     });
   });
 });
@@ -148,10 +163,26 @@ describe('the field of the faces', () => {
     expect(FACES.pick(spec, other, { ...STATE, ...previewing(spec, REPORT) })?.faces).toEqual([7, 9]);
   });
 
+  it('keeps a split face, whose nets the view shows under the names of its pieces', () => {
+    const pieces = [20, 21].flatMap((piece) => REPORT.faces.map((net) => Object.assign({}, net, { face: piece })));
+    const split: FreeformReport = { faces: pieces, cuts: [cut(7, 30)] };
+    expect(FACES.pick(spec, face, { ...STATE, ...previewing(spec, split) })).toEqual(spec);
+  });
+
   it('takes a face off by a second click where it has no net or is not the only one', () => {
     expect(FACES.pick(spec, face, { ...STATE, ...previewing(spec, null) })?.faces).toEqual([]);
     const both = newFreeform([7, 9]);
     expect(FACES.pick(both, face, { ...STATE, ...previewing(both, REPORT) })?.faces).toEqual([9]);
+  });
+});
+
+describe('splitFaces', () => {
+  it('lists each split face once with its cuts', () => {
+    expect(splitFaces([])).toEqual([]);
+    expect(splitFaces([cut(7, 30), cut(7, 32), cut(9, 34)])).toEqual([
+      { face: 7, cuts: [cut(7, 30), cut(7, 32)] },
+      { face: 9, cuts: [cut(9, 34)] },
+    ]);
   });
 });
 
@@ -256,7 +287,7 @@ describe('the conditions of the edges', () => {
   const [sharp, open] = reportedEdges(REPORT);
 
   it('lists every edge once, in the order of the faces', () => {
-    const twice: FreeformReport = { faces: [...REPORT.faces, ...REPORT.faces] };
+    const twice: FreeformReport = { ...REPORT, faces: [...REPORT.faces, ...REPORT.faces] };
     expect(reportedEdges(twice).map((e) => e.edge)).toEqual([11, 12]);
   });
 
