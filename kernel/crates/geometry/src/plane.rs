@@ -11,7 +11,7 @@ use crate::analytic_box::{box3, plus3, segment, sweep3};
 use crate::approximation::HigherDerivativeBounds;
 use crate::bernstein::Patch;
 use crate::curve::Curve;
-use crate::derivatives::SurfaceDerivatives;
+use crate::derivatives::{FOURTH_DERIVATIVES, SurfaceDerivatives};
 use crate::domain::{Domain, ParameterAxis};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
@@ -300,6 +300,15 @@ impl SurfaceEval for Plane {
             d.set(0, 1, self.frame.y());
         }
         d
+    }
+
+    fn has_fourth_derivatives(&self) -> bool {
+        true
+    }
+
+    /// Zero, as every derivative above the first.
+    fn fourth_derivatives(&self, _u: f64, _v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
+        Some([Vec3::ZERO; FOURTH_DERIVATIVES])
     }
 
     fn normal(&self, _u: f64, _v: f64) -> Vec3 {
@@ -651,6 +660,7 @@ mod tests {
     #[test]
     fn derivatives_match_differences() {
         check_surface_derivatives(&plane(), 0.3, -0.7);
+        check_fourth_derivatives(&plane(), 0.3, -0.7);
     }
 
     #[test]

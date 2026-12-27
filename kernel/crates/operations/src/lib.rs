@@ -66,6 +66,7 @@ mod solid_offset;
 mod subd;
 mod sweep;
 mod thicken;
+mod unknit;
 
 pub use arrangement::CandidatePair;
 pub use band::{Band, BandEdge, BandError};
@@ -76,15 +77,16 @@ pub use blend::{
 };
 pub use boolean::shared::{ContactCurve, Contacts, SharedRegion};
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
-pub use chains::{BoundaryChain, ChainBranch};
+pub use chains::{BesideEnd, BoundaryChain, ChainBranch, OpenEnd};
 pub use draft::DraftError;
 pub use enclosed::EnclosedRegion;
 pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
 pub use freeform::{
-    EdgeJoint, FreeformEdge, FreeformEdgeChoice, FreeformError, FreeformFace, FreeformFaceEdits, FreeformReport,
-    FreeformSpec, JointTarget, LightestNet, NoChartReason, TargetPart, TargetReason,
+    EdgeJoint, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformEdge, FreeformEdgeChoice,
+    FreeformError, FreeformFace, FreeformFaceEdits, FreeformReport, FreeformSpace, FreeformSpec, JointTarget,
+    LightestNet, NoChartReason, TargetPart, TargetReason,
 };
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
@@ -176,7 +178,7 @@ pub trait OperationsWorld {
     /// | closed chains inside each other | the outer one with those directly inside it as holes; a chain inside a hole bounds a further face |
     /// | closed chains beside each other | a face per chain, a sheet per face |
     /// | an end that joins no other curve | [`PlanarError::NotClosed`] |
-    /// | more than two curves at a point | [`PlanarError::NotAChain`] |
+    /// | more than two curves at a point | [`PlanarError::NotAChain`]; if one of them is closed by itself, a whole circle, [`PlanarError::NotClosed`] |
     /// | curves that cross, touch or lie on each other elsewhere than at a common end | [`PlanarError::Crosses`] |
     /// | a loop that encloses no area in the plane | [`PlanarError::NoArea`] |
     /// | curves that lie in no common plane, or on one line | [`PlanarError::NotPlanar`] |
@@ -1133,7 +1135,7 @@ pub trait OperationsWorld {
     /// 3. **Checks:** the loft surface of every piece regular over its face (its normal cone excludes the zero over the
     ///    face, or over its quarters, down to [`pm_geometry::REGULARITY_MAX_DEPTH`]), and leaving the first and the last
     ///    section to one side, the same for every piece (the sign of the normal of the section times S_v over the
-    ///    section, by interval arithmetic).
+    ///    section, by interval arithmetic), as the caps lie in the planes of these sections.
     /// 4. **Cells:** the copies of the vertices and edges of the first and the last section, one side edge per matched
     ///    vertex, the cap at the start reversed if the material lies on the side of the normal of the first section (n₀
     ///    · S_v > 0), the cap at the end reversed if nₙ · S_v < 0, a side face per piece facing by the rule of the sweep
@@ -1182,6 +1184,7 @@ pub trait OperationsWorld {
     /// connections and the guides lie in another order around a section than around the first one, or two at one point;
     /// [`LoftError::PieceTooShort`] for a split piece below the minimum size; [`LoftError::Folds`] for a side face that
     /// is not regular; [`LoftError::Reverses`] where the side faces leave a cap to both sides;
+    /// [`LoftError::GuideTurnsBack`] where the loft would run back along a guide between the sections;
     /// [`LoftError::NotConverged`] where the curve of a section on a side face does not converge;
     /// [`LoftError::CrossesItself`] where two faces of the result cut each other.
     ///
@@ -1285,6 +1288,8 @@ pub trait OperationsWorld {
     ///   section before, each relative to the centroid of its section, across the course of the loft. The front of
     ///   the sheet lies to the right of the contour of section 0, seen from the normal of its plane, as the side faces
     ///   of [`OperationsWorld::extrude_curves`] do.
+    /// - **The front** of side faces that leave section 0 to both sides of its plane, which no solid has, is that of
+    ///   side faces that leave it to the side the course of the loft goes to.
     /// - **The plane of a section:** that of a sheet, or the one given with its curves; for curves of bodies
     ///   ([`ProfilePlane::OfCurves`], [`OperationsWorld::edge_profile`]) the plane they lie in or fit best, facing so
     ///   that a closed contour runs counterclockwise about it and an open one along the course of the loft, and for
@@ -1323,8 +1328,9 @@ pub trait OperationsWorld {
     /// [`pm_errors::BugKind::Unnamed`].
     ///
     /// # Errors
-    /// Those of [`OperationsWorld::loft`] that do not concern caps, also [`LoftError::Reverses`] (the side faces must
-    /// leave the first and the last section to one side, which says where their front lies);
+    /// Those of [`OperationsWorld::loft`] that do not concern caps, so never [`LoftError::Reverses`]: without a cap in
+    /// the plane of a section, the side faces may leave it to both sides, as long as each is regular
+    /// ([`LoftError::Folds`]) and none cuts another ([`LoftError::CrossesItself`]);
     /// [`LoftError::EndsAmbiguous`] where an open section runs either way at the same cost;
     /// [`LoftError::ConnectionsCross`] where neither direction of an open section is admissible;
     /// [`LoftError::SectionFolds`] where a closed contour of curves encloses no area over its plane.
@@ -2205,6 +2211,85 @@ pub trait OperationsWorld {
     /// assert_eq!(world.bodies().live(), 1);
     /// ```
     fn enclosed_regions(&mut self, sheets: &[BodyId], solids: &[BodyId]) -> Result<Vec<EnclosedRegion>, KnitError>;
+
+    /// Takes `faces` off their Bodies, as sheets of their own: the inverse of [`OperationsWorld::knit`], which gives the
+    /// Body back. Every Face keeps its Surface, its Loops and its name. An Edge between two Faces that come apart
+    /// becomes two boundary Edges on the same Curve with the same ends, one for each Face, both with its name, and a
+    /// Vertex between Faces that no longer hang together becomes one for each of them.
+    ///
+    /// | The Faces of one Body chosen | What becomes of them, and of the Body |
+    /// |---|---|
+    /// | some | a sheet per connected piece of them; the Body is a sheet of the others, further pieces of those are sheets of its name |
+    /// | all of a solid, `together` | a sheet per Shell; the Body is gone |
+    /// | all, not `together` | a sheet per Face; the Body is gone |
+    /// | all of a sheet, `together`, or the only Face of a sheet | nothing comes apart: the Body stays as it is, with its name |
+    ///
+    /// # Parameters
+    /// - `faces`: the Faces to take off, of solids or sheets.
+    /// - `together`: whether chosen Faces that share an Edge stay one sheet; otherwise each is a sheet of its own.
+    /// - `name`: the name of the sheets taken off a Body, from the name of the Body. All those of one Body get the same.
+    ///
+    /// # Returns
+    /// The new sheets, by Body in the order of their IDs; empty where nothing comes apart, and the World is unchanged
+    /// then.
+    ///
+    /// # Preconditions
+    /// The Faces live in this World, each named once.
+    ///
+    /// # Cost
+    /// For L Lanes of the Faces O(L log L), a new Edge per Edge that parts, and per Body
+    /// O(Faces of the World + Lanes of the Body) to find the connected pieces.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+    /// use pm_topology::{BodyId, BodyKind, Direction, FaceId, World};
+    ///
+    /// # let named = |token, n| Name::numbered(None, token, n);
+    /// # let corners = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    /// # let segments = (0..4)
+    /// #     .map(|i| {
+    /// #         let (a, b) = (corners[i], corners[(i + 1) % 4]);
+    /// #         ProfileSegment {
+    /// #             curve: Curve::Line(Line::new(a, (b - a) * 0.5)),
+    /// #             t0: 0.0,
+    /// #             t1: 2.0,
+    /// #             direction: Direction::Along,
+    /// #             name: named(Token::Line, i as u32 + 1),
+    /// #         }
+    /// #     })
+    /// #     .collect();
+    /// # let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// # let square = [ProfileLoop { segments, corners: corners.to_vec() }];
+    /// let mut world = World::new();
+    /// // A cube of edge 2 from a square and an extrusion, its setup hidden here.
+    /// # let sheet = world
+    /// #     .planar_sheet(plane, &square, named(Token::Region, 1), named(Token::Body, 1))
+    /// #     .expect("a valid profile");
+    /// # let cube = world
+    /// #     .extrude(sheet, Vec3::new(0.0, 0.0, 2.0), named(Token::Body, 2), |_, cell| match cell {
+    /// #         SweepCell::Side(..) => Some(named(Token::Side, 1)),
+    /// #         SweepCell::Cap(_, SweepEnd::Start) => Some(named(Token::Start, 1)),
+    /// #         SweepCell::Cap(_, SweepEnd::End) => Some(named(Token::End, 1)),
+    /// #         _ => None,
+    /// #     })
+    /// #     .expect("a height of 2");
+    /// # world.remove_body(sheet);
+    /// let faces: Vec<FaceId> = world.body(cube).faces().map(|f| f.id()).collect();
+    ///
+    /// // Every Face of the cube a sheet of its own, and knit again the cube.
+    /// let sheets: Vec<BodyId> = world.unknit(&faces, false, Name::clone);
+    /// assert_eq!(sheets.len(), 6);
+    /// assert!(sheets.iter().all(|&s| world.body(s).faces().count() == 1));
+    /// let again = world.knit(&sheets, true, None).expect("the Faces close").body;
+    /// let again = world.body(again);
+    /// assert_eq!((again.kind(), again.faces().count(), again.edges().count()), (BodyKind::Solid, 6, 12));
+    /// ```
+    fn unknit(&mut self, faces: &[FaceId], together: bool, name: impl Fn(&Name) -> Name) -> Vec<BodyId>;
 
     /// What [`OperationsWorld::knit`] of `sheets` with `tolerance` would meet in its first steps, without changing the
     /// world: the groups of the sheets that hang together through the boundary edges they share, directly or through
@@ -3200,17 +3285,18 @@ pub trait OperationsWorld {
     /// changes, held Edges keep their curves, free Edges and their Vertices follow the new Surface.
     ///
     /// # Parameters
-    /// - `spec`: the Faces, the space, the direction, the corners, the conditions and joints, the softness and the edits.
+    /// - `spec`: the Faces, the space or the tolerance that finds it, the direction, the corners, the conditions and joints, the softness and the edits.
     ///
     /// # Returns
-    /// Per Face its base net, the control points bound, the new Surface, the conditions of its Edges and how far they
+    /// Per Face its base net and how far that lies from the Face, the control points bound, the new Surface, the conditions of its Edges and how far they
     /// are met, what each entry moved, the edits as one layer, and how far the Face went; the Edges asked for that lie on
     /// no chosen Face.
     ///
     /// # Preconditions
     /// The Faces are distinct Faces of the World, at least one; edits only of these, corners only with one Face; the
     /// space, the joints, the softness and every edit are valid (the feature checks them: knots the kernel takes, nodes
-    /// inside their spaces, positive tensions, a softness that is not negative).
+    /// inside their spaces, positive tensions, a softness that is not negative);
+    /// a tolerance is above the linear resolution.
     ///
     /// # Errors
     /// [`FreeformError`]; the World is changed in part after an error, which the feature discards.
@@ -3219,13 +3305,13 @@ pub trait OperationsWorld {
     /// Per Face the base fit (m_u · m_v evaluations of its Surface for m = spans · 4 (p + 1) places per direction, and
     /// per order a least squares of the free control points, O(N · b²) for N control points and the half bandwidth b =
     /// p_u · n_v + p_v), the edits, the gap and the continuity of every held Edge, and the crossings of the Face with
-    /// its Body.
+    /// its Body. With a tolerance a base fit per count tried, and per try of all Faces together a copy of the World.
     ///
     /// # Examples
     /// ```
     /// use pm_geometric_algorithms::NetSpace;
     /// use pm_geometry::{CurveEval, SurfaceEval};
-    /// use pm_operations::FreeformSpec;
+    /// use pm_operations::{FreeformSpace, FreeformSpec};
     /// use pm_operations::prelude::*;
     /// # use pm_geometry::{Curve, Frame, Line, Plane};
     /// # use pm_naming::{Name, Token};
@@ -3263,9 +3349,9 @@ pub trait OperationsWorld {
     /// ```
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError>;
 
-    /// The Edges of the Faces the Freeform `spec` rebuilds with their default conditions and those it asks for, each Edge
-    /// once, by Face in the order of the sides of its net from the first (in the order of its Loops where it has no four
-    /// sides). Read from the World before the rebuild, so that they are known also where the rebuild fails.
+    /// The Edges of the Faces the Freeform `spec` rebuilds with their default conditions and those it asks for, each
+    /// Edge once, by Face in the order of the sides of its net from the first (in the order of its Loops where it has
+    /// no four sides). Read from the World before the rebuild, so that they are known also where the rebuild fails.
     ///
     /// # Preconditions
     /// The Faces, Edges and Vertices of `spec` are of the World.
@@ -3362,8 +3448,9 @@ pub trait OperationsWorld {
     /// Its ends and corners follow the table by which [`OperationsWorld::extend_edges`] moves an edge, here into the
     /// face: a mitre where two chain edges meet at an angle, the curve of an edge not chosen where it joins the chain
     /// at an angle (on the edge itself at a convex corner, on its continuation at a reflex one), a square end where it
-    /// continues the chain smoothly. With `propagate` each chosen edge continues along the boundary of the faces
-    /// through every vertex where the next edge joins it tangentially.
+    /// continues the chain smoothly. An edge at a convex corner that ends nearer to the chain than the width bounds the
+    /// band whole, and the band ends on the first edge beyond it that reaches the width. With `propagate` each chosen
+    /// edge continues along the boundary of the faces through every vertex where the next edge joins it tangentially.
     ///
     /// # Returns
     /// The faces of the band, the edges of its chains, and what every new edge of its boundary comes from
@@ -3375,9 +3462,11 @@ pub trait OperationsWorld {
     /// # Errors
     /// [`BandError::EdgeNotOnFaces`] for a chosen edge that bounds none of the faces or two; [`BandError::TooWide`]
     /// where the band reaches the rest of the boundary of its faces otherwise than along whole edges, another band, a
-    /// centre of curvature of a chain edge or an end of the surface; [`BandError::LeavesSurface`] where it reaches an
-    /// edge between two of the faces on different surfaces; [`BandError::EndNotFound`] where the curve of an edge not
-    /// chosen ends before the band does on it; [`BandError::OffsetFailed`] where an offset does not reach the accuracy
+    /// centre of curvature of a chain edge or an end of the surface, or where the boundary beyond an end of a chain
+    /// comes to a chosen edge or to the other side of the chain before it reaches the width;
+    /// [`BandError::LeavesSurface`] where it reaches an edge between two of the faces on different surfaces;
+    /// [`BandError::EndNotFound`] where the curve of an edge not chosen that joins a chain at a reflex corner ends
+    /// before the band does on its continuation; [`BandError::OffsetFailed`] where an offset does not reach the accuracy
     /// of its fit. The world is unchanged by an error.
     ///
     /// # Cost
@@ -3580,7 +3669,7 @@ pub trait OperationsWorld {
     ///
     /// Where chains of different convexity end at a vertex or their strips overlap, steps 2 to 4 run in two rounds,
     /// the convexity of `options.order` first; the second round blends the pieces of its edges that the first left,
-    /// with the tangential edges the first created, and fails with [`BlendError::Consumed`] for an edge it left none
+    /// with the tangential edges the first created, and fails with [`BlendError::Consumed`] for a chain it left none
     /// of. With [`MixedOrder::MinorityFirst`], two rounds defined by a shared Vertex with an unresolved section,
     /// missing cap or failed sewing are tried in the other order from the original Edges. If both attempts fail,
     /// the first failure stands.
@@ -4050,6 +4139,10 @@ impl OperationsWorld for World {
         enclosed::enclosed_regions(self, sheets, solids)
     }
 
+    fn unknit(&mut self, faces: &[FaceId], together: bool, name: impl Fn(&Name) -> Name) -> Vec<BodyId> {
+        unknit::unknit(self, faces, together, name)
+    }
+
     fn knit_survey(&self, sheets: &[BodyId], tolerance: Option<f64>) -> Result<KnitSurvey, KnitError> {
         knit::knit_survey(self, sheets, tolerance)
     }
@@ -4265,3 +4358,5 @@ mod sweep_tests;
 mod tests;
 #[cfg(test)]
 mod thicken_tests;
+#[cfg(test)]
+mod unknit_tests;

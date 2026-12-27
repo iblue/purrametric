@@ -12,6 +12,7 @@ import type { AutosaveStorage, KeptPart } from './autosave';
 import {
   ASSEMBLY_FORMAT,
   AUTOSAVE_TAG,
+  type BusyState,
   changedPart,
   changesDocument,
   type ClientEvent,
@@ -82,6 +83,21 @@ class MemoryStorage implements AutosaveStorage {
   }
 }
 
+/** A storage that keeps `content`. */
+function keeping(content: string): MemoryStorage {
+  const storage = new MemoryStorage();
+  storage.content = content;
+  return storage;
+}
+
+/** Lets restarts run, many more than a client allows. */
+async function restarts(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    // oxlint-disable-next-line no-await-in-loop -- each restart follows on the one before.
+    await settle();
+  }
+}
+
 /** A client on a scripted transport, with its events. */
 function setup(
   script = answer,
@@ -101,6 +117,11 @@ function setup(
     () => fonts,
   );
   return { transport, events, client, types: () => events.map((event) => event.type).filter((t) => t !== 'log') };
+}
+
+/** What the client last told its listener to be busy with, or null. */
+function busy(events: readonly ClientEvent[]): BusyState | null {
+  return events.findLast((event) => event.type === 'busy')?.busy ?? null;
 }
 
 /** A client whose kept part is open, on a kernel that answers as `script` once `cut` was called. */
@@ -551,7 +572,7 @@ describe('KernelClient', () => {
     expect((await running).kind).toBe('cancelled');
     expect((await waiting).kind).toBe('cancelled');
     await settle();
-    expect(events).toContainEqual({ type: 'sessionLost', cause: 'cancelled' });
+    expect(events).toContainEqual({ type: 'sessionLost', cause: 'cancelled', endedOn: 'undo' });
     expect(transport.requestsOf('newPart')).toHaveLength(1);
   });
 
@@ -594,6 +615,107 @@ describe('KernelClient', () => {
       sentAt: null,
       detail: 'dropped by cancel',
     });
+  });
+
+  it('gives up a running request that only shows something at once, however long its reply takes', async () => {
+    const { client, transport, events } = setup((request) =>
+      request.body.type === 'refresh' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    transport.stopsInPlace = true;
+    transport.stopArrives = false;
+    await client.connect();
+    const running = client.request({ type: 'refresh', quality: { chord: 1, angle: 1 } });
+    const command = client.request({ type: 'undo', quality: null });
+    await settle();
+    expect(client.cancel()).toBe(true);
+    // The reply is still on its way: the request has ended for the user, and the command that waits is what runs now.
+    expect((await running).kind).toBe('cancelled');
+    expect(transport.holding).toBe(true);
+    expect(events.at(-1)).toEqual({ type: 'stopped' });
+    expect(busy(events)).toMatchObject({ type: 'undo', cancellable: true });
+    // The kernel takes one request of a session at a time: the command is sent once the reply is there.
+    expect(transport.requestsOf('undo')).toHaveLength(0);
+    transport.release();
+    expect((await command).kind).toBe('ok');
+    expect(client.log.find((entry) => entry.type === 'refresh')).toMatchObject({
+      status: 'cancelled',
+      detail: 'given up',
+    });
+    expect(events.filter((event) => event.type === 'stopped')).toHaveLength(1);
+    // The part changed, so it is saved; after that nothing is left.
+    await settle();
+    expect(busy(events)).toBeNull();
+  });
+
+  it('tells nothing to wait for after a request was given up, and the next one from when it waits', async () => {
+    const { client, transport, events } = setup((request) =>
+      request.body.type === 'refresh' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    transport.stopsInPlace = true;
+    transport.stopArrives = false;
+    await client.connect();
+    void client.request({ type: 'refresh', quality: { chord: 1, angle: 1 } });
+    await settle();
+    expect(client.cancel()).toBe(true);
+    expect(busy(events)).toBeNull();
+    const next = client.request({ type: 'featureInput', feature: 1, quality: null }, { replace: 'input' });
+    expect(busy(events)).toMatchObject({ type: 'featureInput' });
+    expect(client.discardPending('input')).toBe(true);
+    expect((await next).kind).toBe('superseded');
+    expect(busy(events)).toBeNull();
+    transport.release();
+    await settle();
+    expect(busy(events)).toBeNull();
+  });
+
+  it('waits for the reply of a command it stops: the reply decides whether the session changed', async () => {
+    const { client, transport, events } = setup((request) =>
+      request.body.type === 'undo' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    transport.stopsInPlace = true;
+    transport.stopArrives = false;
+    await client.connect();
+    const running = client.request({ type: 'undo', quality: null });
+    await settle();
+    expect(client.cancel()).toBe(true);
+    expect(busy(events)).toMatchObject({ type: 'undo' });
+    transport.release();
+    expect((await running).kind).toBe('ok');
+    expect(events).not.toContainEqual({ type: 'stopped' });
+  });
+
+  it('gives up the running request of a tag without a word, and leaves the others', async () => {
+    const { client, transport, events } = setup((request) =>
+      request.body.type === 'refresh' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    transport.stopsInPlace = true;
+    await client.connect();
+    const running = client.request({ type: 'refresh', quality: { chord: 1, angle: 1 } }, { replace: 'shown' });
+    const waiting = client.request({ type: 'featureInput', feature: 1, quality: null });
+    await settle();
+    expect(client.giveUp('other')).toBe(false);
+    expect(client.giveUp('shown')).toBe(true);
+    expect((await running).kind).toBe('cancelled');
+    expect((await waiting).kind).toBe('ok');
+    expect(events).not.toContainEqual({ type: 'stopped' });
+    expect(client.giveUp('shown')).toBe(false);
+  });
+
+  it.each([
+    ['a command', { type: 'undo', quality: null }, true],
+    ['a request whose stop would end the session', { type: 'refresh', quality: { chord: 1, angle: 1 } }, false],
+  ] as const)('does not give up %s', async (_, body, stopsInPlace) => {
+    const { client, transport, events } = setup((request) =>
+      request.body.type === body.type ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    transport.stopsInPlace = stopsInPlace;
+    await client.connect();
+    const running = client.request(body, { replace: 'tag' });
+    await settle();
+    expect(client.giveUp('tag')).toBe(false);
+    transport.release();
+    expect((await running).kind).toBe('ok');
+    expect(events.some((event) => event.type === 'sessionLost')).toBe(false);
   });
 
   it('drops nothing when it cannot cancel', async () => {
@@ -651,7 +773,7 @@ describe('KernelClient', () => {
     expect((await client.request({ type: 'undo', quality: null })).kind).toBe('lost');
     await settle();
     expect(transport.renewals).toBe(1);
-    expect(events).toContainEqual({ type: 'sessionLost', cause: 'expired' });
+    expect(events).toContainEqual({ type: 'sessionLost', cause: 'expired', endedOn: null });
     expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'kept', quality: null }]);
   });
 
@@ -664,7 +786,7 @@ describe('KernelClient', () => {
       expect((await client.request({ type: 'undo', quality: null })).kind).toBe('unavailable');
       await client.reconnect();
       expect(transport.renewals).toBe(1);
-      expect(events).toContainEqual({ type: 'sessionLost', cause: 'disconnected' });
+      expect(events).toContainEqual({ type: 'sessionLost', cause: 'disconnected', endedOn: null });
       expect(reopened(transport)).toEqual([{ type: 'openPart', content: storage.content, quality: null }]);
       expect(storage.content).toMatch(/^file after/);
     });
@@ -682,7 +804,7 @@ describe('KernelClient', () => {
       await client.request({ type: 'undo', quality: null });
       await client.reconnect();
       expect(transport.renewals).toBe(1);
-      expect(events).toContainEqual({ type: 'sessionLost', cause: 'expired' });
+      expect(events).toContainEqual({ type: 'sessionLost', cause: 'expired', endedOn: 'undo' });
       expect(reopened(transport)).toEqual([{ type: 'openPart', content: 'kept', quality: null }]);
     });
 
@@ -705,6 +827,259 @@ describe('KernelClient', () => {
       await client.reconnect();
       expect(transport.requestsOf('savePart')).toEqual([]);
       expect(reopened(transport)).toEqual([{ type: 'openPart', content: 'kept', quality: null }]);
+    });
+  });
+
+  describe('a request that ended a session', () => {
+    const QUALITY: MeshQualityView = { chord: 0.01, angle: 0.1 };
+    const DEAD: ScriptedAnswer = { kind: 'transport', failure: 'sessionLost' };
+
+    it('is not sent again before the user acts, nor another of its kind; others are', async () => {
+      const { client, transport } = setup((request) => (request.body.type === 'refresh' ? DEAD : answer(request)));
+      await client.connect();
+      await client.openKept();
+      expect((await client.request({ type: 'refresh', quality: QUALITY })).kind).toBe('lost');
+      await settle();
+      expect((await client.request({ type: 'refresh', quality: QUALITY })).kind).toBe('withheld');
+      expect((await client.request({ type: 'refresh', quality: { chord: 1, angle: 1 } })).kind).toBe('withheld');
+      expect(client.log.at(-1)).toMatchObject({ type: 'refresh', status: 'withheld', sentAt: null });
+      expect((await client.request({ type: 'endPreview' })).kind).toBe('ok');
+      expect(transport.requestsOf('refresh')).toHaveLength(1);
+      client.acted();
+      expect((await client.request({ type: 'refresh', quality: QUALITY })).kind).toBe('lost');
+      expect(transport.requestsOf('refresh')).toHaveLength(2);
+    });
+
+    it('tells the kinds of requests of an assembly apart', async () => {
+      const { client } = setup((request) =>
+        request.body.type === 'assembly' && request.body.request.type === 'saveAssembly' ? DEAD : answer(request),
+      );
+      await client.connect();
+      await client.openKept();
+      await client.request({ type: 'assembly', request: { type: 'saveAssembly' } });
+      await settle();
+      expect((await client.request({ type: 'assembly', request: { type: 'saveAssembly' } })).kind).toBe('withheld');
+      expect((await client.request({ type: 'assembly', request: { type: 'bom', structure: 'topLevel' } })).kind).toBe(
+        'ok',
+      );
+    });
+
+    it('is withheld from the start where the application remembers it, until the user acts', async () => {
+      const { client, transport } = setup();
+      await client.connect();
+      client.withhold('refresh');
+      expect((await client.request({ type: 'refresh', quality: QUALITY })).kind).toBe('withheld');
+      client.acted();
+      expect((await client.request({ type: 'refresh', quality: QUALITY })).kind).toBe('ok');
+      expect(transport.requestsOf('refresh')).toHaveLength(1);
+    });
+
+    it('silences everything but what brings back what was open once a second session ended', async () => {
+      const { client } = setup((request) =>
+        request.body.type === 'refresh' || request.body.type === 'undo' ? DEAD : answer(request),
+      );
+      await client.connect();
+      await client.openKept();
+      await client.request({ type: 'refresh', quality: QUALITY });
+      await settle();
+      expect((await client.request({ type: 'endPreview' })).kind).toBe('ok');
+      await client.request({ type: 'undo', quality: null });
+      await settle();
+      expect((await client.request({ type: 'endPreview' })).kind).toBe('withheld');
+      expect((await client.request({ type: 'resync', nodes: [], names: [] })).kind).toBe('ok');
+      client.acted();
+      expect((await client.request({ type: 'endPreview' })).kind).toBe('ok');
+    });
+
+    it.each(['sessionLost', 'expired'] as const)(
+      'ends a bounded number of sessions where the kernel dies on everything the application asks (%s)',
+      async (how) => {
+        const bodies: Request['body'][] = [
+          { type: 'resync', nodes: [], names: [] },
+          { type: 'openSketch', feature: 1, quality: null },
+          { type: 'openSubd', feature: 1, quality: null },
+          { type: 'refresh', quality: QUALITY },
+          { type: 'endPreview' },
+          { type: 'undo', quality: null },
+          { type: 'redo', quality: null },
+        ];
+        const own = new Set(['hello', 'openPart', 'newPart']);
+        const transport = new ScriptedTransport((request) => {
+          if (own.has(request.body.type)) {
+            return answer(request);
+          }
+          return how === 'expired' ? { kind: 'failed', error: { type: 'sessionLost' } } : DEAD;
+        });
+        // An application that asks for all of it in every session, in every order.
+        let turn = 0;
+        const client: KernelClient = new KernelClient(
+          transport,
+          keeping('part'),
+          (event) => {
+            if (event.type === 'restored') {
+              turn += 1;
+              bodies.forEach(
+                (_, i) => void client.request(bodies[(i + turn) % bodies.length] ?? { type: 'endPreview' }),
+              );
+            }
+          },
+          () => 0,
+          () => null,
+          () => [],
+        );
+        await client.connect();
+        await client.openKept();
+        await restarts();
+        // The first session, one after each of the two before the silence (one more where the first ended by itself), and
+        // one after each of the three that bring back what was open.
+        expect(transport.requestsOf('hello').length).toBeLessThanOrEqual(7);
+        const sent = transport.requests.length;
+        await settle();
+        expect(transport.requests).toHaveLength(sent);
+      },
+    );
+
+    it('opens the kept part with coarser meshes, then not at all, and never again as it was', async () => {
+      const { client, transport, events } = setup(
+        (request) => (request.body.type === 'openPart' || request.body.type === 'undo' ? DEAD : answer(request)),
+        keeping('deadly'),
+        () => QUALITY,
+      );
+      await client.connect();
+      await client.openKept();
+      expect(transport.requestsOf('openPart').map(({ quality }) => quality)).toEqual([QUALITY, null]);
+      expect(events.filter((event) => event.type === 'restored')).toMatchObject([
+        { request: 'newPart', unopened: 'deadly' },
+      ]);
+      client.acted();
+      await client.request({ type: 'undo', quality: null });
+      await settle();
+      expect(transport.requestsOf('openPart')).toHaveLength(2);
+      expect(events.filter((event) => event.type === 'restored')).toHaveLength(2);
+    });
+
+    it('opens the part with coarser meshes after the kernel died on finer ones, and as asked once it changed', async () => {
+      const { client, transport } = setup(
+        (request) => (request.body.type === 'refresh' || request.body.type === 'undo' ? DEAD : answer(request)),
+        keeping('part'),
+        () => QUALITY,
+      );
+      await client.connect();
+      await client.openKept();
+      await client.request({ type: 'refresh', quality: QUALITY });
+      await settle();
+      expect(transport.requestsOf('openPart').map(({ quality }) => quality)).toEqual([QUALITY, null]);
+      client.acted();
+      await client.request({ type: 'edit', edit: { type: 'remove', feature: 1 }, quality: null });
+      await settle();
+      await client.request({ type: 'undo', quality: null });
+      await settle();
+      expect(transport.requestsOf('openPart').at(-1)?.quality).toEqual(QUALITY);
+    });
+
+    it('leaves out a font the kernel dies on and opens the part', async () => {
+      const { client, transport, events } = setup(
+        (request) => {
+          if (request.body.type === 'addFont') {
+            return request.body.name === 'B.ttf' ? DEAD : { kind: 'ok', body: { type: 'fontAdded' } };
+          }
+          return answer(request);
+        },
+        keeping('part'),
+        () => null,
+        [
+          { name: 'A.ttf', data: 'QQ==' },
+          { name: 'B.ttf', data: 'Qg==' },
+        ],
+      );
+      await client.connect();
+      await client.openKept();
+      expect(transport.requestsOf('addFont').map(({ name }) => name)).toEqual(['A.ttf', 'B.ttf', 'A.ttf']);
+      expect(events.filter((event) => event.type === 'restored')).toMatchObject([
+        { request: 'openPart', unopened: null },
+      ]);
+    });
+
+    it.each(['hello', 'newPart'])('gives up where the kernel dies on %s after a restart', async (deadly) => {
+      let died = false;
+      const { client, transport, events } = setup((request) => {
+        died ||= request.body.type === 'undo';
+        return request.body.type === 'undo' || (died && request.body.type === deadly) ? DEAD : answer(request);
+      });
+      await client.connect();
+      await client.openKept();
+      await client.request({ type: 'undo', quality: null });
+      await settle();
+      expect(events.filter((event) => event.type === 'unreachable')).toHaveLength(1);
+      expect(transport.requestsOf('hello')).toHaveLength(2);
+    });
+
+    it('is withheld as well where only the connection told that the kernel is gone', async () => {
+      const { client, transport, cut } = await opened((request) => {
+        if (request.body.type === 'refresh') {
+          return { kind: 'transport', failure: 'unreachable' };
+        }
+        return transport.renewals === 0 ? { kind: 'failed', error: { type: 'sessionLost' } } : answer(request);
+      });
+      cut();
+      await client.request({ type: 'refresh', quality: QUALITY });
+      client.acted();
+      await client.reconnect();
+      expect((await client.request({ type: 'refresh', quality: QUALITY })).kind).toBe('withheld');
+      expect(transport.requestsOf('refresh')).toHaveLength(1);
+    });
+
+    it('is withheld as well where a request that waited behind it told that the session is gone', async () => {
+      const { client, transport, events, cut } = await opened((request) => {
+        if (request.body.type === 'refresh') {
+          return { kind: 'transport', failure: 'unreachable' };
+        }
+        return transport.renewals === 0 ? { kind: 'failed', error: { type: 'sessionLost' } } : answer(request);
+      });
+      cut();
+      const deadly = client.request({ type: 'refresh', quality: QUALITY });
+      const waiting = client.request({ type: 'endPreview' });
+      expect((await deadly).kind).toBe('unavailable');
+      expect((await waiting).kind).toBe('lost');
+      await settle();
+      // The part is back without `reconnect`.
+      expect(events).toContainEqual({ type: 'sessionLost', cause: 'expired', endedOn: 'refresh' });
+      expect(reopened(transport)).toHaveLength(1);
+      expect((await client.request({ type: 'refresh', quality: QUALITY })).kind).toBe('withheld');
+      expect(transport.requestsOf('refresh')).toHaveLength(1);
+    });
+
+    it('does not ask a kernel for the part again that did not answer the autosave', async () => {
+      const { client, transport, cut } = await opened((request) =>
+        request.body.type === 'savePart' ? { kind: 'transport', failure: 'unreachable' } : answer(request),
+      );
+      cut();
+      await client.request({ type: 'undo', quality: null });
+      await settle();
+      expect(transport.requestsOf('savePart')).toHaveLength(1);
+      await client.reconnect();
+      expect(transport.requestsOf('savePart')).toHaveLength(1);
+      expect(reopened(transport)).toHaveLength(1);
+    });
+
+    it('opens an empty part once the kernel left opening the kept one unanswered twice', async () => {
+      const { client, transport, events } = setup(
+        (request) =>
+          request.body.type === 'openPart' ? { kind: 'transport', failure: 'unreachable' } : answer(request),
+        keeping('deadly'),
+      );
+      const start = async () => {
+        client.acted();
+        await client.connect();
+        await client.openKept();
+      };
+      await start();
+      await start();
+      await start();
+      expect(transport.requestsOf('openPart')).toHaveLength(2);
+      expect(events.filter((event) => event.type === 'restored')).toMatchObject([
+        { request: 'newPart', unopened: 'deadly' },
+      ]);
     });
   });
 
@@ -835,7 +1210,7 @@ describe('KernelClient', () => {
     crash = true;
     await client.request({ type: 'undo', quality: null });
     await client.request({ type: 'endSketchPreview' });
-    expect(sent().slice(5)).toEqual(['undo', 'hello', 'A.ttf', 'B.ttf', 'openPart', 'newPart', 'endSketchPreview']);
+    expect(sent().slice(5)).toEqual(['undo', 'hello', 'A.ttf', 'B.ttf', 'newPart', 'endSketchPreview']);
   });
 
   it('autosaves an assembly as an assembly after a change of it, and restores it by its format', async () => {

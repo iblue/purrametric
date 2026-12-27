@@ -1,7 +1,6 @@
-// Tests of the parameters of a Freeform: how a new one starts, when it is complete, its numbers, what goes with a face
-// that moves or leaves, entries, strokes and the layers they become, the conditions and targets of the edges, what an
-// edge misses, and which Freeform shaped a face before.
-import type { Spec } from '@purrametric/store';
+// Tests of the parameters of a Freeform: how a new one starts, when it is complete, how its spans are given, its numbers,
+// what goes with a face that moves or leaves, entries, strokes and the layers they become, the conditions and targets of
+// the edges, and what an edge misses.
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -10,8 +9,9 @@ import {
   conditionsOf,
   type EdgeView,
   evening,
+  type FaceNet,
   FREEFORM_DEFAULT_DEGREE,
-  FREEFORM_DEFAULT_SPANS,
+  FREEFORM_DEFAULT_TOLERANCE,
   FREEFORM_MAX_SPANS,
   freeformComplete,
   freeformEdgesOf,
@@ -28,7 +28,7 @@ import {
   nextCondition,
   reportedEdge,
   settled,
-  shapedBefore,
+  spansMethod,
   type Stroke,
   turnedDirection,
   withComponent,
@@ -37,6 +37,7 @@ import {
   withEntry,
   withFaces,
   withMoreRows,
+  withSpansMethod,
   withoutEntry,
   withoutShaping,
   withoutTarget,
@@ -49,7 +50,7 @@ const spec = newFreeform([7]);
 
 /** A move of one control point of the face at `face`. */
 function moveOn(face: number) {
-  return newEntry(spec, face, [[1, 3]], { frame: 'surface', falloff: 1 });
+  return newEntry(NET, face, [[1, 3]], { frame: 'surface', falloff: 1 });
 }
 
 /** A layer of the face at `face`. */
@@ -58,12 +59,12 @@ function layerOn(face: number): Layer {
 }
 
 describe('newFreeform and freeformComplete', () => {
-  it('rebuilds its faces with the default degree and spans, the kernel direction and nothing moved', () => {
+  it('rebuilds its faces with the default degree and tolerance, the kernel direction and nothing moved', () => {
     expect(newFreeform([3, 4])).toEqual({
       type: 'freeform',
       faces: [3, 4],
       degree: [FREEFORM_DEFAULT_DEGREE, FREEFORM_DEFAULT_DEGREE],
-      spans: [FREEFORM_DEFAULT_SPANS, FREEFORM_DEFAULT_SPANS],
+      spans: { tolerance: FREEFORM_DEFAULT_TOLERANCE },
       direction: null,
       edges: [],
       edits: [],
@@ -79,10 +80,12 @@ describe('newFreeform and freeformComplete', () => {
 });
 
 describe('freeformNumbers', () => {
-  it('are the softness, then those of every condition, then those of every entry', () => {
-    expect(freeformNumbers(spec)).toEqual([{ type: 'softness' }]);
+  it('are the tolerance where there is one, the softness, those of every condition, then those of every entry', () => {
+    expect(freeformNumbers(spec)).toEqual([{ type: 'tolerance' }, { type: 'softness' }]);
+    expect(freeformNumbers({ ...spec, spans: [2, 1] })).toEqual([{ type: 'softness' }]);
     const both = { ...withCondition(spec, edgeView(11, 0, 'G2'), 'G1'), edits: [moveOn(0)] };
     expect(freeformNumbers(both)).toEqual([
+      { type: 'tolerance' },
       { type: 'softness' },
       { type: 'tension', condition: 0 },
       { type: 'fullness', condition: 0 },
@@ -94,9 +97,32 @@ describe('freeformNumbers', () => {
   });
 });
 
+describe('the spans', () => {
+  const wide: FaceNet = { ...NET, spans: [3, 1] };
+
+  it('are given by a tolerance or by their numbers', () => {
+    expect(spansMethod(spec)).toBe('tolerance');
+    expect(spansMethod({ ...spec, spans: [2, 1] })).toBe('fixed');
+  });
+
+  it('become the numbers the kernel found, the most of several nets, and one each way without a report', () => {
+    expect(withSpansMethod(spec, 'fixed', [wide]).spans).toEqual([3, 1]);
+    expect(withSpansMethod(spec, 'fixed', [wide, { ...NET, spans: [1, 2] }]).spans).toEqual([3, 2]);
+    expect(withSpansMethod(spec, 'fixed', []).spans).toEqual([1, 1]);
+  });
+
+  it('become the default tolerance from numbers, and stay as they are where they are given so already', () => {
+    const fixed: FreeformSpec = { ...spec, spans: [2, 1] };
+    expect(withSpansMethod(fixed, 'tolerance', [wide]).spans).toEqual({ tolerance: FREEFORM_DEFAULT_TOLERANCE });
+    expect(withSpansMethod(fixed, 'fixed', [wide])).toBe(fixed);
+    const coarse: FreeformSpec = { ...spec, spans: { tolerance: 0.5 } };
+    expect(withSpansMethod(coarse, 'tolerance', [wide])).toBe(coarse);
+  });
+});
+
 describe('withFaces', () => {
   it('takes what is moved on a face to its new place and drops it with the face', () => {
-    const strokes: Stroke[] = [{ type: 'move', entry: moveOn(1) }, evening(0, [[2, 2]], 'height', 0.5)];
+    const strokes: Stroke[] = [{ type: 'move', entry: moveOn(1) }, evening(NET, 0, [[2, 2]], 'height', 0.5)];
     const shaped: FreeformSpec = {
       ...newFreeform([7, 8]),
       edits: [moveOn(0), moveOn(1)],
@@ -112,18 +138,18 @@ describe('withFaces', () => {
     expect(withFaces(shaped, [8]).layers).toEqual([layerOn(0)]);
     expect(withFaces(shaped, [8, 7]).strokes).toEqual([
       { type: 'move', entry: moveOn(0) },
-      evening(1, [[2, 2]], 'height', 0.5),
+      evening(NET, 1, [[2, 2]], 'height', 0.5),
     ]);
   });
 });
 
 describe('entries', () => {
-  it('a new one lies in the current net by no offset, and is changed and removed by its index', () => {
+  it('a new one lies in the net the kernel reported by no offset, and is changed and removed by its index', () => {
     const entry = moveOn(0);
     expect(entry).toEqual({
       face: 0,
-      degree: spec.degree,
-      spans: spec.spans,
+      degree: NET.degree,
+      spans: NET.spans,
       points: [[1, 3]],
       frame: { type: 'surface' },
       offset: [0, 0, 0],
@@ -153,10 +179,18 @@ describe('strokes and layers', () => {
   });
 
   it('more rows double the spans where the degree allows more than one', () => {
-    expect(withMoreRows(spec)?.spans).toEqual([2, 2]);
-    expect(withMoreRows({ ...spec, degree: [2, 3] })?.spans).toEqual([1, 2]);
-    expect(withMoreRows({ ...spec, degree: [2, 2] })).toBeNull();
-    expect(withMoreRows({ ...spec, spans: [FREEFORM_MAX_SPANS, FREEFORM_MAX_SPANS] })).toBeNull();
+    const fixed: FreeformSpec = { ...spec, spans: [1, 1] };
+    expect(withMoreRows(fixed, [NET])?.spans).toEqual([2, 2]);
+    expect(withMoreRows({ ...fixed, degree: [2, 3] }, [NET])?.spans).toEqual([1, 2]);
+    expect(withMoreRows({ ...fixed, degree: [2, 2] }, [NET])).toBeNull();
+    expect(withMoreRows({ ...fixed, spans: [FREEFORM_MAX_SPANS, FREEFORM_MAX_SPANS] }, [NET])).toBeNull();
+    // Within a tolerance the nets the kernel found are doubled, along each direction the finest of them.
+    const found: readonly FaceNet[] = [
+      { ...NET, spans: [3, 1] },
+      { ...NET, spans: [1, 2] },
+    ];
+    expect(withMoreRows(spec, found)?.spans).toEqual([6, 4]);
+    expect(withMoreRows(spec, [])).toBeNull();
   });
 });
 
@@ -207,13 +241,13 @@ describe('the conditions of the edges', () => {
     expect(letGo.edges.some(isAligned)).toBe(false);
   });
 
-  it('says how far an edge misses its level, and nothing where it holds or has no number', () => {
-    const joint = { gap: 1e-9, angle: 0.02, curvature: null, rate: 0.5 };
-    const edge = (missed: EdgeView['missed']): EdgeView => ({ ...held, joint, missed });
-    expect(missOf(edge('G1'))).toEqual(['G1', 0.02]);
-    expect(missOf(edge('G2'))).toBeNull();
-    expect(missOf(edge(null))).toBeNull();
-    expect(missOf({ joint: null, missed: 'G1' })).toBeNull();
+  it('says how far an edge misses the lowest level it does, and nothing where it holds', () => {
+    const missed: EdgeView['missed'] = [
+      { level: 'G1', value: 0.02 },
+      { level: 'G2', value: 0.5 },
+    ];
+    expect(missOf({ missed })).toEqual({ level: 'G1', value: 0.02 });
+    expect(missOf(held)).toBeNull();
   });
 
   it('turns the net by an edge of a side beside the one it runs along', () => {
@@ -222,22 +256,5 @@ describe('the conditions of the edges', () => {
     expect(turnedDirection([held], NET.direction)).toBeNull();
     // Without a direction the net runs along the side 0.
     expect(turnedDirection(NET.edges, null)).toBe(12);
-  });
-});
-
-/** The features `specs` with their places as names, of which those at `suppressed` do not act. */
-function featuresOf(specs: readonly Spec[], suppressed: readonly number[] = []) {
-  return specs.map((one, name) => ({ name, spec: one, suppressed: suppressed.includes(name) }));
-}
-
-describe('shapedBefore', () => {
-  it('is the last Freeform that names every face and acts', () => {
-    const specs = [newFreeform([7, 8]), newFreeform([7]), newFreeform([9])];
-    expect(shapedBefore(featuresOf(specs), [7])?.name).toBe(1);
-    expect(shapedBefore(featuresOf(specs), [8, 7])?.name).toBe(0);
-    expect(shapedBefore(featuresOf(specs, [1]), [7])?.name).toBe(0);
-    expect(shapedBefore(featuresOf(specs), [7, 9])).toBeNull();
-    expect(shapedBefore(featuresOf(specs), [])).toBeNull();
-    expect(shapedBefore([], [7])).toBeNull();
   });
 });

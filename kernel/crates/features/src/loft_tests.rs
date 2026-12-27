@@ -641,7 +641,10 @@ fn open_sections_whose_ends_match_either_way_name_the_sketch_of_the_section() {
     let FeatureError::Operation(failure) = &error else {
         panic!("{error:?}");
     };
-    assert_eq!(failure.error, OperationError::Loft(LoftError::EndsAmbiguous(1)));
+    assert_eq!(
+        failure.error,
+        OperationError::Loft(Box::new(LoftError::EndsAmbiguous(1)))
+    );
     assert_eq!(failure.objects, vec![sketch]);
 }
 
@@ -859,7 +862,10 @@ fn a_failed_loft_names_the_sketch_of_its_section() {
         panic!("the loft fails: {error:?}");
     };
     assert_eq!(failure.operation, OperationKind::Loft);
-    assert_eq!(failure.error, OperationError::Loft(LoftError::LoopCountMismatch(1)));
+    assert_eq!(
+        failure.error,
+        OperationError::Loft(Box::new(LoftError::LoopCountMismatch(1)))
+    );
     assert_eq!(failure.objects, vec![sketch]);
 }
 
@@ -1070,7 +1076,10 @@ fn connections_that_cross_name_the_sketch_of_the_section() {
     let FeatureError::Operation(failure) = error else {
         panic!("the loft fails: {error:?}");
     };
-    let OperationError::Loft(LoftError::ConnectionsCross { section: 1, at }) = failure.error else {
+    let OperationError::Loft(error) = &failure.error else {
+        panic!("a failure of the loft, got {:?}", failure.error);
+    };
+    let LoftError::ConnectionsCross { section: 1, at } = **error else {
         panic!("connections that cross at the second section: {:?}", failure.error);
     };
     assert_eq!(failure.position, Some(at), "the place of the failure marks where");
@@ -1385,7 +1394,7 @@ fn a_guide_off_the_sections_names_the_sketch_of_the_section() {
     };
     assert_eq!(
         failure.error,
-        OperationError::Loft(LoftError::GuideMissesSection { guide: 0, section: 1 })
+        OperationError::Loft(Box::new(LoftError::GuideMissesSection { guide: 0, section: 1 }))
     );
     assert_eq!(failure.objects, vec![part.features()[smaller].name().clone(), arc]);
 }
@@ -1612,7 +1621,7 @@ fn a_guide_with_a_corner_names_the_two_curves_that_meet_there() {
     };
     assert_eq!(
         failure.error,
-        OperationError::Loft(LoftError::GuideCorner { guide: 0, joint: 1 })
+        OperationError::Loft(Box::new(LoftError::GuideCorner { guide: 0, joint: 1 }))
     );
     assert_eq!(failure.objects, vec![low, high]);
     let at = failure.position.expect("a corner has its place");
@@ -1778,7 +1787,7 @@ fn a_point_counts_as_a_section_but_follows_no_guide_and_lies_off_the_plane_besid
         matches!(
             &flat,
             FeatureError::Operation(failure)
-                if failure.error == OperationError::Loft(LoftError::PointTooNear(SweepEnd::End))
+                if failure.error == OperationError::Loft(Box::new(LoftError::PointTooNear(SweepEnd::End)))
         ),
         "{flat:?}"
     );

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// The page of a Freeform in the frame, against a kernel that builds the net unless its edge is asked for G2, at which it
-// fails, or for G3, which it refuses as a whole: the choice of the continuity stays with what the user asked for, what
-// the net missed is gone with the net, and going back to G1 brings the net again.
+// The page of a Freeform in the frame, against a kernel that builds the net unless its edge is asked for G2, at which
+// it fails, or for G3, which it refuses as a whole: the choice of the continuity stays with what the user asked for,
+// what the net missed is gone with the net, and going back to G1 brings the net again.
 import type { ScriptedAnswer } from '@purrametric/kernel-client/testing';
 import type { FeatureStatus, FreeformFaceView, FreeformEdgeView, MeshEdge, Request } from '@purrametric/protocol';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
@@ -28,6 +28,9 @@ const NO_NET: Omit<FreeformFaceView, 'edges'> = {
   face: FACE,
   direction: EDGE,
   counts: [0, 0],
+  degree: [5, 5],
+  spans: [1, 1],
+  baseDeviation: 0,
   nodes: [],
   base: [],
   bound: [],
@@ -69,7 +72,7 @@ function answered(request: Request): ScriptedAnswer {
     target: null,
     side: 1,
     joint: { gap: 0, angle: MISSED_ANGLE, curvature: 0, rate: 0 },
-    missed: 'G1',
+    missed: [{ level: 'G1', value: MISSED_ANGLE }],
   };
   const feature = {
     name: 1,

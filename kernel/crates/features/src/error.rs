@@ -215,10 +215,11 @@ pub enum ParameterError {
         angle: f64,
     },
     /// Loft: the profile gives fewer than two sections, a point at an end counted as one. A loft takes one section
-    /// per sketch and per chain of edges and needs two at least.
+    /// per Face, per sketch whose regions it has and per chain of curves of a sketch or of edges, and needs two at
+    /// least.
     TooFewSections,
-    /// Loft: the regions chosen in this sketch form more than one profile, its curves more than one chain, or it has
-    /// both regions and curves; a section is one connected profile or one chain.
+    /// Loft: the regions chosen in this sketch form more than one profile, or it has both regions and curves; the
+    /// regions of a sketch give one section, a connected profile.
     SectionNotConnected {
         /// The sketch.
         sketch: Name,
@@ -265,6 +266,12 @@ pub enum ParameterError {
     /// passes through, a line along the normal of the plane an angle is measured from, or an angle that is not a
     /// number.
     PlaneUndetermined,
+    /// Construction plane of curves: the curves lie in no plane, and leave the one they come nearest to too far to give
+    /// it (e.g. a helix, two skew arcs).
+    CurvesInNoPlane {
+        /// How far the curves leave the plane they come nearest to, in mm.
+        deviation: f64,
+    },
     /// Construction plane perpendicular to a line or at an angle about it: the object gives no line, being neither
     /// straight nor a circle, an arc or a face of revolution with an axis (e.g. a planar face, which gives only a
     /// normal); in the middle of a line: the object is not straight.
@@ -368,8 +375,8 @@ pub enum ParameterError {
         /// The Face.
         face: Name,
     },
-    /// Split Line: no curve of the Surface Sketch splits a Face: every curve lies on an Edge of the Faces, beyond them,
-    /// or has the same piece of the Faces on both sides.
+    /// Split Line: no curve of the sketch splits a Face: every curve lies on an Edge of the Faces, beyond them, or has
+    /// the same piece of the Faces on both sides, or no Face lies in the plane of the sketch.
     NothingSplit {
         /// The sketch.
         sketch: Name,
@@ -453,6 +460,9 @@ pub enum ParameterError {
     /// Enclose: the sheets, with the faces of the solids, enclose no region: they leave gaps, or lie apart. The sheets,
     /// sorted.
     NothingEnclosed(Vec<Name>),
+    /// Unknit: every Face and Body chosen is a sheet of its own already, a sheet of a single Face or all Faces of a sheet
+    /// that are to stay together. The Faces and the Bodies, in the order chosen.
+    NothingToUnknit(Vec<Name>),
     /// Extrude with `Add`, or a pattern or a mirror whose copies of bodies are added: a tool touches no body of the
     /// scope, or only in an edge or a point, and would stay a body of its own. The regions of the profiles, or the
     /// copies, whose tools stay separate, sorted.
@@ -708,18 +718,23 @@ pub enum ParameterError {
         /// The degree.
         value: usize,
     },
-    /// Freeform: a number of spans of a net or of an entry outside 1 to [`crate::FREEFORM_MAX_SPANS`].
+    /// Freeform: a number of spans of a net or of an entry outside 1 to [`pm_operations::FREEFORM_MAX_SPANS`].
     SpansOutOfRange {
         /// The number of spans.
         value: usize,
     },
-    /// Freeform: more than one span at a degree up to [`crate::FREEFORM_ONE_SPAN_DEGREE`], which cannot be C2 at the
+    /// Freeform: more than one span at a degree up to [`pm_operations::FREEFORM_ONE_SPAN_DEGREE`], which cannot be C2 at the
     /// knots between them.
     SpansBelowCubic {
         /// The degree.
         degree: usize,
         /// The number of spans.
         spans: usize,
+    },
+    /// Freeform: a tolerance of the nets not above the linear resolution, finer than which no distance is measured.
+    NetToleranceTooFine {
+        /// The tolerance, in mm.
+        value: f64,
     },
     /// Freeform: the falloff of an entry negative or not a number.
     RadiusOutOfRange {
@@ -995,6 +1010,8 @@ pub enum OperationKind {
     Freeform,
     /// Knitting sheets.
     Knit,
+    /// Taking Faces off their Bodies as sheets.
+    Unknit,
     /// The skin of faces: their offset by a distance.
     OffsetFaces,
     /// The offset of a solid, each face carried by its own image: offset by a distance (Hollow, Move Face) or carried
@@ -1034,8 +1051,8 @@ pub enum OperationError {
     Profile(ProfileError),
     /// A sweep.
     Sweep(SweepError),
-    /// A loft.
-    Loft(LoftError),
+    /// A loft; boxed for the reason of the boolean: its errors name a guide, a section and a place.
+    Loft(Box<LoftError>),
     /// A boolean; boxed, because its error is the largest and would make every result of a feature larger.
     Boolean(Box<BooleanError>),
     /// A blend; boxed for the reason of the boolean.
@@ -1157,6 +1174,11 @@ pub enum FeatureWarning {
         /// The number of control points of the closest fit.
         count: usize,
     },
+    /// Construction plane of curves: the curves are not quite flat, and the plane is the one they come nearest to.
+    PlaneNearCurves {
+        /// How far the curves leave the plane, in mm.
+        deviation: f64,
+    },
     /// Edit Curve: moves made on a base with another number of control points act on the control points nearest to
     /// their shares.
     MovesMatchedByPlace {
@@ -1183,8 +1205,18 @@ pub enum FeatureWarning {
         edge: Name,
         /// The order missed first, G0 for an Edge that does not reach its target.
         order: Continuity,
-        /// Its largest mismatch: a gap (mm), an angle, a difference of curvatures (1/mm) or of rates (1/mm²).
+        /// Its largest value: a gap in mm, the angle between the normals in rad, or the relative difference of the
+        /// curvatures or of their rates.
         measured: f64,
+    },
+    /// Freeform: at an end of an Edge that is asked to be tangent or more, the held sides of the net that meet there span
+    /// another tangent plane than the one the Edge asks for. The net follows its sides, so it misses the tangency there
+    /// with any number of spans; the Edge can be held in position.
+    CornerOffTangent {
+        /// The Edge.
+        edge: Name,
+        /// The angle between the two planes, in radians.
+        angle: f64,
     },
     /// Freeform: an entry was made on a net of another space that the current one does not contain; it is applied as
     /// the nearest field in the current net.
@@ -1196,6 +1228,12 @@ pub enum FeatureWarning {
     EditsBound {
         /// The index of the entry.
         entry: usize,
+    },
+    /// Freeform: the held Edges bind every control point of a net, so none is left that shapes the Face between them;
+    /// more spans free some.
+    NetBound {
+        /// The Face.
+        face: Name,
     },
 }
 

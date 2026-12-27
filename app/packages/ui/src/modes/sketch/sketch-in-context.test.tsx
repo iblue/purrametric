@@ -205,6 +205,16 @@ describe('The links of the sketch to other components', () => {
     expect(screen.getByText(follows)).toBeTruthy();
   });
 
+  it('of an offset to curves of the sketch itself is broken from the selection as well', async () => {
+    const offset = { kind: { type: 'offset', distance: 2 }, ownSources: [1000] } as const;
+    const { app } = await sketchInContext(SURROUNDINGS, [
+      derivation({ ...offset, ownSources: [...offset.ownSources], construction: false }),
+    ]);
+    act(() => app.actions.select([61]));
+    expect(await screen.findByRole('button', { name: t('sketch.link.break') })).toBeTruthy();
+    expect(screen.getByRole('button', { name: t('sketch.editOffset') })).toBeTruthy();
+  });
+
   it('that are broken are listed only with their selection, as following nothing', async () => {
     const { app } = await sketchInContext(SURROUNDINGS, [derivation({ held: true })]);
     expect(screen.queryByText(t('sketch.derivations'))).toBeNull();

@@ -4,8 +4,8 @@ description = "Bug report 2026-11-15-221733: Fillet 2 (r = 1) of the lower circl
 name = "Loft 1 · Body()"
 shells = 1
 faces = 14
-edges = 33
-vertices = 21
+edges = 31
+vertices = 19
 genus = 0
 volume = 259239.91017533815
 area = 27985.03462598124

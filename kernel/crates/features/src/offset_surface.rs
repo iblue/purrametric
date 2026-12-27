@@ -2,16 +2,15 @@
 //! connected piece of them ([`OperationsWorld::offset_faces`]). The faces chosen stay as they are; the sheets have their
 //! topology on the offsets of their surfaces.
 
-use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_naming::{Name, Reference, Token};
 use pm_operations::prelude::*;
-use pm_operations::{OffsetFacesError, SkinCell, SkinError, SkinFace};
+use pm_operations::{OffsetFacesError, Skin, SkinCell, SkinError, SkinFace};
 use pm_topology::{FaceId, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::held_references::feature_accessors;
 use crate::parameter::{FeatureParameter, NumberSlot};
-use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 
 /// Faces offset by a distance as new sheets, one per connected piece.
@@ -75,7 +74,7 @@ impl OffsetSurfaceFeature {
         vec![(FeatureParameter::Distance, NumberSlot::length(&mut self.distance))]
     }
 
-    /// The references to the faces to offset, each resolved with [`Need::Many`].
+    /// The references to the faces to offset, each resolved with [`crate::Need::Many`].
     pub fn faces(&self) -> &[Reference] {
         &self.faces
     }
@@ -93,8 +92,8 @@ impl OffsetSurfaceFeature {
     /// Regenerates the feature:
     ///
     /// 1. **Checking** the distance: not below 0 and finite.
-    /// 2. **Resolving:** every reference with [`Need::Many`] to faces, double hits removed.
-    /// 3. **The skin** ([`OperationsWorld::offset_faces`]) at the distance, on the side the faces face or, flipped,
+    /// 2. **Resolving:** every reference with [`crate::Need::Many`] to faces, double hits removed.
+    /// 3. **The skin** ([`sheets_beside`]) at the distance, on the side the faces face or, flipped,
     ///    behind them: a new sheet `Body()` per connected piece of the faces chosen, with a face `Face(source)` per
     ///    face that keeps a region there, on the offset of its surface; every edge where the offsets of its faces
     ///    meet, every vertex where its edges meet. A round no wider than the distance has no face in the new sheet. At
@@ -112,42 +111,52 @@ impl OffsetSurfaceFeature {
     /// The resolutions, and the operation: per face an offset of its surface, per sharp edge an intersection.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         ParameterError::check_distance(self.distance).map_err(FeatureError::Parameter)?;
-        let mut faces: Vec<FaceId> = Vec::new();
-        for index in 0..self.faces.len() {
-            for hit in ctx.resolve(index, EntityKind::Face, Need::Many)?.hits {
-                let Located::Face(face) = hit else {
-                    panic!("a reference to a face resolves to faces");
-                };
-                if !faces.contains(&face) {
-                    faces.push(face);
-                }
-            }
-        }
+        let faces = ctx.resolve_faces(0..self.faces.len())?;
         let distance = if self.flip { -self.distance } else { self.distance };
-        let creator = ctx.creator().clone();
-        let name = |cell: SkinCell<'_>| match cell {
-            SkinCell::Body => creator.created(Token::Body, Vec::new()),
-            SkinCell::Face(_, source) => creator.created(Token::Face, vec![source.clone()]),
-            SkinCell::Step(_, source) => creator.created(Token::Side, source.into_iter().cloned().collect()),
-        };
-        ctx.operation(OperationKind::OffsetFaces, |world| {
-            world.offset_faces(&faces, distance, name)
-        })
-        .map(|_| ())
-        .map_err(|error| {
-            let world = ctx.state().world();
-            let objects = match error {
-                OffsetFacesError::NothingLeft { face, .. } => world.face_name(face).into_iter().collect(),
-                OffsetFacesError::Skin(error) => skin_objects(world, error),
-            };
-            FeatureError::Operation(OperationFailure {
-                operation: OperationKind::OffsetFaces,
-                error: OperationError::OffsetFaces(error),
-                objects,
-                position: None,
-            })
-        })
+        sheets_beside(ctx, &faces, distance).map(|_| ())
     }
+}
+
+/// The offset of `faces` by `distance` along their normals ([`OperationsWorld::offset_faces`]) as new sheets of the
+/// feature, one `Body()` per connected piece of them, each Face `Face(source)` after the Face it is the image of. At
+/// the distance 0 they are a copy of the Faces.
+///
+/// # Preconditions
+/// At least one Face, each named once; `distance` is finite.
+///
+/// # Errors
+/// [`FeatureError::Operation`] with [`OperationKind::OffsetFaces`], the error of the operation and the face, the edge or
+/// the vertex it names.
+///
+/// # Cost
+/// That of the operation: per face an offset of its surface, per sharp edge an intersection; at the distance 0 a copy.
+pub(crate) fn sheets_beside(
+    ctx: &mut Regeneration<'_>,
+    faces: &[FaceId],
+    distance: f64,
+) -> Result<Vec<Skin>, FeatureError> {
+    let creator = ctx.creator().clone();
+    let name = |cell: SkinCell<'_>| match cell {
+        SkinCell::Body => creator.created(Token::Body, Vec::new()),
+        SkinCell::Face(_, source) => creator.created(Token::Face, vec![source.clone()]),
+        SkinCell::Step(_, source) => creator.created(Token::Side, source.into_iter().cloned().collect()),
+    };
+    ctx.operation(OperationKind::OffsetFaces, |world| {
+        world.offset_faces(faces, distance, name)
+    })
+    .map_err(|error| {
+        let world = ctx.state().world();
+        let objects = match error {
+            OffsetFacesError::NothingLeft { face, .. } => world.face_name(face).into_iter().collect(),
+            OffsetFacesError::Skin(error) => skin_objects(world, error),
+        };
+        FeatureError::Operation(OperationFailure {
+            operation: OperationKind::OffsetFaces,
+            error: OperationError::OffsetFaces(error),
+            objects,
+            position: None,
+        })
+    })
 }
 
 /// The names of the objects a failed skin names ([`SkinError`]): the face whose surface has no offset, the edge that

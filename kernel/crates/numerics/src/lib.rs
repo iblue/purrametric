@@ -3,8 +3,9 @@
 //! and their exponential map, polynomials in Bernstein form, trigonometric polynomials, jets (derivatives at a point
 //! and their enclosures), the isolation of zeros by a Lipschitz constant, the band of a function of one variable (where
 //! it lies within a bound, by enclosures), boxes, disjoint sets, assignments of the least cost, the bridges of a graph,
-//! oriented boxes and their separating axes, the hasher, the division of ranges into equal parts, the global accuracy,
-//! the comparisons of floating-point numbers and the exact predicates of the plane (orientation and in-circle).
+//! the swings of a sequence, the turning of a run of directions, oriented boxes and their separating axes, the hasher,
+//! the division of ranges into equal parts, the global accuracy, the comparisons of floating-point numbers and the
+//! exact predicates of the plane (orientation and in-circle).
 //! Numerics knows nothing of curves, surfaces, topology or sketches; what it computes it receives through callbacks.
 //!
 //! # Determinism
@@ -78,9 +79,11 @@ mod rotation;
 mod scatter;
 mod sets;
 mod solve;
+mod swings;
 mod traced;
 mod transform;
 mod trig;
+mod turning;
 mod twist2;
 mod vector;
 
@@ -90,9 +93,9 @@ pub use accuracy::{
     MODEL_EXTENT, MODEL_SPACING, NORMAL_ROUNDING, PARAMETER_RESOLUTION, RESIDUAL_ROUNDING, SKETCH_LENGTH_ACCURACY,
     SKETCH_METRIC_TARGET, TARGET_DIVISOR, TENTH, TRANSVERSE_FIT_ACCURACY, UMBILIC_RESOLUTION, agrees_to_order_within,
     ball_half_angle, capped_tolerance, compare_parameters, crossing_zone, exceeds_local_tolerance,
-    exceeds_stored_tolerance, first_order_reach, floored_tolerance, is_regular_within, is_same_curvature_within,
-    is_same_normal_within, is_sliver, is_tangent_within, larger_tolerance, largest_tolerance, nth_order_reach,
-    parameter_resolution_at, parameter_step, residual_rounding_at, same_parameter, second_order_angle,
+    exceeds_stored_tolerance, first_order_reach, floored_tolerance, gap_of_order, is_regular_within,
+    is_same_curvature_within, is_same_normal_within, is_sliver, is_tangent_within, larger_tolerance, largest_tolerance,
+    nth_order_reach, parameter_resolution_at, parameter_step, residual_rounding_at, same_parameter, second_order_angle,
     second_order_reach, second_order_step, single_precision_rounding, total_order_key, touch_zone, zone_side,
 };
 pub use antiderivative::Antiderivative;
@@ -153,8 +156,10 @@ pub use solve::{
     GN_PART_STEPS, GN_SHRINK, GN_SLIDE_FALL, GN_SLIDE_RATIO, GN_SLIDE_SHRINKS, GaussNewton, GaussNewtonResult,
     LeastSquares, Minimum, NEWTON_MAX_STEPS, Newton, SMALL_SYSTEM, SolveError, solve_small, solve_small_over,
 };
+pub use swings::swings;
 pub use traced::{TracedPoints, TracedPolyline, TracedSegments, TracedVector};
 pub use transform::Transform;
 pub use trig::TrigPolynomial;
+pub use turning::{polyline_turning, turning};
 pub use twist2::{TWIST_SERIES_BELOW, Twist2, Twisted};
 pub use vector::{NearestPlace, Vec2, Vec3};

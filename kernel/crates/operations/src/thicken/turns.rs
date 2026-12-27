@@ -316,13 +316,8 @@ pub(super) fn unite(world: &mut World, body: BodyId) -> Option<BodyId> {
     if compare_parameters(lo, start) != Comparison::Within || compare_parameters(hi, end) != Comparison::Within {
         return None;
     }
-    let radius = |band: &BlendSurface| {
-        band.section()
-            .constant_size()
-            .map(|r| r * band.placement().length_factor())
-    };
     let mut at = Vec::new();
-    stations([(a, radius(a)?), (b, radius(b)?)], lo, hi, &mut at)?;
+    stations([(a, a.tube_radius()?), (b, b.tube_radius()?)], lo, hi, &mut at)?;
     if at.is_empty() {
         return None;
     }

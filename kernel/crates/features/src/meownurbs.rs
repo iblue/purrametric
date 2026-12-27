@@ -330,17 +330,17 @@ impl MeowNurbsFeature {
             (None, Fairing::ThinPlate) => world.thin_plate_fill(&pieces, name).map(|_| Vec::new()),
         });
         let missed = filled.map_err(|error| {
-            let objects = match &error {
-                MeowError::NotClosed(source) => vec![source.clone()],
-                MeowError::NotAChain(sources) => sources.clone(),
-                MeowError::Net(NetFailure::OffPiece { source, .. }) => source.iter().cloned().collect(),
-                MeowError::TooManyChains | MeowError::Fill(_) | MeowError::Net(_) => Vec::new(),
+            let (objects, position) = match &error {
+                MeowError::NotClosed(open) => (open.sources().into_iter().cloned().collect(), Some(open.at)),
+                MeowError::NotAChain(sources) => (sources.clone(), None),
+                MeowError::Net(NetFailure::OffPiece { source, .. }) => (source.iter().cloned().collect(), None),
+                MeowError::TooManyChains | MeowError::Fill(_) | MeowError::Net(_) => (Vec::new(), None),
             };
             FeatureError::Operation(OperationFailure {
                 operation: OperationKind::MeowFill,
                 error: OperationError::Meow(error),
                 objects,
-                position: None,
+                position,
             })
         })?;
         for MissedPiece {

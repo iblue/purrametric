@@ -85,11 +85,19 @@ A transform of bodies that a seed feature created is itself a possible seed feat
 | Sweep | u that of the profile, v that of the spine | (k of the profile, k of the spine) | profile and spine T, direction Q, parameter `at` · k of the spine, twist rate / s (radians per length), whole turns stay |
 | Loft | u ∈ [0, 1], v the knots | (1, 1) | each section T, its map u ↦ t of the curve with the factor of its curve |
 | Guided Loft | as Loft | (1, 1) | loft as above, each guide T with its chain (see below), centers and kept points T, normals Q |
-| Blend | u the parameter of the edge of the definition, v angle or chord | (1, 1) | under a rigid motion the placement followed by T; under a scaling none yet (see below) |
+| Blend | u the parameter of the edge of the definition, v angle or chord | (1, 1) | the placement followed by T (see below) |
 
 A chain (`CurveChain`) has as its parameter the arc length from the first joint (section in the module): factor s, except for a single piece, which keeps the parameter of its curve (its factor).
 
-A blend lies in space with its placement; fit, supports and edge stay in the space of the definition. The image under a scaling would be the placement followed by T, if the blend multiplied everything it measures in the space of the definition and outputs as a length of the World (the radius of its tube, the distances of the search for the nearest point and for the foot on the centers, the bounds of its derivatives) by the factor of the placement, and divided by it every tolerance of the World it checks against there. That concerns `tube.rs`, `nearest.rs`, `spine.rs` and the bounds in `blend_surface.rs` and is not built: `SurfaceEval::similar` of a blend is empty under a scaling, and the transform fails cleanly with `Operation.Image.Surface` at the face (open point 1).
+A blend lies in space with its placement; fit, supports and edge stay in the space of the definition. The image under a scaling is the placement followed by T, and with it the placement carries the factor s. The fit is not computed again and u keeps its values, so every PCurve of a Lane on the blend stays as it is.
+
+- **Searches** (the nearest point, the foot on the centers, the section through a point, the proof of the tube) run in the space of the definition. A tolerance, an accuracy or a distance of the World goes in divided by s (`BlendSurface::length_in_definition`), a distance comes out multiplied by s (`length_in_world`).
+- **Lengths handed out** (the radius of the tube, the distances, the errors of the fit, the length of the centers) are those of the World. A bound of a derivative is multiplied by the norm of the placement rounded up, not by s: a bound must not lie below the true stretch by a rounding.
+- **Ratios stay.** How fast a section moves along its axis per u is the sine of an angle, since u is a length along the edge of the definition. A band folds exactly where the unscaled one does.
+- **Contacts** have their places in the parameters of the image of the support, which are s times those of the support where they are lengths. The supports of the definition themselves keep their parameters.
+- **The line of the centers** of a straight round is no `Line` under a scaling: its parameter would be a length of the World and u is not. The quintic of the fit takes its place.
+
+The alternative, a definition with every length multiplied by s, would have to fit again or to scale the net, the ends of its chunks and the continuation of the edge, and would meet the accuracy of the fit only by a new proof. The price of the placement: the error of the fit grows by s in the World, as the tolerances of the Edges and Vertices of the Body do under the same scaling.
 
 **Topology** (`World::transform_body`, the one place that moves bodies):
 
@@ -180,10 +188,10 @@ D1 to D3 are the decisions of section 7, to be signed off before code is written
 - **D2. Scaling a sketch.** The image needs the geometry of the sketch scaled by s (points, radii, every length dimension; angles stay; the derived geometry likewise), a `Sketch::scaled` in `pm-sketch`, so that the scaled sketch is again a solved sketch whose dimensions it satisfies. Recommended: build it, after the open work in `pm-sketch` (spatial sketches) is committed; until then a scaling with a sketch fails with `ParameterError::SketchNotScaled`. Alternative: always a clean failure.
 - **D3. Construction points.** They follow from the same rule at the cost of one row. Recommended: included.
 
-1. **Scaling a blend:** the measurements of the blend in the space of the definition with the factor of its placement (section 6). Of the 20 parts of the library, one fails on this (00788829). Cost: check every public function of `tube.rs`, `nearest.rs` and `spine.rs` and the bounds of `blend_surface.rs` and provide them with the factor, with tests under a scaled placement against the unscaled one.
-2. **Threads under a scaling:** the placement of a cosmetic thread follows T, its data (nominal diameter, pitch, depth) stay; a scaled hole then carries a thread that no longer fits. Whether it is dropped, scaled along or stays is a decision about manufacturing data, not one of geometry.
-3. **Axis of a side face:** the axis of a cylinder that an extrusion makes from a circle is in the kernel the normal of the circle, independently of the direction of the extrusion. In CADFS, in the only observed case (00873734, extrusion against the normal of the sketch, rotation by 5°), it ran the opposite way, i.e. with the extrusion. One case carries no rule; whether the axis there follows the motion or always runs against the kernel is decided only by a second case with an extrusion along the normal.
+1. **Threads under a scaling:** the placement of a cosmetic thread follows T, its data (nominal diameter, pitch, depth) stay; a scaled hole then carries a thread that no longer fits. Whether it is dropped, scaled along or stays is a decision about manufacturing data, not one of geometry.
+2. **Axis of a side face:** the axis of a cylinder that an extrusion makes from a circle is in the kernel the normal of the circle, independently of the direction of the extrusion. In CADFS, in the only observed case (00873734, extrusion against the normal of the sketch, rotation by 5°), it ran the opposite way, i.e. with the extrusion. One case carries no rule; whether the axis there follows the motion or always runs against the kernel is decided only by a second case with an extrusion along the normal.
 
 ## History
 
 - 11-22: scaling built (section 6) for all types except the blend. Of the 20 parts `Unsupported transform transformType SCALE_UNIFORMLY`, 16 are correct; 00788829 fails at the blend (`Operation.Image.Surface`), 00141417 at an imprint query, 00162784 at the reference, 00617065 at a query `SWEPT_BODY`. 395 correct parts (300 random, all 96 with `transform`) and 200 of the original models: no regression.
+- 12-26: scaling built for the blend as well.

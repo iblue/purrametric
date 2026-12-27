@@ -7,7 +7,7 @@
 // Which pieces join into a loop, which face lies beside a piece, whether a continuity can hold there and where the
 // middle of a piece lies the kernel decides.
 import type { ContinuityLevel, Fairing, FeatureParameter, NameId, Revived } from '@purrametric/protocol';
-import { type AppState, inputView, viewMiddle, viewObjects } from '@purrametric/store';
+import { type AppState, inputView, viewMiddle } from '@purrametric/store';
 import { useId } from 'react';
 
 import { command, inModel } from '../commands/command';
@@ -16,6 +16,7 @@ import { CONTINUITY_LEVELS, CONTINUITY_NAMES, CONTINUITY_OPTIONS } from '../eval
 import type { MessageKey } from '../i18n/i18n';
 import { ChoiceField, MeasureField, Section, SelectionBox } from './fields';
 import {
+  CURVE_OR_PIECE_KINDS,
   type FeatureMarker,
   type FeatureModule,
   type FeaturePageProps,
@@ -23,6 +24,7 @@ import {
   nameListField,
   ON_SURFACES_TAB,
   openPage,
+  selectedCurvesOrPieces,
   type SelectionField,
   type SpecOf,
 } from './feature-module';
@@ -69,19 +71,12 @@ const TAG_TEXTS: Readonly<Record<ContinuityLevel, MessageKey>> = {
 const MIXED = 'mixed';
 
 /**
- * The kinds of objects that bound a fill or guide it: pieces of curves of sketches, where the curve under the pointer
- * is cut, else the curve, pieces of edges of bodies, where the edge under the pointer is cut, else the edge, and
- * construction curves.
- */
-const CURVE_KINDS = ['sketchPiece', 'sketchCurve', 'edgePiece', 'edge', 'curve'] as const;
-
-/**
  * The field of the boundary: edges and curves of sketches and pieces of either, in the order picked; a pick toggles one. A
  * piece picked anew has `DEFAULT_CONTINUITY`, one that stays keeps its own.
  */
 const BOUNDARY: SelectionField<'meowNurbs'> = {
   ...nameListField<MeowSpec>(
-    { id: 'boundary', label: 'meowNurbs.boundary', hint: 'meowNurbs.boundaryHint', kinds: CURVE_KINDS },
+    { id: 'boundary', label: 'meowNurbs.boundary', hint: 'meowNurbs.boundaryHint', kinds: CURVE_OR_PIECE_KINDS },
     (spec) => spec.boundary.map((piece) => piece.piece),
     (spec, names) => ({
       ...spec,
@@ -100,7 +95,7 @@ const BOUNDARY: SelectionField<'meowNurbs'> = {
 
 /** The field of the guides: edges, curves of sketches and pieces of them; a pick toggles one. */
 const GUIDES = nameListField<MeowSpec>(
-  { id: 'guides', label: 'meowNurbs.guides', hint: 'meowNurbs.guidesHint', kinds: CURVE_KINDS },
+  { id: 'guides', label: 'meowNurbs.guides', hint: 'meowNurbs.guidesHint', kinds: CURVE_OR_PIECE_KINDS },
   (spec) => spec.guides,
   (spec, guides) => ({ ...spec, guides }),
 );
@@ -227,15 +222,9 @@ export function continuityTags(
  * None.
  */
 export function newMeowNurbs(state: AppState): MeowSpec {
-  const objects = viewObjects(inputView(state));
   return {
     type: 'meowNurbs',
-    boundary: state.selection
-      .filter((name) => {
-        const kind = objects.get(name)?.kind;
-        return kind === 'sketchCurve' || kind === 'sketchPiece' || kind === 'edge' || kind === 'edgePiece';
-      })
-      .map((piece) => ({ piece, continuity: DEFAULT_CONTINUITY })),
+    boundary: selectedCurvesOrPieces(state).map((piece) => ({ piece, continuity: DEFAULT_CONTINUITY })),
     guides: [],
     strength: DEFAULT_MEOW_STRENGTH,
     fairing: DEFAULT_FAIRING,

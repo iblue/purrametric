@@ -77,3 +77,13 @@ export function ErrorBox({ message }: { readonly message: Message }) {
     </div>
   );
 }
+
+/** A warning of the page: what the kernel has to say about a result it built. */
+export function WarningBox({ message }: { readonly message: Message }) {
+  return (
+    <div className="pm-warning" role="status">
+      <Icon name="warning" />
+      <MessageText message={message} />
+    </div>
+  );
+}

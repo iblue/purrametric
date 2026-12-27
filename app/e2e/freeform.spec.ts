@@ -1,8 +1,8 @@
 // Shaping a sheet at its net as a hand does it, against the real kernel: an edge is aligned with the edge of another
 // sheet, control points are dragged in the view, every drag is one step to take back while the page is open, all of them
 // are one feature, and the shaped face opens that feature again. The two sheets are 160 mm long and stand at a right
-// angle, their facing edges 4 mm and 5 mm from the line in which they would meet. And an edge asked for a continuity the
-// net cannot have: the page says so and keeps the choice, with which the user goes back.
+// angle, their facing edges 4 mm and 5 mm from the line in which they would meet. And an edge asked for a continuity
+// the net cannot have: the page says so and keeps the choice, with which the user goes back.
 import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
@@ -12,7 +12,10 @@ import { appUrl, choose, expect, settled, snapshot, test, viewShown } from './fi
 /** The two sheets. */
 const PART = new URL('files/two-sheets-apart.part.json', import.meta.url);
 
-/** A trough of 200 mm whose inner face, of radius 40, is rebuilt with one span and runs into rounds of 1 mm on both sides. */
+/**
+ * A trough of 200 mm whose inner face, of radius 40, is rebuilt with one span and runs into rounds of 1 mm on both
+ * sides.
+ */
 const ROUNDS_PART = new URL('files/trough-with-a-rebuilt-face.part.json', import.meta.url);
 
 /** The middle of the edge that is aligned, and of the edge of the other sheet that it comes to lie on, in mm. */
@@ -230,7 +233,8 @@ test('the continuity of an edge can be changed back after the kernel could not b
   await expect.poll(() => continuities(page).evaluateAll(valuesOf)).toEqual(['G0', 'G1', 'G0', 'G1']);
   const first = await net(page);
 
-  // The arcs at the ends of the edge are kept and bend otherwise than the round: the page says so, and keeps the choice.
+  // The arcs at the ends of the edge are kept and bend otherwise than the round: the page says so, and keeps the
+  // choice.
   const beside = continuities(page).nth(1);
   await beside.selectOption('G2');
   await settled(page);
@@ -243,4 +247,20 @@ test('the continuity of an edge can be changed back after the kernel could not b
   const again = await net(page);
   expect(again.status).toBe('shown');
   expect(farthestApart(first, again)).toBeLessThan(JOINED_WITHIN);
+
+  // The same with both edges, at which the net would run through the other faces, and with the spans the kernel finds.
+  const refused = page.getByText(/^The net of .* cannot have G2 along all of /);
+  await beside.selectOption('G2');
+  await continuities(page).nth(3).selectOption('G2');
+  await settled(page);
+  await expect(refused).toBeVisible();
+  await page.getByRole('combobox', { name: 'Spans by', exact: true }).selectOption({ label: 'Tolerance' });
+  await settled(page);
+  await expect(refused).toBeVisible();
+  expect(await continuities(page).evaluateAll(valuesOf)).toEqual(['G0', 'G2', 'G0', 'G2']);
+  await beside.selectOption('G1');
+  await continuities(page).nth(3).selectOption('G1');
+  await settled(page);
+  await expect(refused).toHaveCount(0);
+  expect((await net(page)).status).toBe('shown');
 });

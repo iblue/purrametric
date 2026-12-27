@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AUTOSAVE_KEY, type KeyValueStorage, keyValueAutosave, safeStorage } from './autosave';
 import { deferred } from './deferred';
+import { type ExchangeTimes, exchangeTimes, observeExchanges } from './exchange-times';
 import { LOG_LIMIT, RequestLog, type RequestLogEntry } from './request-log';
 
 /** A storage in memory that throws on read or on write when told to. */
@@ -89,13 +90,111 @@ function entry(id: number): RequestLogEntry {
     queuedAt: id,
     sentAt: null,
     doneAt: null,
+    network: null,
     requestBytes: null,
     replyBytes: null,
     detail: null,
   };
 }
 
+/** The times of an exchange the browser started at `startedAt`. */
+const timesFrom = (startedAt: number): ExchangeTimes => ({
+  startedAt,
+  requestedAt: startedAt + 1,
+  answeredAt: startedAt + 5,
+  receivedAt: startedAt + 6,
+});
+
+describe('exchangeTimes', () => {
+  it('reads the times of an exchange from the entry of the browser', () => {
+    const timing = { name: '/api/kernel', startTime: 10, requestStart: 11, responseStart: 15, responseEnd: 16 };
+    expect(exchangeTimes(timing)).toEqual(timesFrom(10));
+  });
+});
+
+/** An entry of the browser's record: the request to `name` with the times `times`. */
+class Timing implements PerformanceEntry {
+  readonly entryType = 'resource';
+  readonly startTime: number;
+  readonly duration: number;
+  readonly requestStart: number;
+  readonly responseStart: number;
+  readonly responseEnd: number;
+  constructor(
+    readonly name: string,
+    times: ExchangeTimes,
+  ) {
+    this.startTime = times.startedAt;
+    this.duration = times.receivedAt - times.startedAt;
+    this.requestStart = times.requestedAt;
+    this.responseStart = times.answeredAt;
+    this.responseEnd = times.receivedAt;
+  }
+  toJSON(): unknown {
+    return { name: this.name, startTime: this.startTime, duration: this.duration };
+  }
+}
+
+describe('observeExchanges', () => {
+  /** An observer nothing is reported to: what the browser passes to a callback beside the entries. */
+  const idle = new PerformanceObserver(() => undefined);
+  /** What the page observes with the observer it made last, none while it observes nothing. */
+  let observed: PerformanceObserverInit | null = null;
+  /** Hands the observer the page made last the entries of the browser's record. */
+  let hand: ((entries: readonly PerformanceEntry[]) => void) | null = null;
+
+  /** The browser's observer, whose entries the test hands over. */
+  class Observer {
+    constructor(callback: PerformanceObserverCallback) {
+      hand = (entries) => {
+        const list = {
+          getEntries: () => [...entries],
+          getEntriesByType: (type: string) => entries.filter((timing) => timing.entryType === type),
+          getEntriesByName: (name: string) => entries.filter((timing) => timing.name === name),
+        };
+        callback(list, idle);
+      };
+    }
+    observe(what: PerformanceObserverInit): void {
+      observed = what;
+    }
+    disconnect(): void {
+      observed = null;
+    }
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('reports the exchanges with the endpoint alone, until it is ended', () => {
+    vi.stubGlobal('window', { location: { href: 'http://host:1/?kernel=http' } });
+    vi.stubGlobal('PerformanceObserver', Observer);
+    vi.stubGlobal('PerformanceResourceTiming', Timing);
+    const reported: ExchangeTimes[] = [];
+    const end = observeExchanges('/api/kernel', (times) => reported.push(times));
+    expect(observed).toEqual({ type: 'resource' });
+    const names = ['http://host:1/api/kernel', 'http://host:1/api/kernel/stop', 'http://host:1/font.woff2'];
+    hand?.(names.map((name, i) => new Timing(name, timesFrom(i))));
+    expect(reported).toEqual([timesFrom(0)]);
+    end();
+    expect(observed).toBeNull();
+  });
+});
+
 describe('RequestLog', () => {
+  it('puts the times of an exchange into the last entry sent before it, and drops those of none', () => {
+    const log = new RequestLog();
+    for (const id of [1, 2, 3]) log.add(entry(id));
+    log.update(1, { sentAt: 10 });
+    log.update(2, { sentAt: 20 });
+    log.time(timesFrom(9));
+    expect(log.entries.map(({ network }) => network)).toEqual([null, null, null]);
+    log.time(timesFrom(20));
+    log.time(timesFrom(11));
+    expect(log.entries.map(({ network }) => network)).toEqual([timesFrom(11), timesFrom(20), null]);
+  });
+
   it('keeps the newest entries up to the limit, oldest first', () => {
     const log = new RequestLog();
     for (let id = 1; id <= LOG_LIMIT + 2; id++) {

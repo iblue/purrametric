@@ -22,6 +22,7 @@ import type { FilletTransition } from "./FilletTransition";
 import type { FreeformEdgeSpec } from "./FreeformEdgeSpec";
 import type { FreeformEntrySpec } from "./FreeformEntrySpec";
 import type { FreeformLayerSpec } from "./FreeformLayerSpec";
+import type { FreeformSpans } from "./FreeformSpans";
 import type { FreeformStrokeSpec } from "./FreeformStrokeSpec";
 import type { GuideInfluence } from "./GuideInfluence";
 import type { HelixSize } from "./HelixSize";
@@ -190,10 +191,10 @@ result: ProfileResult,
  */
 direction: AxisChoice | null, } | { "type": "loft", 
 /**
- * The profile, grouped into sections: per sketch its regions, which form one profile, or for a surface its
- * curves, entities of the sketch that form one chain; for a surface also edges of bodies, a section per
- * chain they form at their vertices. The sections follow the order in which their sketches and chains are
- * first hit, the order of the choice.
+ * The profile, grouped into sections: per planar face one, per sketch its regions, which form one profile, and
+ * for a surface a section per chain the chosen curves of a sketch form at the points they share and per chain
+ * the chosen edges of bodies form at their vertices. The sections follow the order in which their faces,
+ * regions and chains are first hit, the order of the choice.
  */
 profile: Array<NameId>, 
 /**
@@ -577,9 +578,9 @@ faces: Array<NameId>,
  */
 degree: [number, number], 
 /**
- * The number of uniform spans along U and along V, from 1; one at a degree below 3.
+ * The number of uniform spans along U and along V, or the tolerance that finds it.
  */
-spans: [number, number], 
+spans: FreeformSpans, 
 /**
  * The edge along which U runs; none for the side along which the face's surface changes most in its first
  * parameter.
@@ -627,7 +628,24 @@ result: KnitResult,
  * The tolerance of its own in mm, the gap control: boundaries within it of each other are joined; above 0 and
  * at most the bound of a stored tolerance. None: within the tolerances of the surface bodies.
  */
-tolerance: number | null, } | { "type": "thicken", 
+tolerance: number | null, } | { "type": "unknit", 
+/**
+ * The faces to take off, of solids or surface bodies; what is left of a body is a surface body with its name.
+ * May be empty if `bodies` is not.
+ */
+faces: Array<NameId>, 
+/**
+ * Bodies taken apart into a surface body per face. May be empty if `faces` is not.
+ */
+bodies: Array<NameId>, 
+/**
+ * Whether faces of `faces` that share an edge stay one surface body; otherwise each is one of its own.
+ */
+together: boolean, 
+/**
+ * Whether the bodies stay as they are and the surface bodies are copies.
+ */
+keep: boolean, } | { "type": "thicken", 
 /**
  * The surface bodies to thicken; at least one.
  */
@@ -781,7 +799,7 @@ flip: boolean,
  */
 propagate: boolean, } | { "type": "splitLine", 
 /**
- * The Surface Sketch. None while a draft awaits it, and where the feature splits along `line`.
+ * The sketch, on Faces or in a plane. None while a draft awaits it, and where the feature splits along `line`.
  */
 sketch: NameId | null, 
 /**

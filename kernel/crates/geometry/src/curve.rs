@@ -448,6 +448,30 @@ pub enum CurvePlane {
     Spatial,
 }
 
+/// The arc lengths of a curve over a range and over each of its spans there ([`Curve::span_lengths`]).
+///
+/// Invariant: the spans lie in a row from the start of the range to its end, each with the length of the curve over it.
+/// Established by [`Curve::span_lengths`].
+///
+/// # Cost
+/// 24 bytes per span and 48 bytes.
+#[derive(Clone, Debug)]
+pub struct SpanLengths {
+    /// The ends of the range.
+    range: [f64; 2],
+    /// The arc length over the range.
+    total: f64,
+    /// The ends of every span and its arc length.
+    spans: Vec<([f64; 2], f64)>,
+}
+
+impl SpanLengths {
+    /// The arc length over the whole range.
+    pub fn total(&self) -> f64 {
+        self.total
+    }
+}
+
 impl Curve {
     /// The whole range the curve is given over, with the reason why it ends at each end: that of its
     /// [`CurveEval::domain`] without a request, for a curve on a surface that of its curve in the parameter plane,
@@ -619,6 +643,119 @@ impl Curve {
     /// ```
     pub fn repeats_over(&self, length: f64) -> bool {
         self.repeat().is_some_and(|r| same_parameter(r, length))
+    }
+
+    /// The range about [t0, t1] beyond which the curve is not evaluated, for a curve known to be evaluated over it, as
+    /// that of an edge is: [t0, t1] and what the held range ([`CurveEval::held_range`]) reaches beyond it. A held
+    /// range alone may stop short of the end of an edge: that of a curve on a surface is proven over boxes, which are
+    /// wider than a curve that runs along the end of the data of its surface.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range known to be evaluated.
+    /// - `t1`: its end.
+    ///
+    /// # Returns
+    /// A range that holds t0 and t1; [t0, t1] itself where the curve has no held range or one apart from it.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; the curve is evaluated over [t0, t1].
+    ///
+    /// # Cost
+    /// That of [`CurveEval::held_range`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line goes on without end.
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// assert_eq!(line.held_about(0.0, 1.0).ends(), (f64::NEG_INFINITY, f64::INFINITY));
+    /// ```
+    pub fn held_about(&self, t0: f64, t1: f64) -> Range {
+        let known = Range::new(t0, t1);
+        match self.held_range() {
+            Some(held) if held.meet_exact(known).is_some() => held.union(known),
+            _ => known,
+        }
+    }
+
+    /// The domain of the curve ([`CurveEval::domain`]) over its whole parameter line, for a curve known to be defined
+    /// over [t0, t1], as that of an edge is: that domain and [t0, t1], with the reason on each side. The domain alone
+    /// may stop short of the end of an edge by the resolution of its search, or beside one that wanders along the end
+    /// of the data of its surface.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range known to be defined.
+    /// - `t1`: its end.
+    ///
+    /// # Returns
+    /// A domain whose range holds t0 and t1, never empty; where the domain of the curve lies apart from them, [t0, t1]
+    /// with the reasons it gives.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; the curve is defined over [t0, t1].
+    ///
+    /// # Cost
+    /// That of [`CurveEval::domain`] over the whole parameter line, which a curve on a surface keeps.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, CurveDomain, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line goes on without end.
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// assert_eq!(line.domain_about(0.0, 1.0), CurveDomain::unlimited(f64::NEG_INFINITY, f64::INFINITY));
+    /// ```
+    pub fn domain_about(&self, t0: f64, t1: f64) -> CurveDomain {
+        let known = Range::new(t0, t1);
+        let domain = self.domain(f64::NEG_INFINITY, f64::INFINITY);
+        match domain.range {
+            Some(range) if range.meet_exact(known).is_some() => CurveDomain {
+                range: Some(range.union(known)),
+                ..domain
+            },
+            _ => CurveDomain {
+                range: Some(known),
+                start: domain.start.or(domain.end),
+                end: domain.end.or(domain.start),
+            },
+        }
+    }
+
+    /// `t`, or the end of the curve ([`CurveEval::domain`]) it lies beyond by at most `slack`. For a curve asked
+    /// through a map from another parameter: that parameter is known to its own resolution, which the map may stretch
+    /// past the resolution of the parameter of the curve, beyond which a curve whose data end is not evaluated.
+    ///
+    /// # Parameters
+    /// - `t`: the parameter as the map gives it.
+    /// - `slack`: the resolution of the parameter mapped, taken through the map, at least 0.
+    ///
+    /// # Cost
+    /// That of [`CurveEval::domain`] over the whole parameter line, which a curve on a surface keeps.
+    pub(crate) fn end_within(&self, t: f64, slack: f64) -> f64 {
+        let domain = self.domain(f64::NEG_INFINITY, f64::INFINITY);
+        if domain.start.is_none() && domain.end.is_none() {
+            return t;
+        }
+        let Some(range) = domain.range else {
+            return t;
+        };
+        let held = clamp_exact(
+            t,
+            range.lo(),
+            range.hi(),
+            "a parameter held in the range of a curve; a tie changes nothing",
+        );
+        match compare_exact(
+            (held - t).abs(),
+            slack,
+            "how far a parameter lies beyond an end, against its slack",
+        ) {
+            Ordering::Less | Ordering::Equal => held,
+            Ordering::Greater => t,
+        }
     }
 
     /// The range of the curve that a search for its nearest point covers where the search has no start value, as a
@@ -1390,16 +1527,113 @@ impl Curve {
         }
     }
 
-    /// [`Curve::at_length`] by the search for the root, on every type: within the span of the curve that holds it, found
-    /// by the lengths of the spans before it.
+    /// The arc lengths of the curve over [t0, t1] and over each of its spans there, for whoever looks for many places
+    /// by their arc length ([`Curve::at_length_share_of`]).
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range.
+    /// - `t1`: the end of the range.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite and in the domain.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if a length does not converge ([`CurveEval::length`]).
+    ///
+    /// # Cost
+    /// Twice the length over the range, on a line and a circle O(1); one allocation, 24 bytes per span.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// assert_eq!(line.span_lengths(1.0, 4.0).expect("a line").total(), 3.0);
+    /// ```
+    pub fn span_lengths(&self, t0: f64, t1: f64) -> Result<SpanLengths, SolveError> {
+        let ends = self.spans(t0, t1);
+        let over = ends
+            .windows(2)
+            .map(|span| Ok(([span[0], span[1]], self.length(span[0], span[1])?)));
+        Ok(SpanLengths {
+            range: [t0, t1],
+            total: self.length(t0, t1)?,
+            spans: over.collect::<Result<_, SolveError>>()?,
+        })
+    }
+
+    /// [`Curve::at_length_share`] over a range whose spans are measured: the same parameter to the last digit.
+    ///
+    /// # Parameters
+    /// - `measured`: the lengths of this curve ([`Curve::span_lengths`]).
+    /// - `share`: the share of the length, from the start of the range.
+    ///
+    /// # Preconditions
+    /// `measured` is of this curve; 0 ≤ `share` ≤ 1.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if a length does not converge ([`CurveEval::length`]).
+    ///
+    /// # Cost
+    /// O(1) on a line and a circle; otherwise O(spans) and a length within one span per step of the root search, a few
+    /// dozen at most.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Ellipse, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A quarter of the way around an ellipse is a quarter of its angle.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let ellipse = Curve::Ellipse(Ellipse::new(frame, 3.0, 2.0));
+    /// let measured = ellipse.span_lengths(0.0, std::f64::consts::TAU).expect("a length");
+    /// let t = ellipse.at_length_share_of(&measured, 0.25).expect("a place");
+    /// assert!((t - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+    /// ```
+    pub fn at_length_share_of(&self, measured: &SpanLengths, share: f64) -> Result<f64, SolveError> {
+        let [t0, t1] = measured.range;
+        match self {
+            Curve::Line(_) | Curve::Circle(_) => self.at_length_share(t0, t1, share),
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => {
+                let spans = measured.spans.iter().map(|&span| Ok(span));
+                self.at_length_among(spans, t1, share * measured.total, MODEL_SPACING)
+            }
+        }
+    }
+
+    /// [`Curve::at_length`] by the search for the root, on every type.
     ///
     /// # Errors
     /// As for [`Curve::at_length`].
     fn at_length_searched(&self, t0: f64, t1: f64, length: f64, target: f64) -> Result<f64, SolveError> {
+        let ends = self.spans(t0, t1);
+        // Measured only as far as the place lies.
+        let spans = ends
+            .windows(2)
+            .map(|span| Ok(([span[0], span[1]], self.length(span[0], span[1])?)));
+        self.at_length_among(spans, t1, length, target)
+    }
+
+    /// The parameter where the arc length from the start of the first of `spans` is `length`: within the span that
+    /// holds it, found by the lengths of those before it; `end` beyond the last.
+    ///
+    /// # Parameters
+    /// - `spans`: the spans of the curve in a row, each by its ends with its arc length.
+    /// - `target`: as for [`Curve::at_length`].
+    ///
+    /// # Errors
+    /// Those of `spans`; [`SolveError::NotConverged`] if a length within the span does not converge.
+    fn at_length_among(
+        &self,
+        spans: impl Iterator<Item = Result<([f64; 2], f64), SolveError>>,
+        end: f64,
+        length: f64,
+        target: f64,
+    ) -> Result<f64, SolveError> {
         let mut left = length;
-        for span in self.spans(t0, t1).windows(2) {
-            let (lo, hi) = (span[0], span[1]);
-            let over = self.length(lo, hi)?;
+        for span in spans {
+            let ([lo, hi], over) = span?;
             let is_beyond = compare_exact(
                 left,
                 over,
@@ -1424,7 +1658,7 @@ impl Curve {
             };
         }
         // The whole length, or more by the rounding.
-        Ok(t1)
+        Ok(end)
     }
 
     /// The fourth derivative C⁗(t), one order above [`MAX_DERIVATIVE_ORDER`]: for whoever differentiates a frame that
@@ -1432,16 +1666,16 @@ impl Curve {
     /// line; on a circle and an ellipse that of the angle, C⁗ = C − centre; on a NURBS curve from its knot interval in
     /// Bernstein form, the derivative of its third derivative where it is not rational, the quotient rule on the
     /// derivatives of its homogeneous numerator and its weight where it is (0 in the cubic extension beyond its range);
-    /// on a curve on a surface along a straight line in its parameter plane that of the surface along the line, where
-    /// the surface has its partial derivatives of the order in closed form (a helix on a cylinder or a cone). Empty for
-    /// another curve on a surface, which has no closed form of it: that would need the partial derivatives of its
-    /// surface up to the order, which the procedural surfaces (an offset, a blend, a sweep) do not have.
+    /// on a curve on a surface by the chain rule, where the surface has its partial derivatives of the order in closed
+    /// form (an arc drawn on a cylinder or a cone). Empty for a curve on any other surface, e.g. a sphere, an offset or
+    /// a round.
     ///
     /// # Parameters
     /// - `t`: the parameter.
     ///
     /// # Returns
-    /// The fourth derivative by the parameter, or nothing where the type has no closed form of it.
+    /// The fourth derivative by the parameter, or nothing where the type has no closed form of it
+    /// ([`Curve::has_fourth_derivative`]).
     ///
     /// # Preconditions
     /// `t` is finite and lies in the domain.
@@ -1465,11 +1699,38 @@ impl Curve {
         self.higher_derivative(t, NEXT_DERIVATIVE_ORDER)
     }
 
+    /// Whether the curve has its fourth derivative in closed form ([`Curve::fourth_derivative`]): a property of its
+    /// definition, the same at every parameter. Every curve but a curve on a surface without its partial derivatives of
+    /// that order in closed form ([`crate::SurfaceEval::has_fourth_derivatives`]). What a loft and an extrusion ask of
+    /// their curves to carry an offset ([`crate::Surface::carries_offset`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{Circle2, Curve, Cylinder, Frame, Frame2, PCurve, Surface, SurfaceCurve};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // A circle drawn on a cylinder has its fourth derivative in closed form, and no closed form of its fifth.
+    /// let cylinder = Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 2.0);
+    /// let drawn = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), 0.5));
+    /// let circle = Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Cylinder(cylinder), drawn)));
+    /// assert!(circle.has_fourth_derivative() && !circle.has_higher_derivatives());
+    /// ```
+    pub fn has_fourth_derivative(&self) -> bool {
+        match self {
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => true,
+            Curve::Surface(c) => c.has_fourth_derivative(),
+        }
+    }
+
     /// The fifth derivative C⁽⁵⁾(t), two orders above [`MAX_DERIVATIVE_ORDER`]: for whoever differentiates a frame
     /// that turns with the tangent of the curve four times, e.g. the fourth derivatives of a surface swept along it
     /// ([`crate::SurfaceEval::fourth_derivatives`]). As [`Curve::fourth_derivative`] one order higher: 0 on a line, on
     /// a circle and an ellipse that of the angle, C⁽⁵⁾ = C′, on a NURBS curve from its knot interval in Bernstein
-    /// form, on a curve on a surface along a straight line that of the surface along it. Empty where the fourth is.
+    /// form, on a curve on a surface along a straight line in its parameter plane that of the surface along it, where
+    /// the surface has its partial derivatives of the order in closed form (a helix on a cylinder or a cone). Empty for
+    /// every other curve on a surface.
     ///
     /// # Parameters
     /// - `t`: the parameter.
@@ -1550,7 +1811,8 @@ impl Curve {
                 Some(e.frame().x() * (e.major() * c) + e.frame().y() * (e.minor() * s))
             }
             Curve::Nurbs(n) => Some(n.higher_derivative_at(t, order)),
-            Curve::Surface(c) => c.higher_derivative(t, order),
+            Curve::Surface(c) if order == NEXT_DERIVATIVE_ORDER => c.fourth_derivative(t),
+            Curve::Surface(c) => c.fifth_derivative(t),
         }
     }
 
@@ -1800,6 +2062,43 @@ mod tests {
         Curve::Nurbs(Arc::new(
             NurbsCurve::new(Arc::new(knots), points.to_vec(), Vec::new()).expect("a cubic"),
         ))
+    }
+
+    #[test]
+    fn the_domain_about_an_edge_holds_its_range_and_the_reason_of_each_end() {
+        // A line whose data end at both sides: about a range inside the data, and one that ends beyond them by less
+        // than the domain resolves, over which the edge on it is defined all the same.
+        let points = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0].map(|x| Vec3::X * x).to_vec();
+        let both = [DomainLimit::EndOfData; 2];
+        let segment = NurbsCurve::bezier(points).expect("a segment");
+        let bounded = Curve::Nurbs(Arc::new(segment.clone().bounded(both)));
+        let ends = |range: (f64, f64), limits: [Option<DomainLimit>; 2]| CurveDomain {
+            range: Some(Range::new(range.0, range.1)),
+            start: limits[0],
+            end: limits[1],
+        };
+        assert_eq!(bounded.domain_about(0.25, 0.5), ends((0.0, 1.0), both.map(Some)));
+        let beyond = 1.0 + 1e-9;
+        assert_eq!(bounded.domain_about(0.25, beyond), ends((0.0, beyond), both.map(Some)));
+        // Apart from the data only the range known is left, with the reasons.
+        assert_eq!(bounded.domain_about(2.0, 3.0), ends((2.0, 3.0), both.map(Some)));
+        let free = Curve::Nurbs(Arc::new(segment));
+        assert_eq!(
+            free.domain_about(0.25, 0.5),
+            CurveDomain::unlimited(f64::NEG_INFINITY, f64::INFINITY)
+        );
+    }
+
+    #[test]
+    fn a_parameter_at_the_end_of_the_data_is_held_there_within_the_slack() {
+        let points = [0.0, 1.0, 2.0].map(|x| Vec3::X * x).to_vec();
+        let segment = NurbsCurve::bezier(points).expect("a segment");
+        let bounded = Curve::Nurbs(Arc::new(segment.bounded([DomainLimit::EndOfData; 2])));
+        assert_eq!(bounded.end_within(1.0 + 1e-10, 1e-9), 1.0);
+        assert_eq!(bounded.end_within(-1e-10, 1e-9), 0.0);
+        // Farther beyond, and inside, it stays.
+        assert_eq!(bounded.end_within(1.0 + 1e-8, 1e-9), 1.0 + 1e-8);
+        assert_eq!(bounded.end_within(0.5, 1e-9), 0.5);
     }
 
     #[test]
@@ -2538,6 +2837,35 @@ mod tests {
     }
 
     #[test]
+    fn a_share_of_a_measured_range_is_that_of_the_range_to_the_last_digit() {
+        // Four spans, so that a place lies behind some whose lengths are taken off.
+        let spans = [0.0, 0.0, 0.0, 0.0, 0.2, 0.5, 0.7, 1.0, 1.0, 1.0, 1.0].to_vec();
+        let knots = Arc::new(crate::KnotVector::new(3, spans, false).expect("valid knots"));
+        let heights = [0.0, 3.0, -1.0, 4.0, 0.5, 2.0, 1.0];
+        let points = heights
+            .into_iter()
+            .enumerate()
+            .map(|(k, y)| Vec3::new(2.0 * k as f64, y, 0.0));
+        let wave = NurbsCurve::new(knots, points.collect(), vec![1.0; heights.len()]).expect("regular");
+        let wave = Curve::Nurbs(Arc::new(wave));
+        assert_eq!(wave.spans(0.1, 0.9).len(), 5);
+        let upright = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(upright, 2.0));
+        for (curve, t0, t1) in [(wave, 0.1, 0.9), (tilted_ellipse(), 0.4, 2.9), (circle, 0.4, 2.9)] {
+            let measured = curve.span_lengths(t0, t1).expect("converges");
+            assert_eq!(measured.total(), curve.length(t0, t1).expect("converges"));
+            for k in 0..=40 {
+                let share = f64::from(k) / 40.0;
+                assert_eq!(
+                    curve.at_length_share_of(&measured, share),
+                    curve.at_length_share(t0, t1, share),
+                    "{share}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_place_by_its_length_is_as_exact_as_asked_also_where_the_curve_is_slow() {
         // In its middle the curve turns round on a short way, where it is about a hundred thousand times slower than at
         // its ends: a step of Newton from there leads nowhere.
@@ -2745,17 +3073,16 @@ mod tests {
             }
         }
         assert_eq!(quintic().fifth_derivative(1.5), Some(Vec3::ZERO));
-        // A curve on a surface has neither in closed form.
-        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
-        let on_plane = Curve::Surface(Arc::new(crate::SurfaceCurve::new(
-            crate::Surface::Plane(crate::Plane::new(frame)),
+        // A curve on an offset has neither in closed form.
+        let on_offset = Curve::Surface(Arc::new(crate::SurfaceCurve::new(
+            crate::test_support::offset_cylinder(),
             crate::PCurve::Line2(crate::Line2::new(
                 pm_numerics::Vec2::ZERO,
                 pm_numerics::Vec2::new(1.0, 0.0),
             )),
         )));
         assert_eq!(
-            (on_plane.fourth_derivative(0.5), on_plane.fifth_derivative(0.5)),
+            (on_offset.fourth_derivative(0.5), on_offset.fifth_derivative(0.5)),
             (None, None)
         );
     }

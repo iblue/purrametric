@@ -2,6 +2,7 @@
 // drag, undo and redo, finishing and cancelling, and the views of a cage that cannot be converted.
 import { type ScriptedAnswer, ScriptedTransport, settle } from '@purrametric/kernel-client/testing';
 import {
+  type ErrorView,
   type FeatureView,
   type FrameView,
   type NameNode,
@@ -60,6 +61,8 @@ class CageKernel {
   next: Partial<Revived<SubdView>> | null = null;
   /** The selection the next edit leaves. */
   leaves: Revived<SubdElement>[] = [];
+  /** Why the next operation is refused for the geometry of the model it takes, or none. */
+  refuseModel: ErrorView | null = null;
   /** Why the next operation is refused, or none. */
   refuse: { readonly code: string; readonly elements: Revived<SubdElement>[] } | null = null;
   /** The matches the feature keeps, which every view lists. */
@@ -137,6 +140,9 @@ class CageKernel {
       return this.reply(this.view({ reset: true }));
     }
     if (body.type === 'editSubd' || body.type === 'replaceSubdEdit' || body.type === 'previewSubd') {
+      if (this.refuseModel !== null) {
+        return { kind: 'failed', error: { type: 'refused', error: this.refuseModel } };
+      }
       if (this.refuse !== null) {
         const { code, elements } = this.refuse;
         return { kind: 'failed', error: { type: 'subd', error: { code, elements, names: [], numbers: [] } } };
@@ -290,13 +296,23 @@ describe('edits', () => {
     const result = await app.actions.editSubd([{ type: 'unweld', edges: [] }]);
     expect(result.kind).toBe('refused');
     const open = app.store.getState().subd;
-    expect(open?.refusal?.code).toBe('Cage.NotBoundary');
+    expect(open?.refusal?.error.code).toBe('Cage.NotBoundary');
     expect(open?.held).toBe(before);
     expect(app.store.getState().notices).toHaveLength(0);
     // The next answer that is not a refusal clears it.
     kernel.refuse = null;
     await app.actions.editSubd([{ type: 'flip', faces: [face(1)] }]);
     expect(app.store.getState().subd?.refusal).toBeNull();
+  });
+
+  it('keep the reason why a tool cannot take an object of the model for the page too', async () => {
+    const { app, kernel } = await OPEN();
+    const error = { code: 'Subd.FaceCorners', objects: [12], numbers: [3], position: null };
+    kernel.refuseModel = error;
+    const result = await app.actions.previewSubd([{ type: 'fromFaces', faces: [12], counts: [4, 4] }]);
+    expect(result.kind).toBe('refused');
+    expect(app.store.getState().subd?.refusal).toEqual({ type: 'refused', error });
+    expect(app.store.getState().notices).toHaveLength(0);
   });
 });
 
@@ -343,7 +359,7 @@ describe('previews', () => {
     expect(result.kind).toBe('refused');
     expect(transport.requestsOf('endSubdPreview')).toHaveLength(1);
     expect(app.store.getState().subd).toMatchObject({ previewing: false });
-    expect(app.store.getState().subd?.refusal?.code).toBe('Cage.InsetTooLarge');
+    expect(app.store.getState().subd?.refusal?.error.code).toBe('Cage.InsetTooLarge');
   });
 
   it('keep the preview of a refused one where nothing was previewed, and ask for no end', async () => {
@@ -351,7 +367,7 @@ describe('previews', () => {
     kernel.refuse = { code: 'Cage.InsetTooLarge', elements: [] };
     await app.actions.previewSubd([{ type: 'flip', faces: [face(1)] }]);
     expect(transport.requestsOf('endSubdPreview')).toHaveLength(0);
-    expect(app.store.getState().subd?.refusal?.code).toBe('Cage.InsetTooLarge');
+    expect(app.store.getState().subd?.refusal?.error.code).toBe('Cage.InsetTooLarge');
   });
 
   it('leave a newer preview waiting alone when the one before it is refused', async () => {

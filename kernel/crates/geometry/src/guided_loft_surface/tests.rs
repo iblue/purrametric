@@ -5,6 +5,7 @@ use pm_numerics::sqrt;
 use super::*;
 use crate::circle::Circle;
 use crate::curve_chain::ChainPiece;
+use crate::domain::DomainLimit;
 use crate::eval::CurveEval;
 use crate::frame::Frame;
 use crate::line::Line;
@@ -678,11 +679,10 @@ fn the_offset_has_the_third_derivatives_of_the_points_moved_along_the_normal() {
 }
 
 #[test]
-fn a_guide_without_higher_derivatives_keeps_the_loft_on_the_fit_path() {
-    // A straight guide as a curve on a plane, which has no fifth partials.
-    let plane = Surface::Plane(crate::Plane::new(frame(Vec3::ZERO, Vec3::Y, Vec3::Z)));
-    let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
-    let on = Curve::Surface(Arc::new(SurfaceCurve::new(plane, line)));
+fn a_guide_without_a_fourth_derivative_keeps_the_loft_on_the_fit_path() {
+    // A straight guide as a generator of an offset, which has no fourth partials.
+    let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y));
+    let on = Curve::Surface(Arc::new(SurfaceCurve::new(offset_cylinder(), line)));
     let loft = LoftSurface::new(vec![segment(0.0), segment(2.0)], LoftBlend::new(&[0.0, 2.0]));
     let start = LoftAnchor::Guide(guide(on, vec![0.0, 2.0]));
     let s = GuidedLoftSurface::new(loft, span(vec![start, kept_end(&[0.0, 2.0])], 2));
@@ -787,8 +787,8 @@ fn the_span_widths_in_v_are_those_of_the_spans_of_the_surface_and_the_same_from_
 fn a_guide_runs_monotone_unless_it_turns_back_between_sections() {
     let blend = LoftBlend::new(&[0.0, 1.6, 4.0]);
     let along = |middle: f64| guide(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), vec![0.0, middle, 4.0]);
-    assert!(along(1.6).runs_monotone(&blend));
-    assert!(!along(4.5).runs_monotone(&blend));
+    assert_eq!(along(1.6).turns_back(&blend), None);
+    assert!(along(4.5).turns_back(&blend).is_some());
 }
 
 #[test]
@@ -1345,23 +1345,46 @@ const DATA_BEYOND_ANCHORS: f64 = 0.5;
 /// How far beyond the held side the test evaluates: far beyond the parameter resolution.
 const BEYOND_THE_HELD_SIDE: f64 = 1e-6;
 
-/// The segments at the heights of [`UNEVEN_HEIGHTS`] on the nodes 0, 1, 2, their start guided along the data of the
-/// vertical line through the origin over z in [−0.5, 2.5] (its parameter z + 0.5), bounded where they end, their end
-/// kept: the guide is evaluated beyond its anchors as far as its data reach.
-fn guided_by_data_beyond_its_anchors() -> GuidedLoftSurface {
+/// The data of the vertical line through the origin over z in [−0.5, 2.5], bounded where they end for the reason
+/// `limit`, its parameter (z + 0.5) · `speed`.
+fn data_line(speed: f64, limit: DomainLimit) -> Curve {
+    let length = UNEVEN_HEIGHTS[2] - UNEVEN_HEIGHTS[0] + 2.0 * DATA_BEYOND_ANCHORS;
+    let origin = Vec3::new(0.0, 0.0, UNEVEN_HEIGHTS[0] - DATA_BEYOND_ANCHORS);
+    let points: [Vec3; 6] = std::array::from_fn(|k| origin + Vec3::Z * (length * k as f64 / 5.0));
+    let data = crate::NurbsCurve::from_c2_quintics(&[0.0, length * speed], &[points], None)
+        .expect("regular")
+        .bounded([limit; 2]);
+    Curve::Nurbs(std::sync::Arc::new(data))
+}
+
+/// The guide along [`data_line`], whose data end with [`DomainLimit::EndOfData`].
+fn guide_on_data(speed: f64) -> LoftAnchor {
+    let parameters = UNEVEN_HEIGHTS
+        .iter()
+        .map(|&z| (z + DATA_BEYOND_ANCHORS) * speed)
+        .collect();
+    LoftAnchor::Guide(guide(data_line(speed, DomainLimit::EndOfData), parameters))
+}
+
+/// The guide along the vertical line through (`x`, 0, 0), which goes on without end.
+fn guide_on_line(x: f64) -> LoftAnchor {
+    let line = Curve::Line(Line::new(Vec3::new(x, 0.0, 0.0), Vec3::Z));
+    LoftAnchor::Guide(guide(line, UNEVEN_HEIGHTS.to_vec()))
+}
+
+/// The segments at the heights of [`UNEVEN_HEIGHTS`] on the nodes 0, 1, 2 with `start` and `end` at their ends.
+fn between_anchors(start: LoftAnchor, end: LoftAnchor) -> GuidedLoftSurface {
     let loft = LoftSurface::new(
         UNEVEN_HEIGHTS.iter().map(|&z| segment(z)).collect(),
         LoftBlend::new(&[0.0, 1.0, 2.0]),
     );
-    let length = UNEVEN_HEIGHTS[2] - UNEVEN_HEIGHTS[0] + 2.0 * DATA_BEYOND_ANCHORS;
-    let origin = Vec3::new(0.0, 0.0, UNEVEN_HEIGHTS[0] - DATA_BEYOND_ANCHORS);
-    let points: [Vec3; 6] = std::array::from_fn(|k| origin + Vec3::Z * (length * k as f64 / 5.0));
-    let data = crate::NurbsCurve::from_c2_quintics(&[0.0, length], &[points], None)
-        .expect("regular")
-        .bounded([crate::DomainLimit::EndOfData; 2]);
-    let parameters = UNEVEN_HEIGHTS.iter().map(|&z| z + DATA_BEYOND_ANCHORS).collect();
-    let anchor = LoftAnchor::Guide(guide(Curve::Nurbs(std::sync::Arc::new(data)), parameters));
-    GuidedLoftSurface::new(loft, span(vec![anchor, kept_end(&UNEVEN_HEIGHTS)], 3))
+    GuidedLoftSurface::new(loft, span(vec![start, end], 3))
+}
+
+/// The loft of [`between_anchors`] with its start guided along data ([`guide_on_data`]), its end kept: the guide is
+/// evaluated beyond its anchors as far as its data reach.
+fn guided_by_data_beyond_its_anchors() -> GuidedLoftSurface {
+    between_anchors(guide_on_data(1.0), kept_end(&UNEVEN_HEIGHTS))
 }
 
 #[test]
@@ -1376,6 +1399,180 @@ fn a_guided_loft_is_held_where_its_guide_ends_beyond_its_anchors() {
     for v in [held.min.y, held.max.y] {
         let _ = s.derivatives(0.5, v, 2);
     }
+}
+
+#[test]
+fn the_domain_of_a_guided_loft_ends_where_the_data_of_its_guide_do() {
+    let s = guided_by_data_beyond_its_anchors();
+    let held = s.held_at_ends(Box2::unbounded());
+    let (lo, hi) = (held.min.y, held.max.y);
+    let over = |from: f64, to: f64| s.domain(Box2::new(Vec2::new(0.0, from), Vec2::new(1.0, to)));
+    let limits = |d: &crate::Domain| [d.limit(SurfaceSide::VMin), d.limit(SurfaceSide::VMax)];
+    // Beyond both ends: the domain is what the surface is evaluated over, and the data are the reason.
+    let wide = over(lo - 1.0, hi + 1.0);
+    assert_eq!((wide.range.min.y, wide.range.max.y), (lo, hi));
+    assert_eq!(limits(&wide), [Some(DomainLimit::EndOfData); 2]);
+    // Up to the ends the request is whole, also where it passes one within the parameter resolution.
+    for (from, to) in [(0.0, 2.0), (lo, hi), (lo.next_down(), hi.next_up())] {
+        let d = over(from, to);
+        assert_eq!((d.range.min.y, d.range.max.y), (from, to));
+        assert_eq!(limits(&d), [None, None]);
+    }
+    // Wholly beyond an end nothing is left, for the same reason.
+    let beyond = over(hi + 1.0, hi + 2.0);
+    assert!(beyond.range.is_empty(), "{beyond:?}");
+    assert_eq!(beyond.limit(SurfaceSide::VMax), Some(DomainLimit::EndOfData));
+    // A path that leaves across the end stops there instead of asking for a point beyond it.
+    let surface = Surface::GuidedLoft(std::sync::Arc::new(s));
+    let up = surface.derivatives(0.5, 2.0, 1).at(0, 1).normalized().expect("regular");
+    assert_eq!(
+        surface.geodesic(Vec2::new(0.5, 2.0), up, 5.0),
+        Err(DomainLimit::EndOfData)
+    );
+}
+
+#[test]
+fn the_domain_of_a_guided_loft_has_the_ends_and_the_reasons_of_that_of_its_guide() {
+    let wide = Box2::new(Vec2::new(0.0, -1e3), Vec2::new(1.0, 1e3));
+    // Data that end where their curve folds: the loft ends there as well, and for that reason.
+    let parameters = UNEVEN_HEIGHTS.iter().map(|&z| z + DATA_BEYOND_ANCHORS).collect();
+    let folds = LoftAnchor::Guide(guide(data_line(1.0, DomainLimit::Folds), parameters));
+    let d = between_anchors(folds, kept_end(&UNEVEN_HEIGHTS)).domain(wide);
+    let at_data = guided_by_data_beyond_its_anchors().domain(wide);
+    assert_eq!(d.range, at_data.range);
+    assert_eq!(d.limit(SurfaceSide::VMin), Some(DomainLimit::Folds));
+    assert_eq!(d.limit(SurfaceSide::VMax), Some(DomainLimit::Folds));
+
+    // A curve on an extrusion of the same data, in its parameter plane one quintic piece over t in [0, 1] whose second
+    // control point lies at the end of the data already and which reaches that end at t = 1: at t it lies at the share
+    // 1 − (1 − t)⁵ of the data, and it goes on along that end by t to the side. The held range of the curve, proven over boxes of these control points, stops short of
+    // t = 1. The domain does not, and the loft is evaluated up to it.
+    const LAST_NODE: f64 = 0.4;
+    let data = data_line(1.0, DomainLimit::EndOfData);
+    let length = data.domain(-1e3, 1e3).range.expect("the data").hi();
+    let extrusion = Surface::Extrusion(std::sync::Arc::new(crate::ExtrusionSurface::new(data, Vec3::Y)));
+    let along = [0.0, length, length, length, length, length];
+    let points: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(along[k], k as f64 / 5.0));
+    let slowing = crate::NurbsCurve2::from_c2_quintics(&[0.0, 1.0], &[points], None)
+        .expect("regular")
+        .bounded([DomainLimit::EndOfData; 2]);
+    let pcurve = crate::PCurve::Nurbs2(std::sync::Arc::new(slowing));
+    let slowing = Curve::Surface(std::sync::Arc::new(crate::SurfaceCurve::new(extrusion, pcurve)));
+    let parameters = vec![0.0, LAST_NODE / 2.0, LAST_NODE];
+    let heights: Vec<f64> = parameters.iter().map(|&t| slowing.eval(t).z).collect();
+    let loft = LoftSurface::new(
+        heights.iter().map(|&z| segment(z)).collect(),
+        LoftBlend::new(&[0.0, 1.0, 2.0]),
+    );
+    let guided = guide(slowing, parameters);
+    let run = guided.run(loft.blend());
+    let s = GuidedLoftSurface::new(loft, span(vec![LoftAnchor::Guide(guided), kept_end(&heights)], 3));
+    let d = s.domain(wide);
+    let end = d.range.max.y;
+    assert!(
+        pm_numerics::same_parameter(run.eval(end), 1.0),
+        "{end}: {}",
+        run.eval(end)
+    );
+    assert_eq!(d.limit(SurfaceSide::VMax), Some(DomainLimit::EndOfData));
+    let held = s.held_at_ends(Box2::unbounded()).max.y;
+    assert!(
+        held < end - BEYOND_THE_HELD_SIDE,
+        "held up to {held}, defined up to {end}"
+    );
+    // Up to its end the loft is evaluated, beyond the held range too.
+    for v in [held, (held + end) / 2.0, end] {
+        let _ = s.derivatives(0.5, v, 2);
+    }
+}
+
+/// The parameter of the guide of [`guide_on_data`] per millimetre in the test of the ends of a steep run: a hundred
+/// times that of z, so that the parameter resolution in v is a hundred times that of the guide at its start.
+const STEEP: f64 = 100.0;
+
+#[test]
+fn a_guided_loft_is_evaluated_within_the_parameter_resolution_of_the_end_of_a_guide_with_a_steep_run() {
+    for speed in [1.0, STEEP] {
+        let s = between_anchors(guide_on_data(speed), kept_end(&UNEVEN_HEIGHTS));
+        let held = s.held_at_ends(Box2::unbounded());
+        let (lo, hi) = (held.min.y, held.max.y);
+        // At the ends and beyond them by nine tenths of the resolution of v, the last place that counts as the end.
+        let beyond = |v: f64| 0.9 * pm_numerics::parameter_resolution_at(v);
+        for (end, v) in [(lo, lo), (lo, lo - beyond(lo)), (hi, hi), (hi, hi + beyond(hi))] {
+            let at = s.derivatives(0.5, v, 2);
+            assert!(at.at(0, 0).dist(s.eval(0.5, end)) <= LINEAR_RESOLUTION, "v = {v}");
+            let place = Box2::from_point(Vec2::new(0.5, v));
+            assert!(s.domain(place).is_whole(place), "v = {v} is the end of the domain");
+        }
+    }
+}
+
+#[test]
+fn the_defined_region_of_a_piece_alone_is_the_part_of_the_loft_its_data_reach_over() {
+    // The z axis from 0 to 2, its lower half a line, its upper half data that end at both sides of it.
+    let half = 1.0;
+    let points: [Vec3; 6] = std::array::from_fn(|k| Vec3::Z * (half + half * k as f64 / 5.0));
+    let data = crate::NurbsCurve::from_c2_quintics(&[0.0, half], &[points], None)
+        .expect("regular")
+        .bounded([DomainLimit::EndOfData; 2]);
+    let lower = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), 0.0, half, false);
+    let upper = ChainPiece::new(Curve::Nurbs(std::sync::Arc::new(data)), 0.0, half, false);
+    let guide = LoftGuide {
+        chain: CurveChain::new(vec![lower, upper], false),
+        parameters: UNEVEN_HEIGHTS.to_vec(),
+        alone: None,
+    };
+    let whole = between_anchors(LoftAnchor::Guide(guide.clone()), kept_end(&UNEVEN_HEIGHTS));
+    let range = whole.defined_range();
+    // Where the guide passes from the line to the data: the joint is smooth, so none of the loft.
+    let joint = parameter_of(&guide.run(whole.loft().blend()), half, range.min.y, range.max.y);
+    // The line alone goes on without end: nothing is cut.
+    let line = alone_at(&whole, joint / 2.0);
+    assert_eq!(line.defined_region(), Some(range));
+    // The data alone: from the joint to the end of the loft, and every search over that region is evaluated.
+    let data = alone_at(&whole, (joint + range.max.y) / 2.0);
+    let region = data.defined_region().expect("a loft has one");
+    assert!((region.min.y - joint).abs() < 1e-9, "{region:?}, joint {joint}");
+    assert_eq!((region.min.x, region.max), (range.min.x, range.max));
+    assert_eq!(data.domain(range).range, region);
+    let boxes = data.span_boxes(region);
+    for uv in [region.min, region.center(), region.max] {
+        let p = data.eval(uv.x, uv.y);
+        assert!(
+            boxes.iter().any(|b| b.expanded(LINEAR_RESOLUTION).contains(p)),
+            "{uv:?}"
+        );
+    }
+}
+
+#[test]
+fn the_domain_of_a_guided_loft_is_that_of_the_guide_that_ends_first_and_unbounded_without_one() {
+    let wide = Box2::new(Vec2::new(0.0, -1e6), Vec2::new(1.0, 1e6));
+    // The segments run from x = 0 to x = 2.
+    let end = 2.0;
+    // Two guides that go on without end, and one beside a kept vertex: nothing cuts the request.
+    for open in [
+        between_anchors(guide_on_line(0.0), guide_on_line(end)),
+        between_anchors(guide_on_line(0.0), kept_end(&UNEVEN_HEIGHTS)),
+    ] {
+        let d = open.domain(wide);
+        assert_eq!(d.range, wide, "{open}");
+        assert!(
+            SurfaceSide::ALL.into_iter().all(|side| d.limit(side).is_none()),
+            "{d:?}"
+        );
+        let _ = open.derivatives(0.5, 10.0, 2);
+    }
+    // One of the two on data that end: the domain is theirs, whichever of the two ends of the segments they guide.
+    let alone = guided_by_data_beyond_its_anchors().domain(wide);
+    let beside = between_anchors(guide_on_data(1.0), guide_on_line(end)).domain(wide);
+    assert_eq!(beside, alone);
+    assert!(
+        beside.range.min.y > wide.min.y && beside.range.max.y < wide.max.y,
+        "{beside:?}"
+    );
+    assert_eq!(beside.limit(SurfaceSide::VMin), Some(DomainLimit::EndOfData));
+    assert_eq!(beside.limit(SurfaceSide::VMax), Some(DomainLimit::EndOfData));
 }
 
 #[test]

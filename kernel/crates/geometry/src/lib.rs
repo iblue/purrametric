@@ -94,6 +94,7 @@ mod line2;
 mod loft_surface;
 mod measured_chain;
 mod metric;
+mod net_order;
 mod normal_cone;
 mod nurbs;
 mod nurbs_axis;
@@ -118,6 +119,7 @@ mod pieces;
 mod plane;
 mod revolution;
 mod ribbon;
+mod rim;
 mod row_fit;
 mod run_course;
 mod set_image;
@@ -181,10 +183,14 @@ pub use coincidence::Coincidence;
 pub use comb::{COMB_END_INSET, COMB_LENGTH_CHORDS, COMB_MIN_TEETH_PER_SPAN, CombTooth};
 pub use cone::Cone;
 pub use continuity::Continuity;
-pub use curve::{Carrier, Continuation, Curve, CurveContinuation, CurvePlane, CurveSeparation, SEPARATION_ORDER};
-pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, JointKind, continued_chain, link_chains};
+pub use curve::{
+    Carrier, Continuation, Curve, CurveContinuation, CurvePlane, CurveSeparation, SEPARATION_ORDER, SpanLengths,
+};
+pub use curve_chain::{
+    ChainBranch, ChainLinks, ChainPiece, CurveChain, JointKind, WIDE_KINK, continued_chain, link_chains,
+};
 pub use curve_support::{CurveSupport, CurveSupportPoint};
-pub use curves_plane::{CurvePart, CurvesPlane, PlaneHeight};
+pub use curves_plane::{CurvePart, CurvesPlane, NearestPlane, PlaneHeight};
 pub use cylinder::Cylinder;
 pub use derivatives::{
     CurveDerivatives, DERIVATIVE_SLOTS, FIFTH_DERIVATIVES, FOURTH_DERIVATIVES, FundamentalForms, MAX_DERIVATIVE_ORDER,
@@ -203,8 +209,9 @@ pub use eval::{
 };
 pub use extrusion::ExtrusionSurface;
 pub use fit::{
-    ControlLaying, FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_PATCHES, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN,
-    FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint, Place, Progress, SplineProjection, fit_breaks,
+    ControlLaying, FIT_BETWEEN_PLACES, FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_PATCHES, FIT_MAX_SPANS,
+    FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint, Place, Progress, SplineProjection,
+    fit_breaks,
 };
 pub use frame::{AxialSpread, Frame, Frame2};
 pub use geodesic::PathEnd;
@@ -219,11 +226,12 @@ pub use knots::{
 pub use line::Line;
 pub use line2::Line2;
 pub use loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
-pub use measured_chain::{MeasuredChain, place_at_arc};
+pub use measured_chain::MeasuredChain;
 pub use metric::{
     ARC_UNKNOWNS, CurveJet, FlatMetric, MeasuredLength, MetricForm, MetricLength, PlaneMetric, SEGMENT_UNKNOWNS,
     SymmetricForm2,
 };
+pub use net_order::{NetOrder, ORDERED_EXCESS};
 pub use normal_cone::NormalCone;
 pub use nurbs::{EXTENSION_TRANSITION_SPANS, NotC2Quintics, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH};
 pub use nurbs_grid::SurfaceGrid;
@@ -255,7 +263,10 @@ pub use spline_data::{
     over_range, same_knot, same_weight,
 };
 pub use spline_map::{SPLINE_MAP_DEGREE, SPLINE_MAP_SUPPORT, SplineMap, SplineWeights};
-pub use square_map::{SQUARE_SIDES, SidePiece, SidesMap, SquareMapError, coons_derivatives, coons_point};
+pub use square_map::{
+    SIDE_KINK_SHARE, SQUARE_SIDES, SidePiece, SidesMap, SquareMapError, coons_derivatives, coons_point, is_corner,
+    square_corners,
+};
 pub use squared_distance::{SquaredDistance, SquaredPatchDistance};
 pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Surface};
 pub use surface_curve::{ContactBounds, SurfaceCurve, UnverifiedContact, UnverifiedInterval, Winding};

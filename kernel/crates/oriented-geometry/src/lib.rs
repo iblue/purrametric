@@ -36,7 +36,9 @@ mod sign;
 
 use std::f64::consts::TAU;
 
-use pm_geometry::{CurveEval, PCurve, PCurveEval, SidePiece, Surface, SurfaceEval, representative_from};
+use pm_geometry::{
+    CurveEval, PCurve, PCurveEval, SidePiece, Surface, SurfaceDerivatives, SurfaceEval, representative_from,
+};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, larger_exact, part_bound, smaller_exact};
 use pm_topology::{
     Direction, EdgeRef, FaceId, FaceRef, Facing, GenusError, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World,
@@ -396,6 +398,29 @@ pub trait OrientedLaneRef {
     /// pcurve′(t) is not zero.
     fn normal_curvature(self, t: f64) -> Option<f64>;
 
+    /// Whether the face lies to the left of the curve of the lane in the parameter plane, u to the right and v up, the
+    /// curve run by rising parameter: where [`OrientedLaneRef::uv_tangent`] is pcurve′ itself, not its opposite.
+    fn lies_left_in_uv(self) -> bool;
+
+    /// The derivatives of the surface of the face at the place of the lane at `t`, up to `order`, as the face has them
+    /// on its own side of the edge. Where the edge runs along a line across which a derivative of the surface jumps,
+    /// the end of the knots of a NURBS or a knot inside it, the stored curve in the parameter plane wanders to both
+    /// sides of that line by up to twice the tolerance of the edge; the derivatives are those of the side the face
+    /// lies on at every `t` ([`Surface::beside_curve`]). Whoever compares or continues the derivatives of a face at its
+    /// edge asks for them here, not at pcurve(t).
+    ///
+    /// # Parameters
+    /// - `t`: the parameter of the edge.
+    /// - `order`: the highest order of the derivatives.
+    ///
+    /// # Preconditions
+    /// `t` lies in the range of the edge; 1 ≤ `order` ≤ [`pm_geometry::MAX_DERIVATIVE_ORDER`].
+    ///
+    /// # Cost
+    /// The first derivatives at pcurve(t), the lines of the surface about it ([`Surface::joints_in`]), and the
+    /// derivatives asked for.
+    fn own_derivatives(self, t: f64, order: usize) -> SurfaceDerivatives;
+
     /// The normal curvature of the surface of the face at pcurve(t) across the lane, perpendicular to it in the
     /// surface, for the normal of the face as for [`OrientedLaneRef::normal_curvature`]. Of two faces tangent along an
     /// edge it tells which one bends away from the other.
@@ -717,17 +742,25 @@ impl OrientedLaneRef for LaneRef<'_> {
         representative_from(Vec2::new(x, y).azimuth(), 0.0, TAU)
     }
 
+    fn lies_left_in_uv(self) -> bool {
+        (self.direction() == Direction::Along) != self.face().is_uv_mirrored()
+    }
+
+    fn own_derivatives(self, t: f64, order: usize) -> SurfaceDerivatives {
+        let surface = self.face().surface();
+        let uv = surface.beside_curve(self.pcurve(), t, self.lies_left_in_uv(), self.edge().tolerance(), order);
+        surface.derivatives(uv.x, uv.y, order)
+    }
+
     fn normal_curvature(self, t: f64) -> Option<f64> {
-        let d = self.pcurve().derivatives(t, 1);
-        let (uv, direction) = (d.at(0), d.at(1));
-        let forms = self.face().surface().derivatives(uv.x, uv.y, 2).fundamental_forms()?;
+        let direction = self.pcurve().derivative(t);
+        let forms = self.own_derivatives(t, 2).fundamental_forms()?;
         Some(forms.normal_curvature(direction) * sign::curvature(self.face().facing()))
     }
 
     fn normal_curvature_across(self, t: f64) -> Option<f64> {
-        let d = self.pcurve().derivatives(t, 1);
-        let (uv, along) = (d.at(0), d.at(1));
-        let forms = self.face().surface().derivatives(uv.x, uv.y, 2).fundamental_forms()?;
+        let along = self.pcurve().derivative(t);
+        let forms = self.own_derivatives(t, 2).fundamental_forms()?;
         // Perpendicular to the direction along the lane in the first fundamental form.
         let across = Vec2::new(
             -(forms.f * along.x + forms.g * along.y),

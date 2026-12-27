@@ -102,7 +102,7 @@ fn wall_of(
                 p.edge == edge && p.range.0 <= at && at <= p.range.1
             };
             let i = traced.pieces.iter().position(holds).expect("a piece at the end");
-            let end = ChainEnd::of(world, &traced.pieces, &chains[0], (i, k), end);
+            let end = ChainEnd::of(world, &traced.pieces, (&chains[0], None), (i, k), end);
             let asked = end.and_then(|end| end.wall(&chains[0], way));
             asked.unwrap_or_else(|_| panic!("the question at {p:?} has an answer"))
         }
@@ -177,16 +177,17 @@ fn the_side_across_an_edge_ends_its_blend_at_both_ends() {
 }
 
 #[test]
-fn a_wall_carried_on_ends_a_blend_before_its_vertex_up_to_the_middle_of_the_chain() {
+fn a_wall_carried_on_ends_a_blend_before_its_vertex_wherever_it_crosses_the_chain() {
     // The front turns outwards at the Vertex. The contact on the front ends there; the one on the top lies inside it,
     // and the plane beyond the corner, carried on into the block, has cut it SIZE / tan before the Vertex: 4.3 at 25°,
-    // and beyond the middle of the chain at 20°. It is the same where the front is parted, so that the last Edge is
-    // shorter than that way, and where its parts meet right at that place.
-    for (turn, reaches) in [(25.0, true), (20.0, false)] {
+    // and 5.5 at 20°, beyond the middle of the chain. It is the same where the front is parted, so that the last Edge
+    // is shorter than that way, and where its parts meet right at that place. At 10° it would do so 1.3 before the
+    // chain starts, and crosses it nowhere.
+    for (turn, reaches) in [(25.0, true), (20.0, true), (10.0, false)] {
         let (sin, cos) = sin_cos(f64::to_radians(turn));
         let far = (END.x + 20.0 * cos, -20.0 * sin);
         let crossed = END.x - SIZE * cos / sin;
-        for joint in [None, Some(END.x - 0.5), Some(crossed)] {
+        for joint in [None, Some(END.x - 0.5), reaches.then_some(crossed)] {
             let mut world = World::new();
             let starts = [Some(0.0), joint].into_iter().flatten().map(|x| (x, 0.0));
             let rest = [(END.x, 0.0), far, (far.0, BLOCK.y), (0.0, BLOCK.y)];
@@ -788,7 +789,7 @@ fn a_band_that_a_flat_end_has_cut_off_before_the_middle_of_its_edge_is_asked_at_
                 .expect("an open Edge")
                 .id();
             traced.pieces[0].range = [(t1 - (t1 - t0) / 4.0, t1), (t0, t0 + (t1 - t0) / 4.0)][k];
-            let end = ChainEnd::of(&world, &traced.pieces, &chains[0], (0, k), end);
+            let end = ChainEnd::of(&world, &traced.pieces, (&chains[0], None), (0, k), end);
             let asked = end.and_then(|end| end.wall(&chains[0], None));
             assert!(
                 matches!(asked, Ok(Some(found)) if found.face == wall),
@@ -825,7 +826,7 @@ fn a_band_that_a_flat_end_has_cut_beside_its_vertex_is_asked_up_to_it() {
             0 => traced.pieces[0].range.0 = world.edge(edge).t0() + tenth,
             _ => traced.pieces[0].range.1 = world.edge(edge).t1() - tenth,
         }
-        let end = ChainEnd::of(&world, &traced.pieces, &chains[0], (0, k), v);
+        let end = ChainEnd::of(&world, &traced.pieces, (&chains[0], None), (0, k), v);
         let asked = end.and_then(|end| end.wall(&chains[0], None));
         let Ok(Some(WallBeyond { face, contacts, .. })) = asked else {
             panic!("{section:?}: the wall ends the band");
@@ -864,7 +865,7 @@ fn a_contact_stands_on_a_wall_only_where_it_comes_to_it() {
     let Ok(Tracing::Traced(traced)) = traced else {
         panic!("the end walls close the band");
     };
-    let Ok(end) = ChainEnd::of(&world, &traced.pieces, &chains[0], (0, k), v) else {
+    let Ok(end) = ChainEnd::of(&world, &traced.pieces, (&chains[0], None), (0, k), v) else {
         panic!("the chain has a middle");
     };
     // Where a contact lies beyond the wall at the start and at the end of its way.

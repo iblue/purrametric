@@ -17,7 +17,7 @@ use crate::world::{World, local_tol};
 /// every body has its image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageError {
-    /// The surface of the face has no image of its type ([`SurfaceEval::similar`]), e.g. a blend under a scaling.
+    /// The surface of the face has no image of its type ([`SurfaceEval::similar`]).
     Surface(FaceId),
     /// The curve of the edge has none ([`CurveEval::similar`]).
     Curve(EdgeId),

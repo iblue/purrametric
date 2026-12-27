@@ -324,10 +324,7 @@ impl Surface {
                 }
                 (spine.clone(), 1, own)
             }
-            Surface::Blend(blend) if blend.profile().is_circle() => {
-                let own = blend.section().constant_size()?;
-                (blend.spine()?, 0, own)
-            }
+            Surface::Blend(blend) if blend.profile().is_circle() => (blend.spine()?, 0, blend.tube_radius()?),
             _ => return None,
         };
         (compare_with_tolerance(own_radius, radius, ON_AXIS) == Comparison::Within).then_some((spine, along))

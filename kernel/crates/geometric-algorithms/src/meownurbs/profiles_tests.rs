@@ -26,6 +26,7 @@ fn disc(face: usize, radius: f64, z: f64, up: bool) -> MeowBeside {
         outward: up,
         pcurve: PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), radius)),
         along: up,
+        tol: LINEAR_RESOLUTION,
     }
 }
 

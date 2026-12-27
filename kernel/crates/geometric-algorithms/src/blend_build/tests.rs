@@ -3497,6 +3497,53 @@ fn the_hidden_belt_of_a_closed_round_ends_on_the_symmetry_plane() {
     }
 }
 
+/// A scaled band folds where the band folds, and what hides there and what a plane opens are the images of what hides
+/// and opens on the band.
+#[test]
+fn a_scaled_band_folds_where_its_band_does() {
+    let b = eccentric_tubes(1.0);
+    let span = {
+        let [a, c] = b.section_at(PI).unwrap().contacts.map(|p| p.v);
+        Range::new(a, c)
+    };
+    let wall = Plane::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).unwrap());
+    for s in [0.5, 2.0] {
+        let Some(Surface::Blend(scaled)) = b.similar(&Transform::from_scale(s)) else {
+            panic!("the image of a blend surface");
+        };
+        assert_eq!(scaled.band_folds(0.0, TAU), b.band_folds(0.0, TAU));
+        assert_eq!(scaled.band_folds(TAU, 0.0), b.band_folds(TAU, 0.0));
+        for u in b.knots(0.0, TAU) {
+            match (scaled.fold_places(u), b.fold_places(u)) {
+                (WaveZeros::None, WaveZeros::None) => {}
+                (WaveZeros::Two(a, c), WaveZeros::Two(d, e)) => assert!((a - d).abs() < 1e-6 && (c - e).abs() < 1e-6),
+                (found, expected) => panic!("{found:?} against {expected:?} at {u}"),
+            }
+        }
+        let ridge = scaled.inner_ridge().expect("the hidden belt of the band");
+        for i in 0..=40 {
+            let t = part_bound(0.0, PI, 40, i);
+            let x = ridge.curve.eval(t);
+            assert!(x.x.abs() < LINEAR_RESOLUTION, "{x:?}");
+            for p in ridge.sides.each_ref().map(|side| side.eval(t)) {
+                assert!(scaled.eval(p.x, p.y).coincides(x, LINEAR_RESOLUTION));
+            }
+        }
+        let cut = scaled
+            .exposed_section(&wall, span, PI, TAU)
+            .expect("the opening of the band");
+        let (a, c) = crate::ExposedSection::RANGE;
+        for (t, v) in [(a, span.lo()), (c, span.hi())] {
+            assert!(cut.curve.eval(t).coincides(b.eval(PI, v) * s, LINEAR_RESOLUTION));
+        }
+        for i in 0..=40 {
+            let t = part_bound(a, c, 40, i);
+            let (x, p) = (cut.curve.eval(t), cut.on_band.eval(t));
+            assert!(x.x.abs() < LINEAR_RESOLUTION && x.coincides(scaled.eval(p.x, p.y), LINEAR_RESOLUTION));
+        }
+    }
+}
+
 /// Cutting a symmetric band through its greatest curvature leaves either half
 /// bounded by the same trace in the symmetry plane.
 #[test]

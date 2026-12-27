@@ -10,7 +10,7 @@ use crate::curve_chain::{ChainPiece, CurveChain};
 use crate::eval::CurveEval;
 use crate::frame::Frame;
 use crate::line::Line;
-use crate::measured_chain::{MeasuredChain, place_at_arc};
+use crate::measured_chain::MeasuredChain;
 
 fn circle(radius: f64) -> Curve {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
@@ -23,19 +23,19 @@ fn line(from: Vec3, direction: Vec3) -> Curve {
 
 #[test]
 fn an_arc_length_belongs_to_the_piece_that_holds_it_and_at_a_joint_to_the_piece_before() {
-    let pieces = [
+    let pieces = vec![
         ChainPiece::new(line(Vec3::ZERO, Vec3::X), 0.0, 2.0, false),
         ChainPiece::new(line(Vec3::new(2.0, 0.0, 0.0), Vec3::Y), 0.0, 4.0, false),
     ];
-    let lengths = [2.0, 4.0];
-    assert_eq!(place_at_arc(&pieces, &lengths, 0.0), Ok((0, 0.0)));
-    assert_eq!(place_at_arc(&pieces, &lengths, 1.0), Ok((0, 1.0)));
-    assert_eq!(place_at_arc(&pieces, &lengths, 2.0), Ok((0, 2.0)), "the joint");
-    assert_eq!(place_at_arc(&pieces, &lengths, 3.0), Ok((1, 1.0)));
-    assert_eq!(place_at_arc(&pieces, &lengths, 6.0), Ok((1, 4.0)), "the end");
+    let measured = MeasuredChain::new(&CurveChain::new(pieces, false)).expect("lines");
+    assert_eq!(measured.place_at_arc(0.0), Ok((0, 0.0)));
+    assert_eq!(measured.place_at_arc(1.0), Ok((0, 1.0)));
+    assert_eq!(measured.place_at_arc(2.0), Ok((0, 2.0)), "the joint");
+    assert_eq!(measured.place_at_arc(3.0), Ok((1, 1.0)));
+    assert_eq!(measured.place_at_arc(6.0), Ok((1, 4.0)), "the end");
     // A little beyond either end is the end.
-    assert_eq!(place_at_arc(&pieces, &lengths, 6.0 + 1e-13), Ok((1, 4.0)));
-    assert_eq!(place_at_arc(&pieces, &lengths, -1e-13), Ok((0, 0.0)));
+    assert_eq!(measured.place_at_arc(6.0 + 1e-13), Ok((1, 4.0)));
+    assert_eq!(measured.place_at_arc(-1e-13), Ok((0, 0.0)));
 }
 
 #[test]
@@ -43,8 +43,8 @@ fn a_piece_run_against_its_curve_is_measured_from_its_other_end() {
     // The half circle of radius 2 from angle 0 to π, run from (−2, 0, 0) to (2, 0, 0): a quarter of its length from its
     // start is at the angle 3π/4 of the curve.
     let piece = ChainPiece::new(circle(2.0), 0.0, PI, true);
-    let length = 2.0 * PI;
-    let (_, t) = place_at_arc(&[piece], &[length], length / 4.0).expect("a circle");
+    let measured = MeasuredChain::new(&CurveChain::new(vec![piece], false)).expect("a circle");
+    let (_, t) = measured.place_at_arc(measured.length() / 4.0).expect("a circle");
     assert!((t - 3.0 * PI / 4.0).abs() < 1e-12, "{t}");
 }
 
@@ -99,7 +99,7 @@ fn the_box_and_the_tangent_over_a_range_of_arc_length_hold_every_point_and_direc
     let (b, tangent) = measured.over(range).expect("a circle");
     for step in 0..=20 {
         let arc = range.at_fraction(f64::from(step) / 20.0);
-        let (piece, t) = place_at_arc(chain.pieces(), &[3.0, 2.0 * PI], arc).expect("a place");
+        let (piece, t) = measured.place_at_arc(arc).expect("a place");
         let point = chain.pieces()[piece].curve.eval(t);
         assert!(b.contains(point), "arc {arc}");
         let direction = chain.pieces()[piece].tangent_at(t).normalized().expect("regular");

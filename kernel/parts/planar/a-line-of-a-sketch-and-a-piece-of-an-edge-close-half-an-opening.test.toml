@@ -1,0 +1,24 @@
+description = "The flat side of an L-shaped solid is deleted; the line of a sketch across the opening, the piece of the top edge it ends on and the edges beside bound a face over one half of it."
+
+# Checked by hand: the side is 78.644 long at the ground and 54 high, less the step beside it. The line stands on it from
+# the corner of the step at y = −81.518 up to the top edge; the half beside the outer end is 26.738 wide and 54 high,
+# 1443.852, and is bounded by five edges, for the line starts at the corner of the step and the outer end goes on below
+# it to the ground. The other half stays open. The solid without its side is a sheet of 11 faces.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 30
+vertices = 20
+genus = 0
+area = 55481.964747674334
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 1
+edges = 5
+vertices = 5
+genus = 0
+area = 1443.852398523985

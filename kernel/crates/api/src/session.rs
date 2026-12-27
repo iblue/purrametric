@@ -53,8 +53,10 @@ use pm_font::FontSet;
 use pm_operations::InterferenceCache;
 
 mod assembly;
+mod previews;
 mod subd;
 use assembly::{AssemblyState, occurrence_path};
+use previews::{Preview, Previews};
 use subd::OpenSubd;
 
 /// Whether an edit regenerates the whole rollback range or stops immediately after the feature being edited.
@@ -307,6 +309,9 @@ struct SessionState {
     /// The state the preview view shows, as sent with it: the inspections of the Evaluate tab act on it while a page
     /// is open. None before the first preview and after its end.
     previewed: Option<State>,
+    /// What the last previews computed, for the edit that confirms one of them; also after the end of the preview, which
+    /// comes before the edit.
+    previews: Previews,
     /// The fonts the UI gave the session: the outline of a text is set from them when a request adds or changes it and
     /// when a part file is read.
     fonts: Arc<FontSet>,
@@ -344,6 +349,7 @@ impl Session {
                 preview: ViewCache::new(ViewKind::Preview),
                 base: ViewCache::new(ViewKind::Base),
                 previewed: None,
+                previews: Previews::default(),
                 fonts: Arc::default(),
                 interference: Arc::default(),
             },
@@ -1025,10 +1031,26 @@ impl SessionState {
         self.sketch.as_mut().ok_or(Refusal::WrongState("SketchOpen"))
     }
 
-    /// The current part with `edit` applied and regenerated.
-    fn edited(&self, edit: &FeatureEdit, scope: RegenerationScope) -> Result<Step, Refusal> {
-        let mut part = self.step().part;
+    /// The current part with `edit` applied and regenerated. What a preview of the same edit computed from the same part
+    /// is taken over ([`Previews`]); what is computed for a preview is kept for the edit that confirms it.
+    ///
+    /// # Errors
+    /// Those of [`apply_edit`].
+    ///
+    /// # Cost
+    /// The regeneration from the edited feature on, up to the end of `scope`; after a preview of the edit only that of
+    /// the features behind the edited one.
+    fn edited(&mut self, edit: &FeatureEdit, scope: RegenerationScope) -> Result<Step, Refusal> {
+        let applied = self.step().part;
+        if let Some(preview) = self.previews.of(&applied, edit) {
+            return Ok(match scope {
+                RegenerationScope::EditedFeature => preview.step.clone(),
+                RegenerationScope::Part => preview.applied(),
+            });
+        }
+        let mut part = applied.clone();
         apply_edit(&mut part, edit, &self.names)?;
+        let marker = part.rollback();
         if let RegenerationScope::EditedFeature = scope
             && let FeatureEdit::Replace { feature, .. } = edit
         {
@@ -1036,7 +1058,19 @@ impl SessionState {
             part.set_rollback(at + 1);
         }
         let failure = part.update().err();
-        Ok(Step { part, failure })
+        let step = Step { part, failure };
+        match scope {
+            RegenerationScope::EditedFeature => self.previews.keep(
+                &applied,
+                Preview {
+                    edit: edit.clone(),
+                    step: step.clone(),
+                    marker,
+                },
+            ),
+            RegenerationScope::Part => {}
+        }
+        Ok(step)
     }
 
     /// `reply` with the report of the translation of the file of the earlier application that the request opened or
@@ -1073,8 +1107,10 @@ impl SessionState {
         }
     }
 
-    /// The reply after the applied part changed: the part and the change of the main view at `quality`.
+    /// The reply after the applied part changed: the part and the change of the main view at `quality`. The previews of
+    /// the part before the change are dropped.
     fn part_changed(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
+        self.previews = Previews::default();
         let main = self.main_view(quality, writer);
         ReplyBody::Part {
             part: self.part_view(),
@@ -1084,17 +1120,18 @@ impl SessionState {
         }
     }
 
-    /// The change of the main view to the state the applied part shows, at `quality`.
+    /// The change of the main view to the state the applied part shows, at `quality`. The meshes the preview view has of
+    /// that state, of a preview that was confirmed, are taken over.
     fn main_view(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ModelView {
         let step = self.step();
         let part = &step.part;
-        self.main.update(
+        self.main.update_using(
             part.current(),
             &part.hidden(),
             part.appearance(),
             quality,
-            &mut self.names,
-            writer,
+            Some(&self.preview),
+            (&mut self.names, writer),
         )
     }
 

@@ -11,18 +11,6 @@ blend.B1 | blend along nurbs degree 5 with 201 points, periodic: normal_reversed
 blend.B1 | blend along nurbs degree 5 with 210 points, periodic: normal_reversed false, radius 18, width 21.8481
 blend.B4 | edge over [106.958, 451.066], piece over [53.479, 504.545]; edge over [0.000, 330.941], piece over [-55.085, 386.025]
 blend.B2 | piece 0 side 0 on FaceId(1): [Entering, Leaving]; piece 0 side 1 on FaceId(17): []; piece 1 side 0 on FaceId(11): [Entering, Leaving]; piece 1 side 1 on FaceId(17): []
-fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: -5.458174883650592, y: 0.46136844905576757 }, Vec2 { x: 5.730571277090137, y: -0.24414622557185808 }]), radius 18
-procedural.march | 52 cross sections through the spans of the edge, stopped None
-procedural.fit | 106 spans, deviation 7.284e-7, of the contact points 7.938e-7
-fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 11.915947169281322, y: 0.05829115256364465 }, Vec2 { x: 6.835799337190727, y: -0.24414622556188723 }]), radius 18
-procedural.march | 52 cross sections through the spans of the edge, stopped None
-procedural.fit | 124 spans, deviation 9.744e-7, of the contact points 9.076e-7
-blend.B1 | blend along nurbs degree 5 with 201 points, periodic: normal_reversed false, radius 18, width 32.0568
-blend.B1 | blend along nurbs degree 5 with 210 points, periodic: normal_reversed false, radius 18, width 21.8481
-blend.B4 | edge over [106.958, 451.066], piece over [53.479, 504.545]; edge over [0.000, 330.941], piece over [-55.085, 386.025]
-blend.B2 | piece 0 side 0 on FaceId(1): [Entering, Leaving]; piece 0 side 1 on FaceId(17): []; piece 1 side 0 on FaceId(11): [Entering, Leaving]; piece 1 side 1 on FaceId(17): []
 ssi.no-closed-form | sphere r=71.80119538446195 x torus R=-296.3115386561011 r=398.08901569134406: no closed form applies to this position
 ssi.region | a = sphere r=71.80119538446195, b = torus R=-296.3115386561011 r=398.08901569134406, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -1000000.0, y: -0.7312580203722109 }, max: Vec2 { x: -999993.7168146928, y: 0.7312580203722109 } }
 ssi.clean | 1 start points, 1 after merging those within the tolerance

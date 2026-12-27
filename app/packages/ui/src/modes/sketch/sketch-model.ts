@@ -174,21 +174,51 @@ function kindOfItself(object: ViewObject, space: SketchView['space']): OutsideKi
   }
 }
 
+/** Whether a derivation is an offset of entities of the sketch itself, which moves with them in every solve. */
+export function isOfOwnEntities({ ownSources }: Revived<SketchDerivationView>): boolean {
+  return ownSources !== undefined && ownSources.length > 0;
+}
+
+/**
+ * The derivation a point or an entity of the sketch belongs to that is an offset of entities of the sketch itself; none
+ * for every other object.
+ *
+ * # Cost
+ * O(1).
+ */
+function ownOffsetOf(name: NameId, lookup: SketchLookup): Revived<SketchDerivationView> | null {
+  const derivation = (lookup.point(name) ?? lookup.entity(name))?.derivation ?? null;
+  const view = derivation === null ? null : lookup.derivation(derivation);
+  return view !== null && isOfOwnEntities(view) ? view : null;
+}
+
 /**
  * Whether the solver cannot move an object: one of the model before the sketch, a point or an entity the sketch took from
- * it, which follows it, and the origin.
+ * it, which follows it, and the origin. An offset of entities of the sketch itself moves, and they with it.
  *
  * # Cost
  * O(1).
  */
 export function isFixed(name: NameId, lookup: SketchLookup): boolean {
   const held = lookup.point(name) ?? lookup.entity(name);
-  return name === lookup.origin || lookup.outside(name) !== null || (held !== null && held.derivation !== null);
+  const isTaken = held !== null && held.derivation !== null && ownOffsetOf(name, lookup) === null;
+  return name === lookup.origin || lookup.outside(name) !== null || isTaken;
+}
+
+/**
+ * Whether an entity is the freeform parallel in an offset of entities of the sketch itself: until the link of the
+ * offset is broken the kernel holds points on it and takes no other relation with it.
+ *
+ * # Cost
+ * O(1).
+ */
+export function isLinkedParallel(name: NameId, lookup: SketchLookup): boolean {
+  return lookup.entity(name)?.geometry.type === 'fixedCurve' && ownOffsetOf(name, lookup) !== null;
 }
 
 /**
  * Whether an edit of its extent or its shape can change an entity: one of the user, and one of an offset, which follows
- * the model until then and which the kernel makes one of the user with the edit. Not one of another derivation, which
+ * its source until then and which the kernel makes one of the user with the edit. Not one of another derivation, which
  * is the image of its source.
  *
  * # Cost

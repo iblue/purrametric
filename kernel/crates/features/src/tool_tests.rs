@@ -783,7 +783,7 @@ fn a_sweep_follows_a_path_of_two_sketches_in_different_planes() {
 
 /// Inserts a 3D sketch with the edits `edits` (in the coordinates of the world) and regenerates it; the names each
 /// edit created.
-fn spatial_sketch(part: &mut Part, edits: &[SketchEdit]) -> Vec<Vec<Name>> {
+pub(crate) fn spatial_sketch(part: &mut Part, edits: &[SketchEdit]) -> Vec<Vec<Name>> {
     let name = part.new_feature_name(Token::SpatialSketch);
     let frame = pm_geometry::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of the world");
     let (sketch, names) = Sketch::new_spatial(name.clone(), frame)

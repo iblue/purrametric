@@ -23,7 +23,7 @@ impl Chart {
 }
 
 impl Support for Chart {
-    fn levers(&self) -> [f64; 2] {
+    fn levers(&self, _: Vec2) -> [f64; 2] {
         self.levers
     }
 

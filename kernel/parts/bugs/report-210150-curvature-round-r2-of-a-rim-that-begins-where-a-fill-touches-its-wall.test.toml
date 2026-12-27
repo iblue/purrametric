@@ -1,0 +1,22 @@
+description = "Bug report 2026-12-26-210150: Fillet 4, r = 2, curvature continuous with the shape 0.5, along a rim of radius 24 between an upright cylinder and a fill, and by propagation on along a straight edge. The fill is tangent to the cylinder at the start of the rim, so the faces open from nothing there. It failed with Operation.Blend.CannotRunOut: only the arc of a ball was allowed to run out. The sections of a ball of a given radius close there with every curve. The contact on the cylinder crosses the edge 0.27 mm after the start of the rim, and the band ends there with a section 0.0008 mm wide. The start of the rim stays as it is."
+
+# Checked by hand: 11 faces, 28 edges and 19 vertices before. The rim splits where the contact on the cylinder crosses
+# it (+1 edge, +1 vertex), and the round begins there in one vertex. It adds a face along the rest of the rim and two
+# along the straight edge, whose upper contact changes from the fill to the plane beside it after 0.07 mm. The two
+# chosen edges go; two contacts per face, the two edges between the faces and one at the far end come: 36 edges,
+# 24 vertices.
+# The volume before is 655923.733959. A calculation of its own from the walls alone (the ball of 2 / 0.7061, the lengths
+# and the middle curvature of its section by Newton, the integral of the heights between the section and the walls)
+# gives 0.99977 along the rim and 7.26664 along the straight edge, together 8.26641. The kernel takes off 8.26633.
+# The round of a circle takes off 7.28253, by the same calculation 7.28250.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 0
+volume = 655915.4676262274
+area = 55381.60986147618
+centroid = [26.60630394137317, -38.30392098910819, 25.45723121984262]

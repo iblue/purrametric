@@ -105,11 +105,23 @@ pub enum LoftError {
     TooShort(u32),
     /// Splitting this section gives a piece shorter than the minimum size.
     PieceTooShort(u32),
-    /// The side faces leave this cap to both sides.
-    Reverses(SweepEnd),
-    /// The side face of this matched piece is not regular. The pieces are numbered through the chains of loops, the
-    /// outer loop first, each from the piece at its start.
-    Folds(u32),
+    /// The side faces of a solid leave the section at this end to both sides of its plane, or run in it, so that no
+    /// flat cap closes the solid there.
+    Reverses {
+        /// The end.
+        end: SweepEnd,
+        /// Where on the section: the place from which on a side face leaves to the other side than those before it, or
+        /// one at which it runs in the plane of the section.
+        at: Vec3,
+    },
+    /// The side face of this matched piece is not regular: it folds over itself, or shrinks to a line or a point.
+    Folds {
+        /// The piece. The pieces are numbered through the chains of loops, the outer loop first, each from the piece at
+        /// its start.
+        piece: u32,
+        /// Where the side face is not regular.
+        at: Vec3,
+    },
     /// The curve of a section in the parameter plane of the side face of this matched piece does not converge: the fit
     /// that a cubic map needs, where every section is smooth at an end of the piece. Numbered as for `Folds`.
     NotConverged(u32),
@@ -143,9 +155,23 @@ pub enum LoftError {
         /// The index of the section.
         section: u32,
     },
-    /// The points where this guide meets the sections do not follow each other along it in the order of the sections,
-    /// or its parameter turns back between them.
-    GuideReverses(u32),
+    /// The points where this guide meets the sections do not follow each other along it in the order of the sections.
+    GuideReverses {
+        /// The index of the guide.
+        guide: u32,
+        /// The index of the first section it meets out of the order.
+        section: u32,
+        /// Where it meets it.
+        at: Vec3,
+    },
+    /// The loft would run back along this guide between the sections: it meets some of them so much further apart than
+    /// others that no even run through all of them goes one way.
+    GuideTurnsBack {
+        /// The index of the guide.
+        guide: u32,
+        /// Where on the guide the loft turns back.
+        at: Vec3,
+    },
     /// The pieces of this guide do not join tangentially at this joint, the start of its piece of that index: the side
     /// faces could follow its corner only with an edge of their own.
     GuideCorner {
@@ -790,7 +816,7 @@ fn plan_sections(
 /// chain over its range meets an edge of the outer loop ([`GeometricAlgorithmsCurve::intersect_curve`] within the
 /// tolerance of the section), points of two edges at their common vertex and of two pieces at their joint counted once;
 /// and the parameters of the chain there, which must run one way from the first section to the last, and do so over
-/// the weights of the loft through more than two sections ([`pm_geometry::LoftGuide::runs_monotone`] is asked where the
+/// the weights of the loft through more than two sections ([`pm_geometry::LoftGuide::turns_back`] is asked where the
 /// loft is built). A guide whose pieces meet at a corner ([`CurveChain::corner`] within its tolerance) fails first.
 ///
 /// # Parameters
@@ -817,6 +843,7 @@ fn guide_runs(world: &World, sections: &[Section], guides: &[SheetGuide]) -> Res
             });
         }
         let mut points = Vec::with_capacity(sections.len());
+        let mut places = Vec::with_capacity(sections.len());
         let mut parameters = Vec::with_capacity(sections.len());
         for (k, section) in sections.iter().enumerate() {
             let misses = LoftError::GuideMissesSection {
@@ -854,8 +881,9 @@ fn guide_runs(world: &World, sections: &[Section], guides: &[SheetGuide]) -> Res
             }
             match hits[..] {
                 [] => return Err(misses),
-                [(t, point, _)] => {
+                [(t, point, at)] => {
                     points.push(point);
+                    places.push(at);
                     parameters.push(t);
                 }
                 _ => return Err(twice),
@@ -870,8 +898,12 @@ fn guide_runs(world: &World, sections: &[Section], guides: &[SheetGuide]) -> Res
             ) == std::cmp::Ordering::Greater
         };
         let first = rises(&parameters[..2]);
-        if parameters.windows(2).any(|w| rises(w) != first) {
-            return Err(LoftError::GuideReverses(index(g)));
+        if let Some(before) = parameters.windows(2).position(|w| rises(w) != first) {
+            return Err(LoftError::GuideReverses {
+                guide: index(g),
+                section: index(before + 1),
+                at: places[before + 1],
+            });
         }
         runs.push(GuideRun { points, parameters });
     }

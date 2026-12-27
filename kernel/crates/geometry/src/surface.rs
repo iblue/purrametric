@@ -650,19 +650,39 @@ impl Surface {
     }
 
     /// The joints of the surface in `region` or at its rim across which derivatives of the order `order` or below may jump
-    /// ([`SurfaceEval::singularities`], which leaves out a line within the parameter resolution of the rim).
+    /// ([`SurfaceEval::singularities`], which leaves out a line within the parameter resolution of the rim). Both sides
+    /// of each lie in the domain of the surface: where the surface ends on a line, with its data or at a pole, there is
+    /// no other side whose derivatives could differ.
     ///
     /// # Parameters
     /// - `region`: where the joints are asked for.
     /// - `order`: the highest order, at least 1.
     ///
     /// # Cost
-    /// That of [`SurfaceEval::singularities`].
+    /// That of [`SurfaceEval::singularities`]; where it names a line, the domain of the surface.
     pub fn joints_in(&self, region: Box2, order: usize) -> Vec<Singularity> {
         let wider = |p: Vec2| Vec2::new(parameter_resolution_at(p.x), parameter_resolution_at(p.y)) * RIM_WINDOW;
         let region = Box2::new(region.min - wider(region.min), region.max + wider(region.max));
         let mut lines = self.singularities(region);
         lines.retain(|line| line.joint_order().is_some_and(|of| of <= order));
+        if lines.is_empty() {
+            return lines;
+        }
+        let domain = self.domain(Box2::unbounded()).range;
+        lines.retain(|line| {
+            let across = line.across();
+            let [below, above] = line.sides();
+            compare_exact(
+                below,
+                domain.min.component(across),
+                "a side of a line, resolutions from it, against an end of the domain",
+            ) != Ordering::Less
+                && compare_exact(
+                    above,
+                    domain.max.component(across),
+                    "a side of a line, resolutions from it, against an end of the domain",
+                ) != Ordering::Greater
+        });
         lines
     }
 
@@ -738,6 +758,67 @@ impl Surface {
                 }
             }
             (place, signs)
+        })
+    }
+
+    /// The measured place `uv` moved onto the lines across which derivatives of the order `order` or below may jump
+    /// that pass it within `tol` in space: in each parameter the value of the nearest such line, and its own where none
+    /// passes so near. A place known no better than within `tol` lies on such a line as well as beside it, and how the
+    /// surface goes on around it beyond that distance only the sides of the line tell ([`Surface::smooth_sides`]). On a
+    /// pole the parameter that says nothing about the point ([`Surface::pole_axis`]) stays as it is.
+    ///
+    /// # Parameters
+    /// - `uv`: the place, e.g. the foot of a point.
+    /// - `order`: the highest order of the derivatives, at least 1.
+    /// - `tol`: how far from the place a line may pass, a length in space.
+    ///
+    /// # Returns
+    /// The place on the lines.
+    ///
+    /// # Preconditions
+    /// `uv` is a finite place on the surface; `tol` is not negative.
+    ///
+    /// # Cost
+    /// Nothing on an analytic surface ([`Surface::is_analytic`]), which has no such line. Otherwise that of
+    /// [`Surface::grown_range`] and one call to [`Surface::joints_in`]; where a line passes, the test for a pole.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{C1_JOINT_ORDER, Circle, Curve, Frame, Surface};
+    /// use pm_geometry::{LoftBlend, LoftSection, LoftSurface, SectionMap};
+    /// use pm_numerics::{Range, Vec2, Vec3};
+    ///
+    /// // A quarter of a cylinder of radius 2 that runs straight on beyond u = 1, where its curvature jumps.
+    /// let quarter = |z: f64| {
+    ///     let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+    ///     let map = SectionMap::Affine { t_start: 0.0, t_end: std::f64::consts::FRAC_PI_2 };
+    ///     LoftSection::new(Curve::Circle(Circle::new(frame, 2.0)), map)
+    /// };
+    /// let loft = LoftSurface::new(vec![quarter(0.0), quarter(1.0)], LoftBlend::new(&[0.0, 1.0]));
+    /// let wall = Surface::Loft(Arc::new(loft.straight_beyond(Range::new(0.0, 1.0))));
+    /// // A foot 3e-9 before the line, measured within 1e-5, lies on it; one 0.03 before it does not.
+    /// let on = |u: f64| wall.on_joints_within(Vec2::new(u, 0.4), C1_JOINT_ORDER, 1e-5);
+    /// assert_eq!(on(1.0 - 1e-9), Vec2::new(1.0, 0.4));
+    /// assert_eq!(on(0.99), Vec2::new(0.99, 0.4));
+    /// ```
+    pub fn on_joints_within(&self, uv: Vec2, order: usize, tol: f64) -> Vec2 {
+        if self.is_analytic() {
+            return uv;
+        }
+        let lines = self.joints_in(self.grown_range(Box2::from_point(uv), tol), order);
+        if lines.is_empty() {
+            return uv;
+        }
+        let free = self.pole_axis(uv, tol);
+        let bound = ParameterAxis::ALL.into_iter().filter(|&axis| free != Some(axis));
+        bound.map(ParameterAxis::index).fold(uv, |place, axis| {
+            let nearest = lines
+                .iter()
+                .filter(|line| line.across() == axis)
+                .min_by_key(|line| total_order_key((line.at - uv.component(axis)).abs()));
+            nearest.map_or(place, |line| place.with_component(axis, line.at))
         })
     }
 
@@ -1677,8 +1758,8 @@ impl Surface {
     /// `b` meets the range of the knots of a NURBS surface and the data of a blend surface.
     ///
     /// # Cost
-    /// O(1); O(sections) for a loft; for a guided loft up to two inversions of the run per guide; for a surface on a
-    /// curve on a surface the held range of that curve, found once ([`crate::SurfaceCurve`]).
+    /// O(1); O(sections) for a loft; for a guided loft up to four inversions of the run per guide, once; for a surface
+    /// on a curve on a surface the held range of that curve, found once ([`crate::SurfaceCurve`]).
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
         match self {
             Surface::Nurbs(n) => n.held_at_ends(b),
@@ -2649,7 +2730,7 @@ impl Implicit<'_> {
             ) == Ordering::Greater
         };
         match self {
-            Implicit::Plane(_) => return Some(Mat3 { values: [0.0; 9] }),
+            Implicit::Plane(_) => return Some(Mat3::ZERO),
             Implicit::Cone(cone) => {
                 let frame = cone.frame();
                 let (rho, n) = frame.radial_of(frame.local(p));
@@ -2894,6 +2975,7 @@ mod tests {
     use crate::eval::NoRegion;
     use crate::frame::Frame;
     use crate::knots::KnotVector;
+    use crate::singularity::C1_JOINT_ORDER;
     use crate::test_support::Dd;
 
     fn axes() -> Frame {
@@ -3229,14 +3311,19 @@ mod tests {
     /// the resolution at 1.
     const THIN_ACROSS: f64 = 1e-13;
 
+    /// A knot vector of degree 3 over [0, 1] with the simple knots `inner`, across which the third derivatives jump.
+    fn cubic_over(inner: &[f64]) -> Arc<KnotVector> {
+        let knots = [&[0.0; 4], inner, &[1.0; 4]].concat();
+        Arc::new(KnotVector::new(3, knots, false).expect("ascending knots"))
+    }
+
     #[test]
     fn smooth_sides_are_the_incident_cells_of_the_requested_order() {
-        let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).unwrap());
         let points = (0..5)
             .flat_map(|i| (0..5).map(move |j| Vec3::new(i as f64, j as f64, f64::from(i == 2) + f64::from(j == 2))))
             .collect();
         let surface = Surface::Nurbs(Arc::new(
-            NurbsSurface::new(knots.clone(), knots, points, Vec::new()).unwrap(),
+            NurbsSurface::new(cubic_over(&[0.5]), cubic_over(&[0.5]), points, Vec::new()).unwrap(),
         ));
         let crossing = Vec2::new(0.5, 0.5);
         let sides: Vec<_> = surface.smooth_sides(crossing, 3).collect();
@@ -3264,12 +3351,66 @@ mod tests {
     }
 
     #[test]
+    fn a_measured_place_lies_on_the_nearest_line_within_its_tolerance() {
+        // Third derivatives jump across u = 0.5, u = 0.501 and v = 0.5; the surface moves by 3 to 9 per parameter.
+        let points = (0..6)
+            .flat_map(|i| (0..5).map(move |j| Vec3::new(i as f64, j as f64, f64::from(i == 2) + f64::from(j == 2))))
+            .collect();
+        let surface = Surface::Nurbs(Arc::new(
+            NurbsSurface::new(cubic_over(&[0.5, 0.501]), cubic_over(&[0.5]), points, Vec::new()).expect("a surface"),
+        ));
+        let on = |u: f64, v: f64, tol: f64| surface.on_joints_within(Vec2::new(u, v), 3, tol);
+        // As far off as a foot is measured, and almost as far as the tolerance: a tenth of it in the parameter.
+        for off in [3e-11, -3e-11, 1e-9, LINEAR_RESOLUTION / 10.0, -LINEAR_RESOLUTION / 10.0] {
+            assert_eq!(on(0.5 + off, 0.25, LINEAR_RESOLUTION), Vec2::new(0.5, 0.25), "{off}");
+            assert_eq!(
+                on(0.5 + off, 0.5 - off, LINEAR_RESOLUTION),
+                Vec2::new(0.5, 0.5),
+                "{off}"
+            );
+        }
+        // Of two lines within the tolerance the nearer one, on either side.
+        assert_eq!(on(0.5004, 0.25, 1e-1).x, 0.5);
+        assert_eq!(on(0.5006, 0.25, 1e-1).x, 0.501);
+        // Farther away than the tolerance, or without a jump of the order asked for, a place stays.
+        for off in [-LINEAR_RESOLUTION, LINEAR_RESOLUTION] {
+            assert_eq!(on(0.5 + off, 0.4, LINEAR_RESOLUTION), Vec2::new(0.5 + off, 0.4));
+        }
+        let beside = Vec2::new(0.5 + 1e-9, 0.5 - 1e-9);
+        assert_eq!(surface.on_joints_within(beside, 2, LINEAR_RESOLUTION), beside);
+    }
+
+    #[test]
+    fn a_measured_place_on_a_pole_keeps_the_parameter_that_says_nothing_of_it() {
+        // A fan whose side v = 0 is one point; third derivatives jump across u = 0.5, which runs into it, and v = 0.1.
+        let fan = |size: f64| {
+            let points = (0..5)
+                .flat_map(|i| {
+                    (0..5).map(move |j| Vec3::new((i * j) as f64, j as f64, f64::from(i == 2) * j as f64) * size)
+                })
+                .collect();
+            Surface::Nurbs(Arc::new(
+                NurbsSurface::new(cubic_over(&[0.5]), cubic_over(&[0.1]), points, Vec::new()).expect("a surface"),
+            ))
+        };
+        let on = |size: f64, u: f64, v: f64| fan(size).on_joints_within(Vec2::new(u, v), 3, 1e-5);
+        assert_eq!(on(1.0, 0.5 - 1e-9, 1e-9), Vec2::new(0.5 - 1e-9, 1e-9));
+        assert_eq!(on(1.0, 0.5 - 1e-9, 0.6), Vec2::new(0.5, 0.6));
+        // One smaller than the tolerance: the line across the other parameter passes, too.
+        assert_eq!(on(1e-6, 0.4, 0.0), Vec2::new(0.4, 0.1));
+        // Beside the pole of a sphere the tolerance reaches around it over and over.
+        let sphere = Surface::Sphere(Sphere::new(axes(), 50.0));
+        for v in [FRAC_PI_2, FRAC_PI_2 - 1e-14] {
+            let uv = Vec2::new(0.3, v);
+            assert_eq!(sphere.on_joints_within(uv, C1_JOINT_ORDER, 1e-5), uv);
+        }
+    }
+
+    #[test]
     fn the_region_about_a_line_stays_on_one_side_of_a_joint_and_in_the_domain() {
         // A bicubic patch over [0, 1]² with a simple knot at u = 1/2, across which the third derivative in u jumps;
         // heights that change the third derivative there.
-        let cubic_with_knot =
-            Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
-        let cubic = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+        let (cubic_with_knot, cubic) = (cubic_over(&[0.5]), cubic_over(&[]));
         let heights = [0.0, 1.0, -1.0, 2.0, 0.5];
         let points = (0..5)
             .flat_map(|i| (0..4).map(move |j| Vec3::new(i as f64, j as f64, heights[i] * (1.0 + 0.1 * j as f64))))
@@ -5072,6 +5213,138 @@ mod tests {
             assert_eq!(surface.held_at_ends(window), window, "{surface}");
             assert_eq!(surface.held_at_ends(Box2::unbounded()), Box2::unbounded(), "{surface}");
         }
+    }
+
+    #[test]
+    fn a_surface_on_curves_and_a_curve_on_it_end_where_the_data_of_its_curves_do() {
+        use crate::CurveEval;
+        // The general case: the domain is the box the surface is held in, with the reason of the curve at each side it
+        // ends at and none at the others, so that whoever follows a curve on it stops there or asks what continues it.
+        let window = held_window();
+        for (name, surface, held) in held_on_data() {
+            let domain = surface.domain(window);
+            let sides = |b: Box2| [b.min.x, b.max.x, b.min.y, b.max.y];
+            for (side, (at, ends)) in crate::SurfaceSide::ALL
+                .into_iter()
+                .zip(sides(domain.range).into_iter().zip(sides(held)))
+            {
+                assert!(
+                    pm_numerics::same_parameter(at, ends),
+                    "{name}, {side:?}: {at}, not {ends}"
+                );
+                let ended = sides(window)[side.index()] != ends;
+                let reason = ended.then_some(crate::DomainLimit::EndOfData);
+                assert_eq!(domain.limit(side), reason, "{name}, {side:?}");
+            }
+            // A diagonal of the box, continued beyond both its corners.
+            let along = (held.max - held.min).normalized().expect("a box with a width");
+            let length = (held.max - held.min).length();
+            let line = crate::PCurve::Line2(crate::Line2::new(held.min, along));
+            let curve = Curve::Surface(std::sync::Arc::new(crate::SurfaceCurve::new(surface, line)));
+            let ends = curve.domain(-1.0, length + 1.0);
+            let on = ends.range.expect("the diagonal lies in the box");
+            assert_eq!(
+                (ends.start, ends.end),
+                (Some(crate::DomainLimit::EndOfData), Some(crate::DomainLimit::EndOfData)),
+                "{name}"
+            );
+            assert!(on.lo().abs() < BEYOND_A_HELD_SIDE && (on.hi() - length).abs() < BEYOND_A_HELD_SIDE);
+            let _ = (curve.derivatives(on.lo(), 2), curve.derivatives(on.hi(), 2));
+        }
+        let going_on = Surface::Loft(std::sync::Arc::new(loft_of_sections(false)));
+        assert_eq!(going_on.domain(window), crate::Domain::unlimited(window));
+    }
+
+    #[test]
+    fn a_surface_on_curves_is_evaluated_up_to_the_parameter_resolution_beyond_the_end_of_their_data() {
+        // The parameter of the surface comes to that of a curve by a map, which may be steeper than the resolutions of
+        // the two differ: wherever `evaluated_at` says so, the surface is evaluated.
+        for (name, surface, _) in held_on_data()
+            .into_iter()
+            .chain([("steep loft", steep_loft(), held_window())])
+        {
+            let held = surface.held_at_ends(held_window());
+            let middle = (held.min + held.max) * 0.5;
+            let beyond = |at: f64, sign: f64| at + sign * 0.9 * pm_numerics::parameter_resolution_at(at);
+            for uv in [
+                Vec2::new(beyond(held.min.x, -1.0), middle.y),
+                Vec2::new(beyond(held.max.x, 1.0), middle.y),
+                Vec2::new(middle.x, beyond(held.min.y, -1.0)),
+                Vec2::new(middle.x, beyond(held.max.y, 1.0)),
+            ] {
+                assert!(surface.evaluated_at(uv), "{name} at {uv:?}");
+                let _ = (surface.eval(uv.x, uv.y), surface.derivatives(uv.x, uv.y, 2));
+            }
+        }
+    }
+
+    /// The loft of two segments of length 40 as data bounded at both ends, u in [0, 1] along them: forty parameters of
+    /// the curves to one of u.
+    fn steep_loft() -> Surface {
+        let section = |z: f64| {
+            let map = crate::SectionMap::Affine {
+                t_start: 0.0,
+                t_end: 40.0,
+            };
+            crate::LoftSection::new(bounded_line(Vec3::Z * z, Vec3::X, 40.0), map)
+        };
+        Surface::Loft(std::sync::Arc::new(crate::LoftSurface::new(
+            vec![section(0.0), section(2.0)],
+            crate::LoftBlend::new(&[0.0, 2.0]),
+        )))
+    }
+
+    #[test]
+    fn a_place_on_the_end_of_the_data_of_a_surface_is_not_led_beyond_it() {
+        // The line on which a guide ends is one across which the derivatives of a loft jump. A way across it leads to
+        // the other side of such a line, and there is none.
+        let surface = guided_by_data();
+        for (v, way) in [(0.0, -Vec3::Z), (2.0, Vec3::Z)] {
+            let uv = Vec2::new(0.5, v);
+            let place = surface.side_towards(uv, way, 1e-5, crate::C1_JOINT_ORDER);
+            assert!(surface.evaluated_at(place), "{place:?}");
+            let _ = surface.derivatives(place.x, place.y, 2);
+        }
+    }
+
+    #[test]
+    fn the_region_a_surface_on_curves_gives_ends_with_its_data() {
+        // The region a search for the nearest point covers: evaluated everywhere, also where a guide runs along one
+        // piece of a chain whose data end before the loft does.
+        for (name, surface, _) in held_on_data() {
+            let held = surface.held_at_ends(Box2::unbounded());
+            let region = surface.defined_region().expect("no inverse in closed form");
+            assert!(
+                held.expanded(BEYOND_A_HELD_SIDE).contains_box(&region),
+                "{name}: {region:?}"
+            );
+        }
+        let line = |z: f64| Curve::Line(crate::Line::new(Vec3::Z * z, Vec3::Z));
+        let along = |curve: Curve| crate::ChainPiece::new(curve, 0.0, 1.0, false);
+        let chain = crate::CurveChain::new(
+            vec![along(bounded_line(Vec3::ZERO, Vec3::Z, 1.0)), along(line(1.0))],
+            false,
+        );
+        let guide = crate::LoftGuide {
+            alone: Some(0),
+            chain,
+            parameters: vec![0.0, 2.0],
+        };
+        let kept = crate::LoftAnchor::Kept(vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 2.0)]);
+        let surface = Surface::GuidedLoft(std::sync::Arc::new(crate::GuidedLoftSurface::new(
+            loft_of_sections(false),
+            crate::LoftGuidance::Span {
+                anchors: vec![crate::LoftAnchor::Guide(guide), kept],
+                normals: vec![Vec3::Z; 2],
+                between: [0, 1],
+                fractions: [0.0, 1.0],
+                map: crate::StretchMap::Affine,
+            },
+        )));
+        let region = surface.defined_region().expect("no inverse in closed form");
+        assert!((region.max.y - 1.0).abs() < BEYOND_A_HELD_SIDE, "{region:?}");
+        let _ = surface.bounding_box(region);
+        let _ = surface.derivatives(0.5, region.max.y, 2);
     }
 
     /// Evaluates the surface `index` of [`held_on_data`] just beyond the side `side` of the box it is held in, in the

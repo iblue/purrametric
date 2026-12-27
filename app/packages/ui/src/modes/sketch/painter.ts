@@ -40,7 +40,15 @@ import {
 } from './projection';
 import { isDimension, type ValueConstraint } from './dimensions';
 import { gridLines, gridStep, type PlaneBounds } from './grid';
-import { constrainedNames, isFixed, legsOf, lookupSketch, sharedEnd, type ViewConstraint } from './sketch-model';
+import {
+  constrainedNames,
+  isFixed,
+  legsOf,
+  lookupSketch,
+  sharedEnd,
+  type SketchLookup,
+  type ViewConstraint,
+} from './sketch-model';
 import { freeBox, middleOfPath } from './screen-index';
 import type {
   ScreenBox,
@@ -283,6 +291,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   // geometry the kernel takes for them from an object outside the sketch, e.g. the point of a vertex under the pointer.
   const previewed = new Set(paint.sketch.previewed);
   const legs = legsOf(paint.sketch);
+  const lookup = lookupSketch(paint.sketch);
   const curves: ScreenCurve[] = [];
   const midpoints: ScreenMidpoint[] = [];
   const points: ScreenSketchPoint[] = [];
@@ -304,7 +313,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
           }
           const lit = emphasis(entity.name);
           const width = lit ? EMPHASIS_WIDTH : CURVE_WIDTH;
-          stroke(context, copy.screen, entityColor(entity, lit), width, entity.construction);
+          stroke(context, copy.screen, colorOf(entity, lit, lookup), width, entity.construction);
         }),
       );
       if (!previewed.has(entity.name)) {
@@ -345,7 +354,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
             drawPoint(context, at, SKETCH_COLORS.preview);
           } else if (point.name !== origin || copy.turn !== 0) {
             // The origin draws itself as its axes on the main turn.
-            drawPoint(context, at, pointColor(point, emphasis(point.name)));
+            drawPoint(context, at, colorOf(point, emphasis(point.name), lookup));
           }
         }),
       );
@@ -537,28 +546,22 @@ function drawOrigin(overlay: OverlayContext, drawing: SketchDrawing, name: NameI
   return mark && { name, screen: mark.origin, ends: mark.ends };
 }
 
-/** The colour of an entity, lit by hover or selection or in the colour of how it is defined. */
-function entityColor(entity: Revived<SketchEntityView>, lit: 'hover' | 'selected' | null): string {
+/**
+ * The colour of a point or an entity, lit by hover or selection, in the colour of what is taken from the model, or of
+ * how it is defined.
+ */
+function colorOf(
+  object: Revived<SketchEntityView> | Revived<SketchPointView>,
+  lit: 'hover' | 'selected' | null,
+  lookup: SketchLookup,
+): string {
   return lit === 'hover'
     ? SKETCH_COLORS.hover
     : lit === 'selected'
       ? SKETCH_COLORS.selected
-      : entity.derivation !== null
+      : object.derivation !== null && isFixed(object.name, lookup)
         ? SKETCH_COLORS.derived
-        : entity.defined
-          ? SKETCH_COLORS.full
-          : SKETCH_COLORS.under;
-}
-
-/** The colour of a point, as for an entity (`entityColor`). */
-function pointColor(point: Revived<SketchPointView>, lit: 'hover' | 'selected' | null): string {
-  return lit === 'hover'
-    ? SKETCH_COLORS.hover
-    : lit === 'selected'
-      ? SKETCH_COLORS.selected
-      : point.derivation !== null
-        ? SKETCH_COLORS.derived
-        : point.defined
+        : object.defined
           ? SKETCH_COLORS.full
           : SKETCH_COLORS.under;
 }

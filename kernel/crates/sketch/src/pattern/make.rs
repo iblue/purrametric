@@ -169,7 +169,8 @@ impl Sketch {
     ///
     /// # Errors
     /// Those of [`Sketch::checked_seeds`], [`Sketch::checked_numbers`], [`Sketch::check_axis`],
-    /// [`Sketch::check_along`], [`Sketch::make_linear_step`] and [`Sketch::make_angular_step`].
+    /// [`Sketch::refuse_linked_parallel`], [`Sketch::check_along`], [`Sketch::make_linear_step`] and
+    /// [`Sketch::make_angular_step`].
     ///
     /// # Cost
     /// That of [`Sketch::settle_patterns`].
@@ -339,8 +340,9 @@ impl Sketch {
     /// Refuses an entity that no pattern repeats: a fixed curve or plane, which its points do not define.
     ///
     /// # Errors
-    /// [`SketchError::NotRepeatable`] with the entity.
+    /// [`SketchError::NotRepeatable`] with the entity; those of [`Sketch::refuse_linked_parallel`].
     pub(super) fn refuse_unrepeatable(&self, seed: EntityId) -> Result<(), SketchError> {
+        self.refuse_linked_parallel(seed)?;
         let entity = self.entity(seed);
         match &entity.geometry {
             EntityGeometry::FixedCurve(_) | EntityGeometry::FixedPlane(_) => {
@@ -394,7 +396,8 @@ impl Sketch {
     /// another one, as its source did.
     ///
     /// # Errors
-    /// Those of [`Sketch::line`] for the axis of a pattern and of [`Sketch::check_path`] for its curve.
+    /// Those of [`Sketch::line`] for the axis of a pattern, and of [`Sketch::refuse_linked_parallel`] and
+    /// [`Sketch::check_path`] for its curve.
     ///
     /// # Cost
     /// O(patterns), and for each along the entity that of [`Sketch::check_path`].
@@ -402,7 +405,10 @@ impl Sketch {
         let of_entity = self.patterns().filter(|(_, p)| p.layout.guide() == Some(&entity));
         for (_, pattern) in of_entity {
             match &pattern.layout {
-                PatternLayout::Along(along) => self.check_path(entity, along.turned)?,
+                PatternLayout::Along(along) => {
+                    self.refuse_linked_parallel(entity)?;
+                    self.check_path(entity, along.turned)?;
+                }
                 PatternLayout::Circular { .. } | PatternLayout::Linear { .. } => {
                     self.line(entity)?;
                 }
@@ -548,6 +554,7 @@ impl Sketch {
                 })
             }
             (&PatternSpec::Along(along), None | Some(PatternLayout::Along(_))) => {
+                self.refuse_linked_parallel(along.path)?;
                 self.check_along(&along)?;
                 Ok(PatternLayout::Along(along))
             }

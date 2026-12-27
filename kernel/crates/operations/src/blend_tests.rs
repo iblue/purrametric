@@ -14,8 +14,8 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    BallCurve, BallSize, BlendSection, Circle, Curve, CurveEval, EdgeChord, Ellipse, Frame, KnotVector, Law, Line,
-    NurbsSurface, PCurveEval, Plane, SupportSide, Surface, SurfaceEval,
+    BallCurve, BallSize, BlendSection, Circle, Curve, CurveEval, DomainLimit, EdgeChord, Ellipse, Frame, KnotVector,
+    Law, Line, NurbsCurve, NurbsSurface, PCurveEval, Plane, SupportSide, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -328,7 +328,7 @@ fn the_two_springs_of_a_varying_curvature_band_reach_both_caps() {
     let springs = band.edges().filter(|e| e.is_smooth()).collect::<Vec<_>>();
     assert_eq!(springs.len(), 2);
     for spring in springs {
-        assert_eq!(spring.missed_continuity(Continuity::G2, 16).unwrap(), None);
+        assert_eq!(spring.missed_continuity(Continuity::G2, 16), Vec::new());
     }
     name_all(&mut world);
     assert_eq!(world.deep_check(Some(body)), vec![]);
@@ -626,6 +626,43 @@ fn a_round_inside_an_open_box_keeps_the_rim_of_the_sheet() {
     assert!(
         (got - expected).abs() <= 1e-6 * expected,
         "area {got} against {expected}"
+    );
+}
+
+#[test]
+fn a_round_whose_edge_goes_on_as_the_rim_of_a_sheet_ends_there() {
+    // `one_rounded_corner_block` without the Face of its corner: beyond (17, 0, 10) the top goes on along the arc of
+    // radius 3, the tangential extension of the top edge of the front, as the rim of the sheet. The round of that edge
+    // with r = 2 over its length 17 takes r of both its Faces and adds the quarter cylinder, and at the closed end
+    // x = 0 it takes the corner of the side wall outside the quarter circle. At the open end each contact curve runs
+    // to where it leaves its Face, on the front to (17, 0, 8), on the top to the arc at (17 + √8, 2, 10), and the rim
+    // of the round joins the two along the straight line of its unrolled band. Beyond x = 17 the round so adds a
+    // triangle with the sides πr / 2 and √8, and the top loses what lies between the arc and x = 17 up to y = 2,
+    // ∫₁³ √(9 − s²) ds.
+    let (length, r) = (17.0, 2.0);
+    let mut world = World::new();
+    let body = one_rounded_corner_block(&mut world);
+    let corner = world
+        .body(body)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+        .map(|f| f.id())
+        .expect("the Face of the corner");
+    assert_eq!(world.delete_faces(&[corner]), vec![body]);
+    name_all(&mut world);
+    let area = |world: &World| world.body(body).area(VOLUME_TARGET).expect("an open sheet");
+    let before = area(&world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(length, 0.0, 10.0));
+    fillet(&mut world, body, &[(vec![edge], r)]).expect("the round up to the opening");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![]);
+    let beyond = pm_numerics::sqrt(8.0);
+    let lost = 9.0 * PI / 4.0 - beyond / 2.0 - 4.5 * pm_numerics::asin(1.0 / 3.0);
+    let expected = before - length * r * (2.0 - PI / 2.0) - r * r * (1.0 - PI / 4.0) + beyond * PI * r / 4.0 - lost;
+    let got = area(&world);
+    assert!(
+        (got - expected).abs() < length * LINEAR_RESOLUTION,
+        "{got} against {expected}"
     );
 }
 
@@ -3640,6 +3677,513 @@ fn both_edges_that_close_the_top_of_a_half_cylinder_meet_in_mitres_at_both_ends(
     assert_valid_with_volume(&mut world, body, 125.0 * PI - removed);
 }
 
+/// The union of two upright columns of `radii` about the z axis and the axis at x = `apart`, `height` high from z = 0,
+/// with the two arcs of its top. They meet at the concave upright edges where both circles cross.
+pub(crate) fn crossing_columns(world: &mut World, radii: [f64; 2], apart: f64, height: f64) -> (BodyId, [EdgeId; 2]) {
+    let body = column(world, 1, 0.0, 0.0, radii[0], 0.0, height);
+    let other = column(world, 2, apart, 0.0, radii[1], 0.0, height);
+    let united = world
+        .boolean(body, &[other], BoolOp::Unite)
+        .expect("two columns that cross");
+    world.merge_faces_along(&united.edges);
+    name_all(world);
+    let arc = |x: f64| {
+        let at = Vec3::new(x, 0.0, height);
+        let found = world.body(body).edges().find(|e| e.middle().dist(at) < 1e-6);
+        found.map(|e| e.id()).expect("an arc of the top")
+    };
+    let arcs = [arc(-radii[0]), arc(apart + radii[1])];
+    (body, arcs)
+}
+
+/// The area two discs of the radii `a` and `b` cover together, their centres `apart`.
+fn area_of_two_discs([a, b]: [f64; 2], apart: f64) -> f64 {
+    let both = PI * (a * a + b * b);
+    if a + b <= apart {
+        return both;
+    }
+    // Each circle cuts the segment of the other beyond the chord between the crossings off the overlap.
+    let to_chord = (apart * apart + a * a - b * b) / (2.0 * apart);
+    let segment = |r: f64, d: f64| r * r * acos(d / r) - d * sqrt(r * r - d * d);
+    both - segment(a, to_chord) - segment(b, apart - to_chord)
+}
+
+/// What a round of the radius `size` along the rim of a top takes off the body, without `round` a chamfer of that
+/// length on both sides: `lost` is the area the top loses where its rim has moved inwards by a length, smooth but at
+/// the length `kink`. At the depth r · (1 − cos t) the round has moved it by r · (1 − sin t).
+fn taken_along_a_rim(round: bool, size: f64, lost: impl Fn(f64) -> f64, kink: f64) -> f64 {
+    let kink = f64::min(kink, size);
+    if round {
+        let at = |t: f64| lost(size * (1.0 - sin(t))) * size * sin(t);
+        let split = asin(1.0 - kink / size);
+        integral(at, 0.0, split) + integral(at, split, PI / 2.0)
+    } else {
+        integral(&lost, 0.0, kink) + integral(&lost, kink, size)
+    }
+}
+
+/// Blends `edges`, each a chain of its own, with a round of the radius `size`, without `round` with a chamfer of that
+/// length on both sides, and checks the body: what it lost is `taken`, and nothing in it is wrong.
+fn assert_blended_apart(world: &mut World, body: BodyId, edges: &[EdgeId], (round, size): (bool, f64), taken: f64) {
+    let volume = |world: &World| {
+        world
+            .body(body)
+            .mass_properties(VOLUME_TARGET)
+            .expect("converges")
+            .volume
+    };
+    let before = volume(world);
+    let section = if round {
+        BlendSection::circular(Law::Constant(size))
+    } else {
+        BlendSection::Chamfer(Law::Constant(size), Law::Constant(size))
+    };
+    let chains: Vec<_> = edges
+        .iter()
+        .map(|&edge| (vec![edge], Arc::new(section.clone())))
+        .collect();
+    blend_sections(world, body, &chains, BlendOptions::default())
+        .unwrap_or_else(|failure| panic!("round {round}, size {size}: {failure:?}"));
+    name_all(world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "round {round}, size {size}");
+    let got = before - volume(world);
+    assert!(
+        (got - taken).abs() < 1e-5,
+        "round {round}, size {size}: {got} taken, {taken} by hand"
+    );
+}
+
+#[test]
+fn the_blends_of_two_crossing_columns_meet_where_their_contact_curves_cross_until_the_neck_between_them_closes() {
+    // The contact curves on the top are the circles of the radii R − r. The larger r, the farther beyond the corner of
+    // the columns they cross, up to 2.8 widths where the neck of the top between the two strips has all but closed.
+    // Where it closes they part: the top is two discs, each with a ring about it, and the crease of both bands runs
+    // from the one corner to the other.
+    for (radii, apart) in [([10.0, 10.0], 16.0), ([10.0, 7.0], 14.0), ([10.0, 5.0], sqrt(125.0))] {
+        let closes = (radii[0] + radii[1] - apart) / 2.0;
+        for share in [0.5, 0.9, 0.99, 1.01, 1.5] {
+            for round in [true, false] {
+                let mut world = World::new();
+                let (body, arcs) = crossing_columns(&mut world, radii, apart, 10.0);
+                let area = |inwards: f64| area_of_two_discs(radii.map(|r| r - inwards), apart);
+                let taken = taken_along_a_rim(round, share * closes, |d| area(0.0) - area(d), closes);
+                assert_blended_apart(&mut world, body, &arcs, (round, share * closes), taken);
+                let tops = if share < 1.0 { 1 } else { 2 };
+                assert_eq!(
+                    world.body(body).faces().count(),
+                    5 + tops,
+                    "{radii:?}, {share} of the neck: the walls, the ground, the bands and what is left of the top"
+                );
+            }
+        }
+    }
+}
+
+/// Gives the straight `edge` the same line as a curve that is defined only between its vertices, as the data of an
+/// intersection are.
+pub(crate) fn end_at_its_vertices(world: &mut World, edge: EdgeId) {
+    let e = world.edge(edge);
+    let (t0, t1) = (e.t0(), e.t1());
+    let points: [Vec3; 6] = std::array::from_fn(|k| e.curve().eval(t0 + (t1 - t0) * k as f64 / 5.0));
+    let data = NurbsCurve::from_c2_quintics(&[t0, t1], &[points], None).expect("a line");
+    let curve = Curve::Nurbs(Arc::new(data.bounded([DomainLimit::EndOfData; 2])));
+    world.edge_mut(edge).set_curve(curve);
+}
+
+#[test]
+fn the_blends_of_a_pointed_notch_meet_beyond_its_tip_and_run_out_over_the_far_rim_of_a_bridge_thinner_than_that() {
+    // A plate over [−20, 20] × [−10, back] with a notch from the side at y = −10, whose tip is the origin. The contact
+    // curves of the blends along its two sides cross 1 / sin(opening / 2) widths beyond the tip. Over a bridge thinner
+    // than that they leave the top across its far rim, and the bands cut each other down to that rim. All that lies
+    // beyond the ends of both edges, where the curve of an edge need not be defined.
+    for (degrees, defined_beyond) in [
+        (20.0_f64, true),
+        (20.0, false),
+        (50.0, true),
+        (50.0, false),
+        (90.0, true),
+    ] {
+        let (sin, cos) = sin_cos(degrees.to_radians() / 2.0);
+        let foot = 10.0 * sin / cos;
+        for back in [0.5, 1.5, 6.0] {
+            for round in [true, false] {
+                let mut world = World::new();
+                let corners = [
+                    (-20.0, -10.0),
+                    (-foot, -10.0),
+                    (0.0, 0.0),
+                    (foot, -10.0),
+                    (20.0, -10.0),
+                    (20.0, back),
+                    (-20.0, back),
+                ];
+                let body = prism_at(&mut world, 1, &corners, -10.0, 10.0);
+                name_all(&mut world);
+                let sides =
+                    [-1.0, 1.0].map(|s| edge_between(&world, body, Vec3::ZERO, Vec3::new(s * foot, -10.0, 0.0)));
+                if !defined_beyond {
+                    for edge in sides {
+                        end_at_its_vertices(&mut world, edge);
+                    }
+                }
+                // Both sides moved outwards by d take a strip each and what lies between them beyond the tip, which
+                // the far rim cuts off.
+                let lost = |d: f64| {
+                    let beyond = f64::min(back, d / sin);
+                    (20.0 * d + 2.0 * d * beyond - sin * beyond * beyond) / cos
+                };
+                let taken = taken_along_a_rim(round, 1.0, lost, back * sin);
+                assert_blended_apart(&mut world, body, &sides, (round, 1.0), taken);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_neck_that_closes_between_a_ring_and_two_straight_bands_is_refused_at_its_corner_and_ends_nothing_flat() {
+    // A column of the radius 6 stands 2 before the side of a block, its axis outside of it, and is part of it. The
+    // contact curve on its part of the top is a circle of the radius 6 − r, those along the side of the block lie r
+    // behind it: at r = 2 the neck between them closes. Up to there the bands meet in the corners beside the column.
+    // Beyond it the two bands along the side would run on into each other behind the column, which nothing here builds.
+    let top_of = |world: &mut World| {
+        let body = block(world, 1, Vec3::new(-20.0, 0.0, 0.0), Vec3::new(20.0, 20.0, 10.0));
+        let other = column(world, 2, 0.0, -2.0, 6.0, 0.0, 10.0);
+        let united = world
+            .boolean(body, &[other], BoolOp::Unite)
+            .expect("a column at a block");
+        world.merge_faces_along(&united.edges);
+        name_all(world);
+        let rim = world.body(body).edges().filter(|e| (e.middle().z - 10.0).abs() < 1e-9);
+        let rim: Vec<EdgeId> = rim.map(|e| e.id()).collect();
+        (body, rim)
+    };
+    // The block, moved inwards by d on every side, and the part of the disc of the radius 6 − d before it.
+    let area = |d: f64| {
+        let (radius, inside) = (6.0 - d, 2.0 + d);
+        let segment = if inside < radius {
+            radius * radius * acos(inside / radius) - inside * sqrt(radius * radius - inside * inside)
+        } else {
+            0.0
+        };
+        (40.0 - 2.0 * d) * (20.0 - 2.0 * d) + PI * radius * radius - segment
+    };
+    for size in [0.5, 1.9] {
+        for round in [true, false] {
+            let mut world = World::new();
+            let (body, rim) = top_of(&mut world);
+            let taken = taken_along_a_rim(round, size, |d| area(0.0) - area(d), 2.0);
+            assert_blended_apart(&mut world, body, &rim, (round, size), taken);
+        }
+    }
+    let corners = [-1.0, 1.0].map(|s| Vec3::new(s * sqrt(32.0), 0.0, 10.0));
+    for size in [2.1, 3.0] {
+        let mut world = World::new();
+        let (body, rim) = top_of(&mut world);
+        let rounded = fillet(&mut world, body, &[(rim, size)]);
+        let Err(BlendError::NoCap(v)) = rounded else {
+            panic!("r = {size}: {rounded:?}")
+        };
+        let at = world.vertex(v).point();
+        assert!(corners.iter().any(|c| c.dist(at) < 1e-6), "r = {size}: {at:?}");
+    }
+}
+
+/// A straight Edge along y = 0 that ends at x > 0 on the wall of a cylinder about the vertical axis through (0, 3) of
+/// the radius 10: `convex` the rim of a block, on which the cylinder stands, otherwise the foot of a wall, beside which
+/// it is a bore through the floor and the wall. With the arc in which the cylinder meets the floor behind the Edge.
+fn edge_up_to_a_cylinder(world: &mut World, convex: bool) -> (BodyId, [EdgeId; 2]) {
+    let body = if convex {
+        let body = block(world, 1, Vec3::new(-40.0, 0.0, -10.0), Vec3::new(40.0, 30.0, 0.0));
+        let tool = column(world, 2, 0.0, 3.0, 10.0, -10.0, 30.0);
+        let united = world
+            .boolean(body, &[tool], BoolOp::Unite)
+            .expect("a column at a block");
+        world.merge_faces_along(&united.edges);
+        body
+    } else {
+        let outline = [
+            (-10.0, -10.0),
+            (30.0, -10.0),
+            (30.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 20.0),
+            (-10.0, 20.0),
+        ];
+        let frame = Frame::new(Vec3::new(-40.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+        let corners: Vec<Vec3> = outline.iter().map(|&(y, z)| Vec3::new(-40.0, y, z)).collect();
+        let profile = ProfileLoop {
+            segments: (0..6)
+                .map(|i| segment(corners[i], corners[(i + 1) % 6], i as u32 + 1))
+                .collect(),
+            corners,
+        };
+        let body = extruded_from(world, 1, frame, &[profile], 80.0);
+        let tool = column(world, 2, 0.0, 3.0, 10.0, -11.0, 32.0);
+        world
+            .boolean(body, &[tool], BoolOp::Subtract)
+            .expect("a bore beside a wall");
+        body
+    };
+    name_all(world);
+    let edge = edge_through(world, body, Vec3::new(30.0, 0.0, 0.0));
+    let arc = edge_through(world, body, Vec3::new(0.0, 13.0, 0.0));
+    (body, [edge, arc])
+}
+
+#[test]
+fn a_blend_ends_on_the_wall_at_its_end_whichever_edge_of_the_foot_its_contact_meets() {
+    // The cylinder leans in over the strip: its foot meets the contact curve farther along the Edge than its corner.
+    // Vertices that divide the foot before that place, in it and behind it change nothing.
+    let foot = |y: f64| Vec3::new(sqrt(100.0 - (y - 3.0) * (y - 3.0)), y, 0.0);
+    // The strip of the floor from the Edge to the distance d behind it, from the cylinder to x = 40.
+    let strip = |d: f64| {
+        let beside = |u: f64| (u * sqrt(100.0 - u * u) + 100.0 * asin(u / 10.0)) / 2.0;
+        40.0 * d - (beside(d - 3.0) - beside(-3.0))
+    };
+    for convex in [true, false] {
+        for size in [1.0, 2.0] {
+            for shares in [&[][..], &[0.8], &[0.2, 0.8], &[1.0], &[1.2]] {
+                for round in [true, false] {
+                    let mut world = World::new();
+                    let (body, [edge, arc]) = edge_up_to_a_cylinder(&mut world, convex);
+                    let mut rest = arc;
+                    for share in shares {
+                        let e = world.edge(rest);
+                        let (t, _) = e.curve().project(foot(share * size), e.t0(), e.t1());
+                        let begins_at_the_corner = e.start().is_some_and(|v| v.point().dist(foot(0.0)) < 1e-9);
+                        let second = divide_edge(&mut world, rest, t);
+                        if begins_at_the_corner {
+                            rest = second;
+                        }
+                    }
+                    name_all(&mut world);
+                    let taken = taken_along_a_rim(round, size, strip, size) * if convex { 1.0 } else { -1.0 };
+                    assert_blended_apart(&mut world, body, &[edge], (round, size), taken);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_blend_beside_a_wall_lower_than_its_size_is_cut_off_all_along_where_one_face_closes_both_its_ends() {
+    // A flat milled into a shaft of the radius 13 ends at a wall 2.5 high, the segment of the circle beyond the flat.
+    // The arc over the wall runs from the one end of its foot to the other. Up to the size 2.5 the shaft cuts the blend
+    // off at both ends; from there on the two cuts are one, and the volume goes on without a step. With a ball that
+    // rolled along the arc from there on it would jump.
+    const SHAFT: f64 = 13.0;
+    const FLAT: f64 = 10.5;
+    // The part of the wall below the height d.
+    let wall = |d: f64| {
+        let below = |u: f64| u * sqrt(SHAFT * SHAFT - u * u) + SHAFT * SHAFT * asin(u / SHAFT);
+        below(f64::min(FLAT + d, SHAFT)) - below(FLAT)
+    };
+    for size in [2.4, 2.6, 7.0] {
+        for round in [true, false] {
+            let mut world = World::new();
+            let body = column(&mut world, 1, 0.0, 0.0, SHAFT, -10.0, 24.0);
+            let tool = block(&mut world, 2, Vec3::new(FLAT, -20.0, 0.0), Vec3::new(20.0, 20.0, 20.0));
+            world
+                .boolean(body, &[tool], BoolOp::Subtract)
+                .expect("a flat on a shaft");
+            name_all(&mut world);
+            let foot = edge_through(&world, body, Vec3::new(FLAT, 0.0, 0.0));
+            let added = taken_along_a_rim(round, size, wall, SHAFT - FLAT);
+            assert_blended_apart(&mut world, body, &[foot], (round, size), -added);
+        }
+    }
+}
+
+/// A rib of the height 10 on a plate, whose end Face of `width` stands at x = 0 before the rest of it. Carried on
+/// before that Face, the wall beside it at y = 0 comes in over it by `leans[0]` per length, that at y = `width` by
+/// `leans[1]`, or goes away from it where that is negative. The plate goes on before x = 0.3 as far as the line `front`
+/// ([`tongue`]). With the Edge at the foot of the end Face, and the square upright Edge at the back of the first wall.
+fn rib_on_a_plate(world: &mut World, (width, front): (f64, &[(f64, f64)]), leans: [f64; 2]) -> (BodyId, [EdgeId; 2]) {
+    let behind = [(0.3, 100.0), (-100.0, 100.0), (-100.0, -100.0), (0.3, -100.0)];
+    let outline = [front, &behind].concat();
+    let plate = prism_at(world, 1, &outline, -5.0, 5.0);
+    let back = Vec2::new(-20.0, -20.0 * leans[0]);
+    let corner = back + Vec2::new(-10.0 * leans[0], 10.0);
+    let outline = [
+        (0.0, 0.0),
+        (0.0, width),
+        (-1.0, width + leans[1]),
+        (-1.0, 40.0),
+        (corner.x, 40.0),
+        (corner.x, corner.y),
+        (back.x, back.y),
+    ];
+    let rib = prism_at(world, 2, &outline, -2.0, 12.0);
+    world.boolean(plate, &[rib], BoolOp::Unite).expect("a rib on a plate");
+    name_all(world);
+    let foot = edge_through(world, plate, Vec3::new(0.0, width / 2.0, 0.0));
+    let upright = edge_through(world, plate, Vec3::new(back.x, back.y, 5.0));
+    (plate, [foot, upright])
+}
+
+/// The rim of the plate of [`rib_on_a_plate`] where it goes on for 20 before the end Face, for `beside` to either side
+/// of it.
+fn tongue(width: f64, beside: f64) -> [(f64, f64); 4] {
+    let (low, high) = (-beside, width + beside);
+    [(0.3, low), (20.0, low), (20.0, high), (0.3, high)]
+}
+
+/// What a blend of the size `size` takes off the rib of [`rib_on_a_plate`]: its section along the upright Edge. At the
+/// foot of the end Face it adds its section between both walls carried on, over the width less what they come in at the
+/// distance of each point before the Face.
+fn taken_off_the_rib(width: f64, leans: [f64; 2], (round, size): (bool, f64)) -> f64 {
+    let (area, moment) = if round {
+        (
+            (1.0 - PI / 4.0) * size * size,
+            (5.0 / 6.0 - PI / 4.0) * size * size * size,
+        )
+    } else {
+        (size * size / 2.0, size * size * size / 6.0)
+    };
+    area * 10.0 - (area * width - moment * (leans[0] + leans[1]))
+}
+
+/// How far a wall at the angle `degrees` to an Edge comes in along it per length away from it.
+fn lean(degrees: f64) -> f64 {
+    cos(degrees.to_radians()) / sin(degrees.to_radians())
+}
+
+#[test]
+fn a_wall_that_leans_in_ends_a_band_beyond_the_middle_of_its_edge_and_beyond_its_other_end() {
+    // The blend of the upright Edge takes a strip of the wall beside the end Face, so that no cap is built there and
+    // each contact curve is ended by the wall carried on by itself. On the plate it comes to the contact curve at
+    // `lean` · r of the width: before its middle, beyond that, and beyond its other end, where the other wall leans
+    // away by as much. At 20° to the Edge it runs over 2.9 widths of the strip up to there, more than the sheet
+    // reaches.
+    for (width, leans, sizes) in [
+        (2.5, [lean(40.0), -lean(40.0)], &[0.8, 1.2, 2.0, 2.6][..]),
+        (2.5, [lean(40.0), lean(40.0)], &[0.8, 1.04]),
+        (2.5, [lean(40.0), 0.0], &[1.2, 2.0]),
+        (12.0, [lean(20.0), 0.0], &[1.0]),
+        (12.0, [lean(20.0), -lean(20.0)], &[1.0]),
+    ] {
+        for &size in sizes {
+            for round in [true, false] {
+                let mut world = World::new();
+                let (body, edges) = rib_on_a_plate(&mut world, (width, &tongue(width, 90.0)), leans);
+                let taken = taken_off_the_rib(width, leans, (round, size));
+                assert_blended_apart(&mut world, body, &edges, (round, size), taken);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_band_that_two_walls_close_before_its_contact_ends_in_no_flat_face() {
+    // Both walls carried on meet before the contact curve on the plate: the band runs out in the point where their feet
+    // cross, which nothing here builds. A flat Face at an end of the foot would stand in front of a wall that leans in,
+    // or behind the one that leans away and is met beyond the end of the Edge. The contact may leave the plate beside
+    // the rib as well.
+    for (leans, size) in [
+        ([lean(40.0), lean(40.0)], 1.1),
+        ([lean(40.0), lean(40.0)], 1.5),
+        ([lean(40.0), lean(100.0)], 2.5),
+    ] {
+        for (alone, beside) in [(true, 90.0), (false, 90.0), (true, 1.5), (false, 1.5)] {
+            let mut world = World::new();
+            let (body, [foot, upright]) = rib_on_a_plate(&mut world, (2.5, &tongue(2.5, beside)), leans);
+            let edges = if alone { vec![foot] } else { vec![foot, upright] };
+            let chains: Vec<_> = edges.iter().map(|&edge| (vec![edge], size)).collect();
+            let rounded = fillet(&mut world, body, &chains);
+            let at_the_foot = |v: VertexId, y: f64| world.vertex(v).point().dist(Vec3::new(0.0, y, 0.0)) < 1e-9;
+            // The wall at the end `n` of the foot, carried on before the end Face, runs through both places.
+            let on_wall = |p: Vec3, n: usize| [p.y - leans[0] * p.x, 2.5 - leans[1] * p.x - p.y][n].abs() < 1e-6;
+            match rounded {
+                Err(BlendError::WallBeyondEnd(v, wall, contacts)) => {
+                    let n = usize::from(at_the_foot(v, 2.5));
+                    assert!(n == 1 || at_the_foot(v, 0.0));
+                    assert!(contacts.into_iter().all(|p| on_wall(p, n)), "{contacts:?}");
+                    assert!(
+                        world.vertex(v).faces().any(|f| f.id() == wall),
+                        "the wall stands at the end"
+                    );
+                }
+                Err(BlendError::NoCap(v)) => assert!(leans[1] < 0.0 && at_the_foot(v, 2.5)),
+                other => panic!("leans {leans:?}, r = {size}, alone {alone}, beside {beside}: {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wall_that_comes_to_the_rim_of_a_support_on_which_the_ball_rolls_ends_the_band() {
+    // Before the end Face the plate narrows by 5 / 9 per length along it. The contact on the plate comes to its rim at
+    // y = 1.6, and the ball rolls on along the rim. The wall at y = 0 leans in over the band and would meet the contact
+    // line only at y = 1.79, where that runs beside the plate. It crosses the rim before, and ends the band between the
+    // foot of the end Face and that place. Nothing here builds that end, and a flat Face at y = 0 would stand in front
+    // of the wall.
+    let (size, lean) = (1.5, lean(40.0));
+    let rim = |x: f64| (x, 1.6 + (size - x) * 1.8);
+    let front = [(0.3, -90.0), (20.0, -90.0), rim(20.0), rim(0.3)];
+    for alone in [true, false] {
+        let mut world = World::new();
+        let (body, [foot, upright]) = rib_on_a_plate(&mut world, (2.5, &front), [lean, -lean]);
+        let edges = if alone { vec![foot] } else { vec![foot, upright] };
+        let chains: Vec<_> = edges.iter().map(|&edge| (vec![edge], size)).collect();
+        let rounded = fillet(&mut world, body, &chains);
+        let Err(BlendError::WallBeyondEnd(v, _, contacts)) = rounded else {
+            panic!("alone {alone}: {rounded:?}")
+        };
+        assert!(world.vertex(v).point().dist(Vec3::ZERO) < 1e-9);
+        let x = (1.6 + size * 1.8) / (lean + 1.8);
+        let on_rim = Vec3::new(x, lean * x, 0.0);
+        assert!(
+            contacts.iter().any(|p| p.dist(on_rim) < 1e-6),
+            "{contacts:?}, expected {on_rim:?}"
+        );
+    }
+}
+
+#[test]
+fn a_wall_that_comes_to_a_contact_beyond_the_start_of_its_chain_ends_the_band() {
+    // A narrow blade stands near the rim of a disc, its tip between a corner at y = 6.5 and one at y = 9. The contact
+    // at the foot of the tip comes to the rim before y = 9, and the ball rolls on along the rim. The side that leans in
+    // over the band crosses the rim beyond the tip, at y = 9.38: there the band goes on to the other side of the blade,
+    // or to the mitre with the round at its foot. The leaning side ends the band, which nothing here builds, and a flat
+    // Face at y = 6.5 would stand in front of it.
+    const RADIUS: f64 = 67.0;
+    let corners = [6.5, 9.0].map(|y| Vec2::new(65.0, y));
+    let angle = 25.0_f64.to_radians();
+    let along = Vec2::new(sin(angle), cos(angle));
+    let half = corners[0].dot(along);
+    let way = sqrt(half * half + RADIUS * RADIUS - corners[0].dot(corners[0])) - half;
+    let on_rim = corners[0] + along * way;
+    assert!(on_rim.y > 9.3, "beyond the tip: {on_rim:?}");
+    for size in [1.4, 1.6] {
+        for alone in [true, false] {
+            let mut world = World::new();
+            let disc = column(&mut world, 1, 0.0, 0.0, RADIUS, -5.0, 5.0);
+            let [near, far] = corners.map(|corner| corner - along * 30.0);
+            let outline = [corners[0], corners[1], far, near].map(|p| (p.x, p.y));
+            let blade = prism_at(&mut world, 2, &outline, -2.0, 18.0);
+            world.boolean(disc, &[blade], BoolOp::Unite).expect("a blade on a disc");
+            name_all(&mut world);
+            let foot = |a: Vec2, b: Vec2| {
+                let middle = (a + b) * 0.5;
+                edge_through(&world, disc, Vec3::new(middle.x, middle.y, 0.0))
+            };
+            let [tip, side] = [foot(corners[0], corners[1]), foot(corners[1], far)];
+            let edges = if alone { vec![tip] } else { vec![tip, side] };
+            let chains: Vec<_> = edges.iter().map(|&edge| (vec![edge], size)).collect();
+            let rounded = fillet(&mut world, disc, &chains);
+            let Err(BlendError::WallBeyondEnd(v, _, contacts)) = rounded else {
+                panic!("r = {size}, alone {alone}: {rounded:?}")
+            };
+            let at = |p: Vec2| Vec3::new(p.x, p.y, 0.0);
+            assert!(world.vertex(v).point().dist(at(corners[0])) < 1e-9);
+            assert!(
+                contacts.iter().any(|p| p.dist(at(on_rim)) < 1e-6),
+                "{contacts:?}, expected {on_rim:?}"
+            );
+        }
+    }
+}
+
 /// Samples per direction of the parameter box of a blend face whose points the tests check against the cross
 /// section: 16 give points all around a closed blend and across it, enough to see a wrong cross section anywhere.
 const FACE_SAMPLES: usize = 16;
@@ -4831,6 +5375,44 @@ fn an_edge_gone_in_the_first_round_is_consumed() {
 }
 
 #[test]
+fn a_chain_goes_on_where_the_first_round_takes_one_of_its_edges_whole() {
+    // The convex round of the corner takes the first 2 of the foot along x. A Vertex that divides the foot there,
+    // before that place, in it or behind it, changes nothing, whether its two Edges are one chain or are named apart.
+    let rounded = |divided: Option<f64>, apart: bool| {
+        let mut world = World::new();
+        let (body, [corner, along_x, along_y]) = web_foot(&mut world, -5.0);
+        let mut foot = vec![along_x];
+        if let Some(x) = divided {
+            let e = world.edge(along_x);
+            let (t, _) = e.curve().project(Vec3::new(x, 0.0, 0.0), e.t0(), e.t1());
+            foot.push(divide_edge(&mut world, along_x, t));
+            name_all(&mut world);
+        }
+        let mut chains = vec![(vec![corner], 2.0), (vec![along_y], 2.0)];
+        if apart {
+            chains.extend(foot.into_iter().map(|edge| (vec![edge], 2.0)));
+        } else {
+            chains.push((foot, 2.0));
+        }
+        fillet(&mut world, body, &chains).unwrap_or_else(|failure| panic!("divided at {divided:?}: {failure:?}"));
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(body)), vec![], "divided at {divided:?}");
+        world
+            .body(body)
+            .mass_properties(VOLUME_TARGET)
+            .expect("converges")
+            .volume
+    };
+    let whole = rounded(None, false);
+    for x in [-1.0, -2.0, -3.0] {
+        for apart in [false, true] {
+            let divided = rounded(Some(x), apart);
+            assert!((divided - whole).abs() < 1e-6, "at {x}: {divided} against {whole}");
+        }
+    }
+}
+
+#[test]
 fn the_order_of_rounds_without_a_minority_is_convex_first() {
     assert!(MixedOrder::MinorityFirst.convex_first());
     assert!(MixedOrder::ConvexFirst.convex_first());
@@ -5406,6 +5988,73 @@ fn between_two_chamfers(opens: f64, along: f64, chamfers: [(f64, f64); 2]) -> f6
     along * (a1 * b1 + a2 * b2) / 2.0 + (a1 * a2 * mixed + squares * cos(opens) / 2.0) / sin(opens)
 }
 
+/// Two upright walls of the length `along` that meet at an edge through the origin and open there by `degrees`: of a
+/// prism below z = 0 whose outline has an inner corner there, with `outer` of a boss with that corner on a plate whose
+/// top is the plane z = 0. With the edges of both walls in that plane, first the one along +y. The faces at the far
+/// ends of the walls stand square to them.
+pub(crate) fn corner_of_two_walls(world: &mut World, degrees: u32, along: f64, outer: bool) -> (BodyId, [EdgeId; 2]) {
+    let (sin, cos) = sin_cos(f64::from(degrees).to_radians());
+    // The second wall runs from the origin at the angle of the opening from the first; `out` points from it into the
+    // opening.
+    let (end, out) = ((along * sin, along * cos), (-cos, sin));
+    let body = if outer {
+        // The faces at the ends of the walls meet each other up to a right angle.
+        let side = along * (sin / (1.0 + cos)).min(1.0);
+        let mut within = vec![(0.0, 0.0), end, (end.0 + side * out.0, end.1 + side * out.1)];
+        if degrees > 90 {
+            within.push((side, along));
+        }
+        within.push((0.0, along));
+        let plate = block(world, 1, Vec3::new(-40.0, -40.0, -5.0), Vec3::new(40.0, 40.0, 0.0));
+        let boss = prism_at(world, 2, &within, 0.0, 10.0);
+        world.boolean(plate, &[boss], BoolOp::Unite).expect("a boss on a plate");
+        plate
+    } else {
+        let far = 3.0 * along;
+        let mut around = vec![(0.0, 0.0), (0.0, along), (-far, along), (-far, -far)];
+        if degrees < 90 {
+            around.push((far, -far));
+        }
+        around.extend([(end.0 - along * out.0, end.1 - along * out.1), end]);
+        prism_at(world, 1, &around, -10.0, 10.0)
+    };
+    name_all(world);
+    let ends = [Vec3::new(0.0, along, 0.0), Vec3::new(end.0, end.1, 0.0)];
+    let edges = ends.map(|end| edge_between(world, body, Vec3::ZERO, end));
+    (body, edges)
+}
+
+/// What the blends of the two edges of [`corner_of_two_walls`] with `sections` take away there, with `outer` give.
+fn blended_corner(degrees: u32, along: f64, outer: bool, sections: [BlendSection; 2]) -> f64 {
+    let mut world = World::new();
+    let (body, edges) = corner_of_two_walls(&mut world, degrees, along, outer);
+    let volume = |world: &World| {
+        let measured = world.body(body).mass_properties(VOLUME_TARGET).expect("converges");
+        measured.volume
+    };
+    let before = volume(&world);
+    let chains: Vec<_> = edges
+        .into_iter()
+        .zip(sections.clone())
+        .map(|(edge, section)| (vec![edge], Arc::new(section)))
+        .collect();
+    blend_sections(&mut world, body, &chains, BlendOptions::default())
+        .unwrap_or_else(|failure| panic!("{degrees}°, outer {outer}, {sections:?}: {failure:?}"));
+    name_all(&mut world);
+    assert_eq!(
+        world.deep_check(Some(body)),
+        vec![],
+        "{degrees}°, outer {outer}: {sections:?}"
+    );
+    (volume(&world) - before) * if outer { 1.0 } else { -1.0 }
+}
+
+/// The openings at which the blends of two walls are asked for, in degrees. The smaller the opening, the farther beyond
+/// the corner the contact curves on the top cross: 11.4 widths at 10°.
+const OPENINGS: [u32; 17] = [
+    10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170,
+];
+
 #[test]
 fn chamfers_of_any_two_lengths_meet_at_a_corner_of_every_opening_in_the_material_and_in_the_air() {
     // At an inner corner of the outline of a prism the third edge is concave, and two chamfers of its top that differ
@@ -5414,63 +6063,9 @@ fn chamfers_of_any_two_lengths_meet_at_a_corner_of_every_opening_in_the_material
     // with an outer corner of that angle is the same with material and air exchanged.
     const ALONG: f64 = 8.0;
     let (long, short) = (1.0, 0.7);
-    for degrees in (60..=170).step_by(10) {
-        let opens = f64::from(degrees).to_radians();
-        let (sin, cos) = sin_cos(opens);
-        // The second wall runs from the origin at this angle from the first, which runs along +y; `out` points from it
-        // into the opening. The next sides stand square to both, so that they end the chamfers in their planes; of the
-        // boss they meet each other up to a right angle.
-        let (end, out) = ((ALONG * sin, ALONG * cos), (-cos, sin));
-        let far = (end.0 - ALONG * out.0, end.1 - ALONG * out.1);
-        let around = [
-            (0.0, 0.0),
-            (0.0, ALONG),
-            (-3.0 * ALONG, ALONG),
-            (-3.0 * ALONG, far.1.min(-ALONG)),
-            far,
-            end,
-        ];
-        let side = ALONG * (sin / (1.0 + cos)).min(1.0);
-        let mut within = vec![(0.0, 0.0), end, (end.0 + side * out.0, end.1 + side * out.1)];
-        if degrees > 90 {
-            within.push((side, ALONG));
-        }
-        within.push((0.0, ALONG));
+    for degrees in OPENINGS {
         for outer in [false, true] {
-            let blended = |sections: [BlendSection; 2]| {
-                let mut world = World::new();
-                let body = if outer {
-                    let plate = block(&mut world, 1, Vec3::new(-40.0, -40.0, -5.0), Vec3::new(40.0, 40.0, 0.0));
-                    let boss = prism_at(&mut world, 2, &within, 0.0, 10.0);
-                    world.boolean(plate, &[boss], BoolOp::Unite).expect("a boss on a plate");
-                    plate
-                } else {
-                    prism_at(&mut world, 1, &around, -10.0, 10.0)
-                };
-                name_all(&mut world);
-                let volume = |world: &World| {
-                    let measured = world.body(body).mass_properties(VOLUME_TARGET).expect("converges");
-                    measured.volume
-                };
-                let before = volume(&world);
-                let ends = [Vec3::new(0.0, ALONG, 0.0), Vec3::new(end.0, end.1, 0.0)];
-                let edges = ends.map(|end| edge_between(&world, body, Vec3::ZERO, end));
-                let chains: Vec<_> = edges
-                    .into_iter()
-                    .zip(sections.clone())
-                    .map(|(edge, section)| (vec![edge], Arc::new(section)))
-                    .collect();
-                blend_sections(&mut world, body, &chains, BlendOptions::default())
-                    .unwrap_or_else(|failure| panic!("{degrees}°, outer {outer}, {sections:?}: {failure:?}"));
-                name_all(&mut world);
-                assert_eq!(
-                    world.deep_check(Some(body)),
-                    vec![],
-                    "{degrees}°, outer {outer}: {sections:?}"
-                );
-                (volume(&world) - before) * if outer { 1.0 } else { -1.0 }
-            };
-            let expected = |chamfers| between_two_chamfers(opens, ALONG, chamfers);
+            let expected = |chamfers| between_two_chamfers(f64::from(degrees).to_radians(), ALONG, chamfers);
             let close = |got: f64, want: f64| {
                 assert!(
                     (got - want).abs() < 1e-6,
@@ -5482,7 +6077,10 @@ fn chamfers_of_any_two_lengths_meet_at_a_corner_of_every_opening_in_the_material
             let mut got: Vec<f64> = ways
                 .iter()
                 .flat_map(|&first| ways.iter().map(move |&second| [first, second]))
-                .map(|lengths| blended(lengths.map(|both| BlendSection::EdgeChord(EdgeChord::Lengths(both)))))
+                .map(|lengths| {
+                    let sections = lengths.map(|both| BlendSection::EdgeChord(EdgeChord::Lengths(both)));
+                    blended_corner(degrees, ALONG, outer, sections)
+                })
                 .collect();
             let (top, wall) = ((long, short), (short, long));
             let mut want = [[top, top], [wall, wall], [top, wall], [wall, top]].map(expected);
@@ -5493,8 +6091,36 @@ fn chamfers_of_any_two_lengths_meet_at_a_corner_of_every_opening_in_the_material
             let equal = |width: f64| BlendSection::Chamfer(Law::Constant(width), Law::Constant(width));
             for (first, second) in [(long, long), (long, short), (short, long)] {
                 close(
-                    blended([equal(first), equal(second)]),
+                    blended_corner(degrees, ALONG, outer, [equal(first), equal(second)]),
                     expected([(first, first), (second, second)]),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rounds_of_any_two_radii_meet_at_a_corner_of_every_opening_in_the_material_and_in_the_air() {
+    // At the depth z a round of radius r has moved its wall by d = r − √(r² − (r − z)²) inwards, and between the two
+    // moved lines and the corner lies the area of two chamfers besides the strips along the walls
+    // ([`between_two_chamfers`]), integrated here with z = s², which takes the root at z = 0 away.
+    const ALONG: f64 = 8.0;
+    let moved = |r: f64, z: f64| if z < r { r - sqrt(z * (2.0 * r - z)) } else { 0.0 };
+    for degrees in OPENINGS {
+        let (sin, cos) = sin_cos(f64::from(degrees).to_radians());
+        for (first, second) in [(1.0, 1.0), (1.0, 0.7), (0.7, 1.0)] {
+            let lost = |s: f64| {
+                let (a, b) = (moved(first, s * s), moved(second, s * s));
+                (ALONG * (a + b) + (a * b + (a * a + b * b) * cos / 2.0) / sin) * 2.0 * s
+            };
+            let (shallow, deep) = (f64::min(first, second), f64::max(first, second));
+            let want = integral(lost, 0.0, sqrt(shallow)) + integral(lost, sqrt(shallow), sqrt(deep));
+            for outer in [false, true] {
+                let sections = [first, second].map(|r| BlendSection::circular(Law::Constant(r)));
+                let got = blended_corner(degrees, ALONG, outer, sections);
+                assert!(
+                    (got - want).abs() < 1e-5,
+                    "{degrees}°, outer {outer}, radii {first} and {second}: {got} against {want}"
                 );
             }
         }
@@ -5917,20 +6543,58 @@ fn a_chamfer_runs_out_nowhere() {
     // Two equal cylinders crossing: where their edges meet at the top, the walls are tangent. A chamfer has no ball to
     // run out with.
     let mut world = World::new();
+    let (body, edge) = crossed_cylinders(&mut world);
+    match chamfer(&mut world, body, vec![edge], 1.0, 1.0) {
+        Err(BlendError::CannotRunOut(e, _)) => assert_eq!(e, edge),
+        other => panic!("cannot run out, got {other:?}"),
+    }
+}
+
+/// Two cylinders of radius 5 that cross at a right angle, and an edge between their walls: where it ends, on top of the
+/// crossing, the walls touch.
+fn crossed_cylinders(world: &mut World) -> (BodyId, EdgeId) {
     let along = |axis: Vec3, x: Vec3| Frame::new(axis * -12.0, axis, x).expect("a frame");
-    let body = column_on(&mut world, 1, along(Vec3::X, Vec3::Y), 5.0, 24.0);
-    let other = column_on(&mut world, 2, along(Vec3::Y, Vec3::Z), 5.0, 24.0);
+    let body = column_on(world, 1, along(Vec3::X, Vec3::Y), 5.0, 24.0);
+    let other = column_on(world, 2, along(Vec3::Y, Vec3::Z), 5.0, 24.0);
     world.boolean(body, &[other], BoolOp::Unite).expect("the crossing");
-    name_all(&mut world);
+    name_all(world);
     let edge = world
         .body(body)
         .edges()
         .find(|e| e.faces().all(|f| matches!(f.surface(), Surface::Cylinder(_))) && !e.is_ring())
         .map(|e| e.id())
         .expect("an edge between the walls");
-    match chamfer(&mut world, body, vec![edge], 1.0, 1.0) {
-        Err(BlendError::CannotRunOut(e, _)) => assert_eq!(e, edge),
-        other => panic!("cannot run out, got {other:?}"),
+    (body, edge)
+}
+
+#[test]
+fn only_the_arc_of_a_ball_closes_in_the_point_where_its_walls_touch() {
+    // The contacts of every ball of a radius come together there. The band of the arc has a limit in that point, the
+    // conic and the curvature-continuous section end in it with a pole.
+    let ball = |curve| {
+        Arc::new(BlendSection::Ball {
+            size: pm_geometry::BallSize::Radius(Law::Constant(1.0)),
+            curve,
+        })
+    };
+    let round = |curve| {
+        let mut world = World::new();
+        let (body, edge) = crossed_cylinders(&mut world);
+        let sets = [(vec![edge], ball(curve))];
+        (
+            edge,
+            blend_sections(&mut world, body, &sets, BlendOptions::default()).map(drop),
+        )
+    };
+    let (_, arc) = round(pm_geometry::BallCurve::Arc);
+    assert!(arc.is_ok(), "{arc:?}");
+    let conic = pm_geometry::BallCurve::Conic {
+        rho: Law::Constant(0.5),
+    };
+    let curvature = pm_geometry::BallCurve::Curvature { shape: 0.5, g3: false };
+    for curve in [conic, curvature] {
+        let (edge, refused) = round(curve);
+        assert_eq!(refused, Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge))));
     }
 }
 
@@ -5939,17 +6603,7 @@ fn a_chord_width_runs_out_nowhere() {
     // The crossing of two equal cylinders: where the walls become tangent the ball of a width grows without bound, and
     // the band keeps its width there. It has a ball, but one that does not shrink.
     let mut world = World::new();
-    let along = |axis: Vec3, x: Vec3| Frame::new(axis * -12.0, axis, x).expect("a frame");
-    let body = column_on(&mut world, 1, along(Vec3::X, Vec3::Y), 5.0, 24.0);
-    let other = column_on(&mut world, 2, along(Vec3::Y, Vec3::Z), 5.0, 24.0);
-    world.boolean(body, &[other], BoolOp::Unite).expect("the crossing");
-    name_all(&mut world);
-    let edge = world
-        .body(body)
-        .edges()
-        .find(|e| e.faces().all(|f| matches!(f.surface(), Surface::Cylinder(_))) && !e.is_ring())
-        .map(|e| e.id())
-        .expect("an edge between the walls");
+    let (body, edge) = crossed_cylinders(&mut world);
     let width = Arc::new(BlendSection::Ball {
         size: pm_geometry::BallSize::Width(Law::Constant(1.0)),
         curve: pm_geometry::BallCurve::Arc,
@@ -6232,13 +6886,14 @@ fn the_rounds_of_the_circle_of_a_loft_to_a_rectangle_meet_in_mitres_that_end_bes
 }
 
 #[test]
-fn rounds_whose_mitre_ends_on_both_rims_as_far_as_their_grazing_contact_curves_tell_meet_like_symmetric_ones() {
+fn rounds_whose_rims_end_on_a_side_edge_within_the_largest_local_tolerance_meet_like_symmetric_ones() {
     // The loft of the test before with the upper corner moved off the plane of symmetry by `off`: the side edge leans
     // sideways, and the mitre of the two rounds ends beside it. The contact curve of each round grazes the other
     // round there, at the slight kink of the two side faces, and its place along itself is known that much worse than
-    // the curve. As long as the two places lie within that of each other, the mitre ends on the rims of both bands
-    // in one vertex, as for the symmetric loft; farther apart the band of one round reaches into that of the other,
-    // and the larger one gets a cap edge of its own.
+    // the curve. As long as the rims end on the side edge within the largest local tolerance of each other, one vertex
+    // holds the mitre and both ends, as for the symmetric loft: they are 3·10⁻⁵ mm apart at 0.005 and 3.1·10⁻⁴ mm at
+    // 0.05. At 0.3 they are 1.9·10⁻³ mm apart: the band of one round reaches into that of the other, and the larger one
+    // gets a cap edge of its own.
     let built = |off: f64| {
         let mut world = World::new();
         let body = pentagons_lofted_with_corners(&mut world, (10.0, 5.0), (12.0, 5.0 + off), 0.0);
@@ -6259,13 +6914,11 @@ fn rounds_whose_mitre_ends_on_both_rims_as_far_as_their_grazing_contact_curves_t
     };
     let symmetric = built(0.0);
     assert_eq!(symmetric.0, 2, "a round per half");
+    for off in [0.005, 0.05] {
+        assert_eq!(built(off), symmetric, "one vertex on the side edge at {off}");
+    }
     assert_eq!(
-        built(0.005),
-        symmetric,
-        "the mitre ends beside the side edge within what the grazing contact curves tell: one vertex"
-    );
-    assert_eq!(
-        built(0.05),
+        built(0.3),
         (symmetric.0, symmetric.1 + 1, symmetric.2 + 1),
         "the mitre ends beside the side edge: a cap edge and a vertex more"
     );
@@ -8120,6 +8773,48 @@ fn a_round_ends_at_a_wall_where_one_contact_curve_leaves_and_the_other_goes_on()
 }
 
 #[test]
+fn a_blend_ends_on_the_plane_of_a_step_that_its_cap_leaves_halfway() {
+    // At x = 10 the front of a block steps back, and the plane of the step is that of the cross section there. The cap
+    // runs from the contact on the front across the step, leaves it at its inner Edge and goes on in the same plane to
+    // the contact on the top. The step is as deep as the middle of the section lies from the front: half the width of
+    // the chamfer, or r · (1 − cos 45°) at the round, so that the middle of the cap is the place where it leaves the
+    // step. Beside that depth nothing is different, a little lower and a little higher.
+    const SIZE: f64 = 2.0;
+    const LENGTH: f64 = 10.0;
+    let size = Law::Constant(SIZE);
+    let chamfer = BlendSection::Chamfer(size.clone(), size.clone());
+    let round = BlendSection::circular(size);
+    for (section, middle, area) in [
+        (chamfer, SIZE / 2.0, SIZE * SIZE / 2.0),
+        (round, SIZE * (1.0 - sqrt(0.5)), spandrel(SIZE)),
+    ] {
+        for depth in [middle, 0.9 * middle, 1.1 * middle] {
+            let outline = [
+                (0.0, 0.0),
+                (LENGTH, 0.0),
+                (LENGTH, depth),
+                (40.0, depth),
+                (40.0, 10.0),
+                (0.0, 10.0),
+            ];
+            let mut world = World::new();
+            let body = prism_at(&mut world, 1, &outline, 0.0, 10.0);
+            name_all(&mut world);
+            let edge = edge_through(&world, body, Vec3::new(LENGTH / 2.0, 0.0, 10.0));
+            let blends = [(vec![edge], Arc::new(section.clone()))];
+            let blend = blend_sections(&mut world, body, &blends, BlendOptions::default()).expect("the blend");
+            assert_eq!(
+                blend.faces.len(),
+                2,
+                "{depth} deep: the band and its end in the plane of the step"
+            );
+            let whole = 400.0 - (40.0 - LENGTH) * depth;
+            assert_valid_with_volume(&mut world, body, 10.0 * whole - area * LENGTH);
+        }
+    }
+}
+
+#[test]
 fn a_round_ends_at_a_wall_over_a_curved_edge_of_its_support() {
     // A block with a pocket of radius 10 down to z = 0 and everything beyond x = 5 cut away, through the block. The
     // edge of the pocket wall and the plane x = 5 ends at the floor of the pocket; its contact curve on the plane goes
@@ -8281,6 +8976,120 @@ pub(crate) fn bent_bar(world: &mut World, bend: f64) -> (BodyId, EdgeId, pm_topo
     (straight, edge, vertex)
 }
 
+/// A prism over a footprint of `length` by `depth` along `up`, whose front side runs over the origin in its middle
+/// and bends there, to the given places of its left and its right end across; the two front edges of its top. The two
+/// front faces meet in a crease along `up`, hollow where the ends lie before the middle, at whose top end these edges
+/// meet in a vertex of three edges.
+fn prism_with_a_bent_front(
+    world: &mut World,
+    (length, depth): (f64, f64),
+    [left, right]: [f64; 2],
+    up: Vec3,
+) -> (BodyId, Vec<EdgeId>) {
+    let half = length / 2.0;
+    let points = [
+        Vec3::new(-half, left, 0.0),
+        Vec3::ZERO,
+        Vec3::new(half, right, 0.0),
+        Vec3::new(half, depth, 0.0),
+        Vec3::new(-half, depth, 0.0),
+    ];
+    let count = points.len();
+    let loops = [ProfileLoop {
+        segments: (0..count)
+            .map(|i| segment(points[i], points[(i + 1) % count], i as u32 + 1))
+            .collect(),
+        corners: points.to_vec(),
+    }];
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let body = boolean_tests::extruded_along(world, 1, frame, &loops, up);
+    name_all(world);
+    let front: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| {
+            let ends: Vec<Vec3> = e.vertices().map(|v| v.point()).collect();
+            ends.iter().all(|p| (p.z - up.z).abs() < 1e-9 && p.y < depth / 2.0)
+                && ends.iter().any(|p| p.coincides(up, 1e-9))
+        })
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(front.len(), 2, "the two front edges of the top");
+    (body, front)
+}
+
+/// The volume that two rounds of the radius `r` take from the two front edges of the top of a prism: its front runs
+/// from (-half, -half·tan(corner)) over the origin to (half, -half·tan(corner)), a hollow corner, and the prism goes up
+/// along (slant, 0, 1). At every depth below the top each round moves the line of its front face inwards, the two
+/// lines cross at the mitre or, below the end of one round, on the grown face of the other, and what is taken is the
+/// polygon between the lines before and after, integrated over the angle of the arc by Simpson's rule on both sides of
+/// the shallower contact.
+fn taken_at_a_hollow_crease((half, corner): (f64, f64), slant: f64, r: f64) -> f64 {
+    let up = Vec3::new(slant, 0.0, 1.0);
+    let along = [
+        Vec3::new(cos(corner), sin(corner), 0.0),
+        Vec3::new(cos(corner), -sin(corner), 0.0),
+    ];
+    // Of the front faces: the way their line moves inwards per depth, and the angle of the arc between both contacts.
+    let inwards = along.map(|d| Vec3::new(-d.y, d.x, 0.0));
+    let lean = inwards.map(|n| -up.dot(n));
+    let turn = lean.map(|m| PI / 2.0 + atan2(m, 1.0));
+    let moved = |i: usize, angle: f64| {
+        if angle >= turn[i] {
+            return 0.0;
+        }
+        // The centre lies r off the face and r below the top.
+        let centre = r * sqrt(1.0 + lean[i] * lean[i]) + lean[i] * r;
+        centre - r * sin(angle) - lean[i] * r * (1.0 - cos(angle))
+    };
+    let polygon = |angle: f64| {
+        let depth = r * (1.0 - cos(angle));
+        let origin = Vec3::new(-slant * depth, 0.0, 0.0);
+        let shift = [moved(0, angle), moved(1, angle)];
+        let line = |i: usize, s: f64, x: f64| {
+            // The point of the line i moved inwards by s at the place x.
+            let p = origin + inwards[i] * s;
+            p + along[i] * ((x - p.x) / along[i].x)
+        };
+        let (left, right) = (origin.x - half, origin.x + half);
+        let (p, q) = (origin + inwards[0] * shift[0], origin + inwards[1] * shift[1]);
+        let cross = along[0].cross(along[1]).z;
+        let at = p + along[0] * ((q - p).cross(along[1]).z / cross);
+        let ring = [
+            line(0, 0.0, left),
+            origin,
+            line(1, 0.0, right),
+            line(1, shift[1], right),
+            at,
+            line(0, shift[0], left),
+        ];
+        (0..ring.len())
+            .map(|k| ring[k].cross(ring[(k + 1) % ring.len()]).z / 2.0)
+            .sum::<f64>()
+    };
+    let simpson = |a: f64, b: f64| {
+        let n = 400;
+        let h = (b - a) / f64::from(n);
+        (0..=n)
+            .map(|k| {
+                let angle = a + h * f64::from(k);
+                let weight = if k == 0 || k == n {
+                    1.0
+                } else if k % 2 == 1 {
+                    4.0
+                } else {
+                    2.0
+                };
+                weight * polygon(angle) * r * sin(angle)
+            })
+            .sum::<f64>()
+            * h
+            / 3.0
+    };
+    let (first, last) = (turn[0].min(turn[1]), turn[0].max(turn[1]));
+    simpson(0.0, first) + simpson(first, last)
+}
+
 #[test]
 fn two_rounds_whose_other_supports_meet_in_a_slight_crease_meet_in_a_mitre_that_ends_on_it() {
     // A footprint of 40 by 10 whose front side turns by a slight corner at the origin, extruded 10 up along a direction
@@ -8301,36 +9110,8 @@ fn two_rounds_whose_other_supports_meet_in_a_slight_crease_meet_in_a_mitre_that_
         let corner = degrees.to_radians();
         let half = length / 2.0;
         let mut world = World::new();
-        let points = [
-            Vec3::new(-half, 0.0, 0.0),
-            Vec3::ZERO,
-            Vec3::new(half, half * tan(corner), 0.0),
-            Vec3::new(half, depth, 0.0),
-            Vec3::new(-half, depth, 0.0),
-        ];
-        let count = points.len();
-        let loops = [ProfileLoop {
-            segments: (0..count)
-                .map(|i| segment(points[i], points[(i + 1) % count], i as u32 + 1))
-                .collect(),
-            corners: points.to_vec(),
-        }];
-        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         let up = Vec3::new(slant * height, 0.0, height);
-        let body = boolean_tests::extruded_along(&mut world, 1, frame, &loops, up);
-        name_all(&mut world);
-        let top = slant * height;
-        let front: Vec<EdgeId> = world
-            .body(body)
-            .edges()
-            .filter(|e| {
-                let ends: Vec<Vec3> = e.vertices().map(|v| v.point()).collect();
-                ends.iter().all(|p| (p.z - height).abs() < 1e-9 && p.y < depth / 2.0)
-                    && ends.iter().any(|p| p.coincides(Vec3::new(top, 0.0, height), 1e-9))
-            })
-            .map(|e| e.id())
-            .collect();
-        assert_eq!(front.len(), 2, "the two front edges of the top at {degrees}°");
+        let (body, front) = prism_with_a_bent_front(&mut world, (length, depth), [0.0, half * tan(corner)], up);
         fillet(&mut world, body, &[(front, r)]).expect("both rounds");
         assert_eq!(
             world.body(body).faces().count(),
@@ -8373,36 +9154,9 @@ fn two_rounds_whose_other_contact_curves_reach_a_hollow_crease_before_the_other_
         let corner = degrees.to_radians();
         let half = length / 2.0;
         let mut world = World::new();
-        let points = [
-            Vec3::new(-half, -half * tan(corner), 0.0),
-            Vec3::ZERO,
-            Vec3::new(half, -half * tan(corner), 0.0),
-            Vec3::new(half, depth, 0.0),
-            Vec3::new(-half, depth, 0.0),
-        ];
-        let count = points.len();
-        let loops = [ProfileLoop {
-            segments: (0..count)
-                .map(|i| segment(points[i], points[(i + 1) % count], i as u32 + 1))
-                .collect(),
-            corners: points.to_vec(),
-        }];
-        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         let up = Vec3::new(slant * height, 0.0, height);
-        let body = boolean_tests::extruded_along(&mut world, 1, frame, &loops, up);
-        name_all(&mut world);
-        let top = slant * height;
-        let front: Vec<EdgeId> = world
-            .body(body)
-            .edges()
-            .filter(|e| {
-                let ends: Vec<Vec3> = e.vertices().map(|v| v.point()).collect();
-                ends.iter().all(|p| (p.z - height).abs() < 1e-9 && p.y < depth / 2.0)
-                    && ends.iter().any(|p| p.coincides(Vec3::new(top, 0.0, height), 1e-9))
-            })
-            .map(|e| e.id())
-            .collect();
-        assert_eq!(front.len(), 2, "the two front edges of the top at {degrees}°");
+        let front = [-half * tan(corner); 2];
+        let (body, front) = prism_with_a_bent_front(&mut world, (length, depth), front, up);
         fillet(&mut world, body, &[(front, r)]).expect("both rounds");
         assert_eq!(
             world.body(body).faces().count(),
@@ -8426,6 +9180,138 @@ fn two_rounds_whose_other_contact_curves_reach_a_hollow_crease_before_the_other_
             "at {degrees}°: {volume} against {expected}"
         );
         assert_valid_with_volume(&mut world, body, volume);
+    }
+}
+
+/// Both front edges of the top of a prism of 40 by 20 by 10 rounded with `r`, whose front bends inwards by twice
+/// `degrees` in its middle, in a hollow crease of the tolerance `known` that leans by `slant` along the front. The
+/// rounded body passes the full check, has 9 Faces and the volume computed by hand within 10⁻⁵ mm³. Its count of Edges
+/// and Vertices and the largest tolerance of a Vertex.
+fn rounded_at_a_hollow_crease((slant, degrees): (f64, f64), known: f64, r: f64) -> ([usize; 2], f64) {
+    let what = format!("slant {slant}, corner {degrees}°, r = {r}");
+    let (length, depth, height) = (40.0, 20.0, 10.0);
+    let (half, corner) = (length / 2.0, degrees.to_radians());
+    let mut world = World::new();
+    let up = Vec3::new(slant * height, 0.0, height);
+    let (body, front) = prism_with_a_bent_front(&mut world, (length, depth), [-half * tan(corner); 2], up);
+    let crease = edge_between(&world, body, Vec3::ZERO, up);
+    let ends: Vec<VertexId> = world.edge(crease).vertices().map(|v| v.id()).collect();
+    world.edge_mut(crease).set_tol(known);
+    for end in ends {
+        world.vertex_mut(end).set_tol(known);
+    }
+    let taken = taken_at_a_hollow_crease((half, corner), slant, r);
+    let expected = height * (length * depth + half * half * tan(corner)) - taken;
+    fillet(&mut world, body, &[(front, r)]).unwrap_or_else(|why| panic!("both rounds, {what}: {why:?}"));
+    name_all(&mut world);
+    let wrong = world.deep_check(Some(body));
+    assert!(wrong.is_empty(), "{what}: {wrong:?}");
+    let rounded = world.body(body);
+    assert_eq!(rounded.faces().count(), 9, "the prism and two rounds, {what}");
+    let volume = rounded.mass_properties(1e-10).expect("a solid").volume;
+    assert!((volume - expected).abs() <= 1e-5, "{what}: {volume} against {expected}");
+    let widest = rounded.vertices().map(|v| v.tolerance()).fold(0.0, f64::max);
+    ([rounded.edges().count(), rounded.vertices().count()], widest)
+}
+
+#[test]
+fn a_mitre_that_ends_on_a_crease_beside_the_other_round_counts_each_distance_to_it_once() {
+    // The contact curve of the one round crosses the crease 2·10⁻⁵ to 4.5·10⁻⁴ mm beside the other round, which it
+    // pierces the given distance beyond the crease. The crossing is Y of the mitre, and its corner holds the end of the
+    // cut of both rounds at that distance, and the distance of the crossing from the other round, each with a tolerance
+    // of its own: the larger of the two, not one on top of the other, which would exceed the largest local tolerance at
+    // each of these radii.
+    for (slant, degrees, r, beyond) in [
+        (0.1, 1.0, 3.0, 5.24e-4),
+        (0.1, 1.5, 3.0, 7.86e-4),
+        (0.03, 30.0, 1.0, 5.20e-4),
+    ] {
+        let (counts, widest) = rounded_at_a_hollow_crease((slant, degrees), LINEAR_RESOLUTION, r);
+        let what = format!("slant {slant}, corner {degrees}°, r = {r}");
+        assert_eq!(counts, [21, 14], "one corner on the crease, {what}");
+        assert!(
+            widest <= beyond + 2.0 * LINEAR_RESOLUTION,
+            "{what}: a corner of {widest}"
+        );
+    }
+}
+
+#[test]
+fn a_mitre_ends_on_a_crease_only_where_its_corner_leaves_the_edge_beside_it_long_enough() {
+    // From the crossing the other round goes on along the crease to its own contact, 4.3·10⁻³, 2.1·10⁻³ and
+    // 6.6·10⁻³ mm away. A corner that held the end of the cut there, 4.2·10⁻⁴, 2.1·10⁻⁴ and 9.4·10⁻⁴ mm beyond the
+    // crease, would be wider than a tenth of that Edge. In the first prism the rounds cross at 4° and that end is known
+    // to 1.4·10⁻⁴ mm: they meet there, beyond the crease, in a corner of their own. In the others they cross at 0.6°
+    // and 1.2° and it is known to 9.5·10⁻⁴ and 4.8·10⁻⁴ mm only: the mitre is the plane section that ends in the
+    // crossing.
+    for (slant, degrees, r, counts) in [
+        (0.2, 2.0, 0.3, [22, 15]),
+        (0.2, 0.3, 1.0, [21, 14]),
+        (0.3, 0.6, 1.0, [21, 14]),
+    ] {
+        let what = format!("slant {slant}, corner {degrees}°, r = {r}");
+        let (found, widest) = rounded_at_a_hollow_crease((slant, degrees), LINEAR_RESOLUTION, r);
+        assert_eq!(found, counts, "{what}");
+        assert!(widest <= 5.0 * LINEAR_RESOLUTION, "{what}: a corner of {widest}");
+    }
+}
+
+/// How far apart both rounds of [`rounded_at_a_hollow_crease`] cross its crease: each crosses it at the depth
+/// r · (1 + sin a) below the top, with a the angle by which its front face leans out over the crease or back from it,
+/// tan a = ±slant · sin(corner).
+fn apart_on_a_hollow_crease((slant, degrees): (f64, f64), r: f64) -> f64 {
+    let lean = slant * sin(degrees.to_radians());
+    2.0 * r * lean / sqrt(1.0 + lean * lean) * sqrt(1.0 + slant * slant)
+}
+
+#[test]
+fn two_rims_that_end_on_a_crease_within_the_largest_local_tolerance_end_in_one_corner_between_them() {
+    // Both rims cross the crease 1.05·10⁻⁵ mm apart, not told from each other, and 1.05·10⁻⁴, 3.5·10⁻⁴ and 9.8·10⁻⁴ mm.
+    // The place where a contact curve pierces the other round is known to several 10⁻³ mm along it, the crossing with
+    // the crease as well as the curve. One corner holds both: on the middle between them it needs half that way and
+    // what each crossing is known to, on one of them it would need the whole way.
+    for (slant, degrees, r) in [(0.01, 0.1, 0.3), (0.01, 0.3, 1.0), (0.1, 0.1, 1.0), (0.5, 0.05, 1.0)] {
+        let what = format!("slant {slant}, corner {degrees}°, r = {r}");
+        let apart = apart_on_a_hollow_crease((slant, degrees), r);
+        assert!(apart < MAX_LOCAL_TOL, "{what}: {apart}");
+        let (counts, widest) = rounded_at_a_hollow_crease((slant, degrees), LINEAR_RESOLUTION, r);
+        assert_eq!(counts, [20, 13], "{what}");
+        assert!(
+            widest <= apart / 2.0 + 2.0 * LINEAR_RESOLUTION,
+            "{what}: a corner of {widest}"
+        );
+    }
+}
+
+#[test]
+fn two_rims_that_end_on_a_crease_farther_apart_than_the_largest_local_tolerance_end_in_a_corner_each() {
+    // 1.4·10⁻³ and 2.9·10⁻³ mm apart: two corners with an edge between them, no wider than a crossing needs.
+    for (slant, degrees, r) in [(0.1, 0.4, 1.0), (0.5, 0.05, 3.0)] {
+        let what = format!("slant {slant}, corner {degrees}°, r = {r}");
+        let apart = apart_on_a_hollow_crease((slant, degrees), r);
+        assert!((MAX_LOCAL_TOL..3.0 * MAX_LOCAL_TOL).contains(&apart), "{what}: {apart}");
+        let (counts, widest) = rounded_at_a_hollow_crease((slant, degrees), LINEAR_RESOLUTION, r);
+        assert_eq!(counts, [21, 14], "{what}");
+        assert!(widest <= 2.0 * LINEAR_RESOLUTION, "{what}: a corner of {widest}");
+    }
+}
+
+#[test]
+fn two_rims_that_end_on_a_loose_crease_end_in_one_corner_or_in_two_by_what_its_tolerance_leaves() {
+    // The crease is known to 1.5·10⁻⁴ mm, as one between two fitted faces. With r = 1 both rims cross it 9.8·10⁻⁴ mm
+    // apart: a corner on one of the crossings would need 1.13·10⁻³ mm to hold the other, more than a vertex may have,
+    // the one between them needs 6.4·10⁻⁴ mm. With r = 1.3 they are 1.27·10⁻³ mm apart, too near for an edge of its
+    // tolerance, and one corner still holds both. With r = 2 they are 1.95·10⁻³ mm apart, and the edge is long enough.
+    let (lean, known) = ((0.5, 0.05), 1.5e-4);
+    for (r, counts, held) in [(1.0, [20, 13], 0.5), (1.3, [20, 13], 0.5), (2.0, [21, 14], 0.0)] {
+        let apart = apart_on_a_hollow_crease(lean, r);
+        assert!(apart + known > MAX_LOCAL_TOL, "r = {r}: {apart}");
+        let (found, widest) = rounded_at_a_hollow_crease(lean, known, r);
+        assert_eq!(found, counts, "r = {r}");
+        assert!(
+            widest <= held * apart + known + 2.0 * LINEAR_RESOLUTION,
+            "r = {r}: a corner of {widest}"
+        );
     }
 }
 

@@ -37,7 +37,7 @@ tools/notices.py        writes the licenses a package of the desktop app carries
 
 The layers of the kernel from top to bottom: `features`, `exchange` (reading and writing STEP and STL), `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `subd` (the control cage of a SubD, its operations and its surface), `font` (TrueType fonts for texts in the sketch), `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Above `features` is `assembly` (the assembly document: definitions, components, occurrences, mates and their solve, patterns and mirrors of components, exploded views, the bill of materials), and above it `fwpart` (the translation of the part and assembly files of the earlier application into parts and assemblies, feature by feature; see [doc/fwpart-compatibility.md](fwpart-compatibility.md)). Above them are `protocol` (the messages to the UI), `api` (session and mapping onto the protocol), the transports `wasm` and `server` and the tests `testing` (part tests and library).
 
-The kernel runs either as WebAssembly in a web worker, natively behind a local HTTP server (`pm-server`), or natively inside the desktop app (`desktop/`). The UI speaks the same protocol with all three; the two native ones host their sessions the same way (`pm_api::host`). How the desktop app is built and packaged is in [doc/desktop.md](desktop.md).
+The kernel runs either as WebAssembly in a web worker, natively behind a local HTTP server (`pm-server`), or natively inside the desktop app (`desktop/`). The UI speaks the same protocol with all three; the two native ones host their sessions the same way (`pm_api::host`). How the desktop app is built and packaged is in [doc/desktop.md](desktop.md), what the UI does when a request ends the kernel in [doc/kernel-restart.md](kernel-restart.md).
 
 ## Prerequisites
 
@@ -275,6 +275,13 @@ The round trip through STEP (`step`) also does not run in the gate but before a 
 cargo run --release -p pm-testing -- step                         # all part tests
 cargo run --release -p pm-testing -- step --out <directory> loft  # the tests under loft/, keeping the files
 cargo test --release -p pm-testing --test step -- --ignored        # the same run as a test
+```
+
+The round trip through Unknit and Knit (`unknit`) runs the same way after a change to one of the two: every body of every part test that builds is taken apart into a sheet per face, knit again and compared: the names of its faces, its counts, volume and area, and the full check of the kernel. Sheets of one face and bodies of several shells are left out and counted. In the gate it runs on six part tests (`crates/testing/tests/unknit.rs`).
+
+```sh
+cargo run --release -p pm-testing -- unknit                       # all part tests
+cargo run --release -p pm-testing -- unknit loft                  # the tests under loft/
 ```
 
 The tests compare nothing digit by digit. Counts, names and the outcome of a test are exact; everything measured has a tolerance, against the expectations as against the snapshot:

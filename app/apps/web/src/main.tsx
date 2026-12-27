@@ -6,7 +6,9 @@ import {
   createEarlierWorker,
   EARLIER_WASM_PATH,
   EarlierKernel,
+  KERNEL_ENDPOINT,
   keyValueAutosave,
+  observeExchanges,
   safeStorage,
 } from '@purrametric/kernel-client';
 import { createApp } from '@purrametric/store';
@@ -29,6 +31,8 @@ const storage = safeStorage(() => window.localStorage);
 const tabStorage = safeStorage(() => window.sessionStorage);
 const app = createApp({
   transport: createTransport(window.location.search, defaultKind(import.meta.env.VITE_KERNEL)),
+  // Only a kernel over HTTP has exchanges with this path; of the kernel in the worker nothing is reported.
+  observeExchanges: (report) => observeExchanges(KERNEL_ENDPOINT, report),
   storage: keyValueAutosave(storage),
   library: indexedDbLibrary(
     () => window.indexedDB,

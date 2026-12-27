@@ -28,6 +28,7 @@ The band of a chain is bounded by the chain, by the offset of each Edge of the c
 | a chosen Edge that continues it smoothly (the joint rule of the Vertex) | the offsets of both join | the end of the geodesic that leaves the Vertex perpendicularly, after w | "a chosen boundary edge that continues it smoothly" |
 | a chosen Edge at an angle (a corner of the chain) | the offsets of both, continued along the paths of their Edges where they do not reach each other, meet: a mitre | the point at distance w from both | "a chosen boundary edge of the same face, at an angle" |
 | an Edge not chosen, at an angle | the band ends on the Curve of that Edge: on the Edge itself where the rim lies on the band's side of it (a convex corner of the rim), on its continuation across the rim where the rim lies beyond it (a reflex corner) | the point of that Curve at distance w from the chain | "a boundary edge that is not chosen, at an angle" |
+| an Edge not chosen, at a convex corner, that ends nearer to the chain than w (a short flank of a cut-out) | that Edge whole and the boundary of the rim beyond it, up to the first Edge that reaches w | the point of the boundary at distance w from the chain | none: a moved Edge of Extend Surface ends on its neighbour |
 | an Edge not chosen that continues it smoothly | a square end: the perpendicular geodesic from the Vertex | the end of that geodesic, after w | "an edge that continues it smoothly and is not chosen" |
 | nothing: a ring Edge, or a chain that runs around a whole Loop | the offset closes | none | "nothing: a ring edge" |
 
@@ -42,6 +43,7 @@ The row "an edge between two faces of the sheet" of Extend Surface has no counte
 | the offset lies apart from the rest of the boundary of the rim region, beyond the tolerance, along its whole length | it is imprinted: the band is a piece of the rim |
 | the offset lies on whole Edges of the boundary (within the tolerance along their whole length) | those Edges bound the band, nothing is imprinted there (the band reaches the outer Edge of the rim: w equal to the width of the rim) |
 | the offset crosses the boundary, touches it in a point, or lies on a part of an Edge only | `BandError::TooWide` with the chain Edge and the Edge it meets |
+| the boundary beyond an open end of the chain comes back to the chain, to another chain, or to the other side of the chain before it reaches w | `TooWide` with the chain Edge and the Edge that joins the chain, the Edge of the other chain, or the Edge at which it turns |
 | the bands of two chains overlap | the band is their union (the part of the rim within w of any chain): the new curves of different chains are cut where they cross or where one ends on the other, and a new Edge with the band on both sides bounds nothing ([open point](#open-points), decided) |
 | two new curves of one chain meet away from a point both end at, or two new curves touch or coincide | `TooWide` with both chain Edges |
 | w reaches a centre of geodesic curvature of a chain Edge on the band's side (a round of the rim narrower than w towards the band), or the Surface ends before w | `TooWide` with the chain Edge (`OffsetError::NotRegular` and `SurfaceEnds` of the offset) |
@@ -177,9 +179,9 @@ Beyond the changes every local face operation brings ([local-face-operations.md]
 | Variant | Data | When |
 |---|---|---|
 | `EdgeNotOnFaces` | the Edge | a chosen Edge bounds none of the Faces, or two |
-| `TooWide` | the chain Edge, the Edge or chain Edge it meets (none for `NotRegular` and `SurfaceEnds`) | the band reaches the rest of the boundary otherwise than along whole Edges, another band, or a centre of curvature; what joins the chain at an end does not reach the distance; the curve at the distance lies outside the Faces |
+| `TooWide` | the chain Edge, the Edge or chain Edge it meets (none for `NotRegular` and `SurfaceEnds`) | the band reaches the rest of the boundary otherwise than along whole Edges, another band, or a centre of curvature; the boundary beyond an end of the chain comes to a chosen Edge or to the other side of the chain before it reaches the distance; the curve at the distance lies outside the Faces |
 | `LeavesSurface` | the Edge between two of the Faces on different Surfaces | the band would cross it |
-| `EndNotFound` | the neighbouring Edge | its Curve cannot be continued to the distance w (a Curve whose data end and that has no definition beyond them) |
+| `EndNotFound` | the neighbouring Edge at a reflex corner | its Curve cannot be continued to the distance w (a Curve whose data end and that has no definition beyond them) |
 | `OffsetFailed` | the chain Edge | the fit of the offset does not reach its accuracy (`OffsetError::NotConverged`), or the curve cannot be intersected with the Edges of the Faces |
 
 The world is unchanged by an error.

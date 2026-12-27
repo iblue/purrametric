@@ -1,5 +1,5 @@
-// The loft feature: the profiles of several sketches, one section per sketch in the order they are picked, and for
-// sheets chains of edges of bodies, one section per chain, lofted through the sections; optionally the corner point or
+// The loft feature: the regions of several sketches, one section per sketch in the order they are picked, and for
+// sheets chains of curves of sketches and of edges of bodies, one section per chain, lofted through the sections; optionally the corner point or
 // vertex of a section where the matching of the sections begins; the
 // connections the user sets by dragging the connectors in the 3D view; optionally guides, curves of sketches or edges
 // the side of the loft follows, with how far the move of a guide reaches (to the next sharp side edge or to the next
@@ -48,7 +48,7 @@ type LoftSpec = SpecOf<'loft'>;
 
 /**
  * The fewest sections a loft can be built from: a first and a last, each regions or curves or a point it begins or
- * ends in. Whether the regions lie in enough sketches the kernel decides, and says so if they do not.
+ * ends in. Whether the picks give enough sections the kernel decides, and says so if they do not.
  */
 export const MIN_LOFT_SECTIONS = 2;
 
@@ -57,7 +57,7 @@ const SECTION_OPTIONS: ProfileOptions = { curves: ['sketchCurve', 'edge'], plana
 
 /**
  * The fields of the sections: planar Faces and regions of sketches in the order the loft runs through them, and for sheets also
- * curves, which form one chain per sketch, and edges of bodies, which form a section per chain.
+ * curves and edges of bodies, which form a section per chain.
  */
 const SECTIONS = profileFields<LoftSpec>(
   {

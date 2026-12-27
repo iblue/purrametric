@@ -35,8 +35,7 @@ use std::ops::{Add, Mul, Sub};
 use std::sync::Arc;
 
 use pm_geometry::{
-    Continuity, CurveEval, FIT_TRUE_ACCURACY, FitPoint, JointKind, KnotVector, Nurbs, NurbsSurface, PCurveEval,
-    SurfaceEval,
+    Continuity, CurveEval, FIT_TRUE_ACCURACY, FitPoint, JointKind, KnotVector, Nurbs, NurbsSurface, SurfaceEval,
 };
 use pm_numerics::{
     Comparison, FIT_ACCURACY, InnerProductSpace, SolveError, Vec3, VectorSpace, agrees_to_order_within, atan2,
@@ -415,7 +414,7 @@ fn leave(src: &MeowSource, fe: &FillEdge, t: f64, other: Vec3, lean: f64) -> (Ve
         return (p, d, Vec3::ZERO);
     }
     let beside = src.beside(fe.edge).expect("a held piece has a face beside");
-    let uv = beside.pcurve.eval(t);
+    let uv = beside.place(t, Continuity::G2.order());
     let normal = beside.normal(uv);
     let (bend, _) = height_jet(&beside.surface, uv, d, Vec3::ZERO, normal);
     (p, d, normal * bend)

@@ -11,11 +11,9 @@ use pm_topology::{Direction, EdgeId, FaceId, LaneId, VertexId, World};
 
 use super::{Link, RerouteTables, SewCut, SewOther, SewPoint};
 
-/// Mark the sector in which a two-sided rim Edge can expose a continued wall.
+/// Mark the sector in which a rim Edge can expose a continued wall.
 pub(super) fn add_sector(grows: &mut [bool; 2], edge: pm_topology::EdgeRef<'_>) {
-    if edge.lanes().count() == 2
-        && let Some(convex) = super::growing_band(edge)
-    {
+    if let Some(convex) = super::growing_band(edge) {
         grows[usize::from(convex)] = true;
     }
 }

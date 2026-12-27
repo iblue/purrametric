@@ -1,4 +1,4 @@
-import type { AutosaveStorage, KeptPart } from '@purrametric/kernel-client';
+import type { AutosaveStorage, ExchangeTimes, KeptPart } from '@purrametric/kernel-client';
 import { type ScriptedAnswer, ScriptedTransport, settle } from '@purrametric/kernel-client/testing';
 import {
   EMPTY_VIEWS,
@@ -14,6 +14,7 @@ import {
   type PlaneDefinition,
   PROTOCOL_VERSION,
   type Request,
+  type RequestBody,
   type SketchDisplay,
   type SketchEntityView,
   type SketchView,
@@ -1166,6 +1167,28 @@ describe('createApp', () => {
     ).toBe(true);
   });
 
+  it('takes the times the browser records of an exchange into the log of the requests', async () => {
+    const reports: ((times: ExchangeTimes) => void)[] = [];
+    let clock = 0;
+    const app = createApp({
+      transport: new ScriptedTransport(new FakeKernel().answer),
+      observeExchanges: (report) => reports.push(report),
+      storage: null,
+      library: memoryLibrary(() => 0),
+      fonts: memoryFonts(),
+      now: () => clock++,
+      specNames: REGION_NAMES,
+      specNumbers: () => [],
+      earlier: null,
+    });
+    await app.actions.start();
+    const last = app.store.getState().requestLog.at(-1);
+    expect(last?.network).toBeNull();
+    const times = { startedAt: last?.sentAt ?? 0, requestedAt: 100, answeredAt: 200, receivedAt: 300 };
+    reports[0]?.(times);
+    expect(app.store.getState().requestLog.at(-1)).toEqual({ ...last, network: times });
+  });
+
   it('keeps the previous preview in view while the next one is pending', async () => {
     const { app, transport } = await started();
     app.actions.beginFeature(extrusion(1), null, true);
@@ -1208,6 +1231,54 @@ describe('createApp', () => {
     });
     expect(notices.map((notice) => notice.message)).toEqual([{ kind: 'stopped' }]);
     expect(transport.renewals).toBe(0);
+  });
+
+  it('returns to the previous preview at once when the reply of the cancelled one is slow to arrive', async () => {
+    const { app, transport } = await started();
+    transport.stopsInPlace = true;
+    transport.stopArrives = false;
+    app.actions.beginFeature(extrusion(1), null, true);
+    await settle();
+    transport.setScript((request) => {
+      const answer = new FakeKernel().answer(request);
+      return request.body.type === 'preview' ? { kind: 'hold', answer } : answer;
+    });
+    app.actions.tryDraft(extrusion(2), true);
+    await settle();
+    app.actions.cancel();
+    await settle();
+    expect(transport.holding).toBe(true);
+    const { mode, notices, busy } = app.store.getState();
+    expect(busy).toBeNull();
+    expect(mode.kind === 'editFeature' && mode.draft).toMatchObject({
+      spec: extrusion(1),
+      preview: { status: 'shown', feature: { status: { type: 'failed' } } },
+    });
+    expect(notices.map((notice) => notice.message)).toEqual([{ kind: 'stopped' }]);
+    // What arrives later is not shown any more.
+    transport.release();
+    await settle();
+    const later = app.store.getState().mode;
+    expect(later.kind === 'editFeature' && later.draft.spec).toEqual(extrusion(1));
+  });
+
+  it('stops the preview the kernel still works on when its page is cancelled, without a notice', async () => {
+    const { app, transport } = await started();
+    transport.stopsInPlace = true;
+    transport.setScript((request) => {
+      const answer = new FakeKernel().answer(request);
+      return request.body.type === 'preview' ? { kind: 'hold', answer } : answer;
+    });
+    app.actions.beginFeature(extrusion(1), null, true);
+    await settle();
+    expect(transport.holding).toBe(true);
+    await app.actions.cancelFeature();
+    expect(transport.holding).toBe(false);
+    const { mode, notices, busy } = app.store.getState();
+    expect(mode.kind).toBe('model');
+    expect(busy).toBeNull();
+    expect(notices).toEqual([]);
+    expect(transport.requestsOf('endPreview')).toHaveLength(1);
   });
 
   it('keeps the typed parameters of an undecided preview the kernel stopped', async () => {
@@ -1651,6 +1722,148 @@ describe('createApp', () => {
     expect(state.mode).toEqual(before);
     expect(state.notices.map((notice) => notice.message)).toContainEqual({ kind: 'sessionLost', cause: 'crashed' });
     expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'part with 1', quality: null }]);
+  });
+});
+
+/** Lets restarts run, many more than are allowed. */
+async function restarts(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    // oxlint-disable-next-line no-await-in-loop -- each restart follows on the one before.
+    await settle();
+  }
+}
+
+/** The draft of the open page, or none. */
+const draftOf = (app: App) => {
+  const { mode } = app.store.getState();
+  return mode.kind === 'editFeature' ? mode.draft : null;
+};
+
+describe('a request that ends the kernel', () => {
+  /** The names the drafts of these tests hold, as a session sends them before anything refers to them. */
+  const NODES: readonly NameNode[] = [
+    { id: 4, body: { type: 'numbered', owner: null, kind: 'Fillet', number: 1 } },
+    { id: 5, body: { type: 'numbered', owner: null, kind: 'Sketch', number: 1 } },
+  ];
+
+  /** A started store whose kernel dies on every request of one of `kinds`. */
+  async function mortal(...kinds: readonly RequestBody['type'][]) {
+    const kernel = new FakeKernel();
+    const running = await started(kernel);
+    const deadly = new Set(kinds);
+    running.transport.setScript((request) => {
+      if (deadly.has(request.body.type)) {
+        return { kind: 'transport', failure: 'sessionLost' };
+      }
+      const answer = kernel.answer(request);
+      const names = request.body.type === 'resync' || request.body.type === 'savePart' ? NODES : [];
+      return answer.kind === 'ok' ? { ...answer, names } : answer;
+    });
+    // Its reply brings the names.
+    await running.app.actions.saveDocument();
+    return running;
+  }
+
+  it('is one preview: the page comes back with its values and without it, until the user changes them', async () => {
+    const { app, transport } = await mortal('preview');
+    app.actions.beginFeature(extrusion(3), null, true);
+    await restarts();
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    expect(transport.requestsOf('hello')).toHaveLength(2);
+    expect(draftOf(app)).toMatchObject({ spec: extrusion(3), previewable: true, preview: { status: 'lost' } });
+    const { connection, part, notices } = app.store.getState();
+    expect(connection.status).toBe('ready');
+    expect(part).not.toBeNull();
+    expect(notices.map(({ message }) => message)).toEqual([{ kind: 'sessionLost', cause: 'crashed' }]);
+    // A change the user did not make asks nothing.
+    app.actions.updateDraft(extrusion(4), true);
+    await restarts();
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    app.actions.userActed();
+    app.actions.updateDraft(extrusion(5), true);
+    await restarts();
+    expect(transport.requestsOf('preview')).toHaveLength(2);
+    expect(draftOf(app)).toMatchObject({ spec: extrusion(5), preview: { status: 'lost' } });
+  });
+
+  it('is one edit: the page comes back with the names of the new session, and OK can ask again', async () => {
+    const { app, transport } = await mortal('edit', 'preview');
+    app.actions.beginFeature(extrusion(3), null, false);
+    app.actions.userActed();
+    expect(await app.actions.commitFeature()).toBe(false);
+    await restarts();
+    expect(transport.requestsOf('edit')).toHaveLength(1);
+    expect(transport.requestsOf('preview')).toHaveLength(0);
+    expect(draftOf(app)).toMatchObject({ spec: extrusion(3) });
+    app.actions.userActed();
+    expect(await app.actions.commitFeature()).toBe(false);
+    await restarts();
+    expect(transport.requestsOf('edit')).toHaveLength(2);
+  });
+
+  it('is bounded where everything a page asks for ends the kernel', async () => {
+    const { app, transport } = await mortal('preview', 'featureInput', 'endPreview', 'refresh', 'planeWays');
+    app.actions.beginFeature(REFUSED_FILLET, 4, true);
+    await restarts();
+    expect(transport.requestsOf('featureInput')).toHaveLength(1);
+    expect(transport.requestsOf('preview').length).toBeLessThanOrEqual(1);
+    expect(draftOf(app)).toMatchObject({ spec: REFUSED_FILLET, target: 4 });
+    expect(app.store.getState().connection.status).toBe('ready');
+  });
+
+  it('is one resync: the application stays in the model', async () => {
+    const { app, transport } = await mortal('undo', 'resync');
+    app.actions.beginFeature(REFUSED_FILLET, 4, false);
+    await app.actions.undo();
+    await restarts();
+    expect(transport.requestsOf('resync')).toHaveLength(1);
+    expect(app.store.getState().mode.kind).toBe('model');
+    expect(app.store.getState().connection.status).toBe('ready');
+  });
+
+  it('is one evaluation, which ends without a value', async () => {
+    const { app, transport } = await mortal('massProperties');
+    const query = { type: 'massProperties', bodies: [9], density: 1 } as const;
+    await app.actions.evaluate('massProperties', query);
+    await restarts();
+    await app.actions.evaluate('massProperties', query);
+    expect(transport.requestsOf('massProperties')).toHaveLength(1);
+    expect(app.store.getState().evaluations.massProperties).toMatchObject({ pending: false, value: null });
+  });
+
+  it('is not sent by the page after a reload either, whenever the reload comes', async () => {
+    const { app, transport, kernel } = await mortal('preview');
+    app.actions.beginFeature(extrusion(3), null, true);
+    const seen: Held[] = [];
+    app.store.subscribe(() => {
+      if (app.store.getState().connection.status === 'connecting') {
+        seen.push(app.actions.held());
+      }
+    });
+    await restarts();
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const held of [...seen, app.actions.held()]) {
+      expect(held.mode).toMatchObject({ kind: 'editFeature', previewLost: true });
+    }
+    const reloaded = await started(kernel);
+    await reloaded.app.actions.restore(app.actions.held());
+    await restarts();
+    expect(reloaded.transport.requestsOf('preview')).toEqual([]);
+    expect(draftOf(reloaded.app)).toMatchObject({ spec: extrusion(3), preview: { status: 'lost' } });
+  });
+
+  it('leaves the store connecting, not ready without a part, until the part is back', async () => {
+    const { app } = await mortal('undo');
+    const states: string[] = [];
+    app.store.subscribe(({ connection, part }) => {
+      states.push(`${connection.status} ${part === null ? 'without' : 'with'}`);
+    });
+    await app.actions.undo();
+    await restarts();
+    expect(states).toContain('connecting without');
+    expect(states.at(-1)).toBe('ready with');
+    expect(states).not.toContain('ready without');
   });
 });
 

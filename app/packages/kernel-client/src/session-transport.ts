@@ -68,6 +68,8 @@ export interface SessionChannel {
  * exchange that waits for its reply, if one does.
  */
 export class SessionTransport implements CancellableTransport {
+  /** The native kernel stops a request and keeps the session. */
+  readonly stopsInPlace = true;
   readonly #channel: SessionChannel;
   readonly #newSession: NewSessionId;
   #session: string;

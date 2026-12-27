@@ -10,11 +10,14 @@
 //!
 //! **The joined curve.** Within the zone s₀ of the crossing ([`crossing_directions`]) the surfaces lie within the
 //! tolerance of each other across the branch further than the crossing is away, and the points of a half are not exact
-//! there. The joined curve is the first half up to its last break outside the zone, two quintic pieces that meet in the
-//! crossing, and the opposite half from its first break outside ([`pm_geometry::Nurbs::bridged`]). The node in the
-//! crossing has its point, the direction of the branch there (the half direction, from the second order of the
-//! surfaces) and the curvature of the piece from break to break. Halves in closed form that lie on one curve are that
-//! curve over both ranges.
+//! there. The joined curve is both halves as they are up to the borders of their zones and a quintic piece from each
+//! border into the crossing ([`pm_geometry::Nurbs::bridged`]). Each half has a direction there, its half direction, and
+//! a curvature ([`curvature_in_crossing`]). Where the surfaces are smooth these are the same for both, and the pieces
+//! take them. Across a line where the second derivatives of a surface jump the branch has a corner, and the curvatures
+//! differ: the pieces take the mean of both halves, and the turn from the direction of the one to that of the other is
+//! spread evenly over their length. So the joined curve is C2 and runs through the crossing, and it leaves the halves
+//! only in the zone, by at most a tenth of the angle of the corner times the length of a piece, which is less than the
+//! surfaces leave open there. Halves in closed form that lie on one curve are that curve over both ranges.
 //!
 //! **The end of a half.** A half alone ends in the crossing in the same way ([`into_crossing`]). Two surfaces that
 //! touch do so within the noise of their data: they miss each other there by a gap g, and what they cut out beside the
@@ -22,19 +25,23 @@
 //! branch of surfaces that touch, q = √|det Q| the rate at which they part across a half direction, and its curvature
 //! differs by 2 · g / (q · s³): a gap far below the linear resolution bends the last points of a half without a bound.
 //! So those points say nothing about the branch, nor do those in the zone of the crossing, in which the surfaces lie
-//! within the tolerance across it. The half is its data up to the last break outside both, at which the gap no longer
-//! bends it ([`bent_reach`]) and one quintic piece from there into the crossing, along the half direction.
+//! within the tolerance across it. Tracing gives no points of the surfaces there but the foot of its guide, and does so
+//! from the last node of the guide outside the zone on, a whole step of the march away: beside a shallow crossing the
+//! guide runs off the branch on that step by far more than the tolerance, along surfaces that hardly part. The half is
+//! its data up to the last break outside all three, at which the gap no longer bends it ([`bent_reach`]), and one
+//! quintic piece from there into the crossing, along the half direction.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    C1_JOINT_ORDER, Curve, CurveEval, Join, NurbsCurve, NurbsCurve2, NurbsError, PCurve, PCurveEval, Surface,
+    C1_JOINT_ORDER, Curve, CurveEval, Join, Nurbs, NurbsCurve, NurbsCurve2, NurbsError, PCurve, PCurveEval, Surface,
     SurfaceEval, unroll,
 };
 use pm_numerics::{
-    CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, cbrt, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, larger_tolerance, largest_exact, same_parameter, smaller_exact, sqrt,
+    CORRECTOR_TARGET, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, cbrt, classify,
+    compare_exact, compare_parameters, compare_with_tolerance, larger_tolerance, largest_exact, same_parameter,
+    smaller_exact, sqrt,
 };
 
 use crate::check::deviations_on_surfaces;
@@ -42,7 +49,7 @@ use crate::curve_distance::project;
 use crate::march::{GuidePoint, MARCH_MIN_STEP, MARCH_TARGET_ANGLE, SurfacePair};
 use crate::result::{BranchEnds, IntersectionBranch, IntersectionError, IntersectionPoint, SurfaceIntersection};
 use crate::surface_surface::Raw;
-use crate::surface_traced::{crossing_directions, second_order};
+use crate::surface_traced::{crossing_directions, second_order, sides_about};
 
 /// `branch` of `intersection` run straight on through the first `through` points of the intersection, those of the
 /// hints ([`crate::Hints::through`]): where it ends at one of them it is continued by the half opposite to it, until it
@@ -168,16 +175,17 @@ fn opposite<'i>(
     })
 }
 
-/// `branch` continued beyond its end at the point `point` (`junction` its index) by `next`, see the module; `arriving` is
-/// the half direction `branch` leaves the crossing along, with its zone, and the one `next` does. Empty where the halves are neither data of a traced branch nor
-/// on one curve, or the joined curve leaves the surfaces by more than the tolerance.
+/// `branch` continued beyond its end at the point `point` (`junction` its index) by `next`, see the module; `arriving`
+/// and `onward` are the half directions `branch` and `next` leave the crossing along, each with its zone. Empty where
+/// the halves are neither data of a traced branch nor on one curve, where a surface is singular in the crossing, or
+/// where the joined curve leaves the surfaces by more than the tolerance.
 ///
 /// # Errors
 /// [`IntersectionError::NotConverged`] where the joined curve cannot be proven regular.
 fn joined(
     surfaces: [&Surface; 2],
     branch: &IntersectionBranch,
-    (next, next_end, [(arriving, zone), (_, next_zone)]): Continued<'_>,
+    (next, next_end, [(arriving, zone), (onward, next_zone)]): Continued<'_>,
     junction: usize,
     point: &IntersectionPoint,
     tol: f64,
@@ -228,28 +236,34 @@ fn joined(
     let (Some(first), Some(second)) = (Data::of(branch), Data::of(next)) else {
         return Ok(None);
     };
-    // Both run towards the crossing and away from it: the one that ends there forwards, the other from there on.
-    let first = if end == 1 { first } else { first.reversed() };
-    let second = if next_end == 0 { second } else { second.reversed() };
-    let (Some(until), Some(from)) = (
-        first.break_outside(1, point.position, zone),
-        second.break_outside(0, point.position, next_zone),
-    ) else {
-        return Ok(None);
+    let failed = |_: NurbsError| IntersectionError::NotConverged(point.position);
+    // Each half runs into the crossing, with a break at the border of its zone.
+    let into = |data: Data, end: usize, zone: f64| {
+        let data = if end == 1 { data } else { data.reversed() };
+        data.broken_before_end(zone).map_err(failed)
     };
-    let second = second.laid(surfaces, from, first.uv_at(until));
+    let (first, until) = into(first, end, zone)?;
+    let (second, from) = into(second, next_end, next_zone)?;
+    // The second runs on from there again.
+    let near = first.uv_at(until);
+    let (second, from) = (second.reversed().laid(surfaces, -from, near), -from);
     let widths = [
         first.curve.eval(until).dist(point.position),
         point.position.dist(second.curve.eval(from)),
     ];
-    let failed = |_: NurbsError| IntersectionError::NotConverged(point.position);
-    let direct = first
-        .curve
-        .bridged(until, &[], widths[0] + widths[1], &second.curve, from)
-        .map_err(failed)?;
-    let bend = direct.derivatives_at(until + widths[0], 2)[2];
-    let near = first.uv_at(until);
-    let Some(between) = nodes_at(surfaces, point, near, arriving, widths, bend) else {
+    let at = GuidePoint {
+        position: point.position,
+        uv_a: point.uv_a,
+        uv_b: point.uv_b,
+    };
+    let bend = |half: Vec3| curvature_in_crossing(surfaces, &at, half);
+    let (Some(before), Some(after)) = (bend(arriving), bend(onward)) else {
+        return Ok(None);
+    };
+    // The mean of both halves, and the turn from the direction of the one to that of the other over the two pieces.
+    let along = (onward - arriving) * 0.5;
+    let bend = (before + after) * 0.5 + (onward + arriving) * (1.0 / (widths[0] + widths[1]));
+    let Some(between) = nodes_at(surfaces, &at, near, (along, bend), widths) else {
         return Ok(None);
     };
     let behind = widths[0] + widths[1] - between.iter().map(|(length, _)| length).sum::<f64>();
@@ -301,26 +315,7 @@ pub(crate) fn with_nodes_at(a: &Surface, b: &Surface, raw: &Raw, stops: &[f64]) 
     let mut data = Data::of_curves(&raw.curve, [&raw.pcurve_a, &raw.pcurve_b])?;
     let pair = SurfacePair::new(a.clone(), b.clone(), None);
     for &t in stops {
-        let breaks = |data: &Data| -> Option<(f64, f64)> {
-            let knots = data.curve.knots();
-            // The breaks at least the shortest step of the march away, the shortest piece its data have: a nearer
-            // one gives way to the node.
-            let apart = |at: f64, other: f64| {
-                compare_exact(
-                    other - at,
-                    MARCH_MIN_STEP,
-                    "the distance of two parameters of the data against the shortest step, a bound of the march",
-                ) != Ordering::Less
-            };
-            let until = knots
-                .intervals()
-                .map(|(_, lo, _)| lo)
-                .take_while(|&lo| apart(lo, t))
-                .last()?;
-            let from = knots.intervals().map(|(_, _, hi)| hi).find(|&hi| apart(t, hi))?;
-            Some((until, from))
-        };
-        let Some((until, from)) = breaks(&data) else {
+        let [Some(until), Some(from)] = data.breaks_about(t) else {
             continue;
         };
         let [at, velocity, acceleration, ..] = data.curve.derivatives_at(t, 2);
@@ -388,36 +383,32 @@ pub(crate) fn with_nodes_at(a: &Surface, b: &Surface, raw: &Raw, stops: &[f64]) 
     })
 }
 
-/// A node of a joined curve: how far it lies behind the one before it, the node of the curve and those of its curves in
-/// the parameter planes.
-type Node = (f64, (Join<Vec3>, [Join<Vec2>; 2]));
+/// A node of a joined curve: how far it lies behind the one before it, and the jet of the branch there.
+type Node = (f64, Jet);
 
-/// The nodes of a branch in the crossing `point`, which it arrives at against the half direction `arriving`, `widths`
-/// behind the node before and before the node behind, with the second derivative `bend`: the point with the unit
-/// direction, and the same of the curves in the parameter planes, the parts in the tangent plane of each surface, their
-/// parameters next to `near`. Where a line of a surface runs through the point across which its derivatives jump
-/// ([`Surface::smooth_sides`]), two nodes, the linear resolution before the point and as far behind it, each with the rate of the
-/// parameters on its side: between them the curve in the parameter plane turns. Empty where a surface is singular.
+/// The point and the first two derivatives of the curve of a branch at one parameter, and those of its curves in the
+/// parameter planes.
+type Jet = (Join<Vec3>, [Join<Vec2>; 2]);
+
+/// The nodes of a branch that runs through the crossing `p` with the first derivative `along` and the second `bend`,
+/// `widths` behind the node before and before the node behind: the point with these, and the same of the curves in the
+/// parameter planes, the parts in the tangent plane of each surface, their parameters next to `near`. Where a line of a
+/// surface runs through the point across which its derivatives jump ([`sides_about`]), two nodes, the linear
+/// resolution before the point and as far behind it, each with the rate of the parameters on its side: between them the
+/// curve in the parameter plane turns. Empty where a surface is singular.
 ///
 /// # Cost
 /// The second derivatives of both surfaces per node.
 fn nodes_at(
     surfaces: [&Surface; 2],
-    point: &IntersectionPoint,
+    p: &GuidePoint,
     near: [Vec2; 2],
-    arriving: Vec3,
+    (along, bend): (Vec3, Vec3),
     widths: [f64; 2],
-    bend: Vec3,
 ) -> Option<Vec<Node>> {
-    let along = arriving * -1.0;
-    let uvs = [point.uv_a, point.uv_b];
-    let at = GuidePoint {
-        position: point.position,
-        uv_a: point.uv_a,
-        uv_b: point.uv_b,
-    };
-    let node = |by: f64| node_beside(surfaces, &at, near, (along, bend), by, along * by);
-    let turns = (0..2).any(|k| surfaces[k].smooth_sides(uvs[k], C1_JOINT_ORDER).len() > 1);
+    let uvs = [p.uv_a, p.uv_b];
+    let node = |by: f64| node_beside(surfaces, p, near, (along, bend), by, along * by);
+    let turns = (0..2).any(|k| sides_about(surfaces[k], uvs[k]).len() > 1);
     let room = smaller_exact(
         widths[0],
         widths[1],
@@ -431,11 +422,11 @@ fn nodes_at(
     Some(vec![(widths[0] - step, node(-step)?), (2.0 * step, node(step)?)])
 }
 
-/// The node of a branch `by` along it from the crossing `p`, which it runs through with the derivative `along` and the
-/// second derivative `bend`: the point, `along` and `bend`, and the same of the curves in the parameter planes, the
-/// parts in the tangent plane of each surface, their parameters next to `near`. The second derivatives of a surface are
-/// those of the side to which `side` leads from `p`, where a line runs through it across which they jump
-/// ([`Surface::smooth_sides`]). Empty where a surface is singular.
+/// The jet of a branch `by` along it from the crossing `p`, which it runs through with the first derivative `along` and
+/// the second `bend`: the point and both, and the same of the curves in the parameter planes, the parts in the tangent
+/// plane of each surface, their parameters next to `near`. The derivatives of a surface are those of the side to which
+/// `side` leads from `p`, where a line runs through it across which they jump ([`on_side`]). Empty where a surface is
+/// singular.
 ///
 /// # Cost
 /// The second derivatives of both surfaces.
@@ -446,10 +437,10 @@ fn node_beside(
     (along, bend): (Vec3, Vec3),
     by: f64,
     side: Vec3,
-) -> Option<(Join<Vec3>, [Join<Vec2>; 2])> {
+) -> Option<Jet> {
     let uvs = [p.uv_a, p.uv_b];
     let on = |k: usize| {
-        let at = side_towards(surfaces[k], uvs[k], side)?;
+        let at = on_side(surfaces[k], uvs[k], side);
         let d = surfaces[k].derivatives(at.x, at.y, 2);
         let rate = d.parameters_of(along)?;
         let uv = surfaces[k].unrolled(uvs[k], near[k]);
@@ -458,27 +449,13 @@ fn node_beside(
     Some(([p.position + along * by, along, bend], [on(0)?, on(1)?]))
 }
 
-/// The place of `surface` at the parameters `uv` whose derivatives are those of the side to which the direction `way`
-/// leads from there, where a line runs through it across which the second derivatives jump ([`Surface::smooth_sides`]).
-/// Empty where the surface is singular.
-fn side_towards(surface: &Surface, uv: Vec2, way: Vec3) -> Option<Vec2> {
-    let way = surface.derivatives(uv.x, uv.y, 1).parameters_of(way)?;
-    let leads = |signs: &[Option<f64>; 2]| {
-        signs.iter().enumerate().all(|(axis, sign)| {
-            sign.is_none_or(|sign| {
-                compare_exact(
-                    way.component(axis) * sign,
-                    0.0,
-                    "the way to a node across a line, whose sign tells the side it lies on; along the line both sides \
-                     agree",
-                ) != Ordering::Less
-            })
-        })
-    };
-    surface
-        .smooth_sides(uv, C1_JOINT_ORDER)
-        .find(|(_, signs)| leads(signs))
-        .map(|(at, _)| at)
+/// The place of `surface` at the parameters `uv`, the foot of a crossing, whose derivatives are those of the side to
+/// which the direction `way` leads from there ([`Surface::side_towards`]), where a line runs through it across which
+/// the second derivatives jump. It does where it passes within the linear resolution
+/// ([`Surface::on_joints_within`]), by the same rule as in [`sides_about`].
+fn on_side(surface: &Surface, uv: Vec2, way: Vec3) -> Vec2 {
+    let on = surface.on_joints_within(uv, C1_JOINT_ORDER, LINEAR_RESOLUTION);
+    surface.side_towards(on, way, 0.0, C1_JOINT_ORDER)
 }
 
 /// The curvature vector in the crossing `p` of the branch that leaves it along the half direction `half`, a unit
@@ -495,7 +472,7 @@ fn side_towards(surface: &Surface, uv: Vec2, way: Vec3) -> Option<Vec2> {
 /// The third derivatives of both surfaces.
 fn curvature_in_crossing(surfaces: [&Surface; 2], p: &GuidePoint, half: Vec3) -> Option<Vec3> {
     let of = |surface: &Surface, uv: Vec2| {
-        let at = side_towards(surface, uv, half)?;
+        let at = on_side(surface, uv, half);
         Some(surface.derivatives(at.x, at.y, 3))
     };
     let (a, b) = (of(surfaces[0], p.uv_a)?, of(surfaces[1], p.uv_b)?);
@@ -552,9 +529,10 @@ fn bent_reach(surfaces: [&Surface; 2], p: &GuidePoint) -> Option<f64> {
 
 /// The branch `raw` of the surfaces with its end `end` (0 its start, 1 its end), which lies at the crossing `p` of
 /// branches, run into `p` along the half direction it leaves it along: its data up to the last break outside the zone
-/// of the crossing ([`crossing_directions`]) and the reach of the gap between the surfaces there ([`bent_reach`]), then
-/// one quintic piece into `p`, see the module. In `p` it has the direction and the curvature of the branch of surfaces
-/// that touch there ([`curvature_in_crossing`]). The range and the deviation of the branch stay as they are.
+/// of the crossing ([`crossing_directions`]), the reach of the gap between the surfaces there ([`bent_reach`]) and the
+/// stretch over which tracing only followed its guide ([`crate::march::TracedBranch::zone_ranges`]), then one quintic
+/// piece into `p`, see the module. In `p` it has the direction and the curvature of the branch of surfaces that touch
+/// there ([`curvature_in_crossing`]). The range and the deviation of the branch stay as they are.
 ///
 /// Empty, the branch to be kept as it is, where its end does not lie at `p` within the tolerance `tol` or the surfaces
 /// do not cross there, where the branch is not the data of a traced one or has no break that far from `p`, and where
@@ -575,13 +553,14 @@ pub(crate) fn into_crossing(surfaces: [&Surface; 2], raw: &Raw, end: usize, p: &
         "lengths about a crossing, the largest of which counts; a tie changes nothing",
     );
     let data = Data::of_curves(&raw.curve, [&raw.pcurve_a, &raw.pcurve_b])?;
-    // Both run into the crossing at the end of their range.
-    let (data, range) = if end == 1 {
-        (data, Range::new(raw.t0, raw.t1))
+    let guided = raw.traced.as_ref().and_then(|curve| curve.zone_ranges()[end]);
+    // Both run into the crossing at the end of their range, the last stretch of it the one that is only guided.
+    let (data, range, exact) = if end == 1 {
+        (data, Range::new(raw.t0, raw.t1), guided.map(|(lo, _)| lo))
     } else {
-        (data.reversed(), Range::new(-raw.t1, -raw.t0))
+        (data.reversed(), Range::new(-raw.t1, -raw.t0), guided.map(|(_, hi)| -hi))
     };
-    let until = data.break_beyond(range, p.position, reach)?;
+    let until = data.break_beyond(range, exact.unwrap_or(range.hi()), (p.position, reach))?;
     let width = range.hi() - until;
     let chord = data.curve.eval(until) - p.position;
     let back = chord.normalized()?;
@@ -669,33 +648,54 @@ impl Data {
         }
     }
 
-    /// The break nearest to the end `end` whose point lies outside the zone of the length `zone` about `p`, or at its
-    /// border within the linear resolution; the other end where none lies between.
-    fn break_outside(&self, end: usize, p: Vec3, zone: f64) -> Option<f64> {
-        let outside = |t: &f64| match compare_with_tolerance(self.curve.eval(*t).dist(p), zone, LINEAR_RESOLUTION) {
-            Comparison::Less => false,
-            Comparison::Within | Comparison::Greater => true,
-        };
+    /// The last break before `t` and the first behind it that lie at least the shortest step of the march away
+    /// ([`MARCH_MIN_STEP`], the shortest piece of such data); empty on a side without one.
+    fn breaks_about(&self, t: f64) -> [Option<f64>; 2] {
         let knots = self.curve.knots();
-        let (t0, t1) = knots.range();
-        if end == 1 {
-            knots.intervals().rev().map(|(_, a, _)| a).find(outside).or(Some(t0))
-        } else {
-            knots.intervals().map(|(_, _, b)| b).find(outside).or(Some(t1))
-        }
+        let apart = |at: f64, other: f64| {
+            compare_exact(
+                other - at,
+                MARCH_MIN_STEP,
+                "the distance of two parameters of the data against the shortest step, a bound of the march",
+            ) != Ordering::Less
+        };
+        let before = knots.intervals().map(|(_, lo, _)| lo).take_while(|&lo| apart(lo, t));
+        [
+            before.last(),
+            knots.intervals().map(|(_, _, hi)| hi).find(|&hi| apart(t, hi)),
+        ]
     }
 
-    /// The last break within `range` before its end whose point lies farther from `p` than `reach`; empty where none
-    /// does. A break at the border within the linear resolution lies beyond it.
-    fn break_beyond(&self, range: Range, p: Vec3, reach: f64) -> Option<f64> {
+    /// The data with a break at the length `length` before their end, and its parameter: the same curves up to there
+    /// and one piece from there to the end. The data as they are, and their start, where no break lies far enough
+    /// before that place for a piece ([`Data::breaks_about`]).
+    ///
+    /// # Errors
+    /// As for [`pm_geometry::Nurbs::bridged`].
+    fn broken_before_end(&self, length: f64) -> Result<(Data, f64), NurbsError> {
+        let (start, end) = self.curve.knots().range();
+        let t = end - length / self.curve.derivative(end).length();
+        let [Some(until), _] = self.breaks_about(t) else {
+            return Ok((self.clone(), start));
+        };
+        let data = self.bridged(until, &[(t - until, self.jet_at(t))], end - t, self, end)?;
+        let last = data.curve.knots().intervals().next_back().map(|(_, lo, _)| lo);
+        Ok((data, last.expect("a curve has a piece")))
+    }
+
+    /// The last break within `range` before its end, at `last` or before it, whose point lies farther from `p` than
+    /// `reach`; empty where none does. A break at the border within the linear resolution lies beyond it.
+    fn break_beyond(&self, range: Range, last: f64, (p, reach): (Vec3, f64)) -> Option<f64> {
         let beyond = |t: f64| match compare_with_tolerance(self.curve.eval(t).dist(p), reach, LINEAR_RESOLUTION) {
             Comparison::Less => false,
             Comparison::Within | Comparison::Greater => true,
         };
         let starts = self.curve.knots().intervals().rev().map(|(_, a, _)| a);
-        starts
-            .take_while(|&t| range.holds(t) != Placement::Before)
-            .find(|&t| compare_parameters(t, range.hi()) == Comparison::Less && beyond(t))
+        starts.take_while(|&t| range.holds(t) != Placement::Before).find(|&t| {
+            compare_parameters(t, range.hi()) == Comparison::Less
+                && compare_parameters(t, last) != Comparison::Greater
+                && beyond(t)
+        })
     }
 
     /// The data up to the break `until`, then one piece of the length `width` to `node`, see
@@ -703,7 +703,7 @@ impl Data {
     ///
     /// # Errors
     /// As for [`pm_geometry::Nurbs::ended_at`].
-    fn ended_at(&self, until: f64, width: f64, (node, on): (Join<Vec3>, [Join<Vec2>; 2])) -> Result<Data, NurbsError> {
+    fn ended_at(&self, until: f64, width: f64, (node, on): Jet) -> Result<Data, NurbsError> {
         let curve = self.curve.ended_at(until, width, node)?;
         let lane = |k: usize| {
             self.pcurves[k]
@@ -714,6 +714,15 @@ impl Data {
             pcurves: [lane(0)?, lane(1)?],
             curve,
         })
+    }
+
+    /// The jet of the data at `t`.
+    fn jet_at(&self, t: f64) -> Jet {
+        fn of<P: InnerProductSpace>(c: &Nurbs<P>, t: f64) -> Join<P> {
+            let [point, first, second, ..] = c.derivatives_at(t, 2);
+            [point, first, second]
+        }
+        (of(&self.curve, t), [0, 1].map(|k| of(&self.pcurves[k], t)))
     }
 
     /// The parameters on both surfaces at `t`.
@@ -759,8 +768,10 @@ impl Data {
 
 #[cfg(test)]
 mod tests {
-    use pm_geometry::{Cylinder, NurbsSurface};
-    use pm_numerics::{Box2, Box3, sqrt};
+    use std::f64::consts::PI;
+
+    use pm_geometry::{Cylinder, LoftBlend, LoftSection, LoftSurface, NurbsSurface, SectionMap};
+    use pm_numerics::{Box2, Box3, asin, atan, sqrt};
 
     use super::*;
     use crate::prelude::*;
@@ -1149,6 +1160,68 @@ mod tests {
     }
 
     #[test]
+    fn a_half_leaves_a_shallow_crossing_along_the_branch_over_the_whole_step_of_its_guide() {
+        // Rounds of the radius r on the rims of two columns side by side, in the plan at the distance `apart`: tori
+        // that touch the top in the contact circles of the radii R − r. Where these cross, in X, both have the normal
+        // of the top, and the crease between them starts there; it runs where both circles are equally far, down to the
+        // crossing Y of the columns. The nearer r is to the size at which the circles part, the flatter they cross.
+        for (radii, apart, r) in [
+            ([10.0, 5.0], sqrt(125.0), 1.0),
+            ([10.0, 5.0], sqrt(125.0), 1.9),
+            ([10.0, 7.0], 14.0, 1.49),
+            ([10.0, 10.0], 16.0, 1.999),
+            ([40.0, 37.0], 65.0, 5.99),
+        ] {
+            let crossing = |[a, b]: [f64; 2], z: f64| {
+                let x = (apart * apart + a * a - b * b) / (2.0 * apart);
+                Vec3::new(x, sqrt(a * a - x * x), z)
+            };
+            let (x, y) = (crossing(radii.map(|radius| radius - r), r), crossing(radii, 0.0));
+            let [a, b] = [0.0, 1.0].map(|k| {
+                let axis = frame(Vec3::X * (k * apart), Vec3::Z);
+                let radius: f64 = if k > 0.5 { radii[1] } else { radii[0] };
+                Surface::Torus(pm_geometry::Torus::new(axis, radius - r, r))
+            });
+            let half_turn = Box2::new(Vec2::new(-PI, -PI), Vec2::new(PI, PI));
+            let about = |surface: &Surface| {
+                let ends = [x, y].map(|p| surface.project(p, half_turn).0);
+                surface.grown_range(Box2::from_points(ends), x.dist(y))
+            };
+            let region = SearchRegion {
+                uv_a: about(&a),
+                uv_b: about(&b),
+                space: Box3::from_points([x, y]).expanded(x.dist(y)),
+            };
+            let hints = crate::Hints {
+                through: vec![x, y],
+                touching: vec![0],
+                ..crate::Hints::default()
+            };
+            let found = a.intersect_through(&b, &region, &hints, TOL).expect("decided");
+            let crease = found
+                .branches
+                .iter()
+                .find(|branch| end_at(branch, 0).is_some() && end_at(branch, 1).is_some())
+                .unwrap_or_else(|| panic!("no crease from X to Y at r = {r}"));
+            for k in 0..=1000 {
+                let p = crease
+                    .curve
+                    .eval(crease.t0 + (crease.t1 - crease.t0) * f64::from(k) / 1000.0);
+                let beyond = [0, 1].map(|n| {
+                    let axis = Vec3::new(apart * n as f64, 0.0, p.z);
+                    p.dist(axis) - (radii[n] - r)
+                });
+                let across = beyond[0] - beyond[1];
+                assert!(
+                    across.abs() < TOL,
+                    "{radii:?}, r = {r}: {across} across the crease at {} from X",
+                    p.dist(x)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn an_end_that_is_no_crossing_or_no_data_stays_as_it_is() {
         // The surfaces cut across along the whole branch: no half direction at its end.
         let a = graph(|x, y| y - 0.3 * x * x);
@@ -1179,5 +1252,216 @@ mod tests {
             crate::Contact::Transversal,
         );
         assert!(into_crossing([&saddle, &b], &line, 0, &origin, TOL).is_none());
+    }
+
+    /// Half the width across y of the wall of a branch with a corner; beyond the reach of its cut with the saddle.
+    const WALL_REACH: f64 = 4.0;
+
+    /// The curvature of the saddle of a branch with a corner, along x and along y.
+    const SADDLE: f64 = 0.2;
+
+    /// How fast the curvature of that saddle along x changes with x.
+    const SADDLE_CHANGE: f64 = 0.06;
+
+    /// A wall along y over an arc of the radius `radius` that ends at the origin, where it runs straight on along x,
+    /// and a saddle that touches it there; with the region of their cut and the parameters of the wall at a point of
+    /// it. The wall is z = R − √(R² − x²) before the origin and z = 0 beyond, so its second derivatives jump across the
+    /// line x = 0 through the touch.
+    fn wall_and_saddle(radius: f64) -> ([Surface; 2], SearchRegion, impl Fn(Vec3) -> Vec2) {
+        // The arc begins a little before the region.
+        let angle = 1.25 * REACH / radius;
+        let section = |y: f64| {
+            let frame = pm_geometry::Frame::new(Vec3::new(0.0, y, radius), -Vec3::Y, -Vec3::Z).expect("not parallel");
+            let map = SectionMap::Affine {
+                t_start: -angle,
+                t_end: 0.0,
+            };
+            LoftSection::new(Curve::Circle(pm_geometry::Circle::new(frame, radius)), map)
+        };
+        let arc = LoftSurface::new(
+            vec![section(-WALL_REACH), section(WALL_REACH)],
+            LoftBlend::new(&[0.0, 1.0]),
+        );
+        let wall = Surface::Loft(Arc::new(arc.straight_beyond(Range::new(0.0, 1.0))));
+        let saddle = graph(|x, y| SADDLE / 2.0 * (y * y - x * x) + SADDLE_CHANGE / 6.0 * x * x * x);
+        let on_wall = move |p: Vec3| {
+            let along = if p.x < 0.0 { asin(p.x / radius) * radius } else { p.x };
+            Vec2::new(1.0 + along / (radius * angle), 0.5 + p.y / (2.0 * WALL_REACH))
+        };
+        let corner = Vec3::new(REACH, WALL_REACH, 0.0);
+        let region = SearchRegion {
+            uv_a: Box2::from_points([on_wall(-corner), on_wall(corner)]),
+            uv_b: Box2::from_points([Vec2::new(-REACH, -REACH), Vec2::new(REACH, REACH)]),
+            space: Box3::new(Vec3::new(-REACH, -REACH, -1.0), Vec3::new(REACH, REACH, 1.0)),
+        };
+        ([wall, saddle], region, on_wall)
+    }
+
+    /// How far the data of a traced branch may lie beside the exact one: a fifth of the tolerance of its surfaces.
+    const TRACED: f64 = TOL / 5.0;
+
+    #[test]
+    fn a_branch_with_a_corner_in_a_crossing_is_its_halves_and_turns_in_the_zone() {
+        // The hint lies in the crossing, or beside the line by less than the linear resolution.
+        for (radius, beside) in [
+            (402.0, 0.0),
+            (402.0, 2e-9),
+            (402.0, -2e-9),
+            (123.8, 0.0),
+            (123.8, 1e-6),
+            (10.9, 0.0),
+        ] {
+            let ([wall, saddle], region, on_wall) = wall_and_saddle(radius);
+            // Where the saddle has the height of the wall.
+            let exact = |x: f64| {
+                let z = if x < 0.0 {
+                    radius - sqrt(radius * radius - x * x)
+                } else {
+                    0.0
+                };
+                let square = x * x - SADDLE_CHANGE / 3.0 / SADDLE * x * x * x + 2.0 * z / SADDLE;
+                Vec3::new(x, sqrt(square).copysign(x), z)
+            };
+            // The branch leaves the touch at 45° beyond it, before it steeper: corners of 0.0031, 0.01 and 0.09.
+            let corner = atan(sqrt(1.0 + 1.0 / (radius * SADDLE))) - std::f64::consts::FRAC_PI_4;
+            let at = exact(1.1);
+            let guess = BranchGuess {
+                point: at,
+                along: Vec3::new(1.0, 1.0, 0.0) * (1.0 / sqrt(2.0)),
+                uv_a: on_wall(at),
+                uv_b: Vec2::new(at.x, at.y),
+            };
+            let hint = Vec3::X * beside;
+            for (a, b, region, guess) in [
+                (&wall, &saddle, region, guess),
+                (&saddle, &wall, region.swapped(), guess.swapped()),
+            ] {
+                let context = format!("corner {corner}, hint {beside} beside the line");
+                let found = a
+                    .branch_near(b, &region, &guess, &[hint], TOL)
+                    .expect("a crossing")
+                    .unwrap_or_else(|| panic!("{context}: no branch"));
+                let branch = &found.branch;
+                let Curve::Nurbs(data) = &branch.curve else {
+                    panic!("a traced branch is data");
+                };
+                assert_eq!(data.c2_quintic_layout(), Ok(()));
+                let on = [&branch.pcurve_a, &branch.pcurve_b];
+                let off = off_surfaces([a, b], &branch.curve, on, (branch.t0, branch.t1));
+                assert!(off < TRACED, "{context}: {off} off the surfaces");
+                let (middle, missed) = project(&branch.curve, Vec3::ZERO, branch.t0, branch.t1);
+                assert!(missed < TRACED, "{context}: {missed} past the crossing");
+                let origin = GuidePoint {
+                    position: Vec3::ZERO,
+                    uv_a: a.unrolled(PCurveEval::eval(on[0], middle), Vec2::ZERO),
+                    uv_b: b.unrolled(PCurveEval::eval(on[1], middle), Vec2::ZERO),
+                };
+                let halves = crossing_directions([a, b], &origin, TOL);
+                let zone = halves.iter().fold(0.0, |most: f64, &(_, length)| most.max(length));
+                assert!(halves.len() == 4 && zone < 0.01, "{context}: {halves:?}");
+                // Outside the zone it is the exact branch, which turns by less than 0.1. Within it lies at most a
+                // tenth of the corner times the zone beside it, at one x by √2 more, and turns by at most about twice
+                // the corner over the zone.
+                for i in 0..=4000 {
+                    let t = branch.t0 + (branch.t1 - branch.t0) * f64::from(i) / 4000.0;
+                    let near = middle + (t - middle) / 1000.0;
+                    for t in [t, near] {
+                        let d = branch.curve.derivatives(t, 2);
+                        let p = d.at(0);
+                        let (apart, curvature) = (p.dist(exact(p.x)), d.curvature().expect("regular").length());
+                        let (away, turned) = if p.length() > zone {
+                            (0.0, 0.0)
+                        } else {
+                            (0.15 * corner * zone, 2.1 * corner / zone)
+                        };
+                        assert!(apart < away + TRACED, "{context}: {apart} beside the branch at {p:?}");
+                        assert!(curvature < turned + 0.1, "{context}: curvature {curvature} at {p:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_branch_through_a_smooth_crossing_is_both_halves_as_they_run_into_it() {
+        for (corner, gap) in [
+            (3.0, 0.0),
+            (3.0, 1e-9),
+            (3.0, -1e-7),
+            (13.367, 0.0),
+            (13.367, 1e-9),
+            (13.367, -1e-7),
+        ] {
+            let ([a, b], region, touch) = cylinders_beside_a_touch(corner, gap);
+            let hints = crate::Hints {
+                through: vec![touch],
+                ..crate::Hints::default()
+            };
+            let halves = a.intersect(&b, &region, &hints, TOL).expect("decided").branches;
+            assert_eq!(halves.len(), 4, "R = {corner}, gap {gap}");
+            let half = &halves[0];
+            let middle = (half.t0 + half.t1) / 2.0;
+            let guess = BranchGuess {
+                point: half.curve.eval(middle),
+                along: half.curve.derivative(middle).normalized().expect("regular"),
+                uv_a: half.pcurve_a.eval(middle),
+                uv_b: half.pcurve_b.eval(middle),
+            };
+            let found = a
+                .branch_near(&b, &region, &guess, &[touch], TOL)
+                .expect("a crossing")
+                .expect("a branch through the touch");
+            let branch = &found.branch;
+            // In the touch it bends as both halves do.
+            let (at, missed) = project(&branch.curve, touch, branch.t0, branch.t1);
+            assert!(missed < TRACED, "R = {corner}, gap {gap}: {missed} past the touch");
+            let bend = branch.curve.derivatives(at, 2).curvature().expect("regular");
+            let expected = Vec3::Y * (-1.0 / (corner + ROUND));
+            assert!(
+                bend.dist(expected) < 1e-8,
+                "R = {corner}, gap {gap}: {bend:?} against {expected:?}"
+            );
+            for i in 0..=1000 {
+                let t = branch.t0 + (branch.t1 - branch.t0) * f64::from(i) / 1000.0;
+                let p = branch.curve.eval(t);
+                let beside = halves
+                    .iter()
+                    .map(|half| project(&half.curve, p, half.t0, half.t1).1)
+                    .fold(f64::INFINITY, f64::min);
+                assert!(
+                    beside < TRACED,
+                    "R = {corner}, gap {gap}: {beside} beside the halves at {p:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn data_broken_before_their_end_are_the_same_curves_up_to_there() {
+        let a = graph(|x, y| y - 0.3 * x * x - 0.05 * x * x * x);
+        let raw = raw_branch(&a);
+        let data = Data::of_curves(&raw.curve, [&raw.pcurve_a, &raw.pcurve_b]).expect("a traced branch");
+        let (start, end) = data.curve.knots().range();
+        for length in [0.01, 0.3, 1.1] {
+            let (broken, at) = data.broken_before_end(length).expect("regular");
+            assert!((broken.curve.eval(at).dist(data.curve.eval(end)) - length).abs() < 0.1 * length);
+            assert_eq!(broken.curve.c2_quintic_layout(), Ok(()));
+            // One piece from there to the end, both ends as before.
+            let last = broken.curve.knots().intervals().next_back().expect("a piece");
+            assert!(
+                last.1 == at && (last.2 - end).abs() < 1e-12,
+                "{last:?} against {at} and {end}"
+            );
+            for i in 0..=100 {
+                let t = start + (at - start) * f64::from(i) / 100.0;
+                let apart = broken.curve.eval(t).dist(data.curve.eval(t));
+                let [on, before] = [&broken, &data].map(|d| d.uv_at(t)[0]);
+                assert!(apart < 1e-12 && (on - before).length() < 1e-12, "{apart} apart at {t}");
+            }
+            assert!(broken.curve.eval(end).dist(data.curve.eval(end)) < 1e-12);
+        }
+        // Data without a break so far before their end keep all their pieces.
+        let (whole, at) = data.broken_before_end(100.0).expect("regular");
+        assert_eq!((&whole.curve, at), (&data.curve, start));
     }
 }

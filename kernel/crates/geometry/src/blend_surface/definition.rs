@@ -276,6 +276,18 @@ impl BlendDefinition {
         &self.start
     }
 
+    /// Per end of the range, t0 and t1, how the blend runs out there ([`BlendRunOuts::ends`]); none at an end where it
+    /// does not.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn run_out_ends(&self) -> [Option<RunOutEnd>; 2] {
+        match &self.start {
+            BlendStart::RunOuts(run_outs) => run_outs.ends,
+            BlendStart::Edge(_) | BlendStart::Section(..) => [None; 2],
+        }
+    }
+
     /// Whether u is periodic: the edge is closed and [t0, t1] one period of it.
     ///
     /// # Cost
@@ -449,7 +461,7 @@ mod tests {
     use pm_numerics::Vec3;
 
     use super::*;
-    use crate::blend::{Law, NormalSide, Sample};
+    use crate::blend::{BallCurve, BallSize, Law, NormalSide, Sample};
     use crate::blend_surface::{BlendRunOuts, BlendSurfaceError, RunOutEnd, RunOutStart};
     use crate::circle::Circle;
     use crate::eval::AnalyticSurface;
@@ -544,21 +556,21 @@ mod tests {
             Err(BlendSurfaceError::Unsupported)
         ));
         // A width is the circle or the conic of the ball of its place.
-        let width = |curve: crate::blend::BallCurve| BlendSection::Ball {
-            size: crate::blend::BallSize::Width(Law::Constant(2.0)),
+        let width = |curve: BallCurve| BlendSection::Ball {
+            size: BallSize::Width(Law::Constant(2.0)),
             curve,
         };
-        let circle_of_a_width = box_definition(width(crate::blend::BallCurve::Arc)).expect("a width");
+        let circle_of_a_width = box_definition(width(BallCurve::Arc)).expect("a width");
         assert_eq!(circle_of_a_width.profile(), SectionProfile::Circle);
-        let conic_of_a_width = box_definition(width(crate::blend::BallCurve::Conic {
+        let conic_of_a_width = box_definition(width(BallCurve::Conic {
             rho: Law::Constant(0.6),
         }))
         .expect("the conic of a width");
         assert_eq!(conic_of_a_width.profile(), SectionProfile::conic(0.6));
         // The curvature-continuous curve is no profile.
         let curvature = BlendSection::Ball {
-            size: crate::blend::BallSize::Radius(Law::Constant(2.0)),
-            curve: crate::blend::BallCurve::Curvature { shape: 0.5, g3: false },
+            size: BallSize::Radius(Law::Constant(2.0)),
+            curve: BallCurve::Curvature { shape: 0.5, g3: false },
         };
         assert!(matches!(box_definition(curvature), Err(BlendSurfaceError::Unsupported)));
     }
@@ -613,6 +625,44 @@ mod tests {
             }),
         )
         .expect("a circle")
+    }
+
+    #[test]
+    fn a_definition_names_the_ends_at_which_it_runs_out() {
+        assert_eq!(box_between_run_outs().run_out_ends(), [Some(RunOutEnd::Meets); 2]);
+        let whole = box_definition(BlendSection::circular(Law::Constant(2.0))).expect("a circle");
+        assert_eq!(whole.run_out_ends(), [None; 2]);
+    }
+
+    /// Where a contact curve meets the edge while the supports open, a conic of a radius has its triangle as anywhere.
+    /// In a touch of the supports the triangle is a point. A width runs out at neither end.
+    #[test]
+    fn a_conic_of_a_radius_runs_out_where_its_supports_open_and_in_no_touch() {
+        let d = box_definition(BlendSection::circular(Law::Constant(2.0))).expect("a circle");
+        let ends_at = |size: BallSize, end: RunOutEnd| {
+            let curve = BallCurve::Conic {
+                rho: Law::Constant(0.6),
+            };
+            let start = BlendStart::RunOuts(BlendRunOuts {
+                start: RunOutStart::Grown(5.0, [Vec2::ZERO; 2]),
+                ends: [None, Some(end)],
+            });
+            let supports = [d.left(), d.right()].map(BlendSupport::clone);
+            let [left, right] = supports;
+            let section = Arc::new(BlendSection::Ball { size, curve });
+            BlendDefinition::new(left, right, section, d.edge().clone(), (0.0, 10.0), start)
+        };
+        let radius = || BallSize::Radius(Law::Constant(2.0));
+        let meets = ends_at(radius(), RunOutEnd::Meets).expect("a conic up to where its contact curve meets the edge");
+        assert_eq!(meets.profile(), SectionProfile::conic(0.6));
+        let touch = RunOutEnd::Tangent([Vec2::ZERO; 2]);
+        for (size, end) in [
+            (radius(), touch),
+            (BallSize::Width(Law::Constant(2.0)), RunOutEnd::Meets),
+            (BallSize::Width(Law::Constant(2.0)), touch),
+        ] {
+            assert!(matches!(ends_at(size, end), Err(BlendSurfaceError::Unsupported)));
+        }
     }
 
     #[test]

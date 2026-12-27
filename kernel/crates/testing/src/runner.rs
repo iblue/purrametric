@@ -36,6 +36,7 @@ use std::cmp::{Ordering, Reverse};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fs;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -66,9 +67,12 @@ use crate::calls::IntersectionCall;
 use crate::certify::Certification;
 use crate::directions::turned_edges;
 use crate::intersection::IntersectionTest;
+use crate::library::panic_text;
 use crate::parallel::in_parallel;
 use crate::phases::Phases;
-use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
+use crate::test::{
+    Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations, unmatched_filters,
+};
 
 /// The largest distance of two shapes that should be the same: each may deviate from the ideal shape by up to the
 /// upper bound of the local tolerances, in opposite directions together twice that. What two runs of one part may
@@ -711,6 +715,46 @@ impl TestRunner {
     /// One regeneration of the part.
     pub fn regenerated(&self, test: &PartTest) -> Result<Part, String> {
         Ok(self.regenerate_measured(test, TraceLevel::Off)?.part)
+    }
+
+    /// The part of `test` for a sweep that looks at the Bodies of the parts that build ([`TestRunner::regenerated`]);
+    /// none if a feature of it fails.
+    ///
+    /// # Errors
+    /// A text for the developer if the part file cannot be read or is refused, or if the kernel meets a bug, which
+    /// ends the part and not the sweep.
+    ///
+    /// # Cost
+    /// One regeneration of the part.
+    pub fn built(&self, test: &PartTest) -> Result<Option<Part>, String> {
+        match catch_unwind(AssertUnwindSafe(|| self.regenerated(test))) {
+            Ok(part) => part.map(|part| part.first_uncomputed().is_none().then_some(part)),
+            Err(panic) => Err(format!("not built: {}", panic_text(&*panic))),
+        }
+    }
+
+    /// `judge` of every part test whose name `filters` match (all without filters), each with its name, in the order of
+    /// the names.
+    ///
+    /// # Errors
+    /// A text for the developer if the tests cannot be read or a filter matches no test.
+    ///
+    /// # Cost
+    /// One `judge` per test, [`TestRunner::jobs`] of them at a time.
+    pub fn over_part_tests<R: Send>(
+        &self,
+        filters: &[String],
+        judge: impl Fn(&PartTest) -> R + Sync,
+    ) -> Result<Vec<(String, R)>, String> {
+        let tests = PartTest::discover(self.parts()).map_err(|e| format!("the tests cannot be read: {e:?}"))?;
+        let unmatched = unmatched_filters(filters, tests.iter().map(|t| t.name.as_str()));
+        if !unmatched.is_empty() {
+            return Err(format!("no test matches {unmatched:?}"));
+        }
+        let matching: Vec<&PartTest> = tests.iter().filter(|t| t.matches(filters)).collect();
+        Ok(in_parallel(&matching, self.jobs(), |test| {
+            (test.name.clone(), judge(test))
+        }))
     }
 
     /// The proof of the data of the curves of intersections in the part of `test` (test case N2, see

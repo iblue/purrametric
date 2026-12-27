@@ -205,13 +205,13 @@ The round of 5.08 mm past [the feet of two bosses](../kernel/parts/fillet/round-
 
 ## Which contact ends on a wall
 
-For the default overflow policy a wall can cap a chain across smooth seams. A contact can meet the rim one or more Faces beyond the guide Vertex, inside the length of the guide. The Edge there plays the same role as a terminal Edge incident to that Vertex. Decide from the cap walk before splitting the band for a change of support.
+For the default overflow policy a wall can cap a chain across smooth seams. A contact can meet the rim one or more Faces beyond the guide Vertex, inside the length of the guide. On a wall of a single Face it can meet the rim behind a Vertex that divides the foot, as the pole of a Sphere on its foot does. The Edge there plays the same role as a terminal Edge incident to that Vertex. Decide from the cap walk before splitting the band for a change of support.
 
 | Condition | Contact |
 | --- | --- |
 | The policy requires keeping Edges, the specific Edge has been selected for rolling, or the ball is already rolling on an Edge | Keep the requested roll. |
 | The wall has a sharp joint, a contact needs an extension, or a contact returns to its support | Keep the general support walk. |
-| Both contacts land on rim Edges of a wall joined across smooth seams | A crossing directed out of the support at the matching cap point ends that contact. Other crossings keep their support changes. |
+| Both contacts land on rim Edges of a wall of one Face, or of several joined across smooth seams | A crossing directed out of the support at the matching cap point ends that contact. Other crossings keep their support changes. |
 
 The cap must still close across all its Faces. The test scans the joints and the changes at an open end and uses the existing cap points. It needs no new intersections.
 
@@ -220,6 +220,19 @@ The division of a smooth wall into Faces is no part of its shape, so the contact
 A wall that grows along the continuation of a smooth Edge keeps that Edge smooth, by measurement on the continuation. A later band of the same call goes over it as over any smooth Edge; taken for sharp, it became a cliff Edge between two Faces of one smooth wall.
 
 The [ankle on a SubD paw](../kernel/parts/bugs/round-r1-5-of-the-foot-of-a-leaning-cylinder-whose-end-face-leaves-a-subd-paw.test.toml) needs both. The end Face of the cylinder leaves the paw as a sickle 3.1 mm wide whose foot crosses six Faces of the paw. The contact of the convex round of its rim ends on the Face at the Vertex up to 1.25 mm and on the one behind it from 1.4 mm. The concave round of the foot then closes over the walls that the first round cut.
+
+### How far a wall is carried on
+
+A Face that supports another blend caps no end, and where one end of a sheet has no cap, none is built at the others. There each contact is ended on its own: the Edge of its support at the Vertex, carried on beyond it, crosses the contact Curve. A wall at the angle α to the blended Edge comes to the contact of a strip of the width w at the distance w / tan α along that Edge, after a way of w / sin α. Neither has to do with the length of the Edge or the reach of the sheet: at 25 degrees the way is 2.4 widths long, and on a short Edge the place lies beyond the middle, or beyond the other end where the wall there leans away.
+
+| The wall, carried on from the Vertex | The contact |
+|---|---|
+| Meets it before the middle of the Edge or beyond the Vertex, within the reach of the sheet | Ends there. |
+| Crosses it farther on, at a place that the search for a cap has found as well | Ends there. The wall is followed up to that place. |
+| Only touches it there, or comes back to it from the far side, which the search for a cap does not find | Goes on. |
+| Would cross it behind the place that ends it at the other end of the chain | Has no end there: both walls meet before the contact, and the band runs out between them. A flat end Face would stand in front of a wall, so the blend is refused. |
+
+The [unit tests](../kernel/crates/operations/src/blend_tests.rs) build the foot of the end Face of a rib between walls that lean in and away, up to the size at which they close the band. What the blend adds there is known in closed form.
 
 ## Direction across a smooth wall
 
@@ -364,7 +377,7 @@ An Edge can continue tangentially beyond the end of its chain because the select
 | As before, but the end Face cannot be built | Refuse with the reason the next Edge was refused for. |
 | No cap, and no Edge continues tangentially | Refuse, or use one of the other ends described here. |
 
-That the search finds no cap does not say that there is none. A flat end Face in front of Faces of the Body that do close the band would be wrong, so every such Face is asked once more before it stands, apart from the search. [End Faces of a blend](blend-end-faces.md) states when it may stand and how that is told.
+That the search finds no cap does not say that there is none. A flat end Face in front of Faces of the Body that do close the band would be wrong, so every such Face is asked once more before it stands, apart from the search. [End Faces of a blend](blend-end-faces.md) states when it may stand and how that is told. An end that would be refused with `NoCap` is asked the same: where Faces of the Body close its band, the refusal is `WallBeyondEnd` and names one of them.
 
 A contact that leaves its Face across the smooth Edge at the end does so on its own Curve, a rounding away from the Vertex. The crossing counts as at the end where the blended Edge covers no more from there to the Vertex than the tolerances of the Vertex and of the contact together. Taken before the end, it would leave a strip of that length on the next Face, on which no end can stand.
 

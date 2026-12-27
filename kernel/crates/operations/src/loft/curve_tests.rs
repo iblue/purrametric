@@ -641,17 +641,19 @@ fn a_failed_loft_leaves_its_sections_to_remove_also_after_the_split() {
     let end_to_end = SheetConnection {
         points: vec![on(&folded[0], 1, 1.0), on(&folded[1], 0, 2.0)],
     };
-    assert_eq!(
-        loft_curves(
-            &mut world,
-            &mut folded,
-            &[end_to_end],
-            &[],
-            name(Token::Body, 2),
-            namer()
-        ),
-        Err(LoftError::Folds(0))
+    let result = loft_curves(
+        &mut world,
+        &mut folded,
+        &[end_to_end],
+        &[],
+        name(Token::Body, 2),
+        namer(),
     );
+    let Err(LoftError::Folds { piece: 0, at }) = result else {
+        panic!("{result:?}")
+    };
+    // Found in a cell of a thousandth of the face beside the point where the rulings meet.
+    assert!(at.dist(Vec3::new(0.0, 0.0, 1.5)) < 0.01, "{at:?}");
     assert_eq!(
         folded[1].edges().count(),
         2,

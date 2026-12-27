@@ -120,12 +120,12 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         /// perpendicular to the tangent. None for the frame that does not turn about the path there.
         direction: Option<AxisChoice<R, N>>,
     },
-    /// The profiles of planar sketches lofted through their sections, one section per sketch.
+    /// Sections lofted through: planar faces, the regions of sketches, and for a surface chains of curves and edges.
     Loft {
-        /// The profile, grouped into sections: per sketch its regions, which form one profile, or for a surface its
-        /// curves, entities of the sketch that form one chain; for a surface also edges of bodies, a section per
-        /// chain they form at their vertices. The sections follow the order in which their sketches and chains are
-        /// first hit, the order of the choice.
+        /// The profile, grouped into sections: per planar face one, per sketch its regions, which form one profile, and
+        /// for a surface a section per chain the chosen curves of a sketch form at the points they share and per chain
+        /// the chosen edges of bodies form at their vertices. The sections follow the order in which their faces,
+        /// regions and chains are first hit, the order of the choice.
         profile: Vec<R>,
         /// A point of a sketch of a section at a corner of the outer loop of its profile, or a vertex at a corner of a
         /// section of edges, where the matching of the sections begins; none for the default, the start of the outer
@@ -413,8 +413,8 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         faces: Vec<R>,
         /// The degree of the nets along U and along V, 1 to the highest degree of the kernel.
         degree: [u32; 2],
-        /// The number of uniform spans along U and along V, from 1; one at a degree below 3.
-        spans: [u32; 2],
+        /// The number of uniform spans along U and along V, or the tolerance that finds it.
+        spans: FreeformSpans,
         /// The edge along which U runs; none for the side along which the face's surface changes most in its first
         /// parameter.
         direction: Option<R>,
@@ -455,6 +455,19 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         /// The tolerance of its own in mm, the gap control: boundaries within it of each other are joined; above 0 and
         /// at most the bound of a stored tolerance. None: within the tolerances of the surface bodies.
         tolerance: Option<f64>,
+    },
+    /// Faces taken off their bodies as surface bodies of their own, or copies of them: the inverse of a knit. No face
+    /// changes, and each keeps its name.
+    Unknit {
+        /// The faces to take off, of solids or surface bodies; what is left of a body is a surface body with its name.
+        /// May be empty if `bodies` is not.
+        faces: Vec<R>,
+        /// Bodies taken apart into a surface body per face. May be empty if `faces` is not.
+        bodies: Vec<R>,
+        /// Whether faces of `faces` that share an edge stay one surface body; otherwise each is one of its own.
+        together: bool,
+        /// Whether the bodies stay as they are and the surface bodies are copies.
+        keep: bool,
     },
     /// Surface bodies made solids of a thickness: the solid between the offset of a surface body in front of it and
     /// the one behind it, closed along its boundary. The solid takes the place of its surface body.
@@ -579,10 +592,10 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         propagate: bool,
     },
     /// Faces split along curves that lie on them: the Faces of a Surface Sketch along its curves, as the regions of the
-    /// sketch split them, with the new Edges named after the entities lying on them; or one Face along a line of its
-    /// Surface.
+    /// sketch split them; every planar Face in the plane of a sketch, along the curves that separate two sides of it; or
+    /// one Face along a line of its Surface. The new Edges along a sketch are named after the entities lying on them.
     SplitLine {
-        /// The Surface Sketch. None while a draft awaits it, and where the feature splits along `line`.
+        /// The sketch, on Faces or in a plane. None while a draft awaits it, and where the feature splits along `line`.
         sketch: Option<R>,
         /// The line of the Surface of a Face to split along, instead of a sketch; absent in files written before a Split
         /// Line could take one.
@@ -1047,7 +1060,7 @@ impl PointDefinition {
 }
 
 /// How a construction plane is made.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -1091,6 +1104,11 @@ pub enum PlaneDefinition<R = NameId, N = NameId> {
         curve: Option<R>,
         /// The point it passes through.
         point: PointChoice<R>,
+    },
+    /// The plane curves lie in together; of curves that are not quite flat the one they come nearest to, with a warning.
+    OfCurves {
+        /// Edges, entities of a sketch or construction curves, at least one.
+        curves: Vec<R>,
     },
     /// In the middle of objects.
     Middle {
@@ -2006,6 +2024,22 @@ pub enum BooleanOperation<R = NameId> {
     },
 }
 
+/// How many uniform spans the nets of a Freeform have.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(untagged, deny_unknown_fields)]
+#[ts(export)]
+pub enum FreeformSpans {
+    /// These numbers along U and along V, from 1; one at a degree below 3.
+    Fixed([u32; 2]),
+    /// Per net the fewest that keep it within a distance of its face, its rows of control points in order and its held
+    /// edges in place. Once a net was shaped by an entry, a layer or a stroke, it keeps the spans of the net the first of
+    /// them was made on.
+    Tolerance {
+        /// The largest distance of a net from its face, in millimetres.
+        tolerance: f64,
+    },
+}
+
 /// The condition a Freeform asks for edges.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2091,7 +2125,11 @@ pub enum FreeformStrokeSpec<R = NameId> {
     Even {
         /// The index of the face in the faces of the feature.
         face: u32,
-        /// The control points (i, j), i along U, of the net of the degree and the spans of the feature.
+        /// The degree along U and V of the net it was made on.
+        degree: [u32; 2],
+        /// The spans along U and V of that net.
+        spans: [u32; 2],
+        /// The control points (i, j) of that net, i along U.
         points: Vec<[u32; 2]>,
         /// Which part of the way they go.
         part: FreeformEvening,
@@ -2201,6 +2239,12 @@ pub struct FreeformFaceView {
     pub direction: NameId,
     /// The number of control points along U and along V.
     pub counts: [u32; 2],
+    /// The degree of the net along U and along V.
+    pub degree: [u32; 2],
+    /// The number of its spans along U and along V, as asked or as its tolerance found it.
+    pub spans: [u32; 2],
+    /// The largest distance of the base net from the face before the rebuild, in millimetres.
+    pub base_deviation: f64,
     /// The control points of the net after the entries, in world coordinates, row by row: (i, j) at i · counts[1] + j.
     pub nodes: Vec<[f64; 3]>,
     /// The control points of the base net, before the entries, in the same order.
@@ -2278,13 +2322,13 @@ pub struct FreeformEdgeChoiceView {
     pub default: Option<ContinuityLevel>,
     /// The condition asked, the default where the feature asks for none; none for free.
     pub used: Option<ContinuityLevel>,
-    /// The side of the net it lies along, as in [`FreeformEdgeView::side`]; none for a face without four sides, and where
-    /// the feature does not decide which of them is the first.
+    /// The side of the net it lies along, as in [`FreeformEdgeView::side`]; none for a face without four sides, and
+    /// where the feature does not decide which of them is the first.
     pub side: Option<u32>,
 }
 
-/// An edge of a face a Freeform rebuilt and its condition.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+/// An edge of a face a Freeform rebuilt, its condition and how it is met.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct FreeformEdgeView {
@@ -2301,8 +2345,21 @@ pub struct FreeformEdgeView {
     pub side: Option<u32>,
     /// How far the faces are from continuing each other there; none for a free edge and one held to the face before.
     pub joint: Option<FreeformJointView>,
-    /// The first level up to `used` the joint misses by the tolerance of the kernel; none where it holds.
-    pub missed: Option<ContinuityLevel>,
+    /// The levels of the condition that the edge misses by the kernel's rule although the net is accepted, the lowest
+    /// first; none where the edge meets them all. At a target farther than the kernel closes that is G0 alone.
+    pub missed: Vec<MissedLevelView>,
+}
+
+/// A level of continuity that an edge misses by a little.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MissedLevelView {
+    /// The level.
+    pub level: ContinuityLevel,
+    /// Its largest value along the edge: the gap in mm (G0), the angle between the normals in rad (G1), the relative difference of the
+    /// curvatures (G2) or of their rates (G3), as [`crate::RequestBody::Continuity`] gives them.
+    pub value: f64,
 }
 
 /// What an entry of a Freeform moved.
@@ -2744,6 +2801,26 @@ pub enum ThreadStandard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_spans_of_a_freeform_are_two_numbers_or_a_tolerance() {
+        let read = |text: &str| serde_json::from_str::<FreeformSpans>(text).ok();
+        let within = FreeformSpans::Tolerance { tolerance: 0.01 };
+        for (text, spans) in [
+            ("[2,3]", FreeformSpans::Fixed([2, 3])),
+            (r#"{"tolerance":0.01}"#, within),
+        ] {
+            assert_eq!(read(text), Some(spans));
+            assert_eq!(
+                serde_json::to_string(&spans).ok().as_deref(),
+                Some(text),
+                "written as it was read"
+            );
+        }
+        for text in ["[2]", "2", "{}", r#"{"tolerance":0.01,"spans":[1,1]}"#] {
+            assert_eq!(read(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn the_scope_of_an_operation_is_its_bodies_and_empty_for_a_new_body() {

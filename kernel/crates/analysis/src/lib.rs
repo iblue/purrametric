@@ -35,8 +35,8 @@ pub use check::DeepCheckError;
 pub use continuity::{
     CONTINUITY_BESIDE_SHARE, CONTINUITY_CORNER_FACTOR, CONTINUITY_CURVATURE_FLOOR, CONTINUITY_NEAR_SMOOTH_ANGLE,
     CONTINUITY_NEAR_SMOOTH_PROBES, CONTINUITY_RATE_FLOOR, CONTINUITY_REFINEMENT, CONTINUITY_WARN_FACTOR,
-    ContinuitySample, ContinuityStatus, ContinuityTolerances, EdgeContinuity, EdgeKind, JointMismatch, OpenJoint,
-    Worst,
+    ContinuitySample, ContinuityStatus, ContinuityTolerances, EdgeContinuity, EdgeKind, JointMismatch, MissedOrder,
+    OpenJoint, Worst,
 };
 pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
 pub use inquiry::{PairMeasure, Shape};
@@ -300,8 +300,8 @@ pub trait AnalysisEdgeRef {
     /// Two normals per probe.
     fn joins_near_smoothly(self) -> bool;
 
-    /// The lowest order from G1 up to `required` at which the two faces of the edge miss the kernel's tolerance of
-    /// continuity, with its largest mismatch over the samples; none where every order up to `required` holds. The
+    /// The orders from G1 up to `required` at which the two faces of the edge miss the kernel's tolerance of
+    /// continuity, each with its largest mismatch over the samples; none where every order up to `required` holds. The
     /// rule is one for all orders: the mismatch of order k times lever^k / k!, the gap it makes over the lever, within
     /// the tolerance of the edge ([`pm_numerics::agrees_to_order_within`]); the lever is the diagonal of the box of
     /// the two faces, as for [`pm_face_algorithms::FaceAlgorithmsEdgeRef::joins_smoothly_along`]. The mismatch of G1
@@ -316,17 +316,15 @@ pub trait AnalysisEdgeRef {
     /// - `segments`: the samples lie at `segments` + 1 places at equal steps of the parameter, the ends among them.
     ///
     /// # Returns
-    /// The order missed first and its largest mismatch; none also for an edge without two lanes, which is not judged.
+    /// The orders missed, the lowest first; none also for an edge without two lanes, which is not judged.
     ///
     /// # Preconditions
     /// `segments` ≥ 1.
     ///
-    /// # Errors
-    /// [`SolveError`] where the length of a piece of the edge does not converge.
-    ///
     /// # Cost
-    /// The boxes of the two faces, and per sample the derivatives of both surfaces up to the third order.
-    fn missed_continuity(self, required: Continuity, segments: usize) -> Result<Option<(Continuity, f64)>, SolveError>;
+    /// The boxes of the two faces, and per sample both normals; for G2 and G3 the derivatives of both surfaces up to
+    /// the third order besides.
+    fn missed_continuity(self, required: Continuity, segments: usize) -> Vec<MissedOrder>;
 
     /// How far the two faces of the edge are from continuing each other: per level the largest mismatch over the
     /// samples of [`AnalysisEdgeRef::missed_continuity`], which judges them. None for an edge without two lanes.
@@ -334,12 +332,9 @@ pub trait AnalysisEdgeRef {
     /// # Preconditions
     /// `segments` ≥ 1.
     ///
-    /// # Errors
-    /// [`SolveError`] where the length of a piece of the edge does not converge.
-    ///
     /// # Cost
-    /// As for [`AnalysisEdgeRef::missed_continuity`].
-    fn joint_mismatch(self, segments: usize) -> Result<Option<JointMismatch>, SolveError>;
+    /// As for [`AnalysisEdgeRef::missed_continuity`] up to G3.
+    fn joint_mismatch(self, segments: usize) -> Option<JointMismatch>;
 
     /// The curvature comb of the curve of the edge over its range ([`pm_geometry::Curve::comb`]): about `density`
     /// teeth, one run per span.
@@ -1043,11 +1038,11 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
         check::below_minimum_size(self)
     }
 
-    fn missed_continuity(self, required: Continuity, segments: usize) -> Result<Option<(Continuity, f64)>, SolveError> {
+    fn missed_continuity(self, required: Continuity, segments: usize) -> Vec<MissedOrder> {
         continuity::missed_continuity(self, required, segments)
     }
 
-    fn joint_mismatch(self, segments: usize) -> Result<Option<JointMismatch>, SolveError> {
+    fn joint_mismatch(self, segments: usize) -> Option<JointMismatch> {
         continuity::joint_mismatch(self, segments)
     }
 

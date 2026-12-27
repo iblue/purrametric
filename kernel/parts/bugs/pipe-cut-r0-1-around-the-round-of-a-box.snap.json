@@ -1,0 +1,129 @@
+{
+  "test": "bugs/pipe-cut-r0-1-around-the-round-of-a-box",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body() ‹PipeCut 1: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 9,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 13256.890105301827,
+      "centroid": [
+        0.0,
+        0.0,
+        10.25
+      ],
+      "min": [
+        -32.25,
+        -32.5,
+        -2.220446049250313e-16
+      ],
+      "max": [
+        32.25,
+        32.5,
+        20.5
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))"
+      ]
+    },
+    {
+      "name": "Extrude 1 · Body() ‹PipeCut 1: Piece, Around(Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 186.3081062997302,
+      "centroid": [
+        -31.29873437251497,
+        3.552713678800501e-15,
+        0.9512656275027234
+      ],
+      "min": [
+        -32.24750000000629,
+        -32.39736860779223,
+        0.0024999999953952967
+      ],
+      "max": [
+        -30.349968745023656,
+        32.39736860779224,
+        1.9000312550100515
+      ],
+      "faceNames": [
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 60
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 420,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "Classifications": 96,
+        "CurveEvaluations": 3312,
+        "CurveSurfaceIntersections": 104,
+        "IsolationParts": 3887,
+        "LeafCopies": 32,
+        "Projections": 712,
+        "RootSteps": 572,
+        "SurfaceEvaluations": 1750,
+        "SurfaceIntersections": 12
+      }
+    },
+    {
+      "feature": "PipeCut 1",
+      "counters": {
+        "BandParts": 1046,
+        "CandidatePairs": 288,
+        "Classifications": 205,
+        "CurveEvaluations": 198881,
+        "CurveSurfaceIntersections": 309,
+        "FaceIntersections": 50,
+        "Fits": 54,
+        "IsolationParts": 14385,
+        "LeafCopies": 37,
+        "MarchingSteps": 761,
+        "MatrixRounds": 7340,
+        "NewtonSolves": 5444,
+        "NewtonSteps": 7134,
+        "Projections": 9491,
+        "QuadratureIntervals": 12,
+        "RootSteps": 5635,
+        "SubdivisionPairs": 2704,
+        "SurfaceEvaluations": 126155,
+        "SurfaceIntersections": 50
+      }
+    }
+  ]
+}

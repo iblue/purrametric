@@ -4,20 +4,21 @@
 
 use std::sync::Arc;
 
-use pm_geometry::Frame;
+use pm_geometry::{CubicEnds, Frame};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
-use pm_sketch::{CircleEntity, EntityGeometry, LineEntity, Sketch, SketchEdit, SketchRef};
+use pm_sketch::{CircleEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity, Sketch, SketchEdit, SketchRef};
 
 use crate::prelude::*;
 use crate::tests::{
-    Collect, block, circle, extrude, extrude_with, face_reference, failure, locations_at, rectangle, sketch_feature,
-    sketch_on, slanted_prism,
+    Collect, block, circle, extrude, extrude_with, face_reference, failure, locations_at, rectangle, region_reference,
+    sketch_feature, sketch_on, slanted_prism,
 };
+use crate::tool_tests::spatial_sketch;
 use crate::{
-    AngleFrom, BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, Located, Need,
-    ParameterError, ParameterGeometry, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    ReferenceError, SketchFeature,
+    AngleFrom, BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, FeatureWarning,
+    Located, Need, ParameterError, ParameterGeometry, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle,
+    PointChoice, ReferenceError, SketchFeature,
 };
 
 /// Inserts a plane offset by `distance` from `base` along its normal at the marker and regenerates from it; returns
@@ -808,6 +809,119 @@ fn the_angle_of_a_plane_lies_in_the_plane_on_a_circle_about_its_line() {
     }
 }
 
+/// A spline through `points` in a 3D sketch of `part`.
+fn spline_through(part: &mut Part, points: &[Vec3]) -> Reference {
+    let mut edits: Vec<SketchEdit> = points
+        .iter()
+        .map(|&position| SketchEdit::AddPoint { position })
+        .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: (0..points.len())
+                .map(|edit| SketchRef::Created { edit, index: 0 })
+                .collect(),
+            ends: CubicEnds::Open([None, None]),
+            nodes: None,
+        }),
+        construction: false,
+    });
+    let names = spatial_sketch(part, &edits);
+    let name = names.last().expect("the spline")[0].clone();
+    Reference::new(part.current(), name).expect("the spline exists")
+}
+
+#[test]
+fn a_plane_of_curves_holds_them_and_takes_the_side_of_their_sketch() {
+    let (mut part, _, [line, high, ring]) = sketch_of_objects();
+    let of = |curves: &[&Reference]| PlaneDefinition::OfCurves {
+        curves: curves.iter().map(|&curve| curve.clone()).collect(),
+    };
+    for curves in [vec![&ring], vec![&line, &high], vec![&line, &ring]] {
+        let at = {
+            let name = part.new_feature_name(Token::Plane);
+            part.insert(Feature::Plane(PlaneFeature::new(name, of(&curves), false)))
+        };
+        part.regenerate(at).expect("a plane");
+        assert_plane(&plane_frame(&part, at), Vec3::Z, Vec3::ZERO);
+        assert_eq!(part.warnings(at), &[], "the curves are flat");
+    }
+    // One line lies in every plane through it, and no curve gives none.
+    for curves in [vec![&line], vec![]] {
+        let failure = made(&mut part, of(&curves)).expect_err("no plane");
+        assert!(
+            matches!(failure, FeatureError::Parameter(ParameterError::PlaneUndetermined)),
+            "{failure:?}"
+        );
+    }
+}
+
+#[test]
+fn a_plane_of_the_edge_of_a_planar_face_faces_out_of_the_material() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let at = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(5.0, 0.0, 2.0));
+    let region = region_reference(&part, at, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    let at = part.insert(extrude(name, vec![region], 9.0));
+    part.regenerate(at).expect("a cylinder");
+    let world = part.current().world();
+    let rims: Vec<Name> = world
+        .edges()
+        .iter()
+        .filter_map(|(_, edge)| edge.name().cloned())
+        .collect();
+    assert_eq!(rims.len(), 2, "the two rims of a cylinder");
+    let mut normals: Vec<f64> = rims
+        .into_iter()
+        .map(|rim| {
+            let curves = vec![Reference::new(part.current(), rim).expect("the rim exists")];
+            let frame = made(&mut part, PlaneDefinition::OfCurves { curves }).expect("a plane");
+            assert!(frame.z().cross(Vec3::Z).length() < 1e-12, "{frame:?}");
+            assert!(
+                (frame.origin().z - if frame.z().z > 0.0 { 9.0 } else { 0.0 }).abs() < 1e-12,
+                "{frame:?}"
+            );
+            frame.z().z
+        })
+        .collect();
+    normals.sort_by(f64::total_cmp);
+    assert!(
+        (normals[0] + 1.0).abs() < 1e-12 && (normals[1] - 1.0).abs() < 1e-12,
+        "{normals:?}"
+    );
+}
+
+#[test]
+fn curves_that_are_not_quite_flat_give_the_nearest_plane_with_a_warning_and_twisted_ones_none() {
+    // An arch 40 long and 5 high whose middle points lie `h` to either side of z = 0.
+    let arch = |h: f64| {
+        [
+            Vec3::ZERO,
+            Vec3::new(10.0, 4.0, h),
+            Vec3::new(20.0, 5.0, 0.0),
+            Vec3::new(30.0, 4.0, -h),
+            Vec3::new(40.0, 0.0, 0.0),
+        ]
+    };
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let nearly = spline_through(&mut part, &arch(0.02));
+    let name = part.new_feature_name(Token::Plane);
+    let definition = PlaneDefinition::OfCurves { curves: vec![nearly] };
+    let at = part.insert(Feature::Plane(PlaneFeature::new(name, definition, false)));
+    part.regenerate(at).expect("the nearest plane");
+    let frame = plane_frame(&part, at);
+    assert!((frame.z() - Vec3::Z).length() < 0.02, "it faces as Top does: {frame:?}");
+    let [FeatureWarning::PlaneNearCurves { deviation }] = part.warnings(at) else {
+        panic!("one warning, got {:?}", part.warnings(at));
+    };
+    assert!(*deviation > 0.002 && *deviation <= 0.025, "{deviation}");
+    let twisted = spline_through(&mut part, &arch(4.0));
+    let failure = made(&mut part, PlaneDefinition::OfCurves { curves: vec![twisted] }).expect_err("twisted");
+    assert!(
+        matches!(failure, FeatureError::Parameter(ParameterError::CurvesInNoPlane { deviation }) if deviation > 0.1),
+        "{failure:?}"
+    );
+}
+
 #[test]
 fn every_reference_of_a_definition_can_be_refreshed_and_keeps_its_place() {
     let (_, points, [line, second, _]) = sketch_of_objects();
@@ -841,6 +955,12 @@ fn every_reference_of_a_definition_can_be_refreshed_and_keeps_its_place() {
                 point: PointChoice::Origin,
             },
             1,
+        ),
+        (
+            PlaneDefinition::OfCurves {
+                curves: vec![line.clone(), second.clone()],
+            },
+            2,
         ),
         (
             PlaneDefinition::Middle {

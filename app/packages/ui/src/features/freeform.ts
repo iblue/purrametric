@@ -8,7 +8,6 @@
 import type {
   ContinuityLevel,
   FeatureParameter,
-  FeatureView,
   FreeformEdgeChoiceView,
   FreeformEdgeSpec,
   FreeformEdgeView,
@@ -17,8 +16,10 @@ import type {
   FreeformFaceView,
   FreeformFrame,
   FreeformLayerSpec,
+  FreeformSpans,
   FreeformStrokeSpec,
   FreeformView,
+  MissedLevelView,
   NameId,
   Revived,
 } from '@purrametric/protocol';
@@ -54,14 +55,23 @@ export type FreeformReport = Revived<FreeformView>;
 /** The net of a face as the kernel reports it. */
 export type FaceNet = Revived<FreeformFaceView>;
 
+/** The space of a net: its degree and its number of spans along U and V. */
+export type NetSpace = Pick<FaceNet, 'degree' | 'spans'>;
+
 /** A control point of a net by its row along U and its column along V. */
 export type NetPoint = readonly [number, number];
 
 /** The degree of the nets of a new Freeform along U and V: 5, as the kernel's default and the earlier application's. */
 export const FREEFORM_DEFAULT_DEGREE = 5;
 
-/** The spans of the nets of a new Freeform along U and V: one, a single Bézier patch. */
-export const FREEFORM_DEFAULT_SPANS = 1;
+/**
+ * The tolerance of the nets of a new Freeform, in millimetres: 0.01, that of the earlier application. The kernel finds
+ * the fewest spans that keep it, so that a new net lies on its face with its control points in order.
+ */
+export const FREEFORM_DEFAULT_TOLERANCE = 0.01;
+
+/** The spans along U and V where the page has none to go by: one, a single Bézier patch. */
+export const ONE_SPAN: readonly [number, number] = [1, 1];
 
 /** The lowest degree of a net: 1, bilinear. */
 export const FREEFORM_MIN_DEGREE = 1;
@@ -90,6 +100,9 @@ const ALIGNED_CONTINUITY: ContinuityLevel = 'G1';
 /** By which the spans of a net grow when rows are added: twice, so that the finer net holds every shape the coarser has. */
 const ROWS_FACTOR = 2;
 
+/** The ways the spans of the nets are given: by their numbers, or by how far a net may lie from its face. */
+export type SpansMethod = 'fixed' | 'tolerance';
+
 /** The condition of an edge as the page offers it: free, or a level of continuity. */
 export type Condition = 'free' | ContinuityLevel;
 
@@ -107,8 +120,8 @@ export const COMPONENT_AXES: readonly { readonly c: Component; readonly axis: 'x
 ];
 
 /**
- * The parameters of a new Freeform of `faces`: nets of `FREEFORM_DEFAULT_DEGREE` with `FREEFORM_DEFAULT_SPANS`, the
- * kernel's direction, every edge at its default, nothing moved.
+ * The parameters of a new Freeform of `faces`: nets of `FREEFORM_DEFAULT_DEGREE` within `FREEFORM_DEFAULT_TOLERANCE`,
+ * the kernel's direction, every edge at its default, nothing moved.
  *
  * # Preconditions
  * None.
@@ -118,7 +131,7 @@ export function newFreeform(faces: readonly NameId[]): FreeformSpec {
     type: 'freeform',
     faces: [...faces],
     degree: [FREEFORM_DEFAULT_DEGREE, FREEFORM_DEFAULT_DEGREE],
-    spans: [FREEFORM_DEFAULT_SPANS, FREEFORM_DEFAULT_SPANS],
+    spans: { tolerance: FREEFORM_DEFAULT_TOLERANCE },
     direction: null,
     edges: [],
     edits: [],
@@ -153,8 +166,8 @@ export function freeformReportOf(state: Pick<AppState, 'mode'>): FreeformReport 
 const NO_EDGES: readonly EdgeChoice[] = [];
 
 /**
- * The edges of the faces of the open Freeform with their conditions, each once, in the order the page numbers them: as the
- * kernel gave them with its last answer, also where it could not build the nets. None before the first answer and
+ * The edges of the faces of the open Freeform with their conditions, each once, in the order the page numbers them: as
+ * the kernel gave them with its last answer, also where it could not build the nets. None before the first answer and
  * without a preview.
  *
  * # Preconditions
@@ -166,14 +179,59 @@ export function freeformEdgesOf(state: Pick<AppState, 'mode'>): readonly EdgeCho
 }
 
 /**
- * The numbers of a Freeform: its softness, per condition of an edge the tension and the fullness, and per entry the
- * three components of its offset, then its falloff.
+ * Whether spans are given as numbers along U and V.
+ *
+ * # Preconditions
+ * None.
+ */
+export function areFixed(spans: Revived<FreeformSpans>): spans is readonly [number, number] {
+  return Array.isArray(spans);
+}
+
+/**
+ * The way the spans of the nets of `spec` are given.
+ *
+ * # Preconditions
+ * None.
+ */
+export function spansMethod(spec: FreeformSpec): SpansMethod {
+  return areFixed(spec.spans) ? 'fixed' : 'tolerance';
+}
+
+/**
+ * The parameters with the spans given by `method`: as they are if they are given so already; as numbers, the most along
+ * U and along V of the nets `nets` the kernel found for the tolerance (so that the net of a single face stays as it is),
+ * or `ONE_SPAN` without a report; within a tolerance, `FREEFORM_DEFAULT_TOLERANCE`.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withSpansMethod(spec: FreeformSpec, method: SpansMethod, nets: readonly NetSpace[]): FreeformSpec {
+  if (spansMethod(spec) === method) {
+    return spec;
+  }
+  return { ...spec, spans: method === 'fixed' ? mostSpans(nets) : { tolerance: FREEFORM_DEFAULT_TOLERANCE } };
+}
+
+/** The most spans of `nets` along U and along V; `ONE_SPAN` without a net. */
+function mostSpans(nets: readonly NetSpace[]): [number, number] {
+  return [
+    Math.max(ONE_SPAN[0], ...nets.map(({ spans }) => spans[0])),
+    Math.max(ONE_SPAN[1], ...nets.map(({ spans }) => spans[1])),
+  ];
+}
+
+/**
+ * The numbers of a Freeform: the tolerance of its nets where they have one, its softness, per condition of an edge the
+ * tension and the fullness, and per entry the three components of its offset, then its falloff.
  *
  * # Preconditions
  * None.
  */
 export function freeformNumbers(spec: FreeformSpec): readonly Revived<FeatureParameter>[] {
+  const tolerance: readonly Revived<FeatureParameter>[] = areFixed(spec.spans) ? [] : [{ type: 'tolerance' }];
   return [
+    ...tolerance,
     { type: 'softness' },
     ...spec.edges.flatMap((_, condition): Revived<FeatureParameter>[] => [
       { type: 'tension', condition },
@@ -260,21 +318,21 @@ export interface MoveSettings {
 }
 
 /**
- * A move of the control points `points` of the current net of the face at `face`, by no offset.
+ * A move of the control points `points` of the net `net` the kernel reported for the face at `face`, by no offset.
  *
  * # Preconditions
- * `face` is the index of a face of `spec`.
+ * `face` is the index of the face of `net` in the parameters.
  */
 export function newEntry(
-  spec: FreeformSpec,
+  net: NetSpace,
   face: number,
   points: readonly NetPoint[],
   { frame, falloff }: MoveSettings,
 ): Entry {
   return {
     face,
-    degree: [spec.degree[0], spec.degree[1]],
-    spans: [spec.spans[0], spec.spans[1]],
+    degree: [net.degree[0], net.degree[1]],
+    spans: [net.spans[0], net.spans[1]],
     points: points.map(([i, j]) => [i, j]),
     frame: { type: frame },
     offset: [0, 0, 0],
@@ -295,14 +353,28 @@ export function withStroke(spec: FreeformSpec, stroke: Stroke): FreeformSpec {
 }
 
 /**
- * The stroke that brings the control points `points` of the net of the face at `face` by `share` of the way to where the
- * net runs evenly between the others.
+ * The stroke that brings the control points `points` of the net `net` the kernel reported for the face at `face` by
+ * `share` of the way to where the net runs evenly between the others.
  *
  * # Preconditions
- * `share` lies between 0 and 1.
+ * `face` is the index of the face of `net` in the parameters; `share` lies between 0 and 1.
  */
-export function evening(face: number, points: readonly NetPoint[], part: FreeformEvening, share: number): Stroke {
-  return { type: 'even', face, points: points.map(([i, j]) => [i, j]), part, share };
+export function evening(
+  net: NetSpace,
+  face: number,
+  points: readonly NetPoint[],
+  part: FreeformEvening,
+  share: number,
+): Stroke {
+  return {
+    type: 'even',
+    face,
+    degree: [net.degree[0], net.degree[1]],
+    spans: [net.spans[0], net.spans[1]],
+    points: points.map(([i, j]) => [i, j]),
+    part,
+    share,
+  };
 }
 
 /**
@@ -340,20 +412,22 @@ export function settled(spec: FreeformSpec, report: FreeformReport): FreeformSpe
 }
 
 /**
- * The parameters with twice the spans in both directions, which gives more rows to shape by without changing the shape;
- * none where the degree allows one span only or there are too many.
+ * The parameters with twice the spans in both directions, which gives more rows to shape by without changing the shape:
+ * twice the numbers given, or twice the most of the nets `nets` the kernel found for a tolerance. None where the degree
+ * allows one span only or there are too many, and for a tolerance without a net.
  *
  * # Preconditions
  * None.
  */
-export function withMoreRows(spec: FreeformSpec): FreeformSpec | null {
-  const spans = spec.spans.map((count, axis) =>
-    (spec.degree[axis] ?? 0) <= FREEFORM_ONE_SPAN_DEGREE ? count : Math.min(count * ROWS_FACTOR, FREEFORM_MAX_SPANS),
-  );
-  const [u, v] = spans;
-  return u === undefined || v === undefined || (u === spec.spans[0] && v === spec.spans[1])
-    ? null
-    : { ...spec, spans: [u, v] };
+export function withMoreRows(spec: FreeformSpec, nets: readonly NetSpace[]): FreeformSpec | null {
+  if (!areFixed(spec.spans) && nets.length === 0) {
+    return null;
+  }
+  const now = areFixed(spec.spans) ? spec.spans : mostSpans(nets);
+  const finer = (axis: 0 | 1) =>
+    spec.degree[axis] <= FREEFORM_ONE_SPAN_DEGREE ? now[axis] : Math.min(now[axis] * ROWS_FACTOR, FREEFORM_MAX_SPANS);
+  const [u, v] = [finer(0), finer(1)];
+  return u === now[0] && v === now[1] ? null : { ...spec, spans: [u, v] };
 }
 
 /** The condition on the wire of a condition of the page. */
@@ -493,29 +567,19 @@ export function nextCondition(edge: Pick<EdgeView, 'default'>, condition: Condit
 }
 
 /**
- * How far an edge misses its condition: the lowest level it misses with the mismatch there, a gap in mm, an angle in
- * radians, a difference of curvatures in 1/mm or of their rates in 1/mm². None where it holds or is not measured, and
- * for a mismatch that has no number (at a pole).
+ * The lowest level of its condition an edge misses, with how far; none where it holds.
  *
  * # Preconditions
  * None.
  */
-export function missOf({
-  joint,
-  missed,
-}: Pick<EdgeView, 'joint' | 'missed'>): readonly [ContinuityLevel, number] | null {
-  if (joint === null || missed === null) {
-    return null;
-  }
-  const { gap, angle, curvature, rate } = joint;
-  const value = { G0: gap, G1: angle, G2: curvature, G3: rate }[missed];
-  return value === null ? null : [missed, value];
+export function missOf({ missed }: Pick<EdgeView, 'missed'>): Revived<MissedLevelView> | null {
+  return missed[0] ?? null;
 }
 
 /**
- * The next edge along which the first direction of the net with the edges `edges` could run: one on the side after the one
- * it runs along now, that of `direction` or without one the side 0, so that the net turns by a quarter. None for a net
- * without edges on that side.
+ * The next edge along which the first direction of the net with the edges `edges` could run: one on the side after the
+ * one it runs along now, that of `direction` or without one the side 0, so that the net turns by a quarter. None for a
+ * net without edges on that side.
  *
  * # Preconditions
  * None.
@@ -527,33 +591,4 @@ export function turnedDirection(
   const now = edges.find((edge) => edge.edge === direction)?.side ?? 0;
   // The first direction runs along the sides 0 and 2, across the sides 1 and 3.
   return edges.find((edge) => edge.side !== null && edge.side % 2 !== now % 2)?.edge ?? null;
-}
-
-/** The last step at which the parameters of a feature name every one of `faces` in a Freeform that is not suppressed. */
-export interface ShapedBefore {
-  readonly name: NameId;
-  readonly spec: FreeformSpec;
-}
-
-/**
- * The Freeform that shapes `faces` already: the last one of `features`, those before the rollback bar in their order,
- * that names them all and is not suppressed. None if there is none, or for no face.
- *
- * # Preconditions
- * None.
- */
-export function shapedBefore(
-  features: readonly Pick<Revived<FeatureView>, 'name' | 'spec' | 'suppressed'>[],
-  faces: readonly NameId[],
-): ShapedBefore | null {
-  if (faces.length === 0) {
-    return null;
-  }
-  for (const feature of features.toReversed()) {
-    const { spec, name } = feature;
-    if (spec.type === 'freeform' && !feature.suppressed && faces.every((face) => spec.faces.includes(face))) {
-      return { name, spec };
-    }
-  }
-  return null;
 }

@@ -20,7 +20,7 @@ use pm_assembly::{AssemblyError, BuildFailure, Malformed, MateError, MateParamet
 use pm_errors::{BugKind, BugPayload};
 use pm_exchange::{ImportCell, StepError, StepWriteError, StlWriteError};
 use pm_expression::{ExpressionError, Operation, Quantity, VariableError};
-use pm_face_algorithms::LineCrossingError;
+use pm_face_algorithms::{LineCrossingError, NoSides};
 use pm_features::{
     BugReport, CheckError, CheckFailure, CurveFailure, DriverRefusal, FeatureError,
     FeatureParameter as KernelParameter, FeatureWarning, HoleMeasure, ImportFailure, LookError, OperationError,
@@ -29,13 +29,14 @@ use pm_features::{
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_fwpart::{Cause, Stop, TranslationError};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
+use pm_geometry::Continuity;
 use pm_naming::{Name, NameError};
-use pm_numerics::Vec3;
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
 use pm_operations::{
-    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, GroupError, ImportError,
-    KnitError, LoftError, MeowError, NetFailure, NoChartReason, OffsetFacesError, ParameterCutError, PatchError,
-    PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd, SweepError, TargetReason, ThickenError,
-    Undecided,
+    BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_JOINT_LIMITS,
+    FREEFORM_MAX_SPANS, FreeformError, GroupError, ImportError, KnitError, LoftError, MeowError, NetFailure,
+    NoChartReason, OffsetFacesError, OpenEnd, ParameterCutError, PatchError, PipeCutError, PlanarError, ProfileError,
+    RebuildError, SkinError, SweepEnd, SweepError, TargetReason, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -46,6 +47,20 @@ use pm_topology::ImageError;
 use crate::form::wire_parameter;
 use crate::interference::InterferenceRefusal;
 use crate::names::NameTable;
+
+/// Percent per share: a unit conversion.
+const PERCENT: f64 = 100.0;
+
+/// The name of a level of continuity in a code, and the value `measured` of it ([`pm_analysis::MissedOrder::value`]) as
+/// the user reads it: a gap in mm, an angle in degrees, a relative difference of curvatures or of their rates in percent.
+fn level_number(level: Continuity, measured: f64) -> (&'static str, f64) {
+    match level {
+        Continuity::G0 => ("G0", measured),
+        Continuity::G1 => ("G1", measured.to_degrees()),
+        Continuity::G2 => ("G2", measured * PERCENT),
+        Continuity::G3 => ("G3", measured * PERCENT),
+    }
+}
 
 /// The code and the data of an error while it is described.
 #[derive(Debug, Default)]
@@ -365,6 +380,18 @@ impl Coded for SubdFailure {
             SubdFailure::NoFaceBeside { target } => {
                 data.segment("NoFaceBeside").objects([target]);
             }
+            SubdFailure::FaceWithoutSides { face, reason } => {
+                let (variant, number) = match *reason {
+                    NoSides::Corners(count) => ("FaceCorners", Some(count)),
+                    NoSides::RimCorners(count) => ("FaceRimCorners", Some(count)),
+                    NoSides::Loops(count) => ("FaceLoops", Some(count)),
+                    NoSides::Rings => ("FaceRings", None),
+                };
+                data.segment(variant).objects([face]);
+                if let Some(count) = number {
+                    data.number(count as f64);
+                }
+            }
             SubdFailure::MatchChainGone { index, vertices } => {
                 data.segment("MatchChainGone").objects(vertices).index(*index);
             }
@@ -513,6 +540,9 @@ impl Coded for ParameterError {
             ParameterError::PlaneUndetermined => {
                 data.segment("PlaneUndetermined");
             }
+            ParameterError::CurvesInNoPlane { deviation } => {
+                data.segment("CurvesInNoPlane").number(*deviation);
+            }
             ParameterError::NoAxis { object } => {
                 data.segment("NoAxis").objects([object]);
             }
@@ -552,6 +582,11 @@ impl Coded for ParameterError {
             }
             ParameterError::SpansOutOfRange { value } => {
                 data.segment("SpansOutOfRange").index(*value);
+            }
+            ParameterError::NetToleranceTooFine { value } => {
+                data.segment("NetToleranceTooFine")
+                    .number(*value)
+                    .number(LINEAR_RESOLUTION);
             }
             ParameterError::SpansBelowCubic { degree, spans } => {
                 data.segment("SpansBelowCubic").index(*degree).index(*spans);
@@ -723,6 +758,9 @@ impl Coded for ParameterError {
             }
             ParameterError::PiecesCrowded(faces) => {
                 data.segment("PiecesCrowded").objects(faces);
+            }
+            ParameterError::NothingToUnknit(objects) => {
+                data.segment("NothingToUnknit").objects(objects);
             }
             ParameterError::NoContact(regions) => {
                 data.segment("NoContact").objects(regions);
@@ -1034,14 +1072,25 @@ impl Coded for OperationFailure {
                 }
             }
             OperationError::Planar(error) => {
-                data.segment("Planar").segment(match error {
-                    PlanarError::NotClosed(_) => "NotClosed",
-                    PlanarError::NotAChain(_) => "NotAChain",
-                    PlanarError::Crosses(..) => "Crosses",
-                    PlanarError::NoArea(_) => "NoArea",
-                    PlanarError::NotPlanar(Some(_)) => "NotPlanar",
-                    PlanarError::NotPlanar(None) => "NoPlane",
-                });
+                data.segment("Planar");
+                match error {
+                    PlanarError::NotClosed(open) => open.describe(data),
+                    PlanarError::NotAChain(_) => {
+                        data.segment("NotAChain");
+                    }
+                    PlanarError::Crosses(..) => {
+                        data.segment("Crosses");
+                    }
+                    PlanarError::NoArea(_) => {
+                        data.segment("NoArea");
+                    }
+                    PlanarError::NotPlanar(Some(_)) => {
+                        data.segment("NotPlanar");
+                    }
+                    PlanarError::NotPlanar(None) => {
+                        data.segment("NoPlane");
+                    }
+                }
             }
             OperationError::PipeCut(error) => {
                 data.segment("PipeCut");
@@ -1100,7 +1149,7 @@ impl Coded for OperationFailure {
                         data.segment("NoTarget");
                     }
                     FreeformError::EdgeOff { gap, .. } => {
-                        data.segment("EdgeOff").number(gap);
+                        data.segment("EdgeOff").number(gap).number(MAX_LOCAL_TOL);
                     }
                     FreeformError::TargetRefused { reason, .. } => {
                         data.segment("TargetRefused").segment(match reason {
@@ -1116,9 +1165,23 @@ impl Coded for OperationFailure {
                     FreeformError::LayerFolds { .. } => {
                         data.segment("LayerFolds");
                     }
-                    FreeformError::EdgeFolds { order, ends_differ, .. } => {
-                        data.segment(if ends_differ { "EndsDiffer" } else { "EdgeFolds" })
-                            .segment(["G0", "G1", "G2", "G3"][order.order()]);
+                    FreeformError::EdgeFolds { order, .. } => {
+                        data.segment("EdgeFolds").segment(level_number(order, 0.0).0);
+                    }
+                    FreeformError::EndsDiffer { order, .. } => {
+                        data.segment("EndsDiffer").segment(level_number(order, 0.0).0);
+                    }
+                    FreeformError::ContinuityMissed { order, measured, .. } => {
+                        let (level, measured) = level_number(order, measured);
+                        let (_, limit) = level_number(order, FREEFORM_JOINT_LIMITS.of(order));
+                        data.segment("ContinuityMissed")
+                            .segment(level)
+                            .number(measured)
+                            .number(limit);
+                    }
+                    FreeformError::CornerOffTangent { angle, .. } => {
+                        // In degrees, as the user reads angles.
+                        data.segment("CornerOffTangent").number(angle.to_degrees());
                     }
                     FreeformError::Folds { entry: None, .. } => {
                         data.segment("BaseFolds");
@@ -1131,6 +1194,25 @@ impl Coded for OperationFailure {
                     }
                     FreeformError::NotSymmetric { entry, .. } => {
                         data.segment("NotSymmetric").index(entry + 1);
+                    }
+                    FreeformError::ToleranceNotReached { deviation, .. } => {
+                        data.segment("ToleranceNotReached")
+                            .number(deviation)
+                            .index(FREEFORM_MAX_SPANS);
+                    }
+                    FreeformError::NetNotOrdered {
+                        deviation: Some(deviation),
+                        ..
+                    } => {
+                        data.segment("NetNotOrdered")
+                            .number(deviation)
+                            .index(FREEFORM_MAX_SPANS);
+                    }
+                    FreeformError::NetNotOrdered { deviation: None, .. } => {
+                        data.segment("NetNeverOrdered").index(FREEFORM_MAX_SPANS);
+                    }
+                    FreeformError::SidesNotOrdered { .. } => {
+                        data.segment("SidesNotOrdered").index(FREEFORM_MAX_SPANS);
                     }
                     FreeformError::NotConverged { .. } => {
                         data.segment("NotConverged");
@@ -1149,19 +1231,28 @@ impl Coded for OperationFailure {
                 }
             }
             OperationError::Meow(error) => {
-                data.segment("Meow").segment(match error {
+                data.segment("Meow");
+                match error {
                     MeowError::Net(_) => unreachable!("the arm before takes the nets"),
-                    MeowError::NotClosed(_) => "NotClosed",
-                    MeowError::NotAChain(_) => "NotAChain",
-                    MeowError::TooManyChains => "TooManyChains",
-                    MeowError::Fill(MeowFailure::NoDomain) => "NoDomain",
-                    MeowError::Fill(MeowFailure::Singular) => "Singular",
-                    MeowError::Fill(MeowFailure::ContinuityNotMet) => "ContinuityNotMet",
-                    MeowError::Fill(MeowFailure::Folds) => "Folds",
-                    MeowError::Fill(MeowFailure::Surface) => "Surface",
-                    MeowError::Fill(MeowFailure::Invalid) => "Invalid",
-                    MeowError::Fill(MeowFailure::OffEdges) => "OffEdges",
-                });
+                    MeowError::NotClosed(open) => open.describe(data),
+                    MeowError::NotAChain(_) => {
+                        data.segment("NotAChain");
+                    }
+                    MeowError::TooManyChains => {
+                        data.segment("TooManyChains");
+                    }
+                    MeowError::Fill(failure) => {
+                        data.segment(match failure {
+                            MeowFailure::NoDomain => "NoDomain",
+                            MeowFailure::Singular => "Singular",
+                            MeowFailure::ContinuityNotMet => "ContinuityNotMet",
+                            MeowFailure::Folds => "Folds",
+                            MeowFailure::Surface => "Surface",
+                            MeowFailure::Invalid => "Invalid",
+                            MeowFailure::OffEdges => "OffEdges",
+                        });
+                    }
+                }
             }
             OperationError::LineCrossings(error) => {
                 data.segment("LineCrossings");
@@ -1177,6 +1268,25 @@ impl Coded for OperationFailure {
         }
         data.objects(&self.objects);
         data.position = self.position;
+    }
+}
+
+/// The piece whose end is loose and what lies next to it come as the objects of the failure, the end as its position.
+impl Coded for OpenEnd {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("NotClosed");
+        match &self.beside {
+            BesideEnd::Nothing => {}
+            BesideEnd::Apart { distance, .. } => {
+                data.segment("Apart").number(*distance);
+            }
+            BesideEnd::On { closes: true, .. } => {
+                data.segment("OnClosed");
+            }
+            BesideEnd::On { closes: false, .. } => {
+                data.segment("OnPiece");
+            }
+        }
     }
 }
 
@@ -1286,18 +1396,23 @@ impl Coded for LoftError {
                     .number(f64::from(*guide))
                     .number(f64::from(*section));
             }
-            LoftError::GuideReverses(guide) => {
-                data.segment("GuideReverses").number(f64::from(*guide));
+            LoftError::GuideReverses { guide, section, .. } => {
+                data.segment("GuideReverses")
+                    .number(f64::from(*guide))
+                    .number(f64::from(*section));
+            }
+            LoftError::GuideTurnsBack { guide, .. } => {
+                data.segment("GuideTurnsBack").number(f64::from(*guide));
             }
             LoftError::GuideCorner { guide, joint } => {
                 data.segment("GuideCorner")
                     .number(f64::from(*guide))
                     .number(f64::from(*joint));
             }
-            LoftError::Reverses(end) => {
+            LoftError::Reverses { end, .. } => {
                 data.segment("Reverses").segment(end_segment(*end));
             }
-            LoftError::Folds(piece) => {
+            LoftError::Folds { piece, .. } => {
                 data.segment("Folds").number(f64::from(*piece));
             }
             LoftError::NotConverged(piece) => {
@@ -1604,6 +1719,12 @@ impl Coded for SketchError {
             SketchError::PatternOfItself(name) => {
                 data.segment("PatternOfItself").objects([name]);
             }
+            SketchError::FollowsSource(name) => {
+                data.segment("FollowsSource").objects([name]);
+            }
+            SketchError::OffsetOfItself(name) => {
+                data.segment("OffsetOfItself").objects([name]);
+            }
             SketchError::FollowsSeed(name) => {
                 data.segment("FollowsSeed").objects([name]);
             }
@@ -1712,6 +1833,12 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             numbers: vec![*deviation, *tolerance, index_number(*count)],
             position: None,
         },
+        FeatureWarning::PlaneNearCurves { deviation } => ErrorView {
+            code: "Plane.CurvesNotFlat".to_string(),
+            objects: Vec::new(),
+            numbers: vec![*deviation],
+            position: None,
+        },
         FeatureWarning::MovesMatchedByPlace { moves, count } => ErrorView {
             code: "Curve.MovesMatchedByPlace".to_string(),
             objects: Vec::new(),
@@ -1734,9 +1861,16 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             position: None,
         },
         FeatureWarning::ContinuityMissed { edge, order, measured } => ErrorView {
-            code: format!("Freeform.ContinuityMissed.G{}", order.order()),
+            code: format!("Freeform.ContinuityMissed.{}", level_number(*order, *measured).0),
             objects: vec![names.id(edge)],
-            numbers: vec![*measured],
+            numbers: vec![level_number(*order, *measured).1],
+            position: None,
+        },
+        FeatureWarning::CornerOffTangent { edge, angle } => ErrorView {
+            code: "Freeform.CornerOffTangent".to_string(),
+            objects: vec![names.id(edge)],
+            // In degrees, as the user reads angles.
+            numbers: vec![angle.to_degrees()],
             position: None,
         },
         FeatureWarning::EditsReplaced { entry } => ErrorView {
@@ -1749,6 +1883,12 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             code: "Freeform.EditsBound".to_string(),
             objects: Vec::new(),
             numbers: vec![index_number(entry + 1)],
+            position: None,
+        },
+        FeatureWarning::NetBound { face } => ErrorView {
+            code: "Freeform.NetBound".to_string(),
+            objects: vec![names.id(face)],
+            numbers: Vec::new(),
             position: None,
         },
     }
@@ -2989,7 +3129,7 @@ mod tests {
         let failure = |error, objects| {
             FeatureError::Operation(OperationFailure {
                 operation: OperationKind::Loft,
-                error: OperationError::Loft(error),
+                error: OperationError::Loft(Box::new(error)),
                 objects,
                 position: None,
             })
@@ -3002,12 +3142,27 @@ mod tests {
         assert_eq!(view.numbers, vec![1.0]);
         assert_eq!(view.objects, vec![names.id(&sketch)]);
         let view = error_view(
-            &failure(LoftError::Reverses(SweepEnd::End), vec![sketch.clone()]),
+            &failure(
+                LoftError::Reverses {
+                    end: SweepEnd::End,
+                    at: Vec3::ZERO,
+                },
+                vec![sketch.clone()],
+            ),
             &mut names,
         );
         assert_eq!(view.code, "Operation.Loft.Reverses.End");
         assert!(view.numbers.is_empty());
-        let view = error_view(&failure(LoftError::Folds(3), Vec::new()), &mut names);
+        let view = error_view(
+            &failure(
+                LoftError::Folds {
+                    piece: 3,
+                    at: Vec3::ZERO,
+                },
+                Vec::new(),
+            ),
+            &mut names,
+        );
         assert_eq!((view.code.as_str(), view.numbers), ("Operation.Loft.Folds", vec![3.0]));
         let view = error_view(
             &FeatureError::Parameter(ParameterError::SectionNotConnected { sketch: sketch.clone() }),
@@ -3059,10 +3214,24 @@ mod tests {
             &mut names,
         );
         assert_eq!(view.code, "Operation.Loft.GuideMeetsSectionTwice");
-        let view = error_view(&failure(LoftError::GuideReverses(2), Vec::new()), &mut names);
+        let at = Vec3::ZERO;
+        let reverses = LoftError::GuideReverses {
+            guide: 2,
+            section: 1,
+            at,
+        };
+        let view = error_view(&failure(reverses, Vec::new()), &mut names);
         assert_eq!(
             (view.code.as_str(), view.numbers),
-            ("Operation.Loft.GuideReverses", vec![2.0])
+            ("Operation.Loft.GuideReverses", vec![2.0, 1.0])
+        );
+        let view = error_view(
+            &failure(LoftError::GuideTurnsBack { guide: 2, at }, Vec::new()),
+            &mut names,
+        );
+        assert_eq!(
+            (view.code.as_str(), view.numbers),
+            ("Operation.Loft.GuideTurnsBack", vec![2.0])
         );
         let view = error_view(
             &FeatureError::Parameter(ParameterError::GuideNotCurve { guide: guide.clone() }),
@@ -3411,7 +3580,31 @@ mod tests {
             (
                 FreeformError::EdgeOff { edge, gap: 0.25 },
                 "Operation.Freeform.EdgeOff",
-                vec![0.25],
+                vec![0.25, MAX_LOCAL_TOL],
+            ),
+            (
+                FreeformError::ToleranceNotReached {
+                    face: face_id,
+                    deviation: 0.5,
+                },
+                "Operation.Freeform.ToleranceNotReached",
+                vec![0.5, 50.0],
+            ),
+            (
+                FreeformError::NetNotOrdered {
+                    face: face_id,
+                    deviation: Some(0.25),
+                },
+                "Operation.Freeform.NetNotOrdered",
+                vec![0.25, 50.0],
+            ),
+            (
+                FreeformError::NetNotOrdered {
+                    face: face_id,
+                    deviation: None,
+                },
+                "Operation.Freeform.NetNeverOrdered",
+                vec![50.0],
             ),
             (
                 FreeformError::TargetRefused {
@@ -3427,20 +3620,49 @@ mod tests {
                     face: face_id,
                     edge,
                     order: Continuity::G3,
-                    ends_differ: false,
                 },
                 "Operation.Freeform.EdgeFolds.G3",
                 vec![],
             ),
             (
-                FreeformError::EdgeFolds {
+                FreeformError::EndsDiffer {
                     face: face_id,
                     edge,
                     order: Continuity::G2,
-                    ends_differ: true,
                 },
                 "Operation.Freeform.EndsDiffer.G2",
                 vec![],
+            ),
+            (
+                FreeformError::ContinuityMissed {
+                    edge,
+                    order: Continuity::G1,
+                    measured: std::f64::consts::FRAC_PI_2,
+                },
+                "Operation.Freeform.ContinuityMissed.G1",
+                vec![90.0, FREEFORM_JOINT_LIMITS.angle.to_degrees()],
+            ),
+            (
+                FreeformError::ContinuityMissed {
+                    edge,
+                    order: Continuity::G2,
+                    measured: 0.25,
+                },
+                "Operation.Freeform.ContinuityMissed.G2",
+                vec![25.0, 0.5],
+            ),
+            (
+                FreeformError::SidesNotOrdered { face: face_id },
+                "Operation.Freeform.SidesNotOrdered",
+                vec![50.0],
+            ),
+            (
+                FreeformError::CornerOffTangent {
+                    edge,
+                    angle: std::f64::consts::FRAC_PI_2,
+                },
+                "Operation.Freeform.CornerOffTangent",
+                vec![90.0],
             ),
             (
                 FreeformError::Folds {
@@ -3486,6 +3708,11 @@ mod tests {
                 vec![1.0, -2.0],
             ),
             (
+                ParameterError::NetToleranceTooFine { value: 1e-7 },
+                "Parameter.NetToleranceTooFine",
+                vec![1e-7, LINEAR_RESOLUTION],
+            ),
+            (
                 ParameterError::RadiusOutOfRange { entry: 1, value: -1.0 },
                 "Parameter.RadiusOutOfRange",
                 vec![2.0, -1.0],
@@ -3498,10 +3725,17 @@ mod tests {
                 "Parameter.EntryPointOutside",
                 vec![1.0, 4.0, 7.0],
             ),
+            (
+                ParameterError::CurvesInNoPlane { deviation: 2.5 },
+                "Parameter.CurvesInNoPlane",
+                vec![2.5],
+            ),
         ] {
             let view = error_view(&FeatureError::Parameter(error), &mut names);
             assert_eq!((view.code.as_str(), view.numbers), (code, numbers));
         }
+        let view = warning_view(&FeatureWarning::PlaneNearCurves { deviation: 0.02 }, &mut names);
+        assert_eq!((view.code.as_str(), view.numbers), ("Plane.CurvesNotFlat", vec![0.02]));
         let view = warning_view(&FeatureWarning::ConditionUnused { edge: face() }, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects),
@@ -3510,12 +3744,32 @@ mod tests {
         let missed = FeatureWarning::ContinuityMissed {
             edge: face(),
             order: Continuity::G1,
-            measured: 0.5,
+            measured: std::f64::consts::FRAC_PI_2,
         };
         let view = warning_view(&missed, &mut names);
         assert_eq!(
             (view.code.as_str(), view.numbers),
-            ("Freeform.ContinuityMissed.G1", vec![0.5])
+            ("Freeform.ContinuityMissed.G1", vec![90.0])
+        );
+        let missed = FeatureWarning::ContinuityMissed {
+            edge: face(),
+            order: Continuity::G2,
+            measured: 0.25,
+        };
+        assert_eq!(warning_view(&missed, &mut names).numbers, vec![25.0]);
+        let off = FeatureWarning::CornerOffTangent {
+            edge: face(),
+            angle: std::f64::consts::FRAC_PI_2,
+        };
+        let view = warning_view(&off, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.numbers),
+            ("Freeform.CornerOffTangent", vec![90.0])
+        );
+        let view = warning_view(&FeatureWarning::NetBound { face: face() }, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects),
+            ("Freeform.NetBound", vec![names.id(&face())])
         );
         for (warning, code) in [
             (FeatureWarning::EditsReplaced { entry: 0 }, "Freeform.EditsReplaced"),

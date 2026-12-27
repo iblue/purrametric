@@ -311,10 +311,25 @@ The Loft visits sections in the order of their first selection. All sections mus
 
 | Selection | Section | Result kinds |
 | --- | --- | --- |
-| Connected regions of one planar Sketch | One profile, including holes | Solid or surface |
+| Regions of one planar Sketch that form one profile | That profile, including holes | Solid or surface |
 | One planar Face | Complete Face, including holes | Solid or surface |
-| Curves of one Sketch | One chain | Surface |
+| Curves of one Sketch, planar or 3D | One section per chain joined at shared points | Surface |
 | Model Edges | One section per chain joined at Vertices | Surface |
+
+How the choice in one Sketch gives its sections:
+
+| Chosen in one Sketch | Sections |
+| --- | --- |
+| Regions that form one profile | One |
+| Regions that form several profiles | None, `SectionNotConnected`: they lie in one plane, which no Loft leaves |
+| Regions and curves | None, `SectionNotConnected` |
+| One chain of curves | One |
+| Several chains, all open or all closed | One each, in the order of the first reference of each chain |
+| An open chain beside a closed one | None, `SectionsOpenAndClosed` |
+| Curves that cross or touch without a common point | One each. Only shared points join curves. The Loft fails where it cannot run between them |
+| More than two curves at one point | None, `SketchError::NotAChain` |
+
+A connection names a point per section, on a curve of the chain of that section. A start on a point of a Sketch belongs to the first chain with a corner there. A failure names a section by its Sketch, or by its first chosen curve where the Sketch gives several. The names of Faces and Edges come from the curves and points of the chains. A curve belongs to one chain only, so two sections of one Sketch never share a name.
 
 Selecting a planar Face keeps its inner Loops in the same section as its outer Loop. To follow only part of the boundary, select a chain of Edges for a surface. A curved Face has no section plane. A repeated Edge or Vertex in a Face boundary gives a branch, so it cannot bound a Loft cap.
 
@@ -345,11 +360,11 @@ The corner of a radial connector stays at its Vertex. Drag the circular end to p
 | all closed (regions, or one closed chain each) | like the solid: via the centroids of the areas the contours enclose | the side faces of the solid without caps: one sheet for the outer contour, one per chain of holes |
 | all open (one open chain each) | ends onto ends, in between like the arcs between two connections (`in_order`): equally many pieces in order, otherwise by the fraction of arc length | one sheet; the side edges at the ends are boundary edges |
 | open and closed mixed | | `ParameterError::SectionsOpenAndClosed` |
-| several chains in a section of curves, several profiles of regions, or regions and curves in one section | | `ParameterError::SectionNotConnected` |
+| several profiles of the regions of one sketch, or regions and curves of one sketch | | `ParameterError::SectionNotConnected` |
 
 #### Closed sections (built)
 
-A section is what the profile contains from one sketch: its regions, which form one profile with its holes, or its curves, which form one closed chain. The chain is the loop of the region it encloses (counterclockwise, without holes); the loft reads it like that one. Therefore start, connections, guides and connectors address a closed contour unchanged: as the outer loop of the profile of the section.
+A section is what the regions chosen in one sketch form, one profile with its holes, or one closed chain of the curves chosen in it. The chain of a planar sketch is the loop of the region it encloses (counterclockwise, without holes); the loft reads it like that one. Therefore start, connections, guides and connectors address a closed contour unchanged: as the outer loop of the profile of the section.
 
 | Cell | Name |
 |---|---|
@@ -358,7 +373,7 @@ A section is what the profile contains from one sketch: its regions, which form 
 | copy of an edge of the last section | `EndEdge(Entity)` |
 | side edges, vertices | implicit |
 
-The operation is `loft_surface` (built as `loft_sheets`, merged with `loft_curves` into one entry once sections of edges came, see below): the loft of the solid without caps, then the splitting of the sheet into bodies by shells (`sheet_bodies`), because the chain of the outer contours and each chain of holes share no edge without caps. `LoftError::Reverses` stays: the side faces must leave the first and the last section toward one side, because from that follows where their front side lies (away from the enclosed area, as for the solid).
+The operation is `loft_surface` (built as `loft_sheets`, merged with `loft_curves` into one entry once sections of edges came, see below): the loft of the solid without caps, then the splitting of the sheet into bodies by shells (`sheet_bodies`), because the chain of the outer contours and each chain of holes share no edge without caps. `LoftError::Reverses` is a failure of a solid alone: a cap lies in the plane of its section, so the side faces must leave that plane to one side. A sheet has no cap. Its side faces may leave a section to both sides of its plane, as a wall between two curves that bulges out past them does; what they must be is regular (`LoftError::Folds`) and free of crossings (`LoftError::CrossesItself`). Where they leave the first section to one side, the front lies as on the solid, away from the enclosed area; where they leave it to both, it lies as if they left it to the side the course of the loft goes to.
 
 #### Open sections
 
@@ -386,20 +401,22 @@ A consequence of the rule for the start: two connections whose points lie on a s
 
 **Goal:** a surface loft takes as its sections not only curves of sketches but edges of bodies too, in a plane or not (bug report 2026-11-29-204710), e.g. to bridge the boundary edges of two sheets. Decided by the user on 2026-11-29: chains of edges that lie in no plane are sections too; a straight chain of edges takes the plane steepest to the course (D2 below).
 
-**Principle 1, what a section is:** one chain of the chosen curves, as a guide already is: the entities of one sketch (as today), or edges joined at their vertices (`World::edge_chains`, as for guides). Entities and edges, or edges of chains that only coincide in space, are not joined.
+**Principle 1, what a section is:** one chain of the chosen curves, as a guide already is: entities of one sketch joined at the points they share, or edges joined at their vertices (`World::edge_chains`, as for guides). Entities and edges, or edges of chains that only coincide in space, are not joined.
 
 **Principle 2, how the loft reads a section: over its plane.** Every section has a plane: that of its sketch; for a chain of edges the plane it lies in, and where it lies in none, its best-fit plane (the least squares of its points by length; the plane it lies in where it does). Everything the loft takes of a section it takes of the chain projected onto that plane: the normal and with it the course and whether the section is read backwards (step 2 of the matching), the distance from the plane of the section before (`TooShort`), the area and centroid of a closed loop, the centroid of an open chain, the front side of an open sheet. The side faces run through the chain itself, not through its projection. For a section in a plane the projection is the identity: every loft of sketches stays as it is.
 
 | Case | Plane | Result |
 |---|---|---|
-| sketch curves, regions | the plane of the sketch | as today |
+| regions, a closed chain of a planar sketch, or an open one that is the only chain chosen there | the plane of the sketch | as today |
+| one of several open chains of a planar sketch | read from the chain, as for edges | straight chains loft into a planar sheet; bent ones lie in one plane: `LoftError::TooShort` |
+| a chain of a 3D sketch, open or closed | read from the chain, as for edges | as a chain of edges |
 | a chain of edges in a plane, open or closed | that plane | as a section of sketch curves: a closed chain is read as the loop of the area it bounds (its area and centroid those a planar sheet of it would have), an open one as a profile of curves |
 | a chain of edges in no plane, open | its best-fit plane | a profile of curves, read over the plane |
 | a chain of edges in no plane, closed | its best-fit plane | a closed profile of curves without a face, its loop area and centroid those of its projection; the sheet of the loft has no cap (a surface loft has none) |
 | a straight chain of edges | the plane through the line whose normal is the course at the section (the direction between the centroids of its neighbours) without its part along the line: the plane the course leaves most steeply (D2) | as an open section; a course along the line: `LoftError::SectionAlongLoft` |
 | a closed chain that encloses no area over its plane (it folds back onto itself, e.g. a bowtie, or is straight) | | `LoftError::SectionFolds` (new) naming the section: the loop has no side to run around the loft by |
 | a closed chain whose projection crosses itself but encloses an area | its best-fit plane | read over the area it encloses; side faces that run through each other fail as every loft does (`LoftError::CrossesItself`) |
-| edges of several chains, or edges and entities of a sketch, picked as one section | | each chain is a section of its own, in the order of its first reference (the sections follow the order of the choice, as sketches do) |
+| several chains of edges or of one sketch, or edges and entities of a sketch | | each chain is a section of its own, in the order of its first reference (the sections follow the order of the choice, as sketches do) |
 | a chain of edges that branches | | `ParameterError::SectionBranches` (new) with the edges at the vertex, as `GuidesBranch` names the curves of guides |
 | edges for a solid loft | | not offered: as today, only regions make a solid |
 | start | | a vertex at a corner of the chain (by identity, the vertex of one of its edges), besides a point of a sketch |
@@ -429,7 +446,7 @@ A consequence of the rule for the start: two connections whose points lie on a s
 
 The command toolbar has a tab "Surfaces" next to "Features". **Rule:** the tab on which the user last worked (`featureTab`) says what a new feature builds: on "Features" solids, on "Surfaces" sheets. This also applies while another tab is in front (Sketch, Evaluate), and after a sketch the command toolbar returns to this tab.
 
-The tab lists the commands of the features that work with sheets, plus Sketch and Plane, on which they build. Both tabs of features list the commands in groups, separated by a line: sketches (Sketch, 3D Sketch, Surface Sketch), reference geometry (Plane, Point, Helix), shapes (Extrude, Revolve, Sweep, Loft, Hole), boundaries (Planar Surface, meowNURBS), edges (Fillet, Chamfer), modify (Shell, Offset, Extend, Freeform, Rebuild Face, Trim, Knit, Thicken), copies (Mirror, Linear Pattern, Circular Pattern, Transform) and combine (Boolean, Cut With Surface, Delete Face, Delete Body, Split Line). A tab shows the groups that have a feature on it; each feature module names its group, and the groups have one order for both tabs. Which these are, each feature module says itself (`FeatureModule.tabs`: the tabs that carry its commands; a feature that works only with sheets is only on "Surfaces"); it is checked against the kernel:
+The tab lists the commands of the features that work with sheets, plus Sketch and Plane, on which they build. Both tabs of features list the commands in groups, separated by a line: sketches (Sketch, 3D Sketch, Surface Sketch), reference geometry (Plane, Point, Helix), shapes (Extrude, Revolve, Sweep, Loft, Hole), boundaries (Planar Surface, meowNURBS), edges (Fillet, Chamfer), modify (Shell, Offset, Extend, Freeform, Rebuild Face, Edit Net, Trim, Knit, Unknit, Thicken), copies (Mirror, Linear Pattern, Circular Pattern, Transform) and combine (Boolean, Cut With Surface, Delete Face, Delete Body, Split Line). A tab shows the groups that have a feature on it; each feature module names its group, and the groups have one order for both tabs. Which these are, each feature module says itself (`FeatureModule.tabs`: the tabs that carry its commands; a feature that works only with sheets is only on "Surfaces"); it is checked against the kernel:
 
 | Feature | On the tab | With sheets | New on the tab "Surfaces" |
 |---|---|---|---|
@@ -442,9 +459,10 @@ The tab lists the commands of the features that work with sheets, plus Sketch an
 | Enclose | only there | makes solids of the regions sheets enclose, without trimming them | |
 | Cut With Surface | yes | cuts solids at a sheet or a plane, of which one side remains | as on "Features" |
 | Extend Surface | only there | pushes boundary edges of sheets outward along their surface | |
-| Freeform, Rebuild Face | only there | rebuild faces of sheets and solids as B-spline nets and move their control points, the edges held to the faces beside them ([freeform.md](freeform.md)) | |
+| Freeform, Rebuild Face, Edit Net | only there | rebuild faces of sheets and solids as B-spline nets and move their control points, the edges held to the faces beside them ([freeform.md](freeform.md)) | |
 | Planar Surface | only there | builds a planar face from closed curves in a plane | |
 | Knit | only there | sews sheets together at common boundary edges; closed, a solid results | |
+| Unknit | only there | takes faces of solids and sheets off as sheets, or copies them; takes a body apart into its faces | |
 | Offset Surface | only there | builds a sheet at a distance from faces | |
 | Thicken | only there | makes a solid of the thickness from a sheet | |
 | Delete Face, Delete Body | yes | remove faces and bodies of solids and sheets | as on "Features" |
@@ -475,9 +493,37 @@ Pipe Cut also turns a solid into sheets: it removes everything of the faces with
 
 Both pages open with the preview "Full": they only take away, a ghost over the input would have nothing to show. The option "Delete and Patch" closes the hole again with the faces around it; its rule and cases are in [delete-and-patch.md](delete-and-patch.md). Not built is "Delete and Fill" (a new face over the hole).
 
+### Split Line
+
+A feature that splits Faces along the curves of a sketch that lies on them. Nothing moves: the shape of the bodies stays, and a Face becomes several, each of which can be chosen on its own (to delete half of it, to draft or move it).
+
+| Sketch | Faces it splits |
+|---|---|
+| a Surface Sketch, or a copy on Faces | its Faces, as its regions split them ([surface-sketch.md](surface-sketch.md), section 12) |
+| a sketch in a plane | every planar Face of the bodies that lies in the plane of the sketch, whichever way it faces |
+| a 3D sketch | none: refused as a reference of the wrong kind |
+
+**Rule for a sketch in a plane:** a curve splits a Face where the Face has two different pieces on its two sides.
+
+| Curve, on a Face in the plane of the sketch | What it splits |
+|---|---|
+| from Edge to Edge, or from an Edge to another curve that splits | the Face |
+| longer than the Face | the Face; what lies beyond it splits nothing |
+| closed, inside the Face | the Face, into what lies inside and what lies around it |
+| with an end inside the Face that no other curve goes on from | nothing beyond its last meeting with a curve that splits; no slit is left |
+| along an Edge | nothing: the Face ends there |
+| across several Faces of the plane | each of them, and the Edge between them where the curve crosses it |
+| construction geometry | nothing |
+
+Where no curve splits a Face, and where no Face lies in the plane, the feature fails with `NothingSplit` naming the sketch. The new Edges are named after the curves lying on them; the pieces of the Faces, and of the Edges a curve ends on, are named as the pieces of every feature.
+
+A sketch splits the Faces in its plane without the user choosing them: the plane says which they are, and a Face the user does not want split is kept by a curve that ends at its Edge.
+
+Not built: a sketch projected along its normal onto Faces that do not lie in its plane, and a choice of Faces.
+
 ### Split Line along a line of the surface
 
-Split Line splits Faces along curves that lie on them. The curves come from a Surface Sketch ([surface-sketch.md](surface-sketch.md#12-what-a-body-takes-from-a-surface-sketch)), or are one **line of the Surface** of one Face, on which a parameter is constant. Both answer the same question (where on its Faces is a Body split), give the same kind of result (new Edges in the role `SplitLine`) and differ only in where the curve comes from, so they are one feature with a choice "Split along", not two.
+Instead of the curves of a sketch, a Split Line can take one **line of the Surface** of one Face, on which a parameter is constant. Both answer the same question (where on its Faces is a Body split), give the same kind of result (new Edges in the role `SplitLine`) and differ only in where the curve comes from, so they are one feature with a choice "Split along", not two.
 
 **Rule:** a line of constant u or v is given by a Face, the parameter held constant and its place, a share from 0 to 1 of the range of the Face in that parameter. The new Edges are the parts of that line inside the Face, and each is the parameter line of the Surface itself: a line, a circle, or the NURBS curve the control points give, with a straight line as its curve in the parameter plane. Nothing is fitted, so the two pieces lie on the unchanged Surface and meet exactly.
 
@@ -875,18 +921,22 @@ What can be selected:
 |---|---|
 | region of a sketch | its loops (outer contour and holes), as in the profile of a surface |
 | curve of a sketch (entity) | the whole entity |
+| piece of a curve of a sketch, between two neighbouring points where other curves or point entities of the sketch, ends of curves of other sketches or Vertices cut it | the curve over the range of the piece |
 | edge of a body (solid or sheet) | the curve of the edge between its vertices |
+| piece of an edge, between two neighbouring points that sketches put on it or Vertices of other Bodies on it, or such a point and a vertex | the curve of the edge over the range of the piece |
 
-Curves from sketch and body may be mixed: a chain may consist of edges of a body and a line of a sketch that closes it. An open sketch alone closes nothing; it counts only together with the edges that close it.
+What the pieces are is decided as for meowNURBS ([boundary-pieces.md](boundary-pieces.md)): where the curve or the edge under the pointer is cut, the piece is picked, elsewhere the whole. A reference to a whole curve or edge stays one, also where it is cut later.
+
+Curves from sketch and body may be mixed: a chain may consist of edges of a body and a line of a sketch that closes it, also a line drawn across a face with the pieces of the edges it ends on. An open sketch alone closes nothing; it counts only together with the edges that close it.
 
 | Situation | Result |
 |---|---|
 | one closed chain in a plane | one face, one sheet |
 | closed chains inside each other | the outer one with those directly inside it as holes; a chain in a hole is a further face |
 | closed chains next to each other | one face per chain, one sheet of the same name per face |
-| a chain stays open (an end without connection) | error `NotClosed` with the curve at the open end |
+| a chain stays open (an end without connection) | error `NotClosed` with the open end, the piece nearest to it and the distance, as for meowNURBS ([meownurbs.md](meownurbs.md)) |
 | three curves at one point | error `NotAChain`, as for `Sketch::paths` |
-| two curves cross or touch or lie on each other, elsewhere than at a common end | error `Crosses` with both; whoever wants the pieces up to the intersection points selects the regions of the sketch |
+| two curves cross or touch or lie on each other, elsewhere than at a common end | error `Crosses` with both; whoever wants the pieces up to the intersection points selects the pieces, or the regions of the sketch |
 | a chain encloses no area | error `NoArea` |
 | the curves do not lie in one plane | error `NotPlanar` with the first curve beside the plane |
 | all curves lie on a straight line, and no selected sketch gives the plane | error `NoPlane`: they do not determine a plane |
@@ -900,7 +950,7 @@ Curves from sketch and body may be mixed: a chain may consist of edges of a body
 | Selected | Plane | The face points |
 |---|---|---|
 | all curves lie in the plane of a selected sketch, also together with edges | that of the sketch | along its normal |
-| only edges | through the curves | such that its loop runs against the lane of the first selected edge: the new face continues the body there with the same orientation, like a lid |
+| only edges and pieces of edges | through the curves | such that its loop runs against the lane of the first selected edge, or of the edge the first selected piece belongs to: the new face continues the body there with the same orientation, like a lid |
 | edges and curves of sketches that do not lie in the plane of any of the sketches, e.g. an arc and its chord from a sketch on another plane | through the curves | as with edges alone: against the lane of the first selected edge |
 | only curves of sketches that do not lie in the plane of any of the sketches, e.g. lines from sketches of two planes | through the curves | along the normal of the plane through the curves |
 
@@ -910,7 +960,7 @@ Curves from sketch and body may be mixed: a chain may consist of edges of a body
 
 **In the kernel:** `OperationsWorld::planar_faces(side, loops, curves, name)` gets the loops of the regions (`Sketch::profiles`, already closed, with their corners) and the loose curves, and decides everything before it changes the World: the plane (the first of the planes of the sketches in which all curves lie, otherwise the one through the curves), the chains, the crossings (each pair of curves whose boxes meet, intersected once), the running direction of each loop by the sign of its area and the nesting with rays from points of the inner loop. The last two are geometry of a plane and are in `pm-geometric-algorithms` (`PlanarLoop::signed_area`, `winding`, `probes`); the regions of the sketch take the same functions instead of their own. A curve that provably lies in the plane (`in_plane`) gets its exact curve there, every other one a fit whose deviation goes into the tolerance of the edge. The steps are also the order of the errors: a curve that lies beside the plane at its sample points fails with `NotPlanar` before chains and areas are checked; a loop without area (`NoArea`) is then one that encloses none in its plane.
 
-**Status:** built. The feature `PlanarSurfaceFeature` (token `PlanarSurface`) holds the references of the boundary in the order of selection; in the protocol `FeatureSpec::PlanarSurface { boundary }`, in the file `planarSurface`. It consumes the sketches of its regions and curves. The errors of the operation come as `Operation.Planar.*` with the sources as objects. The page is only on the tab "Surfaces" and has one field for the boundary (regions, curves of sketches, edges); the preview is "Full", because a new body arises. Part tests under `kernel/parts/planar/`: the region of a rectangle, the lid on the rim of four walls, the plate with a hole from curves, the line of a sketch together with three edges; under `kernel/parts/bugs/` the arc at the end of a sweep with its chord from a sketch on another plane.
+**Status:** built. The feature `PlanarSurfaceFeature` (token `PlanarSurface`) holds the references of the boundary in the order of selection; in the protocol `FeatureSpec::PlanarSurface { boundary }`, in the file `planarSurface`. It consumes the sketches of its regions and curves. The errors of the operation come as `Operation.Planar.*` with the sources as objects. The page is only on the tab "Surfaces" and has one field for the boundary (regions, curves of sketches, edges, pieces of either, construction curves); the preview is "Full", because a new body arises. Part tests under `kernel/parts/planar/`: the region of a rectangle, the lid on the rim of four walls, the plate with a hole from curves, the line of a sketch together with three edges; under `kernel/parts/bugs/` the arc at the end of a sweep with its chord from a sketch on another plane.
 
 **Not built:** a single curve that crosses itself is not recognized: each curve is intersected only with the others.
 
@@ -986,6 +1036,33 @@ A correction to the arrangement came along in building: in stamping, each partic
 **Intended:** whoever requests a solid and cannot get one receives an error with the open edges instead of a sheet.
 
 **Not planned in this step:** the merging of faces on the same surface (`merge_faces_along` exists; the faces keep their names here), several closed shells inside each other (cavity).
+
+### Unknit
+
+A feature of its own, only on the tab "Surfaces", the inverse of Knit: faces come off their bodies as sheets, or a body comes apart into its faces.
+
+**Rule:** Unknit takes apart along edges and changes no geometry. The edge between two faces that come apart becomes two boundary edges on the same curve, one per face, and so do its vertices; every face keeps its name. Knit therefore finds the edges on each other and joins them again: the knit of all sheets of an Unknit is the body it came from, with its faces, edges, vertices and volume.
+
+| Chosen | The sheets that come off | What is left of the body |
+|---|---|---|
+| faces of a solid or a sheet, neighbours together (the default) | one per connected piece of the chosen faces | a sheet with its name; in several pieces, a sheet per piece under that name |
+| the same, neighbours apart | one per face | the same |
+| all faces of a body, neighbours together | the skin of the body as one sheet; of a solid a closed one | nothing, the body is gone |
+| a body | one per face, all under the name of the body, so that a reference to it names every piece (a later Knit of "the body" takes all of them) | nothing, it is the pieces |
+| a face of a chosen body as well | as for the body alone | nothing |
+| a sheet from which nothing comes off (a single face; all faces of a sheet, together) | none, it stays as it is; where nothing at all comes off, error `Parameter.NothingToUnknit` with what was chosen | the sheet, untouched |
+
+**Keep the original** makes copies instead: the bodies stay as they are, and the sheets are the skin of the chosen faces at distance 0 (see Offset Surface), named after the feature and the faces they copy, taken apart as in the table. A copy of a single face of a sheet is no error, since something new results.
+
+**What Knit cannot join again.** Unknit takes every body apart; the way back is Knit's, with its limits. A face that touches itself at a corner (a wall that a bore touches from inside: the edges of the bore pass twice through one vertex) keeps that vertex in the body, where the faces around it hold it together; alone, it has two fans there and gets a vertex for each, both at one place. Knit refuses such a sheet with the error for vertices below the minimum size: it takes two vertices of one sheet at one place for a detail that is too small, also where no edge runs between them. Two faces that come close to each other over a distance without a common edge or corner, e.g. a face and the inside of a very thin wall, can end in a failed intersection. Edges that run within the tolerance of each other near a corner can be split there into pieces below the minimum size. In the round trip over all part tests (`pm-testing unknit`, [development.md](development.md)) these are 12, 6 and 3 of 1478 bodies.
+
+**Two faces on one surface.** Knit makes one face of two that lie side by side on one surface (see above). A body can hold such faces side by side (Split Line made them); taken apart and knit again, they are one face afterwards.
+
+**Tangent edges.** An edge along which faces join tangentially may carry that as a mark (`EdgeRef::is_smooth`). A boundary edge does not, and Knit sets none: after Unknit and Knit the faces join as they did, but only by measurement (`joins_smoothly_along`).
+
+**In the kernel:** `OperationsWorld::unknit(faces, together, name)` detaches the lanes along which the faces part (`World::detach_lane`), moves the faces into a new sheet per body, divides it into its connected pieces, and treats what is left as Delete Face does (`remaining_sheets`: a sheet per piece, a vertex per fan). The feature `UnknitFeature` (token `Unknit`) holds the references of the faces and of the bodies and the two options; with "Keep the original" it copies through the same function as Offset Surface (`sheets_beside`). In the protocol `FeatureSpec::Unknit { faces, bodies, together, keep }`.
+
+**The page** has a field for the faces with the check box "Keep neighbouring faces together", a field for the bodies (each picked by a face) and the check box "Keep the original". It starts with the selection: selected faces are taken off, a body selected as such comes apart. The search finds the command by its names in other software as well ([ui/command-toolbar.md](ui/command-toolbar.md)).
 
 ### Offset Surface and Thicken
 
@@ -1171,7 +1248,7 @@ What came along in building and follows from the principle, without a rule of it
 - Side faces on the same surface merge as for the solid (`merge_swept`), e.g. bottom and top of a square along a line and an arc in the same plane; the merged face carries both names.
 - For half a turn the copies of a radial line at the start and at the end lie on one straight line; they become one edge with both names.
 - The error for a profile from several sketches is now called `ProfileFromDifferentSketches` (before `RegionsFromDifferentSketches`), because it also concerns curves.
-- The profile of a feature is resolved at one place per sketch (`resolve_profiles`): one group for a profile that is swept, one per section for the loft.
+- The profile of a feature is resolved at one place per sketch (`resolve_profiles`): one group for a profile that is swept; the loft makes one section of the regions of a group and one of each chain of its curves.
 
 A deviation from the signed-off draft: there `Surface { curves }` stood next to the regions of the feature. But two lists lose the order in which regions and curves were selected, and the loft reads it as the order of its sections. Built is therefore one list `profile` and `Surface` without data (see section 3).
 
@@ -1181,5 +1258,5 @@ A deviation from the signed-off draft: there `Surface { curves }` stood next to 
 - Ends of an extrude that trim a sheet (see table).
 - A vertex on the axis between two edges next to the axis: would need one vertex per fan of faces.
 - STEP export of sheets (`StepWriteError::NotSolid` stays).
-- A loft between curves that lie in one plane (`TooShort`): the course of the loft leaves the plane of each section, as for the solid.
+- A loft between curves that lie in one plane (`SectionAlongLoft`, `TooShort`), other than straight ones whose plane is read from them: the course of the loft leaves the plane of each section, as for the solid.
 - A loft through closed chains of curves without an area as reference, e.g. mixed with open ones (`SectionsOpenAndClosed`).

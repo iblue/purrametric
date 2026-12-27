@@ -64,7 +64,7 @@ The life of a SubD:
 1. A primitive or a creation tool of the tab "SubD" inserts a feature `Subd n` and opens it in the mode.
 2. The user edits the cage. Every edit is a request with operations; the kernel applies them, keeps the history of the open cage for undo and answers with the changed parts of the cage and of the surface mesh.
 3. "Finish" writes the cage into the feature and regenerates the part: the cage becomes Bodies. "Cancel" drops the edits.
-4. A double-click on the feature or on one of its Bodies opens it again.
+4. A double-click on the feature in the tree or on one of its Faces in the 3D view opens it again.
 
 ## 2. Tools
 
@@ -532,7 +532,7 @@ A vertex with exactly two edges inside the surface (not on a boundary) is remove
 | Sweep | the fitted profile carried along the fitted path in the frame the Sweep feature uses for rigid profiles; a closed path in space whose frame comes back turned about the tangent at its start has the turn taken away evenly along its length by a twist, so that the last row meets the first; with a second rail the profile is scaled and turned about the path so that its marked point lies on the point of the rail at the same share of its length. Before the profile is fitted the tool refuses (`Cage.SweepFolds`) a profile whose surface those rows fold over itself, by the rule below the table, the decision that sits with the motion of a sweep |
 | Loft | every section fitted with the same count, from corresponding start points (the first point of each chain as chosen; for closed sections the point nearest to the start of the previous section), rows between sections by fitting chains through corresponding points |
 | Pipe | a ring of the radius rule around the path at each of its fitted points, in the rotation-minimizing frame, mitred at kinks of the path; ends open, closed by a disc, or round: a disc of quads lifted onto a hemisphere (the rim of a half Quadball does not lie at equal angles, so it cannot continue the rings); the cage of a round end keeps its faces by the rule of section 6.3 |
-| From Faces | a grid of samples on each four-sided Face or annulus, then Interpolate so that the limit points are the samples. Adjacent Faces share the vertices on their common Edge when their counts agree. Fails with `NotFourSided` |
+| From Faces | a grid of samples on each four-sided Face or annulus, then Interpolate so that the limit points are the samples. Adjacent Faces share the vertices on their common Edge (section [From Faces: corners, sides and neighbours](#from-faces-corners-sides-and-neighbours)). Fails by cause: `FaceNotClosed`, `SideCollapses`, `CornersInLine`, `RimsFold`; a Face without sides is refused before, where the model is read |
 | Import Mesh | faces by index; fails with `NotManifold` or `NotOrientable` naming the faces; orientation made consistent per component from its first face; optionally edges whose two faces do not share vertex indices in the file become creases after welding |
 
 **The side of the plane to which a Sweep carries a profile** (signed off by the user on 2026-12-08). The rows of a Sweep carry a point q of the profile to X(s, q) at the arc length s of the path. A piece of the profile lies in a plane Π (a straight piece in the plane through it that the path crosses most squarely at its start, whose normal is the part of the tangent of the path across the piece); at the row s the plane is Π(s) with the unit normal n(s), the one the motion turns. The surface of the piece folds where its points do not all pass through the moving plane to the same side.
@@ -782,16 +782,49 @@ pub trait GeometrySource {
 
 An operation of the open mode that uses such geometry stores positions only: the cage does not remember the target. The exception is an associative Match, which the feature stores as a reference with the numbers of the chain (section 8.1).
 
+### From Faces: corners, sides and neighbours
+
+**Principle.** What a user sees as a side is a side, whatever number of Edges it has. The Loop decides once, by how far it turns at each Vertex; whoever fits a cage or a net afterwards takes the sides as they are and does not ask again.
+
+The rule (`pm_geometry::square_corners`, applied by `FaceAlgorithmsFaceRef::sides`), with the turn measured between the tangents of the two Edges in space:
+
+| Joints of the Loop that turn by more than 5° (`WIDE_KINK`) | Sides |
+| --- | --- |
+| four | cut there |
+| more than four, but each beside the four that turn most turns by at most a quarter (`SIDE_KINK_SHARE`) of the least of the four | cut at the four that turn most |
+| fewer than four, but the Loop turns at exactly four Vertices in all (more than their tolerance explains) | cut at these four, however slight two of them are |
+| otherwise | none: refused with the number of corners, the joints above 5° |
+
+5° is the kink over which a blend reads a chain of Edges as going on (`WIDE_KINK`). The third row is the Face that can be cut nowhere else, e.g. a patch of four Edges that runs out almost tangentially at two of its corners; Freeform lays its net the same way, so its edits stay where they are. The share keeps a rectangle with a slight bend in one side four-sided (up to 22.5° beside right angles) and a rectangle with a corner cut off (two turns of 45°) five-cornered. The turns do not depend on where the Loop starts, so neither do the corners.
+
+Nothing jumps at the 5°. The corners are always the joints that turn most, so a joint that comes to turn a little more than the bound decides at most whether a Face is taken, never where it is cut. Below the bound and above it the cage would round a kink alike, by an amount in proportion to the angle.
+
+Joints within a side or a rim are not judged by a tolerance: a kink between the Edges, or between their curves on the Surface, is rounded by the cage, whose boundary passes through the samples of the side. Between two samples it leaves the Edge there by up to 0.9 % of their distance for a kink of 3°, 1.5 % for 5° and 6.5 % for 22.5°; more cage Faces make it less. A rim has the bound of 5° alone: its columns belong to the other rim as well, so none of them can be laid on a corner. Gaps are judged by the tolerance of the boundary, the largest of the Edges and Vertices of the Face: two pieces that meet lie within it of one Vertex, so within twice it of each other.
+
+**Neighbours.** Two sides of different Faces are one if their samples lie within the sum of the tolerances of the two boundaries of each other. The two counts belong to the first Face; each neighbour takes them exchanged where its common side runs along the other direction of its grid, so a common side always has one count in a row or a block of Faces. Where three Faces meet round a corner and the counts differ, one of the common sides can ask for both counts; the Face then follows its first neighbour, and the other side stays open. Equal counts always close.
+
+| The Face | What the user is told |
+| --- | --- |
+| one Loop without four clear corners | `Subd.FaceCorners`, with their number |
+| two trims, a corner on one of them | `Subd.FaceRimCorners`, with their number |
+| three Loops or more | `Subd.FaceLoops`, with their number |
+| closed round the Surface, a ring of several Edges | `Subd.FaceRings` |
+| sides that leave a gap, a side at a pole, four corners in one line, rims with no band between them | `Cage.FaceNotClosed`, `Cage.SideCollapses`, `Cage.CornersInLine`, `Cage.RimsFold` |
+
+Each names the Face, and the page lights it up. The errors of the cage carry a position in the list the operation takes; the session, which knows the operation, turns it into the objects (`ModelRefs::chosen_at`). The sections of a Loft use the same way.
+
+**Three, five and more corners are refused, for now.** A Face with n corners could carry a cage of n patches round a middle vertex. That needs one count for all sides instead of two, an even one, so that each side is cut at its middle, and the neighbours would have to take it over. It is a tool of its own to design, not a case of this one; until then a Split Line through the Face gives parts with four corners.
+
 ### From Faces on a sheet with a hole
 
 Keep both boundaries of an annulus. A closed row of the cage follows each rim, with no duplicated column at the join. The first count specifies faces per quarter of the circumference, so the default of four produces sixteen columns. The limit per direction applies to the whole circumference. The second count specifies faces across the band.
 
 | Boundary | Grid |
 | --- | --- |
-| Four smooth chains meeting at corners | Interpolate the four sides in the parameter plane. |
+| Four chains meeting at corners | Interpolate the four sides in the parameter plane. |
 | Two winding rings of one Lane each | Open the tube between the rings and use the four sides of the resulting patch. |
-| Two non-winding, smooth closed Loops | Match the rims cyclically and build a periodic grid. |
-| Broken or kinked rims, no consistent orientation, or other boundary structure | Refuse the fit before changing the cage. |
+| Two non-winding closed Loops without a corner | Match the rims cyclically and build a periodic grid. |
+| Rims with a gap or a corner, no consistent orientation, or other boundary structure | Refuse the fit before changing the cage. |
 
 Sample each rim at equal fractions of its arc length in space. Traverse the second rim in reverse. For each cyclic shift, check the sign of the bilinear Jacobian at the four corners of every cell between the sampled rims. A zero or change of sign rules out the shift, since the determinant is affine on each cell. Choose the shortest total length of the straight segments between paired samples, keeping the smaller shift on a tie within the sum of the linear resolutions. Interpolate each pair in the parameter plane and evaluate the Surface at the resulting grid points. This checks the sampled grid. It cannot certify the shape of the subdivision limit between samples.
 
@@ -1024,7 +1057,7 @@ The cage layer of the viewer, the mode in the store, the controller, the page, t
 - **Alt with a drag on a handle is one step of the history.** The values of the tool Transform have the flag `extrude`; with it the tool builds the extrusion by the distance zero (`extrudeInPlace`) followed by the Transform of `Left`, and the preview and the release send both operations as one batch, so one undo takes both back. The extrusion is not a request of its own that the drag waits for, and an Alt drag where nothing can be extruded is an ordinary drag.
 - **Where the handle stands.** In every space it stands at the centre of the cage points of the selection, where the pointer picked them; only in the display Smooth, which shows no cage, it stands at the centre of the limit points, on the surface. Its axes in Selection and Normal are those of the frame the kernel reports for the selection (`SubdFrame`, asked again when the selection or the cage changes, not during a preview); the frame of an earlier cage stays shown until the answer for the new one arrives, and a frame of another selection is never shown. The amount of a drag is computed on the screen in the axes shown; in Selection it is turned into a vector of the world with them and sent in the space `World`, in Normal it is sent as coordinates (the axes of the world as the coordinates) in the space `Normal`, which the kernel reads in the frame of each vertex. The pivot of a turn or a scaling is where the handle stood when the drag began.
 - **Per element frames of the space Normal are per vertex.** A vertex shared by several selected elements would have several frames if every element had its own; the frame of a vertex, not of an element, is the one rule, so a selected face moves each of its vertices along the normal of the surface at that vertex. The reply of `SubdFrame` therefore carries the frame of the selection only.
-- **Every tool of section 2 has its command, its icon, its texts and a test of its `build`.** The tools that take objects of the model (Extrude Curves, Revolve, Sweep, Pipe, Loft, From Faces, Pull, Match) have fields of the parameter kinds `objects`, `sections` and `point`: the selection fields of the feature pages on the values of the tool, shown with the same box. A tool that has one starts with the first of them active; while one is active the 3D view lets the pointer pick the kinds of the field (curves of sketches, Edges and pieces of them, Faces, and for Pull the Bodies of picked Faces), a press that finds none falls through to the cage, and Escape gives the pointer back to the cage before it ends the tool. The model shown around the cage is the base view, the state before the feature. The round primitives take a base plane and an offset as Box does; Revolve takes an axis of the world through a chosen point.
+- **Every tool of section 2 has its command, its icon, its texts and a test of its `build`.** The tools that take objects of the model (Extrude Curves, Revolve, Sweep, Pipe, Loft, From Faces, Pull, Match) have fields of the parameter kinds `objects`, `sections` and `point`: the selection fields of the feature pages on the values of the tool, shown with the same box. A tool that has one starts with the first of them active; started from the model, outside the mode, with the selected objects its first list takes already in it, as the page of a feature starts with the selection (the sections of a Loft start empty: the selection does not say where one ends); while one is active the 3D view lets the pointer pick the kinds of the field (curves of sketches, Edges and pieces of them, Faces, and for Pull the Bodies of picked Faces), a press that finds none falls through to the cage, and Escape gives the pointer back to the cage before it ends the tool. The model shown around the cage is the base view, the state before the feature. The round primitives take a base plane and an offset as Box does; Revolve takes an axis of the world through a chosen point.
 - **The matches the feature keeps are listed on the page** with their chain, their continuity and their target; the pointer over an entry highlights its chain in the cage and the first curve of its target in the model, and its button removes it with `RemoveSubdMatch`. The largest `deviation` of the last edit or preview is held with the cage and shown as a measured value.
 - **The icons** were signed off by the user on 2026-12-08 ([ui/icons.md](ui/icons.md)).
 - **A refused preview leaves no preview.** When the kernel refuses the values of a tool in a preview, the kernel still holds the preview of the values before; the store then ends it, so that the cage shown is the one the history has, beside the reason of the refusal. A newer preview that is already waiting is not touched. The commands of the selection queries are enabled by what each needs selected (Grow, Shrink and Linked need an element, Select between two of one kind), not only by whether they have a question to ask.

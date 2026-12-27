@@ -148,6 +148,21 @@ pub enum SketchOp {
         /// takes.
         line: SketchRef,
     },
+    /// Offset curves of the sketch, in the plane of a planar sketch or in the flat of a Surface Sketch: chains and
+    /// areas move as wholes, by the rules of the offset of [`SketchOp::Derive`]. The offset is a derivation of the
+    /// sketch from its own entities ([`SketchDerivationView::own_sources`]): it follows them, what is asked of it moves
+    /// them, and an edit of one of its entities makes this one an entity of the user. Creates the derivation, then its
+    /// entities, then its points. An object of the model before the sketch is no source: [`SketchOp::Derive`] offsets
+    /// it.
+    OffsetEntities {
+        /// The entities, at least one; one given twice counts once, and a copy on another turn of a Surface Sketch
+        /// stands for its original.
+        entities: Vec<SketchRef>,
+        /// The distance in mm, as for [`DerivationKindSpec::Offset`].
+        distance: f64,
+        /// Whether its entities are construction geometry.
+        construction: bool,
+    },
     /// Repeat entities of the sketch along one or two directions or about a point. The pattern owns its instances:
     /// points and entities of the sketch that follow their originals. A conic brings its legs. Creates the pattern,
     /// then per direction its step, a construction line or arc, with its new points (its end; of an arc its middle and
@@ -285,7 +300,8 @@ pub enum SketchOp {
         derivation: SketchRef,
     },
     /// Break the link of a derivation: it no longer follows its sources, and everything it yields stays where it is,
-    /// fixed ([`SketchDerivationView::held`]). What it shared with another derivation is of each its own from then on.
+    /// fixed ([`SketchDerivationView::held`]); what an offset of entities of the sketch yields becomes geometry of the
+    /// user, and the offset goes. What it shared with another derivation is of each its own from then on.
     /// Refused for the boundary of a Surface Sketch, for a derivation that is held already, and for a link to another
     /// component that was made while the part was edited from another occurrence ([`SketchLinkView::from`]).
     HoldDerivation {
@@ -1414,7 +1430,8 @@ pub struct SketchPointView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub same_y: Option<NameId>,
-    /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
+    /// The derivation it belongs to, if it is taken from outside the sketch or is of an offset of entities of the
+    /// sketch ([`SketchDerivationView::own_sources`]): it follows what it is taken from.
     pub derivation: Option<NameId>,
     /// The point it is the copy of on another turn of a Surface Sketch: it follows its original.
     pub copy: Option<TurnCopyView>,
@@ -1442,8 +1459,14 @@ pub struct SketchDerivationView {
     pub name: NameId,
     /// What it does.
     pub kind: DerivationKindSpec,
-    /// The objects it takes geometry from; none for the boundary of a Surface Sketch and a held derivation.
+    /// The objects outside the sketch it takes geometry from; none for the boundary of a Surface Sketch, a held
+    /// derivation and an offset of entities of the sketch.
     pub sources: Vec<NameId>,
+    /// The entities of the sketch itself an offset is taken from ([`SketchOp::OffsetEntities`]), which it follows; none
+    /// for every other derivation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<NameId>>")]
+    pub own_sources: Vec<NameId>,
     /// Whether its entities are construction geometry.
     pub construction: bool,
     /// Whether it is held: a copy of a sketch could not take its sources over, or its link was broken or lies in an
@@ -1529,7 +1552,8 @@ pub struct SketchEntityView {
     /// per connected piece (the curve of most entities, each contour of a text); for a point entity and an entity
     /// without a valid curve at its solved position its points.
     pub polylines: Vec<F32Buffer>,
-    /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
+    /// The derivation it belongs to, if it is taken from outside the sketch or is of an offset of entities of the
+    /// sketch ([`SketchDerivationView::own_sources`]): it follows what it is taken from.
     pub derivation: Option<NameId>,
     /// The entity it is the copy of on another turn of a Surface Sketch: construction that follows its original, the
     /// shadow of the original there that relations name.

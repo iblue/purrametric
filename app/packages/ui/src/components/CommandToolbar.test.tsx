@@ -335,6 +335,16 @@ describe('the search of commands', () => {
     expect(fill?.textContent).toContain(t('tab.subd'));
   });
 
+  it('finds a command by what it is called elsewhere and shows that name beside its own', async () => {
+    const { field } = await search('unstitch');
+    expect(matches()[0]?.textContent).toContain(t('token.Unknit'));
+    expect(matches()[0]?.textContent).toContain('Unstitch');
+    // Found by its own name it shows no other.
+    fireEvent.change(field, { target: { value: t('token.Unknit') } });
+    expect(matches()[0]?.textContent).toContain(t('token.Unknit'));
+    expect(matches()[0]?.textContent).not.toContain('Unstitch');
+  });
+
   it('finds Transform by its name and its body operations ahead of tooltip matches', async () => {
     const { field } = await search('Copy');
     expect(matches()[0]?.textContent).toContain(t('search.transform'));

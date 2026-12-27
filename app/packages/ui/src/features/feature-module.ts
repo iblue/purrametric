@@ -3,7 +3,7 @@
 // marks to drag, the markers it shows to click, the manipulator whose handles move it, when it can be previewed, its
 // commands, how it is placed on an object of the model and how an existing one opens. The frame knows no single
 // feature, only the registry.
-import type { BasePlane, FeatureParameter, NameId, Revived } from '@purrametric/protocol';
+import type { BasePlane, FeatureParameter, FeatureView, NameId, Revived } from '@purrametric/protocol';
 import {
   inputView,
   type App,
@@ -326,6 +326,16 @@ export interface FeatureModule<K extends FeatureKind> {
    * object in a field of its own.
    */
   readonly fromPicks?: FeatureFromPicks<SpecOf<K>>;
+  /**
+   * What a kind says that gives faces of the input a new surface under their old names, so that the way from such a face
+   * leads to it and not only to the feature that made the face (see `lastReshaping`); absent for every other kind.
+   */
+  readonly reshapes?: {
+    /** The faces a feature with the parameters `spec` reshapes. */
+    faces(spec: SpecOf<K>): readonly NameId[];
+    /** The ids of its commands in the context menu of a face it reshaped. */
+    readonly menu: readonly string[];
+  };
   /** Its lengths or angles that the 3D view shows as marks to drag, or none if it has no such numbers. */
   readonly measures: FeatureMeasures<SpecOf<K>> | null;
   /**
@@ -517,6 +527,32 @@ export function selectedFaces(state: AppState): NameId[] {
 }
 
 /**
+ * The last feature in effect that gave the face `name` its surface under its old name, where `facesOf` says which faces
+ * a feature with given parameters reshapes; none if no feature did. A face cut from another one later has the surface of
+ * that one, so the names it extends count as well.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(features · faces they reshape + links of the name).
+ */
+export function lastReshaping(
+  state: Pick<AppState, 'part' | 'names'>,
+  name: NameId,
+  facesOf: (spec: Spec) => readonly NameId[],
+): Revived<FeatureView> | null {
+  const names = new Set<NameId>();
+  for (let next: NameId | null = name; next !== null && !names.has(next);) {
+    names.add(next);
+    const body = state.names.get(next);
+    next = body?.type === 'linked' ? body.base : null;
+  }
+  const inEffect = state.part?.features.slice(0, state.part.rollback).filter((feature) => !feature.suppressed) ?? [];
+  return inEffect.findLast((feature) => facesOf(feature.spec).some((face) => names.has(face))) ?? null;
+}
+
+/**
  * The selected edges of the input, of any body, in the order of the selection: those a new feature that works on edges
  * of solids and of sheets starts with (an extend surface, a pipe cut).
  *
@@ -526,6 +562,28 @@ export function selectedFaces(state: AppState): NameId[] {
 export function selectedEdges(state: AppState): NameId[] {
   const objects = viewObjects(inputView(state));
   return state.selection.filter((name) => objects.get(name)?.kind === 'edge');
+}
+
+/**
+ * The kinds of objects a field takes that is bounded or guided by curves piece by piece (a fill, a planar surface):
+ * pieces of curves of sketches, where points of the sketch cut the curve under the pointer, else the curve; pieces of
+ * edges of bodies, where points of sketches cut the edge under the pointer, else the edge; and construction curves.
+ */
+export const CURVE_OR_PIECE_KINDS = ['sketchPiece', 'sketchCurve', 'edgePiece', 'edge', 'curve'] as const;
+
+/**
+ * The selected curves of sketches, edges and pieces of either of the input, in the order of the selection: those a new
+ * feature starts with whose field takes `CURVE_OR_PIECE_KINDS`.
+ *
+ * # Preconditions
+ * None.
+ */
+export function selectedCurvesOrPieces(state: AppState): NameId[] {
+  const objects = viewObjects(inputView(state));
+  return state.selection.filter((name) => {
+    const kind = objects.get(name)?.kind;
+    return kind === 'sketchCurve' || kind === 'sketchPiece' || kind === 'edge' || kind === 'edgePiece';
+  });
 }
 
 /**

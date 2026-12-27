@@ -168,7 +168,7 @@ impl<'a> Regeneration<'a> {
     ) -> Regeneration<'a> {
         let references = feature.references();
         let mut state = input.clone();
-        state.start_feature();
+        state.start_feature(feature.name());
         Regeneration {
             feature: feature.name().clone(),
             creator,

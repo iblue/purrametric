@@ -13,9 +13,7 @@ use std::sync::Arc;
 use pm_analysis::MeshQuality;
 use pm_assembly::{AssemblyError, Surroundings};
 use pm_expression::{Expression, VariableValues};
-use pm_features::{
-    LaidFaces, LaidRegion, ParameterError, SketchEntry, SketchPlace, State, SurfacePlacement, SurfaceRegions,
-};
+use pm_features::{LaidFaces, LaidRegion, ParameterError, SketchPlace, State, SurfacePlacement, SurfaceRegions};
 use pm_font::FontSource;
 use pm_geometric_algorithms::Turns;
 use pm_geometric_algorithms::prelude::*;
@@ -216,7 +214,8 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             }
             SketchOp::Extend { entity, end, target } => nested.extend([*entity, *end, *target]),
             SketchOp::ShowHandle { entity, end } => nested.extend([*entity, *end]),
-            SketchOp::AddPoint { .. } | SketchOp::Derive { .. } => {}
+            // The sources of an offset are entities of the sketch.
+            SketchOp::AddPoint { .. } | SketchOp::OffsetEntities { .. } | SketchOp::Derive { .. } => {}
         }
         references.extend(nested.into_iter().map(|r| (r, DerivationKind::Convert)));
         references.extend(planes.into_iter().map(|r| (r, DerivationKind::Plane)));
@@ -503,6 +502,18 @@ impl<'a> Translation<'a> {
                 entities: self.sources(entities, at, ops)?,
                 line: r(line)?,
             },
+            SketchOp::OffsetEntities {
+                entities,
+                distance,
+                construction,
+            } => {
+                kernel_kind(DerivationKindSpec::Offset { distance: *distance })?;
+                SketchEdit::OffsetEntities {
+                    sources: self.sources(entities, at, ops)?,
+                    distance: *distance,
+                    construction: *construction,
+                }
+            }
             SketchOp::AddPattern {
                 seeds,
                 layout,
@@ -619,6 +630,12 @@ impl<'a> Translation<'a> {
                         name.to_text()
                     )));
                 }
+                if let (DerivationKind::Offset { distance, .. }, false) = (kind, old.own.is_empty()) {
+                    return Ok(SketchEdit::SetOffsetDistance {
+                        offset: SketchRef::Name(name),
+                        distance,
+                    });
+                }
                 SketchEdit::SetDerivationKind {
                     derivation: SketchRef::Name(name),
                     kind,
@@ -728,7 +745,7 @@ impl<'a> Translation<'a> {
     fn sources(&self, sources: &[WireRef], at: usize, ops: &[SketchOp]) -> Result<Vec<SketchRef>, Refusal> {
         if sources.is_empty() {
             return Err(Refusal::BadRequest(format!(
-                "operation {at} repeats or mirrors nothing"
+                "operation {at} repeats, mirrors or offsets nothing"
             )));
         }
         sources
@@ -1265,9 +1282,9 @@ pub fn curve_image_views(outside: &[SnapCurve], names: &mut NameTable) -> Vec<Cu
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions but that
 /// of a spline or a conic, as many as its kind says for a shape but a conic, none for the operations that only change
-/// or remove; `Chamfer`, `Fillet`, `Mirror`, `AddPattern`, `SetPattern`, `Split`, `Trim`, `Extend` and `Derive` depend
-/// on the geometry, `ShowHandle` creates two or none, a spline and a conic added the legs they lack after themselves,
-/// and the edits of a spline's form the points and legs its new form takes.
+/// or remove; `Chamfer`, `Fillet`, `Mirror`, `OffsetEntities`, `AddPattern`, `SetPattern`, `Split`, `Trim`, `Extend`
+/// and `Derive` depend on the geometry, `ShowHandle` creates two or none, a spline and a conic added the legs they lack
+/// after themselves, and the edits of a spline's form the points and legs its new form takes.
 fn creates(op: &SketchOp) -> Option<u32> {
     match op {
         SketchOp::AddEntity {
@@ -1282,6 +1299,7 @@ fn creates(op: &SketchOp) -> Option<u32> {
         SketchOp::Chamfer { .. }
         | SketchOp::Fillet { .. }
         | SketchOp::Mirror { .. }
+        | SketchOp::OffsetEntities { .. }
         | SketchOp::AddPattern { .. }
         | SketchOp::SetPattern { .. }
         | SketchOp::DissolvePattern { .. } => None,
@@ -2141,6 +2159,11 @@ pub fn sketch_view(
                 name: names.id(&d.name),
                 kind: kind_spec(d.kind),
                 sources: d.sources.iter().map(|r| names.id(r.name())).collect(),
+                own_sources: d
+                    .own
+                    .iter()
+                    .map(|source| names.id(&sketch.entity(source.entity).name))
+                    .collect(),
                 construction: d.construction,
                 held: d.held,
                 link: parts
@@ -2288,20 +2311,26 @@ fn surface_view(
     }
 }
 
-/// A solved sketch of a state as a model view shows it, in world coordinates: the entities that are not
+/// The solved sketch `sketch` of `state` as a model view shows it, in world coordinates: the entities that are not
 /// construction geometry as polylines with the middle of each, the regions, and the pieces of the curves as polylines
 /// with the middle of each, all at `quality`. Pieces that cannot be formed leave none to pick; a feature that takes
 /// one reports why.
 ///
+/// # Preconditions
+/// The index `sketch` is below the number of sketches of the state.
+///
 /// # Cost
 /// The sampling of every entity and every piece, the forming of the pieces on first use
-/// ([`SketchEntry::pieces`]), and the triangulation of every region.
+/// ([`State::sketch_pieces`]), and the triangulation of every region.
 pub fn sketch_display(
-    entry: &SketchEntry,
+    state: &State,
+    sketch: u32,
     quality: MeshQuality,
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> SketchDisplay {
+    let entry = state.sketch_at(sketch);
+    let cut = state.sketch_pieces(sketch).unwrap_or_default();
     let sketch = &entry.sketch;
     let place = entry.place();
     let curves = sketch
@@ -2350,9 +2379,7 @@ pub fn sketch_display(
                 })
             })
             .collect(),
-        pieces: entry
-            .pieces()
-            .unwrap_or_default()
+        pieces: cut
             .iter()
             .filter_map(|piece| {
                 // A piece lies on the Faces of a Surface Sketch as a whole or not at all: the boundary cuts it.

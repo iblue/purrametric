@@ -136,7 +136,7 @@ export function cage(page: Page): Promise<CageState> {
       previewing: open.previewing,
       tool: open.tool?.id ?? null,
       error: open.error?.code ?? null,
-      refusal: open.refusal?.code ?? null,
+      refusal: open.refusal?.error.code ?? null,
       display: open.display,
       kinds: { ...open.kinds },
       findings: {

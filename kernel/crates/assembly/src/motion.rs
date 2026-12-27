@@ -63,7 +63,7 @@ impl TwistMap {
     /// The identity.
     pub const IDENTITY: TwistMap = TwistMap {
         a: Mat3::IDENTITY,
-        b: Mat3 { values: [0.0; 9] },
+        b: Mat3::ZERO,
         c: Mat3::IDENTITY,
     };
 

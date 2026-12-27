@@ -62,9 +62,9 @@ struct Foot {
 
 impl BlendSurface {
     /// The curve M of the centres of the circles in the world, with the parameter u: the line of the centres where the
-    /// edge is a line and they keep to it, otherwise the quintic pieces of the fit put together, exact on the fit,
-    /// which end where the data end ([`BlendSurface::data_range`]) or close over the period of a closed edge. Empty
-    /// where the pieces make no regular curve, as where the centre stands still.
+    /// edge is a line in the world with the parameter u and they keep to it, otherwise the quintic pieces of the fit
+    /// put together, exact on the fit, which end where the data end ([`BlendSurface::data_range`]) or close over the
+    /// period of a closed edge. Empty where the pieces make no regular curve, as where the centre stands still.
     ///
     /// For a round of constant radius this is the path of the centre of its ball.
     ///
@@ -96,8 +96,9 @@ impl BlendSurface {
         Some(Curve::Nurbs(Arc::new(spine)))
     }
 
-    /// The line of the centres of the circles over a straight edge, with its parameter; empty where the edge is no line
-    /// or the centres leave the line within the range of the edge.
+    /// The line of the centres of the circles over a straight edge, with its parameter; empty where the edge is no
+    /// line, the centres leave the line within the range of the edge, or the placement has a scale: the parameter of a
+    /// line is its length, which the parameter u of the scaled edge is not.
     ///
     /// # Cost
     /// O(1): two evaluations of the circles.
@@ -105,8 +106,11 @@ impl BlendSurface {
         let Curve::Line(edge) = self.edge() else {
             return None;
         };
+        if !self.placement.is_rigid() {
+            return None;
+        }
         // The edge lies in the space of the definition and the circles in the world: its direction is placed as they
-        // are, and the placement, a rigid motion, keeps its parameter.
+        // are, and the rigid motion keeps its parameter.
         let direction = self.placement.apply_direction(edge.direction());
         let (u0, u1) = self.range();
         let centre = self.circle(u0).centre;
@@ -146,8 +150,8 @@ impl BlendSurface {
     /// ([`SpanIndex::new`]).
     pub fn spine_foot(&self, p: Vec3, us: Range, accuracy: f64) -> (f64, f64) {
         let q = self.placement.inverse().apply_point(p);
-        let (u, circle) = self.spine_centre(q, us, accuracy);
-        (u, q.dist(circle.centre))
+        let (u, circle) = self.spine_centre(q, us, self.length_in_definition(accuracy));
+        (u, self.length_in_world(q.dist(circle.centre)))
     }
 
     /// The place u of [`BlendSurface::spine_foot`] for the point `q` in the space of the definition, and the circle of

@@ -744,6 +744,38 @@ impl Part {
         }
     }
 
+    /// True if both parts are one version of a part: the same features, computed states, rollback marker, counters,
+    /// variables and looks, shared by clones that nothing has changed since. Parts that only hold equal contents are
+    /// not one version. An edit of the one then gives what the same edit of the other gives.
+    ///
+    /// # Cost
+    /// A comparison of pointers and of the counters.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_features::{BugFile, BugSink, Part};
+    /// # struct NoBugs;
+    /// # impl BugSink for NoBugs {
+    /// #     fn write(&self, _file: BugFile) -> pm_errors::BugId {
+    /// #         unreachable!("nothing regenerates")
+    /// #     }
+    /// # }
+    ///
+    /// let part = Part::new(Arc::new(NoBugs));
+    /// assert!(part.same_version(&part.clone()));
+    /// assert!(!part.same_version(&Part::new(Arc::new(NoBugs))), "two parts, both empty");
+    /// ```
+    pub fn same_version(&self, other: &Part) -> bool {
+        Arc::ptr_eq(&self.features, &other.features)
+            && Arc::ptr_eq(&self.states, &other.states)
+            && self.rollback == other.rollback
+            && self.counters == other.counters
+            && Arc::ptr_eq(&self.variables, &other.variables)
+            && Arc::ptr_eq(&self.appearance, &other.appearance)
+    }
+
     /// Notes a change from `at` on: the cache from there is dropped, the revision counts.
     fn changed(&mut self, at: usize) {
         self.drop_cache(at);

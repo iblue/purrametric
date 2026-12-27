@@ -868,9 +868,9 @@ pub enum ReplyBody {
         /// features, and where the state before it is not computed or it fails. Boxed, because it is larger than the
         /// rest of a reply needs to be for the many replies without it.
         freeform: Option<Box<FreeformView>>,
-        /// The edges of the faces a changed or inserted Freeform rebuilds with their conditions, each once, also where it
-        /// fails, so that the user can change what it asks for; empty for other changes and other features, and where
-        /// the state before it is not computed.
+        /// The edges of the faces a changed or inserted Freeform rebuilds with their conditions, each once, also where
+        /// it fails, so that the user can change what it asks for; empty for other changes and other features, and
+        /// where the state before it is not computed.
         freeform_edges: Vec<FreeformEdgeChoiceView>,
     },
     /// The open sketch changed.

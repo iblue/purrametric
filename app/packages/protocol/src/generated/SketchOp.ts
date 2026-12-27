@@ -117,7 +117,20 @@ entities: Array<SketchRef>,
  * The line: one of the sketch, or a straight edge or a line outside it, whose reference geometry the sketch
  * takes.
  */
-line: SketchRef, } | { "type": "addPattern", 
+line: SketchRef, } | { "type": "offsetEntities", 
+/**
+ * The entities, at least one; one given twice counts once, and a copy on another turn of a Surface Sketch
+ * stands for its original.
+ */
+entities: Array<SketchRef>, 
+/**
+ * The distance in mm, as for [`DerivationKindSpec::Offset`].
+ */
+distance: number, 
+/**
+ * Whether its entities are construction geometry.
+ */
+construction: boolean, } | { "type": "addPattern", 
 /**
  * The entities, at least one.
  */

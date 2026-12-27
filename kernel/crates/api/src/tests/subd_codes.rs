@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use pm_arena::Id;
+use pm_face_algorithms::NoSides;
 use pm_features::{FeatureError, SubdFailure};
 use pm_naming::{Name, Token};
 use pm_protocol::subd::{SubdElement, SubdKind};
@@ -120,7 +121,10 @@ fn cage_errors() -> Vec<CageError> {
         CageError::SweepFolds,
         CageError::RailDegenerate,
         CageError::ZeroVolume,
-        CageError::NotFourSided(1),
+        CageError::FaceNotClosed(1),
+        CageError::SideCollapses(1),
+        CageError::CornersInLine(1),
+        CageError::RimsFold(1),
         CageError::NotARow(v),
         CageError::TargetEmpty,
         CageError::NoTangentPlane(v),
@@ -248,6 +252,22 @@ fn failures() -> Vec<SubdFailure> {
         SubdFailure::NotAChain { curves: vec![name()] },
         SubdFailure::NotOneChain { chains: vec![name()] },
         SubdFailure::NoFaceBeside { target: name() },
+        SubdFailure::FaceWithoutSides {
+            face: name(),
+            reason: NoSides::Corners(5),
+        },
+        SubdFailure::FaceWithoutSides {
+            face: name(),
+            reason: NoSides::RimCorners(4),
+        },
+        SubdFailure::FaceWithoutSides {
+            face: name(),
+            reason: NoSides::Loops(3),
+        },
+        SubdFailure::FaceWithoutSides {
+            face: name(),
+            reason: NoSides::Rings,
+        },
         SubdFailure::MatchChainGone {
             index: 0,
             vertices: vec![name()],
@@ -283,9 +303,14 @@ fn every_error_that_can_reach_the_ui_has_a_sample_here() {
         mismatches().len(),
         variants_in(include_str!("../subd_errors.rs"), "RequestMismatch") + 2
     );
+    // The four reasons why a Face has no sides make four samples of one variant.
     assert_eq!(
         failures().len(),
-        variants_in(include_str!("../../../features/src/subd.rs"), "SubdFailure")
+        variants_in(include_str!("../../../features/src/subd.rs"), "SubdFailure") + 3
+    );
+    assert_eq!(
+        4,
+        variants_in(include_str!("../../../face-algorithms/src/sides.rs"), "NoSides")
     );
 }
 

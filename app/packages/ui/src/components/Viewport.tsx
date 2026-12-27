@@ -37,19 +37,12 @@ import { shallow } from 'zustand/vanilla/shallow';
 
 import { runShortcut } from '../commands/current-context';
 import { ctrl, currentCommandContext, ENTER_KEY, matches, SEPARATOR, SPACE_KEY } from '../commands/command';
-import {
-  CURVE_MENU,
-  DISPLAY_STYLE_COMMANDS,
-  displayStyleIcon,
-  FACE_MENU,
-  PLANE_MENU,
-  VIEW_MENU,
-} from '../commands/registry';
+import { CURVE_MENU, DISPLAY_STYLE_COMMANDS, displayStyleIcon, PLANE_MENU, VIEW_MENU } from '../commands/registry';
 import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
 import type { PickedObject } from '../features/feature-module';
-import { draftBasePlanes, draftNames, focusOf, placementCommands } from '../features/registry';
+import { draftBasePlanes, draftNames, faceMenu, focusOf, placementCommands } from '../features/registry';
 import { pickableIn } from '../features/pages';
 import { HandleValueField } from '../modes/handle-value-field';
 import { MODES } from '../modes/registry';
@@ -847,16 +840,15 @@ function useContextMenu(viewer: Viewer | null) {
       const on = menuTarget(state, viewer, screen);
       const offered = on === null || state.mode.kind !== 'model' ? [] : placementCommands(state, on);
       const curve = on?.kind === 'edge' || on?.kind === 'sketchCurve';
-      const face =
-        state.mode.kind === 'model' && on?.kind === 'face' && inputView(state).faces.get(on.name)?.feature != null;
-      const target = offered.length > 0 || curve || face ? on : null;
+      const ofFace = state.mode.kind === 'model' && on?.kind === 'face' ? faceMenu(state, on.name) : [];
+      const target = offered.length > 0 || curve || ofFace.length > 0 ? on : null;
       // In the model an object the menu acts on becomes the selection, as a feature does in the tree.
       if (state.mode.kind === 'model' && target !== null && 'name' in target) {
         app.actions.select([target.name]);
       }
       const acting = [
         ...(target?.kind === 'basePlane' || target?.kind === 'plane' ? PLANE_MENU : []),
-        ...(face ? FACE_MENU : []),
+        ...ofFace,
         ...(curve ? CURVE_MENU : []),
       ];
       const commands = target ? [...offered, SEPARATOR, ...acting, SEPARATOR, ...VIEW_MENU] : VIEW_MENU;

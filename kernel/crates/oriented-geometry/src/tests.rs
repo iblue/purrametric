@@ -6,11 +6,11 @@ use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_geometry::{
-    Circle, Circle2, Curve, Cylinder, Frame, Frame2, Line, Line2, PCurve, PCurveEval, ParameterAxis, Plane, Sphere,
-    Surface, SurfaceCurve, SurfaceEval, Torus,
+    Circle, Circle2, Curve, Cylinder, Frame, Frame2, KnotVector, Line, Line2, Nurbs, NurbsSurface, PCurve, PCurveEval,
+    ParameterAxis, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, Vec2, Vec3, cos, sin};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3, cos, sin};
 use pm_topology::{BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
@@ -128,6 +128,61 @@ fn a_side_piece_follows_the_lane_in_either_direction() {
         assert_eq!(piece.curve, *lane.pcurve());
         assert_eq!((piece.t0, piece.t1), (lane.edge().t0(), lane.edge().t1()));
         assert_eq!(piece.reversed, bottom == Direction::Against);
+    }
+}
+
+#[test]
+fn a_face_lies_left_of_its_curve_where_the_lane_runs_along_it_in_the_plane() {
+    for facing in [Facing::Outward, Facing::Inward] {
+        for bottom in [Direction::Along, Direction::Against] {
+            let mut world = World::new();
+            let (face, _) = mantle(&mut world, facing, bottom);
+            for lane in world.face(face).lanes() {
+                let same = lane.uv_tangent(1.0).dot(lane.pcurve().derivative(1.0)) > 0.0;
+                assert_eq!(lane.lies_left_in_uv(), same, "{facing:?}, {:?}", lane.direction());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_lane_on_the_end_of_a_surface_has_the_derivatives_of_its_face() {
+    // The sheet (u, v, v³) over [0, 1]²: its third derivative along v is 6, beyond the end v = 0 that of the extension.
+    let knots = |degree: usize| {
+        let ends = [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat();
+        Arc::new(KnotVector::new(degree, ends, false).expect("knots"))
+    };
+    let column = |u: f64| {
+        [0.0, 0.0, 0.0, 1.0]
+            .iter()
+            .zip(0..)
+            .map(move |(&z, k)| Vec3::new(u, f64::from(k) / 3.0, z))
+    };
+    let points = column(0.0).chain(column(1.0)).collect();
+    let sheet = NurbsSurface::new(knots(1), knots(3), points, Vec::new()).expect("a sheet");
+    let sheet = Surface::Nurbs(Arc::new(sheet));
+    // The lower side lies beyond the end by half the tolerance of its edge.
+    let beyond = -0.5 * LINEAR_RESOLUTION;
+    let raw = sheet.derivatives(0.5, beyond, 3).at(0, 3).z;
+    assert!((raw - 6.0).abs() > 1.0, "beyond the end it is another one: {raw}");
+    for (inside, third) in [(true, 6.0), (false, raw)] {
+        let mut world = World::new();
+        let at_v = |v: f64| Curve::Line(Line::new(sheet.eval(0.0, v), Vec3::X));
+        let at_u = |u: f64| {
+            let curve = Nurbs::new(knots(3), column(u).collect(), Vec::new()).expect("a curve");
+            Curve::Nurbs(Arc::new(curve))
+        };
+        let lanes = rectangle(&mut world, &sheet, (0.0, 1.0), (beyond, 1.0), at_v, at_u, inside);
+        let face = sheet_face(&mut world, sheet.clone(), vec![lanes]);
+        let lane = world
+            .face(face)
+            .lanes()
+            .find(|lane| lane.pcurve().eval(0.5) == Vec2::new(0.5, beyond))
+            .expect("the lower side");
+        assert_eq!(lane.lies_left_in_uv(), inside);
+        let own = lane.own_derivatives(0.5, 3);
+        assert!((own.at(0, 3).z - third).abs() < 1e-6, "{inside}: {}", own.at(0, 3).z);
+        assert!((own.at(0, 0) - lane.edge().point(0.5)).length() < LINEAR_RESOLUTION);
     }
 }
 

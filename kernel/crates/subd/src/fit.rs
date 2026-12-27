@@ -16,15 +16,15 @@
 //! pieces do not influence each other. The edges that cross the chain at a kink are creased by the tool, so that the
 //! surface has a sharp edge along them.
 //!
-//! **Samples.** The samples lie at equal fractions of the arc length between the kinks ([`CurveEval::length`] and
-//! [`pm_geometry::Curve::at_length_share`] of the pieces), in as many faces as the count says; the count of a chain is divided among
-//! its pieces between kinks by their lengths ([`apportion`]).
+//! **Samples.** The samples lie at equal fractions of the arc length between the kinks ([`MeasuredChain`]), in as many
+//! faces as the count says; the count of a chain is divided among its pieces between kinks by their lengths
+//! ([`apportion`]).
 
 use std::cmp::Ordering;
 use std::ops::Range;
 
 use pm_geometric_algorithms::PreparedCurve;
-use pm_geometry::{ChainPiece, CurveChain, CurveEval, JointKind, place_at_arc};
+use pm_geometry::{CurveChain, CurveEval, JointKind, MeasuredChain};
 use pm_numerics::{
     Cholesky, Comparison, LINEAR_RESOLUTION, SymmetricEnvelope, Vec3, classify, compare_exact, compare_with_tolerance,
 };
@@ -462,35 +462,6 @@ fn runs_of(chain: &CurveChain) -> (CurveChain, Vec<Range<usize>>, bool) {
     (chain.clone(), starts.zip(ends).map(|(a, b)| a..b).collect(), false)
 }
 
-/// The lengths of the pieces of a run.
-///
-/// # Errors
-/// [`CageError::CurveNotMeasurable`] with `which` if the length of a piece does not converge.
-fn piece_lengths(pieces: &[ChainPiece], which: Parameter) -> Result<Vec<f64>, CageError> {
-    pieces
-        .iter()
-        .map(|piece| piece.length().map_err(|_| CageError::CurveNotMeasurable(which)))
-        .collect()
-}
-
-/// The place at the arc length `arc` from the start of a run, in the direction of travel.
-///
-/// # Parameters
-/// - `pieces`: the pieces of the run.
-/// - `lengths`: their lengths.
-/// - `arc`: the arc length from the start of the run, from 0 to the sum of the lengths.
-/// - `which`: the parameter the chain is, for the error.
-///
-/// # Returns
-/// The position of the piece in the run, the parameter of its curve and the point.
-///
-/// # Errors
-/// [`CageError::CurveNotMeasurable`] with `which` where the search for the parameter does not converge.
-fn locate(pieces: &[ChainPiece], lengths: &[f64], arc: f64, which: Parameter) -> Result<(usize, f64, Vec3), CageError> {
-    let (chosen, t) = place_at_arc(pieces, lengths, arc).map_err(|_| CageError::CurveNotMeasurable(which))?;
-    Ok((chosen, t, pieces[chosen].curve.eval(t)))
-}
-
 /// The place of a chain nearest to a point: the piece, the parameter of its curve there and the distance.
 ///
 /// Of two places equally near, within the linear resolution, the one on the earlier piece.
@@ -606,16 +577,61 @@ pub fn restarted_at(chain: &CurveChain, place: (usize, f64)) -> CurveChain {
 /// assert!((fitted.points[3].length() - radius).abs() < 1e-9);
 /// ```
 pub fn fit_chain(chain: &CurveChain, faces: u32, which: Parameter) -> Result<FittedChain, CageError> {
-    let total = count(faces, which)?;
-    if chain.is_closed() && total < FACES_AROUND_MIN as usize {
-        return Err(CageError::CountOutOfRange(which));
-    }
+    let total = chain_count(chain, faces, which)?;
     let split = Split::new(chain, which)?;
     if total < split.ranges.len() {
         return Err(CageError::CountOutOfRange(which));
     }
-    let run_faces = apportion(total, &split.run_totals);
+    let run_faces = apportion(total, &split.run_totals());
     split.fit(&run_faces, which)
+}
+
+/// The count of faces along a chain.
+///
+/// # Errors
+/// [`CageError::CountOutOfRange`] with `which` for a count outside its range, which for a closed chain begins at
+/// [`FACES_AROUND_MIN`].
+fn chain_count(chain: &CurveChain, faces: u32, which: Parameter) -> Result<usize, CageError> {
+    let total = count(faces, which)?;
+    match chain.is_closed() && total < FACES_AROUND_MIN as usize {
+        true => Err(CageError::CountOutOfRange(which)),
+        false => Ok(total),
+    }
+}
+
+/// Fits the points of a cage to a chain as one run, whatever kinks it has: for a chain whose corners are known, a side
+/// of a Face. The samples lie at equal fractions of the arc length of the whole chain, and the boundary curve passes
+/// through them smoothly, so it rounds a kink between two of them. A closed chain is fitted as a cycle from its start.
+///
+/// # Parameters
+/// As for [`fit_chain`].
+///
+/// # Preconditions
+/// The chain meets the invariant of [`CurveChain`].
+///
+/// # Errors
+/// As [`fit_chain`].
+///
+/// # Cost
+/// As [`fit_chain`].
+///
+/// # Examples
+/// ```
+/// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+/// use pm_numerics::Vec3;
+/// use pm_subd::{Parameter, fit_chain, fit_run};
+///
+/// // Two lines of length 1 and 2 that turn by a right angle: three faces of one run have their ends 1 apart along it.
+/// let leg = |from: Vec3, to: Vec3, length: f64| ChainPiece::new(Curve::Line(Line::new(from, to)), 0.0, length, false);
+/// let bent = CurveChain::new(vec![leg(Vec3::ZERO, Vec3::X, 1.0), leg(Vec3::X, Vec3::Y, 2.0)], false);
+/// let run = fit_run(&bent, 3, Parameter::Sides).expect("a chain");
+/// assert_eq!(run.run_faces, vec![3]);
+/// assert_eq!(fit_chain(&bent, 3, Parameter::Sides).expect("a chain").run_faces, vec![1, 2]);
+/// ```
+pub fn fit_run(chain: &CurveChain, faces: u32, which: Parameter) -> Result<FittedChain, CageError> {
+    let total = chain_count(chain, faces, which)?;
+    let whole = std::iter::once(0..chain.pieces().len()).collect();
+    Split::measured((chain.clone(), whole, chain.is_closed()), which)?.fit(&[total], which)
 }
 
 /// A chain of curves fitted with the number of faces of every run given, as the faces of another chain were divided: the
@@ -686,13 +702,14 @@ pub fn is_cyclic(chain: &CurveChain) -> bool {
     runs_of(chain).2
 }
 
-/// A chain split into its runs and measured: what both ways of fitting it ([`fit_chain`], [`fit_chain_as`]) start from.
+/// A chain split into its runs and measured: what the ways of fitting it ([`fit_chain`], [`fit_chain_as`],
+/// [`fit_run`]) start from.
 struct Split {
     chain: CurveChain,
     ranges: Vec<Range<usize>>,
     cyclic: bool,
-    lengths: Vec<Vec<f64>>,
-    run_totals: Vec<f64>,
+    /// The pieces of every run, measured.
+    runs: Vec<MeasuredChain>,
 }
 
 impl Split {
@@ -701,19 +718,32 @@ impl Split {
     /// # Errors
     /// [`CageError::CurveNotMeasurable`] with `which` if a length does not converge.
     fn new(chain: &CurveChain, which: Parameter) -> Result<Split, CageError> {
-        let (chain, ranges, cyclic) = runs_of(chain);
-        let lengths: Vec<Vec<f64>> = ranges
-            .iter()
-            .map(|range| piece_lengths(&chain.pieces()[range.clone()], which))
-            .collect::<Result<_, _>>()?;
-        let run_totals = lengths.iter().map(|l| l.iter().sum()).collect();
+        Split::measured(runs_of(chain), which)
+    }
+
+    /// A chain with the ranges of its runs and whether it is one cycle ([`runs_of`]), and its runs measured.
+    ///
+    /// # Errors
+    /// As [`Split::new`].
+    fn measured(
+        (chain, ranges, cyclic): (CurveChain, Vec<Range<usize>>, bool),
+        which: Parameter,
+    ) -> Result<Split, CageError> {
+        let run = |range: &Range<usize>| CurveChain::new(chain.pieces()[range.clone()].to_vec(), false);
+        let runs = ranges.iter().map(|range| MeasuredChain::new(&run(range)));
+        let runs = runs.collect::<Result<Vec<_>, _>>();
+        let runs = runs.map_err(|_| CageError::CurveNotMeasurable(which))?;
         Ok(Split {
             chain,
             ranges,
             cyclic,
-            lengths,
-            run_totals,
+            runs,
         })
+    }
+
+    /// The arc length of every run.
+    fn run_totals(&self) -> Vec<f64> {
+        self.runs.iter().map(MeasuredChain::length).collect()
     }
 
     /// The samples and the cage points with `run_faces` faces in each run.
@@ -721,12 +751,12 @@ impl Split {
     /// # Errors
     /// [`CageError::CurveTooShort`] with `which` if a face of a run would be no longer than the linear resolution.
     fn fit(self, run_faces: &[usize], which: Parameter) -> Result<FittedChain, CageError> {
+        let run_totals = self.run_totals();
         let Split {
             chain,
             ranges,
             cyclic,
-            lengths,
-            run_totals,
+            runs,
         } = self;
         assert_eq!(run_faces.len(), ranges.len(), "a count of faces per run of the chain");
         for (&length, &faces) in run_totals.iter().zip(run_faces) {
@@ -750,7 +780,9 @@ impl Split {
                     (0, pieces[0].start_parameter(), pieces[0].start())
                 } else {
                     let arc = run_totals[run] * (i as f64 / run_faces[run] as f64);
-                    locate(pieces, &lengths[run], arc, which)?
+                    let place = runs[run].place_at_arc(arc);
+                    let (inside, t) = place.map_err(|_| CageError::CurveNotMeasurable(which))?;
+                    (inside, t, pieces[inside].curve.eval(t))
                 };
                 let arc = run_totals[run] * (i as f64 / run_faces[run] as f64);
                 samples.push(Sample {

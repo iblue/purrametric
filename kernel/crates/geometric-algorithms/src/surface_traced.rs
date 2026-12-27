@@ -8738,16 +8738,13 @@ fn second_order_at([a, b]: [&Surface; 2], uvs: [Vec2; 2], basis: Option<[Vec3; 2
 /// the mean of the eigenvalues, r half their difference, α the angle of the first eigenvector), the lines lie at
 /// φ = α ± acos(−m / r) / 2.
 ///
-/// Where lines run through `p` across which the second derivatives of a surface jump ([`Surface::smooth_sides`]), the difference
+/// Where lines run through `p` across which the second derivatives of a surface jump ([`sides_about`]), the difference
 /// has a Q per pair of sides, and a direction counts by the Q of the sides it leads to. Four of them where the surfaces
 /// are smooth, two lines each both ways. The difference changes its sign from one direction to the next, so a branch
 /// that runs on through the crossing leaves along the direction half way round ([`crate::branch_through`]). Empty
 /// where Q is not indefinite.
 pub(crate) fn crossing_directions(surfaces: [&Surface; 2], p: &GuidePoint, tol: f64) -> Vec<(Vec3, f64)> {
-    let sides = [
-        surfaces[0].smooth_sides(p.uv_a, C1_JOINT_ORDER),
-        surfaces[1].smooth_sides(p.uv_b, C1_JOINT_ORDER),
-    ];
+    let sides = [sides_about(surfaces[0], p.uv_a), sides_about(surfaces[1], p.uv_b)];
     if sides.iter().all(|sides| sides.len() == 1) {
         // Smooth surfaces: one Q, and every direction counts.
         let Some(([e1, e2], q)) = second_order(surfaces, p) else {
@@ -8796,6 +8793,21 @@ pub(crate) fn crossing_directions(surfaces: [&Surface; 2], p: &GuidePoint, tol: 
         }
     }
     in_order(out)
+}
+
+/// The sides of the lines about the place `uv` of `surface`, the foot of a crossing, across which the second
+/// derivatives jump ([`Surface::smooth_sides`]). A line that passes within the linear resolution runs through the
+/// crossing ([`Surface::on_joints_within`]): the foot is that of a measured point, known no better, and how the surface
+/// leaves it beyond that distance both sides of the line tell.
+///
+/// # Cost
+/// That of [`Surface::on_joints_within`] and of [`Surface::smooth_sides`].
+pub(crate) fn sides_about(
+    surface: &Surface,
+    uv: Vec2,
+) -> impl ExactSizeIterator<Item = (Vec2, [Option<f64>; 2])> + Clone {
+    let on = surface.on_joints_within(uv, C1_JOINT_ORDER, LINEAR_RESOLUTION);
+    surface.smooth_sides(on, C1_JOINT_ORDER)
 }
 
 /// The half directions `halves`, each with its angle and its length, in the order of their angles.

@@ -13,14 +13,14 @@ use pm_protocol::feature::{
     DeleteFaceOption, Draft, EndCondition, ExtendEnd, ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, Fairing,
     FeatureParameter, FeatureSpec, FilletControl, FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition,
     FreeformEdgeChoiceView, FreeformEdgeSpec, FreeformEntrySpec, FreeformFaceView, FreeformFrame, FreeformLayerSpec,
-    FreeformStrokeSpec, FreeformTargetPart, FreeformTargetSpec, GuideInfluence, HelixSize, HoleEnd, HoleHead,
-    HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec,
-    MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, NetSpace, OutlinePointView,
-    Overflow, ParameterGeometryView, ParameterValue, ParameterView, PiecePick, PlaneChoice, PlaneDefinition,
-    PlaneMiddle, PlanePick, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild,
-    ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceLine, SurfaceOrigin,
-    SurfaceParameter, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimPieceView,
-    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    FreeformSpans, FreeformStrokeSpec, FreeformTargetPart, FreeformTargetSpec, GuideInfluence, HelixSize, HoleEnd,
+    HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind,
+    LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, NetSpace,
+    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PiecePick, PlaneChoice,
+    PlaneDefinition, PlaneMiddle, PlanePick, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult,
+    ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView,
+    SurfaceLine, SurfaceOrigin, SurfaceParameter, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation,
+    TrimKeep, TrimPieceView, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{
@@ -51,6 +51,7 @@ mod in_context_sketch;
 mod shared_stretches;
 mod sketch_conic;
 mod sketch_history;
+mod sketch_offset;
 mod sketch_pattern;
 mod sketch_perpendicular;
 mod sketch_tools;
@@ -64,6 +65,7 @@ mod subd_tools_cases;
 mod subd_tools_curved;
 mod subd_tools_matches;
 mod subd_tools_wire;
+mod subd_user_faces;
 mod transform_sketch;
 mod translation;
 mod variable_mapping;
@@ -8247,9 +8249,12 @@ fn a_planar_surface_is_bounded_by_edges_or_a_region_and_survives_the_file() {
     let FeatureStatus::Failed { error } = &failed.features[3].status else {
         panic!("{:?}", failed.features[3].status);
     };
-    assert_eq!(error.code, "Operation.Planar.NotClosed");
-    assert_eq!(error.objects.len(), 1);
-    assert!(rim[..3].contains(&error.objects[0]));
+    // The two edges with a loose end, how far these lie apart (the missing side is as long) and where the first is.
+    assert_eq!(error.code, "Operation.Planar.NotClosed.Apart");
+    assert_eq!(error.objects.len(), 2);
+    assert!(error.objects.iter().all(|edge| rim[..3].contains(edge)));
+    assert_eq!(error.numbers.len(), 1);
+    assert!(error.position.is_some());
     let refused = ui.refused(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: planar(Vec::new()),
@@ -9165,6 +9170,65 @@ fn a_block_is_hollowed_by_a_feature_that_survives_the_file() {
 }
 
 #[test]
+fn faces_come_off_their_body_and_survive_the_file_and_a_sheet_of_one_face_is_refused_by_name() {
+    // The block 20 × 10 × 10 without its lid: an open box of five faces under the name of the block, and the lid under
+    // its own name as a sheet of the feature.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, lid) = (views[0].bodies[0].name, face_named(&ui, &views[0], "· End("));
+    let unknit = |faces: Vec<NameId>, bodies: Vec<NameId>| FeatureSpec::Unknit {
+        faces,
+        bodies,
+        together: true,
+        keep: false,
+    };
+    let insert = |spec: FeatureSpec| RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    };
+
+    let refused = ui.refused(insert(unknit(Vec::new(), Vec::new())));
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    let spec = unknit(vec![lid], Vec::new());
+    let (built, views) = part(ui.send(insert(spec.clone())));
+    assert_eq!(built.features[2].status, FeatureStatus::Ok);
+    assert_eq!(built.features[2].spec, spec);
+    assert_eq!(ui.text(built.features[2].name), "Unknit 1");
+    let bodies = &views[0].bodies;
+    assert!(bodies.iter().all(|b| !b.solid));
+    let faces_of = |name: NameId| bodies.iter().find(|b| b.name == name).map(|b| b.faces.len());
+    assert_eq!((bodies.len(), faces_of(body)), (2, Some(5)));
+    let sheet = bodies.iter().find(|b| b.name != body).expect("the lid as a sheet");
+    assert_eq!(sheet.faces, [lid]);
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"unknit""#), "{content}");
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+
+    // The lid is a sheet of its own now: a second feature has nothing to take off and names it.
+    let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[3].status else {
+        panic!("{:?}", failed.features[3].status);
+    };
+    assert_eq!(error.code, "Parameter.NothingToUnknit");
+    assert_eq!(error.objects, [lid]);
+}
+
+#[test]
 fn faces_are_moved_by_a_feature_that_keeps_their_names_and_survives_the_file() {
     // The block 20 × 10 × 10 with its lid moved 2 out of the material, then into it: the solid keeps its name and its
     // six faces with theirs. The side is written only where the faces move into the material.
@@ -9902,6 +9966,81 @@ fn tessellations(ui: &mut Ui, body: RequestBody) -> (serde_json::Value, Vec<u64>
         })
         .collect();
     (header, evaluations)
+}
+
+/// The spec of the fillet of [`rounded_block`] with the radius `size`.
+fn with_radius(part: &PartView, size: f64) -> FeatureSpec {
+    let mut spec = part.features[2].spec.clone();
+    let FeatureSpec::Fillet { sets, .. } = &mut spec else {
+        panic!("the fillet of the block");
+    };
+    sets[0].size = size;
+    spec
+}
+
+#[test]
+fn a_confirmed_preview_gives_the_part_the_edit_alone_gives_and_tessellates_nothing_again() {
+    let saved = |ui: &mut Ui| match ui.send(RequestBody::SavePart) {
+        ReplyBody::PartFile { content } => content,
+        other => panic!("not a file: {other:?}"),
+    };
+    let edited = |ui: &mut Ui, size| {
+        let (fillet, _) = rounded_block(ui);
+        let (view, _) = part(ui.send(RequestBody::EndPreview));
+        FeatureEdit::Replace {
+            feature: fillet,
+            spec: with_radius(&view, size),
+            expressions: Vec::new(),
+        }
+    };
+    let mut alone = Ui::new();
+    let edit = edited(&mut alone, 3.0);
+    let (_, made) = tessellations(&mut alone, RequestBody::Edit { edit, quality: None });
+    assert!(
+        made.iter().sum::<u64>() > 0,
+        "the edit alone tessellates the changed faces"
+    );
+
+    let mut ui = Ui::new();
+    let edit = edited(&mut ui, 3.0);
+    let (_, views, _) = previewed(ui.send(RequestBody::Preview {
+        edit: edit.clone(),
+        quality: None,
+    }));
+    let shown = views[0].bodies.clone();
+    ui.send(RequestBody::EndPreview);
+    let (header, made) = tessellations(&mut ui, RequestBody::Edit { edit, quality: None });
+    assert_eq!(made, [0], "the meshes of the preview are taken over");
+    let main = &header["result"]["body"]["views"][0];
+    assert_eq!(main["kind"], "Main");
+    assert_eq!(
+        main["bodies"],
+        serde_json::to_value(&shown).expect("serializes"),
+        "the bodies and faces the preview showed"
+    );
+    assert_eq!(saved(&mut ui), saved(&mut alone), "the same part, with the same names");
+}
+
+#[test]
+fn a_confirmed_preview_that_failed_fails_with_the_same_error() {
+    // Half the width of the block is 5: no round of 50 fits.
+    const TOO_LARGE: f64 = 50.0;
+    let mut ui = Ui::new();
+    let (fillet, _) = rounded_block(&mut ui);
+    let (view, _) = part(ui.send(RequestBody::EndPreview));
+    let edit = FeatureEdit::Replace {
+        feature: fillet,
+        spec: with_radius(&view, TOO_LARGE),
+        expressions: Vec::new(),
+    };
+    let (shown, ..) = previewed(ui.send(RequestBody::Preview {
+        edit: edit.clone(),
+        quality: None,
+    }));
+    assert!(matches!(shown.features[2].status, FeatureStatus::Failed { .. }));
+    ui.send(RequestBody::EndPreview);
+    let (applied, _) = part(ui.send(RequestBody::Edit { edit, quality: None }));
+    assert_eq!(applied.features[2].status, shown.features[2].status);
 }
 
 #[test]
@@ -10646,7 +10785,7 @@ fn the_ways_to_make_a_plane_of_picked_objects_can_be_inserted_as_they_are() {
         let (inserted, _) = part(ui.send(RequestBody::Edit {
             edit: FeatureEdit::Insert {
                 spec: FeatureSpec::Plane {
-                    definition,
+                    definition: definition.clone(),
                     flip: false,
                 },
                 expressions: Vec::new(),
@@ -10943,7 +11082,7 @@ fn a_plane_of_every_kind_is_built_on_a_sketch_and_survives_the_file() {
     ];
     for (at, definition) in definitions.into_iter().enumerate() {
         let spec = FeatureSpec::Plane {
-            definition,
+            definition: definition.clone(),
             flip: false,
         };
         let (inserted, _) = part(ui.send(RequestBody::Edit {
@@ -11709,6 +11848,106 @@ fn the_mesh_of_a_thread_that_runs_out_across_the_rim_of_its_cylinder_encloses_th
         (enclosed - volume).abs() < area * chord,
         "the mesh encloses {enclosed}, the solid {volume}"
     );
+}
+
+#[test]
+fn a_fill_between_two_circles_names_the_gap_beside_one_and_takes_their_halves_where_the_splines_end_on_both() {
+    // The part test of two circles extruded as sheets, two splines between them extruded as well, and a fill over the
+    // edges of the splines and the whole rims. The upper circle leans and is shifted off the plane of the splines,
+    // which end at its projection: 0.0171 beside it (its distance at the place where it crosses the plane, computed
+    // from the numbers of the part).
+    let content = include_str!(
+        "../../../parts/bugs/a-fill-between-two-circles-one-of-which-lies-beside-the-spline-that-should-end-on-it.part.json"
+    );
+    const GAP: f64 = 0.0171;
+    let mut ui = Ui::new();
+    let (opened, views) = part(ui.send(RequestBody::OpenPart {
+        content: content.to_string(),
+        quality: None,
+    }));
+    let fill = opened.features.last().expect("the part has features").clone();
+    let FeatureStatus::Failed { error, .. } = &fill.status else {
+        panic!("the boundary does not close, got {:?}", fill.status)
+    };
+    assert_eq!(error.code, "Operation.Meow.NotClosed.Apart");
+    assert_eq!(error.objects.len(), 2, "the side that ends and the rim beside it");
+    assert!((error.numbers[0] - GAP).abs() < 1e-4, "{:?}", error.numbers);
+    let [x, y, z] = error.position.expect("a place");
+    // The upper end of the left spline, in the plane y = 0.
+    assert!(
+        (x + 7.9624).abs() < 1e-3 && y.abs() < 1e-9 && (z - 32.1388).abs() < 1e-3,
+        "{:?}",
+        error.position
+    );
+    // Only the rim both splines end on is cut, in halves.
+    let halves = |views: &[ModelView]| -> Vec<(NameId, NameId, [f64; 3])> {
+        views[0]
+            .edge_pieces
+            .iter()
+            .map(|p| (p.edge, p.name, p.middle))
+            .collect()
+    };
+    let cut = halves(&views);
+    assert_eq!(cut.len(), 2, "{cut:?}");
+    assert!(
+        cut.iter()
+            .all(|(edge, ..)| *edge == cut[0].0 && *edge != error.objects[1])
+    );
+
+    // The upper circle centred on the plane of the splines: both end on both circles.
+    let copy = opened
+        .features
+        .iter()
+        .find(|f| matches!(f.spec, FeatureSpec::TransformSketch { .. }))
+        .expect("the leaning circle")
+        .clone();
+    let mut spec = copy.spec.clone();
+    if let FeatureSpec::TransformSketch { motion, .. } = &mut spec {
+        motion.shift[0] = 0.0;
+    }
+    let (moved, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: copy.name,
+            spec,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error, .. } = &moved.features.last().expect("the fill").status else {
+        panic!("the whole rims close by themselves")
+    };
+    assert_eq!(error.code, "Operation.Meow.NotClosed.OnClosed");
+    let cut = halves(&views);
+    assert_eq!(cut.len(), 4, "{cut:?}");
+    // In place of each whole rim its half on the side y > 0.
+    let mut spec = fill.spec.clone();
+    if let FeatureSpec::MeowNurbs { boundary, .. } = &mut spec {
+        for piece in boundary {
+            if let Some((_, half, _)) = cut
+                .iter()
+                .find(|(edge, _, middle)| *edge == piece.piece && middle[1] > 0.0)
+            {
+                piece.piece = *half;
+            }
+        }
+    }
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: fill.name,
+            spec,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let built = built.features.last().expect("the fill");
+    assert_eq!(built.status, FeatureStatus::Ok, "{:?}", built.status);
+    assert_eq!(views.len(), 1);
+    let created = views[0]
+        .faces
+        .iter()
+        .filter(|f| ui.text(f.face).starts_with("MeowNurbs 1"))
+        .count();
+    assert_eq!(created, 1, "one face of the fill");
 }
 
 #[test]
@@ -15007,7 +15246,7 @@ fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_surviv
     assert!(matches!(opened.features[3].spec, FeatureSpec::SplitLine { .. }));
     assert_eq!(opened.features[3].status, FeatureStatus::Ok);
     assert_eq!(opened_views[0].bodies[0].faces.len(), faces_before + 1);
-    // A sketch in a plane has no Faces to split.
+    // The circle in the plane of the base runs along its rim: nothing is split.
     let (refused, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::SplitLine {
@@ -15019,9 +15258,12 @@ fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_surviv
         quality: None,
     }));
     let FeatureStatus::Failed { error } = &refused.features[4].status else {
-        panic!("a planar sketch is refused: {:?}", refused.features[4].status);
+        panic!("a circle along the rim is refused: {:?}", refused.features[4].status);
     };
-    assert_eq!(error.code, "Reference.WrongKind");
+    assert_eq!(
+        (error.code.as_str(), error.objects.as_slice()),
+        ("Parameter.NothingSplit", [planar].as_slice())
+    );
 }
 
 #[test]
@@ -15475,7 +15717,7 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
     let spec = |edits: Vec<FreeformEntrySpec>| FeatureSpec::Freeform {
         faces: vec![lid],
         degree: [3, 3],
-        spans: [3, 3],
+        spans: FreeformSpans::Fixed([3, 3]),
         direction: None,
         corners: Vec::new(),
         softness: 0.0,
@@ -15695,7 +15937,7 @@ fn a_freeform_brings_an_edge_to_another_sheet_sums_its_strokes_and_survives_the_
     let spec = |layers: Vec<FreeformLayerSpec>, strokes: Vec<FreeformStrokeSpec>| FeatureSpec::Freeform {
         faces: vec![lid],
         degree: [5, 5],
-        spans: [1, 1],
+        spans: FreeformSpans::Fixed([1, 1]),
         direction: Some(edge),
         corners: Vec::new(),
         softness: 0.0,
@@ -15737,7 +15979,7 @@ fn a_freeform_brings_an_edge_to_another_sheet_sums_its_strokes_and_survives_the_
     assert_eq!((brought.target, brought.used), (Some(wall), Some(ContinuityLevel::G1)));
     let joint = brought.joint.expect("measured");
     assert!(joint.gap < 1e-9 && joint.angle < 1e-9, "{joint:?}");
-    assert_eq!(brought.missed, None);
+    assert_eq!(brought.missed, Vec::new());
     let side = brought.side.expect("on a side") as usize;
     // The two rows from that side are held: 6 of the first and 6 of the second.
     let [nu, nv] = stroked.counts.map(|n| n as usize);
@@ -15871,7 +16113,7 @@ fn the_lightest_net_of_a_face_is_sought_within_a_tolerance_and_changes_nothing()
         spec: FeatureSpec::Freeform {
             faces,
             degree: [5, 5],
-            spans: [2, 2],
+            spans: FreeformSpans::Fixed([2, 2]),
             direction: None,
             corners: Vec::new(),
             softness: 0.0,
@@ -15899,6 +16141,67 @@ fn the_lightest_net_of_a_face_is_sought_within_a_tolerance_and_changes_nothing()
     // The part has the features it had.
     let (after, _) = part(ui.send(RequestBody::Undo { quality: None }));
     assert_eq!(after.features.len(), 1);
+}
+
+#[test]
+fn a_freeform_within_a_tolerance_reports_the_spans_it_found_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let lid = face_named(&ui, &views[0], "End");
+    let spec = FeatureSpec::Freeform {
+        faces: vec![lid],
+        degree: [5, 4],
+        spans: FreeformSpans::Tolerance { tolerance: 0.01 },
+        direction: None,
+        corners: Vec::new(),
+        softness: 0.0,
+        edges: Vec::new(),
+        edits: Vec::new(),
+        layers: Vec::new(),
+        symmetric: None,
+        strokes: Vec::new(),
+    };
+    let ReplyBody::Previewed { freeform, .. } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }) else {
+        panic!("a preview reply")
+    };
+    let view = freeform.expect("the nets of a Freeform");
+    let face = &view.faces[0];
+    // A flat face held in position: one span each way, on the face.
+    assert_eq!((face.degree, face.spans, face.counts), ([5, 4], [1, 1], [6, 5]));
+    assert!(face.base_deviation < 1e-9, "{}", face.base_deviation);
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: vec![DriverView {
+                number: FeatureParameter::Tolerance,
+                expression: "=0.04 / 2".to_string(),
+            }],
+        },
+        quality: None,
+    }));
+    assert!(inserted.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (reopened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    let FeatureSpec::Freeform { spans, .. } = &reopened.features[2].spec else {
+        panic!("a Freeform: {:?}", reopened.features[2].spec)
+    };
+    let driven = FreeformSpans::Tolerance { tolerance: 0.02 };
+    assert_eq!(*spans, driven, "the driven tolerance");
 }
 
 #[test]

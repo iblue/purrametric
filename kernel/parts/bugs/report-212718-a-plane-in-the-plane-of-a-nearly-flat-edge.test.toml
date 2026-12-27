@@ -1,0 +1,12 @@
+description = 'Bug report 2026-12-26-212718 ("Click plane, select this edge -> No plane"): a plane of the curve in which a loft was split, which leaves the plane it comes nearest to by up to 0.012 mm. The plane carries a warning with that distance.'
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 29
+vertices = 20
+genus = 0
+volume = 631995.8951693426
+area = 55442.58513398904
+centroid = [24.150419549875025, -38.19483779476597, 25.108034134049618]

@@ -20,7 +20,7 @@
 //! refused with [`RequestMismatch`] before the kernel sees it.
 
 use pm_arena::Id;
-use pm_features::{FeatureError, Need, SUBD_CURVE_KINDS, State, SubdFailure, SubdMatch, SurfaceTargets};
+use pm_features::{FeatureError, Located, Need, SUBD_CURVE_KINDS, State, SubdFailure, SubdMatch, SurfaceTargets};
 use pm_geometry::{Curve, CurveChain, Frame, Line, Plane};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::Vec3;
@@ -140,12 +140,48 @@ impl<'a> ModelRefs<'a> {
     ///
     /// # Errors
     /// As [`ModelRefs::references`]; [`Refusal::Model`] with the errors of [`State::resolve_all`], also for a name that is
-    /// no Face.
+    /// no Face, and with those of [`State::face_sources`] for a Face without sides.
     pub fn face_sources(&self, ids: &[NameId]) -> Result<Vec<pm_subd::FaceSource>, Refusal> {
         let hits = self
             .state
             .resolve_all(&self.references(ids)?, &[EntityKind::Face], Need::Many)?;
-        Ok(self.state.face_sources(&hits))
+        Ok(self.state.face_sources(&hits)?)
+    }
+
+    /// The objects at a position of the list of geometry an operation takes ([`pm_subd::CageError::position`]): the
+    /// curves of a section of a Loft, the Face of From Faces. None for an operation without such a list.
+    ///
+    /// # Preconditions
+    /// The operation was made from `op` in this state, so its numbers resolve.
+    ///
+    /// # Cost
+    /// A resolution per Face before the position.
+    pub fn chosen_at(&self, op: &SubdOp, position: usize) -> Vec<NameId> {
+        match op {
+            SubdOp::Loft { sections, .. } => sections.get(position).cloned().unwrap_or_default(),
+            SubdOp::FromFaces { faces, .. } => {
+                // The sources are the distinct Faces the numbers resolve to, in their order.
+                let mut found: Vec<Located> = Vec::new();
+                faces
+                    .iter()
+                    .copied()
+                    .find(|&id| {
+                        let hits = self
+                            .references(&[id])
+                            .and_then(|r| Ok(self.state.resolve_all(&r, &[EntityKind::Face], Need::Many)?))
+                            .unwrap_or_default();
+                        for hit in hits {
+                            if !found.contains(&hit) {
+                                found.push(hit);
+                            }
+                        }
+                        found.len() > position
+                    })
+                    .into_iter()
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// The surface beside the target of a Match with G1: the Faces beside the Edges the numbers name.

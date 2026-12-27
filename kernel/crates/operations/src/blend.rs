@@ -124,7 +124,7 @@ use pm_face_algorithms::{FaceAlgorithmsBodyRef, FaceAlgorithmsEdgeRef};
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{BlendSection, Coincidence, DomainLimit, Surface, SurfaceEval};
-use pm_geometry::{CurveEval, SectionStop};
+use pm_geometry::{CurveEval, SectionStop, WIDE_KINK};
 use pm_naming::Name;
 use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, equal_exact};
 use pm_oriented_geometry::OrientedFaceRef;
@@ -196,7 +196,9 @@ pub enum Propagation {
     /// Along none: the edges given, and in a second round the edges the first round created, which the caller could
     /// not name.
     None,
-    /// Along the tangential edges of the body as it is given, over kinks up to [`WIDE_KINK`]. A second round goes on
+    /// Along the tangential edges of the body as it is given, over kinks up to [`WIDE_KINK`], between the tangents of
+    /// both edges and across the edge between their side faces. The rounds of edges that meet at such a kink stay two
+    /// rounds that meet in a mitre, but the second edge is rounded although it was not named. A second round goes on
     /// over the edges the first round created and no farther.
     BodyAsGiven,
     /// Along the tangential edges of the body as the rounds of the blend leave it, over kinks up to [`NARROW_KINK`]: a
@@ -204,12 +206,6 @@ pub enum Propagation {
     #[default]
     BodyAsRounded,
 }
-
-/// The largest kink of a chain at a vertex over which a blend that reads the body as given goes on along the next edge,
-/// in radians: 5 degrees, between the tangents of both edges and across the edge between their side faces. The rounds
-/// of edges that meet at such a kink stay two rounds that meet in a mitre, but the second edge is rounded although it
-/// was not named.
-pub const WIDE_KINK: f64 = std::f64::consts::PI / 36.0;
 
 /// The largest kink of a chain at a vertex over which every other blend goes on along the next edge, in radians: a
 /// tenth of a degree, whatever the radius. Beyond it the round ends at the vertex, capped by the faces there that reach
@@ -479,7 +475,8 @@ pub enum SewPartner {
 pub enum BlendUnsupported {
     /// The opening of the edge vanishes inside it without changing its sign (its faces touch and part again), or over
     /// more than an end of it, so that the band of the blend has no width over a part of the edge; or the surface of
-    /// the blend finds no cross section towards an end where it runs out.
+    /// the blend finds no cross section towards an end where it runs out; or its supports are tangent at an end, where
+    /// the band of a cross section other than the arc of a ball would close in a pole.
     RunOut(EdgeId),
     /// The blend along the edge does not fold to a cylinder, torus or sphere: the edge is no line or circle, or a
     /// support does not keep its shape along it.
@@ -535,8 +532,8 @@ pub enum BlendError {
     SmoothEdge(EdgeId),
     /// The radius lies below the minimum size of the edge.
     TooSmall(EdgeId),
-    /// The supports of a cross section that does not shrink where they become tangent (a chamfer, a conic, a chord
-    /// width) become tangent along the edge at t: it keeps its width there and would lie on them.
+    /// The supports of a cross section that does not shrink where they become tangent (a chamfer, a chord width)
+    /// become tangent along the edge at t: it keeps its width there and would lie on them.
     CannotRunOut(EdgeId, f64),
     /// A chamfer given by a length and an angle whose chord never meets the second face at t: a proof that there is no
     /// such chamfer. The faces of the edge turn there by no more than the angle, so that the chord runs along the second
@@ -545,7 +542,8 @@ pub enum BlendError {
     AngleMisses(EdgeId, f64),
     /// Two chains continue each other tangentially at the vertex with different cross sections.
     ChainConflict(VertexId),
-    /// The second round: the edge is gone completely in the first, its blend asks for an edge that no longer exists.
+    /// The second round: the edge is gone completely in the first with all others of its chain, its blend asks for an
+    /// edge that no longer exists.
     Consumed(EdgeId),
     /// The requested cross sections could not be built along the Edge. The stop
     /// distinguishes a geometric size limit from an unresolved calculation.
@@ -830,19 +828,35 @@ pub(crate) fn blend(
 }
 
 /// Stores as smooth every edge of `body` that no operation flagged and whose faces join tangentially along the whole
-/// edge by measurement ([`FaceAlgorithmsEdgeRef::joins_smoothly_along`] at [`CONVEXITY_SAMPLES`] places). The phases
-/// of the blend read the flag alone; an edge that is smooth without it (between fitted surfaces, or cut in pieces by
-/// an operation that did not carry the flag over) would stand as a sharp edge in every question they ask.
+/// edge ([`flag_smooth_among`]). The phases of the blend read the flag alone; an edge that is smooth without it (between
+/// fitted surfaces, or cut in pieces by an operation that did not carry the flag over) would stand as a sharp edge in
+/// every question they ask.
 ///
 /// # Cost
-/// Two normals per edge of the body without the flag, and fourteen more for one that joins smoothly, once: it carries
-/// the flag afterwards.
+/// That of [`flag_smooth_among`] over the edges of the body, once: an edge that joins smoothly carries the flag
+/// afterwards.
 pub(crate) fn flag_smooth_edges(world: &mut World, body: BodyId) {
-    let smooth: Vec<EdgeId> = world
-        .body(body)
-        .edges()
-        .filter(|e| !e.is_smooth() && e.joins_smoothly_along(CONVEXITY_SAMPLES))
-        .map(|e| e.id())
+    let edges: Vec<EdgeId> = world.body(body).edges().map(|e| e.id()).collect();
+    flag_smooth_among(world, &edges);
+}
+
+/// Stores as smooth those of `edges` whose faces join tangentially along the whole edge by measurement
+/// ([`FaceAlgorithmsEdgeRef::joins_smoothly_along`] at [`CONVEXITY_SAMPLES`] places). One that carries the flag keeps
+/// it.
+///
+/// # Preconditions
+/// The edges have their final tolerances: within that of an edge its faces may turn against each other.
+///
+/// # Cost
+/// Two normals per edge without the flag, and fourteen more for one that joins smoothly.
+pub(crate) fn flag_smooth_among(world: &mut World, edges: &[EdgeId]) {
+    let smooth: Vec<EdgeId> = edges
+        .iter()
+        .copied()
+        .filter(|&id| {
+            let edge = world.edge(id);
+            !edge.is_smooth() && edge.joins_smoothly_along(CONVEXITY_SAMPLES)
+        })
         .collect();
     for edge in smooth {
         world.edge_mut(edge).set_smooth(true);
@@ -2057,8 +2071,10 @@ pub(super) fn beyond_on_a_support(world: &World, supports: &[FaceId], lane: Lane
 /// beyond a piece of a constant one takes that ([`definition::chains_with`]).
 ///
 /// # Errors
-/// [`BlendError::Consumed`] for an edge given in a chain without `skip_unblendable` none of whose pieces survived the
-/// first round; an edge that was propagated or may be passed over goes without a word;
+/// [`BlendError::Consumed`] for the first edge given without `skip_unblendable` in a chain of which no piece of any
+/// edge survived the first round. An edge gone from a chain that goes on beside it goes without a word, as a part of a
+/// longer one would: where vertices divide a run into edges is no part of its shape. So does a chain of edges that may
+/// be passed over;
 /// [`BlendError::CourseWithoutLength`] where the part of a course over a piece has no arc length. The errors of the
 /// phases.
 #[allow(
@@ -2087,18 +2103,20 @@ fn second_round(
         let mut named = Vec::new();
         let mut others = Vec::new();
         let courses = chain.recorded.values().any(|s| !Arc::ptr_eq(s, &chain.section));
-        for &e in &chain.edges {
-            let alive = lineage.pieces(world, e);
-            let given = explicit.binary_search(&e).is_ok();
-            if alive.is_empty() && given {
-                return Err(BlendError::Consumed(e));
-            }
+        let left: Vec<(EdgeId, Vec<EdgeId>)> = chain.edges.iter().map(|&e| (e, lineage.pieces(world, e))).collect();
+        let is_given = |e: EdgeId| explicit.binary_search(&e).is_ok();
+        if left.iter().all(|(_, alive)| alive.is_empty())
+            && let Some(&e) = chain.edges.iter().find(|&&e| is_given(e))
+        {
+            return Err(BlendError::Consumed(e));
+        }
+        for (e, alive) in left {
             if courses {
                 for &piece in &alive {
                     known.insert(piece, chain.section_of_piece(world, e, piece)?);
                 }
             }
-            if given { &mut named } else { &mut others }.extend(alive);
+            if is_given(e) { &mut named } else { &mut others }.extend(alive);
         }
         for (edges, skip_unblendable) in [(named, false), (others, true)] {
             pieces.push(BlendChainSpec {

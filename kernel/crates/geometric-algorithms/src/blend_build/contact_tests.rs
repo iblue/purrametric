@@ -18,6 +18,9 @@ const FIT_MATCH: f64 = 2.0 * FIT_ACCURACY;
 /// The places per range at which a curve is compared with the closed form.
 const PLACES: usize = 8;
 
+/// The exact contact point of a blend with its support of a side at u.
+type ExactContact = fn(SupportSide, f64) -> Vec3;
+
 /// The contact curve of `blend` with its support `side` over [u0, u1] as an edge between the two has it: the curve in
 /// space, and the two surfaces with its curves there, the blend first.
 fn contact_edge(blend: &BlendSurface, side: SupportSide, u0: f64, u1: f64) -> (Curve, [(Surface, PCurve); 2]) {
@@ -152,6 +155,62 @@ fn beyond_the_end_of_its_data_a_contact_curve_goes_on_as_the_blend_defines_it() 
         // From the far end of an answer given before.
         let further = continuation.beyond(Some(&ahead), 1, 13.5).expect("the blend goes on");
         check_contact(&further, &support, (12.0, 13.5), exact);
+    }
+}
+
+#[test]
+fn a_scaled_blend_touches_the_images_of_its_supports() {
+    // On a plane, both parameters of which are lengths, and on a cylinder, one of which is an angle: the places are
+    // those of the image of the support, which lies beside the scaled blend, and the contact curve goes on there.
+    for t in [
+        Transform::from_scale(0.1),
+        Transform::from_reflection(Vec3::X, Vec3::X).then(&Transform::from_scale(2.5)),
+    ] {
+        let blends: [(BlendSurface, ExactContact, [f64; 2], f64); 2] = [
+            (growing(), growing_contact, [0.0, 10.0], 12.0),
+            (rim_round(), rim_contact, [0.5, 1.5], 0.0),
+        ];
+        for (blend, exact, [u0, u1], beyond) in blends {
+            let Some(Surface::Blend(scaled)) = blend.similar(&t) else {
+                panic!("the image of a blend surface");
+            };
+            let match_there = FIT_MATCH * t.length_factor().max(1.0);
+            for side in [SupportSide::Left, SupportSide::Right] {
+                let support = blend
+                    .support(side)
+                    .surface()
+                    .similar(&t)
+                    .expect("the image of a support");
+                let (on_blend, on_support, deviation) = scaled.contact_pcurves(side, u0, u1).expect("fits");
+                assert!(deviation < match_there, "{deviation:e}");
+                for k in 0..=PLACES {
+                    let u = part_bound(u0, u1, PLACES, k);
+                    let at = t.apply_point(exact(side, u));
+                    let contact = scaled.contact(u, side).expect("a cross section");
+                    assert!(contact.position.dist(at) < match_there);
+                    assert!(support.eval(contact.uv.x, contact.uv.y).dist(at) < match_there);
+                    let (p, q) = (on_blend.eval(u), on_support.eval(u));
+                    assert!(
+                        scaled.eval(p.x, p.y).dist(at) < match_there && support.eval(q.x, q.y).dist(at) < match_there
+                    );
+                }
+                let surface = Surface::Blend(scaled.clone());
+                let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), on_blend.clone())));
+                let carriers = [(surface, on_blend), (support.clone(), on_support)];
+                let continuation =
+                    ContactContinuation::of(&curve, carriers, LINEAR_RESOLUTION).expect("a contact curve");
+                let ahead = usize::from(beyond > u1);
+                let found = continuation.beyond(None, ahead, beyond).expect("the blend goes on");
+                let from = if ahead == 1 { u1 } else { u0 };
+                for k in 0..=PLACES {
+                    let u = part_bound(from, beyond, PLACES, k);
+                    let (at, q) = (t.apply_point(exact(side, u)), found.pcurves[1].eval(u));
+                    assert!(
+                        found.curve.eval(u).dist(at) < match_there && support.eval(q.x, q.y).dist(at) < match_there
+                    );
+                }
+            }
+        }
     }
 }
 

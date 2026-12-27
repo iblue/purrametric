@@ -93,6 +93,16 @@ Each target is a full vector, not only its normal part: a condition on the norma
 
 **Side of the face.** A G1 target lies in the tangent plane of the face, on one of the two sides of the edge. A fill that is joined to the face beside (the boundary edge of a sheet) has its side given by the orientation of the edge: the fill continues the sheet and does not fold back over it. The side is a fact of the construction, never a comparison of measured directions.
 
+**Side of the derivatives.** The face beside often ends on a line across which a derivative of its surface jumps: on the end of its knots, beyond which a NURBS is continued with C2 only (every fill over the rectangle and every rebuilt Face ends so), or on a knot inside it. The curve of the edge in the parameter plane is that line only up to the tolerance of the edge and wanders to both sides of it. Read at the places of that curve, the third derivative is in turn that of the face and that of the continuation: a target of G3 that jumps to and fro along the edge, and a fill that rings with the period of the wandering. So all derivatives of the face are taken on the face's own side of the edge (`Surface::beside_curve`, by `MeowBeside::place`): where a line of a jump lies within the tolerance of the edge ahead, seen from the place across the edge into the face, the place is put onto the inner side of the line. For a joint of order k (the lowest derivative that may jump) only the readers of derivatives of the order k and up are concerned.
+
+| The edge, against a line across which a derivative jumps | The derivatives taken |
+|---|---|
+| runs along it, on the end of the knots or inside them | those of the side the face lies on, at every place |
+| crosses it | those at the place: the face lies on both sides, and its derivative jumps along the edge |
+| lies farther from it than the tolerance of the edge | those at the place |
+
+The same rule gives the derivatives of the thin plate, of the targets of Freeform ([freeform.md](freeform.md)), of Evaluate › Continuity and of every normal curvature asked at a Lane (`OrientedLaneRef::own_derivatives`).
+
 The conditions are rows of a least-squares system with the energy. Their weights stay in the ratio the grid can follow: about a span squared per order. Higher weights make the rows of derivatives outrun what the splines can follow along an edge oblique to the grid. Within a pass, the rows of position are met by multipliers (augmented Lagrangian): the residuals of the positions are added to their targets until they are within the tolerance. The matrix of a pass does not change between its rounds, so one Cholesky decomposition of the banded system serves all of them.
 
 A pass stops when the largest position residual is within 5% of the fitting tolerance or after ten corrections. Large residuals can persist at a turn that nearly disappears in projection or where a short piece returns alongside its neighbour. They influence which intervals are refined on every later grid. If a G0 fill still needs more than the maximum local tolerance after refinement, repeat from the first grid with up to twenty corrections per pass. Use the second fit only if it meets the model limit and passes the same fold and continuity checks. A successful fit keeps its original shape. With higher orders the positions also set the derivative targets, so they keep the standard budget. The retry costs at most one more refinement with the same grid work limit. Each additional correction costs three substitutions with the existing factors and one traversal of the sample rows. The final Edge tolerance limit still applies.
@@ -269,7 +279,8 @@ Every solver's energy is integrated inside the chain's outline at 16 points per 
 | a chain with a sliver between two edges | G1 | the sliver holds position; the pieces either side meet across it |
 | a corner of two pieces on one planar face (the V of a rim cut by a plane) | G0 | the fill leaves the corner in the wedge away from the face, continuing it, not folded back over it |
 | any boundary with guides | as asked | drawn toward the guides by their strength |
-| a chain that is not closed, or branches | | `NotClosed`, `Branches`, naming the vertex |
+| a chain that is not closed | | `NotClosed`, naming the loose end, what lies next to it and how far away (below) |
+| a chain that branches | | `NotAChain`, naming the pieces that meet |
 | a chain that folds over every plane it could be filled over, or lies on itself and encloses no area over any | | `NoDomain` |
 | continuity the fill cannot meet (walls round a gap it would run back between) | | `ContinuityNotMet`, naming the piece |
 | the fill folds over itself | | `Folds` |
@@ -281,6 +292,15 @@ Every solver's energy is integrated inside the chain's outline at 16 points per 
 | by the thin plate: one chain over walls standing round its gap | G1 and up | the dome (section 9.2) |
 | by the thin plate: one chain whose faces beside lean on its plane | G0 to G3 per edge | the height field (section 9.2) |
 | by the thin plate, with guides | | `Parameter.GuidesWithThinPlate` |
+
+**A boundary that stays open names its gap.** Of the loose ends the failure names the one whose gap is the smallest: the distance to the nearest other piece, over its whole range, where it is beyond the reach within which two ends meet (within one's own chain only the other loose end counts). The smallest gap is the one that was meant to be closed. If no loose end has such a gap, it names the first that lies on another piece. The position of the failure is the loose end, which the viewer marks; the objects are the piece with the loose end and the other piece.
+
+| The loose end | Error (`Operation.Meow.…`, for a planar surface `Operation.Planar.…`) |
+|---|---|
+| lies beside another piece | `NotClosed.Apart`, with the distance: "an end of X lies 0.017 mm beside Y" |
+| lies on another piece that closes by itself (a whole circle) | `NotClosed.OnClosed`: a piece of the closed curve has to be picked ([boundary-pieces.md](boundary-pieces.md)). Also where the end lies at the place where the closed curve starts, so that three ends meet there: that is no branch |
+| lies on another piece that is open | `NotClosed.OnPiece`: the pieces between the ends have to be picked |
+| no other piece is left to measure against | `NotClosed` |
 
 ## Layers
 

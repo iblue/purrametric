@@ -9,13 +9,14 @@ use pm_geometric_algorithms::Draft;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
     BallCurve, BallSize, BlendSection, Circle, Curve, CurveEval, Frame, KnotVector, Law, NurbsCurve, Surface,
+    SurfaceEval,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec3, acos, sin, sqrt, tan};
+use pm_numerics::{Vec3, acos, asin, sin, sqrt, tan};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, BodyId, BodyKind, Direction, FaceId, World};
 
-use crate::boolean_tests::{ball, block, column, extruded, name_all};
+use crate::boolean_tests::{ball, block, column, extruded, name_all, prism_at};
 use crate::local::tests::{blended, edge, rounded_block};
 use crate::prelude::*;
 use crate::tests::{entity, segment};
@@ -336,6 +337,73 @@ fn a_round_of_a_chord_width_on_drafted_sides_is_built_again_with_its_width() {
         .expect("the round under its name")
         .id();
     assert_eq!(recorded(&world, rebuilt), width(), "built again with the width");
+}
+
+/// A floor and a wall over the length 30 along z, the floor on y = 10 up to x = 40 and the wall on x = 10 up to y = 30,
+/// with a round of radius 4 in the corner between them, about the axis x = y = 14; and a rib of width 2 on the floor, 3
+/// high, from the wall to x = 30, between z = 14 and z = 16. The rib is lower than the round is on the wall: it crosses
+/// the contact curve on the floor and ends inside the round. The solid, the face of the round and the flanks of the
+/// rib.
+fn rib_in_a_round(world: &mut World) -> (BodyId, FaceId, [FaceId; 2]) {
+    let corners = [
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, 10.0),
+        (10.0, 10.0),
+        (10.0, 30.0),
+        (0.0, 30.0),
+    ];
+    let angle = prism_at(world, 1, &corners, 0.0, 30.0);
+    let corner = edge(world, angle, Vec3::new(10.0, 10.0, 0.0), Vec3::new(10.0, 10.0, 30.0));
+    blended(world, angle, &[corner], BlendSection::circular(Law::Constant(4.0)));
+    let rib = block(world, 2, Vec3::new(8.0, 8.0, 14.0), Vec3::new(30.0, 13.0, 16.0));
+    let solid = world
+        .boolean(angle, &[rib], BoolOp::Unite)
+        .expect("the rib on the floor")
+        .bodies[0];
+    name_all(world);
+    let round = world
+        .body(solid)
+        .faces()
+        .find(|f| f.blend().is_some())
+        .expect("the round, one face")
+        .id();
+    let flank = |z: f64| {
+        world
+            .body(solid)
+            .faces()
+            .find(|f| {
+                let uv = f.inner_point();
+                near(f.surface().eval(uv.x, uv.y).z, z) && near(f.normal(uv).z.abs(), 1.0)
+            })
+            .expect("a flank of the rib")
+            .id()
+    };
+    let flanks = [flank(14.0), flank(16.0)];
+    (solid, round, flanks)
+}
+
+#[test]
+fn the_flanks_of_a_rib_that_notches_a_round_are_drafted_and_the_round_stays() {
+    // The flanks of the rib drafted by 2° about the floor, the pull up: at the height h over the floor the rib is
+    // 2 − 2 h tan 2° wide and 30 − x(h) long, where x(h) = 14 − √(16 − (4 − h)²) is the round. With a = 4 − h and
+    // t = tan 2° the volume of the rib is ∫ (2 − 2 (4 − a) t) (16 + √(16 − a²)) da from a = 1 to 4. The round has no
+    // sharp edge that could be read, as the rib interrupts its contact curve on the floor, before and after: it stays
+    // the face it is, with a narrower notch.
+    let mut world = World::new();
+    let (body, round, flanks) = rib_in_a_round(&mut world);
+    let round_name = world.face(round).name().clone();
+    let result = drafted(&mut world, body, &flanks, (Vec3::new(0.0, 10.0, 0.0), Vec3::Y), 2.0).expect("drafted");
+    let t = tan(radians(2.0));
+    let under_arc = 4.0 * PI - sqrt(15.0) / 2.0 - 8.0 * asin(0.25);
+    let moment = 15.0 * sqrt(15.0) / 3.0;
+    let rib = 16.0 * (6.0 - 9.0 * t) + (2.0 - 8.0 * t) * under_arc + 2.0 * t * moment;
+    let angle = 30.0 * (600.0 + 16.0 - 4.0 * PI);
+    let volume = volume_of_one(&world, &result);
+    assert!(near(volume, angle + rib), "{volume} against {}", angle + rib);
+    let rounds: Vec<_> = world.body(result[0]).faces().filter(|f| f.blend().is_some()).collect();
+    assert_eq!(rounds.len(), 1);
+    assert_eq!(*rounds[0].name(), round_name);
 }
 
 #[test]

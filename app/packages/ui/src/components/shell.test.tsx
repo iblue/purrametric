@@ -2,7 +2,7 @@
 import { DOCS_PATH } from '@purrametric/kernel-client/debug-server';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { DapClient } from '@purrametric/kernel-client';
-import { base64, Refusal, type ScriptedAnswer, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
+import { base64, Refusal, type ScriptedAnswer, ScriptedDebugBridge, settle } from '@purrametric/kernel-client/testing';
 import {
   createBugReporter,
   createDebugger,
@@ -1687,6 +1687,30 @@ describe('Viewport', () => {
     expect(lengthOfDraft()).toBe(24);
   });
 
+  it('brings the page back without the preview that ended the kernel, says so, and asks again for a change', async () => {
+    const { app, transport } = renderShell({
+      answer: (request) =>
+        request.body.type === 'preview' ? { kind: 'transport', failure: 'sessionLost' } : answer(request),
+    });
+    await row(feature('Extrude', 1));
+    const spec = app.store.getState().part?.features.find(({ name }) => name === 11)?.spec;
+    if (spec?.type !== 'extrude') throw new Error('the extrusion of the test part');
+    act(() => app.actions.beginFeature(spec, 11, true));
+    await waitFor(() => expect(screen.queryByText(t('preview.lost'))).not.toBeNull());
+    await act(settle);
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    // A change without an action of the user asks nothing.
+    act(() => app.actions.updateDraft({ ...spec, flip: !spec.flip }, true));
+    await act(settle);
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    fireEvent.pointerDown(document.body);
+    act(() => app.actions.updateDraft(spec, true));
+    await waitFor(() => expect(transport.requestsOf('preview')).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByText(t('preview.lost'))).not.toBeNull());
+    await act(settle);
+    expect(transport.requestsOf('preview')).toHaveLength(2);
+  });
+
   it('slides the knob of a connector of a loft along its section into a connection, which a button resets', async () => {
     const viewer = new ViewerDouble();
     const { app, container, transport } = renderShell({ viewer });
@@ -2271,6 +2295,22 @@ describe('Viewport', () => {
     );
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec.type).toBe('extrude');
+  });
+
+  it('opens the feature that made the face under a double click, and nothing where nothing is hit', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Extrude', 1));
+    viewer.hit = null;
+    fireEvent.doubleClick(overlayOf(container));
+    // An edge lies between faces, so it stands for no feature.
+    viewer.hit = { kind: 'edge', name: 16, point: [0, 0, 0] };
+    fireEvent.doubleClick(overlayOf(container));
+    expect(app.store.getState().mode.kind).toBe('model');
+    viewer.hit = { kind: 'face', name: 15, point: [0, 0, 0] };
+    fireEvent.doubleClick(overlayOf(container));
+    const mode = app.store.getState().mode;
+    expect(mode.kind === 'editFeature' && [mode.draft.target, mode.draft.spec.type]).toEqual([11, 'extrude']);
   });
 
   it('offers no sketch on a curved face', async () => {

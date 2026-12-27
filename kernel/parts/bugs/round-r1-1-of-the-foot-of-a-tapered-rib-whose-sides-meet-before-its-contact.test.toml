@@ -1,0 +1,19 @@
+description = "The Edge at the foot of the narrow end Face of a rib is 2.5 mm long, and both sides of the rib lean over it by 40 degrees, carried on beyond that Face. They meet 1.05 mm before it, so that a round of 1.1 mm runs out between them before it comes to its contact on the plate. Nothing here builds an end in the point where both sides meet: it is refused at one of them. It was closed by two flat Faces that stand in front of both sides."
+
+# By hand the round adds what lies under its arc between both sides carried on up to the point where they meet:
+# 0.497099. Two flat Faces at the corners add its section over the whole length of the Edge instead: 0.649171.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.WallBeyondEnd"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 24
+vertices = 16
+genus = 0
+volume = 297480.6258666783
+area = 122068.1837420074
+centroid = [38.31036600083852, 38.76504813964446, 2.8665018424280966]

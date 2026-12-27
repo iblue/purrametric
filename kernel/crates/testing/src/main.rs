@@ -16,6 +16,8 @@
 //!                                                               STEP (kept in <dir>), read back and compared
 //! pm-testing stl [--jobs <n>] [--out <dir>] [<test>…]            the solids of every part test that builds written as
 //!                                                               STL (kept in <dir>), read back and judged
+//! pm-testing unknit [--jobs <n>] [<test>…]                       every body of every part test that builds taken
+//!                                                               apart into its faces, knit again and compared
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
 //! pm-testing translate [--sketches <source.json>]              the part file of the FeatureScript program on standard
 //!                                                             input, on standard output, preserving source directions
@@ -157,7 +159,7 @@ use pm_testing::{
     TestRunner, Timing, audit_report, build_parts, build_report, interop_cases, interop_part_file, open_parts,
     open_report, processors, repository_library, repository_parts, step_round_trip_report, step_round_trips,
     step_round_trips_agree, stl_export_report, stl_exports, stl_exports_agree, subd_case, subd_part_file,
-    unmatched_filters,
+    unknit_round_trip_report, unknit_round_trips, unknit_round_trips_agree, unmatched_filters,
 };
 #[cfg(doc)]
 use pm_testing::{CURVE_SURFACE_TARGET, OPEN_ANGLE, OPEN_CHORD, SURFACE_SURFACE_TARGET};
@@ -211,13 +213,13 @@ fn jobs_of(value: Option<String>) -> Result<usize, String> {
         .ok_or("--jobs needs a number of at least 1".to_string())
 }
 
-/// A sweep that writes the solids of the part tests as files of another system and judges them (`step`, `stl`): reads
-/// `--jobs`, `--out` and the filters from `args`, runs `sweep` and prints its report.
+/// A sweep over the part tests that judges their bodies (`step`, `stl`, which write them as files of another system, and
+/// `unknit`): reads `--jobs`, `--out` and the filters from `args`, runs `sweep` and prints its report.
 ///
 /// # Returns
 /// Success if every solid came out as promised, failure if one did not, [`NOT_RUN`] if the command line is wrong or the
 /// tests cannot be read.
-fn file_sweep(
+fn body_sweep(
     mut args: impl Iterator<Item = String>,
     sweep: impl FnOnce(&TestRunner, &[String], Option<&Path>) -> Result<(String, bool), String>,
 ) -> ExitCode {
@@ -1066,15 +1068,25 @@ fn main() -> ExitCode {
     }
     if args.peek().map(String::as_str) == Some("step") {
         args.next();
-        return file_sweep(args, |runner, filters, out| {
+        return body_sweep(args, |runner, filters, out| {
             step_round_trips(runner, filters, out)
                 .map(|results| (step_round_trip_report(&results), step_round_trips_agree(&results)))
         });
     }
     if args.peek().map(String::as_str) == Some("stl") {
         args.next();
-        return file_sweep(args, |runner, filters, out| {
+        return body_sweep(args, |runner, filters, out| {
             stl_exports(runner, filters, out).map(|results| (stl_export_report(&results), stl_exports_agree(&results)))
+        });
+    }
+    if args.peek().map(String::as_str) == Some("unknit") {
+        args.next();
+        return body_sweep(args, |runner, filters, out| {
+            if out.is_some() {
+                return Err("unknit writes no files, --out is for step and stl".to_string());
+            }
+            unknit_round_trips(runner, filters)
+                .map(|results| (unknit_round_trip_report(&results), unknit_round_trips_agree(&results)))
         });
     }
     if args.peek().map(String::as_str) == Some("robust") {
