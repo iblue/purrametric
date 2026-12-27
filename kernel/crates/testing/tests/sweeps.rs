@@ -974,7 +974,8 @@ fn the_round_crossing_the_cone_retains_the_original_material_up_to_the_circle() 
 }
 
 /// At these radii the cone has two visits separated by a single visit to the cylinder.
-/// The larger radii place the top of the boss in the continuation beyond the selected Edge.
+/// The larger radii place the top of the boss in the continuation beyond the selected Edge: at 23 the band cannot be
+/// continued as far as it needs there, and at 24 a face of the boss closes it around its end, which no cap joins.
 #[test]
 fn the_cut_through_the_cone_stays_on_the_cylinder_until_the_band_cannot_continue() {
     const RADII: [f64; 8] = [15.0, 18.0, 19.5, 20.0, 21.0, 22.0, 23.0, 24.0];
@@ -993,11 +994,14 @@ fn the_cut_through_the_cone_stays_on_the_cylinder_until_the_band_cannot_continue
         }
     }
     assert_fails_cleanly(beyond, 1, "Fillet 13");
-    for p in beyond {
+    for (p, reason) in beyond
+        .iter()
+        .zip(["Operation.Blend.CannotExtend", "Operation.Blend.WallBeyondEnd"])
+    {
         assert!(
-            matches!(&p.outcome, TestOutcome::FeatureFailed { error, .. }
-            if error == "Operation.Blend.CannotExtend"),
-            "{:?}",
+            matches!(&p.outcome, TestOutcome::FeatureFailed { error, .. } if error == reason),
+            "r = {}: {:?}",
+            p.value,
             p.outcome
         );
     }
@@ -2451,42 +2455,37 @@ const SPHERES_STEP: f64 = 0.25;
 /// report.
 const SPHERES_GATE_STEP: f64 = 1.0;
 
-/// The smallest radius of the sweeps of the rounds on the two spheres: 0.5. Both spheres meet the plane of the start of
-/// the segment at right angles, their centres in it, so that the contact curve of each round lies at r · R / (R + r)
-/// from the plane on its sphere of radius R. Where the two contact curves cross the edge between the spheres, they lie
-/// r² · |1 / R₁ − 1 / R₂| = 1.13·10⁻³ · r² apart (R₁ = 71.80, R₂ = 78.13), and the round of the larger sphere borders
-/// the smaller one along an edge that long: 2.8·10⁻⁴ at 0.5, above the minimum size of 10⁻⁴. Below 0.30 the edge is
-/// shorter than the minimum size and the fillet fails cleanly ([`SPHERES_TOO_SHORT`]); below 0.13 its ends lie within
-/// the tolerances of each other and fall into one vertex, and the fillet builds again (at 0.1).
-const SPHERES_SMALLEST: f64 = 0.5;
+/// Radii below the steps of the sweeps of the rounds on the two spheres, in mm. Both spheres meet the plane of the
+/// start of the segment at right angles, their centres in it, so that the contact curve of each round lies at
+/// r · R / (R + r) from the plane on its sphere of radius R. Where the two contact curves cross the edge between the
+/// spheres, they lie r² · |1 / R₁ − 1 / R₂| = 1.13·10⁻³ · r² apart (R₁ = 71.80, R₂ = 78.13). Up to 0.94 that is within
+/// the largest local tolerance and both rounds end in one corner there; at 0.25 it is 7.0·10⁻⁵, below the minimum size
+/// of an edge, so that an edge between two corners could not stand.
+const SPHERES_SMALL: [f64; 3] = [0.1, 0.25, 0.5];
 
-/// A radius at which the edge between the round of the larger sphere and the smaller sphere is shorter than its
-/// minimum size: 7.0·10⁻⁵ at 0.25. A detail of the model below the minimum size, a failure of the feature
-/// (Check.EdgeTooShort), not a bug.
-const SPHERES_TOO_SHORT: f64 = 0.25;
+/// The faces of the body of [`SPHERES_TEST`] at every radius: the six before the rounds and one per round.
+const SPHERES_FACES: u32 = 8;
 
 /// The largest radius of the sweeps of the rounds on the two spheres: 12, three times the radius from which the
 /// report aborted.
 const SPHERES_LARGEST: f64 = 12.0;
 
-/// Sweeps the rounds on the two spheres in steps of `step` from [`SPHERES_SMALLEST`] up to [`SPHERES_LARGEST`]: they
-/// build at every radius with a rising volume, as concave rounds add material, and fail cleanly at
-/// [`SPHERES_TOO_SHORT`].
+/// Sweeps the rounds on the two spheres over [`SPHERES_SMALL`] and from there in steps of `step` up to
+/// [`SPHERES_LARGEST`]: they build at every radius with a rising volume, as concave rounds add material, and one face
+/// each.
 fn sweep_spheres(step: f64) {
-    // Half a step below the smallest radius, so that the rounding of k · step does not decide whether it is in.
-    let swept: Vec<f64> = radii(step, SPHERES_LARGEST)
+    let small = SPHERES_SMALL[SPHERES_SMALL.len() - 1];
+    // A quarter of a step above the last small radius, so that the rounding of k · step does not decide whether it is
+    // in twice.
+    let steps = radii(step, SPHERES_LARGEST)
         .into_iter()
-        .filter(|&r| r > SPHERES_SMALLEST - step / 2.0)
-        .collect();
-    let runner = TestRunner::new(repository_parts(), Timing::Reported);
-    let points = runner
+        .filter(|&r| r > small + step / 4.0);
+    let swept: Vec<f64> = SPHERES_SMALL.into_iter().chain(steps).collect();
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
         .sweep_fillet(&part_test(SPHERES_TEST), SPHERES_FILLET, &swept)
         .expect("the part has the fillet");
     assert_builds_following(&points, 1, Volume::Rises);
-    let short = runner
-        .sweep_fillet(&part_test(SPHERES_TEST), SPHERES_FILLET, &[SPHERES_TOO_SHORT])
-        .expect("the part has the fillet");
-    assert_fails_cleanly(&short, 1, SPHERES_FILLET);
+    assert_faces(&points, |_| SPHERES_FACES);
 }
 
 #[test]
