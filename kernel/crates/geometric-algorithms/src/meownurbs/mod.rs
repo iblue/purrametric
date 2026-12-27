@@ -644,9 +644,11 @@ impl Spans {
 }
 
 /// The most of an interval's miss that reaches the one beside it. In a quintic spline through given values over even
-/// intervals a disturbance fades by 0.43 from one interval to the next; over the graded intervals of a fill, whose
-/// energy takes part, it fades unevenly, on average by up to 0.59 per interval.
-const MISS_SPREADS: f64 = 0.6;
+/// intervals a disturbance fades to 0.43 of itself from one interval to the next. In a fill it fades less, as its energy
+/// takes part: beside a bend that its grid does not follow to between 0.67 and 0.8 per interval, over even intervals too.
+/// With a share below what reaches the next interval, every interval beside the bend counts as missing by itself, and
+/// the knots go there instead of to the bend.
+const MISS_SPREADS: f64 = 0.8;
 
 /// A point of the domain where the fill misses what it is held to.
 struct Miss {

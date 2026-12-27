@@ -270,16 +270,16 @@ The grid is refined while it misses the tolerances and has not reached its large
 **Rule: after a solve, every knot interval that misses by itself is halved, and the others stay. An interval misses where it holds a point at which the fill misses its tolerance, and by itself where that miss is more than what a worse one spreads there. This is repeated until no point misses, or until the next grid would cost more to solve than the largest grid allowed.**
 
 - **Where a miss is.** The points at which the fill is measured (section 5): per piece the points of its edge with their feet on the fill. A miss is a point farther from the fill than the tolerance, or a sample whose normal is farther from the face's than G1 is accepted with, outside the reliefs (G2 and G3 are not measured by the fill yet).
-- **Whose miss it is** (*to be confirmed by the user*). A fill that cannot follow its edge at one place swings about it on both sides, by less from interval to interval: by 0.43 in a quintic spline through given values over even intervals, by up to 0.59 on average where measured. So a short bend of a side made the fill miss along all of it, and every interval was halved for it. Now each interval has the worst miss it holds, as a multiple of the tolerance, and one waits whose miss is no more than 0.6 of a worse one per interval between them. The worst never waits, so every round halves one. Between 0.6 and 0.8 the number of points hardly changes.
+- **Whose miss it is** (*to be confirmed by the user*). A fill that cannot follow its edge at one place swings about it on both sides, by less from interval to interval: to 0.43 of it in a quintic spline through given values over even intervals, to between 0.67 and 0.8 of it where measured beside a bend that the grid does not follow. So a short bend of a side made the fill miss along all of it, and every interval was halved for it. Now each interval has the worst miss it holds, as a multiple of the tolerance, and one waits whose miss is no more than 0.8 of a worse one per interval between them. The worst never waits, so every round halves one. With 0.6, less than what a miss spreads, the intervals beside the bend counted as missing by themselves: a fill of twelve sides whose tangent plane turns by 53° within 0.017 mm spent its knots there, reached the largest grid with the tip unresolved and folded. From 0.7 to 0.99 it is built, within 0.9 to 1.7 · 10⁻⁴ mm. Four other boundaries read from parts change by between 5 % more and 18 % fewer points, their energy by less than a tenth but for one, which falls by 28 %.
 
 | A strip 2 wide, straight but for a bend in the middle of one side | Every interval that misses: points along it, solves | Those that miss by themselves |
 |---|---|---|
-| 50 long, the bend 0.3 deep and 2 long | 113, 5 | 51, 6 |
-| 50 long, 0.05 deep and 2 long | 87, 5 | 45, 6 |
-| 50 long, 0.3 deep and 6 long | 71, 4 | 53, 4 |
+| 50 long, the bend 0.3 deep and 2 long | 113, 5 | 54, 9 |
+| 50 long, 0.05 deep and 2 long | 87, 5 | 44, 7 |
+| 50 long, 0.3 deep and 6 long | 71, 4 | 37, 5 |
 | 200 long, 0.3 deep and 2 long | 91, 6 | 59, 9 |
-| 200 long, 0.05 deep and 2 long | 61, 6 | 47, 8 |
-| 200 long, 0.3 deep and 6 long | 89, 5 | 59, 7 |
+| 200 long, 0.05 deep and 2 long | 61, 6 | 50, 8 |
+| 200 long, 0.3 deep and 6 long | 89, 5 | 46, 7 |
 
 - **Which axis.** A piece that advances mainly along u over the domain halves the u interval of the miss, otherwise the v interval. This is the choice the knot lines of the joints already make (section 3). An oblique edge that still misses is halved in the other axis once its direction there is the larger one; whether this is enough is open point 9.
 - **Tensor product.** A halved interval runs across the whole domain. The refinement is local along an edge, not in the surface: on a strip this is nearly the same, on a square domain it costs a row or column of control points.

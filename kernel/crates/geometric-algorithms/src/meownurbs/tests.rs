@@ -875,9 +875,9 @@ fn a_strip_is_refined_where_its_side_bends_and_only_there() {
 
 #[test]
 fn an_interval_misses_by_itself_unless_a_worse_one_spreads_to_it() {
-    // a miss of 100 spreads 60, 36, 21.6 ... to either side
+    // a miss of 100 spreads 80, 64, 51.2 ... to either side
     assert_eq!(
-        own_misses(&[30.0, 20.0, 50.0, 100.0, 61.0, 0.0, 2.0], false),
+        own_misses(&[52.0, 20.0, 70.0, 100.0, 81.0, 0.0, 2.0], false),
         [true, false, false, true, true, false, false]
     );
     // equal ones do not hold each other back, none where nothing misses
