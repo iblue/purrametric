@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_3};
 use std::sync::Arc;
 
+use pm_analysis::MissedOrder;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{EditEntry, EditFrame, NetSpace};
@@ -17,7 +18,8 @@ use crate::boolean_tests::{block, extruded_from, name_all, tube};
 use crate::prelude::*;
 use crate::tests::segment;
 use crate::{
-    FREEFORM_MAX_SPANS, FreeformError, FreeformSpace, FreeformSpec, NoChartReason, ProfileLoop, ProfileSegment,
+    FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FreeformError, FreeformFace, FreeformReport, FreeformSpace,
+    FreeformSpec, NoChartReason, ProfileLoop, ProfileSegment,
 };
 
 fn name(token: Token, n: u32) -> Name {
@@ -89,6 +91,11 @@ fn checked(world: &mut World, body: BodyId) {
 /// A block of 20 × 10 × 15 whose vertical edge at (20, 10) is rounded with a radius of 4: a quarter cylinder about
 /// the axis through (16, 6), tangent to the planes x = 20 and y = 10.
 fn rounded_block(world: &mut World) -> BodyId {
+    rounded_block_of(world, 15.0)
+}
+
+/// The block of [`rounded_block`] with the height `height`.
+fn rounded_block_of(world: &mut World, height: f64) -> BodyId {
     let p = [(0.0, 0.0), (20.0, 0.0), (20.0, 6.0), (16.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
     let arc = ProfileSegment {
         curve: Curve::Circle(Circle::new(
@@ -116,7 +123,7 @@ fn rounded_block(world: &mut World) -> BodyId {
             segments,
             corners: p.to_vec(),
         }],
-        15.0,
+        height,
     )
 }
 
@@ -265,16 +272,41 @@ fn a_round_is_held_tangent_to_its_planes_and_to_its_ends_in_position() {
         let r = Vec2::new(p.x - 16.0, p.y - 6.0).length();
         assert!((r - 4.0).abs() < 1e-7, "{r}");
     }
-    // In three spans the arcs lie within their tolerance, but the derivative across the lines at their ends is the
-    // end tangent of the fitted arc, off by 10⁻⁵ rad: over the lever of the faces more than the tolerance of G1.
-    let (world, _, round, result) = rebuilt([5, 5], [3, 1]);
-    match result {
-        Err(FreeformError::ContinuityMissed { edge, order, measured }) => {
-            assert!(!arcs_of(&world, round).contains(&edge));
-            assert_eq!(order, Continuity::G1);
-            assert!(measured > 1e-6 && measured < 1e-4, "{measured}");
+    // In fewer spans the arcs still lie within their tolerance, but the derivative across the lines at their ends is
+    // the end tangent of the fitted arc. In three it is off by 10⁻⁵ rad, which parts the faces over their size by more
+    // than the lines are off and by less than an edge may be: that becomes the tolerance of the lines, and they are
+    // smooth.
+    let (mut world, body, round, result) = rebuilt([5, 5], [3, 1]);
+    let report = result.expect("within the limits");
+    checked(&mut world, body);
+    for condition in &report.faces[0].edges {
+        let edge = world.edge(condition.edge);
+        let is_line = !arcs_of(&world, round).contains(&condition.edge);
+        assert_eq!(condition.missed, []);
+        assert_eq!(edge.is_smooth(), is_line);
+        if is_line {
+            let (tolerance, gap) = (edge.tolerance(), edge.deviation());
+            assert!(tolerance > 1e-4 && tolerance < MAX_LOCAL_TOL, "{tolerance}");
+            assert!(gap < 1e-5, "{gap}");
         }
-        other => panic!("G1 missed, got {other:?}"),
+    }
+    // In two it is off by 7 · 10⁻⁵ rad: more than an edge may hold and less than the limit of a rebuild. The lines are
+    // accepted, not smooth, and the angle is told; their tolerance stays how far they are off.
+    let (mut world, body, round, result) = rebuilt([5, 5], [2, 1]);
+    let report = result.expect("within the limits");
+    checked(&mut world, body);
+    for condition in &report.faces[0].edges {
+        assert!(!world.edge(condition.edge).is_smooth());
+        if arcs_of(&world, round).contains(&condition.edge) {
+            assert_eq!(condition.missed, []);
+            continue;
+        }
+        let [MissedOrder { order, value, gap, .. }] = condition.missed[..] else {
+            panic!("one order missed, got {:?}", condition.missed);
+        };
+        assert_eq!(order, Continuity::G1);
+        assert!(value > 1e-5 && value < 1e-4 && gap > MAX_LOCAL_TOL, "{value}, {gap}");
+        assert!(world.edge(condition.edge).tolerance() < 1e-4);
     }
     // A bilinear net cuts the arcs by their sagitta.
     let (world, _, round, result) = rebuilt([1, 1], [1, 1]);
@@ -350,7 +382,8 @@ fn an_order_the_net_cannot_carry_misses_the_continuity_and_one_it_can_holds() {
     match world.freeform(&asked) {
         Err(FreeformError::ContinuityMissed { edge, order, measured }) => {
             assert_eq!((edge, order), (shared, Continuity::G2));
-            assert!((measured - 0.25).abs() < 1e-6, "{measured}");
+            // The whole curvature is missing.
+            assert!((measured - 1.0).abs() < 1e-6, "{measured}");
         }
         other => panic!("G2 missed, got {other:?}"),
     }
@@ -360,7 +393,7 @@ fn an_order_the_net_cannot_carry_misses_the_continuity_and_one_it_can_holds() {
     asked.conditions.insert(shared, Some(Continuity::G2));
     let report = world.freeform(&asked).expect("G2 held");
     checked(&mut world, body);
-    assert_eq!(world.edge(shared).missed_continuity(Continuity::G2, 16), Ok(None));
+    assert_eq!(world.edge(shared).missed_continuity(Continuity::G2, 16), Vec::new());
     // The open Edges were free: they lie on the new Face exactly, with no tolerance.
     for condition in report.faces[0].edges.iter().filter(|e| e.edge != shared) {
         assert_eq!(condition.used, None);
@@ -398,42 +431,105 @@ fn a_tangency_the_held_sides_contradict_at_a_corner_is_refused_with_the_angle_th
     }
 }
 
+/// A block with a round, held in position at its arcs and tangent at its lines, and what a net of `degree` (along the
+/// arcs first) in `space` makes of the round.
+fn round_in(space: FreeformSpace) -> (World, BodyId, Result<FreeformReport, FreeformError>) {
+    tall_round_in(15.0, space)
+}
+
+/// The same as [`round_in`] on a block of the height `height`.
+fn tall_round_in(height: f64, space: FreeformSpace) -> (World, BodyId, Result<FreeformReport, FreeformError>) {
+    let mut world = World::new();
+    let body = rounded_block_of(&mut world, height);
+    let round = round_of(&world, body);
+    let mut asked = spec(vec![round], [5, 5], [1, 1]);
+    asked.direction = Some(arcs_of(&world, round)[0]);
+    asked.space = space;
+    let result = world.freeform(&asked);
+    (world, body, result)
+}
+
+/// How many Edges of a rebuilt Face miss an order of their condition by the kernel's rule.
+fn missed_edges(face: &FreeformFace) -> usize {
+    face.edges.iter().filter(|edge| !edge.missed.is_empty()).count()
+}
+
 #[test]
 fn within_a_tolerance_a_held_round_takes_the_fewest_spans_that_are_accepted() {
-    // The round is held in position at its arcs and tangent at its lines. Its shape needs a span along the arcs, the
-    // tangent at the ends of the lines needs more (three miss it), and nothing asks for a second one along the lines.
-    let rebuilt = |space: FreeformSpace| {
-        let mut world = World::new();
-        let body = rounded_block(&mut world);
-        let round = round_of(&world, body);
-        let mut asked = spec(vec![round], [5, 5], [1, 1]);
-        asked.direction = Some(arcs_of(&world, round)[0]);
-        asked.space = space;
-        let result = world.freeform(&asked);
-        (world, body, result)
-    };
-    let degree = [5, 5];
-    let (mut world, body, report) = rebuilt(FreeformSpace::Tolerance {
-        degree,
-        tolerance: 0.01,
-    });
+    // The kernel's rule for smooth is the finer the longer the lines are: over a height of 100 it asks for 0.0006°. At
+    // degree 3 seven spans along the arcs leave 0.006° at the lines, within the limit, and 14 are not smooth yet: with
+    // 60 control points for the first that are accepted, smooth ones would be worth 90, which are twelve spans.
+    let (height, degree) = (100.0, [3, 5]);
+    let (mut world, body, report) = tall_round_in(
+        height,
+        FreeformSpace::Tolerance {
+            degree,
+            tolerance: 0.01,
+        },
+    );
     let face = report.expect("a round rebuilt").faces.remove(0);
     checked(&mut world, body);
-    let [u, v] = spans_of(&face.base);
-    assert!(u > 3 && u <= 12 && v == 1, "{u} x {v}");
+    let [spans, 1] = spans_of(&face.base) else {
+        panic!("one span between the lines, got {:?}", spans_of(&face.base));
+    };
     assert!(face.deviation < 0.01, "{}", face.deviation);
-    let spans = [u - 1, v];
-    let (_, _, fewer) = rebuilt(FreeformSpace::Fixed(NetSpace { degree, spans }));
+    assert!(missed_edges(&face) > 0, "{:?}", face.edges);
+    for edge in &face.edges {
+        for missed in &edge.missed {
+            assert_eq!(missed.order, Continuity::G1);
+            assert!(missed.is_within(&FREEFORM_JOINT_LIMITS), "{missed:?}");
+        }
+    }
+    let fixed = |spans: usize| {
+        let space = NetSpace {
+            degree,
+            spans: [spans, 1],
+        };
+        tall_round_in(height, FreeformSpace::Fixed(space)).2
+    };
+    let fewer = fixed(spans - 1);
     assert!(
         matches!(fewer, Err(FreeformError::ContinuityMissed { .. })),
         "{fewer:?}"
     );
     // The same space typed as numbers is the same net.
-    let spans = [u, v];
-    let (_, _, typed) = rebuilt(FreeformSpace::Fixed(NetSpace { degree, spans }));
-    let typed = typed.expect("the space found is accepted").faces.remove(0);
+    let typed = fixed(spans).expect("the space found is accepted").faces.remove(0);
     assert_eq!(typed.base.points(), face.base.points());
     assert_eq!(typed.deviation, face.deviation);
+    assert_eq!(typed.edges, face.edges);
+}
+
+#[test]
+fn within_a_tolerance_a_smooth_joint_is_worth_half_as_many_control_points_again() {
+    // Per degree along the arcs the most spans that leave the lines beyond the limit, the most that are accepted
+    // without being smooth, and the fewest that make both lines smooth. At degree 3 one line is smooth before the
+    // other; along the lines one span is enough at every step.
+    for (degree, beyond, not_smooth, smooth) in [([5, 5], 1, 2, 3), ([3, 5], 6, 9, 10)] {
+        let fixed = |spans: usize| {
+            let space = NetSpace {
+                degree,
+                spans: [spans, 1],
+            };
+            round_in(FreeformSpace::Fixed(space)).2
+        };
+        let refused = fixed(beyond);
+        assert!(
+            matches!(refused, Err(FreeformError::ContinuityMissed { .. })),
+            "{refused:?}"
+        );
+        for spans in [beyond + 1, not_smooth] {
+            let coarse = fixed(spans).expect("a net within the limits").faces.remove(0);
+            assert!(missed_edges(&coarse) > 0, "{degree:?}, {spans}: {:?}", coarse.edges);
+        }
+        let (mut world, body, report) = round_in(FreeformSpace::Tolerance {
+            degree,
+            tolerance: 0.01,
+        });
+        let face = report.expect("a round rebuilt").faces.remove(0);
+        checked(&mut world, body);
+        assert_eq!(spans_of(&face.base), [smooth, 1], "{degree:?}");
+        assert_eq!(missed_edges(&face), 0, "{degree:?}: {:?}", face.edges);
+    }
 }
 
 #[test]

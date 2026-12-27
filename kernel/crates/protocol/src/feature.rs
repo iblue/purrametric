@@ -2026,8 +2026,8 @@ pub struct FreeformFaceView {
     pub entries: Vec<Option<FreeformEntryView>>,
 }
 
-/// An edge of a face a Freeform rebuilt and its condition.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// An edge of a face a Freeform rebuilt, its condition and how it is met.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct FreeformEdgeView {
@@ -2037,6 +2037,21 @@ pub struct FreeformEdgeView {
     pub default: Option<ContinuityLevel>,
     /// The condition used; none for free.
     pub used: Option<ContinuityLevel>,
+    /// The levels of the condition that the edge misses by the kernel's rule although the net is accepted, the lowest
+    /// first; none where the edge meets them all.
+    pub missed: Vec<MissedLevelView>,
+}
+
+/// A level of continuity that an edge misses by a little.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MissedLevelView {
+    /// The level, G1 to G3.
+    pub level: ContinuityLevel,
+    /// Its largest value along the edge: the angle between the normals in rad (G1), the relative difference of the
+    /// curvatures (G2) or of their rates (G3), as [`crate::RequestBody::Continuity`] gives them.
+    pub value: f64,
 }
 
 /// What an entry of a Freeform moved.
