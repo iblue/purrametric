@@ -798,16 +798,49 @@ pub fn crossing_zone(gap: f64, sine: f64, curvature_difference: f64, tol: f64) -
 /// ```
 pub fn agrees_to_order_within(order: u32, mismatch: f64, lever: f64, tol: f64) -> bool {
     assert!(
+        tol >= 0.0 && tol.is_finite(),
+        "a tolerance is finite and not negative, got {tol}"
+    );
+    gap_of_order(order, mismatch, lever) <= tol
+}
+
+/// How far two surfaces that meet along an edge part over the lever `lever` by their mismatch Δ of the order `order`,
+/// in mm: |Δ| · leverⁿ / n!, the first term of their difference that does not vanish. It is what
+/// [`agrees_to_order_within`] holds against a tolerance, which describes the mismatch of each order: the least tolerance
+/// within which the surfaces agree to that order.
+///
+/// # Parameters
+/// - `order`: the order of the mismatch, 1 to 3.
+/// - `mismatch`: the mismatch of that order, of either sign; infinite where there is none to measure.
+/// - `lever`: the extent over which the mismatch parts the surfaces, in mm.
+///
+/// # Preconditions
+/// `order` is 1, 2 or 3; `lever` is finite and not negative; `mismatch` is not NaN.
+///
+/// # Cost
+/// O(1).
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{agrees_to_order_within, gap_of_order};
+///
+/// // Normals 10⁻⁵ rad apart part the faces by 10⁻³ mm over 100 mm, curvatures 10⁻⁶ / mm apart by 5 · 10⁻³ mm.
+/// assert!((gap_of_order(1, 1e-5, 100.0) - 1e-3).abs() < 1e-15);
+/// assert!((gap_of_order(2, -1e-6, 100.0) - 5e-3).abs() < 1e-15);
+/// assert!(agrees_to_order_within(1, 1e-5, 100.0, gap_of_order(1, 1e-5, 100.0)));
+/// ```
+pub fn gap_of_order(order: u32, mismatch: f64, lever: f64) -> f64 {
+    assert!(
         (1..=3).contains(&order),
         "a continuity is judged at the orders 1 to 3, got {order}"
     );
     assert!(
-        lever >= 0.0 && lever.is_finite() && tol >= 0.0 && tol.is_finite(),
-        "a lever and a tolerance are finite and not negative, got {lever} and {tol}"
+        lever >= 0.0 && lever.is_finite(),
+        "a lever is finite and not negative, got {lever}"
     );
     assert!(!mismatch.is_nan(), "a mismatch is a number");
     let (power, factorial) = order_scale(order, lever, 1.0, std::ops::Mul::mul);
-    mismatch.abs() * power / factorial <= tol
+    mismatch.abs() * power / factorial
 }
 
 /// Numerator and denominator of the Taylor factor for an ordinary length
@@ -1139,6 +1172,11 @@ mod tests {
         let (lever, tol) = (40.0, 1e-5);
         for (order, factorial) in [(1, 1.0), (2, 2.0), (3, 6.0)] {
             let bound = factorial * tol / (1..=order).fold(1.0, |p, _| p * lever);
+            assert!(
+                (gap_of_order(order, -bound, lever) - tol).abs() < 1e-9 * tol,
+                "order {order}"
+            );
+            assert_eq!(gap_of_order(order, f64::INFINITY, lever), f64::INFINITY);
             assert!(agrees_to_order_within(order, 0.99 * bound, lever, tol), "order {order}");
             assert!(
                 agrees_to_order_within(order, -0.99 * bound, lever, tol),

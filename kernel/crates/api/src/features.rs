@@ -20,9 +20,9 @@ use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ControlMarkerView, CurveFitView, CurvePreviewView, DeviationView,
     DirectionMarkerView, EditCurveView, EndCondition, ExtendEnd, ExtrudeExtent, FeatureSpec, FilletPreviewView,
     FreeformEdgeView, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformView, InstanceIndex,
-    InstanceMarkerView, LoftConnectorView, LoftConnectorsView, MoveTargetView, OutlinePointView, ParameterGeometryView,
-    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick, PointChoice, SeedParameterView, SketchResult,
-    SpringView, SurfaceOrigin, TransformPlacement, Vary,
+    InstanceMarkerView, LoftConnectorView, LoftConnectorsView, MissedLevelView, MoveTargetView, OutlinePointView,
+    ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick, PointChoice,
+    SeedParameterView, SketchResult, SpringView, SurfaceOrigin, TransformPlacement, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_protocol::sketch::FrameView;
@@ -980,6 +980,14 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
                         edge: id(world.edge_name(e.edge), names),
                         default: level(e.default),
                         used: level(e.used),
+                        missed: e
+                            .missed
+                            .iter()
+                            .map(|missed| MissedLevelView {
+                                level: level_view(missed.order),
+                                value: missed.value,
+                            })
+                            .collect(),
                     })
                     .collect(),
                 entries: report

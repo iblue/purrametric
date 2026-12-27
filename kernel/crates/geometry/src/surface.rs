@@ -2,6 +2,7 @@
 //! it forwards every method of [`SurfaceEval`] to its variant with one `match`.
 
 use std::cmp::Ordering;
+use std::f64::consts::FRAC_PI_2;
 use std::fmt;
 use std::sync::Arc;
 
@@ -94,6 +95,23 @@ pub enum Surface {
     GuidedLoft(Arc<GuidedLoftSurface>),
     /// The surface a distance from a base surface along its normal, shared.
     Offset(Arc<OffsetSurface>),
+}
+
+/// What one look at a piece of the parameter plane of a surface tells of its regularity there: whether S_u × S_v
+/// vanishes nowhere in it, so that the surface does not fold ([`Surface::regularity_in`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Regularity {
+    /// Regular at every point of the piece.
+    Regular,
+    /// Not known to be regular all over the piece, to be asked again of its halves.
+    Open {
+        /// Whether the surface is known to be none at the middle of the piece: an offset surface whose distance has
+        /// reached a centre of curvature of its base there, or leaves less than the least size of a feature to one
+        /// ([`crate::Principal::clears`]). False where nothing is known of the middle.
+        ends_at_middle: bool,
+        /// The direction in which halving the piece narrows the bounds most; none where the bounds tell none.
+        halve: Option<ParameterAxis>,
+    },
 }
 
 /// Equal values. Two handles of one shared definition are equal without a comparison of its data: the surface of a
@@ -1431,6 +1449,60 @@ impl Surface {
         }
     }
 
+    /// What one look at `piece` tells of whether the surface is regular there, for whoever halves a region down to the
+    /// places at which it folds.
+    ///
+    /// The cone of the normals ([`SurfaceEval::normal_cone`]) bounds every S_u × S_v over the piece: where it is
+    /// narrower than a quarter turn they lie on one side of a plane, and none vanishes. An offset surface has the
+    /// normal of its base on both sides of a centre of curvature, while its S_u × S_v turns over there, so that its
+    /// cone tells nothing: it is asked for the centres themselves ([`OffsetSurface::regularity_in`]).
+    ///
+    /// # Returns
+    /// [`Regularity::Open`] is no proof that the surface folds in the piece, unless it tells so of the middle.
+    ///
+    /// # Preconditions
+    /// `piece` is bounded and not empty; on an offset surface it lies in the domain and in one smooth span
+    /// ([`SurfaceEval::span_regions`]).
+    ///
+    /// # Cost
+    /// The cone, or that of [`OffsetSurface::regularity_in`].
+    ///
+    /// # Examples
+    /// ```
+    /// # use std::sync::Arc;
+    /// use pm_geometry::{Circle, Curve, ExtrusionSurface, Frame, OffsetSurface, Regularity, Surface, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// # let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let side = Surface::Extrusion(Arc::new(ExtrusionSurface::new(circle, Vec3::Z)));
+    /// let past = Surface::Offset(Arc::new(OffsetSurface::on(side.clone(), -3.0).expect("carried")));
+    /// let piece = Box2::new(Vec2::ZERO, Vec2::new(0.1, 1.0));
+    /// assert_eq!(side.regularity_in(piece), Regularity::Regular);
+    /// // Past the axis the offset is turned over, although its normals are those of the side.
+    /// assert_eq!(past.normal_cone(piece), side.normal_cone(piece));
+    /// assert!(matches!(past.regularity_in(piece), Regularity::Open { ends_at_middle: true, .. }));
+    /// ```
+    pub fn regularity_in(&self, piece: Box2) -> Regularity {
+        if let Surface::Offset(offset) = self {
+            return offset.regularity_in(piece);
+        }
+        let one_sided = compare_exact(
+            self.normal_cone(piece).half_angle(),
+            FRAC_PI_2,
+            "a bound of the normals against the right angle from which they may point apart: the bound encloses them, \
+             and a cone of a right angle may hold opposite normals at its rim",
+        ) == Ordering::Less;
+        if one_sided {
+            Regularity::Regular
+        } else {
+            Regularity::Open {
+                ends_at_middle: false,
+                halve: None,
+            }
+        }
+    }
+
     /// True if the surface is proven defined and regular over the whole of `region`: its domain holds the region
     /// ([`Domain::is_whole`]: no end and no pole within it), and where its type can fold ([`Surface::can_fold`]) the
     /// proof of the type holds: a sweep surface lies on the side of its folds on which its spine lies
@@ -1758,8 +1830,8 @@ impl Surface {
     /// `b` meets the range of the knots of a NURBS surface and the data of a blend surface.
     ///
     /// # Cost
-    /// O(1); O(sections) for a loft; for a guided loft up to two inversions of the run per guide; for a surface on a
-    /// curve on a surface the held range of that curve, found once ([`crate::SurfaceCurve`]).
+    /// O(1); O(sections) for a loft; for a guided loft up to four inversions of the run per guide, once; for a surface
+    /// on a curve on a surface the held range of that curve, found once ([`crate::SurfaceCurve`]).
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
         match self {
             Surface::Nurbs(n) => n.held_at_ends(b),
@@ -4309,6 +4381,31 @@ mod tests {
             crate::loft_surface::LoftBlend::new(&[0.0, 2.0]),
         )));
         assert!(loft.can_fold());
+    }
+
+    #[test]
+    fn a_piece_is_regular_where_its_normals_lie_on_one_side_and_an_offset_is_asked_for_its_centres() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let piece = |u: f64| Box2::new(Vec2::ZERO, Vec2::new(u, 0.5));
+        // The normals of a sphere over a third of a turn lie on one side of a plane, those over a whole one do not.
+        let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+        let unknown = Regularity::Open {
+            ends_at_middle: false,
+            halve: None,
+        };
+        assert_eq!(sphere.regularity_in(piece(1.0)), Regularity::Regular);
+        assert_eq!(sphere.regularity_in(piece(TAU)), unknown);
+        // Past the axis of a circle of radius 3 the normals of the offset still lie on one side.
+        let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
+        let tube = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
+        let offset = |d: f64| Surface::Offset(Arc::new(OffsetSurface::on(tube.clone(), d).expect("an offset")));
+        assert_eq!(offset(-1.0).regularity_in(piece(0.2)), Regularity::Regular);
+        assert!(offset(-4.0).normal_cone(piece(0.2)).half_angle() < 0.2);
+        let past = Regularity::Open {
+            ends_at_middle: true,
+            halve: Some(ParameterAxis::U),
+        };
+        assert_eq!(offset(-4.0).regularity_in(piece(0.2)), past);
     }
 
     #[test]

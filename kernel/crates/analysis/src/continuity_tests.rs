@@ -13,7 +13,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, World};
 
 use crate::prelude::*;
-use crate::{ContinuityStatus, ContinuityTolerances, EdgeKind};
+use crate::{ContinuityStatus, ContinuityTolerances, EdgeKind, MissedOrder};
 
 fn name(n: u32) -> Name {
     Name::numbered(None, Token::Extrude, n)
@@ -177,19 +177,36 @@ fn an_edge_misses_the_kernels_continuity_where_its_mismatch_over_the_lever_excee
     // mm: missed at G1.
     let lever = pm_numerics::sqrt(500.0);
     let (world, shared, _) = hinge(1e-7);
-    assert_eq!(world.edge(shared).missed_continuity(Continuity::G3, 8), Ok(None));
+    assert_eq!(world.edge(shared).missed_continuity(Continuity::G3, 8), Vec::new());
     let (world, shared, open) = hinge(1e-6);
-    let (level, measured) = world
-        .edge(shared)
-        .missed_continuity(Continuity::G3, 8)
-        .expect("measured")
-        .expect("missed");
-    assert_eq!(level, Continuity::G1);
-    assert!((measured - 1e-6).abs() < 1e-12);
+    // The two squares are flat: they miss the tangency and no higher order.
+    let missed = world.edge(shared).missed_continuity(Continuity::G3, 8);
+    let [
+        MissedOrder {
+            order,
+            mismatch: measured,
+            gap,
+            value,
+        },
+    ] = missed[..]
+    else {
+        panic!("one order is missed, got {missed:?}");
+    };
+    assert_eq!((order, value), (Continuity::G1, measured));
+    assert!((measured - 1e-6).abs() < 1e-12 && (gap - measured * lever).abs() < 1e-12);
+    // Tolerances of an analysis may allow what the rule of the kernel does not.
+    let lenient = |angle| ContinuityTolerances { angle, ..tolerances() };
+    assert!(missed[0].is_within(&lenient(2e-6)) && !missed[0].is_within(&lenient(5e-7)));
     assert!(measured * lever > pm_numerics::LINEAR_RESOLUTION);
+    // The gap is the least tolerance with which the edge would not miss it.
+    assert!(missed[0].is_missed_with(gap * 0.999) && !missed[0].is_missed_with(gap));
+    // Judged up to G1 or G2 only, the angle is the same.
+    for required in [Continuity::G1, Continuity::G2] {
+        assert_eq!(world.edge(shared).missed_continuity(required, 8), missed);
+    }
     // Judged up to G0 only, nothing is missed; an open edge is never judged.
-    assert_eq!(world.edge(shared).missed_continuity(Continuity::G0, 8), Ok(None));
-    assert_eq!(world.edge(open).missed_continuity(Continuity::G3, 8), Ok(None));
+    assert_eq!(world.edge(shared).missed_continuity(Continuity::G0, 8), Vec::new());
+    assert_eq!(world.edge(open).missed_continuity(Continuity::G3, 8), Vec::new());
     // The same measure as the analysis: the angle it reports at its samples.
     let edge = &world.continuity(&[shared], Continuity::G3, &tolerances(), 8)[0];
     assert!((edge.as_ref().expect("measured").samples[4].angle - measured).abs() < 1e-15);

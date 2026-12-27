@@ -296,6 +296,10 @@ pub(crate) fn blend_failure(world: &World, failure: BlendFailure) -> FeatureErro
         BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => {
             (vec![world.vertex_name(*v)], None)
         }
+        BlendError::SheetOpen(v, e) => (
+            vec![world.vertex_name(*v), world.edge_name(*e)],
+            Some(world.vertex(*v).point()),
+        ),
         BlendError::WallBeyondEnd(v, f, contacts) => {
             (vec![world.vertex_name(*v), world.face_name(*f)], Some(contacts[0]))
         }

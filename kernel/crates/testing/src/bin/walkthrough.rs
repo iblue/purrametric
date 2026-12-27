@@ -90,7 +90,7 @@ struct Uncovered {
 }
 
 /// Blend failures for which a walkthrough or an explanation must be present.
-const BLEND_CODES: [&str; 36] = [
+const BLEND_CODES: &[&str] = &[
     "Operation.Blend.LaminarEdge",
     "Operation.Blend.SlitEdge",
     "Operation.Blend.SmoothEdge",
@@ -102,6 +102,7 @@ const BLEND_CODES: [&str; 36] = [
     "Operation.Blend.CannotRunOut",
     "Operation.Blend.AngleMisses",
     "Operation.Blend.NoCap",
+    "Operation.Blend.SheetOpen",
     "Operation.Blend.WallBeyondEnd",
     "Operation.Blend.CornerFailed",
     "Operation.Blend.Overflow",
@@ -139,7 +140,7 @@ fn intersection_code(e: &IntersectionError) -> &'static str {
     }
 }
 
-const INTERSECTION_CODES: [&str; 4] = ["NotConverged", "Coincident", "Tangential", "Unsupported"];
+const INTERSECTION_CODES: &[&str] = &["NotConverged", "Coincident", "Tangential", "Unsupported"];
 
 fn round(x: f64, digits: i32) -> f64 {
     if !x.is_finite() {
@@ -1381,10 +1382,7 @@ fn main() -> ExitCode {
     let (mut changed, mut uncovered_errors) = (0, 0);
     let only = std::env::var("ONLY").ok();
     let code = std::env::var("WALKTHROUGH_CODE").ok();
-    for (file, codes) in [
-        ("blend", &BLEND_CODES[..]),
-        ("surface_intersect", &INTERSECTION_CODES[..]),
-    ] {
+    for (file, codes) in [("blend", BLEND_CODES), ("surface_intersect", INTERSECTION_CODES)] {
         if only.as_ref().is_some_and(|o| o != file) {
             continue;
         }

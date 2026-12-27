@@ -27,6 +27,7 @@ The rows are asked from top to bottom. A contact leaves its supports for good wh
 | Around the end of the chain | Answer |
 |---|---|
 | Another Edge between the supports leaves the Vertex along the chain, with a kink of at most 5 degrees, and its Faces meet those of the last Edge across creases of at most 5 degrees. | Nothing: the chain ends by the choice of its Edges. 5 degrees is the largest kink over which any choice of the propagation takes the next Edge. |
+| The Vertex lies on the open boundary of a sheet, and no Face stands beside either support there. | Nothing, and no end Face stands: the band ends in the boundary itself ([At the boundary of a sheet](#at-the-boundary-of-a-sheet)). |
 | A Face at the Vertex has a rim there on both supports, or on what continues them, and both contacts come to it. | That Face, however slowly it crosses the band. |
 | The same, but one of the contacts passes the rim of that Face by, and the Face looks back at the chain (concave: on). Somewhere on the chain, or beyond its start as far as the sheet holds this contact, its Surface, carried on beyond the rim, comes to the contact and cuts every section from there to where the other contact comes to the Face. | That Face: it grows over the end. |
 | The same, but the Face looks on (concave: back at the chain). | Nothing by this Face: the band goes on beside it, e.g. before a side of the Body that is lower than the radius. |
@@ -51,6 +52,33 @@ Two ends that look alike are told apart by how much of the section is left. At b
 **Every section, not the two places.** Where Surfaces count beyond the rims of their Faces, the places at which the two contacts meet them do not tell what lies between. Between them the whole way of both contacts is asked. Its meetings with the Surfaces divide it into parts, and on each part a contact has one side of the wall. The wall cuts every section exactly where the contact that came to it first stays behind it all along, and the other one stays before it. A contact that runs along a Surface, or a Surface that ends as near as the band, leaves that undecided, and the end stays as it is.
 
 **Smooth Edges.** A contact that crosses a smooth Edge goes on over the next Face, also just before the Vertex. A wall goes on over its smooth Edges in the same way.
+
+## At the boundary of a sheet
+
+A sheet has no inside that would have to be closed. Where a chain ends at a Vertex of its open boundary, the band therefore gets no end Face: it ends in a free Edge, which becomes a part of the boundary.
+
+**What decides.** At such a Vertex the boundary leaves in two directions, one on the side of each support. Each contact is followed over its support, and over Faces that continue it smoothly for the ball, and is asked what it comes to first.
+
+- *It leaves*: it comes to the free Edges that run from the Vertex on its side.
+- *It stays*: the free Edges on its side go on beside it, e.g. in line with the rounded Edge, and it never comes to them.
+- *A wall*: at the Vertex a Face stands beside the support across an Edge that is not smooth.
+
+| The one contact | The other contact | The end of the band | Built |
+|---|---|---|---|
+| Leaves | Leaves | A free Edge on the band from the one place to the other. Between them it advances along the band in proportion to the turn of the section. Where the boundary lies in the section plane, that is the cross section. | Yes |
+| Leaves, on one side or on both only after it has crossed a smooth Edge at the Vertex | Leaves | The same: how a support is divided into Faces changes nothing. | Yes |
+| Leaves | Stays | The chain ends by the choice of its Edges, as in a solid: at the cross section through the Vertex. The free Edge runs from the place where the one contact leaves to the place of the other in that section, and from there on the support back to the Vertex, along the foot of the section or along an Edge that lies in it. | No, `SheetOpen` with the Vertex and the free Edge beside the contact |
+| Stays | Stays | The same section. Its foot runs back to the Vertex on both supports. | No, `SheetOpen` |
+| A wall | A wall | Between the walls the boundary runs, as a gap that begins at the Vertex. A gap that goes on beyond the band leaves the band without an end there. One that closes before the band would lose its boundary, and the walls could end the band as in a solid. | No: `Unclosed` where the gap goes on, `NotManifold` where it closes before |
+| A wall | Leaves or stays | The wall ends the band as far as it reaches. What follows beyond its own free Edge has no single answer: the band could end at the section there, or the wall could grow. | No, `NoCap` |
+
+**A boundary along the band.** Where a free Edge of a support runs beside the rounded Edge at less than the reach of the contact, the contact has left the support all along and not at an end. No rule for ends applies: the support is too narrow for the size, and the round is refused as too big (`NoSection`).
+
+**The boundary meets the Edge at a slant.** This is no case of its own. Each contact leaves at another place along the Edge, before the Vertex on the one side and beyond it on the other, and the first row holds. The flatter the angle φ between the boundary and the Edge, the farther beyond the Vertex a contact at the distance a from the Edge leaves: a / tan φ. At φ = 0 it stays. A contact counts as staying where it lies on its support in the section through the Vertex and does not leave within the length to which the band is laid beyond the Vertex, twice the radius between two planes at a right angle.
+
+**Why a contact that stays is refused.** The section would leave a step of the size of the round in the opening, which nobody who picks the Edge expects and beside which a Face that filled the opening before no longer fits: not building is better there than a surprise. The message names the Vertex and the free Edge and says what helps: closing the opening first with Knit, or rounding the Edge before the opening is made.
+
+One [place](../kernel/crates/operations/src/blend/trace/rim.rs) decides all rows that end in a free Edge. Its [unit tests](../kernel/crates/operations/src/blend/trace/rim_tests.rs) go through the rows on two planes, where the ends and the area are known by hand.
 
 ## Limits
 
