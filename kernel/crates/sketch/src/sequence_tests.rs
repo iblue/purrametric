@@ -11,7 +11,7 @@ use std::fmt::{Display, Formatter};
 use std::ops::Range;
 
 use pm_expression::{Expression, Quantity, Value};
-use pm_geometry::CurveEval;
+use pm_geometry::{CubicEnds, CurveEval};
 use pm_naming::Name;
 use pm_numerics::{
     CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Motion2, SplitMix64, Vec2, Vec3, atan2, second_order_reach, sin_cos, sqrt,
@@ -27,6 +27,7 @@ use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{CircleEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
+use crate::own_offset_tests::assert_follows;
 use crate::pattern::{
     AngularStep, CurveDirection, CurveSpacing, LinearStep, PatternAngle, PatternAxis, PatternDirection, PatternLayout,
     PatternSpec, Spacing, StepSpec,
@@ -36,11 +37,16 @@ use crate::shape::Shape;
 use crate::sketch::Sketch;
 use crate::solve::{Diagnosis, solve};
 use crate::test_support::{
-    assert_no_cut_of_itself, created, empty, goes_with_a_path, motion_along, named, takes_others_with_a_path,
+    assert_no_cut_of_itself, created, empty, goes_with_a_path, motion_along, named, spline_edits,
+    takes_others_with_a_path,
 };
 
 /// How many sequences run: enough for every edit with every other, and few enough for a test of every build.
 const SEQUENCES: u64 = 80;
+
+/// How many sequences with offsets of entities of the sketch run: half as many, as each of their solves computes the
+/// parallels and takes twice as long.
+const WITH_OFFSETS: u64 = SEQUENCES / 2;
 
 /// The variable of the environment that names the sequences to tell, as `first..end`.
 const CHOSEN: &str = "PM_SEQUENCES";
@@ -561,6 +567,50 @@ impl Hand {
         }]))
     }
 
+    /// An offset of entities of the sketch, once in three of a spline drawn for it, another distance for one, its link
+    /// broken or the offset removed; none if the sketch has not what it needs.
+    fn offset(&mut self, s: &Sketch) -> Option<Act> {
+        let offsets = s.derivations().filter(|(_, d)| !d.own.is_empty());
+        let offsets: Vec<Name> = offsets.map(|(_, d)| d.name.clone()).collect();
+        let distance = self.random.between(0.01, 0.08) * PAPER * if self.once_in(2) { 1.0 } else { -1.0 };
+        let edits = match self.below(8) {
+            0..3 if self.once_in(3) => {
+                let points: Vec<(f64, f64)> = (0..4).map(|_| self.place()).map(|p| (p.x, p.y)).collect();
+                let mut edits = spline_edits(0, &points, CubicEnds::Open([None, None]));
+                edits.push(SketchEdit::OffsetEntities {
+                    sources: vec![created(points.len(), 0)],
+                    distance,
+                    construction: false,
+                });
+                edits
+            }
+            0..4 => {
+                let mut sources: Vec<SketchRef> = Vec::new();
+                for source in self.entities(s, 4)? {
+                    if !sources.contains(&source) {
+                        sources.push(source);
+                    }
+                }
+                vec![SketchEdit::OffsetEntities {
+                    sources,
+                    distance,
+                    construction: false,
+                }]
+            }
+            4 | 5 => vec![SketchEdit::SetOffsetDistance {
+                offset: named(&self.of(&offsets)?),
+                distance,
+            }],
+            6 => vec![SketchEdit::HoldDerivation {
+                derivation: named(&self.of(&offsets)?),
+            }],
+            _ => vec![SketchEdit::RemoveDerivation {
+                derivation: named(&self.of(&offsets)?),
+            }],
+        };
+        Some(Act::Edit(edits))
+    }
+
     /// Any of these; none if the sketch has not what it needs.
     fn any(&mut self, s: &Sketch) -> Option<Act> {
         if self.once_in(8) {
@@ -915,7 +965,7 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     }
     if !matches!(
         edits[0],
-        SketchEdit::RemoveEntity { .. } | SketchEdit::SetPattern { .. }
+        SketchEdit::RemoveEntity { .. } | SketchEdit::RemoveDerivation { .. } | SketchEdit::SetPattern { .. }
     ) {
         let kept: BTreeSet<&Name> = after.patterns().map(|(_, p)| &p.name).collect();
         for (_, pattern) in before
@@ -925,8 +975,21 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
             assert!(kept.contains(&pattern.name), "{case}: {:?} is gone", pattern.name);
         }
     }
-    let keeps_freedom = match edits[0] {
-        SketchEdit::Chamfer { .. } | SketchEdit::Fillet { .. } | SketchEdit::AddPattern { .. } => true,
+    let keeps_freedom = match &edits[0] {
+        // The sides of the corner of an offset become the user's.
+        SketchEdit::Chamfer {
+            corner: SketchRef::Name(corner),
+            ..
+        }
+        | SketchEdit::Fillet {
+            corner: SketchRef::Name(corner),
+            ..
+        } => {
+            !before
+                .point(before.point_id(corner).expect("a point of the sketch"))
+                .follows
+        }
+        SketchEdit::AddPattern { .. } => true,
         // A point of a source on the line is held there, which takes a degree of freedom.
         SketchEdit::Mirror { .. } => false,
         _ => return,
@@ -952,8 +1015,13 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
             // The corner of an instance goes where no curve ends any more, and of two ends that lie on each other at a
             // corner that is cut one stays.
             let there = after.points().any(|(_, q)| q.position.coincides(p.position, OFF));
-            assert!(p.instance.is_some() || there, "{case}: {:?} is gone", p.name);
-            has_joined |= p.instance.is_none();
+            // The corner of an offset goes with that of its sources.
+            assert!(
+                p.instance.is_some() || p.follows || there,
+                "{case}: {:?} is gone",
+                p.name
+            );
+            has_joined |= p.instance.is_none() && !p.follows;
             continue;
         };
         let moved = apart(place(after, now), place(before, id));
@@ -1127,6 +1195,22 @@ impl Drop for Doing<'_> {
     }
 }
 
+/// Checks that every offset of entities of the sketch lies beside them ([`assert_follows`]), and that the sketch with
+/// them is the same from its content.
+fn assert_offsets_follow(s: &Sketch, case: &str) {
+    if s.own_offsets().is_empty() {
+        return;
+    }
+    let _doing = Doing(case);
+    assert_follows(s);
+    let restored = Sketch::from_content(s.name().clone(), *s.frame(), s.content()).expect("a stored sketch");
+    assert_eq!(
+        restored.content(),
+        s.content(),
+        "{case}: another sketch from its content"
+    );
+}
+
 /// What became of the edits of sequences.
 #[derive(Default)]
 struct Played {
@@ -1173,8 +1257,13 @@ impl Display for Played {
     }
 }
 
-/// Plays the sequence `sequence` and checks every sketch it comes to.
-fn play(sequence: u64) -> Played {
+/// Once in how many edits a sequence with offsets takes or changes one: often enough that most sketches have some, with
+/// time for what else is done to them.
+const OFFSET_ONCE_IN: usize = 4;
+
+/// Plays the sequence `sequence`, `with_offsets` of entities of the sketch in between, and checks every sketch it comes
+/// to.
+fn play(sequence: u64, with_offsets: bool) -> Played {
     let mut played = Played::default();
     let mut hand = Hand {
         random: SplitMix64::new(sequence),
@@ -1183,6 +1272,8 @@ fn play(sequence: u64) -> Played {
     for edit in 0..EDITS {
         let act = if edit < DRAWN_FIRST {
             Some(Act::Edit(hand.draw(&s)))
+        } else if with_offsets && hand.once_in(OFFSET_ONCE_IN) {
+            hand.offset(&s)
         } else {
             hand.any(&s)
         };
@@ -1213,6 +1304,7 @@ fn play(sequence: u64) -> Played {
             break;
         }
         assert_sound(&after, &case);
+        assert_offsets_follow(&after, &case);
         assert_added(&s, &act, &after, &case);
         // A drag goes as far as the pointer, and through the chord with it.
         if !matches!(act, Act::Drag(..)) && after.conics_since(&s).next().is_some() {
@@ -1228,7 +1320,9 @@ fn play(sequence: u64) -> Played {
 
 #[test]
 fn whatever_is_cut_mirrored_and_repeated_the_sketch_stays_sound() {
-    let played = (0..SEQUENCES).map(play).fold(Played::default(), Played::and);
+    let played = (0..SEQUENCES)
+        .map(|sequence| play(sequence, false))
+        .fold(Played::default(), Played::and);
     // Most of what is drawn at random can be done, so that the sequences test edits and not refusals.
     assert!(played.done > played.refused, "{played}");
     played.assert_few_needless();
@@ -1251,7 +1345,7 @@ fn many_sequences_are_told() {
     let mut failed = Vec::new();
     let mut played = Played::default();
     for sequence in chosen() {
-        match std::panic::catch_unwind(|| play(sequence)) {
+        match std::panic::catch_unwind(|| play(sequence, false)) {
             Ok(this) => played = played.and(this),
             Err(_) => failed.push(sequence),
         }
@@ -1259,4 +1353,22 @@ fn many_sequences_are_told() {
     println!("{played}");
     assert!(failed.is_empty(), "failed: {failed:?}");
     played.assert_few_needless();
+}
+
+#[test]
+fn whatever_is_done_to_a_sketch_its_offsets_lie_beside_their_sources() {
+    let played = (0..WITH_OFFSETS)
+        .map(|sequence| play(sequence, true))
+        .fold(Played::default(), Played::and);
+    assert!(played.done > played.refused, "{played}");
+}
+
+/// As [`many_sequences_are_told`], with offsets of entities of the sketch.
+#[test]
+#[ignore = "a long run after a change of the solver or of the offsets, not one of every build"]
+fn many_sequences_with_offsets_are_told() {
+    let failed: Vec<u64> = chosen()
+        .filter(|&sequence| std::panic::catch_unwind(|| play(sequence, true)).is_err())
+        .collect();
+    assert!(failed.is_empty(), "failed: {failed:?}");
 }

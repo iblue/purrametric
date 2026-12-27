@@ -183,7 +183,9 @@ pub use coincidence::Coincidence;
 pub use comb::{COMB_END_INSET, COMB_LENGTH_CHORDS, COMB_MIN_TEETH_PER_SPAN, CombTooth};
 pub use cone::Cone;
 pub use continuity::Continuity;
-pub use curve::{Carrier, Continuation, Curve, CurveContinuation, CurvePlane, CurveSeparation, SEPARATION_ORDER};
+pub use curve::{
+    Carrier, Continuation, Curve, CurveContinuation, CurvePlane, CurveSeparation, SEPARATION_ORDER, SpanLengths,
+};
 pub use curve_chain::{
     ChainBranch, ChainLinks, ChainPiece, CurveChain, JointKind, WIDE_KINK, continued_chain, link_chains,
 };
@@ -207,8 +209,9 @@ pub use eval::{
 };
 pub use extrusion::ExtrusionSurface;
 pub use fit::{
-    ControlLaying, FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_PATCHES, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN,
-    FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint, Place, Progress, SplineProjection, fit_breaks,
+    ControlLaying, FIT_BETWEEN_PLACES, FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_PATCHES, FIT_MAX_SPANS,
+    FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint, Place, Progress, SplineProjection,
+    fit_breaks,
 };
 pub use frame::{AxialSpread, Frame, Frame2};
 pub use geodesic::PathEnd;
@@ -223,7 +226,7 @@ pub use knots::{
 pub use line::Line;
 pub use line2::Line2;
 pub use loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
-pub use measured_chain::{MeasuredChain, place_at_arc};
+pub use measured_chain::MeasuredChain;
 pub use metric::{
     ARC_UNKNOWNS, CurveJet, FlatMetric, MeasuredLength, MetricForm, MetricLength, PlaneMetric, SEGMENT_UNKNOWNS,
     SymmetricForm2,

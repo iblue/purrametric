@@ -586,7 +586,7 @@ describe('dimensionBatch', () => {
     expect(dimensionExpressionOps(existing, 'r*2')).toEqual([
       { type: 'setExpression', constraint: named(7), expression: 'r*2' },
     ]);
-    expect(dimensionExpressionOps(offsetDraft([20, 21], true), 'w')).toBeNull();
+    expect(dimensionExpressionOps(offsetDraft({ entities: [], sources: [20, 21] }, true), 'w')).toBeNull();
   });
 
   it('refuses what is no number in the range of the dimension', () => {
@@ -599,12 +599,21 @@ describe('dimensionBatch', () => {
   });
 
   it('offsets by a positive distance, to the other side if reversed, and not by zero or less', () => {
-    const offset = offsetDraft([20, 21], true);
+    const offset = offsetDraft({ entities: [], sources: [20, 21] }, true);
     expect(offset.value).toBe(DEFAULT_OFFSET);
     expect(dimensionBatch(offset, '2')).toEqual(offsetBatch(2));
     expect(dimensionBatch(offset, '2', true)).toEqual(offsetBatch(-2));
     expect(dimensionBatch(offset, '0')).toBeNull();
     expect(dimensionBatch(offset, '-2')).toBeNull();
+  });
+
+  it('offsets the curves of the sketch by one operation and the objects of the model by another', () => {
+    const own = { type: 'offsetEntities', entities: [named(4), named(6)], distance: 2, construction: true };
+    expect(dimensionBatch(offsetDraft({ entities: [4, 6], sources: [] }, true), '2')).toEqual([own]);
+    expect(dimensionBatch(offsetDraft({ entities: [4, 6], sources: [20, 21] }, true), '2')).toEqual([
+      own,
+      ...offsetBatch(2),
+    ]);
   });
 
   it('changes the distance of an existing offset, which keeps its name, as a new offset by it would be', () => {
@@ -630,7 +639,7 @@ describe('dimensionBatch', () => {
     expect(dimensionBatch(existing, '4', true)).toEqual([
       { type: 'setDerivationKind', derivation: named(30), kind: { type: 'offset', distance: -4 } },
     ]);
-    const fresh = dimensionBatch(offsetDraft([20], false), '4', true);
+    const fresh = dimensionBatch(offsetDraft({ entities: [], sources: [20] }, false), '4', true);
     expect(fresh?.[0]?.type === 'derive' && fresh[0].kind).toEqual({ type: 'offset', distance: -4 });
     expect(
       existingOffsetDraft({

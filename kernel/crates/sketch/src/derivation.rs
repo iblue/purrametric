@@ -20,16 +20,16 @@
 //! bring it back to the model; who knows its sources can ([`Sketch::following`]). It can be removed as every
 //! derivation.
 //!
-//! **Of the sketch itself.** An offset may take entities of its own sketch instead of objects outside
-//! ([`Derivation::own`]). The sketch then computes what it yields on its own and holds it to its entities in every
-//! solve ([`crate::own_offset`]). Such a derivation is none of the live ones, which someone else brings up to date.
-//!
 //! **Names.** A derivation is named after the sketch and its kind, e.g. Sketch 2 / Convert 1. What it yields is named
 //! after the derivation, a role and its sources, `created(derivation, role, sources)`, e.g. the line projected from
 //! an edge `Sketch 2 / Convert 1 · Projected(Edge(…))`, the end of that line after the vertex it was projected from.
 //! The names depend on the sources, not on a counter, so the same source yields the same object at every
 //! regeneration: an edge that is added to a face adds an entity, and the end points of two edges that meet at a
 //! vertex are one point.
+//!
+//! **Of the sketch itself.** An offset can take entities of the sketch it is in ([`Derivation::own`]). It is named,
+//! kept and changed as every other one, but what it yields is not held: it goes with its sources in every solve
+//! ([`OffsetSource`]).
 //!
 //! **Taken over.** An entity of an offset that the user changes on its own is one of the user from then on, and the
 //! derivation notes that it does not yield it any more ([`Derivation::released`], [`crate::released`]).
@@ -42,6 +42,7 @@ use pm_numerics::{Vec3, compare_exact, same_parameter};
 
 use crate::entity::EntityGeometry;
 use crate::id::{DerivationId, EntityId, SketchPointId};
+use crate::own_offset::{LastYield, OffsetSource};
 use crate::released::ReleasedEntity;
 use crate::sketch::{Sketch, SketchSpace};
 
@@ -231,47 +232,19 @@ impl DerivationKind {
     }
 }
 
-/// An entity of the sketch that an offset takes, `E` how it is named.
-#[derive(Clone, Debug, PartialEq)]
-pub struct OffsetSource<E> {
-    /// The entity.
-    pub entity: E,
-    /// Whether a positive distance moves it to the left of its direction, else to the right. Kept from when the offset
-    /// was made, so that no change of the entities around it turns it over.
-    pub is_left: bool,
-}
-
-impl<E> OffsetSource<E> {
-    /// The same source with its entity named by `f`.
-    ///
-    /// # Examples
-    /// ```
-    /// use pm_sketch::OffsetSource;
-    ///
-    /// let source = OffsetSource { entity: 1, is_left: true };
-    /// assert_eq!(source.map(|e| e + 1), OffsetSource { entity: 2, is_left: true });
-    /// ```
-    pub fn map<F>(&self, f: impl FnOnce(&E) -> F) -> OffsetSource<F> {
-        OffsetSource {
-            entity: f(&self.entity),
-            is_left: self.is_left,
-        }
-    }
-}
-
 /// A derivation of a sketch.
 ///
 /// Invariant: every point and entity that belongs to this derivation was yielded by it, and is named by the derivation
 /// that took it first ([`Derivation::yielded_name`]), also after that one was removed; only an offset has released
 /// entities; a held derivation has no sources and is no boundary, every other one has at least one source, the
-/// boundary none; sources are objects outside the sketch or entities of it, never both, and entities only for an
-/// offset, whose rule for the sides is [`OffsetSides::LeftOfOrder`], by which the side of each was found; an object
-/// belongs to held derivations or to others, never to both. Established by the editing methods of the sketch, by
-/// [`Sketch::with_derived`], [`Sketch::held_where`] and [`Sketch::following`], and by [`Sketch::from_content`], which
-/// checks all but the last.
+/// boundary none; only an offset has sources in the sketch, and then none outside it, and what it yields belongs to it
+/// alone; an object belongs to held derivations or to others, never to both. Established by the editing
+/// methods of the sketch, by [`Sketch::with_derived`], [`Sketch::held_where`] and [`Sketch::following`], and by
+/// [`Sketch::from_content`], which checks all but the last.
 ///
 /// # Cost
-/// About 60 bytes inline, a reference per source on the heap.
+/// About 160 bytes inline, a reference per source on the heap, and for an offset of entities of the sketch what it
+/// yielded last ([`LastYield`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Derivation {
     /// Sketch 2 / Convert 1, given when the derivation is added.
@@ -279,9 +252,10 @@ pub struct Derivation {
     /// What the derivation does.
     pub kind: DerivationKind,
     /// The objects outside the sketch it takes geometry from: at least one, none for the boundary, for a held
-    /// derivation and for one of entities of the sketch.
+    /// derivation and for an offset of entities of the sketch.
     pub sources: Vec<Reference>,
-    /// The entities of this sketch it offsets, in the order they were taken; none where it takes objects outside.
+    /// The entities of the sketch itself an offset is taken from, in the order in which they were given, each once;
+    /// empty for every derivation from outside.
     pub own: Vec<OffsetSource<EntityId>>,
     /// Whether its entities are construction geometry: reference geometry for constraints and dimensions, part of no
     /// region.
@@ -292,6 +266,8 @@ pub struct Derivation {
     /// The entities of an offset that the user took over ([`crate::released`]): the derivation yields them no more.
     /// Empty for every other kind.
     pub released: Vec<ReleasedEntity>,
+    /// What an offset of entities of the sketch yielded last; nothing for every other derivation.
+    pub(crate) last: LastYield,
 }
 
 impl Derivation {
@@ -714,8 +690,9 @@ impl Sketch {
         self.derivations().flat_map(|(_, d)| d.sources.iter()).collect()
     }
 
-    /// The derivations that are not held and take objects outside the sketch, in their order: those the sketch feature
-    /// brings up to date at every regeneration ([`Sketch::with_derived`]).
+    /// The derivations from outside the sketch that are not held, in their order: those the sketch feature brings up to
+    /// date at every regeneration ([`Sketch::with_derived`]). An offset of entities of the sketch goes with these by
+    /// itself.
     pub fn live_derivations(&self) -> impl Iterator<Item = (DerivationId, &Derivation)> + '_ {
         self.derivations().filter(|(_, d)| !d.held && d.own.is_empty())
     }

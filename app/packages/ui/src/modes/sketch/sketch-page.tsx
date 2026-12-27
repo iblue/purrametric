@@ -33,7 +33,7 @@ import { constraintLabel } from './labels';
 import { MirrorFields } from './mirror-fields';
 import { PatternList, PatternPage } from './pattern-page';
 import { patternOnPage } from './pattern-tool';
-import { constrainedNames, lookupSketch, previewedFullness, selectedText } from './sketch-model';
+import { constrainedNames, isOfOwnEntities, lookupSketch, previewedFullness, selectedText } from './sketch-model';
 import { SelectedTextFields, TextDraftFields } from './text-section';
 import { DRAWING_TOOLS } from './tool-registry';
 import {
@@ -133,7 +133,7 @@ function DerivationList({ derivations }: { readonly derivations: readonly Revive
           const offset = existingOffsetDraft(derivation);
           const { name, kind, link, held, sources } = derivation;
           const from = link?.from ?? null;
-          const linked = !held && sources.length > 0 && kind.type !== 'boundary';
+          const linked = !held && (sources.length > 0 || isOfOwnEntities(derivation)) && kind.type !== 'boundary';
           const breaks =
             from === null ? t('sketch.link.break') : t('sketch.link.elsewhere', { place: component(from) });
           return (

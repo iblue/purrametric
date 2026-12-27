@@ -2,14 +2,7 @@ import type { NameId, Revived, SketchView, SplineEndsSpec } from '@purrametric/p
 import { named, type Op } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
-import {
-  convertSplineOps,
-  derivationOps,
-  deletionOps,
-  handleOps,
-  offsetSources,
-  raiseDegreeOps,
-} from './selection-ops';
+import { convertSplineOps, derivationOps, deletionOps, handleOps, offsetCurves, raiseDegreeOps } from './selection-ops';
 import { lookupSketch, type SketchLookup } from './sketch-model';
 import {
   LINE_1,
@@ -20,6 +13,7 @@ import {
   TEST_OUTSIDE,
   TEST_SKETCH,
   withFreeformOf,
+  withOwnOffset,
 } from './sketch.fixture';
 
 /** The test sketch with lines 1000 and 4 taken from the model by derivation 300. */
@@ -150,6 +144,25 @@ describe('deletionOps', () => {
     ]);
   });
 
+  it('deletes the offsets of curves of the sketch before these, the last one made first', () => {
+    const sketch = withOwnOffset();
+    const [first] = sketch.derivations;
+    const [line] = sketch.entities;
+    if (!first || !line) {
+      throw new Error('the sketch has an offset and an entity');
+    }
+    const twice: Revived<SketchView> = {
+      ...sketch,
+      entities: [...sketch.entities, { ...line, name: 910, derivation: 91 }],
+      derivations: [first, { ...first, name: 91, ownSources: [PARALLEL] }],
+    };
+    expect(deletionOps([PARALLEL, 910, 6], lookupSketch(twice, TEST_OUTSIDE))).toEqual([
+      { type: 'removeDerivation', derivation: named(91) },
+      { type: 'removeDerivation', derivation: named(90) },
+      { type: 'removeEntity', entity: named(6) },
+    ]);
+  });
+
   it('deletes a projected vertex, a point without an entity, with its derivation', () => {
     const projected: Revived<SketchView> = {
       ...TEST_SKETCH,
@@ -170,6 +183,18 @@ describe('deletionOps', () => {
     expect(deletionOps([1, LINE_1, 2], lookupSketch({ ...DERIVED, points }, TEST_OUTSIDE))).toEqual([
       { type: 'removeDerivation', derivation: { type: 'name', name: 300 } },
     ]);
+  });
+});
+
+describe('offsetCurves', () => {
+  it('takes the curves of the sketch, and no point, no constraint and no object of the model', () => {
+    expect(offsetCurves([4, 6, 1, 13, MODEL.line, MODEL.face], TEST_LOOKUP)).toEqual([4, 6]);
+    expect(offsetCurves([PARALLEL], lookupSketch(withOwnOffset()))).toEqual([PARALLEL]);
+  });
+
+  it('leaves the legs of a spline out that is offset itself, not one that is selected alone', () => {
+    expect(offsetCurves([510, 511], withHandle())).toEqual([510]);
+    expect(offsetCurves([511], withHandle())).toEqual([511]);
   });
 });
 
@@ -247,24 +272,6 @@ describe('derivationOps', () => {
 
   it('takes nothing from a selection of the sketch alone', () => {
     expect(derivationOps([LINE_1, 13], MODEL_LOOKUP, { type: 'convert' }, false)).toEqual([]);
-  });
-});
-
-describe('offsetSources', () => {
-  it('takes the curves of the sketch, a spline among them, without its points', () => {
-    const lookup = withSpline({ type: 'open', start: null, end: null });
-    expect(offsetSources([510, LINE_1, 500], lookup)).toEqual([510, LINE_1]);
-    expect(offsetSources([500, 501], lookup)).toEqual([]);
-  });
-
-  it('takes the faces and curves outside the sketch', () => {
-    expect(offsetSources([MODEL.face, MODEL.vertex, MODEL.line], MODEL_LOOKUP)).toEqual([MODEL.face, MODEL.line]);
-  });
-
-  it('takes nothing from a selection of both, and no point entity', () => {
-    expect(offsetSources([MODEL.face, LINE_1], MODEL_LOOKUP)).toEqual([]);
-    const sketch = { ...TEST_SKETCH, entities: [...TEST_SKETCH.entities, pointEntity(520, 5)] };
-    expect(offsetSources([520], lookupSketch(sketch, TEST_OUTSIDE))).toEqual([]);
   });
 });
 

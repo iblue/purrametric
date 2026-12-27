@@ -115,7 +115,7 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 | fillet at a corner with a line, an arc or another conic | yes | the conic is cut back to the round, the sharp corner stays on it, its fullness as a dimension goes ([space-curves.md](space-curves.md), section 6) |
 | chamfer at its end | refused, `WrongEntityKind`, naming the conic | lines only (principle 4 of Sketch Chamfer): along a conic the distance from the corner would be a chord as well, and it has no line for the angle to lie at. Such a corner is not marked, and a click on it says why, as of a corner with a curve of the model |
 | insert a point of a spline | refused, `WrongEntityKind`, naming the conic | it is no spline; a click on it says so, as on every other curve |
-| Offset | yes | a fixed curve that follows the conic ([sketch-offset.md](sketch-offset.md)) |
+| Offset | yes | a derivation, as of a spline |
 | delete | yes | its legs go with it, and its points that nothing else uses |
 | Mirror, Pattern | yes | four points like any others, and its legs with it |
 | 3D sketch | refused, `PlanarOnly` | the tools of the planar sketch; the equations would hold in space with one row more |

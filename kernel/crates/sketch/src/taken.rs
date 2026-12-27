@@ -50,6 +50,7 @@ use crate::derivation::{
 use crate::entity::{Entity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::{DerivationId, EntityId, SketchObject, SketchPointId};
+use crate::own_offset::LastYield;
 use crate::released::ReleasedEntity;
 use crate::sketch::Sketch;
 use crate::solve::{Diagnosis, solve};
@@ -165,7 +166,7 @@ impl Sketch {
         let mut changed = update.changed;
         let moved = work.moved_since(self);
         work.lay_out_steps(solved);
-        if work.settle_patterns()? {
+        if work.settle_followers()? {
             work.release_relations();
             changed = true;
         }
@@ -178,7 +179,7 @@ impl Sketch {
         if let Some(error) = work.lost_direction(was, &solved) {
             return Err(error);
         }
-        Ok(if changed { solved.analyzed() } else { solved.sketch })
+        Ok(if changed { solved.analyzed() } else { solved.settled() })
     }
 
     /// The sources of the derivation `id` after which, each alone, the objects are named that something of the sketch
@@ -429,12 +430,12 @@ impl Sketch {
     /// # Cost
     /// O(points + entities + nodes of their names); a clone of the sketch where a name changes.
     pub fn refreshed(&self, solved: &Sketch, is_refreshed: impl Fn(&Name, &Name) -> bool) -> Option<Sketch> {
-        let points = self.points().filter(|(_, p)| p.is_taken()).filter_map(|(id, p)| {
-            let now = solved.try_point(id).filter(|now| now.is_taken())?;
+        let points = self.points().filter(|(_, p)| p.is_derived()).filter_map(|(id, p)| {
+            let now = solved.try_point(id).filter(|now| now.is_derived())?;
             Some((SketchObject::Point(id), &p.name, &now.name))
         });
-        let entities = self.entities().filter(|(_, e)| e.is_taken()).filter_map(|(id, e)| {
-            let now = solved.try_entity(id).filter(|now| now.is_taken())?;
+        let entities = self.entities().filter(|(_, e)| e.is_derived()).filter_map(|(id, e)| {
+            let now = solved.try_entity(id).filter(|now| now.is_derived())?;
             Some((SketchObject::Entity(id), &e.name, &now.name))
         });
         let mut names: Vec<(SketchObject, Name)> = Vec::new();
@@ -493,28 +494,18 @@ impl Sketch {
         );
         let name = self.new_entity_name(kind.token());
         let id = self.insert_derivation(Derivation {
-            name,
+            name: name.clone(),
             kind,
             sources,
             own: Vec::new(),
             construction,
             held: false,
             released: Vec::new(),
+            last: LastYield::default(),
         });
-        self.first_yield(id, derived)
-    }
-
-    /// Adds what the new derivation `id` yields.
-    ///
-    /// # Returns
-    /// The names of the derivation, of its entities and of its points, each in the order of `derived`.
-    ///
-    /// # Errors
-    /// [`SketchError::Degenerate`] for a yielded entity that is degenerate.
-    pub(crate) fn first_yield(&mut self, id: DerivationId, derived: &Derived) -> Result<Vec<Name>, SketchError> {
         let (taken, _) = self.bring_up_to_date(&[(id, derived)], &unrelated)?;
         let taken = &taken[0];
-        let mut names = vec![self.derivation(id).name.clone()];
+        let mut names = vec![name];
         names.extend(taken.entities.iter().map(|&e| self.entity(e).name.clone()));
         names.extend(taken.points.iter().map(|&p| self.point(p).name.clone()));
         Ok(names)
@@ -532,25 +523,18 @@ impl Sketch {
                 self.set_entity_derivations(e, others, construction);
                 continue;
             }
-            self.remove_taken_entity(e);
+            for copy in self.copies_of_entity(e) {
+                self.delete_entity(copy);
+            }
+            for c in self.constraints_on_entity(e) {
+                self.delete_constraint(c);
+            }
+            self.remove_entity_only(e);
         }
         for p in self.derived_points(id) {
             self.leave_point(p, id);
         }
         self.remove_derivation_only(id);
-    }
-
-    /// Removes an entity of a derivation with its copies on other turns, the constraints on it and what offsets have of
-    /// it.
-    pub(crate) fn remove_taken_entity(&mut self, e: EntityId) {
-        for copy in self.copies_of_entity(e) {
-            self.delete_entity(copy);
-        }
-        self.let_go_of_offsets(e);
-        for c in self.constraints_on_entity(e) {
-            self.delete_constraint(c);
-        }
-        self.remove_entity_only(e);
     }
 
     /// Changes what a derivation does within its kind (e.g. the distance of an offset) and brings it up to date with
@@ -592,7 +576,7 @@ impl Sketch {
 
 /// What an update of derivations has done so far.
 #[derive(Default)]
-pub(crate) struct Update {
+struct Update {
     /// The points that lie where a derivation puts them now.
     points: BTreeSet<SketchPointId>,
     /// The entities that are up to date, and whether a derivation yields them as they are: an entity that is there only
@@ -603,9 +587,9 @@ pub(crate) struct Update {
     /// The names of what is lost.
     lost: Vec<Name>,
     /// What no derivation yields any more and is there only for what uses it, next to the object it goes on with.
-    pub(crate) accompanying: Vec<SketchObject>,
+    accompanying: Vec<SketchObject>,
     /// Whether an object was added or removed.
-    pub(crate) changed: bool,
+    changed: bool,
 }
 
 impl Update {
@@ -702,7 +686,7 @@ fn ends_seen<P: Clone>(geometry: &EntityGeometry<P>) -> Option<(P, P)> {
 }
 
 /// The objects of the sketch that are what a derivation yields, in the order in which it yields them.
-pub(crate) struct Taken {
+struct Taken {
     points: Vec<SketchPointId>,
     entities: Vec<EntityId>,
 }
@@ -711,8 +695,10 @@ pub(crate) struct Taken {
 pub(crate) struct TakenName {
     /// The derivation that took it first.
     creator: Name,
-    pub(crate) role: Token,
-    pub(crate) sources: Vec<Name>,
+    /// What it is of its sources.
+    pub role: Token,
+    /// What it is named after.
+    pub sources: Vec<Name>,
     rank: u32,
 }
 
@@ -729,6 +715,11 @@ impl TakenName {
             sources,
             rank,
         })
+    }
+
+    /// Whether `other` names an object of the same derivation in the same role, of as many sources.
+    pub(crate) fn is_like(&self, other: &TakenName) -> bool {
+        self.creator == other.creator && self.role == other.role && self.sources.len() == other.sources.len()
     }
 }
 
@@ -873,7 +864,7 @@ impl Sketch {
             || self
                 .entities_on_point(p)
                 .into_iter()
-                .any(|e| !self.entity(e).is_taken())
+                .any(|e| !self.entity(e).is_derived())
     }
 
     /// Brings what the derivations have in the sketch up to date with what they yield now (see the module): finds in
@@ -890,7 +881,7 @@ impl Sketch {
     /// [`SketchError::Lost`] with what is lost; [`SketchError::Degenerate`] for a yielded entity that is degenerate;
     /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it, or a pattern about it,
     /// needs the old one.
-    pub(crate) fn bring_up_to_date(
+    fn bring_up_to_date(
         &mut self,
         yields: &[(DerivationId, &Derived)],
         relate: &impl Fn(&Name, &Name) -> Relation,
@@ -946,6 +937,28 @@ impl Sketch {
         Ok((taken, update))
     }
 
+    /// Brings what one derivation has in the sketch up to date with `derived`, what it yields now, while the sketch is
+    /// edited or settled ([`Sketch::bring_up_to_date`]).
+    ///
+    /// # Parameters
+    /// - `relate`: how the object of today with the second name relates to the one the sketch knows by the first.
+    ///
+    /// # Returns
+    /// True if an object was made or went.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::set_derivation_kind`].
+    pub(crate) fn bring_one_up_to_date(
+        &mut self,
+        id: DerivationId,
+        derived: &Derived,
+        relate: &impl Fn(&Name, &Name) -> Relation,
+    ) -> Result<bool, SketchError> {
+        let (_, update) = self.bring_up_to_date(&[(id, derived)], relate)?;
+        let went = self.let_go_unused(&update.accompanying);
+        Ok(update.changed || went)
+    }
+
     /// Removes those of `accompanying` ([`Update::accompanying`]) that nothing uses any more, once the copies on other
     /// turns that used them stand on what they go on with.
     ///
@@ -954,7 +967,7 @@ impl Sketch {
     ///
     /// # Cost
     /// O(`accompanying` · (entities + constraints + points)).
-    pub(crate) fn let_go_unused(&mut self, accompanying: &[SketchObject]) -> bool {
+    fn let_go_unused(&mut self, accompanying: &[SketchObject]) -> bool {
         let mut changed = false;
         for &object in accompanying {
             match object {

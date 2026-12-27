@@ -1,0 +1,12 @@
+description = 'Bug reports 2026-12-26-191131 ("Lip/Groove 1 fails") and 2026-12-26-191314 ("Draft 3 fails"): a hollowed housing with ribs that notch its rounds. The lip of 1 mm passes flanks of 0.44 mm, and the last draft leans the flanks of the ribs beside rounds they interrupt.'
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 122
+edges = 295
+vertices = 176
+genus = 5
+volume = 58281.88222561267
+area = 59665.19950937337
+centroid = [-0.03264896717670496, -22.96650465135877, 18.824124744591103]

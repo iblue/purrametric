@@ -60,7 +60,13 @@ pub fn line_fit(lines: &[Vec<Vec3>], degree: usize, spans: usize) -> LineFit {
     let fit = SplineProjection::new(degree, knots.knots().to_vec(), false, &layings, &places)
         .expect("4 (degree + 1) places in every span determine its fit");
     let bases: Vec<_> = places.iter().map(|&t| knots.basis(t, 0)).collect();
-    let reason = "measures of the lines of one direction, the largest of which counts";
+    let largest = |a, b| {
+        larger_exact(
+            a,
+            b,
+            "measures of the lines of one direction, the largest of which counts",
+        )
+    };
     let mut found = LineFit {
         deviation: 0.0,
         excess: 0.0,
@@ -71,10 +77,10 @@ pub fn line_fit(lines: &[Vec<Vec3>], degree: usize, spans: usize) -> LineFit {
         for (&point, basis) in line.iter().zip(&bases) {
             let first = basis.first() as usize;
             let at = (0..=degree).fold(Vec3::ZERO, |sum, o| sum + data.points()[first + o] * basis.at(0, o));
-            found.deviation = larger_exact(found.deviation, at.dist(point), reason);
+            found.deviation = largest(found.deviation, at.dist(point));
         }
         let turned = polyline_turning(data.points(), LINEAR_RESOLUTION) - polyline_turning(line, LINEAR_RESOLUTION);
-        found.excess = larger_exact(found.excess, turned, reason);
+        found.excess = largest(found.excess, turned);
     }
     found
 }
@@ -177,8 +183,11 @@ pub fn fewest_spans<E>(
             fit,
             is_met: compare_with_tolerance(fit.deviation, wish.tolerance, LINEAR_RESOLUTION) != Comparison::Greater,
             is_ordered: wish.excess.is_none_or(|bound| {
-                let turned = "how much a row turns against the bound of an ordered one; a tie counts as ordered";
-                compare_exact(fit.excess, bound, turned) != Ordering::Greater
+                compare_exact(
+                    fit.excess,
+                    bound,
+                    "how much a row turns against the bound of an ordered one; a tie counts as ordered",
+                ) != Ordering::Greater
             }),
         };
         if found.is_met && found.is_ordered {
@@ -188,8 +197,11 @@ pub fn fewest_spans<E>(
             met = Some(found);
         }
         let nearer = nearest.is_none_or(|best| {
-            let smallest = "distances of fits of the same lines, the smallest kept; a tie keeps the fewer spans";
-            compare_exact(fit.deviation, best.fit.deviation, smallest) == Ordering::Less
+            compare_exact(
+                fit.deviation,
+                best.fit.deviation,
+                "distances of fits of the same lines, the smallest kept; a tie keeps the fewer spans",
+            ) == Ordering::Less
         });
         if nearer {
             nearest = Some(found);

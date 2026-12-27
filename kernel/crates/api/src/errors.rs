@@ -1571,6 +1571,9 @@ impl Coded for SketchError {
             SketchError::PatternOfItself(name) => {
                 data.segment("PatternOfItself").objects([name]);
             }
+            SketchError::FollowsSource(name) => {
+                data.segment("FollowsSource").objects([name]);
+            }
             SketchError::OffsetOfItself(name) => {
                 data.segment("OffsetOfItself").objects([name]);
             }

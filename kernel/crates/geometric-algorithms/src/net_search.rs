@@ -335,8 +335,13 @@ fn is_ordered(base: &FreeformBase) -> bool {
 
 /// The smaller of the distance of the nearest net so far and that of another.
 fn nearer(so_far: Option<f64>, deviation: f64) -> f64 {
-    let reason = "distances of nets from one Surface, the smallest of which is reported";
-    so_far.map_or(deviation, |least| smaller_exact(least, deviation, reason))
+    so_far.map_or(deviation, |least| {
+        smaller_exact(
+            least,
+            deviation,
+            "distances of nets from one Surface, the smallest of which is reported",
+        )
+    })
 }
 
 /// Twice as many, how the counts of a search grow.

@@ -828,19 +828,35 @@ pub(crate) fn blend(
 }
 
 /// Stores as smooth every edge of `body` that no operation flagged and whose faces join tangentially along the whole
-/// edge by measurement ([`FaceAlgorithmsEdgeRef::joins_smoothly_along`] at [`CONVEXITY_SAMPLES`] places). The phases
-/// of the blend read the flag alone; an edge that is smooth without it (between fitted surfaces, or cut in pieces by
-/// an operation that did not carry the flag over) would stand as a sharp edge in every question they ask.
+/// edge ([`flag_smooth_among`]). The phases of the blend read the flag alone; an edge that is smooth without it (between
+/// fitted surfaces, or cut in pieces by an operation that did not carry the flag over) would stand as a sharp edge in
+/// every question they ask.
 ///
 /// # Cost
-/// Two normals per edge of the body without the flag, and fourteen more for one that joins smoothly, once: it carries
-/// the flag afterwards.
+/// That of [`flag_smooth_among`] over the edges of the body, once: an edge that joins smoothly carries the flag
+/// afterwards.
 pub(crate) fn flag_smooth_edges(world: &mut World, body: BodyId) {
-    let smooth: Vec<EdgeId> = world
-        .body(body)
-        .edges()
-        .filter(|e| !e.is_smooth() && e.joins_smoothly_along(CONVEXITY_SAMPLES))
-        .map(|e| e.id())
+    let edges: Vec<EdgeId> = world.body(body).edges().map(|e| e.id()).collect();
+    flag_smooth_among(world, &edges);
+}
+
+/// Stores as smooth those of `edges` whose faces join tangentially along the whole edge by measurement
+/// ([`FaceAlgorithmsEdgeRef::joins_smoothly_along`] at [`CONVEXITY_SAMPLES`] places). One that carries the flag keeps
+/// it.
+///
+/// # Preconditions
+/// The edges have their final tolerances: within that of an edge its faces may turn against each other.
+///
+/// # Cost
+/// Two normals per edge without the flag, and fourteen more for one that joins smoothly.
+pub(crate) fn flag_smooth_among(world: &mut World, edges: &[EdgeId]) {
+    let smooth: Vec<EdgeId> = edges
+        .iter()
+        .copied()
+        .filter(|&id| {
+            let edge = world.edge(id);
+            !edge.is_smooth() && edge.joins_smoothly_along(CONVEXITY_SAMPLES)
+        })
         .collect();
     for edge in smooth {
         world.edge_mut(edge).set_smooth(true);

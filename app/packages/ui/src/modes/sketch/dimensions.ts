@@ -17,18 +17,24 @@ import type { OpConstraint, ViewConstraint } from './sketch-model';
 /** A dimension of the sketch as the kernel sends it. */
 export type ValueConstraint = Extract<ViewConstraint, { readonly value: number }>;
 
+/** What an offset is taken from: curves of the sketch itself, and objects of the model before it; at least one. */
+export interface OffsetSources {
+  readonly entities: readonly NameId[];
+  readonly sources: readonly NameId[];
+}
+
 /** A dimension in an operation, on references. */
 export type NewDimension = Extract<OpConstraint, { readonly value: number }>;
 
 /**
- * What a value being typed applies to: a new dimension, the value of an existing one, the distance of a new offset of
- * objects of the model before the sketch (Offset Entities), or that of an existing offset, which keeps its name and
- * the names of what it yields. The sign of a distance chooses the side.
+ * What a value being typed applies to: a new dimension, the value of an existing one, the distance of a new offset
+ * (Offset Entities) of `entities` of the sketch and of `sources` of the model before it, or that of an existing offset,
+ * which keeps its name and the names of what it yields. The sign of a distance chooses the side.
  */
 export type DimensionTarget =
   | { readonly kind: 'new'; readonly constraint: NewDimension }
   | { readonly kind: 'existing'; readonly constraint: NameId }
-  | { readonly kind: 'offset'; readonly sources: readonly NameId[]; readonly construction: boolean }
+  | ({ readonly kind: 'offset'; readonly construction: boolean } & OffsetSources)
   | { readonly kind: 'existingOffset'; readonly derivation: NameId };
 
 /**
@@ -143,10 +149,10 @@ export function existingDimension(
   };
 }
 
-/** The draft of the distance of an offset of curves of the sketch or of the model, starting at `DEFAULT_OFFSET`. */
-export function offsetDraft(sources: readonly NameId[], construction: boolean): DimensionDraft {
+/** The draft of the distance of an offset of `of`, starting at `DEFAULT_OFFSET`. */
+export function offsetDraft(of: OffsetSources, construction: boolean): DimensionDraft {
   return {
-    target: { kind: 'offset', sources, construction },
+    target: { kind: 'offset', ...of, construction },
     title: 'dimension.title.offset',
     unit: 'length',
     range: 'positive',
@@ -180,7 +186,8 @@ export function isSigned(draft: DimensionDraft): boolean {
 
 /**
  * The batch that applies a value to a draft: the new dimension with the value, `SetValue` on the existing one, which
- * keeps its name, the offset by the value, or the existing offset changed to the value.
+ * keeps its name, the offset by the value, one of the curves of the sketch and one of the objects of the model, or the
+ * existing offset changed to the value.
  *
  * # Preconditions
  * `value` is on the wire (millimetres or radians).
@@ -192,15 +199,17 @@ export function dimensionOps(draft: DimensionDraft, value: number): readonly Op[
       return [{ type: 'addConstraint', constraint: { ...target.constraint, value } }];
     case 'existing':
       return [{ type: 'setValue', constraint: named(target.constraint), value }];
-    case 'offset':
-      return [
-        {
-          type: 'derive',
-          kind: { type: 'offset', distance: value },
-          sources: [...target.sources],
-          construction: target.construction,
-        },
-      ];
+    case 'offset': {
+      const { entities, sources, construction } = target;
+      const ofSketch: Op = { type: 'offsetEntities', entities: entities.map(named), distance: value, construction };
+      const ofModel: Op = {
+        type: 'derive',
+        kind: { type: 'offset', distance: value },
+        sources: [...sources],
+        construction,
+      };
+      return [...(entities.length > 0 ? [ofSketch] : []), ...(sources.length > 0 ? [ofModel] : [])];
+    }
     case 'existingOffset':
       return [
         { type: 'setDerivationKind', derivation: named(target.derivation), kind: { type: 'offset', distance: value } },

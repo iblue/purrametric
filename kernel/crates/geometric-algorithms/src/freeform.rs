@@ -549,8 +549,14 @@ impl Places {
                 gaps.push(at.dist(self.grid[a * mv + b]));
             }
         }
-        let reason = "distances of the same net from the same Surface, the largest of which counts";
-        let highest = gaps.iter().fold(0.0, |most, &gap| larger_exact(most, gap, reason));
+        let largest = |a: f64, b: f64| {
+            larger_exact(
+                a,
+                b,
+                "distances of the same net from the same Surface, the largest of which counts",
+            )
+        };
+        let highest = gaps.iter().copied().fold(0.0, largest);
         // Below the linear resolution the places differ by rounding, and no question asks for more.
         if classify(highest, LINEAR_RESOLUTION) != Comparison::Greater {
             return highest;
@@ -580,7 +586,7 @@ impl Places {
                     let (s, _) = highest_along(0, a, &|s| gap(s, t));
                     let (next, height) = highest_along(1, b, &|t| gap(s, t));
                     t = next;
-                    most = larger_exact(most, height, reason);
+                    most = largest(most, height);
                 }
             }
         }

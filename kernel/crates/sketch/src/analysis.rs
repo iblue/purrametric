@@ -172,8 +172,24 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
     fixed.extend(
         system
             .followers()
+            .filter(|&p| sketch.point(p).instance.is_some())
             .filter(|&p| !follower_moves(sketch, system, &free, &mut placed, p)),
     );
+    // One of an offset stays where the points of its sources do, those of offsets it is taken from before it.
+    let of_offsets = system.followers().filter(|&p| sketch.point(p).follows);
+    let mut left: Vec<(SketchPointId, Vec<SketchPointId>)> = of_offsets
+        .filter_map(|p| Some((p, sketch.place_in_offset(p, sketch)?.points(sketch))))
+        .collect();
+    loop {
+        let (stays, moves): (Vec<_>, Vec<_>) = left
+            .into_iter()
+            .partition(|(_, points)| points.iter().all(|of| fixed.contains(of)));
+        if stays.is_empty() {
+            break;
+        }
+        fixed.extend(stays.into_iter().map(|(p, _)| p));
+        left = moves;
+    }
     let mut determined: Vec<Name> = fixed.iter().map(|&id| sketch.point(id).name.clone()).collect();
     for (id, entity) in sketch.entities() {
         let points = entity.geometry.points().into_iter().all(|p| fixed.contains(&p));

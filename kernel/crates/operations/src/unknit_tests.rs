@@ -47,7 +47,7 @@ fn smooth_edges(world: &World, body: BodyId) -> usize {
 
 /// Takes every Face of the solid `body` off as a sheet of its own, knits the sheets and asserts that the result is the
 /// solid again: its volume, its Faces by name, the numbers of its Edges and Vertices, and as many Edges along which its
-/// Faces join tangentially, by measurement, since a knit stores none as smooth.
+/// Faces join tangentially, all of them stored as smooth.
 fn comes_back(world: &mut World, body: BodyId) {
     let volume = world.body(body).mass_properties(1e-9).expect("converges").volume;
     let names = names_of(world, &[body]);
@@ -63,6 +63,8 @@ fn comes_back(world: &mut World, body: BodyId) {
     assert_eq!(names_of(world, &[knitted]), names);
     assert_eq!(counts(world, knitted), before);
     assert_eq!(smooth_edges(world, knitted), smooth);
+    let stored = world.body(knitted).edges().filter(|e| e.is_smooth()).count();
+    assert_eq!(stored, smooth, "the Edges stored as smooth");
     let again = world.body(knitted).mass_properties(1e-9).expect("converges").volume;
     assert!((again - volume).abs() < 1e-6, "{again} against {volume}");
     name_all(world);
