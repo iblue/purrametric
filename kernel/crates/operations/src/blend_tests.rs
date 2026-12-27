@@ -6789,6 +6789,139 @@ fn a_round_closes_at_ends_that_its_walls_do_not_tell_only_where_it_fails_as_they
     }
 }
 
+/// How one wall of [`walls_that_cross_beside_their_edge`] waves beside the end at which both walls are tangent.
+#[derive(Clone, Copy, Debug)]
+struct Wave {
+    /// How far the wall lies off the edge right beside that end, by the distance from it.
+    slope: f64,
+    /// The distance from that end from which on the wall lies on the edge.
+    reach: f64,
+}
+
+impl Wave {
+    /// The largest distance of the wall from the edge: that of the spline of [`walls_that_cross_beside_their_edge`],
+    /// 0.206 · slope · reach, rounded up.
+    fn largest(self) -> f64 {
+        0.21 * self.slope.abs() * self.reach
+    }
+}
+
+/// The body of [`pentagons_lofted`] whose walls at x = 10 open along the edge between them by 0.02 · s at the distance
+/// s from the end at which they are tangent, at the top or at the foot (`at_top`), and that edge. The wall from y = 0
+/// is a fitted surface that waves beside that end, so that the walls cross 50 · slope beside the edge there. The edge is
+/// known as well as it lies on both walls.
+fn walls_that_cross_beside_their_edge(world: &mut World, wave: Wave, at_top: bool) -> (BodyId, EdgeId) {
+    use pm_geometry::{KnotVector, Line2, NurbsSurface, PCurve};
+    use pm_numerics::Vec2;
+    use pm_topology::Facing;
+    const HEIGHT: f64 = 10.0;
+    // How far the corner between the walls lies beyond x = 10 where they open most: they open by 2 · 0.5 / 5 there.
+    const BEYOND: f64 = 0.5;
+    let (below, above) = if at_top { (BEYOND, 0.0) } else { (0.0, BEYOND) };
+    let body = pentagons_lofted(world, 10.0 + below, 10.0 + above, 0.0);
+    name_all(world);
+    let corners = [Vec3::new(10.0 + below, 5.0, 0.0), Vec3::new(10.0 + above, 5.0, HEIGHT)];
+    let edge = edge_between(world, body, corners[0], corners[1]);
+    let wall = world
+        .edge(edge)
+        .faces()
+        .find(|f| f.lanes().all(|l| l.start_vertex().expect("a vertex").point().y < 6.0))
+        .expect("the wall from y = 0");
+    // u is s and v runs along y, in the direction in which the surface looks as the wall does: to x for one that looks
+    // outwards.
+    let height = |s: f64| if at_top { HEIGHT - s } else { s };
+    let along_y = match (wall.facing(), at_top) {
+        (Facing::Outward, true) | (Facing::Inward, false) => 1.0,
+        (Facing::Outward, false) | (Facing::Inward, true) => -1.0,
+    };
+    let inner = [0.3, 0.6, 1.0].map(|part| part * wave.reach);
+    let knots = [vec![0.0; 4], inner.to_vec(), vec![HEIGHT; 4]].concat();
+    // Each control value of s is the mean of three knots in a row. The second and the third are off the edge by the
+    // slope, the others not.
+    let values: Vec<f64> = knots[1..knots.len() - 1]
+        .windows(3)
+        .map(|k| k.iter().sum::<f64>() / 3.0)
+        .collect();
+    let sides = if along_y > 0.0 { [-1.0, 6.0] } else { [6.0, -1.0] };
+    let points = values
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &s)| {
+            let off = if i == 1 || i == 2 { wave.slope * s } else { 0.0 };
+            sides.map(|y| Vec3::new(10.0 + (BEYOND * s / HEIGHT + off) * y / 5.0, y, height(s)))
+        })
+        .collect();
+    let clamped = |degree, values: Vec<f64>| Arc::new(KnotVector::new(degree, values, false).expect("clamped"));
+    let [from, to] = sides.map(|y| along_y * y);
+    let across = clamped(1, vec![from, from, to, to]);
+    let fitted = NurbsSurface::new(clamped(3, knots), across, points, vec![1.0; 2 * values.len()]).expect("regular");
+    let pcurves: Vec<_> = wall
+        .lanes()
+        .map(|lane| {
+            let at = |t: f64| {
+                let p = lane.edge().curve().eval(t);
+                Vec2::new(height(p.z), along_y * p.y)
+            };
+            (lane.id(), PCurve::Line2(Line2::new(at(0.0), at(1.0) - at(0.0))))
+        })
+        .collect();
+    let wall = wall.id();
+    world.face_mut(wall).set_surface(Surface::Nurbs(Arc::new(fitted)));
+    for (lane, pcurve) in pcurves {
+        world.lane_mut(lane).set_pcurve(pcurve);
+    }
+    let known = LINEAR_RESOLUTION.max(wave.largest());
+    let ends: Vec<VertexId> = world.edge(edge).vertices().map(|v| v.id()).collect();
+    world.edge_mut(edge).set_tol(known);
+    for v in ends {
+        world.vertex_mut(v).set_tol(known);
+    }
+    (body, edge)
+}
+
+#[test]
+fn a_contact_curve_that_passes_its_edge_beside_an_end_the_blend_closes_itself_lies_on_both_walls_there() {
+    // The walls cross 1.5·10⁻³ to 3.5·10⁻³ beside the edge at the end where they are tangent. As they tell, the round
+    // has no end there, and it closes there itself. Over the last 0.04 to 0.1 its contact curve on the wall that waves
+    // lies beyond the edge, by up to 4·10⁻⁵ to 10⁻⁴, more than the contact curve and the edge are known to. The walls
+    // open by at most 2·10⁻³ there, so that it lies on the other wall within the linear resolution.
+    //
+    // By hand the ball takes the region between the walls without the wave and the surface its path covers, integrated
+    // over the planes of constant height. The wave lies within the accuracy of the round.
+    let cases = [
+        (1.0, 3e-5, 2.0, 0.000_828_021_004),
+        (2.0, 5e-5, 1.0, 0.003_312_339_437),
+        (3.0, 7e-5, 1.0, 0.007_453_328_799),
+    ];
+    for (r, slope, reach, taken_by_hand) in cases {
+        for (slope, at_top) in [(slope, true), (-slope, true), (slope, false), (-slope, false)] {
+            let case = format!("r = {r}, slope {slope}, at the top: {at_top}");
+            let mut world = World::new();
+            let (body, edge) = walls_that_cross_beside_their_edge(&mut world, Wave { slope, reach }, at_top);
+            assert_eq!(world.deep_check(Some(body)), vec![], "{case}: the body before");
+            let volume = |world: &World| world.body(body).mass_properties(1e-10).expect("converges").volume;
+            let before = volume(&world);
+            let made = fillet(&mut world, body, &[(vec![edge], r)]).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            name_all(&mut world);
+            assert_eq!(world.deep_check(Some(body)), vec![], "{case}");
+            let call = world.face(made.faces[0]).blend().and_then(|blend| blend.call());
+            assert_eq!(call.map(|call| call.tangent_ends), Some(TangentEnds::Closed), "{case}");
+            // The round adds a face to 7. The edge goes, two contact curves and the edge across the round at its wide
+            // end come, and two vertices take the place of the one there: 15 − 1 + 3 edges, 10 − 1 + 2 vertices.
+            let b = world.body(body);
+            let counts = [b.faces().count(), b.edges().count(), b.vertices().count()];
+            assert_eq!(counts, [8, 17, 11], "{case}");
+            // The round is 10 long and 0.2 · r wide at its wide end.
+            let fitted = FIT_ACCURACY * 10.0 * 0.2 * r / 2.0;
+            let taken = before - volume(&world);
+            assert!(
+                (taken - taken_by_hand).abs() < fitted,
+                "{case}: {taken} against {taken_by_hand}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_chord_width_runs_out_nowhere() {
     // The crossing of two equal cylinders: where the walls become tangent the ball of a width grows without bound, and
