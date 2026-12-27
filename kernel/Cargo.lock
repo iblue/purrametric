@@ -327,6 +327,7 @@ name = "pm-exchange"
 version = "1.17.12-alpha.1"
 dependencies = [
  "pm-analysis",
+ "pm-face-algorithms",
  "pm-geometric-algorithms",
  "pm-geometry",
  "pm-naming",

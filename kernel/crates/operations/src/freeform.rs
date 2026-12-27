@@ -456,18 +456,6 @@ enum Square<'a> {
     Rectangle { frame: Frame2, bounds: Box2 },
 }
 
-/// The sides of the square that run along the direction `d` of the net: the one at the start of the other direction,
-/// then the one at its end.
-pub(crate) const fn sides_along(d: usize) -> [usize; 2] {
-    if d == 0 { [0, 2] } else { [3, 1] }
-}
-
-/// The place along its direction of the share `share` of side `side`, and the share of a place: the sides 0 and 1 run
-/// with their direction, 2 and 3 against it.
-pub(crate) fn turned(side: usize, share: f64) -> f64 {
-    if side < 2 { share } else { 1.0 - share }
-}
-
 /// Where the fits of a net take the points of its Face from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Points {
@@ -557,12 +545,7 @@ impl<'a> Chart<'a> {
         let read = || {
             let bends = [0, 1].map(|d| match &self.square {
                 Square::Rectangle { .. } => Vec::new(),
-                Square::Sides { map, .. } => {
-                    let along = sides_along(d).into_iter();
-                    along
-                        .flat_map(|side| map.shares(side).iter().map(move |&share| turned(side, share)))
-                        .collect()
-                }
+                Square::Sides { map, .. } => map.bends(d),
             });
             let lattice = SquareLattice::new(|ss, ts| self.grid(ss, ts), [&bends[0], &bends[1]]);
             lattice.ok().flatten()
