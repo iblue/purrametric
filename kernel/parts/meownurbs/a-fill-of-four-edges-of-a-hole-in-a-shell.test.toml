@@ -1,0 +1,22 @@
+description = "The part of a user up to its last fill: a shell from which a Face has been deleted, closed again by a fill that meets two of its four Edges in position and two in curvature."
+
+# The hole has 4 Edges, so the fill has 4 Edges and 4 Vertices. Its area is what this kernel builds and is not checked
+# otherwise; the shell knitted with it has the sum of both areas, 56067.513 + 79.597 = 56147.110.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 59
+vertices = 37
+genus = 0
+area = 56067.51297980833
+
+[[bodies]]
+name = "MeowNurbs 15 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 79.59672071769995
