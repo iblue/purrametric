@@ -7,6 +7,7 @@ use std::sync::Arc;
 use pm_geometry::{Circle, Cylinder, Frame, KnotVector, Line, Line2, NurbsCurve, Plane, Sphere, Torus};
 use pm_numerics::{atan2, cos, sin, sqrt};
 
+use super::meow::widest_along;
 use super::spanned::spanned;
 use super::spline_ls::Grid;
 use super::support::Loops2;
@@ -707,6 +708,54 @@ fn a_fill_follows_its_guide_and_its_strength_without_a_jump() {
             fine < 3.0 && fine < 1.5 * coarse,
             "by {name}: the fill moves by {coarse} and with finer steps by {fine} of what the guide does"
         );
+    }
+}
+
+#[test]
+fn a_guide_with_one_sample_more_draws_the_fill_as_before() {
+    // The length of a guide changes the number of its samples, an even one leaves the middle of the fill between two of
+    // them: over both heights the number changes from 21 to 20 and back.
+    for from in [10.9, 17.5] {
+        let steps = 40;
+        let height = |i: usize| from + 0.3 * i as f64 / steps as f64;
+        let middle: Vec<f64> = (0..=steps)
+            .map(|i| at_shares(&arched_over_a_guide(height(i), 0.8).surface, 0.5, 0.5).z)
+            .collect();
+        for (i, w) in middle.windows(2).enumerate() {
+            let rate = (w[1] - w[0]) / (height(i + 1) - height(i));
+            assert!(
+                (0.5..1.0).contains(&rate),
+                "at the height {}: the fill moves by {rate} of what its guide does",
+                height(i)
+            );
+        }
+    }
+}
+
+#[test]
+fn the_widest_place_along_a_way_lies_between_its_points_too() {
+    // a rectangle 8 wide and 6 high: its middle is 3 from the nearest edge
+    let corners = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| v2(x, y));
+    let poly = Loops2::new(vec![corners.to_vec()]);
+    let across = |n: usize| {
+        (0..n)
+            .map(|i| v2(4.0, 6.0 * (i as f64 + 0.5) / n as f64))
+            .collect::<Vec<Vec2>>()
+    };
+    for n in [2, 3, 8, 9, 20, 21] {
+        let widest = widest_along(&poly, &across(n));
+        assert!((widest - 3.0).abs() < 1e-5, "with {n} points: {widest}");
+    }
+    // a way that only rises to its end, one point, one beside the rectangle, and none
+    let ends: [(&[Vec2], f64); 4] = [
+        (&[v2(4.0, 0.5), v2(4.0, 1.0), v2(4.0, 2.0)], 2.0),
+        (&[v2(4.0, 1.5)], 1.5),
+        (&[v2(4.0, 1.0), v2(4.0, -5.0)], 1.0),
+        (&[], 0.0),
+    ];
+    for (way, expected) in ends {
+        let widest = widest_along(&poly, way);
+        assert!((widest - expected).abs() < 1e-5, "{way:?}: {widest}");
     }
 }
 

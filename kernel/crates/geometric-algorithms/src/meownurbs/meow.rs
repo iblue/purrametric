@@ -109,7 +109,7 @@
     )
 )]
 
-use pm_numerics::{SolveError, acos, atan2, sin};
+use pm_numerics::{Extremum, SolveError, acos, atan2, sin};
 
 use super::dome::ribbon;
 use super::jumps::UNTURNED;
@@ -1189,18 +1189,8 @@ impl Pull {
             .collect();
         out.gmu = vec![1.0; guides.curves.len()];
         let _ = out.rows(m, x);
-        let to_edge = |q: Vec2| -> f64 { poly.boundary_dist(q) };
         let floor = (Policy::DEFAULT.guide_width_min * root(area)).max(2.0 * hs);
-        let feet = &out.feet;
-        out.gmu = guide_weights(
-            &out.pts,
-            guides.curves.len(),
-            &|i| poly.contains(feet[i]).then(|| to_edge(feet[i])),
-            2.0,
-            floor,
-            pull,
-            m.energy,
-        );
+        out.gmu = guide_weights(&out.pts, guides.curves.len(), &out.feet, poly, floor, pull, m.energy);
         out
     }
 
@@ -1299,27 +1289,70 @@ pub(super) fn guide_samples(guides: &Guides<'_>, o: Vec3, spacing: f64) -> Vec<(
     pts
 }
 
+/// The width of the interval, in steps from one sample of a guide to the next, at which the search of the widest place of
+/// the fill along the guide ([`widest_along`]) stops: a millionth of a step changes the pull of the guide, which goes with
+/// the fourth power of the width, by a few millionths.
+const WIDEST_RESOLUTION: f64 = 1e-6;
+
+/// How far the way over the points `feet` gets from the edges of the fill `poly`: the largest distance of its points in the
+/// fill from their nearest edge, between the points of `feet` too. So it does not depend on where the points lie on the
+/// way, and changes with the way without a jump. 0 where none of them lies in the fill.
+///
+/// # Cost
+/// The distance from the edges per point, and some forty more for each that is further from them than its neighbours.
+pub(super) fn widest_along(poly: &Loops2, feet: &[Vec2]) -> f64 {
+    let off: Vec<Option<f64>> = feet
+        .iter()
+        .map(|&q| poly.contains(q).then(|| poly.boundary_dist(q)))
+        .collect();
+    let mut widest = 0.0_f64;
+    for (i, here) in off.iter().enumerate() {
+        let Some(here) = *here else { continue };
+        let before = i.checked_sub(1).and_then(|k| off[k]);
+        let after = off.get(i + 1).copied().flatten();
+        widest = widest.max(here);
+        if before.is_some_and(|h| h > here) || after.is_some_and(|h| h > here) {
+            continue;
+        }
+        let (from, to) = (
+            if before.is_some() { -1.0 } else { 0.0 },
+            if after.is_some() { 1.0 } else { 0.0 },
+        );
+        if from < to {
+            let at = |s: f64| {
+                feet[i] + (feet[if s < 0.0 { i - 1 } else { (i + 1).min(feet.len() - 1) }] - feet[i]) * s.abs()
+            };
+            let (_, peak) = Extremum::maximize(|s| poly.boundary_dist(at(s)), from, to, WIDEST_RESOLUTION);
+            widest = widest.max(peak);
+        }
+    }
+    widest
+}
+
 /// Each guide's weight per length: `pull` over its length over the fill
 /// and the fourth power of the fill's width where it runs, scaled by the stiffness of the fill. Both are at least
-/// `floor`. `over(i)`: sample i's distance from the fill's nearer edge
-/// where it is over the fill; the width is `scale` times their largest.
+/// `floor`. The width is twice the furthest the guide gets from the edges of the fill `poly` ([`widest_along`]), with
+/// `feet` the nearest points of the fill to the samples `pts`, which come guide by guide.
 fn guide_weights(
     pts: &[(Vec3, f64, usize)],
     guides: usize,
-    over: &dyn Fn(usize) -> Option<f64>,
-    scale: f64,
+    feet: &[Vec2],
+    poly: &Loops2,
     floor: f64,
     pull: f64,
     energy: FairingEnergy,
 ) -> Vec<f64> {
     (0..guides)
         .map(|gi| {
-            let on: Vec<(usize, f64)> = (0..pts.len())
-                .filter(|&i| pts[i].2 == gi)
-                .filter_map(|i| over(i).map(|h| (i, h)))
+            let own: Vec<(f64, Vec2)> = pts
+                .iter()
+                .zip(feet)
+                .filter(|(p, _)| p.2 == gi)
+                .map(|(p, &q)| (p.1, q))
                 .collect();
-            let len: f64 = on.iter().map(|&(i, _)| pts[i].1).sum();
-            let width = (scale * on.iter().map(|&(_, h)| h).fold(0.0, f64::max)).max(floor);
+            let len: f64 = own.iter().filter(|(_, q)| poly.contains(*q)).map(|(w, _)| w).sum();
+            let feet: Vec<Vec2> = own.iter().map(|&(_, q)| q).collect();
+            let width = (2.0 * widest_along(poly, &feet)).max(floor);
             if len > 0.0 {
                 pull * energy.stiffness_ratio(std::f64::consts::PI / width) / (len.max(floor) * powi(width, 4))
             } else {

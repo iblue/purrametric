@@ -83,13 +83,13 @@ A torus patch of the radii 30 and 10 and a patch of a sphere of radius 10, over 
 | on the fill counted from nothing, or on its far side | 0 |
 | where the two fills are nearer to each other than a tenth of their mean distance | towards 1: the guide does not tell them apart |
 
-At a strength s below 1 the share is 1 − s (1 − share), so that a guide without strength changes nothing. The fill follows the guide and its strength without a jump: its largest step is 1.0 times that of the guide, and settles under finer steps. Sides 82 and 127.6 long that arch up by 14.3, R with its middle at 28.6, strength 1; the curvature along the long way through the middle:
+At a strength s below 1 the share is 1 − s (1 − share), so that a guide without strength changes nothing. The fill follows the guide and its strength without a jump: over heights from 5 to 35 in steps of 0.05 no step of the fill is larger than 0.98 of that of the guide. Sides 82 and 127.6 long that arch up by 14.3, R with its middle at 28.6, strength 1; the curvature along the long way through the middle:
 
 | Middle of the guide | R in full | R by its share |
 |---|---|---|
 | 28.6, on R | −0.0070 to −0.0056 | the same |
 | 18 | −0.0060 to 0.0022 | −0.0021 to −0.0014 |
-| 14.3, a flat guide | −0.0059 to 0.0052 | −0.0017 to 0.0018 |
+| 14.3, a flat guide | −0.0059 to 0.0052 | −0.0017 to 0.0017 |
 | 10 | −0.0057 to 0.0085 | −0.0015 to 0.0053 |
 
 The largest curvature of the whole fill, at the ends of the guide, is 2 to 7 % higher with the share for the last three. The guides look for their nearest points on the fill at the share they ask for.
@@ -234,6 +234,8 @@ The grid is refined while it misses the tolerances and has not reached its large
 ### 6. Guides
 
 **Rule: a guide pulls the nearest points of the fill toward it in least squares, with a weight that is small against the energy and scaled so that the strength means the same at every size.** Samples along a guide pull their nearest points of the fill (found on the fill before, again before every pass). The weight per length of guide is a unit pull over the length of the guide over the fill and the fourth power of the width of the fill where it runs, times s / (1 − s) for the strength s. What the energy charges for a shape grows with the sixth power of how fine it is, what the guide pays for being met does not: the fill takes the long shape of a guide and lets go of its short wiggles. The unit pull is defined by the meaning of the strength: a guide along the middle of a square fill held flat at its edges, a tenth of its size above it, draws the fill half of the way up at s = 0.5. A guide to pass through exactly (an infinite weight) would crease the fill along it, so s stays below 1.
+
+**The width is that of the widest place along the guide, twice its distance from the nearest edge, and not that of the widest of its samples.** With an even number of samples none lies in the middle of the fill. Read at the samples, the width of a guide with 20 of them came out a twentieth too small and its pull 23 % too strong: at a strength of 0.8 the fill jumped by up to 0.53 mm where the length of the guide changed the number of its samples from 21 to 20.
 
 ### 7. The grid is refined where the fill misses
 
