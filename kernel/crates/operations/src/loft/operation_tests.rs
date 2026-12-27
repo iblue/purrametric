@@ -4,14 +4,16 @@
 //! three sections, holes, the names of all cells, the loft against the extrusion, and every failure.
 
 use std::f64::consts::{FRAC_PI_2, PI, SQRT_2};
+use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    ChainPiece, Circle, Curve, CurveChain, CurveEval, Ellipse, Frame, Line, PCurveEval, Surface, SurfaceEval,
+    ChainPiece, Circle, Curve, CurveChain, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, PCurveEval,
+    Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, asin, cos, sin, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, asin, cos, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, Direction, Facing, World};
 
@@ -444,6 +446,120 @@ fn the_contours_of_a_section_with_a_hole_loft_into_a_sheet_each() {
 }
 
 #[test]
+fn a_sheet_may_leave_its_sections_to_both_sides_and_faces_as_without() {
+    // A circle of radius 2 and one of radius 1 above it, tilted about x: tilted by 10° the side arrives at its plane
+    // from one side, by 70° from both.
+    for degrees in [10.0, 70.0] {
+        let tilt = degrees * PI / 180.0;
+        let normal = Vec3::new(0.0, -sin(tilt), cos(tilt));
+        let frame = Frame::new(Vec3::new(0.0, 0.0, 1.0), normal, Vec3::X).expect("not parallel");
+        for tilted_first in [false, true] {
+            let mut world = World::new();
+            let flat = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
+            let ring = ring(Curve::Circle(Circle::new(frame, 1.0)), Direction::Along);
+            let plane = pm_geometry::Plane::new(frame);
+            let tilted = world
+                .planar_sheet(plane, &[ring], name(Token::Region, 2), name(Token::Body, 3))
+                .expect("a valid profile");
+            let sections = if tilted_first { [tilted, flat] } else { [flat, tilted] };
+            let solid = world.loft(
+                &sections,
+                LoftEnds::NONE,
+                None,
+                &[],
+                &[],
+                GuideInfluence::ToNextSharp,
+                name(Token::Body, 4),
+                namer(),
+            );
+            let end = if tilted_first { SweepEnd::Start } else { SweepEnd::End };
+            let refused_at = match solid {
+                Ok(solid) => {
+                    world.remove_body(solid);
+                    None
+                }
+                Err(LoftError::Reverses { end: there, at }) if there == end => Some(at),
+                Err(other) => panic!("{other:?}"),
+            };
+            assert_eq!(
+                refused_at.is_some(),
+                degrees > 60.0,
+                "caps close the solid only at the small tilt"
+            );
+            let made = world
+                .loft_surface(
+                    &mut sheets(&sections),
+                    LoftEnds::NONE,
+                    None,
+                    &[],
+                    &[],
+                    GuideInfluence::ToNextSharp,
+                    name(Token::Body, 2),
+                    namer(),
+                )
+                .expect("a sheet has no cap");
+            for section in sections {
+                world.remove_body(section);
+            }
+            assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+            name_edges_and_vertices(&mut world);
+            assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
+            assert_eq!(world.deep_check(None), vec![]);
+            let [made] = made[..] else { panic!("one sheet") };
+            for face in world.body(made).faces() {
+                let uv = face.uv_box().center();
+                let at = face.surface().eval(uv.x, uv.y);
+                let outward = Vec3::new(at.x, at.y, 0.0);
+                assert!(
+                    face.normal(uv).dot(outward) > 0.0,
+                    "tilted by {degrees}°, first: {tilted_first}"
+                );
+                // The ruling through the place where the solid is refused lies in the plane of the tilted circle.
+                if let Some(at) = refused_at {
+                    let ((there, off), bounds) = (face.surface().project(at, face.uv_box()), face.uv_box());
+                    assert!(off < 1e-9, "on the side face: {off}");
+                    let ends = [bounds.min.y, bounds.max.y].map(|v| face.surface().eval(there.x, v));
+                    assert!((ends[1] - ends[0]).dot(normal).abs() < 0.02, "{at:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sheet_that_folds_is_refused_at_the_place() {
+    // A square below, a C-shape above: a side of the square running along −x is matched to the inner side of the C
+    // running along +x.
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(4.0, 0.0)], 0.0, false);
+    let c = [
+        (-2.0, -2.0),
+        (2.0, -2.0),
+        (2.0, -1.0),
+        (-1.0, -1.0),
+        (-1.0, 1.0),
+        (2.0, 1.0),
+        (2.0, 2.0),
+        (-2.0, 2.0),
+    ];
+    let b = sheet(&mut world, &[polygon(&c, 3.0)], 3.0, false);
+    let result = world.loft_surface(
+        &mut sheets(&[a, b]),
+        LoftEnds::NONE,
+        None,
+        &[],
+        &[],
+        GuideInfluence::ToNextSharp,
+        name(Token::Body, 2),
+        namer(),
+    );
+    let Err(LoftError::Folds { at, .. }) = result else {
+        panic!("{result:?}")
+    };
+    assert!(at.z > 0.0 && at.z < 3.0, "between the sections: {at:?}");
+}
+
+#[test]
 fn a_loft_of_sheets_is_never_asked_for_a_cap_and_fails_as_the_solid() {
     let mut world = World::new();
     let a = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
@@ -726,7 +842,7 @@ fn failures_of_the_loft() {
         name(Token::Body, 2),
         namer(),
     );
-    assert!(matches!(result, Err(LoftError::Folds(_))), "{result:?}");
+    assert!(matches!(result, Err(LoftError::Folds { .. })), "{result:?}");
 
     // A square above tilted by 70° about x: its side along y folds where the side faces turn from leaving it upwards
     // to leaving it downwards.
@@ -770,7 +886,7 @@ fn failures_of_the_loft() {
         name(Token::Body, 2),
         namer(),
     );
-    assert_eq!(result.err(), Some(LoftError::Folds(1)));
+    assert!(matches!(result, Err(LoftError::Folds { piece: 1, .. })), "{result:?}");
 
     // A circle of radius 2 below a circle of radius 1 tilted the same way: the side face leaves the tilted circle
     // upwards on one side and downwards on the other, without folding.
@@ -788,7 +904,11 @@ fn failures_of_the_loft() {
         name(Token::Body, 2),
         namer(),
     );
-    assert_eq!(result.err(), Some(LoftError::Reverses(SweepEnd::End)));
+    let Err(LoftError::Reverses { end: SweepEnd::End, at }) = result else {
+        panic!("{result:?}")
+    };
+    let (x, y) = ((at - centre).dot(Vec3::X), (at - centre).dot(along));
+    assert!((sqrt(x * x + y * y) - 1.0).abs() < 1e-9, "on the tilted circle: {at:?}");
 
     // A hole that stays a cylinder of radius 1.45 inside a square of side 3 turned by 45° along the loft: the twisted
     // side faces of the square come closer than that to the axis halfway up, and cut the cylinder.
@@ -983,6 +1103,27 @@ fn one_guide_moves_a_ring_off_its_axis_without_scaling_it() {
         false,
     );
     let guide = arc_guide(Vec3::new(0.0, 0.0, 2.75), sqrt(9.0 + 2.75 * 2.75), Vec3::X, (0.0, 2.0));
+    let (_, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &[guide]);
+    assert_eq!(faces, 3);
+    assert_volume(volume, 18.0 * PI);
+}
+
+#[test]
+fn a_guide_that_is_a_curve_on_a_surface_moves_a_ring_as_the_arc_it_is() {
+    // The circle of radius 3 on z = 0 and the one on z = 2 about (1, 0), the guide the arc about (0, 0, 11/4) through
+    // their points (3, 0, 0) and (4, 0, 2), given as a curve on the cylinder about its axis, as the Edge of a round is.
+    // The loft leaves each section to one side, which is decided from the enclosure of the guide at that very section:
+    // the solid is the one along the arc, discs of radius 3 over the height 2.
+    let mut world = World::new();
+    let a = disc(&mut world, 3.0, 0.0);
+    let ring = circle(Vec3::new(1.0, 0.0, 2.0), 3.0, Direction::Along);
+    let b = sheet(&mut world, &[ring], 2.0, false);
+    let (centre, r) = (Vec3::new(0.0, 0.0, 2.75), sqrt(9.0 + 2.75 * 2.75));
+    let frame = Frame::new(centre, Vec3::X.cross(Vec3::Z), Vec3::X).expect("a horizontal direction");
+    let around = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+    let curve = SurfaceCurve::new(Surface::Cylinder(Cylinder::new(frame, r)), around);
+    let at = |z: f64| asin((z - centre.z) / r);
+    let guide = single(Curve::Surface(Arc::new(curve)), at(0.0), at(2.0));
     let (_, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &[guide]);
     assert_eq!(faces, 3);
     assert_volume(volume, 18.0 * PI);
@@ -1190,7 +1331,12 @@ fn failures_of_guides() {
     let mut world = World::new();
     let bodies = squares(&mut world, &[0.0, 3.0, 1.5]);
     let up = line(Vec3::new(-1.0, -1.0, 0.0), Vec3::new(-1.0, -1.0, 3.0));
-    assert_eq!(loft(&mut world, &bodies, up), Some(LoftError::GuideReverses(0)));
+    let failure = Some(LoftError::GuideReverses {
+        guide: 0,
+        section: 2,
+        at: Vec3::new(-1.0, -1.0, 1.5),
+    });
+    assert_eq!(loft(&mut world, &bodies, up), failure);
 
     // A guide up a corner of the squares that bends at half the height: a corner at its joint 1.
     let mut world = World::new();

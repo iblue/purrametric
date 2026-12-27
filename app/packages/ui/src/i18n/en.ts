@@ -2300,9 +2300,13 @@ export const en = {
     'The open chain of {o0} fits the section before either way round: its ends lie as far from those of that ' +
     'section both ways. Add a guide through the ends of the sections.',
   'error.Operation.Loft.Reverses.Start':
-    'The loft leaves the first section to both sides; the body would fold onto itself.',
+    'The solid cannot be closed with a flat face at {o0}: the sides of the loft leave it partly forwards and partly ' +
+    'backwards, or run along its plane, from the marked place on. Turn the section or change the guides so that they ' +
+    'all leave it to the same side, or choose “Surface” under “Builds”, which needs no end face.',
   'error.Operation.Loft.Reverses.End':
-    'The loft leaves the last section to both sides; the body would fold onto itself.',
+    'The solid cannot be closed with a flat face at {o0}: the sides of the loft arrive at it partly from one side ' +
+    'and partly from the other, or run along its plane, from the marked place on. Turn the section or change the ' +
+    'guides so that they all arrive from the same side, or choose “Surface” under “Builds”, which needs no end face.',
   'error.Operation.Loft.PointTooNear.Start':
     'The first point lies too close to the plane of {o0}. Move it away from the plane of the section.',
   'error.Operation.Loft.PointTooNear.End':
@@ -2312,7 +2316,8 @@ export const en = {
   'error.Operation.Loft.HolesToPoint.End':
     'The loft ends in a point, but {o0} has holes, which cannot close in one point. Remove the holes or the point.',
   'error.Operation.Loft.Folds':
-    'A side face of the loft folds over itself (piece {n0}). Change the sections or the start of the matching.',
+    'A side face of the loft folds over itself at the marked place (piece {n0}). Change the sections or the guides ' +
+    'there, or the start of the matching.',
   'error.Operation.Loft.NotConverged': 'A side face of the loft could not be computed (piece {n0}).',
   'error.Operation.Loft.CrossesItself': 'The loft runs through itself.',
   'error.Operation.Loft.ConnectionsCross':
@@ -2324,8 +2329,11 @@ export const en = {
   'error.Operation.Loft.GuideMeetsSectionTwice':
     'The guide {rest} meets the outer boundary of the section in {o0} more than once, or runs along it.',
   'error.Operation.Loft.GuideReverses':
-    'The guide {objects} does not run through the sections in their order: it meets them in another order, or turns ' +
-    'back between them.',
+    'The guide {rest} meets the sections in another order than the loft goes through them: it does not meet {o0} ' +
+    '(marked) after the section before it in the list. Put the sections in the order in which the guide meets them.',
+  'error.Operation.Loft.GuideTurnsBack':
+    'The loft would run back along the guide {objects} at the marked place: along the guide, some sections lie much ' +
+    'further apart than others. Add a section where they are far apart, or remove one where they are close.',
   'error.Operation.Loft.GuideCorner':
     'The guide has a corner where {o0} meets {o1}. The curves of a guide must meet tangentially.',
   'error.Operation.Blend.LaminarEdge': '{o0} is an open edge and cannot be rounded or chamfered.',

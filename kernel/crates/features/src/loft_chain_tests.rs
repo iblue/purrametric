@@ -460,7 +460,7 @@ fn chains_that_cross_without_a_common_point_are_two_sections_that_do_not_loft() 
         } else {
             LoftError::TooShort(1)
         };
-        assert_eq!(failure.error, OperationError::Loft(expected));
+        assert_eq!(failure.error, OperationError::Loft(Box::new(expected)));
     }
     // A line and a bent chain through one point of it, off the middle of either, where neither plane holds the course.
     let line = [Vec3::new(0.0, -1.0, 0.0), Vec3::new(0.0, 3.0, 0.0)];
@@ -472,7 +472,7 @@ fn chains_that_cross_without_a_common_point_are_two_sections_that_do_not_loft() 
     let error = loft_as(&mut part, profile, None, ProfileResult::Surface).expect_err("the chains cross");
     assert!(
         matches!(&error, FeatureError::Operation(failure)
-            if matches!(failure.error, OperationError::Loft(LoftError::Folds(_)))),
+            if matches!(&failure.error, OperationError::Loft(e) if matches!(**e, LoftError::Folds { .. }))),
         "{error:?}"
     );
 }
@@ -488,7 +488,7 @@ fn bent_chains_of_a_planar_sketch_lie_in_one_plane_and_the_failure_names_the_cur
     let FeatureError::Operation(failure) = &error else {
         panic!("{error:?}");
     };
-    assert_eq!(failure.error, OperationError::Loft(LoftError::TooShort(1)));
+    assert_eq!(failure.error, OperationError::Loft(Box::new(LoftError::TooShort(1))));
     assert_eq!(failure.objects, vec![names[lines[1][0]][0].clone()]);
 }
 

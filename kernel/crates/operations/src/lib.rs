@@ -1094,7 +1094,7 @@ pub trait OperationsWorld {
     /// 3. **Checks:** the loft surface of every piece regular over its face (its normal cone excludes the zero over the
     ///    face, or over its quarters, down to [`pm_geometry::REGULARITY_MAX_DEPTH`]), and leaving the first and the last
     ///    section to one side, the same for every piece (the sign of the normal of the section times S_v over the
-    ///    section, by interval arithmetic).
+    ///    section, by interval arithmetic), as the caps lie in the planes of these sections.
     /// 4. **Cells:** the copies of the vertices and edges of the first and the last section, one side edge per matched
     ///    vertex, the cap at the start reversed if the material lies on the side of the normal of the first section (n₀
     ///    · S_v > 0), the cap at the end reversed if nₙ · S_v < 0, a side face per piece facing by the rule of the sweep
@@ -1143,6 +1143,7 @@ pub trait OperationsWorld {
     /// connections and the guides lie in another order around a section than around the first one, or two at one point;
     /// [`LoftError::PieceTooShort`] for a split piece below the minimum size; [`LoftError::Folds`] for a side face that
     /// is not regular; [`LoftError::Reverses`] where the side faces leave a cap to both sides;
+    /// [`LoftError::GuideTurnsBack`] where the loft would run back along a guide between the sections;
     /// [`LoftError::NotConverged`] where the curve of a section on a side face does not converge;
     /// [`LoftError::CrossesItself`] where two faces of the result cut each other.
     ///
@@ -1246,6 +1247,8 @@ pub trait OperationsWorld {
     ///   section before, each relative to the centroid of its section, across the course of the loft. The front of
     ///   the sheet lies to the right of the contour of section 0, seen from the normal of its plane, as the side faces
     ///   of [`OperationsWorld::extrude_curves`] do.
+    /// - **The front** of side faces that leave section 0 to both sides of its plane, which no solid has, is that of
+    ///   side faces that leave it to the side the course of the loft goes to.
     /// - **The plane of a section:** that of a sheet, or the one given with its curves; for curves of bodies
     ///   ([`ProfilePlane::OfCurves`], [`OperationsWorld::edge_profile`]) the plane they lie in or fit best, facing so
     ///   that a closed contour runs counterclockwise about it and an open one along the course of the loft, and for
@@ -1284,8 +1287,9 @@ pub trait OperationsWorld {
     /// [`pm_errors::BugKind::Unnamed`].
     ///
     /// # Errors
-    /// Those of [`OperationsWorld::loft`] that do not concern caps, also [`LoftError::Reverses`] (the side faces must
-    /// leave the first and the last section to one side, which says where their front lies);
+    /// Those of [`OperationsWorld::loft`] that do not concern caps, so never [`LoftError::Reverses`]: without a cap in
+    /// the plane of a section, the side faces may leave it to both sides, as long as each is regular
+    /// ([`LoftError::Folds`]) and none cuts another ([`LoftError::CrossesItself`]);
     /// [`LoftError::EndsAmbiguous`] where an open section runs either way at the same cost;
     /// [`LoftError::ConnectionsCross`] where neither direction of an open section is admissible;
     /// [`LoftError::SectionFolds`] where a closed contour of curves encloses no area over its plane.

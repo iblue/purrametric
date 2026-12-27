@@ -4,8 +4,9 @@
 //! 8. **Surfaces and checks:** the nodes in v from the chord lengths between the centroids of the sections; per piece
 //!    the maps of its sections ([`map_of`]) and the surface ([`pm_geometric_algorithms::loft`]), moved onto the guides
 //!    of its stretch where the loft has any ([`outer_guidance`], [`pm_geometric_algorithms::guided_loft`]); the
-//!    surface of the piece must be regular over the whole face and leave the first and the last section to one side,
-//!    the same side for every piece.
+//!    surface of the piece must be regular over the whole face. In a solid it must also leave the first and the last
+//!    section to one side, the same side for every piece, as a cap lies in the plane of the section there. A sheet has
+//!    no cap, and its side faces may leave a section to both sides.
 //! 9. **Cells:** the copies of the vertices and edges of the first and the last section, a side edge per matched vertex
 //!    (along the guide where one runs, smooth where the side faces join tangentially), the caps from the faces
 //!    of the first and the last section, a side face per piece, all
@@ -18,7 +19,8 @@
 //! The orientation follows the rules of the sweep with the derivative S_v of the loft surface at the first sheet in
 //! place of the vector of an extrusion: the material goes to the side of the normal of the first sheet if n₀ · S_v > 0
 //! (`up`), so the cap at the start is reversed if `up`, the cap at the end if nₙ · S_v < 0, and a side face faces by
-//! [`side_facing`]. The first sheet is the reference section of the surfaces
+//! [`side_facing`]. The side faces of a sheet that leave the first section to both sides face as if they left it to the
+//! side the course of the loft goes to. The first sheet is the reference section of the surfaces
 //! ([`pm_geometric_algorithms::reference_section`]), also where a point comes before it.
 //!
 //! A point at an end ([`crate::LoftEnds`]) is a section of every surface ([`LoftSection::of_point`]), its node the
@@ -250,6 +252,14 @@ impl General {
         match self {
             General::Loft(s) => s.normal_cone(region),
             General::Guided(s) => s.normal_cone(region),
+        }
+    }
+
+    /// The point at `(u, v)`.
+    fn eval(&self, at: Vec2) -> Vec3 {
+        match self {
+            General::Loft(s) => s.eval(at.x, at.y),
+            General::Guided(s) => s.eval(at.x, at.y),
         }
     }
 
@@ -587,26 +597,30 @@ fn revolves(world: &World, matching: &Matching, guides: &[SheetGuide], g: usize)
         .all(|p| p.curve.in_plane(&plane, p.t0, p.t1).is_some())
 }
 
-/// True if the loft surface is regular over `region`: its normal cone there excludes the zero, or it does over each
-/// quarter, down to [`REGULARITY_MAX_DEPTH`]; a cell not proven then is not regular. Subdivides only where the cone
-/// does not prove it, along a fold.
+/// Where the loft surface is not regular over `region`, none if it is: its normal cone there excludes the zero, or it
+/// does over each quarter, down to [`REGULARITY_MAX_DEPTH`]; the first cell not proven then is not regular, and its
+/// middle is the place. Subdivides only where the cone does not prove it, along a fold.
 ///
 /// # Parameters
 /// - `surface`: the loft surface of a piece.
 /// - `region`: the region of its parameter plane.
 /// - `depth`: the number of quarterings so far.
-fn is_regular(surface: &General, region: Box2, depth: usize) -> bool {
+fn fold_in(surface: &General, region: Box2, depth: usize) -> Option<Vec2> {
     if !surface.normal_cone(region).is_all() {
-        return true;
+        return None;
     }
     if depth == REGULARITY_MAX_DEPTH {
-        return false;
+        return Some((region.min + region.max) * 0.5);
     }
-    region.quarters().into_iter().all(|q| is_regular(surface, q, depth + 1))
+    region
+        .quarters()
+        .into_iter()
+        .find_map(|q| fold_in(surface, q, depth + 1))
 }
 
 /// The side to which the loft surface leaves the section at its node `v`, over the whole piece u ∈ [0, 1]: true where
-/// `normal` · S_v > 0, false where it is negative; empty where it changes or is not decided. Decided per range of u by
+/// `normal` · S_v > 0, false where it is negative; where it changes or is not decided, the first u it does so at as the
+/// error. Decided per range of u by
 /// interval arithmetic ([`General::v_slope_range`]), the range of `normal` · S_v times the length `height` of the
 /// loft in v (the distance the surface leaves the plane by over the loft) against the tolerance `tol`; a range that does
 /// not decide is halved, down to [`REGULARITY_MAX_DEPTH`].
@@ -617,7 +631,7 @@ fn is_regular(surface: &General, region: Box2, depth: usize) -> bool {
 /// - `normal`: the normal of the section.
 /// - `height`: the length of the loft in v, the last node.
 /// - `tol`: the tolerance of the section.
-fn leaves_to(surface: &General, v: f64, normal: Vec3, height: f64, tol: f64) -> Option<bool> {
+fn leaves_to(surface: &General, v: f64, normal: Vec3, height: f64, tol: f64) -> Result<bool, f64> {
     let mut side = None;
     let mut cells = vec![(0.0, 1.0, 0)];
     while let Some((u0, u1, depth)) = cells.pop() {
@@ -634,37 +648,33 @@ fn leaves_to(surface: &General, v: f64, normal: Vec3, height: f64, tol: f64) -> 
         };
         if above || below {
             if side.is_some_and(|s| s != above) {
-                return None;
+                return Err(u0);
             }
             side = Some(above);
             continue;
         }
-        if depth == REGULARITY_MAX_DEPTH {
-            return None;
-        }
         let middle = (u0 + u1) / 2.0;
+        if depth == REGULARITY_MAX_DEPTH {
+            return Err(middle);
+        }
         cells.push((middle, u1, depth + 1));
         cells.push((u0, middle, depth + 1));
     }
-    side
+    Ok(side.expect("the ranges cover the piece, and each decides or fails"))
 }
 
 /// Merges the side `side` of one piece at an end of the loft into the side of all pieces there.
 ///
 /// # Errors
-/// [`LoftError::Reverses`] where the piece leaves the section to no one side or to the other side than the pieces
-/// before.
+/// The first u of the piece at which it leaves the section to no one side, or to the other side than the pieces before.
 ///
 /// # Parameters
 /// - `all`: the side of the pieces so far, empty before the first.
 /// - `side`: the side of this piece ([`leaves_to`]).
-/// - `end`: the end of the loft, for the error.
-fn same_side(all: &mut Option<bool>, side: Option<bool>, end: SweepEnd) -> Result<(), LoftError> {
-    let Some(side) = side else {
-        return Err(LoftError::Reverses(end));
-    };
+fn same_side(all: &mut Option<bool>, side: Result<bool, f64>) -> Result<(), f64> {
+    let side = side?;
     if all.is_some_and(|s| s != side) {
-        return Err(LoftError::Reverses(end));
+        return Err(0.0);
     }
     *all = Some(side);
     Ok(())
@@ -786,6 +796,7 @@ fn lofted(
             *share = *share && !guided && !missed;
         }
         let (mut up, mut end_up) = (None, None);
+        let mut leaves_to_both = false;
         let mut sides = Vec::new();
         let mut piece = 0;
         for (c, chain) in matching.loops.iter().enumerate() {
@@ -811,8 +822,8 @@ fn lofted(
                 };
                 if let Some(g) = guidance {
                     for (guide, &k) in g.guidance.guides().into_iter().zip(&g.indices) {
-                        if !guide.runs_monotone(plain.blend()) {
-                            return Err(LoftError::GuideReverses(index(k)));
+                        if let Some(at) = guide.turns_back(plain.blend()) {
+                            return Err(LoftError::GuideTurnsBack { guide: index(k), at });
                         }
                     }
                 }
@@ -843,24 +854,37 @@ fn lofted(
                         Some(f) => General::Guided(Box::new(GuidedLoftSurface::new(plain.clone(), f.clone()))),
                     };
                     let region = Box2::new(Vec2::new(0.0, lo), Vec2::new(1.0, hi));
-                    if !is_regular(&general, region, 0) {
-                        return Err(LoftError::Folds(at));
+                    if let Some(there) = fold_in(&general, region, 0) {
+                        return Err(LoftError::Folds {
+                            piece: at,
+                            at: general.eval(there),
+                        });
                     }
                     let (first, last) = (&sections[0], &sections[n - 1]);
                     if part == 0 {
-                        same_side(
-                            &mut up,
-                            leaves_to(&general, node(0), first.profile.normal, height, first.tol),
-                            SweepEnd::Start,
-                        )?;
+                        let v = node(0);
+                        let side = leaves_to(&general, v, first.profile.normal, height, first.tol);
+                        if let Err(u) = same_side(&mut up, side) {
+                            // A cap lies in the plane of the section; a sheet has none.
+                            if target.kind == BodyKind::Solid {
+                                return Err(LoftError::Reverses {
+                                    end: SweepEnd::Start,
+                                    at: general.eval(Vec2::new(u, v)),
+                                });
+                            }
+                            leaves_to_both = true;
+                        }
                     }
-                    // A point after the last sheet leaves no cap there to face.
-                    if part == last_part && ends.end.is_none() {
-                        same_side(
-                            &mut end_up,
-                            leaves_to(&general, node(n - 1), last.profile.normal, height, last.tol),
-                            SweepEnd::End,
-                        )?;
+                    // A point after the last sheet leaves no cap there to face, and a sheet has none.
+                    if part == last_part && ends.end.is_none() && target.kind == BodyKind::Solid {
+                        let v = node(n - 1);
+                        let side = leaves_to(&general, v, last.profile.normal, height, last.tol);
+                        if let Err(u) = same_side(&mut end_up, side) {
+                            return Err(LoftError::Reverses {
+                                end: SweepEnd::End,
+                                at: general.eval(Vec2::new(u, v)),
+                            });
+                        }
                     }
                     let lofted = match (followed, guidance) {
                         (Some(f), Some(g)) => {
@@ -896,7 +920,12 @@ fn lofted(
                 }
             }
         }
-        let up = up.expect("a loft has a piece");
+        // A sheet faces as the side faces of the solid; one that no solid has faces by the course.
+        let up = if leaves_to_both {
+            !matching.courses[0].reversed
+        } else {
+            up.expect("a loft has a piece")
+        };
         build(world, matching, &guided, &sides, (up, end_up), target, &mut name)
     }
 }
@@ -937,8 +966,8 @@ impl Copies {
 /// - `guided`: per connection of the outer chain whether the side edge follows a guide.
 /// - `sides`: the parts of the matched pieces with their surfaces, chain by chain, piece by piece, part by part.
 /// - `up`: the side faces leave the first sheet to the side of its normal.
-/// - `end_up`: the side faces leave the last sheet to the side of its normal; empty where a point follows the last
-///   sheet.
+/// - `end_up`: the side faces leave the last sheet to the side of its normal; empty for a sheet and where a point
+///   follows the last sheet.
 /// - `target`: the body to build: a solid, with caps, or a sheet, without, and its name.
 /// - `name`: the callback of the feature.
 ///

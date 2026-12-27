@@ -1598,10 +1598,12 @@ fn cell_name(
 
 /// The failure of the feature from the failed loft through the sections `sections` along the guides `guides`: a
 /// section by its name ([`Section::name`]), a cap by that of its section, a guide by
-/// the names its curves are referred to by in the order of its chain (after the section it misses), a corner of a
+/// the names its curves are referred to by in the order of its chain (after the section it misses or meets out of the
+/// order), a corner of a
 /// guide by the names of the two curves that meet there, a matched piece and a crossing by nothing. Where the failure
 /// has a place, the position marks it: connections that cross where they share a point or where the first is out of
-/// order, a corner of a guide at its joint.
+/// order, a corner of a guide at its joint, a section where a guide meets it out of the order or where the side leaves
+/// it to the other side, a guide where the loft turns back along it, and a side face where it folds.
 fn loft_failure(sections: &Sections, guides: &[ResolvedGuide], error: LoftError) -> FeatureError {
     let section = |k: u32| sections.list[k as usize].name.clone();
     let last = u32::try_from(sections.list.len() - 1).expect("a loft has fewer than 2³² sections");
@@ -1619,24 +1621,31 @@ fn loft_failure(sections: &Sections, guides: &[ResolvedGuide], error: LoftError)
         | LoftError::GuideMeetsSectionTwice { guide: g, section: k } => {
             (std::iter::once(section(k)).chain(guide(g)).collect(), None)
         }
-        LoftError::GuideReverses(g) => (guide(g), None),
+        LoftError::GuideReverses {
+            guide: g,
+            section: k,
+            at,
+        } => (std::iter::once(section(k)).chain(guide(g)).collect(), Some(at)),
+        LoftError::GuideTurnsBack { guide: g, at } => (guide(g), Some(at)),
         LoftError::GuideCorner { guide: g, joint } => {
             let names = guide(g);
             let (n, j) = (names.len(), joint as usize);
             let at = guides[g as usize].sheet.chain.pieces()[j].start();
             (vec![names[(j + n - 1) % n].clone(), names[j].clone()], Some(at))
         }
-        LoftError::Reverses(SweepEnd::Start)
-        | LoftError::PointTooNear(SweepEnd::Start)
-        | LoftError::HolesToPoint(SweepEnd::Start) => (vec![section(0)], None),
-        LoftError::Reverses(SweepEnd::End)
-        | LoftError::PointTooNear(SweepEnd::End)
-        | LoftError::HolesToPoint(SweepEnd::End) => (vec![section(last)], None),
-        LoftError::Folds(_) | LoftError::NotConverged(_) | LoftError::CrossesItself => (Vec::new(), None),
+        LoftError::Reverses {
+            end: SweepEnd::Start,
+            at,
+        } => (vec![section(0)], Some(at)),
+        LoftError::Reverses { end: SweepEnd::End, at } => (vec![section(last)], Some(at)),
+        LoftError::PointTooNear(SweepEnd::Start) | LoftError::HolesToPoint(SweepEnd::Start) => (vec![section(0)], None),
+        LoftError::PointTooNear(SweepEnd::End) | LoftError::HolesToPoint(SweepEnd::End) => (vec![section(last)], None),
+        LoftError::Folds { at, .. } => (Vec::new(), Some(at)),
+        LoftError::NotConverged(_) | LoftError::CrossesItself => (Vec::new(), None),
     };
     FeatureError::Operation(OperationFailure {
         operation: OperationKind::Loft,
-        error: OperationError::Loft(error),
+        error: OperationError::Loft(Box::new(error)),
         objects,
         position,
     })

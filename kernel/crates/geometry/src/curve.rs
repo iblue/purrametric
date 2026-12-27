@@ -621,6 +621,41 @@ impl Curve {
         self.repeat().is_some_and(|r| same_parameter(r, length))
     }
 
+    /// The range about [t0, t1] beyond which the curve is not evaluated, for a curve known to be evaluated over it, as
+    /// that of an edge is: [t0, t1] and what the held range ([`CurveEval::held_range`]) reaches beyond it. A held
+    /// range alone may stop short of the end of an edge: that of a curve on a surface is proven over boxes, which are
+    /// wider than a curve that runs along the end of the data of its surface.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range known to be evaluated.
+    /// - `t1`: its end.
+    ///
+    /// # Returns
+    /// A range that holds t0 and t1; [t0, t1] itself where the curve has no held range or one apart from it.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; the curve is evaluated over [t0, t1].
+    ///
+    /// # Cost
+    /// That of [`CurveEval::held_range`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line goes on without end.
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// assert_eq!(line.held_about(0.0, 1.0).ends(), (f64::NEG_INFINITY, f64::INFINITY));
+    /// ```
+    pub fn held_about(&self, t0: f64, t1: f64) -> Range {
+        let known = Range::new(t0, t1);
+        match self.held_range() {
+            Some(held) if held.meet_exact(known).is_some() => held.union(known),
+            _ => known,
+        }
+    }
+
     /// The range of the curve that a search for its nearest point covers where the search has no start value, as a
     /// surface made from the curve searches it ([`SurfaceEval::defined_region`] of an extrusion or a sweep): one period
     /// [start, start + P] of a periodic curve (e.g. from the place of the profile on the spine of a sweep, which a

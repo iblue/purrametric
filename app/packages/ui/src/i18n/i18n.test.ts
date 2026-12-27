@@ -493,6 +493,7 @@ describe('the codes of a loft', () => {
       'Operation.Loft.GuideMissesSection',
       'Operation.Loft.GuideMeetsSectionTwice',
       'Operation.Loft.GuideReverses',
+      'Operation.Loft.GuideTurnsBack',
       'Operation.Loft.GuideCorner',
       'Parameter.GuidesBranch',
       'Parameter.SectionBranches',
