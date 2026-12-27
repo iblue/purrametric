@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { NET, nodeAt, REPORT } from '../features/freeform.fixture';
 import { BASE_COLOR } from './control-points';
 import { type NetsPaint, paintNeedles, paintNets, PICKED_COLOR, needleScale } from './freeform-paint';
-import { KNOB_RIM_COLOR, MARK_COLOR, MARK_HOVER_COLOR } from './knob';
+import { KNOB_RIM_COLOR, MARK_HOVER_COLOR, NET_POINT_COLOR } from './knob';
 import type { Projection } from './manipulator';
 
 /** The view from above, ten pixels per millimetre. */
@@ -34,7 +34,7 @@ describe('paintNets', () => {
     expect([drawn[nodeAt(2, 0)], drawn[nodeAt(2, 1)], drawn[nodeAt(2, 3)]]).toEqual([
       BASE_COLOR,
       KNOB_RIM_COLOR,
-      MARK_COLOR,
+      NET_POINT_COLOR,
     ]);
   });
 
@@ -48,8 +48,12 @@ describe('paintNets', () => {
     expect([drawn[nodeAt(2, 3)], drawn[node], drawn[nodeAt(3, 3)]]).toEqual([
       PICKED_COLOR,
       MARK_HOVER_COLOR,
-      MARK_COLOR,
+      NET_POINT_COLOR,
     ]);
+  });
+
+  it('has a colour of its own for a control point that is picked, under the pointer, free and held', () => {
+    expect(new Set([PICKED_COLOR, MARK_HOVER_COLOR, NET_POINT_COLOR, BASE_COLOR]).size).toBe(4);
   });
 });
 
