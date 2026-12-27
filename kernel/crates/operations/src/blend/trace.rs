@@ -372,7 +372,8 @@ impl EdgeBlended {
 /// and with the other failures of the surface.
 ///
 /// # Cost
-/// Folded O(1); otherwise the fit of the blend surface over the edge and its check for running backwards.
+/// Folded O(1); otherwise the fit of the blend surface over the edge, unless phase A asked for the same one
+/// ([`Chain::bands`]), and its check for running backwards.
 pub(super) fn blend_of_edge(
     world: &World,
     edge: EdgeId,
@@ -382,10 +383,10 @@ pub(super) fn blend_of_edge(
     let e = world.edge(edge);
     let faces = support_lanes(e, chain.convex).map(|lane| lane.face().id());
     let run_outs = chain.run_outs[&edge];
-    let range = (e.t0(), e.t1());
-    let section = chain.section_along(edge);
-    let (blended, ends) =
-        edge_blend(world, edge, range, &section, chain.convex, run_outs, along).map_err(|why| match why {
+    let request = BandRequest::new(e, (e.t0(), e.t1()), chain.section_along(edge), chain.convex, run_outs);
+    let band = match chain.bands.get(&edge) {
+        Some(known) if known.request == request => along.with_that_of(e, known),
+        _ => edge_blend(world, edge, request, along).map_err(|why| match why {
             BlendSurfaceError::NoSection(_) if run_outs.iter().any(Option::is_some) => {
                 Unblended::NoSection(BlendError::Unsupported(BlendUnsupported::RunOut(edge)))
             }
@@ -393,12 +394,13 @@ pub(super) fn blend_of_edge(
             BlendSurfaceError::TooNarrow(_) | BlendSurfaceError::Unsupported => {
                 Unblended::Fails(surface_failure(edge, why))
             }
-        })?;
+        })?,
+    };
     edge_blended(
         world,
         (edge, chain),
-        blended,
-        ends,
+        band.blended,
+        band.ends,
         (faces, [Vec::new(), Vec::new()]),
         None,
     )
@@ -560,18 +562,76 @@ fn surface_failure(edge: EdgeId, why: BlendSurfaceError) -> BlendError {
     }
 }
 
-/// The surface of the blend of `edge` over `range` of its parameter with the cross section `section`
-/// ([`blend_of_edge`]), which runs out at the ends `run_outs` of that range: over the whole edge for its blend, over a
-/// part of it for phase A, which asks whether the blend of a part up to a place where it runs out fits before it splits
-/// the edge there. Where the supports become tangent at an end ([`RunOut::Tangent`]) the surface takes the limit of its
+/// What the band along an edge is asked for ([`edge_blend`]): its supports, left and right, the curve of the edge and
+/// the part of it, the cross section with its sides in the order of the supports, and per end of the part how the band
+/// runs out there. The places of the edge on the supports and what continues its curve follow from these.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct BandRequest {
+    supports: [BlendSupport; 2],
+    curve: Curve,
+    range: (f64, f64),
+    section: Arc<BlendSection>,
+    convex: bool,
+    run_outs: [Option<RunOut>; 2],
+}
+
+impl BandRequest {
+    /// The request for the band of `section` along the edge `e` over `range`.
+    ///
+    /// # Preconditions
+    /// `range` lies in that of the edge, and that part passed the checks of phase A, which found that it opens to the
+    /// side `convex` and runs out at `run_outs`.
+    ///
+    /// # Cost
+    /// O(1), clones of shared values.
+    pub(super) fn new(
+        e: EdgeRef<'_>,
+        range: (f64, f64),
+        section: Arc<BlendSection>,
+        convex: bool,
+        run_outs: [Option<RunOut>; 2],
+    ) -> BandRequest {
+        BandRequest {
+            supports: support_lanes(e, convex).map(|lane| edge_support(lane, convex)),
+            curve: e.curve().clone(),
+            range,
+            section,
+            convex,
+            run_outs,
+        }
+    }
+}
+
+/// The band along an edge as [`edge_blend`] built it, with what it was asked for.
+#[derive(Clone, Debug)]
+pub(super) struct EdgeBand {
+    request: BandRequest,
+    /// The surface with its contact and cross curves.
+    pub blended: Blended,
+    /// Per end of the part, how the band runs out there: as asked, or none where it reaches an open end instead
+    /// ([`edge_blend`]).
+    pub ends: [Option<RunOut>; 2],
+    /// What continues the curve of the edge beyond the ends of its data ([`Continuations::of`]).
+    continuation: Option<Arc<dyn Continuation>>,
+}
+
+impl PartialEq for EdgeBand {
+    /// The same request: the band follows from it.
+    fn eq(&self, other: &EdgeBand) -> bool {
+        self.request == other.request
+    }
+}
+
+/// The band along `edge` that `request` asks for ([`blend_of_edge`]): over the whole edge for its blend, over a part of
+/// it for phase A, which asks whether the blend of a part up to a place where it runs out fits before it splits the
+/// edge there. Where the supports become tangent at an end ([`RunOut::Tangent`]) the surface takes the limit of its
 /// cross section there; where a contact curve meets the edge at an end while they still open, its cross section there
-/// is solved as anywhere ([`RunOutEnd::Meets`]). Returns the band and the ends it actually reaches. If the march
-/// cannot reach a tangent end and the limiting ball crosses a support there, an open band can instead be trimmed by
-/// the adjacent Faces. Its first section still grows from the interior where the supports open.
+/// is solved as anywhere ([`RunOutEnd::Meets`]). If the march cannot reach a tangent end and the limiting ball crosses
+/// a support there, an open band can instead be trimmed by the adjacent Faces. Its first section still grows from the
+/// interior where the supports open.
 ///
 /// # Preconditions
-/// `range` lies in that of the edge, and that part passed the checks of phase A, which found its opening and
-/// `run_outs`.
+/// `request` was made from the edge as it is in `world`.
 ///
 /// # Errors
 /// [`BlendSurfaceError::NoSection`] where there is no cross section.
@@ -581,15 +641,14 @@ fn surface_failure(edge: EdgeId, why: BlendSurfaceError) -> BlendError {
 pub(super) fn edge_blend(
     world: &World,
     edge: EdgeId,
-    (t0, t1): (f64, f64),
-    section: &Arc<BlendSection>,
-    convex: bool,
-    run_outs: [Option<RunOut>; 2],
+    request: BandRequest,
     along: &Continuations,
-) -> Result<(Blended, [Option<RunOut>; 2]), BlendSurfaceError> {
+) -> Result<EdgeBand, BlendSurfaceError> {
     let e = world.edge(edge);
+    let (convex, section) = (request.convex, &request.section);
+    let (t0, t1) = request.range;
+    let continuation = along.of(e);
     let [left, right] = support_lanes(e, convex);
-    let support = |lane: LaneRef<'_>| edge_support(lane, convex);
     let seeds = |t: f64| [left.pcurve().eval(t), right.pcurve().eval(t)];
     let grow = |ends| {
         let middle = (t0 + t1) / 2.0;
@@ -600,18 +659,18 @@ pub(super) fn edge_blend(
     };
     let build = |start| {
         Surface::blend_opening(
-            &support(left),
-            &support(right),
+            &request.supports[0],
+            &request.supports[1],
             section,
-            e.curve(),
+            &request.curve,
             (t0, t1),
             true,
             start,
             Some(left.inward(t0) + right.inward(t0)),
-            along.of(e),
+            continuation.clone(),
         )
     };
-    let mut ends = run_outs;
+    let mut ends = request.run_outs;
     let mut start = if ends.iter().all(Option::is_none) {
         BlendStart::Edge(seeds(t0))
     } else {
@@ -619,7 +678,14 @@ pub(super) fn edge_blend(
     };
     loop {
         let (stop, at) = match build(start) {
-            Ok(band) => return Ok((band, ends)),
+            Ok(blended) => {
+                return Ok(EdgeBand {
+                    request,
+                    blended,
+                    ends,
+                    continuation,
+                });
+            }
             Err(
                 why @ BlendSurfaceError::NoSection(SectionStop {
                     at,
@@ -837,6 +903,16 @@ impl Continuations {
     /// A map lookup; the continuation made once per edge.
     fn of(&self, e: EdgeRef<'_>) -> Option<Arc<dyn Continuation>> {
         self.of_edge.get_or_build(e.id(), || e.continuation())
+    }
+
+    /// `band`, built before this trace along the edge `e` as it is, whose continuation becomes the one of every object
+    /// along that edge.
+    ///
+    /// # Cost
+    /// A clone of the band and a map lookup.
+    fn with_that_of(&self, e: EdgeRef<'_>, band: &EdgeBand) -> EdgeBand {
+        self.of_edge.get_or_build(e.id(), || band.continuation.clone());
+        band.clone()
     }
 }
 
