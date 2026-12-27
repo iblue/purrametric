@@ -1,0 +1,17 @@
+description = "A disc of radius 40 and 30 high, drafted by 4 degrees, open at its larger end, with a round of 2 around the opening and a wall of 2. The round shrinks to its centres, and the image of the side cuts the plane of the opening beyond their ring. The wall behind the round ends on the cylinder over that ring, up to where the image of the side comes to it."
+
+# Checked by hand: the ring of the centres has the radius 40 − 2 · tan 4° − 2 / cos 4° = 37.855, and the image of the
+# side is a cone of the radius 40 − 2 / cos 4° = 37.995 in the plane of the opening that comes to it 2 below. The cavity
+# is a column of 37.855 up to there and the frustum of that cone over the other 26: 142,776.045 − 120,523.416 =
+# 22,252.629.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 5
+vertices = 0
+genus = 0
+volume = 22252.629083028103
+area = 22748.475921275483
+centroid = [-0.000000000000029419826539223204, -0.000000000000004556339275441237, 20.165927342463036]

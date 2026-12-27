@@ -1,0 +1,18 @@
+description = "A plate of 127 × 89.5 × 28 with four counterbored holes, a chamfer of 0.75 around its lower side and around the lower ends of the holes, hollowed by 6.7 outside and open at one strip of the chamfer. The wall fills the holes. The image of the chamfer of a hole has passed the axis of the hole and is a cone that points up into the lower side of the wall: a dimple below each hole."
+
+# Checked by hand: the image of the plate is a box of 140.4 × 102.9 × 41.4 without what lies beyond the plane of the
+# open strip, 14.15 along both sides of the corner, and beyond the images of the other three strips, 4.675 along both:
+# 583,961.669. The cone of the chamfer of a hole has its apex 4.05 above the lower side of the plate and its image 6.7 ·
+# √2 below that, 1.275 above the lower side of the wall: four dimples of π / 3 · 1.27477³ = 2.169 each. The plate itself
+# has 313,249.381: 270,703.611 are left.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 39
+edges = 66
+vertices = 26
+genus = 4
+volume = 270703.6105555886
+area = 83706.5327524613
+centroid = [-2.1591337041251477, 0.000000000000000006714680309173824, 14.919310546931142]
