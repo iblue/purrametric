@@ -1,0 +1,79 @@
+{
+  "test": "loft/report-203545-a-loft-from-two-chains-of-one-sketch",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 1624.1813938725381,
+      "centroid": [
+        -0.5824675640464818,
+        3.0,
+        21.744730160795307
+      ],
+      "min": [
+        -102.55452048182039,
+        -0.0937992306356212,
+        -7.305292433237059
+      ],
+      "max": [
+        101.38958535372743,
+        6.0937992306356215,
+        50.79475275482767
+      ],
+      "faceNames": [
+        "Loft 1 · Side(SpatialSketch 1 / InterpolatingSpline 2, SpatialSketch 1 / InterpolatingSpline 3)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 63,
+        "NewtonSolves": 2,
+        "Projections": 9
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 14,
+        "Fits": 1,
+        "LeafCopies": 3,
+        "MatrixRounds": 81,
+        "SurfaceEvaluations": 3132
+      }
+    },
+    {
+      "feature": "SpatialSketch 1",
+      "counters": {
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 2777,
+        "MatrixRounds": 8,
+        "NewtonSolves": 31,
+        "NewtonSteps": 56,
+        "Projections": 80,
+        "QuadratureIntervals": 36,
+        "SurfaceEvaluations": 308
+      }
+    }
+  ]
+}

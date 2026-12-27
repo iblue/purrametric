@@ -2400,26 +2400,27 @@ pub trait GeometricAlgorithmsSurface {
     ) -> Result<Blended, BlendSurfaceError>;
 
     /// The surface over `region` as a bicubic NURBS surface with the same parameters, fitted until it lies within
-    /// [`pm_numerics::FIT_ACCURACY`] of the surface in space ([`NurbsSurface::fit`]), periodic in a direction in which
-    /// `region` is one period of the surface. With the largest deviation measured. For a surface that has no form
+    /// `accuracy` of the surface in space ([`NurbsSurface::fit_within`]), periodic in a direction in which `region` is one period of the surface. With the largest deviation measured. For a surface that has no form
     /// where it goes, e.g. a procedural surface written to a file. The fit starts at the spans of the surface, without
     /// a boundary within the parameter resolution of the one before or of the end.
     ///
     /// # Parameters
     /// - `region`: the region of the parameter plane fitted, the knot range of the result.
+    /// - `accuracy`: the largest deviation at the places of measurement, in mm; between them it is at most
+    ///   [`pm_geometry::FIT_BETWEEN_PLACES`] times that.
     ///
     /// # Returns
     /// The NURBS surface and the largest deviation measured.
     ///
     /// # Preconditions
-    /// `region` is bounded, lies in the domain of the surface and has a width in both directions.
+    /// `region` is bounded, lies in the domain of the surface and has a width in both directions; `accuracy` is positive.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] at the middle of `region` if the fit does not reach its accuracy, e.g. at a
     /// pole the fit can only come close to.
     ///
     /// # Cost
-    /// That of [`NurbsSurface::fit`], with the surface as the exact points.
+    /// That of [`NurbsSurface::fit_within`], with the surface as the exact points.
     ///
     /// # Examples
     /// ```
@@ -2430,12 +2431,12 @@ pub trait GeometricAlgorithmsSurface {
     /// // A zone of a sphere, all the way around: periodic in u, fitted to the accuracy.
     /// let sphere = Surface::Sphere(Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"), 10.0));
     /// let zone = Box2::new(Vec2::new(0.0, -0.5), Vec2::new(std::f64::consts::TAU, 0.5));
-    /// let (fitted, error) = sphere.fitted(zone).expect("a smooth surface");
+    /// let (fitted, error) = sphere.fitted(zone, FIT_ACCURACY).expect("a smooth surface");
     /// assert!(error <= FIT_ACCURACY);
     /// assert!(fitted.u_knots().is_periodic());
     /// assert!(fitted.eval(1.0, 0.2).dist(sphere.eval(1.0, 0.2)) < 2.0 * FIT_ACCURACY);
     /// ```
-    fn fitted(&self, region: Box2) -> Result<(NurbsSurface, f64), IntersectionError>;
+    fn fitted(&self, region: Box2, accuracy: f64) -> Result<(NurbsSurface, f64), IntersectionError>;
 
     /// The same surface with data over a larger window, where its data end before its definition does
     /// ([`DomainLimit::EndOfData`]): a blend surface with the next chunk of its fit beyond each such end
@@ -3477,8 +3478,8 @@ impl GeometricAlgorithmsSurface for Surface {
         )
     }
 
-    fn fitted(&self, region: Box2) -> Result<(NurbsSurface, f64), IntersectionError> {
-        create::fitted_surface(self, region)
+    fn fitted(&self, region: Box2, accuracy: f64) -> Result<(NurbsSurface, f64), IntersectionError> {
+        create::fitted_surface(self, region, accuracy)
     }
 
     fn with_data_over(&self, region: Box2) -> Option<Surface> {

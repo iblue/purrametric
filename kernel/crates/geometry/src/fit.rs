@@ -20,7 +20,8 @@
 //! first derivative there, and the least squares run over the others.
 //!
 //! A surface gets the tensor product of the same fit ([`NurbsSurface::fit`]): bicubic, with simple knots in both
-//! directions, refined until it meets [`FIT_ACCURACY`] on the grid of its places of measurement.
+//! directions, refined until it meets [`FIT_ACCURACY`], or the accuracy its caller needs
+//! ([`NurbsSurface::fit_within`]), on the grid of its places of measurement.
 //!
 //! The same least squares fit B-spline data of a fixed layout once, without refinement
 //! ([`SplineData::least_squares`]): any degree, knots of a multiplicity up to the degree, control points free, held, or
@@ -65,11 +66,14 @@ pub const FIT_SAMPLES_PER_SPAN: usize = 4;
 /// and A = [`FIT_ACCURACY`] that is about 1,800; the limit leaves twice that as reserve.
 pub const FIT_MAX_SPANS: usize = 4096;
 
+/// How many times the largest deviation of a fit at its places of measurement the true one may be, between them. Rounds
+/// up the ratio of about 1.5 that the fits reach, see [`FIT_SAMPLES_PER_SPAN`], on which it depends.
+pub const FIT_BETWEEN_PLACES: f64 = 1.6;
+
 /// The largest true deviation of a fit from the exact geometry, in mm: [`FIT_ACCURACY`] at its places of measurement,
-/// 1.6 times that between them. The factor rounds up the ratio of about 1.5 that the fits reach, see
-/// [`FIT_SAMPLES_PER_SPAN`]; a deviation measured elsewhere than at those places holds to this bound, not to
-/// [`FIT_ACCURACY`]. Depends on [`FIT_SAMPLES_PER_SPAN`], and stays well below the linear resolution.
-pub const FIT_TRUE_ACCURACY: f64 = 1.6 * FIT_ACCURACY;
+/// [`FIT_BETWEEN_PLACES`] times that between them; a deviation measured elsewhere than at those places holds to this
+/// bound, not to [`FIT_ACCURACY`]. Stays well below the linear resolution.
+pub const FIT_TRUE_ACCURACY: f64 = FIT_BETWEEN_PLACES * FIT_ACCURACY;
 
 /// A point a fit approximates: a control point with numbered coordinates, which the least squares solve one by one.
 pub trait FitPoint: InnerProductSpace {
@@ -171,6 +175,11 @@ impl<P: FitPoint> Affine<P> {
         self.lengths.iter().fold(points, |sum, &(l, d)| sum + d * lengths[l])
     }
 }
+
+/// How many times as wide as a span the one beside it must be for its error to count as spilling over
+/// ([`Place::halved_where_missing`]). Halving makes neighbours alike, twice or four times as wide; three lies between
+/// the last two, so a refinement that narrows towards a steep place by one halving per span is not held up.
+const SPILL_RATIO: f64 = 3.0;
 
 /// A place in the range of a fit: the fraction `fraction` of the way through the interval `interval` between two of
 /// the breaks the fit started with. Every fraction is dyadic (halving and the places of the samples divide by powers
@@ -274,6 +283,72 @@ impl Place {
         }
         out.push(spans[spans.len() - 1]);
         out
+    }
+
+    /// The places with the spans that miss the accuracy halved, the wide ones first: a span waits while one beside it
+    /// that is more than [`SPILL_RATIO`] times as wide misses as well ([`Place::halved`]).
+    ///
+    /// The least squares lay a spline over all spans together, so the error of a coarse span spills into the narrow one
+    /// beside it. Halving that one lowers nothing there, and its halves are narrower still, down to spans in which the
+    /// second derivative of the spline is the rounding of its points. Once the wide span meets the accuracy, what the
+    /// narrow one misses is its own.
+    ///
+    /// The widest of the spans that miss never waits, so every call halves one as long as one misses.
+    ///
+    /// # Parameters
+    /// - `spans`: the places that bound the spans, over the `breaks` the fit started with.
+    /// - `closed`: the last span lies beside the first.
+    /// - `misses`: whether a span misses the accuracy, asked once per span, in order.
+    ///
+    /// # Preconditions
+    /// `spans` is not empty.
+    ///
+    /// # Cost
+    /// O(spans), three allocations.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Place;
+    ///
+    /// // A span of 1 beside one of a thousandth. Both miss: only the wide one is halved.
+    /// let breaks = [0.0, 1.0, 1.001];
+    /// let spans: Vec<Place> = (0..3).map(Place::start).collect();
+    /// let next = Place::halved_where_missing(&spans, &breaks, false, |_| true);
+    /// assert_eq!(next.iter().map(|p| p.t(&breaks)).collect::<Vec<_>>(), [0.0, 0.5, 1.0, 1.001]);
+    /// // The wide one meets the accuracy: the narrow one is halved.
+    /// assert_eq!(Place::halved_where_missing(&spans, &breaks, false, |span| span == 1).len(), 4);
+    /// ```
+    pub fn halved_where_missing(
+        spans: &[Place],
+        breaks: &[f64],
+        closed: bool,
+        misses: impl FnMut(usize) -> bool,
+    ) -> Vec<Place> {
+        let widths: Vec<f64> = spans.windows(2).map(|w| w[1].t(breaks) - w[0].t(breaks)).collect();
+        let misses: Vec<bool> = (0..widths.len()).map(misses).collect();
+        let last = widths.len().saturating_sub(1);
+        let spills = |from: usize, into: usize| {
+            misses[from]
+                && compare_exact(
+                    widths[from],
+                    SPILL_RATIO * widths[into],
+                    "the widths of two spans of one refinement; the ratio lies between two that halving makes, so that \
+                     rounding decides nothing",
+                ) == Ordering::Greater
+        };
+        Place::halved(spans, |span| {
+            let before = if span > 0 {
+                Some(span - 1)
+            } else {
+                closed.then_some(last)
+            };
+            let after = if span < last {
+                Some(span + 1)
+            } else {
+                closed.then_some(0)
+            };
+            misses[span] && !before.into_iter().chain(after).any(|beside| spills(beside, span))
+        })
     }
 
     /// The interval and the bits of the fraction: the same place has the same key, and as the fraction is not
@@ -721,6 +796,7 @@ pub fn fit_breaks(spans: &[f64], longer: impl Fn(usize, usize) -> bool) -> Vec<u
 /// - `given`: per break the exact points across, empty where there is none.
 /// - `exact`: the same at a parameter between two breaks.
 /// - `deviation`: how far the second point lies from the first at the parameter of the first, as the fit measures.
+/// - `accuracy`: the largest deviation the fit may have, in mm.
 ///
 /// # Returns
 /// The indices in `breaks` of the breaks kept, ascending, with the first and the last.
@@ -735,6 +811,7 @@ fn breaks_apart<P: Copy, const N: usize>(
     given: &[[Option<P>; N]],
     exact: impl Fn(f64) -> [Option<P>; N],
     deviation: impl Fn(f64, P, P) -> f64,
+    accuracy: f64,
 ) -> Vec<usize> {
     assert_eq!(breaks.len(), given.len(), "the exact points of every break");
     let beyond = |a: f64, from: &[Option<P>; N], to: &[Option<P>; N]| {
@@ -742,7 +819,7 @@ fn breaks_apart<P: Copy, const N: usize>(
             (Some(from), Some(to)) => {
                 compare_exact(
                     deviation(a, *to, *from),
-                    FIT_ACCURACY,
+                    accuracy,
                     "a deviation against the accuracy of the fit, which is the decision: a piece within it holds \
                      nothing the fit could tell apart from the span beside it",
                 ) == Ordering::Greater
@@ -806,7 +883,7 @@ fn refine<P: FitPoint>(
             None => breaks.iter().map(|&t| exact(t)).collect::<Result<_, _>>()?,
         };
         let known: Vec<[Option<P>; 1]> = given.iter().map(|&p| [Some(p)]).collect();
-        let kept = breaks_apart(&breaks, &known, |t| [exact(t).ok()], &deviation);
+        let kept = breaks_apart(&breaks, &known, |t| [exact(t).ok()], &deviation, FIT_ACCURACY);
         let breaks: Vec<f64> = kept.iter().map(|&i| breaks[i]).collect();
         let last = breaks.len() - 1;
         let mut places = Places {
@@ -846,34 +923,31 @@ fn refine<P: FitPoint>(
             let design = Design::new(FIT_DEGREE, |t| knots.basis(t, 0), points, (offset, free, 0), &sample_ts)?;
             // Held before anything is measured, so that the deviation of the spline that is returned holds the move.
             let solved: Vec<P> = design.solve(&samples).0.into_iter().map(&hold).collect();
+            let control: Vec<P> = laid_values(&design.points, &solved);
             let spline = match layout {
-                Layout::Open | Layout::Ended(_) => {
-                    let control: Vec<P> = laid_values(&design.points, &solved);
-                    Nurbs::new(knots, control, Vec::new())
-                }
-                Layout::Periodic(winding) => Nurbs::wound(knots, solved, Vec::new(), winding),
+                Layout::Open | Layout::Ended(_) => Nurbs::new(Arc::clone(&knots), control.clone(), Vec::new()),
+                Layout::Periodic(winding) => Nurbs::wound(Arc::clone(&knots), solved, Vec::new(), winding),
             };
             // A spline too coarse for a steep stretch can stand still between its knots although the curve never does:
-            // no verdict on the curve yet, see [`FIT_IRREGULAR_HALVINGS`].
+            // no verdict on the curve yet, and its errors say where it is too coarse ([`FIT_IRREGULAR_HALVINGS`]).
             let spline = match spline {
-                Ok(spline) => spline,
-                Err(NurbsError::Singular(_)) if irregular < FIT_IRREGULAR_HALVINGS => {
-                    irregular += 1;
-                    spans = Place::halved(&spans, |_| true);
-                    continue;
-                }
+                Ok(spline) => Some(spline),
+                Err(NurbsError::Singular(_)) => None,
                 Err(other) => return Err(refinement_failed(other)),
             };
-            irregular = 0;
             let mut errors = Vec::with_capacity(n);
             for w in spans.windows(2) {
                 let mut worst: f64 = 0.0;
                 for k in 0..FIT_SAMPLES_PER_SPAN {
                     let p = within(w[0], w[1], k, true);
                     let t = places.t(p);
+                    let fitted = match &spline {
+                        Some(spline) => spline.eval(t),
+                        None => spline_at(&knots.basis(t, 0), &control, offset),
+                    };
                     worst = larger_exact(
                         worst,
-                        deviation(t, spline.eval(t), places.exact(p)?),
+                        deviation(t, fitted, places.exact(p)?),
                         "deviations of one span, the largest of which is its error; a tie changes nothing",
                     );
                 }
@@ -894,22 +968,27 @@ fn refine<P: FitPoint>(
                 ) != Ordering::Greater
             };
             if meets(error) {
-                return Ok((spline, error));
+                match spline {
+                    Some(spline) => return Ok((spline, error)),
+                    // Accurate and still not regular: nothing says where, so every span is halved.
+                    None if irregular < FIT_IRREGULAR_HALVINGS => {
+                        irregular += 1;
+                        spans = Place::halved(&spans, |_| true);
+                        continue;
+                    }
+                    None => return Err(SolveError::NotConverged),
+                }
             }
-            let mut span = 0;
-            spans = Place::halved(&spans, |_| {
-                let bad = !meets(errors[span]);
-                span += 1;
-                bad
-            });
+            irregular = 0;
+            let closed = matches!(layout, Layout::Periodic(_));
+            spans = Place::halved_where_missing(&spans, &breaks, closed, |span| !meets(errors[span]));
         }
     })
 }
 
 /// The failure of a refinement whose spline cannot be built: the halving brought two knots within the parameter
 /// resolution ([`NurbsError::KnotsTooClose`]), or the least squares gave a spline that is not regular
-/// ([`NurbsError::Singular`] after [`FIT_IRREGULAR_HALVINGS`] rounds in a row: at a jump or a standstill of the exact
-/// curve, or in a span a little longer than the accuracy beside long spans that are still coarse, see [`Nurbs::fit`]).
+/// ([`NurbsError::Singular`], at a standstill of the exact curve).
 /// Both mean that the refinement does not reach [`FIT_ACCURACY`], [`SolveError::NotConverged`]. Every other [`NurbsError`] is a bug: a
 /// fit builds ordered knots with admissible multiplicities and the corresponding number of control points.
 ///
@@ -991,12 +1070,9 @@ impl<P: FitPoint> Nurbs<P> {
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] if more than [`FIT_MAX_SPANS`] spans would be needed, if halving would bring two
-    /// knots within the parameter resolution, or if more than [`FIT_IRREGULAR_HALVINGS`] rounds in a row give a spline
-    /// that is not regular: at a jump or a standstill of `exact` the refinement cannot reach the accuracy, and a smooth
-    /// curve can fail so too where a break keeps a piece only a little longer than the accuracy beside long spans:
-    /// while those are still coarse, the least-squares spline can be irregular in the short span round after round,
-    /// as halving every span keeps the ratio of their lengths. The error of `exact` where it fails;
-    /// [`SolveError::Singular`] if the least squares have no unique solution.
+    /// knots within the parameter resolution, as at a jump of `exact`, or if more than [`FIT_IRREGULAR_HALVINGS`]
+    /// rounds in a row give a spline that meets the accuracy and is not regular, as at a standstill of `exact`. The
+    /// error of `exact` where it fails; [`SolveError::Singular`] if the least squares have no unique solution.
     ///
     /// # Cost
     /// As for the fits of procedural geometry: a few rounds of the normal equations, `exact` at
@@ -1115,15 +1191,17 @@ impl<P: FitPoint> Nurbs<P> {
 /// at a singular end (the error of √(u* − u) falls by √2 per halving) still falls in every halving.
 pub const FIT_STALLED_HALVINGS: usize = 3;
 
-/// How many rounds in a row a refinement goes on over a spline that is not regular, halving every span, as nothing has
-/// been measured on it, before it gives up.
+/// How many rounds in a row a refinement goes on over a spline that meets the accuracy and is not regular, halving
+/// every span, as no error says where it is too coarse, before it gives up.
 ///
-/// A spline too coarse for a steep stretch can stand still between its knots although the curve never does, and then
-/// only says that the spans are too long. The curve of a rim on a round whose ball pivots about it, with u moving
-/// thousands of times as fast as the parameter of the rim, can be irregular once at a coarse number of spans and meet
-/// the accuracy later. A jump or a real standstill of the exact curve is irregular round after round, and so can be a
-/// span a little longer than the accuracy beside long coarse ones ([`Nurbs::fit`]). Three, as for a
-/// stall of a refinement ([`FIT_STALLED_HALVINGS`]): the spans have shrunk eightfold by then.
+/// A spline too coarse for a steep stretch can stand still between its knots although the curve never does. The curve
+/// of a rim on a round whose ball pivots about it, with u moving thousands of times as fast as the parameter of the
+/// rim, can be irregular once at a coarse number of spans and meet the accuracy later. So can one with a span only a
+/// little longer than the accuracy beside long ones, which passes the points of the short span with the errors of the
+/// long ones and turns there by their ratio to its length. While such a spline misses the accuracy it is refined where
+/// it does, as a regular one: the errors of the long spans fall, and the short one, whose halves would turn as much,
+/// stays whole. Only a real standstill of the exact curve stays irregular beyond that. Three, as for a stall of a
+/// refinement ([`FIT_STALLED_HALVINGS`]): the spans have shrunk eightfold by then.
 pub const FIT_IRREGULAR_HALVINGS: usize = 3;
 
 /// The progress of a refinement by halving, per span: the error each span had when it was measured last, inherited by
@@ -1310,19 +1388,23 @@ fn laid_direction(ts: &[f64], closed: bool) -> Result<Option<Laid<Vec3>>, SolveE
 }
 
 /// The breaks a fit of a surface over the spans `breaks` starts from along one direction, `exact` its points at a
-/// parameter along it at the places across ([`breaks_apart`]).
+/// parameter along it at the places across, for a fit within `accuracy` ([`breaks_apart`]).
 ///
 /// # Preconditions
 /// `breaks` ascends and holds at least two parameters.
 ///
 /// # Cost
 /// Nothing without an inner break; otherwise `exact` once per break and up to twice per inner one.
-fn surface_breaks<const N: usize>(breaks: Vec<f64>, exact: impl Fn(f64) -> [Option<Vec3>; N]) -> Vec<f64> {
+fn surface_breaks<const N: usize>(
+    breaks: Vec<f64>,
+    accuracy: f64,
+    exact: impl Fn(f64) -> [Option<Vec3>; N],
+) -> Vec<f64> {
     if breaks.len() == 2 {
         return breaks;
     }
     let given: Vec<[Option<Vec3>; N]> = breaks.iter().map(|&t| exact(t)).collect();
-    let kept = breaks_apart(&breaks, &given, &exact, |_, a, b| a.dist(b));
+    let kept = breaks_apart(&breaks, &given, &exact, |_, a, b| a.dist(b), accuracy);
     kept.into_iter().map(|i| breaks[i]).collect()
 }
 
@@ -1344,7 +1426,8 @@ impl NurbsSurface {
     ///
     /// Every break becomes a knot, however near it lies to the next: a caller sets two close together where the surface
     /// turns sharply between them. Breaks from the spans of what is fitted over a range that may end anywhere beside a
-    /// boundary of them go to [`NurbsSurface::fit_over_spans`].
+    /// boundary of them go to [`NurbsSurface::fit_over_spans`], and a fit that needs another accuracy to
+    /// [`NurbsSurface::fit_within`].
     ///
     /// # Parameters
     /// - `u_breaks`: where the fit starts its knots in u, e.g. the spans of the surface; their range is the range of
@@ -1363,9 +1446,9 @@ impl NurbsSurface {
     /// # Errors
     /// [`SolveError::NotConverged`] if more than [`FIT_MAX_SPANS`] spans in a direction or [`FIT_MAX_PATCHES`] patches
     /// would be needed, if halving would bring two knots within the parameter resolution, or if more than
-    /// [`FIT_IRREGULAR_HALVINGS`] rounds in a row give a surface that is not regular, e.g. at a pole of `exact`, which
-    /// a net without a side of one point only comes close to; the error of `exact` where it fails;
-    /// [`SolveError::Singular`] if the least squares have no unique solution.
+    /// [`FIT_IRREGULAR_HALVINGS`] rounds in a row give a surface whose rows and columns meet the accuracy and which is
+    /// not regular, e.g. at a pole of `exact`, which a net without a side of one point only comes close to; the error
+    /// of `exact` where it fails; [`SolveError::Singular`] if the least squares have no unique solution.
     ///
     /// # Cost
     /// Per round `exact` at about 4 · [`FIT_SAMPLES_PER_SPAN`]² places per patch (each once over all rounds), the
@@ -1392,6 +1475,58 @@ impl NurbsSurface {
         closed: [bool; 2],
         exact: impl Fn(f64, f64) -> Result<Vec3, SolveError>,
     ) -> Result<(NurbsSurface, f64), SolveError> {
+        NurbsSurface::fit_within(u_breaks, v_breaks, closed, FIT_ACCURACY, exact)
+    }
+
+    /// The surface of [`NurbsSurface::fit`] that deviates from `exact` by at most `accuracy` at every place of
+    /// measurement, and by at most [`FIT_BETWEEN_PLACES`] times that between them.
+    ///
+    /// The error of a span falls with the fourth power of its width where the fourth derivatives of `exact` are bounded
+    /// on it, and only with the second power where the second derivatives jump inside, as those of the offset of a
+    /// bicubic surface do at each of its knots: there ten times the accuracy takes three times as many knots around
+    /// every jump, and the knots of the one direction multiply with those of the other. A caller that needs no more
+    /// than the linear resolution asks for no more.
+    ///
+    /// # Parameters
+    /// - `u_breaks`, `v_breaks`, `closed`, `exact`: as in [`NurbsSurface::fit`].
+    /// - `accuracy`: the largest deviation at the places of measurement, in mm.
+    ///
+    /// # Returns
+    /// As [`NurbsSurface::fit`].
+    ///
+    /// # Preconditions
+    /// Those of [`NurbsSurface::fit`]; `accuracy` is positive.
+    ///
+    /// # Errors
+    /// Those of [`NurbsSurface::fit`].
+    ///
+    /// # Cost
+    /// That of [`NurbsSurface::fit`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NurbsSurface;
+    /// use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec3, cos, sin};
+    ///
+    /// let tube = |u: f64, v: f64| Ok(Vec3::new(10.0 * cos(u), 10.0 * sin(u), v));
+    /// let within = |accuracy: f64| {
+    ///     NurbsSurface::fit_within(vec![0.0, 1.5], vec![0.0, 1.0], [false; 2], accuracy, tube).expect("smooth")
+    /// };
+    /// let ((fine, _), (coarse, error)) = (within(FIT_ACCURACY), within(LINEAR_RESOLUTION));
+    /// assert!(error <= LINEAR_RESOLUTION);
+    /// assert!(coarse.u_knots().count() < fine.u_knots().count());
+    /// ```
+    pub fn fit_within(
+        u_breaks: Vec<f64>,
+        v_breaks: Vec<f64>,
+        closed: [bool; 2],
+        accuracy: f64,
+        exact: impl Fn(f64, f64) -> Result<Vec3, SolveError>,
+    ) -> Result<(NurbsSurface, f64), SolveError> {
+        assert!(
+            compare_exact(accuracy, 0.0, "an accuracy as given, checked as the precondition") == Ordering::Greater,
+            "a fit needs a positive accuracy, got {accuracy}"
+        );
         Trace::span(Span::SurfaceFit, Module::Geometry, || {
             for breaks in [&u_breaks, &v_breaks] {
                 assert!(
@@ -1516,15 +1651,33 @@ impl NurbsSurface {
                         );
                     }
                 }
+                // The error of the patch is at most the sum of the errors along u and along v: at least one of them
+                // misses half the accuracy, unless both lie just below it.
+                let misses = |e: f64| {
+                    compare_exact(
+                        e,
+                        accuracy / 2.0,
+                        "the error along one direction against half the accuracy of the fit, which decides the \
+                         direction refined: at it the direction is refined",
+                    ) != Ordering::Less
+                };
                 let points = columns.into_iter().flatten().collect();
                 let surface = match NurbsSurface::new(u_knots, v_knots, points, Vec::new()) {
                     Ok(surface) => surface,
-                    // As for a curve: a net too coarse for a steep stretch, no verdict yet
-                    // ([`FIT_IRREGULAR_HALVINGS`]).
-                    Err(NurbsError::Singular(_)) if irregular < FIT_IRREGULAR_HALVINGS => {
-                        irregular += 1;
-                        us = Place::halved(&us, |_| true);
-                        vs = Place::halved(&vs, |_| true);
+                    // As for a curve: a net too coarse for a steep stretch, no verdict yet, refined where its rows and
+                    // columns miss ([`FIT_IRREGULAR_HALVINGS`]).
+                    Err(NurbsError::Singular(_)) => {
+                        if along_u.iter().chain(&along_v).any(|&e| misses(e)) {
+                            irregular = 0;
+                            us = Place::halved_where_missing(&us, &u_breaks, closed[0], |i| misses(along_u[i]));
+                            vs = Place::halved_where_missing(&vs, &v_breaks, closed[1], |j| misses(along_v[j]));
+                        } else if irregular < FIT_IRREGULAR_HALVINGS {
+                            irregular += 1;
+                            us = Place::halved(&us, |_| true);
+                            vs = Place::halved(&vs, |_| true);
+                        } else {
+                            return Err(SolveError::NotConverged);
+                        }
                         known = grid;
                         continue;
                     }
@@ -1535,7 +1688,7 @@ impl NurbsSurface {
                 let meets = |e: f64| {
                     compare_exact(
                         e,
-                        FIT_ACCURACY,
+                        accuracy,
                         "a deviation against the accuracy of the fit, which is the decision: a deviation at it meets \
                          it",
                     ) != Ordering::Greater
@@ -1576,16 +1729,6 @@ impl NurbsSurface {
                              nothing",
                         );
                         if !meets(patch) {
-                            // The error of the patch is at most the sum of the errors along u and along v: at least
-                            // one of them misses half the accuracy, unless both lie just below it.
-                            let misses = |e: f64| {
-                                compare_exact(
-                                    e,
-                                    FIT_ACCURACY / 2.0,
-                                    "the error along one direction against half the accuracy of the fit, which decides \
-                                     the direction refined: at it the direction is refined",
-                                ) != Ordering::Less
-                            };
                             let (u_misses, v_misses) = (misses(along_u[i]), misses(along_v[j]));
                             split_u[i] |= u_misses || !v_misses;
                             split_v[j] |= v_misses || !u_misses;
@@ -1596,20 +1739,13 @@ impl NurbsSurface {
                     return Ok((surface, error));
                 }
                 known = grid;
-                let (mut i, mut j) = (0, 0);
-                us = Place::halved(&us, |_| {
-                    i += 1;
-                    split_u[i - 1]
-                });
-                vs = Place::halved(&vs, |_| {
-                    j += 1;
-                    split_v[j - 1]
-                });
+                us = Place::halved_where_missing(&us, &u_breaks, closed[0], |i| split_u[i]);
+                vs = Place::halved_where_missing(&vs, &v_breaks, closed[1], |j| split_v[j]);
             }
         })
     }
 
-    /// The surface of [`NurbsSurface::fit`] over the spans of what is fitted, from a range that may end anywhere beside
+    /// The surface of [`NurbsSurface::fit_within`] over the spans of what is fitted, from a range that may end anywhere beside
     /// a boundary of them: a break that bounds a piece within the accuracy, at both sides of the rectangle and in the
     /// middle between them, is left out and the piece joins the span beside it ([`fit_breaks`]), as in a fit of a
     /// curve. On a piece of no length no refinement converges.
@@ -1617,13 +1753,13 @@ impl NurbsSurface {
     /// # Parameters
     /// - `u_spans`: the boundaries of the spans in u, the first and the last the ends of the range.
     /// - `v_spans`: the same in v.
-    /// - `closed`, `exact`: as in [`NurbsSurface::fit`].
+    /// - `closed`, `accuracy`, `exact`: as in [`NurbsSurface::fit_within`].
     ///
     /// # Returns
     /// As [`NurbsSurface::fit`].
     ///
     /// # Preconditions
-    /// Those of [`NurbsSurface::fit`], with the spans as the breaks.
+    /// Those of [`NurbsSurface::fit_within`], with the spans as the breaks.
     ///
     /// # Errors
     /// Those of [`NurbsSurface::fit`].
@@ -1639,7 +1775,8 @@ impl NurbsSurface {
     /// // The range begins a rounding before a boundary of the spans.
     /// let tube = |u: f64, v: f64| Ok(Vec3::new(pm_numerics::cos(u), pm_numerics::sin(u), v));
     /// let (fitted, deviation) =
-    ///     NurbsSurface::fit_over_spans(vec![0.0, 1e-12, 1.0], vec![0.0, 1.0], [false; 2], tube).expect("smooth");
+    ///     NurbsSurface::fit_over_spans(vec![0.0, 1e-12, 1.0], vec![0.0, 1.0], [false; 2], FIT_ACCURACY, tube)
+    ///         .expect("smooth");
     /// assert!(deviation <= FIT_ACCURACY);
     /// assert!(fitted.eval(0.5, 0.5).dist(tube(0.5, 0.5).expect("everywhere")) <= 2.0 * FIT_ACCURACY);
     /// ```
@@ -1647,6 +1784,7 @@ impl NurbsSurface {
         u_spans: Vec<f64>,
         v_spans: Vec<f64>,
         closed: [bool; 2],
+        accuracy: f64,
         exact: impl Fn(f64, f64) -> Result<Vec3, SolveError>,
     ) -> Result<(NurbsSurface, f64), SolveError> {
         let across = |spans: &[f64]| {
@@ -1654,9 +1792,9 @@ impl NurbsSurface {
             [lo, (lo + hi) / 2.0, hi]
         };
         let (over_u, over_v) = (across(&u_spans), across(&v_spans));
-        let u_breaks = surface_breaks(u_spans, |u| over_v.map(|v| exact(u, v).ok()));
-        let v_breaks = surface_breaks(v_spans, |v| over_u.map(|u| exact(u, v).ok()));
-        NurbsSurface::fit(u_breaks, v_breaks, closed, exact)
+        let u_breaks = surface_breaks(u_spans, accuracy, |u| over_v.map(|v| exact(u, v).ok()));
+        let v_breaks = surface_breaks(v_spans, accuracy, |v| over_u.map(|u| exact(u, v).ok()));
+        NurbsSurface::fit_within(u_breaks, v_breaks, closed, accuracy, exact)
     }
 }
 
@@ -2104,6 +2242,97 @@ mod tests {
     }
 
     #[test]
+    fn a_fit_with_a_break_a_little_before_its_end_meets_the_accuracy_with_a_regular_spline() {
+        // A circle of radius 50 over a radian and a little more, with a boundary of its spans at the radian: the piece
+        // beyond it is a few accuracies to a few thousand long, the first span 50 mm.
+        let circle = |t: f64| Vec3::new(50.0 * cos(t), 50.0 * sin(t), 0.0);
+        for beyond in [4e-8, 1e-7, 1e-6, 1e-4] {
+            for breaks in [
+                vec![0.0, 1.0, 1.0 + beyond],
+                vec![-beyond, 0.0, 1.0],
+                vec![0.0, 0.5, 0.5 + beyond, 1.0],
+            ] {
+                let (c, error) = Nurbs::fit(breaks.clone(), |t| Ok(circle(t)), distance).expect("a smooth curve");
+                assert!(error <= FIT_ACCURACY, "{breaks:?}");
+                for (a, b) in breaks.windows(2).map(|w| (w[0], w[1])) {
+                    for i in 0..=10 {
+                        let t = a + (b - a) * f64::from(i) / 10.0;
+                        assert!(c.eval(t).dist(circle(t)) < FIT_TRUE_ACCURACY, "{breaks:?} at {t}");
+                        // The tangent runs along that of the circle also within the short piece.
+                        let along = Vec3::new(-sin(t), cos(t), 0.0).dot(c.derivative(t)) / 50.0;
+                        assert!((along - 1.0).abs() < 0.5, "{breaks:?} at {t}: {along}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_fit_at_a_standstill_does_not_converge() {
+        // A cusp: the curve stands still at an irrational place and turns back there.
+        let cusp = |t: f64| {
+            let s = t - FRAC_1_SQRT_2;
+            Ok(Vec2::new(s * s, s * s * s))
+        };
+        let fit = Nurbs::fit(breaks(4, 1.0), cusp, |_, f: Vec2, e: Vec2| (f - e).length());
+        assert_eq!(fit.map(|(_, error)| error), Err(SolveError::NotConverged));
+    }
+
+    #[test]
+    fn a_fit_of_a_surface_with_a_break_a_little_before_its_border_meets_the_accuracy_with_a_regular_net() {
+        // A cylinder of radius 50 that bulges along its axis, over a radian and 20 mm and a little more of either: the
+        // pieces beyond the boundaries of the spans are from a few accuracies to a few hundred long.
+        let bulged = |u: f64, v: f64| {
+            let radius = 50.0 + 0.01 * v * v;
+            Vec3::new(radius * cos(u), radius * sin(u), v)
+        };
+        for beyond in [4e-8, 1e-6] {
+            let long = 50.0 * beyond;
+            for (us, vs) in [
+                (vec![0.0, 1.0, 1.0 + beyond], vec![0.0, 20.0]),
+                (vec![0.0, 1.0], vec![-long, 0.0, 20.0]),
+                (vec![-beyond, 0.0, 1.0], vec![0.0, 20.0, 20.0 + long]),
+            ] {
+                let (s, error) = NurbsSurface::fit(us.clone(), vs.clone(), [false; 2], |u, v| Ok(bulged(u, v)))
+                    .expect("a smooth surface");
+                assert!(error <= FIT_ACCURACY, "{us:?} × {vs:?}");
+                let (u, v) = (us[us.len() - 1], vs[0]);
+                assert!(s.eval(u, v).dist(bulged(u, v)) < FIT_TRUE_ACCURACY, "{us:?} × {vs:?}");
+                assert!(
+                    s.normal(u, v).dot(Vec3::new(cos(u), sin(u), 0.0)) > 0.9,
+                    "{us:?} × {vs:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_fit_of_a_whole_turn_and_a_little_more_refines_the_turn_and_not_the_little() {
+        // A pipe that bulges along its axis, over a turn and a piece of 2e-6 mm or 5e-5 mm beyond it: the turn is one
+        // coarse span, and the net turns back in the short one until the turn meets the accuracy. Halving every span
+        // would keep the ratio of their lengths, and the net would turn back round after round. A piece of 2e-9 mm is
+        // shorter than the accuracy, so that the fit could not tell its direction, and joins the turn.
+        for (radius, beyond) in [(200.0, 1e-8), (2.0, 1e-9), (50.0, 1e-6)] {
+            let bulged = |u: f64, v: f64| {
+                let r = radius + 0.01 * v * v;
+                Vec3::new(r * cos(u), r * sin(u), v)
+            };
+            for us in [vec![0.0, TAU, TAU + beyond], vec![-beyond, 0.0, TAU]] {
+                let exact = |u: f64, v: f64| Ok(bulged(u, v));
+                let (s, error) =
+                    NurbsSurface::fit_over_spans(us.clone(), vec![0.0, 20.0], [false; 2], FIT_ACCURACY, exact)
+                        .expect("a smooth surface");
+                assert!(error <= FIT_ACCURACY, "{us:?}");
+                for u in [us[0], 1.0, us[1], us[2]] {
+                    assert!(s.eval(u, 7.0).dist(bulged(u, 7.0)) < FIT_TRUE_ACCURACY, "{us:?} at {u}");
+                    let outward = Vec3::new(cos(u), sin(u), 0.0);
+                    assert!(s.normal(u, 7.0).dot(outward) > 0.9, "{us:?} at {u}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_spline_a_refinement_cannot_build_is_no_convergence() {
         assert_eq!(
             refinement_failed(NurbsError::KnotsTooClose(3)),
@@ -2292,6 +2521,40 @@ mod tests {
         assert_eq!(Place::halved(&[a, b], |_| false), vec![a, b]);
     }
 
+    #[test]
+    fn a_narrow_span_waits_for_the_wide_ones_beside_it_that_miss() {
+        let widths = |breaks: &[f64], closed: bool, misses: &[bool]| {
+            let spans: Vec<Place> = (0..breaks.len()).map(Place::start).collect();
+            let next = Place::halved_where_missing(&spans, breaks, closed, |span| misses[span]);
+            next.windows(2)
+                .map(|w| w[1].t(breaks) - w[0].t(breaks))
+                .collect::<Vec<_>>()
+        };
+        // Beside a span four times as wide it waits, on either side, unless that one meets the accuracy.
+        assert_eq!(widths(&[0.0, 4.0, 5.0], false, &[true, true]), [2.0, 2.0, 1.0]);
+        assert_eq!(widths(&[0.0, 1.0, 5.0], false, &[true, true]), [1.0, 2.0, 2.0]);
+        assert_eq!(widths(&[0.0, 4.0, 5.0], false, &[false, true]), [4.0, 0.5, 0.5]);
+        // Beside one twice as wide it does not wait.
+        assert_eq!(widths(&[0.0, 2.0, 3.0], false, &[true, true]), [1.0, 1.0, 0.5, 0.5]);
+        // One that waits does not hold up a narrower one beside it for good: the widest is always halved.
+        assert_eq!(
+            widths(&[0.0, 16.0, 20.0, 21.0], false, &[true; 3]),
+            [8.0, 8.0, 4.0, 1.0]
+        );
+        // The first and the last span lie side by side in a closed direction only.
+        assert_eq!(
+            widths(&[0.0, 1.0, 2.0, 6.0], true, &[true, false, true]),
+            [1.0, 1.0, 2.0, 2.0]
+        );
+        assert_eq!(
+            widths(&[0.0, 1.0, 2.0, 6.0], false, &[true, false, true]),
+            [0.5, 0.5, 1.0, 2.0, 2.0]
+        );
+        // No span misses, and a single one that does.
+        assert_eq!(widths(&[0.0, 1.0], true, &[false]), [1.0]);
+        assert_eq!(widths(&[0.0, 1.0], true, &[true]), [0.5, 0.5]);
+    }
+
     /// A span merged across breaks is halved at the break halfway between its first and last break inside, so that
     /// halving a span of whole intervals gives back their breaks one by one; a span inside one interval, or ending at
     /// the start of the next, is halved as before.
@@ -2478,6 +2741,43 @@ mod tests {
     }
 
     #[test]
+    fn a_surface_fit_meets_the_accuracy_asked_for_with_fewer_points_the_coarser_it_is() {
+        // A ridge whose second derivative along u jumps from 0 to 40 at the break at 1, on a wave along v.
+        let ridge = |u: f64, v: f64| {
+            let beyond = if u > 1.0 { u - 1.0 } else { 0.0 };
+            Vec3::new(u, v, 20.0 * beyond * beyond + 0.2 * sin(3.0 * v))
+        };
+        let mut points = Vec::new();
+        for accuracy in [FIT_ACCURACY, LINEAR_RESOLUTION, 1e-3] {
+            let (fitted, error) =
+                NurbsSurface::fit_within(vec![0.0, 1.0, 2.0], vec![0.0, 1.0], [false; 2], accuracy, |u, v| {
+                    Ok(ridge(u, v))
+                })
+                .expect("a regular surface");
+            assert!(error <= accuracy, "{error} for {accuracy}");
+            for i in 0..=400 {
+                // Around the jump, where the fit deviates most, and over the whole range.
+                for u in [0.995 + 2.5e-5 * f64::from(i), 0.005 * f64::from(i)] {
+                    let deviation = fitted.eval(u, 0.37).dist(ridge(u, 0.37));
+                    assert!(
+                        deviation <= FIT_BETWEEN_PLACES * accuracy,
+                        "{deviation} at {u} for {accuracy}"
+                    );
+                }
+            }
+            points.push(fitted.u_knots().count() * fitted.v_knots().count());
+        }
+        assert!(points.windows(2).all(|w| w[0] > w[1]), "{points:?}");
+    }
+
+    #[test]
+    #[should_panic(expected = "a fit needs a positive accuracy")]
+    fn a_surface_fit_without_an_accuracy_is_a_bug() {
+        let plane = |u: f64, v: f64| Ok(Vec3::new(u, v, 0.0));
+        let _ = NurbsSurface::fit_within(vec![0.0, 1.0], vec![0.0, 1.0], [false; 2], 0.0, plane);
+    }
+
+    #[test]
     fn a_surface_fit_over_spans_leaves_out_a_boundary_within_the_accuracy_of_another() {
         // Half a ring between two ellipses whose range starts a piece before a boundary of its spans. The piece joins
         // the span beside it where it is shorter than the accuracy and stays a span of its own where it is longer; the
@@ -2487,11 +2787,13 @@ mod tests {
         for (piece, stays) in [(1e-12, false), (1e-9, false), (0.1 * FIT_ACCURACY, false), (1e-3, true)] {
             let breaks = vec![0.0, piece, half / 2.0, half];
             let (along_u, error) =
-                NurbsSurface::fit_over_spans(breaks.clone(), vec![0.0, 0.5], [false; 2], ring).expect("a regular ring");
+                NurbsSurface::fit_over_spans(breaks.clone(), vec![0.0, 0.5], [false; 2], FIT_ACCURACY, ring)
+                    .expect("a regular ring");
             assert!(error <= FIT_ACCURACY, "{error} for {piece}");
             assert_eq!(along_u.u_knots().knots().contains(&piece), stays, "{piece}");
-            let (along_v, error) = NurbsSurface::fit_over_spans(vec![0.0, 0.5], breaks, [false; 2], |s, t| ring(t, s))
-                .expect("a regular ring");
+            let (along_v, error) =
+                NurbsSurface::fit_over_spans(vec![0.0, 0.5], breaks, [false; 2], FIT_ACCURACY, |s, t| ring(t, s))
+                    .expect("a regular ring");
             assert!(error <= FIT_ACCURACY, "{error} for {piece}");
             assert_eq!(along_v.v_knots().knots().contains(&piece), stays, "{piece}");
             assert!(along_u.eval(1.0, 0.2).dist(ring(1.0, 0.2).expect("everywhere")) <= 2.0 * FIT_ACCURACY);
