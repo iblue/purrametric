@@ -195,6 +195,17 @@ fn uv_of(world: &World, face: FaceId, p: Vec3) -> Vec2 {
     Vec2::new(l.x, l.y)
 }
 
+/// Where `uv` lies relative to `face`, asked of every lane and of those an index finds, which tell the same.
+fn classified(face: FaceRef<'_>, uv: Vec2) -> Containment {
+    let found = face.classify(uv);
+    assert_eq!(
+        face.classify_with(uv, &LaneIndex::new(face)),
+        found,
+        "with an index at {uv:?}"
+    );
+    found
+}
+
 #[test]
 fn a_point_lies_inside_outside_or_on_the_boundary_of_a_square() {
     let mut world = World::new();
@@ -383,23 +394,23 @@ fn a_hole_is_outside_and_the_disk_cut_out_is_inside_itself() {
     let (top, disk) = holed(&mut world, body);
     let at = |p: Vec3| uv_of(&world, top, p);
     assert_eq!(
-        world.face(top).classify(at(Vec3::new(0.5, 0.5, 1.0))),
+        classified(world.face(top), at(Vec3::new(0.5, 0.5, 1.0))),
         Containment::Outside
     );
     assert_eq!(
-        world.face(top).classify(at(Vec3::new(0.1, 0.5, 1.0))),
+        classified(world.face(top), at(Vec3::new(0.1, 0.5, 1.0))),
         Containment::Inside
     );
     assert_eq!(
-        world.face(disk).classify(at(Vec3::new(0.5, 0.55, 1.0))),
+        classified(world.face(disk), at(Vec3::new(0.5, 0.55, 1.0))),
         Containment::Inside
     );
     assert_eq!(
-        world.face(disk).classify(at(Vec3::new(0.9, 0.5, 1.0))),
+        classified(world.face(disk), at(Vec3::new(0.9, 0.5, 1.0))),
         Containment::Outside
     );
     let inner = world.face(top).inner_point();
-    assert_eq!(world.face(top).classify(inner), Containment::Inside);
+    assert_eq!(classified(world.face(top), inner), Containment::Inside);
     let middle = world.face(disk).inner_point();
     assert!((world.face(disk).point(middle) - Vec3::new(0.5, 0.5, 1.0)).length() < 0.2);
 }
@@ -511,9 +522,9 @@ fn a_path_leaving_a_sharp_tip_almost_along_it_is_retried() {
     // Far below the sliver, the path from the tip leaves it at 3 · 10⁻⁴ rad from its tangent, towards the inside: by
     // that angle alone it would enter, while the tip bends away within a few 10⁻⁸.
     let below = Vec3::new(0.1 + 1e-4, 0.2, 1.0);
-    assert_eq!(face.classify(uv_of(&world, sliver, below)), Containment::Outside);
+    assert_eq!(classified(face, uv_of(&world, sliver, below)), Containment::Outside);
     assert_eq!(
-        face.classify(uv_of(&world, sliver, Vec3::new(0.3, 0.5, 1.0))),
+        classified(face, uv_of(&world, sliver, Vec3::new(0.3, 0.5, 1.0))),
         Containment::Inside
     );
 }
@@ -551,20 +562,82 @@ fn classifying_with_the_index_of_the_lanes_gives_the_same_answers() {
     }
 }
 
-/// An L in the ground plane, [0, 4] × [0, 2] with [0, 2] × [2, 4], whose corner at (4, 0) is cut off by `cut` along
-/// both sides. Its sides all run `over` past their corners, or end as far short of them where that is negative; the
-/// vertices lie at the corners with the tolerance `tol`.
-fn loose_l(world: &mut World, facing: Facing, over: f64, tol: f64, cut: f64) -> FaceId {
-    let mut corners = [
-        (0.0, 0.0),
-        (4.0 - cut, 0.0),
-        (4.0, cut),
-        (4.0, 2.0),
-        (2.0, 2.0),
-        (2.0, 4.0),
-        (0.0, 4.0),
-    ]
-    .map(|(x, y)| Vec3::new(x, y, 0.0));
+/// A curve from `a` to `b` over [0, |b − a|] in `spans` pieces that rises and falls by `height` along y in each.
+fn ripple(a: Vec3, b: Vec3, spans: usize, height: f64) -> Curve {
+    let length = a.dist(b);
+    let breaks: Vec<f64> = (0..=spans).map(|k| length * k as f64 / spans as f64).collect();
+    let pieces: Vec<[Vec3; 6]> = (0..spans)
+        .map(|k| {
+            std::array::from_fn(|i| {
+                let along = k as f64 + i as f64 / 5.0;
+                a + (b - a) * (along / spans as f64) + Vec3::Y * (height * sin(TAU * along))
+            })
+        })
+        .collect();
+    let curve = NurbsCurve::from_c2_quintics(&breaks, &pieces, None).expect("regular");
+    Curve::Nurbs(Arc::new(curve))
+}
+
+#[test]
+fn a_point_just_beside_a_long_lane_is_classified_by_a_short_path_across_it() {
+    // A side of forty pieces that ripples by a fifth of the resolution, and points 10⁻⁴ to both sides of it: a path
+    // from its middle to one a quarter of its length away stays within the tolerance of the lane over a tenth of that
+    // way. With an index the path starts beside the point, and nothing is searched for how near it runs to the lane: at
+    // most the point is projected onto the edges beside it, to tell that it lies off them.
+    use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
+    let mut world = World::new();
+    let (sheet, _) = sheet_with_a_side(&mut world, |a, b| ripple(a, b, 40, 0.2 * LINEAR_RESOLUTION));
+    let face = world.face(sheet);
+    let index = LaneIndex::new(face);
+    let counted = |uv: Vec2, index: Option<&LaneIndex>| {
+        let (answer, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || match index {
+            Some(index) => face.classify_with(uv, index),
+            None => face.classify(uv),
+        });
+        (answer, record.expect("recorded").counters.get(Counter::Projections))
+    };
+    for x in [0.05, 1.0, 2.0, 3.03, 3.95] {
+        // The nearer pair lies past the tolerance of the edge, but its paths are too short for the coarse one.
+        for off in [1e-4, 1.5 * LINEAR_RESOLUTION] {
+            for (y, expected) in [(off, Containment::Inside), (-off, Containment::Outside)] {
+                let (nearby, few) = counted(Vec2::new(x, y), Some(&index));
+                let (general, many) = counted(Vec2::new(x, y), None);
+                assert_eq!((nearby, general), (expected, expected), "at ({x}, {y})");
+                assert!(few <= 3, "at ({x}, {y}): {few}");
+                assert!(
+                    x == 2.0 || many > 50,
+                    "at ({x}, {y}): {many} from the middle of the lane"
+                );
+            }
+        }
+    }
+    // Beyond its corner at the origin every lane is nearest with an end, from which no path starts: the paths from the
+    // middles of the lanes tell these points.
+    for (x, y) in [
+        (-1e-3, -1e-3),
+        (-1e-3, 1e-4),
+        (1e-4, -1e-3),
+        (-4e-5, -4e-5),
+        (-1e-5, -1e-5),
+    ] {
+        let uv = Vec2::new(x, y);
+        assert_eq!(face.classify_with(uv, &index), Containment::Outside, "at {uv:?}");
+        assert_eq!(face.classify(uv), Containment::Outside, "at {uv:?} without an index");
+    }
+}
+
+/// A sheet in the ground plane whose one loop runs along straight sides through `corners`. The side from each to the
+/// next is moved by what `moved` gives for its index and runs `over` past both corners, or ends as far short of them
+/// where that is negative; the vertices lie at the corners with the tolerance `tol`. On an inward face the loop runs
+/// the other way.
+fn sheet_of_sides(
+    world: &mut World,
+    facing: Facing,
+    corners: &[(f64, f64)],
+    moved: impl Fn(usize) -> Vec3,
+    (over, tol): (f64, f64),
+) -> FaceId {
+    let mut corners: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
     // Seen from the other side of the plane the same loop runs the other way.
     if facing == Facing::Inward {
         corners.reverse();
@@ -572,12 +645,12 @@ fn loose_l(world: &mut World, facing: Facing, over: f64, tol: f64, cut: f64) -> 
     let body = world.add_body(BodyKind::Sheet, name(8));
     let shell = world.add_shell(body);
     let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
-    let vertices = corners.map(|p| world.add_vertex(p, Some(tol), None));
+    let vertices: Vec<_> = corners.iter().map(|&p| world.add_vertex(p, Some(tol), None)).collect();
     let lanes = (0..corners.len())
         .map(|i| {
             let next = (i + 1) % corners.len();
             let along = (corners[next] - corners[i]).normalized().expect("not zero");
-            let line = Curve::Line(Line::new(corners[i], along));
+            let line = Curve::Line(Line::new(corners[i] + moved(i), along));
             let (t0, t1) = (-over, corners[i].dist(corners[next]) + over);
             let ends = [vertices[i], vertices[next]].map(Some);
             LaneSpec {
@@ -675,9 +748,73 @@ fn a_ring_whose_ends_lie_farther_apart_than_the_finest_tolerance_does_not_wind()
 }
 
 #[test]
+fn a_point_beside_two_lanes_that_lie_on_each_other_is_told_by_another_lane() {
+    // A slit from the lower side and one that sticks out of the right side as a spike: their two sides lie on each
+    // other within the tolerance, the second beside the first or past it. A path that started on either would take the
+    // noise between them for the slit.
+    let slit = [
+        (0.0, 0.0),
+        (2.0, 0.0),
+        (2.0, 2.0),
+        (2.0, 0.0),
+        (4.0, 0.0),
+        (4.0, 4.0),
+        (0.0, 4.0),
+    ];
+    let spike = [
+        (0.0, 0.0),
+        (4.0, 0.0),
+        (4.0, 2.0),
+        (6.0, 2.0),
+        (4.0, 2.0),
+        (4.0, 4.0),
+        (0.0, 4.0),
+    ];
+    for (corners, second, way, expected) in [
+        (slit, 2, Vec3::X, Containment::Inside),
+        (spike, 3, Vec3::Y, Containment::Outside),
+    ] {
+        for beside in [-2e-8, 0.0, 2e-8] {
+            let mut world = World::new();
+            let moved = |side: usize| if side == second { way * beside } else { Vec3::ZERO };
+            let sheet = sheet_of_sides(&mut world, Facing::Outward, &corners, moved, (0.0, LINEAR_RESOLUTION));
+            let face = world.face(sheet);
+            let index = LaneIndex::new(face);
+            // Along the two sides and to both sides of them.
+            let from = Vec2::new(corners[second].0, corners[second].1);
+            let to = Vec2::new(corners[second + 1].0, corners[second + 1].1);
+            for (share, off) in [0.1, 0.5, 0.9].into_iter().flat_map(|k| [-3e-5, 3e-5].map(|d| (k, d))) {
+                let uv = from + (to - from) * share + Vec2::new(way.x, way.y) * off;
+                let context = format!("{beside} beside the first, at {uv:?}");
+                assert_eq!(face.classify_with(uv, &index), expected, "{context}");
+                assert_eq!(face.classify(uv), expected, "{context} without an index");
+            }
+        }
+    }
+}
+
+/// An L in the ground plane, [0, 4] × [0, 2] with [0, 2] × [2, 4], whose corner at (4, 0) is cut off by `cut` along
+/// both sides. Its sides all run `over` past their corners, or end as far short of them where that is negative; the
+/// vertices lie at the corners with the tolerance `tol`.
+fn loose_l(world: &mut World, facing: Facing, over: f64, tol: f64, cut: f64) -> FaceId {
+    let corners = [
+        (0.0, 0.0),
+        (4.0 - cut, 0.0),
+        (4.0, cut),
+        (4.0, 2.0),
+        (2.0, 2.0),
+        (2.0, 4.0),
+        (0.0, 4.0),
+    ];
+    sheet_of_sides(world, facing, &corners, |_| Vec3::ZERO, (over, tol))
+}
+
+#[test]
 fn a_point_near_a_vertex_is_told_though_the_lanes_run_past_each_other_there_or_end_apart() {
-    // Where the lanes end apart a path passes between them, and where they run past each other it crosses one of them
-    // beyond the other: the segment that closes the loop there counts for the side that is missing.
+    // Beyond the corner that looks outwards the left of what runs past lies outside, and at the one that looks inwards
+    // the two sides cover the face twice: a path that started there would tell a side wrong or count to neither. Where
+    // the lanes end apart, a path passes between them. The side that cuts the corner off is too short to have a place
+    // clear of both its vertices.
     let (tol, cut) = (1e-3, 1.4e-3);
     for (over, facing) in [6e-4, -6e-4]
         .into_iter()
@@ -994,10 +1131,10 @@ fn a_point_a_period_away_from_a_thin_face_is_classified_as_its_copy_beside_the_f
         (Vec2::new(0.501, 0.0), Containment::Outside),
         (Vec2::new(0.25, 0.002), Containment::Inside),
     ] {
-        assert_eq!(face.classify(uv), side, "at {uv:?}");
+        assert_eq!(classified(face, uv), side, "at {uv:?}");
         for k in [-1.0, 1.0, 2.0] {
             let copy = uv + Vec2::new(k * TAU, 0.0);
-            assert_eq!(face.classify(copy), side, "at {copy:?}");
+            assert_eq!(classified(face, copy), side, "at {copy:?}");
         }
     }
 }
@@ -1620,6 +1757,12 @@ fn data_line(a: Vec3, b: Vec3) -> Curve {
 /// The square sheet [0, 4]² in the ground plane whose side from the origin along x is the data of an intersection
 /// ([`data_line`]), the other sides lines; with that side, an edge of the rim of the sheet with one lane.
 fn sheet_with_a_side_of_data(world: &mut World) -> (FaceId, EdgeId) {
+    sheet_with_a_side(world, data_line)
+}
+
+/// The square sheet [0, 4]² in the ground plane whose side from the origin along x is the curve `side` gives between
+/// its two corners, over [0, 4], the other sides lines; with that side, an edge of the rim of the sheet with one lane.
+fn sheet_with_a_side(world: &mut World, side: impl Fn(Vec3, Vec3) -> Curve) -> (FaceId, EdgeId) {
     let body = world.add_body(BodyKind::Sheet, name(8));
     let shell = world.add_shell(body);
     let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
@@ -1629,7 +1772,7 @@ fn sheet_with_a_side_of_data(world: &mut World) -> (FaceId, EdgeId) {
         .map(|i| {
             let (a, b) = (corners[i], corners[(i + 1) % 4]);
             let curve = if i == 0 {
-                data_line(a, b)
+                side(a, b)
             } else {
                 Curve::Line(Line::new(a, (b - a).normalized().expect("not zero")))
             };
@@ -3063,14 +3206,14 @@ fn a_point_near_a_lane_in_the_parameter_plane_but_off_its_edge_in_space_is_class
     let id = mantle_strip(&mut world, 2.0, FRAC_PI_2, (0.0, 10.0), false);
     let face = world.face(id);
     let off = 1.3e-5 / 2.0;
-    assert_eq!(face.classify(Vec2::new(FRAC_PI_2 - off, 7.9)), Containment::Inside);
-    assert_eq!(face.classify(Vec2::new(FRAC_PI_2 + off, 7.9)), Containment::Outside);
+    assert_eq!(classified(face, Vec2::new(FRAC_PI_2 - off, 7.9)), Containment::Inside);
+    assert_eq!(classified(face, Vec2::new(FRAC_PI_2 + off, 7.9)), Containment::Outside);
     // The general case: farther from the lane, the same answers.
-    assert_eq!(face.classify(Vec2::new(FRAC_PI_2 - 0.1, 7.9)), Containment::Inside);
-    assert_eq!(face.classify(Vec2::new(FRAC_PI_2 + 0.1, 7.9)), Containment::Outside);
+    assert_eq!(classified(face, Vec2::new(FRAC_PI_2 - 0.1, 7.9)), Containment::Inside);
+    assert_eq!(classified(face, Vec2::new(FRAC_PI_2 + 0.1, 7.9)), Containment::Outside);
     // Within the tolerance in space it lies on the boundary.
     assert!(matches!(
-        face.classify(Vec2::new(FRAC_PI_2 - 0.4 * LINEAR_RESOLUTION, 7.9)),
+        classified(face, Vec2::new(FRAC_PI_2 - 0.4 * LINEAR_RESOLUTION, 7.9)),
         Containment::Boundary(..)
     ));
 }
@@ -3086,12 +3229,12 @@ fn a_point_beyond_a_face_narrower_in_the_parameter_plane_than_its_tolerance_is_o
     let wide = mantle_strip(&mut world, 82.0, 0.1, (0.0, 0.26), true);
     for far in [Vec2::new(-0.5, 0.13), Vec2::new(-0.5, 0.1), Vec2::new(0.5, 0.13)] {
         assert_eq!(
-            world.face(narrow).classify(far),
+            classified(world.face(narrow), far),
             Containment::Outside,
             "beyond the strip at {far:?}"
         );
         assert_eq!(
-            world.face(wide).classify(far),
+            classified(world.face(wide), far),
             Containment::Outside,
             "beyond the wide strip at {far:?}"
         );

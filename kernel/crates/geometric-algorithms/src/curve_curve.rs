@@ -75,7 +75,7 @@ use self::gaps::{Gap, Gaps, Passings, Seen, ascending};
 use crate::create;
 use crate::curve_distance::{
     PreparedCurve, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between,
-    max_distance_to_piece, project, separation,
+    max_distance_to_piece, project, project_from, separation,
 };
 use crate::line_crossing::{clean_crossings, lies_along, passes_within};
 use crate::{
@@ -610,6 +610,46 @@ impl PreparedPCurve {
     /// The range (t0, t1) over which it is prepared.
     pub fn range(&self) -> (f64, f64) {
         self.range
+    }
+
+    /// The place of the curve beside the point `p` of the parameter plane: where the distance from it is least along
+    /// the curve, sought from the middle of the span whose box lies nearest to it, or the end of the range up to which
+    /// it falls. Where the curve comes near the point in several parts, that of any of them, not always of the nearest.
+    ///
+    /// # Parameters
+    /// - `p`: the point.
+    ///
+    /// # Returns
+    /// The parameter of the place, in the range.
+    ///
+    /// # Cost
+    /// On the first ask what the prepared curve keeps; then the distances of the boxes of its spans and those of
+    /// [`crate::GeometricAlgorithmsCurve::foot_near`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::PreparedPCurve;
+    /// use pm_geometry::{Line2, PCurve};
+    /// use pm_numerics::Vec2;
+    ///
+    /// let u_axis = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+    /// let prepared = PreparedPCurve::new(u_axis, 0.0, 2.0);
+    /// assert!((prepared.place_beside(Vec2::new(0.5, 3.0)) - 0.5).abs() < 1e-12);
+    /// // Beyond an end the end is nearest.
+    /// assert_eq!(prepared.place_beside(Vec2::new(5.0, 1.0)), 2.0);
+    /// ```
+    pub fn place_beside(&self, p: Vec2) -> f64 {
+        let (t0, t1) = self.range;
+        let (bounds, boxes) = self.spans();
+        let nearest = boxes.iter().map(|b| b.distance_to(p)).enumerate().min_by(|a, b| {
+            compare_exact(
+                a.1,
+                b.1,
+                "distances of boxes of which the nearest is a start of a search; of two alike the first",
+            )
+        });
+        let start = nearest.map_or(t0, |(span, _)| (bounds[span] + bounds[span + 1]) / 2.0);
+        project_from(self.image(), Vec3::new(p.x, p.y, 0.0), t0, t1, start).0
     }
 
     /// The spans of the curve over the range with their boxes ([`PCurveEval::span_boxes`]).
@@ -4937,6 +4977,40 @@ mod tests {
             near_hull(&whole(&path, 6.0), reach_of(&wave, (0.0, 37.0), TOL)),
             Some((0.0, 6.0))
         );
+    }
+
+    #[test]
+    fn the_place_of_a_prepared_curve_beside_a_point_is_where_the_curve_comes_nearest_to_it() {
+        // Beside the wave the nearest place, as the smallest of many distances along it shows.
+        let wave = PreparedPCurve::new(wave2(), 0.0, 37.0);
+        for p in [
+            Vec2::new(10.3, 0.4),
+            Vec2::new(4.2, 1.7),
+            Vec2::new(30.9, -1.2),
+            Vec2::new(17.45, 0.1),
+        ] {
+            let place = wave.place_beside(p);
+            let distance = |t: f64| (wave.curve().eval(t) - p).length();
+            let least = (0..=37_000)
+                .map(|k| distance(k as f64 / 1000.0))
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                distance(place) < least + 1e-9,
+                "{p:?}: {} against {least}",
+                distance(place)
+            );
+        }
+        // Straight on past an end of its range the end, though the curve goes on beyond it.
+        for (end, on) in [(0.0, -0.1), (37.0, 0.1)] {
+            let past = wave.curve().eval(end) + wave.curve().derivatives(end, 1).at(1) * on;
+            assert_eq!(wave.place_beside(past), end);
+        }
+        // Of closed forms the same.
+        let frame = pm_geometry::Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y);
+        let circle = PCurve::Circle2(pm_geometry::Circle2::new(frame, 2.0));
+        let arc = PreparedPCurve::new(circle, 0.0, 3.0);
+        assert!((arc.place_beside(Vec2::new(0.0, 5.0)) - FRAC_PI_2).abs() < 1e-12);
+        assert_eq!(arc.place_beside(Vec2::new(3.0, -0.1)), 0.0);
     }
 
     #[test]
