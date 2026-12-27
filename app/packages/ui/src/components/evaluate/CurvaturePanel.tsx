@@ -74,7 +74,7 @@ function useCurvatureUnderPointer(viewer: Viewer | null): Revived<CurvatureAtVie
   useEffect(() => () => void app.actions.evaluate('curvatureAt', null), [app]);
   // The last answer stays until the next is there, so that the cross and the values do not blink while the pointer
   // moves over the faces; it goes when the pointer leaves them.
-  const value = query === null ? null : (answer?.shown?.curvature ?? null);
+  const value = query === null ? null : (answer?.shown?.value.curvature ?? null);
   useEffect(() => {
     if (viewer === null || value === null) {
       return;
@@ -154,7 +154,7 @@ export function CurvaturePanel() {
   const on = useUi((state) => state.faceAnalysis === 'curvature');
   const settings = useUi((state) => state.evaluateSettings.curvature);
   const map = useAppState((state) => state.evaluations.curvatureMap);
-  const auto = map?.shown?.map.ranges ?? null;
+  const auto = map?.shown?.value.map.ranges ?? null;
   const range = curvatureRange(settings, auto);
   const under = useCurvatureUnderPointer(on ? viewer : null);
   const unit = QUANTITY_UNITS[settings.quantity];

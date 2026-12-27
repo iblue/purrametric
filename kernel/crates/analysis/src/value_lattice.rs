@@ -39,6 +39,11 @@ const LARGEST_LEVEL: u8 = LATTICE_LEVELS[LATTICE_LEVELS.len() - 1];
 /// The most values the lattices of one answer hold together where triangles above level 1 are among them: 2²¹, the texels
 /// of a texture of 1024 × 2048, which every display can hold. They are 16 MiB for a pair of single-precision numbers and
 /// 24 MiB for three.
+///
+/// Where the limit stops triangles from rising, the tolerance does not hold on them. The values at their nodes are still
+/// those of the surface; only what is laid between these misses by more. They are the triangles with the smallest error
+/// over their area, so what is missed is spread over many small places instead of standing out on one. Nothing in the
+/// lattices tells such a triangle from one that meets the tolerance.
 pub const LATTICE_MAX_VALUES: usize = 1 << 21;
 
 /// The triangles evaluated and judged as one item of a parallel phase: enough that the work of an item outweighs its

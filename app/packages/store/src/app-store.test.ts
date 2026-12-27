@@ -628,11 +628,14 @@ describe('createApp', () => {
     await measured;
     expect(transport.requestsOf('massProperties')).toEqual([query]);
     const value = { type: 'massProperties', properties: { bodies: [9], density: 0.001, area: 600, solids: null } };
-    const answered = { query, pending: false, value, shown: value, error: null };
+    // The answer is kept with the meshes it is of.
+    const { views, viewsShape } = app.store.getState();
+    const shown = { value, views, viewsShape };
+    const answered = { query, pending: false, value, shown, error: null };
     expect(app.store.getState().evaluations.massProperties).toEqual(answered);
     // The next question shows the answer to the one before until its own is there.
     const again = app.actions.evaluate('massProperties', { ...query });
-    expect(app.store.getState().evaluations.massProperties).toEqual({ ...asked, shown: value });
+    expect(app.store.getState().evaluations.massProperties).toEqual({ ...asked, shown });
     await again;
     expect(app.store.getState().evaluations.massProperties).toEqual(answered);
     // None ends the evaluation without a request.

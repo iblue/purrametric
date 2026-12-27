@@ -239,6 +239,11 @@ export interface AppState {
    */
   readonly assembly: AssemblyDocument | null;
   readonly views: ModelViews;
+  /**
+   * Counts the changes of the views but for those of the quality of their meshes alone: views with the same number show
+   * the same objects in the same shape.
+   */
+  readonly viewsShape: number;
   /** Bodies hidden for display in this document session. The input to modeling commands stays complete. */
   readonly hiddenBodies: ReadonlySet<NameId>;
   readonly names: NameTable;
@@ -334,6 +339,17 @@ export type EvaluationQuery<K extends EvaluationKind> = Extract<Revived<RequestB
 export type EvaluationAnswer<K extends EvaluationKind> = Extract<Revived<ReplyBody>, { readonly type: K }>;
 
 /**
+ * An answer of the kernel about the meshes it held, with these meshes: the views are those of the replies before it, which
+ * the kernel answers one after the other.
+ */
+export interface ShownAnswer<K extends EvaluationKind> {
+  readonly value: EvaluationAnswer<K>;
+  readonly views: ModelViews;
+  /** See `AppState.viewsShape`. */
+  readonly viewsShape: number;
+}
+
+/**
  * An evaluation: what was asked, and how it ended.
  *
  * Invariant: `value` and `error` are both none while `pending`, and not both set afterwards; both none after a
@@ -349,7 +365,7 @@ export interface Evaluation<K extends EvaluationKind> {
    * What to show that must not go blank while an answer is awaited: the answer; while `pending`, and after a request that
    * got none, the one shown for the question before; none after a refusal.
    */
-  readonly shown: EvaluationAnswer<K> | null;
+  readonly shown: ShownAnswer<K> | null;
   /** Why the kernel refused, e.g. a body whose integrals do not converge or an object without a direction. */
   readonly error: Revived<RequestError> | null;
 }
@@ -942,6 +958,7 @@ const INITIAL_STATE: AppState = {
   locating: null,
   part: null,
   views: EMPTY_VIEWS,
+  viewsShape: 0,
   hiddenBodies: new Set(),
   names: EMPTY_NAMES,
   selection: [],
@@ -1090,15 +1107,17 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState((state) => ({ notices: [...state.notices, notice] }));
   };
 
-  const applyViews = (views: readonly Revived<ModelView>[]) => {
+  /** Applies the changes of the views; with `finer` they are the same objects in other meshes. */
+  const applyViews = (views: readonly Revived<ModelView>[], finer: boolean) => {
     if (views.length === 0) {
       return;
     }
-    const next = { ...store.getState().views };
+    const { views: before, viewsShape } = store.getState();
+    const next = { ...before };
     for (const view of views) {
       next[view.kind] = composeView(next[view.kind], view);
     }
-    store.setState({ views: next });
+    store.setState({ views: next, viewsShape: finer ? viewsShape : viewsShape + 1 });
   };
 
   /** Counts the evaluations by kind, so that the answer to an earlier one does not replace a later one. */
@@ -1113,6 +1132,7 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState({
       names: EMPTY_NAMES,
       views: EMPTY_VIEWS,
+      viewsShape: store.getState().viewsShape + 1,
       hiddenBodies: new Set(),
       selection: [],
       hover: null,
@@ -1160,7 +1180,12 @@ export function createApp(dependencies: AppDependencies): App {
     const edited = (held?.view.editing ?? null) !== null;
     store.setState({ assembly });
     if (body.type === 'assembly' && store.getState().part !== null) {
-      store.setState({ part: null, views: EMPTY_VIEWS, hiddenBodies: new Set() });
+      store.setState((state) => ({
+        part: null,
+        views: EMPTY_VIEWS,
+        viewsShape: state.viewsShape + 1,
+        hiddenBodies: new Set(),
+      }));
     } else if (body.type === 'part') {
       store.setState({ part: body.part });
     }
@@ -1249,8 +1274,8 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
-  const applyViewsOf = (body: Revived<ReplyBody>) => {
-    applyViews(viewChanges(body));
+  const applyViewsOf = (body: Revived<ReplyBody>, finer = false) => {
+    applyViews(viewChanges(body), finer);
   };
 
   /** The quality of the views of a new or opened part: that of the view, or the kernel's default without one. */
@@ -1342,8 +1367,15 @@ export function createApp(dependencies: AppDependencies): App {
     if (asked === evaluationCounts.get(kind)) {
       const value = outcome.kind === 'ok' && isAnswerOf(kind, outcome.body) ? outcome.body : null;
       const error = outcome.kind === 'failed' ? outcome.error : null;
-      const unanswered = value === null && error === null;
-      keepEvaluation(kind, { query, pending: false, value, shown: unanswered ? before : value, error });
+      const { views, viewsShape } = store.getState();
+      const answered = value === null ? null : { value, views, viewsShape };
+      keepEvaluation(kind, {
+        query,
+        pending: false,
+        value,
+        shown: error === null ? (answered ?? before) : null,
+        error,
+      });
     }
   };
 
@@ -1398,16 +1430,18 @@ export function createApp(dependencies: AppDependencies): App {
   /**
    * Sends a request and applies the views of its reply, whatever the caller does with it: the kernel's next view is
    * a change against this one. Reports an unanswered request to the user, a refused one unless `reportRefusal` is
-   * false, and where the translation of a file of the earlier application ended.
+   * false, and where the translation of a file of the earlier application ended. With `finer` the request asks for what
+   * is shown in other meshes.
    */
   const send = async (
     body: Revived<RequestBody>,
     options: RequestOptions = {},
     reportRefusal = true,
+    finer = false,
   ): Promise<RequestOutcome> => {
     const outcome = await client.request(body, options);
     if (outcome.kind === 'ok') {
-      applyViewsOf(outcome.body);
+      applyViewsOf(outcome.body, finer);
       applyAssembly(body, outcome.body);
       followInspection(body.type, outcome.body);
       reportTranslation(outcome.body);
@@ -1806,10 +1840,12 @@ export function createApp(dependencies: AppDependencies): App {
 
   /**
    * Requests the preview of the current draft, or ends the preview. With `decided`, a refusal returns the draft to the
-   * parameters of the last preview shown (see `tryDraft`).
+   * parameters of the last preview shown (see `tryDraft`). With `refreshed` it is asked for again at another quality of
+   * the meshes.
    */
-  const preview = async (draft: FeatureDraft, wanted: boolean, decided = false) => {
+  const preview = async (draft: FeatureDraft, wanted: boolean, decided = false, refreshed = false) => {
     const number = ++draftNumber;
+    const finer = refreshed && draft.preview.status === 'shown' && draft.accepted === draft.spec;
     if (draft.previewMode === 'none') {
       client.discardPending(PREVIEW_TAG);
       client.giveUp(PREVIEW_TAG);
@@ -1829,7 +1865,8 @@ export function createApp(dependencies: AppDependencies): App {
     setDraft({ ...draft, preview: { status: 'pending', previous: shownAnswer(draft.preview) } });
     previewedCoarse = dragging && pixel !== null;
     const quality = dragging && pixel !== null ? dragQuality(pixel) : shown;
-    const outcome = await send({ type: 'preview', edit: draftEdit(draft), quality }, { replace: PREVIEW_TAG }, false);
+    const request = { type: 'preview', edit: draftEdit(draft), quality } as const;
+    const outcome = await send(request, { replace: PREVIEW_TAG }, false, finer);
     const current = currentDraft();
     if (number !== draftNumber || !current) {
       return;
@@ -1896,10 +1933,10 @@ export function createApp(dependencies: AppDependencies): App {
     }
     const before = shown;
     shown = quality;
-    const views = send({ type: 'refresh', quality }, { replace: REFRESH_TAG });
+    const views = send({ type: 'refresh', quality }, { replace: REFRESH_TAG }, true, true);
     const draft = currentDraft();
     if (draft !== null && draft.preview.status !== 'none' && !dragging) {
-      void preview(draft, true);
+      void preview(draft, true, false, true);
     }
     // A stopped refresh leaves the views at the quality before, so that the next refresh asks again; unless something
     // announced another quality meanwhile.

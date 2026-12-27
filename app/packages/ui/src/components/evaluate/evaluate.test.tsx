@@ -7,8 +7,10 @@ import type { FaceAnalysis } from '@purrametric/viewer/api';
 import { translate } from '../../i18n/i18n';
 import { EVALUATE_SETTINGS_KEY, parseEvaluateSettings } from '../../evaluate/settings';
 import {
+  answer,
   barCommand,
   CONTINUITY_EDGES,
+  finerFaceAnswer,
   MemoryPreferences,
   renderShell,
   SECOND_SOLID,
@@ -54,6 +56,51 @@ describe('section view', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Section view' }));
     await waitFor(() => expect(viewer.section?.normal[0]).toBe(-1));
     expect(viewer.section?.offset).toBe(-5);
+  });
+});
+
+/** The values an analysis colours the faces by, by face; none for one of another kind. */
+function valuesOf(analysis: FaceAnalysis | null): ReadonlyMap<number, unknown> {
+  return analysis?.kind === 'curvature' ? analysis.values : normalsOf(analysis);
+}
+
+describe('the maps after a zoom', () => {
+  it.each([
+    ['Curvature', 'curvatureMap'],
+    ['Zebra stripes', 'normalMap'],
+    ['Draft analysis', 'normalMap'],
+  ] as const)('%s keeps its colours and its meshes until those of the finer meshes are there', async (label, map) => {
+    const { app, viewer, transport } = await openTool(label);
+    await waitFor(() => expect([...valuesOf(viewer.analysis).keys()]).toEqual([15]));
+    const before = valuesOf(viewer.analysis).get(15);
+    const shown = () => viewer.views.at(-1)?.Main.faces.get(15);
+    const coarse = shown();
+    const set = viewer.views.length;
+    transport.setScript((request) =>
+      request.body.type === 'refresh'
+        ? finerFaceAnswer()
+        : request.body.type === map
+          ? { kind: 'hold', answer: answer(request) }
+          : answer(request),
+    );
+    act(() => app.actions.setPixelSize(0.01));
+    // The finer mesh has come, its map has not: the view has taken neither.
+    await waitFor(() => expect(transport.requestsOf(map)).toHaveLength(2));
+    await waitFor(() => expect(transport.holding).toBe(true));
+    const finer = app.store.getState().views.Main.faces.get(15);
+    expect(finer).not.toBe(coarse);
+    expect(viewer.views.slice(set).every((views) => views.Main.faces.get(15) === coarse)).toBe(true);
+    expect(valuesOf(viewer.analysis).get(15)).toBe(before);
+    act(() => transport.release());
+    await waitFor(() => expect(shown()).toBe(finer));
+    expect(valuesOf(viewer.analysis).get(15)).not.toBe(before);
+    expect([...valuesOf(viewer.analysis).keys()]).toEqual([15]);
+    // Without an analysis the view shows the meshes as they come.
+    fireEvent.click(screen.getByRole('switch', { name: 'Show in the view' }));
+    transport.setScript((request) => (request.body.type === 'refresh' ? finerFaceAnswer() : answer(request)));
+    act(() => app.actions.setPixelSize(0.001));
+    await waitFor(() => expect(app.store.getState().views.Main.faces.get(15)).not.toBe(finer));
+    await waitFor(() => expect(shown()).toBe(app.store.getState().views.Main.faces.get(15)));
   });
 });
 

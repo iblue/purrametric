@@ -30,6 +30,7 @@ export {
   type EvaluationKind,
   type EvaluationQuery,
   type Evaluations,
+  type ShownAnswer,
   EVALUATION_KINDS,
   NO_EVALUATIONS,
   PREVIEW_TAG,

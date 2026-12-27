@@ -46,6 +46,20 @@ A curvature map is asked for again when a fixed range is set, because a narrow r
 | Faces whose values do not fit the largest texture of the device, or belong to another mesh | grey under curvature; stripes and draft fall back to the normals of the mesh |
 | Surface of a SubD cage while it is edited, previews | no values: stripes and draft by the normals of the mesh, no curvature map |
 
+## Where the limit is reached
+
+On a very large part the limit of 2²¹ values does not suffice for the tolerance on every triangle. The app does not say so. What holds then: the values at the nodes are those of the Surface, every triangle has at least the six of level 1, and what is laid between them misses by more than the tolerance on the triangles that stayed behind, which are those with the smallest error over their area.
+
+Measured on 25 bodies from cages (1,350 NURBS Faces, 175,836 triangles at a chord of 0.1 mm), at ten random places per triangle:
+
+| | Tolerance | Median of the Faces: 95 % of the places | Worst place of all |
+|---|---|---|---|
+| Curvature, share of the range | 0.2 % | 0.05 % | 1.6 % |
+| Normal | 0.3 mrad | 0.13 mrad | 18 mrad |
+| Normal of the display mesh, for comparison | | 2.6 mrad | 94 mrad |
+
+The normals miss by more than 1 mrad on 150 of the Faces, six alike per body, whose 72 triangles all stay at level 4. A map of a few Faces is not limited: asked for the selected Faces alone, the curvature map spends its values on them.
+
 ## The automatic range
 
 The automatic range of a quantity goes from the 5th to the 95th percentile of the area of the Faces shown that is not flat (the larger principal curvature above 1e-6 per mm in size; for the Gaussian curvature both). Flat area has no share in it: a part that is mostly planes would otherwise get a range next to nothing, in which every curved Face has the colour of an end. A quantity that is zero wherever the part is curved (the Gaussian curvature of a cylinder) and a part without curved area get a fixed range.
@@ -55,6 +69,8 @@ The automatic range of a quantity goes from the 5th to the 95th percentile of th
 - The UI asks for the values of the meshes it shows (`CurvatureMap`, `NormalMap`), and again when these change. It computes no value itself.
 - The viewer writes them into two textures, a record per triangle and the nodes of all, and the fragment shader reads six nodes per pixel.
 - While an answer is awaited the values shown before stay, so changing the range or the selection does not blank the map.
+- A zoom brings finer meshes, and values belong to the triangles of one mesh. The view keeps the meshes it shows, with their values, until the values of the finer ones are there, and then takes both in one frame. So no Face is grey after a zoom; for that moment its rim is as coarse as before. The store marks the change: `viewsShape` counts the changes of the views that are more than other meshes of the same objects, and every answer is kept with the views and the number it came with.
+- After a change of the model the new shape is shown at once. The Faces whose meshes stayed keep their values, the changed ones have none until their answer: grey under curvature, the normals of the mesh under stripes and draft. An old value is never drawn on a new mesh.
 
 ## Costs
 

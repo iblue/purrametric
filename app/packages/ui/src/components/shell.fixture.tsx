@@ -809,6 +809,22 @@ function combAnswer(objects: readonly number[]): ScriptedAnswer {
   return { kind: 'ok', body: { type: 'comb', combs }, buffers: pack.bytes() };
 }
 
+/** The answer to a refresh in which the curved face 15 comes in a finer mesh, of one triangle. */
+export function finerFaceAnswer(): ScriptedAnswer {
+  const pack = new BufferPack();
+  const points = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+  const normals = [0, 0, 1, 0, 0, 1, 0, 0, 1];
+  const mesh: FaceMesh = {
+    ...face(15, false),
+    positions: pack.f32(points),
+    normals: pack.f32(normals),
+    sideNormals: pack.f32(normals),
+    triangles: pack.u32([0, 1, 2]),
+  };
+  const view: ModelView = { ...MAIN_VIEW, reset: false, faces: [mesh] };
+  return { kind: 'ok', body: { type: 'views', views: [view] }, buffers: pack.bytes() };
+}
+
 /** The normal map of the curved face 15: one normal all over its one triangle. */
 function normalMapAnswer(): ScriptedAnswer {
   const pack = new BufferPack();

@@ -159,8 +159,9 @@ impl CurvatureMap {
     /// `shown` over its range as well.
     ///
     /// The tolerance is measured at places between the nodes ([`crate::ValueLattice`]), so it is an estimate, not a
-    /// bound. It is not reached where the curvature has a kink or a jump inside a triangle of the largest level, nor
-    /// where the values of all faces would be more than [`LATTICE_MAX_VALUES`].
+    /// bound. It is not reached where the curvature has a kink or a jump inside a triangle of the largest level, nor on
+    /// the triangles that the limit on the values of all faces keeps at a lower level ([`LATTICE_MAX_VALUES`]): there the
+    /// nodes have the curvature of the surface, and what lies between them may miss it by more than the tolerance.
     ///
     /// # Parameters
     /// - `faces`: each face with its mesh.

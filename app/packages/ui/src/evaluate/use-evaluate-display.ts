@@ -3,7 +3,7 @@
 // Both stay on when their tool closes and also show while a feature's page is open, so they are kept in step with the
 // state here, in the viewport, not in the panels. What an analysis colours the faces by (their curvatures, their normals)
 // is asked of the kernel for the meshes the view holds, again whenever they change.
-import type { NameId, ViewKind } from '@purrametric/protocol';
+import type { ModelViews, NameId, ViewKind } from '@purrametric/protocol';
 import { activeView, basePlanesOf, type EvaluationQuery, viewObjects } from '@purrametric/store';
 import type { CurvatureAnalysis, FaceAnalysis, FaceValues, ValueRange, Viewer } from '@purrametric/viewer/api';
 import { useEffect, useMemo } from 'react';
@@ -12,6 +12,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useStrainTint } from '../components/use-strain-tint';
 import { useAppState, useUi, useUiContext } from '../context';
 import { viewerSection } from './section';
+import { type MapKind, type ShownMap, valuesOnMeshes, viewsOfMap } from './shown-meshes';
 import { evaluatedView } from './views';
 import type { CurvatureSettings } from './settings';
 
@@ -56,7 +57,7 @@ function useShownMeshes(on: boolean): ShownMeshes | null {
 }
 
 /** Keeps the map `kind` asked of the kernel as `query` says, again with every new query, none with none. */
-function useMapQuery<K extends 'curvatureMap' | 'normalMap'>(kind: K, query: EvaluationQuery<K> | null): void {
+function useMapQuery<K extends MapKind>(kind: K, query: EvaluationQuery<K> | null): void {
   const { app } = useUiContext();
   useEffect(() => {
     void app.actions.evaluate(kind, query);
@@ -101,11 +102,34 @@ function useNormalMap(on: boolean): void {
   useMapQuery('normalMap', query);
 }
 
-/** The values of a map by face; none before there is an answer. */
-function valuesByFace(
-  map: { readonly faces: readonly (FaceValues & { readonly face: NameId })[] } | undefined,
-): ReadonlyMap<NameId, FaceValues> {
-  return new Map(map?.faces.map((face) => [face.face, face]) ?? []);
+/** The map of the kernel that colours the faces, as last answered; none without one. */
+function useShownMap(): ShownMap | null {
+  const kind = useUi((state) => state.faceAnalysis);
+  return useAppState((state) =>
+    kind === null ? null : (state.evaluations[kind === 'curvature' ? 'curvatureMap' : 'normalMap']?.shown ?? null),
+  );
+}
+
+/**
+ * The model views the 3D view shows: those of the store, or while the faces are coloured by a map whose values for finer
+ * meshes of the same model are awaited, those the map is of (see `viewsOfMap`).
+ */
+export function useViewsOfMap(): ModelViews {
+  const current = useAppState((state) => state.views);
+  const shape = useAppState((state) => state.viewsShape);
+  const map = useShownMap();
+  return viewsOfMap(current, shape, map);
+}
+
+/** The values of the shown map on the meshes of the view shown; none before there is an answer. */
+function useMapValues(): ReadonlyMap<NameId, FaceValues> {
+  const map = useShownMap();
+  const views = useViewsOfMap();
+  const [shown, evaluated] = useAppState(useShallow(({ mode }) => [activeView(mode), evaluatedView(mode)]));
+  return useMemo(
+    () => (map === null ? new Map() : valuesOnMeshes(map.value.map.faces, map.views[evaluated], views[shown])),
+    [map, views, shown, evaluated],
+  );
 }
 
 /**
@@ -122,24 +146,22 @@ function useFaceAnalysis(): FaceAnalysis | null {
 function useEvaluatedAnalysis(): FaceAnalysis | null {
   const kind = useUi((state) => state.faceAnalysis);
   const settings = useUi((state) => state.evaluateSettings);
-  const curvatures = useAppState((state) => state.evaluations.curvatureMap?.shown?.map);
-  const normalMap = useAppState((state) => state.evaluations.normalMap?.shown?.map);
+  const ranges = useAppState((state) => state.evaluations.curvatureMap?.shown?.value.map.ranges ?? null);
   useCurvatureMap(kind === 'curvature');
   useNormalMap(kind === 'zebra' || kind === 'draftAnalysis');
-  const normals = useMemo(() => valuesByFace(normalMap), [normalMap]);
-  const values = useMemo(() => valuesByFace(curvatures), [curvatures]);
+  const values = useMapValues();
   return useMemo((): FaceAnalysis | null => {
     switch (kind) {
       case null:
         return null;
       case 'zebra': {
         const { mode, light, stripes, width, turned } = settings.zebra;
-        return { kind: 'zebra', mode, light, stripes, width, turned, normals };
+        return { kind: 'zebra', mode, light, stripes, width, turned, normals: values };
       }
       case 'draftAnalysis':
-        return { kind: 'draft', pull: settings.draft.pull, angle: settings.draft.angle, normals };
+        return { kind: 'draft', pull: settings.draft.pull, angle: settings.draft.angle, normals: values };
       case 'curvature': {
-        const range = curvatureRange(settings.curvature, curvatures?.ranges ?? null);
+        const range = curvatureRange(settings.curvature, ranges);
         const analysis: CurvatureAnalysis = {
           kind: 'curvature',
           quantity: settings.curvature.quantity,
@@ -150,7 +172,7 @@ function useEvaluatedAnalysis(): FaceAnalysis | null {
         return analysis;
       }
     }
-  }, [kind, settings, curvatures, values, normals]);
+  }, [kind, settings, ranges, values]);
 }
 
 /**
