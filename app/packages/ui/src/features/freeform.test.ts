@@ -70,7 +70,6 @@ describe('newFreeform and freeformComplete', () => {
       direction: null,
       edges: [],
       edits: [],
-      split: false,
     });
   });
 

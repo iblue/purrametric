@@ -445,8 +445,9 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         #[ts(optional, as = "Option<Vec<FreeformStrokeSpec<R>>>")]
         strokes: Vec<FreeformStrokeSpec<R>>,
         /// Whether a face is cut into pieces with a net each where the curvature of its sides jumps so far that no net
-        /// follows them. False where it is missing.
-        #[serde(default)]
+        /// follows them. False where it is missing, and left out of a file where it is false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
         split: bool,
     },
     /// Surface bodies joined along the boundary edges they share into one surface body, or into a solid where the
@@ -2901,11 +2902,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_freeform_without_the_choice_to_cut_cuts_nothing() {
-        let stored =
+    fn a_freeform_has_the_choice_to_cut_in_a_file_only_where_it_cuts() {
+        let read = |stored: &str| serde_json::from_str::<FeatureSpec>(stored).expect("a Freeform");
+        let without =
             r#"{"type":"freeform","faces":[1],"degree":[5,5],"spans":[2,2],"direction":null,"edges":[],"edits":[]}"#;
-        let spec: FeatureSpec = serde_json::from_str(stored).expect("a Freeform from before the choice");
-        assert!(matches!(spec, FeatureSpec::Freeform { split: false, .. }));
+        let with = without.replace("}", r#","split":true}"#);
+        assert!(matches!(read(without), FeatureSpec::Freeform { split: false, .. }));
+        assert!(matches!(read(&with), FeatureSpec::Freeform { split: true, .. }));
+        for stored in [without, &with] {
+            assert_eq!(serde_json::to_string(&read(stored)).expect("written"), stored);
+        }
+        // Where it is written as off it reads as off, and is written no more.
+        let off = without.replace("}", r#","split":false}"#);
+        assert_eq!(serde_json::to_string(&read(&off)).expect("written"), without);
     }
 
     #[test]

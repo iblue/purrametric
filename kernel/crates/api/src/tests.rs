@@ -16082,7 +16082,8 @@ fn a_freeform_brings_an_edge_to_another_sheet_sums_its_strokes_and_survives_the_
 
 #[test]
 fn a_freeform_leaves_out_of_the_file_what_it_does_not_use() {
-    // A file written before a Freeform had corners, softness, layers, strokes and targets reads as one without them.
+    // A file written before a Freeform had corners, softness, layers, strokes, targets and the choice to cut reads as
+    // one without them.
     let spec: FeatureSpec = serde_json::from_str(
         r#"{"type":"freeform","faces":[7],"degree":[3,3],"spans":[1,1],"direction":null,
             "edges":[{"edge":8,"condition":"G1"}],
@@ -16098,12 +16099,13 @@ fn a_freeform_leaves_out_of_the_file_what_it_does_not_use() {
         layers,
         symmetric,
         strokes,
+        split,
         ..
     } = &spec
     else {
         panic!("a Freeform: {spec:?}")
     };
-    assert!(corners.is_empty() && layers.is_empty() && strokes.is_empty() && symmetric.is_none());
+    assert!(corners.is_empty() && layers.is_empty() && strokes.is_empty() && symmetric.is_none() && !split);
     assert_eq!(*softness, 0.0);
     assert_eq!(
         (edges[0].target, edges[0].tension, edges[0].fullness, edges[0].blend),
@@ -16112,7 +16114,7 @@ fn a_freeform_leaves_out_of_the_file_what_it_does_not_use() {
     assert_eq!(edits[0].face, 0);
     let written = serde_json::to_value(&spec).expect("written");
     let keys: Vec<&String> = written.as_object().expect("an object").keys().collect();
-    for later in ["corners", "softness", "layers", "symmetric", "strokes"] {
+    for later in ["corners", "softness", "layers", "symmetric", "strokes", "split"] {
         assert!(!keys.iter().any(|key| *key == later), "{later} is written: {written}");
     }
 }

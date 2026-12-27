@@ -736,7 +736,7 @@ function SplitRows({ spec, change }: Omit<SectionProps, 'failure'>) {
   const report = useAppState(freeformReportOf);
   return (
     <>
-      <CheckField label="freeform.split" checked={spec.split} change={(split) => change({ ...spec, split })} />
+      <CheckField label="freeform.split" checked={spec.split ?? false} change={(split) => change({ ...spec, split })} />
       {splitFaces(report?.cuts ?? []).map(({ face, cuts }) => (
         <Fragment key={face}>
           <div className="pm-note">{t('freeform.splitInto', { o0: nameLabel(face), n0: cuts.length + 1 })}</div>

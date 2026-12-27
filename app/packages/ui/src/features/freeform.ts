@@ -137,7 +137,6 @@ export function newFreeform(faces: readonly NameId[]): FreeformSpec {
     direction: null,
     edges: [],
     edits: [],
-    split: false,
   };
 }
 

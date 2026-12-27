@@ -618,9 +618,9 @@ symmetric?: PlaneChoice,
 strokes?: Array<FreeformStrokeSpec>, 
 /**
  * Whether a face is cut into pieces with a net each where the curvature of its sides jumps so far that no net
- * follows them. False where it is missing.
+ * follows them. False where it is missing, and left out of a file where it is false.
  */
-split: boolean, } | { "type": "knit", 
+split?: boolean, } | { "type": "knit", 
 /**
  * The surface bodies, in the order chosen; at least one. The first gives the result its body and its name.
  */
