@@ -74,6 +74,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'plane.Right': 'Ebene rechts',
 
   'preview.label': 'Vorschau',
+  'preview.lost':
+    'Der Kernel ist bei der Vorschau dieser Werte abgebrochen. Eine geänderte Eingabe fordert die Vorschau neu an.',
   'preview.none': 'Keine',
   'preview.ghost': 'Transparent',
   'preview.full': 'Vollständig',
@@ -1893,6 +1895,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.status.superseded': 'Ersetzt',
   'log.status.cancelled': 'Abgebrochen',
   'log.status.lost': 'Verloren',
+  'log.status.withheld': 'Nicht gesendet',
   'log.status.unavailable': 'Kein Kernel',
 
   'notice.stopped': 'Abgebrochen.',
