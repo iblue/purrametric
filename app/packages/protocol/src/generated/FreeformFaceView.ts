@@ -14,8 +14,8 @@ export type FreeformFaceView = {
  */
 face: NameId, 
 /**
- * The face of the definition by whose place entries, layers and strokes name this one; none for the pieces of a face
- * that is cut and where a face of the definition stands for several, which take none.
+ * The face of the definition by whose place entries, layers and strokes name this one; none for the pieces of a
+ * face that is cut and where a face of the definition stands for several, which take none.
  */
 editedAs: NameId | null, 
 /**
