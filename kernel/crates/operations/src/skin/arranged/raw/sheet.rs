@@ -101,6 +101,15 @@ struct Course {
     ends: [CourseEnd; 2],
 }
 
+impl Course {
+    /// The box of all that the stretch needs of the surface.
+    fn over(&self) -> Box2 {
+        let ends = self.ends.iter().map(|end| &end.at);
+        let beside = self.rims.iter().flat_map(|rim| rim.places.iter().chain(&rim.around));
+        Box2::from_points(ends.chain(beside).chain(self.corners.iter().flatten()).copied())
+    }
+}
+
 /// Where a stretch meets an edge that holds.
 struct CourseEnd {
     /// The vertex of the sheet, as [`Cut::corner`] names it.
@@ -125,7 +134,6 @@ struct CourseEnd {
 
 /// The part by which an edge that holds has run on out of the face at an end of a stretch.
 struct Onward<'a> {
-    surface: &'a Surface,
     on: &'a RunOn,
     /// The curve of its lane in the parameter plane, the whole periods by which that is moved there, and the direction
     /// in which the face lies on its left.
@@ -244,15 +252,38 @@ impl Onward<'_> {
         self.at(self.to)
     }
 
-    /// Whether the image of the face ends at this part of the edge before it comes to the point `uv` of the surface,
-    /// which lies on it or beyond it. Of a point past its new end it tells nothing.
-    fn holds(&self, uv: Vec2) -> bool {
-        let (low, high) = if self.end == 0 {
+    /// The range of this part on the curve of the edge.
+    fn range(&self) -> (f64, f64) {
+        if self.end == 0 {
             (self.to, self.from)
         } else {
             (self.from, self.to)
-        };
-        let (t, off) = self.on.curve.project(self.surface.eval(uv.x, uv.y), low, high);
+        }
+    }
+
+    /// The box of this part in (u, v).
+    fn over(&self) -> Box2 {
+        let (low, high) = self.range();
+        self.pcurve.bounding_box(low, high).translated(self.shift)
+    }
+
+    /// Whether the image of the face, which lies on `surface`, ends at this part of the edge before it comes to the
+    /// point `uv`, which lies on the part or beyond it. Of a point past its new end it tells nothing.
+    ///
+    /// Where the surface ends before it comes to `uv`, the place of that end nearest to it is asked in its stead: the
+    /// part lies on the surface, so that both lie on the same side of it. Where the surface has nothing between the
+    /// two, since the part runs along that end, the part holds nothing.
+    ///
+    /// # Preconditions
+    /// `surface` has data over this part.
+    fn holds(&self, surface: &Surface, uv: Vec2) -> bool {
+        let (low, high) = self.range();
+        let reached = surface.domain(self.over().union(&Box2::from_point(uv))).range;
+        if reached.is_empty() {
+            return false;
+        }
+        let uv = reached.held(uv);
+        let (t, off) = self.on.curve.project(surface.eval(uv.x, uv.y), low, high);
         if compare_with_tolerance(off, 0.0, floored_tolerance(self.on.deviation)) == Comparison::Within {
             return true;
         }
@@ -263,7 +294,7 @@ impl Onward<'_> {
             Direction::Along => self.pcurve.derivative(t),
             Direction::Against => -self.pcurve.derivative(t),
         };
-        let reach = self.surface.parameter_reach([uv], LINEAR_RESOLUTION);
+        let reach = surface.parameter_reach([uv], LINEAR_RESOLUTION);
         let side = classify(
             along.cross(uv - self.at(t)),
             along.x.abs() * reach.y + along.y.abs() * reach.x,
@@ -953,7 +984,6 @@ impl<'a> Cut<'a> {
             goes_on[k].then(|| {
                 let (_, on) = &run[&lane.edge().id()];
                 Onward {
-                    surface: lane.face().surface(),
                     on,
                     pcurve: &on.pcurves[side_of(lane)],
                     shift: end.shift,
@@ -965,6 +995,14 @@ impl<'a> Cut<'a> {
             })
         });
         let ends = [0, 1].map(|k| onward[k].as_ref().map_or(course.ends[k].at, Onward::tip));
+        // The surface with its data as far as anything beside the stretch is met.
+        let own = self.lanes[stretch.held[0]].face().surface();
+        let over = onward
+            .iter()
+            .flatten()
+            .fold(course.over(), |all, part| all.union(&part.over()));
+        let larger = own.with_data_over(over);
+        let surface = larger.as_ref().unwrap_or(own);
         let n = course.rims.len();
         let mut grows: Vec<bool> = course.rims.iter().map(|rim| rim.grows).collect();
         // Beside an edge that has run on out of the face the face goes on as well.
@@ -989,7 +1027,6 @@ impl<'a> Cut<'a> {
                     ) == Ordering::Less
                 })
         };
-        let surface = self.lanes[stretch.held[0]].face().surface();
         let parts = loop {
             let mut parts = Vec::new();
             let mut short = Vec::new();
@@ -1431,7 +1468,8 @@ fn sides(
     // What is met beyond the lane or at the vertex `k` of `count`: only the first and the last lie beside an end.
     let is_held = |point: Vec2, k: usize, count: usize| {
         let beside = [k == 0, k + 1 == count];
-        is_left(point) || (0..2).any(|end| beside[end] && onward[end].is_some_and(|edge| edge.holds(point)))
+        let holds = |end: usize| onward[end].is_some_and(|edge| edge.holds(surface, point));
+        is_left(point) || (0..2).any(|end| beside[end] && holds(end))
     };
     // The ends, and then in the order of the lanes what lies between them.
     let mut points = ends.to_vec();
@@ -1556,4 +1594,56 @@ fn periods_onto(surface: &Surface, from: Vec2, to: Vec2) -> Option<Vec2> {
     let (u, v) = surface.periods();
     let along = |from: f64, to: f64, period: Option<f64>| period.map_or(0.0, |p| p * periods_between(from, to, p));
     Some(Vec2::new(along(from.x, to.x, u), along(from.y, to.y, v)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pm_geometry::{Curve, DomainLimit, ExtrusionSurface, Line, Line2, NurbsCurve};
+
+    use super::*;
+
+    #[test]
+    fn a_part_of_an_edge_holds_a_point_beyond_the_end_of_the_surface_if_it_ends_the_face_before_it() {
+        // The wall over a straight piece from x = 0 to 10 that ends there, (u, v) = (x / 10, z). An edge along z at
+        // x = 8 has run on from its vertex at z = 0 up to z = 5; run along it the face lies on the left, at smaller x.
+        let piece = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X * 10.0]).expect("regular");
+        let piece = Curve::Nurbs(Arc::new(piece.bounded([DomainLimit::EndOfData; 2])));
+        let wall = Surface::Extrusion(Arc::new(ExtrusionSurface::new(piece, Vec3::Z)));
+        let along_z = |x: f64| {
+            let pcurve = PCurve::Line2(Line2::new(Vec2::new(0.1 * x, 0.0), Vec2::Y));
+            RunOn {
+                curve: Curve::Line(Line::new(Vec3::X * x, Vec3::Z)),
+                ends: [-3.0, 5.0],
+                pcurves: [pcurve.clone(), pcurve],
+                deviation: 0.0,
+            }
+        };
+        let holds = |on: &RunOn, direction: Direction, u: f64, v: f64| {
+            let part = Onward {
+                on,
+                pcurve: &on.pcurves[0],
+                shift: Vec2::ZERO,
+                direction,
+                end: 1,
+                from: 0.0,
+                to: 5.0,
+            };
+            part.holds(&wall, Vec2::new(u, v))
+        };
+        let on = along_z(8.0);
+        // On the wall: beyond the edge, and on it.
+        assert!(holds(&on, Direction::Along, 0.9, 3.0) && holds(&on, Direction::Along, 0.8, 3.0));
+        // Beyond the end of the wall, at u = 1: as at that end.
+        assert!(holds(&on, Direction::Along, 1.2, 3.0));
+        // Past the new end of the edge, and where the face lies on the other side of it.
+        assert!(!holds(&on, Direction::Along, 0.9, 7.0) && !holds(&on, Direction::Along, 1.2, 7.0));
+        assert!(!holds(&on, Direction::Against, 0.9, 3.0) && !holds(&on, Direction::Against, 1.2, 3.0));
+        // An edge along the end of the wall holds what lies on it, up to the rounding of either; one that lies beyond
+        // that end by its rounding holds nothing.
+        let at_end = along_z(10.0);
+        assert!(holds(&at_end, Direction::Along, 1.0, 3.0) && holds(&at_end, Direction::Along, 1.0 + 5e-11, 3.0));
+        assert!(!holds(&along_z(10.0 + 1e-9), Direction::Along, 1.2, 3.0));
+    }
 }
