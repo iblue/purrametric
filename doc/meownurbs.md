@@ -33,7 +33,18 @@ Use the selected ranges and join their endpoints within the sum of endpoint tole
 | Both ends of the candidate Edge loose, or projection outside tolerance or at an endpoint | Keep the selected range. |
 | A terminal participates in competing joins | Leave the chains open and report the gap. |
 
-**Whatever closes a gap by itself is said.** Every run of pieces the fill adds between two selected ones, along a free rim or as a straight segment, is a warning of the feature with its length, the two pieces whose ends it joins and the place, however short it is: the step it makes shows in the fill. In the fill and in its solver an added piece is of a kind of its own (`MeowEdgeKind`), so that no rule takes it for a side that was selected. A planar surface adds nothing: its boundary closes or fails.
+How a remaining gap between the two loose ends of the only open chain is closed follows from what a Vertex can hold:
+
+| Distance of the two ends | What closes it | Said |
+|---|---|---|
+| within the sum of the tolerances of the ends (at least the linear resolution, at most the maximum local tolerance) | the ends meet: one Vertex | nothing |
+| farther than that, at most the maximum local tolerance (1e-3 mm) | one Vertex whose tolerance spans the gap | warning |
+| farther than the maximum local tolerance | a straight segment, or the short free rim between the ends | warning |
+| any of these gaps, and the fill cannot be built | | error that names the shortest gap, its length and the two pieces, and then the reason |
+
+A segment shorter than the maximum local tolerance cannot stand in a curved fill: the Edges lie on the fill within tolerances of that size, so the Vertices at both ends of the segment would lie on each other. A planar boundary meets its plane exactly and keeps the segment.
+
+**Whatever closes a gap by itself is said.** Every gap the fill closes between two selected pieces, along a free rim, as a straight segment or by a Vertex, is a warning of the feature with its length, the two pieces whose ends it joins and the place, however short it is: the step it makes shows in the fill. In the fill and in its solver an added piece is of a kind of its own (`MeowEdgeKind`), so that no rule takes it for a side that was selected. A planar surface adds nothing: its boundary closes or fails.
 
 Compute the matches on the original ranges before trimming any of them, then join the ends again. Only the fill uses the reduced intervals, with the original Curve, PCurve and continuity. The source Body and references to its Edges stay unchanged. A remaining open chain can close by a segment only if it is now the sole chain. For m loose ends on n pieces the extra work is at most m² Curve projections, each followed by at most n pairs of corner tests. The match list takes O(m) space. A gap shorter than a thousandth of the selected length can follow part of a free Edge, subject to the same limit on arc length as for a path of whole Edges. Project the opposite terminal once per unused incident free Edge and require the foot to meet its corner alone. In the tolerance zone of the length limit, use the straight segment. A closed contour needs no projections.
 

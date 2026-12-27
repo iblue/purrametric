@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pm_analysis::MeasureError;
 use pm_analysis::prelude::*;
-use pm_api::errors::error_view;
+use pm_api::errors::{error_view, warning_view};
 use pm_api::file::{OpenedPart, read_part, write_bug, write_feature};
 use pm_api::names::NameTable;
 use pm_api::{BugFile, BugId, BugSink, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
@@ -374,6 +374,7 @@ impl TestRunner {
         failures.extend(invalid);
         failures.extend(turned(&main.part));
         failures.extend(expectations(&test.expectations, &outcome, &bodies));
+        failures.extend(unsaid(&test.expectations, &warnings_said(&main.part)));
         let snapshot = Snapshot {
             test: test.name.clone(),
             outcome,
@@ -1245,7 +1246,29 @@ pub(crate) fn counters(record: &TraceRecord) -> FeatureCounters {
     }
 }
 
-/// The failures of the expectations: an expected failure that did not occur, a failure that was not expected, and
+/// The warnings of the features of a computed part, in the order of the features: the text of the name of the feature
+/// and the code of the warning as the UI receives it.
+fn warnings_said(part: &Part) -> Vec<(String, String)> {
+    let said = |at: usize| {
+        let name = part.features()[at].name().to_text();
+        let warnings = part.warnings(at).iter();
+        warnings.map(move |w| (name.clone(), warning_view(w, &mut NameTable::new()).code))
+    };
+    (0..part.rollback()).flat_map(said).collect()
+}
+
+/// A failure for every expected warning that is not among `said` ([`warnings_said`]).
+fn unsaid(expectations: &[Expectation], said: &[(String, String)]) -> Vec<TestFailure> {
+    let missing = |e: &Expectation| match e {
+        Expectation::Warns { feature, warning } if !said.iter().any(|(f, w)| f == feature && w == warning) => {
+            Some(failure(format!("{feature} should warn with {warning}, but does not")))
+        }
+        _ => None,
+    };
+    expectations.iter().filter_map(missing).collect()
+}
+
+/// The failures of the expectations of the outcome and the bodies: an expected failure that did not occur, a failure that was not expected, and
 /// every expectation of a body that does not hold or names a body that does not exist.
 fn expectations(expectations: &[Expectation], outcome: &TestOutcome, bodies: &[BodySnapshot]) -> Vec<TestFailure> {
     let mut failures = Vec::new();
@@ -1271,7 +1294,7 @@ fn expectations(expectations: &[Expectation], outcome: &TestOutcome, bodies: &[B
     }
     for e in expectations {
         let body_name = match e {
-            Expectation::Fails { .. } => continue,
+            Expectation::Fails { .. } | Expectation::Warns { .. } => continue,
             Expectation::Count { body, .. }
             | Expectation::Genus { body, .. }
             | Expectation::FaceNames { body, .. }
@@ -1323,7 +1346,7 @@ pub(crate) fn within_reach(p: [f64; 3], q: [f64; 3], size: f64, tolerance: f64) 
 pub(crate) fn violation(expectation: &Expectation, b: &BodySnapshot) -> Option<String> {
     let diagonal = Vec3::from(b.max).dist(Vec3::from(b.min));
     match expectation {
-        Expectation::Fails { .. } => None,
+        Expectation::Fails { .. } | Expectation::Warns { .. } => None,
         Expectation::Count { kind, count, .. } => {
             let got = kind.count(b);
             (got != *count).then(|| format!("{got} {} instead of {count}", kind.plural()))
@@ -2005,6 +2028,20 @@ mod tests {
             expectations(&missing, &TestOutcome::Built, &[body()])[0].reason,
             "there is no body C"
         );
+    }
+
+    #[test]
+    fn an_expected_warning_must_be_said_by_its_feature() {
+        let warns = [Expectation::Warns {
+            feature: "MeowNURBS 1".to_string(),
+            warning: "Meow.GapClosedByLine".to_string(),
+        }];
+        let said = |feature: &str, code: &str| [(feature.to_string(), code.to_string())];
+        assert!(unsaid(&warns, &said("MeowNURBS 1", "Meow.GapClosedByLine")).is_empty());
+        assert_eq!(unsaid(&warns, &said("MeowNURBS 2", "Meow.GapClosedByLine")).len(), 1);
+        assert_eq!(unsaid(&warns, &said("MeowNURBS 1", "Meow.GapClosedAlongRim")).len(), 1);
+        assert_eq!(unsaid(&warns, &[]).len(), 1);
+        assert!(unsaid(&[], &said("MeowNURBS 1", "X")).is_empty(), "not looked at");
     }
 
     #[test]

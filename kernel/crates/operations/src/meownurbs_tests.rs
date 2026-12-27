@@ -283,6 +283,47 @@ fn a_gap_the_fill_closes_is_reported_with_its_length_and_the_pieces_it_parts() {
 }
 
 #[test]
+fn a_gap_one_vertex_can_span_is_closed_by_a_vertex_and_a_longer_one_by_a_line() {
+    // Four sides off every plane, the end of the last beside the start of the first by the gap.
+    for (gap, closing) in [
+        (3e-5, GapClosing::Vertex),
+        (5e-4, GapClosing::Vertex),
+        (0.05, GapClosing::Line),
+    ] {
+        let corners = [
+            Vec3::ZERO,
+            Vec3::new(10.0, 0.0, 2.0),
+            Vec3::new(10.0, 10.0, 0.0),
+            Vec3::new(0.0, 10.0, 2.0),
+            Vec3::new(0.0, gap, 0.0),
+        ];
+        let boundary: Vec<MeowPiece> = (0..4).map(|k| line(corners[k], corners[k + 1], k as u32 + 1)).collect();
+        let mut world = World::new();
+        let filled = world.meow_fill(&boundary, &[], 0.0, named).expect("a fill");
+        let [closed] = &filled.gaps[..] else {
+            panic!("one gap of {gap}: {:?}", filled.gaps);
+        };
+        assert_eq!(closed.closing, closing, "a gap of {gap}");
+        assert!(
+            (closed.length - gap).abs() < 1e-12,
+            "{} instead of {gap}",
+            closed.length
+        );
+        let body = world.body(filled.body);
+        let by_vertex = closing == GapClosing::Vertex;
+        assert_eq!(body.edges().count(), if by_vertex { 4 } else { 5 });
+        if by_vertex {
+            // The Vertex at the gap holds both ends.
+            let ends = [corners[4], corners[0]];
+            assert!(
+                body.vertices()
+                    .any(|v| ends.iter().all(|&end| end.coincides(v.point(), v.tolerance())))
+            );
+        }
+    }
+}
+
+#[test]
 fn only_a_short_gap_closes_on_the_arc_past_the_end_of_the_diameter() {
     let mut world = World::new();
     let disc = half_disc(&mut world);

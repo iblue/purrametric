@@ -901,3 +901,11 @@ fn a_g3_fill_does_not_ring_beside_a_curve_that_wanders_across_the_end_of_a_surfa
         );
     }
 }
+
+#[test]
+fn only_what_closes_a_gap_is_an_added_edge() {
+    assert!(!MeowEdgeKind::Chosen { beside: None }.is_added());
+    assert!(MeowEdgeKind::Rim { beside: None }.is_added());
+    assert!(MeowEdgeKind::Line.is_added());
+    assert!(MeowEdgeKind::Line.beside().is_none(), "a line runs beside no face");
+}

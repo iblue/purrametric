@@ -1157,16 +1157,12 @@ impl Coded for OperationFailure {
                     MeowError::TooManyChains => {
                         data.segment("TooManyChains");
                     }
-                    MeowError::Fill(failure) => {
-                        data.segment(match failure {
-                            MeowFailure::NoDomain => "NoDomain",
-                            MeowFailure::Singular => "Singular",
-                            MeowFailure::ContinuityNotMet => "ContinuityNotMet",
-                            MeowFailure::Folds => "Folds",
-                            MeowFailure::Surface => "Surface",
-                            MeowFailure::Invalid => "Invalid",
-                            MeowFailure::OffEdges => "OffEdges",
-                        });
+                    MeowError::Fill(failure) => failure.describe(data),
+                    MeowError::OverGap(gap, failure) => {
+                        // The code of the failure follows whole, as of an error that is wrapped.
+                        data.segment("OverGap").number(gap.length);
+                        data.segment("Operation").segment("Meow");
+                        failure.describe(data);
                     }
                 }
             }
@@ -1203,6 +1199,20 @@ impl Coded for OpenEnd {
                 data.segment("OnPiece");
             }
         }
+    }
+}
+
+impl Coded for MeowFailure {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment(match self {
+            MeowFailure::NoDomain => "NoDomain",
+            MeowFailure::Singular => "Singular",
+            MeowFailure::ContinuityNotMet => "ContinuityNotMet",
+            MeowFailure::Folds => "Folds",
+            MeowFailure::Surface => "Surface",
+            MeowFailure::Invalid => "Invalid",
+            MeowFailure::OffEdges => "OffEdges",
+        });
     }
 }
 
@@ -1789,6 +1799,7 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             code: match closing {
                 GapClosing::Rim => "Meow.GapClosedAlongRim",
                 GapClosing::Line => "Meow.GapClosedByLine",
+                GapClosing::Vertex => "Meow.GapClosedByVertex",
             }
             .to_string(),
             objects: between.iter().map(|source| names.id(source)).collect(),
@@ -3663,6 +3674,7 @@ mod tests {
         for (closing, code) in [
             (GapClosing::Rim, "Meow.GapClosedAlongRim"),
             (GapClosing::Line, "Meow.GapClosedByLine"),
+            (GapClosing::Vertex, "Meow.GapClosedByVertex"),
         ] {
             let gap = ClosedGap {
                 between: [face(), other.clone()],
@@ -3681,6 +3693,16 @@ mod tests {
                 }
             );
         }
+        let gap = ClosedGap {
+            between: [face(), other],
+            at: Vec3::ZERO,
+            length: 0.005,
+            closing: GapClosing::Line,
+        };
+        let mut data = ErrorData::default();
+        MeowError::OverGap(Box::new(gap), MeowFailure::OffEdges).describe(&mut data);
+        assert_eq!(data.segments, ["OverGap", "Operation", "Meow", "OffEdges"]);
+        assert_eq!(data.numbers, [0.005]);
         let view = warning_view(&FeatureWarning::GuideEdgeTaken { edge: face() }, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects),

@@ -289,6 +289,7 @@ impl MeowNurbsFeature {
         let sheet = filled.map_err(|error| {
             let (objects, position) = match &error {
                 MeowError::NotClosed(open) => (open.sources().into_iter().cloned().collect(), Some(open.at)),
+                MeowError::OverGap(gap, _) => (gap.between.to_vec(), Some(gap.at)),
                 MeowError::NotAChain(sources) => (sources.clone(), None),
                 MeowError::TooManyChains | MeowError::Fill(_) => (Vec::new(), None),
             };

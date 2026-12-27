@@ -160,6 +160,10 @@ fn a_boundary_that_branches_fails_in_the_operation_with_the_names_it_reports() {
             assert!(failure.objects.iter().eq(open.sources()));
             assert_eq!(failure.position, Some(open.at));
         }
+        pm_operations::MeowError::OverGap(gap, _) => {
+            assert_eq!(failure.objects, gap.between);
+            assert_eq!(failure.position, Some(gap.at));
+        }
         pm_operations::MeowError::NotAChain(sources) => {
             assert_eq!(&failure.objects, sources);
             assert!(sources.contains(&upright), "{sources:?}");

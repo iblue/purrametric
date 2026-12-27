@@ -2139,6 +2139,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die gewählte Grenze war um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Die Füllung schließt sie dazwischen entlang des Randes.',
   'warning.Meow.GapClosedByLine':
     'Die gewählte Grenze war um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Eine gerade Linie schließt sie, und die Füllung folgt dieser Linie. Für eine glatte Füllung müssen sich die beiden Enden treffen.',
+  'warning.Meow.GapClosedByVertex':
+    'Die gewählte Grenze war um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Die Füllung verbindet die beiden Enden in einem Punkt mit einer Toleranz so breit wie die Lücke.',
   'warning.Rib.PartlyOpen':
     'Neben den Kurven {objects} schließen die Körper nicht jeden Teil der Rippe ab: Die offenen Teile werden ausgelassen.',
   'warning.Sweep.SelfIntersecting':
@@ -2768,6 +2770,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Meow.NotClosed.OnPiece':
     'Die Grenze bleibt offen: {o1} läuft über das Ende von {o0} hinaus. Nur das Stück bis dorthin wählen.',
   'error.Operation.Meow.NotAChain': '{objects} treffen sich in einem Punkt. Eine Grenze kann sich nicht verzweigen.',
+  'error.Operation.Meow.OverGap':
+    'Die gewählte Grenze ist um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Die Füllung schließt diese Lücke selbst und scheitert damit: {error} Die beiden Enden müssen sich treffen.',
   'error.Operation.Meow.TooManyChains':
     'Die Stücke bilden mehr als zwei geschlossene Schleifen. Eine Füllung schließt eine Schleife oder den Ring zwischen zweien.',
   'error.Operation.Meow.NoDomain':
