@@ -9733,7 +9733,8 @@ impl Changes {
     }
 
     /// Keep a terminal crossing on a continuous wall as the end of the contact. A seam in the
-    /// wall can put the cap point on a different Edge from the one incident to the guide end.
+    /// wall, or a Vertex that divides the foot of a single Face of it (a pole of a Sphere on
+    /// that foot), can put the cap point on a different Edge from the one incident to the guide end.
     /// Both contact points must be on the actual rim. An excursion that returns to the support
     /// and an Edge explicitly selected for rolling keep their changes.
     ///
@@ -9752,7 +9753,7 @@ impl Changes {
         cap: &CapEnd,
         requested: &[EdgeId],
     ) -> bool {
-        if cap.joints.is_empty() || piece.rolls_on.iter().any(Option::is_some) || !cap.is_one_smooth_wall(world) {
+        if piece.rolls_on.iter().any(Option::is_some) || !cap.is_one_smooth_wall(world) {
             return false;
         }
         let exit = [Transition::Entering, Transition::Leaving][k];

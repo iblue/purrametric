@@ -3851,6 +3851,83 @@ fn a_neck_that_closes_between_a_ring_and_two_straight_bands_is_refused_at_its_co
     }
 }
 
+/// A straight Edge along y = 0 that ends at x > 0 on the wall of a cylinder about the vertical axis through (0, 3) of
+/// the radius 10: `convex` the rim of a block, on which the cylinder stands, otherwise the foot of a wall, beside which
+/// it is a bore through the floor and the wall. With the arc in which the cylinder meets the floor behind the Edge.
+fn edge_up_to_a_cylinder(world: &mut World, convex: bool) -> (BodyId, [EdgeId; 2]) {
+    let body = if convex {
+        let body = block(world, 1, Vec3::new(-40.0, 0.0, -10.0), Vec3::new(40.0, 30.0, 0.0));
+        let tool = column(world, 2, 0.0, 3.0, 10.0, -10.0, 30.0);
+        let united = world
+            .boolean(body, &[tool], BoolOp::Unite)
+            .expect("a column at a block");
+        world.merge_faces_along(&united.edges);
+        body
+    } else {
+        let outline = [
+            (-10.0, -10.0),
+            (30.0, -10.0),
+            (30.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 20.0),
+            (-10.0, 20.0),
+        ];
+        let frame = Frame::new(Vec3::new(-40.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+        let corners: Vec<Vec3> = outline.iter().map(|&(y, z)| Vec3::new(-40.0, y, z)).collect();
+        let profile = ProfileLoop {
+            segments: (0..6)
+                .map(|i| segment(corners[i], corners[(i + 1) % 6], i as u32 + 1))
+                .collect(),
+            corners,
+        };
+        let body = extruded_from(world, 1, frame, &[profile], 80.0);
+        let tool = column(world, 2, 0.0, 3.0, 10.0, -11.0, 32.0);
+        world
+            .boolean(body, &[tool], BoolOp::Subtract)
+            .expect("a bore beside a wall");
+        body
+    };
+    name_all(world);
+    let edge = edge_through(world, body, Vec3::new(30.0, 0.0, 0.0));
+    let arc = edge_through(world, body, Vec3::new(0.0, 13.0, 0.0));
+    (body, [edge, arc])
+}
+
+#[test]
+fn a_blend_ends_on_the_wall_at_its_end_whichever_edge_of_the_foot_its_contact_meets() {
+    // The cylinder leans in over the strip: its foot meets the contact curve farther along the Edge than its corner.
+    // Vertices that divide the foot before that place, in it and behind it change nothing.
+    let foot = |y: f64| Vec3::new(sqrt(100.0 - (y - 3.0) * (y - 3.0)), y, 0.0);
+    // The strip of the floor from the Edge to the distance d behind it, from the cylinder to x = 40.
+    let strip = |d: f64| {
+        let beside = |u: f64| (u * sqrt(100.0 - u * u) + 100.0 * asin(u / 10.0)) / 2.0;
+        40.0 * d - (beside(d - 3.0) - beside(-3.0))
+    };
+    for convex in [true, false] {
+        for size in [1.0, 2.0] {
+            for shares in [&[][..], &[0.8], &[0.2, 0.8], &[1.0], &[1.2]] {
+                for round in [true, false] {
+                    let mut world = World::new();
+                    let (body, [edge, arc]) = edge_up_to_a_cylinder(&mut world, convex);
+                    let mut rest = arc;
+                    for share in shares {
+                        let e = world.edge(rest);
+                        let (t, _) = e.curve().project(foot(share * size), e.t0(), e.t1());
+                        let begins_at_the_corner = e.start().is_some_and(|v| v.point().dist(foot(0.0)) < 1e-9);
+                        let second = divide_edge(&mut world, rest, t);
+                        if begins_at_the_corner {
+                            rest = second;
+                        }
+                    }
+                    name_all(&mut world);
+                    let taken = taken_along_a_rim(round, size, strip, size) * if convex { 1.0 } else { -1.0 };
+                    assert_blended_apart(&mut world, body, &[edge], (round, size), taken);
+                }
+            }
+        }
+    }
+}
+
 /// A rib of the height 10 on a plate, whose end Face of `width` stands at x = 0 before the rest of it. Carried on
 /// before that Face, the wall beside it at y = 0 comes in over it by `leans[0]` per length, that at y = `width` by
 /// `leans[1]`, or goes away from it where that is negative. The plate goes on before x = 0.3 as far as the line `front`
@@ -5229,6 +5306,44 @@ fn an_edge_gone_in_the_first_round_is_consumed() {
     )
     .expect_err("the foot along x is gone");
     assert_eq!(error, BlendError::Consumed(along_x));
+}
+
+#[test]
+fn a_chain_goes_on_where_the_first_round_takes_one_of_its_edges_whole() {
+    // The convex round of the corner takes the first 2 of the foot along x. A Vertex that divides the foot there,
+    // before that place, in it or behind it, changes nothing, whether its two Edges are one chain or are named apart.
+    let rounded = |divided: Option<f64>, apart: bool| {
+        let mut world = World::new();
+        let (body, [corner, along_x, along_y]) = web_foot(&mut world, -5.0);
+        let mut foot = vec![along_x];
+        if let Some(x) = divided {
+            let e = world.edge(along_x);
+            let (t, _) = e.curve().project(Vec3::new(x, 0.0, 0.0), e.t0(), e.t1());
+            foot.push(divide_edge(&mut world, along_x, t));
+            name_all(&mut world);
+        }
+        let mut chains = vec![(vec![corner], 2.0), (vec![along_y], 2.0)];
+        if apart {
+            chains.extend(foot.into_iter().map(|edge| (vec![edge], 2.0)));
+        } else {
+            chains.push((foot, 2.0));
+        }
+        fillet(&mut world, body, &chains).unwrap_or_else(|failure| panic!("divided at {divided:?}: {failure:?}"));
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(body)), vec![], "divided at {divided:?}");
+        world
+            .body(body)
+            .mass_properties(VOLUME_TARGET)
+            .expect("converges")
+            .volume
+    };
+    let whole = rounded(None, false);
+    for x in [-1.0, -2.0, -3.0] {
+        for apart in [false, true] {
+            let divided = rounded(Some(x), apart);
+            assert!((divided - whole).abs() < 1e-6, "at {x}: {divided} against {whole}");
+        }
+    }
 }
 
 #[test]
