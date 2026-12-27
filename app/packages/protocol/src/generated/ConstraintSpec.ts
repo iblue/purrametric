@@ -67,13 +67,13 @@ lineA: R,
  */
 lineB: R, } | { "type": "perpendicular", 
 /**
- * The first line.
+ * The first curve; read also as `lineA`, its name in files written while the relation was one of two lines.
  */
-lineA: R, 
+curveA: R, 
 /**
- * The second line.
+ * The second curve; read also as `lineB`.
  */
-lineB: R, } | { "type": "collinear", 
+curveB: R, } | { "type": "collinear", 
 /**
  * The first line.
  */

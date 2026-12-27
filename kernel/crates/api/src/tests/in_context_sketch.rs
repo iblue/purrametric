@@ -264,8 +264,8 @@ fn an_edge_and_a_corner_of_another_component_are_taken_by_every_operation_as_tho
         },
         SketchOp::AddConstraint {
             constraint: ConstraintSpec::Perpendicular {
-                line_a: created(1),
-                line_b: name(edge),
+                curve_a: created(1),
+                curve_b: name(edge),
             },
         },
     ]);

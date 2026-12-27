@@ -1679,9 +1679,9 @@ pub fn constraint_of<R, Q: Clone, X>(
             line_a: r(line_a)?,
             line_b: r(line_b)?,
         }),
-        S::Perpendicular { line_a, line_b } => Constraint::Geometric(G::Perpendicular {
-            line_a: r(line_a)?,
-            line_b: r(line_b)?,
+        S::Perpendicular { curve_a, curve_b } => Constraint::Geometric(G::Perpendicular {
+            curve_a: r(curve_a)?,
+            curve_b: r(curve_b)?,
         }),
         S::Collinear { line_a, line_b } => Constraint::Geometric(G::Collinear {
             line_a: r(line_a)?,
@@ -1828,9 +1828,9 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
                 line_a: r(line_a),
                 line_b: r(line_b),
             },
-            G::Perpendicular { line_a, line_b } => S::Perpendicular {
-                line_a: r(line_a),
-                line_b: r(line_b),
+            G::Perpendicular { curve_a, curve_b } => S::Perpendicular {
+                curve_a: r(curve_a),
+                curve_b: r(curve_b),
             },
             G::Collinear { line_a, line_b } => S::Collinear {
                 line_a: r(line_a),

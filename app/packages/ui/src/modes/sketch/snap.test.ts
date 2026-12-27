@@ -1286,7 +1286,10 @@ describe('constraintOps with a circle of the model in space, which a 3D sketch t
       'pierce',
     ]);
     expect(CONSTRAINT_KINDS.filter((kind) => inSpace(kind, [LINE_1, MODEL.circle]).length > 0)).toEqual([]);
-    expect(CONSTRAINT_KINDS.filter((kind) => inSpace(kind, [LINE_1, MODEL.arc]).length > 0)).toEqual(['tangent']);
+    expect(CONSTRAINT_KINDS.filter((kind) => inSpace(kind, [LINE_1, MODEL.arc]).length > 0)).toEqual([
+      'perpendicular',
+      'tangent',
+    ]);
   });
 });
 

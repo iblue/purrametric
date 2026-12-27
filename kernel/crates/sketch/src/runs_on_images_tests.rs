@@ -96,10 +96,7 @@ impl Relation {
                 line_a: curve_a,
                 line_b: curve_b,
             },
-            Relation::Perpendicular => G::Perpendicular {
-                line_a: curve_a,
-                line_b: curve_b,
-            },
+            Relation::Perpendicular => G::Perpendicular { curve_a, curve_b },
             Relation::G2 => G::CurvatureContinuous { curve_a, curve_b },
             Relation::G3 => G::G3 { curve_a, curve_b },
         })

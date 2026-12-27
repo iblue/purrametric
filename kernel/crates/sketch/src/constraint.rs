@@ -109,14 +109,17 @@ pub enum GeometricConstraint<P, E> {
         /// The second line.
         line_b: E,
     },
-    /// Two perpendicular lines. An edit may name a spline through points for a line: it stands for the leg of its end
-    /// that lies on the other curve ([`crate::Sketch::relate_spline_ends`]), which the constraint in the sketch then
-    /// holds.
+    /// Two curves at a right angle, at least one of them a line: two lines wherever they lie; a line and a circle or an
+    /// arc, whose centre the straight line then runs through, in a spatial sketch across the tangent of the arc at an
+    /// end they share; a line and a fixed curve, across its tangent at a point the sketch puts on both; a line and a
+    /// conic, at an end of it on the line, or a spline by control points, at an end they share. An edit may name a
+    /// spline through points for a curve: it stands for the leg of its end that lies on the other curve
+    /// ([`crate::Sketch::relate_spline_ends`]), which the constraint in the sketch then holds.
     Perpendicular {
-        /// The first line.
-        line_a: E,
-        /// The second line.
-        line_b: E,
+        /// The first curve.
+        curve_a: E,
+        /// The second curve.
+        curve_b: E,
     },
     /// Two lines on the same straight line.
     Collinear {
@@ -392,6 +395,15 @@ impl<P, E: Copy> Constraint<P, E> {
             _ => None,
         }
     }
+
+    /// The two curves of a constraint on the directions two curves have where they meet: of one that joins them
+    /// smoothly ([`Constraint::smooth_joint`]), or of two curves at a right angle; none for any other constraint.
+    pub(crate) fn meeting_curves(&self) -> Option<[E; 2]> {
+        match *self {
+            Constraint::Geometric(GeometricConstraint::Perpendicular { curve_a, curve_b }) => Some([curve_a, curve_b]),
+            _ => self.smooth_joint().map(|(curves, _)| curves),
+        }
+    }
 }
 
 impl<P, E: PartialEq> Constraint<P, E> {
@@ -416,6 +428,7 @@ impl<P, E: PartialEq> Constraint<P, E> {
             Constraint::Geometric(G::PointOnCurve { curve: on, .. }) => !runs_on && on == curve,
             Constraint::Geometric(
                 G::Tangent { curve_a, curve_b }
+                | G::Perpendicular { curve_a, curve_b }
                 | G::CurvatureContinuous { curve_a, curve_b }
                 | G::G3 { curve_a, curve_b },
             ) => !runs_on && (curve_a == curve || curve_b == curve),
@@ -429,7 +442,6 @@ impl<P, E: PartialEq> Constraint<P, E> {
                 | G::PointOnPlane { .. }
                 | G::LineOnPlane { .. }
                 | G::Parallel { .. }
-                | G::Perpendicular { .. }
                 | G::Collinear { .. }
                 | G::Concentric { .. }
                 | G::EqualDistance { .. }
@@ -491,9 +503,9 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                     line_a: entity(line_a)?,
                     line_b: entity(line_b)?,
                 },
-                G::Perpendicular { line_a, line_b } => G::Perpendicular {
-                    line_a: entity(line_a)?,
-                    line_b: entity(line_b)?,
+                G::Perpendicular { curve_a, curve_b } => G::Perpendicular {
+                    curve_a: entity(curve_a)?,
+                    curve_b: entity(curve_b)?,
                 },
                 G::Collinear { line_a, line_b } => G::Collinear {
                     line_a: entity(line_a)?,
@@ -960,11 +972,18 @@ mod tests {
         // A point beyond the end of a piece still lies on its line, but not on a fixed curve.
         let on = G::PointOnCurve { point: 1, curve: 'L' };
         assert_eq!(needs(Constraint::Geometric(on)), [piece, no]);
-        let tangent = G::Tangent {
-            curve_a: 'L',
-            curve_b: 'M',
-        };
-        assert_eq!(needs(Constraint::Geometric(tangent)), [piece, piece]);
+        for across_or_along in [
+            G::Tangent {
+                curve_a: 'L',
+                curve_b: 'M',
+            },
+            G::Perpendicular {
+                curve_a: 'L',
+                curve_b: 'M',
+            },
+        ] {
+            assert_eq!(needs(Constraint::Geometric(across_or_along)), [piece, piece]);
+        }
         // The direction, the centre and the radius are those of every piece.
         for c in [
             Constraint::Geometric(G::Parallel {
@@ -1031,6 +1050,25 @@ mod tests {
             value: 2.0,
         });
         assert_eq!(distance.held_on_curve(), None);
+    }
+
+    #[test]
+    fn the_curves_a_constraint_gives_a_direction_where_they_meet_are_those_of_a_joint_and_of_a_right_angle() {
+        use GeometricConstraint as G;
+        let (curve_a, curve_b) = ('A', 'B');
+        let meeting = |g: G<u32, char>| Constraint::Geometric(g).meeting_curves();
+        for constraint in [
+            G::Tangent { curve_a, curve_b },
+            G::CurvatureContinuous { curve_a, curve_b },
+            G::G3 { curve_a, curve_b },
+            G::Perpendicular { curve_a, curve_b },
+        ] {
+            assert_eq!(meeting(constraint), Some(['A', 'B']));
+        }
+        assert_eq!(meeting(G::Concentric { a: 'A', b: 'B' }), None);
+        // A right angle joins no curve smoothly.
+        let across: Constraint<u32, char> = Constraint::Geometric(G::Perpendicular { curve_a, curve_b });
+        assert_eq!(across.smooth_joint(), None);
     }
 
     #[test]

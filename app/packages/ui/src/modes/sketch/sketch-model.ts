@@ -860,12 +860,12 @@ export function constrainedNames(constraint: ViewConstraint): readonly NameId[] 
     case 'depthDistance':
       return [constraint.a, constraint.b];
     case 'parallel':
-    case 'perpendicular':
     case 'collinear':
     case 'equalLength':
     case 'lineLineDistance':
     case 'angle':
       return [constraint.lineA, constraint.lineB];
+    case 'perpendicular':
     case 'tangent':
     case 'curvatureContinuous':
     case 'g3':

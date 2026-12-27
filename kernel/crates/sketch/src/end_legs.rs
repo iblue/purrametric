@@ -13,9 +13,10 @@
 //! - **a tangency with a curve it met at its other point goes** where that point is replaced: the leg does not reach
 //!   the curve any more.
 //!
-//! A relation of the spline itself at its end, a tangency or a continuity of a spline by control points, is one of the
-//! leg where the spline becomes one through points, which the solver takes by its legs alone ([`crate::end_relation`]).
-//! Of a continuity the tangent is left: a spline through points has no curvature at its ends to hold.
+//! A relation of the spline itself at its end, a tangency, a continuity or a right angle of a spline by control points,
+//! is one of the leg where the spline becomes one through points, which the solver takes by its legs alone
+//! ([`crate::end_relation`]). Of a continuity the tangent is left: a spline through points has no curvature at its ends
+//! to hold.
 
 use pm_naming::Name;
 
@@ -145,15 +146,15 @@ impl Sketch {
             .is_some_and(|([a, b], _)| (a == leg || b == leg) && self.common_point(a, b) == Some(far))
     }
 
-    /// The tangencies and continuities of the spline `spline` with another curve, each with the point at which it is
-    /// formulated ([`Sketch::common_point`]).
+    /// The relations of direction of the spline `spline` with another curve, tangencies, continuities and right angles,
+    /// each with the point at which it is formulated ([`Sketch::common_point`]).
     ///
     /// # Cost
     /// O(constraints) and that of [`Sketch::common_point`] per relation.
-    pub(crate) fn smooth_joints_of(&self, spline: EntityId) -> Vec<(ConstraintId, SketchPointId)> {
+    pub(crate) fn joints_of(&self, spline: EntityId) -> Vec<(ConstraintId, SketchPointId)> {
         let on = self.constraints_on_entity(spline).into_iter();
         on.filter_map(|id| {
-            let ([a, b], _) = self.constraint(id).constraint.smooth_joint()?;
+            let [a, b] = self.constraint(id).constraint.meeting_curves()?;
             Some((id, self.common_point(a, b)?))
         })
         .collect()
@@ -161,12 +162,12 @@ impl Sketch {
 
     /// Gives the relations `joints` of the spline `spline`, which became one through points, to its legs (module doc):
     /// a tangency, a curvature continuity or a G3 with another curve becomes the tangency of the leg at the end where
-    /// the two meet. A constraint on the spline that has no such form and none on a spline through points goes, e.g.
-    /// one at a point inside it; so does a tangency that would be told at another point, where the leg and the other
-    /// curve have two points in common.
+    /// the two meet, a right angle that of the leg. A constraint on the spline that has no such form and none on a
+    /// spline through points goes, e.g. one at a point inside it; so does a relation that would be told at another
+    /// point, where the leg and the other curve have two points in common.
     ///
     /// # Parameters
-    /// - `joints`: the relations of the spline as one by control points ([`Sketch::smooth_joints_of`]).
+    /// - `joints`: the relations of the spline as one by control points ([`Sketch::joints_of`]).
     ///
     /// # Preconditions
     /// `spline` is a spline through points with its legs, and its constraints are those it had as one by control points
@@ -179,12 +180,17 @@ impl Sketch {
         for &(id, joint) in joints {
             let there = legs.iter().find(|&&(end, _)| end == joint);
             let leg = there.and_then(|&(end, far)| self.leg([end, far]));
-            let (Some(leg), Some((curves, _))) = (leg, self.constraint(id).constraint.smooth_joint()) else {
+            let constraint = &self.constraint(id).constraint;
+            let (Some(leg), Some(curves)) = (leg, constraint.meeting_curves()) else {
                 continue;
             };
             let [curve_a, curve_b] = curves.map(|e| if e == spline { leg } else { e });
+            let relation = match constraint.smooth_joint() {
+                Some(_) => G::Tangent { curve_a, curve_b },
+                None => G::Perpendicular { curve_a, curve_b },
+            };
             if self.common_point(curve_a, curve_b) == Some(joint) {
-                self.set_constraint(id, Constraint::Geometric(G::Tangent { curve_a, curve_b }));
+                self.set_constraint(id, Constraint::Geometric(relation));
             }
         }
         self.drop_refused_relations(spline);

@@ -111,17 +111,11 @@ fn placed(kind: &SnapKindView, turn: i32, at: Vec2, start: R) -> Vec<SketchOp> {
             let touches = con(C::Tangent { curve_a, curve_b });
             vec![pt(at), line(start, created(0)), on(name(curve)), touches]
         }
-        SnapKindView::Foot { curve, round } => {
-            let stands = match round {
-                true => con(C::PointOnCurve {
-                    point: center(curve),
-                    curve: created(1),
-                }),
-                false => con(C::Perpendicular {
-                    line_a: created(1),
-                    line_b: name(curve),
-                }),
-            };
+        SnapKindView::Foot { curve, .. } => {
+            let stands = con(C::Perpendicular {
+                curve_a: created(1),
+                curve_b: name(curve),
+            });
             vec![pt(at), line(start, created(0)), on(name(curve)), stands]
         }
     }

@@ -546,7 +546,7 @@ export const en = {
   'tip.constraint.depth': 'Make lines run along z, or points one behind the other along z (3D sketch).',
   'tip.constraint.parallel': 'Make lines parallel.',
   'tip.constraint.perpendicular':
-    'Make two lines perpendicular, or the end of a spline perpendicular to the line it ends on.',
+    'Make a line perpendicular to a line, a circle or an arc, or the end of a spline perpendicular to the curve it ends on.',
   'tip.constraint.collinear': 'Put lines on one straight line.',
   'tip.constraint.tangent': 'Make two curves tangent, a spline or a conic at the end where it meets the other curve.',
   'tip.constraint.curvatureContinuous':
@@ -2730,7 +2730,7 @@ export const en = {
   'error.Sketch.NotAChain': '{objects} do not form one chain. Choose lines and arcs that follow each other.',
   'error.Sketch.NotOnEntity': '{o0} does not lie on {o1}.',
   'error.Sketch.NoSharedEnd':
-    '{o0} and {o1} share no end. In a 3D sketch an arc is made tangent only to a curve that begins or ends where it does.',
+    '{o0} and {o1} share no end. In a 3D sketch an arc is made tangent or perpendicular only to a curve that begins or ends where it does.',
   'error.Sketch.NoIntersection': '{o0} meets nothing there to be trimmed at or extended to.',
   'error.Sketch.IntersectionFailed':
     'The intersection of {o0} and {o1} failed. Where they run closely along each other, put one onto the other or move them apart.',

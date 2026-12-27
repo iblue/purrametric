@@ -49,6 +49,7 @@ mod sketch_conic;
 mod sketch_history;
 mod sketch_offset;
 mod sketch_pattern;
+mod sketch_perpendicular;
 mod sketch_tools;
 mod subd;
 mod subd_codes;
@@ -3584,8 +3585,8 @@ fn a_spline_from_a_vertex_of_the_model_is_made_tangent_and_perpendicular_to_the_
                 }
             } else {
                 ConstraintSpec::Perpendicular {
-                    line_a: edge,
-                    line_b: spline,
+                    curve_a: edge,
+                    curve_b: spline,
                 }
             },
         }]
@@ -3706,8 +3707,8 @@ fn a_spline_from_a_vertex_of_the_model_is_made_tangent_and_perpendicular_to_the_
     assert_eq!(
         constraint(&both, both.created[0][0]),
         ConstraintSpec::Perpendicular {
-            line_a: other_line,
-            line_b: leg
+            curve_a: other_line,
+            curve_b: leg
         }
     );
     let (leaving, other_direction) = (direction(&both, leg), direction(&both, other_line));
@@ -4198,8 +4199,8 @@ fn a_line_stands_across_a_circle_seen_edge_on_from_its_outermost_point() {
             },
             SketchOp::AddConstraint {
                 constraint: ConstraintSpec::Perpendicular {
-                    line_a: created(1),
-                    line_b: SketchRef::Name { name: circle },
+                    curve_a: created(1),
+                    curve_b: SketchRef::Name { name: circle },
                 },
             },
         ],
