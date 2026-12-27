@@ -149,8 +149,13 @@ fn one_step(
     };
     let side = SideFace::plan(lane, images, |vertex, _| {
         let is_start = edge.start().is_some_and(|start| start.id() == vertex);
-        let [in_front, behind] =
-            images.map(|image| image.curve.eval(if is_start { image.range.0 } else { image.range.1 }));
+        let tol = edge.world().vertex(vertex).tolerance();
+        let [in_front, behind] = images.map(|image| {
+            (
+                image.curve.eval(if is_start { image.range.0 } else { image.range.1 }),
+                tol,
+            )
+        });
         Some(vec![Run::straight(vertex, behind, in_front)?])
     })
     .ok()?;

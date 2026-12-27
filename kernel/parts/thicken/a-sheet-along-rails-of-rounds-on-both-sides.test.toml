@@ -1,0 +1,26 @@
+description = "A lofted sheet along two rails that are edges of rounds, whose corners lie up to 3.5e-4 beside the ends of the arcs of its rim, is thickened by 1 on both sides: the sides run from the images of its corners in front to those behind."
+
+# Checked by hand: the sheet has the area A = 2191.5296, and over it the Gaussian curvature adds up to 0.571, by a sum
+# over a grid on its Faces. With d = 1 on each side the volume is 2 A d + 2 · 0.571 d³ / 3 = 4383.440, 6e-3 from the
+# measured one, the error of the grid. The walls in front alone (2145.1145) and behind alone (2238.3308) add up to
+# 4383.4453, 4e-4 from it. 4 Faces in front, 4 behind and one on each of the 10 sides.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 53
+vertices = 33
+genus = 0
+area = 53789.89751887837
+
+[[bodies]]
+name = "Loft 4 · Body()"
+shells = 1
+faces = 18
+edges = 36
+vertices = 20
+genus = 0
+volume = 4383.4456791280145
+area = 4758.1981791443595
+centroid = [7.379595658926306, -53.00130723582196, 36.18101900228847]

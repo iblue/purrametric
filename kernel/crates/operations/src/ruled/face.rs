@@ -21,17 +21,21 @@ pub(crate) struct Run<L> {
     pub(crate) direction: Direction,
     pub(crate) curve: Curve,
     pub(crate) range: (f64, f64),
+    /// Within which the images of the edges at its two ends meet it: the larger of the tolerances of its two points.
+    pub(crate) tol: f64,
 }
 
 impl<L> Run<L> {
-    /// The straight way from the point `behind` to the point `in_front`. None where they coincide.
-    pub(crate) fn straight(link: L, behind: Vec3, in_front: Vec3) -> Option<Run<L>> {
-        let (line, length) = Line::from_to(behind, in_front)?;
+    /// The straight way from the point `behind` to the point `in_front`, each with its tolerance. None where they
+    /// coincide.
+    pub(crate) fn straight(link: L, behind: (Vec3, f64), in_front: (Vec3, f64)) -> Option<Run<L>> {
+        let (line, length) = Line::from_to(behind.0, in_front.0)?;
         Some(Run {
             link,
             direction: Direction::Along,
             curve: Curve::Line(line),
             range: (0.0, length),
+            tol: larger_tolerance(behind.1, in_front.1),
         })
     }
 }
@@ -39,8 +43,8 @@ impl<L> Run<L> {
 /// Why a boundary edge has no side face.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NoSideFace {
-    /// A link at this vertex lies off the side by more than the larger of the tolerances of the edge and of the vertex,
-    /// or there is none: the images of the vertex coincide.
+    /// A link at this vertex lies off the side by more than the larger of the tolerances of the edge and of the images
+    /// of the vertex it joins, or there is none: those images coincide.
     DoesNotClose(VertexId),
     /// An image of this edge does not lie on the side, the side faces no side of the sheet, or the edge starts and ends
     /// at one vertex that marks a place of it: another edge of the boundary passes it as well, or the edge does not run
@@ -121,13 +125,10 @@ impl<L: Copy> SideFace<L> {
                 .iter()
                 .flat_map(|(vertex, runs)| runs.iter().map(move |run| (*vertex, run)))
         };
-        // A link starts at the image of its vertex, which is known within the tolerance of the vertex: that of another
-        // edge may be coarser than the one of this edge.
+        // A link runs between images of its vertex, which the images of the edge meet within the tolerances of those:
+        // that of another edge at the vertex may be coarser than the one of this edge.
         let links: Vec<SideClosing<'_>> = runs()
-            .map(|(vertex, run)| {
-                let known = larger_tolerance(tol, edge.world().vertex(vertex).tolerance());
-                (&run.curve, run.range, known)
-            })
+            .map(|(_, run)| (&run.curve, run.range, larger_tolerance(tol, run.tol)))
             .collect();
         // The face faces away from the sheet: against the direction into the face of the edge, at the middle of the
         // side.
@@ -286,7 +287,8 @@ mod tests {
         ];
         let at = |vertex: VertexId| work.vertex(vertex).point();
         let side = SideFace::plan(lane, images, |vertex, _| {
-            Some(vec![Run::straight(vertex, at(vertex), at(vertex) + Vec3::Z * HEIGHT)?])
+            let [low, high] = [0.0, HEIGHT].map(|z| (at(vertex) + Vec3::Z * z, work.vertex(vertex).tolerance()));
+            Some(vec![Run::straight(vertex, low, high)?])
         })
         .expect("a side stands on the edge");
         let side = if is_turned { side.turned() } else { side };
@@ -347,9 +349,12 @@ mod tests {
         let range = (edge.t0(), edge.t1());
         let start = edge.start().expect("a corner of the rectangle").id();
         let itself = [SideImage::keeping(edge.curve(), range); 2];
-        let at = |vertex: VertexId| world.vertex(vertex).point();
+        let above = |vertex: VertexId, height: f64| {
+            let vertex = world.vertex(vertex);
+            (vertex.point() + Vec3::Z * height, vertex.tolerance())
+        };
         let miss = SideFace::plan(lane, itself, |vertex, _| {
-            Some(vec![Run::straight(vertex, at(vertex), at(vertex))?])
+            Some(vec![Run::straight(vertex, above(vertex, 0.0), above(vertex, 0.0))?])
         });
         assert_eq!(miss.err(), Some(NoSideFace::DoesNotClose(start)));
         // An image that turns away from the normals over the edge.
@@ -361,8 +366,37 @@ mod tests {
             SideImage::keeping(edge.curve(), range),
         ];
         let miss = SideFace::plan(lane, images, |vertex, _| {
-            Some(vec![Run::straight(vertex, at(vertex), at(vertex) + Vec3::Z * HEIGHT)?])
+            Some(vec![Run::straight(vertex, above(vertex, 0.0), above(vertex, HEIGHT))?])
         });
         assert!(miss.is_err());
+    }
+
+    #[test]
+    fn a_link_beside_the_side_closes_it_within_the_larger_tolerance_of_its_points() {
+        /// The tolerance of the upper point of each link, coarser than those of the edge and of its vertices, in mm.
+        const COARSE: f64 = 1e-4;
+        let mut world = World::new();
+        let body = sheet(&mut world, &[rectangle(4.0, 2.0)]);
+        let edge = world.body(body).edges().next().expect("the sheet has edges");
+        let lane = edge.lanes().next().expect("an edge of the boundary");
+        let range = (edge.t0(), edge.t1());
+        let above = edge.curve().transformed(&Transform::from_translation(Vec3::Z * HEIGHT));
+        let images = [
+            SideImage::keeping(&above, range),
+            SideImage::keeping(edge.curve(), range),
+        ];
+        let out = -lane
+            .inward(range.0)
+            .normalized()
+            .expect("the edge has a direction there");
+        for (share, closes) in [(0.9, true), (1.1, false)] {
+            let side = SideFace::plan(lane, images, |vertex, _| {
+                let vertex = world.vertex(vertex);
+                let foot = vertex.point() + out * (share * COARSE);
+                let (low, high) = ((foot, vertex.tolerance()), (foot + Vec3::Z * HEIGHT, COARSE));
+                Some(vec![Run::straight(vertex.id(), low, high)?])
+            });
+            assert_eq!(side.is_ok(), closes, "{share} of the tolerance beside the side");
+        }
     }
 }

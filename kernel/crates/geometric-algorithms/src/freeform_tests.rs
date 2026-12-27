@@ -5,17 +5,22 @@
 use std::f64::consts::FRAC_PI_2;
 
 use pm_geometry::{
-    Circle, Curve, Cylinder, Frame, KnotVector, Line, Line2, PCurve, Plane, SQUARE_SIDES, SidePiece, SidesMap, Surface,
-    SurfaceEval,
+    Circle, Curve, Cylinder, Frame, KnotVector, Line, Line2, PCurve, Plane, SQUARE_SIDES, SidePiece, SidesMap,
+    SquareMapError, Surface, SurfaceEval,
 };
 use pm_numerics::{Vec2, Vec3, cos, sin};
 
+use crate::SquareLattice;
 use crate::freeform::{
     FreeformBase, FreeformFitError, FreeformInput, FreeformPiece, NetSpace, OtherSide, freeform_base, freeform_bound,
 };
 use crate::freeform_edits::{
     EditEntry, EditFrame, EntryReport, FreeformEditError, FreeformEdited, Mirror, freeform_edited,
 };
+
+/// How far a net fitted to the points of a lattice may lie from the one fitted to the Surface, in mm: a hundred times the
+/// 10⁻⁶ the lattice is read to, for what the solve of the fit makes of it.
+const NEAR: f64 = 1e-4;
 
 /// The radius and the height of the quarter cylinder of the tests.
 const RADIUS: f64 = 10.0;
@@ -173,6 +178,7 @@ fn the_deviation_is_the_largest_distance_also_between_the_places_of_the_fit() {
         let input = FreeformInput {
             surface: &face.surface,
             map: &map,
+            lattice: None,
             space: NetSpace { degree, spans },
             pieces: face.pieces([None; 4]),
             lever: 30.0,
@@ -203,6 +209,7 @@ fn a_plane_is_fitted_exactly_free_or_held() {
         let input = FreeformInput {
             surface: &face.surface,
             map: &map,
+            lattice: None,
             space: NetSpace {
                 degree: [3, 5],
                 spans: [2, 1],
@@ -220,12 +227,47 @@ fn a_plane_is_fitted_exactly_free_or_held() {
 }
 
 #[test]
+fn a_net_fitted_to_the_points_of_a_lattice_is_the_one_fitted_to_the_surface() {
+    let face = Face::quarter_cylinder();
+    let map = face.map();
+    let points = |ss: &[f64], ts: &[f64]| {
+        let places = map.grid(&face.surface, ss, ts)?;
+        Ok::<_, SquareMapError>(places.into_iter().map(|uv| face.surface.eval(uv.x, uv.y)).collect())
+    };
+    let lattice = SquareLattice::new(points, [&[], &[]])
+        .expect("a map without folds")
+        .expect("a smooth Surface");
+    for orders in [[None; 4], [Some(1), Some(0), Some(2), Some(0)]] {
+        for spans in [[1, 1], [3, 2]] {
+            let fitted = |lattice| {
+                let input = FreeformInput {
+                    surface: &face.surface,
+                    map: &map,
+                    lattice,
+                    space: NetSpace { degree: [5, 3], spans },
+                    pieces: face.pieces(orders),
+                    lever: 30.0,
+                };
+                freeform_base(&input).expect("a net")
+            };
+            let (read, own) = (fitted(Some(&lattice)), fitted(None));
+            assert_eq!(read.bound, own.bound);
+            assert!((read.deviation - own.deviation).abs() < NEAR, "{orders:?} {spans:?}");
+            for (a, b) in read.surface.points().iter().zip(own.surface.points()) {
+                assert!(a.dist(*b) < NEAR, "{orders:?} {spans:?}: {a:?} against {b:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_quarter_cylinder_held_on_its_arcs_is_tangent_there_and_near_everywhere() {
     let face = Face::quarter_cylinder();
     let map = face.map();
     let input = FreeformInput {
         surface: &face.surface,
         map: &map,
+        lattice: None,
         space: NetSpace {
             degree: [5, 3],
             spans: [1, 1],
@@ -347,6 +389,7 @@ fn an_order_above_the_degree_across_leaves_the_side_to_the_acceptance() {
     let input = FreeformInput {
         surface: &face.surface,
         map: &map,
+        lattice: None,
         space: NetSpace {
             degree: [3, 1],
             spans: [1, 1],
@@ -365,6 +408,7 @@ fn a_space_the_kernel_refuses_is_reported() {
     let input = FreeformInput {
         surface: &face.surface,
         map: &map,
+        lattice: None,
         space: NetSpace {
             degree: [2, 3],
             spans: [2, 1],
@@ -390,6 +434,7 @@ fn two_other_sides_that_fold_back_have_no_common_tangent_plane() {
     let input = FreeformInput {
         surface: &face.surface,
         map: &map,
+        lattice: None,
         space: NetSpace {
             degree: [3, 3],
             spans: [1, 1],
@@ -426,6 +471,7 @@ fn a_corner_tells_how_far_its_held_sides_leave_the_plane_a_piece_asks_for() {
         let input = FreeformInput {
             surface: &face.surface,
             map: &map,
+            lattice: None,
             space: NetSpace {
                 degree: [3, 3],
                 spans: [1, 1],
@@ -467,6 +513,7 @@ fn rectangle_base(orders: [Option<usize>; SQUARE_SIDES]) -> (Face, FreeformBase)
     let input = FreeformInput {
         surface: &face.surface,
         map: &map,
+        lattice: None,
         space: NetSpace {
             degree: [3, 3],
             spans: [2, 2],

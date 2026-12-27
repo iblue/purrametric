@@ -467,7 +467,10 @@ pub(super) fn through(
                 },
             ];
             let side = SideFace::plan(lane, images, |v, _| {
-                let (low, high) = (work.vertex(centres.vertices[&v]).point(), work.vertex(v).point());
+                let [low, high] = [centres.vertices[&v], v].map(|v| {
+                    let vertex = work.vertex(v);
+                    (vertex.point(), vertex.tolerance())
+                });
                 Some(vec![Run::straight(Link::Line(v, [0, 0]), low, high)?])
             })
             .ok()?;

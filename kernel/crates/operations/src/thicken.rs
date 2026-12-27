@@ -161,6 +161,14 @@ impl<'p> Layer<'p> {
         }
     }
 
+    /// The tolerance of the point `point` of the images of `vertex`, within which the images of the edges end there.
+    fn tolerance(&self, world: &World, vertex: VertexId, point: usize) -> f64 {
+        match self.plan {
+            Some(plan) => plan.point_tolerance(vertex, point),
+            None => world.vertex(vertex).tolerance(),
+        }
+    }
+
     /// The mitres of the skin at `vertex` ([`Plan::mitres`]); none for the sheet itself.
     fn mitres(&self, vertex: VertexId) -> &'p [Mitre] {
         self.plan.map_or(&[], |plan| plan.mitres(vertex))
@@ -472,11 +480,21 @@ impl<'p> Layers<'p> {
                 (curve.clone(), range, direction)
             }
         };
+        // By the layer, in front and behind, the point of the vertex at an end of the link.
+        let ends = match link {
+            Link::Line(_, points) => [0, 1].map(|layer| (layer, points[layer])),
+            Link::Skin(vertex, layer, corner) => {
+                let plan = self.skins[layer].plan.expect("a layer with a new edge is a skin");
+                plan.corner(vertex, corner).0.map(|point| (layer, point))
+            }
+        };
+        let [first, second] = ends.map(|(layer, point)| self.skins[layer].tolerance(world, link.vertex(), point));
         Some(Run {
             link,
             direction,
             curve,
             range,
+            tol: larger_tolerance(first, second),
         })
     }
 }

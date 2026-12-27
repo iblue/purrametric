@@ -79,6 +79,7 @@ mod result;
 mod sample;
 mod smooth;
 mod spine;
+mod square_lattice;
 mod surface_axial;
 mod surface_crest;
 mod surface_distance;
@@ -152,6 +153,7 @@ pub use result::{
     IntersectionError, IntersectionPoint, Lying, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection,
     UncertainReason, UncertainRegion, Verify,
 };
+pub use square_lattice::SquareLattice;
 pub use surface_distance::PreparedSurface;
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
