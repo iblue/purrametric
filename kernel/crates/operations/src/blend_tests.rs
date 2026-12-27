@@ -3996,6 +3996,51 @@ fn a_wall_that_comes_to_the_rim_of_a_support_on_which_the_ball_rolls_ends_the_ba
     }
 }
 
+#[test]
+fn a_wall_that_comes_to_a_contact_beyond_the_start_of_its_chain_ends_the_band() {
+    // A narrow blade stands near the rim of a disc, its tip between a corner at y = 6.5 and one at y = 9. The contact
+    // at the foot of the tip comes to the rim before y = 9, and the ball rolls on along the rim. The side that leans in
+    // over the band crosses the rim beyond the tip, at y = 9.38: there the band goes on to the other side of the blade,
+    // or to the mitre with the round at its foot. The leaning side ends the band, which nothing here builds, and a flat
+    // Face at y = 6.5 would stand in front of it.
+    const RADIUS: f64 = 67.0;
+    let corners = [6.5, 9.0].map(|y| Vec2::new(65.0, y));
+    let angle = 25.0_f64.to_radians();
+    let along = Vec2::new(sin(angle), cos(angle));
+    let half = corners[0].dot(along);
+    let way = sqrt(half * half + RADIUS * RADIUS - corners[0].dot(corners[0])) - half;
+    let on_rim = corners[0] + along * way;
+    assert!(on_rim.y > 9.3, "beyond the tip: {on_rim:?}");
+    for size in [1.4, 1.6] {
+        for alone in [true, false] {
+            let mut world = World::new();
+            let disc = column(&mut world, 1, 0.0, 0.0, RADIUS, -5.0, 5.0);
+            let [near, far] = corners.map(|corner| corner - along * 30.0);
+            let outline = [corners[0], corners[1], far, near].map(|p| (p.x, p.y));
+            let blade = prism_at(&mut world, 2, &outline, -2.0, 18.0);
+            world.boolean(disc, &[blade], BoolOp::Unite).expect("a blade on a disc");
+            name_all(&mut world);
+            let foot = |a: Vec2, b: Vec2| {
+                let middle = (a + b) * 0.5;
+                edge_through(&world, disc, Vec3::new(middle.x, middle.y, 0.0))
+            };
+            let [tip, side] = [foot(corners[0], corners[1]), foot(corners[1], far)];
+            let edges = if alone { vec![tip] } else { vec![tip, side] };
+            let chains: Vec<_> = edges.iter().map(|&edge| (vec![edge], size)).collect();
+            let rounded = fillet(&mut world, disc, &chains);
+            let Err(BlendError::WallBeyondEnd(v, _, contacts)) = rounded else {
+                panic!("r = {size}, alone {alone}: {rounded:?}")
+            };
+            let at = |p: Vec2| Vec3::new(p.x, p.y, 0.0);
+            assert!(world.vertex(v).point().dist(at(corners[0])) < 1e-9);
+            assert!(
+                contacts.iter().any(|p| p.dist(at(on_rim)) < 1e-6),
+                "{contacts:?}, expected {on_rim:?}"
+            );
+        }
+    }
+}
+
 /// Samples per direction of the parameter box of a blend face whose points the tests check against the cross
 /// section: 16 give points all around a closed blend and across it, enough to see a wrong cross section anywhere.
 const FACE_SAMPLES: usize = 16;
