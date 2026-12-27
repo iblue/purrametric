@@ -168,10 +168,6 @@ impl Grid {
     pub fn apart(&self, a: Vec2, b: Vec2) -> f64 {
         (Vec2::new(self.unwrap_near(a.x, b.x), a.y) - b).length()
     }
-    /// The coordinate x of the axis (0: u, 1: v), in the period of a closed u.
-    fn coordinate(&self, axis: usize, x: f64) -> f64 {
-        if axis == 0 { self.wrap_u(x) } else { x }
-    }
     /// The grid of `new` with a knot line of multiplicity `mult` at each of `us` (the lines u = x) and `vs` (v = y):
     /// per line the uniform interior knot nearest to it gives way to it, so that the spans stay about as long as
     /// before. More freedom about the lines than elsewhere, at the cost of `mult` − 1 more control points across each.
@@ -262,16 +258,6 @@ impl Grid {
         self.cv = self.kv.len() - p - 1;
         self.v_inner = closed || self.cv <= self.cu;
         self
-    }
-    /// The knot interval of the axis (0: u, 1: v) that holds x, the last one for x at the end of the range.
-    pub fn interval(&self, axis: usize, x: f64) -> (f64, f64) {
-        let (knots, count) = if axis == 0 {
-            (&self.ku, self.cu)
-        } else {
-            (&self.kv, self.cv)
-        };
-        let s = find_span(count - 1, self.p, self.coordinate(axis, x), knots);
-        (knots[s], knots[s + 1])
     }
     /// The parameters of `per` equal steps in every knot interval of the axis (0: u, 1: v), each at the middle of its
     /// step.

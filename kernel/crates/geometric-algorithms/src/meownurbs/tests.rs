@@ -354,27 +354,54 @@ fn a_knot_line_takes_the_place_of_the_nearest_uniform_knot() {
 #[test]
 fn a_grid_takes_the_middle_of_a_halved_interval_as_a_knot() {
     let grid = Grid::new(5, (0.0, 4.0), (0.0, 1.0), 4, 2);
-    assert_eq!((grid.interval(0, 1.5), grid.interval(0, 4.0)), ((1.0, 2.0), (3.0, 4.0)));
     assert_eq!(grid.within_intervals(1, 2), vec![0.125, 0.375, 0.625, 0.875]);
     let work = grid.solve_work();
     let finer = grid.with_knots(&[1.5], &[]);
     assert_eq!((finer.cu, finer.cv), (10, 7));
-    assert_eq!(
-        (finer.interval(0, 1.2), finer.interval(0, 1.5)),
-        ((1.0, 1.5), (1.5, 2.0))
-    );
+    assert_eq!(finer.range_knots(0), [0.0, 1.0, 1.5, 2.0, 3.0, 4.0]);
     // One control point more along u, with the band still across v: more work by as much.
     assert!((finer.solve_work() - work * 10.0 / 9.0).abs() < 1e-9 * work);
 }
 
 #[test]
 fn a_span_is_halved_once_for_every_halving_of_an_interval_that_holds_the_place() {
-    let mut spans = Spans::new(8.0, None);
-    spans.halve(0, (0.0, 8.0));
-    spans.halve(0, (0.0, 4.0));
-    let at = |x: f64, axis: usize| spans.at(v2(x, x), axis);
-    assert_eq!((at(1.0, 0), at(5.0, 0), at(9.0, 0), at(1.0, 1)), (2.0, 4.0, 8.0, 8.0));
-    assert_eq!(spans.knots(0), vec![4.0, 2.0]);
+    // three intervals of 8 along u, two of 8 along v
+    let first = || Grid::new(5, (0.0, 24.0), (0.0, 16.0), 3, 2);
+    let mut spans = Spans::new(8.0, &first());
+    let interval = |x: f64| spans.interval(0, spans.holding(0, x));
+    assert_eq!(
+        [0.0, 8.0, 15.0, 24.0].map(interval),
+        [(0.0, 8.0), (8.0, 16.0), (8.0, 16.0), (16.0, 24.0)]
+    );
+    let holds = |x: f64, axis: usize| (v2(x, x), axis);
+    assert!(!spans.halve(&[], |_, _| true) && !spans.halve(&[holds(1.0, 0)], |_, _| false));
+    assert!(
+        spans.halve(&[holds(1.0, 0), holds(3.0, 0)], |axis, interval| (axis, interval)
+            == (0, (0.0, 8.0)))
+    );
+    let at = |spans: &Spans, x: f64, axis: usize| spans.at(v2(x, x), axis);
+    assert_eq!([1.0, 5.0, 9.0, 24.0].map(|x| at(&spans, x, 0)), [4.0, 4.0, 8.0, 8.0]);
+    // a quarter beside a whole one: that is halved with it
+    assert!(spans.halve(&[holds(5.0, 0)], |_, _| true));
+    assert_eq!(
+        [1.0, 5.0, 9.0, 13.0, 17.0].map(|x| at(&spans, x, 0)),
+        [4.0, 2.0, 4.0, 4.0, 8.0]
+    );
+    assert_eq!(at(&spans, 1.0, 1), 8.0);
+    let grid = spans.grid(first());
+    assert_eq!(grid.range_knots(0), [0.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0]);
+    assert_eq!(grid.range_knots(1), [0.0, 8.0, 16.0]);
+}
+
+#[test]
+fn round_a_closed_grid_the_first_and_the_last_interval_are_neighbours() {
+    let first = || Grid::closed_u(5, (0.0, 80.0), (0.0, 16.0), 10, 2);
+    let mut spans = Spans::new(8.0, &first());
+    for x in [1.0, 81.0] {
+        assert!(spans.halve(&[(v2(x, 0.0), 0)], |_, _| true));
+    }
+    let widths = [1.0, 3.0, 5.0, 9.0, 73.0, -1.0].map(|x| spans.at(v2(x, 0.0), 0));
+    assert_eq!(widths, [2.0, 2.0, 4.0, 8.0, 4.0, 4.0]);
 }
 
 #[test]

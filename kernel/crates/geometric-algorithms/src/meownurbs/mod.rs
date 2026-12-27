@@ -50,11 +50,12 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    ChainPiece, Continuity, Curve, CurveEval, JointKind, KnotVector, NurbsError, NurbsSurface, PCurve, Surface,
+    ChainPiece, Continuity, Curve, CurveEval, JointKind, KnotVector, NurbsError, NurbsSurface, PCurve, Place, Surface,
     SurfaceEval,
 };
 use pm_numerics::{
-    Box2, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, asin, compare_exact, exceeds_local_tolerance, sqrt,
+    Box2, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, asin, compare_exact, equal_exact, exceeds_local_tolerance,
+    sqrt,
 };
 
 use band::Band;
@@ -445,52 +446,111 @@ fn axis_of(tangent: Vec2) -> usize {
     usize::from(tangent.x.abs() <= tangent.y.abs())
 }
 
-/// The lengths of the spans of a fill's grid, place by place: `base` on the first grid, halved once for every halving
-/// of a knot interval that holds the place.
+/// The knot intervals of a fill's grid as its refinement divides them: those of the first grid, halved where the fill
+/// misses and where one is much wider than the one beside it, so that the control points lie evenly towards a narrow one
+/// ([`Place::graded`]).
 ///
-/// Invariant: every halved interval of an axis was a knot interval of the grid when it was halved, and of a grid closed
-/// round u its u intervals lie in the period that starts at `period`'s start. Established by [`Spans::halve`], whose
-/// caller takes it from the grid.
+/// Invariant: per axis `places` starts with one span per interval of the first grid and is graded, and `ends` are the
+/// parameters of its places. Established by [`Spans::new`], kept by [`Spans::halve`].
 struct Spans {
     /// The span of the first grid, the larger of its two ways.
     base: f64,
-    /// Per axis the intervals halved so far, nested ones among them.
-    halved: [Vec<(f64, f64)>; 2],
-    /// Of a grid closed round u: where its period starts, and its length.
-    period: Option<(f64, f64)>,
+    /// Per axis the knots of the first grid over its range, each once.
+    breaks: [Vec<f64>; 2],
+    /// Per axis the ends of the intervals, as places between those knots.
+    places: [Vec<Place>; 2],
+    /// Per axis the parameters of the places.
+    ends: [Vec<f64>; 2],
+    /// Whether the first axis is closed.
+    closed: bool,
 }
 
 impl Spans {
-    fn new(base: f64, period: Option<(f64, f64)>) -> Spans {
-        Spans {
+    /// The intervals of the grid `first`, graded. `base`: its span, the larger of its two ways.
+    fn new(base: f64, first: &Grid) -> Spans {
+        let breaks = [0, 1].map(|axis| {
+            let mut knots = first.range_knots(axis).to_vec();
+            knots.dedup_by(|a, b| equal_exact(a, b, "the equal knots of one line"));
+            knots
+        });
+        let places = [0, 1].map(|axis| (0..breaks[axis].len()).map(Place::start).collect());
+        let mut spans = Spans {
             base,
-            halved: [Vec::new(), Vec::new()],
-            period,
+            breaks,
+            places,
+            ends: [Vec::new(), Vec::new()],
+            closed: first.period.is_some(),
+        };
+        spans.grade();
+        spans
+    }
+
+    /// Establish that no interval is much wider than the one beside it.
+    fn grade(&mut self) {
+        for axis in 0..2 {
+            let breaks = &self.breaks[axis];
+            self.places[axis] = Place::graded(&self.places[axis], breaks, self.closed && axis == 0);
+            self.ends[axis] = self.places[axis].iter().map(|place| place.t(breaks)).collect();
         }
     }
 
-    /// How often the interval of the axis that holds x has been halved (x of a closed u taken in its period).
-    fn level(&self, axis: usize, x: f64) -> u32 {
-        let x = match (axis, self.period) {
-            (0, Some((start, l))) => start + (x - start).rem_euclid(l),
-            _ => x,
+    /// The interval of the axis that holds x, by its index: the last one for x at the end of the range, x of a closed axis
+    /// taken in its period.
+    fn holding(&self, axis: usize, x: f64) -> usize {
+        let ends = &self.ends[axis];
+        let last = ends.len() - 1;
+        let x = if self.closed && axis == 0 {
+            ends[0] + (x - ends[0]).rem_euclid(ends[last] - ends[0])
+        } else {
+            x
         };
-        self.halved[axis].iter().filter(|&&(a, b)| x >= a && x < b).count() as u32
+        ends.partition_point(|&end| end <= x).clamp(1, last) - 1
+    }
+
+    /// The interval of an index.
+    fn interval(&self, axis: usize, index: usize) -> (f64, f64) {
+        (self.ends[axis][index], self.ends[axis][index + 1])
+    }
+
+    /// The share of an interval of the first grid that the one that holds x takes: halved by every halving.
+    fn share(&self, axis: usize, x: f64) -> f64 {
+        let (index, places) = (self.holding(axis, x), &self.places[axis]);
+        places[index].share(places[index + 1])
     }
 
     /// The span at the point q of the domain for what runs along the axis.
     fn at(&self, q: Vec2, axis: usize) -> f64 {
-        let x = if axis == 0 { q.x } else { q.y };
-        self.base / f64::from(1u32 << self.level(axis, x))
+        self.base * self.share(axis, if axis == 0 { q.x } else { q.y })
     }
 
-    fn halve(&mut self, axis: usize, interval: (f64, f64)) {
-        self.halved[axis].push(interval);
+    /// Halve the intervals that hold one of the `missed` points of the domain, each along its axis, where one may be
+    /// (`may`, asked with the axis and the interval), and grade the rest towards them. Whether any was halved.
+    fn halve(&mut self, missed: &[(Vec2, usize)], may: impl Fn(usize, (f64, f64)) -> bool) -> bool {
+        let mut marked = [0, 1].map(|axis| vec![false; self.places[axis].len() - 1]);
+        for &(q, axis) in missed {
+            let index = self.holding(axis, if axis == 0 { q.x } else { q.y });
+            marked[axis][index] = marked[axis][index] || may(axis, self.interval(axis, index));
+        }
+        if !marked.iter().any(|axis| axis.contains(&true)) {
+            return false;
+        }
+        for (places, marked) in self.places.iter_mut().zip(&marked) {
+            *places = Place::halved(places, |index| marked[index]);
+        }
+        self.grade();
+        true
     }
 
-    /// The middles of the halved intervals of the axis: the knots they add to the first grid.
-    fn knots(&self, axis: usize) -> Vec<f64> {
-        self.halved[axis].iter().map(|&(a, b)| 0.5 * (a + b)).collect()
+    /// The grid `first` with the knots of the halvings.
+    fn grid(&self, first: Grid) -> Grid {
+        let new = [0, 1].map(|axis| -> Vec<f64> {
+            let halved = self.places[axis].iter().zip(&self.ends[axis]);
+            halved
+                .filter(|(place, _)| !place.is_break())
+                .map(|(_, &end)| end)
+                .collect()
+        });
+        first.with_knots(&new[0], &new[1])
     }
 }
 
@@ -986,21 +1046,18 @@ fn diagonal(pts: &[Vec3]) -> f64 {
 /// The first grid has even spans and the knot lines of the joints ([`Setup::joint_lines`]). After each solve, every
 /// knot interval that holds a point of an edge farther from the fill than the tolerance, or a sample where the fill is
 /// not tangent as asked ([`finish`]), is halved along the axis the edge mainly runs along there ([`axis_of`]), where
-/// it may be ([`Setup::halves`]).
+/// it may be ([`Setup::halves`]). An interval much wider than the one beside it is halved with it ([`Spans`]), on the first
+/// grid too, where a joint line lies close to an end of the range or to another one.
 fn refine(s: &Setup, guides: &Guides, position_rounds: usize, height: bool) -> Result<MeowFill, MeowFailure> {
     let (nu, nv) = s.dims(s.first_spans());
     let (w, h) = (s.hi.x - s.lo.x, s.hi.y - s.lo.y);
     let base = (w / nu as f64).max(h / nv as f64);
     let (us, vs) = s.joint_lines(base);
     let seam = s.seam(&us);
-    let period = match (&s.over, seam) {
-        (Over::Band(band), Some(start)) => Some((start, band.l)),
-        _ => None,
-    };
-    let mut spans = Spans::new(base, period);
     let first = || s.first_grid(nu, nv, &us, &vs, seam);
+    let mut spans = Spans::new(base, &first());
     let largest = Grid::new(s.p, (0.0, 1.0), (0.0, 1.0), SPANS_MAX, SPANS_MAX).solve_work();
-    let mut grid = first();
+    let mut grid = spans.grid(first());
     let mut best: Option<(f64, Grid, Solved)> = None;
     loop {
         let out = match s.solve(&grid, &spans, guides, position_rounds, height) {
@@ -1014,28 +1071,14 @@ fn refine(s: &Setup, guides: &Guides, position_rounds: usize, height: bool) -> R
         }
         // (the worst miss against what is accepted of it)
         let miss = (out.dev / s.tol).max(out.g1 / Policy::DEFAULT.g1_fail);
-        let mut marked: [Vec<(f64, f64)>; 2] = [Vec::new(), Vec::new()];
-        for &(q, axis) in &out.missed {
-            let interval = grid.interval(axis, if axis == 0 { q.x } else { q.y });
-            if !s.halves(&grid, axis, interval) {
-                continue;
-            }
-            if !marked[axis].contains(&interval) {
-                marked[axis].push(interval);
-            }
-        }
+        let halved = spans.halve(&out.missed, |axis, interval| s.halves(&grid, axis, interval));
         if best.as_ref().is_none_or(|b| miss < b.0) {
             best = Some((miss, grid, out));
         }
-        if marked.iter().all(Vec::is_empty) {
+        if !halved {
             break;
         }
-        for (axis, intervals) in marked.into_iter().enumerate() {
-            for interval in intervals {
-                spans.halve(axis, interval);
-            }
-        }
-        grid = first().with_knots(&spans.knots(0), &spans.knots(1));
+        grid = spans.grid(first());
         if grid.solve_work() > largest {
             break;
         }
@@ -1251,7 +1294,7 @@ fn samples_of(
             .flat_map(|i| {
                 let (q, axis) = along(a + (b - a) * (i as f64 + 0.5) / m as f64);
                 let x = if axis == 0 { q.x } else { q.y };
-                let parts = 1usize << spans.level(axis, x);
+                let parts = (1.0 / spans.share(axis, x)).round() as usize;
                 (0..parts).map(move |k| a + (b - a) * (i as f64 + k as f64 / parts as f64) / m as f64)
             })
             .collect();

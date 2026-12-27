@@ -354,15 +354,15 @@ impl<'a> Plate<'a> {
 
     /// Refined where the fill misses, as meowNURBS refines: from a grid of [`SPANS_START`] spans along the longer side,
     /// every knot interval that holds a point of an edge farther from the fill than the tolerance, or a sample where
-    /// the fill is not tangent as asked, is halved along the axis the edge mainly runs along there, until it misses
-    /// nowhere, the next grid would take more work to solve than the largest square grid of [`SPANS_MAX`] spans, or
+    /// the fill is not tangent as asked, is halved along the axis the edge mainly runs along there (and one much wider
+    /// than the one beside it with it, [`Spans`]), until it misses nowhere, the next grid would take more work to solve than the largest square grid of [`SPANS_MAX`] spans, or
     /// its system is singular: the best grid's fill, checked and built.
     fn refine(&self) -> Result<MeowFill, MeowFailure> {
         let (nu, nv) = self.dims(SPANS_START);
         let first = || Grid::new(self.p, (self.lo.x, self.hi.x), (self.lo.y, self.hi.y), nu, nv);
-        let mut spans = Spans::new(self.base_span(), None);
+        let mut spans = Spans::new(self.base_span(), &first());
         let largest = Grid::new(self.p, (0.0, 1.0), (0.0, 1.0), SPANS_MAX, SPANS_MAX).solve_work();
-        let mut grid = first();
+        let mut grid = spans.grid(first());
         let mut best: Option<(f64, Grid, Solved)> = None;
         loop {
             let out = match self.solve(&grid, &spans) {
@@ -377,25 +377,14 @@ impl<'a> Plate<'a> {
             } else {
                 0.0
             });
-            let mut marked: [Vec<(f64, f64)>; 2] = [Vec::new(), Vec::new()];
-            for &(q, axis) in &out.missed {
-                let interval = grid.interval(axis, if axis == 0 { q.x } else { q.y });
-                if !marked[axis].contains(&interval) {
-                    marked[axis].push(interval);
-                }
-            }
+            let halved = spans.halve(&out.missed, |_, _| true);
             if best.as_ref().is_none_or(|b| miss < b.0) {
                 best = Some((miss, grid, out));
             }
-            if marked.iter().all(Vec::is_empty) {
+            if !halved {
                 break;
             }
-            for (axis, intervals) in marked.into_iter().enumerate() {
-                for interval in intervals {
-                    spans.halve(axis, interval);
-                }
-            }
-            grid = first().with_knots(&spans.knots(0), &spans.knots(1));
+            grid = spans.grid(first());
             if grid.solve_work() > largest {
                 break;
             }

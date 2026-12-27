@@ -4,7 +4,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
-use pm_geometry::{Circle, Cylinder, Frame, KnotVector, Line, Line2, NurbsCurve, Plane, Sphere, Torus};
+use pm_geometry::{Circle, Cylinder, Frame, GRADED_RATIO, KnotVector, Line, Line2, NurbsCurve, Plane, Sphere, Torus};
 use pm_numerics::{atan2, cos, sin, sqrt};
 
 use super::meow::widest_along;
@@ -1103,6 +1103,33 @@ fn a_jump_of_curvature_only_one_side_has_fades_into_the_fill() {
         );
         // and the side itself is met
         assert!(fill.deviation < near(LONG), "{name}: {} off its sides", fill.deviation);
+    }
+}
+
+/// How many times as wide a knot interval of a fill is as the one beside it at most, over both directions.
+fn most_uneven(fill: &MeowFill) -> f64 {
+    let ratio = |knots: &KnotVector| {
+        let mut ends = knots.knots().to_vec();
+        ends.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+        let widths: Vec<f64> = ends.windows(2).map(|w| w[1] - w[0]).collect();
+        let ratios = widths.windows(2).map(|w| f64::max(w[0] / w[1], w[1] / w[0]));
+        ratios.fold(1.0, f64::max)
+    };
+    f64::max(ratio(fill.surface.u_knots()), ratio(fill.surface.v_knots()))
+}
+
+#[test]
+fn no_knot_interval_of_a_fill_is_much_wider_than_the_one_beside_it() {
+    // a line, an arc and a line against a line; the first one down to a fiftieth of the side
+    for (first, last) in [(12.0, 16.0), (4.0, 24.0), (2.0, 26.0), (0.8, 27.2)] {
+        let side = line_arc_line(0.0, first, (20.0, 0.6), last);
+        let along = Vec3::X * 40.0;
+        let opposite = (vec![segment(along, side.1 + along)], side.1 + along);
+        let uneven = most_uneven(&between_sides(side, opposite, 40.0));
+        assert!(
+            uneven <= GRADED_RATIO * (1.0 + 1e-9),
+            "{uneven} beside a line of {first}"
+        );
     }
 }
 
