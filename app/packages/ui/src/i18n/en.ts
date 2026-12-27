@@ -2041,6 +2041,8 @@ export const en = {
   'warning.Plane.CurvesNotFlat':
     'The picked curves are not quite flat. This is the plane nearest to them; they leave it by up to {n0} mm.',
   'warning.Mirror.ImageWithoutEffect': 'The mirror image is not made: there {o0} reaches no body.',
+  'warning.Loft.GuideEdgeTaken':
+    '{o0} of the guide no longer exists: its fillet or chamfer now takes the whole edge. The guide runs along that instead.',
   'warning.Freeform.ConditionUnused': 'The condition on {o0} is not used: no chosen face has this edge.',
   'warning.Freeform.EditsBound':
     'Entry {n0} moves nothing: the held edges bind all its control points. Use more spans.',

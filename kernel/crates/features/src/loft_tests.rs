@@ -16,9 +16,10 @@ use crate::prelude::*;
 use crate::surface_tests::polyline;
 use crate::tests::{Collect, circle, created, extrude, rectangle, region_reference, solved_sketch};
 use crate::{
-    BasePlane, Feature, FeatureError, LoftConnection, LoftConnector, LoftConnectors, LoftFeature, LoftPoints,
-    OperationError, OperationKind, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice,
-    ProfilePoint, ProfileResult, ReferenceError, SketchFeature, ToolOperation,
+    BasePlane, Feature, FeatureError, FeatureWarning, FilletFeature, FilletSet, LoftConnection, LoftConnector,
+    LoftConnectors, LoftFeature, LoftPoints, OperationError, OperationKind, ParameterError, Part, PlaneChoice,
+    PlaneDefinition, PlaneFeature, PointChoice, ProfilePoint, ProfileResult, ReferenceError, SketchFeature,
+    ToolOperation,
 };
 
 /// Inserts a sketch on `placement` from `edits` and regenerates it; its index and the names each edit created.
@@ -1367,6 +1368,65 @@ fn a_straight_edge_of_a_body_guides_a_loft_as_its_side_edge() {
     let guides = vec![reference(&part, block, &edge)];
     let at = guided_loft(&mut part, regions, guides).expect("the loft regenerates");
     assert_close(volumes(&part, at)[1], 160.0);
+}
+
+#[test]
+fn an_edge_of_a_guide_that_a_blend_takes_whole_is_left_out_beside_the_edge_of_the_blend() {
+    // The block on the square [0, 4]² with a round of radius 1 along its edge at the corner (0, 0): the round takes the
+    // edge whole, and its contact on the wall y = 0 runs from (1, 0, 0) to (1, 0, 10), on the sides of both squares, so
+    // that the loft along it is the block without the round.
+    let (mut part, bottom, top, _, _) = two_equal_squares();
+    let name = part.new_feature_name(Token::Extrude);
+    let block = part.insert(extrude(name, vec![region_reference(&part, bottom, 0)], 10.0));
+    part.regenerate(block).expect("the block regenerates");
+    let upright = |part: &Part, at: usize, (x, y): (f64, f64)| -> Reference {
+        let world = part.state_after(at).expect("computed").world();
+        let [foot, head] = [0.0, 10.0].map(|z| Vec3::new(x, y, z));
+        let (_, edge) = world
+            .edges()
+            .iter()
+            .find(|&(id, _)| {
+                let e = world.edge(id);
+                let (a, b) = (e.curve().eval(e.t0()), e.curve().eval(e.t1()));
+                (a.dist(foot) < 1e-9 && b.dist(head) < 1e-9) || (a.dist(head) < 1e-9 && b.dist(foot) < 1e-9)
+            })
+            .expect("an upright edge there");
+        reference(part, at, &edge.name().expect("named").clone())
+    };
+    let (taken, opposite) = (upright(&part, block, (0.0, 0.0)), upright(&part, block, (4.0, 4.0)));
+    let name = part.new_feature_name(Token::Fillet);
+    let set = FilletSet {
+        targets: vec![taken.clone()],
+        size: 1.0,
+        controls: Vec::new(),
+    };
+    let round = part.insert(Feature::Fillet(FilletFeature::new(name, vec![set], false)));
+    part.regenerate(round).expect("the round regenerates");
+    let contact = upright(&part, round, (1.0, 0.0));
+    let regions = || vec![region_reference(&part, bottom, 0), region_reference(&part, top, 0)];
+    let (first, second, third) = (regions(), regions(), regions());
+
+    let at = guided_loft(&mut part, first, vec![contact.clone(), taken.clone()]).expect("the loft regenerates");
+    assert_close(volumes(&part, at)[1], 160.0);
+    let [FeatureWarning::GuideEdgeTaken { edge }] = part.warnings(at) else {
+        panic!("{:?}", part.warnings(at));
+    };
+    assert_eq!(edge, taken.name());
+    part.remove(at);
+
+    // Alone, or beside an edge that is none of the round, nothing runs where the edge was.
+    for (regions, guides, lost) in [
+        (second, vec![taken.clone()], 0),
+        (third, vec![opposite, taken.clone()], 1),
+    ] {
+        let first_guide = regions.len();
+        let error = guided_loft(&mut part, regions, guides).expect_err("the edge is lost");
+        let FeatureError::Reference(at, ReferenceError::Lost) = error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(at, first_guide + lost);
+        part.remove(part.features().len() - 1);
+    }
 }
 
 #[test]

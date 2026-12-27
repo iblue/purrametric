@@ -2113,6 +2113,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.Plane.CurvesNotFlat':
     'Die gewählten Kurven sind nicht ganz eben. Dies ist die nächstliegende Ebene; sie weichen um bis zu {n0} mm von ihr ab.',
   'warning.Mirror.ImageWithoutEffect': 'Das Spiegelbild wird nicht angelegt: Dort erreicht {o0} keinen Körper.',
+  'warning.Loft.GuideEdgeTaken':
+    '{o0} der Leitkurve gibt es nicht mehr: Ihre Verrundung oder Fase nimmt jetzt die ganze Kante ein. Die Leitkurve läuft stattdessen an dieser entlang.',
   'warning.Freeform.ConditionUnused':
     'Die Bedingung an {o0} wird nicht verwendet: Keine gewählte Fläche hat diese Kante.',
   'warning.Freeform.EditsBound':

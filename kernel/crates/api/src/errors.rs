@@ -1727,6 +1727,12 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             numbers: Vec::new(),
             position: None,
         },
+        FeatureWarning::GuideEdgeTaken { edge } => ErrorView {
+            code: "Loft.GuideEdgeTaken".to_string(),
+            objects: vec![names.id(edge)],
+            numbers: Vec::new(),
+            position: None,
+        },
         FeatureWarning::ConditionUnused { edge } => ErrorView {
             code: "Freeform.ConditionUnused".to_string(),
             objects: vec![names.id(edge)],
@@ -3581,6 +3587,11 @@ mod tests {
         }
         let view = warning_view(&FeatureWarning::PlaneNearCurves { deviation: 0.02 }, &mut names);
         assert_eq!((view.code.as_str(), view.numbers), ("Plane.CurvesNotFlat", vec![0.02]));
+        let view = warning_view(&FeatureWarning::GuideEdgeTaken { edge: face() }, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects),
+            ("Loft.GuideEdgeTaken", vec![names.id(&face())])
+        );
         let view = warning_view(&FeatureWarning::ConditionUnused { edge: face() }, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects),
