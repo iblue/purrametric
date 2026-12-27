@@ -15,7 +15,9 @@ use pm_geometry::{
     Ellipse, Frame, KnotVector, Law, NormalSide, NurbsCurve, PCurveEval, Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, acos, asin, sin, sin_cos, sin_cos_degrees, sqrt, tan};
+use pm_numerics::{
+    FIT_ACCURACY, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, acos, asin, sin, sin_cos, sin_cos_degrees, sqrt, tan,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneRef, VertexRef, World};
 
@@ -240,7 +242,13 @@ fn faces_tangent_along_their_edge_keep_it_between_their_offsets() {
 
 /// Two walls 10 long and 30 high that meet in a crease at the angle `angle`, as one sheet: the wall in y = 0 over x
 /// from −10 to 0, facing −y, and the wall from the origin along (cos α, sin α, 0), facing (sin α, −cos α, 0).
-fn creased_walls(world: &mut World, angle: f64) -> BodyId {
+pub(crate) fn creased_walls(world: &mut World, angle: f64) -> BodyId {
+    leaning_walls(world, angle, 0.0)
+}
+
+/// The walls of [`creased_walls`] whose crease leans along x by `lean` per unit of its height: the walls run along
+/// (`lean`, 0, 1), and their boundary meets the crease at an angle.
+pub(crate) fn leaning_walls(world: &mut World, angle: f64, lean: f64) -> BodyId {
     let (sin, cos) = sin_cos(angle);
     let c = [
         Vec3::new(-10.0, 0.0, 0.0),
@@ -255,8 +263,11 @@ fn creased_walls(world: &mut World, angle: f64) -> BodyId {
             .collect(),
         corners: c.to_vec(),
     }];
-    let body = extruded(world, 1, 0.0, &loops, 30.0);
-    let walls = [-Vec3::Y, Vec3::new(sin, -cos, 0.0)];
+    let up = Vec3::new(lean, 0.0, 1.0) * 30.0;
+    let ground = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let body = extruded_along(world, 1, ground, &loops, up);
+    let second = Vec3::new(cos, sin, 0.0).cross(up).normalized();
+    let walls = [-Vec3::Y, second.expect("a wall")];
     let gone: Vec<FaceId> = world
         .body(body)
         .faces()
@@ -275,8 +286,7 @@ fn a_crease_whose_faces_part_at_its_ends_is_where_their_offsets_cross() {
     // part at the ends of the crease as in its middle, so that the images of a vertex there lie 4 · sin(α / 2) apart:
     // the vertex is no image, and neither is the edge. It is the line in which the offsets cross, through
     // (2 · tan(α / 2), −2), 0.003 from either image at α = 0.003.
-    // At 0.0003 the end separation fits in one Vertex tolerance, but the interior is transverse too.
-    for angle in [0.0003, 0.003, 0.05] {
+    for angle in [0.003, 0.05] {
         let mut world = World::new();
         let body = creased_walls(&mut world, angle);
         let skin = skin_of(&mut world, body, 2.0);
@@ -409,7 +419,9 @@ fn rounded_with_a_bent_front(world: &mut World, out: f64) -> BodyId {
 fn a_corner_that_two_rounds_share_lies_in_the_middle_of_its_images() {
     // The two rounds end on the crease of the front 3.5·10⁻⁴ apart, and one vertex between the two ends holds both.
     // The offset by t moves the ends to (1 + t) times that. From one of them the other is too far for the tolerance of
-    // the old vertex at -0.1, and at 2 for any; from the middle none is farther than half of it.
+    // the old vertex at -0.1, and at 2 for any; from the middle none is farther than half of it. Over 0.1 the crease
+    // itself has no side: its two images part by 3.5·10⁻⁴, and the vertex holds both.
+    let turn = 2.0 * 0.1_f64.to_radians();
     let apart = 2.0 * 0.1 * sin(0.1_f64.to_radians()) * sqrt(1.01);
     for out in [-0.5, -0.1, 0.5, 2.0, 4.0] {
         let mut world = World::new();
@@ -426,7 +438,8 @@ fn a_corner_that_two_rounds_share_lies_in_the_middle_of_its_images() {
         assert_eq!(counts(&world, moved), before, "the topology stays, by {out}");
         let widest = world.body(moved).vertices().map(|v| v.tolerance()).fold(0.0, f64::max);
         let own = world.body(body).vertices().map(|v| v.tolerance()).fold(0.0, f64::max);
-        let half = 0.5 * apart * (1.0 + out);
+        let parted = Some(turn * out.abs()).filter(|&parting| parting <= MAX_LOCAL_TOL);
+        let half = 0.5 * (apart * (1.0 + out) + parted.unwrap_or(0.0));
         assert!(
             widest <= own.max(half + 2.0 * LINEAR_RESOLUTION),
             "by {out}: {widest} for {half}"
@@ -439,6 +452,59 @@ fn a_corner_that_two_rounds_share_lies_in_the_middle_of_its_images() {
             volume(moved),
             volume(anew)
         );
+    }
+}
+
+#[test]
+fn a_sharp_edge_moved_by_less_than_an_edge_may_be_off_lies_where_the_offsets_cross() {
+    // A block moved outwards by 5·10⁻⁴: its edges have no side over so little, and the images of an edge under its two
+    // faces part by 7·10⁻⁴. But the offsets cross at right angles in a known line.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0));
+    name_all(&mut world);
+    let out = 0.5 * MAX_LOCAL_TOL;
+    let made = world.offset_solid(body, |_| FaceImage::offset(out), keep);
+    let made = made.expect("the moved block")[0];
+    for vertex in world.body(made).vertices() {
+        let at = vertex.point();
+        let off = |x: f64, far: f64| (x + out).abs().min((x - far - out).abs());
+        let off = off(at.x, 10.0).max(off(at.y, 20.0)).max(off(at.z, 30.0));
+        assert!(off < 1e-9 && vertex.tolerance() < 2.0 * LINEAR_RESOLUTION, "{at:?}");
+    }
+}
+
+#[test]
+fn a_crease_without_a_side_over_the_distance_keeps_its_edge() {
+    // Walls that turn by 0.0003, either way: over 2 their offsets part by 6·10⁻⁴ at the crease, no more than an edge
+    // may be off. The edge is its image and holds both, and so do its vertices. Over 5 they part by 1.5·10⁻³, and the
+    // edge is the line in which they cross, at 5 · tan(α / 2) beside the crease.
+    for angle in [0.0003, -0.0003] {
+        for (distance, stays) in [(2.0, true), (5.0, false)] {
+            let mut world = World::new();
+            let body = creased_walls(&mut world, angle);
+            let skin = skin_of(&mut world, body, distance);
+            let crease = world
+                .body(skin)
+                .edges()
+                .find(|e| e.lanes().count() == 2)
+                .expect("the crease");
+            let at = crease.curve().eval(0.5 * (crease.t0() + crease.t1()));
+            let (sin, cos) = sin_cos(0.5 * angle);
+            let crossing = Vec3::new(distance * sin / cos, -distance, at.z);
+            let parting = 2.0 * distance * sin.abs();
+            let largest = crease
+                .vertices()
+                .map(|v| v.tolerance())
+                .fold(crease.tolerance(), f64::max);
+            if stays {
+                assert!(at.dist(crossing) < parting, "{angle}, {distance}: {at:?}");
+                assert!(largest > 0.5 * parting && largest <= MAX_LOCAL_TOL, "{largest}");
+            } else {
+                assert!(at.dist(crossing) < 1e-9, "{angle}, {distance}: {at:?}");
+                assert!(largest < 2.0 * LINEAR_RESOLUTION, "{largest}");
+            }
+            assert_eq!(world.deep_check(Some(skin)), vec![], "{angle}, {distance}");
+        }
     }
 }
 

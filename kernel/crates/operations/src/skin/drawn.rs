@@ -103,7 +103,7 @@ impl MeetingSide {
         let edge = lane.edge();
         (0..=EDGE_PLACES)
             .map(|place| part_bound(edge.t0(), edge.t1(), EDGE_PLACES, place))
-            .all(|t| Rim::at(lane, t).is_some_and(|rim| !rim.opens(outward)))
+            .all(|t| Rim::at(lane, t, distance.abs()).is_some_and(|rim| !rim.opens(outward)))
     }
 
     /// The direction of a Point from the Lane. Equal includes the Lane on either side.

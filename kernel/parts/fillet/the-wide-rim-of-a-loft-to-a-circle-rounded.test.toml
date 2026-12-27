@@ -1,0 +1,15 @@
+# The loft without the rounds holds 304626.100. A ball of radius 3 rolled along the floor and the ruled walls takes
+# 2393.3 from it, integrated by hand in the planes across the way of its centre, one wall at a time. The walls meet in
+# kinks of 1 to 7 degrees at the height of the ball, where this counts the overlap of two neighbours twice: 2384.7.
+description = "The rim at the wide end of a loft from a rectangle with round corners to a circle, rounded with radius 3: the Surfaces of the rounds fold beyond their Faces, and as STEP each is written between its four sides"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 26
+edges = 64
+vertices = 40
+genus = 0
+volume = 302241.38801377936
+area = 37824.181649522776
+centroid = [-0.00000000000010077971389650336, -0.000000000000001549147629152332, 27.498540112224397]

@@ -36,7 +36,7 @@
 //! where the image across the edge beside it ends that of the face as well.
 
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment3, Convexity, FaceIndex, FacePlace, NearestFaces, NearestPlace};
+use pm_face_algorithms::{Containment3, FaceIndex, FacePlace, NearestFaces, NearestPlace};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{AtDistance, MeetingPoint};
 use pm_geometry::{Curve, CurveEval, Line, PCurveEval, Surface, SurfaceEval};
@@ -50,6 +50,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::moved::Moved;
+use super::moving::largest_distance;
 use super::outline::{Joint, Sides};
 use super::rim::{NEAR, Rim, Turn, is_less};
 
@@ -222,6 +223,8 @@ pub(super) struct Wall<'w> {
     /// Whether the wall lies outside the solid, and is added to it; else inside, and is taken away.
     outward: bool,
     sources: BTreeMap<FaceId, Source>,
+    /// The largest of the thicknesses: over it the edges of the solid have a side or none ([`Rim`]).
+    size: f64,
 }
 
 impl<'w> Wall<'w> {
@@ -264,6 +267,7 @@ impl<'w> Wall<'w> {
             faces: NearestFaces::new(world, FaceIndex::new(world.body(body))),
             outward: moved.outward,
             sources,
+            size: largest_distance(&moved.moving),
         }
     }
 
@@ -309,7 +313,7 @@ impl<'w> Wall<'w> {
                     .into_iter()
                     .flatten()
                     .find_map(|lane| along_normal(lane.face(), lane.pcurve().eval(t)))
-                    .or_else(|| Rim::at(lane, t)?.holds_beside())
+                    .or_else(|| Rim::at(lane, t, self.size)?.holds_beside())
             }
         };
         by_place.or_else(|| {
@@ -337,7 +341,7 @@ impl<'w> Wall<'w> {
             .flat_map(move |(source, lane)| {
                 let (start, end) = lane.range();
                 part_middles(start, end, along).filter_map(move |t| {
-                    let rim = Rim::at(lane, t).filter(|rim| !rim.opens(self.outward))?;
+                    let rim = Rim::at(lane, t, self.size).filter(|rim| !rim.opens(self.outward))?;
                     let from = self.goes_on_up_to(&rim);
                     if is_less(from, source.thickness) != Some(true) {
                         return None;
@@ -377,7 +381,7 @@ impl<'w> Wall<'w> {
     fn is_beside_slower(&self, source: &Source, at: Vec3) -> bool {
         self.world.face(source.face).lanes().any(|lane| {
             is_less(self.across(lane).thickness, source.thickness) == Some(true)
-                && Rim::nearest(lane, at)
+                && Rim::nearest(lane, at, self.size)
                     .is_none_or(|rim| rim.at.coincides(at, BESIDE * source.thickness) && rim.opens(self.outward))
         })
     }
@@ -628,7 +632,7 @@ impl<'w> Wall<'w> {
             }
         }
         // The edges with an end at the place, each with that end: which of them is given as `rim` hangs on their order.
-        let ends_here = Turn::at_ends(rim.lane)
+        let ends_here = Turn::at_ends(rim)
             .filter(|turn| turn.is_at(rim.at) && !passing.apart.holds(turn.other))
             .filter_map(|turn| turn.beside());
         for rim in std::iter::once(*rim).chain(ends_here) {
@@ -659,7 +663,7 @@ impl<'w> Wall<'w> {
         let (p, size) = (passing.p, passing.beside());
         let (mut sides, mut past) = (Sides::of(own), None);
         let mut from = *rim;
-        while let Some(turn) = Turn::of(from.lane, leaves) {
+        while let Some(turn) = Turn::of(&from, leaves) {
             let is_last = opened_at == Some(turn.vertex.id()) || passing.apart.holds(turn.other);
             if is_last || !turn.vertex.point().coincides(rim.at, size) {
                 break;
@@ -670,7 +674,7 @@ impl<'w> Wall<'w> {
             if has_bent_away || turn.bends_around(&from, size)? {
                 break;
             }
-            let beside = Rim::nearest(turn.other, p)?;
+            let beside = turn.nearest_beside(p)?;
             let joint = turn.joint(&from, &beside, size)?;
             let is_past_tip = joint == Joint::LooksOut && turn.is_past_tip(&from, &beside, size);
             let is_inside = if is_past_tip {
@@ -707,11 +711,11 @@ impl<'w> Wall<'w> {
     fn passes_gap(&self, passing: &Passing<'_>, rim: &Rim<'w>) -> Option<bool> {
         let (p, size) = (passing.p, passing.beside());
         let mut told = Some(false);
-        for turn in Turn::at_ends(rim.lane) {
+        for turn in Turn::at_ends(rim) {
             if !turn.vertex.point().coincides(rim.at, size) || !turn.bends_around(rim, size)? {
                 continue;
             }
-            let beside = Rim::nearest(turn.other, p)?;
+            let beside = turn.nearest_beside(p)?;
             if beside.is_inside(p) == Some(true) {
                 continue;
             }
@@ -851,7 +855,7 @@ impl<'w> Wall<'w> {
         if !passing.apart.is_empty() {
             return None;
         }
-        let to_the_other = Turn::of(across.lane, turn.leaves)
+        let to_the_other = Turn::of(&across, turn.leaves)
             .map(|turn| turn.other)
             .filter(|&lane| self.across(lane).face == self.across(turn.lane).face);
         let apart = Apart([Some(across.lane.id()), to_the_other.map(LaneRef::id)]);
@@ -862,7 +866,7 @@ impl<'w> Wall<'w> {
     fn place_of(&self, source: &Source, at: FacePlace) -> Option<Rim<'w>> {
         match at {
             FacePlace::Inside(_) => None,
-            FacePlace::Boundary(lane, t) => Rim::at(self.world.face(source.face).lane_at(lane), t),
+            FacePlace::Boundary(lane, t) => Rim::at(self.world.face(source.face).lane_at(lane), t, self.size),
         }
     }
 
@@ -915,17 +919,17 @@ impl<'w> Wall<'w> {
             if !is_slower || passing.apart.holds(lane) {
                 continue;
             }
-            let rim = Rim::nearest(lane, p)?;
+            let rim = Rim::nearest(lane, p, self.size)?;
             if !rim.at.coincides(at, size) || rim.is_inside(p) == Some(false) || !rim.opens(self.outward) {
                 continue;
             }
             let is_past = self.leans_beside(&rim, p).map(|leans| !leans);
             let mut goes_on = either(is_past, self.goes_on(passing, &rim));
             // At a corner that looks into the face the image ends only where both its edges end it.
-            for turn in Turn::at_ends(lane) {
+            for turn in Turn::at_ends(&rim) {
                 let looks_in = turn.vertex.point().coincides(at, size) && turn.side(size) == Some(Comparison::Greater);
                 if looks_in && goes_on != Some(true) {
-                    goes_on = either(goes_on, self.goes_on(passing, &Rim::nearest(turn.other, p)?));
+                    goes_on = either(goes_on, self.goes_on(passing, &turn.nearest_beside(p)?));
                 }
             }
             told = both(told, goes_on);
@@ -954,9 +958,9 @@ impl<'w> Wall<'w> {
         let mut opens = Vec::new();
         for edge in vertex.edges() {
             let lane = edge.lanes().next().expect("every edge of a solid has two lanes");
-            let t = edge.project(vertex.point()).0;
-            if edge.convexity(t) != Convexity::Smooth {
-                opens.push(Rim::at(lane, t)?.opens(self.outward));
+            let rim = Rim::at(lane, edge.project(vertex.point()).0, self.size)?;
+            if !rim.is_smooth() {
+                opens.push(rim.opens(self.outward));
             }
         }
         if opens.len() <= SIDE_BY_SIDE {

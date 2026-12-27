@@ -43,9 +43,11 @@ pub(super) fn goes_outward(distance: f64) -> Option<bool> {
     }
 }
 
-/// A place of the boundary of a face, as the face lies there.
+/// A place of the boundary of a face, as the face lies there, seen over the distance its faces go: an edge over which
+/// they turn by less than it may be off over that distance has no side, and its faces go on into each other there
+/// ([`FaceAlgorithmsEdgeRef::convexity`]).
 ///
-/// Invariant: `out` is a unit vector. Established by [`Rim::at`].
+/// Invariant: `out` is a unit vector, `size` is not negative. Established by [`Rim::at`].
 #[derive(Clone, Copy)]
 pub(super) struct Rim<'w> {
     pub(super) lane: LaneRef<'w>,
@@ -54,22 +56,25 @@ pub(super) struct Rim<'w> {
     pub(super) at: Vec3,
     /// The unit direction out of the face, across the lane.
     pub(super) out: Vec3,
+    /// How far the faces go at most, in mm.
+    size: f64,
 }
 
 impl<'w> Rim<'w> {
-    /// The place `t` of `lane`; none where the lane has no direction there.
-    pub(super) fn at(lane: LaneRef<'w>, t: f64) -> Option<Rim<'w>> {
+    /// The place `t` of `lane`, whose faces go by `size` at most; none where the lane has no direction there.
+    pub(super) fn at(lane: LaneRef<'w>, t: f64, size: f64) -> Option<Rim<'w>> {
         Some(Rim {
             lane,
             t,
             at: lane.edge().curve().eval(t),
             out: -lane.inward(t).normalized()?,
+            size,
         })
     }
 
-    /// The place of `lane` nearest to `p`.
-    pub(super) fn nearest(lane: LaneRef<'w>, p: Vec3) -> Option<Rim<'w>> {
-        Rim::at(lane, lane.edge().project(p).0)
+    /// The place of `lane` nearest to `p`, as [`Rim::at`] gives it.
+    pub(super) fn nearest(lane: LaneRef<'w>, p: Vec3, size: f64) -> Option<Rim<'w>> {
+        Rim::at(lane, lane.edge().project(p).0, size)
     }
 
     /// (u, v) on the face.
@@ -82,7 +87,7 @@ impl<'w> Rim<'w> {
     /// # Preconditions
     /// The edge is one of a solid.
     pub(super) fn across(&self) -> Option<Rim<'w>> {
-        Rim::at(self.lane_across(), self.t)
+        Rim::at(self.lane_across(), self.t, self.size)
     }
 
     /// The lane of the face across the edge.
@@ -126,7 +131,7 @@ impl<'w> Rim<'w> {
     /// At an end of the edge that of the convexity of the next one, else that of [`Rim::is_inside`].
     pub(super) fn is_inside_side(&self, p: Vec3, outward: bool) -> Option<bool> {
         let parts = |turn: &Turn<'_>| turn.beside().is_some_and(|beside| beside.opens(outward));
-        let Some(turn) = Turn::at_ends(self.lane).find(|turn| turn.is_at(self.at) && parts(turn)) else {
+        let Some(turn) = Turn::at_ends(self).find(|turn| turn.is_at(self.at) && parts(turn)) else {
             return self.is_inside(p);
         };
         let [_, away] = turn.directions()?;
@@ -161,8 +166,8 @@ impl<'w> Rim<'w> {
     /// The place nearest to `p` of the lane that follows this one in the loop at the end of the edge at which the place
     /// lies, or comes before it there; none where it lies at no end, or the lane follows itself.
     pub(super) fn beside_end(&self, p: Vec3) -> Option<Rim<'w>> {
-        let turn = Turn::at_ends(self.lane).find(|turn| turn.is_at(self.at))?;
-        Rim::nearest(turn.other, p)
+        let turn = Turn::at_ends(self).find(|turn| turn.is_at(self.at))?;
+        turn.nearest_beside(p)
     }
 
     /// The place at which `p` lies beside the loop of the face, as one comes to it from this one past the end of the
@@ -194,9 +199,14 @@ impl<'w> Rim<'w> {
             .any(|vertex| vertex.point().coincides(self.at, NEAR))
     }
 
-    /// Whether the edge is smooth at the place.
+    /// Whether the faces of the edge go on into each other at the place: the edge has no side.
     pub(super) fn is_smooth(&self) -> bool {
-        self.lane.edge().convexity(self.t) == Convexity::Smooth
+        self.convexity() == Convexity::Smooth
+    }
+
+    /// The side of the edge at the place over the distance its faces go.
+    fn convexity(&self) -> Convexity {
+        self.lane.edge().convexity(self.t, self.size)
     }
 
     /// Whether the points beside the normals of both faces of the edge whose place of the solid nearest to them is this
@@ -209,7 +219,7 @@ impl<'w> Rim<'w> {
         if self.is_end() {
             return None;
         }
-        match self.lane.edge().convexity(self.t) {
+        match self.convexity() {
             Convexity::Convex(_) => Some(false),
             Convexity::Concave(_) => Some(true),
             Convexity::Smooth => None,
@@ -220,7 +230,7 @@ impl<'w> Rim<'w> {
     /// (`outward`) or into it, so that what lies between them beyond the edge is swept too: at a convex edge outside
     /// the solid, at a concave one inside it.
     pub(super) fn opens(&self, outward: bool) -> bool {
-        match self.lane.edge().convexity(self.t) {
+        match self.convexity() {
             Convexity::Convex(_) => outward,
             Convexity::Concave(_) => !outward,
             Convexity::Smooth => false,
@@ -312,7 +322,7 @@ impl<'w> Rim<'w> {
             let Some(FacePlace::Boundary(lane, t)) = nearest.filter(|_| seen.insert(turned.id())) else {
                 continue;
             };
-            let end = Rim::at(turned.lane_at(lane), t);
+            let end = Rim::at(turned.lane_at(lane), t, self.size);
             let ends = end.into_iter().chain(end.and_then(|end| end.beside_end(p)));
             let beyond =
                 ends.filter(|end| end.lane.edge().id() != rim.lane.edge().id() && end.is_inside(p) != Some(true));
@@ -333,11 +343,15 @@ pub(super) struct Turn<'w> {
     pub(super) leaves: bool,
     pub(super) vertex: VertexRef<'w>,
     pub(super) other: LaneRef<'w>,
+    /// How far the faces go at most, as the places of its lanes hold it ([`Rim`]).
+    size: f64,
 }
 
 impl<'w> Turn<'w> {
-    /// The corner at the end of `lane` (`leaves`) or at its start; none on a ring and where the lane follows itself.
-    pub(super) fn of(lane: LaneRef<'w>, leaves: bool) -> Option<Turn<'w>> {
+    /// The corner at the end of the lane of `rim` (`leaves`) or at its start; none on a ring and where the lane follows
+    /// itself.
+    pub(super) fn of(rim: &Rim<'w>, leaves: bool) -> Option<Turn<'w>> {
+        let lane = rim.lane;
         let (vertex, other) = if leaves {
             (lane.end_vertex()?, lane.next())
         } else {
@@ -348,14 +362,16 @@ impl<'w> Turn<'w> {
             leaves,
             vertex,
             other,
+            size: rim.size,
         })
     }
 
-    /// The corners at the start and at the end of `lane`.
-    pub(super) fn at_ends(lane: LaneRef<'w>) -> impl Iterator<Item = Turn<'w>> {
+    /// The corners at the start and at the end of the lane of `rim`.
+    pub(super) fn at_ends(rim: &Rim<'w>) -> impl Iterator<Item = Turn<'w>> {
+        let rim = *rim;
         [false, true]
             .into_iter()
-            .filter_map(move |leaves| Turn::of(lane, leaves))
+            .filter_map(move |leaves| Turn::of(&rim, leaves))
     }
 
     /// Whether the vertex lies at `at`.
@@ -366,13 +382,18 @@ impl<'w> Turn<'w> {
     /// The place of the lane at the vertex. None where it has no direction there.
     pub(super) fn own(&self) -> Option<Rim<'w>> {
         let (start, end) = self.lane.range();
-        Rim::at(self.lane, if self.leaves { end } else { start })
+        Rim::at(self.lane, if self.leaves { end } else { start }, self.size)
     }
 
     /// The place of the other lane at the vertex. None where it has no direction there.
     pub(super) fn beside(&self) -> Option<Rim<'w>> {
         let (start, end) = self.other.range();
-        Rim::at(self.other, if self.leaves { start } else { end })
+        Rim::at(self.other, if self.leaves { start } else { end }, self.size)
+    }
+
+    /// The place of the other lane nearest to `p`. None where it has no direction there.
+    pub(super) fn nearest_beside(&self, p: Vec3) -> Option<Rim<'w>> {
+        Rim::nearest(self.other, p, self.size)
     }
 
     /// The directions of the lane towards the vertex and of the other lane away from it. None where one of the two has
@@ -439,7 +460,7 @@ impl<'w> Turn<'w> {
             "a share of an edge, all of it where the length asked for reaches past its end",
         );
         let away = self.other.edge().curve().eval(vertex + (far - vertex) * share);
-        let lies_in_the_face = Rim::nearest(self.lane, away)?.is_inside(away)?;
+        let lies_in_the_face = Rim::nearest(self.lane, away, self.size)?.is_inside(away)?;
         Some(if lies_in_the_face {
             Joint::LooksOut
         } else {
@@ -474,6 +495,9 @@ mod tests {
     use crate::tests::segment;
     use crate::{ProfileLoop, ProfileSegment};
 
+    /// How far the faces of these solids go, over which their edges are seen.
+    const GOES: f64 = 3.0;
+
     /// The face of `body` whose box has its middle at `middle`.
     fn face_at(world: &World, body: BodyId, middle: Vec3) -> FaceId {
         let is_there = |face: &FaceRef<'_>| face.space_box().center().coincides(middle, 1e-6);
@@ -483,7 +507,19 @@ mod tests {
     /// The place nearest to `p` of the lane of the face `face` that passes `at`.
     fn rim_at(world: &World, face: FaceId, at: Vec3, p: Vec3) -> Rim<'_> {
         let lane = world.face(face).lanes().find(|lane| lane.edge().project(at).1 < 1e-6);
-        Rim::nearest(lane.expect("an edge there"), p).expect("the lane has a direction")
+        Rim::nearest(lane.expect("an edge there"), p, GOES).expect("the lane has a direction")
+    }
+
+    /// The corners of `face`, each as both of its lanes come to it.
+    fn turns_of(face: FaceRef<'_>) -> impl Iterator<Item = Turn<'_>> {
+        let places = face
+            .lanes()
+            .map(|lane| Rim::at(lane, lane.range().0, GOES).expect("the lane has a direction"));
+        places.flat_map(|rim| {
+            [false, true]
+                .into_iter()
+                .filter_map(move |leaves| Turn::of(&rim, leaves))
+        })
     }
 
     /// The faces across the places [`Rim::behind_turned`] tells of `p` from the lane of `face` that passes `at`, where
@@ -673,13 +709,10 @@ mod tests {
         let body = prism_at(&mut world, 1, &corners, 0.0, 10.0);
         let top = face_at(&world, body, Vec3::new(10.0, 10.0, 10.0));
         let joints = |at: Vec3, p: Vec3| -> Vec<Option<Joint>> {
-            let turns = world
-                .face(top)
-                .lanes()
-                .flat_map(Turn::at_ends)
-                .filter(|turn| turn.is_at(at));
+            let turns = turns_of(world.face(top)).filter(|turn| turn.is_at(at));
             let joint = |turn: Turn<'_>| {
-                let [own, beside] = [turn.lane, turn.other].map(|lane| Rim::nearest(lane, p).expect("a direction"));
+                let own = Rim::nearest(turn.lane, p, GOES).expect("a direction");
+                let beside = turn.nearest_beside(p).expect("a direction");
                 turn.joint(&own, &beside, 5.0)
             };
             turns.map(joint).collect()
@@ -692,7 +725,7 @@ mod tests {
         beside.sort_by_key(|joint| *joint == Some(Joint::BesideSecond));
         assert_eq!(beside, [Some(Joint::BesideFirst), Some(Joint::BesideSecond)]);
         // No edge of these bends around to its corner.
-        let turns = world.face(top).lanes().flat_map(Turn::at_ends);
+        let turns = turns_of(world.face(top));
         let bends = |turn: Turn<'_>| turn.bends_around(&turn.own().expect("a direction"), 5.0);
         assert!(turns.map(bends).all(|bends| bends == Some(false)));
     }
@@ -727,8 +760,8 @@ mod tests {
             let top = |face: &FaceRef<'_>| face.space_box().min.z > 4.0;
             let face = world.body(body).faces().find(top).expect("a face there");
             let turns_at = |x: f64| -> Vec<Turn<'_>> {
-                let turns = face.lanes().flat_map(Turn::at_ends);
-                turns.filter(|turn| turn.is_at(Vec3::new(x, 0.0, 5.0))).collect()
+                let is_there = |turn: &Turn<'_>| turn.is_at(Vec3::new(x, 0.0, 5.0));
+                turns_of(face).filter(is_there).collect()
             };
             let (tips, square) = (turns_at(0.0), turns_at(6.0));
             assert_eq!([tips.len(), square.len()], [2; 2]);
@@ -739,7 +772,7 @@ mod tests {
                 assert_eq!(turn.joint(&own, &beside, 0.01), None);
                 // Nearest to a point past the tip is the tip on both.
                 assert!(turn.is_past_tip(&own, &beside, 3.0));
-                let on_the_other = Rim::nearest(turn.other, Vec3::new(3.0, 0.4, 5.0)).expect("a direction");
+                let on_the_other = turn.nearest_beside(Vec3::new(3.0, 0.4, 5.0)).expect("a direction");
                 assert!(!turn.is_past_tip(&own, &on_the_other, 3.0));
             }
             for turn in square {

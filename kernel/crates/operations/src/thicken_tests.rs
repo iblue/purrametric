@@ -16,7 +16,8 @@ use pm_topology::{BodyId, BodyKind, CheckScope, Direction, FaceId, FaceRef, Faci
 use crate::boolean_tests::{block, name_all, tube};
 use crate::prelude::*;
 use crate::skin_tests::{
-    area, bent_back_at, fold_into_a_round, fold_with_a_divided_ground, fold_with_rim, round_on_a_tilted_floor, strip,
+    area, bent_back_at, fold_into_a_round, fold_with_a_divided_ground, fold_with_rim, leaning_walls,
+    round_on_a_tilted_floor, strip,
 };
 use crate::tests::{circle, faces_only, sheet, slot};
 use crate::{SkinError, SkinFace, ThickenCell, ThickenError};
@@ -1108,4 +1109,22 @@ fn the_sides_of_a_channel_join_its_faces_across_sharp_edges() {
         }
     }
     assert_eq!(smooth, 4, "the two rails inside the channel, in either layer");
+}
+
+#[test]
+fn a_wall_over_a_crease_without_a_side_closes_beside_its_shared_vertices() {
+    // Walls that turn by 3·10⁻⁴ about a crease that leans: over 2 the images of its ends part by 6·10⁻⁴, across the
+    // sides at the top and at the bottom, and each vertex holds both from their middle. The lines from the ends of the
+    // crease to these vertices lie off either side by up to half of that, within what the vertices are known to.
+    let (angle, lean, thickness) = (3e-4, 0.5, 2.0);
+    for angle in [angle, -angle] {
+        let mut world = World::new();
+        let sheet = leaning_walls(&mut world, angle, lean);
+        let expected = area(&world, sheet) * thickness;
+        let solid = thickened(&mut world, sheet, thickness, 0.0);
+        assert_eq!(world.deep_check(Some(solid)), vec![], "{angle}");
+        // Between the images the wall lacks or has twice a wedge of the angle over the thickness: 30 · 3·10⁻⁴ · 2² / 2.
+        let volume = volume(&world, solid);
+        assert!((volume - expected).abs() < 0.03, "{angle}: {volume} for {expected}");
+    }
 }

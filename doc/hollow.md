@@ -41,7 +41,8 @@ The same rule in the plane builds the walls of thin features: the offsets of a c
 | Edge of B | in R |
 |---|---|
 | between two faces whose images of a point agree (\|n_a − n_b\| · d within the resolution): tangent with the same distance, or both with distance 0 | its image, the same on both offsets |
-| a crease: two faces with the same distance other than 0, not stored as smooth, that closes at its ends (they keep one image) | its image under one face, on the offset of the other along the feet of its points, where the plan holds it within the largest local tolerance; otherwise the intersection of the two offsets (see A crease) |
+| without a side over the distance: two faces with the same distance other than 0 whose images part by no more than 0.001 mm ([edge-side.md](edge-side.md)) | its image, the parting in the tolerance of its vertices |
+| a crease: two faces with the same distance other than 0, not stored as smooth and with a side, that closes at its ends (they keep one image) | its image under one face, on the offset of the other along the feet of its points, where the plan holds it within the largest local tolerance; otherwise the intersection of the two offsets (see A crease) |
 | sharp | intersection of the two offsets: toward the convex side the faces grow up to there, toward the concave side they are trimmed there. The new edge is the branch through the point of both offsets next to the midpoint of the old edge ([Edges from their neighborhood](#edges-from-their-neighborhood)) |
 | smooth, faces with different distance (a closed face tangent to an opened one) | two images, one on each offset, and between them the step surface (see Steps) |
 
@@ -165,7 +166,7 @@ At an Edge at which the images cross before they come over it, each ends on the 
 
 ## The walls as a set of points
 
-Which Faces drop out and how the pieces of a solid are combined follows from the topology and from R. Whether the solid built that way is the offset is asked of a definition that knows neither: the wall W is what the images sweep on the way from their Faces to their places, all starting and arriving at once (`skin/wall.rs`). O is B − W for walls inside and B ∪ W for walls outside. Over its Face an image passes over every point no higher than its thickness. Beyond an Edge it goes on as far as the image of the Face across lets it:
+Which Faces drop out and how the pieces of a solid are combined follows from the topology and from R. Whether the solid built that way is the offset is asked of a definition that knows neither: the wall W is what the images sweep on the way from their Faces to their places, all starting and arriving at once (`skin/wall.rs`). O is B − W for walls inside and B ∪ W for walls outside. Over its Face an image passes over every point no higher than its thickness. An Edge is smooth here where it has no side over the largest of the thicknesses ([edge-side.md](edge-side.md)). Beyond an Edge the image goes on as far as that of the Face across lets it:
 
 | Edge, seen from the side of the wall | The image goes on beyond it |
 |---|---|
@@ -319,7 +320,7 @@ Release, native, one thread: before, `VertexSplits` after about 2.6 s; with the 
 
 The corners at a Vertex of B can end at points a little apart, although nothing splits there:
 
-- **Smooth Edges that turn a little.** The kernel stores an Edge as smooth where its Faces turn by an angle α that parts them over their size by no more than the tolerance of the Edge. α need not be 0, and over the distance d the images of a Vertex under the two Faces part by α · d. Example: 0.00037° over 5 mm, 0.00003 mm.
+- **Smooth Edges that turn a little.** The kernel stores an Edge as smooth where its Faces turn by an angle α that parts them over their size by no more than the tolerance of the Edge. An Edge without a side over the distance ([edge-side.md](edge-side.md)) is treated the same, stored as smooth or not. α need not be 0, and over the distance d the images of a Vertex under the two Faces part by α · d. Example: 0.00037° over 5 mm, 0.00003 mm.
 - **A corner that two rounds share.** Two rounds end on a crease up to 0.001 mm apart, and the Fillet puts one Vertex between the two ends, with a tolerance that holds both ([fillet-centres.md](fillet-centres.md)). An offset by d carries each end along the axis of its round, and their distance grows or shrinks by the factor (r + d) / r.
 
 **Rule: the points are one Vertex where a ball around them, its own size and the tolerances of the Edges fit within 0.001 mm (`MAX_LOCAL_TOL`).** The Vertex lies in the centre of the smallest such ball (`middle_of`), and every new Edge has to run past it no farther than the radius of the ball, the tolerance of the old Vertex and its own tolerance together. The order of the tries (`vertex_plan`):

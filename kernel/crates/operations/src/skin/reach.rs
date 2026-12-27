@@ -116,7 +116,7 @@ impl Reach {
             let edge = lane.edge();
             for (place, foot) in self.lanes.get(&lane.id()).into_iter().flatten().enumerate() {
                 let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, place);
-                if Rim::at(lane, t).is_some_and(|rim| rim.opens(outward)) {
+                if Rim::at(lane, t, moving.distance.abs()).is_some_and(|rim| rim.opens(outward)) {
                     region = foot.map_or(region, |foot| region.union(&Box2::from_point(foot.uv)));
                     corners.extend(edge.vertices().map(|vertex| vertex.id()));
                 }
@@ -206,7 +206,7 @@ impl<'a> Reaching<'a> {
             let met = point.as_ref().filter(|point| self.is_near(point.position, at));
             for (side, lane) in [a, b].into_iter().enumerate() {
                 let (k, own, other) = (of[side], &self.moving[of[side]], &self.moving[of[1 - side]]);
-                let rim = Rim::at(lane, t);
+                let rim = Rim::at(lane, t, self.room);
                 if let Some(rim) = rim.filter(|rim| self.goes_behind && rim.is_turned_across(other.distance)) {
                     self.take_behind(k, place, &rim);
                     continue;

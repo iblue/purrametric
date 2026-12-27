@@ -463,7 +463,7 @@ fn kind_of(
         for lane in foot.lanes() {
             let edge = lane.edge();
             let t = (edge.t0() + edge.t1()) / 2.0;
-            let this = match edge.convexity(t) {
+            let this = match edge.middle_convexity() {
                 Convexity::Convex(_) => FeatureKind::Depression,
                 Convexity::Concave(_) => FeatureKind::Protrusion,
                 Convexity::Smooth => smooth(lane, t)?,
