@@ -13,10 +13,10 @@ use pm_protocol::feature::{
     DeleteFaceOption, Draft, EndCondition, ExtendEnd, ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, Fairing,
     FeatureParameter, FeatureSpec, FilletControl, FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition,
     FreeformEdgeChoiceView, FreeformEdgeSpec, FreeformEntrySpec, FreeformFaceView, FreeformFrame, FreeformLayerSpec,
-    FreeformSpans, FreeformStrokeSpec, FreeformTargetPart, FreeformTargetSpec, GuideInfluence, HelixSize, HoleEnd,
-    HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind,
-    LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, NetSpace,
-    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PiecePick, PlaneChoice,
+    FreeformMotion, FreeformSpans, FreeformStrokeSpec, FreeformTargetPart, FreeformTargetSpec, GuideInfluence,
+    HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection,
+    LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView,
+    NetSpace, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PiecePick, PlaneChoice,
     PlaneDefinition, PlaneMiddle, PlanePick, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult,
     ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView,
     SurfaceLine, SurfaceOrigin, SurfaceParameter, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation,
@@ -16269,4 +16269,88 @@ fn a_rebuilt_projection_reports_its_fit_and_survives_the_file() {
             tolerance: 0.01
         })
     );
+}
+
+#[test]
+fn a_turn_of_a_freeform_keeps_its_axes_in_the_file_and_axes_without_a_plane_are_refused() {
+    let mut ui = Ui::new();
+    let (lid, _, _) = lid_beside_walls(&mut ui);
+    let spec = |frame: FreeformFrame| FeatureSpec::Freeform {
+        faces: vec![lid],
+        degree: [5, 5],
+        spans: FreeformSpans::Fixed([1, 1]),
+        direction: None,
+        corners: Vec::new(),
+        softness: 0.0,
+        edges: Vec::new(),
+        edits: Vec::new(),
+        layers: Vec::new(),
+        symmetric: None,
+        strokes: vec![
+            FreeformStrokeSpec::Transform {
+                face: 0,
+                degree: [5, 5],
+                spans: [1, 1],
+                points: vec![[2, 2], [2, 3]],
+                frame,
+                at: [2, 2],
+                centre: Some([2, 3]),
+                radius: 1.0,
+                motion: FreeformMotion::Turn {
+                    axis: Coordinate::Z,
+                    angle: 0.25,
+                },
+            },
+            FreeformStrokeSpec::Transform {
+                face: 0,
+                degree: [5, 5],
+                spans: [1, 1],
+                points: vec![[2, 2], [2, 3]],
+                frame: FreeformFrame::Rows,
+                at: [2, 3],
+                centre: None,
+                radius: 0.0,
+                motion: FreeformMotion::Scale {
+                    axis: Some(Coordinate::Y),
+                    factor: 0.5,
+                },
+            },
+        ],
+    };
+    let insert = |spec: FeatureSpec| RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    };
+    let along_one_line = FreeformFrame::Axes {
+        x: [1.0, 0.0, 0.0],
+        y: [-2.0, 0.0, 0.0],
+    };
+    assert!(matches!(
+        ui.refused(insert(spec(along_one_line))),
+        RequestError::BadRequest { .. }
+    ));
+    let view = spec(FreeformFrame::Axes {
+        x: [1.0, 0.0, 0.0],
+        y: [0.0, 1.0, 0.5],
+    });
+    let (inserted, _) = part(ui.send(insert(view.clone())));
+    let made = inserted.features.last().expect("the Freeform");
+    assert_eq!(made.status, FeatureStatus::Ok);
+    let (FeatureSpec::Freeform { strokes, .. }, FeatureSpec::Freeform { strokes: asked, .. }) = (&made.spec, &view)
+    else {
+        panic!("a Freeform: {:?}", made.spec)
+    };
+    assert_eq!(strokes, asked);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    let (reopened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
+    let FeatureSpec::Freeform { strokes, .. } = &reopened.features.last().expect("the Freeform").spec else {
+        panic!("a Freeform")
+    };
+    assert_eq!(strokes, asked);
 }

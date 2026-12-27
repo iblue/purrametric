@@ -25,6 +25,7 @@ import {
   missOf,
   newEntry,
   newFreeform,
+  newTransform,
   nextCondition,
   reportedEdge,
   settled,
@@ -50,7 +51,7 @@ const spec = newFreeform([7]);
 
 /** A move of one control point of the face at `face`. */
 function moveOn(face: number) {
-  return newEntry(NET, face, [[1, 3]], { frame: 'surface', falloff: 1 });
+  return newEntry(NET, face, [[1, 3]], { frame: { type: 'surface' }, falloff: 1 });
 }
 
 /** A layer of the face at `face`. */
@@ -162,6 +163,32 @@ describe('entries', () => {
     const edited = { ...spec, edits: [entry, entry] };
     expect(withEntry(edited, 1, lifted).edits).toEqual([entry, lifted]);
     expect(withoutEntry(withEntry(edited, 1, lifted), 0).edits).toEqual([lifted]);
+  });
+});
+
+describe('a turn or a scaling', () => {
+  const axes = { frame: { type: 'rows' }, falloff: 2, at: [1, 3], centre: [0, 0] } as const;
+  const turned = newTransform(NET, 1, [[1, 3]], axes, { type: 'turn', axis: 'z', angle: 0.5 });
+
+  it('names the net it was made on, its control points, the axes and the centre', () => {
+    expect(turned).toEqual({
+      type: 'transform',
+      face: 1,
+      degree: NET.degree,
+      spans: NET.spans,
+      points: [[1, 3]],
+      frame: { type: 'rows' },
+      at: [1, 3],
+      centre: [0, 0],
+      radius: 2,
+      motion: { type: 'turn', axis: 'z', angle: 0.5 },
+    });
+  });
+
+  it('goes with its face to its new place, and leaves with it', () => {
+    const shaped = withStroke(newFreeform([7, 8]), turned);
+    expect(withFaces(shaped, [8]).strokes).toEqual([{ ...turned, face: 0 }]);
+    expect(withFaces(shaped, [7]).strokes).toEqual([]);
   });
 });
 

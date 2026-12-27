@@ -17,10 +17,8 @@ import {
   MARK_LINE_WIDTH,
   paintKnob,
 } from './knob';
-import type { Handle, ManipulatorFrame, Projection } from './manipulator';
-import { shownHandles } from './manipulator';
+import type { Handle, Projection, ShownHandle } from './manipulator';
 import { paintHandles } from './manipulator-paint';
-import { shifting } from './offset-drag';
 import { paintValueLabel } from './sketch/dimension-painter';
 
 /** The colour of the picked control points: that of the selection. */
@@ -42,9 +40,9 @@ const LONGEST_NEEDLE_PX = 40;
 export interface NetsPaint {
   readonly picked: PickedPoints | null;
   readonly hovered: NetHit | null;
-  /** The manipulator at the picked control points, with the handle under the pointer and the one dragged; or none. */
+  /** The handles at the picked control points, with the one under the pointer and the one dragged; or none. */
   readonly manipulator: {
-    readonly frame: ManipulatorFrame;
+    readonly shown: readonly ShownHandle[];
     readonly hovered: Handle | null;
     readonly dragged: Handle | null;
   } | null;
@@ -145,8 +143,7 @@ export function paintNets(overlay: OverlayContext, report: FreeformReport, paint
   }
   context.restore();
   if (manipulator !== null) {
-    const shown = shifting(shownHandles(project, manipulator.frame, overlay.pixel));
-    paintHandles(overlay, shown, manipulator.dragged, manipulator.hovered);
+    paintHandles(overlay, manipulator.shown, manipulator.dragged, manipulator.hovered);
   }
 }
 

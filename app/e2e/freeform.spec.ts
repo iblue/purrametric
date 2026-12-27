@@ -264,3 +264,185 @@ test('the continuity of an edge can be changed back after the kernel could not b
   await expect(refused).toHaveCount(0);
   expect((await net(page)).status).toBe('shown');
 });
+
+/** The row that is scaled and turned: three control points beside each other, by their places in the net. */
+const ROW = [FREE_POINT - 1, FREE_POINT, FREE_POINT + 1] as const;
+
+/** The length of an arrow of the handles in CSS pixels, and the places of a scaling box and an arc as shares of it. */
+const ARROW_PX = 90;
+const BOX_AT = 0.62;
+const ARC_AT = 0.82;
+
+/** How far a length the kernel sends may lie from the exact one, in mm. */
+const CLOSE = 1e-6;
+
+/** A point or a direction in space, in mm. */
+type Triple = readonly [number, number, number];
+
+/** The sum of `a` and `f` times `b`. */
+function plus(a: Triple, b: Triple, f = 1): Triple {
+  return [a[0] + f * b[0], a[1] + f * b[1], a[2] + f * b[2]];
+}
+
+/** The length of a vector. */
+function sizeOf(v: Triple): number {
+  return Math.hypot(...v);
+}
+
+/** The control point `node` of a net. */
+function nodeOf(of: Net, node: number): Triple {
+  const [x = Number.NaN, y = Number.NaN, z = Number.NaN] = of.nodes.slice(3 * node, 3 * node + 3);
+  return [x, y, z];
+}
+
+/** The way from the first to the last control point of the row. */
+function rowOf(of: Net): Triple {
+  return plus(nodeOf(of, ROW[2]), nodeOf(of, ROW[0]), -1);
+}
+
+/** Where points are seen, in CSS pixels of the page, each given in lengths of an arrow from `origin`. */
+function seenFrom(
+  page: Page,
+  origin: Triple,
+  offsets: readonly Triple[],
+): Promise<readonly (readonly [number, number])[]> {
+  return page.evaluate(
+    ({ from: [x, y, z], ways, arrow }) => {
+      const viewer = window.purrametricViewer;
+      const canvas = document.querySelector('section.viewport canvas')?.getBoundingClientRect();
+      const seen = (at: readonly [number, number, number]) => {
+        const place = viewer?.project(at);
+        if (!place || canvas === undefined) {
+          throw new Error('the view shows no such point');
+        }
+        return [canvas.x + place.x, canvas.y + place.y] as const;
+      };
+      // The view is a parallel projection: what the three axes show of the screen's width gives its scale.
+      const [left] = seen([x, y, z]);
+      const scale = Math.hypot(
+        seen([x + 1, y, z])[0] - left,
+        seen([x, y + 1, z])[0] - left,
+        seen([x, y, z + 1])[0] - left,
+      );
+      const size = arrow / scale;
+      return ways.map(([a, b, c]) => seen([x + a * size, y + b * size, z + c * size]));
+    },
+    { from: origin, ways: offsets, arrow: ARROW_PX },
+  );
+}
+
+/** Drags with the pointer from one place of the page to another. */
+async function dragBetween(page: Page, from: readonly [number, number], to: readonly [number, number]): Promise<void> {
+  await page.mouse.move(from[0], from[1], { steps: 3 });
+  await page.mouse.down();
+  await page.mouse.move(to[0], to[1], { steps: STEPS });
+  await page.mouse.up();
+  await settled(page);
+}
+
+/** Types a number in place of what the last drag reached, in the field `name`. */
+async function typeValue(page: Page, name: string, value: string): Promise<void> {
+  await expect(page.getByRole('textbox', { name, exact: true })).toBeVisible();
+  await page.keyboard.type(value);
+  await page.keyboard.press('Enter');
+  await settled(page);
+}
+
+test('a row of a net is scaled, flattened and turned by its handles, each a step with an exact value', async ({
+  page,
+  kernel,
+}) => {
+  await page.goto(appUrl(kernel));
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
+  const content = await readFile(PART, 'utf8');
+  await page.evaluate((text) => window.purrametric?.actions.openPart(text, 'two sheets'), content);
+  await expect.poll(async () => (await snapshot(page)).faces).toBe(2);
+  await page.getByRole('button', { name: 'Zoom to fit', exact: true }).click();
+  await page.getByRole('tab', { name: 'Surfaces', exact: true }).click();
+  const { face } = await edgeAt(page, OWN_EDGE);
+  await page.evaluate((picked) => window.purrametric?.actions.select([picked]), face);
+  await choose(page, 'freeform');
+  await settled(page);
+  await viewShown(page);
+
+  // The middle of the row is raised first, so that there is something to flatten.
+  const flat = await net(page);
+  await dragFreePoint(page);
+  const start = await net(page);
+  const normal = plus(nodeOf(start, FREE_POINT), nodeOf(flat, FREE_POINT), -1);
+  const height = sizeOf(normal);
+  expect(height).toBeGreaterThan(MOVED_AT_LEAST);
+  const up = plus([0, 0, 0], normal, 1 / height);
+  await page.keyboard.press('Escape');
+
+  // The row is picked by its control points, the handles stand at its middle in the axes of the rows.
+  await page.getByRole('combobox', { name: 'Axes', exact: true }).selectOption({ label: 'Rows' });
+  const places = await page.evaluate(
+    (points) => {
+      const canvas = document.querySelector('section.viewport canvas')?.getBoundingClientRect();
+      return points.map(([x, y, z]) => {
+        const at = window.purrametricViewer?.project([x, y, z]);
+        return [(canvas?.x ?? 0) + (at?.x ?? 0), (canvas?.y ?? 0) + (at?.y ?? 0)] as const;
+      });
+    },
+    ROW.map((node) => nodeOf(start, node)),
+  );
+  const [[firstX, firstY] = [0, 0], ...others] = places;
+  await page.mouse.click(firstX, firstY);
+  await page.keyboard.down('Shift');
+  await others.reduce((previous, [x, y]) => previous.then(() => page.mouse.click(x, y)), Promise.resolve());
+  await page.keyboard.up('Shift');
+  await expect(page.getByText(/^3 control points picked/)).toBeVisible();
+  const middle = plus(
+    [0, 0, 0],
+    ROW.map((node) => nodeOf(start, node)).reduce((sum, at) => plus(sum, at)),
+    1 / 3,
+  );
+  const length = sizeOf(rowOf(start));
+  const along = plus([0, 0, 0], rowOf(start), 1 / length);
+
+  // The box on the arrow along the row, halfway to the middle: half as long. The typed factor takes its place.
+  const [box = [0, 0], centre = [0, 0]] = await seenFrom(page, middle, [plus([0, 0, 0], along, BOX_AT), [0, 0, 0]]);
+  await dragBetween(page, box, [(box[0] + centre[0]) / 2, (box[1] + centre[1]) / 2]);
+  const half = await net(page);
+  expect(sizeOf(rowOf(half)) / length).toBeCloseTo(0.5, 1);
+  expect([half.layers, half.steps]).toEqual([1, 2]);
+  await typeValue(page, 'Scaled', '0.75');
+  const scaled = await net(page);
+  expect(Math.abs(sizeOf(rowOf(scaled)) - 0.75 * length)).toBeLessThan(CLOSE);
+  // Only along the row: the raised middle stays as high as it was.
+  expect(sizeOf(plus(nodeOf(scaled, FREE_POINT), nodeOf(start, FREE_POINT), -1))).toBeLessThan(CLOSE);
+  expect(scaled.steps).toBe(2);
+  await page.keyboard.press('Control+z');
+  await settled(page);
+  expect(farthestApart(start, await net(page))).toBeLessThan(JOINED_WITHIN);
+
+  // The box on the normal past the middle: the row lies in one plane.
+  const [top = [0, 0], foot = [0, 0]] = await seenFrom(page, middle, [plus([0, 0, 0], up, BOX_AT), [0, 0, 0]]);
+  await dragBetween(page, top, [2 * foot[0] - top[0], 2 * foot[1] - top[1]]);
+  const level = await net(page);
+  const heights = ROW.map((node) => {
+    const way = plus(nodeOf(level, node), middle, -1);
+    return Math.abs(way[0] * up[0] + way[1] * up[1] + way[2] * up[2]);
+  });
+  expect(Math.max(...heights)).toBeLessThan(CLOSE);
+  await page.keyboard.press('Control+z');
+  await settled(page);
+
+  // The arc about the normal, then exactly 10 degrees: the row turns about its middle and keeps its length.
+  const across = plus(nodeOf(start, FREE_POINT + NET_SIDE), nodeOf(start, FREE_POINT - NET_SIDE), -1);
+  const beside = plus([0, 0, 0], across, 1 / sizeOf(across));
+  const [arc = [0, 0]] = await seenFrom(page, middle, [
+    plus(plus([0, 0, 0], along, ARC_AT * Math.SQRT1_2), beside, ARC_AT * Math.SQRT1_2),
+  ]);
+  await dragBetween(page, arc, [arc[0] + DRAG_PX, arc[1] + DRAG_PX]);
+  await typeValue(page, 'Turned', '10');
+  const turned = await net(page);
+  const [was, is] = [rowOf(start), rowOf(turned)];
+  const cosine = (was[0] * is[0] + was[1] * is[1] + was[2] * is[2]) / (length * sizeOf(is));
+  expect((Math.acos(cosine) * 180) / Math.PI).toBeCloseTo(10, 4);
+  expect(Math.abs(sizeOf(is) - length)).toBeLessThan(CLOSE);
+  await page.keyboard.press('Control+z');
+  await settled(page);
+  expect(farthestApart(start, await net(page))).toBeLessThan(JOINED_WITHIN);
+});

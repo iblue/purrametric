@@ -758,15 +758,17 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
                 found.push(condition.edge);
                 found.extend(condition.target.map(|target| target.edge));
             }
-            let moves = strokes.iter().filter_map(|stroke| match stroke {
-                FreeformStrokeSpec::Move { entry } => Some(entry),
+            let framed = edits.iter().map(|entry| (entry.frame, entry.symmetric));
+            let stroked = strokes.iter().filter_map(|stroke| match stroke {
+                FreeformStrokeSpec::Move { entry } => Some((entry.frame, entry.symmetric)),
+                FreeformStrokeSpec::Transform { frame, .. } => Some((*frame, None)),
                 FreeformStrokeSpec::Even { .. } => None,
             });
-            for entry in edits.iter().chain(moves) {
-                if let FreeformFrame::Plane { plane } = entry.frame {
+            for (frame, symmetric) in framed.chain(stroked) {
+                if let FreeformFrame::Plane { plane } = frame {
                     found.extend(plane.reference());
                 }
-                found.extend(entry.symmetric.and_then(|plane| plane.reference()));
+                found.extend(symmetric.and_then(|plane| plane.reference()));
             }
         }
         Some(FeatureSpec::Knit { bodies, .. }) | Some(FeatureSpec::Thicken { bodies, .. }) => found.extend(bodies),
@@ -1021,9 +1023,9 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
         .report
         .faces
         .iter()
-        .zip(&report.frames)
+        .zip(report.frames.iter().zip(&report.rows))
         .enumerate()
-        .map(|(at, (face, frames))| {
+        .map(|(at, (face, (frames, rows)))| {
             let points = |net: &pm_geometry::NurbsSurface| net.points().iter().map(|&p| p.into()).collect();
             let level = |condition: Option<pm_geometry::Continuity>| condition.map(level_view);
             let deviation = face.deviation();
@@ -1039,6 +1041,7 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
                 base: points(&face.base),
                 bound: face.bound.clone(),
                 frames: frames.iter().map(|axes| axes.map(|axis| axis.into())).collect(),
+                rows: rows.iter().map(|axes| axes.map(|axis| axis.into())).collect(),
                 edges: face
                     .edges
                     .iter()
@@ -1081,6 +1084,7 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
                     })
                     .collect(),
                 layer: face.layer.as_ref().map(|layer| layer_spec(at, layer)),
+                stroke_kept: face.stroke_kept,
                 own: face.own.map(space_view),
                 deviation: deviation.largest.distance,
                 deviation_at: deviation.largest.point.into(),

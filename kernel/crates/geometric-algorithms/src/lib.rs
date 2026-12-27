@@ -133,8 +133,9 @@ pub use freeform::{
 };
 pub use freeform_deviation::{FreeformDeviation, FreeformDistance};
 pub use freeform_edits::{
-    EditEntry, EditFrame, EditLayer, EditStroke, EntryReport, Evening, FoldingEdit, FreeformEditError, FreeformEdited,
-    FreeformEdits, Mirror, entry_displacements, freeform_edited, freeform_frames,
+    EditEntry, EditFrame, EditLayer, EditStroke, EditTransform, EntryReport, Evening, FoldingEdit, FreeformEditError,
+    FreeformEdited, FreeformEdits, Mirror, NetMotion, entry_displacements, freeform_edited, freeform_frames,
+    freeform_rows,
 };
 pub use image::CurveImage;
 pub use march::IntersectionContinuation;

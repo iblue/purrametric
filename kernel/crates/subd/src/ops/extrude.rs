@@ -2,13 +2,13 @@
 
 use std::collections::BTreeMap;
 
+use pm_geometry::Motion;
 use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec3, classify};
 
 use crate::builder::CageBuilder;
 use crate::cage::{Cage, Elements};
 use crate::error::{CageError, Parameter};
 use crate::ids::{CageEdgeId, CageFaceId, CageVertexId, VertexIndex};
-use crate::ops::motion::Motion;
 use crate::ops::region::{self, Grouping, Shell, WallRuns, add_walls, copy_tags};
 use crate::ops::{Outcome, direction, edge_index, face_set, finite};
 use crate::source::GeometrySource;

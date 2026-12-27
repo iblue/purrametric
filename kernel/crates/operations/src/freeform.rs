@@ -586,6 +586,9 @@ pub struct FreeformFace {
     pub entries: Vec<EntryReport>,
     /// The layer and the strokes of the Face as one layer in the space of the net; none where it has neither.
     pub layer: Option<EditLayer>,
+    /// The share of the displacements of the last stroke that the bound control points leave; none without a stroke and
+    /// for one that moves nothing.
+    pub stroke_kept: Option<f64>,
     /// The degree and spans of the net the Face had; none where it had another Surface.
     pub own: Option<NetSpace>,
     /// The Surface the Face had and where the places of the net stand on it: what [`FreeformFace::deviation`] measures
@@ -1061,9 +1064,9 @@ impl<'a> Chart<'a> {
                 })?)
             }
         };
-        let (surface, entries, layer) = match edited {
-            Some(edited) => (edited.surface, edited.entries, edited.layer),
-            None => (base.surface.clone(), Vec::new(), None),
+        let (surface, entries, layer, stroke_kept) = match edited {
+            Some(edited) => (edited.surface, edited.entries, edited.layer, edited.stroke_kept),
+            None => (base.surface.clone(), Vec::new(), None, None),
         };
         let segments = [0, 1].map(|along| freeform_places(space.degree[along], space.spans[along]).len() - 1);
         Ok(Plan {
@@ -1077,6 +1080,7 @@ impl<'a> Chart<'a> {
                 edges: self.edges.clone(),
                 entries,
                 layer,
+                stroke_kept,
                 own: NetSpace::of(self.surface),
                 before: FaceBefore {
                     surface: self.surface.clone(),

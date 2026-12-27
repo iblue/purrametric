@@ -4,10 +4,25 @@
 import type { NameId } from '@purrametric/protocol';
 
 import type { PickedPoints } from '../modes/freeform-net';
-import type { MoveSettings } from './freeform';
+
+/**
+ * The axes of the handles on the picked control points: those of the surface, those along the rows of the net, those of
+ * the world, those of the view.
+ */
+export type HandAxes = 'surface' | 'rows' | 'world' | 'view';
+
+/**
+ * What the picked control points are turned about and scaled from: their middle, the first or the last of them in the
+ * order of the net, or the control point with this index among its nodes, picked or not.
+ */
+export type HandCentre = 'middle' | 'start' | 'end' | number;
 
 /** The settings of the handles of the Freeform page. */
-export interface FreeformTools extends MoveSettings {
+export interface FreeformTools {
+  readonly frame: HandAxes;
+  readonly centre: HandCentre;
+  /** How far a drag reaches beyond the picked control points, in control points. */
+  readonly falloff: number;
   /** The control points picked, or none. */
   readonly picked: PickedPoints | null;
   /** The edge whose joint the page shows in full, or none. */
@@ -30,6 +45,7 @@ export const DEFAULT_FREEFORM_TOOLS: FreeformTools = {
   picked: null,
   edge: null,
   frame: 'surface',
+  centre: 'middle',
   falloff: 0,
   net: true,
   needles: false,
@@ -37,9 +53,10 @@ export const DEFAULT_FREEFORM_TOOLS: FreeformTools = {
   reopened: false,
 };
 
-/** What of the settings ends with a page. */
-export const PAGE_FREEFORM_TOOLS: Pick<FreeformTools, 'picked' | 'edge' | 'reopened'> = {
+/** What of the settings ends with a page; the centre as it may be a control point of its net. */
+export const PAGE_FREEFORM_TOOLS: Pick<FreeformTools, 'picked' | 'centre' | 'edge' | 'reopened'> = {
   picked: null,
+  centre: 'middle',
   edge: null,
   reopened: false,
 };

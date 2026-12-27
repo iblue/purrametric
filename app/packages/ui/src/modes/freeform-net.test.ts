@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { newFreeform } from '../features/freeform';
-import { edgeView, NET, NET_SIDE, nodeAt, REPORT, SURFACE_AXES } from '../features/freeform.fixture';
+import { edgeView, NET, NET_SIDE, nodeAt, REPORT, ROW_AXES, SURFACE_AXES } from '../features/freeform.fixture';
+import type { HandAxes, HandCentre } from '../features/freeform-tools';
 import {
   boxed,
   faceIndex,
@@ -12,13 +13,15 @@ import {
   netFrame,
   netHitAt,
   netPoint,
+  nodeUnder,
   pickedAfter,
   pickedNet,
   roleOf,
   rowFrom,
+  rowOf,
   sameHit,
 } from './freeform-net';
-import { type Projection, WORLD_FRAME_AXES } from './manipulator';
+import { type ManipulatorFrame, type Projection, WORLD_FRAME_AXES } from './manipulator';
 
 /** The view from above, ten pixels per millimetre: the world's x to the right, its y up the screen. */
 const TOP_VIEW: Projection = (point) => ({ x: 10 * point[0], y: -10 * point[1] });
@@ -112,11 +115,66 @@ describe('what is picked', () => {
   });
 });
 
+/** Axes of a view that are no others'. */
+const VIEW: ManipulatorFrame['axes'] = [
+  [0, 1, 0],
+  [0, 0, 1],
+  [1, 0, 0],
+];
+
+/** Where the manipulator on the control points `picked` stands about `centre`. */
+function originAt(picked: readonly number[], centre: HandCentre) {
+  return netFrame(NET, picked, { frame: 'world', centre }, VIEW)?.frame.origin;
+}
+
+/** The control point whose axes the manipulator on the control points `picked` has. */
+function axesNode(picked: readonly number[]) {
+  return netFrame(NET, picked, { frame: 'rows', centre: 'end' }, VIEW)?.at;
+}
+
 describe('netFrame', () => {
-  it('stands at the middle of the picked control points, in the axes of the world or of the surface', () => {
-    const nodes = [nodeAt(2, 3), nodeAt(2, 5)];
-    expect(netFrame(NET, nodes, 'world')).toEqual({ origin: [40, 20, 0], axes: WORLD_FRAME_AXES });
-    expect(netFrame(NET, nodes, 'surface')?.axes).toEqual(SURFACE_AXES);
-    expect(netFrame(NET, [], 'world')).toBeNull();
+  const nodes = [nodeAt(2, 3), nodeAt(2, 5)];
+  const axesOf = (frame: HandAxes) => netFrame(NET, nodes, { frame, centre: 'middle' }, VIEW)?.frame.axes;
+
+  it('stands at the middle of the picked control points, in the axes chosen', () => {
+    const world = netFrame(NET, nodes, { frame: 'world', centre: 'middle' }, VIEW);
+    expect(world).toMatchObject({ frame: { origin: [40, 20, 0], axes: WORLD_FRAME_AXES }, centre: null });
+    expect([axesOf('surface'), axesOf('rows'), axesOf('view')]).toEqual([SURFACE_AXES, ROW_AXES, VIEW]);
+    expect(netFrame(NET, [], { frame: 'world', centre: 'middle' }, VIEW)).toBeNull();
+  });
+
+  it('stands at the first or the last picked one in the order of the net, or at any control point', () => {
+    const turned = nodes.toReversed();
+    expect([originAt(turned, 'start'), originAt(turned, 'end'), originAt(turned, nodeAt(4, 1))]).toEqual([
+      [30, 20, 0],
+      [50, 20, 0],
+      [10, 40, 0],
+    ]);
+    // A control point the net no longer has is none.
+    expect(originAt(turned, NET.nodes.length)).toEqual([40, 20, 0]);
+  });
+
+  it('takes its axes at the picked control point nearest the middle, the first of equally near ones', () => {
+    expect(axesNode([nodeAt(2, 5), nodeAt(2, 4), nodeAt(2, 3)])).toBe(nodeAt(2, 4));
+    expect(axesNode([nodeAt(2, 5), nodeAt(2, 3)])).toBe(nodeAt(2, 3));
+  });
+});
+
+describe('rowOf', () => {
+  it('tells the row all picked control points lie in, and none for one alone or several rows', () => {
+    expect(rowOf(NET, [nodeAt(1, 3), nodeAt(4, 3)])).toBe(0);
+    expect(rowOf(NET, [nodeAt(2, 3), nodeAt(2, 5)])).toBe(1);
+    expect([rowOf(NET, [nodeAt(2, 3)]), rowOf(NET, [nodeAt(2, 3), nodeAt(3, 4)]), rowOf(NET, [])]).toEqual([
+      null,
+      null,
+      null,
+    ]);
+  });
+});
+
+describe('nodeUnder', () => {
+  it('finds also a control point an edge holds, and none beside the net', () => {
+    expect(nodeUnder(TOP_VIEW, NET, { x: 2, y: -199 })).toBe(nodeAt(2, 0));
+    expect(nodeUnder(TOP_VIEW, NET, { x: 50, y: -250 })).toBeNull();
   });
 });

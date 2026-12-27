@@ -16,6 +16,7 @@ import type {
   FreeformFaceView,
   FreeformFrame,
   FreeformLayerSpec,
+  FreeformMotion,
   FreeformSpans,
   FreeformStrokeSpec,
   FreeformView,
@@ -264,7 +265,7 @@ export function withFaces(spec: FreeformSpec, faces: readonly NameId[]): Freefor
       return face === null ? [] : [Object.assign({}, item, { face })];
     });
   const strokes = (spec.strokes ?? []).flatMap((stroke): Stroke[] => {
-    if (stroke.type === 'even') {
+    if (stroke.type !== 'move') {
       return kept([stroke]);
     }
     return kept([stroke.entry]).map((entry) => ({ type: stroke.type, entry }));
@@ -310,9 +311,9 @@ export function withComponent(entry: Entry, c: Component, value: number): Entry 
   return { ...entry, offset };
 }
 
-/** How the control points picked are moved: the axes of the offset and the falloff. */
+/** How the control points picked are moved: the axes and the falloff. */
 export interface MoveSettings {
-  readonly frame: Exclude<FreeformFrame['type'], 'plane'>;
+  readonly frame: Revived<FreeformFrame>;
   /** How far the move reaches beyond the picked control points, in control points. */
   readonly falloff: number;
 }
@@ -334,11 +335,47 @@ export function newEntry(
     degree: [net.degree[0], net.degree[1]],
     spans: [net.spans[0], net.spans[1]],
     points: points.map(([i, j]) => [i, j]),
-    frame: { type: frame },
+    frame,
     offset: [0, 0, 0],
     radius: falloff,
     symmetric: null,
     enabled: true,
+  };
+}
+
+/** About what the control points picked are turned and scaled, and which axes count. */
+export interface TransformSettings extends MoveSettings {
+  /** The control point whose axes count where those of the frame differ from one to the next. */
+  readonly at: NetPoint;
+  /** The control point that is the centre; none for the middle of those picked. */
+  readonly centre: NetPoint | null;
+}
+
+/**
+ * The stroke that turns or scales the control points `points` of the net `net` the kernel reported for the face at
+ * `face` by `motion`.
+ *
+ * # Preconditions
+ * `face` is the index of the face of `net` in the parameters; there is a point.
+ */
+export function newTransform(
+  net: NetSpace,
+  face: number,
+  points: readonly NetPoint[],
+  { frame, falloff, at, centre }: TransformSettings,
+  motion: Revived<FreeformMotion>,
+): Stroke {
+  return {
+    type: 'transform',
+    face,
+    degree: [net.degree[0], net.degree[1]],
+    spans: [net.spans[0], net.spans[1]],
+    points: points.map(([i, j]) => [i, j]),
+    frame,
+    at,
+    centre,
+    radius: falloff,
+    motion,
   };
 }
 

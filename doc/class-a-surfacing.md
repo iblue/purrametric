@@ -54,13 +54,14 @@ Edit Net opens the same Freeform, also where it is itself selected in the tree, 
 
 **Rule: the layer is a displacement per control point, in the frame of the base net at that control point (along the first direction, across it, outward normal), in the space of the net it was made on.** So a push follows the Face when an earlier feature turns or moves it. Between spaces it is expressed as every entry: exactly where the current space contains its own, by least squares otherwise.
 
-Strokes are mirrored about the plane the page names, if it names one: a stroke moves the control points whose places mirror its own by the mirrored offset. A net that is not symmetric about that plane has no such places, and the stroke fails saying so. An evening out is not mirrored; it is even-handed on a symmetric net by itself.
+Strokes are mirrored about the plane the page names, if it names one: a stroke moves the control points whose places mirror its own by the mirrored displacement (case table under [Handles](#handles)). A net that is not symmetric about that plane has no such places, and the stroke fails saying so. An evening out is not mirrored; it is even-handed on a symmetric net by itself.
 
-A stroke is an entry that has not been folded into the layer yet. The kernel reports with every preview the layer that the present layer and the strokes after it add up to; when the pointer is released the UI puts that layer in their place. The reported layer applied alone gives the same net up to rounding, and a layer that no stroke adds to keeps its numbers exactly.
+A stroke is what one drag or one press of a tool did and has not been folded into the layer yet. The kernel reports with every preview the layer that the present layer and the strokes after it add up to; when the pointer is released the UI puts that layer in their place. The reported layer applied alone gives the same net up to rounding, and a layer that no stroke adds to keeps its numbers exactly.
 
 | Entry | What it moves |
 |---|---|
 | Move | the picked control points by one offset in a frame, with a falloff, mirrored or not |
+| Turn, scale | the picked control points together about a centre, in the axes of one frame, with a falloff, mirrored or not |
 | Even | the picked control points towards the fairest net that keeps all others, by a share from 0 to 1; only across the surface (height), only within it (flow), or both |
 | Layer | every control point by its own displacement |
 
@@ -111,17 +112,75 @@ The net and the cage of a SubD are worked on alike. What is seen is dragged itse
 
 | Gesture | On a Freeform net | On a SubD cage |
 |---|---|---|
-| drag a point | along the normal of the Face there | along the mean normal of what is dragged |
+| drag a point | as the axes say (table below); with those of the Face along its normal | along the mean normal of what is dragged |
 | click a line, or an Edge | picks the row | picks the Edge |
 | draw a box | from beside the net | from beside the cage |
 | drag an arrow or a square | along the axes the page chooses | the same |
+| drag an arc | turns what is picked about the axis | the same |
+| drag the box of an axis | scales along that axis | the same |
+| drag the box beside the centre | scales along all axes alike | the same |
+| `Alt`+click a point | turns and scales about that point; again: about the middle | |
 | drag a diamond (a bound point) | sets the tension or the fullness of its Edge | |
 | hold Shift | ten times finer, without a jump | the same |
-| type a number after a drag | makes the drag exactly that long | the same |
+| type a number after a drag | makes the length, the angle or the factor exactly that | the same |
 | falloff, softness | how many rows follow | how many rings, or what length, follow |
 | hold `B` | the Faces before this feature | the cage before the last change |
 | `Ctrl+Z`, `Ctrl+Y` | one stroke, while the page is open | one edit |
 | Escape | lets the picked points go, then leaves | the same |
+
+**One set of handles.** The arrows, squares, arcs and boxes, how a drag of one is read on the screen and the number that can be typed for it are one implementation (`handle-drag.ts`, `manipulator.ts`) for the net, the cage and the features with a motion. What differs is what the read motion becomes: an operation on the cage, a stroke on the net, a number of a feature.
+
+**What the UI says and what the kernel decides.** The UI says which control points are picked, the axes, the centre and one amount: an offset, an angle or a factor. The kernel finds the centre and the axes, carries the falloff, mirrors, leaves out what an Edge binds, and sums the stroke into the layer.
+
+**A turn and a scaling are one kind of stroke, a move is another.** A move takes every control point along the axes of its own place, so it has no centre, and it is the same as a named move. A turn and a scaling are one affine map of space, so they need one centre and the axes of one place. In the axes of the Face or of the rows, which differ from one control point to the next, those at the picked control point nearest the middle count (of equally near ones the first in the order of the net). There the handles stand as well.
+
+**Axes.**
+
+| Axes | First, second, third | Dragging the point itself |
+|---|---|---|
+| Surface | along U, across it in the tangent plane, the outward normal of the base net, at each control point | along the normal |
+| Rows | along the row of U, along the row of V, the outward normal, at each control point | along the row, where at least two are picked and all lie in it; otherwise in the plane of the two rows |
+| World | X, Y, Z | in the plane of two axes that the view sees broadest |
+| View | to the right, up, towards the viewer, as the view stood when the drag began | in the plane of the view |
+
+Where the arrow or the plane named is seen on end or on edge, the point moves in the plane that the view sees broadest.
+
+**Along the row** means along the control polygon and not along U or V of the surface: the user sees the polygon, and on a strongly curved net the two differ. Both rows through a control point have an arrow, so it need not be asked which row is meant.
+
+| Place in the row | Direction |
+|---|---|
+| inside | from the neighbour before to the neighbour after |
+| the end of a row | from or to its one neighbour |
+| a corner of the net | the end of both rows, each to its one neighbour |
+| several rows picked | each control point along its own row |
+| the neighbours lie at one place | that of the Face: along U, or across it |
+
+The two directions need not stand at right angles.
+
+**Centre.**
+
+| Choice | Point |
+|---|---|
+| Middle (default) | the mean of the picked control points |
+| First point, last point | the picked control point that comes first or last in the order of the net: the ends of a picked row |
+| a point clicked with `Alt` | that control point, picked or not, bound or not; until something else is picked |
+
+**Turning and scaling.**
+
+| Case | Result |
+|---|---|
+| scale along one axis by f | the part along the axis of the way from the centre is multiplied by f, what stands at right angles to it stays |
+| f = 0 along one axis | the picked control points lie in the plane through the centre at right angles to the axis: a row or a field is flattened. Wanted; refused only where the net folds. A drag reaches it when the box comes to the centre or goes past it |
+| f = 0 along all axes | all would fall onto one point, which no shape needs: a drag stops at a hundredth, and 0 cannot be typed. Where the net folds on the way, the stroke is taken back with the reason |
+| f < 0 | refused; mirroring is not scaling |
+| falloff | a control point with the weight w turns by w times the angle and is scaled by 1 + w·(f − 1), with the weights of a move |
+| one control point picked, about itself, no other following | nothing would move: no arcs and boxes are shown. About another centre, or with a falloff of 1 or more, they are |
+| a bound control point | stays; it counts for the middle and may be the centre. The page says what share of the last drag was kept where that is not all of it |
+| a drag that ends at 0, 0° or factor 1 | no stroke |
+
+**Symmetry.** A stroke is mirrored about the plane the page names. A control point that the picks reach on both sides takes the displacement of the nearer pick; at equal distance the mean of both, so that one on the plane stays on it. A field picked on both sides therefore moves as far as the drag says and not twice as far. Named moves keep adding their mirror image, as their numbers are stored that way.
+
+**Steps.** A drag goes in round steps: lengths in steps that suit the zoom, angles in 0.1°, factors in 0.01; with Shift a tenth of each. A typed number is taken as it is.
 
 ## Patches
 
@@ -200,7 +259,8 @@ The distance is the smallest of 1, 2 and 5 times a power of ten that lays about 
 | sheets that cut each other, and the join of what stays | `mutual_trim.rs` there, Mutual Trim ([surface-features.md](surface-features.md#mutual-trim)) |
 | solids from the regions that sheets enclose | `enclosed.rs` there, Enclose ([surface-features.md](surface-features.md#enclose)) |
 | the page, the handles in the view, Align, Edit Net | `freeform-feature.tsx`, `freeform.ts`, `modes/freeform-nets.ts` in the UI |
-| the handles of a net and of a cage | `modes/handles.ts` in the UI, with the values typed after a drag in `modes/handle-value.ts` |
+| a turn and a scaling with a weight | `motion.rs` in `pm-geometry`, for the net and the cage |
+| the handles of a net and of a cage | `modes/manipulator.ts` in the UI: where they stand, are drawn and are hit; `modes/handle-drag.ts`: what a drag of one means and its number; `modes/handle-value.ts`: the value typed after it |
 | Zebra, Contours, Sides | `render/face-analysis.ts` and `render/shaders/analysis.ts` in the viewer |
 | undo and redo of an open page | the store (`draftHistory`) and `modes/history.ts` |
 

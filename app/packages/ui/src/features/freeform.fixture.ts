@@ -29,6 +29,13 @@ export const SURFACE_AXES: FaceNet['frames'][number] = [
   [0, 0, 1],
 ];
 
+/** The axes of the rows everywhere: along U the world's y, along V its x, the normal up. */
+export const ROW_AXES: FaceNet['rows'][number] = [
+  [0, 1, 0],
+  [1, 0, 0],
+  [0, 0, 1],
+];
+
 /** The nodes of the net, the control point (i, j) raised by `height(i, j)`. */
 export function netNodes(height: (i: number, j: number) => number = () => 0): FaceNet['nodes'] {
   return Array.from({ length: NET_SIDE * NET_SIDE }, (_, node) => {
@@ -49,9 +56,11 @@ export const NET: FaceNet = {
   base: netNodes(),
   bound: netNodes().map((_, node) => node % NET_SIDE <= 2 || node >= nodeAt(NET_SIDE - 1, 0)),
   frames: netNodes().map(() => SURFACE_AXES),
+  rows: netNodes().map(() => ROW_AXES),
   edges: [edgeView(11, 0, 'G2'), edgeView(12, 1, 'G0'), edgeView(13, 2, null), edgeView(14, 3, null)],
   entries: [],
   layer: null,
+  strokeKept: null,
   own: null,
   deviation: 0,
   deviationAt: [0, 0, 0],

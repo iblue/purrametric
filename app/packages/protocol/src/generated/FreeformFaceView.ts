@@ -50,6 +50,12 @@ bound: Array<boolean>,
  */
 frames: Array<[[number, number, number], [number, number, number], [number, number, number]]>, 
 /**
+ * Per control point the axes along its rows: the directions of the row through it along U and of the one along V, as
+ * they run through `nodes`, and the outward normal of the base net, unit vectors; the two directions need not stand
+ * at right angles.
+ */
+rows: Array<[[number, number, number], [number, number, number], [number, number, number]]>, 
+/**
  * The edges of the face in the order of its sides, with their conditions.
  */
 edges: Array<FreeformEdgeView>, 
@@ -62,6 +68,11 @@ entries: Array<FreeformEntryView | null>,
  * where it has neither.
  */
 layer: FreeformLayerSpec | null, 
+/**
+ * The share of the displacements of the last stroke that the bound control points leave, 0 to 1; none without a
+ * stroke and for one that moves nothing.
+ */
+strokeKept: number | null, 
 /**
  * The degree and spans of the net the face had before; none where its surface is no net.
  */
