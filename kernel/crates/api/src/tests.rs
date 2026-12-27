@@ -12,13 +12,13 @@ use pm_protocol::feature::{
     ChamferSet, CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
     DeleteFaceOption, Draft, EndCondition, ExtendEnd, ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, Fairing,
     FeatureParameter, FeatureSpec, FilletControl, FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition,
-    FreeformEntrySpec, FreeformFrame, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
-    InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion,
-    MotionSpace, MoveFrame, MoveTargetView, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
-    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick, PointChoice, PointDefinition,
-    ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
-    Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep,
-    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    FreeformEntrySpec, FreeformFrame, FreeformSpans, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape,
+    HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec,
+    ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, OutlinePointView, Overflow,
+    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick,
+    PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
+    RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
+    ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
@@ -15164,7 +15164,7 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
     let spec = |edits: Vec<FreeformEntrySpec>| FeatureSpec::Freeform {
         faces: vec![lid],
         degree: [3, 3],
-        spans: [3, 3],
+        spans: FreeformSpans::Fixed([3, 3]),
         direction: None,
         edges: Vec::new(),
         edits,
@@ -15282,6 +15282,62 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
         panic!("a file")
     };
     assert_eq!(again, content, "the file reads back as it was written");
+}
+
+#[test]
+fn a_freeform_within_a_tolerance_reports_the_spans_it_found_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let lid = face_named(&ui, &views[0], "End");
+    let spec = FeatureSpec::Freeform {
+        faces: vec![lid],
+        degree: [5, 4],
+        spans: FreeformSpans::Tolerance { tolerance: 0.01 },
+        direction: None,
+        edges: Vec::new(),
+        edits: Vec::new(),
+    };
+    let ReplyBody::Previewed { freeform, .. } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }) else {
+        panic!("a preview reply")
+    };
+    let view = freeform.expect("the nets of a Freeform");
+    let face = &view.faces[0];
+    // A flat face held in position: one span each way, on the face.
+    assert_eq!((face.degree, face.spans, face.counts), ([5, 4], [1, 1], [6, 5]));
+    assert!(face.deviation < 1e-9, "{}", face.deviation);
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: vec![DriverView {
+                number: FeatureParameter::Tolerance,
+                expression: "=0.04 / 2".to_string(),
+            }],
+        },
+        quality: None,
+    }));
+    assert!(inserted.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (reopened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    let FeatureSpec::Freeform { spans, .. } = &reopened.features[2].spec else {
+        panic!("a Freeform: {:?}", reopened.features[2].spec)
+    };
+    let driven = FreeformSpans::Tolerance { tolerance: 0.02 };
+    assert_eq!(*spans, driven, "the driven tolerance");
 }
 
 #[test]

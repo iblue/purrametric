@@ -38,7 +38,7 @@ use pm_features::{
 use pm_geometric_algorithms::{NetSpace, Rebuild as KernelRebuild, RebuildMethod as KernelRebuildMethod};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::Vec3;
-use pm_operations::{GuideInfluence as KernelInfluence, Propagation};
+use pm_operations::{FreeformSpace, GuideInfluence as KernelInfluence, Propagation};
 use pm_protocol::assembly::ComponentPatternLayout;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferCorner,
@@ -46,14 +46,14 @@ use pm_protocol::feature::{
     ControlPlace as WireControlPlace, Coordinate, CurveRebuild, DeleteFaceOption, Draft, EndCondition, ExtendEnd,
     ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, Fairing, FeatureParameter, FeatureSpec,
     FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection, FilletSet as WireFilletSet,
-    FilletSizeKind, FilletTransition, FreeformEdgeSpec, FreeformEntrySpec, FreeformFrame, GuideInfluence, HelixSize,
-    HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind,
-    LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionAxes, MotionSpace, MoveFrame, OfTwo, Overflow,
-    ParameterValue, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
-    ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed,
-    SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
-    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformPlacement, TrimKeep, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    FilletSizeKind, FilletTransition, FreeformEdgeSpec, FreeformEntrySpec, FreeformFrame, FreeformSpans,
+    GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult,
+    LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionAxes, MotionSpace,
+    MoveFrame, OfTwo, Overflow, ParameterValue, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
+    PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
+    RebuildMethod, RevolveExtent, Seed, SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceOrigin,
+    ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    TransformPlacement, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_sketch::SurfacePlace;
 use pm_subd::SubdFaces;
@@ -599,8 +599,11 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
             let wire = |n: usize| u32::try_from(n).expect("a degree, a number of spans or an index fits 32 bits");
             FeatureSpec::Freeform {
                 faces: f.faces().iter().map(|r| to.reference(r)).collect(),
-                degree: f.space().degree.map(wire),
-                spans: f.space().spans.map(wire),
+                degree: f.space().degree().map(wire),
+                spans: match f.space() {
+                    FreeformSpace::Fixed(space) => FreeformSpans::Fixed(space.spans.map(wire)),
+                    FreeformSpace::Tolerance { tolerance, .. } => FreeformSpans::Tolerance { tolerance },
+                },
                 direction: f.direction().map(|r| to.reference(r)),
                 edges: f
                     .edges()
@@ -2614,7 +2617,13 @@ pub(crate) fn feature_of<O: ReadObjects>(
             Ok(Feature::Freeform(FreeformFeature::new(
                 name,
                 faces,
-                space(degree, spans),
+                match spans {
+                    FreeformSpans::Fixed(spans) => space(degree, spans).into(),
+                    FreeformSpans::Tolerance { tolerance } => FreeformSpace::Tolerance {
+                        degree: degree.map(index),
+                        tolerance: *tolerance,
+                    },
+                },
                 direction,
                 edges,
                 edits,

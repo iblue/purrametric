@@ -20,6 +20,18 @@ direction: NameId,
  */
 counts: [number, number], 
 /**
+ * The degree of the net along U and along V.
+ */
+degree: [number, number], 
+/**
+ * The number of its spans along U and along V, as asked or as its tolerance found it.
+ */
+spans: [number, number], 
+/**
+ * The largest distance of the base net from the face before the rebuild, in millimetres.
+ */
+deviation: number, 
+/**
  * The control points of the net after the entries, in world coordinates, row by row: (i, j) at i · counts[1] + j.
  */
 nodes: Array<[number, number, number]>, 

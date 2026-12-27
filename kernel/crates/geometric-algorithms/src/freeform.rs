@@ -32,6 +32,7 @@
 //! | the sides map folds, or leaves the Surface, at a place | [`FreeformFitError::Map`] |
 //! | the net B is not regular | [`FreeformFitError::Folds`] |
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
@@ -39,10 +40,24 @@ use pm_geometry::{
     SquareMapError, Surface, SurfaceDerivatives, SurfaceEval,
 };
 use pm_numerics::{
-    Box2, Comparison, SolveError, SymmetricEnvelope, Vec2, Vec3, classify, compare_parameters, part_bound, part_bounds,
+    ANGULAR_RESOLUTION, Box2, Comparison, Extremum, LINEAR_RESOLUTION, SolveError, SymmetricEnvelope, Vec2, Vec3,
+    atan2, classify, compare_exact, compare_parameters, larger_exact, part_bound, part_bounds,
 };
 
 use crate::rebuild::REBUILD_PLACES_PER_POINT;
+
+/// The share of the largest distance at the places of a fit from which a place is worth a closer look: the distance of a
+/// fit of degree p swings up to p + 1 times in a span, so at 4 (p + 1) places a span a peak lies at most an eighth of a
+/// half wave from a place and is at most cos²(π/8) = 0.85 of itself there in two directions. Below that share a place
+/// belongs to no peak above the largest one seen.
+const PEAK_SHARE: f64 = 0.75;
+
+/// How closely a peak of the distance is found, as a share of the interval between the neighbouring places: a hundredth,
+/// at which the height is off by some 1e-4 of itself.
+const PEAK_WIDTH: f64 = 0.01;
+
+/// How often the peak is sought along s and then along t: the second round corrects a ridge that lies askew.
+const PEAK_ROUNDS: usize = 2;
 
 /// The highest order of continuity a held Edge asks: G3, the rate of curvature.
 pub const FREEFORM_MAX_ORDER: usize = 3;
@@ -107,6 +122,39 @@ pub struct FreeformPiece<'a> {
     pub others: Vec<OtherSide<'a>>,
 }
 
+/// Why a held piece has no tangent plane to follow at a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NoNormal {
+    /// A Surface of the other side has no normal there.
+    Undefined,
+    /// The normals of the two rebuilt Faces cancel: the Faces fold back onto each other.
+    FoldsBack,
+}
+
+impl FreeformPiece<'_> {
+    /// The outward normal the piece asks of the net at the parameter `tau` of its Edge, of length 1: that of the other
+    /// side, of two rebuilt Faces the normalized sum of both. With it the derivatives of the other sides there up to
+    /// the order `m`, as many as there are other sides.
+    fn target_normal(&self, tau: f64, m: usize, lever: f64) -> Result<(Vec3, [SurfaceDerivatives; 2]), NoNormal> {
+        let mut sides = [SurfaceDerivatives::new(m); 2];
+        let mut sum = Vec3::ZERO;
+        for (at, other) in sides.iter_mut().zip(&self.others) {
+            let uv = other.surface.beside_curve(other.pcurve, tau, other.left, self.tol, m);
+            *at = other.surface.derivatives(uv.x, uv.y, m);
+            sum = sum + at.normal().ok_or(NoNormal::Undefined)? * other.facing;
+        }
+        let normal = match self.others.len() {
+            1 => sum,
+            _ => match classify(sum.length() * lever, self.tol) {
+                Comparison::Greater => sum * (1.0 / sum.length()),
+                Comparison::Within => return Err(NoNormal::FoldsBack),
+                Comparison::Less => panic!("a length is not negative, got {}", sum.length()),
+            },
+        };
+        Ok((normal, sides))
+    }
+}
+
 /// What the base fit of a Face takes.
 ///
 /// Invariant: `pieces[k]` has one entry per piece of side k of `map`.
@@ -122,6 +170,53 @@ pub struct FreeformInput<'a> {
     pub pieces: [Vec<Option<FreeformPiece<'a>>>; SQUARE_SIDES],
     /// The lever of the decisions on directions: the diagonal of the box of the Faces involved.
     pub lever: f64,
+}
+
+impl FreeformInput<'_> {
+    /// How far the tangent plane that a held piece asks for lies, at a corner of the square, from the one the net has
+    /// there: the plane of the two held sides that meet in the corner, which the net follows in position. Where the two
+    /// differ, the net misses the tangency at that corner with any number of spans.
+    ///
+    /// # Parameters
+    /// - `side`, `piece`: the piece asked about.
+    ///
+    /// # Returns
+    /// The larger angle between the two planes at the ends of the piece that are corners, in radians, from 0 to π/2;
+    /// none for a free piece, one held in position only, one that reaches no corner with a held side, and where the
+    /// two sides run along each other or a tangent or a normal is undefined.
+    ///
+    /// # Preconditions
+    /// `side` < 4; `piece` is a piece of that side.
+    ///
+    /// # Cost
+    /// Per corner a point of three curves and the first derivatives of the Surfaces of the other sides.
+    pub fn corner_mismatch(&self, side: usize, piece: usize) -> Option<f64> {
+        let asked = self.pieces[side][piece].as_ref().filter(|asked| asked.order >= 1)?;
+        let at_corner = |own_share: f64, next: usize, next_share: f64| {
+            let (own_piece, tau) = self.map.on_side(side, own_share);
+            if own_piece != piece {
+                return None;
+            }
+            let (next_piece, next_tau) = self.map.on_side(next, next_share);
+            let met = self.pieces[next][next_piece].as_ref()?;
+            let own = asked.curve.derivative(tau).normalized()?;
+            let across = own.cross(met.curve.derivative(next_tau).normalized()?);
+            match classify(across.length(), ANGULAR_RESOLUTION) {
+                Comparison::Greater => (),
+                Comparison::Within | Comparison::Less => return None,
+            }
+            let (normal, _) = asked.target_normal(tau, 1, self.lever).ok()?;
+            Some(atan2(across.cross(normal).length(), across.dot(normal).abs()))
+        };
+        let corners = [
+            at_corner(0.0, (side + SQUARE_SIDES - 1) % SQUARE_SIDES, 1.0),
+            at_corner(1.0, (side + 1) % SQUARE_SIDES, 0.0),
+        ];
+        corners
+            .into_iter()
+            .flatten()
+            .reduce(|a, b| larger_exact(a, b, "two angles of one piece, the larger decides"))
+    }
 }
 
 /// Why a base net cannot be made.
@@ -162,6 +257,9 @@ pub struct FreeformBase {
     pub surface: NurbsSurface,
     /// Per control point whether a held piece binds it ([`freeform_bound`]).
     pub bound: Vec<bool>,
+    /// The largest distance of a point of the net from the point of the Surface it stands for, in mm
+    /// ([`Places::deviation`]). The largest distance of either from the other is at most this.
+    pub deviation: f64,
 }
 
 /// The places of a fit over [0, 1] for `spans` equal spans of `degree`: per span 4 (`degree` + 1) of them evenly,
@@ -429,6 +527,66 @@ impl Places {
         }
     }
 
+    /// The largest distance of a point of `net` from the point of the Surface `value` at the same place of the square,
+    /// in mm: at the places of the fit, and around every place that is higher than its neighbours and at least
+    /// [`PEAK_SHARE`] of the highest at the highest point between them.
+    ///
+    /// # Cost
+    /// O(p + 1) per place, and per place refined about 30 evaluations of both.
+    fn deviation(&self, net: &NurbsSurface, value: impl Fn(f64, f64) -> Vec3) -> f64 {
+        let ([mu, mv], [_, nv]) = ([self.places[0].len(), self.places[1].len()], self.counts);
+        let (pu, pv) = (self.knots[0].degree(), self.knots[1].degree());
+        let points = net.points();
+        let mut gaps = Vec::with_capacity(mu * mv);
+        for (a, basis) in self.bases[0].iter().enumerate() {
+            let first = basis.first() as usize;
+            let row: Vec<Vec3> = (0..nv)
+                .map(|j| (0..=pu).fold(Vec3::ZERO, |sum, r| sum + points[(first + r) * nv + j] * basis.at(0, r)))
+                .collect();
+            for (b, across) in self.bases[1].iter().enumerate() {
+                let start = across.first() as usize;
+                let at = (0..=pv).fold(Vec3::ZERO, |sum, c| sum + row[start + c] * across.at(0, c));
+                gaps.push(at.dist(self.grid[a * mv + b]));
+            }
+        }
+        let reason = "distances of the same net from the same Surface, the largest of which counts";
+        let highest = gaps.iter().fold(0.0, |most, &gap| larger_exact(most, gap, reason));
+        // Below the linear resolution the places differ by rounding, and no question asks for more.
+        if classify(highest, LINEAR_RESOLUTION) != Comparison::Greater {
+            return highest;
+        }
+        let above = |a: f64, b: f64| compare_exact(a, b, "neighbouring distances; a tie goes to the first place");
+        let is_peak = |a: usize, b: usize| {
+            let own = gaps[a * mv + b];
+            let mut around = (a.saturating_sub(1)..=(a + 1).min(mu - 1))
+                .flat_map(|i| (b.saturating_sub(1)..=(b + 1).min(mv - 1)).map(move |j| i * mv + j));
+            above(own, highest * PEAK_SHARE) != Ordering::Less
+                && around.all(|k| match k.cmp(&(a * mv + b)) {
+                    Ordering::Less => above(own, gaps[k]) == Ordering::Greater,
+                    Ordering::Equal | Ordering::Greater => above(own, gaps[k]) != Ordering::Less,
+                })
+        };
+        let gap = |s: f64, t: f64| net.eval(s, t).dist(value(s, t));
+        let highest_along = |d: usize, k: usize, f: &dyn Fn(f64) -> f64| {
+            let places = &self.places[d];
+            let (from, to) = (places[k.saturating_sub(1)], places[(k + 1).min(places.len() - 1)]);
+            Extremum::maximize(f, from, to, (to - from) * PEAK_WIDTH)
+        };
+        let mut most = highest;
+        for a in 0..mu {
+            for b in (0..mv).filter(|&b| is_peak(a, b)) {
+                let mut t = self.places[1][b];
+                for _ in 0..PEAK_ROUNDS {
+                    let (s, _) = highest_along(0, a, &|s| gap(s, t));
+                    let (next, height) = highest_along(1, b, &|t| gap(s, t));
+                    t = next;
+                    most = larger_exact(most, height, reason);
+                }
+            }
+        }
+        most
+    }
+
     /// The Surface at the place `a` of side `side` (counted along its direction in the square).
     fn on_side(&self, side: usize, a: usize) -> Vec3 {
         let (mu, mv) = (self.places[0].len(), self.places[1].len());
@@ -547,7 +705,11 @@ pub fn freeform_base(input: &FreeformInput<'_>) -> Result<FreeformBase, Freeform
         }
         places.fit_free(&mut net, &kept)?;
     }
-    FreeformBase::from_net(knots, net, bound.iter().map(Option::is_some).collect())
+    let value = |s: f64, t: f64| {
+        let uv = input.map.point(s, t);
+        input.surface.eval(uv.x, uv.y)
+    };
+    FreeformBase::from_net(&places, net, bound.iter().map(Option::is_some).collect(), value)
 }
 
 impl FreeformBase {
@@ -564,6 +726,45 @@ impl FreeformBase {
     /// # Cost
     /// A Surface evaluation per fit place and the unbound solve of [`freeform_base`].
     pub fn in_box(surface: &Surface, frame: Frame2, bounds: Box2, space: NetSpace) -> Result<Self, FreeformFitError> {
+        let value = Self::rectangle(surface, frame, bounds).map_err(FreeformFitError::Map)?;
+        let knots = space.knots().map_err(FreeformFitError::Space)?;
+        let places = Places::with_values(knots.clone(), Places::of(&knots), &value);
+        let [nu, nv] = places.counts;
+        let mut net = vec![Vec3::ZERO; nu * nv];
+        let bound = vec![false; net.len()];
+        places.fit_free(&mut net, &bound)?;
+        Self::from_net(&places, net, bound, value)
+    }
+
+    /// The point of `surface` at a place (s, t) of the unit square laid on the rectangle `bounds` in its parameter frame
+    /// `frame`, s along the first axis from the low corner.
+    ///
+    /// # Errors
+    /// [`SquareMapError::OutsideSurface`] where the rectangle leaves the domain of the Surface.
+    ///
+    /// # Preconditions
+    /// The rectangle is finite with positive width and height.
+    ///
+    /// # Cost
+    /// The domain of the Surface once, then an evaluation per place.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::FreeformBase;
+    /// use pm_geometry::{Frame, Frame2, Plane, Surface};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let plane = Surface::Plane(Plane::new(Frame::WORLD));
+    /// let frame = Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y);
+    /// let bounds = Box2::new(Vec2::new(1.0, 2.0), Vec2::new(5.0, 4.0));
+    /// let place = FreeformBase::rectangle(&plane, frame, bounds).expect("a plane goes on everywhere");
+    /// assert!(place(0.5, 1.0).dist(Vec3::new(3.0, 4.0, 0.0)) < 1e-12);
+    /// ```
+    pub fn rectangle(
+        surface: &Surface,
+        frame: Frame2,
+        bounds: Box2,
+    ) -> Result<impl Fn(f64, f64) -> Vec3 + '_, SquareMapError> {
         let span = bounds.max - bounds.min;
         assert!(
             bounds.is_finite()
@@ -573,28 +774,33 @@ impl FreeformBase {
         );
         let domain = Box2::from_points(bounds.corners().map(|p| frame.global(p)));
         if !surface.domain(domain).is_whole(domain) {
-            return Err(FreeformFitError::Map(SquareMapError::OutsideSurface));
+            return Err(SquareMapError::OutsideSurface);
         }
-        let knots = space.knots().map_err(FreeformFitError::Space)?;
-        let places = Places::with_values(knots.clone(), Places::of(&knots), |s, t| {
+        Ok(move |s: f64, t: f64| {
             let uv = frame.global(bounds.min + Vec2::new(span.x * s, span.y * t));
             surface.eval(uv.x, uv.y)
-        });
-        let [nu, nv] = places.counts;
-        let mut net = vec![Vec3::ZERO; nu * nv];
-        let bound = vec![false; net.len()];
-        places.fit_free(&mut net, &bound)?;
-        Self::from_net(knots, net, bound)
+        })
     }
 
-    /// Check the regularity of the solved net, with one binding flag per control point.
-    fn from_net(knots: [Arc<KnotVector>; 2], net: Vec<Vec3>, bound: Vec<bool>) -> Result<Self, FreeformFitError> {
-        let [u, v] = knots;
+    /// Check the regularity of the net solved at `places`, with one binding flag per control point, and measure its
+    /// deviation from the Surface `value`.
+    fn from_net(
+        places: &Places,
+        net: Vec<Vec3>,
+        bound: Vec<bool>,
+        value: impl Fn(f64, f64) -> Vec3,
+    ) -> Result<Self, FreeformFitError> {
+        let [u, v] = places.knots.clone();
         let surface = NurbsSurface::new(u, v, net, Vec::new()).map_err(|error| match error {
             NurbsError::Singular(_) => FreeformFitError::Folds,
             other => panic!("a net of a valid space with a point per basis function, refused: {other:?}"),
         })?;
-        Ok(FreeformBase { surface, bound })
+        let deviation = places.deviation(&surface, value);
+        Ok(FreeformBase {
+            surface,
+            bound,
+            deviation,
+        })
     }
 }
 
@@ -738,23 +944,12 @@ fn matched(
         1.0
     };
     let tangent = (condition.curve.derivative(tau) * turned).normalized().ok_or(missing)?;
-    let mut sides = [SurfaceDerivatives::new(m); 2];
-    let mut sum = Vec3::ZERO;
-    for (at, other) in sides.iter_mut().zip(&condition.others) {
-        let uv = other
-            .surface
-            .beside_curve(other.pcurve, tau, other.left, condition.tol, m);
-        *at = other.surface.derivatives(uv.x, uv.y, m);
-        sum = sum + at.normal().ok_or(missing)? * other.facing;
-    }
-    let normal = match condition.others.len() {
-        1 => sum,
-        _ => match classify(sum.length() * input.lever, condition.tol) {
-            Comparison::Greater => sum * (1.0 / sum.length()),
-            Comparison::Within => return Err(FreeformFitError::NoCommonTangentPlane { side, piece }),
-            Comparison::Less => panic!("a length is not negative, got {}", sum.length()),
-        },
-    };
+    let (normal, sides) = condition
+        .target_normal(tau, m, input.lever)
+        .map_err(|fault| match fault {
+            NoNormal::Undefined => missing,
+            NoNormal::FoldsBack => FreeformFitError::NoCommonTangentPlane { side, piece },
+        })?;
     SurfaceDerivatives::matched_cross_derivative(m, own, tangent, normal, &sides[..condition.others.len()])
         .ok_or(missing)
 }

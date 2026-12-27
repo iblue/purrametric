@@ -13,22 +13,25 @@ import {
   entryOf,
   FACES,
   FREEFORM_DEFAULT_DEGREE,
-  FREEFORM_DEFAULT_SPANS,
+  FREEFORM_DEFAULT_TOLERANCE,
   FREEFORM_FEATURE,
   freeformComplete,
   freeformNumbers,
   type FreeformReport,
   freeformReportOf,
   type FreeformSpec,
+  type NetSpace,
   newEntry,
   newFreeform,
   nextCondition,
   reportedEdges,
   selectedFreeform,
+  spansMethod,
   withComponent,
   withCondition,
   withEntry,
   withoutEntry,
+  withSpansMethod,
 } from './freeform-feature';
 import { faceMenu, FEATURES, shapingFeature, SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
@@ -37,12 +40,18 @@ function edge(name: number, used: Revived<FreeformEdgeView>['used']): Revived<Fr
   return { edge: name, default: used, used };
 }
 
+/** The space of a net as the kernel reports it. */
+const NET: NetSpace = { degree: [5, 4], spans: [3, 1] };
+
 /** A report of one face 7 with a net of 2 × 3 control points and the edges 11 (sharp) and 12 (open). */
 const REPORT: FreeformReport = {
   faces: [
     {
       face: 7,
       direction: 11,
+      degree: [1, 2],
+      spans: [1, 1],
+      deviation: 0.004,
       counts: [2, 3],
       nodes: [
         [0, 0, 0],
@@ -113,12 +122,12 @@ function previewing(spec: FreeformSpec, freeform: FreeformReport | null): { read
 }
 
 describe('newFreeform', () => {
-  it('rebuilds its faces with the default degree and spans, the kernel direction, default edges and no entries', () => {
+  it('rebuilds its faces with the default degree and tolerance, the kernel direction, default edges and no entries', () => {
     expect(newFreeform([3, 4])).toEqual({
       type: 'freeform',
       faces: [3, 4],
       degree: [FREEFORM_DEFAULT_DEGREE, FREEFORM_DEFAULT_DEGREE],
-      spans: [FREEFORM_DEFAULT_SPANS, FREEFORM_DEFAULT_SPANS],
+      spans: { tolerance: FREEFORM_DEFAULT_TOLERANCE },
       direction: null,
       edges: [],
       edits: [],
@@ -151,7 +160,7 @@ describe('freeformComplete', () => {
     expect(freeformComplete(newFreeform([]))).toBe(false);
     expect(freeformComplete(spec)).toBe(true);
     expect(freeformComplete(newFreeform([3, 4]))).toBe(true);
-    const edited = { ...spec, edits: [newEntry(spec, [[1, 1]])] };
+    const edited = { ...spec, edits: [newEntry(NET, [[1, 1]])] };
     expect(freeformComplete(edited)).toBe(true);
     expect(freeformComplete({ ...edited, faces: [3, 4] })).toBe(false);
   });
@@ -159,16 +168,16 @@ describe('freeformComplete', () => {
 
 describe('entries', () => {
   const spec = newFreeform([3]);
-  const entry = newEntry(spec, [
+  const entry = newEntry(NET, [
     [1, 1],
     [1, 2],
   ]);
   const edited: FreeformSpec = { ...spec, edits: [entry] };
 
-  it('a new entry lies in the current net, in the axes of the world, by no offset, enabled', () => {
+  it('a new entry lies in the net the kernel reported, in the axes of the world, by no offset, enabled', () => {
     expect(entry).toEqual({
-      degree: spec.degree,
-      spans: spec.spans,
+      degree: [5, 4],
+      spans: [3, 1],
       points: [
         [1, 1],
         [1, 2],
@@ -183,16 +192,16 @@ describe('entries', () => {
 
   it('a drag finds the last enabled entry of the current net with the same points, in any order', () => {
     expect(
-      entryOf(edited, [
+      entryOf(edited, NET, [
         [1, 2],
         [1, 1],
       ]),
     ).toBe(0);
-    expect(entryOf(edited, [[1, 1]])).toBeNull();
-    expect(entryOf({ ...edited, edits: [{ ...entry, enabled: false }] }, entry.points)).toBeNull();
+    expect(entryOf(edited, NET, [[1, 1]])).toBeNull();
+    expect(entryOf({ ...edited, edits: [{ ...entry, enabled: false }] }, NET, entry.points)).toBeNull();
     // An entry made on another net is not changed by a drag on the current one.
-    expect(entryOf({ ...edited, spans: [2, 1] }, entry.points)).toBeNull();
-    expect(entryOf({ ...edited, edits: [entry, entry] }, entry.points)).toBe(1);
+    expect(entryOf(edited, { ...NET, spans: [2, 1] }, entry.points)).toBeNull();
+    expect(entryOf({ ...edited, edits: [entry, entry] }, NET, entry.points)).toBe(1);
   });
 
   it('changes, removes and offsets entries by their index', () => {
@@ -202,9 +211,11 @@ describe('entries', () => {
     expect(withoutEntry({ ...edited, edits: [entry, lifted] }, 0).edits).toEqual([lifted]);
   });
 
-  it('numbers the offsets and the falloff of every entry', () => {
-    expect(freeformNumbers(spec)).toEqual([]);
+  it('numbers the tolerance of the nets, the offsets and the falloff of every entry', () => {
+    expect(freeformNumbers(spec)).toEqual([{ type: 'tolerance' }]);
+    expect(freeformNumbers({ ...spec, spans: [2, 1] })).toEqual([]);
     expect(freeformNumbers({ ...edited, edits: [entry, entry] })).toEqual([
+      { type: 'tolerance' },
       { type: 'moveOffset', entry: 0, axis: 'x' },
       { type: 'moveOffset', entry: 0, axis: 'y' },
       { type: 'moveOffset', entry: 0, axis: 'z' },
@@ -214,6 +225,28 @@ describe('entries', () => {
       { type: 'moveOffset', entry: 1, axis: 'z' },
       { type: 'moveRadius', entry: 1 },
     ]);
+  });
+});
+
+describe('the spans', () => {
+  const spec = newFreeform([3]);
+
+  it('are given by a tolerance or by their numbers', () => {
+    expect(spansMethod(spec)).toBe('tolerance');
+    expect(spansMethod({ ...spec, spans: [2, 1] })).toBe('fixed');
+  });
+
+  it('become the numbers the kernel found, so that the net stays, and one each way without a report', () => {
+    expect(withSpansMethod(spec, 'fixed', NET).spans).toEqual([3, 1]);
+    expect(withSpansMethod(spec, 'fixed', null).spans).toEqual([1, 1]);
+  });
+
+  it('become the default tolerance from numbers, and stay as they are where they are given so already', () => {
+    const fixed: FreeformSpec = { ...spec, spans: [2, 1] };
+    expect(withSpansMethod(fixed, 'tolerance', NET).spans).toEqual({ tolerance: FREEFORM_DEFAULT_TOLERANCE });
+    expect(withSpansMethod(fixed, 'fixed', NET)).toBe(fixed);
+    const coarse: FreeformSpec = { ...spec, spans: { tolerance: 0.5 } };
+    expect(withSpansMethod(coarse, 'tolerance', NET)).toBe(coarse);
   });
 });
 

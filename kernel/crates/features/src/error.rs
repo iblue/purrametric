@@ -699,18 +699,23 @@ pub enum ParameterError {
         /// The degree.
         value: usize,
     },
-    /// Freeform: a number of spans of a net or of an entry outside 1 to [`crate::FREEFORM_MAX_SPANS`].
+    /// Freeform: a number of spans of a net or of an entry outside 1 to [`pm_operations::FREEFORM_MAX_SPANS`].
     SpansOutOfRange {
         /// The number of spans.
         value: usize,
     },
-    /// Freeform: more than one span at a degree up to [`crate::FREEFORM_ONE_SPAN_DEGREE`], which cannot be C2 at the
+    /// Freeform: more than one span at a degree up to [`pm_operations::FREEFORM_ONE_SPAN_DEGREE`], which cannot be C2 at the
     /// knots between them.
     SpansBelowCubic {
         /// The degree.
         degree: usize,
         /// The number of spans.
         spans: usize,
+    },
+    /// Freeform: a tolerance of the nets not above the linear resolution, finer than which no distance is measured.
+    NetToleranceTooFine {
+        /// The tolerance, in mm.
+        value: f64,
     },
     /// Freeform: the falloff of an entry negative or not a number.
     RadiusOutOfRange {
@@ -1146,6 +1151,12 @@ pub enum FeatureWarning {
     EditsBound {
         /// The index of the entry.
         entry: usize,
+    },
+    /// Freeform: the held Edges bind every control point of a net, so none is left that shapes the Face between them;
+    /// more spans free some.
+    NetBound {
+        /// The Face.
+        face: Name,
     },
 }
 

@@ -39,7 +39,7 @@ What B itself can hold follows from the same fact. Along a side of the net its r
 
 - **The correspondence is Q, and its parameters are not corrected.** The curve's rebuild corrects the parameters of its places by the number of rounds of the earlier application, so that the base of an old file is the base its moves were made on; the earlier application's rebuild of a Face corrected none (its base is the fit at the fixed parameters of its map), so the number here is zero. A correction would also move the places along the held sides, where Q is fixed by the Edges. An orthogonal fit (every place at its foot on the net, carried to convergence) is not the base: its sum has a valley along the Surface in which the control points slide, and where they stop is a property of the end rule, not of the Face ([edit-curve.md](edit-curve.md), open point 2).
 - **Places.** Per span and direction 4 (p + 1) places, evenly in the square with the ends of the span included, p the degree in that direction (`REBUILD_PLACES_PER_POINT` = 4 per control point of a span, the number the rebuild of a curve measured: p + 1 places determine a span, and four times as many make the sum stand for the integral up to degree 11, where a fixed number per span fails the high degrees); along each held side the same number per span. Nothing is placed by the patches of the input Surface or by the pieces of its Edges, so that a Face whose Surface is cut into more patches gives the same base.
-- **Deviation.** The largest distance between B and the Face both ways: of every point of B over the square from the Face, and of every point of the Face from B. It is measured once, on the finished base, by the largest distance between two Surfaces, which finds the maxima between its start values and not at the places of the fit: a deviation measured at the places lies below the true one by more than the factor of the kernel's fits ([edit-curve.md](edit-curve.md), open point 3). The kernel has the largest distance between two curves (`max_distance_between` in `pm-geometric-algorithms`, `curve_distance.rs`, with its rule for a gap whose values contradict its slopes) and none between two Surfaces; it belongs beside it in `pm-geometric-algorithms`, over the projection onto a Surface (`surface_distance.rs`), by the same rule in two parameters. The deviation and with it the mode `Tolerance` wait for it (section [State of the implementation](#state-of-the-implementation)).
+- **Deviation.** The largest distance of a point B(s, t) from the point of the input Surface at Q(s, t) that it stands for. Every point of the one Surface has its partner on the other, so this distance bounds the largest distance between the two Surfaces both ways from above; it can be larger where B slides along the Face, never smaller. A deviation measured at the places of the fit alone lies below the true one ([edit-curve.md](edit-curve.md), open point 3): between two places a peak rises above both. So every place that is higher than its neighbours and at least three quarters of the highest is followed to the top of its peak between them, along s and along t in turn (`FreeformBase.deviation`). A place more than an eighth of a half wave from its peak does not occur with 4 (p + 1) places a span, which is where the three quarters come from. The distance point by point needs no projection onto a Surface, and it is the measure whose square the fit makes least.
 
 The rule is the same for one Face and for several, for solids and sheets, for Faces with and without holes. Faces are rebuilt independently of each other (section 2 makes the targets of an Edge between two rebuilt Faces the same for both), so the result does not depend on the order of the Faces in the list.
 
@@ -132,7 +132,7 @@ Several rebuilt Faces are replaced together, after all their nets are solved fro
 - **G1 to G3:** measured as Evaluate › Continuity measures them (`pm-analysis`, `continuity`), with the tolerance of continuity of the kernel (open point 2: the kernel has none yet; `ContinuityTolerances` come from the UI). Missed: `ContinuityMissed { edge, order, measured }`.
 - **Folds:** `NurbsSurface::new` proves the Surface regular. If the base net B is not, `Folds { face, entry: None }`; if B is and S is not, the entries are added in the order of the list until the sum is not regular, and that entry is named: `Folds { face, entry: Some(k) }`.
 - **Crossings:** the rebuilt Face against every other Face of its Body, including the Faces that share an Edge or a Vertex with it, away from what they share: `Crosses { face, other }`. `FaceAlgorithmsBodyRef::crossing_faces` skips the pairs that share an Edge or a Vertex today; it must be extended (section [Algorithm](#algorithm)).
-- **Spans by tolerance:** in the mode `Tolerance`, the deviation of B from the input Face (section 1: the largest distance both ways, measured once on the finished base) is at most the tolerance; `compare_with_tolerance(deviation, tolerance, LINEAR_RESOLUTION)`: `Less` and `Within` meet it (the request is not resolved finer than the linear resolution), `Greater` asks for more spans. In the mode `Fixed` the deviation is reported, never a failure: the net is what the user asked for.
+- **Spans by tolerance:** in the mode `Tolerance`, the deviation of B from the input Face (section 1) is at most the tolerance; `compare_with_tolerance(deviation, tolerance, LINEAR_RESOLUTION)`: `Less` and `Within` meet it (the request is not resolved finer than the linear resolution), `Greater` asks for more spans. The net must also be ordered (section [Spans by tolerance](#spans-by-tolerance)), which fails the feature with `NetNotOrdered` where no count up to `FREEFORM_MAX_SPANS` gives both: a net whose control points run to and fro is taken only from a user who asks for its spans. In the mode `Fixed` the deviation is reported, never a failure: the net is what the user asked for.
 
 ### 8. Relation to meowNURBS and SubD
 
@@ -177,6 +177,7 @@ Every case follows from the rule of section 1 and the rules of sections 2 to 7; 
 | 18 | continuity asked that the input does not have (G1 at a crease) | the target turns the cross derivative into the tangent plane of the other side; the shape changes near the Edge; accepted if measured within the tolerance | 2, 7 |
 | 19 | two held Edges incompatible at a Vertex | the meowNURBS Vertex rule: the lowest incompatible order gives way over a relief; position never | 2 |
 | 20 | too few rows or too low a degree across for the order asked | the conditions are met as far as the net allows; the acceptance fails with `ContinuityMissed { edge, order, measured }`; the UI names the rows and the degree the order needs (k + 1 rows at each side, degree ≥ k across) as a hint | 7 |
+| 20a | the held sides that meet at an end of an Edge held to G1 or more span another tangent plane there than the Edge asks for | without the relief of case 19 no number of spans cures it: the acceptance fails with `CornerOffTangent { edge, angle }`, with a tolerance before the search begins, with given spans in place of `ContinuityMissed`. Of several Edges the one with the largest angle is named. Only where the angle parts the two Faces by more than `MAX_LOCAL_TOL` over their lever, so that no Edge that would be accepted is refused | 7 |
 | 21 | several Faces, not adjacent | each Face on its own | 1 |
 | 22 | an edit on nodes that no held Edge binds | taken exactly | 1 |
 | 23 | an edit on bound rows of a held side | the bound part dropped, the rest exactly; share kept reported | 1, 5 |
@@ -193,12 +194,14 @@ Every case follows from the rule of section 1 and the rules of sections 2 to 7; 
 | 33 | a rebuilt Face that crosses another Face of the Body (also a neighbour away from their Edge) | `Crosses { face, other }` | 7 |
 | 34 | edits on several Faces | `ParameterError::EditsNeedOneFace { count }` | definition |
 | 35 | `extend` > 0 on a sides map | the sides lie inside spans of the extended net; a held side binds every control point of the spans it passes | 3, 5 |
-| 36 | spans by tolerance | the smallest uniform spans per direction that meet it; `ToleranceNotReached { face, deviation }` at `FREEFORM_MAX_SPANS` | 7 |
+| 36 | spans by tolerance | the uniform spans of the net with the fewest control points that lies within it and whose rows of control points are ordered; `ToleranceNotReached { face, deviation }` at `FREEFORM_MAX_SPANS` | 7 |
+| 36a | spans by tolerance, nets within it, none of them ordered up to `FREEFORM_MAX_SPANS` | `NetNotOrdered { face, deviation }` with the distance of the nearest net that is ordered, the tolerance that has one; never a net that is not ordered | 7 |
 | 37 | fixed spans | the net as asked; deviation reported | 7 |
-| 38 | a held Edge farther than `MAX_LOCAL_TOL` from the new Face | `EdgeOff { edge, gap }`; in the mode `Tolerance` the spans grow first (open point 3) | 6 |
+| 37a | a net all of whose control points are bound by held Edges, with entries or without | accepted: the Face is rebuilt; warning `NetBound { face }`, since no control point is left to move | 1, 5 |
+| 38 | a held Edge farther than `MAX_LOCAL_TOL` from the new Face | `EdgeOff { edge, gap }`, of all such Edges the one farthest off; in the mode `Tolerance` the spans along that Edge grow first (open point 3) | 6 |
 | 39 | `direction` not an Edge of the Face | `DirectionNotOnFace { edge }` | 3 |
 | 40 | no `direction`, both pairs of sides equal, degree or spans differ per direction | `DirectionAmbiguous { face }` | 3 |
-| 41 | upstream change of the Face's shape | rebuilt; fixed spans keep the net, tolerance re-chooses it; edits applied in the square, frames from the new B | 4 |
+| 41 | upstream change of the Face's shape | rebuilt; fixed spans keep the net; a tolerance chooses its spans again as long as there is no entry, and keeps those of the first entry from then on; edits applied in the square, frames from the new B | 4 |
 | 42 | upstream change of the number of sides (the map changes kind) | edits keep their square coordinates in the new map; warning `EditsReplaced` for each entry | 3, 4 |
 | 43 | a chosen Face lost upstream | the reference fails as every reference of the kernel does (`FeatureError` of the resolution) | definition |
 | 44 | a condition on an Edge of no chosen Face | ignored, warning `ConditionUnused { edge }` | definition |
@@ -211,14 +214,14 @@ Every case follows from the rule of section 1 and the rules of sections 2 to 7; 
 |---|---|---|---|---|
 | `faces` | Face references | ≥ 1; exactly 1 if `edits` is not empty | | the Faces rebuilt, each on its own |
 | `degree` | [u, v], integers | 1 to `MAX_NURBS_DEGREE` (11) | [5, 5] (`FREEFORM_DEFAULT_DEGREE`) | degree of the net per direction |
-| `spans` | `Fixed { u, v }` or `Tolerance { mm }` | spans 1 to `FREEFORM_MAX_SPANS`; tolerance > `LINEAR_RESOLUTION` | `Fixed { 1, 1 }`; the UI offers `FREEFORM_DEFAULT_TOLERANCE` = 0.01 mm when switching | uniform spans of the net, or as many as the tolerance needs |
+| `spans` | `Fixed { u, v }` or `Tolerance { mm }` | spans 1 to `FREEFORM_MAX_SPANS`; tolerance ≥ `LINEAR_RESOLUTION` | `Tolerance { 0.01 }` (`FREEFORM_DEFAULT_TOLERANCE` of the page) for a new feature; a part stored with two numbers keeps them | uniform spans of the net, or as many as the tolerance needs |
 | `direction` | optional Edge reference | an Edge of the Face | none | the first direction of the net (section 3) |
 | `extend` | fraction of the side of the square, per side | ≥ 0 | 0 | the net reaches beyond the Face |
 | `shrink` | bool | | on | the net is laid over the Face; off: over the domain of the Surface |
 | `edges` | list of (Edge reference, `Free` or G0 to G3) | | empty: the defaults of section 2 | the condition per Edge |
 | `edits` | list of entries (section 4) | | empty | the moves of control points |
 
-`FREEFORM_MAX_SPANS` = 50: a net of up to 61 × 61 control points at degree 11, the size whose base fit stays within the budget of section [Costs](#costs) and at which a user still picks control points by hand; the mode `Tolerance` is bounded by the same number, so every net it chooses is one the user could have chosen. `FREEFORM_DEFAULT_DEGREE` = 5 and `FREEFORM_DEFAULT_TOLERANCE` are the defaults of the earlier application, kept so that its files and habits carry over. All three live in the feature module (`pm-features`), the tolerance as a default of a user parameter, not as a tolerance of the kernel.
+`FREEFORM_MAX_SPANS` = 50: a net of up to 61 × 61 control points at degree 11, the size whose base fit stays within the budget of section [Costs](#costs) and at which a user still picks control points by hand; the mode `Tolerance` is bounded by the same number, so every net it chooses is one the user could have chosen. `FREEFORM_DEFAULT_DEGREE` = 5 and `FREEFORM_DEFAULT_TOLERANCE` are the defaults of the earlier application, kept so that its files and habits carry over. `FREEFORM_MAX_SPANS` lives with the operation that searches up to it (`pm-operations`), the two defaults with the page, which writes them into a new feature: they are defaults of user parameters, not tolerances of the kernel.
 
 The protocol carries the feature as `FeatureSpec::Freeform` with the fields above (Edge and Face references as every feature references them; the frame of an entry `World`, `Surface` or `Plane(plane reference)`; the condition of an Edge `Option<Continuity>` with `None` for `Free`). The part file stores the same `FeatureSpec::Freeform` with the references of the file (`api`, `form.rs`). The numbers of the feature are `FeatureParameter`s (the tolerance of the spans, `extend`, and per entry the three offsets and the radius), so that each can follow an expression by [variables.md](variables.md).
 
@@ -258,7 +261,7 @@ A suppressed Freeform passes its input World on unchanged; later features find t
 | 10 | acceptance (section 7): gaps, continuity, folds, crossings | `pm-operations`, `pm-analysis`, `pm-face-algorithms` |
 | F4 | warnings, and for a preview the view of the net (section [UI](#ui)) | `pm-features`, `pm-api` |
 
-**Spans by tolerance (step 5).** The rule of the rebuild of a curve ([edit-curve.md](edit-curve.md), principle 2, "Count or tolerance"), carried to two directions: the search starts at one span in both directions and doubles both counts until the deviation of section 1 is within the tolerance (at most `FREEFORM_MAX_SPANS`), then halves the interval between the last count above and the first within, first in u with v at its count within, then in v with u at the count found. It finds counts within the tolerance whose predecessor in either direction, the other at its count, is not; the deviation need not fall with the count, so these need not be the fewest. If even `FREEFORM_MAX_SPANS` in both directions misses: `ToleranceNotReached`. The held Edges are part of the measure: a count at which an Edge is off by more than `MAX_LOCAL_TOL` misses. Deterministic: integer counts, comparisons of measured deviations with `compare_with_tolerance` at the linear resolution, `Within` meets the request. Each count tried is one fit and one deviation; about 3 log₂ `FREEFORM_MAX_SPANS` fits.
+**Spans by tolerance (step 5).** Section [Spans by tolerance](#spans-by-tolerance).
 
 **Solving B (step 5) on a sides map.** The rows next to a held side are fixed by its conditions, order by order, and the rest is the least squares of section 1 within what they leave free.
 
@@ -270,6 +273,61 @@ A suppressed Freeform passes its input World on unchanged; later features find t
 The general case (held Edges through spans) is the constrained least squares of the solver shared with meowNURBS (open point 1).
 
 **Carrying the PCurves (step 9).** On a sides map every Lane of the Face becomes a segment of a grid line (`PCurve` of a `Line2` whose direction has the length that keeps the parameter of the Edge), parametrized affinely as section 3 says. On a box map each PCurve is mapped by the inverse of the affine Q (`PCurve::affine_image`, or the fit of section 3). No projection of curves onto the new Surface is needed; the gaps are measured afterwards.
+
+### Spans by tolerance
+
+**Rule: of all nets with equal spans per direction that lie within the tolerance and whose rows of control points are ordered, the one with the fewest control points; of nets with as many, the one with fewer spans along u.** The spans of a direction are equal, so no interval is narrower than the one beside it: every interval holds places enough to determine the spline in it, and the control points stand evenly. A looser tolerance only adds nets to choose from, so it never gives more control points.
+
+**What an ordered net is.** The distance alone does not decide the count. A Face that one span meets to a third of the tolerance can have control points that turn to and fro by far more than the Face does, because a sharp bend inside a span is made by control points that overshoot. The measure is the whole turning of a row of control points less the whole turning of the Surface along it (`NurbsSurface::net_order`, `NetOrder::excess`): a net that follows its Surface turns as much as the Surface, and every step to and fro adds its angle twice. A direction is ordered when the excess of its worst row is at most `ORDERED_EXCESS` = 15° (`pm-geometry`): nets with 11° to 12° still follow their Surface to the eye, one with 19° shows a kink. The fairing of meowNURBS judges its nets by the same measure and the same bound.
+
+| Face | Spans u × v | Distance in mm | Excess along u / v |
+|---|---|---|---|
+| a fill with a strip straight along u and a bend along v | 6 × 1 | 0.0036 | 1° / 44° |
+| | 6 × 2 | 0.0036 | 1° / 19° |
+| | 6 × 3 | 0.0036 | 1° / 16° |
+| | 6 × 4 | 0.0036 | 1° / 11° |
+| | 6 × 5 | 0.0036 | 1° / 7° |
+| a fill of 31 × 24 control points | 1 × 1 | 0.127 | 179° / 95° |
+| | 8 × 4 (13 × 9 control points) | 0.0057 | 6° / 7° |
+
+**The search** (`NetSearch`, `pm-geometric-algorithms`):
+
+1. **Start: each direction alone.** A net that nothing holds is the fit of the Surface along u followed by the fit along v, so each direction needs at least the spans that the lines of the Surface along it need. `fewest_spans` fits 13 lines per direction with one span, two, three and so on, at the places at which the net of that count is fitted, until all of them are within the tolerance and ordered. A line that is a held side has the tolerance of its Edge (`MAX_LOCAL_TOL`).
+2. **Whole nets from there on.** The two directions are not independent. With held sides the net is not the product of two fits: the rows at a side are those of the Edge and of its continuity, and the rows between make up for them. The errors of the two directions add up. And the order of the rows along v depends on the spans along u: with few of them, the rows between the sides lie off the Surface and magnify what it does; a strip straight along u needed 8 spans along v at 4 along u, but only 4 at 6. So whole nets are fitted:
+   - Both counts grow together, in the proportion of the start, by doubling and halving (`passing_count`), until a net lies within the tolerance, then on until it is ordered too. Where no net up to `FREEFORM_MAX_SPANS` is both, the search fails and says how near an ordered net comes: of the nets it tried, and of those with fewer spans than the start, which it then tries one by one until one is ordered.
+   - Then, per count along u from the start, the net with the most spans along v that still has fewer control points than the best so far is tried, and the one with a span less; where one passes, its spans along v are halved down to the fewest that pass. This ends where even the fewest spans along v give too many control points. Where the first net passes, it is the only one.
+3. **The Edges on the finished Face.** Where the acceptance (section 7) finds an Edge too far off, the direction along it grows; where it misses its continuity, both directions grow together, because the continuity at the corner of an Edge is that of the rows across it, which the neighbouring sides fix (section [State of the implementation](#state-of-the-implementation), "Measured on the sides map"). The counts double until the Edge holds and halve back to the first that does (`passing_count`, the search of the rebuild of a curve); then each direction goes back alone as far as the Edge allows. The nets of both Faces of a shared Edge grow together.
+
+What is exact and what is not: with a span less than step 1 finds, one of the 13 lines is off by more than the tolerance or its control points swing. The net found is within the tolerance and ordered. That no net with fewer control points passes holds as far as more spans along v pass wherever fewer do; the search tries two neighbouring counts because a Face with a joint in its middle is met better by even counts than by odd ones. In step 3 the predecessor of the count found does not hold; since holding need not grow with the count, fewer might.
+
+An Edge that no count up to `FREEFORM_MAX_SPANS` meets, even as a line on its own, ends the search at once with `EdgeOff` and its gap (section [Held sides whose curvature jumps](#held-sides-whose-curvature-jumps)).
+
+**Entries keep the counts.** An entry names control points of one net. If the counts were chosen again after an upstream change, the net under the entry would change with a bend that has nothing to do with it, the entry would be applied approximately, and a control point the user placed would lie elsewhere. So with the first entry the net has the space of that entry from then on (`FreeformSpace::kept_by`), and the deviation of the net is reported, not enforced, as with fixed spans. Without entries nothing of the user's hangs on the net, and the counts are chosen again.
+
+**The stored form.** `spans` is either the two numbers `[u, v]` or `{ "tolerance": mm }`. A part stored before the mode has the two numbers, reads as `Fixed` and gives the net it gave.
+
+### Held sides whose curvature jumps
+
+A line that runs into an arc is smooth in its tangent, and its curvature jumps from zero to that of the arc. A spline of the kernel has a continuous curvature in its inside: `KnotVector` allows an inner knot at most the multiplicity degree − 2, and offset, intersection and every fit rely on it. So the row of a net along such an Edge can come near it but not have its jump. With uniform spans it does not come within `MAX_LOCAL_TOL`: along the held sides of a fill over lines and arcs (degree 5; a line of 30 mm, an arc of radius 22 and a line of 19 mm opposite an arc of radius 24 and a line) the gap is 0.0026 mm with 20 spans and 0.0012 mm with 50. More spans are no way out: the gap falls with the square of their length but depends on where in its span the jump lies, so it falls unevenly (that side alone, by its length: 0.0021 mm with 50, 0.0010 mm with 60, 0.0013 mm with 64), and nets that dense are no longer edited by hand. The Rebuild fails there with `EdgeOff` and names the Edge; set to free, if it is open, the Edge follows the net and the Rebuild holds the tolerance of the net.
+
+The knot rule is not loosened. A knot of multiplicity degree − 1 would hold the jump exactly, and every algorithm that reads a second derivative of a Surface would have to know on which side of that line it stands. What remains are two ways. The Face is to be split at the jumps, with nets that are tangent to each other along the new Edges (not built yet); small spans beside the jumps are rejected, because control points that lie up to 14 times nearer to each other than elsewhere cannot be edited by hand. The two in numbers:
+
+| | Split the Face at the jump | Small spans beside the jump (rejected) |
+|---|---|---|
+| What the user gets | several Faces, each with its own even net, and between them new Edges | one Face with one net, whose rows crowd towards every jump |
+| The fill above (jumps at two places of one side and one of the other) | 3 Faces with 1 × 2, 1 × 2 and 1 × 8 spans: 42 + 42 + 78 = 162 control points | 34 × 2 spans: 273 control points; about 8 even spans along the side, those at the three jumps halved four times |
+| How near the held sides (0.001 mm allowed) | 0.0005 mm | 0.0005 mm |
+| How near the Face (0.01 mm asked) | 0.0069 mm | 0.0044 mm |
+| Across the new Edges | held in position; the normals part by up to 0.27°, 0.07° and 0.09° in the mean, which may show in reflections | there are none |
+| The order of the net | the nets are ordered as every other | the rows do not turn more than the Face, but the control points beside a jump are up to 14 times nearer to each other than elsewhere, through the whole net, also where the opposite side has no jump |
+| Moving control points | an entry moves one Face; across a new Edge the two nets hold each other by the continuity of the Edge, so the points beside it are bound | one net to edit, but a point beside a jump moves a very narrow strip |
+| Names | the Face gets further pieces and Edges: the feature creates objects, which it does nowhere else, and what refers to the Face finds several | nothing changes |
+| Stored part | an entry has to name the piece it belongs to | the spans of a net, and the space of an entry, are no longer two numbers: both need the places of the lines, or the depth of the halving, in their stored form. Two numbers go on to mean uniform spans, so that a stored part tells the two apart by the form |
+| Another algorithm | the split along the lines that join a jump with its counterpart, or with the same share, on the opposite side; what holds two rebuilt Faces together at their Edge exists (section 2) | the halving in `NetSpace`, in `freeform_places` and in the refinement of an entry |
+
+The nets of the split are those of the kernel: a Surface Sketch with two lines on the fill, a Split Line and a Rebuild of the three pieces with the new Edges set to G0. The net with small spans is that of a prototype beside the kernel, a least-squares fit per direction with exact ends.
+
+**Why the new Edges are not tangent.** The fill is a spline too, so its own border only comes near the held sides, and beside a jump it does so in short waves: 0.0002 mm in position, but 0.0010 to 0.0016 rad in the normal. The held sides are exact, so at the corner of a piece they span another tangent plane than the fill has there, and a net that follows the sides cannot be tangent to the fill at that corner, with any number of spans (`CornerOffTangent`, case 20a). Two rebuilt pieces could be tangent to each other, since a line and an arc that run into each other have one tangent: their common target would have to be the plane of their held sides at the corner instead of the mean of the two input Faces (section 2).
 
 ### Functions reused
 
@@ -340,14 +398,16 @@ The general case (held Edges through spans) is the constrained least squares of 
 | `NoTarget` | edge | the Face beside a held Edge has no normal or no curvature at a place of it (a pole on the Edge) |
 | `EdgeOff` | edge, gap | section 6 |
 | `ContinuityMissed` | edge, order, measured | section 7 |
-| `ToleranceNotReached` | face, deviation | section 7 |
+| `CornerOffTangent` | edge, angle | section 7 |
+| `ToleranceNotReached` | face, deviation (of the nearest net) | section 7 |
+| `NetNotOrdered` | face, deviation (of the nearest ordered net; optional) | section 7 |
 | `Folds` | face, entry (optional) | section 7 |
 | `Crosses` | face, other | section 7 |
 | `NotSymmetric` | entry | section 4 |
 | `NotConverged` | face | a least squares without a unique solution, the length of a side or the measure of continuity does not converge |
 
-- Parameter errors (`ParameterError`, checked by the feature before the operation): `DegreeOutOfRange { value }`, `SpansOutOfRange { value }`, `ToleranceOutOfRange { value }`, `ExtendOutOfRange { value }`, `RadiusOutOfRange { entry, value }`, `EditsNeedOneFace { count }`, `EntryWithoutPoints { entry }`, `EntryPointOutside { entry, point }`.
-- Warnings (`FeatureWarning`): `ConditionUnused { edge }`, `EditsReplaced { entry }`, `EditsBound { entry }` (every control point of the entry is bound).
+- Parameter errors (`ParameterError`, checked by the feature before the operation): `DegreeOutOfRange { value }`, `SpansOutOfRange { value }`, `LengthNotPositive` and `NetToleranceTooFine { value }` for a tolerance that is not positive or below `LINEAR_RESOLUTION`, `ExtendOutOfRange { value }`, `RadiusOutOfRange { entry, value }`, `EditsNeedOneFace { count }`, `EntryWithoutPoints { entry }`, `EntryPointOutside { entry, point }`.
+- Warnings (`FeatureWarning`): `ConditionUnused { edge }`, `EditsReplaced { entry }`, `EditsBound { entry }` (every control point of the entry is bound), `NetBound { face }` (every control point of the net is bound).
 
 **Invariants of the types.**
 
@@ -368,7 +428,7 @@ A realistic World (the module `arena` of `pm-arena`): a part of a few thousand F
 | places (4) | m_u · m_v evaluations of the input Surface, m = spans · 4 (p + 1) per direction: 24 × 24 for the default net (degree 5, one span), 144 × 144 for 6 spans, 720 × 720 for 30 spans at degree 5 | the dominant cost for a procedural Surface (a blend, a loft): about a microsecond per evaluation, so a millisecond for the default net and half a second for 30 spans; measured in the part tests |
 | B on a sides map (5) | the Gram matrices O(m · (p + 1)²) per direction, the right-hand side O(m_u · m_v · (p + 1)); the general solve O(N · b²) for N free control points and the half bandwidth b = p_u · n_v + p_v, one factorization per pass; the separable solve O(n · (p + 1)²) per factorization | measured in the part tests |
 | B on a box map (5) | the constrained system: O(N · b²) with N nodes and b the band (about (p + 1) · n_v); 59 × 59 at degree 9 is N ≈ 3,500, b ≈ 600: about 10⁹ operations, a second | the reason for `FREEFORM_MAX_SPANS`; measured, and the bound revised with the measurement |
-| tolerance mode (5) | per count tried one fit and one deviation | about 3 log₂ `FREEFORM_MAX_SPANS` |
+| tolerance mode (5) | per count of a direction 13 lines of 4 (p + 1) places per span and their fit; then per net tried one fit, its deviation and its order; for an Edge that is off about 3 log₂ `FREEFORM_MAX_SPANS` nets with their acceptance | measured with the preview of the page, on a machine busy with other work: 0.2 s for a fill of 31 × 24 control points (6 × 4 spans found), 0.4 s for 27 × 53 (6 × 21), 0.7 s for 149 × 10 (6 × 4), 0.2 s for a guided loft with four held sides (12 × 1) |
 | bound control points (6) | per held Edge its crossings with the knot lines, and one pass over the control points of the spans it passes: O(spans passed · (p_u + 1) · (p_v + 1)) | once per prepared fit; no factorization |
 | one drag step (7, 8) | the entry's field O(nodes within the radius), Π_V O(N) (the bound control points stay), `new_from` over the moved spans, gaps unchanged (no bound control point moves, so S is B along every held Edge; free Edges are exact) | a few milliseconds for 30 × 30 |
 | crossings (10) | boxes of the Faces of the Body against the box of the rebuilt Face, then intersections only where boxes overlap, restricted to the moved spans during a drag | its cost is not known: it runs in every preview, restricted to the spans that moved, and is the step to measure first in the part tests of section [Tests](#tests); only if it is too slow is it decided what a preview may leave out |
@@ -388,10 +448,10 @@ A realistic World (the module `arena` of `pm-arena`): a part of a few thousand F
 | Section | Fields |
 |---|---|
 | Faces | selection of Faces (several; one when entries exist) |
-| Net | degree u, degree v (1 to 11); spans u, v (1 to 50); direction (an Edge, empty = automatic). Spans by tolerance, extend and shrink wait for the surface distance and the box map (State of the implementation). |
+| Net | degree u, degree v (1 to 11); spans by a tolerance (the default, 0.01 mm) or by numbers u, v (1 to 50; switching from the tolerance takes the counts found); direction (an Edge, empty = automatic); below it per Face the spans and control points of its net and how far it lies from the Face, as the kernel reports them. Extend and shrink wait for the box map (State of the implementation). |
 | Edges | the Edges of the chosen Faces with a tag each: Free (open Edges only), G0, G1, G2, G3; the default shown as the kernel reports it; picking an Edge in the view cycles its tag, as meowNURBS does with its pieces (the same continuity options) |
 | Edits (Freeform only) | the entries: picked nodes, frame (world, surface, plane with a plane reference), offset dx, dy, dz, falloff radius, symmetric (a plane reference), enabled, delete |
-| Display | the deviation of the rebuild as a colour map on the Face; a key that shows the original Face while it is held (not built: both wait for the surface distance) |
+| Display | the deviation of the rebuild as a colour map on the Face; a key that shows the original Face while it is held (not built) |
 
 **In the view.** The net of the Face (nodes and the lines between them) from the view the kernel sends; bound nodes grey (they do not move); nodes picked by a click, the modifier of the selection (Shift, Ctrl or Cmd) adds or removes, Alt picks a row, Alt with the modifier a column (the picking is screen computation on the positions the kernel sends; picking by a box is not built). The manipulator of the control points (`modes/manipulator.ts`, its drag of an offset in `modes/offset-drag.ts`, shared with `modes/control-points.ts`) stands at the middle of the picked nodes with the axes of the frame of the entry a drag changes: the world, the frame of the Surface at the first picked node, or the axes of its plane (the kernel sends the frame per node and the axes of each plane entry). A drag along an arrow sets the offset of the entry along that axis: the first drag on a selection creates an entry in the space of the current net; further drags on the same selection and frame change that entry. The preview is the full preview of the feature (`fullPreview`), the result itself.
 
@@ -404,18 +464,19 @@ A realistic World (the module `arena` of `pm-arena`): a part of a few thousand F
 | `token.Freeform` | Freeform |
 | `freeform.rebuildFace` | Rebuild Face |
 | `tip.freeform` | Move control points of a face rebuilt as a NURBS surface; its edges keep their continuity to the faces beside them. |
-| `tip.rebuildFace` | Rebuild faces as NURBS surfaces of a chosen degree and number of spans, keeping their edges and their continuity. |
+| `tip.rebuildFace` | Rebuild faces as NURBS surfaces with an even net of control points, within a tolerance or with a chosen number of spans; their edges keep their continuity. |
 | `command.editNet` | Edit Net |
 | `tip.editNet` | Open the net of a face rebuilt by Freeform or Rebuild Face again and move its control points. A double click on the face does the same. |
 | `freeform.section`, `freeform.faces`, `freeform.facesHint` | Freeform / Faces / Pick faces of solids or surface bodies. Each is rebuilt on its own. |
-| `freeform.net`, `freeform.degreeU`, `freeform.degreeV`, `freeform.spansU`, `freeform.spansV` | Net / Degree U / Degree V / Spans U / Spans V (the keys of the spans by tolerance, `freeform.spansFixed`, `freeform.spansTolerance`, `freeform.tolerance`, come with that mode) |
+| `freeform.net`, `freeform.degreeU`, `freeform.degreeV`, `freeform.spansU`, `freeform.spansV` | Net / Degree U / Degree V / Spans U / Spans V |
+| `freeform.spansBy`, `freeform.spansTolerance`, `freeform.spansFixed`, `freeform.tolerance`, `freeform.spansKept`, `freeform.netFound`, `freeform.netOf` | Spans by / Tolerance / Number / Tolerance / The net keeps the spans it had when its first control point was moved. / {n0} × {n1} spans, {n2} × {n3} control points, at most {n4} mm from the face. / {o0}: {text} |
 | `freeform.direction`, `freeform.directionHint` | Direction / Pick an edge of the face along which U runs; empty for the side along which the face changes most. |
 | `freeform.edges`, `freeform.edgesHint`, `freeform.free` | Edges / Click the tag of an edge to change its continuity. Free is offered on open edges only. / Free (the labels of G0 to G3 are those of meowNURBS, and so are the tags of the Edges in the view) |
 | `freeform.edits`, `freeform.editsHint`, `freeform.editsOneFace`, `freeform.entry`, `freeform.frame`, `freeform.frameWorld`, `freeform.frameSurface`, `freeform.framePlane`, `freeform.plane`, `freeform.offsetX`, `freeform.offsetY`, `freeform.offsetZ`, `freeform.radius`, `freeform.symmetric`, `freeform.enabled`, `freeform.deleteEntry`, `freeform.kept` | Edits / Pick control points of the net (Shift adds, Alt a row, Alt + Shift a column) and drag the arrows. / Edits move the control points of one face: pick a single face to edit its net. / Entry {n0}: {n1} control points / Frame / World / Surface / Plane / Plane / dx / dy / dz / Falloff / Symmetric to / Enabled / Delete the entry / {n0} % kept |
-| `freeform.extend`, `freeform.shrink`, `freeform.deviation`, `freeform.showOriginal` | (with the box map and the surface distance) Extend / Shrink to the face / Deviation / Hold {key} to show the original face |
+| `freeform.extend`, `freeform.shrink`, `freeform.showOriginal` | (not built) Extend / Shrink to the face / Hold {key} to show the original face |
 | `error.Operation.Freeform.<Variant>` | one per variant of `FreeformError`, with `{o0}` for the Edge, Face or entry and `{n0}` for numbers |
 | `error.Parameter.<Variant>` | one per new variant of `ParameterError` |
-| `warning.Freeform.ConditionUnused`, `warning.Freeform.EditsReplaced`, `warning.Freeform.EditsBound` | The condition on {o0} is not used: no chosen face has this edge. / Entry {n0} was made on another net and is applied approximately. / Entry {n0} moves nothing: the held edges bind all its control points. Use more spans. |
+| `warning.Freeform.ConditionUnused`, `warning.Freeform.EditsReplaced`, `warning.Freeform.EditsBound`, `warning.Freeform.NetBound` | The condition on {o0} is not used: no chosen face has this edge. / Entry {n0} was made on another net and is applied approximately. / Entry {n0} moves nothing: the held edges bind all its control points. Use more spans. / The held edges bind every control point of the net of {o0}: none is left to move. Use more spans, or hold the edges with a lower continuity. |
 
 ## Translation of old files
 
@@ -425,7 +486,7 @@ The old feature `freeform` (created by the old commands `rebuildFace` and `freef
 |---|---|---|
 | `faces` | `faces` | the Face references located by the `located.faces` block (points with normals), as for every old Face reference |
 | `degreeU`, `degreeV` | `degree` | as they are (old range 2 to 9 lies in 1 to 11); missing: 5 |
-| `spansU`, `spansV`, `useTolerance`, `tolerance` | `spans` | `useTolerance` true: `Tolerance { tolerance }` (missing: 0.01 mm); else `Fixed { spansU, spansV }` (missing: 1). Until the mode `Tolerance` is built the feature has only the fixed spans, and `useTolerance` true is unsupported. |
+| `spansU`, `spansV`, `useTolerance`, `tolerance` | `spans` | `useTolerance` true: `Tolerance { tolerance }` (missing: 0.01 mm); else `Fixed { spansU, spansV }` (missing: 1). The translator does not read `useTolerance` yet: true is unsupported. |
 | `direction` | `direction` | null: none; an Edge reference: located as the translator locates old Edge references (by their point). With entries the `direction` the old net gives (below) |
 | `extend` | `extend` | percent / 100; negative values were read as 0. Until the box map is built the feature has no `extend`, and a value above 0 is unsupported |
 | `shrink` | `shrink` | as it is; missing: true. Until the box map is built the feature has no `shrink`, and false is unsupported |
@@ -505,6 +566,7 @@ The locator that writes `located` blocks for old parts was not found in this rep
 | a sheet of one Face with open Edges and an edit at a corner | free Edges follow; Vertices move |
 | a plate with a hole, the plate Face rebuilt with an edit near the hole, on a net of many spans and on one of one span | box map; the control points of the spans the rim of the hole passes stay, the Edges keep the gap of B, the share kept below one; with one span everything is bound (`EditsBound`) |
 | a lofted Face in tolerance mode | the spans chosen; the deviation within the tolerance |
+| a fill whose Surface one span meets with a net that swings, in tolerance mode | the spans that order the net |
 | a trimmed spline Face with `shrink` off and with `extend` | the net over the domain; beyond the Face |
 | a symmetric Face with a symmetric entry, then the block widened | still symmetric after regeneration |
 | an entry in a plane frame, a disabled entry | the frames; disabled ignored |
@@ -534,10 +596,10 @@ Built in the first stage, on the sides map:
 | `pm-face-algorithms` | `face_sides` moved from `pm-features`, as `FaceAlgorithmsFaceRef::sides` and `side_lanes` |
 | `pm-analysis` | `AnalysisEdgeRef::missed_continuity`: the kernel's rule of open point 2 on the samples of Evaluate › Continuity, the lever the box of the two Faces of the Edge as for `joins_smoothly_along` |
 | `pm-operations` | `OperationsWorld::freeform` with `FreeformSpec`, `FreeformReport` and `FreeformError` (`NoChart` with the reason `BoxMap` for what the box map would take, and `NoTarget` and `NotConverged`, which the table of errors above lacked) |
-| `pm-geometric-algorithms` | `freeform_base` (B on a sides map, pass by order, the least squares of the rest in a `SymmetricEnvelope`), `freeform_bound` (section 5), `freeform_places`, `freeform_edited` (the entries, their frames, symmetry and re-expression, Π_V, the kept share, `Folds` per entry), `freeform_frames` |
+| `pm-geometric-algorithms` | `freeform_base` (B on a sides map, pass by order, the least squares of the rest in a `SymmetricEnvelope`, its deviation), the spans by tolerance (`fewest_spans`, `NetSearch`, `passing_count`), `freeform_bound` (section 5), `freeform_places`, `freeform_edited` (the entries, their frames, symmetry and re-expression, Π_V, the kept share, `Folds` per entry), `freeform_frames` |
 | `pm-naming` | the token `Freeform` |
 | `pm-features` | `FreeformFeature` (faces, `NetSpace`, direction, `FreeformCondition` per Edge reference, `FreeformEntry` with `FreeformFrame` `World`, `Surface` or `Plane(PlaneChoice)`), the report its regeneration puts into the state it makes, `State::freeform` (`FreeformFeatureReport`: the operation's report, the frames of B per control point, the index of each entry among those in use, the axes of each entry's frame where they are the same at every control point), from which the session reads the view of a preview without a second rebuild, as it reads the report of an Edit Curve from its curve, the warnings `ConditionUnused`, `EditsReplaced`, `EditsBound`, the errors of the parameters, `FeatureParameter::MoveRadius` beside the existing `MoveOffset` (the numbers of the entries, driven by expressions) |
-| `pm-protocol` | `FeatureSpec::Freeform` with `FreeformEdgeSpec`, `FreeformEntrySpec`, `FreeformFrame`; `ReplyBody::Previewed { freeform: Option<FreeformView> }` with per Face the counts, the nodes of S and B, the bound nodes, the frames, the Edges with their default and used conditions, the `direction` used, and per entry the nodes it moves, the share kept, whether it was refitted and the axes of a plane frame |
+| `pm-protocol` | `FeatureSpec::Freeform` with `FreeformEdgeSpec`, `FreeformEntrySpec`, `FreeformFrame`; `ReplyBody::Previewed { freeform: Option<FreeformView> }` with per Face the degree, the spans, the counts, the deviation, the nodes of S and B, the bound nodes, the frames, the Edges with their default and used conditions, the `direction` used, and per entry the nodes it moves, the share kept, whether it was refitted and the axes of a plane frame |
 | `pm-api` | the mapping of the spec and the view, the error codes, and the session test |
 | UI | `features/freeform-feature.tsx` (the module with the commands Freeform and Rebuild Face, the page, the tags of the Edges in the view, the numbers of the entries), `modes/freeform-nets.ts` (the nets, the picking, the manipulator on the picked nodes), `modes/offset-drag.ts` (the drag of an offset by the manipulator, shared with `modes/control-points.ts`), the icons `freeform` and `rebuildFace`, i18n in English and German |
 | translator | `kernel/crates/fwpart/src/freeform.rs` by section [Translation of old files](#translation-of-old-files): the old default of every Edge written out, the `direction` and the reversal of u from the corners of the old net, the offsets re-expressed in the new axes, tested on small old parts written in the tests |
@@ -562,17 +624,17 @@ For H held intervals, ordering costs O(H log H) time and O(H) space. A free rect
 
 Not built in this stage, each a point of its own:
 
-- **The deviation of B and the mode `Tolerance`.** The kernel has no largest distance between two Surfaces (section 1, "Deviation"); it belongs in `pm-geometric-algorithms` beside `curve_distance.rs`, over `surface_distance.rs`. Until it exists the spans are only `Fixed`, and the view carries no deviation.
+- **Held sides whose curvature jumps** ([section](#held-sides-whose-curvature-jumps)): the choice between the two ways.
 - **Held trims on a box map**, images requiring a change of Edge parameter, `extend` and `shrink` off.
 - **The tube map** (`NoChart { reason: Tube }`, open point 4).
 - **Edges held through spans** (open point 1): on the sides map every held Edge lies on a side.
-- **The reliefs at Vertices** where two held Edges ask incompatible derivatives (meowNURBS's Vertex rule): the acceptance fails there instead with `ContinuityMissed` or `EdgeOff`.
+- **The reliefs at Vertices** where two held Edges ask incompatible derivatives (meowNURBS's Vertex rule): the acceptance fails there instead with `CornerOffTangent`, `ContinuityMissed` or `EdgeOff`.
 - **Crossings with the neighbours** away from what they share: the acceptance asks `crossing_faces_of`, which leaves out Faces that share an Edge or a Vertex with a rebuilt Face.
 - **The meowNURBS port on the shared target** `matched_cross_derivative`: it keeps its own copy until its own design moves it.
 - **The memo of the prepared fit** (F2, F3): every regeneration and every drag step fits B again.
-- **In the UI:** picking nodes by a box; the deviation as a colour map and the key that shows the original Face (both wait for the surface distance); the fields of the spans by tolerance, `extend` and `shrink` (they wait for the mode and the box map).
+- **In the UI:** picking nodes by a box; the deviation as a colour map and the key that shows the original Face; the fields of `extend` and `shrink` (they wait for the box map).
 - **In the translator:** an old net not laid on the corners of its Face (the placing by the old positions of the nodes, which needs the box map first), the frame of a plane feature or a planar Face (the located block gives no old axes of such a plane), entries on a feature of several Faces, and `useTolerance`, `extend` above 0 and `shrink` off: each is unsupported. The block `located.freeform` is written by no locator yet ([fwpart-compatibility.md](fwpart-compatibility.md), prerequisite 1), so the fifteen old parts of the corpus are not translated: those with entries need the corners, and none carries a block `located` at all.
-- **The part tests** under `kernel/parts/freeform/`: the rows of the table of part tests are covered by the tests of the operation (`pm-operations`, `freeform_tests.rs`: the plane, the round with its corners, two Faces in either order, free Edges and Vertices that follow, the bound share, folds and crossings) and of the feature (`pm-features`, `freeform_tests.rs`: names, entries and their warnings, a disabled entry, conditions, references); the rows that need the box map, the mode `Tolerance`, `extend` and `shrink`, a class-A part of eight Faces and the corpus do not run.
+- **The part tests** under `kernel/parts/freeform/`: the rows of the table of part tests are covered by the tests of the operation (`pm-operations`, `freeform_tests.rs`: the plane, the round with its corners, two Faces in either order, free Edges and Vertices that follow, the bound share, folds and crossings) and of the feature (`pm-features`, `freeform_tests.rs`: names, entries and their warnings, a disabled entry, conditions, references); the rows that need the box map, `extend` and `shrink`, a class-A part of eight Faces and the corpus do not run.
 
 **Measured cost of a regeneration** (the optimized test build on the development machine, the top of a block of 20 × 10 × 5 mm, its Edges G0, best of five): a net of 6 × 6 control points (degree 5, one span) 1.0 ms without and 1.6 ms with an entry; 20 × 20 (degree 5, 15 spans) 21 ms with or without an entry. Every drag step regenerates the feature: on a net of 20 × 20 control points that is about 21 ms of each step until the memo of the prepared fit is built (the round trip, the tessellation and the drawing come on top, not measured here).
 

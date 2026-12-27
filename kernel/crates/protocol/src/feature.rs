@@ -407,8 +407,8 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         faces: Vec<R>,
         /// The degree of the nets along U and along V, 1 to the highest degree of the kernel.
         degree: [u32; 2],
-        /// The number of uniform spans along U and along V, from 1; one at a degree below 3.
-        spans: [u32; 2],
+        /// The number of uniform spans along U and along V, or the tolerance that finds it.
+        spans: FreeformSpans,
         /// The edge along which U runs; none for the side along which the face's surface changes most in its first
         /// parameter.
         direction: Option<R>,
@@ -1916,6 +1916,21 @@ pub enum BooleanOperation<R = NameId> {
     },
 }
 
+/// How many uniform spans the nets of a Freeform have.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(untagged, deny_unknown_fields)]
+#[ts(export)]
+pub enum FreeformSpans {
+    /// These numbers along U and along V, from 1; one at a degree below 3.
+    Fixed([u32; 2]),
+    /// Per net the fewest that keep it within a distance of its face, its rows of control points in order and its held
+    /// edges in place. Once there is an entry, the net keeps the spans of the net the first entry was made on.
+    Tolerance {
+        /// The largest distance of a net from its face, in millimetres.
+        tolerance: f64,
+    },
+}
+
 /// The condition a Freeform asks for edges.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1991,6 +2006,12 @@ pub struct FreeformFaceView {
     pub direction: NameId,
     /// The number of control points along U and along V.
     pub counts: [u32; 2],
+    /// The degree of the net along U and along V.
+    pub degree: [u32; 2],
+    /// The number of its spans along U and along V, as asked or as its tolerance found it.
+    pub spans: [u32; 2],
+    /// The largest distance of the base net from the face before the rebuild, in millimetres.
+    pub deviation: f64,
     /// The control points of the net after the entries, in world coordinates, row by row: (i, j) at i · counts[1] + j.
     pub nodes: Vec<[f64; 3]>,
     /// The control points of the base net, before the entries, in the same order.
@@ -2457,6 +2478,26 @@ pub enum ThreadStandard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_spans_of_a_freeform_are_two_numbers_or_a_tolerance() {
+        let read = |text: &str| serde_json::from_str::<FreeformSpans>(text).ok();
+        let within = FreeformSpans::Tolerance { tolerance: 0.01 };
+        for (text, spans) in [
+            ("[2,3]", FreeformSpans::Fixed([2, 3])),
+            (r#"{"tolerance":0.01}"#, within),
+        ] {
+            assert_eq!(read(text), Some(spans));
+            assert_eq!(
+                serde_json::to_string(&spans).ok().as_deref(),
+                Some(text),
+                "written as it was read"
+            );
+        }
+        for text in ["[2]", "2", "{}", r#"{"tolerance":0.01,"spans":[1,1]}"#] {
+            assert_eq!(read(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn the_scope_of_an_operation_is_its_bodies_and_empty_for_a_new_body() {

@@ -832,7 +832,7 @@ fn rebuilt_top() -> (Part, usize, Reference) {
         degree: [REBUILT_DEGREE; 2],
         spans: [1; 2],
     };
-    let rebuild = crate::FreeformFeature::new(name, vec![top], net, None, Vec::new(), Vec::new());
+    let rebuild = crate::FreeformFeature::new(name, vec![top], net.into(), None, Vec::new(), Vec::new());
     let at = part.insert(Feature::Freeform(rebuild));
     part.regenerate(at).expect("the top rebuilt");
     let top = face_reference(&part, at, Token::End);

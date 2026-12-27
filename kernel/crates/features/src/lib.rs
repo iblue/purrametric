@@ -123,8 +123,7 @@ pub use fillet::{
     Transition,
 };
 pub use freeform::{
-    FREEFORM_DEFAULT_DEGREE, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCondition, FreeformEntry,
-    FreeformFeature, FreeformFeatureReport, FreeformFrame,
+    FREEFORM_DEFAULT_DEGREE, FreeformCondition, FreeformEntry, FreeformFeature, FreeformFeatureReport, FreeformFrame,
 };
 pub use helix_feature::{HelixFeature, HelixSize};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};

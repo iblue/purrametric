@@ -188,7 +188,7 @@ impl Builder {
             .map(|&face| self.face_reference(face))
             .collect::<Result<Vec<_>, _>>()?;
         let name = self.part.new_feature_name(Token::Freeform);
-        let mut feature = Feature::Freeform(FreeformFeature::new(name, faces, space, direction, edges, edits));
+        let mut feature = Feature::Freeform(FreeformFeature::new(name, faces, space.into(), direction, edges, edits));
         feature.set_drivers(drivers);
         Ok(self.add(feature))
     }

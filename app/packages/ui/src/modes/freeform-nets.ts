@@ -154,6 +154,7 @@ export function netFrame(found: PageNets, net: FaceNet, picked: readonly number[
   }
   const k = entryOf(
     found.spec,
+    net,
     picked.map((n) => netPoint(net, n)),
   );
   const entry = k === null ? undefined : found.spec.edits[k];
@@ -339,8 +340,8 @@ export function freeformNetsController({ app, viewer }: HandlesDependencies): Ha
     }
     const { spec } = found;
     const points = picked.map((n) => netPoint(net, n));
-    const entry = entryOf(spec, points);
-    const held = (entry === null ? undefined : spec.edits[entry]) ?? newEntry(spec, points);
+    const entry = entryOf(spec, net, points);
+    const held = (entry === null ? undefined : spec.edits[entry]) ?? newEntry(net, points);
     const dragged = handle.kind === 'knob' ? knobPlane(project, frame) : handle.handle;
     return { entry, held, handle: dragged, frame, grab, offset: held.offset };
   };
