@@ -439,7 +439,8 @@ pub struct CurvatureRangesView {
 pub struct CurvatureMapView {
     /// The faces asked for, with the curvatures of the points of their meshes, in the order of the state.
     pub faces: Vec<FaceCurvatureView>,
-    /// The automatic ranges over these faces: the 5th to the 95th percentile by area.
+    /// The automatic ranges over these faces: per quantity the 5th to the 95th percentile by area of the points where
+    /// it is not flat, a fixed range where every point is.
     pub ranges: CurvatureRangesView,
     /// The curvature below which a point counts as flat, in 1/mm: it has no radius.
     pub flat: f64,

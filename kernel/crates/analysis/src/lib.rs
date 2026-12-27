@@ -43,8 +43,9 @@ pub use mass::{BodyMeasure, MassProperties, MeasureError};
 pub use mesh::{BoundaryMesh, FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
 pub use nearest::NearestPoint;
 pub use surface_curvature::{
-    CURVATURE_FLAT, CURVATURE_PERCENTILES, CURVATURE_POLE_ATTEMPTS, CURVATURE_POLE_STEP, CurvatureRanges,
-    PointCurvature, RADIUS_RANGE_OF_ONE_RADIUS, RADIUS_RANGE_WITHOUT_CURVATURE,
+    CURVATURE_FLAT, CURVATURE_PERCENTILES, CURVATURE_POLE_ATTEMPTS, CURVATURE_POLE_STEP,
+    CURVATURE_RANGE_WITHOUT_CURVATURE, CurvatureQuantity, CurvatureRanges, PointCurvature, RADIUS_RANGE_OF_ONE_RADIUS,
+    RADIUS_RANGE_WITHOUT_CURVATURE,
 };
 pub use tessellate::{FINEST_BOUNDARY_CHORD, finer_boundary_chord};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};

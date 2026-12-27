@@ -11,7 +11,8 @@ export type CurvatureMapView = {
  */
 faces: Array<FaceCurvatureView>, 
 /**
- * The automatic ranges over these faces: the 5th to the 95th percentile by area.
+ * The automatic ranges over these faces: per quantity the 5th to the 95th percentile by area of the points where
+ * it is not flat, a fixed range where every point is.
  */
 ranges: CurvatureRangesView, 
 /**
