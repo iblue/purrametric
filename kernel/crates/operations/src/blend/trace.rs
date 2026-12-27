@@ -9007,7 +9007,8 @@ fn rolls_onto_opposite_round(
 
 /// Whether the edge `crossed` has the opposite convexity to a blend of the convexity `convex`, by its convexity at its
 /// middle: a convex blend at a concave edge (the foot of a wall), a concave blend at a convex one (the rim of a block).
-/// Behind such an edge the face grows up to a notch; behind one of the same convexity it shrinks.
+/// Behind such an edge the face grows up to a notch; behind one of the same convexity it shrinks. An edge of the rim of
+/// a sheet has no convexity, so not the opposite one either.
 ///
 /// # Cost
 /// The convexity of the edge at its middle.
@@ -9016,8 +9017,12 @@ fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>) -> bool {
 }
 
 /// The convexity of the band that exposes a wall beyond this Edge. A smooth
-/// joint exposes no sector. The Edge has both incident Lanes.
+/// joint exposes no sector, and neither does an Edge of the rim of a sheet, which has one Lane: no Face stands
+/// beyond it.
 pub(super) fn growing_band(crossed: EdgeRef<'_>) -> Option<bool> {
+    if crossed.data().lane_count() < 2 {
+        return None;
+    }
     match crossed.convexity((crossed.t0() + crossed.t1()) / 2.0) {
         Convexity::Convex(_) => Some(false),
         Convexity::Concave(_) => Some(true),

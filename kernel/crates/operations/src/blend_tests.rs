@@ -630,6 +630,43 @@ fn a_round_inside_an_open_box_keeps_the_rim_of_the_sheet() {
 }
 
 #[test]
+fn a_round_whose_edge_goes_on_as_the_rim_of_a_sheet_ends_there() {
+    // `one_rounded_corner_block` without the Face of its corner: beyond (17, 0, 10) the top goes on along the arc of
+    // radius 3, the tangential extension of the top edge of the front, as the rim of the sheet. The round of that edge
+    // with r = 2 over its length 17 takes r of both its Faces and adds the quarter cylinder, and at the closed end
+    // x = 0 it takes the corner of the side wall outside the quarter circle. At the open end each contact curve runs
+    // to where it leaves its Face, on the front to (17, 0, 8), on the top to the arc at (17 + √8, 2, 10), and the rim
+    // of the round joins the two along the straight line of its unrolled band. Beyond x = 17 the round so adds a
+    // triangle with the sides πr / 2 and √8, and the top loses what lies between the arc and x = 17 up to y = 2,
+    // ∫₁³ √(9 − s²) ds.
+    let (length, r) = (17.0, 2.0);
+    let mut world = World::new();
+    let body = one_rounded_corner_block(&mut world);
+    let corner = world
+        .body(body)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+        .map(|f| f.id())
+        .expect("the Face of the corner");
+    assert_eq!(world.delete_faces(&[corner]), vec![body]);
+    name_all(&mut world);
+    let area = |world: &World| world.body(body).area(VOLUME_TARGET).expect("an open sheet");
+    let before = area(&world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(length, 0.0, 10.0));
+    fillet(&mut world, body, &[(vec![edge], r)]).expect("the round up to the opening");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![]);
+    let beyond = pm_numerics::sqrt(8.0);
+    let lost = 9.0 * PI / 4.0 - beyond / 2.0 - 4.5 * pm_numerics::asin(1.0 / 3.0);
+    let expected = before - length * r * (2.0 - PI / 2.0) - r * r * (1.0 - PI / 4.0) + beyond * PI * r / 4.0 - lost;
+    let got = area(&world);
+    assert!(
+        (got - expected).abs() < length * LINEAR_RESOLUTION,
+        "{got} against {expected}"
+    );
+}
+
+#[test]
 fn a_round_whose_cap_runs_over_two_faces_removes_the_corner_up_to_both() {
     // A prism 60 high about z over the polygon (0, 0), (10, 0), (10, 1), (9, 10), (0, 10), area 95.5, its top front
     // edge along x rounded with r = 2. At x = 10 the top turns along the side x = 10 only 1 wide, then along the side
