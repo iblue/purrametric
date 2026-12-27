@@ -9316,12 +9316,13 @@ fn cliff_at(
 /// Where the ball of `piece` at u stands in the wedge of `edge` on `side`: the parameter of the contact point on the
 /// edge and the angles, each on the side of the centre, by which the direction from the contact point to the centre has
 /// left the normal of the support and lies short of the normal of the face `beyond`. Both are positive in the wedge.
-/// The signed turn about the intersection of the tangent planes is measured from the support towards the other
-/// Face. At a return to the support it passes through zero. Both the centre and the arm come from one section.
-/// No measurement is available without a section or a resolvable wedge at the scale of that arm.
+/// Both are turns about the edge from the support towards the other Face, as the edge opens by one
+/// ([`FaceAlgorithmsEdgeRef::opening`]): where the normals lean against each other along the edge as well, the ball
+/// does not follow them. At a return to the support the first passes through zero. Both the centre and the arm come
+/// from one section. No measurement is available without a section or a resolvable wedge at the scale of that arm.
 ///
 /// # Cost
-/// One section, one projection and the normals of both Faces.
+/// One section, one projection, the normals of both Faces and the tangent of the edge.
 fn wedge_place(
     world: &World,
     piece: &TracedPiece,
@@ -9341,12 +9342,14 @@ fn wedge_place(
     };
     let (on_support, on_beyond) = (normal(piece.supports[side])?, normal(beyond)?);
     let arm = centre - point;
-    if on_support.is_parallel_within(on_beyond, arm.length(), LINEAR_RESOLUTION) {
-        return None;
-    }
-    let axis = on_support.cross(on_beyond).normalized()?;
+    let along = e.curve().derivatives(s, 1).at(1).normalized()?;
+    let axis = match classify(on_support.cross(on_beyond).dot(along) * arm.length(), LINEAR_RESOLUTION) {
+        Comparison::Less => -along,
+        Comparison::Within => return None,
+        Comparison::Greater => along,
+    };
     let turned = on_support.angle_about(arm, axis);
-    Some([s, turned, on_support.angle(on_beyond) - turned])
+    Some([s, turned, on_support.angle_about(on_beyond, axis) - turned])
 }
 
 /// Whether the contact curve of `piece` on `side` passes into or out of its support somewhere inside the range of the
@@ -18074,15 +18077,16 @@ fn contact_reach(blended: &Blended, curve: &Curve, t: f64, sign: f64, length: f6
 mod tests {
     use crate::SectionCourses;
     use std::cell::RefCell;
+    use std::f64::consts::FRAC_PI_2;
     use std::sync::Arc;
 
     use pm_geometry::{
-        BlendSection, Curve, CurveEval, DomainLimit, EdgeChord, Law, Line2, PCurve, PCurveEval, SectionRejection,
-        SectionStop, Surface, SurfaceCurve, SurfaceEval,
+        BlendSection, Curve, CurveEval, DomainLimit, EdgeChord, Frame, Law, Line2, PCurve, PCurveEval, Plane,
+        SectionRejection, SectionStop, Surface, SurfaceCurve, SurfaceEval,
     };
     use pm_numerics::{
-        Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, SolveError, Vec2, Vec3,
-        same_parameter,
+        Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, SolveError, Vec2, Vec3, cos,
+        same_parameter, sin, tan,
     };
     use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
@@ -18094,11 +18098,11 @@ mod tests {
         is_square_to_chain, left_along_edge, meets_the_extension, on_edge_within, parts_on_support, place_of_rim,
         reported, support_change, surface_failure, trace, wedge_place,
     };
-    use crate::blend::BlendOptions;
     use crate::blend::definition::RunOut;
     use crate::blend::definition::chains_of_whole_edges as chains;
     use crate::blend::sheet::AcrossTheData;
     use crate::blend::stitch::merge_extension;
+    use crate::blend::{BlendOptions, centre_side};
     use crate::blend_tests::{CAP_EDGE_ROUND, MOUTH_ROUND, rounded_block, rounded_mouth};
     use crate::boolean_tests::{block, column, prism};
     use crate::prelude::*;
@@ -18927,6 +18931,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_rim_opens_for_the_ball_on_it_by_what_the_face_beyond_turns_about_it_and_not_by_what_it_leans_along_it() {
+        // The ball that rolls along the bottom rim of a column. In place of the bottom a plane through the point of the
+        // rim where the ball stands, turned from the side about the rim by 10⁻² and leaning along the rim by as much:
+        // the angle between the two is √2 times that, but the ball has only the turn to pass.
+        const TURN: f64 = 1e-2;
+        let mut world = World::new();
+        let (body, edge) = crate::blend_tests::ball_and_column(&mut world);
+        let traced = traced_with(&world, body, edge, BlendSection::circular(Law::Constant(41.0)));
+        let rolling = traced
+            .pieces
+            .iter()
+            .find_map(|p| (0..2).find_map(|side| p.rolls_on[side].map(|rim| (p, side, rim))));
+        let (piece, side, rim) = rolling.expect("one piece rolls along the rim");
+        let beyond = world.edge(rim).lanes().find(|l| l.face().id() != piece.supports[side]);
+        let beyond = beyond.expect("the bottom of the column beyond the rim").face().id();
+        let u = (piece.range.0 + piece.range.1) / 2.0;
+        let place = |world: &World| wedge_place(world, piece, side, rim, beyond, u).expect("in the wedge");
+        let [s, left, short] = place(&world);
+        assert!((left + short - FRAC_PI_2).abs() < 1e-9, "{left}, {short}");
+
+        let e = world.edge(rim);
+        let towards_the_centre = |f: FaceId| {
+            let uv = e.lane_in(f).expect("a face of the rim").pcurve().eval(s);
+            let sign = centre_side(world.face(f).facing(), piece.convex).sign();
+            (world.face(f).surface().normal(uv.x, uv.y) * sign, sign)
+        };
+        let along = e.curve().derivatives(s, 1).at(1).normalized().expect("a circle");
+        let ((from, _), (to, sign)) = (towards_the_centre(piece.supports[side]), towards_the_centre(beyond));
+        let normal = from * cos(TURN) + to * sin(TURN) + along * tan(TURN);
+        let frame = Frame::new(e.curve().eval(s), normal.normalized().expect("a normal") * sign, along);
+        let leaning = Surface::Plane(Plane::new(frame.expect("across the rim")));
+        world.face_mut(beyond).set_surface(leaning);
+        let [_, still_left, now_short] = place(&world);
+        assert!((still_left - left).abs() < 1e-12, "{still_left} against {left}");
+        assert!((still_left + now_short - TURN).abs() < TURN * TURN, "{now_short}");
     }
 
     #[test]
