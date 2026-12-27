@@ -30,6 +30,13 @@ import {
   type TurnView,
   type U32Buffer,
   type U8Buffer,
+  type ControlPointsView,
+  type DebugShape,
+  type F64Buffer,
+  type SplineDirection,
+  type XrayDetail,
+  type XrayMeshSize,
+  type XraySurface,
 } from '@purrametric/protocol';
 import {
   type App,
@@ -655,6 +662,8 @@ export function answer(request: Request): ScriptedAnswer {
           curvature: { point: body.point, k1: 0.1, k2: 0, d1: [1, 0, 0], d2: [0, 1, 0], gaussian: 0, mean: 0.05 },
         },
       };
+    case 'xray':
+      return xrayAnswer(body.object, body.mesh);
     case 'inspect':
       return {
         kind: 'ok',
@@ -768,12 +777,20 @@ export const CONTINUITY_EDGES: readonly EdgeContinuityView[] = [
  * envelope, each referred to by its place.
  */
 class BufferPack {
-  readonly #arrays: { readonly array: Float32Array | Uint32Array | Uint8Array; readonly offset: number }[] = [];
+  readonly #arrays: {
+    readonly array: Float32Array | Float64Array | Uint32Array | Uint8Array;
+    readonly offset: number;
+  }[] = [];
   #length = 0;
 
   /** Adds an array of floats and returns the reference to it. */
   f32(values: readonly number[]): F32Buffer {
     return { $buffer: 'f32', offset: this.#add(Float32Array.from(values)), len: values.length };
+  }
+
+  /** Adds an array of doubles and returns the reference to it. */
+  f64(values: readonly number[]): F64Buffer {
+    return { $buffer: 'f64', offset: this.#add(Float64Array.from(values)), len: values.length };
   }
 
   /** Adds an array of indices and returns the reference to it. */
@@ -796,7 +813,7 @@ class BufferPack {
   }
 
   /** Adds an array and pads to the alignment, so that the next one starts on it; returns where it starts. */
-  #add(array: Float32Array | Uint32Array | Uint8Array): number {
+  #add(array: Float32Array | Float64Array | Uint32Array | Uint8Array): number {
     const offset = this.#length;
     this.#arrays.push({ array, offset });
     this.#length = Math.ceil((offset + array.byteLength) / BUFFER_ALIGNMENT) * BUFFER_ALIGNMENT;
@@ -852,6 +869,87 @@ function curvatureMapAnswer(): ScriptedAnswer {
         ranges: { gaussian: [-0.01, 0.01], mean: [-0.05, 0.05], max: [-0.1, 0.1], min: [-0.1, 0.1], radius: [5, 20] },
         flat: 1e-6,
       },
+    },
+    buffers: pack.bytes(),
+  };
+}
+
+/** The control points of the curved face 15 of the test part: 3 along U by 2 along V, 10 mm apart in the plane z = 1. */
+export const XRAY_POINTS: readonly (readonly [number, number, number])[] = [
+  [0, 0, 1],
+  [0, 10.123456789, 1],
+  [10, 0, 1],
+  [10, 10, 1],
+  [20, 0, 1],
+  [20, 10, 1],
+];
+
+/** One direction of the patch of the face 15: a Bézier curve of `degree`. */
+function bezier(degree: number): SplineDirection {
+  const end = { multiplicity: degree + 1, continuity: null };
+  return {
+    degree,
+    spans: 1,
+    count: degree + 1,
+    closure: 'open',
+    range: [0, 1],
+    knots: [
+      { value: 0, ...end },
+      { value: 1, ...end },
+    ],
+  };
+}
+
+/**
+ * The X-Ray of the test part: the face 15 is a rational NURBS patch of degree 2 × 1 with its net, the edge 16 a straight
+ * line, a vertex a point, every other object a planar face; its mesh is drawn only when asked for.
+ */
+function xrayAnswer(object: NameId, mesh: boolean): ScriptedAnswer {
+  const pack = new BufferPack();
+  const patch = object === 15;
+  const plane: XraySurface = { type: 'plane', origin: [1, 2, 3], normal: [0, 0, 1] };
+  const detail: XrayDetail =
+    object === 16
+      ? {
+          type: 'edge',
+          curve: { type: 'line', origin: [0, 0, 0], direction: [1, 0, 0] },
+          range: [0, 10],
+          length: 10,
+          tolerance: { value: 1e-6, own: false },
+          joint: 'smooth',
+          faces: [13, 15],
+          vertices: [],
+        }
+      : {
+          type: 'face',
+          surface: patch ? { type: 'nurbs', u: bezier(2), v: bezier(1), rational: true } : plane,
+          cover: patch ? 'whole' : null,
+          alongNormal: true,
+          body: 14,
+          solid: true,
+          loops: [{ edges: [{ edge: 16, neighbour: patch ? 13 : 15, joint: 'smooth' }] }],
+          tolerance: 1e-6,
+        };
+  const net: ControlPointsView | null = patch
+    ? {
+        counts: [3, 2],
+        periodic: [false, false],
+        points: pack.f64(XRAY_POINTS.flat()),
+        weights: pack.f64([1, 1, 0.5, 0.5, 1, 1]),
+      }
+    : null;
+  const shapes: DebugShape[] = mesh
+    ? [{ object: null, geometry: { type: 'points', positions: pack.f32([0, 0, 0]) } }]
+    : [];
+  const size: XrayMeshSize =
+    detail.type === 'edge'
+      ? { type: 'edge', samples: 2 }
+      : { type: 'face', points: 4, boundary: 4, triangles: 2, complete: true };
+  return {
+    kind: 'ok',
+    body: {
+      type: 'xray',
+      xray: { object, detail, net, mesh: { chord: 0.01, angle: 0.2, held: true, size }, shapes },
     },
     buffers: pack.bytes(),
   };

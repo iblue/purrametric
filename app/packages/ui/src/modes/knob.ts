@@ -11,6 +11,9 @@ export const MARK_COLOR = DIMENSION_COLORS.preview;
 /** The colour of a mark under the pointer or being dragged: that of the emphasis of hovering. */
 export const MARK_HOVER_COLOR = emphasisCssColor('hover');
 
+/** The colour of a picked control point of a net: that of the selection. */
+export const PICKED_COLOR = emphasisCssColor('selected');
+
 /**
  * The colour of a control point of a net that is neither picked nor under the pointer: dark, so that it reads on lines
  * of any colour and on a light model, and apart from the blue of the selection and the orange of the hover.

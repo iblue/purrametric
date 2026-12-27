@@ -437,7 +437,19 @@ face: NameId,
 /**
  * A point on or near the face.
  */
-point: [number, number, number], } | { "type": "resync", 
+point: [number, number, number], } | { "type": "xray", 
+/**
+ * The view whose state the object is taken from: `main` or `preview`.
+ */
+view: ViewKind, 
+/**
+ * The face, edge or vertex.
+ */
+object: NameId, 
+/**
+ * Whether the mesh comes along drawn ([`XrayView::shapes`]).
+ */
+mesh: boolean, } | { "type": "resync", 
 /**
  * The nodes of the names and of every name they embed, by the numbers of the session that sent them.
  */

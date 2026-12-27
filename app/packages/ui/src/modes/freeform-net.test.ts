@@ -18,7 +18,6 @@ import {
   boxed,
   faceIndex,
   freeOf,
-  linesOf,
   netFrame,
   netHitAt,
   netPoint,
@@ -31,6 +30,7 @@ import {
   sameHit,
 } from './freeform-net';
 import { type ManipulatorFrame, type Projection, WORLD_FRAME_AXES } from './manipulator';
+import { linesOf } from './net-lines';
 
 /** The view from above, ten pixels per millimetre: the world's x to the right, its y up the screen. */
 const TOP_VIEW: Projection = (point) => ({ x: 10 * point[0], y: -10 * point[1] });
@@ -42,7 +42,7 @@ describe('the numbering of a net', () => {
       [2, 4],
     ]);
     expect([0, 1, 2, 3].map((side) => rowFrom(side, [1, 2], NET.counts))).toEqual([2, 4, 3, 1]);
-    const lines = linesOf(NET);
+    const lines = linesOf(NET.counts);
     expect(lines).toHaveLength(2 * NET_SIDE);
     expect(lines[1]?.nodes).toEqual([6, 7, 8, 9, 10, 11]);
     expect(lines[NET_SIDE + 1]?.nodes).toEqual([1, 7, 13, 19, 25, 31]);
@@ -97,7 +97,10 @@ describe('roleOf', () => {
 describe('what the pointer takes', () => {
   it('takes a control point before the line it lies on, and no held one', () => {
     expect(netHitAt(TOP_VIEW, REPORT, { x: 302, y: -199 })).toMatchObject({ kind: 'node', node: nodeAt(2, 3) });
-    expect(netHitAt(TOP_VIEW, REPORT, { x: 350, y: -203 })).toMatchObject({ kind: 'line', line: linesOf(NET)[2] });
+    expect(netHitAt(TOP_VIEW, REPORT, { x: 350, y: -203 })).toMatchObject({
+      kind: 'line',
+      line: linesOf(NET.counts)[2],
+    });
     expect(netHitAt(TOP_VIEW, REPORT, { x: 350, y: -250 })).toBeNull();
     // The control point (2, 0) stays; its row has free ones, so that the line is taken there.
     expect(netHitAt(TOP_VIEW, REPORT, { x: 1, y: -200 })).toMatchObject({ kind: 'line' });
@@ -128,7 +131,7 @@ describe('what is picked', () => {
   });
 
   it('counts only the free nodes of a line, and only on a net that still has them', () => {
-    expect(freeOf(NET, linesOf(NET)[2]?.nodes ?? [])).toEqual([nodeAt(2, 3), nodeAt(2, 4), nodeAt(2, 5)]);
+    expect(freeOf(NET, linesOf(NET.counts)[2]?.nodes ?? [])).toEqual([nodeAt(2, 3), nodeAt(2, 4), nodeAt(2, 5)]);
     expect(pickedNet(REPORT, { face: 7, nodes: [35] })).toBe(NET);
     expect(pickedNet(REPORT, { face: 7, nodes: [36] })).toBeNull();
     expect(pickedNet(REPORT, { face: 8, nodes: [0] })).toBeNull();

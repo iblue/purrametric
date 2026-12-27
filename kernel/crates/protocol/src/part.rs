@@ -36,6 +36,7 @@ use crate::sketch::{
 use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdSoftSelection, SubdView};
 use crate::translation::TranslationView;
 use crate::variables::{DriverView, EvaluationView, NumberKindView, VariableValueView, VariableView};
+use crate::xray::XrayView;
 
 /// A request of the UI. The UI numbers its requests; the reply carries the same number.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -346,7 +347,7 @@ pub enum RequestBody {
         path: Vec<NameId>,
     },
     /// Tell what the kernel knows about an object of the model in the state the main view shows (a face, an edge or
-    /// a vertex), for the inspectors of the UI (X-Ray, the debug tools).
+    /// a vertex), for the inspector of the debug tools.
     Inspect {
         /// The object.
         object: NameId,
@@ -514,6 +515,16 @@ pub enum RequestBody {
         face: NameId,
         /// A point on or near the face.
         point: [f64; 3],
+    },
+    /// What the kernel holds about a face, an edge or a vertex, as data: its geometry in the form the kernel holds it,
+    /// its control points, its neighbours, tolerances and mesh. Changes nothing. The reply is [`ReplyBody::Xray`].
+    Xray {
+        /// The view whose state the object is taken from: `main` or `preview`.
+        view: ViewKind,
+        /// The face, edge or vertex.
+        object: NameId,
+        /// Whether the mesh comes along drawn ([`XrayView::shapes`]).
+        mesh: bool,
     },
     /// The numbers in this session of names the UI held in a session that ended (after a reload of the page or a
     /// restart of the kernel), given in their wire form: the numbers of a session mean nothing in another one, the
@@ -1068,6 +1079,11 @@ pub enum ReplyBody {
     CurvatureAt {
         /// The curvature at the point.
         curvature: CurvatureAtView,
+    },
+    /// The answer to [`RequestBody::Xray`].
+    Xray {
+        /// What the kernel holds about the object.
+        xray: XrayView,
     },
     /// The answer to [`RequestBody::Evaluate`].
     Evaluated {

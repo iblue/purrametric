@@ -44,11 +44,13 @@ export interface SectionProps {
   readonly icon?: IconName;
   /** Whether the section is folded until the user opens it; open by default. */
   readonly closed?: boolean;
+  /** A control at the end of the title, e.g. a button that copies the section; a press on it does not fold. */
+  readonly action?: ReactNode;
   readonly children: ReactNode;
 }
 
 /** A titled group of fields that can be folded. */
-export function Section({ title, icon, closed = false, children }: SectionProps) {
+export function Section({ title, icon, closed = false, action, children }: SectionProps) {
   const t = useTranslate();
   const [collapsed, setCollapsed] = useState(closed);
   return (
@@ -60,6 +62,11 @@ export function Section({ title, icon, closed = false, children }: SectionProps)
           </span>
         )}
         {t(title)}
+        {action !== undefined && (
+          <span className="pm-sec-action" onClick={(event) => event.stopPropagation()}>
+            {action}
+          </span>
+        )}
       </div>
       <div className="pm-sec-body">{children}</div>
     </div>

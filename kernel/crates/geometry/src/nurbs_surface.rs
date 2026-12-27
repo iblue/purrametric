@@ -675,6 +675,43 @@ impl NurbsSurface {
         !self.weights.is_empty()
     }
 
+    /// Whether the surface comes back to itself along `axis`: a periodic direction, or an open one whose first and last
+    /// row of control points are the same points within the linear resolution, with the same weights within the
+    /// parameter resolution, so that both ends are one curve. How it goes on across that curve is not asked.
+    ///
+    /// # Cost
+    /// O(control points of a row), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{KnotVector, NurbsSurface, ParameterAxis};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A band 1 high along a closed cubic.
+    /// let around = KnotVector::clamped_uniform(3, 1).expect("valid");
+    /// let up = KnotVector::clamped_uniform(1, 1).expect("valid");
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::ZERO];
+    /// let points = corners.iter().flat_map(|&p| [p, p + Vec3::Z]).collect();
+    /// let band = NurbsSurface::new(around.into(), up.into(), points, Vec::new()).expect("a surface");
+    /// assert!(band.closes(ParameterAxis::U));
+    /// assert!(!band.closes(ParameterAxis::V));
+    /// ```
+    pub fn closes(&self, axis: ParameterAxis) -> bool {
+        let (count_u, count_v) = (self.u_knots.count(), self.v_knots.count());
+        let same = |a: usize, b: usize| {
+            self.points[a].coincides(self.points[b], LINEAR_RESOLUTION)
+                && (self.weights.is_empty() || same_parameter(self.weights[a], self.weights[b]))
+        };
+        match axis {
+            ParameterAxis::U => {
+                self.u_knots.is_periodic() || (0..count_v).all(|j| same(j, (count_u - 1) * count_v + j))
+            }
+            ParameterAxis::V => {
+                self.v_knots.is_periodic() || (0..count_u).all(|i| same(i * count_v, i * count_v + count_v - 1))
+            }
+        }
+    }
+
     /// The surface over [lo, hi] of the direction `axis` and the whole range of the other as a surface of its own,
     /// clamped at lo and hi: the same points at the same parameters ([`crate::Nurbs::piece`] of every line of control
     /// points along `axis`), e.g. the half of a band on one side of a line that is a piece of a face of its own. The

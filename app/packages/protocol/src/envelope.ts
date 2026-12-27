@@ -1,7 +1,7 @@
 // The binary envelope of a reply (see the Rust crate pm-protocol, module envelope): a u32 length, a JSON header, and
 // buffers aligned to BUFFER_ALIGNMENT. Buffer references in the header become typed array views on the received
 // bytes, without copying.
-import type { F32Buffer, U8Buffer, U32Buffer } from './generated';
+import type { F32Buffer, F64Buffer, U8Buffer, U32Buffer } from './generated';
 
 /** Alignment of every buffer in bytes, as in the kernel. */
 export const BUFFER_ALIGNMENT = 8;
@@ -12,20 +12,23 @@ const HEADER_LENGTH_SIZE = 4;
 /** A protocol type with every buffer reference replaced by the typed array it refers to. */
 export type Revived<T> = T extends F32Buffer
   ? Float32Array<ArrayBuffer>
-  : T extends U32Buffer
-    ? Uint32Array<ArrayBuffer>
-    : T extends U8Buffer
-      ? Uint8Array<ArrayBuffer>
-      : T extends object
-        ? { readonly [K in keyof T]: Revived<T[K]> }
-        : T;
+  : T extends F64Buffer
+    ? Float64Array<ArrayBuffer>
+    : T extends U32Buffer
+      ? Uint32Array<ArrayBuffer>
+      : T extends U8Buffer
+        ? Uint8Array<ArrayBuffer>
+        : T extends object
+          ? { readonly [K in keyof T]: Revived<T[K]> }
+          : T;
 
 /** A buffer reference of the header, of any element type. */
-type BufferReference = F32Buffer | U32Buffer | U8Buffer;
+type BufferReference = F32Buffer | F64Buffer | U32Buffer | U8Buffer;
 
 /** The size in bytes of an element of a buffer of each type. */
 const ELEMENT_SIZE: Readonly<Record<BufferReference['$buffer'], number>> = {
   f32: Float32Array.BYTES_PER_ELEMENT,
+  f64: Float64Array.BYTES_PER_ELEMENT,
   u32: Uint32Array.BYTES_PER_ELEMENT,
   u8: Uint8Array.BYTES_PER_ELEMENT,
 };
@@ -108,14 +111,19 @@ function isBufferReference(value: object): value is BufferReference {
     return false;
   }
   return (
-    (value.$buffer === 'f32' || value.$buffer === 'u32' || value.$buffer === 'u8') &&
+    typeof value.$buffer === 'string' &&
+    Object.hasOwn(ELEMENT_SIZE, value.$buffer) &&
     Number.isInteger(value.offset) &&
     Number.isInteger(value.len)
   );
 }
 
 /** The typed array a buffer reference refers to. */
-function view(buffer: BufferReference, bytes: ArrayBuffer, base: number): Float32Array | Uint32Array | Uint8Array {
+function view(
+  buffer: BufferReference,
+  bytes: ArrayBuffer,
+  base: number,
+): Float32Array | Float64Array | Uint32Array | Uint8Array {
   const offset = base + buffer.offset;
   if (offset % BUFFER_ALIGNMENT !== 0 || offset + buffer.len * ELEMENT_SIZE[buffer.$buffer] > bytes.byteLength) {
     throw new EnvelopeError(`buffer at ${buffer.offset} with ${buffer.len} elements lies outside the envelope`);
@@ -123,6 +131,8 @@ function view(buffer: BufferReference, bytes: ArrayBuffer, base: number): Float3
   switch (buffer.$buffer) {
     case 'f32':
       return new Float32Array(bytes, offset, buffer.len);
+    case 'f64':
+      return new Float64Array(bytes, offset, buffer.len);
     case 'u32':
       return new Uint32Array(bytes, offset, buffer.len);
     case 'u8':

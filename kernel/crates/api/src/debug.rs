@@ -16,6 +16,7 @@ pub use pm_topology::{
 };
 pub use pm_trace::{TopologyKind, TraceObject};
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use pm_analysis::prelude::*;
@@ -288,60 +289,121 @@ pub fn inspection(
     writer: &mut EnvelopeWriter,
 ) -> Option<DebugInspection> {
     let mut fields = Fields(inspection_fields(world, object)?);
-    // The quality of the meshes shown, or the default for an object shown without one.
-    let quality = |held: bool| match (held, shown) {
-        (true, Some(shown)) => (shown.quality(), true),
-        _ => (default_quality(), false),
-    };
-    let (drawing, mesh): (Box<dyn TraceValue>, Fields) = match object.kind {
-        TopologyKind::Face => {
-            let id = FaceId::from_index(object.index);
-            let held = shown.and_then(|s| s.face(id));
-            let mut mesh_fields = Fields::default();
-            mesh_fields.add_quality(quality(held.is_some()));
-            let mesh = match held {
-                Some(mesh) => FaceMesh::clone(mesh),
-                None => world.face(id).mesh(default_quality()),
-            };
-            let boundary: BTreeSet<u32> = mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
-            mesh_fields.add("mesh points", mesh.points.len().to_string());
-            mesh_fields.add("mesh points on the boundary", boundary.len().to_string());
-            mesh_fields.add("mesh triangles", (mesh.triangles.len() / 3).to_string());
-            mesh_fields.add("mesh complete", mesh.complete.to_string());
+    let mesh = ObjectMesh::of(world, shown, object)?;
+    fields.add_quality(mesh.quality, mesh.held);
+    match &mesh.shape {
+        MeshShape::Face(mesh) => {
+            fields.add("mesh points", mesh.points.len().to_string());
+            fields.add("mesh points on the boundary", boundary_points(mesh).to_string());
+            fields.add("mesh triangles", (mesh.triangles.len() / 3).to_string());
+            fields.add("mesh complete", mesh.complete.to_string());
             let uv = Box2::from_points(mesh.uvs.iter().copied());
-            mesh_fields.add(
+            fields.add(
                 "mesh uv",
                 format!("[{}, {}] x [{}, {}]", uv.min.x, uv.max.x, uv.min.y, uv.max.y),
             );
-            (Box::new(TracedTessellation::new(mesh)), mesh_fields)
         }
-        TopologyKind::Edge => {
-            let edge = world.edge(EdgeId::from_index(object.index));
-            let held = shown.and_then(|s| s.samples(edge.id()));
-            let mut mesh_fields = Fields::default();
-            mesh_fields.add_quality(quality(held.is_some()));
-            let samples = match held {
-                Some(samples) => samples.to_vec(),
-                None => edge.samples(default_quality()),
-            };
-            mesh_fields.add("mesh samples", samples.len().to_string());
-            let points = samples.iter().map(|&t| edge.curve().eval(t)).collect();
-            (Box::new(TracedPolyline::new(points)), mesh_fields)
-        }
-        TopologyKind::Vertex => {
-            let mut mesh_fields = Fields::default();
-            mesh_fields.add_quality(quality(true));
-            let point = world.vertex(VertexId::from_index(object.index)).point();
-            (Box::new(TracedPoints::new(vec![point])), mesh_fields)
-        }
-        TopologyKind::Body | TopologyKind::Shell | TopologyKind::Loop | TopologyKind::Lane => return None,
-    };
-    fields.0.extend(mesh.0);
+        MeshShape::Edge { samples, .. } => fields.add("mesh samples", samples.len().to_string()),
+        MeshShape::Vertex(_) => {}
+    }
     Some(DebugInspection {
         object: debug_object(object),
         fields: fields.0,
-        drawing: debug_value(&*drawing, writer),
+        drawing: mesh.drawn(writer),
     })
+}
+
+/// The mesh the display shows of a face, an edge or a vertex, for the inspectors.
+pub(crate) struct ObjectMesh<'a> {
+    /// The quality the mesh was made at.
+    pub(crate) quality: MeshQuality,
+    /// Whether it is the mesh the display holds, or one made anew at the default quality because it holds none.
+    pub(crate) held: bool,
+    /// The mesh.
+    pub(crate) shape: MeshShape<'a>,
+}
+
+/// The mesh of an object, by its kind.
+pub(crate) enum MeshShape<'a> {
+    /// The triangles of a face.
+    Face(Cow<'a, FaceMesh>),
+    /// The parameters an edge is sampled at by its faces.
+    Edge {
+        /// The curve of the edge.
+        curve: &'a Curve,
+        /// The parameters on it.
+        samples: Cow<'a, [f64]>,
+    },
+    /// The point of a vertex.
+    Vertex(Vec3),
+}
+
+impl<'a> ObjectMesh<'a> {
+    /// The mesh of the face, edge or vertex `object` of `world`, from `shown` where it holds one of it, otherwise made
+    /// at the default quality ([`default_quality`]). None for another kind of object.
+    ///
+    /// # Preconditions
+    /// `object` is an object of `world`; a face satisfies what the tessellation needs. `shown` was made for `world`.
+    ///
+    /// # Cost
+    /// O(1) for an object `shown` holds, otherwise its tessellation.
+    pub(crate) fn of(world: &'a World, shown: Option<&'a Tessellation>, object: TraceObject) -> Option<ObjectMesh<'a>> {
+        let (shape, held) = match object.kind {
+            TopologyKind::Face => {
+                let id = FaceId::from_index(object.index);
+                match shown.and_then(|s| s.face(id)) {
+                    Some(mesh) => (MeshShape::Face(Cow::Borrowed(&**mesh)), true),
+                    None => (
+                        MeshShape::Face(Cow::Owned(world.face(id).mesh(default_quality()))),
+                        false,
+                    ),
+                }
+            }
+            TopologyKind::Edge => {
+                let edge = world.edge(EdgeId::from_index(object.index));
+                let (samples, held) = match shown.and_then(|s| s.samples(edge.id())) {
+                    Some(samples) => (Cow::Borrowed(samples), true),
+                    None => (Cow::Owned(edge.samples(default_quality())), false),
+                };
+                let curve = edge.curve();
+                (MeshShape::Edge { curve, samples }, held)
+            }
+            TopologyKind::Vertex => {
+                let point = world.vertex(VertexId::from_index(object.index)).point();
+                (MeshShape::Vertex(point), shown.is_some())
+            }
+            TopologyKind::Body | TopologyKind::Shell | TopologyKind::Loop | TopologyKind::Lane => return None,
+        };
+        let quality = shown
+            .filter(|_| held)
+            .map_or_else(default_quality, Tessellation::quality);
+        Some(ObjectMesh { quality, held, shape })
+    }
+
+    /// The mesh drawn, its buffers pushed to `writer`: a face as its triangles, their sides and their points, an edge as
+    /// the polyline through its samples and those samples, a vertex as its point.
+    ///
+    /// # Cost
+    /// The copy of the mesh.
+    pub(crate) fn drawn(self, writer: &mut EnvelopeWriter) -> DebugValue {
+        match self.shape {
+            MeshShape::Face(mesh) => debug_value(&TracedTessellation::new(mesh.into_owned()), writer),
+            MeshShape::Edge { curve, samples } => {
+                let points = samples.iter().map(|&t| curve.eval(t)).collect();
+                debug_value(&TracedPolyline::new(points), writer)
+            }
+            MeshShape::Vertex(point) => debug_value(&TracedPoints::new(vec![point]), writer),
+        }
+    }
+}
+
+/// The number of points of `mesh` on the boundary of its face.
+///
+/// # Cost
+/// O(b log b) for b points on the boundary.
+pub(crate) fn boundary_points(mesh: &FaceMesh) -> usize {
+    let boundary: BTreeSet<u32> = mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
+    boundary.len()
 }
 
 /// The fields of what the kernel knows about a face, an edge or a vertex of `world`, as the kernel writes them (IDs as
@@ -437,9 +499,9 @@ impl Fields {
         });
     }
 
-    /// The field `mesh quality`: the chord and the angle of `quality`, and whether the display holds the mesh (`true`
-    /// in the pair) or the object was tessellated at the default because it holds none.
-    fn add_quality(&mut self, (quality, held): (MeshQuality, bool)) {
+    /// The field `mesh quality`: the chord and the angle of `quality`, and whether the display holds the mesh (`held`)
+    /// or the object was tessellated at the default because it holds none.
+    fn add_quality(&mut self, quality: MeshQuality, held: bool) {
         let value = format!("chord {} mm, angle {} rad", quality.chord(), quality.angle());
         let value = if held {
             value

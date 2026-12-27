@@ -9,15 +9,16 @@
 //! buffers  back to back, each starting at a multiple of BUFFER_ALIGNMENT, offsets relative to the first buffer
 //! ```
 //!
-//! A buffer appears in the header as an [`F32Buffer`], a [`U32Buffer`] or a [`U8Buffer`]: its element type, its offset
-//! in bytes and its length in elements. The UI turns each of them into a typed array view on the received bytes, without copying.
+//! A buffer appears in the header as an [`F32Buffer`], an [`F64Buffer`], a [`U32Buffer`] or a [`U8Buffer`]: its element
+//! type, its offset in bytes and its length in elements. The UI turns each of them into a typed array view on the
+//! received bytes, without copying.
 //! Requests are plain JSON; they carry no buffers.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// Alignment of every buffer in bytes: the size of the largest element type a buffer may hold (`f64` in later
-/// versions), so that every typed array view on the received bytes is aligned.
+/// Alignment of every buffer in bytes: the size of the largest element type a buffer may hold (`f64`), so that every
+/// typed array view on the received bytes is aligned.
 pub const BUFFER_ALIGNMENT: usize = 8;
 
 /// Size in bytes of the length that precedes the header.
@@ -30,6 +31,15 @@ pub enum F32Tag {
     /// The only value.
     #[serde(rename = "f32")]
     F32,
+}
+
+/// Marks a buffer of `f64` in the header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub enum F64Tag {
+    /// The only value.
+    #[serde(rename = "f64")]
+    F64,
 }
 
 /// Marks a buffer of `u32` in the header.
@@ -59,6 +69,17 @@ pub enum U8Tag {
 pub struct F32Buffer {
     #[serde(rename = "$buffer")]
     kind: F32Tag,
+    offset: u32,
+    len: u32,
+}
+
+/// A buffer of `f64` values in the envelope, for numbers the user reads or copies in full precision. Invariant as for
+/// [`F32Buffer`], established by [`EnvelopeWriter::push_f64`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct F64Buffer {
+    #[serde(rename = "$buffer")]
+    kind: F64Tag,
     offset: u32,
     len: u32,
 }
@@ -114,6 +135,27 @@ impl EnvelopeWriter {
     }
 
     /// Appends `values` as a buffer and returns its reference for the header. Cost as for [`Self::push_f32`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_protocol::{EnvelopeWriter, split_envelope};
+    ///
+    /// let mut writer = EnvelopeWriter::new();
+    /// let buffer = writer.push_f64(&[0.1]);
+    /// let envelope = writer.finish(&buffer);
+    /// let parts = split_envelope(&envelope).expect("an envelope");
+    /// assert_eq!(parts.buffers, 0.1f64.to_le_bytes());
+    /// ```
+    pub fn push_f64(&mut self, values: &[f64]) -> F64Buffer {
+        let (offset, len) = self.push(values.iter().map(|v| v.to_le_bytes()));
+        F64Buffer {
+            kind: F64Tag::F64,
+            offset,
+            len,
+        }
+    }
+
+    /// Appends `values` as a buffer and returns its reference for the header. Cost as for [`Self::push_f32`].
     pub fn push_u32(&mut self, values: &[u32]) -> U32Buffer {
         let (offset, len) = self.push(values.iter().map(|v| v.to_le_bytes()));
         U32Buffer {
@@ -135,9 +177,9 @@ impl EnvelopeWriter {
         }
     }
 
-    /// Appends a buffer of elements of four bytes each, given little endian, at the next aligned offset. Returns its
+    /// Appends a buffer of elements of `SIZE` bytes each, given little endian, at the next aligned offset. Returns its
     /// offset in bytes and its length in elements.
-    fn push(&mut self, elements: impl ExactSizeIterator<Item = [u8; 4]>) -> (u32, u32) {
+    fn push<const SIZE: usize>(&mut self, elements: impl ExactSizeIterator<Item = [u8; SIZE]>) -> (u32, u32) {
         let offset = self.start_buffer();
         let len = length(elements.len());
         for bytes in elements {
@@ -262,6 +304,30 @@ mod tests {
         assert_eq!(b_offset, BUFFER_ALIGNMENT, "five bytes padded to the alignment");
         assert_eq!(&buffers[5..b_offset], &[0, 0, 0]);
         assert_eq!(&buffers[b_offset..b_offset + 4], &9u32.to_le_bytes());
+    }
+
+    #[derive(Serialize)]
+    struct WithDoubles {
+        a: U32Buffer,
+        b: F64Buffer,
+    }
+
+    #[test]
+    fn doubles_keep_every_bit_and_start_aligned() {
+        let mut writer = EnvelopeWriter::new();
+        let a = writer.push_u32(&[1]);
+        let values = [0.1, -1.0 / 3.0];
+        let b = writer.push_f64(&values);
+        let envelope = writer.finish(&WithDoubles { a, b });
+        let (header, buffers) = header_of(&envelope);
+        assert_eq!(header["b"]["$buffer"], "f64");
+        assert_eq!(header["b"]["len"], 2);
+        let offset = header["b"]["offset"].as_u64().expect("an offset") as usize;
+        assert_eq!(offset, BUFFER_ALIGNMENT, "four bytes padded to the alignment");
+        for (i, value) in values.iter().enumerate() {
+            let at = offset + i * size_of::<f64>();
+            assert_eq!(&buffers[at..at + size_of::<f64>()], &value.to_le_bytes());
+        }
     }
 
     #[test]

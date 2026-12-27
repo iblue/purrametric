@@ -8,6 +8,7 @@ import type {
   RequestError,
   Revived,
   UnwrapStageView,
+  XrayView,
 } from '@purrametric/protocol';
 import type { StrainQuantity } from '@purrametric/viewer/api';
 import type { Held, SafeStorage } from '@purrametric/store';
@@ -423,11 +424,19 @@ export interface UiState {
   /** The base plane under the pointer, in the view or the tree; base planes are values, not named objects. */
   readonly hoverPlane: BasePlane | null;
   /**
-   * The control point of the open Edit Curve page under the pointer: by its knob or the manipulator at it in the 3D
-   * view, or by the rows of a move acting on it on the page; control points are indices of the report, not named
-   * objects.
+   * The control point of the open Edit Curve page or of the X-Ray under the pointer: by its mark in the 3D view (its
+   * knob or the manipulator at it), or by the rows of the panel that stand for it; control points are indices of the
+   * report, not named objects.
    */
   readonly hoverControlPoint: number | null;
+  /** What the open X-Ray shows of an object, in its panel and in the 3D view, or none. */
+  readonly xray: Revived<XrayView> | null;
+  /**
+   * The control point the user picked in the X-Ray, in the list or in the 3D view, by its index.
+   *
+   * Invariant: none without a net in `xray`, otherwise one of its points; established by `showXray`.
+   */
+  readonly pickedControlPoint: number | null;
   /** The shape of a drawn debug value under the pointer, while the Debug tab is open. */
   readonly debugHover: DebugHover | null;
   /**
@@ -647,6 +656,24 @@ export function changeEvaluateSettings<K extends keyof EvaluateSettings>(
   ui.setState({ evaluateSettings: { ...settings, [tool]: { ...settings[tool], ...change } } });
 }
 
+/** The numbers of control points of the net of `xray`, to be compared; none without a net. */
+function netSize(xray: Revived<XrayView>): string | null {
+  return xray.net?.counts.join('×') ?? null;
+}
+
+/**
+ * Shows `xray` in the X-Ray, or nothing. A picked control point stays while the net is of the same object with the same
+ * numbers of points, e.g. when the mesh is switched on or a feature moved the points; otherwise it is let go.
+ *
+ * # Preconditions
+ * None.
+ */
+export function showXray(ui: StoreApi<UiState>, xray: Revived<XrayView> | null): void {
+  const { xray: before, pickedControlPoint } = ui.getState();
+  const same = before !== null && before.object === xray?.object && netSize(before) === netSize(xray);
+  ui.setState({ xray, hoverControlPoint: null, pickedControlPoint: same ? pickedControlPoint : null });
+}
+
 /**
  * The stored choices of the dialog of the export as STL; every choice not stored, or stored invalid, is its default.
  *
@@ -795,6 +822,8 @@ export function createUiStore(
     panels,
     hoverPlane: null,
     hoverControlPoint: null,
+    xray: null,
+    pickedControlPoint: null,
     debugHover: null,
     restoring:
       recalled === null

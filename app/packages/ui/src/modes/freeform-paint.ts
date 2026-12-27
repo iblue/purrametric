@@ -3,12 +3,12 @@
 // face went. A control point that moves is a knob, one that slides a diamond, one that stays a dot; a knob or a diamond
 // is dark, in the colour of the selection where it is picked and in that of the hover under the pointer.
 import type { OverlayContext, ScreenPoint, Vec3 } from '@purrametric/viewer/api';
-import { emphasisCssColor, strokeScreenPath } from '@purrametric/viewer/api';
+import { strokeScreenPath } from '@purrametric/viewer/api';
 
 import type { FaceNet, FreeformReport } from '../features/freeform';
 import { roundStep } from '../round-step';
 import { BASE_COLOR } from './control-points';
-import { linesOf, type NetHit, type PickBox, type PickedPoints, roleOf } from './freeform-net';
+import { type NetHit, type PickBox, type PickedPoints, roleOf } from './freeform-net';
 import {
   KNOB_RADIUS_PX,
   KNOB_RIM_COLOR,
@@ -18,13 +18,12 @@ import {
   MARK_LINE_WIDTH,
   NET_POINT_COLOR,
   paintKnob,
+  PICKED_COLOR,
 } from './knob';
 import type { Handle, Projection, ShownHandle } from './manipulator';
 import { paintHandles } from './manipulator-paint';
+import { linesOf, strokeNetLines } from './net-lines';
 import { paintValueLabel } from './sketch/dimension-painter';
-
-/** The colour of the picked control points: that of the selection. */
-export const PICKED_COLOR = emphasisCssColor('selected');
 
 /** The width of the lines of a net, in CSS pixels: thinner than a mark, as there are many over the shape judged. */
 const NET_LINE_WIDTH = 1;
@@ -85,14 +84,11 @@ function paintLines(
 ): void {
   const places = net.nodes.map(project);
   const hot = hovered?.kind === 'line' && hovered.net.face === net.face ? hovered.line.nodes.join() : null;
-  for (const line of linesOf(net)) {
+  for (const line of linesOf(net.counts)) {
     const own = line.nodes.join() === hot;
     context.strokeStyle = own ? MARK_HOVER_COLOR : MARK_COLOR;
     context.lineWidth = own ? 2 * MARK_LINE_WIDTH : NET_LINE_WIDTH;
-    strokeScreenPath(
-      context,
-      line.nodes.map((node) => places[node] ?? null),
-    );
+    strokeNetLines(context, [line], places);
   }
 }
 

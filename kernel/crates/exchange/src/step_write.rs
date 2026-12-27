@@ -71,7 +71,7 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
     Curve, CurveEval, FIT_BETWEEN_PLACES, FIT_SAMPLES_PER_SPAN, Frame, KnotVector, NurbsCurve, NurbsSurface, PCurve,
-    PCurveEval, ParameterAxis, SQUARE_SIDES, SidePiece, SidesMap, Surface, SurfaceEval,
+    PCurveEval, ParameterAxis, SQUARE_SIDES, SidePiece, SidesMap, Surface, SurfaceEval, grouped_knots,
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, clamp_exact, compare_exact, compare_parameters,
@@ -391,26 +391,9 @@ fn knot_lists(knots: &KnotVector) -> (Parameter, Parameter) {
     } else {
         knots.knots().to_vec()
     };
-    let mut values: Vec<f64> = Vec::new();
-    let mut multiplicities: Vec<Parameter> = Vec::new();
-    for k in expanded {
-        let repeated = values.last().is_some_and(|&last| {
-            compare_exact(
-                last,
-                k,
-                "knots of one vector, exact: equal knots are one knot of higher multiplicity",
-            ) == Ordering::Equal
-        });
-        if repeated {
-            if let Some(Parameter::Integer(m)) = multiplicities.last_mut() {
-                *m += 1;
-            }
-        } else {
-            values.push(k);
-            multiplicities.push(Parameter::Integer(1));
-        }
-    }
-    (Parameter::List(multiplicities), reals(values))
+    let groups = grouped_knots(&expanded);
+    let multiplicities = groups.iter().map(|&(_, m)| Parameter::Integer(m as i64)).collect();
+    (Parameter::List(multiplicities), reals(groups.iter().map(|&(k, _)| k)))
 }
 
 /// The indices of the control points of a B-spline direction in the order STEP lists them: all of an open direction;

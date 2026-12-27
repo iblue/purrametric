@@ -44,6 +44,7 @@ pub mod subd_view;
 pub mod translation;
 pub mod variables;
 pub mod views;
+pub mod xray;
 
 pub use pm_errors::{Bug, BugId};
 pub use pm_features::{BugFile, BugSink, KERNEL_VERSION};

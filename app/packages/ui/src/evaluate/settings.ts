@@ -1,7 +1,7 @@
 // The settings of the Evaluate tools that the user keeps across reloads: the zebra stripes, the contour lines, the
-// draft analysis, the curvature comb, the curvature map and the continuity check. They are read back with a check of
-// every field, so that a stored value of an older version or a hand-edited one falls back to the default instead of
-// reaching the kernel.
+// draft analysis, the curvature comb, the curvature map, the continuity check and the X-Ray. They are read back with a
+// check of every field, so that a stored value of an older version or a hand-edited one falls back to the default
+// instead of reaching the kernel.
 import type { ContinuityLevel, IsolineDirections } from '@purrametric/protocol';
 import {
   CONTOUR_INK,
@@ -129,6 +129,14 @@ export interface ContinuitySettings {
   readonly plotScale: number;
 }
 
+/** What the X-Ray draws in the 3D view beside its panel. */
+export interface XraySettings {
+  /** The control points of a NURBS Surface or a NURBS Curve, joined to their net. */
+  readonly net: boolean;
+  /** The mesh the display shows of the object. */
+  readonly mesh: boolean;
+}
+
 /** How the 3D view renders the part: with the looks of its appearance or plain, in which light, and how fully. */
 export interface DisplaySettings {
   /** Whether faces are shown in the looks of the part's appearance; plain otherwise. */
@@ -147,6 +155,7 @@ export interface EvaluateSettings {
   readonly comb: CombSettings;
   readonly curvature: CurvatureSettings;
   readonly continuity: ContinuitySettings;
+  readonly xray: XraySettings;
 }
 
 /** The stripes over half a turn: from a few broad ones to so many that they only show the finest waves. */
@@ -205,6 +214,7 @@ export const DEFAULT_EVALUATE_SETTINGS: EvaluateSettings = {
     plot: false,
     plotScale: 1,
   },
+  xray: { net: true, mesh: false },
 };
 
 /** The key under which the settings are stored. */
@@ -418,6 +428,13 @@ function continuityOf(stored: unknown): ContinuitySettings {
   };
 }
 
+/** The stored settings of the X-Ray, each field checked. */
+function xrayOf(stored: unknown): XraySettings {
+  const d = DEFAULT_EVALUATE_SETTINGS.xray;
+  const s = isRecord(stored) ? stored : {};
+  return { net: flag(s.net) ?? d.net, mesh: flag(s.mesh) ?? d.mesh };
+}
+
 /**
  * The settings as stored in `text`; every field missing or invalid takes its default, none stored all defaults.
  *
@@ -440,5 +457,6 @@ export function parseEvaluateSettings(text: string | null): EvaluateSettings {
     comb: combOf(s.comb),
     curvature: curvatureOf(s.curvature),
     continuity: continuityOf(s.continuity),
+    xray: xrayOf(s.xray),
   };
 }

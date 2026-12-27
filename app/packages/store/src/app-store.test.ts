@@ -435,6 +435,8 @@ class FakeKernel {
             },
           },
         };
+      case 'xray':
+        return { kind: 'failed', error: { type: 'unsupported', code: 'Xray' } };
       case 'massProperties':
         if (!this.measures) {
           return {

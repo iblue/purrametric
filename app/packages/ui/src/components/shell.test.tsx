@@ -211,21 +211,20 @@ describe('Shell', () => {
     expect(await row(feature('Extrude', 1))).toBeDefined();
   });
 
-  it('opens the X-Ray on the Evaluate tab, which inspects the selected object until it closes', async () => {
+  it('opens the X-Ray on the Evaluate tab, which shows the selected object until it closes', async () => {
     const { app, transport } = renderShell();
     await row(feature('Extrude', 1));
     fireEvent.click(screen.getByRole('tab', { name: t('tab.evaluate') }));
     const xray = await screen.findByRole('button', { name: t('command.xray') });
     fireEvent.click(xray);
-    expect(await screen.findByText(t('xray.fields'))).toBeDefined();
-    expect(screen.getByText(t('xray.hint'))).toBeDefined();
+    expect(await screen.findByText(t('xray.hint'))).toBeDefined();
     act(() => app.actions.select([13]));
-    expect(await screen.findByText('plane')).toBeDefined();
-    expect(transport.requestsOf('inspect')).toEqual([{ type: 'inspect', object: 13 }]);
-    expect(app.store.getState().inspection?.value.drawing.description).toBe('the tessellation of a face');
+    expect(await screen.findByText(t('measure.surface.plane'))).toBeDefined();
+    expect(transport.requestsOf('xray')).toEqual([{ type: 'xray', view: 'Main', object: 13, mesh: false }]);
+    expect(transport.requestsOf('inspect')).toEqual([]);
     fireEvent.click(xray);
-    await waitFor(() => expect(screen.queryByText(t('xray.fields'))).toBeNull());
-    expect(app.store.getState().inspection).toBeNull();
+    await waitFor(() => expect(screen.queryByText(t('xray.topology'))).toBeNull());
+    expect(app.store.getState().evaluations.xray).toBeNull();
     expect(await row(feature('Extrude', 1))).toBeDefined();
   });
 

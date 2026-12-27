@@ -2534,6 +2534,30 @@ impl NurbsCurve2 {
 }
 
 impl NurbsCurve {
+    /// Whether the curve comes back to where it starts: a periodic one that does not wind ([`Nurbs::period`]), or an open
+    /// one whose first and last control point, its ends, are one point within the linear resolution. How it goes on
+    /// across that point is not asked.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NurbsCurve;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let drop = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::ZERO]).expect("a curve");
+    /// assert!(drop.closes());
+    /// assert!(!NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X]).expect("a curve").closes());
+    /// ```
+    pub fn closes(&self) -> bool {
+        if self.knots().is_periodic() {
+            return self.period().is_some();
+        }
+        let points = self.points();
+        points[0].coincides(points[points.len() - 1], LINEAR_RESOLUTION)
+    }
+
     /// The squared distance from the curve over `part` as a polynomial of its parameter ([`SquaredDistance`]), the
     /// fraction s of which is the parameter lo + (hi − lo) · s; none where `part` crosses a knot, over which it is no
     /// single polynomial.
@@ -3173,6 +3197,17 @@ mod tests {
 
     use super::*;
     use crate::pieces::{Pieces, SplineEnds};
+
+    #[test]
+    fn a_curve_closes_where_its_ends_are_one_point_or_its_knots_repeat() {
+        let square = [Vec3::X, Vec3::Y, -Vec3::X, -Vec3::Y];
+        let knots = KnotVector::new(3, vec![0.0, 1.0, 2.0, 3.0, 4.0], true).expect("valid knots");
+        let ring = NurbsCurve::new(knots.into(), square.to_vec(), Vec::new()).expect("a curve");
+        assert!(ring.closes());
+        let drop = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::ZERO]).expect("a curve");
+        assert!(drop.closes());
+        assert!(!NurbsCurve::bezier(square.to_vec()).expect("a curve").closes());
+    }
 
     #[test]
     fn a_curve_stands_still_where_one_of_its_spans_does() {

@@ -20,6 +20,7 @@ import {
 import type { FreeformTools, HandCentre } from '../features/freeform-tools';
 import { KNOB_HIT_PX } from './knob';
 import { distanceToSegment, type ManipulatorFrame, type Projection, type Vec, WORLD_FRAME_AXES } from './manipulator';
+import { linesOf, type NetLine } from './net-lines';
 
 /** How far from a line of a net the pointer takes it, in CSS pixels: less than a knob, so that a knob on it goes first. */
 export const LINE_HIT_PX = 6;
@@ -168,24 +169,6 @@ export function roleOf(net: FaceNet, node: number): Role {
     : { kind: 'slide', sets: row === 1 ? 'tension' : 'fullness', edges, arm: [first, second] };
 }
 
-/** A line of a net: a row along U or a column along V, by its nodes in order. */
-export interface NetLine {
-  readonly nodes: readonly number[];
-}
-
-/**
- * The rows and the columns of a net.
- *
- * # Preconditions
- * None.
- */
-export function linesOf({ counts: [along, across] }: Pick<FaceNet, 'counts'>): readonly NetLine[] {
-  return [
-    ...Array.from({ length: along }, (_, i) => ({ nodes: Array.from({ length: across }, (__, j) => i * across + j) })),
-    ...Array.from({ length: across }, (_, j) => ({ nodes: Array.from({ length: along }, (__, i) => i * across + j) })),
-  ];
-}
-
 /**
  * The nodes among `nodes` a drag moves: the free ones.
  *
@@ -260,7 +243,7 @@ export function netHitAt(project: Projection, report: FreeformReport, screen: Sc
   let nearest: { readonly hit: NetHit; readonly distance: number } | null = null;
   for (const net of report.faces) {
     const places = net.nodes.map(project);
-    for (const line of linesOf(net)) {
+    for (const line of linesOf(net.counts)) {
       if (freeOf(net, line.nodes).length === 0) {
         continue;
       }

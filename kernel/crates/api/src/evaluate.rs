@@ -56,7 +56,7 @@ fn element(state: &State, name: &Name) -> Option<Element> {
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for a number the session never gave or a name that is no face, edge or vertex of `state`.
-fn known_element(state: &State, id: NameId, names: &NameTable) -> Result<(Name, Element), Refusal> {
+pub(crate) fn known_element(state: &State, id: NameId, names: &NameTable) -> Result<(Name, Element), Refusal> {
     let name = known(id, names)?;
     let element = element(state, &name).ok_or_else(|| {
         Refusal::BadRequest(format!(
@@ -68,7 +68,7 @@ fn known_element(state: &State, id: NameId, names: &NameTable) -> Result<(Name, 
 }
 
 /// The wire kind of a surface.
-fn surface_kind(surface: &Surface) -> SurfaceKind {
+pub(crate) fn surface_kind(surface: &Surface) -> SurfaceKind {
     match surface {
         Surface::Plane(_) => SurfaceKind::Plane,
         Surface::Cylinder(_) => SurfaceKind::Cylinder,

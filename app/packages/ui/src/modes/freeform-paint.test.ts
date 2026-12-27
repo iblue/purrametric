@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest';
 
 import { NET, nodeAt, REPORT } from '../features/freeform.fixture';
 import { BASE_COLOR } from './control-points';
-import { type NetsPaint, paintNeedles, paintNets, PICKED_COLOR, needleScale } from './freeform-paint';
-import { KNOB_RIM_COLOR, MARK_HOVER_COLOR, NET_POINT_COLOR } from './knob';
+import { type NetsPaint, paintNeedles, paintNets, needleScale } from './freeform-paint';
+import { KNOB_RIM_COLOR, MARK_HOVER_COLOR, NET_POINT_COLOR, PICKED_COLOR } from './knob';
 import type { Projection } from './manipulator';
 
 /** The view from above, ten pixels per millimetre. */
