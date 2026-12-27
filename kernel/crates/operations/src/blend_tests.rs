@@ -8744,16 +8744,22 @@ fn two_rounds_whose_other_contact_curves_reach_a_hollow_crease_before_the_other_
 }
 
 /// Both front edges of the top of a prism of 40 by 20 by 10 rounded with `r`, whose front bends inwards by twice
-/// `degrees` in its middle, in a hollow crease that leans by `slant` along the front. The rounded body passes the full
-/// check, has 9 Faces and the volume computed by hand within 10⁻⁵ mm³. Its count of Edges and Vertices and the largest
-/// tolerance of a Vertex.
-fn rounded_at_a_hollow_crease(slant: f64, degrees: f64, r: f64) -> ([usize; 2], f64) {
+/// `degrees` in its middle, in a hollow crease of the tolerance `known` that leans by `slant` along the front. The
+/// rounded body passes the full check, has 9 Faces and the volume computed by hand within 10⁻⁵ mm³. Its count of Edges
+/// and Vertices and the largest tolerance of a Vertex.
+fn rounded_at_a_hollow_crease((slant, degrees): (f64, f64), known: f64, r: f64) -> ([usize; 2], f64) {
     let what = format!("slant {slant}, corner {degrees}°, r = {r}");
     let (length, depth, height) = (40.0, 20.0, 10.0);
     let (half, corner) = (length / 2.0, degrees.to_radians());
     let mut world = World::new();
     let up = Vec3::new(slant * height, 0.0, height);
     let (body, front) = prism_with_a_bent_front(&mut world, (length, depth), [-half * tan(corner); 2], up);
+    let crease = edge_between(&world, body, Vec3::ZERO, up);
+    let ends: Vec<VertexId> = world.edge(crease).vertices().map(|v| v.id()).collect();
+    world.edge_mut(crease).set_tol(known);
+    for end in ends {
+        world.vertex_mut(end).set_tol(known);
+    }
     let taken = taken_at_a_hollow_crease((half, corner), slant, r);
     let expected = height * (length * depth + half * half * tan(corner)) - taken;
     fillet(&mut world, body, &[(front, r)]).unwrap_or_else(|why| panic!("both rounds, {what}: {why:?}"));
@@ -8780,7 +8786,7 @@ fn a_mitre_that_ends_on_a_crease_beside_the_other_round_counts_each_distance_to_
         (0.1, 1.5, 3.0, 7.86e-4),
         (0.03, 30.0, 1.0, 5.20e-4),
     ] {
-        let (counts, widest) = rounded_at_a_hollow_crease(slant, degrees, r);
+        let (counts, widest) = rounded_at_a_hollow_crease((slant, degrees), LINEAR_RESOLUTION, r);
         let what = format!("slant {slant}, corner {degrees}°, r = {r}");
         assert_eq!(counts, [21, 14], "one corner on the crease, {what}");
         assert!(
@@ -8804,9 +8810,68 @@ fn a_mitre_ends_on_a_crease_only_where_its_corner_leaves_the_edge_beside_it_long
         (0.3, 0.6, 1.0, [21, 14]),
     ] {
         let what = format!("slant {slant}, corner {degrees}°, r = {r}");
-        let (found, widest) = rounded_at_a_hollow_crease(slant, degrees, r);
+        let (found, widest) = rounded_at_a_hollow_crease((slant, degrees), LINEAR_RESOLUTION, r);
         assert_eq!(found, counts, "{what}");
         assert!(widest <= 5.0 * LINEAR_RESOLUTION, "{what}: a corner of {widest}");
+    }
+}
+
+/// How far apart both rounds of [`rounded_at_a_hollow_crease`] cross its crease: each crosses it at the depth
+/// r · (1 + sin a) below the top, with a the angle by which its front face leans out over the crease or back from it,
+/// tan a = ±slant · sin(corner).
+fn apart_on_a_hollow_crease((slant, degrees): (f64, f64), r: f64) -> f64 {
+    let lean = slant * sin(degrees.to_radians());
+    2.0 * r * lean / sqrt(1.0 + lean * lean) * sqrt(1.0 + slant * slant)
+}
+
+#[test]
+fn two_rims_that_end_on_a_crease_farther_apart_than_an_edge_is_long_end_in_a_corner_each() {
+    // Both rims cross the crease within the largest local tolerance of each other, 3.5·10⁻⁴ and 9.8·10⁻⁴ mm apart. The
+    // place where a contact curve pierces the other round is known to several 10⁻³ mm along it, but the crossing with
+    // the crease as well as the curve: the two are two corners with an edge between them, no wider than a crossing needs.
+    for (slant, degrees, r) in [(0.1, 0.1, 1.0), (0.5, 0.05, 1.0)] {
+        let what = format!("slant {slant}, corner {degrees}°, r = {r}");
+        let apart = apart_on_a_hollow_crease((slant, degrees), r);
+        assert!((3e-4..MAX_LOCAL_TOL).contains(&apart), "{what}: {apart}");
+        let (counts, widest) = rounded_at_a_hollow_crease((slant, degrees), LINEAR_RESOLUTION, r);
+        assert_eq!(counts, [21, 14], "{what}");
+        assert!(widest <= 2.0 * LINEAR_RESOLUTION, "{what}: a corner of {widest}");
+    }
+}
+
+#[test]
+fn two_rims_that_end_on_a_crease_nearer_than_an_edge_is_long_end_in_one_corner_between_them() {
+    // Both rims cross the crease 1.05·10⁻⁵ mm apart, not told from each other, and 1.05·10⁻⁴ mm, too near for an edge
+    // between them by its tolerance: one corner holds both. On the middle between them it needs half that way and what
+    // each crossing is known to, on one of them it would need the whole way.
+    for (slant, degrees, r) in [(0.01, 0.1, 0.3), (0.01, 0.3, 1.0)] {
+        let what = format!("slant {slant}, corner {degrees}°, r = {r}");
+        let apart = apart_on_a_hollow_crease((slant, degrees), r);
+        let (counts, widest) = rounded_at_a_hollow_crease((slant, degrees), LINEAR_RESOLUTION, r);
+        assert_eq!(counts, [20, 13], "{what}");
+        assert!(
+            widest <= apart / 2.0 + 2.0 * LINEAR_RESOLUTION,
+            "{what}: a corner of {widest}"
+        );
+    }
+}
+
+#[test]
+fn two_rims_that_end_on_a_loose_crease_end_in_one_corner_or_in_two_by_what_its_tolerance_leaves() {
+    // The crease is known to 1.5·10⁻⁴ mm, as one between two fitted faces. With r = 1 both rims cross it 9.8·10⁻⁴ mm
+    // apart: an edge there would be shorter than ten times its tolerance, and a corner on one of the crossings would
+    // need 1.13·10⁻³ mm to hold the other, more than a vertex may have. The one between them needs 6.4·10⁻⁴ mm. With
+    // r = 2 they are 1.95·10⁻³ mm apart, and the edge between two corners is long enough.
+    let (lean, known) = ((0.5, 0.05), 1.5e-4);
+    for (r, counts, held) in [(1.0, [20, 13], 0.5), (2.0, [21, 14], 0.0)] {
+        let apart = apart_on_a_hollow_crease(lean, r);
+        assert!(apart + known > MAX_LOCAL_TOL, "r = {r}: {apart}");
+        let (found, widest) = rounded_at_a_hollow_crease(lean, known, r);
+        assert_eq!(found, counts, "r = {r}");
+        assert!(
+            widest <= held * apart + known + 2.0 * LINEAR_RESOLUTION,
+            "r = {r}: a corner of {widest}"
+        );
     }
 }
 

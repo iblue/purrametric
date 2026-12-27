@@ -326,11 +326,21 @@ The joints within a cap and the end of a mitre follow the same rule. The toleran
 
 From such a corner the neighbouring round goes on along the crease to its own contact. That stretch is an Edge only while it is longer than ten times the tolerance of the corner (`MIN_FEATURE_FACTOR`). It is about the radius times the slant of the crease times the sine of the angle between both rounds, and the end of the mitre lies half the slant times this length beyond the crossing. On a crease that leans by a fifth or more a corner that holds the end of the mitre therefore leaves too short an Edge, whatever the radius.
 
+A contact crosses the crease at a large angle. The crossing is therefore known as well as the contact, although the place where the contact pierces the other round can be known a thousand times worse. The two crossings of both rounds tell how many corners stand on the crease:
+
+| The two crossings on the crease | Corners |
+|---|---|
+| The Edge between them is longer than ten times the tolerance the first corner needs | One on each. The larger round goes on from the first along the crease to the second |
+| Nearer, and one corner within the largest local tolerance holds both | One for both. It lies on the crossing where the two are not told apart, otherwise in the middle between them, where it needs the least tolerance |
+| Neither | None. The sewing ends both rounds where they meet |
+
+The middle matters on a crease between two fitted Faces. Two rounds of 1 mm cross one that is known to 1.55 × 10⁻⁴ mm at places 8.7 × 10⁻⁴ mm apart. An Edge between them would be too short, and a corner on either crossing would need 1.02 × 10⁻³ mm. The one between them needs 5.9 × 10⁻⁴ mm, and it lies within 10⁻⁷ mm of both rounds.
+
 | The corner on the crease | The mitre |
 |---|---|
 | Holds the end of the cut and leaves the stretch long enough | The cut of both rounds, its end held by the corner |
 | Cannot hold how well that end is known | The plane section through the corner and the centre of the ball, which ends in the corner |
-| Knows that end but cannot hold its distance | No corner on the crease. The sewing ends both rounds where they meet |
+| Knows that end but cannot hold its distance | No corner there. The next row of the table above decides |
 
 | Boundary in the end plane | Construction |
 |---|---|
@@ -434,7 +444,7 @@ When both sections pass these checks, the builder closes them together at their 
 
 ## A mitre ending on the common rim
 
-When the two bands meet at the rim of both supports, each contact walk locates its own end. The [mitre construction](../kernel/crates/operations/src/blend/cap.rs) uses one Edge crossing for the shared Curve. When both walks end on that same Edge, the two uses of the Curve take the crossing as their common centre and parameter. Its tolerance must contain the crossing and the two walk results, each with its own uncertainty. The join to the shared Curve then measures the displacement from that same centre on both sides. A difference between walks enters the bound only once.
+When the two bands meet at the rim of both supports, each contact walk locates its own end. When both walks end on one Edge, the [mitre construction](../kernel/crates/operations/src/blend/cap.rs) gives the two uses of the shared Curve one common centre and parameter there: the Edge crossing where the two results are not told apart, otherwise the middle between them. Its tolerance must contain the crossing and the two walk results, each with its own uncertainty. The join to the shared Curve then measures the displacement from that same centre on both sides. A difference between walks enters the bound only once.
 
 This requires two distance evaluations and constant storage per such corner. A Vertex, a continuation beyond the rim or a cap walking over another Face keeps its own location. The usual local tolerance limit applies to every resulting corner.
 
