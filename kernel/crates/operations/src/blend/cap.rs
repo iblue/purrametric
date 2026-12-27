@@ -212,10 +212,10 @@ impl CapEnd {
         })
     }
 
-    /// Whether the way runs over one smooth wall with both cap points on the edges at its foot: every joint is smooth,
-    /// and no cap point lies at a vertex, on a continuation or beyond an exit. The division of such a wall into faces
-    /// is no part of its shape: a contact curve that leaves its support over any edge of the foot ends on the wall as
-    /// it does over the edge at the vertex.
+    /// Whether the way runs over one smooth wall with both cap points on the edges at its foot: it is a single face or
+    /// every joint is smooth, and no cap point lies at a vertex, on a continuation or beyond an exit. Neither the
+    /// division of such a wall into faces nor that of its foot into edges is part of its shape: a contact curve that
+    /// leaves its support over any edge of the foot ends on the wall as it does over the edge at the vertex.
     ///
     /// # Cost
     /// O(joints).

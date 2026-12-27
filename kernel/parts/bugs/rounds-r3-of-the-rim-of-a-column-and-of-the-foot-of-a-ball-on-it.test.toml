@@ -1,0 +1,12 @@
+description = "The rim of the column and the foot of the ball on it, rounded with r = 3 in one call. The convex round of the rim takes one Edge of the foot whole, the one between the rim and the pole of the ball, and the concave round goes on along the next one, as where no Vertex divides the foot. It failed with Unclosed."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 28
+vertices = 16
+genus = 0
+volume = 577773.3743329123
+area = 41177.64056202781
+centroid = [-8.817502212586472, 0.00000000003240767026643163, 29.9566251478003]

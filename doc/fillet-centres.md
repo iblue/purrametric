@@ -11,11 +11,13 @@ Where concave and convex chains end at a common Vertex, one set of bands changes
 | Chains at the start | First attempt | If it fails |
 |---|---|---|
 | A common Vertex and an explicit order | Apply the specified order | Keep the failure |
-| A common Vertex and automatic order | Use the votes above | Try the opposite order once if a section remains unresolved, a cap is missing or sewing cannot make a closed manifold. Keep other failures, including a consumed Edge or a proven size limit |
+| A common Vertex and automatic order | Use the votes above | Try the opposite order once if a section remains unresolved, a cap is missing or sewing cannot make a closed manifold. Keep other failures, including a consumed chain or a proven size limit |
 | Mixed chains without a common Vertex | Build together, separating overlapping strips | If sewing cannot close the result or gives a nonmanifold result, try separate rounds in the preferred order and then the other order |
 | All chains of one convexity | One round | No change of order |
 
 A call made again by a local operation starts with the order it was built in, which its blends record, and takes this table where that order fails ([The calls built again](local-face-operations.md#the-calls-built-again)). Every new attempt starts with the same sharp Edges after subdivision. A successful first order takes precedence. If neither closes, report the original failure. The alternative at a Vertex costs at most one more pair of rounds and restores the saved World before building. No geometry from a failed attempt is reused.
+
+The second round blends what the first left of each chain. Where Vertices divide a run into Edges is no part of its shape, so an Edge that the first round takes whole is missing without an error as long as another Edge of its chain is left, like the part taken from a longer Edge. A chain is consumed, and the operation fails with its first named Edge, only where nothing of any of its Edges is left.
 
 The Edges of the second round are as sharp as any while the first is built. Where such an Edge goes on straight past the common Vertex, the convex rim of an overhang turning into the concave foot of the same wall, the support beside both has no Edge at the Vertex that ends the contact of the first round. The Face beyond the other support does: it caps the first round and grows along its cut with that support from the Vertex, as beside an Edge that no chain rounds. The second round ends at the Edge that grew. An Edge rounded in the same round has a band that meets the other one there and gives no such cap.
 
@@ -521,7 +523,16 @@ Identifying a single constrained contact takes constant time and one optional Ed
 
 ## A cliff beside a notch
 
-Where a support is narrower than the reach of the ball, the ball never stands on it. The table of overflows then prefers its far Edge: the ball rolls along it where the blend can be built with it, and the blend notches over it otherwise. Decided for each blended Edge alone, two blends that meet at a corner of that support could end differently: the ball on the far Edge has its centre nearer to the support than the one that notches, so the two bands meet in a step, although both have the same radius. Blends of one convexity that meet at a Vertex over one support, and all lie beyond it, therefore keep its far Edges together or notch over it together.
+Where a support is narrower than the reach of the ball, the ball never stands on it. What becomes of its far Edge is asked in this order:
+
+| The far Edge of the support | The blend |
+|---|---|
+| Meets a Vertex at which the chain ends: the Face behind that Edge closes the blend there. | Is carried on along both supports and cut off by that Face all along, as at any [end](blend-end-faces.md#what-ends-a-band). Where the Edge runs from the one end of the chain to the other, the two cuts are one. The ball rolls along the Edge only if the caller names it. |
+| Lies in the middle of the chain. | The ball rolls along the Edge where the blend can be built with it, and the blend notches over it otherwise. |
+
+The end comes first so that the result goes on smoothly with the size. A flat milled into a shaft of radius 13 ends at a wall 2.5 mm high, and the arc over that wall runs from the one end of its foot to the other. The shaft cuts a round of that foot off at both ends up to the size of 2.5 mm, and all along from there on: the round adds 18.142 mm³ at 2.4999 mm and 18.145 mm³ at 2.5001 mm. A ball that rolled along the arc from 2.5 mm on would add about 15.4 mm³ there. A [unit test](../kernel/crates/operations/src/blend_tests.rs) holds the volumes at 2.4, 2.6 and 7 mm against the integral over the height of the wall.
+
+In the middle of a chain the choice is not made for each blended Edge alone. Two blends that meet at a corner of that support could then end differently: the ball on the far Edge has its centre nearer to the support than the one that notches, so the two bands meet in a step, although both have the same radius. Blends of one convexity that meet at a Vertex over one support, and all lie beyond it, therefore keep its far Edges together or notch over it together.
 
 | The blend beside a kept far Edge, over the same support | The kept Edge |
 |---|---|
