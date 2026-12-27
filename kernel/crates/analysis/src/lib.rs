@@ -148,7 +148,8 @@ pub trait AnalysisFaceRef {
     /// `uv` lies in the domain of the surface.
     ///
     /// # Cost
-    /// One evaluation of the second derivatives, one more per step off a pole.
+    /// One evaluation of the second derivatives; at a pole also the box of the range of the face
+    /// ([`OrientedFaceRef::uv_box`]) and one evaluation per step off it.
     fn curvature_at(self, uv: Vec2) -> Option<PointCurvature>;
 
     /// The principal curvatures (k1, k2) of the face at every point of `mesh`, in the order of its points, as
@@ -158,7 +159,7 @@ pub trait AnalysisFaceRef {
     /// `mesh` is a mesh of this face.
     ///
     /// # Cost
-    /// One evaluation of the second derivatives per point.
+    /// That of [`AnalysisFaceRef::curvature_at`] per point.
     fn mesh_curvatures(self, mesh: &FaceMesh) -> Vec<[f64; 2]>;
 
     /// The point of the surface of the face over its range nearest to `p` ([`GeometricAlgorithmsSurface::project`])

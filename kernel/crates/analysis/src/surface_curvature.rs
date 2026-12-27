@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
-use pm_geometry::{CombTooth, Curve, Line2, PCurve, ParameterAxis, Principal, SurfaceCurve, SurfaceEval};
+use pm_geometry::{
+    CombTooth, Curve, Line2, PCurve, ParameterAxis, Principal, SurfaceCurve, SurfaceDerivatives, SurfaceEval,
+};
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance, largest_exact, total_order_key,
 };
@@ -91,34 +93,41 @@ pub struct CurvatureRanges {
     pub radius: [f64; 2],
 }
 
+/// The curvature of `face` where its surface has the derivatives `d`; none where they are degenerate (a pole).
+///
+/// # Preconditions
+/// The order of `d` is at least 2.
+fn curvature_from(face: FaceRef<'_>, d: &SurfaceDerivatives) -> Option<PointCurvature> {
+    let principal = d.fundamental_forms()?.principal();
+    // The forms bend positive towards S_u × S_v; the face bulges out where it bends away from its outward
+    // normal, which is S_u × S_v on an outward face.
+    let principal: Principal = match face.facing() {
+        Facing::Outward => principal.negated(),
+        Facing::Inward => principal,
+    };
+    let direction = |p: Vec2| d.image(p).normalized().unwrap_or(Vec3::ZERO);
+    Some(PointCurvature {
+        k1: principal.k1,
+        k2: principal.k2,
+        d1: direction(principal.d1),
+        d2: direction(principal.d2),
+    })
+}
+
 /// The curvature of `face` at (u, v): see [`crate::AnalysisFaceRef::curvature_at`].
 pub(crate) fn curvature_at(face: FaceRef<'_>, uv: Vec2) -> Option<PointCurvature> {
     let surface = face.surface();
-    let middle = face.uv_box().center();
-    let mut share = CURVATURE_POLE_STEP;
-    let mut at = uv;
-    for _ in 0..=CURVATURE_POLE_ATTEMPTS {
-        let d = surface.derivatives(at.x, at.y, 2);
-        if let Some(forms) = d.fundamental_forms() {
-            let principal = forms.principal();
-            // The forms bend positive towards S_u × S_v; the face bulges out where it bends away from its outward
-            // normal, which is S_u × S_v on an outward face.
-            let principal: Principal = match face.facing() {
-                Facing::Outward => principal.negated(),
-                Facing::Inward => principal,
-            };
-            let direction = |p: Vec2| d.image(p).normalized().unwrap_or(Vec3::ZERO);
-            return Some(PointCurvature {
-                k1: principal.k1,
-                k2: principal.k2,
-                d1: direction(principal.d1),
-                d2: direction(principal.d2),
-            });
-        }
-        at = uv + (middle - uv) * share;
-        share *= 10.0;
-    }
-    None
+    let at = |uv: Vec2| curvature_from(face, &surface.derivatives(uv.x, uv.y, 2));
+    at(uv).or_else(|| {
+        // Off a pole. The range of the face is asked for only here: its box costs as much as many evaluations.
+        let middle = face.uv_box().center();
+        let mut share = CURVATURE_POLE_STEP;
+        (0..CURVATURE_POLE_ATTEMPTS).find_map(|_| {
+            let beside = uv + (middle - uv) * share;
+            share *= 10.0;
+            at(beside)
+        })
+    })
 }
 
 /// The curvatures of `face` at every point of its mesh: see [`crate::AnalysisFaceRef::mesh_curvatures`].
