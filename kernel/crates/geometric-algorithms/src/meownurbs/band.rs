@@ -405,6 +405,11 @@ impl Band {
         self.of_b[pi]
     }
 
+    /// The tables of all pieces ([`Band::table`]).
+    pub(super) fn tables(&self) -> &[Vec<(f64, f64)>] {
+        &self.tables
+    }
+
     /// The table of piece pi: its parameter against its place u round the ring, from the piece's start to its end in
     /// the chain's direction, u rising along chain a and falling along chain b (see the invariant).
     pub(super) fn table(&self, pi: usize) -> &[(f64, f64)] {
