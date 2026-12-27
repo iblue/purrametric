@@ -294,7 +294,7 @@ Which pierce point is meant is decided by one rule: **the place that is now near
 
 ### Where it is built and what it costs
 
-- **Protocol** (version 36): the reference `SketchRef::Pierce { curve, near }` next to `PointOf`; `near` is a point of the sketch as it lies before the batch, or (version 115) a place in the sketch, as that of a point to snap to. It is resolved in `sketch_edits` like a name outside, with `Intersection` instead of `Convert`. The UI cannot name the pierce point itself: it does not know their number.
+- **Protocol** (version 36): the reference `SketchRef::Pierce { curve, near }` next to `PointOf`; `near` is a point of the sketch as it lies before the batch, or (version 116) a place in the sketch, as that of a point to snap to. It is resolved in `sketch_edits` like a name outside, with `Intersection` instead of `Convert`. The UI cannot name the pierce point itself: it does not know their number.
 - **UI:** the kind `pierce` in `constraints.ts`; it creates `mergePoints`. It is offered next to "Point on curve", also for lines, circles and edges.
 - **Kernel:** no new constraint, no equation, no change to the solver or the file. Per curve one derivation with one source (about 60 bytes and n points) and on every regeneration one `plane_crossings`: O(1) for line, circle and ellipse, the general path for NURBS and intersection curves.
 
