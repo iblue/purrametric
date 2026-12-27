@@ -64,6 +64,7 @@ mod transform_sketch;
 mod translation;
 mod variable_mapping;
 mod variables;
+mod xray;
 
 use crate::{BugFile, BugId, BugSink, Session, SessionConfig, StopToken, TraceLevel, monotonic_clock};
 

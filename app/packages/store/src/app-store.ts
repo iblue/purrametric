@@ -294,7 +294,8 @@ export type EvaluationKind =
   | 'curvatureMap'
   | 'curvatureAt'
   | 'interference'
-  | 'interferenceRegion';
+  | 'interferenceRegion'
+  | 'xray';
 
 /** The kinds of evaluations, each once. */
 export const EVALUATION_KINDS: readonly EvaluationKind[] = [
@@ -307,6 +308,7 @@ export const EVALUATION_KINDS: readonly EvaluationKind[] = [
   'curvatureAt',
   'interference',
   'interferenceRegion',
+  'xray',
 ];
 
 /** The Faces a Surface Sketch can take next, as the kernel finds them (see `AppActions.smoothNeighbours`). */
@@ -361,6 +363,7 @@ export const NO_EVALUATIONS: Evaluations = {
   curvatureAt: null,
   interference: null,
   interferenceRegion: null,
+  xray: null,
 };
 
 /** An object of the main view and what the kernel knows about it. */
@@ -578,8 +581,8 @@ export interface AppActions {
   undo(): Promise<void>;
   redo(): Promise<void>;
   /**
-   * Asks the kernel what it knows about a face, an edge or a vertex of the main view, for the inspectors (the X-Ray and
-   * the debug tools), and keeps the answer in `inspection`. Anything else, or none, ends the inspection without a
+   * Asks the kernel what it knows about a face, an edge or a vertex of the main view, for the inspector of the debug
+   * tools, and keeps the answer in `inspection`. Anything else, or none, ends the inspection without a
    * request. A later call replaces an answer still awaited.
    */
   inspect(object: NameId | null): Promise<void>;

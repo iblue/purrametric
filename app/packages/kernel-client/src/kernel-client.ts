@@ -154,6 +154,7 @@ export const REQUEST_ROLES: Readonly<Record<RequestBody['type'], RequestRole>> =
   measure: 'display',
   massProperties: 'display',
   curvatureAt: 'display',
+  xray: 'display',
   curvatureMap: 'display',
   comb: 'display',
   continuity: 'display',

@@ -49,6 +49,7 @@ use crate::sketch::{
 };
 use crate::translation::{TranslationReport, translated_part, translation_view};
 use crate::views::{ViewCache, mesh_quality};
+use crate::xray::xray_view;
 use pm_font::FontSet;
 use pm_operations::InterferenceCache;
 
@@ -839,6 +840,12 @@ impl SessionState {
                 let held = cache.held(state.world());
                 let map = curvature_map_view(&state, held, faces, &mut self.names, writer)?;
                 Ok(ReplyBody::CurvatureMap { map })
+            }
+            RequestBody::Xray { view, object, mesh } => {
+                let (state, cache) = self.shown(*view)?;
+                let held = cache.held(state.world());
+                let xray = xray_view(&state, held, *object, *mesh, &mut self.names, writer)?;
+                Ok(ReplyBody::Xray { xray })
             }
             RequestBody::CurvatureAt { view, face, point } => {
                 let (state, _) = self.shown(*view)?;

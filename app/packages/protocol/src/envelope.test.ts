@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { BUFFER_ALIGNMENT, decodeEnvelope, encodeEnvelope, EnvelopeError } from './envelope';
-import type { F32Buffer, U8Buffer, U32Buffer } from './generated';
+import type { F32Buffer, F64Buffer, U8Buffer, U32Buffer } from './generated';
 
 describe('decodeEnvelope', () => {
   it('turns buffer references into typed array views', () => {
@@ -42,6 +42,20 @@ describe('decodeEnvelope', () => {
     expect(Array.from(decoded.after)).toEqual([9]);
     const outside = { file: { $buffer: 'u8', offset: 0, len: 6 } };
     expect(() => decodeEnvelope(encodeEnvelope(outside, new Uint8Array(5)))).toThrow(EnvelopeError);
+  });
+
+  it('turns a buffer of doubles into a view that keeps every bit', () => {
+    const values = [0.1, -1 / 3];
+    const header = { points: { $buffer: 'f64', offset: 0, len: 2 } satisfies F64Buffer };
+    const buffers = new Uint8Array(new Float64Array(values).buffer);
+    const decoded = decodeEnvelope<{ points: F64Buffer }>(encodeEnvelope(header, buffers));
+    expect(decoded.points).toBeInstanceOf(Float64Array);
+    expect(Array.from(decoded.points)).toEqual(values);
+  });
+
+  it('leaves an object alone whose $buffer names no type of elements', () => {
+    const header = { odd: { $buffer: 'toString', offset: 0, len: 1 } };
+    expect(decodeEnvelope(encodeEnvelope(header))).toEqual(header);
   });
 
   it('rejects a buffer outside the envelope', () => {

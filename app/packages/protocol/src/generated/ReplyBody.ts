@@ -45,6 +45,7 @@ import type { SurroundingObjectView } from "./SurroundingObjectView";
 import type { TranslationView } from "./TranslationView";
 import type { U8Buffer } from "./U8Buffer";
 import type { UnwrapStageView } from "./UnwrapStageView";
+import type { XrayView } from "./XrayView";
 
 /**
  * What changed.
@@ -340,7 +341,11 @@ map: CurvatureMapView, } | { "type": "curvatureAt",
 /**
  * The curvature at the point.
  */
-curvature: CurvatureAtView, } | { "type": "evaluated", 
+curvature: CurvatureAtView, } | { "type": "xray", 
+/**
+ * What the kernel holds about the object.
+ */
+xray: XrayView, } | { "type": "evaluated", 
 /**
  * The value of the expression as the number stores it, or its error.
  */
