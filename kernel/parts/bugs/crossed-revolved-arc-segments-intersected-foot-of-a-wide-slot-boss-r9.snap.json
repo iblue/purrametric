@@ -1,31 +1,28 @@
 {
   "test": "bugs/crossed-revolved-arc-segments-intersected-foot-of-a-wide-slot-boss-r9",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 6,
-    "name": "Fillet 17",
-    "error": "Operation.Blend.UnresolvedSection"
+    "type": "built"
   },
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 14,
-      "edges": 36,
-      "vertices": 24,
+      "faces": 29,
+      "edges": 75,
+      "vertices": 48,
       "genus": 0,
-      "volume": 1224370.936833258,
-      "area": 83213.18427274654,
+      "volume": 1223051.0305973708,
+      "area": 82363.18763153243,
       "centroid": [
-        -4.283996906296796,
-        -60.572852175793244,
-        42.92709600998363
+        -4.159110854869251,
+        -60.45581580883421,
+        42.943581627497664
       ],
       "min": [
         -124.8444284355764,
-        -211.30533241123055,
-        -2.5711485004637523e-9
+        -197.3721483061713,
+        -5.45833936409395
       ],
       "max": [
         70.07561934077042,
@@ -38,6 +35,21 @@
         "Extrude 2 · Side(Sketch 5 / Arc 2)",
         "Extrude 2 · Side(Sketch 5 / Line 1)",
         "Extrude 2 · Side(Sketch 5 / Line 2)",
+        "Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))› ‹Extrude 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›))",
+        "Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›)) ‹Fillet 17: Twin, Around(Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)), Fillet 17 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 5 / Arc 2))›))›",
+        "Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›)) ‹Fillet 17: Twin, Around(Fillet 17 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 5 / Arc 2))›))›",
+        "Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›)) ‹Fillet 17: Twin, Around(Merged(Extrude 2 · Start(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Right, Sketch 5 / Line 2 Right, Sketch 5 / Arc 1 Right, Sketch 5 / Arc 2 Right)›), Revolve 1 · Side(Sketch 2 / Line 1)), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›)›",
+        "Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)) ‹Fillet 17: Twin, Around(Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›)), Fillet 17 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 5 / Arc 2))›))›",
+        "Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)) ‹Fillet 17: Twin, Around(Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Line 2), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)›",
+        "Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Line 2), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)) ‹Fillet 17: Twin, Around(Extrude 2 · Side(Sketch 5 / Arc 1), Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))› ‹Extrude 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))› ‹Extrude 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›",
+        "Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Line 2), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)) ‹Fillet 17: Twin, Around(Extrude 2 · Side(Sketch 5 / Arc 1), Fillet 17 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›) ‹Extrude 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)), Rank 1›",
+        "Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Line 2), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)) ‹Fillet 17: Twin, Around(Extrude 2 · Side(Sketch 5 / Arc 1), Fillet 17 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›) ‹Extrude 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)), Rank 2›",
+        "Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Line 2), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)) ‹Fillet 17: Twin, Around(Extrude 2 · Side(Sketch 5 / Arc 1), Fillet 17 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›) ‹Extrude 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)), Rank 3›",
+        "Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Line 2), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)) ‹Fillet 17: Twin, Around(Extrude 2 · Side(Sketch 5 / Arc 2), Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)›",
+        "Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Line 2), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)) ‹Fillet 17: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Fillet 17 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›) ‹Extrude 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›))›",
+        "Fillet 17 · Blend(Edge(Extrude 2 · Side(Sketch 5 / Line 2), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)) ‹Fillet 17: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Revolve 2 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 5 / Line 2), Extrude 2 · Side(Sketch 5 / Arc 2), Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›, Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)›)›",
+        "Fillet 17 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›) ‹Extrude 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›)",
+        "Fillet 17 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Arc 1), Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 5 / Arc 2))›)",
         "Merged(Extrude 2 · Start(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Right, Sketch 5 / Line 2 Right, Sketch 5 / Arc 1 Right, Sketch 5 / Arc 2 Right)›), Revolve 1 · Side(Sketch 2 / Line 1))",
         "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
         "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))› ‹Extrude 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
@@ -54,21 +66,21 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 31,
+        "CurveEvaluations": 39,
         "Projections": 4
       }
     },
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 31,
+        "CurveEvaluations": 39,
         "Projections": 4
       }
     },
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 365,
+        "CurveEvaluations": 377,
         "CurveSurfaceIntersections": 8,
         "Projections": 50,
         "RootSteps": 28,
@@ -80,7 +92,7 @@
       "counters": {
         "CandidatePairs": 56,
         "Classifications": 97,
-        "CurveEvaluations": 5537,
+        "CurveEvaluations": 5571,
         "CurveSurfaceIntersections": 55,
         "FaceIntersections": 9,
         "IsolationParts": 2970,
@@ -91,14 +103,14 @@
         "Projections": 1067,
         "RootSteps": 1382,
         "SubdivisionPairs": 89,
-        "SurfaceEvaluations": 4777,
+        "SurfaceEvaluations": 4571,
         "SurfaceIntersections": 9
       }
     },
     {
       "feature": "Sketch 5",
       "counters": {
-        "CurveEvaluations": 52,
+        "CurveEvaluations": 68,
         "Projections": 8
       }
     },
@@ -108,39 +120,44 @@
         "BandParts": 94,
         "CandidatePairs": 71,
         "Classifications": 178,
-        "CurveEvaluations": 14300,
+        "CurveEvaluations": 14632,
         "CurveSurfaceIntersections": 156,
         "FaceIntersections": 21,
         "IsolationParts": 6785,
         "LeafCopies": 25,
         "MarchingSteps": 248,
-        "NewtonSolves": 826,
-        "NewtonSteps": 1163,
-        "Projections": 1802,
-        "RootSteps": 2592,
+        "NewtonSolves": 888,
+        "NewtonSteps": 1235,
+        "Projections": 1876,
+        "RootSteps": 2649,
         "SubdivisionPairs": 158,
-        "SurfaceEvaluations": 13649,
+        "SurfaceEvaluations": 12353,
         "SurfaceIntersections": 21
       }
     },
     {
       "feature": "Fillet 17",
       "counters": {
-        "BlendSections": 1652,
-        "Classifications": 84,
-        "CurveEvaluations": 21147,
-        "CurveSurfaceIntersections": 87,
-        "Fits": 24,
-        "IsolationParts": 548,
-        "LeafCopies": 46,
-        "MarchingSteps": 420,
-        "MatrixRounds": 877,
-        "NewtonSolves": 5599,
-        "NewtonSteps": 4491,
-        "Projections": 2139,
-        "RootSteps": 2575,
-        "SurfaceEvaluations": 31823,
-        "SurfaceIntersections": 6
+        "BandParts": 110,
+        "BlendSections": 2187,
+        "Classifications": 256,
+        "CurveEvaluations": 81120,
+        "CurveSurfaceIntersections": 368,
+        "FaceIntersections": 22,
+        "Fits": 110,
+        "IsolationParts": 5324,
+        "LeafCopies": 103,
+        "MarchingSteps": 788,
+        "MatrixRounds": 1584,
+        "NewtonSolves": 11088,
+        "NewtonSteps": 10033,
+        "NotConverged": 5,
+        "Projections": 11762,
+        "QuadratureIntervals": 121,
+        "RootSteps": 8966,
+        "SubdivisionPairs": 120,
+        "SurfaceEvaluations": 144658,
+        "SurfaceIntersections": 34
       }
     }
   ]

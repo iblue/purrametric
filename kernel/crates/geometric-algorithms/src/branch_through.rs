@@ -49,7 +49,7 @@ use crate::curve_distance::project;
 use crate::march::{GuidePoint, MARCH_MIN_STEP, MARCH_TARGET_ANGLE, SurfacePair};
 use crate::result::{BranchEnds, IntersectionBranch, IntersectionError, IntersectionPoint, SurfaceIntersection};
 use crate::surface_surface::Raw;
-use crate::surface_traced::{crossing_directions, second_order, sides_about};
+use crate::surface_traced::{crossing_directions, in_touch_zone, second_order, sides_about};
 
 /// `branch` of `intersection` run straight on through the first `through` points of the intersection, those of the
 /// hints ([`crate::Hints::through`]): where it ends at one of them it is continued by the half opposite to it, until it
@@ -301,14 +301,18 @@ fn joined(
 /// Empty where the branch is closed or is not the data of a traced branch (a closed form, exact as it is), and where
 /// no stop is given. A stop without a break of the data on both sides of it at least the shortest step of the march
 /// away ([`MARCH_MIN_STEP`], the shortest piece of such data), or at which the corrector finds no point or the
-/// surfaces do not cut across, gets no node; a break nearer to a stop than that gives way to its node.
+/// surfaces do not cut across, gets no node; a break nearer to a stop than that gives way to its node. Nor does a stop
+/// in a zone of touch ([`in_touch_zone`] at the tolerance `tol`, over the diagonal `extent` of the space of the
+/// search): there the surfaces determine neither the direction nor the curvature of the branch, the node would take the
+/// error of their normals for them, and the data run through the stop as the nodes beside it give them. The corner in
+/// which the contact curves of two blends cross on a common support is such a stop: their cut ends there.
 ///
 /// # Preconditions
 /// Every stop lies in the range of the data of `raw`, whose curves in the parameter planes lie on `a` and `b`.
 ///
 /// # Cost
-/// Per stop one corrector, the second order of both surfaces and the three curves of the data anew.
-pub(crate) fn with_nodes_at(a: &Surface, b: &Surface, raw: &Raw, stops: &[f64]) -> Option<Raw> {
+/// Per stop one corrector, the second order of both surfaces twice and the three curves of the data anew.
+pub(crate) fn with_nodes_at([a, b]: [&Surface; 2], raw: &Raw, stops: &[f64], (tol, extent): (f64, f64)) -> Option<Raw> {
     if raw.closed || stops.is_empty() {
         return None;
     }
@@ -337,6 +341,7 @@ pub(crate) fn with_nodes_at(a: &Surface, b: &Surface, raw: &Raw, stops: &[f64]) 
                 ..exact
             };
             pair.node(exact, t)
+                .filter(|node| !in_touch_zone([a, b], &exact, node.direction(), tol, extent))
         }) else {
             continue;
         };
@@ -790,6 +795,14 @@ mod tests {
         Surface::Nurbs(Arc::new(s))
     }
 
+    /// The rise of the surfaces of the tests that leave a common plane to the third order.
+    const RISE: f64 = 0.4;
+
+    /// The tolerance and the diagonal of the space of a search over the whole of [`region`].
+    fn looked_at() -> (f64, f64) {
+        (TOL, region(-REACH, REACH).space.diagonal())
+    }
+
     /// The search region of a graph and the plane z = 0 for x in [`x0`, `x1`].
     fn region(x0: f64, x1: f64) -> SearchRegion {
         let square = Box2::new(Vec2::new(x0, -REACH), Vec2::new(x1, REACH));
@@ -962,7 +975,13 @@ mod tests {
 
     /// The branch of the graph `a` and the plane z = 0 through the origin, as the branch of a search before the hints.
     fn raw_branch(a: &Surface) -> Raw {
-        let found = near(a, &region(-REACH, REACH), Vec3::ZERO, Vec3::X, &[]).expect("a branch through the origin");
+        raw_branch_near(a, Vec3::ZERO, Vec3::X)
+    }
+
+    /// The branch of the graph `a` and the plane z = 0 near `at` along `along`, as the branch of a search before the
+    /// hints.
+    fn raw_branch_near(a: &Surface, at: Vec3, along: Vec3) -> Raw {
+        let found = near(a, &region(-REACH, REACH), at, along, &[]).expect("a branch");
         Raw {
             curve: found.branch.curve.clone(),
             pcurve_a: found.branch.pcurve_a.clone(),
@@ -995,7 +1014,7 @@ mod tests {
             .max_by(|x, y| (x.2 - x.1).total_cmp(&(y.2 - y.1)))
             .expect("the data have pieces");
         let stop = lo + 0.37 * (hi - lo);
-        let exact = with_nodes_at(&a, &b, &raw, &[stop]).expect("a traced branch takes a node");
+        let exact = with_nodes_at([&a, &b], &raw, &[stop], looked_at()).expect("a traced branch takes a node");
         // The node lies on both surfaces and runs along the line in which they cross.
         let p = exact.curve.eval(stop);
         let uv = exact.pcurve_a.eval(stop);
@@ -1030,9 +1049,9 @@ mod tests {
         let a = graph(|x, y| y - 0.3 * x * x);
         let b = plane(Vec3::ZERO, Vec3::Z);
         let raw = raw_branch(&a);
-        assert!(with_nodes_at(&a, &b, &raw, &[]).is_none(), "no stop");
+        assert!(with_nodes_at([&a, &b], &raw, &[], looked_at()).is_none(), "no stop");
         // A stop nearer to an end of the data than the shortest step has no break beyond it.
-        let at_end = with_nodes_at(&a, &b, &raw, &[raw.t0]).expect("the data stay");
+        let at_end = with_nodes_at([&a, &b], &raw, &[raw.t0], looked_at()).expect("the data stay");
         assert_eq!(at_end.curve, raw.curve);
         // A closed form is exact as it is.
         let line = Raw::exact(
@@ -1043,7 +1062,39 @@ mod tests {
             false,
             crate::Contact::Transversal,
         );
-        assert!(with_nodes_at(&b, &b, &line, &[0.5]).is_none());
+        assert!(with_nodes_at([&b, &b], &line, &[0.5], looked_at()).is_none());
+    }
+
+    #[test]
+    fn a_stop_where_the_surfaces_touch_takes_no_node_from_the_error_of_their_normals() {
+        // The graph z = c (y³ − x³) meets z = 0 in the line x = y alone and touches it at the origin to the third
+        // order. A slope along the line, such as the error of a fit leaves, says there that the branch runs across the
+        // line.
+        let slope = 1e-8;
+        let a = graph(|x, y| RISE * (y * y * y - x * x * x) + slope * (x + y));
+        let b = plane(Vec3::ZERO, Vec3::Z);
+        let along = Vec3::new(1.0, 1.0, 0.0) * (1.0 / sqrt(2.0));
+        let raw = raw_branch_near(&a, Vec3::new(1.0, 1.0, 0.0), along);
+        let (stop, off) = project(&raw.curve, Vec3::ZERO, raw.t0, raw.t1);
+        assert!(off < TOL, "the branch runs through the touch: {off}");
+        let there = GuidePoint {
+            position: Vec3::ZERO,
+            uv_a: Vec2::ZERO,
+            uv_b: b.implicit().expect("a plane").uv_of(Vec3::ZERO, Vec2::ZERO),
+        };
+        let node = SurfacePair::new(a.clone(), b.clone(), None)
+            .node(there, 0.0)
+            .expect("the normals differ by more than the angular resolution");
+        assert!(
+            node.tangent.dot(along).abs() < 0.1,
+            "the normals say {:?}",
+            node.tangent
+        );
+        let kept = with_nodes_at([&a, &b], &raw, &[stop], looked_at()).expect("the data stay");
+        assert_eq!(kept.curve, raw.curve);
+        // A stop of the same branch beyond the zone of the touch becomes a node as any.
+        let beside = with_nodes_at([&a, &b], &raw, &[stop + 0.5], looked_at()).expect("the data stay");
+        assert_ne!(beside.curve, raw.curve);
     }
 
     /// The radius of the cylinder about x of the cut near a touch, a round.

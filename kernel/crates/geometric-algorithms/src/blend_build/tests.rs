@@ -15,7 +15,7 @@ use super::{BLEND_MARCH_HALVINGS, Build, Room, SupportPoint, nearest_solution};
 use crate::march::{MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE};
 use crate::prelude::*;
 use pm_geometry::test_support::blend_fixtures::{
-    box_parts, circular, moving_blends_of, rim_parts, round_and_hole, seeds,
+    box_edge_as_data, box_parts, circular, moving_blends_of, rim_parts, round_and_hole, seeds,
 };
 use pm_geometry::test_support::{
     check_surface_bounds, check_surface_derivatives, check_surface_transform, motion, plane, reflection,
@@ -3265,6 +3265,34 @@ fn there_is_no_cross_section_where_the_edge_is_not_defined() {
             b.section_at(u).err(),
             Some(BlendSurfaceError::NoSection(ended)),
             "at {u}"
+        );
+    }
+}
+
+#[test]
+fn the_cross_section_a_rounding_beyond_the_end_of_its_edge_is_that_of_the_end() {
+    // The edge is data over [0, 10] and has no course beyond them.
+    let (front, top, edge, _) = box_edge_as_data((0.0, 10.0));
+    let b = BlendSurface::new(
+        BlendSupport::Surface(front.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(Law::Constant(2.0)),
+        edge.clone(),
+        0.0,
+        10.0,
+        BlendStart::Edge(seeds(&front, &top, &edge, 0.0)),
+    )
+    .expect("a cross section everywhere");
+    for (end, beyond) in [(0.0, -1.0), (10.0, 1.0)] {
+        let at_end = b.section_at(end).expect("the edge comes to its end");
+        let beside = b.section_at(end + beyond * 0.5 * parameter_resolution_at(end));
+        assert_eq!(beside, Ok(at_end), "beside {end}");
+        let u = end + beyond * 1e-6;
+        let ended = SectionStop::unresolved(u, SectionRejection::Domain(DomainLimit::EndOfData));
+        assert_eq!(
+            b.section_at(u),
+            Err(BlendSurfaceError::NoSection(ended)),
+            "beyond {end}"
         );
     }
 }
