@@ -45,7 +45,8 @@ Locate crossings of reported support joints along the spring PCurves, including 
 | No admissible layout at a station | Existing no-section limit and localized `TooBig` where the band requires it. Distinguish a failed numerical certificate from geometric infeasibility. |
 | Continuation requested outside the regular domain | Bound the domain by verified reach. Distinguish missing chunk data from a genuine limit of the section. |
 | End where one contact Curve meets the Edge while the Faces still open | The net ends in the section solved there, however thin it is ([beside a run-out](#beside-a-run-out)). |
-| Run-out in a point where the Faces are tangent, cliff, or corner requiring a patch | Keep `Unsupported.RunOut`, the notch construction and the unsupported corner respectively. No ball-arc shortcuts. |
+| Run-out in a point where the Faces are tangent | Close the band in the point with one [closing row](#the-closing-row). |
+| Cliff, or corner requiring a patch | Keep the notch construction and the unsupported corner respectively. No ball-arc shortcuts. |
 | Procedural G3 | Keep `Unsupported.Surface`. The current rate-based fit would need fourth support derivatives for the motion of the curvature rate. The public derivative order is three. |
 
 ## Work in dependency order
@@ -523,7 +524,7 @@ On either cylinder the squared projection of the transverse tangent onto the mer
 
 For c = 2⁻ʲ and j from 0 to 17 the section solves in both directions. At j = 17 the contacts are 0.00004584 mm apart. Each transition measures 0.00001399 mm and the middle measures 0.00001785 mm. One more halving predicts a transition of 0.00000700 mm, below linear resolution. Both orders give `NoLayout` there. The [regression test](../kernel/crates/geometric-algorithms/src/blend_build/curvature_tests.rs) checks the section on both sides of the resolution limit, the limiting middle curvature and the directional curvatures of the two cylinders at the pole.
 
-The transverse measurement alone misses a geometric obstruction. In the common XY tangent plane the two curvature forms towards the centres are diag(1/R, 0) and diag(0, 1/R). Along X alone a single regular G2 endpoint would need curvature both 1/R and zero. Tightening the section tolerance cannot resolve this. The [rule of the run-out](fillet-profiles.md#6-the-section-where-the-blend-runs-out) therefore asks the curvature along the open contacts and only the common tangent plane at the point itself. A band that closes in such a point needs a net with a pole, including the limiting derivatives and the trim and material checks. It is not built yet, and the Edge is refused with `Unsupported.RunOut`.
+The transverse measurement alone misses a geometric obstruction. In the common XY tangent plane the two curvature forms towards the centres are diag(1/R, 0) and diag(0, 1/R). Along X alone a single regular G2 endpoint would need curvature both 1/R and zero. Tightening the section tolerance cannot resolve this. The [rule of the run-out](fillet-profiles.md#6-the-section-where-the-blend-runs-out) therefore asks the curvature along the open contacts and only the common tangent plane at the point itself. The band closes in such a point with a [closing row](#the-closing-row), on which no curvature is claimed.
 
 ### Bounding a change of basis at an end cut
 
@@ -776,6 +777,35 @@ Where a path ends inside the zone, the search limits of the row are its whole se
 | on the fill | 9.9 · 10⁻⁸ | 5.6 · 10⁻⁷ | 2.5 · 10⁻⁶ |
 
 The allowance is 3.3 · 10⁻⁶ mm for each of the three, with ℓ the shorter length of the row as in [the contacts between stations](#contacts-between-stations). At the last section the curvature of the band differs from that of the fill by 1.1 · 10⁻⁵ per mm of 0.042 per mm.
+
+#### The closing row
+
+Where both contacts run into a point in which the Faces are tangent, the sections cannot be followed to the end: they get thinner than any proof can resolve, and at the point itself the two walls ask for two curvatures. The [last row](../kernel/crates/geometric-algorithms/src/blend_build/closing.rs) of the band therefore follows no section. It leads from the last proven section straight into the point, where the net has a pole.
+
+**Where it begins.** At a section of the width w on a ball of the radius R the normals of the two walls differ by w/R. Whatever lies between the walls meets either of them within that angle, and over the width it moves a point by w²/R at most. The contact proof allows 3.3·10⁻⁶ mm for the angle on every row. So the closing row begins where w²/R has fallen to that: the contact there is as good as anywhere else on the band, and no new bound is needed.
+
+| R in mm | Width w at the start in mm | Angle between the walls there |
+|---:|---:|---:|
+| 0.5 | 0.0013 | 0.0026 |
+| 2 | 0.0026 | 0.0013 |
+| 20 | 0.0082 | 0.0004 |
+
+The row is as long as the walls take to open by that angle. Walls that open by 0.04 per mm need 0.03 mm, walls that open with the square of the way take much longer: 0.7 mm at the rim of the report 2026-12-26-210150 beside a fill.
+
+**How it runs.** Each column of control points goes on with its value, its first and its second derivative and arrives in the point with a given rate. The quartic of these five values repeats a width that falls linearly or with the square of the way exactly, and a height over the chord that falls with the square of either. The join to the band is C². Where the walls open linearly the two contact Curves arrive with rates of their own; where they open more slowly the rates are one, and the two outer rows of control points are a point each.
+
+**What is proven on it.** Both contact Curves lie on their walls within 3.3·10⁻⁶ mm over the whole row. Every other place of the row between them lies within the same distance of both walls, by bounds of its height over each wall. The true sections lie between the walls too, so the row passes them by no more. No curvature is claimed there.
+
+**What is refused.** Both with `Unsupported.RunOut`:
+
+- Walls that open with the third power of the way or slower. The width of the sections then falls with that power, so all columns of the net arrive in the point with the same first and the same second derivative. The tangent plane at a pole follows from these two alone, and there is none.
+- An Edge along which no section is wider than the one the row begins at.
+
+**What does not work yet on a Body with such a Face.** The Body is checked, measured, exported, unknit and knit, and a hole through the point builds. Three things are refused that mostly build beside the band of a circle. Their causes have not been examined:
+
+- Offset, Thicken and hollowing, with `SurfaceEnds`.
+- A cut by a plane across the band near the point, with `IntersectionFailed.NotConverged`, where the walls open with the square of the way. Where they open linearly the cut builds.
+- For one size also a second round on an Edge that ends at the band, with `Check.EdgeTooShort`, where the walls open with the square of the way.
 
 #### The eight loft picks on the stored geometry
 

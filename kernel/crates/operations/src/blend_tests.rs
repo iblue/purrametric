@@ -6666,35 +6666,155 @@ fn crossed_cylinders(world: &mut World) -> (BodyId, EdgeId) {
     (body, edge)
 }
 
+/// The section of a ball of this radius with this curve.
+fn ball_section(radius: f64, curve: pm_geometry::BallCurve) -> Arc<BlendSection> {
+    Arc::new(BlendSection::Ball {
+        size: pm_geometry::BallSize::Radius(Law::Constant(radius)),
+        curve,
+    })
+}
+
 #[test]
-fn only_the_arc_of_a_ball_closes_in_the_point_where_its_walls_touch() {
-    // The contacts of every ball of a radius come together there. The band of the arc has a limit in that point, the
-    // conic and the curvature-continuous section end in it with a pole.
-    let ball = |curve| {
-        Arc::new(BlendSection::Ball {
-            size: pm_geometry::BallSize::Radius(Law::Constant(1.0)),
-            curve,
+fn an_arc_and_a_curvature_continuous_band_close_in_the_point_where_their_walls_touch() {
+    // The contacts of every ball of a radius come together there. The volumes are an integral of their own over the
+    // planes of the cross sections, which stand across the path of the centre of the ball: an ellipse in the plane
+    // between both axes. The bands are no larger than 19, and the curvature-continuous one is fitted.
+    let allowed = 19.0 * pm_numerics::FIT_ACCURACY;
+    let curves = [
+        pm_geometry::BallCurve::Arc,
+        pm_geometry::BallCurve::Curvature { shape: 0.5, g3: false },
+    ];
+    for (radius, added) in [
+        (1.0, [1.336_309_713, 0.796_466_957]),
+        (0.5, [0.336_043_453, 0.201_668_461]),
+    ] {
+        for (curve, added) in curves.iter().zip(added) {
+            let mut world = World::new();
+            let (body, edge) = crossed_cylinders(&mut world);
+            let counts = |world: &World| {
+                let body = world.body(body);
+                [body.faces().count(), body.edges().count(), body.vertices().count()]
+            };
+            let volume = |world: &World| world.body(body).mass_properties(1e-9).expect("converges").volume;
+            let (before, volume_before) = (counts(&world), volume(&world));
+            let sets = [(vec![edge], ball_section(radius, curve.clone()))];
+            blend_sections(&mut world, body, &sets, BlendOptions::default())
+                .unwrap_or_else(|error| panic!("{curve:?} of {radius}: {error:?}"));
+            let got = volume(&world) - volume_before;
+            assert!(
+                (got - added).abs() < allowed,
+                "{curve:?} of {radius} adds {got}, not {added}"
+            );
+            // The edge goes, a face between two contact curves comes.
+            let [faces, edges, vertices] = before;
+            assert_eq!(
+                counts(&world),
+                [faces + 1, edges + 1, vertices],
+                "{curve:?} of {radius}"
+            );
+            assert_valid_with_volume(&mut world, body, volume_before + added);
+        }
+    }
+}
+
+/// A block of 10 × 8 under the plane y = 0, 5 deep in front of the plane z = 0, and behind it 5 more whose top falls away
+/// from that plane by 4 (x / 10)^`power` over its depth: ruled at every x, from the x axis to a line, a parabola
+/// or a cubic. The edge on the x axis opens from nothing at the origin, by the angle with the tangent
+/// 0.8 (x / 10)^`power`. The objects are named.
+fn block_with_a_fading_edge(world: &mut World, power: usize) -> (BodyId, EdgeId) {
+    use crate::loft::tests::{polygon, sheet};
+    let (length, height, depth, drop) = (10.0, 8.0, 5.0, 4.0);
+    let front = [(0.0, -height), (length, -height), (length, 0.0), (0.0, 0.0)];
+    let body = {
+        let base = [-depth, 0.0].map(|z| sheet(world, &[polygon(&front, z)], z, false));
+        let body = lofted_through(world, &base);
+        for sheet in base {
+            world.remove_body(sheet);
+        }
+        body
+    };
+    let mut back = polygon(&[front[0], front[1], (length, -drop), front[3]], depth);
+    // From the far end back to the origin the Bézier values of x^power, none but the first below the axis.
+    let points = (0..=power)
+        .map(|i| {
+            let share = 1.0 - i as f64 / power as f64;
+            Vec3::new(length * share, if i == 0 { -drop } else { 0.0 }, depth)
         })
-    };
-    let round = |curve| {
-        let mut world = World::new();
-        let (body, edge) = crossed_cylinders(&mut world);
-        let sets = [(vec![edge], ball(curve))];
-        (
-            edge,
-            blend_sections(&mut world, body, &sets, BlendOptions::default()).map(drop),
-        )
-    };
-    let (_, arc) = round(pm_geometry::BallCurve::Arc);
-    assert!(arc.is_ok(), "{arc:?}");
+        .collect();
+    let top = pm_geometry::NurbsCurve::new(
+        Arc::new(pm_geometry::KnotVector::clamped_uniform(power, 1).expect("a clamped basis")),
+        points,
+        Vec::new(),
+    );
+    if power > 1 {
+        back.segments[2].curve = Curve::Nurbs(Arc::new(top.expect("a curve")));
+        (back.segments[2].t0, back.segments[2].t1) = (0.0, 1.0);
+    }
+    let sections = [
+        sheet(world, &[polygon(&front, 0.0)], 0.0, false),
+        sheet(world, &[back], depth, false),
+    ];
+    let behind = lofted_through(world, &sections);
+    for sheet in sections {
+        world.remove_body(sheet);
+    }
+    world.boolean(body, &[behind], BoolOp::Unite).expect("one block");
+    name_all(world);
+    let edge = edge_between(world, body, Vec3::ZERO, Vec3::new(length, 0.0, 0.0));
+    let gone = drop * depth * length / (2.0 * (power as f64 + 1.0));
+    assert_valid_with_volume(world, body, length * height * 2.0 * depth - gone);
+    (body, edge)
+}
+
+#[test]
+fn a_curvature_continuous_band_closes_where_its_walls_open_linearly_or_with_the_square_of_the_way() {
+    // The volumes are an integral of their own: the ball below both walls by Newton, its section in the plane across
+    // the path of its centre, and the height between the walls and the band over the xz plane up to the end at x = 10.
+    // The bands are no larger than 16, and the curvature-continuous one is fitted.
+    let allowed = 16.0 * pm_numerics::FIT_ACCURACY;
+    let curves = [
+        pm_geometry::BallCurve::Arc,
+        pm_geometry::BallCurve::Curvature { shape: 0.5, g3: false },
+    ];
+    for (power, taken) in [(1, [0.156_062, 0.087_850]), (2, [0.091_691, 0.051_623])] {
+        for (curve, taken) in curves.iter().zip(taken) {
+            let mut world = World::new();
+            let (body, edge) = block_with_a_fading_edge(&mut world, power);
+            let volume = |world: &World| world.body(body).mass_properties(1e-9).expect("converges").volume;
+            let before = volume(&world);
+            let sets = [(vec![edge], ball_section(2.0, curve.clone()))];
+            blend_sections(&mut world, body, &sets, BlendOptions::default())
+                .unwrap_or_else(|error| panic!("{curve:?}, power {power}: {error:?}"));
+            let got = before - volume(&world);
+            assert!(
+                (got - taken).abs() < allowed,
+                "{curve:?}, power {power}: takes {got}, not {taken}"
+            );
+            assert_valid_with_volume(&mut world, body, before - taken);
+        }
+    }
+}
+
+#[test]
+fn a_curvature_continuous_band_does_not_close_where_its_walls_open_with_the_third_power_of_the_way() {
+    let mut world = World::new();
+    let (body, edge) = block_with_a_fading_edge(&mut world, 3);
+    let curve = pm_geometry::BallCurve::Curvature { shape: 0.5, g3: false };
+    let sets = [(vec![edge], ball_section(2.0, curve))];
+    let refused = blend_sections(&mut world, body, &sets, BlendOptions::default()).map(drop);
+    assert_eq!(refused, Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge))));
+}
+
+#[test]
+fn a_conic_does_not_run_out_in_the_point_where_its_walls_touch() {
+    let mut world = World::new();
+    let (body, edge) = crossed_cylinders(&mut world);
     let conic = pm_geometry::BallCurve::Conic {
         rho: Law::Constant(0.5),
     };
-    let curvature = pm_geometry::BallCurve::Curvature { shape: 0.5, g3: false };
-    for curve in [conic, curvature] {
-        let (edge, refused) = round(curve);
-        assert_eq!(refused, Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge))));
-    }
+    let sets = [(vec![edge], ball_section(1.0, conic))];
+    let refused = blend_sections(&mut world, body, &sets, BlendOptions::default()).map(drop);
+    assert_eq!(refused, Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge))));
 }
 
 /// How the edge between two crossed cylinders that [`cylinders_cut_beside_their_touch`] leaves lies on their walls.
@@ -6817,6 +6937,22 @@ pub(crate) fn pentagon_loft(world: &mut World, top: f64) -> (BodyId, EdgeId) {
     (body, edge)
 }
 
+/// The solid lofted through the sheets `sections`, which stay. Its objects are not named.
+fn lofted_through(world: &mut World, sections: &[BodyId]) -> BodyId {
+    world
+        .loft(
+            sections,
+            crate::LoftEnds::NONE,
+            None,
+            &[],
+            &[],
+            crate::GuideInfluence::ToNextSharp,
+            Name::numbered(None, Token::Body, 2),
+            crate::loft::operation_tests::namer(),
+        )
+        .expect("a loft of two sheets")
+}
+
 /// The loft of [`pentagon_loft`] from the pentagon with the fifth corner at x = `below` at the height `z` to the one
 /// with the corner at x = `above` 10 higher. Lofts whose corners move along one line lie on the same ruled surfaces,
 /// so that two of them one on the other join smoothly. Its objects are not named.
@@ -6833,18 +6969,7 @@ pub(crate) fn pentagons_lofted_with_corners(world: &mut World, below: (f64, f64)
         sheet(world, &[polygon(&pentagon(below), z)], z, false),
         sheet(world, &[polygon(&pentagon(above), z + 10.0)], z + 10.0, false),
     ];
-    let body = world
-        .loft(
-            &sections,
-            crate::LoftEnds::NONE,
-            None,
-            &[],
-            &[],
-            crate::GuideInfluence::ToNextSharp,
-            Name::numbered(None, Token::Body, 2),
-            crate::loft::operation_tests::namer(),
-        )
-        .expect("a loft of two pentagons");
+    let body = lofted_through(world, &sections);
     for s in sections {
         world.remove_body(s);
     }

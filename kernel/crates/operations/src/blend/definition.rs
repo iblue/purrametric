@@ -736,7 +736,9 @@ impl<'a> Ball<'a> {
 
     /// Whether both contact points of the cross section `section` come together where the faces become tangent, also
     /// where these lack a small angle there: the arc of a ball of a given radius. Any other cross section takes its
-    /// shape from the directions or the curvatures of both faces and has no limit there.
+    /// shape from the directions or the curvatures of both faces. A curvature-continuous one closes at such an end as
+    /// well ([`BlendSection::closes_in_a_point`]), but with both contacts on the faces as they are, so that it closes
+    /// only where they become tangent themselves.
     ///
     /// # Cost
     /// O(1).
@@ -1566,12 +1568,13 @@ pub(super) fn chains_as_told(
 /// runs out, at the first place inside the range where the blend would run out, or else at the middle of the range. It
 /// keeps the distance of its contact points and would lie on the supports there.
 ///
-/// A section that shrinks but is not the arc of its ball ([`BlendSection::is_ball_arc`]) runs out where one contact
-/// curve meets the edge. In a point where the supports are tangent ([`RunOut::Tangent`]) its band would close in a pole,
-/// which is built for the arc alone.
+/// A section that shrinks runs out where one contact curve meets the edge. In a point where the supports are tangent
+/// ([`RunOut::Tangent`]) it does so where its band closes in that point ([`BlendSection::closes_in_a_point`]). A
+/// curvature-continuous band closes only where the supports open linearly or with the square of the way; one along
+/// supports that open more slowly passes here and is refused with the same code when it is built.
 ///
 /// # Errors
-/// Those of [`check`]; [`BlendUnsupported::RunOut`] for an end in a pole of a section that is no arc;
+/// Those of [`check`]; [`BlendUnsupported::RunOut`] for a tangent end of a section whose band closes in no point;
 /// [`BlendError::CourseWithoutLength`] where the ball did not find its radius at a place ([`Ball::at`]).
 fn check_for(
     section: &BlendSection,
@@ -1589,7 +1592,7 @@ fn check_for(
     if section.shrinks_where_tangent() {
         return match result {
             Ok(Checked::Opens(Opening { run_outs, .. }))
-                if !section.is_ball_arc() && run_outs.contains(&Some(RunOut::Tangent)) =>
+                if !section.closes_in_a_point() && run_outs.contains(&Some(RunOut::Tangent)) =>
             {
                 Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge)))
             }

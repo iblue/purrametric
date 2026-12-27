@@ -52,6 +52,7 @@ use pm_numerics::{
 
 mod blended;
 mod chunks;
+mod closing;
 mod contact;
 mod curvature;
 mod curvature_fit;
@@ -187,9 +188,35 @@ impl<'s> Build<'s> {
     }
 }
 
+/// The build with the limit of the cross section ([`Build::run_out_section`]) at every end where its supports become
+/// tangent; `build` itself where they do so at none.
+///
+/// # Preconditions
+/// No limit is set yet.
+///
+/// # Errors
+/// [`BlendSurfaceError::NoSection`] at the start where it has no cross section, and at an end where the limit there is
+/// not found.
+///
+/// # Cost
+/// The first cross section and that of each limit.
+fn with_run_outs(mut build: BlendBuild) -> Result<BlendBuild, BlendSurfaceError> {
+    let ends = [build.definition().t0(), build.definition().t1()];
+    if let BlendStart::RunOuts(r) = *build.definition().start() {
+        let first = Build::of(&build).first().map_err(unsolved(r.start.at()))?;
+        for (k, end) in ends.into_iter().enumerate() {
+            let limit = Build::of(&build).run_out_section(k, first).map_err(unsolved(end))?;
+            if let Some(limit) = limit {
+                build.set_run_out(k, limit);
+            }
+        }
+    }
+    Ok(build)
+}
+
 /// The surface of the build `build` from its first cross section on: where it runs out at an end where its supports
-/// become tangent the limit of the cross section there ([`Build::run_out_section`]), then the core of the fit over
-/// [t0, t1] ([`Build::core`]), whatever guides its cross sections ([`pm_geometry::BlendGuide`]).
+/// become tangent the limit of the cross section there ([`with_run_outs`]), then the core of the fit over [t0, t1]
+/// ([`Build::core`]), whatever guides its cross sections ([`pm_geometry::BlendGuide`]).
 ///
 /// # Errors
 /// [`BlendSurfaceError::NoSection`] at the start where it has no cross section, at an end where the limit there is
@@ -197,20 +224,8 @@ impl<'s> Build<'s> {
 ///
 /// # Cost
 /// That of the limits and of the fit of the core.
-fn built(
-    mut build: BlendBuild,
-    continuation: Option<Arc<dyn Continuation>>,
-) -> Result<BlendSurface, BlendSurfaceError> {
-    let (t0, t1) = (build.definition().t0(), build.definition().t1());
-    if let BlendStart::RunOuts(r) = *build.definition().start() {
-        let first = Build::of(&build).first().map_err(unsolved(r.start.at()))?;
-        for (k, end) in [t0, t1].into_iter().enumerate() {
-            let limit = Build::of(&build).run_out_section(k, first).map_err(unsolved(end))?;
-            if let Some(limit) = limit {
-                build.set_run_out(k, limit);
-            }
-        }
-    }
+fn built(build: BlendBuild, continuation: Option<Arc<dyn Continuation>>) -> Result<BlendSurface, BlendSurfaceError> {
+    let build = with_run_outs(build)?;
     let data = Build::of(&build);
     match data.core() {
         Ok(core) => Ok(build.finished(core)),
