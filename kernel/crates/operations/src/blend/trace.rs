@@ -8912,7 +8912,10 @@ enum OverflowPlace {
 
 impl OverflowPlace {
     /// The place of an overflow in the middle of a chain unless `at_chain_end`: a crossing of the contact curve, or a
-    /// support it never stood on (`beyond`).
+    /// support it never stood on (`beyond`). The end of the chain comes first: the face behind an edge there closes the
+    /// blend, and beside a support lower than the ball everywhere that edge can run from the one end of the chain to
+    /// the other. The face then cuts the blend off all along, and the shape goes on smoothly from the largest size at
+    /// which the ball still stands on the support.
     fn of(at_chain_end: bool, beyond: bool) -> OverflowPlace {
         match (at_chain_end, beyond) {
             (true, _) => OverflowPlace::ChainEnd,
@@ -9007,7 +9010,8 @@ fn rolls_onto_opposite_round(
 
 /// Whether the edge `crossed` has the opposite convexity to a blend of the convexity `convex`, by its convexity at its
 /// middle: a convex blend at a concave edge (the foot of a wall), a concave blend at a convex one (the rim of a block).
-/// Behind such an edge the face grows up to a notch; behind one of the same convexity it shrinks.
+/// Behind such an edge the face grows up to a notch; behind one of the same convexity it shrinks. An edge of the rim of
+/// a sheet has no convexity, so not the opposite one either.
 ///
 /// # Cost
 /// The convexity of the edge at its middle.
@@ -9016,8 +9020,12 @@ fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>) -> bool {
 }
 
 /// The convexity of the band that exposes a wall beyond this Edge. A smooth
-/// joint exposes no sector. The Edge has both incident Lanes.
+/// joint exposes no sector, and neither does an Edge of the rim of a sheet, which has one Lane: no Face stands
+/// beyond it.
 pub(super) fn growing_band(crossed: EdgeRef<'_>) -> Option<bool> {
+    if crossed.data().lane_count() < 2 {
+        return None;
+    }
     match crossed.convexity((crossed.t0() + crossed.t1()) / 2.0) {
         Convexity::Convex(_) => Some(false),
         Convexity::Concave(_) => Some(true),
@@ -9733,7 +9741,8 @@ impl Changes {
     }
 
     /// Keep a terminal crossing on a continuous wall as the end of the contact. A seam in the
-    /// wall can put the cap point on a different Edge from the one incident to the guide end.
+    /// wall, or a Vertex that divides the foot of a single Face of it (a pole of a Sphere on
+    /// that foot), can put the cap point on a different Edge from the one incident to the guide end.
     /// Both contact points must be on the actual rim. An excursion that returns to the support
     /// and an Edge explicitly selected for rolling keep their changes.
     ///
@@ -9752,7 +9761,7 @@ impl Changes {
         cap: &CapEnd,
         requested: &[EdgeId],
     ) -> bool {
-        if cap.joints.is_empty() || piece.rolls_on.iter().any(Option::is_some) || !cap.is_one_smooth_wall(world) {
+        if piece.rolls_on.iter().any(Option::is_some) || !cap.is_one_smooth_wall(world) {
             return false;
         }
         let exit = [Transition::Entering, Transition::Leaving][k];

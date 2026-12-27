@@ -724,19 +724,24 @@ impl Table {
                 }
                 for o in &x.overlaps {
                     let whole = ea.is_ring() && eb.is_ring() && same_parameter(o.t1 - o.t0, ea.t1() - ea.t0());
+                    let (t0, t1) = if same || whole {
+                        (o.t0, o.t1)
+                    } else {
+                        up_to_the_partner(ea, eb, o)
+                    };
                     let ends = (!whole).then(|| {
                         let at = |t: f64, s: f64| {
                             let p = ea.curve().eval(t);
                             sided(pa, pb, on_edge(ea, t, p), on_edge(eb, s, p))
                         };
-                        let start = self.event(world, ea.curve().eval(o.t0), tol, at(o.t0, o.s0));
-                        let end = self.event(world, ea.curve().eval(o.t1), tol, at(o.t1, o.s1));
+                        let start = self.event(world, ea.curve().eval(t0), tol, at(t0, o.s0));
+                        let end = self.event(world, ea.curve().eval(t1), tol, at(t1, o.s1));
                         (start, end)
                     });
                     self.sections.push(Section {
                         edge: a,
-                        t0: o.t0,
-                        t1: o.t1,
+                        t0,
+                        t1,
                         partner: SectionPartner::OnEdge {
                             edge: b,
                             same_direction: o.same_direction,
@@ -2270,6 +2275,32 @@ fn sided(
     }
 }
 
+/// The range of the overlap `overlap` of `edge` with `partner` on `edge`, up to the places of the vertices at which
+/// `partner` ends. An overlap runs on beyond the end of the partner for as long as `edge` stays within the sum of their
+/// tolerances of it, over a stretch along which the partner and the faces at it have nothing: their surfaces may end
+/// with it. So at an end where the partner ends, the section ends at the point of `edge` nearest to its vertex, the
+/// place the question of that vertex and `edge` gives ([`FaceAlgorithmsVertexRef::on_edge`]). The end of the overlap
+/// stays where `edge` ends there as well, and both do where the vertices leave nothing between them.
+///
+/// # Cost
+/// A projection onto `edge` per end at which the partner ends.
+fn up_to_the_partner(edge: EdgeRef<'_>, partner: EdgeRef<'_>, overlap: &CurveOverlap) -> (f64, f64) {
+    let period = edge.curve().period();
+    let place = |s: f64| {
+        [(partner.start(), partner.t0()), (partner.end(), partner.t1())]
+            .into_iter()
+            .filter(|&(_, end)| same_parameter(s, end))
+            .find_map(|(vertex, _)| vertex?.on_edge(edge))
+            .and_then(|t| representative_in(t, overlap.t0, overlap.t1, period))
+    };
+    let t0 = place(overlap.s0).unwrap_or(overlap.t0);
+    let t1 = place(overlap.s1).unwrap_or(overlap.t1);
+    match compare_parameters(t0, t1) {
+        Comparison::Less => (t0, t1),
+        Comparison::Within | Comparison::Greater => (overlap.t0, overlap.t1),
+    }
+}
+
 /// The carrier of a point `p` of another object at t of an edge: its vertex if the point lies within the tolerance of
 /// one of its vertices or t is an end of the edge, otherwise the interior of the edge. An overlap of two edges runs on
 /// beyond the end of one of them for as long as the other stays within the sum of their tolerances of it, so its end
@@ -2869,6 +2900,49 @@ mod tests {
                 .iter()
                 .all(|p| !p.faces.contains(&top) || !p.faces.contains(&side))
         );
+    }
+
+    #[test]
+    fn a_section_on_an_edge_that_ends_first_ends_at_its_vertex() {
+        // Two blocks with an edge on one line within the resolution, the one of the second ending inside the other at
+        // both ends: where the stretch over which they lie on each other runs on beyond them by up to the sum of
+        // the tolerances, the section ends at the places of the vertices.
+        let mut world = World::new();
+        let coarse = 10.0 * LINEAR_RESOLUTION;
+        let large = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 1.0));
+        let small = block(&mut world, 2, Vec3::new(2.0, 0.0, 1.0), Vec3::new(8.0, 5.0, 3.0));
+        let [long, short] = [
+            edge_through(&world, large, Vec3::new(5.0, 0.0, 1.0)),
+            edge_through(&world, small, Vec3::new(5.0, 0.0, 1.0)),
+        ];
+        world.edge_mut(short).set_tol(coarse);
+        let (long, short) = (world.edge(long), world.edge(short));
+        let x = long.intersect_edge(short).expect("two lines");
+        let [found] = x.overlaps[..] else {
+            panic!("one stretch, not {:?}", x.overlaps)
+        };
+        let places = short.vertices().map(|v| long.project(v.point()).0);
+        let (first, last) = places.fold((f64::MAX, f64::MIN), |(lo, hi), t| (lo.min(t), hi.max(t)));
+        // As two curves that leave each other slowly are found.
+        let overlap = CurveOverlap {
+            t0: first - coarse / 2.0,
+            t1: last + coarse / 2.0,
+            ..found
+        };
+        assert_eq!(up_to_the_partner(long, short, &overlap), (first, last));
+        // From the short edge the other goes on at both ends: nothing changes.
+        let x = short.intersect_edge(long).expect("two lines");
+        assert_eq!(
+            up_to_the_partner(short, long, &x.overlaps[0]),
+            (x.overlaps[0].t0, x.overlaps[0].t1)
+        );
+        // Where only one end is that of the partner, only that one moves.
+        let cut = CurveOverlap {
+            t0: first + 1.0,
+            s0: (overlap.s0 + overlap.s1) / 2.0,
+            ..overlap
+        };
+        assert_eq!(up_to_the_partner(long, short, &cut), (first + 1.0, last));
     }
 
     #[test]

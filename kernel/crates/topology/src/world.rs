@@ -86,6 +86,16 @@ pub(crate) fn local_tol(tol: Option<f64>, name: Option<&Name>, bound: f64) -> Op
     finer.then_some(tol)
 }
 
+/// Whether `tol` is coarser than the tolerance that applies to an object that stores `stored`: the linear resolution
+/// where that is empty.
+pub(crate) fn raises(tol: f64, stored: Option<f64>) -> bool {
+    compare_exact(
+        tol,
+        stored.unwrap_or(LINEAR_RESOLUTION),
+        "stored tolerances, the larger of which the object takes; a tie changes nothing",
+    ) == Ordering::Greater
+}
+
 impl World {
     /// An empty world without objects; founds a new family of IDs.
     pub fn new() -> World {

@@ -542,7 +542,8 @@ pub enum BlendError {
     AngleMisses(EdgeId, f64),
     /// Two chains continue each other tangentially at the vertex with different cross sections.
     ChainConflict(VertexId),
-    /// The second round: the edge is gone completely in the first, its blend asks for an edge that no longer exists.
+    /// The second round: the edge is gone completely in the first with all others of its chain, its blend asks for an
+    /// edge that no longer exists.
     Consumed(EdgeId),
     /// The requested cross sections could not be built along the Edge. The stop
     /// distinguishes a geometric size limit from an unresolved calculation.
@@ -2070,8 +2071,10 @@ pub(super) fn beyond_on_a_support(world: &World, supports: &[FaceId], lane: Lane
 /// beyond a piece of a constant one takes that ([`definition::chains_with`]).
 ///
 /// # Errors
-/// [`BlendError::Consumed`] for an edge given in a chain without `skip_unblendable` none of whose pieces survived the
-/// first round; an edge that was propagated or may be passed over goes without a word;
+/// [`BlendError::Consumed`] for the first edge given without `skip_unblendable` in a chain of which no piece of any
+/// edge survived the first round. An edge gone from a chain that goes on beside it goes without a word, as a part of a
+/// longer one would: where vertices divide a run into edges is no part of its shape. So does a chain of edges that may
+/// be passed over;
 /// [`BlendError::CourseWithoutLength`] where the part of a course over a piece has no arc length. The errors of the
 /// phases.
 #[allow(
@@ -2100,18 +2103,20 @@ fn second_round(
         let mut named = Vec::new();
         let mut others = Vec::new();
         let courses = chain.recorded.values().any(|s| !Arc::ptr_eq(s, &chain.section));
-        for &e in &chain.edges {
-            let alive = lineage.pieces(world, e);
-            let given = explicit.binary_search(&e).is_ok();
-            if alive.is_empty() && given {
-                return Err(BlendError::Consumed(e));
-            }
+        let left: Vec<(EdgeId, Vec<EdgeId>)> = chain.edges.iter().map(|&e| (e, lineage.pieces(world, e))).collect();
+        let is_given = |e: EdgeId| explicit.binary_search(&e).is_ok();
+        if left.iter().all(|(_, alive)| alive.is_empty())
+            && let Some(&e) = chain.edges.iter().find(|&&e| is_given(e))
+        {
+            return Err(BlendError::Consumed(e));
+        }
+        for (e, alive) in left {
             if courses {
                 for &piece in &alive {
                     known.insert(piece, chain.section_of_piece(world, e, piece)?);
                 }
             }
-            if given { &mut named } else { &mut others }.extend(alive);
+            if is_given(e) { &mut named } else { &mut others }.extend(alive);
         }
         for (edges, skip_unblendable) in [(named, false), (others, true)] {
             pieces.push(BlendChainSpec {

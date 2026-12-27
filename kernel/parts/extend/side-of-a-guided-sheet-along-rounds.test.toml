@@ -1,0 +1,23 @@
+description = "The sheet lofted between two edges along rails that follow the edges of rounds, the 34.47 long upper edge of its second face moved by 1: the guides go on over their own data there, and the face grows."
+
+# Checked by hand: without the extension the sheet has 13 edges, 10 vertices and the area 2191.530. The strip beyond the
+# edge is 34.467 long and 1 wide and gives 34.457, a little less because the face narrows. Above each of the two edges to
+# its neighbours the face has an edge of its own: 13 + 2 edges, 10 + 2 vertices.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 53
+vertices = 33
+genus = 0
+area = 53789.89751887837
+
+[[bodies]]
+name = "Loft 4 · Body()"
+shells = 1
+faces = 4
+edges = 15
+vertices = 12
+genus = 0
+area = 2225.98713737546

@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SymmetricEigen2, UMBILIC_RESOLUTION, Vec2,
-    Vec3, classify, compare_exact, compare_with_tolerance, smallest_exact, sqrt,
+    Vec3, binomial, classify, compare_exact, compare_with_tolerance, smallest_exact, sqrt,
 };
 
 use crate::domain::ParameterAxis;
@@ -52,6 +52,20 @@ const SLOT_ORDERS: [(usize, usize); DERIVATIVE_SLOTS] = {
     }
     orders
 };
+
+/// The derivative of the order N − 1 of a surface along the straight line t ↦ (u, v) + t·d from its partial derivatives
+/// of that order, place j holding ∂uʲ ∂vᴺ⁻¹⁻ʲ S: Σⱼ C(N − 1, j)·d.xʲ·d.yᴺ⁻¹⁻ʲ·partials[j], the rule of Leibniz on a
+/// linear argument.
+///
+/// # Cost
+/// O(N²) products, no allocation.
+pub(crate) fn along_line<const N: usize>(partials: &[Vec3; N], d: Vec2) -> Vec3 {
+    let order = N - 1;
+    let power = |x: f64, n: usize| (0..n).fold(1.0, |p, _| p * x);
+    (0..N).fold(Vec3::ZERO, |sum, j| {
+        sum + partials[j] * (binomial(order, j) * power(d.x, j) * power(d.y, order - j))
+    })
+}
 
 /// Asserts that an order of derivatives is supported.
 fn assert_order(order: usize) {
@@ -729,6 +743,43 @@ impl SurfaceDerivatives {
             );
         }
         d
+    }
+
+    /// The fourth derivative of the curve on the surface whose curve in the parameter plane has the derivatives `c` up
+    /// to the third order and `next` of the fourth at the place of these derivatives, by the chain rule one order above
+    /// [`Self::along_curve`]: C⁗ = D⁴S[c′⁴] + 6 D³S[c′, c′, c″] + 3 D²S[c″, c″] + 4 D²S[c′, c‴] + DS[c⁗], each form
+    /// DᵐS[w₁, …, wₘ] the sum over the choices of the coordinate u or v of each wⱼ, gathered by partial derivative.
+    ///
+    /// # Parameters
+    /// - `fourth`: the partial derivatives of the fourth order there, place i holding ∂uⁱ ∂v⁴⁻ⁱ S
+    ///   ([`crate::SurfaceEval::fourth_derivatives`]).
+    /// - `c`: the derivatives of the curve in the parameter plane up to the third order; its value is not read.
+    /// - `next`: its fourth derivative.
+    ///
+    /// # Preconditions
+    /// These derivatives and `c` reach the order [`MAX_DERIVATIVE_ORDER`].
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub(crate) fn fourth_along_curve(
+        &self,
+        fourth: &[Vec3; FOURTH_DERIVATIVES],
+        c: &PCurveDerivatives,
+        next: Vec2,
+    ) -> Vec3 {
+        let (d1, d2, d3) = (c.at(1), c.at(2), c.at(3));
+        let (u1, v1, u2, v2, u3, v3) = (d1.x, d1.y, d2.x, d2.y, d3.x, d3.y);
+        along_line(fourth, d1)
+            + (self.at(3, 0) * (u1 * u1 * u2)
+                + self.at(2, 1) * (u1 * (2.0 * v1 * u2 + u1 * v2))
+                + self.at(1, 2) * (v1 * (v1 * u2 + 2.0 * u1 * v2))
+                + self.at(0, 3) * (v1 * v1 * v2))
+                * 6.0
+            + self.at(2, 0) * (3.0 * u2 * u2 + 4.0 * u1 * u3)
+            + self.at(1, 1) * (6.0 * u2 * v2 + 4.0 * (u1 * v3 + u3 * v1))
+            + self.at(0, 2) * (3.0 * v2 * v2 + 4.0 * v1 * v3)
+            + self.at(1, 0) * next.x
+            + self.at(0, 1) * next.y
     }
 
     /// The part along `normal` of the derivative of order `lower.len() + 1` of the curve on the surface through the

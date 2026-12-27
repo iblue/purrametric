@@ -1,0 +1,24 @@
+description = "The sheet lofted along rails that follow the edges of rounds, the 0.23 long lower edge of its last face moved by 1: a guide of that face follows one piece of its rail alone, whose data reach over a part of the loft only, and the search for the edge beside it on the surface stays within them."
+
+# Checked by hand: without the extension the sheet has 13 edges, 10 vertices and the area 2191.530. The strip beyond the
+# edge is 0.2297 long and 1 wide and gives 0.2244: the face narrows by 0.0106 per millimetre, by which a strip 5 wide
+# has 5 · 0.2297 − 25 / 2 · 0.0106 = 1.016, and the kernel gives 1.018. Below the edge to its one neighbour the face has
+# an edge of its own, its outer side runs on: 13 + 1 edges, 10 + 1 vertices.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 53
+vertices = 33
+genus = 0
+area = 53789.89751887837
+
+[[bodies]]
+name = "Loft 4 · Body()"
+shells = 1
+faces = 4
+edges = 14
+vertices = 11
+genus = 0
+area = 2191.7540819028723

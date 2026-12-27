@@ -1,0 +1,15 @@
+description = "A ball of the radius 42 stands on the end Face of a column of the radius 56 and overhangs its rim. Its centre lies in that Face, so its poles lie on its foot, and Vertices divide the foot there. The round of the rim with r = 3 comes to the ball behind them. It ends on the ball as on a foot without Vertices. It failed with Unclosed: the contact was taken to leave the end Face over the second Edge of the foot, and the ball of the round rolled along that Edge."
+
+# By hand the round takes the spandrel between the rim and its quarter circle, along the part of the rim outside the
+# ball: 488.043407 of 577999.552225.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 8
+vertices = 4
+genus = 0
+volume = 577511.5088294784
+area = 41352.278103601246
+centroid = [-8.817940721080612, -0.0000000015162450893186743, 29.953254718724487]

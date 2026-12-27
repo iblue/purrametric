@@ -15,7 +15,7 @@ use crate::analytic_box::{box3, conic_box, plus3, sweep3, union3};
 use crate::approximation::HigherDerivativeBounds;
 use crate::circle::Circle;
 use crate::curve::Curve;
-use crate::derivatives::SurfaceDerivatives;
+use crate::derivatives::{FOURTH_DERIVATIVES, NEXT_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, DomainLimit, ParameterAxis};
 use crate::eval::{AnalyticSurface, DerivativeEnclosures, SurfaceEval};
 use crate::frame::Frame;
@@ -116,6 +116,25 @@ impl Torus {
     fn tube_angle(&self, rho: f64, h: f64) -> f64 {
         atan2(h, rho - self.major)
     }
+
+    /// With ρ_j the j-th derivative of R + r·cos v: ∂u^i ∂v^j S = ρ_j·r^(i)(u) for i ≥ 1, and ρ_j·r(u) +
+    /// r·sin^(j)(v)·z for i = 0: in closed form for every order.
+    ///
+    /// # Preconditions
+    /// i + j ≥ 1.
+    fn partial(&self, u: f64, v: f64, i: usize, j: usize) -> Vec3 {
+        let (cv, sv) = cos_sin_derivative(v, j);
+        let rho = if j == 0 {
+            self.major + self.minor * cv
+        } else {
+            self.minor * cv
+        };
+        if i == 0 {
+            self.frame.radial(u) * rho + self.frame.z() * (self.minor * sv)
+        } else {
+            self.frame.radial_derivative(u, i) * rho
+        }
+    }
 }
 
 impl SurfaceEval for Torus {
@@ -124,29 +143,28 @@ impl SurfaceEval for Torus {
         self.frame.origin() + self.frame.radial(u) * (self.major + self.minor * c) + self.frame.z() * (self.minor * s)
     }
 
-    /// With ρ_j the j-th derivative of R + r·cos v: ∂u^i ∂v^j S = ρ_j·r^(i)(u) for i ≥ 1, and ρ_j·r(u) +
-    /// r·sin^(j)(v)·z for i = 0.
+    /// [`Torus::partial`] of every order.
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
         let mut d = SurfaceDerivatives::new(order);
         d.set(0, 0, self.eval(u, v));
         for k in 1..=order {
             for i in 0..=k {
-                let j = k - i;
-                let (cv, sv) = cos_sin_derivative(v, j);
-                let rho = if j == 0 {
-                    self.major + self.minor * cv
-                } else {
-                    self.minor * cv
-                };
-                let value = if i == 0 {
-                    self.frame.radial(u) * rho + self.frame.z() * (self.minor * sv)
-                } else {
-                    self.frame.radial_derivative(u, i) * rho
-                };
-                d.set(i, j, value);
+                d.set(i, k - i, self.partial(u, v, i, k - i));
             }
         }
         d
+    }
+
+    /// In closed form to every order, as the derivatives.
+    fn has_fourth_derivatives(&self) -> bool {
+        true
+    }
+
+    /// [`Torus::partial`] of the fourth order.
+    fn fourth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
+        Some(std::array::from_fn(|i| {
+            self.partial(u, v, i, NEXT_DERIVATIVE_ORDER - i)
+        }))
     }
 
     fn normal(&self, u: f64, v: f64) -> Vec3 {
@@ -613,8 +631,10 @@ mod tests {
     #[test]
     fn derivatives_match_differences() {
         for t in tori() {
-            check_surface_derivatives(&t, 0.8, -0.4);
-            check_surface_derivatives(&t, 5.0, 0.9);
+            for (u, v) in [(0.8, -0.4), (5.0, 0.9)] {
+                check_surface_derivatives(&t, u, v);
+                check_fourth_derivatives(&t, u, v);
+            }
         }
     }
 

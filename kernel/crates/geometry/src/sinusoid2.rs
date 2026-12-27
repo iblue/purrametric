@@ -79,6 +79,17 @@ impl Sinusoid2 {
             self.sin * c - self.cos * s,
         )
     }
+
+    /// The derivative of the order `k` at t, in closed form for every order: u′ = w and u⁽ᵏ⁾ = 0 above;
+    /// v⁽ᵏ⁾ = a·cos⁽ᵏ⁾ t + b·sin⁽ᵏ⁾ t.
+    ///
+    /// # Preconditions
+    /// `k` ≥ 1.
+    pub(crate) fn derivative_of_order(&self, t: f64, k: usize) -> Vec2 {
+        let (c, s) = cos_sin_derivative(t, k);
+        let u = if k == 1 { self.rate } else { 0.0 };
+        Vec2::new(u, self.cos * c + self.sin * s)
+    }
 }
 
 impl PCurveEval for Sinusoid2 {
@@ -87,14 +98,12 @@ impl PCurveEval for Sinusoid2 {
         self.origin + Vec2::new(self.rate * t, self.cos * c + self.sin * s)
     }
 
-    /// u′ = w and u⁽ᵏ⁾ = 0 above; v⁽ᵏ⁾ = a·cos⁽ᵏ⁾ t + b·sin⁽ᵏ⁾ t.
+    /// [`Sinusoid2::derivative_of_order`] of every order.
     fn derivatives(&self, t: f64, order: usize) -> PCurveDerivatives {
         let mut d = PCurveDerivatives::new(order);
         d.set(0, self.eval(t));
         for k in 1..=order {
-            let (c, s) = cos_sin_derivative(t, k);
-            let u = if k == 1 { self.rate } else { 0.0 };
-            d.set(k, Vec2::new(u, self.cos * c + self.sin * s));
+            d.set(k, self.derivative_of_order(t, k));
         }
         d
     }

@@ -840,8 +840,10 @@ fn transition_width(
 
 #[cfg(test)]
 mod tests {
-    use pm_geometry::{Circle, Curve, Frame};
-    use pm_numerics::{FIT_ACCURACY, Vec3, part_bound};
+    use pm_geometry::{
+        Circle, Curve, Ellipse2, Frame, LoftBlend, LoftSection, LoftSurface, PCurve, SectionMap, SurfaceCurve,
+    };
+    use pm_numerics::{FIT_ACCURACY, Range, Vec3, part_bound};
 
     use pm_geometry::test_support::blend_fixtures::{box_edge_as_data, chamfer, circular, rim_parts, seeds};
     use pm_geometry::test_support::{check_fourth_derivatives, check_surface_derivatives};
@@ -1055,6 +1057,47 @@ mod tests {
             for (u, v) in [(-0.7, -0.5), (0.0, 0.2), (0.6, 0.8)] {
                 let d = found.surface.eval(u, v).dist(fitted.eval(u, v));
                 assert!(d < 2.0 * FIT_ACCURACY, "{d:e} at ({u}, {v})");
+            }
+        }
+    }
+
+    /// The wall over a quarter of a circle of radius 2 drawn on a cylinder of radius 20 about z, 1 high along its
+    /// normal, as a pad on a round face has it: a loft between the drawn curve and its image on the cylinder of radius
+    /// 21, run on straight beyond both ends of the quarter.
+    fn wall_drawn_on_a_cylinder() -> Surface {
+        let section = |radius: f64| {
+            let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+            // A circle of radius 2 in the developed cylinder of radius 20.
+            let centre = Vec2::new(0.0, 45.0);
+            let (drawn, start) =
+                Ellipse2::from_conjugate_diameters(centre, Vec2::new(2.0 / 20.0, 0.0), Vec2::new(0.0, 2.0));
+            let cylinder = Surface::Cylinder(Cylinder::new(frame, radius));
+            let on = SurfaceCurve::new(cylinder, PCurve::Ellipse2(drawn));
+            let map = SectionMap::Affine {
+                t_start: start,
+                t_end: start + std::f64::consts::FRAC_PI_2,
+            };
+            LoftSection::new(Curve::Surface(Arc::new(on)), map)
+        };
+        let loft = LoftSurface::new(vec![section(20.0), section(21.0)], LoftBlend::new(&[0.0, 1.0]));
+        Surface::Loft(Arc::new(loft.straight_beyond(Range::new(0.0, 1.0))))
+    }
+
+    #[test]
+    fn a_wall_over_a_curve_drawn_on_a_cylinder_carries_its_offset_beyond_its_ends() {
+        let wall = wall_drawn_on_a_cylinder();
+        let region = Box2::new(Vec2::new(-0.2, -0.6), Vec2::new(1.2, 1.6));
+        for distance in [0.59, -0.59] {
+            let found = offset(&wall, distance, region).expect("regular");
+            // An exact one, not a fit: where the wall runs on straight its offset changes the speed of its parameter
+            // at once, which no spline of simple knots follows but in spans of a millionth.
+            assert!(matches!(found.surface, Surface::Offset(_)), "{}", found.surface);
+            assert_eq!((found.shift, found.deviation), (Vec2::ZERO, 0.0));
+            for u in [-0.19, -1e-7, 0.0, 0.4, 1.0, 1.0 + 1e-7, 1.19] {
+                for v in [-0.5, 0.0, 0.7, 1.5] {
+                    let exact = wall.eval(u, v) + wall.normal(u, v) * distance;
+                    assert!(found.surface.eval(u, v).dist(exact) < 1e-12, "({u}, {v}) at {distance}");
+                }
             }
         }
     }

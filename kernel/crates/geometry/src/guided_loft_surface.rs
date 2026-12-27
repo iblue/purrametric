@@ -53,9 +53,9 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    Bounded, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3,
-    binomial, classify, compare_exact, compare_parameters, composed, equal_exact, is_sliver, larger_exact,
-    same_parameter, smaller_exact, total_order_key,
+    Bounded, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Placement, Range, Transform, UpperBound,
+    Vec2, Vec3, binomial, clamp_exact, classify, compare_exact, compare_parameters, composed, equal_exact, is_sliver,
+    larger_exact, same_parameter, smaller_exact, total_order_key,
 };
 
 use crate::analytic_box::{box3, ranges3};
@@ -64,7 +64,7 @@ use crate::bernstein::{cone_of_ranges, magnitude_of};
 use crate::curve::Curve;
 use crate::curve_chain::CurveChain;
 use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER, SurfaceDerivatives};
-use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
+use crate::domain::{CurveDomain, Domain, ParameterAxis, SurfaceSide};
 use crate::eval::{DerivativeEnclosures, FirstOrderEnclosures, SurfaceEval, oriented_box_with};
 use crate::line2::Line2;
 use crate::loft_surface::{LoftBlend, LoftSurface, SectionRanges, SectionTerms, WeightTerms};
@@ -629,6 +629,24 @@ fn centred(points: &[Vec<Vec3>], sections: usize) -> (Vec<Vec3>, Vec<Vec<Vec3>>)
     (centroid, chords)
 }
 
+/// Where a guide ends ([`Deviation::ends`]). Every end is infinite where the guide goes on without end.
+///
+/// The end of the domain of a guide and the end up to which it is evaluated are two questions
+/// ([`CurveEval::held_range`](crate::CurveEval::held_range)): a guide that folds beyond its data ends there and is
+/// evaluated beyond, and the held range of a curve on a surface is proven over boxes and may end before the data do.
+#[derive(Clone, Copy, Debug)]
+struct GuideEnds {
+    /// The range of v over which the guide is defined and regular, with why it ends on each side: `on_chain` mapped to
+    /// v by the run ([`Deviation::v_range_of`]). Known to the parameter resolution where an end is an inverse of the
+    /// run.
+    domain: CurveDomain,
+    /// The domain of the chain in its own parameter ([`CurveChain::domain`]).
+    on_chain: Range,
+    /// The range of v beyond which the guide is not evaluated: that of its chain ([`CurveChain::held_range`]) mapped
+    /// to v by the run.
+    held: Range,
+}
+
 /// How far a guide runs from the curve the weights draw through its points at the sections: δ(v) = G(t(v)) − Σⱼ
 /// Lⱼ(v) · G(tⱼ), 0 at every node. The target of an anchor P is P + δ, which is the guide less its misses at the
 /// sections (see the module).
@@ -646,10 +664,10 @@ struct Deviation {
     /// The bounds of the spans of the guide mapped to v ([`Deviation::bound_in`]), by the bound and the span of the
     /// weights, as [`total_order_key`]s.
     bounds: KeyedCache<(i64, i64, i64), Option<f64>>,
-    /// The range of v over which the guide stays regular ([`Deviation::regular_v`]), found on first use: the domain of
-    /// the surface asks for it on every approximation of a node, and its search halves the run to the parameter
-    /// resolution, [`INVERSE_HALVINGS`] points of the run per bound.
-    regular: Cache<(f64, f64)>,
+    /// Where the guide ends ([`Deviation::ends`]), found on first use: every evaluation and the domain of the surface
+    /// ask for it, and its search halves the run to the parameter resolution, [`INVERSE_HALVINGS`] points of the run
+    /// per bound.
+    ends: Cache<GuideEnds>,
 }
 
 impl PartialEq for Deviation {
@@ -673,7 +691,7 @@ impl Deviation {
             run: guide.run(blend),
             through: guide.parameters.iter().map(|&t| guide.chain.eval(t)).collect(),
             bounds: KeyedCache::new(),
-            regular: Cache::new(),
+            ends: Cache::new(),
         }
     }
 
@@ -682,9 +700,12 @@ impl Deviation {
     /// ([`LoftBlend::with_derivatives_at`]).
     ///
     /// # Preconditions
-    /// 1 ≤ N ≤ [`NEXT_DERIVATIVE_ORDER`] + 1. For order four every guide piece has a fourth derivative.
+    /// 1 ≤ N ≤ [`NEXT_DERIVATIVE_ORDER`] + 1. For order four every guide piece has a fourth derivative. The guide is
+    /// evaluated at v ([`CurveEval::evaluated_at`](crate::CurveEval::evaluated_at)); an end of its domain counts up to
+    /// the parameter resolution ([`Deviation::held_parameter`]).
     fn jet<const N: usize>(&self, weights: &[[f64; N]], v: f64) -> Jet3<f64, N> {
-        let inner = self.run.cubic_jet::<N>(v);
+        let mut inner = self.run.cubic_jet::<N>(v);
+        inner[0] = self.held_parameter(v, inner[0]);
         let guide = self
             .chain
             .jet(inner[0])
@@ -724,7 +745,7 @@ impl Deviation {
         let centre = if centred {
             let run = self.run.derivatives_at(middle, 3);
             let inner: [f64; 4] = std::array::from_fn(|k| run[k]);
-            let c = self.chain.derivatives(inner[0], 3);
+            let c = self.chain.derivatives(self.held_parameter(middle, inner[0]), 3);
             composed(std::array::from_fn(|k| c.at(k)), inner)
         } else {
             [Vec3::ZERO; 4]
@@ -780,27 +801,56 @@ impl Deviation {
         self.chain.has_taylor_pieces(t.lo(), t.hi())
     }
 
-    /// The range of v over which the parameter of the guide stays in the range of its chain
-    /// ([`CurveChain::regular_range`]), unbounded where the chain is: its run is monotone and runs on beyond the first
-    /// and the last node along its tangent there (the extension of the weights), so each bound of the chain is reached
-    /// at one v, inside by halving, beyond by the tangent. Found once ([`Deviation::regular`]).
-    fn regular_v(&self) -> (f64, f64) {
-        *self.regular.get_or_build(|| self.regular_range_of_v())
+    /// Whether the parameter of the guide rises with v.
+    fn rises(&self) -> bool {
+        let (v0, vn) = self.run.knots().range();
+        compare_exact(self.run.eval(vn), self.run.eval(v0), "the ends of a monotone run") == Ordering::Greater
     }
 
-    /// [`Deviation::regular_v`], found.
-    fn regular_range_of_v(&self) -> (f64, f64) {
-        self.v_range_of(self.chain.regular_range())
-    }
-
-    /// The range of v beyond which the guide is not evaluated: that of its chain ([`CurveChain::held_range`]) mapped
-    /// to v by its run, as [`Deviation::regular_v`] maps its regular range.
+    /// Where the guide ends, found once.
     ///
     /// # Cost
-    /// Up to two inversions of the run.
-    fn held_v(&self) -> Range {
-        let (lo, hi) = self.v_range_of(self.chain.held_range().ends());
-        Range::new(lo, hi)
+    /// A lookup; on the first ask the domain and the held range of the chain and up to four inversions of the run.
+    fn ends(&self) -> GuideEnds {
+        *self.ends.get_or_build(|| {
+            let chain = self.chain.domain();
+            let on_chain = chain.range.expect("the domain of a chain holds its range");
+            let (lo, hi) = self.v_range_of(on_chain.ends());
+            let (start, end) = if self.rises() {
+                (chain.start, chain.end)
+            } else {
+                (chain.end, chain.start)
+            };
+            let (held_lo, held_hi) = self.v_range_of(self.chain.held_range().ends());
+            GuideEnds {
+                domain: CurveDomain {
+                    range: Some(Range::new(lo, hi)),
+                    start,
+                    end,
+                },
+                on_chain,
+                held: Range::new(held_lo, held_hi),
+            }
+        })
+    }
+
+    /// The parameter `t` of the run at `v`, held in the domain of its chain where v lies in that of the guide up to the
+    /// parameter resolution: an end in v is an inverse of the run, known to that resolution, and a steep run makes more
+    /// of it than the resolution of its own parameter. Beyond, `t` as it is.
+    ///
+    /// # Cost
+    /// O(1) once the ends are found.
+    fn held_parameter(&self, v: f64, t: f64) -> f64 {
+        let ends = self.ends();
+        match ends.domain.range.expect("the domain of a guide holds it").holds(v) {
+            Placement::Within => clamp_exact(
+                t,
+                ends.on_chain.lo(),
+                ends.on_chain.hi(),
+                "a parameter held in the domain of its chain; a tie changes nothing",
+            ),
+            Placement::Before | Placement::Beyond => t,
+        }
     }
 
     /// The range of v over which the parameter of the guide runs over [s_lo, s_hi] of its chain, each infinite end
@@ -808,12 +858,18 @@ impl Deviation {
     /// extension of the weights), so each finite end is reached at one v, inside by halving, beyond by the tangent.
     fn v_range_of(&self, (s_lo, s_hi): (f64, f64)) -> (f64, f64) {
         let (v0, vn) = self.run.knots().range();
-        let rising =
-            compare_exact(self.run.eval(vn), self.run.eval(v0), "the ends of a monotone run") == Ordering::Greater;
+        let rising = self.rises();
         // The v at which the run reaches s.
         let at = |s: f64| {
             let (r0, rn) = (self.run.eval(v0), self.run.eval(vn));
             let before = Range::spanning(r0, rn);
+            // The run reaches the ends of what it runs along at the first and the last node, up to its rounding.
+            if same_parameter(s, r0) {
+                return v0;
+            }
+            if same_parameter(s, rn) {
+                return vn;
+            }
             if compare_exact(s, before.lo(), "a parameter against the run over the loft") == Ordering::Less
                 || compare_exact(s, before.hi(), "a parameter against the run over the loft") == Ordering::Greater
             {
@@ -2119,13 +2175,13 @@ impl GuidedLoftSurface {
 
     /// The box `b` cut at the ends beyond which the surface is not evaluated ([`crate::Surface::held_at_ends`]): in u
     /// those of its loft ([`LoftSurface::held_at_ends`]), in v where a guide is not evaluated
-    /// ([`CurveEval::held_range`] of its chain, mapped to v by its run).
+    /// ([`CurveChain::held_range`], mapped to v by its run).
     ///
     /// # Cost
-    /// Per guide up to two inversions of its run.
+    /// A lookup per guide; on the first ask up to four inversions of its run each.
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
         self.deviations().fold(self.loft.held_at_ends(b), |b, deviation| {
-            b.intersection(&ParameterAxis::V.band(deviation.held_v()))
+            b.intersection(&ParameterAxis::V.band(deviation.ends().held))
         })
     }
 
@@ -2187,7 +2243,7 @@ impl SurfaceEval for GuidedLoftSurface {
         self.loft.has_fourth_derivatives()
             && self
                 .deviations()
-                .all(|d| d.chain.pieces().iter().all(|p| p.curve.has_higher_derivatives()))
+                .all(|d| d.chain.pieces().iter().all(|p| p.curve.has_fourth_derivative()))
     }
 
     /// The five fourth partials of the moved loft, from the same jets as the lower orders.
@@ -2215,31 +2271,47 @@ impl SurfaceEval for GuidedLoftSurface {
         self.loft.periods()
     }
 
-    /// That of the loft: the sections decide where u is defined, and in v the weights and the guides continue (a guide
-    /// on its extension); cut in v where the parameter of a guide reaches the end of the range of its chain
-    /// ([`CurveChain::regular_range`], the pole of the map of a piece alone), [`DomainLimit::Singular`] there. Where
-    /// the map degenerates (the guides meet, a target chord turns against its chord) the surface is not regular, which
-    /// the creator checks over the face.
-    /// [`GuidedLoftSurface::defined_range`], that of its loft.
+    /// [`GuidedLoftSurface::defined_range`], that of its loft, cut in v where a guide is not evaluated beyond
+    /// ([`GuidedLoftSurface::held_at_ends`]): a guide that follows one piece of its chain alone may have data over a
+    /// part of the loft only. An end of the loft that lies beyond such an end by no more than the parameter resolution
+    /// stays, as in [`GuidedLoftSurface::domain`].
     fn defined_region(&self) -> Option<Box2> {
-        Some(self.defined_range())
+        let mut region = self.defined_range();
+        for deviation in self.deviations() {
+            let held = deviation.ends().held;
+            if held.holds(region.min.y) == Placement::Before {
+                region.min.y = held.lo();
+            }
+            if held.holds(region.max.y) == Placement::Beyond {
+                region.max.y = held.hi();
+            }
+        }
+        Some(region)
     }
 
+    /// That of the loft: the sections decide where u is defined, and in v the weights and the guides continue (a guide
+    /// on its extension); cut in v where a guide ends, with its reason ([`CurveChain::domain`]):
+    /// [`EndOfData`](crate::DomainLimit::EndOfData) where the data of its curve end,
+    /// [`Singular`](crate::DomainLimit::Singular) at the pole of the map of a piece alone. An end of `within` that lies
+    /// beyond such an end by no more than the parameter resolution is not cut: the end is an inverse of the run, known
+    /// to that resolution, and a face that ends with its guide has its sides there. Where the map degenerates (the
+    /// guides meet, a target chord turns against its chord) the surface is not regular, which the creator checks over
+    /// the face.
     fn domain(&self, within: Box2) -> Domain {
         let mut domain = self.loft.domain(within);
         if domain.range.is_empty() {
             return domain;
         }
         for deviation in self.deviations() {
-            let (lo, hi) = deviation.regular_v();
-            let (min, max) = (domain.range.min.y, domain.range.max.y);
-            if compare_exact(lo, min, "a bound of the range of a guide against the range asked") == Ordering::Greater {
+            let CurveDomain { range, start, end } = deviation.ends().domain;
+            let (lo, hi) = range.expect("the domain of a guide holds it").ends();
+            if compare_parameters(lo, domain.range.min.y) == Comparison::Greater {
                 domain.range.min.y = lo;
-                domain.limits[SurfaceSide::VMin.index()] = Some(DomainLimit::Singular);
+                domain.limits[SurfaceSide::VMin.index()] = start;
             }
-            if compare_exact(hi, max, "a bound of the range of a guide against the range asked") == Ordering::Less {
+            if compare_parameters(hi, domain.range.max.y) == Comparison::Less {
                 domain.range.max.y = hi;
-                domain.limits[SurfaceSide::VMax.index()] = Some(DomainLimit::Singular);
+                domain.limits[SurfaceSide::VMax.index()] = end;
             }
             if compare_exact(
                 domain.range.min.y,
