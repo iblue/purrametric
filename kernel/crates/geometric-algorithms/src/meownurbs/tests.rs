@@ -363,11 +363,45 @@ fn a_grid_takes_the_middle_of_a_halved_interval_as_a_knot() {
     assert!((finer.solve_work() - work * 10.0 / 9.0).abs() < 1e-9 * work);
 }
 
+/// A grid without a joint.
+const NO_LINES: [Vec<JointLine>; 2] = [Vec::new(), Vec::new()];
+
+#[test]
+fn the_intervals_beside_a_joint_are_as_narrow_as_its_jump_asks_for() {
+    let widths = |jump: f64, closed: bool| {
+        let grid = if closed {
+            Grid::closed_u(5, (0.0, 48.0), (0.0, 16.0), 6, 2)
+        } else {
+            Grid::new(5, (0.0, 32.0), (0.0, 16.0), 4, 2)
+        };
+        let line = JointLine { at: 8.0, jump };
+        let spans = Spans::new(8.0, &grid, &[vec![line], Vec::new()], 1e-4);
+        assert_eq!(spans.ends[1], [0.0, 8.0, 16.0], "the other axis stays");
+        spans.ends[0].windows(2).map(|w| w[1] - w[0]).collect::<Vec<f64>>()
+    };
+    // (a jump whose widest interval is `wide`)
+    let jump = |wide: f64| 1e-4 / (JOINT_MISS * wide * wide);
+    assert!(
+        (JointLine {
+            at: 0.0,
+            jump: jump(3.0)
+        }
+        .widest(1e-4)
+            - 3.0)
+            .abs()
+            < 1e-12
+    );
+    assert_eq!(widths(jump(9.0), false), [8.0, 8.0, 8.0, 8.0]);
+    assert_eq!(widths(jump(5.0), false), [4.0, 4.0, 4.0, 4.0, 8.0, 8.0]);
+    assert_eq!(widths(jump(3.0), false), [4.0, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0, 8.0]);
+    assert_eq!(widths(jump(5.0), true), [4.0, 4.0, 4.0, 4.0, 8.0, 8.0, 8.0, 8.0]);
+}
+
 #[test]
 fn a_span_is_halved_once_for_every_halving_of_an_interval_that_holds_the_place() {
     // three intervals of 8 along u, two of 8 along v
     let first = || Grid::new(5, (0.0, 24.0), (0.0, 16.0), 3, 2);
-    let mut spans = Spans::new(8.0, &first());
+    let mut spans = Spans::new(8.0, &first(), &NO_LINES, 1e-4);
     let interval = |x: f64| spans.interval(0, spans.holding(0, x));
     assert_eq!(
         [0.0, 8.0, 15.0, 24.0].map(interval),
@@ -396,7 +430,7 @@ fn a_span_is_halved_once_for_every_halving_of_an_interval_that_holds_the_place()
 #[test]
 fn round_a_closed_grid_the_first_and_the_last_interval_are_neighbours() {
     let first = || Grid::closed_u(5, (0.0, 80.0), (0.0, 16.0), 10, 2);
-    let mut spans = Spans::new(8.0, &first());
+    let mut spans = Spans::new(8.0, &first(), &NO_LINES, 1e-4);
     for x in [1.0, 81.0] {
         assert!(spans.halve(&[(v2(x, 0.0), 0)], |_, _| true));
     }

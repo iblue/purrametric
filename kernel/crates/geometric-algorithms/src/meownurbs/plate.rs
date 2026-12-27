@@ -360,7 +360,7 @@ impl<'a> Plate<'a> {
     fn refine(&self) -> Result<MeowFill, MeowFailure> {
         let (nu, nv) = self.dims(SPANS_START);
         let first = || Grid::new(self.p, (self.lo.x, self.hi.x), (self.lo.y, self.hi.y), nu, nv);
-        let mut spans = Spans::new(self.base_span(), &first());
+        let mut spans = Spans::new(self.base_span(), &first(), &[Vec::new(), Vec::new()], self.tol);
         let largest = Grid::new(self.p, (0.0, 1.0), (0.0, 1.0), SPANS_MAX, SPANS_MAX).solve_work();
         let mut grid = spans.grid(first());
         let mut best: Option<(f64, Grid, Solved)> = None;

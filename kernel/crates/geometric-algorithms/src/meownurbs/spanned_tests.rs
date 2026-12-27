@@ -1133,6 +1133,25 @@ fn no_knot_interval_of_a_fill_is_much_wider_than_the_one_beside_it() {
     }
 }
 
+#[test]
+fn a_joint_is_met_by_narrow_intervals_beside_it_alone() {
+    // a line of 2, an arc of radius 22 and a line against a line: the widths grow from the joints on
+    let side = line_arc_line(0.0, 2.0, (22.0, 1.0), 6.0);
+    let along = Vec3::X * 45.0;
+    let opposite = (vec![segment(along, side.1 + along)], side.1 + along);
+    let fill = between_sides(side, opposite, 45.0);
+    let mut ends = fill.surface.u_knots().knots().to_vec();
+    ends.dedup();
+    let widths: Vec<f64> = ends.windows(2).map(|w| w[1] - w[0]).collect();
+    let narrow = widths.iter().filter(|&&width| width < 0.6).count();
+    assert!(narrow <= 8, "two on either side of each of the two joints: {widths:?}");
+    assert!(
+        widths[0] > 0.9,
+        "the first interval is not halved with the one beside the joint: {widths:?}"
+    );
+    assert!(fill.deviation < fill.tolerance, "{} off its sides", fill.deviation);
+}
+
 /// The setup of a fill.
 fn setup<'a>(source: &'a MeowSource, loops: &'a [Vec<FillEdge>]) -> Setup<'a> {
     Setup::new(source, loops).expect("a domain")

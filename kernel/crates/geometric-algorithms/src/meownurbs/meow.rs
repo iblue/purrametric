@@ -97,7 +97,11 @@
 //! tolerance, the derivatives' rows outrun what the splines can follow
 //! along an edge oblique to the grid and the fill goes wild. Edges along the
 //! grid's lines (a four-sided chain over its rectangle) carry every order as
-//! exactly as a patch's own rows. The ring between two rims that stands on
+//! exactly as a patch's own rows, and all their samples have one weight, that
+//! of the shortest span: where the splines cannot follow an edge (its
+//! curvature jumps at a joint) the samples share the miss by their weights,
+//! and with a weight by its own span, which falls with the fifth power of it,
+//! each would push the miss into the wider span beside it. The ring between two rims that stands on
 //! the plane it could be filled over is filled that way: over a band, both
 //! rims lines of its grid and their continuity its rows (see `band`).
 
@@ -226,6 +230,7 @@ impl Setup<'_> {
             hs: &hs,
             size: self.size,
             position_rounds,
+            aligned: !matches!(self.over, Over::Plane),
         };
         let mut m = Meow::new(f, chain, next, poly, &ts, &self.kinks, k0, energy);
         // the targets per sample and order (relative to the domain's origin)
@@ -455,7 +460,7 @@ struct Meow<'a> {
     gradient: bool,
     w: Vec<f64>,
     vertex: Vec<bool>,
-    /// Per sample the orders' weights, by the span where it lies.
+    /// Per sample the orders' weights, by the span where it lies, or where the edges are lines of the grid by the shortest one of all.
     mu: Vec<[f64; 4]>,
     /// Per piece the span at its first and at its last sample, and the shortest of its spans.
     spans: Vec<[f64; 3]>,
@@ -571,9 +576,12 @@ impl<'a> Meow<'a> {
                 rows.push(&f.grid.at(s.uv, 1), along, Vec3::ZERO, 0.0);
             }
         }
+        let shortest = hs.iter().copied().fold(f64::MAX, f64::min);
         let mu = hs
             .iter()
-            .map(|&h| {
+            .map(|&own| {
+                // (one weight where the edges are lines of the grid, see the module)
+                let h = if f.aligned { shortest } else { own };
                 std::array::from_fn(|o| {
                     // The boundary penalty is set by derivatives on a span of length h.
                     energy.stiffness_ratio(1.0 / h) * Policy::DEFAULT.weight / powi(h, 5)
