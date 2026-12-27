@@ -15,9 +15,10 @@ use super::Build;
 use super::chunks::nearest_solution;
 
 /// How much the deviation of a span of the fit grows when it is merged with its neighbour of the same length into one
-/// twice as long: 2⁶, since the error of the quintic interpolation of a span of length h is O(h⁶). Only the choice of
-/// the nodes a round of the coarsening tries to take out rests on it ([`Trial::coarsened`]); whether one goes, the
-/// deviations at the exact cross sections decide.
+/// twice as long, and falls when it is halved: 2⁶, since the error of the quintic interpolation of a span of length h
+/// is O(h⁶). The choice of the nodes a round of the coarsening tries to take out rests on it ([`Trial::coarsened`]);
+/// whether one goes, the deviations at the exact cross sections decide. A deviation this much below the budget is
+/// negligible ([`Trial::assess`]): halving the span once more would take less than this share of the budget off it.
 const MERGED_GROWTH: f64 = 64.0;
 
 /// The results of the interval checks of a trial of [`Stations::fit`], one per interval in their order.
@@ -110,15 +111,18 @@ impl<S, R> Trial<S, R> {
     ///
     /// # Preconditions
     /// Every sample of this trial has been recorded. The increasing
-    /// `ends` delimit exactly its spans, each checked once per stage.
+    /// `ends` delimit exactly its spans, each checked once per stage;
+    /// `progress` is that of the same spans.
     ///
     /// # Errors
-    /// The first failing span whose refinement has stalled.
+    /// The first failing span whose refinement has stalled, or that the checks turn down twice in a row although its
+    /// deviation is negligible ([`Progress::idles`]): a check halves its interval itself as far as that helps, so
+    /// halving the span brings the fit closer to the exact sections and nothing else.
     fn assess(
         &mut self,
         ends: &[f64],
         check: &mut impl FnMut(&S, &[(f64, f64)]) -> Checks<R>,
-        mut stalled: impl FnMut(usize, f64) -> bool,
+        progress: &mut Progress,
     ) -> Result<Option<Refinement>, SectionRejection> {
         let mut first = None;
         let measured = self.worst.iter().copied().all(within);
@@ -149,8 +153,9 @@ impl<S, R> Trial<S, R> {
             };
             split.push(rejection.is_some());
             first = first.or(rejection);
-            if stalled(i, error)
-                && let Some(reason) = rejection
+            let stalled = progress.stalled(i, error);
+            if let Some(reason) = rejection
+                && (stalled || (measured && within(error * MERGED_GROWTH) && progress.idles(i)))
             {
                 return Err(reason);
             }
@@ -372,9 +377,7 @@ impl<'a, 's> Stations<'a, 's> {
                 progress = Progress::new(places.len() - 1);
             }
             let ts: Vec<_> = places.iter().map(|p| p.t(breaks)).collect();
-            let Some(Refinement { split, first }) =
-                trial.assess(&ts, &mut check, |i, error| progress.stalled(i, error))?
-            else {
+            let Some(Refinement { split, first }) = trial.assess(&ts, &mut check, &mut progress)? else {
                 return Ok((trial.spline, trial.error, trial.checks));
             };
             requested = Some(first);
@@ -404,7 +407,10 @@ mod tests {
             calls.push(span);
             Ok(())
         });
-        let requested = trial.assess(&knots, &mut check, |_, _| false).unwrap().unwrap();
+        let requested = trial
+            .assess(&knots, &mut check, &mut Progress::new(2))
+            .unwrap()
+            .unwrap();
         assert_eq!(requested.split, [false, true]);
         assert_eq!(
             requested.first,
@@ -416,10 +422,60 @@ mod tests {
         );
         assert!(trial.checks.is_empty());
         let mut accepted = Trial::new((), 2);
-        assert!(accepted.assess(&knots, &mut check, |_, _| false).unwrap().is_none());
+        assert!(
+            accepted
+                .assess(&knots, &mut check, &mut Progress::new(2))
+                .unwrap()
+                .is_none()
+        );
         drop(check);
         assert_eq!(calls, [(0.0, 1.0), (1.0, 2.0)]);
         assert_eq!(accepted.checks.len(), 2);
+    }
+
+    /// A trial of spans that deviate from the exact sections by `deviations`, each at its middle.
+    fn deviating(deviations: &[f64]) -> Trial<(), ()> {
+        let mut trial = Trial::new((), deviations.len());
+        for (i, &section) in deviations.iter().enumerate() {
+            let contacts = [0.0; 2];
+            trial.record(i, Residual { section, contacts });
+        }
+        trial
+    }
+
+    #[test]
+    fn a_span_the_checks_turn_down_twice_is_given_up_once_its_deviation_is_negligible() {
+        // The place passes no check, whatever the fit, and is no knot of any round.
+        const PLACE: f64 = 1.4;
+        const NEGLIGIBLE: f64 = FIT_ACCURACY / (2.0 * MERGED_GROWTH);
+        let mut check = one_by_one(|_: &(), (a, b): (f64, f64)| {
+            if a < PLACE && PLACE < b {
+                Err(SectionRejection::Solve {
+                    at: PLACE,
+                    error: SolveError::NotConverged,
+                })
+            } else {
+                Ok(())
+            }
+        });
+        let mut knots = vec![0.0, 1.0, 2.0];
+        let mut progress = Progress::new(2);
+        // A deviation that counts against the budget can be what the checks turn down, however often. With a negligible
+        // one the span is halved once more.
+        for deviation in [0.5, 0.25, 0.125]
+            .map(|part| part * FIT_ACCURACY)
+            .into_iter()
+            .chain([NEGLIGIBLE])
+        {
+            let outcome = deviating(&vec![deviation; knots.len() - 1]).assess(&knots, &mut check, &mut progress);
+            let split = outcome.unwrap().expect("the place is turned down").split;
+            progress.halved(&split);
+            let around = split.iter().position(|&halved| halved).unwrap();
+            assert_eq!(split.iter().filter(|&&halved| halved).count(), 1);
+            knots.insert(around + 1, f64::midpoint(knots[around], knots[around + 1]));
+        }
+        let last = deviating(&vec![NEGLIGIBLE / 2.0; knots.len() - 1]).assess(&knots, &mut check, &mut progress);
+        assert!(matches!(last, Err(SectionRejection::Solve { at: PLACE, .. })));
     }
 
     #[test]
@@ -432,7 +488,7 @@ mod tests {
             })
         });
         let requested = trial
-            .assess(&[0.0, 1.0, 2.0, 3.0], &mut check, |_, _| false)
+            .assess(&[0.0, 1.0, 2.0, 3.0], &mut check, &mut Progress::new(3))
             .unwrap()
             .unwrap();
         assert_eq!(requested.split, [true; 3]);

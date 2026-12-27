@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use super::curvature_fit::{Ends, Spring, StationDemand};
-use super::{BLEND_MARCH_HALVINGS, Build, longitudinal::within};
+use super::{Build, longitudinal::within};
 use pm_geometry::{
     BlendBuild, BlendGuide, BlendSurfaceError, CurvatureStrip, KeptContacts, NurbsSurface, Patch, SectionRejection,
     SectionSolution, SectionStop, SupportSide,
@@ -14,6 +14,12 @@ use pm_numerics::{PARAMETER_RESOLUTION, Range, SolveError, UpperBound, compare_e
 use pm_trace::Refined;
 
 pub use pm_geometry::CurvatureBounds;
+
+/// How often the proof of a row halves an interval before the row is turned down: down to a millionth of its length.
+/// Where a band runs out in a point, its cross sections shrink with the way to that point, and the intervals on which
+/// they can be proven with them. A level more costs a few proofs ([`pm_trace::refine_slots`]), a fit with shorter rows
+/// those of all rows.
+const ROW_PROOF_HALVINGS: usize = 20;
 
 /// A fitted strip and the checks on its accepted polynomial rows.
 /// [`GeometricAlgorithmsBlendBuild::fitted_curvature_strips`] obtains
@@ -167,7 +173,7 @@ pub trait GeometricAlgorithmsBlendBuild {
     /// For n rows and m transverse patches per row, store n station
     /// solutions and one row of m patches. Each trial interval needs
     /// one march to its midpoint and one comparison against all m patches.
-    /// The bisection stack is bounded by [`BLEND_MARCH_HALVINGS`].
+    /// The bisection stack is bounded by [`ROW_PROOF_HALVINGS`].
     ///
     /// # Examples
     /// ```
@@ -667,7 +673,7 @@ impl Build<'_> {
 
     /// Bisect only the proof interval. Its original patches stay fixed. An interval is proven from its ends and the
     /// station marched from its left end to its middle; one that is not proven is halved at that station, down to
-    /// [`BLEND_MARCH_HALVINGS`] halvings. Each accepted interval contributes once to the aggregate bounds, and is
+    /// [`ROW_PROOF_HALVINGS`] halvings. Each accepted interval contributes once to the aggregate bounds, and is
     /// handed to `accepted`, in the order of the row.
     ///
     /// # Preconditions
@@ -708,7 +714,7 @@ impl Build<'_> {
                 let bounds = enclose(row, samples);
                 match bounds.filter(CheckedRows::accepts) {
                     Some(part) => Refined::Done((samples, part)),
-                    None if depth == BLEND_MARCH_HALVINGS => Refined::Fails(reject(bounds.map(|b| b.position.value()))),
+                    None if depth == ROW_PROOF_HALVINGS => Refined::Fails(reject(bounds.map(|b| b.position.value()))),
                     None => Refined::Split(vec![(l, m, depth + 1), (m, h, depth + 1)]),
                 }
             },

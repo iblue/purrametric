@@ -420,8 +420,8 @@ fn the_last_resolved_grid_supplies_the_spring_failure() {
 }
 
 /// The stations shape the fit and the interval checks decide only a fit they accept: coarsening merges every span
-/// of zero residual without a check, and the checks that reject the merged spans halve them again, at the breaks they
-/// hold, until every span passes.
+/// of zero residual without a check, and the check that rejects the merged span halves it again, at the break it holds,
+/// where both halves pass.
 #[test]
 fn the_checks_decide_only_a_fit_its_stations_accept() {
     use crate::blend_build::longitudinal::{Residual, Stations};
@@ -448,7 +448,7 @@ fn the_checks_decide_only_a_fit_its_stations_accept() {
                 intervals
                     .iter()
                     .map(|&(a, b)| {
-                        if b - a > 0.5 {
+                        if b - a > 1.0 {
                             Err(SectionRejection::Fit {
                                 interval: (a, b),
                                 error: pm_numerics::SolveError::NotConverged,
@@ -462,12 +462,9 @@ fn the_checks_decide_only_a_fit_its_stations_accept() {
             },
         )
         .unwrap();
-    assert_eq!(
-        checked,
-        [vec![-1.0, 1.0], vec![-1.0, 0.0, 1.0], vec![-1.0, -0.5, 0.0, 0.5, 1.0]]
-    );
-    assert_eq!(fit, [-1.0, -0.5, 0.0, 0.5, 1.0]);
-    assert_eq!(checks, [(-1.0, -0.5), (-0.5, 0.0), (0.0, 0.5), (0.5, 1.0)]);
+    assert_eq!(checked, [vec![-1.0, 1.0], vec![-1.0, 0.0, 1.0]]);
+    assert_eq!(fit, [-1.0, 0.0, 1.0]);
+    assert_eq!(checks, [(-1.0, 0.0), (0.0, 1.0)]);
 }
 
 /// Substituting the other spring separates the first Lane image from
