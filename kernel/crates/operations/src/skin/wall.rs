@@ -49,11 +49,9 @@ use pm_topology::{BodyId, EdgeId, FaceId, FaceRef, LaneId, LaneRef, VertexId, Ve
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::FaceImage;
-use super::moving::Moving;
+use super::moved::Moved;
 use super::outline::{Joint, Sides};
-use super::reach::reaches;
-use super::rim::{NEAR, Rim, Turn, goes_outward, is_less};
+use super::rim::{NEAR, Rim, Turn, is_less};
 
 /// How far before and behind a face that may bound the result it is asked what the result holds, in mm: five times as
 /// far as a bound of the wall has to lie for a point to be told ([`NEAR`]), so that the face itself leaves both told.
@@ -227,31 +225,16 @@ pub(super) struct Wall<'w> {
 }
 
 impl<'w> Wall<'w> {
-    /// The wall between the faces of the solid `body` and their images in `images`. None where the images do not all go
-    /// along the normals to one side of the solid, so that they sweep no wall over it.
-    ///
-    /// # Preconditions
-    /// `images` holds an image of every face of the body.
+    /// The wall between the faces `moved` of the solid `body` and their images.
     ///
     /// # Cost
-    /// The tree over the faces, and how far their images reach ([`reaches`]).
-    pub(super) fn of(world: &'w World, body: BodyId, images: &BTreeMap<FaceId, FaceImage>) -> Option<Wall<'w>> {
-        let faces: Vec<FaceId> = world.body(body).faces().map(|face| face.id()).collect();
-        let moving: Vec<Moving> = faces
+    /// The tree over the faces.
+    pub(super) fn of(world: &'w World, body: BodyId, moved: &Moved) -> Wall<'w> {
+        let side = if moved.outward { 1.0 } else { -1.0 };
+        let sources = moved
+            .faces
             .iter()
-            .map(|face| Moving::of(world.face(*face), &images[face]))
-            .collect();
-        let goes = |side: bool| moving.iter().any(|moving| goes_outward(moving.distance) == Some(side));
-        let outward = goes(true);
-        if outward == goes(false) || !moving.iter().all(|moving| moving.on_own) {
-            return None;
-        }
-        let index = faces.iter().enumerate().map(|(k, &face)| (face, k)).collect();
-        let reaches = reaches(world, &index, &moving, outward);
-        let side = if outward { 1.0 } else { -1.0 };
-        let sources = faces
-            .iter()
-            .zip(moving.iter().zip(reaches))
+            .zip(moved.moving.iter().zip(&moved.reaches))
             .map(|(&face, (moving, reach))| {
                 let thickness = moving.distance.abs();
                 // The image of a cone goes on beyond its apex up to its own.
@@ -268,20 +251,20 @@ impl<'w> Wall<'w> {
                     // Clear of what is told on neither side of the image.
                     reach: larger_exact(
                         tip + 2.0 * NEAR,
-                        REACH_MARGIN * reach,
+                        REACH_MARGIN * reach.far,
                         "lengths of which the larger bounds the reach; a tie changes nothing",
                     ),
                 };
                 (face, source)
             })
             .collect();
-        Some(Wall {
+        Wall {
             world,
             body,
             faces: NearestFaces::new(world, FaceIndex::new(world.body(body))),
-            outward,
+            outward: moved.outward,
             sources,
-        })
+        }
     }
 
     /// Whether the result holds `p`: the solid without the wall inside it, or with the wall beside it. None where that
@@ -1043,6 +1026,7 @@ pub(super) mod tests {
     use crate::boolean_tests::{block, column, column_on, extruded_along, prism_at};
     use crate::local::tests::{blended, edge};
     use crate::prelude::*;
+    use crate::skin::FaceImage;
     use crate::skin_tests::flat_faces;
     use crate::sweep_tests::{by_cell, polygon, y_axis};
     use crate::tests::{name, segment, sheet};
@@ -1063,7 +1047,8 @@ pub(super) mod tests {
 
     /// The wall of the thicknesses `thickness` beside the faces of `body`, outside it or inside.
     fn wall_of<'w>(world: &'w World, body: BodyId, outward: bool, thickness: &dyn Fn(FaceRef<'_>) -> f64) -> Wall<'w> {
-        Wall::of(world, body, &images_at(world, body, outward, thickness)).expect("images to one side sweep a wall")
+        let moved = Moved::of(world, body, &images_at(world, body, outward, thickness));
+        Wall::of(world, body, &moved.expect("images to one side sweep a wall"))
     }
 
     /// Asserts of points whether what the wall of the thicknesses `thickness` beside the faces of `body`, outside it or

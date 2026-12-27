@@ -1665,6 +1665,36 @@ fn faces_tangent_to_each_other_that_move_apart_meet_at_a_step() {
 }
 
 #[test]
+fn a_step_between_two_faces_of_a_sheet_ends_at_its_rim() {
+    // The flat face 20 × 30 stays, and the quarter of a cylinder of radius 10 beside it moves out by 3: between them
+    // the step stands on their edge, 3 × 30, and ends in the normals at both ends of the edge.
+    let mut world = World::new();
+    let body = flat_into_round(&mut world);
+    name_all(&mut world);
+    let faces = faces_of(&world, body);
+    let images: Vec<FaceImage> = faces
+        .iter()
+        .map(|&face| match world.face(face).surface() {
+            Surface::Cylinder(_) => FaceImage::offset(3.0),
+            _ => FaceImage::offset(0.0),
+        })
+        .collect();
+    let plan = crate::skin::planned(&world, &faces, &images).expect("both faces have an image");
+    let skin = crate::skin::built(&mut world, &plan, BodyKind::Sheet, |_| name(Token::Body, 9));
+    assert_eq!(skin.steps.len(), 1);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(skin.body)), vec![], "the full check");
+    assert_eq!(counts(&world, skin.body), (3, 10, 8), "the step has two free edges");
+    assert_eq!(
+        world.body(skin.body).edges().filter(|e| e.lanes().count() == 1).count(),
+        8
+    );
+    let expected = 600.0 + 13.0 * FRAC_PI_2 * 30.0 + 90.0;
+    assert!(near(area(&world, skin.body), expected), "{}", area(&world, skin.body));
+}
+
+#[test]
 fn a_step_that_lies_across_the_edges_beside_it_takes_their_mitre() {
     // The slot 4 long with ends of radius 1, 5 high: its flat side at y = 0 moves outwards by 2, every other face by 1.
     // The steps where the half cylinders are tangent to the flat side stand across the edges of the bottom and of the

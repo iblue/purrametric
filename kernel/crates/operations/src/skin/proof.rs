@@ -21,6 +21,7 @@ use pm_topology::{BodyId, EdgeId, FaceId, World};
 use std::collections::BTreeMap;
 
 use super::FaceImage;
+use super::moved::Moved;
 use super::rim::NEAR;
 use super::wall::{CLEAR, End, Wall};
 
@@ -50,23 +51,35 @@ pub(crate) enum Refuted {
 
 /// What of `solids` is not the regularized offset of the solid `body`, whose faces go to their images in `images` (the
 /// table of the module), the first found in the order of the table. None where nothing refutes them, and where the
-/// images sweep no wall over the solid ([`Wall::of`]), which leaves nothing to ask.
+/// images sweep no wall over the solid ([`Moved::of`]), which leaves nothing to ask.
 ///
 /// # Preconditions
 /// `body` is a solid, `images` holds an image of each of its faces, and the bodies `solids` are valid solids.
 ///
 /// # Cost
-/// That of [`Wall::of`]. Per place asked whether a face of the result comes near it ([`NearestFaces::come_near`]), and
-/// where none stands there up to two questions of the wall ([`Wall::holds`]): up to 72 places per edge of the solid at
-/// which an image ends, up to 36 per face of it, and per face of the result up to 72 questions. On freeform faces, onto
-/// which every question projects its point, all of them can cost several times the offset they are asked of.
+/// That of [`Moved::of`] and [`refuted_by`].
 pub(crate) fn refuted(
     world: &World,
     body: BodyId,
     images: &BTreeMap<FaceId, FaceImage>,
     solids: &[BodyId],
 ) -> Option<Refuted> {
-    let wall = Wall::of(world, body, images)?;
+    let moved = Moved::of(world, body, images)?;
+    refuted_by(&Wall::of(world, body, &moved), world, solids)
+}
+
+/// What of `solids`, bodies of `world`, is not what `wall` leaves of its solid, which need not be one of that world:
+/// see [`refuted`].
+///
+/// # Preconditions
+/// The bodies `solids` are valid solids.
+///
+/// # Cost
+/// Per place asked whether a face of the result comes near it ([`NearestFaces::come_near`]), and where none stands
+/// there up to two questions of the wall ([`Wall::holds`]): up to 72 places per edge of the solid at which an image
+/// ends, up to 36 per face of it, and per face of the result up to 72 questions. On freeform faces, onto which every
+/// question projects its point, all of them can cost several times the offset they are asked of.
+pub(super) fn refuted_by(wall: &Wall<'_>, world: &World, solids: &[BodyId]) -> Option<Refuted> {
     let faces: Vec<FaceId> = solids
         .iter()
         .flat_map(|&solid| world.body(solid).faces())

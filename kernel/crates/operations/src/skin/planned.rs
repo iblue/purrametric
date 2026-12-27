@@ -2,7 +2,6 @@
 //! region is left out, and the plan is made again around it. The same way around faces deleted from a body is their
 //! patch ([`patched`]).
 
-use pm_geometric_algorithms::prelude::*;
 use pm_geometry::CurveContinuation;
 use pm_numerics::{exceeds_local_tolerance, floored_tolerance, larger_tolerance};
 use pm_topology::{EdgeId, FaceId, LaneId, VertexId, World};
@@ -21,6 +20,7 @@ use super::mitre::{Closed, mitre_face};
 use super::moving::Moving;
 use super::needed::{Needed, face_plan};
 use super::plan::{EdgePlan, Image, Plan, VertexPlan};
+use super::reach::used_up;
 use super::step::step_plan;
 use super::swept::swept_faces;
 use super::vertex::{SIDES_OF_A_BAND, VertexPoints, met_with, vertex_plan, vertex_points};
@@ -42,14 +42,14 @@ use super::{SkinError, split};
 ///    vertex that splits ([`vertex_plan`]); then the range of every edge between its vertices ([`new_range`]) and the
 ///    step faces ([`step_plan`]).
 ///
-/// Before the first step the faces whose base surface is turned inside out everywhere by their distance are taken out
-/// as gaps ([`super::gap`]), and the faces at rest that a moved plane sweeps over ([`swept_faces`]); where an edge
-/// collapses in step 4, the faces of it that keep no region are, or the edge alone where each keeps one
-/// ([`Gaps::with_collapsed`]), and once the plan is made, the faces whose loops have passed each other
-/// ([`loop_sides`]). A band between two rings whose faces across do not meet where it was ([`images_meet`]) is parted:
-/// each ring closes on its face ([`Gaps::parted`]). The plan is then made again around the gaps, until it holds or
-/// fails. A plan that fails at the node of a gap, or at the edge a face of two edges draws its edges into, fails with
-/// what showed the gap. Where every face vanishes, the plan holds no face ([`Plan::nothing_left`]).
+/// Before the first step the faces of whose image nothing is left ([`used_up`]) are taken out as gaps ([`super::gap`]),
+/// and the faces at rest that a moved plane sweeps over ([`swept_faces`]); where an edge collapses in step 4, the faces
+/// of it that keep no region are, or the edge alone where each keeps one ([`Gaps::with_collapsed`]), and once the plan
+/// is made, the faces whose loops have passed each other ([`loop_sides`]). A band between two rings whose faces across
+/// do not meet where it was ([`images_meet`]) is parted: each ring closes on its face ([`Gaps::parted`]). The plan is
+/// then made again around the gaps, until it holds or fails. A plan that fails at the node of a gap, or at the edge a
+/// face of two edges draws its edges into, fails with what showed the gap. Where every face vanishes, the plan holds no
+/// face ([`Plan::nothing_left`]).
 ///
 /// # Preconditions
 /// At least one face, each named once; as many images as faces. Where all are the identity, the plan is a copy of the
@@ -80,12 +80,7 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> 
             .zip(images)
             .map(|(&face, image)| Moving::of(world.face(face), image))
             .collect();
-        let inverted: Vec<FaceId> = faces
-            .iter()
-            .zip(&moving)
-            .filter(|(_, moving)| moving.surface.inverted_by(moving.signed))
-            .map(|(&face, _)| face)
-            .collect();
+        let inverted = used_up(world, faces, &all, &moving);
         for &face in &inverted {
             if let Some(with) = gaps.with(world, &all, face, SkinError::SurfaceEnds(face), &inverted) {
                 gaps = with;

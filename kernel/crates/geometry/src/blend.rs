@@ -1548,6 +1548,21 @@ pub enum NormalSide {
 }
 
 impl NormalSide {
+    /// The side a signed distance along the normal leads to; `Positive` for 0, which leads to none.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NormalSide;
+    ///
+    /// assert_eq!([2.5, -2.5].map(NormalSide::of), [NormalSide::Positive, NormalSide::Negative]);
+    /// ```
+    pub fn of(distance: f64) -> NormalSide {
+        match compare_exact(distance, 0.0, "a signed distance as given: its sign names the side") {
+            Ordering::Less => NormalSide::Negative,
+            Ordering::Equal | Ordering::Greater => NormalSide::Positive,
+        }
+    }
+
     /// σ of the side: 1 for `Positive`, −1 for `Negative`, e.g. the sign of an offset towards it.
     pub fn sign(self) -> f64 {
         match self {

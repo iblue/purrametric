@@ -71,7 +71,6 @@
 use crate::product::separate_pinches;
 use pm_analysis::DeepCheckError;
 use pm_analysis::prelude::*;
-use pm_geometric_algorithms::prelude::*;
 use pm_naming::Name;
 use pm_numerics::{DisjointSets, compare_exact};
 use pm_oriented_geometry::prelude::*;
@@ -92,6 +91,7 @@ mod loops;
 #[cfg(test)]
 mod met_tests;
 mod mitre;
+mod moved;
 mod moving;
 mod needed;
 mod outline;
@@ -118,13 +118,15 @@ use moving::Moving;
 pub(crate) use plan::Plan;
 pub(crate) use planned::{Unpatched, patched, planned};
 pub(crate) use proof::{Refuted, refuted};
+use reach::{Reach, used_up};
 pub(crate) use shells::{solid_skin, unwound};
 
 /// Why faces have no offset as sheets ([`crate::OperationsWorld::offset_faces`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum OffsetFacesError {
     /// Nothing is left of the offset: the distance reaches the centres of curvature of every one of the faces
-    /// everywhere ([`GeometricAlgorithmsSurface::inverted_by`]).
+    /// everywhere
+    /// ([`inverted_over`](pm_geometric_algorithms::GeometricAlgorithmsSurface::inverted_over)).
     NothingLeft {
         /// The face whose centres lie farthest from it, the first of those given where several do.
         face: FaceId,
@@ -391,8 +393,8 @@ pub(crate) fn offset_faces(
     Ok(skins)
 }
 
-/// Whether the offset by `distance` turns every one of `faces` inside out everywhere ([`FaceImage::inverts`]), so that
-/// nothing is left of their offset as sheets.
+/// Whether the offset by `distance` turns every one of `faces` inside out everywhere ([`FaceImage::inverts`]), and all
+/// the images grow by beyond the faces as well, so that nothing is left of their offset as sheets.
 ///
 /// The offset holds the points at the distance above a place of a face to which no other place of the faces lies
 /// nearer. Where the distance passes the centre of curvature at a place, the places beside it along the direction of
@@ -402,18 +404,37 @@ pub(crate) fn offset_faces(
 ///
 /// # Returns
 /// The face whose centres of curvature lie farthest from it, the first of those given where several do, with how far
-/// they lie. None where the distance leaves something of a face, or where that is not known of its surface.
+/// they lie. None where the distance leaves something of a face, or where that is not known of its surface; also where
+/// a shorter one would leave something beyond an edge of a face when it leaves nothing over the face itself: how far
+/// they lie is not known then.
 ///
 /// # Cost
-/// O(1) per face; for a round one cross section.
+/// O(1) per face; for a round one cross section. Where all are turned inside out, the points their edges go to.
 fn turned_inside_out(world: &World, faces: &[FaceId], distance: f64) -> Option<(FaceId, f64)> {
     let image = FaceImage::offset(distance);
     let reach = |id: FaceId| {
         let face = world.face(id);
-        let centres = face.surface().distance_to_centres()?;
-        image.inverts(face).then_some((id, centres.abs()))
+        let far = image.reach_over(face, face.uv_box())?;
+        image.inverts(face).then_some((id, far))
     };
     let reaches: Vec<(FaceId, f64)> = faces.iter().map(|&face| reach(face)).collect::<Option<_>>()?;
+    let (index, moving) = offset_images(world, faces, distance);
+    let grown = Reach::of(world, faces, &index, &moving);
+    let grows = |(k, &(id, far)): (usize, &(FaceId, f64))| {
+        let face = world.face(id);
+        let beyond = image.reach_over(face, grown[k].grown(face, &moving[k]));
+        !beyond.is_some_and(|beyond| {
+            compare_exact(
+                beyond,
+                far,
+                "one closed form over the face and over a box that holds it: the same number where the box adds \
+                 nothing",
+            ) == Ordering::Equal
+        })
+    };
+    if reaches.iter().enumerate().any(grows) {
+        return None;
+    }
     reaches.into_iter().reduce(|most, next| {
         match compare_exact(
             next.1,
@@ -428,9 +449,8 @@ fn turned_inside_out(world: &World, faces: &[FaceId], distance: f64) -> Option<(
 
 /// The faces among `faces`, offset by one distance `distance` as sheets, that keep no region on their offset and leave
 /// no gap in it, because they lie at its rim: their neighbours keep the images of the edges they shared, which are the
-/// rim of the offset there. The faces turned inside out everywhere by the distance
-/// ([`FaceImage::inverts`]) are taken by their connected pieces ([`connected`]), and a piece goes
-/// where each of these holds:
+/// rim of the offset there. The faces of whose image nothing is left ([`used_up`]) are taken by their connected pieces
+/// ([`connected`]), and a piece goes where each of these holds:
 ///
 /// | Condition | Otherwise |
 /// |---|---|
@@ -448,18 +468,12 @@ fn turned_inside_out(world: &World, faces: &[FaceId], distance: f64) -> Option<(
 /// O(1) per face where none is turned inside out. Otherwise the image of every face and O(lanes of the faces).
 fn lost_at_rim(world: &World, faces: &[FaceId], distance: f64) -> BTreeSet<FaceId> {
     let image = FaceImage::offset(distance);
-    let inverted: Vec<FaceId> = faces
-        .iter()
-        .copied()
-        .filter(|&face| image.inverts(world.face(face)))
-        .collect();
     let mut lost = BTreeSet::new();
-    if inverted.is_empty() {
+    if !faces.iter().any(|&face| image.inverts(world.face(face))) {
         return lost;
     }
-    let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
-    let moving: Vec<Moving> = faces.iter().map(|&f| Moving::of(world.face(f), &image)).collect();
-    for piece in connected(world, &inverted) {
+    let (index, moving) = offset_images(world, faces, distance);
+    for piece in connected(world, &used_up(world, faces, &index, &moving)) {
         let edges: BTreeSet<EdgeId> = piece
             .iter()
             .flat_map(|&face| world.face(face).edges().map(|edge| edge.id()))
@@ -481,6 +495,14 @@ fn lost_at_rim(world: &World, faces: &[FaceId], distance: f64) -> BTreeSet<FaceI
         }
     }
     lost
+}
+
+/// The images of `faces`, all offset by `distance`, with the place of each face among them.
+fn offset_images(world: &World, faces: &[FaceId], distance: f64) -> (BTreeMap<FaceId, usize>, Vec<Moving>) {
+    let image = FaceImage::offset(distance);
+    let index = faces.iter().enumerate().map(|(k, &face)| (face, k)).collect();
+    let moving = faces.iter().map(|&face| Moving::of(world.face(face), &image)).collect();
+    (index, moving)
 }
 
 /// Whether the lanes `shared` of faces beside the faces `piece` lie on one run of edges, along which their faces are
