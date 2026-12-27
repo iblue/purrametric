@@ -17,8 +17,9 @@ use crate::debug::{DebugField, DebugInspection};
 use crate::envelope::{F32Buffer, U8Buffer, U32Buffer};
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{
-    BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, FreeformView, InstanceMarkerView, LightestNetView,
-    LoftConnectorsView, ParameterView, PlaneDefinition, PlanePick, SeedParameterView, TrimPieceView,
+    BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, FreeformEdgeChoiceView, FreeformView,
+    InstanceMarkerView, LightestNetView, LoftConnectorsView, ParameterView, PlaneDefinition, PlanePick,
+    SeedParameterView, TrimPieceView,
 };
 use crate::interference::{AssemblyInterferenceView, BodyInterferenceView, InterferenceRegionView};
 use crate::measure::{
@@ -867,6 +868,10 @@ pub enum ReplyBody {
         /// features, and where the state before it is not computed or it fails. Boxed, because it is larger than the
         /// rest of a reply needs to be for the many replies without it.
         freeform: Option<Box<FreeformView>>,
+        /// The edges of the faces a changed or inserted Freeform rebuilds with their conditions, each once, also where it
+        /// fails, so that the user can change what it asks for; empty for other changes and other features, and where
+        /// the state before it is not computed.
+        freeform_edges: Vec<FreeformEdgeChoiceView>,
     },
     /// The open sketch changed.
     Sketch {

@@ -29,7 +29,8 @@ use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::prelude::*;
 use pm_operations::{
-    EdgeJoint, FreeformError, FreeformFaceEdits, FreeformReport, FreeformSpec, JointTarget, LightestNet, TargetPart,
+    EdgeJoint, FreeformEdgeChoice, FreeformError, FreeformFaceEdits, FreeformReport, FreeformSpec, JointTarget,
+    LightestNet, TargetPart,
 };
 use pm_topology::{EdgeId, FaceId, VertexId};
 
@@ -545,6 +546,48 @@ impl FreeformFeature {
         Ok((report, resolved))
     }
 
+    /// The Edges of the Faces of the feature with their conditions ([`OperationsWorld::freeform_edges`]) and names, before
+    /// anything is rebuilt: also where the rebuild fails. What does not resolve is left out: an Edge has no condition of a
+    /// reference that is lost, and the net no direction or corners.
+    ///
+    /// # Cost
+    /// That of [`OperationsWorld::freeform_edges`].
+    pub(crate) fn edges(&self, ctx: &mut Regeneration<'_>) -> Vec<(FreeformEdgeChoice, Option<Name>)> {
+        let parameters = &self.parameters;
+        let mut faces: Vec<FaceId> = Vec::new();
+        for index in 0..parameters.faces.len() {
+            for face in ctx.resolve_faces(index..index + 1).unwrap_or_default() {
+                if !faces.contains(&face) {
+                    faces.push(face);
+                }
+            }
+        }
+        let mut index = parameters.faces.len();
+        let mut next = || {
+            index += 1;
+            index - 1
+        };
+        let mut spec = FreeformSpec::new(faces, parameters.space);
+        spec.direction = parameters.direction.as_ref().and_then(|_| one_edge(ctx, next()).ok());
+        if !parameters.corners.is_empty() {
+            let at: Vec<usize> = parameters.corners.iter().map(|_| next()).collect();
+            let at = <[usize; FREEFORM_CORNERS]>::try_from(at).ok();
+            spec.corners = at.and_then(|at| corners(ctx, at).ok());
+        }
+        for condition in &parameters.edges {
+            let Ok((edges, joint)) = asked(ctx, &mut next, condition) else {
+                continue;
+            };
+            for edge in edges {
+                spec.conditions.insert(edge, condition.condition);
+                spec.joints.insert(edge, joint);
+            }
+        }
+        let world = ctx.state().world();
+        let choices = world.freeform_edges(&spec).into_iter();
+        choices.map(|choice| (choice, world.edge_name(choice.edge))).collect()
+    }
+
     /// The checks of the parameters (step 1 of [`FreeformFeature::regenerate`]).
     fn check(&self) -> Result<(), ParameterError> {
         let parameters = &self.parameters;
@@ -658,32 +701,12 @@ impl FreeformFeature {
             true => None,
             false => {
                 one_of(&faces)?;
-                let mut corner = || -> Result<VertexId, FeatureError> {
-                    match ctx.resolve(next(), EntityKind::Vertex, Need::One)?.hits[0] {
-                        Located::Vertex(vertex) => Ok(vertex),
-                        other => panic!("a reference to a vertex resolves to vertices, not {other:?}"),
-                    }
-                };
-                Some([corner()?, corner()?, corner()?, corner()?])
+                Some(corners(ctx, [next(), next(), next(), next()])?)
             }
         };
         let (mut conditions, mut joints) = (BTreeMap::new(), BTreeMap::new());
         for condition in &parameters.edges {
-            let at = next();
-            let edges = ctx.resolve_edges(at..at + 1)?;
-            let target = match &condition.target {
-                Some(target) => Some(JointTarget {
-                    edge: one_edge(ctx, next())?,
-                    part: Some(target.part),
-                }),
-                None => None,
-            };
-            let joint = EdgeJoint {
-                target,
-                tension: condition.tension,
-                fullness: condition.fullness,
-                blend: condition.blend,
-            };
+            let (edges, joint) = asked(ctx, &mut next, condition)?;
             for edge in edges {
                 conditions.insert(edge, condition.condition);
                 joints.insert(edge, joint);
@@ -789,11 +812,13 @@ impl FreeformFeature {
             | FreeformError::FreeOnSharedEdge { edge }
             | FreeformError::NoCommonTangentPlane { edge }
             | FreeformError::NoTarget { edge }
+            | FreeformError::EdgeFolds { edge, .. }
             | FreeformError::EdgeOff { edge, .. }
             | FreeformError::TargetRefused { edge, .. } => (error, world.edge_name(edge)),
         };
         let other = match error {
             FreeformError::Crosses { other, .. } => world.face_name(other),
+            FreeformError::EdgeFolds { face, .. } => world.face_name(face),
             FreeformError::TargetRefused { target, .. } => world.edge_name(target),
             _ => None,
         };
@@ -804,6 +829,45 @@ impl FreeformFeature {
             position: None,
         })
     }
+}
+
+/// The Vertices the references number `at` resolve to with [`Need::One`].
+fn corners(
+    ctx: &mut Regeneration<'_>,
+    at: [usize; FREEFORM_CORNERS],
+) -> Result<[VertexId; FREEFORM_CORNERS], FeatureError> {
+    let mut corner = |index| match ctx.resolve(index, EntityKind::Vertex, Need::One)?.hits[0] {
+        Located::Vertex(vertex) => Ok(vertex),
+        other => panic!("a reference to a vertex resolves to vertices, not {other:?}"),
+    };
+    let [a, b, c, d] = at;
+    Ok([corner(a)?, corner(b)?, corner(c)?, corner(d)?])
+}
+
+/// The Edges `condition` is asked for and the joint it asks there, its references resolved at the indices `next` gives:
+/// as many are taken where one does not resolve.
+fn asked(
+    ctx: &mut Regeneration<'_>,
+    next: &mut impl FnMut() -> usize,
+    condition: &FreeformCondition,
+) -> Result<(Vec<EdgeId>, EdgeJoint), FeatureError> {
+    let at = next();
+    let target = condition.target.as_ref().map(|target| (next(), target.part));
+    let edges = ctx.resolve_edges(at..at + 1)?;
+    let target = match target {
+        Some((at, part)) => Some(JointTarget {
+            edge: one_edge(ctx, at)?,
+            part: Some(part),
+        }),
+        None => None,
+    };
+    let joint = EdgeJoint {
+        target,
+        tension: condition.tension,
+        fullness: condition.fullness,
+        blend: condition.blend,
+    };
+    Ok((edges, joint))
 }
 
 /// The Edge reference number `index` resolves to with [`Need::One`].

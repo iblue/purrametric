@@ -295,6 +295,7 @@ class FakeKernel {
             fillet: null,
             curve: null,
             freeform: null,
+            freeformEdges: [],
             manipulator: null,
           },
         };
@@ -516,6 +517,12 @@ async function started(
   });
   await app.actions.start();
   return { app, transport, kernel, storage, library };
+}
+
+/** A Freeform of `faces` into nets of degree 5 by 3 with `spans`. */
+function freeform(faces: number[], spans: [number, number]) {
+  const degree: [number, number] = [5, 3];
+  return { type: 'freeform' as const, faces, degree, spans, direction: null, edges: [], edits: [] };
 }
 
 /** An extrusion of region 5 by a length. */
@@ -1253,6 +1260,40 @@ describe('createApp', () => {
     await app.actions.cancelFeature();
     expect(transport.requestsOf('endPreview')).toHaveLength(1);
     expect(app.store.getState().mode.kind).toBe('model');
+  });
+
+  it('keeps the edges of a Freeform when its preview is refused, while its faces are the same', async () => {
+    const { app, transport, kernel } = await started();
+    const edges = [{ edge: 5, default: 'G1' as const, used: 'G1' as const, side: 0 }];
+    // The kernel knows the edges of the first request and refuses every one after it.
+    let asked = 0;
+    transport.setScript((request) => {
+      const answer = kernel.answer(request);
+      if (request.body.type !== 'preview') {
+        return answer;
+      }
+      asked += 1;
+      return asked === 1 && answer.kind === 'ok' && answer.body.type === 'previewed'
+        ? { ...answer, body: { ...answer.body, freeformEdges: edges } }
+        : { kind: 'failed', error: { type: 'unsupported', code: 'Edit' } };
+    });
+    const preview = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' ? mode.draft.preview : null;
+    };
+    app.actions.beginFeature(freeform([4], [1, 1]), null, true);
+    await settle();
+    expect(preview()).toMatchObject({ status: 'shown', freeformEdges: edges });
+    app.actions.updateDraft(freeform([4], [2, 1]), true);
+    await settle();
+    expect(preview()).toMatchObject({ status: 'refused', freeformEdges: edges });
+    app.actions.updateDraft(freeform([4], [3, 1]), true);
+    await settle();
+    expect(preview()).toMatchObject({ status: 'refused', freeformEdges: edges });
+    app.actions.updateDraft(freeform([6], [1, 1]), true);
+    await settle();
+    expect(preview()).toMatchObject({ status: 'refused' });
+    expect(preview()).not.toHaveProperty('freeformEdges');
   });
 
   it('keeps a change the kernel decides only if it previews it, and returns to what it last showed', async () => {

@@ -1,0 +1,308 @@
+{
+  "format": "purrametric-part",
+  "version": 2,
+  "names": [
+    { "type": "numbered", "owner": null, "kind": 1, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 2 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 3 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 5 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 6 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 7 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 8 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 10 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 11 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 12 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 13 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 14 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 15 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 16 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 17 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 18 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 19 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 20 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 21 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 22 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 23 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 24 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 25 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 26 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 27 },
+    { "type": "numbered", "owner": 0, "kind": 27, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 27, "number": 2 },
+    { "type": "numbered", "owner": 0, "kind": 25, "number": 2 },
+    { "type": "numbered", "owner": 0, "kind": 27, "number": 3 },
+    { "type": "numbered", "owner": 0, "kind": 27, "number": 4 },
+    { "type": "numbered", "owner": 0, "kind": 27, "number": 5 },
+    { "type": "numbered", "owner": 0, "kind": 25, "number": 1 },
+    {
+      "type": "linked",
+      "base": 32,
+      "link": {
+        "kind": "Piece",
+        "feature": 0,
+        "key": { "evidence": { "type": "stored", "numbers": [1] }, "rank": 0, "ambiguous": false },
+        "group": null
+      }
+    },
+    { "type": "numbered", "owner": 0, "kind": 27, "number": 6 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 2 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 3 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 4 },
+    { "type": "numbered", "owner": 0, "kind": 53, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 5 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 6 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 8 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 9 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 10 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 11 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 12 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 13 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 14 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 15 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 16 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 17 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 18 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 19 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 20 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 21 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 22 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 23 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 24 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 25 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 26 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 27 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 28 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 29 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 30 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 31 },
+    { "type": "numbered", "owner": null, "kind": 2, "number": 1 },
+    { "type": "created", "creator": 0, "role": 36, "sources": [] },
+    {
+      "type": "linked",
+      "base": 67,
+      "link": {
+        "kind": "Twin",
+        "feature": 0,
+        "key": {
+          "evidence": {
+            "type": "bounded",
+            "bounds": [
+              { "entity": 28, "side": "Right" },
+              { "entity": 26, "side": "Right" },
+              { "entity": 27, "side": "Left" },
+              { "entity": 29, "side": "Right" },
+              { "entity": 30, "side": "Left" },
+              { "entity": 31, "side": "Left" },
+              { "entity": 34, "side": "Right" },
+              { "entity": 33, "side": "Left" }
+            ]
+          },
+          "rank": 0,
+          "ambiguous": false
+        },
+        "group": 0
+      }
+    },
+    { "type": "numbered", "owner": null, "kind": 109, "number": 1 },
+    { "type": "created", "creator": 66, "role": 37, "sources": [26] },
+    { "type": "created", "creator": 66, "role": 39, "sources": [68] },
+    { "type": "edge", "faces": [70, 71] }
+  ],
+  "groups": [
+    {
+      "keys": [
+        {
+          "evidence": {
+            "type": "bounded",
+            "bounds": [
+              { "entity": 28, "side": "Right" },
+              { "entity": 26, "side": "Right" },
+              { "entity": 27, "side": "Left" },
+              { "entity": 29, "side": "Right" },
+              { "entity": 30, "side": "Left" },
+              { "entity": 31, "side": "Left" },
+              { "entity": 34, "side": "Right" },
+              { "entity": 33, "side": "Left" }
+            ]
+          },
+          "rank": 0,
+          "ambiguous": false
+        }
+      ],
+      "boxes": [
+        [
+          [-32.3727630232295, -3.0000000001987814, 0.0],
+          [32.37276302322951, 13.723072186482485, 0.0]
+        ]
+      ]
+    }
+  ],
+  "counters": [
+    { "kind": 1, "next": 2 },
+    { "kind": 2, "next": 2 },
+    { "kind": 109, "next": 2 }
+  ],
+  "features": [
+    {
+      "name": 0,
+      "suppressed": false,
+      "hidden": true,
+      "drivers": [],
+      "spec": { "type": "sketch", "placement": { "type": "base", "plane": "Right" }, "flip": false },
+      "content": {
+        "type": "sketch",
+        "sketch": {
+          "counters": [
+            { "kind": 25, "next": 3 },
+            { "kind": 27, "next": 7 },
+            { "kind": 51, "next": 28 },
+            { "kind": 52, "next": 32 }
+          ],
+          "nextPiece": 2,
+          "points": [
+            { "name": 1, "position": [-30.503548936860213, 14.124654547786864] },
+            { "name": 2, "position": [30.50354893686021, 14.124654547786864] },
+            { "name": 3, "position": [-2.1993117892072306e-15, 40.0] },
+            { "name": 4, "position": [-32.79131510712474, 12.184003638870879] },
+            { "name": 5, "position": [32.79131510712474, 12.184003638870879] },
+            { "name": 6, "position": [-5.177482719002625e-17, 40.0] },
+            { "name": 7, "position": [2.3305212434158836e-16, -3.0] },
+            { "name": 8, "position": [30.6099527779988, 12.723072186482483] },
+            { "name": 9, "position": [29.863368563904633, 13.388363108760398] },
+            { "name": 10, "position": [30.54029815267012, 13.7206433534527] },
+            { "name": 11, "position": [31.256836414301137, 13.485660909900465] },
+            { "name": 12, "position": [2.241580309313924e-15, -1.8490453612685087e-10] },
+            { "name": 13, "position": [31.372763023229513, 12.076000639145882] },
+            { "name": 14, "position": [32.11973357139811, 11.411143511509646] },
+            { "name": 15, "position": [32.37031391732703, 12.14594500050005] },
+            { "name": 16, "position": [32.01964665953185, 12.83858936256386] },
+            { "name": 17, "position": [-5.177482719002625e-17, -3.0000000001987885] },
+            { "name": 18, "position": [-30.609952777998807, 12.72307218648248] },
+            { "name": 19, "position": [-29.86336856390464, 13.388363108760394] },
+            { "name": 20, "position": [-30.540298152670125, 13.720643353452697] },
+            { "name": 21, "position": [-31.256836414301144, 13.48566090990046] },
+            { "name": 22, "position": [-31.372763023229506, 12.076000639145882] },
+            { "name": 23, "position": [-32.1197335713981, 11.411143511509646] },
+            { "name": 24, "position": [-32.370313917327024, 12.145945000500053] },
+            { "name": 25, "position": [-32.019646659531844, 12.838589362563862] }
+          ],
+          "entities": [
+            {
+              "name": 26,
+              "geometry": { "type": "arc", "center": 3, "start": 19, "mid": 12, "end": 9 },
+              "construction": false
+            },
+            {
+              "name": 27,
+              "geometry": { "type": "arc", "center": 6, "start": 23, "mid": 17, "end": 14 },
+              "construction": false
+            },
+            { "name": 28, "geometry": { "type": "line", "start": 11, "end": 16 }, "construction": false },
+            {
+              "name": 29,
+              "geometry": { "type": "arc", "center": 8, "start": 9, "mid": 10, "end": 11 },
+              "construction": false
+            },
+            {
+              "name": 30,
+              "geometry": { "type": "arc", "center": 13, "start": 14, "mid": 15, "end": 16 },
+              "construction": false
+            },
+            {
+              "name": 31,
+              "geometry": { "type": "arc", "center": 18, "start": 19, "mid": 20, "end": 21 },
+              "construction": false
+            },
+            { "name": 33, "geometry": { "type": "line", "start": 21, "end": 25 }, "construction": false },
+            {
+              "name": 34,
+              "geometry": { "type": "arc", "center": 22, "start": 23, "mid": 24, "end": 25 },
+              "construction": false
+            }
+          ],
+          "constraints": [
+            {
+              "name": 35,
+              "condition": { "type": "radius", "circle": 26, "value": 40.0 },
+              "label": [3.770162701046563, -17.43699470315947]
+            },
+            { "name": 36, "condition": { "type": "horizontalPoints", "a": 1, "b": 2 } },
+            { "name": 37, "condition": { "type": "horizontalPoints", "a": 4, "b": 5 } },
+            { "name": 38, "condition": { "type": "verticalPoints", "a": 7, "b": 39 } },
+            {
+              "name": 40,
+              "condition": { "type": "verticalDistance", "a": 39, "b": 7, "value": 3.0 },
+              "label": [-0.14141632314353608, -2.3519252408051337]
+            },
+            { "name": 41, "condition": { "type": "perpendicular", "curveA": 33, "curveB": 26 } },
+            { "name": 42, "condition": { "type": "perpendicular", "curveA": 28, "curveB": 26 } },
+            {
+              "name": 43,
+              "condition": { "type": "radius", "circle": 27, "value": 43.0 },
+              "label": [8.566137592294494, -37.361813947174454]
+            },
+            { "name": 44, "condition": { "type": "pointOnCurve", "point": 39, "curve": 26 } },
+            { "name": 45, "condition": { "type": "tangent", "curveA": 26, "curveB": 29 } },
+            { "name": 46, "condition": { "type": "tangent", "curveA": 28, "curveB": 29 } },
+            { "name": 47, "condition": { "type": "pointOnCurve", "point": 2, "curve": 26 } },
+            { "name": 48, "condition": { "type": "pointOnCurve", "point": 2, "curve": 28 } },
+            { "name": 49, "condition": { "type": "radius", "circle": 29, "value": 1.0 } },
+            { "name": 50, "condition": { "type": "pointOnCurve", "point": 7, "curve": 27 } },
+            { "name": 51, "condition": { "type": "tangent", "curveA": 27, "curveB": 30 } },
+            { "name": 52, "condition": { "type": "tangent", "curveA": 28, "curveB": 30 } },
+            { "name": 53, "condition": { "type": "pointOnCurve", "point": 5, "curve": 27 } },
+            { "name": 54, "condition": { "type": "pointOnCurve", "point": 5, "curve": 28 } },
+            { "name": 55, "condition": { "type": "radius", "circle": 30, "value": 1.0 } },
+            { "name": 56, "condition": { "type": "tangent", "curveA": 26, "curveB": 31 } },
+            { "name": 57, "condition": { "type": "tangent", "curveA": 33, "curveB": 31 } },
+            { "name": 58, "condition": { "type": "pointOnCurve", "point": 1, "curve": 26 } },
+            { "name": 59, "condition": { "type": "pointOnCurve", "point": 1, "curve": 33 } },
+            { "name": 60, "condition": { "type": "radius", "circle": 31, "value": 1.0 } },
+            { "name": 61, "condition": { "type": "tangent", "curveA": 27, "curveB": 34 } },
+            { "name": 62, "condition": { "type": "tangent", "curveA": 33, "curveB": 34 } },
+            { "name": 63, "condition": { "type": "pointOnCurve", "point": 4, "curve": 27 } },
+            { "name": 64, "condition": { "type": "pointOnCurve", "point": 4, "curve": 33 } },
+            { "name": 65, "condition": { "type": "radius", "circle": 34, "value": 1.0 } }
+          ]
+        }
+      }
+    },
+    {
+      "name": 66,
+      "suppressed": false,
+      "hidden": false,
+      "drivers": [],
+      "spec": {
+        "type": "extrude",
+        "profile": [{ "kind": "Region", "name": 68 }],
+        "extent": { "type": "oneSide", "end": { "type": "blind", "length": 200.0 } },
+        "flip": true,
+        "result": { "type": "solid", "operation": { "type": "newBody" } },
+        "start": { "type": "sketch" },
+        "draft": null,
+        "secondDraft": null,
+        "direction": null
+      },
+      "content": null
+    },
+    {
+      "name": 69,
+      "suppressed": false,
+      "hidden": false,
+      "drivers": [],
+      "spec": {
+        "type": "freeform",
+        "faces": [{ "kind": "Face", "name": 70 }],
+        "degree": [5, 3],
+        "spans": [1, 1],
+        "direction": { "kind": "Edge", "name": 72 },
+        "edges": [],
+        "edits": []
+      },
+      "content": null
+    }
+  ],
+  "rollback": 3
+}

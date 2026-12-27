@@ -1,7 +1,8 @@
 // Shaping a sheet at its net as a hand does it, against the real kernel: an edge is aligned with the edge of another
 // sheet, control points are dragged in the view, every drag is one step to take back while the page is open, all of them
 // are one feature, and the shaped face opens that feature again. The two sheets are 160 mm long and stand at a right
-// angle, their facing edges 4 mm and 5 mm from the line in which they would meet.
+// angle, their facing edges 4 mm and 5 mm from the line in which they would meet. And an edge asked for a continuity the
+// net cannot have: the page says so and keeps the choice, with which the user goes back.
 import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
@@ -10,6 +11,9 @@ import { appUrl, choose, expect, settled, snapshot, test, viewShown } from './fi
 
 /** The two sheets. */
 const PART = new URL('files/two-sheets-apart.part.json', import.meta.url);
+
+/** A trough of 200 mm whose inner face, of radius 40, is rebuilt with one span and runs into rounds of 1 mm on both sides. */
+const ROUNDS_PART = new URL('files/trough-with-a-rebuilt-face.part.json', import.meta.url);
 
 /** The middle of the edge that is aligned, and of the edge of the other sheet that it comes to lie on, in mm. */
 const OWN_EDGE = [0, -4, 0] as const;
@@ -199,4 +203,44 @@ test('a sheet is aligned with another one and shaped at its net, all in one feat
   await choose(page, 'continuity');
   const joint = page.getByRole('table', { name: 'Edges' }).getByTitle(/^Two open edges of different sheets/);
   await expect(joint).toHaveCount(1);
+});
+
+/** What each of some choices is set to. */
+const valuesOf = (choices: (HTMLElement | SVGElement)[]): string[] =>
+  choices.map((choice) => (choice instanceof HTMLSelectElement ? choice.value : ''));
+
+/** The choices of the continuity of the edges of the open Freeform, in the order of their rows. */
+function continuities(page: Page) {
+  return page.getByRole('combobox', { name: /^\d+ · / });
+}
+
+test('the continuity of an edge can be changed back after the kernel could not build the net with it', async ({
+  page,
+  kernel,
+}) => {
+  await page.goto(appUrl(kernel));
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
+  const content = await readFile(ROUNDS_PART, 'utf8');
+  await page.evaluate((text) => window.purrametric?.actions.openPart(text, 'trough'), content);
+  const rebuild = page.getByRole('treeitem', { name: /Freeform 1/ });
+  await rebuild.dblclick();
+  await settled(page);
+
+  // The two long edges run smoothly into rounds of 1 mm, the short ones are sharp.
+  await expect.poll(() => continuities(page).evaluateAll(valuesOf)).toEqual(['G0', 'G1', 'G0', 'G1']);
+  const first = await net(page);
+
+  // The arcs at the ends of the edge are kept and bend otherwise than the round: the page says so, and keeps the choice.
+  const beside = continuities(page).nth(1);
+  await beside.selectOption('G2');
+  await settled(page);
+  await expect(page.getByText(/^The net of .* cannot have G2 along all of /)).toBeVisible();
+  expect(await continuities(page).evaluateAll(valuesOf)).toEqual(['G0', 'G2', 'G0', 'G1']);
+
+  await beside.selectOption('G1');
+  await settled(page);
+  expect(await continuities(page).evaluateAll(valuesOf)).toEqual(['G0', 'G1', 'G0', 'G1']);
+  const again = await net(page);
+  expect(again.status).toBe('shown');
+  expect(farthestApart(first, again)).toBeLessThan(JOINED_WITHIN);
 });

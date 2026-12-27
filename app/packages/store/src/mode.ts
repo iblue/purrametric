@@ -7,6 +7,7 @@ import type {
   CurvePreviewView,
   FilletPreviewView,
   FrameView,
+  FreeformEdgeChoiceView,
   FreeformView,
   InstanceMarkerView,
   SeedParameterView,
@@ -37,7 +38,8 @@ export type PreviewAnswer =
    * `seedParameters` the numbers of the seed features of a pattern of features, for the user to pick those to vary, and
    * `fillet` the control places of a fillet with courses, with the radius at each, and `curve` what a curve feature
    * reports for its page, with the direction of a projection, and `freeform` the nets of the faces a Freeform rebuilds,
-   * for the control points the user picks and drags, and `manipulator` the frame at which the handles of a feature
+   * for the control points the user picks and drags, none where it fails, and `freeformEdges` the edges of those faces with
+   * their conditions, also where it fails, absent for none, and `manipulator` the frame at which the handles of a feature
    * with a motion stand (a move of faces), none for a feature without one.
    */
   | {
@@ -53,10 +55,19 @@ export type PreviewAnswer =
       readonly fillet: Revived<FilletPreviewView> | null;
       readonly curve: Revived<CurvePreviewView> | null;
       readonly freeform: Revived<FreeformView> | null;
+      readonly freeformEdges?: readonly Revived<FreeformEdgeChoiceView>[];
       readonly manipulator: Revived<FrameView> | null;
     }
-  /** The kernel refused the preview as a whole, e.g. as unsupported. */
-  | { readonly status: 'refused'; readonly error: Revived<RequestError> };
+  /**
+   * The kernel refused the preview as a whole, e.g. as unsupported. `freeformEdges` are those of its last answer for the
+   * same faces, absent for none: the refusal says nothing of them, and the page still needs them to change what was
+   * refused.
+   */
+  | {
+      readonly status: 'refused';
+      readonly error: Revived<RequestError>;
+      readonly freeformEdges?: readonly Revived<FreeformEdgeChoiceView>[];
+    };
 
 /** The state of the preview of a draft. */
 export type PreviewState =

@@ -9,6 +9,7 @@ import type {
   ContinuityLevel,
   FeatureParameter,
   FeatureView,
+  FreeformEdgeChoiceView,
   FreeformEdgeSpec,
   FreeformEdgeView,
   FreeformEntrySpec,
@@ -40,6 +41,9 @@ export type Layer = Revived<FreeformLayerSpec>;
 
 /** The condition of an edge as the parameters hold it. */
 export type EdgeSpec = Revived<FreeformEdgeSpec>;
+
+/** An edge of a chosen face with its conditions, which the kernel gives whether or not it can build the net. */
+export type EdgeChoice = Revived<FreeformEdgeChoiceView>;
 
 /** An edge of a rebuilt face as the kernel reports it. */
 export type EdgeView = Revived<FreeformEdgeView>;
@@ -143,6 +147,22 @@ export function freeformReportOf(state: Pick<AppState, 'mode'>): FreeformReport 
   const { mode } = state;
   const answer = mode.kind === 'editFeature' ? shownAnswer(mode.draft.preview) : null;
   return answer?.status === 'shown' ? answer.freeform : null;
+}
+
+/** No edges: one list for every state without them, so that what reads them does not see a change. */
+const NO_EDGES: readonly EdgeChoice[] = [];
+
+/**
+ * The edges of the faces of the open Freeform with their conditions, each once, in the order the page numbers them: as the
+ * kernel gave them with its last answer, also where it could not build the nets. None before the first answer and
+ * without a preview.
+ *
+ * # Preconditions
+ * None.
+ */
+export function freeformEdgesOf(state: Pick<AppState, 'mode'>): readonly EdgeChoice[] {
+  const { mode } = state;
+  return (mode.kind === 'editFeature' ? shownAnswer(mode.draft.preview)?.freeformEdges : null) ?? NO_EDGES;
 }
 
 /**
@@ -347,20 +367,13 @@ function pageCondition(condition: ContinuityLevel | null): Condition {
 }
 
 /**
- * The edges of the rebuilt faces as the kernel reports them, each once, in the order of the faces and their sides.
+ * What the kernel reports of the edge `edge` on the nets it built; none where it built none.
  *
  * # Preconditions
  * None.
  */
-export function reportedEdges(report: FreeformReport): readonly EdgeView[] {
-  const seen = new Set<NameId>();
-  return report.faces.flatMap((face) =>
-    face.edges.filter((edge) => {
-      const first = !seen.has(edge.edge);
-      seen.add(edge.edge);
-      return first;
-    }),
-  );
+export function reportedEdge(report: FreeformReport | null, edge: NameId): EdgeView | null {
+  return report?.faces.flatMap((face) => face.edges).find((reported) => reported.edge === edge) ?? null;
 }
 
 /**
@@ -375,7 +388,7 @@ export function conditionIndex(spec: FreeformSpec, edge: NameId): number | null 
 }
 
 /**
- * The condition of edge `edge` of the report: the one the parameters ask for it, else the one the kernel used, its
+ * The condition of edge `edge` of a chosen face: the one the parameters ask for it, else the one the kernel used, its
  * default.
  *
  * # Preconditions
@@ -500,16 +513,20 @@ export function missOf({
 }
 
 /**
- * The next edge along which the first direction of the net of `face` could run: one on the side after the one it runs
- * along now, so that the net turns by a quarter. None for a net without edges on that side.
+ * The next edge along which the first direction of the net with the edges `edges` could run: one on the side after the one
+ * it runs along now, that of `direction` or without one the side 0, so that the net turns by a quarter. None for a net
+ * without edges on that side.
  *
  * # Preconditions
  * None.
  */
-export function turnedDirection(face: FaceNet): NameId | null {
-  const now = face.edges.find((edge) => edge.edge === face.direction)?.side ?? 0;
+export function turnedDirection(
+  edges: readonly Pick<EdgeView, 'edge' | 'side'>[],
+  direction: NameId | null,
+): NameId | null {
+  const now = edges.find((edge) => edge.edge === direction)?.side ?? 0;
   // The first direction runs along the sides 0 and 2, across the sides 1 and 3.
-  return face.edges.find((edge) => edge.side !== null && edge.side % 2 !== now % 2)?.edge ?? null;
+  return edges.find((edge) => edge.side !== null && edge.side % 2 !== now % 2)?.edge ?? null;
 }
 
 /** The last step at which the parameters of a feature name every one of `faces` in a Freeform that is not suppressed. */

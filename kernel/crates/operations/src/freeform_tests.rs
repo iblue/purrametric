@@ -1,6 +1,6 @@
 //! Tests of the operation Freeform: the rows of the table of cases of the feature that the operation decides.
 
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
@@ -8,16 +8,17 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{EditEntry, EditFrame, NetSpace};
 use pm_geometry::{Circle, Continuity, Curve, CurveEval, Cylinder, Frame, NurbsSurface, Plane, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
-use pm_numerics::{MAX_LOCAL_TOL, Vec2, Vec3};
+use pm_numerics::{MAX_LOCAL_TOL, Vec2, Vec3, asin, atan2, cos, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, CheckScope, Direction, EdgeId, FaceId, Facing, VertexId, World};
 
 use crate::boolean_tests::{block, extruded_from, name_all, tube};
+use crate::freeform::ends_differ;
 use crate::prelude::*;
 use crate::tests::segment;
 use crate::{
-    EdgeJoint, FreeformError, FreeformSpec, JointTarget, NoChartReason, ProfileLoop, ProfileSegment, TargetPart,
-    TargetReason,
+    EdgeJoint, FreeformEdgeChoice, FreeformError, FreeformSpec, JointTarget, NoChartReason, ProfileLoop,
+    ProfileSegment, TargetPart, TargetReason,
 };
 
 fn name(token: Token, n: u32) -> Name {
@@ -767,4 +768,192 @@ fn the_lightest_net_is_straight_where_the_face_is_and_no_lighter_one_holds_the_t
     assert!((4..=8).contains(&arc), "{:?}", found.space);
     let coarse = of(round, 0.1).expect("a quarter cylinder");
     assert!(coarse.space.counts().iter().product::<usize>() < arc * axis);
+}
+
+/// A trough of 200 mm: the sheet between two arcs about (0, 40) of the radii 40 and 43 in the plane x-y, closed at both
+/// ends by a radial line between two rounds of radius 1 that are tangent to the line and to the arcs, extruded along z.
+/// Returns the body and the face of radius 40.
+fn trough(world: &mut World) -> (BodyId, FaceId) {
+    let centre = Vec3::new(0.0, 40.0, 0.0);
+    // The angle of the radial line from −y, and a point at the angle `a` from −y on the side `sign`.
+    let line = atan2(30.503548936860213, 40.0 - 14.124654547786864);
+    let polar = |r: f64, a: f64, sign: f64| centre + Vec3::new(sign * r * sin(a), -r * cos(a), 0.0);
+    let [inner, outer] = [41.0, 42.0].map(|r| line - asin(1.0 / r));
+    let corners = |sign: f64| {
+        [
+            polar(40.0, inner, sign),
+            polar(sqrt(41.0 * 41.0 - 1.0), line, sign),
+            polar(sqrt(42.0 * 42.0 - 1.0), line, sign),
+            polar(43.0, outer, sign),
+        ]
+    };
+    let ([a, b, c, d], [e, f, g, h]) = (corners(1.0), corners(-1.0));
+    let arc = |from: Vec3, to: Vec3, about: Vec3, r: f64, turn: f64, n: u32| {
+        let x = (from - about).normalized().expect("apart");
+        let frame = Frame::new(about, Vec3::Z * turn, x).expect("not parallel");
+        let to = (to - about) * (1.0 / r);
+        let angle = atan2(to.dot(x.cross(Vec3::Z) * -turn), to.dot(x));
+        ProfileSegment {
+            curve: Curve::Circle(Circle::new(frame, r)),
+            t0: 0.0,
+            t1: angle,
+            direction: Direction::Along,
+            name: name(Token::Arc, n),
+        }
+    };
+    let segments = vec![
+        // Counterclockwise: the outer arc from left to right, the right end, the inner arc back, the left end.
+        arc(h, d, centre, 43.0, 1.0, 1),
+        arc(d, c, polar(42.0, outer, 1.0), 1.0, 1.0, 2),
+        segment(c, b, 3),
+        arc(b, a, polar(41.0, inner, 1.0), 1.0, 1.0, 4),
+        arc(a, e, centre, 40.0, -1.0, 5),
+        arc(e, f, polar(41.0, inner, -1.0), 1.0, 1.0, 6),
+        segment(f, g, 7),
+        arc(g, h, polar(42.0, outer, -1.0), 1.0, 1.0, 8),
+    ];
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let profile = ProfileLoop {
+        segments,
+        corners: vec![h, d, c, b, a, e, f, g],
+    };
+    let body = extruded_from(world, 1, frame, &[profile], 200.0);
+    let face = facing(world, body, Vec3::Y);
+    (body, face)
+}
+
+/// The Edges of the trough's Face of radius 40 along z, beside the rounds.
+fn beside_rounds(world: &World, face: FaceId) -> [EdgeId; 2] {
+    let edges = world.face(face).lanes().map(|l| l.edge());
+    let lines: Vec<EdgeId> = edges
+        .filter(|e| !matches!(e.curve(), Curve::Circle(_)))
+        .map(|e| e.id())
+        .collect();
+    lines.try_into().expect("two edges along the trough")
+}
+
+/// The Freeform of the trough's Face of radius 40 with `spans` quintic spans along the arc, `edges` held to `order`.
+fn rebuilt_trough(world: &World, face: FaceId, spans: usize, edges: &[EdgeId], order: Continuity) -> FreeformSpec {
+    let mut asked = spec(vec![face], [5, 3], [spans, 1]);
+    asked.direction = Some(arcs_of(world, face)[0]);
+    asked.conditions.extend(edges.iter().map(|&edge| (edge, Some(order))));
+    asked
+}
+
+#[test]
+fn a_net_that_folds_for_g2_beside_a_round_names_the_edge_and_that_its_ends_rule_it_out() {
+    let mut world = World::new();
+    let (_, face) = trough(&mut world);
+    for edge in beside_rounds(&world, face) {
+        let asked = rebuilt_trough(&world, face, 1, &[edge], Continuity::G2);
+        assert_eq!(
+            world.clone().freeform(&asked).expect_err("a net that folds"),
+            FreeformError::EdgeFolds {
+                face,
+                edge,
+                order: Continuity::G2,
+                ends_differ: true,
+            }
+        );
+        // What the error is for: with G1 for this Edge the net is there.
+        let helped = rebuilt_trough(&world, face, 1, &[edge], Continuity::G1);
+        world.clone().freeform(&helped).expect("a net with G1");
+    }
+}
+
+#[test]
+fn no_number_of_spans_gives_g2_where_a_kept_edge_bends_otherwise_than_the_round() {
+    // The arcs of radius 40 at the ends stay: there the net bends by 1/40 towards the normal, the round by 1 away.
+    let missed_at_ends = 1.0 + 1.0 / 40.0;
+    for spans in [16, 50] {
+        let mut world = World::new();
+        let (_, face) = trough(&mut world);
+        let edges = beside_rounds(&world, face);
+        let asked = rebuilt_trough(&world, face, spans, &edges, Continuity::G2);
+        let report = world.freeform(&asked).expect("enough spans for a regular net");
+        for edge in edges {
+            let of = report.faces[0].edges.iter().find(|e| e.edge == edge).expect("its edge");
+            let (order, by) = of.missed.expect("G2 missed at the ends");
+            assert_eq!(order, Continuity::G2);
+            assert!((by - missed_at_ends).abs() < 1e-6, "{spans} spans miss G2 by {by}");
+        }
+    }
+}
+
+#[test]
+fn the_ends_of_an_edge_agree_where_the_curves_run_on_with_the_same_curvature() {
+    // A cylinder in two halves: the arcs at the ends of their common edges continue each other.
+    let mut world = World::new();
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let circle = Curve::Circle(Circle::new(frame, 10.0));
+    let half = |from: f64, n: u32| ProfileSegment {
+        curve: circle.clone(),
+        t0: from,
+        t1: from + PI,
+        direction: Direction::Along,
+        name: name(Token::Arc, n),
+    };
+    let profile = ProfileLoop {
+        segments: vec![half(0.0, 1), half(PI, 2)],
+        corners: vec![Vec3::X * 10.0, Vec3::X * -10.0],
+    };
+    let body = extruded_from(&mut world, 1, frame, &[profile], 20.0);
+    let seams = world.body(body).edges().filter(|e| matches!(e.curve(), Curve::Line(_)));
+    let mut lanes = 0;
+    for lane in seams.flat_map(|e| e.lanes()) {
+        assert!(!ends_differ(lane, &spec(vec![lane.face().id()], [5, 3], [1, 1])));
+        lanes += 1;
+    }
+    assert_eq!(lanes, 4);
+    let (_, face) = trough(&mut world);
+    let edge = beside_rounds(&world, face)[0];
+    let mut lanes = world.edge(edge).lanes().filter(|l| l.face().id() == face);
+    let lane = lanes.next().expect("its lane on the face");
+    assert!(ends_differ(lane, &rebuilt_trough(&world, face, 1, &[], Continuity::G2)));
+    // Not decided where the round is rebuilt too, and no matter of the curvature at the sharp edges of the ends.
+    let round = world.edge(edge).lanes().map(|l| l.face().id()).find(|&f| f != face);
+    let both = vec![face, round.expect("the round")];
+    assert!(!ends_differ(lane, &spec(both, [5, 3], [1, 1])));
+    let sharp = lane.next();
+    assert!(!ends_differ(sharp, &spec(vec![face], [5, 3], [1, 1])));
+}
+
+#[test]
+fn the_edges_of_a_freeform_are_known_with_their_conditions_whether_its_net_is_or_not() {
+    let mut world = World::new();
+    let (_, face) = trough(&mut world);
+    let edges = beside_rounds(&world, face);
+    // A net that is there: the edges of its report, in its order.
+    let asked = rebuilt_trough(&world, face, 1, &edges[..1], Continuity::G1);
+    let choices = world.freeform_edges(&asked);
+    let report = world.clone().freeform(&asked).expect("a net with G1");
+    let reported = report.faces[0].edges.iter().map(|e| FreeformEdgeChoice {
+        edge: e.edge,
+        default: e.default,
+        used: e.used,
+        side: e.side,
+    });
+    assert_eq!(choices, reported.collect::<Vec<_>>());
+
+    // One that is not: the same edges, one with what is asked of it.
+    let failing = rebuilt_trough(&world, face, 1, &edges[..1], Continuity::G2);
+    world.clone().freeform(&failing).expect_err("a net that folds");
+    let expected = choices.iter().map(|choice| FreeformEdgeChoice {
+        used: if choice.edge == edges[0] {
+            Some(Continuity::G2)
+        } else {
+            choice.used
+        },
+        ..*choice
+    });
+    assert_eq!(world.freeform_edges(&failing), expected.collect::<Vec<_>>());
+
+    // Without the four sides of a net (a direction that is no edge of the face): every edge, on no side.
+    let round = world.edge(edges[0]).lanes().map(|l| l.face()).find(|f| f.id() != face);
+    let mut elsewhere = round.expect("the round").lanes().map(|l| l.edge().id());
+    let mut astray = asked.clone();
+    astray.direction = elsewhere.find(|e| world.face(face).lanes().all(|l| l.edge().id() != *e));
+    let choices = world.freeform_edges(&astray);
+    assert_eq!(choices.len(), 4);
+    assert!(choices.iter().all(|choice| choice.side.is_none()));
 }

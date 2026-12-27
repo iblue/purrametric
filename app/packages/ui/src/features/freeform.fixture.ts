@@ -4,7 +4,7 @@
 // G0, which binds that row; the edges 13 on side 2 and 14 on side 3 are open and free.
 import type { ContinuityLevel } from '@purrametric/protocol';
 
-import type { EdgeView, FaceNet, FreeformReport } from './freeform';
+import type { EdgeChoice, EdgeView, FaceNet, FreeformReport } from './freeform';
 
 /** The control points along each direction of the net. */
 export const NET_SIDE = 6;
@@ -54,6 +54,14 @@ export const NET: FaceNet = {
   deviationAt: [0, 0, 0],
   needles: [],
 };
+
+/** The edges of the face with their conditions, which the kernel gives also where it cannot build the net. */
+export const EDGE_CHOICES: readonly EdgeChoice[] = NET.edges.map(({ edge, default: byDefault, used, side }) => ({
+  edge,
+  default: byDefault,
+  used,
+  side,
+}));
 
 /** The report of the one face. */
 export const REPORT: FreeformReport = { faces: [NET] };

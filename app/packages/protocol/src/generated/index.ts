@@ -134,6 +134,7 @@ export * from './FilletSet';
 export * from './FilletSizeKind';
 export * from './FilletTransition';
 export * from './FrameView';
+export * from './FreeformEdgeChoiceView';
 export * from './FreeformEdgeSpec';
 export * from './FreeformEdgeView';
 export * from './FreeformEntrySpec';

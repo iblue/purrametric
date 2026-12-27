@@ -430,9 +430,10 @@ fn as_net(world: &mut World, parts: &[Part], built: &Built, space: NetSpace) -> 
                 source: source(edge),
                 gap,
             },
-            FreeformError::Folds { .. } | FreeformError::LayerFolds { .. } | FreeformError::Crosses { .. } => {
-                NetFailure::Folds
-            }
+            FreeformError::Folds { .. }
+            | FreeformError::EdgeFolds { .. }
+            | FreeformError::LayerFolds { .. }
+            | FreeformError::Crosses { .. } => NetFailure::Folds,
             FreeformError::NoCommonTangentPlane { .. }
             | FreeformError::NoTarget { .. }
             | FreeformError::TargetRefused { .. }

@@ -342,6 +342,7 @@ The general case (held Edges through spans) is the constrained least squares of 
 | `ContinuityMissed` | edge, order, measured | section 7 |
 | `ToleranceNotReached` | face, deviation | section 7 |
 | `Folds` | face, entry (optional) | section 7 |
+| `EdgeFolds` | face, edge, order, ends_differ | section 7: the base net folds, is regular with every Edge held to G1 at most, and folds with the G2 or G3 of this Edge added; `ends_differ` where a held Edge at an end of it rules out G2 for every net ([Corners that rule out G2](#corners-that-rule-out-g2)) |
 | `Crosses` | face, other | section 7 |
 | `NotSymmetric` | entry | section 4 |
 | `NotConverged` | face | a least squares without a unique solution, the length of a side or the measure of continuity does not converge |
@@ -387,13 +388,22 @@ A realistic World (the module `arena` of `pm-arena`): a part of a few thousand F
 |---|---|
 | Faces | selection of Faces (several; one when entries exist) |
 | Net | degree u, degree v (1 to 11); spans u, v (1 to 50); direction (an Edge, empty = automatic). Spans by tolerance, extend and shrink wait for the surface distance and the box map (State of the implementation). |
-| Edges | the Edges of the chosen Faces with a tag each: Free (open Edges only), G0, G1, G2, G3; the default shown as the kernel reports it; picking an Edge in the view cycles its tag, as meowNURBS does with its pieces (the same continuity options) |
+| Edges | the Edges of the chosen Faces with a tag each: Free (open Edges only), G0, G1, G2, G3; the default shown as the kernel reports it; picking an Edge in the view cycles its tag, as meowNURBS does with its pieces (the same continuity options). The rows and the tags are there also where the feature fails (below) |
 | Edits (Freeform only) | the entries: picked nodes, frame (world, surface, plane with a plane reference), offset dx, dy, dz, falloff radius, symmetric (a plane reference), enabled, delete |
 | Display | the deviation of the rebuild as a colour map on the Face; a key that shows the original Face while it is held (not built: both wait for the surface distance) |
 
 **In the view.** The net of the Face (nodes and the lines between them) from the view the kernel sends; bound nodes grey (they do not move); nodes picked by a click, the modifier of the selection (Shift, Ctrl or Cmd) adds or removes, Alt picks a row, Alt with the modifier a column (the picking is screen computation on the positions the kernel sends; picking by a box is not built). The manipulator of the control points (`modes/manipulator.ts`, its drag of an offset in `modes/offset-drag.ts`, shared with `modes/control-points.ts`) stands at the middle of the picked nodes with the axes of the frame of the entry a drag changes: the world, the frame of the Surface at the first picked node, or the axes of its plane (the kernel sends the frame per node and the axes of each plane entry). A drag along an arrow sets the offset of the entry along that axis: the first drag on a selection creates an entry in the space of the current net; further drags on the same selection and frame change that entry. The preview is the full preview of the feature (`fullPreview`), the result itself.
 
 **View from the kernel.** `ReplyBody::Previewed` gets an optional field `freeform: Option<FreeformView>`, as the loft has `connectors`: per rebuilt Face the net (degree, spans, the nodes of S and of B), the bound nodes, the frames per node (world, surface, plane of each entry in use), the Edges with their default and their used condition and the continuity measured, the deviation of B (maximum, mean, where; per vertex of the Face's mesh for the colour map), the `direction` used, and per entry the nodes of the current net it moves and the share kept. The UI computes nothing of it.
+
+**What the page shows where the feature fails.** A failed Freeform has no nets, so `freeform` is empty then; the Edges of the chosen Faces with their conditions do not depend on a net and come in a field of their own, `freeform_edges: Vec<FreeformEdgeChoiceView>` (the Edge, its default condition, the condition asked, the side of the net), read from the state before the feature (`OperationsWorld::freeform_edges`). The page draws the rows of the Edges, their joints and their tags always from this field, never from the nets, so a user takes back what the feature fails at where they asked for it, also in a Freeform that fails as soon as it is opened. The button that turns the net takes the sides from it while there is no net.
+
+| Answer to the preview | Rows and tags of the Edges | What an Edge misses, the share an entry keeps, the deviation, the net |
+|---|---|---|
+| nets | from `freeform_edges` | from the nets |
+| the feature fails | from `freeform_edges` | not shown: they belong to a net that is not there |
+| the preview is refused as a whole | those of the last answer, while the Faces are the same | not shown |
+| none yet, or a Face that does not resolve | none for that Face | not shown |
 
 **i18n keys** (English and German, as every key):
 
@@ -562,7 +572,7 @@ Not built in this stage, each a point of its own:
 - **Held trims on a box map**, images requiring a change of Edge parameter, `extend` and `shrink` off.
 - **The tube map** (`NoChart { reason: Tube }`, open point 4).
 - **Edges held through spans** (open point 1): on the sides map every held Edge lies on a side.
-- **The reliefs at Vertices** where two held Edges ask incompatible derivatives (meowNURBS's Vertex rule): the acceptance fails there instead with `ContinuityMissed` or `EdgeOff`.
+- **The reliefs at Vertices** where two held Edges ask incompatible derivatives (meowNURBS's Vertex rule): the acceptance fails there instead with `ContinuityMissed` or `EdgeOff`. At G2 beside a tight round this is what keeps the order from being reached, not the number of spans ([Corners that rule out G2](#corners-that-rule-out-g2)).
 - **Crossings with the neighbours** away from what they share: the acceptance asks `crossing_faces_of`, which leaves out Faces that share an Edge or a Vertex with a rebuilt Face.
 - **The meowNURBS port on the shared target** `matched_cross_derivative`: it keeps its own copy until its own design moves it.
 - **The memo of the prepared fit** (F2, F3): every regeneration and every drag step fits B again.
@@ -573,6 +583,23 @@ Not built in this stage, each a point of its own:
 **Measured cost of a regeneration** (the optimized test build on the development machine, the top of a block of 20 × 10 × 5 mm, its Edges G0, best of five): a net of 6 × 6 control points (degree 5, one span) 1.0 ms without and 1.6 ms with an entry; 20 × 20 (degree 5, 15 spans) 21 ms with or without an entry. Every drag step regenerates the feature: on a net of 20 × 20 control points that is about 21 ms of each step until the memo of the prepared fit is built (the round trip, the tessellation and the drawing come on top, not measured here).
 
 **Measured on the sides map.** The derivative of order m across a held side at a corner is fixed by the row of the side it meets, which a lower pass fitted (section 1: the corner control points are held from the lowest pass that reaches them). Where a G1 side meets a G0 side, G1 at that corner is therefore as accurate as the end tangent of the fitted G0 side, and a least squares to positions fits end tangents far worse than positions. A round of radius 4 between two planes, held G1 to the planes and G0 to its two arcs (the end caps), rebuilt at degree 5: the largest angle between the normals along the lines is 3.3·10⁻⁴ rad with one span along the arcs, 1.1·10⁻⁵ with three, 6.1·10⁻⁷ with six and 1.8·10⁻⁸ with twelve, and it lies at the corners; the gaps of the arcs are below 10⁻⁵ mm from three spans on. The kernel's rule over the lever of the two Faces (about 18 mm) asks 5·10⁻⁷ rad, so the round is accepted from twelve spans on and fails with `ContinuityMissed` below. Most Faces of the old corpus have one span (section [Translation of old files](#translation-of-old-files)) and will fail the same way where a G0 Edge meets a G1 Edge at a corner. Whether the corners should take the higher-order targets of the side they meet already in the lower pass (the Vertex rule of meowNURBS, which this stage does not build) is a decision for the design, not made here.
+
+### Corners that rule out G2
+
+Two Surfaces that meet with G2 along an Edge have the same normal curvature in every direction at each of its points, its ends included. A held Edge that leaves an end of it keeps its Curve and lies on the rebuilt Face, so the curvature of that Curve towards the normal is the normal curvature of the rebuilt Face in its direction. Where the Face beside has another one in that direction, no Surface has G2 along the whole Edge, whatever its net. `ends_differ` in `freeform.rs` of `pm-operations` tests exactly this.
+
+The case it was found on: a trough with an inner Face of radius 40 mm between two rounds of 1 mm, extruded by 200 mm, the inner Face rebuilt at degree 5 by 3, the arcs at the ends G0. The arcs bend by 1/40 towards the normal, the rounds by 1 away from it: the difference at the four corners is 1.025 1/mm for every net. Measured with G2 at both long Edges, degree along the arc and spans along it:
+
+| Spans | 1 | 2 | 4 | 8 | 16 | 32 | 64 | 100 |
+|---|---|---|---|---|---|---|---|---|
+| Degree 5: largest deviation in mm | crosses | folds | crosses | 2.80 | 0.70 | 0.18 | 0.044 | 0.018 |
+| Degree 7 | folds | folds | crosses | 1.04 | 0.26 | 0.066 | 0.016 | 0.0067 |
+| Degree 9 | crosses | crosses | 1.65 | 0.51 | 0.13 | 0.032 | 0.0081 | 0.0033 |
+| G2 missed at the corners in 1/mm (every net that is there) | | | 1.025 | 1.025 | 1.025 | 1.025 | 1.025 | 1.025 |
+
+Within the Edge the net does turn to the round: with 8 spans along the trough its curvature is −1.09 at a tenth of the Edge and −1.02 in the middle, against −1. With G2 at one of the two Edges and one span the net folds, and with G1 there it does not, which is what the message says. A tension below 1 does not help: at 0.1 every net tried folds, G1 included.
+
+What G2 needs here, in this order: the reliefs at Vertices, which free the ends of the Edge from the condition; then spans near the Edge as short as the round is tight. In a computation in the plane of the profile alone, quintic nets with G2 at both ends stay within 0.26 mm with 10 control points and 0.0038 mm with 16 where the inner knots crowd towards the Edges, against 0.56 mm with 21 on equal spans. Neither is built.
 
 ## Rejected
 

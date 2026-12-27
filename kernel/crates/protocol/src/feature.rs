@@ -2266,6 +2266,23 @@ pub struct LightestNetView {
     pub deviation: f64,
 }
 
+/// An edge of a face that a Freeform rebuilds and the condition it is asked for, known whether or not the net can be
+/// built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FreeformEdgeChoiceView {
+    /// The edge.
+    pub edge: NameId,
+    /// The condition it has by default; none for free.
+    pub default: Option<ContinuityLevel>,
+    /// The condition asked, the default where the feature asks for none; none for free.
+    pub used: Option<ContinuityLevel>,
+    /// The side of the net it lies along, as in [`FreeformEdgeView::side`]; none for a face without four sides, and where
+    /// the feature does not decide which of them is the first.
+    pub side: Option<u32>,
+}
+
 /// An edge of a face a Freeform rebuilt and its condition.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

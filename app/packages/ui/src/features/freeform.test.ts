@@ -14,7 +14,9 @@ import {
   FREEFORM_DEFAULT_SPANS,
   FREEFORM_MAX_SPANS,
   freeformComplete,
+  freeformEdgesOf,
   freeformNumbers,
+  freeformReportOf,
   type FreeformReport,
   type FreeformSpec,
   isAligned,
@@ -24,7 +26,7 @@ import {
   newEntry,
   newFreeform,
   nextCondition,
-  reportedEdges,
+  reportedEdge,
   settled,
   shapedBefore,
   type Stroke,
@@ -40,7 +42,8 @@ import {
   withoutTarget,
   withStroke,
 } from './freeform';
-import { edgeView, NET } from './freeform.fixture';
+import { draggedPage } from '../modes/dragged-page.fixture';
+import { EDGE_CHOICES, edgeView, NET, REPORT } from './freeform.fixture';
 
 const spec = newFreeform([7]);
 
@@ -163,8 +166,14 @@ describe('the conditions of the edges', () => {
     throw new Error('the net has four edges');
   }
 
-  it('lists every edge once, in the order of the faces', () => {
-    expect(reportedEdges({ faces: [NET, NET] }).map(({ edge }) => edge)).toEqual([11, 12, 13, 14]);
+  it('come from the last answer of the kernel, also where it built no net, and their mismatch only from a net', () => {
+    const failed = draggedPage(spec, { freeformEdges: EDGE_CHOICES }).app.store.getState();
+    expect(freeformEdgesOf(failed)).toBe(EDGE_CHOICES);
+    expect(freeformReportOf(failed)).toBeNull();
+    expect(reportedEdge(freeformReportOf(failed), 12)).toBeNull();
+    expect(freeformEdgesOf({ mode: { kind: 'model' } })).toEqual([]);
+    expect(reportedEdge(REPORT, 12)).toBe(NET.edges[1]);
+    expect(reportedEdge(REPORT, 99)).toBeNull();
   });
 
   it('shows the condition asked, else the one the kernel used, and changes it in its place', () => {
@@ -208,9 +217,11 @@ describe('the conditions of the edges', () => {
   });
 
   it('turns the net by an edge of a side beside the one it runs along', () => {
-    expect(turnedDirection(NET)).toBe(12);
-    expect(turnedDirection({ ...NET, direction: 12 })).toBe(11);
-    expect(turnedDirection({ ...NET, edges: [held] })).toBeNull();
+    expect(turnedDirection(NET.edges, NET.direction)).toBe(12);
+    expect(turnedDirection(NET.edges, 12)).toBe(11);
+    expect(turnedDirection([held], NET.direction)).toBeNull();
+    // Without a direction the net runs along the side 0.
+    expect(turnedDirection(NET.edges, null)).toBe(12);
   });
 });
 

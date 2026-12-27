@@ -1116,6 +1116,10 @@ impl Coded for OperationFailure {
                     FreeformError::LayerFolds { .. } => {
                         data.segment("LayerFolds");
                     }
+                    FreeformError::EdgeFolds { order, ends_differ, .. } => {
+                        data.segment(if ends_differ { "EndsDiffer" } else { "EdgeFolds" })
+                            .segment(["G0", "G1", "G2", "G3"][order.order()]);
+                    }
                     FreeformError::Folds { entry: None, .. } => {
                         data.segment("BaseFolds");
                     }
@@ -3416,6 +3420,26 @@ mod tests {
                     reason: TargetReason::NothingBeside,
                 },
                 "Operation.Freeform.TargetRefused.NothingBeside",
+                vec![],
+            ),
+            (
+                FreeformError::EdgeFolds {
+                    face: face_id,
+                    edge,
+                    order: Continuity::G3,
+                    ends_differ: false,
+                },
+                "Operation.Freeform.EdgeFolds.G3",
+                vec![],
+            ),
+            (
+                FreeformError::EdgeFolds {
+                    face: face_id,
+                    edge,
+                    order: Continuity::G2,
+                    ends_differ: true,
+                },
+                "Operation.Freeform.EndsDiffer.G2",
                 vec![],
             ),
             (

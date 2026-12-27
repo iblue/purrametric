@@ -83,8 +83,8 @@ pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
 pub use freeform::{
-    EdgeJoint, FreeformEdge, FreeformError, FreeformFace, FreeformFaceEdits, FreeformReport, FreeformSpec, JointTarget,
-    LightestNet, NoChartReason, TargetPart, TargetReason,
+    EdgeJoint, FreeformEdge, FreeformEdgeChoice, FreeformError, FreeformFace, FreeformFaceEdits, FreeformReport,
+    FreeformSpec, JointTarget, LightestNet, NoChartReason, TargetPart, TargetReason,
 };
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
@@ -3263,6 +3263,17 @@ pub trait OperationsWorld {
     /// ```
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError>;
 
+    /// The Edges of the Faces the Freeform `spec` rebuilds with their default conditions and those it asks for, each Edge
+    /// once, by Face in the order of the sides of its net from the first (in the order of its Loops where it has no four
+    /// sides). Read from the World before the rebuild, so that they are known also where the rebuild fails.
+    ///
+    /// # Preconditions
+    /// The Faces, Edges and Vertices of `spec` are of the World.
+    ///
+    /// # Cost
+    /// The sides of the Faces and a tangency test per Edge.
+    fn freeform_edges(&self, spec: &FreeformSpec) -> Vec<FreeformEdgeChoice>;
+
     /// The net with the fewest control points that stays within `tolerance` of `face` and of its held Edges where the
     /// Freeform `spec` rebuilds it, sought among the nets of one span per direction up to the degree 7 and of quintic
     /// spans beyond; of two with equally many the one with the plainer directions. The softness, the joints and the
@@ -4059,6 +4070,10 @@ impl OperationsWorld for World {
 
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError> {
         freeform::freeform(self, spec)
+    }
+
+    fn freeform_edges(&self, spec: &FreeformSpec) -> Vec<FreeformEdgeChoice> {
+        freeform::freeform_edges(self, spec)
     }
 
     fn lightest_net(

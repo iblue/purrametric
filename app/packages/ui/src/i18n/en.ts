@@ -2033,9 +2033,9 @@ export const en = {
   'warning.Freeform.ContinuityMissed.G1':
     'The net misses G1 at {o0} by up to {a0}°. More spans or a higher degree can help.',
   'warning.Freeform.ContinuityMissed.G2':
-    'The net misses G2 at {o0} by up to {n0} 1/mm. More spans or a higher degree can help.',
+    'The net misses G2 at {o0} by up to {n0} 1/mm. More spans or a higher degree can help, but not where a kept edge at its end bends differently from the face beside it.',
   'warning.Freeform.ContinuityMissed.G3':
-    'The net misses G3 at {o0} by up to {n0} 1/mm². More spans or a higher degree can help.',
+    'The net misses G3 at {o0} by up to {n0} 1/mm². More spans or a higher degree can help, but not where a kept edge at its end bends differently from the face beside it.',
   'warning.Rib.PartlyOpen':
     'Beside the curves {objects}, the bodies do not close off every part of the rib: the open parts are left out.',
   'warning.Sweep.SelfIntersecting':
@@ -2646,6 +2646,14 @@ export const en = {
     'The net cannot reach {o0}: it lies up to {n0} mm from the edge. More spans or a higher degree can help.',
   'error.Operation.Freeform.BaseFolds':
     'The rebuilt net of {o0} folds over itself. More spans or another direction can help.',
+  'error.Operation.Freeform.EdgeFolds.G2':
+    'G2 at {o0} folds the net of {o1} over itself: the net cannot follow how the face beside the edge bends. G1 for this edge helps.',
+  'error.Operation.Freeform.EdgeFolds.G3':
+    'G3 at {o0} folds the net of {o1} over itself: the net cannot follow how the face beside the edge bends. G1 for this edge helps.',
+  'error.Operation.Freeform.EndsDiffer.G2':
+    'The net of {o1} cannot have G2 along all of {o0}: the edges at its ends are kept, and they bend differently from the face beside it. G1 for this edge helps.',
+  'error.Operation.Freeform.EndsDiffer.G3':
+    'The net of {o1} cannot have G3 along all of {o0}: the edges at its ends are kept, and they bend differently from the face beside it. G1 for this edge helps.',
   'error.Operation.Freeform.Folds':
     'Entry {n0} folds the net of {o0} over itself. A smaller offset or a falloff can help.',
   'error.Operation.Freeform.Crosses': 'The rebuilt {o0} crosses {o1}.',

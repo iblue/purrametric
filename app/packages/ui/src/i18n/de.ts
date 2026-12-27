@@ -2105,9 +2105,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.Freeform.ContinuityMissed.G1':
     'Das Netz verfehlt G1 an {o0} um bis zu {a0}°. Mehr Abschnitte oder ein höherer Grad können helfen.',
   'warning.Freeform.ContinuityMissed.G2':
-    'Das Netz verfehlt G2 an {o0} um bis zu {n0} 1/mm. Mehr Abschnitte oder ein höherer Grad können helfen.',
+    'Das Netz verfehlt G2 an {o0} um bis zu {n0} 1/mm. Mehr Abschnitte oder ein höherer Grad können helfen, aber nicht, wo eine erhaltene Kante an ihrem Ende sich anders krümmt als die Fläche daneben.',
   'warning.Freeform.ContinuityMissed.G3':
-    'Das Netz verfehlt G3 an {o0} um bis zu {n0} 1/mm². Mehr Abschnitte oder ein höherer Grad können helfen.',
+    'Das Netz verfehlt G3 an {o0} um bis zu {n0} 1/mm². Mehr Abschnitte oder ein höherer Grad können helfen, aber nicht, wo eine erhaltene Kante an ihrem Ende sich anders krümmt als die Fläche daneben.',
   'warning.Rib.PartlyOpen':
     'Neben den Kurven {objects} schließen die Körper nicht jeden Teil der Rippe ab: Die offenen Teile werden ausgelassen.',
   'warning.Sweep.SelfIntersecting':
@@ -2774,6 +2774,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Das Netz erreicht {o0} nicht: Es liegt bis zu {n0} mm von der Kante entfernt. Mehr Abschnitte oder ein höherer Grad können helfen.',
   'error.Operation.Freeform.BaseFolds':
     'Das neu aufgebaute Netz von {o0} faltet sich über sich selbst. Mehr Abschnitte oder eine andere Richtung können helfen.',
+  'error.Operation.Freeform.EdgeFolds.G2':
+    'G2 an {o0} faltet das Netz von {o1} über sich selbst: Es kann der Krümmung der Fläche neben der Kante nicht folgen. G1 für diese Kante hilft.',
+  'error.Operation.Freeform.EdgeFolds.G3':
+    'G3 an {o0} faltet das Netz von {o1} über sich selbst: Es kann der Krümmung der Fläche neben der Kante nicht folgen. G1 für diese Kante hilft.',
+  'error.Operation.Freeform.EndsDiffer.G2':
+    'Das Netz von {o1} kann G2 nicht an der ganzen {o0} haben: Die Kanten an ihren Enden bleiben erhalten und krümmen sich anders als die Fläche daneben. G1 für diese Kante hilft.',
+  'error.Operation.Freeform.EndsDiffer.G3':
+    'Das Netz von {o1} kann G3 nicht an der ganzen {o0} haben: Die Kanten an ihren Enden bleiben erhalten und krümmen sich anders als die Fläche daneben. G1 für diese Kante hilft.',
   'error.Operation.Freeform.Folds':
     'Eintrag {n0} faltet das Netz von {o0} über sich selbst. Ein kleinerer Versatz oder ein Abklingen können helfen.',
   'error.Operation.Freeform.Crosses': 'Die neu aufgebaute {o0} schneidet {o1}.',

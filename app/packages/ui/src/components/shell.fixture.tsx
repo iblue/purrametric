@@ -574,6 +574,7 @@ export function answer(request: Request): ScriptedAnswer {
           fillet: null,
           curve: null,
           freeform: null,
+          freeformEdges: [],
           manipulator: null,
         },
       };

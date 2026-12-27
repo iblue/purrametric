@@ -1936,6 +1936,7 @@ export function createApp(dependencies: AppDependencies): App {
         fillet,
         curve,
         freeform,
+        freeformEdges,
         manipulator,
         changedObjects,
         views,
@@ -1955,12 +1956,18 @@ export function createApp(dependencies: AppDependencies): App {
           fillet,
           curve,
           freeform,
+          freeformEdges,
           manipulator,
           changedObjects,
         },
       });
     } else if (outcome.kind === 'failed') {
-      setDraft({ ...current, spec: kept, preview: { status: 'refused', error: outcome.error } });
+      const freeformEdges = keptFreeformEdges(current);
+      setDraft({
+        ...current,
+        spec: kept,
+        preview: { status: 'refused', error: outcome.error, ...(freeformEdges && { freeformEdges }) },
+      });
     } else if (outcome.kind === 'cancelled') {
       // The kernel stopped the preview in place: it still shows the answer before, or none.
       const before =
@@ -2923,6 +2930,19 @@ function draftEdit(draft: FeatureDraft): Revived<FeatureEdit> {
   return draft.target === null
     ? { type: 'insert', spec: draft.spec, expressions }
     : { type: 'replace', feature: draft.target, spec: draft.spec, expressions };
+}
+
+/**
+ * The edges of the faces of a Freeform that the last answer to the preview of `draft` gave, for an answer without them:
+ * only while the faces are the ones that answer was for (see `FeatureDraft.accepted`), none otherwise.
+ */
+function keptFreeformEdges({ preview, spec, accepted }: FeatureDraft) {
+  const same =
+    spec.type === 'freeform' &&
+    accepted?.type === 'freeform' &&
+    spec.faces.length === accepted.faces.length &&
+    spec.faces.every((face, at) => face === accepted.faces[at]);
+  return same ? shownAnswer(preview)?.freeformEdges : undefined;
 }
 
 /**

@@ -7,7 +7,7 @@ use pm_expression::{Expression, Number, NumberKind};
 use pm_geometry::Frame;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
-use pm_operations::LightestNet;
+use pm_operations::{FreeformEdgeChoice, LightestNet};
 use pm_sketch::Sketch;
 
 use crate::boolean_feature::BooleanFeature;
@@ -1030,6 +1030,21 @@ impl Feature {
         };
         let operation = Cell::new(None);
         plane.parameter_marks(&mut Regeneration::new(self, input, &[], &[], &operation))
+    }
+
+    /// The Edges of the Faces this Freeform rebuilds on `input` with their conditions and names, also where the rebuild
+    /// fails ([`OperationsWorld::freeform_edges`]); empty for another feature. A reference that does not resolve is left
+    /// out. The references resolve as in [`Feature::regenerate`], through a context of the feature on `input` whose state is
+    /// never written.
+    ///
+    /// # Cost
+    /// That of [`OperationsWorld::freeform_edges`].
+    pub fn freeform_edges(&self, input: &State) -> Vec<(FreeformEdgeChoice, Option<Name>)> {
+        let Feature::Freeform(freeform) = self else {
+            return Vec::new();
+        };
+        let operation = Cell::new(None);
+        freeform.edges(&mut Regeneration::new(self, input, &[], &[], &operation))
     }
 
     /// The net with the fewest control points that stays within `tolerance` of the Face of the reference `face` of this

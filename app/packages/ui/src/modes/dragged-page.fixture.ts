@@ -2,7 +2,7 @@
 // kernel double that answers no preview, so that the page keeps the reports it was opened with, and the viewer double,
 // which looks from above at one pixel per millimetre.
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
-import type { CurvePreviewView, FreeformView, Revived } from '@purrametric/protocol';
+import type { CurvePreviewView, FreeformEdgeChoiceView, FreeformView, Revived } from '@purrametric/protocol';
 import { createApp, memoryFonts, memoryLibrary, type Spec } from '@purrametric/store';
 
 import { ViewerDouble } from '../components/shell.fixture';
@@ -14,6 +14,7 @@ import type { PointerInput } from './controller';
 export interface Reports {
   readonly curve?: Revived<CurvePreviewView>;
   readonly freeform?: Revived<FreeformView>;
+  readonly freeformEdges?: readonly Revived<FreeformEdgeChoiceView>[];
 }
 
 /** The page of `spec` open with its preview shown, which brought `reports`. */
@@ -50,6 +51,7 @@ export function draggedPage(spec: Spec, reports: Reports) {
           fillet: null,
           curve: reports.curve ?? null,
           freeform: reports.freeform ?? null,
+          freeformEdges: reports.freeformEdges ?? [],
           manipulator: null,
           changedObjects: [],
         },

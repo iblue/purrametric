@@ -48,11 +48,13 @@ import {
   conditionIndex,
   conditionOf,
   conditionsOf,
+  type EdgeChoice,
   type EdgeView,
   type Entry,
   evening,
   FREEFORM_CORNERS,
   freeformComplete,
+  freeformEdgesOf,
   freeformNumbers,
   type FreeformReport,
   freeformReportOf,
@@ -64,7 +66,7 @@ import {
   newEntry,
   newFreeform,
   nextCondition,
-  reportedEdges,
+  reportedEdge,
   shapedBefore,
   turnedDirection,
   withComponent,
@@ -319,10 +321,10 @@ function missText(locale: Locale, edge: EdgeView): string | null {
 }
 
 /**
- * The tags of the edges of the rebuilt faces in the 3D view: each with its number on the page, its condition and what
- * it misses of it, at the middle of the edge in the input of the page as the kernel reports it, standing for the edge;
- * a click on one steps its condition (see `nextCondition`). An edge the input does not show has no tag; none before the
- * kernel reports the nets.
+ * The tags of the edges of the chosen faces in the 3D view: each with its number on the page, its condition and, on a net
+ * the kernel built, whether it misses it, at the middle of the edge in the input of the page, standing for the edge; a
+ * click on one steps its condition (see `nextCondition`), also where the kernel could not build the net. An edge the
+ * input does not show has no tag; none before the kernel gives the edges.
  *
  * # Preconditions
  * None.
@@ -334,14 +336,16 @@ export function edgeTags(
   state: Pick<AppState, 'mode' | 'views'>,
   spec: FreeformSpec,
 ): readonly FeatureMarker<FreeformSpec>[] {
-  const report = freeformReportOf(state);
-  if (report === null) {
+  const edges = freeformEdgesOf(state);
+  if (edges.length === 0) {
     return [];
   }
+  const report = freeformReportOf(state);
   const view = inputView(state);
-  return reportedEdges(report).flatMap((edge, k) => {
+  return edges.flatMap((edge, k) => {
     const middle = viewMiddle(view, edge.edge);
     const condition = conditionOf(spec, edge);
+    const misses = (reportedEdge(report, edge.edge)?.missed ?? null) !== null;
     return middle === null
       ? []
       : [
@@ -350,9 +354,9 @@ export function edgeTags(
             position: middle,
             look: {
               kind: 'tag',
-              text: edge.missed === null ? 'freeform.tag' : 'freeform.tagMissed',
+              text: misses ? 'freeform.tagMissed' : 'freeform.tag',
               values: { n0: k + 1, condition: { key: TAG_TEXTS[condition] } },
-              warns: edge.missed !== null,
+              warns: misses,
             },
             object: edge.edge,
             clicked: withCondition(spec, edge, nextCondition(edge, condition)),
@@ -566,7 +570,13 @@ function NetRows({ spec, failure, change }: SectionProps) {
   const face = report?.faces.length === 1 ? report.faces[0] : undefined;
   const own = face?.own ?? null;
   const isOwn = own !== null && own.degree.join() === spec.degree.join() && own.spans.join() === spec.spans.join();
-  const turned = face === undefined ? null : turnedDirection(face);
+  const edges = useAppState(freeformEdgesOf);
+  const turned =
+    report === null && spec.faces.length === 1
+      ? turnedDirection(edges, null)
+      : face === undefined
+        ? null
+        : turnedDirection(face.edges, face.direction);
   return (
     <Section title="freeform.net" icon="freeform">
       <NetSizeFields size={spec} failure={failure} change={(size) => change({ ...spec, ...wireSize(size) })} />
@@ -612,14 +622,16 @@ function NetRows({ spec, failure, change }: SectionProps) {
 /** Properties of the row of an edge. */
 interface EdgeRowProps {
   readonly spec: FreeformSpec;
-  readonly edge: EdgeView;
+  readonly edge: EdgeChoice;
+  /** The edge on the net the kernel built; none where it built none. */
+  readonly reported: EdgeView | null;
   /** The number of the edge on the page and in its tag, from 1. */
   readonly number: number;
   readonly change: (spec: FreeformSpec) => void;
 }
 
 /** The joint of an edge in full: its target, the tension and the fullness, and the rows that follow it. */
-function JointRows({ spec, edge, change }: Omit<EdgeRowProps, 'number'>) {
+function JointRows({ spec, edge, change }: Omit<EdgeRowProps, 'number' | 'reported'>) {
   const { ui } = useUiContext();
   const k = conditionIndex(spec, edge.edge);
   const asked = k === null ? undefined : spec.edges[k];
@@ -683,11 +695,11 @@ function JointRows({ spec, edge, change }: Omit<EdgeRowProps, 'number'>) {
 }
 
 /**
- * An edge of a rebuilt face by its number and its label, with the choice of its condition among those it may take (see
- * `conditionsOf`), what it misses of it, and a button that shows its joint in full. Hovering the row emphasizes the
+ * An edge of a chosen face by its number and its label, with the choice of its condition among those it may take (see
+ * `conditionsOf`), what it misses of it on the net the kernel built, and a button that shows its joint in full. Hovering the row emphasizes the
  * edge, and with it its tag in the 3D view; the row is emphasized while the edge is hovered, e.g. by its tag.
  */
-function EdgeRow({ spec, edge, number, change }: EdgeRowProps) {
+function EdgeRow({ spec, edge, reported, number, change }: EdgeRowProps) {
   const t = useTranslate();
   const nameLabel = useNameLabel();
   const { app, ui } = useUiContext();
@@ -697,7 +709,7 @@ function EdgeRow({ spec, edge, number, change }: EdgeRowProps) {
   const id = useId();
   const condition = conditionOf(spec, edge);
   const options = conditionsOf(edge);
-  const missed = missText(locale, edge);
+  const missed = reported === null ? null : missText(locale, reported);
   const toggle = () => ui.setState({ freeform: { ...ui.getState().freeform, edge: open ? null : edge.edge } });
   return (
     <>
@@ -746,12 +758,14 @@ function EdgeRow({ spec, edge, number, change }: EdgeRowProps) {
 }
 
 /**
- * The section of the edges: the open edges brought to edges of other sheets, and a row per edge of the rebuilt faces
- * once the kernel reports them.
+ * The section of the edges: the open edges brought to edges of other sheets, and a row per edge of the chosen faces once
+ * the kernel gives them. The rows stay where the kernel cannot build the nets, so that the user can take back what it
+ * fails at; what an edge misses is only shown of nets it built.
  */
 function EdgeRows({ spec, change }: Omit<SectionProps, 'failure'>) {
   const t = useTranslate();
   const { app } = useUiContext();
+  const edges = useAppState(freeformEdgesOf);
   const report = useAppState(freeformReportOf);
   // The section leaves the page with the hovered edge of a row, which then leaves it without an event.
   useEffect(() => () => app.actions.setHover(null), [app]);
@@ -760,10 +774,16 @@ function EdgeRows({ spec, change }: Omit<SectionProps, 'failure'>) {
     <Section title="freeform.edges" icon="freeform">
       <SelectionBox field={ALIGN} spec={spec} change={change} />
       {waiting >= 0 && <SelectionBox field={targetField(waiting)} spec={spec} change={change} />}
-      {report !== null &&
-        reportedEdges(report).map((edge, k) => (
-          <EdgeRow key={edge.edge} spec={spec} edge={edge} number={k + 1} change={change} />
-        ))}
+      {edges.map((edge, k) => (
+        <EdgeRow
+          key={edge.edge}
+          spec={spec}
+          edge={edge}
+          reported={reportedEdge(report, edge.edge)}
+          number={k + 1}
+          change={change}
+        />
+      ))}
       <div className="pm-note">{t('freeform.edgesHint')}</div>
     </Section>
   );
