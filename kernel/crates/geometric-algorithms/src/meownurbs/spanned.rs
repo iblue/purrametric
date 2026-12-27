@@ -30,7 +30,6 @@ use pm_numerics::{
 };
 
 use super::domain::greville;
-use super::jumps::Turns;
 use super::spline_ls::Grid;
 use super::support::{Banded, MAX_DERS, MAX_ORDER, V3, ders_basis_funs, find_span, v2};
 
@@ -44,7 +43,7 @@ const TURN_STEPS: usize = 4;
 /// squares. It is 1 for equal sections and 2r / (1 + r²) for one r times the other, 0 where they have nothing in
 /// common or one is straight. So a section of half the size of the other (0.8) counts in full and one of an
 /// eighth (0.25) not at all.
-const AGREEMENT: (f64, f64) = (0.25, 0.75);
+pub(super) const AGREEMENT: (f64, f64) = (0.25, 0.75);
 
 /// The difference between the twist of the sections and the turn of the rails about the chord, in rad, up to which the
 /// sections count in full, and from which on not at all. Half a turn is the end because there turning on and turning
@@ -67,8 +66,15 @@ const CHORD_STEP: (f64, f64) = (0.25, 0.85);
 /// arc that turns by 300 degrees is 1.9 times as high as its chord is long.
 const LEVER: (f64, f64) = (0.1, 0.5);
 
+/// How the sides along u and those along v turn from the one at the start of the other axis to the one at its end, and how
+/// far they show that they do, from 0 to 1.
+pub(super) type Turns = [(Mat3, f64); 2];
+
+/// The turns of sides that show none.
+pub(super) const UNTURNED: Turns = [(Mat3::IDENTITY, 0.0); 2];
+
 /// 0 up to the first of `limits`, 1 from the second on, smooth between them.
-fn from_to(value: f64, (none, full): (f64, f64)) -> f64 {
+pub(super) fn from_to(value: f64, (none, full): (f64, f64)) -> f64 {
     let share = (value - none) / (full - none);
     smoothstep(clamp_exact(share, 0.0, 1.0, "a share of the way, at most all of it"))
 }

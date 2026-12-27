@@ -35,9 +35,9 @@
 )]
 
 mod band;
+mod course;
 mod domain;
 mod dome;
-mod jumps;
 mod meow;
 mod plate;
 mod policy;
@@ -61,7 +61,6 @@ use pm_numerics::{
 use band::Band;
 use domain::{chain_order, fill_plane, four_sides, kinks_of, polys_of, ring_steepness, ring_width, table_at};
 use dome::dome_walls;
-use jumps::{LoneJumps, SideJump};
 use policy::Policy;
 use spline_ls::Grid;
 use support::{Loops2, V2, V3, v2};
@@ -416,8 +415,6 @@ impl Domain {
 struct Sides {
     w: f64,
     h: f64,
-    /// The length of each side in space.
-    lengths: [f64; 4],
     /// Per piece: its side, where it starts and ends along the side (0..1), and its parameter against its share of
     /// its length (t, 0..1).
     side: Vec<usize>,
@@ -879,74 +876,6 @@ impl<'a> Setup<'a> {
         let (d1, d2) = (d.at(1), d.at(2));
         let tg = (d1 * if b >= a { 1.0 } else { -1.0 }).try_normalize()?;
         Some((tg, (d2 - tg * d2.dot(tg)) * (1.0 / d1.len2().max(1e-300))))
-    }
-
-    /// The jumps of the first two derivatives along the sides of the rectangle, or along the rims of the band, by the
-    /// share of the side: at the vertices inside them. None over a plane.
-    ///
-    /// Along its side a piece is laid by its length, so that with σ, the length per share, the first derivative is the
-    /// tangent times σ and the second the curvature times σ².
-    ///
-    /// # Cost
-    /// Per piece two second derivatives of its curve.
-    fn side_jumps(&self) -> Vec<SideJump> {
-        // the side of a piece, whether it runs along the axis, and the share where the piece starts
-        let place = |piece: usize| match &self.over {
-            Over::Plane => None,
-            Over::Rectangle(sides) => {
-                let (side, from) = (sides.side[piece], sides.along[piece].0);
-                Some((side, side < 2, if side < 2 { from } else { 1.0 - from }))
-            }
-            Over::Band(band) => {
-                let along = !band.of_b(piece);
-                Some((if along { 0 } else { 2 }, along, band.table(piece)[0].1 / band.l))
-            }
-        };
-        // the length per share at the start of a piece or at its end
-        let stretch = |piece: usize, at_end: bool| match &self.over {
-            Over::Plane => 0.0,
-            Over::Rectangle(sides) => sides.lengths[sides.side[piece]],
-            Over::Band(band) => band.stretch(self.src, &self.chain[piece], piece, at_end),
-        };
-        let (_, prev, _) = chain_order(self.loops);
-        (0..self.chain.len())
-            .filter_map(|piece| {
-                let (side, along, at) = place(piece)?;
-                let before = prev[piece];
-                if place(before)?.0 != side {
-                    return None;
-                }
-                let end = |piece: usize, at_end: bool| {
-                    let (tangent, curvature) = self.bend(piece, at_end)?;
-                    let stretch = stretch(piece, at_end);
-                    let tangent = tangent * if along { stretch } else { -stretch };
-                    Some([tangent, curvature * (stretch * stretch)])
-                };
-                let (into, out) = (end(before, true)?, end(piece, false)?);
-                let (from, to) = if along { (into, out) } else { (out, into) };
-                Some(SideJump {
-                    side,
-                    at,
-                    by: [to[0] - from[0], to[1] - from[1]],
-                })
-            })
-            .collect()
-    }
-
-    /// The place of a point of the domain on the side of the piece it was sampled on: the side and the share of its
-    /// range.
-    ///
-    /// # Preconditions
-    /// The domain is a rectangle or a band, and the point lies on its border.
-    fn side_place(&self, piece: usize, uv: Vec2) -> (usize, f64) {
-        match &self.over {
-            Over::Rectangle(sides) => {
-                let side = sides.side[piece];
-                (side, if side % 2 == 0 { uv.x / sides.w } else { uv.y / sides.h })
-            }
-            Over::Band(band) => (if band.of_b(piece) { 2 } else { 0 }, uv.x / band.l),
-            Over::Plane => unreachable!("no line of a grid over a plane is a side"),
-        }
     }
 
     /// The knot lines through the joints of the chain for a grid of spans `base` along each axis: the u lines (u = x) and the v lines

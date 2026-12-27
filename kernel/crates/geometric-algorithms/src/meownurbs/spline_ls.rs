@@ -75,6 +75,14 @@ fn unrolled(base: &[f64], p: usize) -> Vec<f64> {
     out
 }
 
+/// The place of the i-th of n things in a ring, i taken modulo n, in an order that takes them from both ends of 0 … n − 1
+/// in turn: things k apart round the ring lie at most 2k apart in it.
+#[inline]
+pub fn folded(i: usize, n: usize) -> usize {
+    let i = i % n;
+    if 2 * i < n { 2 * i } else { 2 * (n - 1 - i) + 1 }
+}
+
 /// Basis values and derivatives at a point: per direction, ders[k][j] for
 /// control index span - p + j.
 pub struct At {
@@ -306,17 +314,33 @@ impl Grid {
     pub fn idx(&self, iu: usize, iv: usize, c: usize) -> usize {
         self.at_scalar(iu, iv) * 3 + c
     }
+    /// The place of function iu along u in the unknowns' order: closed round u the [`folded`] one, so that functions with
+    /// a common cell lie at most 2p apart; iu itself otherwise.
+    #[inline]
+    pub fn folded(&self, iu: usize) -> usize {
+        if self.period.is_some() {
+            folded(iu, self.functions_u())
+        } else {
+            iu
+        }
+    }
+    /// The functions of an axis (0: u, 1: v) at the points of a rule.
+    ///
+    /// # Cost
+    /// O(p²) per point, and as much per cell for the products of its functions.
+    pub fn axis(&self, axis: usize, rule: Rule) -> Axis {
+        if axis == 0 {
+            Axis::new(self.p, &self.ku, self.cu, rule)
+        } else {
+            Axis::new(self.p, &self.kv, self.cv, rule)
+        }
+    }
     /// The unknown of control point (iu, iv) of a scalar field (one per distinct control point, the order of `idx`):
     /// closed round u, function iu is that of iu mod N, in the folded order.
     #[inline]
     pub fn at_scalar(&self, iu: usize, iv: usize) -> usize {
         match self.period {
-            Some(_) => {
-                let n = self.cu - self.p;
-                let i = iu % n;
-                let folded = if 2 * i < n { 2 * i } else { 2 * (n - 1 - i) + 1 };
-                folded * self.cv + iv
-            }
+            Some(_) => self.folded(iu) * self.cv + iv,
             None if self.v_inner => iu * self.cv + iv,
             None => iv * self.cu + iu,
         }
@@ -444,7 +468,7 @@ impl Rule {
 
 /// The Gauss points of one direction: cell by cell, piece by piece, point by
 /// point, with the basis functions' derivatives there.
-struct Axis {
+pub struct Axis {
     rule: Rule,
     /// The rule's weights on [−1, 1].
     gw: Vec<f64>,
@@ -452,9 +476,9 @@ struct Axis {
     len: Vec<f64>,
     /// Per point: its parameter, the first function not zero there (span −
     /// p), and the derivatives 0 ..= rule.ders of the p + 1 functions.
-    x: Vec<f64>,
-    first: Vec<usize>,
-    d: Vec<[[f64; ORDER]; ORDERS]>,
+    pub x: Vec<f64>,
+    pub first: Vec<usize>,
+    pub d: Vec<[[f64; ORDER]; ORDERS]>,
     /// Per cell and derivative order a the integrals over the cell of the
     /// products of its functions' a-th derivatives, ∫ N_i^(a) N_k^(a) (by its
     /// points): a cell's energy where it lies on one side of the rim is
@@ -545,6 +569,13 @@ impl Axis {
     fn per_cell(&self) -> usize {
         self.rule.points * self.rule.pieces
     }
+    /// Per point what it weighs in an integral over the direction; 0 in a cell of no length.
+    pub fn weights(&self) -> Vec<f64> {
+        let points = self.rule.points;
+        (0..self.x.len())
+            .map(|q| self.gw[q % points] * 0.5 * self.len[q / points])
+            .collect()
+    }
 }
 
 /// The grid's basis at the Gauss points of a rule, both ways (computed once
@@ -557,8 +588,8 @@ pub struct TensorGrid {
 impl TensorGrid {
     pub fn new(grid: &Grid, rule: Rule) -> TensorGrid {
         TensorGrid {
-            u: Axis::new(grid.p, &grid.ku, grid.cu, rule),
-            v: Axis::new(grid.p, &grid.kv, grid.cv, rule),
+            u: grid.axis(0, rule),
+            v: grid.axis(1, rule),
         }
     }
 }

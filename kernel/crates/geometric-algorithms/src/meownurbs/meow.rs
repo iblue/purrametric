@@ -115,9 +115,9 @@
 
 use pm_numerics::{Extremum, SolveError, acos, atan2, equal_exact, sin};
 
+use super::course::carried;
 use super::dome::ribbon;
-use super::jumps::UNTURNED;
-use super::spanned::{spanned, turns};
+use super::spanned::{UNTURNED, spanned, turns};
 use super::spline_ls::{
     Assembler, Layout, Op, Region, Rows, Rule, Square, Squares, Sum, Targets, TensorGrid, alm, diag_mean,
     penalty_system,
@@ -262,32 +262,16 @@ impl Setup<'_> {
         let mut spanned = if matches!(self.over, Over::Plane) {
             None
         } else {
-            let (jumps, closed) = (self.side_jumps(), matches!(self.over, Over::Band(_)));
-            let turns = if closed || jumps.is_empty() {
+            let turns = if matches!(self.over, Over::Band(_)) {
                 UNTURNED
             } else {
                 turns(grid, &x)
             };
-            let lone = LoneJumps::of(&jumps, closed, &turns, self.tol);
-            if lone.is_empty() {
-                Some(Spanned {
-                    net: spanned(grid, &x),
-                    holds: true,
-                })
-            } else {
-                // the sides without them, laid as the sides themselves
-                let mut eased = tg.clone();
-                for (target, sample) in eased.iter_mut().zip(&samples) {
-                    let (side, at) = self.side_place(sample.piece, sample.uv);
-                    target[0] = target[0] - lone.at(side, at);
-                }
-                let mut sides = x.clone();
-                m.pass(first, &eased, &soft, &none, &mut sides)?;
-                Some(Spanned {
-                    net: spanned(grid, &sides),
-                    holds: false,
-                })
-            }
+            let sides = carried(grid, &x, &turns).map_err(|_: SolveError| MeowFailure::Singular)?;
+            Some(Spanned {
+                net: spanned(grid, sides.as_ref().unwrap_or(&x)),
+                holds: sides.is_none(),
+            })
         };
         let free = x.clone();
         if let Some(spanned) = &spanned {

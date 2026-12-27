@@ -174,7 +174,6 @@ impl Sides {
         Sides {
             w: 0.5 * (side_len(0) + side_len(2)),
             h: 0.5 * (side_len(1) + side_len(3)),
-            lengths: [0, 1, 2, 3].map(side_len),
             side,
             along,
             table,

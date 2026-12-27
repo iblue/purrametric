@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_geometry::{Circle, Cylinder, Frame, GRADED_RATIO, KnotVector, Line, Line2, NurbsCurve, Plane, Sphere, Torus};
-use pm_numerics::{atan2, cos, sin, sqrt};
+use pm_numerics::{asin, atan2, cos, sin, sqrt};
 
 use super::meow::widest_along;
 use super::spanned::spanned;
@@ -330,11 +330,15 @@ fn a_section_that_turns_with_its_rails_is_the_surface_of_revolution() {
 }
 
 #[test]
-fn two_different_sides_are_ruled_between_however_the_rails_turn_their_chord() {
-    let bulge = [(0.0, 0.0), (7.0, 8.0), (13.0, 8.0), (20.0, 0.0)].map(|(y, z)| Vec3::new(0.0, y, z));
-    let wave = [(0.0, 0.0), (7.0, 8.0), (13.0, -8.0), (20.0, 0.0)];
-    for turn in [0.0, 0.35, 1.05] {
-        let far = wave.map(|(y, z)| Vec3::new(40.0, y * cos(turn) - z * sin(turn), y * sin(turn) + z * cos(turn)));
+fn two_different_sides_are_nearly_ruled_between_however_the_rails_turn_their_chord() {
+    // The surface is ruled between what the sides do over the width of the fill, so that it comes the nearer to the
+    // ruled one between the sides themselves the narrower it is: within a share of the 8 that their points lie high.
+    const HIGH: f64 = 8.0;
+    let bulge = [(0.0, 0.0), (7.0, HIGH), (13.0, HIGH), (20.0, 0.0)].map(|(y, z)| Vec3::new(0.0, y, z));
+    let wave = [(0.0, 0.0), (7.0, HIGH), (13.0, -HIGH), (20.0, 0.0)];
+    let widths = [(10.0, 0.02), (40.0, 0.11)];
+    for ((width, share), turn) in widths.into_iter().flat_map(|w| [0.0, 0.35, 1.05].map(|turn| (w, turn))) {
+        let far = wave.map(|(y, z)| Vec3::new(width, y * cos(turn) - z * sin(turn), y * sin(turn) + z * cos(turn)));
         let fill = filled(&in_position(vec![
             (segment(bulge[0], far[0]), true),
             (cubic(far), true),
@@ -344,7 +348,10 @@ fn two_different_sides_are_ruled_between_however_the_rails_turn_their_chord() {
         for (a, b) in net() {
             let (from, to) = (at_shares(&fill.surface, 0.0, b), at_shares(&fill.surface, 1.0, b));
             let off = at_shares(&fill.surface, a, b).dist(from * (1.0 - a) + to * a);
-            assert!(off < near(40.0), "turned by {turn}, at {a}, {b}: {off} off the line");
+            assert!(
+                off < share * HIGH,
+                "{width} wide, turned by {turn}, at {a}, {b}: {off} off the line"
+            );
         }
     }
     // (turned further, the ruled surface folds; the sides span it all the same)
@@ -1152,45 +1159,6 @@ fn a_joint_is_met_by_narrow_intervals_beside_it_alone() {
     assert!(fill.deviation < fill.tolerance, "{} off its sides", fill.deviation);
 }
 
-/// The setup of a fill.
-fn setup<'a>(source: &'a MeowSource, loops: &'a [Vec<FillEdge>]) -> Setup<'a> {
-    Setup::new(source, loops).expect("a domain")
-}
-
-#[test]
-fn the_jumps_of_a_side_are_those_of_its_derivatives_by_its_share() {
-    // the profile and, farther along, the same one: 12 + 12 + 16 long, the arc of radius 20
-    let profile = |x: f64| line_arc_line(x, 12.0, (20.0, 0.6), 16.0);
-    let (one, two) = (profile(0.0), profile(40.0));
-    let mut edges: Vec<(MeowEdge, bool)> = one.0.into_iter().map(|edge| (edge, true)).collect();
-    edges.push((segment(one.1, two.1), true));
-    edges.extend(two.0.into_iter().rev().map(|edge| (edge, false)));
-    edges.push((segment(Vec3::ZERO, Vec3::X * 40.0), false));
-    let (source, chain) = in_position(edges);
-    let loops = [chain];
-    let jumps = setup(&source, &loops).side_jumps();
-    assert_eq!(jumps.len(), 4, "two on each of the two sides: {jumps:?}");
-    for jump in &jumps {
-        let (at, from_first) = (jump.at, (jump.at - 0.3).abs() < 1e-6 || (jump.at - 0.4).abs() < 1e-6);
-        assert!(
-            from_first || (at - 0.6).abs() < 1e-6 || (at - 0.7).abs() < 1e-6,
-            "at {at}"
-        );
-        assert!(jump.by[0].length() < 1e-6, "no corner");
-        assert!(
-            (jump.by[1].length() - 40.0 * 40.0 / 20.0).abs() < 1e-3,
-            "{:?}",
-            jump.by[1]
-        );
-        // the opposite side has the same one
-        assert!(jumps.iter().any(|other| {
-            other.side == (jump.side + 2) % 4
-                && (other.at - at).abs() < 1e-9
-                && (other.by[1] - jump.by[1]).length() < 1e-6
-        }));
-    }
-}
-
 /// A circle of radius 6.6 in two pieces and, 14 above it, so that a band is laid between them, a rim: a circle of radius
 /// 14 in two pieces, or its longer arc and the chord of that, which turns sharply at both ends.
 fn ring(with_corners: bool) -> (MeowSource, Vec<Vec<FillEdge>>) {
@@ -1241,30 +1209,6 @@ fn a_corner_only_one_rim_has_fades_across_the_band() {
 }
 
 #[test]
-fn rims_without_corners_have_no_jumps() {
-    let (source, loops) = ring(false);
-    let setup = setup(&source, &loops);
-    let jumps = setup.side_jumps();
-    assert_eq!(
-        jumps.len(),
-        4,
-        "a vertex between two pieces of a circle, twice on each rim"
-    );
-    assert!(
-        LoneJumps::of(&jumps, true, &super::jumps::UNTURNED, setup.tol).is_empty(),
-        "{jumps:?}"
-    );
-    let (source, loops) = ring(true);
-    let cornered = Setup::new(&source, &loops).expect("a band");
-    let sharp = cornered
-        .side_jumps()
-        .iter()
-        .filter(|jump| jump.by[0].length() > 10.0)
-        .count();
-    assert_eq!(sharp, 2, "the two ends of the chord");
-}
-
-#[test]
 fn a_jump_of_curvature_turns_with_the_sides_that_have_it() {
     const INNER: f64 = 30.0;
     // a line outward, an arc upward and a line, in the half plane through the z axis at the angle `at`
@@ -1296,6 +1240,88 @@ fn a_jump_of_curvature_turns_with_the_sides_that_have_it() {
                 off < 1e-3,
                 "turned by {turn}: {off} off the surface of revolution at {a}, {b}"
             );
+        }
+    }
+}
+
+/// How often `values` turn from rising to falling or back, by more than a fiftieth of their range each time.
+fn turning_points(values: &[f64]) -> usize {
+    let (low, high) = values
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), &v| {
+            (low.min(v), high.max(v))
+        });
+    let least = 0.02 * (high - low);
+    // the lowest and the highest value since the last turn, and the way the values go
+    let (mut least_since, mut most_since, mut way, mut turns) = (values[0], values[0], 0, 0);
+    for &value in values {
+        (least_since, most_since) = (least_since.min(value), most_since.max(value));
+        if way <= 0 && value > least_since + least {
+            turns += usize::from(way < 0);
+            (way, most_since) = (1, value);
+        } else if way >= 0 && value < most_since - least {
+            turns += usize::from(way > 0);
+            (way, least_since) = (-1, value);
+        }
+    }
+    turns
+}
+
+#[test]
+fn turning_points_are_counted_without_the_noise() {
+    let wave = |periods: f64| {
+        (0..=200)
+            .map(|i| sin(TAU * periods * f64::from(i) / 200.0))
+            .collect::<Vec<f64>>()
+    };
+    assert_eq!(turning_points(&wave(1.0)), 2);
+    assert_eq!(turning_points(&wave(3.0)), 6);
+    let rising: Vec<f64> = (0..=200).map(|i| f64::from(i) + f64::from(i % 2)).collect();
+    assert_eq!(turning_points(&rising), 0);
+}
+
+/// The turning points of the mean curvature on the isoline at the share `fixed` of the other parameter, away from its
+/// ends.
+fn turns_of_curvature(s: &NurbsSurface, along_u: bool, fixed: f64) -> usize {
+    let range = s.knot_range();
+    let curvature = |i: i32| {
+        let share = 0.02 + 0.96 * f64::from(i) / 400.0;
+        let (u, v) = if along_u { (share, fixed) } else { (fixed, share) };
+        let at = |(low, high): (f64, f64), share: f64| low + (high - low) * share;
+        let d = s.derivatives(at((range.min.x, range.max.x), u), at((range.min.y, range.max.y), v), 2);
+        d.fundamental_forms().expect("a regular fill").mean_curvature()
+    };
+    turning_points(&(0..=400).map(curvature).collect::<Vec<f64>>())
+}
+
+#[test]
+fn a_joint_on_one_side_adds_no_waves_to_the_curvature_of_a_fill() {
+    // a line, an arc and a line against a line and against a wide arc: four sides as long as wide, and a strip
+    let side = || line_arc_line(0.0, 12.0, (20.0, 0.6), 16.0);
+    let wide_arc = |x: f64, end: Vec3| {
+        let chord = v2(end.y, end.z);
+        let (radius, along) = (60.0, chord.length());
+        let half = asin(0.5 * along / radius);
+        let to = chord * (1.0 / along);
+        let centre = chord * 0.5 + v2(-to.y, to.x) * (radius * cos(half));
+        let start = atan2(-centre.y, -centre.x);
+        arc(Vec3::new(x, centre.x, centre.y), radius, start, start + 2.0 * half)
+    };
+    for across in [40.0, 12.0] {
+        let end = Vec3::new(across, side().1.y, side().1.z);
+        let far = Vec3::X * across;
+        for (name, other) in [("a line", segment(far, end)), ("an arc", wide_arc(across, end))] {
+            let fill = between_sides(side(), (vec![other], end), across);
+            let along_u = fill.surface.u_knots().count() > fill.surface.v_knots().count();
+            for share in [0.25, 0.5, 0.75] {
+                let turns = turns_of_curvature(&fill.surface, along_u, share);
+                assert!(
+                    turns <= 1,
+                    "{name} {across} apart, at {share}: {turns}, on the side 1 for its arc"
+                );
+            }
+            let turns = turns_of_curvature(&fill.surface, !along_u, 0.5);
+            assert_eq!(turns, 0, "{name} {across} apart, in the middle across");
         }
     }
 }
