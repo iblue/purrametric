@@ -45,6 +45,7 @@ use pm_numerics::{
 };
 
 use crate::rebuild::REBUILD_PLACES_PER_POINT;
+use crate::square_lattice::SquareLattice;
 
 /// The share of the largest distance at the places of a fit from which a place is worth a closer look: the distance of a
 /// fit of degree p swings up to p + 1 times in a span, so at 4 (p + 1) places a span a peak lies at most an eighth of a
@@ -164,6 +165,9 @@ pub struct FreeformInput<'a> {
     pub surface: &'a Surface,
     /// The sides map of the Face, its sides in the sense of its Loop from the first direction.
     pub map: &'a SidesMap,
+    /// The points of the Surface seen through the map, where they were read before for the fits of other spaces; without
+    /// them the fit reads its own.
+    pub lattice: Option<&'a SquareLattice>,
     /// The space of the net.
     pub space: NetSpace,
     /// Per side, one condition per piece. A free interval needs no Edge or neighbour.
@@ -173,6 +177,31 @@ pub struct FreeformInput<'a> {
 }
 
 impl FreeformInput<'_> {
+    /// The points of the Surface seen through the map at a grid of places, those of one s together.
+    ///
+    /// # Errors
+    /// Those of [`SidesMap::grid`]; none where the points are those of a lattice.
+    fn grid(&self, ss: &[f64], ts: &[f64]) -> Result<Vec<Vec3>, SquareMapError> {
+        match self.lattice {
+            Some(lattice) => Ok(lattice.grid(ss, ts)),
+            None => {
+                let places = self.map.grid(self.surface, ss, ts)?;
+                Ok(places.into_iter().map(|uv| self.surface.eval(uv.x, uv.y)).collect())
+            }
+        }
+    }
+
+    /// The point of the Surface seen through the map at a place of the square.
+    fn point(&self, s: f64, t: f64) -> Vec3 {
+        match self.lattice {
+            Some(lattice) => lattice.point(s, t),
+            None => {
+                let uv = self.map.point(s, t);
+                self.surface.eval(uv.x, uv.y)
+            }
+        }
+    }
+
     /// How far the tangent plane that a held piece asks for lies, at a corner of the square, from the one the net has
     /// there: the plane of the two held sides that meet in the corner, which the net follows in position. Where the two
     /// differ, the net misses the tangency at that corner with any number of spans.
@@ -451,16 +480,6 @@ pub(crate) struct Places {
 }
 
 impl Places {
-    /// The places of the space of `knots` and the Surface at them through `map`.
-    fn new(surface: &Surface, map: &SidesMap, knots: [Arc<KnotVector>; 2]) -> Result<Places, FreeformFitError> {
-        let places = Places::of(&knots);
-        let grid = map
-            .grid(surface, &places[0], &places[1])
-            .map_err(FreeformFitError::Map)?;
-        let grid = grid.into_iter().map(|uv| surface.eval(uv.x, uv.y)).collect();
-        Ok(Places::with_grid(knots, places, grid))
-    }
-
     /// The places of the fit of the space of `knots` per direction ([`freeform_places`]).
     pub(crate) fn of(knots: &[Arc<KnotVector>; 2]) -> [Vec<f64>; 2] {
         [0, 1].map(|d| freeform_places(knots[d].degree(), knots[d].intervals().count()))
@@ -679,7 +698,8 @@ impl Places {
 /// side, a free one none; the orders are at most [`FREEFORM_MAX_ORDER`].
 ///
 /// # Cost
-/// m_u · m_v evaluations of the Surface (m = spans · (4 (p + 1) − 1) + 1 per direction); per pass a least squares of
+/// m_u · m_v evaluations of the Surface (m = spans · (4 (p + 1) − 1) + 1 per direction), none of them where the input has
+/// a lattice; per pass a least squares of
 /// the rows of the held sides (dense, at most the control points round the net) and one of the free control points,
 /// O(N · b²) for N control points and the half bandwidth b = p_u · n_v + p_v; the proof of regularity of B.
 pub fn freeform_base(input: &FreeformInput<'_>) -> Result<FreeformBase, FreeformFitError> {
@@ -704,7 +724,9 @@ pub fn freeform_base(input: &FreeformInput<'_>) -> Result<FreeformBase, Freeform
         }
     }
     let bound = freeform_bound(input.map, &orders, &knots);
-    let places = Places::new(input.surface, input.map, knots.clone())?;
+    let at = Places::of(&knots);
+    let grid = input.grid(&at[0], &at[1]).map_err(FreeformFitError::Map)?;
+    let places = Places::with_grid(knots, at, grid);
     let [nu, nv] = places.counts;
     let mut net = vec![Vec3::ZERO; nu * nv];
     let mut kept = vec![false; nu * nv];
@@ -715,11 +737,8 @@ pub fn freeform_base(input: &FreeformInput<'_>) -> Result<FreeformBase, Freeform
         }
         places.fit_free(&mut net, &kept)?;
     }
-    let value = |s: f64, t: f64| {
-        let uv = input.map.point(s, t);
-        input.surface.eval(uv.x, uv.y)
-    };
-    FreeformBase::from_net(&places, net, bound.iter().map(Option::is_some).collect(), value)
+    let bound = bound.iter().map(Option::is_some).collect();
+    FreeformBase::from_net(&places, net, bound, |s, t| input.point(s, t))
 }
 
 impl FreeformBase {
@@ -737,13 +756,52 @@ impl FreeformBase {
     /// A Surface evaluation per fit place and the unbound solve of [`freeform_base`].
     pub fn in_box(surface: &Surface, frame: Frame2, bounds: Box2, space: NetSpace) -> Result<Self, FreeformFitError> {
         let value = Self::rectangle(surface, frame, bounds).map_err(FreeformFitError::Map)?;
+        let grid = |ss: &[f64], ts: &[f64]| {
+            let places = ss.iter().flat_map(|&s| ts.iter().map(move |&t| (s, t)));
+            places.map(|(s, t)| value(s, t)).collect()
+        };
+        Self::free(space, grid, &value)
+    }
+
+    /// Fit a free net to a Surface over the unit square, given by its points.
+    ///
+    /// # Parameters
+    /// - `space`: the degree and the spans of the net.
+    /// - `grid`: the points of the Surface at a grid of places, those along s and those along t, those of one s together.
+    /// - `point`: the point of the Surface at one place, the same as `grid` gives there.
+    ///
+    /// # Errors
+    /// [`FreeformFitError::Space`] for an invalid net, [`FreeformFitError::Singular`] for a failed solve and
+    /// [`FreeformFitError::Folds`] for a singular result.
+    ///
+    /// # Cost
+    /// The points at the places of the fit once and the unbound solve of [`freeform_base`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{FreeformBase, NetSpace};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let bowl = |s: f64, t: f64| Vec3::new(10.0 * s, 10.0 * t, s * s + t * t);
+    /// let grid = |ss: &[f64], ts: &[f64]| ss.iter().flat_map(|&s| ts.iter().map(move |&t| bowl(s, t))).collect();
+    /// let space = NetSpace { degree: [3, 3], spans: [1, 1] };
+    /// let base = FreeformBase::free(space, grid, bowl).expect("a regular net");
+    /// assert!(base.deviation < 1e-9);
+    /// ```
+    pub fn free(
+        space: NetSpace,
+        grid: impl Fn(&[f64], &[f64]) -> Vec<Vec3>,
+        point: impl Fn(f64, f64) -> Vec3,
+    ) -> Result<Self, FreeformFitError> {
         let knots = space.knots().map_err(FreeformFitError::Space)?;
-        let places = Places::with_values(knots.clone(), Places::of(&knots), &value);
+        let at = Places::of(&knots);
+        let grid = grid(&at[0], &at[1]);
+        let places = Places::with_grid(knots, at, grid);
         let [nu, nv] = places.counts;
         let mut net = vec![Vec3::ZERO; nu * nv];
         let bound = vec![false; net.len()];
         places.fit_free(&mut net, &bound)?;
-        Self::from_net(&places, net, bound, value)
+        Self::from_net(&places, net, bound, point)
     }
 
     /// The point of `surface` at a place (s, t) of the unit square laid on the rectangle `bounds` in its parameter frame

@@ -49,6 +49,7 @@
 //! Edge held to the Face before the rebuild (which is gone from the result and is not measured), and the crossings of
 //! a rebuilt Face with the Faces that share an Edge or a Vertex with it.
 
+use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -58,7 +59,8 @@ use pm_analysis::{ContinuityTolerances, MissedOrder};
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     EditEntry, EntryReport, FreeformBase, FreeformEditError, FreeformFitError, FreeformInput, FreeformPiece, NetSearch,
-    NetSearchError, NetSpace, NetWish, OtherSide, freeform_base, freeform_edited, freeform_places, passing_count,
+    NetSearchError, NetSpace, NetWish, OtherSide, SquareLattice, freeform_base, freeform_edited, freeform_places,
+    passing_count,
 };
 use pm_geometry::{
     Continuity, Curve, Frame2, JointKind, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidePiece, SidesMap,
@@ -454,6 +456,28 @@ enum Square<'a> {
     Rectangle { frame: Frame2, bounds: Box2 },
 }
 
+/// The sides of the square that run along the direction `d` of the net: the one at the start of the other direction,
+/// then the one at its end.
+pub(crate) const fn sides_along(d: usize) -> [usize; 2] {
+    if d == 0 { [0, 2] } else { [3, 1] }
+}
+
+/// The place along its direction of the share `share` of side `side`, and the share of a place: the sides 0 and 1 run
+/// with their direction, 2 and 3 against it.
+pub(crate) fn turned(side: usize, share: f64) -> f64 {
+    if side < 2 { share } else { 1.0 - share }
+}
+
+/// Where the fits of a net take the points of its Face from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Points {
+    /// From its Surface, each at its place.
+    Surface,
+    /// From the lattice the Surface was read on once ([`Chart::lattice`]), as far as there is one: for a search, which
+    /// fits many nets to one Face. They are off by about [`FIT_ACCURACY`](pm_numerics::FIT_ACCURACY).
+    Lattice,
+}
+
 /// A Face to rebuild: how the square of its net lies on it, its Edges with their conditions and its Lanes. It holds
 /// for nets of every number of spans.
 struct Chart<'a> {
@@ -463,6 +487,8 @@ struct Chart<'a> {
     edges: Vec<FreeformEdge>,
     /// Per Edge of `edges`, at the same index, its Lane on the Face.
     lanes: Vec<PlannedLane>,
+    /// See [`Chart::lattice`].
+    lattice: OnceCell<Option<SquareLattice>>,
 }
 
 impl<'a> Chart<'a> {
@@ -521,14 +547,46 @@ impl<'a> Chart<'a> {
         })
     }
 
+    /// The points of the Face over the square, read once for all nets of a search: its cells end where a side goes from
+    /// one piece to the next. None where no lattice follows the Face, or where the map folds or leaves the Surface at
+    /// one of its places, which the fit of a net then tells.
+    ///
+    /// # Cost
+    /// That of [`SquareLattice::new`] for the first call.
+    fn lattice(&self) -> Option<&SquareLattice> {
+        let read = || {
+            let bends = [0, 1].map(|d| match &self.square {
+                Square::Rectangle { .. } => Vec::new(),
+                Square::Sides { map, .. } => {
+                    let along = sides_along(d).into_iter();
+                    along
+                        .flat_map(|side| map.shares(side).iter().map(move |&share| turned(side, share)))
+                        .collect()
+                }
+            });
+            let lattice = SquareLattice::new(|ss, ts| self.grid(ss, ts), [&bends[0], &bends[1]]);
+            lattice.ok().flatten()
+        };
+        self.lattice.get_or_init(read).as_ref()
+    }
+
+    /// The lattice the points `points` come from; none where they are those of the Surface.
+    fn lattice_of(&self, points: Points) -> Option<&SquareLattice> {
+        match points {
+            Points::Surface => None,
+            Points::Lattice => self.lattice(),
+        }
+    }
+
     /// What the fit of a net of `space` along the sides takes; none on a rectangle.
-    fn input(&self, space: NetSpace) -> Option<FreeformInput<'_>> {
+    fn input(&self, space: NetSpace, points: Points) -> Option<FreeformInput<'_>> {
         let Square::Sides { map, pieces, lever, .. } = &self.square else {
             return None;
         };
         Some(FreeformInput {
             surface: self.surface,
             map,
+            lattice: self.lattice_of(points),
             space,
             pieces: pieces.clone(),
             lever: *lever,
@@ -536,11 +594,17 @@ impl<'a> Chart<'a> {
     }
 
     /// The base net of `space`.
-    fn fit(&self, space: NetSpace) -> Result<FreeformBase, FreeformError> {
+    fn fit(&self, space: NetSpace, points: Points) -> Result<FreeformBase, FreeformError> {
         let face = self.face;
-        let fitted = match &self.square {
-            Square::Rectangle { frame, bounds } => FreeformBase::in_box(self.surface, *frame, *bounds, space),
-            Square::Sides { .. } => freeform_base(&self.input(space).expect("a square along sides has their input")),
+        let fitted = match (&self.square, self.lattice_of(points)) {
+            (Square::Rectangle { .. }, Some(lattice)) => {
+                FreeformBase::free(space, |ss, ts| lattice.grid(ss, ts), |s, t| lattice.point(s, t))
+            }
+            (Square::Rectangle { frame, bounds }, None) => FreeformBase::in_box(self.surface, *frame, *bounds, space),
+            (Square::Sides { .. }, _) => {
+                let input = self.input(space, points);
+                freeform_base(&input.expect("a square along sides has their input"))
+            }
         };
         fitted.map_err(|error| match error {
             FreeformFitError::Space(error) => panic!("the feature checks the space of the net, refused: {error:?}"),
@@ -564,7 +628,7 @@ impl<'a> Chart<'a> {
             degree: [1, 1],
             spans: [1, 1],
         };
-        let (Some(input), Square::Sides { edges, .. }) = (self.input(space), &self.square) else {
+        let (Some(input), Square::Sides { edges, .. }) = (self.input(space, Points::Surface), &self.square) else {
             return Vec::new();
         };
         let mut found = Vec::new();
@@ -594,7 +658,7 @@ impl<'a> Chart<'a> {
 
     /// The search for the spans of its net at `degree` within `tolerance`: from the counts on that leave a row free
     /// between held sides.
-    fn search(&self, degree: [usize; 2], tolerance: f64) -> Result<NetSearch, FreeformError> {
+    fn search(&self, degree: [usize; 2], tolerance: f64, points: Points) -> Result<NetSearch, FreeformError> {
         let orders = self.orders();
         let rows = |side: usize| orders[side].map_or(0, |order| order + 1);
         let least = [rows(3) + rows(1), rows(0) + rows(2)];
@@ -607,13 +671,16 @@ impl<'a> Chart<'a> {
             held: orders.map(|order| order.is_some()),
             side_tolerance: MAX_LOCAL_TOL,
         };
-        NetSearch::new(|ss, ts| self.grid(ss, ts), wish)
+        match self.lattice_of(points) {
+            Some(lattice) => NetSearch::new(|ss, ts| Ok(lattice.grid(ss, ts)), wish),
+            None => NetSearch::new(|ss, ts| self.grid(ss, ts), wish),
+        }
     }
 
     /// The first net from the counts of `search` on that meets its tolerance and is ordered.
-    fn settled(&self, search: &mut NetSearch) -> Result<FreeformBase, FreeformError> {
+    fn settled(&self, search: &mut NetSearch, points: Points) -> Result<FreeformBase, FreeformError> {
         let face = self.face;
-        let fit = |space| match self.fit(space) {
+        let fit = |space| match self.fit(space, points) {
             Ok(base) => Ok(Some(base)),
             Err(FreeformError::Folds { .. }) => Ok(None),
             Err(error) => Err(error),
@@ -786,6 +853,7 @@ fn sides_chart<'a>(
         },
         edges,
         lanes,
+        lattice: OnceCell::new(),
     })
 }
 
@@ -975,6 +1043,7 @@ fn box_chart<'a>(
         square,
         edges,
         lanes,
+        lattice: OnceCell::new(),
     })
 }
 
@@ -1223,6 +1292,7 @@ fn explained(fault: FreeformError, corners: &BTreeMap<EdgeId, f64>) -> FreeformE
 struct JointSearch<'a> {
     world: &'a World,
     charts: &'a [Chart<'a>],
+    points: Points,
     edits: &'a [EditEntry],
     /// The outcome of every try by the spans of the nets it began with, and by those it settled at.
     ///
@@ -1280,7 +1350,7 @@ impl JointSearch<'_> {
             .charts
             .iter()
             .zip(&mut searches)
-            .map(|(chart, search)| chart.plan(self.edits, chart.settled(search)?))
+            .map(|(chart, search)| chart.plan(self.edits, chart.settled(search, self.points)?))
             .collect::<Result<Vec<_>, FreeformError>>()
             .map_err(Refusal::from);
         let result = plans.and_then(|mut plans| {
@@ -1519,11 +1589,19 @@ pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<Freefor
             compare_with_tolerance(angle, limit, ANGULAR_RESOLUTION) == Comparison::Greater
         })
         .collect();
-    let mut plans = match spec.space {
-        FreeformSpace::Fixed(space) => charts
+    // The nets of these spaces fitted to the Surfaces themselves and accepted in a copy of the World.
+    let made = |spaces: &[NetSpace]| {
+        let mut plans = charts
             .iter()
-            .map(|chart| chart.plan(&spec.edits, chart.fit(space)?))
-            .collect::<Result<Vec<_>, _>>()?,
+            .zip(spaces)
+            .map(|(chart, &space)| chart.plan(&spec.edits, chart.fit(space, Points::Surface)?))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut work = world.clone();
+        accept(&mut work, &mut plans).map_err(|refusal| explained(refusal.error, &refused))?;
+        Ok((work, plans))
+    };
+    let (work, plans) = match spec.space {
+        FreeformSpace::Fixed(space) => made(&vec![space; charts.len()])?,
         FreeformSpace::Tolerance { degree, tolerance } => {
             // More spans do not cure a contradiction at a corner: no search is begun.
             let worst = refused
@@ -1532,21 +1610,30 @@ pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<Freefor
             if let Some((&edge, &angle)) = worst {
                 return Err(FreeformError::CornerOffTangent { edge, angle });
             }
-            let searches = charts
-                .iter()
-                .map(|chart| chart.search(degree, tolerance))
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut joint = JointSearch {
-                world,
-                charts: &charts,
-                edits: &spec.edits,
-                tried: BTreeMap::new(),
+            let searched = |points: Points| {
+                let searches = charts
+                    .iter()
+                    .map(|chart| chart.search(degree, tolerance, points))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut joint = JointSearch {
+                    world,
+                    charts: &charts,
+                    points,
+                    edits: &spec.edits,
+                    tried: BTreeMap::new(),
+                };
+                let accepted = joint.accepted(searches)?;
+                let (searches, _) = joint.smoothed(accepted, &corners);
+                Ok(searches.iter().map(NetSearch::space).collect::<Vec<_>>())
             };
-            let accepted = joint.accepted(searches)?;
-            joint.smoothed(accepted, &corners).1
+            match made(&searched(Points::Lattice)?) {
+                Ok(made) => made,
+                // A net at the bound of an acceptance may pass on the points of the lattice and not on the Surface.
+                Err(_) => made(&searched(Points::Surface)?)?,
+            }
         }
     };
-    accept(world, &mut plans).map_err(|refusal| explained(refusal.error, &refused))?;
+    *world = work;
     let on_faces: BTreeSet<EdgeId> = plans
         .iter()
         .flat_map(|plan| plan.report.edges.iter().map(|e| e.edge))
