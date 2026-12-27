@@ -11,6 +11,8 @@ export default defineConfig({
   test: {
     testTimeout: TEST_TIMEOUT,
     hookTimeout: TEST_TIMEOUT,
+    // Styles are left empty in the tests, except where a test reads one as text.
+    css: { include: [/\.css\?raw$/] },
     include: [
       'packages/*/src/**/*.test.ts',
       'packages/*/src/**/*.test.tsx',

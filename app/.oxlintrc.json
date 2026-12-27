@@ -27,7 +27,8 @@
             "group": [
               "@purrametric/kernel-client/testing",
               "@purrametric/protocol/testing",
-              "@purrametric/viewer/testing"
+              "@purrametric/viewer/testing",
+              "@purrametric/viewer/testing/*"
             ],
             "message": "Test doubles are for tests only."
           }
@@ -171,7 +172,8 @@
                   "!@purrametric/viewer/api",
                   "!@purrametric/kernel-client",
                   "!@purrametric/kernel-client/testing",
-                  "!@purrametric/viewer/testing"
+                  "!@purrametric/viewer/testing",
+                  "!@purrametric/viewer/testing/contrast"
                 ],
                 "message": "ui tests import only store, protocol, the viewer's api and the doubles of kernel-client and the viewer."
               },

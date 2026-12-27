@@ -19,15 +19,17 @@
 import { memo } from 'react';
 
 // The colours are variables of the style, which gives each its value in the light and in the dark theme; the ones that
-// are the same in both are written out.
+// are the same in both are written out. Every colour is either that of lines and marks or that of faces: on a light
+// ground faces are pale and lines dark, on a dark ground faces are deep and lines bright. A line drawn in the colour of
+// a face, or a mark filled with one, would be lost in one of the themes; only shading within a face is drawn so.
 
 /** The accent colour of the icons: what a command makes or changes. */
-const A = 'var(--accent)';
+const A = 'var(--icon-accent)';
 
 /** The outlines of solids and planes, and the dots of points: a slate, softer than the text. */
 const INK = 'var(--icon-ink)';
 
-/** The top face of existing geometry: the lightest of the three greys, lit from above. */
+/** The top face of existing geometry: the lightest of the three greys of faces, lit from above. */
 const GREY_LIGHT = 'var(--icon-grey-light)';
 
 /** The screen-left face of existing geometry: the middle grey. */
@@ -36,7 +38,7 @@ const GREY_MID = 'var(--icon-grey-mid)';
 /** The screen-right face of existing geometry: the darkest grey, turned away from the light. */
 const GREY_DARK = 'var(--icon-grey-dark)';
 
-/** The top face of the geometry a command makes, and light fills: a pale tone of the accent. */
+/** The top face of the geometry a command makes, and the fill of flat shapes: the lightest accent of faces. */
 const ACCENT_LIGHT = 'var(--icon-accent-light)';
 
 /** The screen-left face of the geometry a command makes: a middle tone of the accent. */
@@ -45,7 +47,7 @@ const ACCENT_MID = 'var(--icon-accent-mid)';
 /** The screen-right face of the geometry a command makes: a dark tone of the accent. */
 const ACCENT_DARK = 'var(--icon-accent-dark)';
 
-/** The light faces of a ghost: a pale tone of the teal the 3D view draws a ghost in. */
+/** The light faces of a ghost: the lightest tone for faces of the teal the 3D view draws a ghost in. */
 const GHOST_LIGHT = 'var(--icon-ghost-light)';
 
 /** The face of a ghost turned away from the light: a middle tone of that teal. */
@@ -57,7 +59,7 @@ const GHOST_LINE = 'var(--icon-ghost-line)';
 /** Reference geometry of sketch icons (what a sketch command starts from): a grey between ink and the ground. */
 const REFERENCE = 'var(--icon-reference)';
 
-/** Guides (radii, construction lines, projection rays): nearer to the ground than reference geometry, so they stay behind it. */
+/** Guides (radii, construction lines, projection rays): nearer to the ground than reference geometry, to stay behind it. */
 const GUIDE = 'var(--icon-guide)';
 
 /** The halo around points and the symbols on coloured badges: the ground of the panels. */
@@ -172,7 +174,7 @@ const BODIES = {
   transformSketch:
     `<path d="M6 13L11.2 16L6 19L0.8 16Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
     `<path d="M5.4 17.1L3.2 16L5.4 14.9L7.6 16C8.15 16.3 8.15 16.8 7.6 17.1C7 17.4 6 17.4 5.4 17.1Z"` +
-    ` stroke="${GREY_DARK}" stroke-width="${OUTLINE}"/>` +
+    ` stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
     `<path d="M9.5 12.2L13.5 9.9M11.3 9.85L13.5 9.9L12.45 11.85" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<path d="M16 2L23.79 6.5L16 11L8.21 6.5Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
     `<path d="M15.1 8.1L11.8 6.5L15.1 4.9L18.4 6.5C19.2 6.95 19.2 7.65 18.4 8.1C17.5 8.55 16 8.55 15.1 8.1Z"` +
@@ -447,9 +449,9 @@ const BODIES = {
     `<path d="M17.98 4.44L17.98 15.59L8.33 21.17L8.33 10.02Z" fill="none" stroke="${A}" stroke-width="${LINE_WIDTH}"/>`,
   zebra:
     `<circle cx="12" cy="12" r="8.5" fill="${GREY_LIGHT}" stroke="none"/>` +
-    `<path d="M5.25 7.04L5.45 7.75L5.62 8.46L5.76 9.17L5.86 9.88L5.94 10.58L5.98 11.29L6.00 12.00L5.98 12.71L5.94 13.42L5.86 14.12L5.76 14.83L5.62 15.54L5.45 16.25L5.25 16.96L6.96 18.38L7.22 17.67L7.45 16.96L7.65 16.25L7.82 15.54L7.96 14.83L8.06 14.12L8.14 13.42L8.18 12.71L8.20 12.00L8.18 11.29L8.14 10.58L8.06 9.88L7.96 9.17L7.82 8.46L7.65 7.75L7.45 7.04L7.22 6.33L6.96 5.62Z" fill="${ACCENT_DARK}" stroke="none"/>` +
-    `<path d="M8.87 4.92L9.16 5.62L9.42 6.33L9.65 7.04L9.85 7.75L10.02 8.46L10.16 9.17L10.26 9.88L10.34 10.58L10.38 11.29L10.40 12.00L10.38 12.71L10.34 13.42L10.26 14.12L10.16 14.83L10.02 15.54L9.85 16.25L9.65 16.96L9.42 17.67L9.16 18.38L8.87 19.08L10.75 19.79L11.07 19.08L11.36 18.38L11.62 17.67L11.85 16.96L12.05 16.25L12.22 15.54L12.36 14.83L12.46 14.12L12.54 13.42L12.58 12.71L12.60 12.00L12.58 11.29L12.54 10.58L12.46 9.88L12.36 9.17L12.22 8.46L12.05 7.75L11.85 7.04L11.62 6.33L11.36 5.62L11.07 4.92L10.75 4.21Z" fill="${ACCENT_DARK}" stroke="none"/>` +
-    `<path d="M12.95 4.21L13.27 4.92L13.56 5.62L13.82 6.33L14.05 7.04L14.25 7.75L14.42 8.46L14.56 9.17L14.66 9.88L14.74 10.58L14.78 11.29L14.80 12.00L14.78 12.71L14.74 13.42L14.66 14.12L14.56 14.83L14.42 15.54L14.25 16.25L14.05 16.96L13.82 17.67L13.56 18.38L13.27 19.08L12.95 19.79L15.15 19.79L15.47 19.08L15.76 18.38L16.02 17.67L16.25 16.96L16.45 16.25L16.62 15.54L16.76 14.83L16.86 14.12L16.94 13.42L16.98 12.71L17.00 12.00L16.98 11.29L16.94 10.58L16.86 9.88L16.76 9.17L16.62 8.46L16.45 7.75L16.25 7.04L16.02 6.33L15.76 5.62L15.47 4.92L15.15 4.21Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M5.25 7.04L5.45 7.75L5.62 8.46L5.76 9.17L5.86 9.88L5.94 10.58L5.98 11.29L6.00 12.00L5.98 12.71L5.94 13.42L5.86 14.12L5.76 14.83L5.62 15.54L5.45 16.25L5.25 16.96L6.96 18.38L7.22 17.67L7.45 16.96L7.65 16.25L7.82 15.54L7.96 14.83L8.06 14.12L8.14 13.42L8.18 12.71L8.20 12.00L8.18 11.29L8.14 10.58L8.06 9.88L7.96 9.17L7.82 8.46L7.65 7.75L7.45 7.04L7.22 6.33L6.96 5.62Z" fill="${A}" stroke="none"/>` +
+    `<path d="M8.87 4.92L9.16 5.62L9.42 6.33L9.65 7.04L9.85 7.75L10.02 8.46L10.16 9.17L10.26 9.88L10.34 10.58L10.38 11.29L10.40 12.00L10.38 12.71L10.34 13.42L10.26 14.12L10.16 14.83L10.02 15.54L9.85 16.25L9.65 16.96L9.42 17.67L9.16 18.38L8.87 19.08L10.75 19.79L11.07 19.08L11.36 18.38L11.62 17.67L11.85 16.96L12.05 16.25L12.22 15.54L12.36 14.83L12.46 14.12L12.54 13.42L12.58 12.71L12.60 12.00L12.58 11.29L12.54 10.58L12.46 9.88L12.36 9.17L12.22 8.46L12.05 7.75L11.85 7.04L11.62 6.33L11.36 5.62L11.07 4.92L10.75 4.21Z" fill="${A}" stroke="none"/>` +
+    `<path d="M12.95 4.21L13.27 4.92L13.56 5.62L13.82 6.33L14.05 7.04L14.25 7.75L14.42 8.46L14.56 9.17L14.66 9.88L14.74 10.58L14.78 11.29L14.80 12.00L14.78 12.71L14.74 13.42L14.66 14.12L14.56 14.83L14.42 15.54L14.25 16.25L14.05 16.96L13.82 17.67L13.56 18.38L13.27 19.08L12.95 19.79L15.15 19.79L15.47 19.08L15.76 18.38L16.02 17.67L16.25 16.96L16.45 16.25L16.62 15.54L16.76 14.83L16.86 14.12L16.94 13.42L16.98 12.71L17.00 12.00L16.98 11.29L16.94 10.58L16.86 9.88L16.76 9.17L16.62 8.46L16.45 7.75L16.25 7.04L16.02 6.33L15.76 5.62L15.47 4.92L15.15 4.21Z" fill="${A}" stroke="none"/>` +
     `<circle cx="12" cy="12" r="8.5" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
   draftAnalysis:
     `<path d="M12.00 7.65L16.07 10.00L12.00 12.35L7.93 10.00Z" fill="${GREY_LIGHT}" stroke="none"/>` +

@@ -30,6 +30,7 @@ The choice is kept across reloads under `purrametric.theme`. A change of the sys
 
 - **The title bar is dark in both themes.** Its colors have one value.
 - **The appearance of the model does not change.** Materials, the light on them and the colors of the analyses (zebra stripes, curvature, draft) say something about the part, not about the page. So the faces stay light on a dark background.
+- **Icons are mirrored in lightness:** pale faces and dark lines on the light ground, deep faces and bright lines on the dark one (see [icons.md](icons.md)).
 - **Emphasis does not change.** Hover, selection and error are the same colors in both themes.
 - **A plain color is light where it was dark, in the same hue.** Black for "fully defined" becomes white.
 - **What is drawn over the model must read on a light face and on the dark background.** In the dark theme a sketch curve crosses both. A color of middle lightness (blue) is enough for marks and for the curves of closed sketches. The lines of the open sketch, some of which are white, lie on a casing: a translucent dark line, one pixel wider on each side, drawn under all lines before the first of them (`casing.ts`). In the light theme the lines are dark, read on both grounds by themselves and have no casing.

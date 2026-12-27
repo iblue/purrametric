@@ -69,7 +69,7 @@ The icons belong to seven families:
 - **Rebuild Face** (`rebuildFace`) shows the cube of `part` whose top face is rebuilt: the face in `ACCENT_LIGHT` with the lines of its new 3 × 3 net in the accent (`GUIDE_WIDTH`), its edges in `INK`, because they are kept. **Freeform** (`freeform`) shows a grey slab (the lower part of the cube of `part`, 4 of 10 high) whose top face bulges up as a dome in `ACCENT_LIGHT`: its silhouette in the accent, two of its iso-curves through the top in the accent (`GUIDE_WIDTH`), the edges of the slab, which stay, in `INK`, and the lifted control point as a highlighted point at the top. The dome is drawn by its silhouette and its iso-curves at the middle as Béziers through the projected points of a height field sin · sin over the top face, not computed as a surface.
 - **3D sketch** (`spatialSketch`) shows a plane in `GREY_LIGHT` with a curve in the accent that starts on it and rises into space, its height dropped to the plane as a dashed guide, so that it differs from `sketch`, whose profile lies in its plane.
 - **Material and light** (`appearance`) shows the cube of `part` entirely in the accent with a white highlight stripe (`HIGHLIGHT`) on the top face: the appearance the command gives.
-- **Zebra** is a sphere in `GREY_LIGHT` with curved stripes in `ACCENT_DARK`, **Curvature** a sphere in three shades of the accent, lighter toward the light side, **Comb** a grey curve (`REFERENCE`) with teeth in the accent and its envelope wide in the accent.
+- **Zebra** is a sphere in `GREY_LIGHT` with curved stripes in the accent, **Curvature** a sphere in three shades of the accent, lighter toward the light side, **Comb** a grey curve (`REFERENCE`) with teeth in the accent and its envelope wide in the accent.
 - **Lighting** (section Light) is a sun: rays in the text color, the disc in the accent.
 
 ### Sketch and constraints
@@ -99,21 +99,34 @@ The icons belong to seven families:
 
 All colors and widths the set shares are constants in `icons.tsx`; an icon uses no others. The coordinates in the bodies are the drawing itself and are not named.
 
+Colors of lines and marks, dark on the light ground and bright on the dark one:
+
 | Constant | Light | Dark | Meaning |
 |---|---|---|---|
-| `A` | `#0b74dc` | `#4ea1ff` | accent (`--accent`): what the command creates or changes |
-| `INK` | `#2a3442` | `#dbe2ec` | outlines of volumes and planes, points |
-| `GREY_LIGHT`, `GREY_MID`, `GREY_DARK` | `#f2f4f7`, `#c8cfd9`, `#9ca7b6` | `#8b97a8`, `#647082`, `#465061` | top, left, right face of existing geometry |
-| `ACCENT_LIGHT`, `ACCENT_MID`, `ACCENT_DARK` | `#c2ddfa`, `#69a9ee`, `#2b7fd4` | `#7fb8f5`, `#3f82cc`, `#265a96` | the same faces in shades of the accent; `ACCENT_LIGHT` also for light fills |
-| `GHOST_LIGHT`, `GHOST_MID`, `GHOST_LINE` | `#bfeee9`, `#7ddbd2`, `#06756b` | `#2f827a`, `#1f5f59`, `#55d6ca` | faces and dashed outline of a ghost |
-| `REFERENCE` | `#7f8a99` | `#929eae` | reference geometry in sketch icons |
-| `GUIDE` | `#97a1ae` | `#7a8696` | guide lines |
+| `A` | `#0b74dc` | `#82c2ff` | accent: what the command creates or changes |
+| `INK` | `#2a3442` | `#f0f4fa` | outlines of volumes and planes, points |
+| `REFERENCE` | `#7f8a99` | `#b0bac8` | reference geometry in sketch icons, rims of grey plates |
+| `GUIDE` | `#97a1ae` | `#97a3b3` | guide lines |
+| `GHOST_LINE` | `#06756b` | `#5fdccf` | dashed outline of a ghost |
+
+Colors of faces, pale on the light ground and deep on the dark one:
+
+| Constant | Light | Dark | Meaning |
+|---|---|---|---|
+| `GREY_LIGHT`, `GREY_MID`, `GREY_DARK` | `#f2f4f7`, `#c8cfd9`, `#9ca7b6` | `#47515f`, `#37404c`, `#2a323c` | top, left, right face of existing geometry |
+| `ACCENT_LIGHT`, `ACCENT_MID`, `ACCENT_DARK` | `#c2ddfa`, `#69a9ee`, `#2b7fd4` | `#19549a`, `#154478`, `#11345c` | the same faces in shades of the accent; `ACCENT_LIGHT` also for flat shapes |
+| `GHOST_LIGHT`, `GHOST_MID` | `#bfeee9`, `#7ddbd2` | `#1f6660`, `#17504b` | faces of a ghost |
+
+The rest:
+
+| Constant | Light | Dark | Meaning |
+|---|---|---|---|
 | `PAPER` | `#ffffff` | `#1d232c` | rim of points, symbols on colored discs: the ground of the panels |
 | `OK`, `ERR`, `WARN` | `#2da44e`, `#d1242f`, `#b58100` | `#3fb950`, `#ff6b6b`, `#d9a520` | states (`--ok`, `--err`, `--warn`) |
 | `WARN_FILL`, `WARN_MARK` | `#f5c542`, `#2a3442` | the same | the triangle of a warning and its mark |
 | `HIGHLIGHT` | `#ffffff` | the same | the reflection on a glossy face |
 
-The colors that differ are variables of the stylesheet (`--icon-…`), and the constants name them.
+The colors that differ are variables of the stylesheet (`--icon-…`), and the constants name them. On the dark title bar and on a toast, `A` is the accent of that place. A line never takes a color of faces, and a mark (a stripe, a point) is never filled with one: it would be lost in one of the themes. The exception is shading within a face: the seams between the strips of a curved sheet, the sheen and the shade on a torus or a pipe. `icon-colors.test.tsx` checks in both themes that the lines have a contrast of at least 3 : 1 with the ground and with the faces they bound, and that the top of a body is its lightest face.
 
 | Constant | Value | Meaning |
 |---|---|---|
@@ -129,7 +142,7 @@ The drawing, including its strokes, stays within the range of about 1.5 to 22.5 
 
 ## Creating an icon
 
-1. **Choose the family** and look at the two nearest finished icons of the same family, e.g. `extrude` and `revolve` for a new feature. The new icon takes over their projection, size, widths and colors; it only adds what explains the operation.
+1. **Choose the family** and look at the two nearest finished icons of the same family, e.g. `extrude` and `revolve` for a new feature. The new icon takes over their projection, size, widths and colors (lines in colors of lines, faces in colors of faces); it only adds what explains the operation.
 2. **Draw:** a base body or base figure plus a hint at the operation, no decoration, no text, no gradients or shadows. Volumes are computed with the projection above, not by eye. The coordinates are computed with a throwaway script (e.g. Python or TypeScript) that knows the projection, arcs as Béziers and cuboids with their three faces; the result is SVG markup with at most two decimal places.
 3. **Order in the markup:** first the faces from back to front, then the outlines. A face without an outline gets `stroke="none"`, otherwise it inherits the line of the component. Every path begins with `M`; without the move the browser draws nothing of it.
 4. **Insert:** as an entry in `BODIES`, colors and widths via the constants (`${INK}`, `${OUTLINE}` …), lines at most 120 characters (long bodies as template strings joined with `+`, split at elements or commands of the path).
@@ -143,6 +156,6 @@ The drawing, including its strokes, stays within the range of about 1.5 to 22.5 
 
 **Own rules, no adopted icons.** Grid, projection, colors, widths and every drawing are our own work here. Foreign icons, screenshots or their coordinates never serve as a template, not even as a hidden reference, so that the set is not subject to a foreign license.
 
-**The colors are variables of the theme, not of an icon.** Each theme has its own shades, tuned to its accent and its ground, and one drawing serves both. In the dark theme the faces keep their order (the top is the lightest), while the ink and the paper change places: the outline is light and the rim of a point dark. An icon that needs a color of its own in one theme gets a constant with a meaning, never a color in its drawing.
+**The dark theme mirrors the light one: deep faces, bright lines.** One drawing serves both themes, and the constants name variables of the theme. An outline has to stand out from two sides at once, from the ground and from the face it bounds; that works only if both lie on the same side of it, so on a dark ground the faces are deep too. The top stays the lightest face. Rejected were (a) faces of middle lightness, on which neither the light ink nor the accent stands out; and (b) the pale faces of the light theme in both themes with bright outlines: an outline is then lost on its face, a second ink and a second accent are needed for what lies on faces, and every path that touches both has to be split.
 
 **SubD icons.** The 71 icons of the SubD mode (`subd*` in `icons.tsx`) are drawn by the rules above, were checked on a contact sheet at 16, 26, 48 and 96 px and were signed off by the user on 2026-12-08. They share one family: an isometric quad grid in grey for what exists and in the accent for what the command makes. The icon `search` of the search of commands, a control icon, was signed off by the user on 2026-12-08 as well.

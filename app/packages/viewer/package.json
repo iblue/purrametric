@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./api": "./src/api.ts",
-    "./testing": "./src/testing/context.ts"
+    "./testing": "./src/testing/context.ts",
+    "./testing/contrast": "./src/testing/contrast.ts"
   },
   "dependencies": {
     "@purrametric/protocol": "*"

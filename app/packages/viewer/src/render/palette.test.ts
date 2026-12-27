@@ -1,28 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Theme, Vec3 } from '../api';
-import { linearColor } from './materials';
+import { CLEAR_CONTRAST, contrast, LINE_CONTRAST, luminance } from '../testing/contrast';
 import { cssColor, originCssColor, regionFillCssColor, VIEW_COLORS } from './palette';
 
 const THEMES: readonly Theme[] = ['light', 'dark'];
-
-/** The least contrast at which a thin line is found on its background: that asked for of graphics and large text. */
-const LINE_CONTRAST = 3;
-
-/** The least contrast of what must read clearly: that asked for of text. */
-const CLEAR_CONTRAST = 4.5;
-
-/** The relative luminance of an sRGB colour. */
-function luminance(color: Vec3): number {
-  const [r, g, b] = linearColor(color);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-/** The contrast ratio of two colours, from 1 (none) to 21 (black on white). */
-function contrast(a: Vec3, b: Vec3): number {
-  const [low, high] = [luminance(a), luminance(b)].toSorted((x, y) => x - y);
-  return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
-}
 
 /** A colour without its opacity. */
 const opaquePart = ([r, g, b]: readonly [number, number, number, number]): Vec3 => [r, g, b];

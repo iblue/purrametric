@@ -46,7 +46,7 @@
   --control: light-dark(#ffffff, #2a323e);
   --control-line: light-dark(#c6ccd5, #465161);
   --hover-line: light-dark(#bfd6f6, #3c5f8a);
-  --active: light-dark(#cfe2fb, #1f4470);
+  --active: light-dark(#cfe2fb, #1b3a5f);
   --active-line: light-dark(#9cc1f2, #3b73b3);
   /* What is typed into, and the ring around it while it has the focus. */
   --field: light-dark(#ffffff, #161b22);
@@ -66,21 +66,24 @@
   --vp-bottom: light-dark(#fbfcfd, #333c48);
   /* The name of a type in the source and among the variables of the debugger. */
   --code-type: light-dark(#953800, #ffa657);
-  /* The icons: the outlines of solids and the dots of points; the three faces of what exists, lit from above, and of
-     what a command makes; the faces and the outline of a ghost; reference geometry and guides; and the ground they
-     stand on, as the rim of points and the marks on coloured discs. */
-  --icon-ink: light-dark(#2a3442, #dbe2ec);
-  --icon-grey-light: light-dark(#f2f4f7, #8b97a8);
-  --icon-grey-mid: light-dark(#c8cfd9, #647082);
-  --icon-grey-dark: light-dark(#9ca7b6, #465061);
-  --icon-accent-light: light-dark(#c2ddfa, #7fb8f5);
-  --icon-accent-mid: light-dark(#69a9ee, #3f82cc);
-  --icon-accent-dark: light-dark(#2b7fd4, #265a96);
-  --icon-ghost-light: light-dark(#bfeee9, #2f827a);
-  --icon-ghost-mid: light-dark(#7ddbd2, #1f5f59);
-  --icon-ghost-line: light-dark(#06756b, #55d6ca);
-  --icon-reference: light-dark(#7f8a99, #929eae);
-  --icon-guide: light-dark(#97a1ae, #7a8696);
+  /* The icons: the accent of their lines; the outlines of solids and the dots of points; the three faces of what
+     exists, lit from above, and of what a command makes; the faces and the outline of a ghost; reference geometry and
+     guides; and the ground they stand on, as the rim of points and the marks on coloured discs. On the light ground
+     faces are pale and lines dark, on the dark ground faces are deep and lines bright, so that a line stands out from
+     the faces it bounds and from the ground in both. */
+  --icon-accent: light-dark(#0b74dc, #82c2ff);
+  --icon-ink: light-dark(#2a3442, #f0f4fa);
+  --icon-grey-light: light-dark(#f2f4f7, #47515f);
+  --icon-grey-mid: light-dark(#c8cfd9, #37404c);
+  --icon-grey-dark: light-dark(#9ca7b6, #2a323c);
+  --icon-accent-light: light-dark(#c2ddfa, #19549a);
+  --icon-accent-mid: light-dark(#69a9ee, #154478);
+  --icon-accent-dark: light-dark(#2b7fd4, #11345c);
+  --icon-ghost-light: light-dark(#bfeee9, #1f6660);
+  --icon-ghost-mid: light-dark(#7ddbd2, #17504b);
+  --icon-ghost-line: light-dark(#06756b, #5fdccf);
+  --icon-reference: light-dark(#7f8a99, #b0bac8);
+  --icon-guide: light-dark(#97a1ae, #97a3b3);
   --icon-paper: light-dark(#ffffff, #1d232c);
   --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
   font-family:
@@ -160,6 +163,7 @@ button {
   display: grid;
   place-items: center;
   --accent: #31a2fb;
+  --icon-accent: var(--accent);
 }
 .tb-btn svg {
   width: 22px;
@@ -1515,6 +1519,7 @@ button {
   overflow-wrap: anywhere;
   cursor: pointer;
   --accent: #6aa8ff;
+  --icon-accent: var(--accent);
 }
 .toast svg {
   width: 18px;
