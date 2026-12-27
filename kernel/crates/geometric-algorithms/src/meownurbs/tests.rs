@@ -593,6 +593,27 @@ fn a_banded_system_is_solved_as_the_envelope_of_the_numerics_solves_it() {
     }
 }
 
+#[test]
+fn a_banded_system_with_entries_of_very_different_size_is_solved() {
+    // Two parts that do not touch each other, one 10²⁰ times as stiff as the other: both are determined.
+    let mut k = support::Banded::new(4, 1);
+    for (i, stiff) in [(0, 1.0), (2, 1e20)] {
+        k.add(i, i, 2.0 * stiff);
+        k.add(i + 1, i + 1, 2.0 * stiff);
+        k.add(i + 1, i, stiff);
+    }
+    let mut y: Vec<f64> = vec![3.0, 3.0, 3e20, 3e20];
+    k.factor().expect("positive definite");
+    k.solve(&mut y);
+    assert!(y.iter().all(|y| (y - 1.0).abs() < 1e-14), "{y:?}");
+    // A pivot that is nothing but the rounding of its entry is none: here the second row is the first one.
+    let mut k = support::Banded::new(2, 1);
+    k.add(0, 0, 0.1);
+    k.add(1, 1, 0.1);
+    k.add(1, 0, 0.1);
+    assert_eq!(k.factor(), Err(pm_numerics::SolveError::Singular));
+}
+
 /// A field of control points on `grid` whose coordinates differ from point to point (each distinct control point once).
 fn uneven_field(grid: &Grid) -> Vec<f64> {
     (0..grid.unknowns())

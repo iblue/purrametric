@@ -285,12 +285,12 @@ impl Banded {
     ///
     /// # Errors
     /// [`SolveError::Singular`] where it is not positive definite: a pivot not above [`SINGULAR_PIVOT`] times the
-    /// largest diagonal entry.
+    /// diagonal entry it was made from. That entry bounds the rounding error of the pivot, however large the others are:
+    /// beside narrow knot intervals the entries are many orders larger than between wide ones, and both are determined.
     pub(super) fn factor(&mut self) -> Result<(), SolveError> {
         assert!(!self.factored, "a matrix is factored once");
         let (n, b) = (self.n, self.b);
         let w = b + 1;
-        let largest = (0..n).fold(0.0, |m: f64, i| m.max(self.a[i * w + b].abs()));
         for i in 0..n {
             let first = i.saturating_sub(b);
             // The rows before i, finished, and row i from its first column, in place.
@@ -307,7 +307,7 @@ impl Banded {
             let at_i = first + b - i;
             let used = &row[at_i..b];
             let d = row[b] - dot(used, used);
-            if d.is_nan() || d <= SINGULAR_PIVOT * largest {
+            if d.is_nan() || d <= SINGULAR_PIVOT * row[b] {
                 return Err(SolveError::Singular);
             }
             row[b] = sqrt(d);
