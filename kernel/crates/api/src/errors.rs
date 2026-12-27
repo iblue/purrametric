@@ -29,13 +29,13 @@ use pm_features::{
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_fwpart::{Cause, Stop, TranslationError};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
-use pm_geometry::Continuity;
+use pm_geometry::{Continuity, JOINT_LIMITS};
 use pm_naming::{Name, NameError};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
 use pm_operations::{
-    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS,
-    FreeformError, ImportError, KnitError, LoftError, MeowError, NoChartReason, OffsetFacesError, PatchError,
-    PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
+    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_MAX_SPANS, FreeformError, ImportError,
+    KnitError, LoftError, MeowError, NoChartReason, OffsetFacesError, PatchError, PipeCutError, PlanarError,
+    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -1083,7 +1083,7 @@ impl Coded for OperationFailure {
                     }
                     FreeformError::ContinuityMissed { order, measured, .. } => {
                         // The angle in degrees, the relative differences in percent, as the user reads them.
-                        let limit = FREEFORM_JOINT_LIMITS.of(order);
+                        let limit = JOINT_LIMITS.of(order);
                         let (level, [measured, limit]) = match order {
                             Continuity::G0 => unreachable!("a gap is an Edge too far off"),
                             Continuity::G1 => ("G1", [measured, limit].map(f64::to_degrees)),
@@ -3450,7 +3450,7 @@ mod tests {
     #[test]
     fn a_freeform_codes_its_failures_and_warnings_with_entries_numbered_from_one() {
         use pm_arena::Id;
-        use pm_geometry::Continuity;
+        use pm_geometry::{Continuity, JOINT_LIMITS};
         use pm_topology::{EdgeId, FaceId};
 
         let mut names = NameTable::new();
@@ -3513,7 +3513,7 @@ mod tests {
                     measured: std::f64::consts::FRAC_PI_2,
                 },
                 "Operation.Freeform.ContinuityMissed.G1",
-                vec![90.0, FREEFORM_JOINT_LIMITS.angle.to_degrees()],
+                vec![90.0, JOINT_LIMITS.angle.to_degrees()],
             ),
             (
                 FreeformError::ContinuityMissed {

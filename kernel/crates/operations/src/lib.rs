@@ -81,8 +81,8 @@ pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
 pub use freeform::{
-    FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCut, FreeformEdge, FreeformError,
-    FreeformFace, FreeformReport, FreeformSpace, FreeformSpec, NoChartReason,
+    FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCut, FreeformEdge, FreeformError, FreeformFace,
+    FreeformReport, FreeformSpace, FreeformSpec, NoChartReason,
 };
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};

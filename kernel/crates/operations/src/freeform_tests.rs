@@ -9,7 +9,8 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{EditEntry, EditFrame, NetSpace};
 use pm_geometry::{
-    Circle, Continuity, Curve, CurveEval, Frame, Line2, NurbsSurface, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
+    Circle, Continuity, Curve, CurveEval, Frame, JOINT_LIMITS, Line2, NurbsSurface, PCurve, PCurveEval, Plane, Surface,
+    SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, cos, part_bounds, sin};
@@ -21,8 +22,8 @@ use crate::meownurbs_tests::{line, named};
 use crate::prelude::*;
 use crate::tests::segment;
 use crate::{
-    BoundaryCurve, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FreeformError, FreeformFace, FreeformReport,
-    FreeformSpace, FreeformSpec, MeowPiece, MeowSource, NoChartReason, ProfileLoop, ProfileSegment,
+    BoundaryCurve, FREEFORM_MAX_SPANS, FreeformError, FreeformFace, FreeformReport, FreeformSpace, FreeformSpec,
+    MeowPiece, MeowSource, NoChartReason, ProfileLoop, ProfileSegment,
 };
 
 fn name(token: Token, n: u32) -> Name {
@@ -481,7 +482,7 @@ fn within_a_tolerance_a_held_round_takes_the_fewest_spans_that_are_accepted() {
     for edge in &face.edges {
         for missed in &edge.missed {
             assert_eq!(missed.order, Continuity::G1);
-            assert!(missed.is_within(&FREEFORM_JOINT_LIMITS), "{missed:?}");
+            assert!(missed.is_within(&JOINT_LIMITS), "{missed:?}");
         }
     }
     let fixed = |spans: usize| {
@@ -631,7 +632,7 @@ fn a_face_is_cut_where_a_side_runs_from_a_line_into_an_arc_and_its_pieces_are_ta
     // Within the limits of the acceptance, and stored as smooth only by the kernel's rule.
     assert_eq!(edge.is_smooth(), cut.missed.is_none());
     assert!(
-        cut.missed.is_none_or(|missed| missed.is_within(&FREEFORM_JOINT_LIMITS)),
+        cut.missed.is_none_or(|missed| missed.is_within(&JOINT_LIMITS)),
         "{cut:?}"
     );
     let ends: Vec<f64> = edge.vertices().map(|v| v.point().y).collect();
@@ -854,7 +855,7 @@ fn the_curvature_jumps_across_a_cut_by_no_more_than_the_sides_do() {
     assert_eq!(cut.jumps.len(), 2);
     // Reflections may bend at the cut but not break: the nets are tangent.
     assert!(
-        cut.missed.is_none_or(|missed| missed.is_within(&FREEFORM_JOINT_LIMITS)),
+        cut.missed.is_none_or(|missed| missed.is_within(&JOINT_LIMITS)),
         "{cut:?}"
     );
     let edge = world.edge(cut.edge);

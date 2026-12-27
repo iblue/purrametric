@@ -182,7 +182,9 @@ pub use circle2::Circle2;
 pub use coincidence::Coincidence;
 pub use comb::{COMB_END_INSET, COMB_LENGTH_CHORDS, COMB_MIN_TEETH_PER_SPAN, CombTooth};
 pub use cone::Cone;
-pub use continuity::Continuity;
+pub use continuity::{
+    CONTINUITY_CURVATURE_FLOOR, CONTINUITY_RATE_FLOOR, Continuity, ContinuityTolerances, JOINT_LIMITS, JointSide,
+};
 pub use curve::{
     Carrier, Continuation, Curve, CurveContinuation, CurvePlane, CurveSeparation, SEPARATION_ORDER, SpanLengths,
 };

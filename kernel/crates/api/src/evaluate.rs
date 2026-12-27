@@ -6,12 +6,14 @@ use std::collections::BTreeSet;
 
 use pm_analysis::prelude::*;
 use pm_analysis::{
-    CURVATURE_FLAT, ContinuitySample, ContinuityStatus as KernelStatus, ContinuityTolerances, CurvatureRanges,
-    EdgeContinuity, EdgeKind, Element, Tessellation,
+    CURVATURE_FLAT, ContinuitySample, ContinuityStatus as KernelStatus, CurvatureRanges, EdgeContinuity, EdgeKind,
+    Element, Tessellation,
 };
 use pm_face_algorithms::prelude::*;
 use pm_features::{Located, SketchPlace, State, SurfacePlacement};
-use pm_geometry::{CombTooth, Continuity as KernelLevel, CurveEval, ParameterAxis, Surface, SurfaceEval};
+use pm_geometry::{
+    CombTooth, Continuity as KernelLevel, ContinuityTolerances, CurveEval, ParameterAxis, Surface, SurfaceEval,
+};
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_protocol::measure::{
