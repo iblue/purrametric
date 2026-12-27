@@ -72,6 +72,7 @@ export const en = {
   'plane.Right': 'Right plane',
 
   'preview.label': 'Preview',
+  'preview.lost': 'The kernel stopped while it computed the preview of these values. Change a value to preview again.',
   'preview.none': 'None',
   'preview.ghost': 'Ghost',
   'preview.full': 'Full',
@@ -1840,6 +1841,7 @@ export const en = {
   'log.status.superseded': 'Superseded',
   'log.status.cancelled': 'Cancelled',
   'log.status.lost': 'Lost',
+  'log.status.withheld': 'Not sent',
   'log.status.unavailable': 'No kernel',
 
   'notice.stopped': 'Cancelled.',
@@ -2615,6 +2617,11 @@ export const en = {
   'error.Operation.PipeCut.IntersectionFailed.Unsupported':
     'The kernel cannot intersect the zone of the ball with the model here yet: it needs something it does not have.',
   'error.Operation.Planar.NotClosed': 'The boundary stays open: an end of {o0} joins no other curve.',
+  'error.Operation.Planar.NotClosed.Apart': 'The boundary stays open: an end of {o0} lies {n0} mm beside {o1}.',
+  'error.Operation.Planar.NotClosed.OnClosed':
+    '{o1} closes by itself, but an end of {o0} lies on it. Pick the piece of it that the boundary runs along instead of the whole.',
+  'error.Operation.Planar.NotClosed.OnPiece':
+    'The boundary stays open: {o1} goes on past the end of {o0}. Pick only the piece of it up to there.',
   'error.Operation.Planar.NotAChain': '{objects} meet at one point. A boundary cannot branch.',
   'error.Operation.Planar.Crosses':
     '{objects} cross, touch or lie on each other. The curves of a boundary meet only at their ends.',
@@ -2622,6 +2629,11 @@ export const en = {
   'error.Operation.Planar.NotPlanar': '{o0} does not lie in the plane of the boundary.',
   'error.Operation.Planar.NoPlane': 'The curves lie on one line: they span no plane.',
   'error.Operation.Meow.NotClosed': 'The boundary stays open: an end of {o0} joins no other piece.',
+  'error.Operation.Meow.NotClosed.Apart': 'The boundary stays open: an end of {o0} lies {n0} mm beside {o1}.',
+  'error.Operation.Meow.NotClosed.OnClosed':
+    '{o1} closes by itself, but an end of {o0} lies on it. Pick the piece of it that the boundary runs along instead of the whole.',
+  'error.Operation.Meow.NotClosed.OnPiece':
+    'The boundary stays open: {o1} goes on past the end of {o0}. Pick only the piece of it up to there.',
   'error.Operation.Meow.NotAChain': '{objects} meet at one point. A boundary cannot branch.',
   'error.Operation.Meow.TooManyChains':
     'The pieces form more than two closed loops. A fill closes one loop, or the ring between two.',

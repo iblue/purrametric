@@ -71,6 +71,11 @@ export type PreviewState =
   /** No preview is shown (the draft is incomplete, or the feature kind has none). */
   | { readonly status: 'none' }
   /**
+   * The kernel's session ended on the preview of these parameters, so that it is not asked for again on its own; the
+   * next change of the draft asks for its preview.
+   */
+  | { readonly status: 'lost' }
+  /**
    * A preview is requested. `previous` is the answer to the page's previous request, if one came and no preview was
    * ended since: it stays in view until the new answer replaces it, so that the view does not fall back to the
    * applied part in between.

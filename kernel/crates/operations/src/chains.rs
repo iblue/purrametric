@@ -4,9 +4,12 @@
 //! a vertex shared by two edges is the case of distance zero. Every operation that takes a boundary of picked curves
 //! and edges (planar faces, meowNURBS fills) chains it here.
 
+use pm_geometric_algorithms::GeometricAlgorithmsCurve;
 use pm_geometry::{ChainPiece, CurveChain, CurveEval};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, larger_tolerance, smaller_exact};
+use pm_numerics::{
+    Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, compare_with_tolerance, larger_tolerance, smaller_exact,
+};
 
 use crate::planar::BoundaryCurve;
 
@@ -41,17 +44,56 @@ pub(crate) struct Corners {
     of_end: Vec<usize>,
 }
 
-/// Whether `end` meets the corner `corner` whose first end has the tolerance `first`: within the sum of the two
-/// tolerances, at most [`MAX_LOCAL_TOL`] and at least [`LINEAR_RESOLUTION`].
-fn meets(corner: &Corner, first: f64, end: PieceEnd) -> bool {
+/// How far apart what has the tolerances `a` and `b` may lie to meet: the sum of the two, at most [`MAX_LOCAL_TOL`] and
+/// at least [`LINEAR_RESOLUTION`].
+fn reach(a: f64, b: f64) -> f64 {
     let reach = smaller_exact(
-        end.tol + first,
+        a + b,
         MAX_LOCAL_TOL,
         "the reach of two tolerances against the most a vertex holds, the smaller of which bounds it",
     );
-    corner
-        .point
-        .coincides(end.point, larger_tolerance(reach, LINEAR_RESOLUTION))
+    larger_tolerance(reach, LINEAR_RESOLUTION)
+}
+
+/// Whether `end` meets the corner `corner` whose first end has the tolerance `first`: within the [`reach`] of the two.
+fn meets(corner: &Corner, first: f64, end: PieceEnd) -> bool {
+    corner.point.coincides(end.point, reach(end.tol, first))
+}
+
+/// Where a boundary stays open: an end of a piece that joins no other piece, and what lies next to it, e.g. to say how
+/// large a gap is that the eye does not see.
+///
+/// # Cost
+/// Two names, a point and a number.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenEnd {
+    /// The source of the piece whose end is loose.
+    pub source: Name,
+    /// Where the piece ends.
+    pub at: Vec3,
+    /// What lies next to the end.
+    pub beside: BesideEnd,
+}
+
+/// What lies next to a loose end of a boundary ([`OpenEnd`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum BesideEnd {
+    /// The boundary has no other piece.
+    Nothing,
+    /// The nearest other piece lies farther from the end than two ends that join.
+    Apart {
+        /// The source of the nearest other piece.
+        source: Name,
+        /// How far it lies from the end.
+        distance: f64,
+    },
+    /// The end lies on another piece, not at an end of it: the piece goes on past the end.
+    On {
+        /// The source of the piece the end lies on.
+        source: Name,
+        /// Whether that piece closes by itself (a whole circle, a ring edge) instead of ending elsewhere.
+        closes: bool,
+    },
 }
 
 /// A chain of pieces.
@@ -244,6 +286,148 @@ impl Corners {
             chains.push(Chained { steps, corners, closed });
         }
         Ok(chains)
+    }
+}
+
+impl OpenEnd {
+    /// The sources of the pieces it names: that of the loose end and that of what lies next to it, if anything does.
+    ///
+    /// # Cost
+    /// One list of at most two references.
+    pub fn sources(&self) -> Vec<&Name> {
+        match &self.beside {
+            BesideEnd::Nothing => vec![&self.source],
+            BesideEnd::Apart { source, .. } | BesideEnd::On { source, .. } => vec![&self.source, source],
+        }
+    }
+}
+
+impl Corners {
+    /// Where the boundary of `curves` stays open: of its loose ends (in the order of the pieces, the start of a piece
+    /// before its end) the one with the smallest gap to the nearest other piece, since the gap that should not be there
+    /// is the small one; without a gap, where every loose end lies on another piece, the first.
+    ///
+    /// The nearest other piece of a loose end is sought among the pieces of the other chains, each over its whole
+    /// range, and the piece at the other loose end of its own chain, there only at that end: the pieces between the two
+    /// follow from one to the other however near they come.
+    ///
+    /// # Preconditions
+    /// The corners are those of `ends`, the ends of `curves`, piece by piece; `chains` are their chains
+    /// ([`Corners::chains`]), one of which is open.
+    ///
+    /// # Cost
+    /// A projection onto every other curve per loose end.
+    pub(crate) fn open_end(&self, chains: &[Chained], ends: &[[PieceEnd; 2]], curves: &[BoundaryCurve]) -> OpenEnd {
+        // The open end chosen so far with its gap; none for an end that lies on another piece.
+        let mut chosen: Option<(OpenEnd, Option<f64>)> = None;
+        for (piece, at_end) in (0..curves.len()).flat_map(|piece| [(piece, false), (piece, true)]) {
+            if self.ends_at(piece, at_end) != 1 {
+                continue;
+            }
+            let open = OpenEnd {
+                source: curves[piece].source.clone(),
+                at: ends[piece][usize::from(at_end)].point,
+                beside: self.beside(chains, ends, curves, (piece, at_end)),
+            };
+            let gap = match &open.beside {
+                BesideEnd::Apart { distance, .. } => Some(*distance),
+                BesideEnd::Nothing | BesideEnd::On { .. } => None,
+            };
+            let better = match (&chosen, gap) {
+                (None, _) | (Some((_, None)), Some(_)) => true,
+                (Some(_), None) => false,
+                // Gaps of one size within the resolution are one size, of which the first stays.
+                (Some((_, Some(smallest))), Some(gap)) => {
+                    match compare_with_tolerance(gap, *smallest, LINEAR_RESOLUTION) {
+                        Comparison::Less => true,
+                        Comparison::Within | Comparison::Greater => false,
+                    }
+                }
+            };
+            if better {
+                chosen = Some((open, gap));
+            }
+        }
+        chosen.expect("an open chain has loose ends").0
+    }
+
+    /// The end of a piece that lies where another piece closes by itself, a whole circle at the place where its range
+    /// starts and ends, if that is why more than two ends meet there; none for a branch of pieces that end elsewhere.
+    ///
+    /// # Preconditions
+    /// The corners are those of `ends`, piece by piece; `meeting` are the pieces that meet at one corner, as
+    /// [`Corners::chains`] reports them; `source` gives the source of a piece.
+    ///
+    /// # Cost
+    /// O(pieces that meet).
+    pub(crate) fn end_on_closed(
+        &self,
+        meeting: &[usize],
+        ends: &[[PieceEnd; 2]],
+        source: impl Fn(usize) -> Name,
+    ) -> Option<OpenEnd> {
+        let closes = |piece: usize| self.at(piece, false) == self.at(piece, true);
+        let closed = *meeting.iter().find(|&&piece| closes(piece))?;
+        let other = *meeting.iter().find(|&&piece| !closes(piece))?;
+        let at_end = self.at(other, true) == self.at(closed, true);
+        Some(OpenEnd {
+            source: source(other),
+            at: ends[other][usize::from(at_end)].point,
+            beside: BesideEnd::On {
+                source: source(closed),
+                closes: true,
+            },
+        })
+    }
+
+    /// What lies next to the loose end `(piece, at_end)` ([`Corners::open_end`]).
+    fn beside(
+        &self,
+        chains: &[Chained],
+        ends: &[[PieceEnd; 2]],
+        curves: &[BoundaryCurve],
+        (piece, at_end): (usize, bool),
+    ) -> BesideEnd {
+        let end = ends[piece][usize::from(at_end)];
+        // The nearest piece so far with its distance, its tolerance and whether it is a chain that closes by itself.
+        let mut nearest: Option<(usize, f64, f64, bool)> = None;
+        let mut offer = |other: usize, distance: f64, tol: f64, closes: bool| {
+            let nearer = nearest.is_none_or(|(_, smallest, ..)| {
+                match compare_with_tolerance(distance, smallest, LINEAR_RESOLUTION) {
+                    Comparison::Less => true,
+                    Comparison::Within | Comparison::Greater => false,
+                }
+            });
+            if nearer {
+                nearest = Some((other, distance, tol, closes));
+            }
+        };
+        for chain in chains {
+            let own = chain.steps.iter().any(|&(i, _)| i == piece);
+            if own {
+                for (other, side) in chain.terminals() {
+                    if other != piece {
+                        let there = ends[other][usize::from(side)];
+                        offer(other, end.point.dist(there.point), there.tol, false);
+                    }
+                }
+                continue;
+            }
+            let closes = chain.closed && chain.steps.len() == 1;
+            for &(other, _) in &chain.steps {
+                let curve = &curves[other];
+                let (_, distance) = curve.curve.project(end.point, curve.t0, curve.t1);
+                offer(other, distance, curve.tol, closes);
+            }
+        }
+        let Some((other, distance, tol, closes)) = nearest else {
+            return BesideEnd::Nothing;
+        };
+        let source = curves[other].source.clone();
+        match compare_with_tolerance(distance, 0.0, reach(end.tol, tol)) {
+            Comparison::Less | Comparison::Within => BesideEnd::On { source, closes },
+            Comparison::Greater => BesideEnd::Apart { source, distance },
+        }
     }
 }
 
@@ -486,6 +670,157 @@ mod tests {
             piece(p(1.0, 0.0), p(1.0, 1.0), 0.0),
         ];
         assert_eq!(Corners::of(&ends).chains().err(), Some(vec![0, 1, 2]));
+    }
+
+    /// The open end of the boundary of `curves`.
+    fn open_end(curves: &[BoundaryCurve]) -> OpenEnd {
+        let ends: Vec<[PieceEnd; 2]> = curves
+            .iter()
+            .map(|c| {
+                [c.t0, c.t1].map(|t| PieceEnd {
+                    point: c.curve.eval(t),
+                    tol: c.tol,
+                })
+            })
+            .collect();
+        let corners = Corners::of(&ends);
+        let chains = corners.chains().expect("chains");
+        corners.open_end(&chains, &ends, curves)
+    }
+
+    /// The whole circle of radius `r` about (x, 0) from (x, r) around, named Circle `number`.
+    fn whole_circle(x: f64, r: f64, number: u32) -> BoundaryCurve {
+        use pm_geometry::{Circle, Curve, Frame};
+        use pm_naming::Token;
+        let frame = Frame::new(p(x, 0.0), Vec3::Z, Vec3::Y).expect("not parallel");
+        BoundaryCurve {
+            curve: Curve::Circle(Circle::new(frame, r)),
+            t0: 0.0,
+            t1: std::f64::consts::TAU,
+            tol: LINEAR_RESOLUTION,
+            source: Name::numbered(None, Token::Circle, number),
+        }
+    }
+
+    #[test]
+    fn an_open_boundary_names_the_smallest_gap_its_place_and_both_pieces() {
+        // The four sides of a square, the last of which ends 0.017 before it reaches the start of the first.
+        const GAP: f64 = 0.017;
+        let curves = [
+            segment(p(0.0, 0.0), p(1.0, 0.0), 1),
+            segment(p(1.0, 0.0), p(1.0, 1.0), 2),
+            segment(p(1.0, 1.0), p(0.0, 1.0), 3),
+            segment(p(0.0, 1.0), p(0.0, GAP), 4),
+        ];
+        let open = open_end(&curves);
+        assert_eq!(open.source, curves[0].source);
+        assert_eq!(open.at, p(0.0, 0.0));
+        let BesideEnd::Apart { source, distance } = &open.beside else {
+            panic!("a gap, not {open:?}")
+        };
+        assert_eq!(*source, curves[3].source);
+        assert!((distance - GAP).abs() < 1e-12, "{distance}");
+        assert_eq!(open.sources(), vec![&curves[0].source, &curves[3].source]);
+    }
+
+    #[test]
+    fn a_gap_to_the_inside_of_another_piece_is_named_before_an_end_that_lies_on_one() {
+        // A line from the circle about (0, 0) toward that about (5, 0), which it misses by 0.25.
+        const GAP: f64 = 0.25;
+        let line = segment(p(1.0, 0.0), p(4.0 - GAP, 0.0), 1);
+        let curves = [line, whole_circle(0.0, 1.0, 1), whole_circle(5.0, 1.0, 2)];
+        let open = open_end(&curves);
+        assert_eq!(open.source, curves[0].source);
+        assert!(open.at.coincides(p(4.0 - GAP, 0.0), 1e-12));
+        let BesideEnd::Apart { source, distance } = &open.beside else {
+            panic!("a gap, not {open:?}")
+        };
+        assert_eq!(*source, curves[2].source);
+        assert!((distance - GAP).abs() < 1e-9, "{distance}");
+    }
+
+    #[test]
+    fn an_end_on_a_piece_that_goes_on_past_it_says_so_and_whether_that_piece_closes() {
+        let on = |curves: &[BoundaryCurve]| open_end(curves).beside;
+        let circles = [
+            segment(p(1.0, 0.0), p(4.0, 0.0), 1),
+            whole_circle(0.0, 1.0, 1),
+            whole_circle(5.0, 1.0, 2),
+        ];
+        let closed = BesideEnd::On {
+            source: circles[1].source.clone(),
+            closes: true,
+        };
+        assert_eq!(on(&circles), closed);
+        // An upright line from the middle of one level line to the middle of another.
+        let crossed = [
+            segment(p(0.0, 0.0), p(0.0, 1.0), 1),
+            segment(p(-1.0, 0.0), p(1.0, 0.0), 2),
+            segment(p(-1.0, 1.0), p(1.0, 1.0), 3),
+        ];
+        let runs_on = BesideEnd::On {
+            source: crossed[1].source.clone(),
+            closes: false,
+        };
+        // The gaps of the ends of the second and the third line, 1 to each other, are named first.
+        assert!(matches!(on(&crossed), BesideEnd::Apart { .. }));
+        let corners_of_first = {
+            let ends: Vec<[PieceEnd; 2]> = crossed
+                .iter()
+                .map(|c| {
+                    [c.t0, c.t1].map(|t| PieceEnd {
+                        point: c.curve.eval(t),
+                        tol: c.tol,
+                    })
+                })
+                .collect();
+            let corners = Corners::of(&ends);
+            let chains = corners.chains().expect("chains");
+            corners.beside(&chains, &ends, &crossed, (0, false))
+        };
+        assert_eq!(corners_of_first, runs_on);
+    }
+
+    #[test]
+    fn an_end_where_a_whole_circle_starts_and_ends_lies_on_a_curve_that_closes_and_a_branch_of_lines_does_not() {
+        let named = |curves: &[BoundaryCurve]| {
+            let ends: Vec<[PieceEnd; 2]> = curves
+                .iter()
+                .map(|c| {
+                    [c.t0, c.t1].map(|t| PieceEnd {
+                        point: c.curve.eval(t),
+                        tol: c.tol,
+                    })
+                })
+                .collect();
+            let corners = Corners::of(&ends);
+            let meeting = corners.chains().expect_err("three ends meet");
+            corners.end_on_closed(&meeting, &ends, |piece| curves[piece].source.clone())
+        };
+        // The line ends at (0, 1), where the circle starts.
+        let on_circle = [segment(p(0.0, 3.0), p(0.0, 1.0), 1), whole_circle(0.0, 1.0, 1)];
+        let open = named(&on_circle).expect("the circle closes by itself");
+        assert_eq!(open.source, on_circle[0].source);
+        assert!(open.at.coincides(p(0.0, 1.0), 1e-12));
+        let closed = BesideEnd::On {
+            source: on_circle[1].source.clone(),
+            closes: true,
+        };
+        assert_eq!(open.beside, closed);
+        let star = [
+            segment(p(0.0, 0.0), p(1.0, 0.0), 1),
+            segment(p(0.0, 0.0), p(0.0, 1.0), 2),
+            segment(p(0.0, 0.0), p(-1.0, 0.0), 3),
+        ];
+        assert_eq!(named(&star), None);
+    }
+
+    #[test]
+    fn a_single_open_piece_has_nothing_beside_its_end() {
+        let open = open_end(&[segment(p(0.0, 0.0), p(1.0, 0.0), 1)]);
+        assert_eq!(open.at, p(0.0, 0.0));
+        assert_eq!(open.beside, BesideEnd::Nothing);
+        assert_eq!(open.sources(), vec![&open.source]);
     }
 
     /// A segment from `a` to `b` as a boundary curve, named Line `number`.

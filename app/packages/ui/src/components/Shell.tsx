@@ -136,6 +136,13 @@ function Center({ preferences }: { readonly preferences: Preferences | null }) {
   );
 }
 
+/**
+ * The events that are an action of the user, whatever input it comes from: a press of the pointer, a click (also one
+ * without a press, by a screen reader), a key, a turn of the wheel, a text entered without a key, a file dropped. The
+ * bare motion of the pointer is none.
+ */
+const USER_ACTIONS = ['pointerdown', 'click', 'keydown', 'wheel', 'input', 'drop'] as const;
+
 /** The frame. It starts the application's connection to the kernel, and the debugger, when it mounts. */
 export function Shell({
   app,
@@ -169,6 +176,13 @@ export function Shell({
   useEffect(() => {
     void app.actions.start().then(() => restoreView(app, ui, recalled));
   }, [app, ui, recalled]);
+  useEffect(() => {
+    // Heard on the way down, so that the store knows of the action before anything it does.
+    const acted = () => app.actions.userActed();
+    const options = { capture: true, passive: true };
+    USER_ACTIONS.forEach((type) => window.addEventListener(type, acted, options));
+    return () => USER_ACTIONS.forEach((type) => window.removeEventListener(type, acted, options));
+  }, [app]);
   useEffect(() => {
     // Kept when the page goes away, e.g. reloaded by the development server after an edit.
     const keep = () => keepView(memory, currentView(ui.getState(), app));
