@@ -54,7 +54,7 @@ describe('arrowHeadBase', () => {
 describe('fillArrowHead', () => {
   it('fills a triangle with its tip at the end, its base the head length back, as wide as the head', () => {
     const { context, fills } = recorder();
-    fillArrowHead(context, { x: 0, y: 0 }, { x: 30, y: 0 });
+    expect(fillArrowHead(context, { x: 0, y: 0 }, { x: 30, y: 0 })).toBe(true);
     expect(fills).toEqual([
       [
         { x: 30, y: 0 },
@@ -66,7 +66,7 @@ describe('fillArrowHead', () => {
 
   it('fills nothing without a direction', () => {
     const { context, fills } = recorder();
-    fillArrowHead(context, { x: 5, y: 5 }, { x: 5, y: 5 });
+    expect(fillArrowHead(context, { x: 5, y: 5 }, { x: 5, y: 5 })).toBe(false);
     expect(fills).toEqual([]);
   });
 });

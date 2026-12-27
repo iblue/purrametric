@@ -66,6 +66,7 @@ import { StrainLegend } from './StrainLegend';
 import { Toasts } from './Toasts';
 import { useCommandValue } from './use-commands';
 import { useViewSelector, ViewSelectorTag } from './ViewSelector';
+import { shownTheme } from '../theme';
 import { forgetCamera, restoredSketchOpened } from '../view-memory';
 import { useEvaluateDisplay } from '../evaluate/use-evaluate-display';
 
@@ -113,7 +114,11 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
     }
     const created = createViewer(
       { model, overlay },
-      { motion: ui.getState().motion, rendering: ui.getState().evaluateSettings.display.rendering },
+      {
+        motion: ui.getState().motion,
+        rendering: ui.getState().evaluateSettings.display.rendering,
+        theme: shownTheme(ui.getState()),
+      },
     );
     if (!created) {
       ui.setState({ viewerUnavailable: true });
@@ -333,6 +338,10 @@ function useViewerState(viewer: Viewer | null) {
   useEffect(() => {
     viewer?.setMotion(motion);
   }, [viewer, motion]);
+  const theme = useUi(shownTheme);
+  useEffect(() => {
+    viewer?.setTheme(theme);
+  }, [viewer, theme]);
   const sketchFeature = mode.kind === 'sketch' ? mode.feature : null;
   useEffect(() => {
     const open = app.store.getState().sketch;

@@ -60,6 +60,7 @@ import type {
   ShownDebugValue,
   StandardView,
   SubdSurfaceMesh,
+  Theme,
   Vec3,
   Viewer,
   ViewerCanvases,
@@ -240,6 +241,8 @@ class ViewerImpl implements Viewer {
   private animation: CameraAnimation | null = null;
   /** How the camera moves to a new view: in a transition, or at once. */
   private motion: Motion;
+  /** The theme the frames are drawn in. */
+  private theme: Theme;
   private viewport: Viewport = { width: 1, height: 1 };
   private pixelRatio = 1;
   private pickable: ReadonlySet<PickKind> = new Set(ALL_PICK_KINDS);
@@ -273,13 +276,14 @@ class ViewerImpl implements Viewer {
     settings: ViewerSettings,
   ) {
     this.motion = settings.motion;
+    this.theme = settings.theme;
     this.gl = createContext(canvases.model);
     const overlay = canvases.overlay.getContext('2d');
     if (overlay === null) {
       throw new ViewerUnavailableError('the overlay canvas has no 2D context');
     }
     this.overlay = overlay;
-    this.renderer = new Renderer(this.gl, settings.rendering);
+    this.renderer = new Renderer(this.gl, settings.rendering, settings.theme);
     this.planeBuffers = new PlaneBuffers(this.gl);
     canvases.model.addEventListener('webglcontextlost', this.onContextLost);
     this.resize();
@@ -738,6 +742,16 @@ class ViewerImpl implements Viewer {
     }
   }
 
+  setTheme(theme: Theme): void {
+    if (theme === this.theme) {
+      return;
+    }
+    this.theme = theme;
+    this.renderer.setTheme(theme);
+    this.cageBuffers?.setTheme(theme);
+    this.requestDraw();
+  }
+
   setMotion(motion: Motion): void {
     this.motion = motion;
     if (motion === 'reduced' && this.animation !== null) {
@@ -1032,7 +1046,7 @@ class ViewerImpl implements Viewer {
   /** The GPU copy of the cage and its surface, made at the first use with the display and emphasis given so far. */
   private cageGpu(): CageBuffers {
     if (this.cageBuffers === null) {
-      this.cageBuffers = new CageBuffers(this.gl);
+      this.cageBuffers = new CageBuffers(this.gl, this.theme);
       this.cageBuffers.setDisplay(this.scene.cage.display);
       this.cageBuffers.setEmphasis(this.cageEmphasis);
     }
@@ -1186,7 +1200,7 @@ class ViewerImpl implements Viewer {
       return hides(point);
     };
     paintOverlay(
-      overlayContext(this.overlay, projection, reach, pixel, occluded),
+      overlayContext(this.overlay, projection, reach, pixel, occluded, this.theme),
       this.pixelRatio,
       projection,
       {

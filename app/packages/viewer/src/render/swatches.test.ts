@@ -27,7 +27,7 @@ const encodeEmpty = (): string => 'data:image/png;base64,';
 /** A gold swatch of a renderer of `rendering`, and the programs the renderer used to draw it in a few frames. */
 async function swatchOf(rendering: Rendering): Promise<{ readonly swatch: string; readonly used: readonly string[] }> {
   const fake = fakeGl({ parallel: true, complete: () => true });
-  const renderer = new Renderer(fake.gl, rendering, encodeEmpty);
+  const renderer = new Renderer(fake.gl, rendering, 'light', encodeEmpty);
   const swatch = renderer.lookSwatch(look('gold'), 8);
   const frame = cubeFrame(fake.gl);
   for (let i = 0; i < 6; i++) {
@@ -84,7 +84,7 @@ describe('the swatches of a renderer', () => {
     let ready = false;
     const fake = fakeGl({ parallel: true, complete: (fragment) => fragment !== brushed || ready });
     const encoded: [number, number][] = [];
-    const renderer = new Renderer(fake.gl, 'full', (_pixels, side, size) => {
+    const renderer = new Renderer(fake.gl, 'full', 'light', (_pixels, side, size) => {
       encoded.push([side, size]);
       return 'data:image/png;base64,';
     });
@@ -112,7 +112,7 @@ describe('the swatches of a renderer', () => {
   it('gives the same promise for the same look at the same size, rendered once', async () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
     let encodings = 0;
-    const renderer = new Renderer(fake.gl, 'full', () => {
+    const renderer = new Renderer(fake.gl, 'full', 'light', () => {
       encodings++;
       return 'data:image/png;base64,';
     });
@@ -141,7 +141,7 @@ describe('the swatches of a renderer', () => {
   it('renders a few swatches per frame, in the order asked for', async () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
     let encodings = 0;
-    const renderer = new Renderer(fake.gl, 'full', () => {
+    const renderer = new Renderer(fake.gl, 'full', 'light', () => {
       encodings++;
       return 'data:image/png;base64,';
     });
@@ -165,7 +165,7 @@ describe('the swatches of a renderer', () => {
   it('renders one swatch per frame where each takes longer than the budget of a frame', async () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
     let encodings = 0;
-    const renderer = new Renderer(fake.gl, 'full', () => {
+    const renderer = new Renderer(fake.gl, 'full', 'light', () => {
       encodings++;
       return 'data:image/png;base64,';
     });
@@ -190,7 +190,7 @@ describe('the swatches of a renderer', () => {
 
   it('renders the swatch of a glass through its layers over the backdrop', async () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl, 'full', () => 'data:image/png;base64,');
+    const renderer = new Renderer(fake.gl, 'full', 'light', () => 'data:image/png;base64,');
     const swatch = renderer.lookSwatch(look('glassTinted'), 8);
     const frame = cubeFrame(fake.gl);
     drawFrame(renderer, frame);
@@ -207,7 +207,7 @@ describe('the swatches of a renderer', () => {
 
   it('rejects a swatch of no size, and the waiting ones when disposed', async () => {
     const fake = fakeGl({ parallel: true, complete: () => false });
-    const renderer = new Renderer(fake.gl, 'full', () => '');
+    const renderer = new Renderer(fake.gl, 'full', 'light', () => '');
     expect(() => renderer.lookSwatch(look('gold'), 0)).toThrow(ViewerBug);
     const swatch = renderer.lookSwatch(look('gold'), 4);
     renderer.dispose();

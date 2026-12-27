@@ -3,29 +3,45 @@
 // The kernel samples the curves; the teeth are scaled to the view here.
 import type { CombView, NameId, Revived } from '@purrametric/protocol';
 import type { Evaluation, EvaluationQuery, Mode } from '@purrametric/store';
-import type { AnalysisMarks, MarkLine, MarkStyle, Viewer } from '@purrametric/viewer/api';
+import type { AnalysisMarks, MarkLine, MarkStyle, Theme, Viewer } from '@purrametric/viewer/api';
 import { useEffect, useMemo } from 'react';
 
 import { useAppState, useTranslate, useUi, useUiContext } from '../../context';
 import { formatMeasures } from '../../i18n/i18n';
 import type { CombSettings } from '../../evaluate/settings';
 import { evaluatedView } from '../../evaluate/views';
+import { shownTheme } from '../../theme';
 import { along, pointAt, usePixelSize } from './marks';
 
 /** The share of the view's height the longest tooth of all combs shown takes at the factor 1. */
 const LONGEST_TOOTH_SHARE = 0.2;
 
-/**
- * The teeth: a thin, half transparent blue, so that dense teeth read as a surface; faint behind faces, so that a comb on
- * the back of the model is still found.
- */
-const TOOTH_STYLE: MarkStyle = { color: [0.145, 0.388, 0.667, 0.75], width: 1, behind: 'faint' };
+/** How a comb is drawn in a theme. */
+interface CombStyle {
+  /**
+   * The teeth: a thin, half transparent blue, so that dense teeth read as a surface; faint behind faces, so that a comb
+   * on the back of the model is still found.
+   */
+  readonly tooth: MarkStyle;
+  /** The envelope through the tips: a strong red, the line the eye follows; faint behind faces as the teeth. */
+  readonly envelope: MarkStyle;
+  /** The CSS colour of the label of the smallest radius: that of the envelope, whose peak it names. */
+  readonly label: string;
+}
 
-/** The envelope through the tips: a strong red, the line the eye follows; faint behind faces as the teeth. */
-const ENVELOPE_STYLE: MarkStyle = { color: [0.878, 0.251, 0.18, 1], width: 1.6, behind: 'faint' };
-
-/** The colour of the label of the smallest radius. */
-const LABEL_CSS = '#e0402e';
+/** How a comb is drawn by theme. */
+const COMB_STYLES: Readonly<Record<Theme, CombStyle>> = {
+  light: {
+    tooth: { color: [0.145, 0.388, 0.667, 0.75], width: 1, behind: 'faint' },
+    envelope: { color: [0.878, 0.251, 0.18, 1], width: 1.6, behind: 'faint' },
+    label: '#e0402e',
+  },
+  dark: {
+    tooth: { color: [0.44, 0.67, 0.96, 0.75], width: 1, behind: 'faint' },
+    envelope: { color: [1, 0.42, 0.34, 1], width: 1.6, behind: 'faint' },
+    label: '#ff6b57',
+  },
+};
 
 /** The font of the label of the smallest radius. */
 const LABEL_FONT = '12px system-ui, sans-serif';
@@ -80,10 +96,15 @@ export function useCombEvaluation(query: EvaluationQuery<'comb'> | null): {
 }
 
 /**
- * The marks of the combs: one line per tooth from the curve against its curvature vector (outwards, away from the centre
+ * The marks of the combs in `style`: one line per tooth from the curve against its curvature vector (outwards, away from the centre
  * of curvature; towards it if flipped), and the envelope through the tips of each run.
  */
-function combMarks(combs: readonly Revived<CombView>[], length: number, flipped: boolean): AnalysisMarks {
+function combMarks(
+  combs: readonly Revived<CombView>[],
+  length: number,
+  flipped: boolean,
+  style: CombStyle,
+): AnalysisMarks {
   const lines: MarkLine[] = [];
   const sign = flipped ? length : -length;
   for (const comb of combs) {
@@ -92,10 +113,10 @@ function combMarks(combs: readonly Revived<CombView>[], length: number, flipped:
       for (let i = 0; i < run.points.length / 3; i++) {
         const foot = pointAt(run.points, i);
         const tip = along(foot, pointAt(run.curvatures, i), sign);
-        lines.push({ points: [foot, tip], style: TOOTH_STYLE });
+        lines.push({ points: [foot, tip], style: style.tooth });
         tips.push(tip);
       }
-      lines.push({ points: tips, style: ENVELOPE_STYLE });
+      lines.push({ points: tips, style: style.envelope });
     }
   }
   return { lines, points: [] };
@@ -119,6 +140,7 @@ export function useCombDisplay(
 ): void {
   const t = useTranslate();
   const locale = useUi((state) => state.locale);
+  const style = COMB_STYLES[useUi(shownTheme)];
   const pixel = usePixelSize(viewer);
   const largest = largestCurvature(combs);
   // The world length per unit of curvature: the longest tooth takes its share of the view's height.
@@ -132,16 +154,16 @@ export function useCombDisplay(
     if (viewer === null || length === null) {
       return;
     }
-    viewer.setAnalysisMarks(combMarks(combs, length, settings.flipped));
+    viewer.setAnalysisMarks(combMarks(combs, length, settings.flipped, style));
     return () => viewer.setAnalysisMarks(null);
-  }, [viewer, combs, length, settings.flipped]);
+  }, [viewer, combs, length, settings.flipped, style]);
   useEffect(() => {
     if (viewer === null || !settings.label) {
       return;
     }
     return viewer.addOverlay((overlay) => {
       const context = overlay.context;
-      context.fillStyle = LABEL_CSS;
+      context.fillStyle = style.label;
       context.font = LABEL_FONT;
       for (const comb of combs) {
         const at = comb.peak === null ? null : overlay.project(comb.peak.at);
@@ -151,5 +173,5 @@ export function useCombDisplay(
         }
       }
     });
-  }, [viewer, combs, settings.label, t, locale]);
+  }, [viewer, combs, settings.label, style, t, locale]);
 }

@@ -1,7 +1,7 @@
 // The GPU's copy of a SubD cage and of its surface: the cage's edges as styled line segments, its vertices as dots with
 // a ring per tag, its faces as flat shaded triangles, the surface as a pool of meshes, and the states of the cage's
 // elements (their emphasis). A change of the cage or of the surface writes only the records it touches.
-import type { CageDisplay, CageElementSet, CageEmphasis } from '../api';
+import type { CageDisplay, CageElementSet, CageEmphasis, Theme } from '../api';
 import { CAGE_IMAGE } from '../cage-flags';
 import { check, element } from '../bug';
 import { EMPHASIS_FADED, EMPHASIS_HOVER, EMPHASIS_NONE, EMPHASIS_SELECTED } from '../emphasis';
@@ -30,6 +30,7 @@ import {
 import type { ShadedFaces } from './face-shading';
 import { FloatTableTexture, SegmentBuffer, SlotStateTexture } from './gpu-buffers';
 import { SOLID_LOOK_ROW } from './looks';
+import { VIEW_COLORS } from './palette';
 import { THREAD_RECORD_TEXELS } from './shaders/common';
 import { POOL_PLAIN_CORNER_FLOATS, TrianglePool } from './triangle-pool';
 
@@ -82,7 +83,7 @@ function forEachRun(indices: Uint32Array, visit: (first: number, count: number) 
 
 /**
  * The cage and its surface on the GPU. Invariants: the records match the model last loaded and the changes applied to
- * it; the slots of the cage's elements are the vertices `0 … V − 1`, then the edges, then the faces, in the one slot
+ * it, in the colours of the theme set last; the slots of the cage's elements are the vertices `0 … V − 1`, then the edges, then the faces, in the one slot
  * state texture `states`; the pool of the faces holds the faces by their index.
  */
 export class CageBuffers {
@@ -116,7 +117,11 @@ export class CageBuffers {
   private scratch = new Float32Array(0);
   private readonly state = new Uint16Array(SLOT_STATE_COMPONENTS);
 
-  constructor(gl: WebGL2RenderingContext) {
+  constructor(
+    gl: WebGL2RenderingContext,
+    /** The theme whose colours the records of the edges and dots carry. */
+    private theme: Theme,
+  ) {
     this.states = new SlotStateTexture(gl);
     this.edges = new SegmentBuffer(gl, 'styled');
     this.dots = new SegmentBuffer(gl, 'styled');
@@ -162,18 +167,7 @@ export class CageBuffers {
    */
   loadCage(model: CageModel): void {
     this.model = model;
-    const vertexCount = model.vertexCount;
-    const edges = new Float32Array(model.edgeCount * CAGE_SEGMENT_FLOATS);
-    for (let e = 0; e < model.edgeCount; e++) {
-      writeEdgeRecord(model, e, vertexCount + e, edges, e * CAGE_SEGMENT_FLOATS);
-    }
-    this.edges.upload(edges, model.edgeCount);
-    const dotFloats = CAGE_DOT_RECORDS * CAGE_SEGMENT_FLOATS;
-    const dots = new Float32Array(vertexCount * dotFloats);
-    for (let v = 0; v < vertexCount; v++) {
-      writeDotRecords(model, v, v, dots, v * dotFloats);
-    }
-    this.dots.upload(dots, vertexCount * CAGE_DOT_RECORDS);
+    this.uploadLines(model);
     const sizes = new Uint32Array(model.faceCount);
     for (let f = 0; f < model.faceCount; f++) {
       sizes[f] = (element(model.triangleStart, f + 1) - element(model.triangleStart, f)) * TRIANGLE_CORNERS;
@@ -189,6 +183,39 @@ export class CageBuffers {
     this.rewriteStates();
     this.refreshSurfaceState();
     this.refreshSets();
+  }
+
+  /** Writes and uploads the records of all edges and dots of `model`. */
+  private uploadLines(model: CageModel): void {
+    const colors = VIEW_COLORS[this.theme];
+    const vertexCount = model.vertexCount;
+    const edges = new Float32Array(model.edgeCount * CAGE_SEGMENT_FLOATS);
+    for (let e = 0; e < model.edgeCount; e++) {
+      writeEdgeRecord(model, e, vertexCount + e, colors, edges, e * CAGE_SEGMENT_FLOATS);
+    }
+    this.edges.upload(edges, model.edgeCount);
+    const dotFloats = CAGE_DOT_RECORDS * CAGE_SEGMENT_FLOATS;
+    const dots = new Float32Array(vertexCount * dotFloats);
+    for (let v = 0; v < vertexCount; v++) {
+      writeDotRecords(model, v, v, colors, dots, v * dotFloats);
+    }
+    this.dots.upload(dots, vertexCount * CAGE_DOT_RECORDS);
+  }
+
+  /**
+   * Gives the edges and dots the colours of `theme`; the theme they have already changes nothing.
+   *
+   * # Cost
+   * One upload of the segments of the edges and one of the dots of the loaded cage, none without a cage.
+   */
+  setTheme(theme: Theme): void {
+    if (theme === this.theme) {
+      return;
+    }
+    this.theme = theme;
+    if (this.model !== null) {
+      this.uploadLines(this.model);
+    }
   }
 
   /** Removes the cage; the display and the emphasis stay. */
@@ -214,10 +241,11 @@ export class CageBuffers {
    */
   updateCage(model: CageModel, delta: CageDelta): void {
     check(this.model === model, 'a change of a cage that is not loaded');
+    const colors = VIEW_COLORS[this.theme];
     forEachRun(delta.edges, (first, count) => {
       const out = this.scratchOf(count * CAGE_SEGMENT_FLOATS);
       for (let i = 0; i < count; i++) {
-        writeEdgeRecord(model, first + i, model.vertexCount + first + i, out, i * CAGE_SEGMENT_FLOATS);
+        writeEdgeRecord(model, first + i, model.vertexCount + first + i, colors, out, i * CAGE_SEGMENT_FLOATS);
       }
       this.edges.patch(first, out.subarray(0, count * CAGE_SEGMENT_FLOATS));
     });
@@ -225,7 +253,7 @@ export class CageBuffers {
     forEachRun(delta.vertices, (first, count) => {
       const out = this.scratchOf(count * dotFloats);
       for (let i = 0; i < count; i++) {
-        writeDotRecords(model, first + i, first + i, out, i * dotFloats);
+        writeDotRecords(model, first + i, first + i, colors, out, i * dotFloats);
       }
       this.dots.patch(first * CAGE_DOT_RECORDS, out.subarray(0, count * dotFloats));
     });

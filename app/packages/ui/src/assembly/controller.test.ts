@@ -51,7 +51,10 @@ function sent<T extends AssemblyRequest['type']>(transport: ScriptedTransport, t
 function dashedOverlay(): { readonly overlay: OverlayContext; readonly dashes: number[][] } {
   const dashes: number[][] = [];
   const context = silentContext({ setLineDash: (dash: number[]) => dashes.push(dash) });
-  return { overlay: { context, project: (p) => ({ x: p[0], y: -p[1] }), pixel: 1, occluded: () => false }, dashes };
+  return {
+    overlay: { context, project: (p) => ({ x: p[0], y: -p[1] }), pixel: 1, occluded: () => false, theme: 'light' },
+    dashes,
+  };
 }
 
 describe('the handles of a rigid motion', () => {

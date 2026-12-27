@@ -20,6 +20,7 @@ import { createFramebuffer, createTexture2d } from './gl/resources';
 import { FloatTableTexture, SlotStateTexture, VertexBuffer } from './gpu-buffers';
 import { featureKey, LOOK_TEXELS, lookKey, LookTable, resolveLook } from './looks';
 import { DEFAULT_LIGHTING } from './lighting';
+import { EMPHASIS_LEVELS } from '../emphasis';
 import { NO_SECTION } from '../scene/section';
 import { THREAD_RECORD_TEXELS } from './shaders/common';
 
@@ -55,6 +56,12 @@ const BYTE_MAX = 255;
 
 /** The bytes of a pixel of RGBA8. */
 const PIXEL_BYTES = 4;
+
+/** The channels of a colour without its opacity. */
+const COLOR_CHANNELS = 3;
+
+/** The tints of a swatch: all black and never mixed in, as nothing in a swatch is emphasized. */
+const NO_TINTS = new Float32Array(EMPHASIS_LEVELS * COLOR_CHANNELS);
 
 /** The texel size given with the lit shadow map of the swatches, which no lookup depends on. */
 const UNUSED_SHADOW_TEXEL = 1;
@@ -468,6 +475,7 @@ export class Swatches {
       viewProjection: viewProjectionMatrix(pose, viewport, reach),
       section: NO_SECTION,
       target: singleSampled(gl, target.framebuffer),
+      tints: NO_TINTS,
     };
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
     gl.viewport(0, 0, side, side);

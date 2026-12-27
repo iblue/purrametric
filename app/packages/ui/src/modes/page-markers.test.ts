@@ -138,7 +138,7 @@ function paints(look: FeatureMarker<null>['look'], project: Pick<Viewer, 'projec
     fillText: (text: string) => calls.push(`text ${text}`),
     measureText: (text: string) => ({ width: text.length }),
   });
-  paintMarker({ context, project, pixel: 1, occluded: () => false }, marker(0, look), 'en', false);
+  paintMarker({ context, project, pixel: 1, occluded: () => false, theme: 'light' }, marker(0, look), 'en', false);
   return calls;
 }
 

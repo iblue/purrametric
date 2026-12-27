@@ -1,28 +1,87 @@
 /* The look of the application: a dark title bar, the command toolbar with tabs, the left column with the feature
    tree and the feature settings, the bars that resize panels, the 3D view with its floating buttons, the debugger with
-   its highlighted source, and the status bar. */
+   its highlighted source, and the status bar.
+
+   Every colour that differs between the themes is a light-dark(): its value in the light theme, then the one in the
+   dark theme. Which of them holds is said by the color-scheme of the document's element, which the browser's own parts
+   (scroll bars, checkboxes, lists of choices) follow too: that of the theme shown, or of the system's until the
+   application has started. */
 :root {
+  color-scheme: light dark;
   /* The factor on the time of every transition: 1, or 0 under reduced motion (see `.app[data-motion]`). */
   --motion: 1;
-  --accent: #0b74dc;
-  --accent-soft: #e2f0fe;
-  --bg: #eef0f3;
-  --panel: #ffffff;
-  --panel-2: #f6f7f9;
-  --line: #d5d9e0;
-  --line-soft: #e6e9ee;
-  --text: #1c2129;
-  --text-2: #5b6573;
+  --accent: light-dark(#0b74dc, #4ea1ff);
+  --accent-soft: light-dark(#e2f0fe, #22364e);
+  /* Text and marks on a ground of the accent. */
+  --on-accent: light-dark(#ffffff, #0a1017);
+  --bg: light-dark(#eef0f3, #14181f);
+  --panel: light-dark(#ffffff, #1d232c);
+  --panel-2: light-dark(#f6f7f9, #232a34);
+  --line: light-dark(#d5d9e0, #343d4a);
+  --line-soft: light-dark(#e6e9ee, #2a323d);
+  --text: light-dark(#1c2129, #e3e8ef);
+  --text-2: light-dark(#5b6573, #a2adbb);
+  /* What stands back even behind `--text-2`: what is suppressed, the numbers of lines. */
+  --text-3: light-dark(#9aa3ae, #7b8797);
+  /* The title bar is dark in both themes. */
   --title: #0a1017;
   --title-text: #e9ecf1;
-  --ok: #2da44e;
-  --warn: #b58100;
-  --err: #d1242f;
+  --title-field: #121c29;
+  --title-line: #1f2c3d;
+  --ok: light-dark(#2da44e, #3fb950);
+  --warn: light-dark(#b58100, #d9a520);
+  --err: light-dark(#d1242f, #ff6b6b);
+  /* A message of an error: its ground, its text. */
+  --err-soft: light-dark(#fdecee, #42222a);
+  --err-text: light-dark(#8e1b24, #ffb3b8);
+  /* What of a sketch is not fully defined, as the sketcher draws it. */
+  --under: light-dark(#1d5fd1, #4a93ff);
   /* The hover of the 3D view and the sketcher, so that a lit tree row matches what is lit in the view. */
   --hover: #ff8a00;
-  --hover-soft: #fff1df;
-  --vp-top: #cfd8e4;
-  --vp-bottom: #fbfcfd;
+  --hover-soft: light-dark(#fff1df, #46311a);
+  /* A row of a list under the pointer, and the selected one. */
+  --row-hover: light-dark(#f0f4fa, #27303c);
+  --row-selected: light-dark(#d6e6fb, #21456f);
+  /* A button: at rest, under the pointer, and pressed in. */
+  --control: light-dark(#ffffff, #2a323e);
+  --control-line: light-dark(#c6ccd5, #465161);
+  --hover-line: light-dark(#bfd6f6, #3c5f8a);
+  --active: light-dark(#cfe2fb, #1f4470);
+  --active-line: light-dark(#9cc1f2, #3b73b3);
+  /* What is typed into, and the ring around it while it has the focus. */
+  --field: light-dark(#ffffff, #161b22);
+  --field-invalid: light-dark(#fff5f5, #3a2026);
+  --focus-ring: light-dark(#b8d3f7, #2b5a92);
+  /* What opens over the page: menus, lists of choices, editors. */
+  --popup: light-dark(#ffffff, #262e39);
+  --popup-line: light-dark(#cfd5dd, #3d4857);
+  --popup-shadow: 0 6px 24px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.5));
+  /* What floats over the 3D view, which shows through a little. */
+  --glass: light-dark(rgba(255, 255, 255, 0.9), rgba(35, 42, 52, 0.9));
+  --glass-line: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.14));
+  /* The rim of a sample of a colour, so that one near the ground still has a shape. */
+  --swatch-line: light-dark(rgba(0, 0, 0, 0.2), rgba(255, 255, 255, 0.25));
+  /* The background of the 3D view, shown until the view draws its own. */
+  --vp-top: light-dark(#cfd8e4, #1b212a);
+  --vp-bottom: light-dark(#fbfcfd, #333c48);
+  /* The name of a type in the source and among the variables of the debugger. */
+  --code-type: light-dark(#953800, #ffa657);
+  /* The icons: the outlines of solids and the dots of points; the three faces of what exists, lit from above, and of
+     what a command makes; the faces and the outline of a ghost; reference geometry and guides; and the ground they
+     stand on, as the rim of points and the marks on coloured discs. */
+  --icon-ink: light-dark(#2a3442, #dbe2ec);
+  --icon-grey-light: light-dark(#f2f4f7, #8b97a8);
+  --icon-grey-mid: light-dark(#c8cfd9, #647082);
+  --icon-grey-dark: light-dark(#9ca7b6, #465061);
+  --icon-accent-light: light-dark(#c2ddfa, #7fb8f5);
+  --icon-accent-mid: light-dark(#69a9ee, #3f82cc);
+  --icon-accent-dark: light-dark(#2b7fd4, #265a96);
+  --icon-ghost-light: light-dark(#bfeee9, #2f827a);
+  --icon-ghost-mid: light-dark(#7ddbd2, #1f5f59);
+  --icon-ghost-line: light-dark(#06756b, #55d6ca);
+  --icon-reference: light-dark(#7f8a99, #929eae);
+  --icon-guide: light-dark(#97a1ae, #7a8696);
+  --icon-paper: light-dark(#ffffff, #1d232c);
   --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
   font-family:
     'Segoe UI',
@@ -31,6 +90,12 @@
     sans-serif;
   font-size: 13px;
   color: var(--text);
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 * {
   box-sizing: border-box;
@@ -157,7 +222,7 @@ button {
   cursor: text;
 }
 .doc-title:hover:not(:disabled) {
-  border-color: #1f2c3d;
+  border-color: var(--title-line);
 }
 .doc-title.unnamed {
   font-style: italic;
@@ -173,13 +238,14 @@ button {
   padding: 4px 12px;
   border: 1px solid var(--accent);
   border-radius: 4px;
-  background: #121c29;
+  background: var(--title-field);
   color: var(--title-text);
 }
-.lang {
-  background: #121c29;
+/* A choice of the title bar: the theme, the language. */
+.tb-select {
+  background: var(--title-field);
   color: var(--title-text);
-  border: 1px solid #1f2c3d;
+  border: 1px solid var(--title-line);
   border-radius: 4px;
   padding: 4px 7px;
   font: inherit;
@@ -247,10 +313,10 @@ button {
 }
 .cm-btn:hover:not(:disabled) {
   background: var(--accent-soft);
-  border-color: #bfd6f6;
+  border-color: var(--hover-line);
 }
 .cm-btn.active {
-  background: #cfe2fb;
+  background: var(--active);
   border-color: var(--accent);
 }
 .cm-btn:disabled {
@@ -293,7 +359,7 @@ button {
 }
 .cm-seg.active {
   position: relative;
-  background: #cfe2fb;
+  background: var(--active);
   border-color: var(--accent);
 }
 .cm-seg:disabled {
@@ -389,7 +455,7 @@ button {
   color: var(--text-2);
 }
 .cm-search-open:hover {
-  border-color: #bfd6f6;
+  border-color: var(--hover-line);
   background: var(--accent-soft);
 }
 .cm-search-open svg {
@@ -427,10 +493,10 @@ button {
   max-height: 60vh;
   overflow-y: auto;
   padding: 4px;
-  background: #fff;
-  border: 1px solid #cfd5dd;
+  background: var(--popup);
+  border: 1px solid var(--popup-line);
   border-radius: 6px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--popup-shadow);
 }
 .cm-hit {
   display: flex;
@@ -551,10 +617,10 @@ button {
   white-space: nowrap;
 }
 .tree-row:hover {
-  background: #f0f4fa;
+  background: var(--row-hover);
 }
 .tree-row.selected {
-  background: #d6e6fb;
+  background: var(--row-selected);
 }
 .tree-row.hovered {
   background: var(--hover-soft);
@@ -601,7 +667,7 @@ button {
 }
 .tree-row.suppressed .tree-name,
 .tree-row.rolled .tree-name {
-  color: #9aa3ae;
+  color: var(--text-3);
   font-style: italic;
 }
 .tree-row.rolled .tree-icon,
@@ -620,7 +686,7 @@ button {
   height: 6px;
   margin: 3px 10px;
   border-radius: 3px;
-  background: #2e6fd0;
+  background: light-dark(#2e6fd0, #4a8be8);
   cursor: ns-resize;
   opacity: 0.85;
   touch-action: none;
@@ -628,7 +694,7 @@ button {
 .rollback:hover,
 .rollback.dragging {
   opacity: 1;
-  box-shadow: 0 0 0 2px #cfe0fa;
+  box-shadow: 0 0 0 2px light-dark(#cfe0fa, #1d3a63);
 }
 
 /* ---------- feature settings ---------- */
@@ -645,7 +711,7 @@ button {
   justify-content: space-between;
   padding: 8px 8px 8px 10px;
   border-bottom: 1px solid var(--line-soft);
-  background: linear-gradient(#fafbfc, #f1f3f6);
+  background: linear-gradient(light-dark(#fafbfc, #28303b), light-dark(#f1f3f6, #222933));
 }
 .pm-head {
   display: flex;
@@ -677,7 +743,7 @@ button {
   cursor: pointer;
 }
 .pm-actions button:hover:not(:disabled) {
-  background: #fff;
+  background: var(--control);
   border-color: var(--line);
 }
 .pm-actions button:disabled {
@@ -704,7 +770,7 @@ button {
   padding: 7px 10px;
   font-weight: 600;
   cursor: pointer;
-  color: #2b3440;
+  color: light-dark(#2b3440, #d3dae4);
 }
 .pm-sec-head::after {
   content: '▾';
@@ -738,7 +804,7 @@ button {
   font-weight: 600;
 }
 .pm-note.status-under {
-  color: #1d5fd1;
+  color: var(--under);
   font-weight: 600;
 }
 .pm-error,
@@ -749,13 +815,13 @@ button {
   margin: 8px;
   padding: 7px 8px;
   border-radius: 5px;
-  background: #fdecee;
-  color: #8e1b24;
+  background: var(--err-soft);
+  color: var(--err-text);
   line-height: 1.4;
 }
 .pm-warning {
-  background: #fff6db;
-  color: #6b4a00;
+  background: light-dark(#fff6db, #3f3417);
+  color: light-dark(#6b4a00, #f3d58a);
 }
 .pm-error svg,
 .pm-warning svg {
@@ -812,18 +878,18 @@ button {
   width: 100%;
   min-width: 0;
   padding: 4px 6px;
-  border: 1px solid #c6ccd5;
+  border: 1px solid var(--control-line);
   border-radius: 4px;
   font: inherit;
-  background: #fff;
+  background: var(--field);
 }
 .pm-input:focus {
-  outline: 2px solid #b8d3f7;
+  outline: 2px solid var(--focus-ring);
   border-color: var(--accent);
 }
 .pm-input.invalid {
   border-color: var(--err);
-  background: #fff5f5;
+  background: var(--field-invalid);
 }
 /* An expression whose value the kernel has not answered yet. */
 .pm-input.pending,
@@ -878,7 +944,7 @@ button {
   text-align: left;
 }
 .pm-select-button:hover {
-  border-color: #9aa5b4;
+  border-color: light-dark(#9aa5b4, #66738a);
 }
 .pm-select-button svg,
 .pm-select-option svg {
@@ -909,10 +975,10 @@ button {
   margin: 0;
   padding: 4px;
   list-style: none;
-  background: #fff;
-  border: 1px solid #cfd5dd;
+  background: var(--popup);
+  border: 1px solid var(--popup-line);
   border-radius: 6px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--popup-shadow);
 }
 .pm-select-option {
   display: flex;
@@ -952,8 +1018,8 @@ button {
   place-items: center;
   flex-shrink: 0;
   padding: 2px;
-  background: #fff;
-  border: 1px solid #c6ccd5;
+  background: var(--control);
+  border: 1px solid var(--control-line);
   border-radius: 4px;
   cursor: pointer;
 }
@@ -969,8 +1035,8 @@ button {
 }
 .pm-toggle.active,
 .pm-segment.active {
-  background: #cfe2fb;
-  border-color: #9cc1f2;
+  background: var(--active);
+  border-color: var(--active-line);
 }
 .pm-segments {
   gap: 0;
@@ -1028,8 +1094,8 @@ button {
   align-items: center;
   gap: 4px;
   padding: 4px 9px;
-  border: 1px solid #c6ccd5;
-  background: #fff;
+  border: 1px solid var(--control-line);
+  background: var(--control);
   border-radius: 4px;
   cursor: pointer;
   font-size: 12px;
@@ -1130,9 +1196,9 @@ button {
   min-height: 44px;
   max-height: 150px;
   overflow: auto;
-  border: 1px solid #c6ccd5;
+  border: 1px solid var(--control-line);
   border-radius: 4px;
-  background: #f7f9fc;
+  background: light-dark(#f7f9fc, #191f27);
   padding: 3px;
   cursor: pointer;
 }
@@ -1141,23 +1207,23 @@ button {
   max-height: none;
 }
 .pm-selbox.active {
-  background: #fff0f6;
-  border-color: #d0558f;
-  box-shadow: 0 0 0 2px #f7d6e6;
+  background: light-dark(#fff0f6, #3a2231);
+  border-color: light-dark(#d0558f, #e0709f);
+  box-shadow: 0 0 0 2px light-dark(#f7d6e6, #5a2c44);
 }
 .pm-selitem {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 2px 5px;
-  background: #fff;
+  background: var(--control);
   border: 1px solid var(--line-soft);
   border-radius: 3px;
   margin-bottom: 2px;
 }
 .pm-selitem.hover {
-  border-color: #ff8a00;
-  background: #fff1dc;
+  border-color: var(--hover);
+  background: light-dark(#fff1dc, #46311a);
 }
 /* What stands in a field until a pick replaces it. */
 .pm-selitem.proposed {
@@ -1223,8 +1289,8 @@ button {
   display: flex;
   gap: 2px;
   padding: 3px;
-  background: rgba(255, 255, 255, 0.82);
-  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: light-dark(rgba(255, 255, 255, 0.82), rgba(35, 42, 52, 0.82));
+  border: 1px solid light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.12));
   border-radius: 7px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
   backdrop-filter: blur(4px);
@@ -1250,8 +1316,8 @@ button {
   cursor: default;
 }
 .hud-btn.active {
-  background: #cfe2fb;
-  border-color: #9cc1f2;
+  background: var(--active);
+  border-color: var(--active-line);
 }
 /* A menu of the HUD: its button, and its commands as a list below it with icon and label. */
 .hud-group {
@@ -1267,10 +1333,10 @@ button {
   flex-direction: column;
   gap: 2px;
   padding: 4px;
-  background: #fff;
-  border: 1px solid #cfd5dd;
+  background: var(--popup);
+  border: 1px solid var(--popup-line);
   border-radius: 6px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--popup-shadow);
 }
 .hud-item {
   display: flex;
@@ -1297,8 +1363,8 @@ button {
   cursor: default;
 }
 .hud-item.active {
-  background: #cfe2fb;
-  border-color: #9cc1f2;
+  background: var(--active);
+  border-color: var(--active-line);
 }
 /* The tag at the pointer that names the view of the face of the view selector under it. */
 .view-selector-tag {
@@ -1327,8 +1393,8 @@ button {
   gap: 4px;
 }
 .cc-btn {
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
   border-radius: 6px;
   padding: 5px;
   cursor: pointer;
@@ -1340,7 +1406,7 @@ button {
   display: block;
 }
 .cc-btn:hover:not(:disabled) {
-  background: #fff;
+  background: var(--control);
   border-color: var(--accent);
 }
 .cc-btn:disabled {
@@ -1414,9 +1480,9 @@ button {
   font-size: 13px;
 }
 .connection.error {
-  background: #fdecee;
-  color: #8e1b24;
-  border-color: #f2b8bd;
+  background: var(--err-soft);
+  color: var(--err-text);
+  border-color: light-dark(#f2b8bd, #7d3b45);
 }
 /* The toasts at the foot of the view, one above the other. The column lets the pointer through to the view between
    and beside its toasts, which are narrower than the widest; a toast itself takes a click, which dismisses it. */
@@ -1439,7 +1505,7 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: #2b2f36;
+  background: light-dark(#2b2f36, #3a4350);
   color: #fff;
   padding: 7px 12px;
   border-radius: 6px;
@@ -1464,8 +1530,8 @@ button {
   gap: 4px;
   padding: 5px;
   z-index: 5;
-  background: #fff;
-  border: 1px solid #9fb9dc;
+  background: var(--popup);
+  border: 1px solid light-dark(#9fb9dc, #45638c);
   border-radius: 6px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
   flex-wrap: wrap;
@@ -1481,14 +1547,15 @@ button {
   flex: 1;
   min-width: 0;
   padding: 4px 6px;
-  border: 1px solid #c6ccd5;
+  border: 1px solid var(--control-line);
+  background: var(--field);
   border-radius: 4px;
   font: inherit;
   font-size: 14px;
 }
 .dim-editor input.invalid {
   border-color: var(--err);
-  background: #fff5f5;
+  background: var(--field-invalid);
 }
 .dim-editor button {
   border: 0;
@@ -1561,7 +1628,7 @@ button {
   height: 38%;
   display: flex;
   flex-direction: column;
-  background: rgba(255, 255, 255, 0.97);
+  background: light-dark(rgba(255, 255, 255, 0.97), rgba(29, 35, 44, 0.97));
   border-top: 1px solid var(--line);
   box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.1);
   z-index: 11;
@@ -1614,7 +1681,7 @@ button {
 .klog-table tr.st-failed td,
 .klog-table tr.st-lost td,
 .klog-table tr.st-unavailable td {
-  color: #c62828;
+  color: light-dark(#c62828, #ff8a80);
 }
 .klog-table tr.st-superseded td,
 .klog-table tr.st-cancelled td {
@@ -1654,7 +1721,7 @@ button {
   color: var(--text);
 }
 .st-sketch.status-under {
-  color: #1d5fd1;
+  color: var(--under);
 }
 .st-flat {
   white-space: nowrap;
@@ -1685,10 +1752,10 @@ button {
   overflow: auto;
   color: var(--text);
   font-size: 1rem;
-  background: #fff;
-  border: 1px solid #cfd5dd;
+  background: var(--popup);
+  border: 1px solid var(--popup-line);
   border-radius: 6px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--popup-shadow);
   padding: 4px;
 }
 /* The sections of a menu: a column each, or one below the other with a line between them. */
@@ -1748,9 +1815,9 @@ button {
 }
 .btn {
   padding: 6px 14px;
-  border: 1px solid #c6ccd5;
+  border: 1px solid var(--control-line);
   border-radius: 5px;
-  background: #fff;
+  background: var(--control);
   cursor: pointer;
 }
 
@@ -1853,7 +1920,7 @@ button {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
-  color: var(--title);
+  color: light-dark(var(--title), var(--text));
   flex: 1;
 }
 .evaluate-content {
@@ -1884,7 +1951,7 @@ button {
   flex: none;
 }
 .evaluate-problem {
-  color: #b42318;
+  color: light-dark(#b42318, #ff8a80);
 }
 .evaluate-actions {
   display: flex;
@@ -1900,7 +1967,7 @@ button {
   padding: 0;
   border: none;
   border-radius: 9px;
-  background: #c6ccd5;
+  background: light-dark(#c6ccd5, #4a5565);
   cursor: pointer;
   transition: background calc(0.15s * var(--motion));
 }
@@ -1959,7 +2026,7 @@ button {
   color: var(--text);
 }
 .segment.active {
-  background: #fff;
+  background: light-dark(#ffffff, #465161);
   color: var(--text);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
@@ -2004,7 +2071,7 @@ p.evaluate-legend {
   width: 12px;
   height: 12px;
   border-radius: 3px;
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  border: 1px solid light-dark(rgba(0, 0, 0, 0.15), rgba(255, 255, 255, 0.25));
   flex: none;
 }
 .evaluate-ramp {
@@ -2054,7 +2121,7 @@ p.evaluate-legend {
   margin-block: 4px;
 }
 .measure-table caption {
-  color: var(--title);
+  color: light-dark(var(--title), var(--text));
 }
 .measure-table td {
   font-variant-numeric: tabular-nums;
@@ -2155,19 +2222,19 @@ p.evaluate-legend {
   padding: 3px 10px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: #fff;
+  background: var(--control);
   color: var(--text-2);
   font-size: 12px;
   cursor: pointer;
 }
 .appearance-group:hover {
   color: var(--text);
-  border-color: #b8c0cc;
+  border-color: light-dark(#b8c0cc, #5a6676);
 }
 .appearance-group.active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .appearance-library {
   display: grid;
@@ -2221,7 +2288,7 @@ p.evaluate-legend {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  border: 1px solid rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--swatch-line);
   cursor: pointer;
 }
 .appearance-tint.active {
@@ -2250,8 +2317,8 @@ p.evaluate-legend {
   align-items: center;
   gap: 4px;
   padding: 2px 4px 2px 8px;
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
   border-radius: 12px;
   font-size: 12px;
   white-space: nowrap;
@@ -2283,8 +2350,8 @@ p.evaluate-legend {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
   border-radius: 6px;
   font-size: 12px;
 }
@@ -2406,10 +2473,10 @@ p.evaluate-legend {
   cursor: pointer;
 }
 .debug-frame:hover {
-  background: #f0f4fa;
+  background: var(--row-hover);
 }
 .debug-frame.active {
-  background: #d6e6fb;
+  background: var(--row-selected);
 }
 .debug-frame-name,
 .debug-variable-row {
@@ -2451,7 +2518,7 @@ p.evaluate-legend {
 }
 .debug-variable-name {
   flex-shrink: 0;
-  color: #7a3e9d;
+  color: light-dark(#7a3e9d, #d2a8ff);
 }
 .debug-variable-type {
   flex: 0 1 auto;
@@ -2459,7 +2526,7 @@ p.evaluate-legend {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: #953800;
+  color: var(--code-type);
 }
 .debug-variable-value {
   flex: 0 1 auto;
@@ -2492,7 +2559,7 @@ p.evaluate-legend {
   border: 0;
   border-radius: 3px;
   background: none;
-  color: #9aa3ae;
+  color: var(--text-3);
   cursor: pointer;
 }
 .debug-draw svg {
@@ -2556,6 +2623,7 @@ p.evaluate-legend {
   width: 100%;
   padding: 3px 6px;
   border: 1px solid var(--line);
+  background: var(--field);
   border-radius: 4px;
   font-family: var(--mono);
   font-size: 12px;
@@ -2577,10 +2645,10 @@ p.evaluate-legend {
   white-space: pre;
 }
 .source-line.current {
-  background: #fff3c4;
+  background: light-dark(#fff3c4, #4a3d16);
 }
 .source-line.revealed {
-  background: #dbeafe;
+  background: light-dark(#dbeafe, #1c3a5e);
 }
 .source-gutter {
   position: sticky;
@@ -2590,7 +2658,7 @@ p.evaluate-legend {
   padding: 0 10px 0 18px;
   border: 0;
   background: var(--panel-2);
-  color: #9aa3ae;
+  color: var(--text-3);
   font: inherit;
   text-align: right;
   cursor: pointer;
@@ -2603,43 +2671,43 @@ p.evaluate-legend {
   color: var(--text);
 }
 .source-line.current .source-gutter {
-  background-color: #ffe48a;
+  background-color: light-dark(#ffe48a, #6b5518);
 }
 .source-text {
   padding-left: 8px;
   font: inherit;
 }
 .tok-comment {
-  color: #6e7781;
+  color: light-dark(#6e7781, #8b949e);
   font-style: italic;
 }
 .tok-keyword {
-  color: #cf222e;
+  color: light-dark(#cf222e, #ff7b72);
 }
 .tok-string {
-  color: #0a3069;
+  color: light-dark(#0a3069, #a5d6ff);
 }
 .tok-constant {
-  color: #0550ae;
+  color: light-dark(#0550ae, #79c0ff);
 }
 .tok-type {
-  color: #953800;
+  color: var(--code-type);
 }
 .tok-function {
-  color: #8250df;
+  color: light-dark(#8250df, #d2a8ff);
 }
 .tok-macro {
-  color: #6639ba;
+  color: light-dark(#6639ba, #b392f0);
   font-weight: 600;
 }
 .tok-meta {
-  color: #57606a;
+  color: light-dark(#57606a, #9aa5b1);
 }
 .tok-property {
-  color: #0550ae;
+  color: light-dark(#0550ae, #79c0ff);
 }
 .tok-definition {
-  color: #1c2129;
+  color: var(--text);
   font-weight: 600;
 }
 .source-inspection {
@@ -2658,7 +2726,7 @@ p.evaluate-legend {
 .source-inspection-type {
   padding: 2px 10px 4px;
   border-bottom: 1px solid var(--line-soft);
-  color: #953800;
+  color: var(--code-type);
   font-family: var(--mono);
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -2805,6 +2873,7 @@ p.evaluate-legend {
   font-size: 12px;
   padding: 3px 5px;
   border: 1px solid var(--line);
+  background: var(--field);
   border-radius: 3px;
   resize: vertical;
 }
@@ -2921,6 +2990,7 @@ p.evaluate-legend {
   color: var(--text);
   padding: 5px 6px;
   border: 1px solid var(--line);
+  background: var(--field);
   border-radius: 4px;
 }
 .dialog-hint {
@@ -2949,7 +3019,7 @@ p.evaluate-legend {
 .dialog-button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .dialog-button:disabled {
   opacity: 0.6;
@@ -3006,6 +3076,7 @@ p.evaluate-legend {
   color: var(--text);
   padding: 6px;
   border: 1px solid var(--line);
+  background: var(--field);
   border-radius: 4px;
   resize: vertical;
 }
@@ -3027,7 +3098,7 @@ p.evaluate-legend {
   align-items: flex-start;
   justify-content: center;
   padding: 96px 16px 16px;
-  background: rgba(10, 16, 23, 0.35);
+  background: light-dark(rgba(10, 16, 23, 0.35), rgba(0, 0, 0, 0.55));
 }
 .part-dialog {
   width: min(420px, 100%);
@@ -3192,5 +3263,6 @@ p.evaluate-legend {
   font-size: 12px;
   padding: 3px 5px;
   border: 1px solid var(--line);
+  background: var(--field);
   border-radius: 3px;
 }

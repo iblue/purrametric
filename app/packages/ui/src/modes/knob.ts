@@ -1,12 +1,14 @@
 // The knob and the ring the user clicks or drags in the 3D view: the handle of a mark of a number, of a connector of a
 // loft, of a control point; the marker of an instance of a pattern, a ring where it is skipped. Their sizes and colours
 // are alike wherever they are drawn.
-import { emphasisCssColor, type ScreenPoint } from '@purrametric/viewer/api';
+import { emphasisCssColor, type ScreenPoint, type Theme } from '@purrametric/viewer/api';
 
 import { DIMENSION_COLORS } from './sketch/dimension-painter';
 
-/** The colour of a mark: that of a dimension being placed, set apart from the model and its emphasis. */
-export const MARK_COLOR = DIMENSION_COLORS.preview;
+/** The colour of a mark in a theme: that of a dimension being placed, set apart from the model and its emphasis. */
+export function markColor(theme: Theme): string {
+  return DIMENSION_COLORS[theme].preview;
+}
 
 /** The colour of a mark under the pointer or being dragged: that of the emphasis of hovering. */
 export const MARK_HOVER_COLOR = emphasisCssColor('hover');

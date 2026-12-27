@@ -1,10 +1,20 @@
 import type { Revived, SketchView } from '@purrametric/protocol';
-import { type OverlayContext, REGION_FILL_CSS } from '@purrametric/viewer/api';
+import { type OverlayContext, regionFillCssColor } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
+import { CASING_COLORS, CASING_RIM } from './casing';
 import { DIMENSION_COLORS } from './dimension-painter';
-import { hoveredNames, type InstanceMark, LABEL_OFFSET, paintSketch, POINT_SIZE, type SketchLabels } from './painter';
+import {
+  EMPHASIS_WIDTH,
+  hoveredNames,
+  type InstanceMark,
+  LABEL_OFFSET,
+  paintSketch,
+  POINT_SIZE,
+  SKETCH_COLORS,
+  type SketchLabels,
+} from './painter';
 import { insidePolygon } from './projection';
 import { boxesOverlap } from './screen-index';
 import { translate } from '../../i18n/i18n';
@@ -23,6 +33,7 @@ const OVERLAY: OverlayContext = {
   project: (point) => ({ x: point[0], y: point[1] }),
   pixel: 1,
   occluded: () => false,
+  theme: 'light',
 };
 
 const LABELS: SketchLabels = { dimension: () => 'D', workPlane: (plane) => plane, turn: (turn) => String(turn) };
@@ -102,6 +113,47 @@ describe('paintSketch', () => {
     ]);
     // A knob is a disc with its rim, a ring a circle on its wider rim.
     expect(calls).toEqual(['fill', 'stroke', 'stroke', 'stroke']);
+  });
+
+  it.each(['light', 'dark'] as const)('draws the curves over all of their casings in the %s theme', (theme) => {
+    const strokes: { readonly color: unknown; readonly width: number }[] = [];
+    const context = silentContext({
+      strokeStyle: '',
+      lineWidth: 1,
+      measureText: () => ({ width: 0 }),
+      stroke: () => strokes.push({ color: context.strokeStyle, width: context.lineWidth }),
+    });
+    paintSketch(
+      { ...OVERLAY, context, theme },
+      {
+        sketch: { ...TEST_SKETCH, constraints: [] },
+        frame: TEST_SKETCH.frame,
+        selection: new Set([LINE_1]),
+        hover: null,
+        preview: NO_PREVIEW,
+        markers: [],
+        labels: LABELS,
+        originShown: false,
+        snapPoints: [],
+        snap: null,
+        grid: null,
+        workPlane: null,
+        facing: [0, 0, 1],
+        laid: null,
+        wrapped: null,
+        shadows: 1,
+      },
+    );
+    const casing = CASING_COLORS[theme];
+    const casings = strokes.filter(({ color }) => color === casing);
+    const curves = strokes.filter(({ color }) => color !== casing);
+    expect(curves.length).toBeGreaterThan(1);
+    expect(curves).toContainEqual({ color: SKETCH_COLORS[theme].selected, width: EMPHASIS_WIDTH });
+    // Each casing is as wide as its curve and a rim on both sides, and none lies over a curve.
+    expect(casings.map(({ width }) => width)).toEqual(
+      casing === null ? [] : curves.map(({ width }) => width + 2 * CASING_RIM),
+    );
+    expect(strokes).toEqual([...casings, ...curves]);
   });
 
   it('indexes a leg as one, so that the pointer finds its curve before it', () => {
@@ -347,40 +399,43 @@ describe('the labels of constraints', () => {
     expect(placesOf({ type: 'fix', point: 3 }, fromModel)).toEqual([[0, 5]]);
   });
 
-  it('are drawn for a dimension a preview adds, in its colour, but are nothing to click on', () => {
-    const texts: { readonly text: string; readonly color: string }[] = [];
-    const context = silentContext({
-      measureText: () => ({ width: 0 }),
-      fillStyle: '',
-      fillText(this: { readonly fillStyle: string }, text: string) {
-        texts.push({ text, color: this.fillStyle });
-      },
-    });
-    const { labels } = paintSketch(
-      { ...OVERLAY, context },
-      {
-        // The horizontal constraint 13 and the distance 14 are those of the preview.
-        sketch: { ...TEST_SKETCH, previewed: [13, 14] },
-        frame: TEST_SKETCH.frame,
-        selection: new Set(),
-        hover: null,
-        preview: NO_PREVIEW,
-        markers: [],
-        labels: LABELS,
-        originShown: false,
-        snapPoints: [],
-        snap: null,
-        grid: null,
-        workPlane: null,
-        facing: [0, 0, 1],
-        laid: null,
-        wrapped: null,
-        shadows: 1,
-      },
-    );
-    expect(texts).toEqual([{ text: 'D', color: DIMENSION_COLORS.preview }]);
-    expect(labels).toEqual([]);
-  });
+  it.each(['light', 'dark'] as const)(
+    '%s: are drawn for a dimension a preview adds, in its colour, but are nothing to click on',
+    (theme) => {
+      const texts: { readonly text: string; readonly color: string }[] = [];
+      const context = silentContext({
+        measureText: () => ({ width: 0 }),
+        fillStyle: '',
+        fillText(this: { readonly fillStyle: string }, text: string) {
+          texts.push({ text, color: this.fillStyle });
+        },
+      });
+      const { labels } = paintSketch(
+        { ...OVERLAY, context, theme },
+        {
+          // The horizontal constraint 13 and the distance 14 are those of the preview.
+          sketch: { ...TEST_SKETCH, previewed: [13, 14] },
+          frame: TEST_SKETCH.frame,
+          selection: new Set(),
+          hover: null,
+          preview: NO_PREVIEW,
+          markers: [],
+          labels: LABELS,
+          originShown: false,
+          snapPoints: [],
+          snap: null,
+          grid: null,
+          workPlane: null,
+          facing: [0, 0, 1],
+          laid: null,
+          wrapped: null,
+          shadows: 1,
+        },
+      );
+      expect(texts).toEqual([{ text: 'D', color: DIMENSION_COLORS[theme].preview }]);
+      expect(labels).toEqual([]);
+    },
+  );
 
   it('line up side by side where they would cover each other, and make way for a dimension', () => {
     const labels = labelsOf({
@@ -475,7 +530,7 @@ function wrappedIndex(place: readonly [number, number, number], occluded: Overla
   const texts: string[] = [];
   const context = silentContext({ measureText: () => ({ width: 0 }), fillText: (text: string) => texts.push(text) });
   const index = paintSketch(
-    { ...OVERLAY, context, occluded },
+    { ...OVERLAY, context, occluded, theme: 'light' },
     {
       sketch: SURFACE_SKETCH,
       frame: SURFACE_SKETCH.frame,
@@ -777,7 +832,7 @@ describe('a Surface Sketch', () => {
           first = null;
         },
         fill() {
-          if (recorder.fillStyle === REGION_FILL_CSS && first !== null) {
+          if (recorder.fillStyle === regionFillCssColor('light') && first !== null) {
             filled.push({ x: first, alpha: recorder.globalAlpha });
           }
         },
@@ -842,7 +897,7 @@ describe('a Surface Sketch', () => {
       lineTo: (x: number, y: number) => path.push(`L ${x} ${y}`),
       closePath: () => path.push('Z'),
       fill() {
-        if (recorder.fillStyle === REGION_FILL_CSS) {
+        if (recorder.fillStyle === regionFillCssColor('light')) {
           paths.push(path);
         }
       },

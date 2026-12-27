@@ -18,6 +18,7 @@ import type {
   Motion,
   ScreenPoint,
   StandardView,
+  Theme,
   Viewer,
 } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -39,6 +40,7 @@ import {
 import type { Placing } from './assembly/shown';
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
+import type { ThemeChoice } from './theme';
 import { type ChamferOptions, DEFAULT_CHAMFER } from './modes/sketch/chamfer-tool';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
 import type { MirrorPicks } from './modes/sketch/mirror-tool';
@@ -339,6 +341,10 @@ export interface UiState {
    * or at once, as the user's system asks for (see `UiEnvironment.motion`).
    */
   readonly motion: Motion;
+  /** The theme as the user chose it; the one shown follows from it and from `systemTheme` (see `shownTheme`). */
+  readonly themeChoice: ThemeChoice;
+  /** The theme the user's system asks for (see `UiEnvironment.systemTheme`), shown while the choice is the system's. */
+  readonly systemTheme: Theme;
   /** Whether the request log is open. */
   readonly logOpen: boolean;
   /** Whether the dialog with the versions of the application, its kernel and their protocol is open. */
@@ -671,22 +677,39 @@ export function keepRecentCommands(ui: StoreApi<UiState>, preferences: Preferenc
 /** The sizes of panels nobody dragged: the style's defaults. */
 export const DEFAULT_PANELS: PanelSizes = { leftWidth: null, sourceHeight: null };
 
+/** What the UI's state starts with besides the language: what the page kept, and what the user's system asks for. */
+export interface UiStart extends Pick<
+  UiState,
+  'panels' | 'evaluateSettings' | 'recentCommands' | 'stlSettings' | 'motion' | 'themeChoice' | 'systemTheme'
+> {
+  /** The view before a reload, or none. */
+  readonly recalled: ViewMemory | null;
+}
+
+/** The start of a page that kept nothing, on a system that asks for nothing. */
+const DEFAULT_START: UiStart = {
+  panels: DEFAULT_PANELS,
+  recalled: null,
+  evaluateSettings: DEFAULT_EVALUATE_SETTINGS,
+  recentCommands: NO_RECENT_COMMANDS,
+  stlSettings: DEFAULT_STL_SETTINGS,
+  motion: 'full',
+  themeChoice: 'system',
+  systemTheme: 'light',
+};
+
 /**
- * Creates the UI's state, with the view before a reload if one was `recalled`, and the motion the user's system asks
- * for.
+ * Creates the UI's state in the language `locale`, from what `start` gives; what it leaves out is that of a page that
+ * kept nothing, on a system that asks for nothing.
  *
  * # Preconditions
  * None.
  */
-export function createUiStore(
-  locale: Locale,
-  panels: PanelSizes = DEFAULT_PANELS,
-  recalled: ViewMemory | null = null,
-  evaluateSettings: EvaluateSettings = DEFAULT_EVALUATE_SETTINGS,
-  recentCommands: RecentCommands = NO_RECENT_COMMANDS,
-  motion: Motion = 'full',
-  stlSettings: StlSettings = DEFAULT_STL_SETTINGS,
-): StoreApi<UiState> {
+export function createUiStore(locale: Locale, start: Partial<UiStart> = {}): StoreApi<UiState> {
+  const { panels, recalled, evaluateSettings, recentCommands, stlSettings, motion, themeChoice, systemTheme } = {
+    ...DEFAULT_START,
+    ...start,
+  };
   return createStore<UiState>()(() => ({
     locale,
     commandTab: recalled?.commandTab ?? 'features',
@@ -723,6 +746,8 @@ export function createUiStore(
     originShown: recalled?.originShown ?? true,
     displayStyle: recalled?.displayStyle ?? 'shadedWithEdges',
     motion,
+    themeChoice,
+    systemTheme,
     logOpen: false,
     versionOpen: false,
     debugModelHidden: false,

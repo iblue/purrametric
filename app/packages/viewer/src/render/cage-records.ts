@@ -16,14 +16,13 @@ import { STYLED_SEGMENT_COLOR, STYLED_SEGMENT_STRIDE, STYLED_SEGMENT_WIDTH } fro
 import {
   CAGE_BOUNDARY,
   CAGE_CREASE,
-  CAGE_DOT,
   CAGE_DOT_WIDTH,
   CAGE_EDGE_WIDTH,
   CAGE_IMAGE_OPACITY,
   CAGE_SEMI_SHARP,
-  CAGE_SMOOTH,
   CAGE_STRONG_EDGE_WIDTH,
   CAGE_VERTEX_MARKS,
+  type ViewColors,
 } from './palette';
 import { POOL_SLOTTED_CORNER_FLOATS } from './triangle-pool';
 
@@ -89,13 +88,16 @@ function mixColor(
   return out;
 }
 
+/** The colours of the lines and dots of a cage that follow the theme. */
+export type CageColors = Pick<ViewColors, 'cageSmooth' | 'cageDot'>;
+
 /** Working space for the colour of a semi-sharp edge. */
 const TINT: [number, number, number] = [0, 0, 0];
 
 /**
  * Writes the record of an edge: its segment, in the slot `slot`, with the colour and width of its kind (a smooth edge
- * in the colour of smooth edges, a semi-sharp one mixed from it towards the orange by its sharpness, a crease and a
- * boundary edge in theirs), dimmed if it is the image of a symmetry.
+ * in the colour of smooth edges in `colors`, a semi-sharp one mixed from it towards the orange by its sharpness, a
+ * crease and a boundary edge in theirs), dimmed if it is the image of a symmetry.
  *
  * # Preconditions
  * `out` holds a record of [`CAGE_SEGMENT_FLOATS`] floats from `at` on; `edge` is an edge of the model.
@@ -103,16 +105,23 @@ const TINT: [number, number, number] = [0, 0, 0];
  * # Cost
  * Constant, no allocation.
  */
-export function writeEdgeRecord(model: CageModel, edge: number, slot: number, out: Float32Array, at: number): void {
+export function writeEdgeRecord(
+  model: CageModel,
+  edge: number,
+  slot: number,
+  colors: CageColors,
+  out: Float32Array,
+  at: number,
+): void {
   const kind = element(model.edgeKinds, edge);
   const sharpness = element(model.edgeSharpness, edge);
-  let color: readonly [number, number, number] = CAGE_SMOOTH;
+  let color: readonly [number, number, number] = colors.cageSmooth;
   let width = CAGE_EDGE_WIDTH;
   switch (kind) {
     case CAGE_EDGE_SMOOTH:
       break;
     case CAGE_EDGE_SEMI_SHARP:
-      color = mixColor(TINT, CAGE_SMOOTH, CAGE_SEMI_SHARP, sharpness);
+      color = mixColor(TINT, colors.cageSmooth, CAGE_SEMI_SHARP, sharpness);
       width = mix(CAGE_EDGE_WIDTH, CAGE_STRONG_EDGE_WIDTH, sharpness);
       break;
     case CAGE_EDGE_CREASE:
@@ -140,8 +149,8 @@ export function writeEdgeRecord(model: CageModel, edge: number, slot: number, ou
 
 /**
  * Writes the records of a vertex's dots, [`CAGE_DOT_RECORDS`] of them: for each tag a ring (a dot of its colour and
- * size, invisible where the vertex does not have the tag), from the largest to the smallest, and the plain dot last,
- * so that each lies over the larger ones; a dimmed image dims them all.
+ * size, invisible where the vertex does not have the tag), from the largest to the smallest, and the plain dot last, in
+ * the colour of dots in `colors`, so that each lies over the larger ones; a dimmed image dims them all.
  *
  * # Preconditions
  * `out` holds [`CAGE_DOT_RECORDS`] records of [`CAGE_SEGMENT_FLOATS`] floats from `at` on; `vertex` is a vertex of the
@@ -150,7 +159,14 @@ export function writeEdgeRecord(model: CageModel, edge: number, slot: number, ou
  * # Cost
  * Constant, no allocation.
  */
-export function writeDotRecords(model: CageModel, vertex: number, slot: number, out: Float32Array, at: number): void {
+export function writeDotRecords(
+  model: CageModel,
+  vertex: number,
+  slot: number,
+  colors: CageColors,
+  out: Float32Array,
+  at: number,
+): void {
   const flags = element(model.vertexFlags, vertex);
   const visible = (flags & CAGE_IMAGE) === 0 ? 1 : CAGE_IMAGE_OPACITY;
   CAGE_VERTEX_MARKS.forEach((mark, i) => {
@@ -175,7 +191,7 @@ export function writeDotRecords(model: CageModel, vertex: number, slot: number, 
     vertex,
     model.positions,
     slot,
-    CAGE_DOT,
+    colors.cageDot,
     visible,
     CAGE_DOT_WIDTH,
   );

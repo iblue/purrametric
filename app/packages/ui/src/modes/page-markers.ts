@@ -20,7 +20,7 @@ import { withFeature } from '../features/registry';
 import { type Locale, translate } from '../i18n/i18n';
 import { PRIMARY_BUTTON } from './controller';
 import type { HandlesController, HandlesDependencies } from './handles';
-import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR, paintKnob, paintRing } from './knob';
+import { KNOB_HIT_PX, MARK_HOVER_COLOR, markColor, paintKnob, paintRing } from './knob';
 import { paintValueLabel } from './sketch/dimension-painter';
 
 /** A marker of the open page. */
@@ -100,7 +100,7 @@ export function paintMarker<S>(
     return;
   }
   const { context } = overlay;
-  const color = emphasized ? MARK_HOVER_COLOR : MARK_COLOR;
+  const color = emphasized ? MARK_HOVER_COLOR : markColor(overlay.theme);
   switch (marker.look.kind) {
     case 'knob':
       paintKnob(context, at, color);
@@ -109,7 +109,7 @@ export function paintMarker<S>(
       paintRing(context, at, color);
       return;
     case 'tag':
-      paintValueLabel(context, at, {
+      paintValueLabel(overlay, at, {
         text: translate(locale, marker.look.text),
         color,
         selected: false,

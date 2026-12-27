@@ -6,8 +6,9 @@
 import type { DimensionView, Revived } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import { emphasisCssColor, fillArrowHead, strokeScreenPath, vec3 } from '@purrametric/viewer/api';
-import type { ScreenPoint } from '@purrametric/viewer/api';
+import type { OverlayContext, ScreenPoint, Theme } from '@purrametric/viewer/api';
 
+import { paintCasing } from './casing';
 import {
   across,
   dimensionPlane,
@@ -21,16 +22,46 @@ import { sampleArc } from './planar';
 import type { SketchDrawing } from './projection';
 import type { ScreenBox } from './screen-index';
 
+/** The colours of dimensions, and of the boxes of their texts, in a theme. */
+export interface DimensionColors {
+  /** A plain dimension. */
+  readonly normal: string;
+  /** A dimension being placed. */
+  readonly preview: string;
+  readonly hover: string;
+  readonly selected: string;
+  /** The fill of the box of a text: nearly opaque, so that the text reads over the geometry. */
+  readonly box: string;
+  /** The fill of the box of a selected dimension. */
+  readonly selectedBox: string;
+  /** The border of the box of a dimension that is neither hovered nor selected. */
+  readonly boxBorder: string;
+}
+
 /**
- * The colours of dimensions: dark when plain, blue while placed, and when hovered or selected the colours of emphasis
- * of the 3D view, as the geometry.
+ * The colours of dimensions by theme: when plain that of a text on the background, blue while placed, and when hovered
+ * or selected the colours of emphasis of the 3D view, as the geometry.
  */
-export const DIMENSION_COLORS = {
-  normal: '#1a1a1a',
-  preview: '#1d5fd1',
-  hover: emphasisCssColor('hover'),
-  selected: emphasisCssColor('selected'),
-} as const;
+export const DIMENSION_COLORS: Readonly<Record<Theme, DimensionColors>> = {
+  light: {
+    normal: '#1a1a1a',
+    preview: '#1d5fd1',
+    hover: emphasisCssColor('hover'),
+    selected: emphasisCssColor('selected'),
+    box: 'rgba(255, 255, 255, 0.88)',
+    selectedBox: 'rgba(220, 240, 255, 0.95)',
+    boxBorder: 'rgba(0, 0, 0, 0.15)',
+  },
+  dark: {
+    normal: '#e6ebf2',
+    preview: '#4a93ff',
+    hover: emphasisCssColor('hover'),
+    selected: emphasisCssColor('selected'),
+    box: 'rgba(30, 36, 45, 0.88)',
+    selectedBox: 'rgba(22, 48, 82, 0.95)',
+    boxBorder: 'rgba(255, 255, 255, 0.2)',
+  },
+};
 
 /** The width of the lines of a dimension, in CSS pixels: thinner than the geometry, which they must not hide. */
 export const DIMENSION_LINE_WIDTH = 1;
@@ -49,15 +80,6 @@ export const DIMENSION_BOX_HEIGHT = 18;
 
 /** How far the text sits below the middle of its box, in CSS pixels: the font's ascent outweighs its descent. */
 export const DIMENSION_TEXT_DROP = 0.5;
-
-/** The fill of the box of a dimension's text: nearly opaque, so the text reads over the geometry. */
-export const DIMENSION_BOX_FILL = 'rgba(255, 255, 255, 0.88)';
-
-/** The fill of the box of a selected dimension. */
-export const DIMENSION_BOX_FILL_SELECTED = 'rgba(220, 240, 255, 0.95)';
-
-/** The border of the box of a dimension that is neither hovered nor selected. */
-export const DIMENSION_BOX_BORDER = 'rgba(0, 0, 0, 0.15)';
 
 /** How far a label the user has not placed sits from what it dimensions, in CSS pixels. */
 export const DEFAULT_LABEL_PX = 24;
@@ -86,27 +108,29 @@ export interface DimensionPaint {
 }
 
 /**
- * Draws a dimension and returns the box of its text, for hit tests; none if its label lies behind the camera.
+ * Draws a dimension, its lines on their casing, and returns the box of its text, for hit tests; none if its label lies
+ * behind the camera.
  *
  * # Preconditions
- * `pixel` is the size of a CSS pixel in the sketch's coordinates.
+ * The pixel of `overlay` is the size of a CSS pixel in the sketch's coordinates.
  */
 export function paintDimension(
-  context: CanvasRenderingContext2D,
+  overlay: Pick<OverlayContext, 'context' | 'pixel' | 'theme'>,
   drawing: SketchDrawing,
-  pixel: number,
   paint: DimensionPaint,
 ): ScreenBox | null {
+  const { context, pixel } = overlay;
   context.save();
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  paintCasing(overlay, DIMENSION_LINE_WIDTH, () => layout(context, drawing, pixel, paint, true));
   context.strokeStyle = paint.color;
   context.fillStyle = paint.color;
   context.lineWidth = DIMENSION_LINE_WIDTH;
-  context.lineCap = 'round';
-  context.lineJoin = 'round';
-  const label = layout(context, drawing, pixel, paint);
+  const label = layout(context, drawing, pixel, paint, false);
   context.restore();
   const screen = drawing.point(label);
-  return screen && paintValueLabel(context, screen, paint);
+  return screen && paintValueLabel(overlay, screen, paint);
 }
 
 /**
@@ -114,21 +138,23 @@ export function paintDimension(
  *
  * A distance has its dimension line through the label along its direction, and an extension line from each point to
  * it; without a label the label lies off its middle in the direction of [`linearOffset`]. A radius and an angle lie in
- * the plane across their normal, with the label seen in it along the normal.
+ * the plane across their normal, with the label seen in it along the normal. The arrows are filled, and `outlined` with
+ * the line of the context too, as their casing.
  */
 function layout(
   context: CanvasRenderingContext2D,
   drawing: SketchDrawing,
   pixel: number,
   paint: DimensionPaint,
+  outlined: boolean,
 ): SketchPosition {
   const { geometry } = paint.dimension;
   const given = paint.label;
   const line = (from: SketchPosition, to: SketchPosition) => strokeScreenPath(context, drawing.path([from, to]));
   const arrow = (from: SketchPosition, tip: SketchPosition) => {
     const [f, t] = [drawing.point(from), drawing.point(tip)];
-    if (f && t) {
-      fillArrowHead(context, f, t);
+    if (f && t && fillArrowHead(context, f, t) && outlined) {
+      context.stroke();
     }
   };
   switch (geometry.type) {
@@ -228,10 +254,11 @@ export type ValueLabelPaint = Pick<DimensionPaint, 'text' | 'color' | 'selected'
  * None.
  */
 export function paintValueLabel(
-  context: CanvasRenderingContext2D,
+  { context, theme }: Pick<OverlayContext, 'context' | 'theme'>,
   center: ScreenPoint,
   paint: ValueLabelPaint,
 ): ScreenBox {
+  const colors = DIMENSION_COLORS[theme];
   const width = valueLabelWidth(context, paint.text);
   context.save();
   const box: ScreenBox = {
@@ -240,8 +267,8 @@ export function paintValueLabel(
     right: center.x + width / 2,
     bottom: center.y + DIMENSION_BOX_HEIGHT / 2,
   };
-  context.fillStyle = paint.selected ? DIMENSION_BOX_FILL_SELECTED : DIMENSION_BOX_FILL;
-  context.strokeStyle = paint.outlined ? paint.color : DIMENSION_BOX_BORDER;
+  context.fillStyle = paint.selected ? colors.selectedBox : colors.box;
+  context.strokeStyle = paint.outlined ? paint.color : colors.boxBorder;
   context.lineWidth = DIMENSION_LINE_WIDTH;
   context.fillRect(box.left, box.top, width, DIMENSION_BOX_HEIGHT);
   context.strokeRect(box.left, box.top, width, DIMENSION_BOX_HEIGHT);

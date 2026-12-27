@@ -39,7 +39,7 @@ function emphasis(
 
 function setup() {
   const fake = fakeGl({ parallel: true, complete: () => true });
-  const buffers = new CageBuffers(fake.gl);
+  const buffers = new CageBuffers(fake.gl, 'light');
   const model = new CageModel(cubeCage());
   return { fake, buffers, model };
 }
@@ -99,7 +99,7 @@ describe('CageBuffers: the cage', () => {
 
   it('writes consecutive edges of a change as one run', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const buffers = new CageBuffers(fake.gl);
+    const buffers = new CageBuffers(fake.gl, 'light');
     const model = new CageModel(gridCage(3));
     buffers.loadCage(model);
     fake.uploads.length = 0;
@@ -115,6 +115,27 @@ describe('CageBuffers: the cage', () => {
     });
     buffers.updateCage(model, delta);
     expect(fake.uploads).toEqual([{ method: 'bufferSubData', offset: 0, size: 10 * SEGMENT_BYTES }]);
+  });
+
+  it('writes the edges and dots again in the colours of another theme, and nothing for the one they have', () => {
+    const { fake, buffers, model } = setup();
+    buffers.setTheme('dark');
+    buffers.loadCage(model);
+    fake.uploads.length = 0;
+    buffers.setTheme('dark');
+    expect(fake.uploads).toEqual([]);
+    buffers.setTheme('light');
+    expect(fake.uploads).toEqual([
+      { method: 'bufferData', offset: 0, size: 12 * SEGMENT_BYTES },
+      { method: 'bufferData', offset: 0, size: 8 * CAGE_DOT_RECORDS * SEGMENT_BYTES },
+    ]);
+  });
+
+  it('writes nothing for another theme without a cage', () => {
+    const { fake, buffers } = setup();
+    fake.uploads.length = 0;
+    buffers.setTheme('dark');
+    expect(fake.uploads).toEqual([]);
   });
 
   it('writes the states of faces whose tags changed, in one upload of a row', () => {
@@ -311,7 +332,7 @@ describe('CageBuffers: the emphasis', () => {
 
   it('ignores ids that are no element of the cage, and keeps the emphasis for a cage set later', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const buffers = new CageBuffers(fake.gl);
+    const buffers = new CageBuffers(fake.gl, 'light');
     buffers.setEmphasis(
       emphasis({ selected: { vertices: new Set([vertexId(1), 999999]), faces: new Set([faceId(0)]) } }),
     );

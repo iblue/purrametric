@@ -4,7 +4,7 @@
 // renderer.
 import type { NameId } from '@purrametric/protocol';
 
-import type { AxisLabels, OverlayContext, OverlayPainter, ScreenPoint, StandardView, Vec3 } from './api';
+import type { AxisLabels, OverlayContext, OverlayPainter, ScreenPoint, StandardView, Theme, Vec3 } from './api';
 import type { ScreenProjection } from './camera/camera';
 import { paintDebugMarkers } from './debug-overlay';
 import { EMPHASIS_NONE, entryFor } from './emphasis';
@@ -18,17 +18,17 @@ import {
   CONSTRUCTION_POINT_LINE,
   CONSTRUCTION_POINT_RADIUS,
   cssColor,
-  ORIGIN_COLOR,
+  originCssColor,
   PLANE_LABEL_FONT,
   PLANE_LABEL_INSET,
   PLANE_LABEL_MIN_FACING,
-  SKETCH_STROKE,
   TRIAD_AXIS_PIXELS,
   TRIAD_LABEL_FONT,
   TRIAD_LABEL_GAP,
   TRIAD_LINE_WIDTH,
   TRIAD_MARGIN,
   VERTEX_DOT_RADIUS,
+  VIEW_COLORS,
 } from './render/palette';
 import type { DebugGeometry } from './scene/debug-geometry';
 import { planeCorners, type PlaneShape } from './scene/plane-shapes';
@@ -192,7 +192,8 @@ export function paintPlaneLabels(
 
 /** Draws the origin of the world: its three axes with arrows, [`ORIGIN_AXIS_PIXELS`] long across the view. */
 function paintWorldOrigin(overlay: OverlayContext): void {
-  paintOriginAxes(overlay.context, overlay.pixel, (point) => overlay.project(point), WORLD_AXES, ORIGIN_COLOR);
+  const { context, pixel, theme } = overlay;
+  paintOriginAxes(context, pixel, (point) => overlay.project(point), WORLD_AXES, originCssColor(theme));
 }
 
 /**
@@ -212,19 +213,24 @@ export function projectForOverlay(
   return projection.point(p);
 }
 
-/** The overlay context of a frame, projecting with [`projectForOverlay`]; `occluded` answers for the frame's camera. */
+/**
+ * The overlay context of a frame drawn in `theme`, projecting with [`projectForOverlay`]; `occluded` answers for the
+ * frame's camera.
+ */
 export function overlayContext(
   context: CanvasRenderingContext2D,
   projection: ScreenProjection,
   reach: number,
   pixel: number,
   occluded: (point: Vec3) => boolean,
+  theme: Theme,
 ): OverlayContext {
   return {
     context,
     project: (point, frame) => projectForOverlay(projection, reach, point, frame),
     pixel,
     occluded,
+    theme,
   };
 }
 
@@ -267,6 +273,7 @@ export function paintOverlay(
   painters: Iterable<OverlayPainter>,
 ): void {
   const { context } = overlay;
+  const colors = VIEW_COLORS[overlay.theme];
   clearOverlay(context);
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   context.save();
@@ -276,21 +283,21 @@ export function paintOverlay(
       continue;
     }
     const s = projection.point(vertex.point);
-    context.fillStyle = cssColor(entryFor(SKETCH_STROKE, code));
+    context.fillStyle = cssColor(entryFor(colors.sketchStroke, code));
     context.beginPath();
     context.arc(s.x, s.y, VERTEX_DOT_RADIUS, 0, 2 * Math.PI);
     context.fill();
   }
   for (const point of scene.pickablePoints) {
     const s = projection.point(point.point);
-    context.fillStyle = cssColor(entryFor(SKETCH_STROKE, scene.codeOf(point.name)));
+    context.fillStyle = cssColor(entryFor(colors.sketchStroke, scene.codeOf(point.name)));
     context.beginPath();
     context.arc(s.x, s.y, VERTEX_DOT_RADIUS, 0, 2 * Math.PI);
     context.fill();
   }
   for (const point of scene.constructionPoints) {
     const s = projection.point(point.point);
-    context.strokeStyle = cssColor(entryFor(SKETCH_STROKE, scene.codeOf(point.name)));
+    context.strokeStyle = cssColor(entryFor(colors.sketchStroke, scene.codeOf(point.name)));
     context.lineWidth = CONSTRUCTION_POINT_LINE;
     context.beginPath();
     context.arc(s.x, s.y, CONSTRUCTION_POINT_RADIUS, 0, 2 * Math.PI);
@@ -311,7 +318,7 @@ export function paintOverlay(
     context.restore();
   }
   if (scene.selector !== null) {
-    paintViewSelector(context, scene.selector.faces, scene.selector.highlighted);
+    paintViewSelector(context, scene.selector.faces, scene.selector.highlighted, colors);
   }
   for (const place of scene.errorMarkers) {
     const marked = overlay.project(place);

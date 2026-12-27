@@ -12,6 +12,7 @@ import {
 import { CageModel } from '../scene/cage-model';
 import { cubeCage, cubeEdge } from '../testing/cage-fixtures';
 import {
+  type CageColors,
   CAGE_DOT_RECORDS,
   CAGE_SEGMENT_FLOATS,
   FACE_CORNER_FLOATS,
@@ -23,15 +24,17 @@ import { STYLED_SEGMENT_COLOR, STYLED_SEGMENT_WIDTH } from './gpu-buffers';
 import {
   CAGE_BOUNDARY,
   CAGE_CREASE,
-  CAGE_DOT,
   CAGE_DOT_WIDTH,
   CAGE_EDGE_WIDTH,
   CAGE_IMAGE_OPACITY,
   CAGE_SEMI_SHARP,
-  CAGE_SMOOTH,
   CAGE_STRONG_EDGE_WIDTH,
   CAGE_VERTEX_MARKS,
+  VIEW_COLORS,
 } from './palette';
+
+/** The colours the records are written in. */
+const { light: COLORS, dark: DARK } = VIEW_COLORS;
 
 /** The colour, alpha and width of a styled segment record. */
 function styleOf(record: Float32Array, at = 0): { color: number[]; alpha: number; width: number } {
@@ -44,13 +47,16 @@ function styleOf(record: Float32Array, at = 0): { color: number[]; alpha: number
 
 const near = (values: readonly number[]) => values.map((v) => expect.closeTo(v, 5));
 
-/** The record of the edge between the vertices 0 and 1 of the cube cage, in slot 20, after `change` altered the cage. */
-function edgeRecord(change: (model: CageModel, edge: number) => void): Float32Array {
+/**
+ * The record of the edge between the vertices 0 and 1 of the cube cage, in slot 20 and in `colors`, after `change`
+ * altered the cage.
+ */
+function edgeRecord(change: (model: CageModel, edge: number) => void, colors: CageColors = COLORS): Float32Array {
   const model = new CageModel(cubeCage());
   const edge = cubeEdge(0, 1);
   change(model, edge);
   const out = new Float32Array(CAGE_SEGMENT_FLOATS);
-  writeEdgeRecord(model, edge, 20, out, 0);
+  writeEdgeRecord(model, edge, 20, colors, out, 0);
   return out;
 }
 
@@ -74,7 +80,7 @@ describe('the record of an edge', () => {
 
   it('gives every kind its own colour and width, a smooth edge the thinnest', () => {
     const smooth = styleOf(edgeRecord(() => undefined));
-    expect(smooth.color).toEqual(near(CAGE_SMOOTH));
+    expect(smooth.color).toEqual(near(COLORS.cageSmooth));
     expect(smooth.width).toBe(CAGE_EDGE_WIDTH);
     expect(smooth.alpha).toBe(1);
     const crease = styleOf(
@@ -95,13 +101,23 @@ describe('the record of an edge', () => {
   });
 
   it('tints a semi-sharp edge from the smooth colour at sharpness 0 to the semi-sharp colour at 1', () => {
-    expect(semiSharp(0).color).toEqual(near(CAGE_SMOOTH));
+    expect(semiSharp(0).color).toEqual(near(COLORS.cageSmooth));
     expect(semiSharp(1).color).toEqual(near(CAGE_SEMI_SHARP));
     expect(semiSharp(0.5).color).toEqual(
-      near([0, 1, 2].map((i) => ((CAGE_SMOOTH[i] ?? 0) + (CAGE_SEMI_SHARP[i] ?? 0)) / 2)),
+      near([0, 1, 2].map((i) => ((COLORS.cageSmooth[i] ?? 0) + (CAGE_SEMI_SHARP[i] ?? 0)) / 2)),
     );
     expect(semiSharp(0).width).toBeCloseTo(CAGE_EDGE_WIDTH, 5);
     expect(semiSharp(1).width).toBeCloseTo(CAGE_STRONG_EDGE_WIDTH, 5);
+  });
+
+  it('takes the colour of a smooth edge from the theme, and that of a crease from none', () => {
+    expect(styleOf(edgeRecord(() => undefined, DARK)).color).toEqual(near(DARK.cageSmooth));
+    const [dark, light] = [DARK, COLORS].map((colors) =>
+      edgeRecord((m, e) => {
+        m.edgeKinds[e] = CAGE_EDGE_CREASE;
+      }, colors),
+    );
+    expect(dark).toEqual(light);
   });
 
   it('dims the image of a symmetry and no other edge', () => {
@@ -111,16 +127,16 @@ describe('the record of an edge', () => {
       }),
     );
     expect(image.alpha).toBeCloseTo(CAGE_IMAGE_OPACITY, 6);
-    expect(image.color).toEqual(near(CAGE_SMOOTH));
+    expect(image.color).toEqual(near(COLORS.cageSmooth));
   });
 });
 
-/** The dot records of vertex 3 of the cube cage with the given tags, in slot 3. */
-function dots(flags: number): Float32Array {
+/** The dot records of vertex 3 of the cube cage with the given tags, in slot 3 and in `colors`. */
+function dots(flags: number, colors: CageColors = COLORS): Float32Array {
   const model = new CageModel(cubeCage());
   model.vertexFlags[3] = flags;
   const out = new Float32Array(CAGE_DOT_RECORDS * CAGE_SEGMENT_FLOATS);
-  writeDotRecords(model, 3, 3, out, 0);
+  writeDotRecords(model, 3, 3, colors, out, 0);
   return out;
 }
 
@@ -144,12 +160,16 @@ describe('the records of a vertex', () => {
     }
     const plain = record(out, CAGE_VERTEX_MARKS.length);
     expect(plain.alpha).toBe(1);
-    expect(plain.color).toEqual(near(CAGE_DOT));
+    expect(plain.color).toEqual(near(COLORS.cageDot));
     expect(plain.width).toBe(CAGE_DOT_WIDTH);
     const at = CAGE_VERTEX_MARKS.length * CAGE_SEGMENT_FLOATS;
     expect([...out.subarray(at, at + 3)]).toEqual([10, 10, 0]);
     expect([...out.subarray(at + 4, at + 7)]).toEqual([10, 10, 0]);
     expect(out[at + 3]).toBe(3);
+  });
+
+  it('takes the colour of the plain dot from the theme', () => {
+    expect(record(dots(0, DARK), CAGE_VERTEX_MARKS.length).color).toEqual(near(DARK.cageDot));
   });
 
   it('shows the ring of every tag the vertex has, and no other, with all of them together', () => {

@@ -48,6 +48,14 @@ export interface FakeUpload {
   readonly size: number;
 }
 
+/** A vector or an array of vectors given to a uniform of the fake context. */
+export interface FakeUniform {
+  /** The fragment source of the program that was current. */
+  readonly fragment: string;
+  readonly name: string;
+  readonly values: readonly number[];
+}
+
 /** The storage of a renderbuffer made in the fake context. */
 export interface FakeRenderbufferStorage {
   /** The samples per pixel asked for; 0 for one sample. */
@@ -71,6 +79,8 @@ export interface FakeGl {
   readonly renderbuffers: FakeRenderbufferStorage[];
   /** Every colour given to `clearColor`, in order. */
   readonly clearColors: (readonly [number, number, number, number])[];
+  /** Every value given to a uniform with `uniform3fv` or `uniform4fv`, in order. */
+  readonly uniforms: FakeUniform[];
   /** The answers to the queries; may be replaced between frames. */
   options: FakeGlOptions;
   /** Whether the fences made from now on stay unsignaled, as of a GPU that has not finished, until `finishFences`. */
@@ -111,6 +121,7 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
     uploads: [],
     renderbuffers: [],
     clearColors: [],
+    uniforms: [],
     options,
     holdFences: false,
     finishFences: () => {
@@ -123,6 +134,9 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
   let viewport: readonly [number, number] | null = null;
   const draw = (count: number): void => {
     fake.drawn.push({ fragment: current, viewport, count });
+  };
+  const setUniform = (location: { readonly name: string }, values: ArrayLike<number>): void => {
+    fake.uniforms.push({ fragment: current, name: location.name, values: Array.from(values) });
   };
   const methods: Record<string, (...args: never[]) => unknown> = {
     getExtension: (name: string) => {
@@ -151,7 +165,9 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
     getShaderParameter: () => true,
     getProgramInfoLog: () => 'link log',
     getShaderInfoLog: () => '',
-    getUniformLocation: () => ({}),
+    getUniformLocation: (_program: FakeProgram, name: string) => ({ name }),
+    uniform3fv: setUniform,
+    uniform4fv: setUniform,
     useProgram: (program: FakeProgram | null) => {
       current = program === null ? '' : fragmentOf(program);
       if (program !== null) {

@@ -3,7 +3,7 @@
 // - Solids and planes are drawn in isometric projection (edges at 30° to the horizontal, equal lengths along x, y
 //   and z) and lit from above: top face light, screen-left face mid, screen-right face dark, outlined in ink.
 // - Sketch tools and constraints are flat: reference geometry thin and grey, the created or constrained entity wide and
-//   in the accent, points as dark discs with a white halo.
+//   in the accent, points as discs in ink with a halo in the colour of the ground.
 // - The controls of the title bar, the views, the feature tree and the debugger are lines in the current colour, so
 //   that they also work on the dark title bar, with at most one accent.
 // - The operations of features on bodies are flat Venn diagrams: the bodies as circles, the result filled in the
@@ -13,64 +13,73 @@
 //   in the teal of the ghosts in the 3D view.
 // - Analyses that colour or mark the model (zebra stripes, curvature, comb) are flat, what the analysis shows in the
 //   accent.
-// - States have fixed colours (confirm, cancel or error, warning).
+// - States have the colours of states in the whole application (confirm, cancel or error, warning).
 // The coordinates in the bodies are the artwork; the colours and widths the set shares are the constants below. The
 // bodies are constant markup of this module, never user data.
 import { memo } from 'react';
 
-/** The accent colour of the icons, taken from the theme: what a command makes or changes. */
+// The colours are variables of the style, which gives each its value in the light and in the dark theme; the ones that
+// are the same in both are written out.
+
+/** The accent colour of the icons: what a command makes or changes. */
 const A = 'var(--accent)';
 
-/** The outlines of solids and planes, and the dots of points: a dark slate, softer than black text. */
-const INK = '#2a3442';
+/** The outlines of solids and planes, and the dots of points: a slate, softer than the text. */
+const INK = 'var(--icon-ink)';
 
 /** The top face of existing geometry: the lightest of the three greys, lit from above. */
-const GREY_LIGHT = '#f2f4f7';
+const GREY_LIGHT = 'var(--icon-grey-light)';
 
 /** The screen-left face of existing geometry: the middle grey. */
-const GREY_MID = '#c8cfd9';
+const GREY_MID = 'var(--icon-grey-mid)';
 
 /** The screen-right face of existing geometry: the darkest grey, turned away from the light. */
-const GREY_DARK = '#9ca7b6';
+const GREY_DARK = 'var(--icon-grey-dark)';
 
 /** The top face of the geometry a command makes, and light fills: a pale tone of the accent. */
-const ACCENT_LIGHT = '#c2ddfa';
+const ACCENT_LIGHT = 'var(--icon-accent-light)';
 
 /** The screen-left face of the geometry a command makes: a middle tone of the accent. */
-const ACCENT_MID = '#69a9ee';
+const ACCENT_MID = 'var(--icon-accent-mid)';
 
 /** The screen-right face of the geometry a command makes: a dark tone of the accent. */
-const ACCENT_DARK = '#2b7fd4';
+const ACCENT_DARK = 'var(--icon-accent-dark)';
 
 /** The light faces of a ghost: a pale tone of the teal the 3D view draws a ghost in. */
-const GHOST_LIGHT = '#bfeee9';
+const GHOST_LIGHT = 'var(--icon-ghost-light)';
 
 /** The face of a ghost turned away from the light: a middle tone of that teal. */
-const GHOST_MID = '#7ddbd2';
+const GHOST_MID = 'var(--icon-ghost-mid)';
 
-/** The dashed outline of a ghost: a dark tone of that teal. */
-const GHOST_DARK = '#06756b';
+/** The dashed outline of a ghost: the tone of that teal that stands out most. */
+const GHOST_LINE = 'var(--icon-ghost-line)';
 
-/** Reference geometry of sketch icons (what a sketch command starts from): a grey lighter than ink. */
-const REFERENCE = '#7f8a99';
+/** Reference geometry of sketch icons (what a sketch command starts from): a grey between ink and the ground. */
+const REFERENCE = 'var(--icon-reference)';
 
-/** Guides (radii, construction lines, projection rays): lighter than reference geometry, so they stay behind it. */
-const GUIDE = '#97a1ae';
+/** Guides (radii, construction lines, projection rays): nearer to the ground than reference geometry, so they stay behind it. */
+const GUIDE = 'var(--icon-guide)';
 
-/** The halo around points and the symbols on coloured badges: the white of the panels. */
-const PAPER = '#ffffff';
+/** The halo around points and the symbols on coloured badges: the ground of the panels. */
+const PAPER = 'var(--icon-paper)';
 
-/** Colour of icons that confirm, independent of the theme. */
-const OK = '#2da44e';
+/** Colour of icons that confirm. */
+const OK = 'var(--ok)';
 
-/** Colour of icons that cancel or warn of an error, independent of the theme. */
-const ERR = '#d1242f';
+/** Colour of icons that cancel or warn of an error. */
+const ERR = 'var(--err)';
 
-/** Colour of warnings, independent of the theme. */
-const WARN = '#b58100';
+/** Colour of warnings. */
+const WARN = 'var(--warn)';
 
-/** The fill of the warning triangle: a yellow light enough for the dark mark on it. */
+/** The fill of the warning triangle: a yellow light enough for the dark mark on it, in every theme. */
 const WARN_FILL = '#f5c542';
+
+/** The mark on the warning triangle: a dark slate, in every theme, as the yellow under it is the same in all. */
+const WARN_MARK = '#2a3442';
+
+/** The reflection of a light on a glossy face: white, in every theme. */
+const HIGHLIGHT = '#ffffff';
 
 /** The width of lines in the current colour, in units of the grid: a little over a pixel at the sizes of the app. */
 const LINE_WIDTH = 1.6;
@@ -469,7 +478,7 @@ const BODIES = {
     `<path d="M12.00 3.40L19.45 7.70L12.00 12.00L4.55 7.70Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
     `<path d="M4.55 7.70L12.00 12.00L12.00 20.60L4.55 16.30Z" fill="${ACCENT_MID}" stroke="none"/>` +
     `<path d="M19.45 7.70L19.45 16.30L12.00 20.60L12.00 12.00Z" fill="${ACCENT_DARK}" stroke="none"/>` +
-    `<path d="M9.39 5.76L14.61 5.76L16.32 6.75L7.68 6.75Z" fill="${PAPER}" stroke="none" opacity="0.9"/>` +
+    `<path d="M9.39 5.76L14.61 5.76L16.32 6.75L7.68 6.75Z" fill="${HIGHLIGHT}" stroke="none" opacity="0.9"/>` +
     `<path d="M12.00 3.40L19.45 7.70L19.45 16.30L12.00 20.60L4.55 16.30L4.55 7.70Z" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M4.55 7.70L12.00 12.00L19.45 7.70M12.00 12.00L12.00 20.60" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
   fillet:
@@ -879,9 +888,9 @@ const BODIES = {
     `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${GHOST_LIGHT}" stroke="none"/>` +
     `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${GHOST_LIGHT}" stroke="none"/>` +
     `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${GHOST_MID}" stroke="none"/>` +
-    `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${GHOST_DARK}" stroke-width="${LINE_WIDTH}" ` +
+    `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${GHOST_LINE}" stroke-width="${LINE_WIDTH}" ` +
     `stroke-dasharray="2.6 2"/>` +
-    `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${GHOST_DARK}" stroke-width="${OUTLINE}" ` +
+    `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${GHOST_LINE}" stroke-width="${OUTLINE}" ` +
     `stroke-dasharray="2.6 2"/>`,
   previewFull:
     `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
@@ -1242,8 +1251,8 @@ const BODIES = {
   warning:
     `<path d="M10.7 4.2a1.5 1.5 0 0 1 2.6 0l8 14.3a1.5 1.5 0 0 1-1.3 2.2H4a1.5 1.5 0 0 1-1.3-2.2z"` +
     ` fill="${WARN_FILL}" stroke="${WARN}" stroke-width="1.3" stroke-linejoin="round"/>` +
-    `<path d="M12 9.5v5" stroke="${INK}" stroke-width="2"/>` +
-    `<circle cx="12" cy="17.7" r="1.2" fill="${INK}" stroke="none"/>`,
+    `<path d="M12 9.5v5" stroke="${WARN_MARK}" stroke-width="2"/>` +
+    `<circle cx="12" cy="17.7" r="1.2" fill="${WARN_MARK}" stroke="none"/>`,
   error:
     `<circle cx="12" cy="12" r="9" fill="${ERR}" stroke="${ERR}"/>` +
     `<path d="M12 7.5v5.5" stroke="${PAPER}" stroke-width="2.2"/>` +

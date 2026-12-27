@@ -1,6 +1,6 @@
 import type { DimensionView, Revived } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import type { ScreenPoint } from '@purrametric/viewer/api';
+import type { ScreenPoint, Theme } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -59,19 +59,24 @@ function paint(
   label: SketchPosition | null,
   opposite = false,
   projection: (p: SketchPosition) => ScreenPoint | null = project,
+  theme: Theme = 'light',
 ): Recording {
   const { context, recording } = recorder();
   const style: DimensionPaint = {
     dimension,
     text: 'abc',
     label,
-    color: DIMENSION_COLORS.normal,
+    color: DIMENSION_COLORS[theme].normal,
     selected: false,
     outlined: false,
     opposite,
     facing: Z,
   };
-  const box = paintDimension(context, { point: projection, path: (positions) => positions.map(projection) }, 1, style);
+  const box = paintDimension(
+    { context, pixel: 1, theme },
+    { point: projection, path: (positions) => positions.map(projection) },
+    style,
+  );
   expect(box && box.right - box.left).toBe(3 + 2 * DIMENSION_BOX_PADDING);
   expect(box && box.bottom - box.top).toBe(DIMENSION_BOX_HEIGHT);
   return recording;
@@ -118,6 +123,20 @@ describe('paintDimension', () => {
       { x: 10, y: 20 },
     ]);
     expect(texts.map(([text, at]) => [text, at.x])).toEqual([['abc', 5]]);
+  });
+
+  it('draws the lines and the arrows in the dark theme on their casing, which outlines the arrows', () => {
+    const dimension = {
+      value: 10,
+      geometry: { type: 'linear' as const, a: [0, 0, 0] as const, b: [10, 0, 0] as const, axis: null },
+      anchor: [5, 0, 0] as const,
+      label: [0, 20, 0] as const,
+      expression: null,
+    };
+    const light = paint(dimension, [5, 20, 0]);
+    const dark = paint(dimension, [5, 20, 0], false, project, 'dark');
+    expect(dark.lines).toEqual([...light.lines, ...light.fills, ...light.lines]);
+    expect(dark.fills).toEqual([...light.fills, ...light.fills]);
   });
 
   it('reaches the dimension line to a label beyond its end', () => {

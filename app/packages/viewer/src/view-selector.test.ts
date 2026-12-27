@@ -19,10 +19,10 @@ import {
 import {
   cssColor,
   SELECTOR_APART_OPACITY,
-  SELECTOR_COLOR,
   SELECTOR_HOVER_COLOR,
   SELECTOR_HOVER_OPACITY,
   SELECTOR_OPACITY,
+  VIEW_COLORS,
 } from './render/palette';
 import {
   paintViewSelector,
@@ -313,15 +313,15 @@ describe('selectorViewAt', () => {
 });
 
 describe('paintViewSelector', () => {
-  it('fills every face once: those apart darker than those on the cube, the highlighted one last', () => {
+  it('fills every face once: those apart stronger than those on the cube, the highlighted one last', () => {
     const { faces } = seenFrom('front');
     const { context, fills } = recorder();
-    paintViewSelector(context, faces, 'left');
+    paintViewSelector(context, faces, 'left', VIEW_COLORS.light);
     expect(fills).toHaveLength(faces.length);
     const plain = faces.filter((face) => face.view !== 'left');
     expect(fills.slice(0, -1)).toEqual(
       plain.map((face) => ({
-        style: cssColor(SELECTOR_COLOR, face.place === 'apart' ? SELECTOR_APART_OPACITY : SELECTOR_OPACITY),
+        style: cssColor(VIEW_COLORS.light.selector, face.place === 'apart' ? SELECTOR_APART_OPACITY : SELECTOR_OPACITY),
         at: face.outline[0] ?? null,
       })),
     );
@@ -334,7 +334,7 @@ describe('paintViewSelector', () => {
   it('highlights nothing without a view', () => {
     const { faces } = seenFrom('front');
     const { context, fills } = recorder();
-    paintViewSelector(context, faces, null);
+    paintViewSelector(context, faces, null, VIEW_COLORS.light);
     expect(fills).toHaveLength(faces.length);
     expect(fills.some((fill) => fill.style === cssColor(SELECTOR_HOVER_COLOR, SELECTOR_HOVER_OPACITY))).toBe(false);
   });

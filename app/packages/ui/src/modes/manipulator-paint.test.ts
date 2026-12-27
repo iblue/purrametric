@@ -50,7 +50,7 @@ function recordingOverlay(): { readonly overlay: OverlayContext; readonly stroke
     },
     stroke: () => strokes.push({ color: state.strokeStyle, width: state.lineWidth, opacity: state.globalAlpha }),
   });
-  return { overlay: { context, project: FROM_ABOVE, pixel: 1, occluded: () => false }, strokes };
+  return { overlay: { context, project: FROM_ABOVE, pixel: 1, occluded: () => false, theme: 'light' }, strokes };
 }
 
 describe('the colours of the handles', () => {

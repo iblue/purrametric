@@ -1,9 +1,10 @@
 // The title bar: the brand, the menus of the file and of what the application is, the history commands, the name of
-// the part, the language, the request log and the bug report.
+// the part, the theme, the language, the request log and the bug report.
 import { TITLE_COMMANDS, TITLE_END_COMMANDS, TITLE_MENUS } from '../commands/registry';
 import { useTranslate, useUi, useUiContext } from '../context';
 import catUrl from '../assets/cat.svg';
 import wordmarkUrl from '../assets/wordmark.svg';
+import { THEME_CHOICES, THEME_KEY } from '../theme';
 import { LOCALE_KEY, type Preferences } from '../ui-store';
 import { LOCALES } from '../i18n/i18n';
 import { CommandButton } from './CommandButton';
@@ -12,7 +13,7 @@ import { PartTitle } from './PartTitle';
 
 /** Properties of the title bar. */
 export interface TitleBarProps {
-  /** Where the chosen language is kept, or none. */
+  /** Where the chosen language and theme are kept, or none. */
   readonly preferences: Preferences | null;
 }
 
@@ -21,6 +22,7 @@ export function TitleBar({ preferences }: TitleBarProps) {
   const { ui } = useUiContext();
   const t = useTranslate();
   const chosen = useUi((state) => state.locale);
+  const chosenTheme = useUi((state) => state.themeChoice);
   return (
     <header className="titlebar">
       <div className="brand" title={t('app.name')}>
@@ -42,7 +44,27 @@ export function TitleBar({ preferences }: TitleBarProps) {
       <PartTitle />
       <div className="tb-spacer" />
       <select
-        className="lang"
+        className="tb-select"
+        title={t('title.theme')}
+        aria-label={t('title.theme')}
+        value={chosenTheme}
+        onChange={(event) => {
+          const themeChoice = THEME_CHOICES.find((candidate) => candidate === event.target.value);
+          if (themeChoice) {
+            ui.setState({ themeChoice });
+            // A storage that refuses it keeps the theme for this page only.
+            preferences?.write(THEME_KEY, themeChoice);
+          }
+        }}
+      >
+        {THEME_CHOICES.map((choice) => (
+          <option key={choice} value={choice}>
+            {t(`theme.${choice}`)}
+          </option>
+        ))}
+      </select>
+      <select
+        className="tb-select"
         title={t('title.language')}
         aria-label={t('title.language')}
         value={chosen}

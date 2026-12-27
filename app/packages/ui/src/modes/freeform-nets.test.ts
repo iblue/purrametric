@@ -5,7 +5,7 @@ import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
 import { type FreeformReport, newEntry, newFreeform } from '../features/freeform-feature';
-import { BASE_COLOR } from './control-points';
+import { baseColor } from './control-points';
 import { draggedPage, pointerAt } from './dragged-page.fixture';
 import {
   editableNet,
@@ -20,7 +20,7 @@ import {
   pickedAfter,
 } from './freeform-nets';
 import { type Projection, WORLD_FRAME_AXES } from './manipulator';
-import { MARK_COLOR, MARK_HOVER_COLOR } from './knob';
+import { MARK_HOVER_COLOR, markColor } from './knob';
 
 /** The view from above, ten pixels per millimetre: the world's x to the right, its y up the screen. */
 const TOP_VIEW: Projection = (point) => ({ x: 10 * point[0], y: -10 * point[1] });
@@ -151,7 +151,7 @@ function knobs(picked: readonly number[], hot: number | null): readonly string[]
   const filled: string[] = [];
   const methods = { fillStyle: '', fill: () => filled.push(methods.fillStyle) };
   paintNets(
-    { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL, occluded: () => false },
+    { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL, occluded: () => false, theme: 'light' },
     FOUND,
     picked,
     hot,
@@ -166,7 +166,7 @@ function strokes(picked: readonly number[]): number {
   let count = 0;
   const methods = { stroke: () => (count += 1) };
   paintNets(
-    { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL, occluded: () => false },
+    { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL, occluded: () => false, theme: 'light' },
     FOUND,
     picked,
     null,
@@ -178,12 +178,19 @@ function strokes(picked: readonly number[]): number {
 
 describe('paintNets', () => {
   it('fills bound knobs grey, picked ones in the colour of the selection and the hovered one in that of the hover', () => {
-    expect(knobs([], null)).toEqual([BASE_COLOR, BASE_COLOR, BASE_COLOR, BASE_COLOR, MARK_COLOR, BASE_COLOR]);
+    expect(knobs([], null)).toEqual([
+      baseColor('light'),
+      baseColor('light'),
+      baseColor('light'),
+      baseColor('light'),
+      markColor('light'),
+      baseColor('light'),
+    ]);
     expect(knobs([4, 5], 0)).toEqual([
       MARK_HOVER_COLOR,
-      BASE_COLOR,
-      BASE_COLOR,
-      BASE_COLOR,
+      baseColor('light'),
+      baseColor('light'),
+      baseColor('light'),
       PICKED_COLOR,
       PICKED_COLOR,
     ]);

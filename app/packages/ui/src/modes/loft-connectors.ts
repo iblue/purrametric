@@ -28,10 +28,7 @@ import {
 import { changeDraft } from '../features/pages';
 import { PRIMARY_BUTTON } from './controller';
 import type { HandlesController, HandlesDependencies } from './handles';
-import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR, MARK_LINE_WIDTH, paintKnob } from './knob';
-
-/** The colour of a connector the matching put where it is: that of a mark, set apart from the model. */
-export const CONNECTOR_COLOR = MARK_COLOR;
+import { KNOB_HIT_PX, MARK_HOVER_COLOR, MARK_LINE_WIDTH, markColor, paintKnob } from './knob';
 
 /** The colour of a connector the user set, a connection of the loft: that of the selection, as a choice of the user. */
 export const CONNECTION_COLOR = emphasisCssColor('selected');
@@ -381,7 +378,12 @@ export function connectorsController({ app, ui, viewer }: HandlesDependencies): 
           continue;
         }
         const color =
-          index === emphasized ? MARK_HOVER_COLOR : connector.connection === null ? CONNECTOR_COLOR : CONNECTION_COLOR;
+          index === emphasized
+            ? MARK_HOVER_COLOR
+            : connector.connection === null
+              ? // One the matching put where it is: a mark, set apart from the model.
+                markColor(overlay.theme)
+              : CONNECTION_COLOR;
         paintConnector(overlay, connector, color);
       }
       if (drag !== null && grabbed !== null) {

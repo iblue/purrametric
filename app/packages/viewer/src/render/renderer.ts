@@ -24,7 +24,7 @@
 // waits for the browser (programs being compiled, the swatches of looks asked for, offscreen) advances in
 // `Renderer.advance`, once per animation frame, whether the frame is drawn or not: a frame is drawn only when something
 // it shows has changed.
-import type { DisplayStyle, FaceAnalysis, Lighting, Look, MarkStyle, Rendering, Section, Vec3 } from '../api';
+import type { DisplayStyle, FaceAnalysis, Lighting, Look, MarkStyle, Rendering, Section, Theme, Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
 import type { EmphasisTable } from '../emphasis';
@@ -49,11 +49,8 @@ import type { SectionPlane } from '../scene/section';
 import { NO_SECTION, sectionPlane } from '../scene/section';
 import type { EncodeSwatch } from './swatches';
 import { encodeSwatch, Swatches } from './swatches';
-import type { Rgba } from './palette';
+import type { Rgba, ViewColors } from './palette';
 import {
-  BACKGROUND_BOTTOM,
-  BACKGROUND_PLAIN,
-  BACKGROUND_TOP,
   BASE_PLANE_BORDER,
   BASE_PLANE_BORDER_WIDTHS,
   BASE_PLANE_FILL,
@@ -65,26 +62,22 @@ import {
   DEBUG_OPACITY_BEHIND,
   DEBUG_OPACITY_FRONT,
   DEBUG_STROKE_WIDTH,
-  EDGE_COLORS,
   EDGE_WIDTHS,
   edgeWidths,
   edgeWidthScale,
   CONTEXT_COLOR,
-  CONTEXT_EDGE,
   GHOST_ANALYSIS_BEHIND_OPACITY,
   GHOST_COLOR,
-  GHOST_EDGE,
   GHOST_EDGE_WIDTH,
   GHOST_OPACITY_FACING,
   GHOST_OPACITY_GRAZING,
   MARK_BEHIND_OPACITY,
   MARK_BEHIND_WIDTH_SHARE,
   opaque,
-  REGION_FILL,
-  SKETCH_STROKE,
   SKETCH_STROKE_WIDTH,
   TRIANGLE_SIDE_COLOR,
   TRIANGLE_SIDE_WIDTH,
+  VIEW_COLORS,
 } from './palette';
 import { FULLSCREEN_VERTEX } from './shaders/common';
 import { BACKGROUND_FRAGMENT, FLAT_FRAGMENT, FLAT_VERTEX } from './shaders/flat';
@@ -156,6 +149,28 @@ interface TranslucentLayer {
   readonly edges: LineStyle;
 }
 
+/** What the theme decides of the drawing: the colours of the view, packed for the uniforms. */
+interface ThemedStyles {
+  readonly colors: ViewColors;
+  /** The tints of emphasized faces. */
+  readonly tints: Float32Array<ArrayBuffer>;
+  /**
+   * The styles of the edges on the faces and of those of a view without faces. Their widths are those of the display
+   * style (see `edgeWidths`) scaled for the model's size on screen in every frame.
+   */
+  readonly edges: LineStyle;
+  readonly bareEdges: LineStyle;
+  readonly ghost: TranslucentLayer;
+  readonly context: TranslucentLayer;
+  readonly curves: LineStyle;
+  /** The edges and dots of a cage: the emphasized ones from the tables, the others in their own style. */
+  readonly cageEdges: LineStyle;
+  readonly cageEdgesBehind: LineStyle;
+  readonly cageDots: LineStyle;
+  readonly cageDotsBehind: LineStyle;
+  readonly regions: Float32Array<ArrayBuffer>;
+}
+
 /** Faces as a frame drew them (the model's, the cage's, the surface's), whose depth the frame restores after the ghost. */
 interface DrawnModel {
   readonly buffers: FaceBuffers;
@@ -204,6 +219,28 @@ function lineStyle(
   scale: readonly [number, number] = FULL,
 ): LineStyle {
   return { colors: packColors(colors), widths: new Float32Array(widths), dash, scale };
+}
+
+/** The styles of a theme, from its colours. */
+function themedStyles(theme: Theme): ThemedStyles {
+  const colors = VIEW_COLORS[theme];
+  return {
+    colors,
+    tints: new Float32Array(colors.faceTint.flat()),
+    edges: lineStyle(colors.edges, EDGE_WIDTHS),
+    bareEdges: lineStyle(colors.bareEdges, EDGE_WIDTHS),
+    ghost: { color: GHOST_COLOR, edges: lineStyle(uniformTable(colors.ghostEdge), uniformTable(GHOST_EDGE_WIDTH)) },
+    context: {
+      color: CONTEXT_COLOR,
+      edges: lineStyle(uniformTable(colors.contextEdge), uniformTable(GHOST_EDGE_WIDTH)),
+    },
+    curves: lineStyle(opaque(colors.sketchStroke), SKETCH_STROKE_WIDTH),
+    cageEdges: lineStyle(colors.edges, CAGE_EDGE_WIDTHS),
+    cageEdgesBehind: lineStyle(colors.edges, CAGE_EDGE_WIDTHS, SOLID, BEHIND),
+    cageDots: lineStyle(colors.edges, CAGE_DOT_WIDTHS),
+    cageDotsBehind: lineStyle(colors.edges, CAGE_DOT_WIDTHS, SOLID, BEHIND),
+    regions: packColors(colors.regionFill),
+  };
 }
 
 /** The style of the marks of an analysis, or of them where faces lie in front (fainter and thinner). */
@@ -316,11 +353,8 @@ export class Renderer {
   private readonly line: ProgramRequest<LineUniforms>;
   /** The line program for segments that carry their own colour and width (the lines of a cage). */
   private readonly styledLine: ProgramRequest<LineUniforms>;
-  /**
-   * The edges' style; its widths are those of the display style (see `edgeWidths`) scaled for the model's size on
-   * screen in every frame.
-   */
-  private readonly edgeStyle = lineStyle(EDGE_COLORS, EDGE_WIDTHS);
+  /** What the theme decides of the drawing. */
+  private look: ThemedStyles;
   /**
    * The sides of the triangles: one colour and one width whatever the emphasis of their face, which its tint shows, and
    * not scaled for the model's size on screen as the edges are, so that they stay as thin and as readable at every
@@ -328,28 +362,14 @@ export class Renderer {
    */
   private readonly triangleSideStyle = lineStyle(uniformTable(TRIANGLE_SIDE_COLOR), uniformTable(TRIANGLE_SIDE_WIDTH));
   private readonly planeBorderStyle = lineStyle(BASE_PLANE_BORDER, BASE_PLANE_BORDER_WIDTHS);
-  private readonly ghostLayer: TranslucentLayer = {
-    color: GHOST_COLOR,
-    edges: lineStyle(uniformTable(GHOST_EDGE), uniformTable(GHOST_EDGE_WIDTH)),
-  };
-  private readonly contextLayer: TranslucentLayer = {
-    color: CONTEXT_COLOR,
-    edges: lineStyle(uniformTable(CONTEXT_EDGE), uniformTable(GHOST_EDGE_WIDTH)),
-  };
-  private readonly curveStyle = lineStyle(opaque(SKETCH_STROKE), SKETCH_STROKE_WIDTH);
-  /** The edges of a cage: the emphasized ones from the tables, the others in their own style. */
-  private readonly cageEdgeStyle = lineStyle(EDGE_COLORS, CAGE_EDGE_WIDTHS);
-  private readonly cageEdgeBehindStyle = lineStyle(EDGE_COLORS, CAGE_EDGE_WIDTHS, SOLID, BEHIND);
-  private readonly cageDotStyle = lineStyle(EDGE_COLORS, CAGE_DOT_WIDTHS);
-  private readonly cageDotBehindStyle = lineStyle(EDGE_COLORS, CAGE_DOT_WIDTHS, SOLID, BEHIND);
   private readonly cageFaceColors = packColors(CAGE_FACE_FILL);
   /** The faces the frame in progress has drawn, kept between frames so that a frame allocates no list. */
   private readonly drawnFaces: DrawnModel[] = [];
   private readonly planeFillColors = packColors(BASE_PLANE_FILL);
-  private readonly regionColors = packColors(REGION_FILL);
 
   /**
-   * Requests the programs for the rendering `rendering` (see `FaceShading`); none is compiled or asked for here.
+   * Requests the programs for the rendering `rendering` (see `FaceShading`), to draw in the theme `theme`; none is
+   * compiled or asked for here.
    *
    * # Errors
    * Throws `ViewerBug` if a target is incomplete.
@@ -358,11 +378,14 @@ export class Renderer {
     private readonly gl: WebGL2RenderingContext,
     /** The rendering the frames are drawn in. */
     private rendering: Rendering,
+    /** The theme the frames are drawn in. */
+    private theme: Theme,
     /** How swatches are encoded as images; with 2D canvases of the document unless a test gives another way. */
     encode: EncodeSwatch = encodeSwatch,
   ) {
     const programs = new ProgramCache(gl);
     this.programs = programs;
+    this.look = themedStyles(theme);
     placeAtIdentity(gl);
     this.target = new FrameTarget(gl, rendering === 'full');
     // In the order the browser compiles them: the short programs first (the gradient of the background under the full
@@ -432,6 +455,22 @@ export class Renderer {
         }
         break;
     }
+    return true;
+  }
+
+  /**
+   * Draws in the colours of `theme` from the next frame on. Returns whether the theme changed; the one drawn already
+   * changes nothing. The colours a cage carries in its records are not the renderer's (see `CageBuffers.setTheme`).
+   *
+   * # Cost
+   * The tables of the colours are packed anew.
+   */
+  setTheme(theme: Theme): boolean {
+    if (theme === this.theme) {
+      return false;
+    }
+    this.theme = theme;
+    this.look = themedStyles(theme);
     return true;
   }
 
@@ -515,19 +554,20 @@ export class Renderer {
    */
   draw(frame: FrameInput): void {
     const gl = this.gl;
+    const { colors, tints } = this.look;
     this.target.begin(frame.width, frame.height);
     gl.viewport(0, 0, frame.width, frame.height);
     gl.depthMask(true);
     // The plain background: all of it under the basic rendering, and under the full one until the gradient is ready.
-    gl.clearColor(...BACKGROUND_PLAIN, 1);
+    gl.clearColor(...colors.backgroundPlain, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
     const background = this.background?.program ?? null;
     if (background !== null) {
       gl.useProgram(background.handle);
-      gl.uniform3fv(background.uniforms.uTop, BACKGROUND_TOP);
-      gl.uniform3fv(background.uniforms.uBottom, BACKGROUND_BOTTOM);
+      gl.uniform3fv(background.uniforms.uTop, colors.backgroundTop);
+      gl.uniform3fv(background.uniforms.uBottom, colors.backgroundBottom);
       gl.uniform1f(background.uniforms.uHeight, frame.height);
       drawFullscreen(gl);
     }
@@ -549,8 +589,16 @@ export class Renderer {
 
     const active = frame.active;
     const shaded = frame.style !== 'wireframe';
+    const edgeStyle = shaded ? this.look.edges : this.look.bareEdges;
     this.faces.setLooks(frame.looks);
-    const shading: ShadingView = { ...frame, view, viewProjection, section: lines.faceSection, target: this.target };
+    const shading: ShadingView = {
+      ...frame,
+      view,
+      viewProjection,
+      section: lines.faceSection,
+      target: this.target,
+      tints,
+    };
     // An analysis replaces the shading once its variant is ready; until then the faces keep their looks.
     const analysis = frame.analysis;
     const analysisProgram = analysis === null ? null : this.analysis.program(analysis);
@@ -584,10 +632,10 @@ export class Renderer {
       this.drawLines(borders, states, this.planeBorderStyle, lines, 'scene', false);
     }
     if (active !== null) {
-      this.drawFlat(active.buffers.regions, active.buffers.states, this.regionColors, lines, true);
+      this.drawFlat(active.buffers.regions, active.buffers.states, this.look.regions, lines, true);
     }
     if (frame.context !== null) {
-      this.drawGhost(frame.context, this.contextLayer, models, shading, lines);
+      this.drawGhost(frame.context, this.look.context, models, shading, lines);
     }
     if (frame.ghost !== null) {
       if (analysis !== null && analysisProgram !== null) {
@@ -611,28 +659,28 @@ export class Renderer {
           lines,
         );
       } else {
-        this.drawGhost(frame.ghost, this.ghostLayer, models, shading, lines);
+        this.drawGhost(frame.ghost, this.look.ghost, models, shading, lines);
       }
       // A construction curve has no faces or edges. Like the applied curve it shows through the model.
-      this.drawLines(frame.ghost.curves, frame.ghost.states, this.ghostLayer.edges, lines, 'over');
+      this.drawLines(frame.ghost.curves, frame.ghost.states, this.look.ghost.edges, lines, 'over');
     }
     if (active !== null) {
       const scale =
         active.faceBounds === null ? 1 : edgeWidthScale(boundsDiagonal(active.faceBounds), frame.pose.height);
       for (const [code, width] of edgeWidths(frame.style).entries()) {
-        this.edgeStyle.widths[code] = width * scale;
+        edgeStyle.widths[code] = width * scale;
       }
       if (drawsTriangleSides(frame.style)) {
         this.drawLines(active.buffers.triangleSides, active.buffers.states, this.triangleSideStyle, lines, 'scene');
       }
       if (shaded) {
-        this.drawLines(active.buffers.edges, active.buffers.states, this.edgeStyle, lines, 'scene');
+        this.drawLines(active.buffers.edges, active.buffers.states, edgeStyle, lines, 'scene');
       } else {
         // Over everything, in layers by emphasis, over a depth buffer cleared before and after: nothing of the model
         // is in it without faces, and what follows meets the depth of no edge.
         gl.depthMask(true);
         gl.clear(gl.DEPTH_BUFFER_BIT);
-        this.drawLines(active.buffers.edges, active.buffers.states, this.edgeStyle, lines, 'layered');
+        this.drawLines(active.buffers.edges, active.buffers.states, edgeStyle, lines, 'layered');
         gl.clear(gl.DEPTH_BUFFER_BIT);
         gl.depthMask(false);
       }
@@ -642,10 +690,10 @@ export class Renderer {
     }
     for (const buffers of frame.references) {
       gl.disable(gl.DEPTH_TEST);
-      this.drawFlat(buffers.faces, buffers.states, this.regionColors, lines, true);
-      this.drawFlat(buffers.regions, buffers.states, this.regionColors, lines, true);
-      this.drawLines(buffers.edges, buffers.states, this.edgeStyle, lines, 'over');
-      this.drawLines(buffers.curves, buffers.states, this.curveStyle, lines, 'over');
+      this.drawFlat(buffers.faces, buffers.states, this.look.regions, lines, true);
+      this.drawFlat(buffers.regions, buffers.states, this.look.regions, lines, true);
+      this.drawLines(buffers.edges, buffers.states, edgeStyle, lines, 'over');
+      this.drawLines(buffers.curves, buffers.states, this.look.curves, lines, 'over');
       gl.enable(gl.DEPTH_TEST);
     }
     if (frame.marks !== null) {
@@ -657,7 +705,7 @@ export class Renderer {
     if (active !== null && active.buffers.curves.count > 0) {
       gl.depthMask(true);
       gl.clear(gl.DEPTH_BUFFER_BIT);
-      this.drawLines(active.buffers.curves, active.buffers.states, this.curveStyle, lines, 'layered');
+      this.drawLines(active.buffers.curves, active.buffers.states, this.look.curves, lines, 'layered');
     }
     gl.depthMask(true);
     gl.disable(gl.BLEND);
@@ -738,7 +786,7 @@ export class Renderer {
     gl.depthMask(true);
     drawOpaque();
     gl.depthMask(false);
-    this.drawLines(ghost.edges, ghost.states, this.ghostLayer.edges, lines, 'scene');
+    this.drawLines(ghost.edges, ghost.states, this.look.ghost.edges, lines, 'scene');
   }
 
   /**
@@ -886,8 +934,8 @@ export class Renderer {
     if (!cage.hasCage) {
       return;
     }
-    this.drawCageLines(cage.edges, cage.states, this.cageEdgeStyle, this.cageEdgeBehindStyle, lines, shaded);
-    this.drawCageLines(cage.dots, cage.states, this.cageDotStyle, this.cageDotBehindStyle, lines, shaded);
+    this.drawCageLines(cage.edges, cage.states, this.look.cageEdges, this.look.cageEdgesBehind, lines, shaded);
+    this.drawCageLines(cage.dots, cage.states, this.look.cageDots, this.look.cageDotsBehind, lines, shaded);
   }
 
   /** Lines of a cage in their own style: faint over everything first if faces hide some (`shaded`), then in full. */

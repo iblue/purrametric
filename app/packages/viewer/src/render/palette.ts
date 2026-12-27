@@ -1,7 +1,8 @@
 // The colours of the view (background, edges, base planes, regions, sketches, the tints of emphasis) and the
 // widths of its lines. Colours are sRGB with components in [0, 1]; the four-component ones carry their opacity last.
-// Widths are in CSS pixels.
-import type { ArrowHeadShape, DisplayStyle, Emphasis, Rgba, Vec3 } from '../api';
+// Widths are in CSS pixels. The colours of what lies on the background follow the theme and are gathered per theme in
+// `VIEW_COLORS`; every other colour is the same in both.
+import type { ArrowHeadShape, DisplayStyle, Emphasis, Rgba, Theme, Vec3 } from '../api';
 import { check } from '../bug';
 import { CAGE_VERTEX_CORNER, CAGE_VERTEX_FROZEN, CAGE_VERTEX_ON_PLANE } from '../cage-flags';
 import type { EmphasisTable } from '../emphasis';
@@ -25,11 +26,12 @@ const SELECTED: Vec3 = [0.22, 0.56, 1];
 const ERROR: Vec3 = [0.93, 0.2, 0.14];
 /** The colour of what is offered to pick: a green, apart from the hover, the selection and errors. */
 const OFFERED: Vec3 = [0.16, 0.64, 0.36];
-/** The colour of faded lines: a light grey-blue, near the background, so that they recede. */
-const FADED: Vec3 = [0.66, 0.71, 0.78];
 
-/** The CSS colour of an emphasis, for what the UI draws on the overlay in the colours of the view. */
-export function emphasisCssColor(emphasis: Emphasis): string {
+/**
+ * The CSS colour of an emphasis, for what the UI draws on the overlay in the colours of the view: the same in every
+ * theme. What is faded has no colour of its own but one near the background (see `ViewColors.edges`).
+ */
+export function emphasisCssColor(emphasis: Exclude<Emphasis, 'faded'>): string {
   switch (emphasis) {
     case 'hover':
       return cssColor(HOVER);
@@ -39,8 +41,6 @@ export function emphasisCssColor(emphasis: Emphasis): string {
       return cssColor(ERROR);
     case 'offered':
       return cssColor(OFFERED);
-    case 'faded':
-      return cssColor(FADED);
   }
 }
 
@@ -50,26 +50,11 @@ export function emphasisCssColor(emphasis: Emphasis): string {
  */
 const EMPHASIZED_WIDTH = 2.2;
 
-/** The background at the top of the view: a cool light grey-blue, like a studio wall in the distance. */
-export const BACKGROUND_TOP: Vec3 = rgb(0xcfd8e4);
-/** The background at the bottom of the view: nearly white, like a lit studio floor. */
-export const BACKGROUND_BOTTOM: Vec3 = rgb(0xfbfcfd);
-
 /**
  * Where the plain background lies on the gradient from the bottom to the top: half way, the colour the gradient shows
  * on average over the height of the view.
  */
 const BACKGROUND_PLAIN_SHARE = 0.5;
-
-/**
- * The background in one colour, which every frame is cleared to: what the basic rendering shows, and what the full
- * rendering shows until the program of the gradient is ready. Mixed from the ends of the gradient as the gradient
- * mixes them, in sRGB.
- */
-export const BACKGROUND_PLAIN: Vec3 = lerp(BACKGROUND_BOTTOM, BACKGROUND_TOP, BACKGROUND_PLAIN_SHARE);
-
-/** The tints mixed into a face's shaded colour, by emphasis (none: no tint; faded: the background, so it recedes). */
-export const FACE_TINT: EmphasisTable<Vec3> = [[0, 0, 0], BACKGROUND_TOP, OFFERED, HOVER, SELECTED, ERROR];
 
 /**
  * How much of the tint a face shows head-on, by emphasis; towards its silhouette it shows [`FACE_TINT_GRAZING`] more,
@@ -80,7 +65,9 @@ export const FACE_TINT_WEIGHT: EmphasisTable<number> = [0, 0.62, 0.2, 0.36, 0.42
 /** How much more tint a face shows where it is seen edge on. */
 export const FACE_TINT_GRAZING = 0.25;
 
-/** The plain colour of the model's edges: nearly black, so that they draw the shape without dominating it. */
+/**
+ * The plain colour of the model's edges on its faces: nearly black, so that they draw the shape without dominating it.
+ */
 const EDGE: Vec3 = [0.1, 0.12, 0.16];
 
 /**
@@ -88,9 +75,6 @@ const EDGE: Vec3 = [0.1, 0.12, 0.16];
  * grey, and a little under a plain sketch curve, which is drawn over the model.
  */
 const PLAIN_EDGE_WIDTH = 1.25;
-
-/** The model's edges by emphasis: the plain colour, or that of the emphasis. */
-export const EDGE_COLORS: EmphasisTable<Rgba> = opaque([EDGE, FADED, OFFERED, HOVER, SELECTED, ERROR]);
 
 /**
  * The width of the model's edges by emphasis: plain (`PLAIN_EDGE_WIDTH`) without emphasis and faded, wider when
@@ -228,23 +212,17 @@ export const PLANE_LABEL_INSET = 6;
  */
 export const PLANE_LABEL_MIN_FACING = 0.17;
 
-/** The plain colour of sketch curves: a dark slate, distinct from the black edges of the model. */
-const SKETCH: Vec3 = rgb(0x3d4b63);
+/** The opacity of the fill of a plain sketch region: barely visible. */
+const REGION_OPACITY = 0.08;
 
-/** The fill of sketch regions by emphasis: barely visible when plain, less when faded, clear when emphasized. */
-export const REGION_FILL: EmphasisTable<Rgba> = [
-  [...SKETCH, 0.08],
-  [...SKETCH, 0.04],
-  [...OFFERED, 0.3],
-  [...HOVER, 0.3],
-  [...SELECTED, 0.35],
-  [...ERROR, 0.35],
-];
+/** The opacity of the fill of a faded sketch region: half that of a plain one. */
+const REGION_FADED_OPACITY = REGION_OPACITY / 2;
 
-/**
- * The stroke of sketch curves and the dots of emphasized vertices by emphasis: plain, or the colour of the emphasis.
- */
-export const SKETCH_STROKE: EmphasisTable<Vec3> = [SKETCH, FADED, OFFERED, HOVER, SELECTED, ERROR];
+/** The fill of an emphasized sketch region: clear, in the colour of the emphasis. */
+const REGION_OFFERED: Rgba = [...OFFERED, 0.3];
+const REGION_HOVER: Rgba = [...HOVER, 0.3];
+const REGION_SELECTED: Rgba = [...SELECTED, 0.35];
+const REGION_ERROR: Rgba = [...ERROR, 0.35];
 
 /** The width of a plain sketch curve in CSS pixels: a little over a plain edge of the model, which it is drawn over. */
 const PLAIN_SKETCH_WIDTH = 1.4;
@@ -377,9 +355,6 @@ export const DEBUG_ARROW_HEAD: ArrowHeadShape = {
   halfWidth: DEBUG_ARROW_HEAD_PIXELS * Math.sin(DEBUG_ARROW_HEAD_ANGLE),
 };
 
-/** The colour of the origin, of the world and of a sketch: red, so that it stands out from model and sketch. */
-export const ORIGIN_COLOR = '#d1242f';
-
 /** The length of an axis of the origin on the screen, in CSS pixels, when it lies across the view. */
 export const ORIGIN_AXIS_PIXELS = 26;
 
@@ -422,12 +397,6 @@ export const TRIAD_LABEL_FONT = 'bold 11px system-ui, sans-serif';
 export const TRIAD_LABEL_GAP = 8;
 
 /**
- * The colour of the faces of the view selector: a slate grey between the near-black of the edges and the background, so
- * that the faces read as panes of glass on the bright background and over the model alike.
- */
-export const SELECTOR_COLOR: Vec3 = rgb(0x4a5568);
-
-/**
  * The opacity of a face on the selector's cube: faint, because the model is seen through two of them (the front and
  * the back of the cube) and must keep its own colours.
  */
@@ -438,9 +407,6 @@ export const SELECTOR_OPACITY = 0.08;
  * reads as a face of its own on the background, where nothing else tells it from the cube.
  */
 export const SELECTOR_APART_OPACITY = 0.22;
-
-/** The colour of the borders of the selector's faces: that of the model's edges, which they stand beside. */
-export const SELECTOR_OUTLINE_COLOR: Vec3 = EDGE;
 
 /** The opacity of the borders of the selector's faces: a little less than the model's edges, which stay the darker. */
 export const SELECTOR_OUTLINE_OPACITY = 0.8;
@@ -513,11 +479,11 @@ export const GHOST_OPACITY_GRAZING = 0.82;
  */
 export const CONTEXT_COLOR: Vec3 = rgb(0xb4bcc6);
 
-/** The edges of the context: a darker tone of `CONTEXT_COLOR`, half opaque, so that they outline it without weight. */
-export const CONTEXT_EDGE: Rgba = [...rgb(0x6b7480), 0.5];
+/** The opacity of the edges of the context: half, so that they outline it without weight. */
+const CONTEXT_EDGE_OPACITY = 0.5;
 
-/** The edges of a ghost: a darker tone of `GHOST_COLOR`, nearly opaque, so that they outline it on any face. */
-export const GHOST_EDGE: Rgba = [...rgb(0x06756b), 0.9];
+/** The opacity of the edges of a ghost: nearly opaque, so that they outline it on any face. */
+const GHOST_EDGE_OPACITY = 0.9;
 
 /** The width of the edges of a ghost: that of a plain edge of the model (`EDGE_WIDTHS`), which it stands beside. */
 export const GHOST_EDGE_WIDTH = 1.25;
@@ -591,12 +557,6 @@ export function strainCssColor(position: number): string {
 }
 
 /**
- * The CSS colour of a plain sketch region, for what the UI fills on the overlay, so that a region shows alike on the
- * overlay and in the view.
- */
-export const REGION_FILL_CSS = cssColor([REGION_FILL[0][0], REGION_FILL[0][1], REGION_FILL[0][2]], REGION_FILL[0][3]);
-
-/**
  * How much of the colour of emphasis a face shows in an analysis: more than in the shading (see `FACE_TINT_WEIGHT`),
  * as the analysis's colours are flat and strong.
  */
@@ -606,14 +566,15 @@ export const ANALYSIS_TINT_WEIGHT = 0.45;
 export const GHOST_ANALYSIS_BEHIND_OPACITY = 0.22;
 
 // The control cage of a SubD (see `CageData`): its lines and dots are scaffolding over or beside the surface, in
-// colours apart from the near-black edges of the model, the slate of sketches and the colours of emphasis. The edges
-// and dots of a cage carry their own colour and width when they are not emphasized (a style per kind of edge, a ring
-// per tag of a vertex); emphasized ones take the colours and widths of emphasis, as everything else does.
+// colours apart from the edges of the model, the slate of sketches and the colours of emphasis. The edges and dots of a
+// cage carry their own colour and width when they are not emphasized (a style per kind of edge, a ring per tag of a
+// vertex); emphasized ones take the colours and widths of emphasis, as everything else does. The colours of its smooth
+// edges and of its plain dots follow the theme (see `ViewColors`).
 
-/** The colour of a smooth edge of a cage: a muted slate blue, lighter than the model's edges so that the cage recedes. */
-export const CAGE_SMOOTH: Vec3 = rgb(0x5f6f8f);
-
-/** The colour of a semi-sharp edge at full sharpness: an orange; a lesser sharpness mixes it with `CAGE_SMOOTH`. */
+/**
+ * The colour of a semi-sharp edge at full sharpness: an orange; a lesser sharpness mixes it with the colour of smooth
+ * edges.
+ */
 export const CAGE_SEMI_SHARP: Vec3 = rgb(0xf57c00);
 
 /** The colour of a crease: a strong magenta, apart from the orange of semi-sharp edges and the red of errors. */
@@ -655,9 +616,6 @@ export const CAGE_IMAGE_OPACITY = 0.35;
 
 /** The diameter of the dot of a plain vertex of a cage, in CSS pixels. */
 export const CAGE_DOT_WIDTH = 5;
-
-/** The colour of the dot of a vertex: a dark slate, darker than the edges it joins. */
-export const CAGE_DOT: Vec3 = rgb(0x2f3b52);
 
 /**
  * How far a ring that marks a tag of a vertex reaches beyond the next smaller dot on each side, in CSS pixels: wide
@@ -702,8 +660,6 @@ export const CAGE_DOT_WIDTHS: EmphasisTable<number> = [
   CAGE_DOT_EMPHASIZED_WIDTH,
 ];
 
-const [, , REGION_OFFERED, REGION_HOVER, REGION_SELECTED, REGION_ERROR] = REGION_FILL;
-
 /** No colour at all: a fill that does not show. */
 const CLEAR: Rgba = [0, 0, 0, 0];
 
@@ -719,3 +675,142 @@ export const CAGE_FACE_FILL: EmphasisTable<Rgba> = [
   REGION_SELECTED,
   REGION_ERROR,
 ];
+
+/** The colours by which the themes differ, from which `viewColors` makes the tables of the view. */
+interface ThemeBase {
+  /** The background at the top and at the bottom of the view, between which it runs as a gradient. */
+  readonly backgroundTop: Vec3;
+  readonly backgroundBottom: Vec3;
+  /** Faded lines: near the background, so that they recede. */
+  readonly faded: Vec3;
+  /** The plain edges of a model without faces, which lie on the background. */
+  readonly bareEdge: Vec3;
+  /**
+   * Plain sketch curves: a slate, distinct from the edges of the model. It reads on the background and on a light face
+   * alike, as the curves lie on either.
+   */
+  readonly sketch: Vec3;
+  /** The origin, of the world and of a sketch: red, so that it stands out from model and sketch. */
+  readonly origin: Vec3;
+  /** The edges of a ghost: a tone of `GHOST_COLOR` that stands out from the ghost and from the background. */
+  readonly ghostEdge: Vec3;
+  /** The edges of the context: a tone of `CONTEXT_COLOR` that stands out from the background. */
+  readonly contextEdge: Vec3;
+  /**
+   * The faces of the view selector: a slate grey between the borders and the background, so that the faces read as
+   * panes of glass on the background and over the model alike.
+   */
+  readonly selector: Vec3;
+  /** A smooth edge of a cage: a muted slate blue, nearer to the background than the edges, so that the cage recedes. */
+  readonly cageSmooth: Vec3;
+  /** The dot of a vertex of a cage: a slate that stands out from the background more than the edges it joins. */
+  readonly cageDot: Vec3;
+}
+
+/** The colours of the view in a theme: those that lie on its background, and the background. */
+export interface ViewColors {
+  readonly backgroundTop: Vec3;
+  readonly backgroundBottom: Vec3;
+  /**
+   * The background in one colour, which every frame is cleared to: what the basic rendering shows, and what the full
+   * rendering shows until the program of the gradient is ready. Mixed from the ends of the gradient as the gradient
+   * mixes them, in sRGB.
+   */
+  readonly backgroundPlain: Vec3;
+  /** The tints mixed into a face's shaded colour, by emphasis (none: no tint; faded: the background, so it recedes). */
+  readonly faceTint: EmphasisTable<Vec3>;
+  /** The model's edges on its faces, by emphasis: the plain colour, or that of the emphasis. */
+  readonly edges: EmphasisTable<Rgba>;
+  /** The model's edges by emphasis where its faces are not drawn, so that the edges lie on the background. */
+  readonly bareEdges: EmphasisTable<Rgba>;
+  /** The fill of sketch regions by emphasis: barely visible when plain, less when faded, clear when emphasized. */
+  readonly regionFill: EmphasisTable<Rgba>;
+  /** The stroke of sketch curves and the dots of vertices by emphasis: plain, or the colour of the emphasis. */
+  readonly sketchStroke: EmphasisTable<Vec3>;
+  readonly origin: Vec3;
+  readonly ghostEdge: Rgba;
+  readonly contextEdge: Rgba;
+  readonly selector: Vec3;
+  /** The borders of the selector's faces: as the edges of a model without faces, since they too cross the background. */
+  readonly selectorOutline: Vec3;
+  readonly cageSmooth: Vec3;
+  readonly cageDot: Vec3;
+}
+
+/** The colours of the view made from those by which a theme differs. */
+function viewColors(base: ThemeBase): ViewColors {
+  const { backgroundTop, backgroundBottom, faded, sketch } = base;
+  return {
+    backgroundTop,
+    backgroundBottom,
+    backgroundPlain: lerp(backgroundBottom, backgroundTop, BACKGROUND_PLAIN_SHARE),
+    faceTint: [[0, 0, 0], backgroundTop, OFFERED, HOVER, SELECTED, ERROR],
+    edges: opaque([EDGE, faded, OFFERED, HOVER, SELECTED, ERROR]),
+    bareEdges: opaque([base.bareEdge, faded, OFFERED, HOVER, SELECTED, ERROR]),
+    regionFill: [
+      [...sketch, REGION_OPACITY],
+      [...sketch, REGION_FADED_OPACITY],
+      REGION_OFFERED,
+      REGION_HOVER,
+      REGION_SELECTED,
+      REGION_ERROR,
+    ],
+    sketchStroke: [sketch, faded, OFFERED, HOVER, SELECTED, ERROR],
+    origin: base.origin,
+    ghostEdge: [...base.ghostEdge, GHOST_EDGE_OPACITY],
+    contextEdge: [...base.contextEdge, CONTEXT_EDGE_OPACITY],
+    selector: base.selector,
+    selectorOutline: base.bareEdge,
+    cageSmooth: base.cageSmooth,
+    cageDot: base.cageDot,
+  };
+}
+
+/**
+ * The colours of the view by theme. The background of the light theme is a cool light grey-blue at the top, like a
+ * studio wall in the distance, and nearly white at the bottom, like a lit studio floor; that of the dark theme is the
+ * same room at night, a dark slate that is lighter at the bottom. What is dark on the one is light on the other, in the
+ * same hue.
+ */
+export const VIEW_COLORS: Readonly<Record<Theme, ViewColors>> = {
+  light: viewColors({
+    backgroundTop: rgb(0xcfd8e4),
+    backgroundBottom: rgb(0xfbfcfd),
+    faded: [0.66, 0.71, 0.78],
+    bareEdge: EDGE,
+    sketch: rgb(0x3d4b63),
+    origin: rgb(0xd1242f),
+    ghostEdge: rgb(0x06756b),
+    contextEdge: rgb(0x6b7480),
+    selector: rgb(0x4a5568),
+    cageSmooth: rgb(0x5f6f8f),
+    cageDot: rgb(0x2f3b52),
+  }),
+  dark: viewColors({
+    backgroundTop: rgb(0x1b212a),
+    backgroundBottom: rgb(0x333c48),
+    faded: rgb(0x56616f),
+    bareEdge: rgb(0xc6cfdb),
+    sketch: rgb(0x6a8cc4),
+    origin: rgb(0xf0525c),
+    ghostEdge: rgb(0x12a797),
+    contextEdge: rgb(0x8f9aa8),
+    selector: rgb(0xa3b1c6),
+    cageSmooth: rgb(0x8596b8),
+    cageDot: rgb(0xd5deec),
+  }),
+};
+
+/**
+ * The CSS colour of a plain sketch region in a theme, for what the UI fills on the overlay, so that a region shows
+ * alike on the overlay and in the view.
+ */
+export function regionFillCssColor(theme: Theme): string {
+  const [[r, g, b, opacity]] = VIEW_COLORS[theme].regionFill;
+  return cssColor([r, g, b], opacity);
+}
+
+/** The CSS colour of the origin in a theme, for the origin of a sketch, which the UI draws on the overlay. */
+export function originCssColor(theme: Theme): string {
+  return cssColor(VIEW_COLORS[theme].origin);
+}

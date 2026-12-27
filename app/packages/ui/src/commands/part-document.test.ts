@@ -1,7 +1,7 @@
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { PROTOCOL_VERSION, type Request } from '@purrametric/protocol';
 import { createApp, memoryFonts, memoryLibrary, type PartLibrary } from '@purrametric/store';
-import type { Motion } from '@purrametric/viewer/api';
+import type { Motion, Theme } from '@purrametric/viewer/api';
 import { describe, expect, it } from 'vitest';
 
 import { importFromFile, STEP_FILE_EXTENSIONS } from '../features/import-feature';
@@ -101,6 +101,12 @@ class Environment implements UiEnvironment {
     return 'full';
   }
   onMotionChange(): () => void {
+    return () => undefined;
+  }
+  systemTheme(): Theme {
+    return 'light';
+  }
+  onSystemThemeChange(): () => void {
     return () => undefined;
   }
   onPixelRatioChange(): () => void {

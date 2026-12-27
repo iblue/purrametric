@@ -243,6 +243,13 @@ export type DisplayStyle = 'shadedWithEdges' | 'shadedWithEdgesAndTriangles' | '
 export type Motion = 'full' | 'reduced';
 
 /**
+ * The theme the view is drawn in. `light`: a bright background, the lines on it dark. `dark`: a dark background, the
+ * lines that lie on it light. The faces keep their looks and their light, and what a colour stands for (the hover, the
+ * selection, an error, a kind of edge of a cage) keeps its hue in both.
+ */
+export type Theme = 'light' | 'dark';
+
+/**
  * How the faces are rendered, what lies behind them and how the frame is sampled. `full`: physically based in the
  * studio light, with the key light's shadow and ambient occlusion, in every feature of their looks, over a gradient,
  * the frame antialiased by multisampling. `basic`, the very simple rendering: in a plain light fixed to the view, in
@@ -563,6 +570,8 @@ export interface OverlayContext {
    * As `Viewer.occluded`, without finding the camera again.
    */
   occluded(point: Vec3): boolean;
+  /** The theme of the view the painter draws over, by which it chooses its colours. */
+  readonly theme: Theme;
 }
 
 /**
@@ -1150,6 +1159,14 @@ export interface Viewer {
    */
   setRendering(rendering: Rendering): void;
   /**
+   * Draws the view in `theme` (see `Theme`) from the next frame on, as the settings it was created with said until then.
+   * The painters of the overlay are called again with it.
+   *
+   * # Cost
+   * The records of the edges and vertices of a cage hold their colours: they are written and uploaded again.
+   */
+  setTheme(theme: Theme): void;
+  /**
    * Calls `listener` with the size of one CSS pixel on the model, in millimetres, at once and on every animation frame in
    * which it changed, drawn or not (a zoom, every step of a transition, a resize), until the returned function is called. The store derives
    * the quality of the meshes from it.
@@ -1208,10 +1225,11 @@ export interface ViewerCanvases {
   readonly overlay: HTMLCanvasElement;
 }
 
-/** How a viewer is to move and render from its start on; the UI changes them later through the viewer's setters. */
+/** How a viewer is to move, render and look from its start on; the UI changes them later through the viewer's setters. */
 export interface ViewerSettings {
   readonly motion: Motion;
   readonly rendering: Rendering;
+  readonly theme: Theme;
 }
 
 /** Creates the viewer on its canvases with its settings. Implemented by the viewer package. */
@@ -1251,9 +1269,9 @@ export {
   debugCssColor,
   DRAFT_CSS_COLORS,
   emphasisCssColor,
-  ORIGIN_COLOR,
+  originCssColor,
   parseCssHexColor,
-  REGION_FILL_CSS,
+  regionFillCssColor,
   STRAIN_RAMP_CSS,
   strainCssColor,
 } from './render/palette';

@@ -20,19 +20,19 @@ function choose(chosen: Partial<File> | 'cancel'): void {
 }
 
 /**
- * Gives the page a reduced-motion query that holds as `reduced` says, and returns what changes it as the user does in
+ * Gives the page the media query `media`, which holds as `holds` says, and returns what changes it as the user does in
  * the settings of the system.
  */
-function reducedMotionQuery(reduced: boolean): (reduced: boolean) => void {
+function systemQuery(media: string, holds: boolean): (holds: boolean) => void {
   const listeners = new Set<(event: MediaQueryListEvent) => void>();
   const query = {
-    matches: reduced,
+    matches: holds,
     addEventListener: (_type: 'change', listener: (event: MediaQueryListEvent) => void) => listeners.add(listener),
     removeEventListener: (_type: 'change', listener: (event: MediaQueryListEvent) => void) =>
       listeners.delete(listener),
   };
   vi.stubGlobal('matchMedia', (asked: string) => {
-    expect(asked).toBe('(prefers-reduced-motion: reduce)');
+    expect(asked).toBe(media);
     return query;
   });
   return (now) => {
@@ -47,7 +47,7 @@ function reducedMotionQuery(reduced: boolean): (reduced: boolean) => void {
 
 describe('browserEnvironment', () => {
   it('asks for the motion the user set in the system, and tells its changes until told to stop', () => {
-    const change = reducedMotionQuery(true);
+    const change = systemQuery('(prefers-reduced-motion: reduce)', true);
     const environment = browserEnvironment();
     expect(environment.motion()).toBe('reduced');
     const told: string[] = [];
@@ -58,6 +58,21 @@ describe('browserEnvironment', () => {
     stop();
     change(false);
     expect(told).toEqual(['full', 'reduced']);
+    vi.unstubAllGlobals();
+  });
+
+  it('asks for the theme the user set in the system, and tells its changes until told to stop', () => {
+    const change = systemQuery('(prefers-color-scheme: dark)', true);
+    const environment = browserEnvironment();
+    expect(environment.systemTheme()).toBe('dark');
+    const told: string[] = [];
+    const stop = environment.onSystemThemeChange((theme) => told.push(theme));
+    change(false);
+    expect(environment.systemTheme()).toBe('light');
+    change(true);
+    stop();
+    change(false);
+    expect(told).toEqual(['light', 'dark']);
     vi.unstubAllGlobals();
   });
 

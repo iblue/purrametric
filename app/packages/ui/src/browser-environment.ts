@@ -1,7 +1,7 @@
 // Files, pages and questions in a browser: a file input to open, a download to save, a new tab for a page, the
-// browser's confirmation dialog, the clipboard, its frames, whether the user asked the system to reduce motion, and the
-// pixels of the screen the page is on.
-import type { Motion } from '@purrametric/viewer/api';
+// browser's confirmation dialog, the clipboard, its frames, whether the user asked the system to reduce motion or to be
+// dark, and the pixels of the screen the page is on.
+import type { Motion, Theme } from '@purrametric/viewer/api';
 
 import type { UiEnvironment } from './commands/command';
 
@@ -17,6 +17,25 @@ const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 /** The motion a state of the reduced-motion query asks for. */
 function motionOf(reduced: boolean): Motion {
   return reduced ? 'reduced' : 'full';
+}
+
+/** The media query that holds while the user set the system to dark. */
+const DARK_QUERY = '(prefers-color-scheme: dark)';
+
+/** The theme a state of the dark query asks for. */
+function themeOf(dark: boolean): Theme {
+  return dark ? 'dark' : 'light';
+}
+
+/**
+ * Calls `listener` with what the media query `query` asks for (`valueOf` its state) whenever that changes, until the
+ * returned function is called.
+ */
+function onQueryChange<T>(query: string, valueOf: (holds: boolean) => T, listener: (value: T) => void): () => void {
+  const list = window.matchMedia(query);
+  const changed = (event: MediaQueryListEvent) => listener(valueOf(event.matches));
+  list.addEventListener('change', changed);
+  return () => list.removeEventListener('change', changed);
 }
 
 /**
@@ -99,12 +118,9 @@ export function browserEnvironment(): UiEnvironment {
       return () => cancelAnimationFrame(request);
     },
     motion: () => motionOf(window.matchMedia(REDUCED_MOTION_QUERY).matches),
-    onMotionChange(listener) {
-      const query = window.matchMedia(REDUCED_MOTION_QUERY);
-      const changed = (event: MediaQueryListEvent) => listener(motionOf(event.matches));
-      query.addEventListener('change', changed);
-      return () => query.removeEventListener('change', changed);
-    },
+    onMotionChange: (listener) => onQueryChange(REDUCED_MOTION_QUERY, motionOf, listener),
+    systemTheme: () => themeOf(window.matchMedia(DARK_QUERY).matches),
+    onSystemThemeChange: (listener) => onQueryChange(DARK_QUERY, themeOf, listener),
     onPixelRatioChange(listener) {
       let query = pixelRatioQuery();
       const changed = () => {

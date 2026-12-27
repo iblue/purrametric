@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { CageElementSet, CameraState, Emphasis, ShownAssembly, Vec3, Viewer } from './api';
+import type { CageElementSet, CameraState, Emphasis, ShownAssembly, Theme, Vec3, Viewer } from './api';
 import { standardOrientation } from './camera/camera';
 import { TRANSITION_MILLISECONDS } from './camera/camera-animation';
 import { DEFAULT_LIGHTING } from './render/lighting';
@@ -58,6 +58,7 @@ const SETTERS: readonly (readonly [string, (viewer: Viewer, variant: number) => 
   ['setModelShown', (viewer, n) => viewer.setModelShown(n === 0), 'draw'],
   ['setEmphasis', (viewer, n) => viewer.setEmphasis([{ emphasis: 'selected', names: [10 + n] }]), 'draw'],
   ['setMaterialsShown', (viewer, n) => viewer.setMaterialsShown(n === 0), 'draw'],
+  ['setTheme', (viewer, n) => viewer.setTheme(n === 0 ? 'light' : 'dark'), 'draw'],
   ['setLighting', (viewer, n) => viewer.setLighting({ ...DEFAULT_LIGHTING, exposure: n }), 'draw'],
   ['previewLooks', (viewer, n) => viewer.previewLooks(new Map([[10, look(n === 0 ? 'gold' : 'glass')]])), 'draw'],
   ['setSection', (viewer, n) => viewer.setSection({ normal: [0, 0, 1], offset: n }), 'draw'],
@@ -433,11 +434,22 @@ describe('the frames of the viewer', () => {
     full.turnTo(FROM_ABOVE);
     now += TRANSITION_MILLISECONDS;
     const arrived = full.project(corner);
-    const reduced = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full' }).viewer;
+    const reduced = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full', theme: 'light' }).viewer;
     reduced.turnTo(FROM_ABOVE);
     expect(reduced.moving()).toBe(false);
     expect(reduced.project(corner)).toEqual(arrived);
     clock.mockRestore();
+  });
+
+  it('tells the painters of the overlay the theme it was created with, and the one set later', () => {
+    const { viewer } = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full', theme: 'dark' });
+    const told: Theme[] = [];
+    viewer.addOverlay((overlay) => told.push(overlay.theme));
+    runUntilRest();
+    expect(new Set(told)).toEqual(new Set(['dark']));
+    viewer.setTheme('light');
+    runUntilRest();
+    expect(told.at(-1)).toBe('light');
   });
 
   it.each(SETTERS)(
@@ -551,7 +563,7 @@ describe('an assembly in the viewer', () => {
   });
 
   it('fits the camera to the placed bodies and picks a placement under the pointer', () => {
-    const { viewer } = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full' });
+    const { viewer } = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full', theme: 'light' });
     viewer.setAssembly(shown([100, 0, 0], null));
     viewer.setPickable(['placement']);
     viewer.fit();
@@ -563,7 +575,7 @@ describe('an assembly in the viewer', () => {
   });
 
   it('draws nothing once the graphics context is lost, asks for it back and tells when it comes', () => {
-    const { viewer, fake, model } = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full' });
+    const { viewer, fake, model } = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full', theme: 'light' });
     let restored = 0;
     const stop = viewer.onContextRestored(() => restored++);
     runUntilRest();
@@ -590,7 +602,7 @@ describe('an assembly in the viewer', () => {
   });
 
   it('fits the camera to what a painter of the overlay reaches, as long as it is there', () => {
-    const { viewer } = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full' });
+    const { viewer } = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full', theme: 'light' });
     const remove = viewer.addOverlay(
       () => {},
       () => [

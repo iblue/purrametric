@@ -66,6 +66,7 @@ import type {
   ShownAssembly,
   StandardView,
   SubdSurfaceMesh,
+  Theme,
   Viewer,
   ViewSelector,
 } from '@purrametric/viewer/api';
@@ -854,12 +855,17 @@ export class ViewerDouble implements Viewer {
   displayStyle: DisplayStyle = 'shadedWithEdges';
   pickable: readonly string[] = [];
   readonly #painters = new Set<OverlayPainter>();
-  readonly #overlay: OverlayContext = {
-    context: recordingContext(),
-    project: (point) => ({ x: point[0], y: -point[1] }),
-    pixel: 1,
-    occluded: () => this.occluded(),
-  };
+  readonly #context = recordingContext();
+  /** The overlay as a painter is given it, in the theme of the view. */
+  #overlay(): OverlayContext {
+    return {
+      context: this.#context,
+      project: (point) => ({ x: point[0], y: -point[1] }),
+      pixel: 1,
+      occluded: () => this.occluded(),
+      theme: this.theme,
+    };
+  }
 
   setModelViews(views: ModelViews): void {
     this.views.push(views);
@@ -1140,6 +1146,11 @@ export class ViewerDouble implements Viewer {
   setMotion(motion: Motion): void {
     this.motion = motion;
   }
+  /** The theme the view is drawn in, as the last call of `setTheme` left it. */
+  theme: Theme = 'light';
+  setTheme(theme: Theme): void {
+    this.theme = theme;
+  }
   setCamera(camera: CameraState): void {
     this.calls.push('setCamera');
     this.cameraState = camera;
@@ -1150,7 +1161,7 @@ export class ViewerDouble implements Viewer {
   }
   readonly #pixelListeners = new Set<(pixel: number) => void>();
   /** The size of a pixel on the model the double tells, in mm: that of its overlay. */
-  pixel = this.#overlay.pixel;
+  pixel = this.#overlay().pixel;
   onPixelSize(listener: (pixel: number) => void): () => void {
     this.#pixelListeners.add(listener);
     listener(this.pixel);
@@ -1171,7 +1182,7 @@ export class ViewerDouble implements Viewer {
   }
   requestPaint(): void {
     for (const painter of this.#painters) {
-      painter(this.#overlay);
+      painter(this.#overlay());
     }
   }
   readonly #restoredListeners = new Set<() => void>();
@@ -1264,6 +1275,25 @@ export class EnvironmentDouble implements UiEnvironment {
       listener(motion);
     }
   }
+  /** The theme the system asks for; `setSystemTheme` changes it as a user does. */
+  #systemTheme: Theme = 'light';
+  #systemThemeListeners = new Set<(theme: Theme) => void>();
+  systemTheme(): Theme {
+    return this.#systemTheme;
+  }
+  onSystemThemeChange(listener: (theme: Theme) => void): () => void {
+    this.#systemThemeListeners.add(listener);
+    return () => {
+      this.#systemThemeListeners.delete(listener);
+    };
+  }
+  /** Changes the theme the system asks for, as a user does in the settings of the system. */
+  setSystemTheme(theme: Theme): void {
+    this.#systemTheme = theme;
+    for (const listener of this.#systemThemeListeners) {
+      listener(theme);
+    }
+  }
   #pixelRatioListeners = new Set<() => void>();
   onPixelRatioChange(listener: () => void): () => void {
     this.#pixelRatioListeners.add(listener);
@@ -1320,6 +1350,8 @@ export function renderShell(
     readonly library?: PartLibrary;
     /** The motion the user's system asks for when the frame starts; `full` by default. */
     readonly motion?: Motion;
+    /** The theme the user's system asks for when the frame starts; `light` by default. */
+    readonly systemTheme?: Theme;
     /** What locates the files of the earlier application; by default the page has no kernel of that application. */
     readonly earlier?: EarlierFiles;
   } = {},
@@ -1351,6 +1383,7 @@ export function renderShell(
   });
   const environment = new EnvironmentDouble();
   environment.setMotion(options.motion ?? 'full');
+  environment.setSystemTheme(options.systemTheme ?? 'light');
   const viewer = options.viewer;
   const createViewer: ViewerFactory | null = viewer === 'unavailable' ? () => null : viewer ? () => viewer : null;
   const rendered = render(

@@ -43,6 +43,7 @@ import {
   TEST_BUILD,
   titleCommand,
   ViewerDouble,
+  MemoryPreferences,
 } from './shell.fixture';
 
 afterEach(cleanup);
@@ -1371,6 +1372,36 @@ describe('Viewport', () => {
     act(() => environment.setMotion('full'));
     await waitFor(() => expect(viewer.motion).toBe('full'));
     expect(container.querySelector('.app')?.getAttribute('data-motion')).toBe('full');
+  });
+
+  it('shows the theme the system asks for, from the start and after the user changed it, the view and the style alike', async () => {
+    const viewer = new ViewerDouble();
+    const { environment } = renderShell({ viewer, systemTheme: 'dark' });
+    await screen.findByRole('button', { name: t('view.displayStyle') });
+    expect(viewer.theme).toBe('dark');
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    act(() => environment.setSystemTheme('light'));
+    await waitFor(() => expect(viewer.theme).toBe('light'));
+    expect(document.documentElement.dataset.theme).toBe('light');
+  });
+
+  it("shows the theme chosen in the title bar whatever the system asks for, across a reload, and the system's again", async () => {
+    const viewer = new ViewerDouble();
+    const preferences = new MemoryPreferences();
+    const first = renderShell({ viewer, preferences });
+    const choice = await screen.findByRole<HTMLSelectElement>('combobox', { name: t('title.theme') });
+    expect(choice.value).toBe('system');
+    fireEvent.change(choice, { target: { value: 'dark' } });
+    await waitFor(() => expect(viewer.theme).toBe('dark'));
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    first.unmount();
+    const reloaded = new ViewerDouble();
+    renderShell({ viewer: reloaded, preferences });
+    const kept = await screen.findByRole<HTMLSelectElement>('combobox', { name: t('title.theme') });
+    expect(kept.value).toBe('dark');
+    await waitFor(() => expect(reloaded.theme).toBe('dark'));
+    fireEvent.change(kept, { target: { value: 'system' } });
+    await waitFor(() => expect(reloaded.theme).toBe('light'));
   });
 
   it('sizes the view anew on a screen with another scale', async () => {

@@ -64,7 +64,7 @@ describe('panel sizes', () => {
 
   it('keep a resized panel in the state and across reloads', () => {
     const preferences = new MemoryPreferences();
-    const ui = createUiStore('en', initialPanelSizes(preferences));
+    const ui = createUiStore('en', { panels: initialPanelSizes(preferences) });
     resizePanel(ui, preferences, 'leftWidth', 350);
     expect(ui.getState().panels.leftWidth).toBe(350);
     expect(initialPanelSizes(preferences).leftWidth).toBe(350);
@@ -95,7 +95,7 @@ describe('the recent commands of the panels', () => {
   });
 
   it('start the store with the ones it is given, and keep nothing in a page whose storage refuses', () => {
-    const ui = createUiStore('en', DEFAULT_PANELS, null, undefined, { features: { shapes: 'loft' } });
+    const ui = createUiStore('en', { recentCommands: { features: { shapes: 'loft' } } });
     expect(recentCommand(ui.getState().recentCommands, 'features', 'shapes')).toBe('loft');
     const refusing: Preferences = { read: () => null, write: () => false };
     keepRecentCommands(ui, refusing);

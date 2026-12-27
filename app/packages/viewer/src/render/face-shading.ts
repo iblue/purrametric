@@ -31,7 +31,7 @@ import { FloatTableTexture } from './gpu-buffers';
 import { exposureFactor, KEY_RADIUS, keyColor, keyDirection, keyLightWorld, shadowProjection } from './lighting';
 import type { LookTable } from './looks';
 import { LOOK_TEXELS } from './looks';
-import { CAP_COLOR, FACE_TINT, FACE_TINT_GRAZING, FACE_TINT_WEIGHT } from './palette';
+import { CAP_COLOR, FACE_TINT_GRAZING, FACE_TINT_WEIGHT } from './palette';
 import type { SectionPlane } from '../scene/section';
 import { sectionDevicePlane } from '../scene/section';
 import { ShadowMap } from './shadow-map';
@@ -214,6 +214,8 @@ export interface ShadingView {
   readonly section: SectionPlane;
   /** Where the frame is drawn, and how the image drawn so far is read back. */
   readonly target: DrawTarget;
+  /** The tints of emphasized faces (see `ViewColors.faceTint`), packed for a `vec3` array uniform. */
+  readonly tints: Float32Array<ArrayBuffer>;
 }
 
 /**
@@ -608,7 +610,6 @@ export class FaceShading {
   private readonly overlap: FaceOverlap;
   private readonly lookTexture: FloatTableTexture;
   private table: LookTable | null = null;
-  private readonly tints = new Float32Array(FACE_TINT.flat());
   private readonly tintWeights = new Float32Array(FACE_TINT_WEIGHT);
 
   /**
@@ -934,7 +935,7 @@ export class FaceShading {
     gl.uniformMatrix4fv(u.uView, false, view.view);
     gl.uniformMatrix3fv(u.uViewRotation, false, rotationBlock(view.view));
     gl.uniform1f(u.uEyeDistance, EYE_DISTANCE_FACTOR * Math.max(view.pose.height, halfWidth * 2));
-    gl.uniform3fv(u.uTint, this.tints);
+    gl.uniform3fv(u.uTint, view.tints);
     gl.uniform1fv(u.uTintWeight, this.tintWeights);
     gl.uniform1f(u.uTintGrazing, FACE_TINT_GRAZING);
     gl.uniform1f(u.uSpecularLevels, SPECULAR_LEVELS - 1);
@@ -1023,7 +1024,7 @@ export class FaceShading {
     gl.useProgram(p.handle);
     gl.uniformMatrix4fv(u.uViewProjection, false, view.viewProjection);
     gl.uniformMatrix3fv(u.uViewRotation, false, rotationBlock(view.view));
-    gl.uniform3fv(u.uTint, this.tints);
+    gl.uniform3fv(u.uTint, view.tints);
     gl.uniform1fv(u.uTintWeight, this.tintWeights);
     gl.uniform4fv(u.uSection, view.section);
     gl.uniform3fv(u.uCapColor, CAP_COLOR);

@@ -3,7 +3,7 @@
 // column and the source can be resized with the bars beside them. It knows no single feature or command, only the
 // registries.
 import type { App, BugReporter, Debugger, PartTests } from '@purrametric/store';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useState } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { AppBuild } from '../build-info';
@@ -12,6 +12,7 @@ import { UiProvider, useAppState, useTranslate, useUi, useUiContext, type Viewer
 import { answerPicks } from '../features/pages';
 import { draftPicks } from '../features/picks';
 import { startSketches } from '../modes/sketch/sketch-start';
+import { applyTheme, initialThemeChoice, shownTheme } from '../theme';
 import { currentView, keepView, recallView, restoreView } from '../view-memory';
 import {
   createUiStore,
@@ -46,6 +47,16 @@ function DocumentLanguage() {
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
+  return null;
+}
+
+/**
+ * Keeps the document in the theme shown. Before the browser paints, so that no frame shows the application in another
+ * theme than the one after it.
+ */
+function DocumentTheme() {
+  const theme = useUi(shownTheme);
+  useLayoutEffect(() => applyTheme(document, theme), [theme]);
   return null;
 }
 
@@ -151,17 +162,19 @@ export function Shell({
 }: ShellProps) {
   const [recalled] = useState(() => recallView(memory));
   const [ui] = useState<StoreApi<UiState>>(() =>
-    createUiStore(
-      initialLocale(preferences, languages),
-      initialPanelSizes(preferences),
+    createUiStore(initialLocale(preferences, languages), {
+      panels: initialPanelSizes(preferences),
       recalled,
-      initialEvaluateSettings(preferences),
-      initialRecentCommands(preferences),
-      environment.motion(),
-      initialStlSettings(preferences),
-    ),
+      evaluateSettings: initialEvaluateSettings(preferences),
+      recentCommands: initialRecentCommands(preferences),
+      stlSettings: initialStlSettings(preferences),
+      motion: environment.motion(),
+      themeChoice: initialThemeChoice(preferences),
+      systemTheme: environment.systemTheme(),
+    }),
   );
   useEffect(() => environment.onMotionChange((motion) => ui.setState({ motion })), [environment, ui]);
+  useEffect(() => environment.onSystemThemeChange((systemTheme) => ui.setState({ systemTheme })), [environment, ui]);
   useEffect(() => keepEvaluateSettings(ui, preferences), [ui, preferences]);
   useEffect(() => keepRecentCommands(ui, preferences), [ui, preferences]);
   useEffect(() => keepStlSettings(ui, preferences), [ui, preferences]);
@@ -189,6 +202,7 @@ export function Shell({
       bugReporter={bugReporter}
     >
       <DocumentLanguage />
+      <DocumentTheme />
       <AnsweredPicks />
       <Frame>
         <TitleBar preferences={preferences} />

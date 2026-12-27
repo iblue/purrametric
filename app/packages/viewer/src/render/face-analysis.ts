@@ -12,7 +12,7 @@ import type { Program, ProgramCache } from './gl/program';
 import { ProgramVariants } from './gl/program';
 import { bindTexture } from './gl/resources';
 import type { CornerValueBuffer } from './gpu-buffers';
-import { ANALYSIS_TINT_WEIGHT, CAP_COLOR, DRAFT_NEEDED, DRAFT_NEGATIVE, DRAFT_POSITIVE, FACE_TINT } from './palette';
+import { ANALYSIS_TINT_WEIGHT, CAP_COLOR, DRAFT_NEEDED, DRAFT_NEGATIVE, DRAFT_POSITIVE } from './palette';
 import { CURVATURE_QUANTITIES } from './curvature';
 import { analysisFragment, analysisVertex, hasCornerValues } from './shaders/analysis';
 import { STRAIN_QUANTITIES } from './strain';
@@ -139,7 +139,6 @@ export interface AnalysedFaces {
 /** The shading of the faces in analyses: a variant per kind, requested when an analysis of the kind is first shown. */
 export class FaceAnalysisShading {
   private readonly variants: ProgramVariants<AnalysisUniforms>;
-  private readonly tints = new Float32Array(FACE_TINT.flat());
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
@@ -181,7 +180,7 @@ export class FaceAnalysisShading {
     gl.useProgram(p.handle);
     gl.uniformMatrix4fv(u.uViewProjection, false, view.viewProjection);
     gl.uniformMatrix3fv(u.uViewRotation, false, rotationBlock(view.view));
-    gl.uniform3fv(u.uTint, this.tints);
+    gl.uniform3fv(u.uTint, view.tints);
     gl.uniform1f(u.uTintWeight, ANALYSIS_TINT_WEIGHT);
     gl.uniform1f(u.uOpacity, opacity);
     gl.uniform4fv(u.uSection, view.section);

@@ -17,7 +17,7 @@ An icon must be legible at every size at which the app shows it (`styles.css`):
 | feature tree, sections of the Feature Settings, context menu | 17 |
 | small buttons in lists and in the debugger, the button of the search of commands (`.cm-search-open`) | 14–16 |
 
-The title bar is dark, everything else light. A disabled button in the Command Toolbar shows its icon with the opacity 0.35.
+The title bar is dark in both themes; everything else is light in the light theme and dark in the dark one (see [themes.md](themes.md)). A disabled button in the Command Toolbar shows its icon with the opacity 0.35.
 
 ## Rules
 
@@ -29,11 +29,11 @@ The icons belong to seven families:
 |---|---|---|
 | volumes and planes | isometric, faces shaded, outline in `INK` | `part`, `solidBody`, `sheetBody`, `views`, `viewFront`, `viewTop`, `viewRight`, `viewIsometric`, `displayShadedWithEdges`, `displayShaded`, `displayWireframe`, `plane`, `planes`, `normalTo`, `extrude`, `revolve`, `sweep`, `boolean`, `mirror`, `linearPattern`, `circularPattern`, `transform`, `subd`, `fillet`, `chamfer`, `moveFace`, `rebuildFace`, `freeform`, `draft`, `lip`, `pipeCut`, `hole`, `rib`, `massProperties`, `xray`, `measure`, `section`, `draftAnalysis`, `continuity`, `appearance`, `sketch`, `spatialSketch`, `transformSketch`, `linkedSketch`, `exitSketch`, `pierce`, `silhouette`, `convert`, `origin`, `assembly`, `insertComponent`, `newComponent`, `editInContext`, `exitInContext`, `updateInContext`, `componentLinearPattern`, `componentCircularPattern`, `mirrorComponents`, `moveComponent`, `explodedView`, `replacePart` |
 | analyses | flat, with what the analysis shows in the accent | `zebra`, `curvature`, `comb` |
-| sketch and constraints | flat; reference thin and grey (`REFERENCE`), what is created or constrained wide (`ACTION`) in the accent, points as dark discs with a white rim | `line`, `rect`, `polygon`, `circle`, `ellipse`, `arc`, `threePointArc`, `spline`, `controlPointSpline`, `conic`, `insertSplinePoint`, `raiseSplineDegree`, `convertSpline`, `showHandles`, `bridge`, `sketchText`, `point`, `trim`, `split`, `extend`, `sketchFillet`, `sketchChamfer`, `sketchMirror`, `sketchLinearPattern`, `sketchCircularPattern`, `dimension`, `construction`, `offset`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `collinear`, `tangent`, `curvatureContinuous`, `g3`, `tangentChain`, `equalLength`, `equalRadius`, `pointOnCurve`, `coincident`, `midpoint`, `symmetric`, `concentric`, `fix`, `floatComponent`, `editCurve` |
+| sketch and constraints | flat; reference thin and grey (`REFERENCE`), what is created or constrained wide (`ACTION`) in the accent, points as discs in `INK` with a rim in `PAPER` | `line`, `rect`, `polygon`, `circle`, `ellipse`, `arc`, `threePointArc`, `spline`, `controlPointSpline`, `conic`, `insertSplinePoint`, `raiseSplineDegree`, `convertSpline`, `showHandles`, `bridge`, `sketchText`, `point`, `trim`, `split`, `extend`, `sketchFillet`, `sketchChamfer`, `sketchMirror`, `sketchLinearPattern`, `sketchCircularPattern`, `dimension`, `construction`, `offset`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `collinear`, `tangent`, `curvatureContinuous`, `g3`, `tangentChain`, `equalLength`, `equalRadius`, `pointOnCurve`, `coincident`, `midpoint`, `symmetric`, `concentric`, `fix`, `floatComponent`, `editCurve` |
 | mates | flat like the sketch relation of the nearest meaning, whose lines become the parts: the part that stays a plate in `GREY_LIGHT` with a rim in `REFERENCE`, the part the mate places a plate in `ACCENT_LIGHT` with a rim in the accent, both `PART_RIM` wide; the relation's sign in its colours | `mateCoincident`, `mateParallel`, `matePerpendicular`, `mateTangent`, `mateConcentric`, `mateLock`, `mateDistance`, `mateAngle`, `mateProfileCentre`, `mateSymmetric`, `mateWidth`, `matePath`, `mateLinearCoupler`, `mateCam`, `mateSlot`, `mateHinge`, `mateGear`, `mateRackPinion`, `mateScrew`, `mateUniversalJoint` |
 | operations on bodies | flat like a Venn diagram: the bodies as circles, the reference thin in `REFERENCE`, the result with rim `ACTION` in the accent and filled in `ACCENT_LIGHT` | `operationNew`, `operationAdd`, `operationRemove`, `operationIntersect` |
 | controls | lines in `currentColor` (`LINE_WIDTH`) with at most one accent, so that they also work on the dark title bar | title bar, navigation, feature tree, menus, debugger, e.g. `new`, `newAssembly`, `open`, `save`, `download`, `importStep`, `exportStep`, `exportStl`, `undo`, `fit`, `show`, `edit`, `breakLink`, `search`, `stepOver`, `debug`, `bugReport`, `bom`, `copy`, `paste`, `copyComponent`, `makeIndependent`, `updateFromLibrary` |
-| states | fixed signal colors, independent of the theme | `ok`, `cancel`, `warning`, `error`, `info` |
+| states | the signal colors of the application | `ok`, `cancel`, `warning`, `error`, `info` |
 
 `origin` follows the color rule like the other switches of the view (`planes`): the axes the command shows are in the accent, the origin is a point in `INK`. The origin in the 3D view keeps its own color.
 
@@ -68,7 +68,7 @@ The icons belong to seven families:
 - **Rib** (`rib`) shows a grey L-bracket in the cube of `part`, a floor (z from 0 to 3) and a wall standing on it (x from 0 to 3), thick enough that their faces keep their greys at 16 px, and between them, across the middle (y from 3.5 to 6.5), one solid triangular web in the accent: its face towards the viewer in `ACCENT_MID`, its slope, the visible thickness, in `ACCENT_DARK`. The edges of the web are in the accent (see the outline above). The web reaches 9 along floor and wall, short of their ends, so that its edges do not lie on theirs, and its far side lies back far enough (y ≥ half the reach beyond the plates) that the inner corner of the L stays on the silhouette.
 - **Rebuild Face** (`rebuildFace`) shows the cube of `part` whose top face is rebuilt: the face in `ACCENT_LIGHT` with the lines of its new 3 × 3 net in the accent (`GUIDE_WIDTH`), its edges in `INK`, because they are kept. **Freeform** (`freeform`) shows a grey slab (the lower part of the cube of `part`, 4 of 10 high) whose top face bulges up as a dome in `ACCENT_LIGHT`: its silhouette in the accent, two of its iso-curves through the top in the accent (`GUIDE_WIDTH`), the edges of the slab, which stay, in `INK`, and the lifted control point as a highlighted point at the top. The dome is drawn by its silhouette and its iso-curves at the middle as Béziers through the projected points of a height field sin · sin over the top face, not computed as a surface.
 - **3D sketch** (`spatialSketch`) shows a plane in `GREY_LIGHT` with a curve in the accent that starts on it and rises into space, its height dropped to the plane as a dashed guide, so that it differs from `sketch`, whose profile lies in its plane.
-- **Material and light** (`appearance`) shows the cube of `part` entirely in the accent with a white highlight stripe on the top face: the appearance the command gives.
+- **Material and light** (`appearance`) shows the cube of `part` entirely in the accent with a white highlight stripe (`HIGHLIGHT`) on the top face: the appearance the command gives.
 - **Zebra** is a sphere in `GREY_LIGHT` with curved stripes in `ACCENT_DARK`, **Curvature** a sphere in three shades of the accent, lighter toward the light side, **Comb** a grey curve (`REFERENCE`) with teeth in the accent and its envelope wide in the accent.
 - **Lighting** (section Light) is a sun: rays in the text color, the disc in the accent.
 
@@ -93,22 +93,30 @@ The icons belong to seven families:
 
 - Lines in `currentColor` with the width `LINE_WIDTH` (that is the default of the component, an element then needs no attributes of its own), round ends and corners.
 - An accent marks what it is about (the plus of `new`, the content of `save`, the arrow of `exportStep` and `exportStl` that leads out of the file to another system, turned in `importStep` to lead into it, the arrows of the debugger steps). Fills only in `ACCENT_LIGHT`, so that the icon works on light and dark backgrounds.
-- States: confirm in `OK`, cancel and error in `ERR`, warning in `WARN` on `WARN_FILL`. Symbols on colored discs (exclamation mark, check mark) in `PAPER`.
+- States: confirm in `OK`, cancel and error in `ERR`, warning in `WARN` on `WARN_FILL` with its mark in `WARN_MARK`. Symbols on colored discs (exclamation mark, check mark) in `PAPER`.
 
 ### Colors and widths
 
 All colors and widths the set shares are constants in `icons.tsx`; an icon uses no others. The coordinates in the bodies are the drawing itself and are not named.
 
+| Constant | Light | Dark | Meaning |
+|---|---|---|---|
+| `A` | `#0b74dc` | `#4ea1ff` | accent (`--accent`): what the command creates or changes |
+| `INK` | `#2a3442` | `#dbe2ec` | outlines of volumes and planes, points |
+| `GREY_LIGHT`, `GREY_MID`, `GREY_DARK` | `#f2f4f7`, `#c8cfd9`, `#9ca7b6` | `#8b97a8`, `#647082`, `#465061` | top, left, right face of existing geometry |
+| `ACCENT_LIGHT`, `ACCENT_MID`, `ACCENT_DARK` | `#c2ddfa`, `#69a9ee`, `#2b7fd4` | `#7fb8f5`, `#3f82cc`, `#265a96` | the same faces in shades of the accent; `ACCENT_LIGHT` also for light fills |
+| `GHOST_LIGHT`, `GHOST_MID`, `GHOST_LINE` | `#bfeee9`, `#7ddbd2`, `#06756b` | `#2f827a`, `#1f5f59`, `#55d6ca` | faces and dashed outline of a ghost |
+| `REFERENCE` | `#7f8a99` | `#929eae` | reference geometry in sketch icons |
+| `GUIDE` | `#97a1ae` | `#7a8696` | guide lines |
+| `PAPER` | `#ffffff` | `#1d232c` | rim of points, symbols on colored discs: the ground of the panels |
+| `OK`, `ERR`, `WARN` | `#2da44e`, `#d1242f`, `#b58100` | `#3fb950`, `#ff6b6b`, `#d9a520` | states (`--ok`, `--err`, `--warn`) |
+| `WARN_FILL`, `WARN_MARK` | `#f5c542`, `#2a3442` | the same | the triangle of a warning and its mark |
+| `HIGHLIGHT` | `#ffffff` | the same | the reflection on a glossy face |
+
+The colors that differ are variables of the stylesheet (`--icon-…`), and the constants name them.
+
 | Constant | Value | Meaning |
 |---|---|---|
-| `A` | `var(--accent)` | accent from the theme: what the command creates or changes |
-| `INK` | `#2a3442` | outlines of volumes and planes, points |
-| `GREY_LIGHT`, `GREY_MID`, `GREY_DARK` | `#f2f4f7`, `#c8cfd9`, `#9ca7b6` | top, left, right face of existing geometry |
-| `ACCENT_LIGHT`, `ACCENT_MID`, `ACCENT_DARK` | `#c2ddfa`, `#69a9ee`, `#2b7fd4` | the same faces in shades of the accent; `ACCENT_LIGHT` also for light fills |
-| `REFERENCE` | `#7f8a99` | reference geometry in sketch icons |
-| `GUIDE` | `#97a1ae` | guide lines |
-| `PAPER` | `#ffffff` | rim of points, symbols on colored discs |
-| `OK`, `ERR`, `WARN`, `WARN_FILL` | `#2da44e`, `#d1242f`, `#b58100`, `#f5c542` | states |
 | `LINE_WIDTH` | 1.6 | lines in `currentColor` |
 | `OUTLINE` | 1.1 | outlines of volumes and planes: thinner than lines, so that small faces keep their color |
 | `ACTION` | 1.9 | what a sketch command creates |
@@ -125,7 +133,7 @@ The drawing, including its strokes, stays within the range of about 1.5 to 22.5 
 2. **Draw:** a base body or base figure plus a hint at the operation, no decoration, no text, no gradients or shadows. Volumes are computed with the projection above, not by eye. The coordinates are computed with a throwaway script (e.g. Python or TypeScript) that knows the projection, arcs as Béziers and cuboids with their three faces; the result is SVG markup with at most two decimal places.
 3. **Order in the markup:** first the faces from back to front, then the outlines. A face without an outline gets `stroke="none"`, otherwise it inherits the line of the component. Every path begins with `M`; without the move the browser draws nothing of it.
 4. **Insert:** as an entry in `BODIES`, colors and widths via the constants (`${INK}`, `${OUTLINE}` …), lines at most 120 characters (long bodies as template strings joined with `+`, split at elements or commands of the path).
-5. **Look:** every new or changed icon at 16, 26, 48 and 96 px on the panel, at 19 px on the dark title bar and disabled (opacity 0.35), ideally next to the neighbors of its family on a contact sheet (an HTML page with the icons that Playwright captures as a PNG). At 16 px the operation must still be recognizable. Checked are perspective and shading, occlusion, transitions of arrowheads, too fine details and the size compared to the neighbors.
+5. **Look:** every new or changed icon at 16, 26, 48 and 96 px on the panel in both themes, at 19 px on the dark title bar and disabled (opacity 0.35), ideally next to the neighbors of its family on a contact sheet (an HTML page with the icons that Playwright captures as a PNG). At 16 px the operation must still be recognizable. Checked are perspective and shading, occlusion, transitions of arrowheads, too fine details and the size compared to the neighbors.
 6. **Check:** `npm run check`. `icons.test.tsx` ensures that every icon is valid SVG, every path begins with a move and no color or width stays empty.
 7. **Sign-off:** the contact sheet goes to whoever is responsible for the UI; only after their approval does the icon go into the code.
 
@@ -135,6 +143,6 @@ The drawing, including its strokes, stays within the range of about 1.5 to 22.5 
 
 **Own rules, no adopted icons.** Grid, projection, colors, widths and every drawing are our own work here. Foreign icons, screenshots or their coordinates never serve as a template, not even as a hidden reference, so that the set is not subject to a foreign license.
 
-**Fixed colors instead of theme variables for faces and states.** Only the accent (`A`) comes from the theme. The shades of the faces are tuned to the current accent blue; a second theme would need values of its own for them, which would then move into the theme as CSS variables.
+**The colors are variables of the theme, not of an icon.** Each theme has its own shades, tuned to its accent and its ground, and one drawing serves both. In the dark theme the faces keep their order (the top is the lightest), while the ink and the paper change places: the outline is light and the rim of a point dark. An icon that needs a color of its own in one theme gets a constant with a meaning, never a color in its drawing.
 
 **SubD icons.** The 71 icons of the SubD mode (`subd*` in `icons.tsx`) are drawn by the rules above, were checked on a contact sheet at 16, 26, 48 and 96 px and were signed off by the user on 2026-12-08. They share one family: an isometric quad grid in grey for what exists and in the accent for what the command makes. The icon `search` of the search of commands, a control icon, was signed off by the user on 2026-12-08 as well.

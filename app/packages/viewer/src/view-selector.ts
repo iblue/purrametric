@@ -27,14 +27,13 @@ import { add, addScaled, cross, dot, length, normalize, scale, sub, ZERO } from 
 import {
   cssColor,
   SELECTOR_APART_OPACITY,
-  SELECTOR_COLOR,
   SELECTOR_HOVER_COLOR,
   SELECTOR_HOVER_OPACITY,
   SELECTOR_HOVER_WIDTH,
   SELECTOR_OPACITY,
-  SELECTOR_OUTLINE_COLOR,
   SELECTOR_OUTLINE_OPACITY,
   SELECTOR_OUTLINE_WIDTH,
+  type ViewColors,
 } from './render/palette';
 
 /**
@@ -363,8 +362,9 @@ function trace(context: SelectorContext, outline: readonly ScreenPoint[]): void 
 }
 
 /**
- * Draws the faces of the selector as panes of glass with dark borders, in the order given: those on the cube faint, so
- * that the model shows through its front and its back, the sides apart from it darker, as they lie on the background.
+ * Draws the faces of the selector as panes of glass with borders in the colours of the theme, `colors`, in the order
+ * given: those on the cube faint, so that the model shows through its front and its back, the sides apart from it
+ * stronger, as they lie on the background.
  * The face of `highlighted` is drawn last, in the colour of the hover, so that no other border crosses its own.
  *
  * # Preconditions
@@ -377,17 +377,18 @@ export function paintViewSelector(
   context: SelectorContext,
   faces: readonly SelectorFace[],
   highlighted: StandardView | null,
+  colors: Pick<ViewColors, 'selector' | 'selectorOutline'>,
 ): void {
   context.save();
   context.lineJoin = 'round';
   context.lineWidth = SELECTOR_OUTLINE_WIDTH;
-  context.strokeStyle = cssColor(SELECTOR_OUTLINE_COLOR, SELECTOR_OUTLINE_OPACITY);
+  context.strokeStyle = cssColor(colors.selectorOutline, SELECTOR_OUTLINE_OPACITY);
   for (const face of faces) {
     if (face.view === highlighted) {
       continue;
     }
     trace(context, face.outline);
-    context.fillStyle = cssColor(SELECTOR_COLOR, face.place === 'apart' ? SELECTOR_APART_OPACITY : SELECTOR_OPACITY);
+    context.fillStyle = cssColor(colors.selector, face.place === 'apart' ? SELECTOR_APART_OPACITY : SELECTOR_OPACITY);
     context.fill();
     context.stroke();
   }

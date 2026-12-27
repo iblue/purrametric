@@ -80,15 +80,16 @@ export function arrowHeadBase(
 
 /**
  * Fills an arrowhead of the shape [`FILLED_ARROW_HEAD`] with its tip at `tip`, pointing in the direction from `from` to
- * `tip`. Nothing if the two points coincide, which gives no direction.
+ * `tip`, and tells whether it did: nothing is drawn if the two points coincide, which gives no direction. The outline of
+ * the head stays the path of the context, for a caller that strokes it too.
  *
  * # Preconditions
  * None.
  */
-export function fillArrowHead(context: PathContext, from: ScreenPoint, tip: ScreenPoint): void {
+export function fillArrowHead(context: PathContext, from: ScreenPoint, tip: ScreenPoint): boolean {
   const base = arrowHeadBase(from, tip, FILLED_ARROW_HEAD);
   if (base === null) {
-    return;
+    return false;
   }
   context.beginPath();
   context.moveTo(tip.x, tip.y);
@@ -96,6 +97,7 @@ export function fillArrowHead(context: PathContext, from: ScreenPoint, tip: Scre
   context.lineTo(base[1].x, base[1].y);
   context.closePath();
   context.fill();
+  return true;
 }
 
 /**

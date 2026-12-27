@@ -4,7 +4,7 @@
 // search. The distance is drawn between the foot points.
 import type { CurveKind, MeasureItemView, MeasurePairView, Revived, SurfaceKind } from '@purrametric/protocol';
 import { type EvaluationQuery, viewObjects } from '@purrametric/store';
-import type { MarkStyle, Viewer } from '@purrametric/viewer/api';
+import type { MarkStyle, Theme, Viewer } from '@purrametric/viewer/api';
 import { useEffect, useMemo } from 'react';
 
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../../context';
@@ -13,23 +13,34 @@ import { displayValue, type ExpressionUnit } from '../../features/expression';
 import { requestErrorMessage } from '../../i18n/errors';
 import { type Locale, type MessageKey, type Translate } from '../../i18n/i18n';
 import { evaluatedView } from '../../evaluate/views';
+import { shownTheme } from '../../theme';
 import { MessageText } from '../MessageText';
 import { EvaluateFrame, SelectHint } from './EvaluateFrame';
 
 /** How many objects are measured: one alone, or two against each other. */
 const MEASURED_OBJECTS = 2;
 
-/** The line between the foot points: dashed, in the colour of measurements, visible through the model faintly. */
-const DISTANCE_STYLE: MarkStyle = { color: [0.1, 0.1, 0.12, 1], width: 1.5, dash: [6, 4], behind: 'faint' };
+/** The line between the foot points: dashed, visible through the model faintly. */
+const DISTANCE_STYLE: Omit<MarkStyle, 'color'> = { width: 1.5, dash: [6, 4], behind: 'faint' };
 
 /** The foot points. */
-const FOOT_STYLE: MarkStyle = { color: [0.1, 0.1, 0.12, 1], width: 7, behind: 'faint' };
+const FOOT_STYLE: Omit<MarkStyle, 'color'> = { width: 7, behind: 'faint' };
 
 /** The font of the label of the distance. */
 const LABEL_FONT = '12px system-ui, sans-serif';
 
-/** The colours of the label: dark text on a light plate, readable over any face. */
-const LABEL_CSS = { text: '#1a1a1f', plate: 'rgb(255 255 255 / 0.85)' } as const;
+/** The colours of a measured distance in a theme: its marks, and its label, a text on a plate that reads over any face. */
+interface MeasureColors {
+  readonly marks: MarkStyle['color'];
+  readonly text: string;
+  readonly plate: string;
+}
+
+/** The colours of a measured distance by theme. */
+const MEASURE_COLORS: Readonly<Record<Theme, MeasureColors>> = {
+  light: { marks: [0.1, 0.1, 0.12, 1], text: '#1a1a1f', plate: 'rgb(255 255 255 / 0.85)' },
+  dark: { marks: [0.9, 0.92, 0.95, 1], text: '#e6ebf2', plate: 'rgb(30 36 45 / 0.85)' },
+};
 
 /** The padding of the label's plate around its text, in CSS pixels. */
 const LABEL_PADDING_PX = 3;
@@ -166,15 +177,17 @@ function pairRows(pair: Revived<MeasurePairView>, locale: Locale, t: Translate):
 function useDistanceDisplay(viewer: Viewer | null, pair: Revived<MeasurePairView> | null): void {
   const t = useTranslate();
   const locale = useUi((state) => state.locale);
+  const theme = useUi(shownTheme);
   useEffect(() => {
     if (viewer === null || pair === null || pair.distance <= 0) {
       return;
     }
+    const colors = MEASURE_COLORS[theme];
     viewer.setAnalysisMarks({
-      lines: [{ points: [pair.from, pair.to], style: DISTANCE_STYLE }],
+      lines: [{ points: [pair.from, pair.to], style: { ...DISTANCE_STYLE, color: colors.marks } }],
       points: [
-        { point: pair.from, style: FOOT_STYLE },
-        { point: pair.to, style: FOOT_STYLE },
+        { point: pair.from, style: { ...FOOT_STYLE, color: colors.marks } },
+        { point: pair.to, style: { ...FOOT_STYLE, color: colors.marks } },
       ],
     });
     const text = formatter(locale, t).number(pair.distance, 'length');
@@ -190,9 +203,9 @@ function useDistanceDisplay(viewer: Viewer | null, pair: Revived<MeasurePairView
       }
       context.font = LABEL_FONT;
       const width = context.measureText(text).width + 2 * LABEL_PADDING_PX;
-      context.fillStyle = LABEL_CSS.plate;
+      context.fillStyle = colors.plate;
       context.fillRect(middle.x - width / 2, middle.y - LABEL_HEIGHT_PX / 2, width, LABEL_HEIGHT_PX);
-      context.fillStyle = LABEL_CSS.text;
+      context.fillStyle = colors.text;
       context.textAlign = 'center';
       context.textBaseline = 'middle';
       context.fillText(text, middle.x, middle.y);
@@ -201,7 +214,7 @@ function useDistanceDisplay(viewer: Viewer | null, pair: Revived<MeasurePairView
       removeLabel();
       viewer.setAnalysisMarks(null);
     };
-  }, [viewer, pair, locale, t]);
+  }, [viewer, pair, locale, theme, t]);
 }
 
 /** A table of rows under a caption. */

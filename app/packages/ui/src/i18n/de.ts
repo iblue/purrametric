@@ -8,6 +8,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'title.language': 'Sprache',
   'language.de': 'Deutsch',
   'language.en': 'English',
+  'title.theme': 'Design',
+  'theme.system': 'Systemdesign',
+  'theme.light': 'Helles Design',
+  'theme.dark': 'Dunkles Design',
 
   'common.ok': 'OK',
   'common.cancel': 'Abbrechen',

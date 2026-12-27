@@ -2,7 +2,7 @@
 // of the manipulator at a control point, the plane a knob is dragged in, what a drag makes of the offset, which handle
 // the pointer takes, and what is drawn.
 import type { EditCurveView, Revived } from '@purrametric/protocol';
-import { strainCssColor } from '@purrametric/viewer/api';
+import { type OverlayContext, strainCssColor } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -20,7 +20,7 @@ import {
 } from './control-points';
 import { HANDLE_LENGTH_PX, type Handle, type ManipulatorFrame, type Projection, SQUARE_FROM } from './manipulator';
 import { draggedOffset, knobPlane, type OffsetDrag } from './offset-drag';
-import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR } from './knob';
+import { KNOB_HIT_PX, MARK_HOVER_COLOR, markColor } from './knob';
 import { draggedPage, pointerAt } from './dragged-page.fixture';
 
 type EditCurveSpec = SpecOf<'editCurve'>;
@@ -195,7 +195,13 @@ describe('handleAt', () => {
 function strokes(selected: number | null, hot: number | null = null): readonly string[] {
   const drawn: string[] = [];
   const methods = { strokeStyle: '', stroke: () => drawn.push(methods.strokeStyle) };
-  const overlay = { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL, occluded: () => false };
+  const overlay: OverlayContext = {
+    context: silentContext(methods),
+    project: TOP_VIEW,
+    pixel: PIXEL,
+    occluded: () => false,
+    theme: 'light',
+  };
   paintControlPoints(overlay, FOUND, selected, hot, null, null);
   return drawn;
 }
@@ -205,7 +211,7 @@ function knobs(hot: number | null): readonly string[] {
   const filled: string[] = [];
   const methods = { fillStyle: '', fill: () => filled.push(methods.fillStyle) };
   paintControlPoints(
-    { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL, occluded: () => false },
+    { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL, occluded: () => false, theme: 'light' },
     FOUND,
     null,
     hot,
@@ -229,8 +235,8 @@ describe('paintControlPoints', () => {
   });
 
   it('fills the knob of the hovered control point in the colour of the hover, the others in that of the marks', () => {
-    expect(knobs(null)).toEqual([MARK_COLOR, MARK_COLOR, MARK_COLOR]);
-    expect(knobs(1)).toEqual([MARK_COLOR, MARK_HOVER_COLOR, MARK_COLOR]);
+    expect(knobs(null)).toEqual([markColor('light'), markColor('light'), markColor('light')]);
+    expect(knobs(1)).toEqual([markColor('light'), MARK_HOVER_COLOR, markColor('light')]);
   });
 });
 

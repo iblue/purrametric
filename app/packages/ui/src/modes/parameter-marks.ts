@@ -24,7 +24,7 @@ import { snapped, stepped, WheelSteps } from '../features/stepping';
 import { type Locale, translate } from '../i18n/i18n';
 import { PRIMARY_BUTTON } from './controller';
 import type { HandlesController, HandlesDependencies } from './handles';
-import { KNOB_HIT_PX, KNOB_RADIUS_PX, MARK_COLOR, MARK_HOVER_COLOR, MARK_LINE_WIDTH, paintKnob } from './knob';
+import { KNOB_HIT_PX, KNOB_RADIUS_PX, MARK_HOVER_COLOR, MARK_LINE_WIDTH, markColor, paintKnob } from './knob';
 import { DIMENSION_BOX_HEIGHT, paintValueLabel, valueLabelWidth } from './sketch/dimension-painter';
 import { sampleArc } from './sketch/planar';
 
@@ -262,11 +262,12 @@ function paintDirection(overlay: OverlayContext, frame: Revived<FrameView>): voi
   const mark = directionMark(overlay, frame);
   if (mark === null) return;
   const { context } = overlay;
+  const color = markColor(overlay.theme);
   const { origin } = mark;
   context.save();
   context.lineWidth = MARK_LINE_WIDTH;
-  context.strokeStyle = MARK_COLOR;
-  context.fillStyle = MARK_COLOR;
+  context.strokeStyle = color;
+  context.fillStyle = color;
   if (mark.type === 'arrow') {
     strokeScreenPath(context, [origin, mark.tip]);
     fillArrowHead(context, origin, mark.tip);
@@ -325,7 +326,7 @@ export function paintMark(overlay: OverlayContext, mark: ParameterMark, text: st
   if (knob === null) {
     return;
   }
-  const color = emphasized ? MARK_HOVER_COLOR : MARK_COLOR;
+  const color = emphasized ? MARK_HOVER_COLOR : markColor(overlay.theme);
   context.save();
   context.strokeStyle = color;
   context.fillStyle = color;
@@ -350,7 +351,7 @@ export function paintMark(overlay: OverlayContext, mark: ParameterMark, text: st
   paintKnob(context, knob, color);
   context.restore();
   const label = labelCenter(context, knob, tip, text);
-  paintValueLabel(context, label, { text, color, selected: false, outlined: emphasized });
+  paintValueLabel(overlay, label, { text, color, selected: false, outlined: emphasized });
 }
 
 /**

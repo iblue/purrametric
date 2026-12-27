@@ -19,6 +19,7 @@ import {
   strainCssColor,
   strainPosition,
   strokeScreenPath,
+  type Theme,
   type Vec3,
 } from '@purrametric/viewer/api';
 
@@ -45,7 +46,7 @@ import {
 } from './manipulator';
 import { paintHandles } from './manipulator-paint';
 import { changedComponents, draggedOffset, knobPlane, type OffsetDrag, shifting } from './offset-drag';
-import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR, MARK_LINE_WIDTH, paintKnob } from './knob';
+import { KNOB_HIT_PX, MARK_HOVER_COLOR, MARK_LINE_WIDTH, markColor, paintKnob } from './knob';
 import { DASH, SKETCH_COLORS } from './sketch/painter';
 
 type EditCurveSpec = SpecOf<'editCurve'>;
@@ -53,8 +54,10 @@ type EditCurveSpec = SpecOf<'editCurve'>;
 /** The width of the edited curve tinted by its deviation, in CSS pixels: wider than the curve, which it covers. */
 export const DEVIATION_WIDTH = 3;
 
-/** The colour of the control polygon of the base: that of the Edges of a flat, a quiet grey beside the marks. */
-export const BASE_COLOR = SKETCH_COLORS.flatEdge;
+/** The colour of the control polygon of the base in a theme: that of the Edges of a flat, a quiet grey beside the marks. */
+export function baseColor(theme: Theme): string {
+  return SKETCH_COLORS[theme].flatEdge;
+}
 
 /** The control points of the open page with the parameters they belong to. */
 export interface PageControlPoints {
@@ -193,14 +196,14 @@ export function paintControlPoints(
   hovered: Handle | null,
   dragged: Handle | null,
 ): void {
-  const { context } = overlay;
+  const { context, theme } = overlay;
   const { report } = found;
   const project = (point: Vec3) => overlay.project(point);
   context.save();
   context.lineCap = 'round';
   context.lineJoin = 'round';
   context.lineWidth = MARK_LINE_WIDTH;
-  context.strokeStyle = BASE_COLOR;
+  context.strokeStyle = baseColor(theme);
   context.setLineDash(DASH);
   strokeScreenPath(context, report.base.map(project));
   context.setLineDash([]);
@@ -214,12 +217,12 @@ export function paintControlPoints(
     }
   });
   context.lineWidth = MARK_LINE_WIDTH;
-  context.strokeStyle = MARK_COLOR;
+  context.strokeStyle = markColor(theme);
   strokeScreenPath(context, report.points.map(project));
   report.points.forEach((at, point) => {
     const screen = project(at);
     if (screen !== null) {
-      paintKnob(context, screen, point === hot ? MARK_HOVER_COLOR : MARK_COLOR);
+      paintKnob(context, screen, point === hot ? MARK_HOVER_COLOR : markColor(theme));
     }
   });
   context.restore();

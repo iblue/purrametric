@@ -52,7 +52,7 @@ export function frameAsked(): boolean {
  */
 export function viewerOnFakes(
   options: FakeGlOptions = ALL_DONE,
-  settings: ViewerSettings = { motion: 'full', rendering: 'full' },
+  settings: ViewerSettings = { motion: 'full', rendering: 'full', theme: 'light' },
 ): {
   viewer: Viewer;
   fake: FakeGl;

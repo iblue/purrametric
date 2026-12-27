@@ -1,7 +1,7 @@
 // Files and pages in the desktop app: a file is saved through the system's dialog and a page opens in the system's
 // browser, both by commands of the app's process. Everything else the app's webview does as a browser does: a file is
 // opened through a file input, which the webview shows as the system's dialog to open a file; questions, the
-// clipboard, frames and the motion are the browser's.
+// clipboard, frames, the motion and the theme of the system are the browser's.
 import { browserEnvironment } from './browser-environment';
 import type { UiEnvironment } from './commands/command';
 

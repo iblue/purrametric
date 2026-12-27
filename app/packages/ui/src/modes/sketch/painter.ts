@@ -18,16 +18,17 @@ import type {
 import type { SketchPosition } from '@purrametric/store';
 import {
   emphasisCssColor,
-  ORIGIN_COLOR,
+  originCssColor,
   paintOriginAxes,
-  REGION_FILL_CSS,
+  regionFillCssColor,
   strokeScreenPath,
   vec3,
 } from '@purrametric/viewer/api';
-import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
+import type { OverlayContext, ScreenPoint, Theme } from '@purrametric/viewer/api';
 
-import { MARK_COLOR, MARK_HOVER_COLOR, paintKnob, paintRing } from '../knob';
-import { BADGE_SIZE, constraintSymbol, drawBadge, inferenceSymbol } from './badges';
+import { MARK_HOVER_COLOR, markColor, paintKnob, paintRing } from '../knob';
+import { BADGE_SIZE, type BadgeColors, constraintSymbol, drawBadge, inferenceSymbol } from './badges';
+import { CASING_RIM, paintCasing } from './casing';
 import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
 import { onTurn, turnsShown } from './flat';
 import {
@@ -66,30 +67,68 @@ import { inPlane, type WorkPlane, workPlaneAt } from './space';
 import type { ToolPreview } from './tools';
 import type { Wrapping } from './wrap';
 
-/**
- * Colours of the sketch, as in common sketchers: blue is under-defined, black fully defined, purple taken from the
- * model (it follows the model and is defined by it). There is no colour of conflict: the kernel refuses contradicting
- * constraints, so a sketch never has any. Hover and selection take the colours of emphasis of the 3D view, so that an
- * object shows them alike in the sketch and in the model; so do the regions, which the 3D view draws where the sketch
- * lies on Faces that hide what is behind them.
- */
-export const SKETCH_COLORS = {
-  under: '#1d5fd1',
-  full: '#111418',
-  derived: '#8a3fd1',
-  hover: emphasisCssColor('hover'),
-  selected: emphasisCssColor('selected'),
-  preview: '#1d5fd1',
-  inference: '#e0a100',
-  grid: 'rgba(90, 100, 115, 0.22)',
-  region: REGION_FILL_CSS,
-  label: '#1a1a1a',
-  labelBackground: 'rgba(255, 255, 255, 0.85)',
-  /** The turns of the flat of a Surface Sketch beside the main turn: lighter than the Faces, without shading. */
-  shadow: 'rgba(120, 132, 150, 0.16)',
+/** The colours of the sketch in a theme. */
+export interface SketchColors {
+  /** What is not fully defined yet. */
+  readonly under: string;
+  /** What is fully defined. */
+  readonly full: string;
+  /** What is taken from the model. */
+  readonly derived: string;
+  readonly hover: string;
+  readonly selected: string;
+  readonly preview: string;
+  /** What the pointer snapped to and what that implies. */
+  readonly inference: string;
+  readonly grid: string;
+  readonly region: string;
+  readonly label: string;
+  readonly labelBackground: string;
+  /** The turns of the flat of a Surface Sketch beside the main turn: nearer to the background than the Faces, plain. */
+  readonly shadow: string;
   /** The Edges of the main turn of the flat between its Faces and where it ends, and the cut of turns about a point. */
-  flatEdge: '#5b6573',
-} as const;
+  readonly flatEdge: string;
+}
+
+/**
+ * The colours of the sketch by theme, as in common sketchers: blue is under-defined, black (white on a dark background)
+ * fully defined, purple taken from the model (it follows the model and is defined by it). There is no colour of
+ * conflict: the kernel refuses contradicting constraints, so a sketch never has any. Hover and selection take the
+ * colours of emphasis of the 3D view, so that an object shows them alike in the sketch and in the model; so do the
+ * regions, which the 3D view draws where the sketch lies on Faces that hide what is behind them.
+ */
+export const SKETCH_COLORS: Readonly<Record<Theme, SketchColors>> = {
+  light: {
+    under: '#1d5fd1',
+    full: '#111418',
+    derived: '#8a3fd1',
+    hover: emphasisCssColor('hover'),
+    selected: emphasisCssColor('selected'),
+    preview: '#1d5fd1',
+    inference: '#e0a100',
+    grid: 'rgba(90, 100, 115, 0.22)',
+    region: regionFillCssColor('light'),
+    label: '#1a1a1a',
+    labelBackground: 'rgba(255, 255, 255, 0.85)',
+    shadow: 'rgba(120, 132, 150, 0.16)',
+    flatEdge: '#5b6573',
+  },
+  dark: {
+    under: '#4a93ff',
+    full: '#eef2f7',
+    derived: '#c08bf5',
+    hover: emphasisCssColor('hover'),
+    selected: emphasisCssColor('selected'),
+    preview: '#4a93ff',
+    inference: '#f0b429',
+    grid: 'rgba(160, 175, 195, 0.2)',
+    region: regionFillCssColor('dark'),
+    label: '#e6ebf2',
+    labelBackground: 'rgba(30, 36, 45, 0.85)',
+    shadow: 'rgba(150, 165, 185, 0.16)',
+    flatEdge: '#9aa7b8',
+  },
+};
 
 /** Width of a curve in CSS pixels. */
 export const CURVE_WIDTH = 1.5;
@@ -230,7 +269,9 @@ export interface WrappedPaint {
  * of a curve for its screen points.
  */
 export function paintSketch(overlay: OverlayContext, paint: SketchPaint): ScreenIndex {
-  const { context } = overlay;
+  const { context, theme } = overlay;
+  const colors = SKETCH_COLORS[theme];
+  const dimensionColors = DIMENSION_COLORS[theme];
   const project = (position: SketchPosition) => overlay.project(position, paint.frame);
   // Every turn is drawn alike, so the order of the turns (the main one first) does not show.
   const turns = turnsShown(paint.sketch);
@@ -252,13 +293,13 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       faded(context, paint.shadows, () => {
         for (const turn of turns.filter((other) => other.turn !== 0)) {
           withinClip(context, clipOnScreen(turn, project), () =>
-            fillOutlines(context, laid, (p) => project(onTurn(turn, p))),
+            fillOutlines(context, laid, colors.shadow, (p) => project(onTurn(turn, p))),
           );
         }
       });
-      drawFlatEdges(context, laid, project);
+      drawFlatEdges(context, laid, colors.flatEdge, project);
     }
-    drawCut(context, surface, project);
+    drawCut(context, surface, colors.flatEdge, project);
   }
   if (projection.inPlane) {
     // The regions lie on the Faces, which every turn shows: each turn draws them within its clip, those beside the
@@ -266,7 +307,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     for (const turn of turns) {
       faded(context, turn.turn === 0 ? 1 : paint.shadows, () =>
         withinClip(context, clipOnScreen(turn, project), () =>
-          drawRegions(context, paint.sketch, (position) => project(onTurn(turn, position))),
+          drawRegions(context, paint.sketch, colors.region, (position) => project(onTurn(turn, position))),
         ),
       );
     }
@@ -283,7 +324,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       overlay,
       projection,
       origin,
-      hovered.has(origin) ? SKETCH_COLORS.hover : emphasized ? SKETCH_COLORS.selected : ORIGIN_COLOR,
+      hovered.has(origin) ? colors.hover : emphasized ? colors.selected : originCssColor(theme),
     );
   }
   // What a preview of the kernel adds to the sketch is drawn in the preview's colours and stays out of the index, or
@@ -302,19 +343,32 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   const sketchPoints = paint.sketch.points.filter((point) => point.copy === null);
   const emphasis = (name: NameId) =>
     hovered.has(name) ? 'hover' : paint.selection.has(name) || paint.preview.picked.includes(name) ? 'selected' : null;
-  // Every copy of every curve, all alike, and the points over them.
-  for (const entity of entities) {
-    for (const copy of projection.copies(polylinesOf(entity))) {
+  // Every copy of every curve, all alike, each with how it is drawn.
+  const drawn = entities.map((entity) => {
+    const added = previewed.has(entity.name);
+    const lit = added ? null : emphasis(entity.name);
+    return {
+      entity,
+      copies: projection.copies(polylinesOf(entity)),
+      color: added ? colors.preview : colorOf(entity, lit, lookup, colors),
+      width: lit ? EMPHASIS_WIDTH : CURVE_WIDTH,
+      dashed: added || entity.construction,
+    };
+  });
+  // The casings, over them the curves, and the points over those.
+  for (const { copies, width, dashed } of drawn) {
+    for (const copy of copies) {
+      paintCasing(overlay, width, () =>
+        faded(context, copy.turn === 0 ? 1 : paint.shadows, () =>
+          withinClip(context, copy.clip, () => strokePath(context, copy.screen, dashed)),
+        ),
+      );
+    }
+  }
+  for (const { entity, copies, color, width, dashed } of drawn) {
+    for (const copy of copies) {
       faded(context, copy.turn === 0 ? 1 : paint.shadows, () =>
-        withinClip(context, copy.clip, () => {
-          if (previewed.has(entity.name)) {
-            stroke(context, copy.screen, SKETCH_COLORS.preview, CURVE_WIDTH, true);
-            return;
-          }
-          const lit = emphasis(entity.name);
-          const width = lit ? EMPHASIS_WIDTH : CURVE_WIDTH;
-          stroke(context, copy.screen, colorOf(entity, lit, lookup), width, entity.construction);
-        }),
+        withinClip(context, copy.clip, () => stroke(context, copy.screen, color, width, dashed)),
       );
       if (!previewed.has(entity.name)) {
         curves.push({
@@ -351,10 +405,10 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       faded(context, copy.turn === 0 ? 1 : paint.shadows, () =>
         withinClip(context, copy.clip, () => {
           if (previewed.has(point.name)) {
-            drawPoint(context, at, SKETCH_COLORS.preview);
+            drawPoint(overlay, at, colors.preview);
           } else if (point.name !== origin || copy.turn !== 0) {
             // The origin draws itself as its axes on the main turn.
-            drawPoint(context, at, colorOf(point, emphasis(point.name), lookup));
+            drawPoint(overlay, at, colorOf(point, emphasis(point.name), lookup, colors));
           }
         }),
       );
@@ -364,7 +418,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     }
   }
   if (surface && projection.inPlane) {
-    faded(context, paint.shadows, () => drawTurnLabels(context, surface, paint.labels, project));
+    faded(context, paint.shadows, () => drawTurnLabels(context, surface, paint.labels, colors, project));
   }
   const heldAt = placesHeld(paint.sketch, points, curves);
   // A label is found before a point: on a point it would keep the pointer from taking hold of that.
@@ -374,11 +428,11 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   // What a preview adds shows its dimensions, which say what the numbers of the tool measure, and nothing to click on.
   for (const { constraint, dimension } of paint.sketch.constraints.filter(({ name }) => previewed.has(name))) {
     if (dimension && isDimension(constraint)) {
-      paintDimension(context, projection, overlay.pixel, {
+      paintDimension(overlay, projection, {
         dimension,
         text: paint.labels.dimension(constraint, false),
         label: dimension.label && vec3.add(dimension.anchor, dimension.label),
-        color: DIMENSION_COLORS.preview,
+        color: dimensionColors.preview,
         selected: false,
         outlined: false,
         opposite: constraint.type === 'angle',
@@ -399,11 +453,11 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
         moved?.constraint === constraint.name
           ? moved.label
           : dimension.label && vec3.add(dimension.anchor, dimension.label);
-      const box = paintDimension(context, projection, overlay.pixel, {
+      const box = paintDimension(overlay, projection, {
         dimension,
         text: paint.labels.dimension(constraint.constraint, dimension.expression !== null),
         label,
-        color: lit ? DIMENSION_COLORS.hover : selected ? DIMENSION_COLORS.selected : DIMENSION_COLORS.normal,
+        color: lit ? dimensionColors.hover : selected ? dimensionColors.selected : dimensionColors.normal,
         selected,
         outlined: lit || selected,
         opposite: constraint.constraint.type === 'angle',
@@ -415,10 +469,10 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       continue;
     }
     const ink = hovered.has(constraint.name)
-      ? SKETCH_COLORS.hover
+      ? colors.hover
       : paint.selection.has(constraint.name)
-        ? SKETCH_COLORS.selected
-        : SKETCH_COLORS.label;
+        ? colors.selected
+        : colors.label;
     for (const place of heldAt(constraint.constraint)) {
       const at = { x: place.x + LABEL_OFFSET, y: place.y - LABEL_OFFSET };
       // Labels near one spot (e.g. of several constraints on one entity) line up instead of covering each other, a
@@ -427,39 +481,42 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       if (isDimension(constraint.constraint)) {
         // The kernel measures no dimension of this kind: its value stands once, at the first place.
         const text = paint.labels.dimension(constraint.constraint, false);
-        labels.push({ constraint: constraint.name, box: drawLabel(context, text, at, ink, placed) });
+        labels.push({
+          constraint: constraint.name,
+          box: drawLabel(context, text, at, { ink, paper: colors.labelBackground }, placed),
+        });
         break;
       }
       const symbol = constraintSymbol(constraint.constraint);
       if (symbol !== null) {
         const box = freeBox(at, BADGE_SIZE, BADGE_SIZE, LABEL_GAP, placed);
-        drawBadge(context, symbol, box, { ink, paper: SKETCH_COLORS.labelBackground });
+        drawBadge(context, symbol, box, { ink, paper: colors.labelBackground });
         labels.push({ constraint: constraint.name, box });
       }
     }
   }
-  drawPreview(context, paint.preview, projection);
+  drawPreview(overlay, paint.preview, colors.preview, projection);
   const markers: ScreenMarker[] = [];
   for (const { index, position, skipped, pointed } of paint.markers) {
     const screen = projection.point(position);
     if (screen) {
-      (skipped ? paintRing : paintKnob)(context, screen, pointed ? MARK_HOVER_COLOR : MARK_COLOR);
+      (skipped ? paintRing : paintKnob)(context, screen, pointed ? MARK_HOVER_COLOR : markColor(theme));
       markers.push({ index, screen });
     }
   }
   if (paint.workPlane) {
-    drawWorkPlane(context, paint.workPlane, paint.labels, project, overlay.pixel);
+    drawWorkPlane(overlay, paint.workPlane, paint.labels, project);
   }
   if (paint.snap) {
-    drawSnap(context, paint.snap, projection);
+    drawSnap(overlay, paint.snap, colors, projection);
   }
   const placing = paint.preview.dimension;
   if (placing && isDimension(placing.candidate.constraint)) {
-    paintDimension(context, projection, overlay.pixel, {
+    paintDimension(overlay, projection, {
       dimension: placing.candidate.dimension,
       text: paint.labels.dimension(placing.candidate.constraint, false),
       label: placing.label,
-      color: DIMENSION_COLORS.preview,
+      color: dimensionColors.preview,
       selected: false,
       outlined: true,
       opposite: placing.candidate.constraint.type === 'angle',
@@ -547,23 +604,24 @@ function drawOrigin(overlay: OverlayContext, drawing: SketchDrawing, name: NameI
 }
 
 /**
- * The colour of a point or an entity, lit by hover or selection, in the colour of what is taken from the model, or of
- * how it is defined.
+ * The colour of `colors` for a point or an entity, lit by hover or selection, in the colour of what is taken from the
+ * model, or of how it is defined.
  */
 function colorOf(
   object: Revived<SketchEntityView> | Revived<SketchPointView>,
   lit: 'hover' | 'selected' | null,
   lookup: SketchLookup,
+  colors: SketchColors,
 ): string {
   return lit === 'hover'
-    ? SKETCH_COLORS.hover
+    ? colors.hover
     : lit === 'selected'
-      ? SKETCH_COLORS.selected
+      ? colors.selected
       : object.derivation !== null && isFixed(object.name, lookup)
-        ? SKETCH_COLORS.derived
+        ? colors.derived
         : object.defined
-          ? SKETCH_COLORS.full
-          : SKETCH_COLORS.under;
+          ? colors.full
+          : colors.under;
 }
 
 /** Draws with `draw` at the share `shown` (from 0 to 1) of the opacity it draws with. */
@@ -589,13 +647,17 @@ function withinClip(context: CanvasRenderingContext2D, clip: readonly ScreenPoin
   context.restore();
 }
 
-/** Fills the outlines of the laid Faces, each Face even-odd, its points of the flat placed on the screen by `place`. */
+/**
+ * Fills the outlines of the laid Faces in `color`, each Face even-odd, its points of the flat placed on the screen by
+ * `place`.
+ */
 function fillOutlines(
   context: CanvasRenderingContext2D,
   laid: Revived<LaidFacesView>,
+  color: string,
   place: (p: SketchPosition) => ScreenPoint | null,
 ): void {
-  context.fillStyle = SKETCH_COLORS.shadow;
+  context.fillStyle = color;
   for (const face of laid.faces) {
     context.beginPath();
     for (const chain of face.outline) {
@@ -628,28 +690,32 @@ function flatPolyline(polyline: Float32Array, project: Project): (ScreenPoint | 
   return screen;
 }
 
-/** Draws the Edges of the main turn: those between two of its Faces solid, those where it ends dashed. */
-function drawFlatEdges(context: CanvasRenderingContext2D, laid: Revived<LaidFacesView>, project: Project): void {
+/** Draws the Edges of the main turn in `color`: those between two of its Faces solid, those where it ends dashed. */
+function drawFlatEdges(
+  context: CanvasRenderingContext2D,
+  laid: Revived<LaidFacesView>,
+  color: string,
+  project: Project,
+): void {
   for (const join of laid.joins) {
-    stroke(context, flatPolyline(join, project), SKETCH_COLORS.flatEdge, FLAT_EDGE_WIDTH, false);
+    stroke(context, flatPolyline(join, project), color, FLAT_EDGE_WIDTH, false);
   }
   for (const end of laid.ends) {
-    stroke(context, flatPolyline(end, project), SKETCH_COLORS.flatEdge, FLAT_EDGE_WIDTH, true);
+    stroke(context, flatPolyline(end, project), color, FLAT_EDGE_WIDTH, true);
   }
 }
 
-/** With turns about a point, draws the cut beyond which the flat does not reach, solid. */
-function drawCut(context: CanvasRenderingContext2D, surface: Revived<SurfaceSketchView>, project: Project): void {
+/** With turns about a point, draws the cut beyond which the flat does not reach in `color`, solid. */
+function drawCut(
+  context: CanvasRenderingContext2D,
+  surface: Revived<SurfaceSketchView>,
+  color: string,
+  project: Project,
+): void {
   const { cut } = surface;
   if (cut) {
     const [from, to] = cut;
-    stroke(
-      context,
-      [project([from[0], from[1], 0]), project([to[0], to[1], 0])],
-      SKETCH_COLORS.flatEdge,
-      FLAT_EDGE_WIDTH,
-      false,
-    );
+    stroke(context, [project([from[0], from[1], 0]), project([to[0], to[1], 0])], color, FLAT_EDGE_WIDTH, false);
   }
 }
 
@@ -658,26 +724,32 @@ function drawTurnLabels(
   context: CanvasRenderingContext2D,
   view: Revived<SurfaceSketchView>,
   labels: SketchLabels,
+  colors: SketchColors,
   project: Project,
 ): void {
   for (const turn of view.turns) {
     const at = turn.label && project([turn.label[0], turn.label[1], 0]);
     if (at) {
-      drawLabel(context, labels.turn(turn.turn), at, SKETCH_COLORS.flatEdge, []);
+      drawLabel(context, labels.turn(turn.turn), at, { ink: colors.flatEdge, paper: colors.labelBackground }, []);
     }
   }
 }
 
 /**
- * Fills the regions of a sketch, each as one path of its triangles, their points placed on the screen by `project`; a
- * triangle with a corner off the screen is left out. Filling closes every triangle: closing each explicitly would cost
+ * Fills the regions of a sketch in `color`, each as one path of its triangles, their points placed on the screen by
+ * `project`; a triangle with a corner off the screen is left out. Filling closes every triangle: closing each explicitly would cost
  * the canvas time that grows with the square of the triangles in the path.
  *
  * # Cost
  * O(t) for the t triangles of the regions.
  */
-function drawRegions(context: CanvasRenderingContext2D, sketch: Revived<SketchView>, project: Project): void {
-  context.fillStyle = SKETCH_COLORS.region;
+function drawRegions(
+  context: CanvasRenderingContext2D,
+  sketch: Revived<SketchView>,
+  color: string,
+  project: Project,
+): void {
+  context.fillStyle = color;
   for (const region of sketch.regions) {
     const { positions, triangles } = region;
     context.beginPath();
@@ -705,13 +777,25 @@ function pointBox({ x, y }: ScreenPoint): ScreenBox {
   return { left: x - half, top: y - half, right: x + half, bottom: y + half };
 }
 
-/** Draws a point as a small square. */
-function drawPoint(context: CanvasRenderingContext2D, at: ScreenPoint, color: string): void {
+/** Draws a point as a small square, on its casing. */
+function drawPoint(overlay: OverlayContext, at: ScreenPoint, color: string): void {
+  const { context } = overlay;
   const { left, top } = pointBox(at);
+  paintCasing(overlay, POINT_SIZE, () =>
+    context.fillRect(left - CASING_RIM, top - CASING_RIM, POINT_SIZE + 2 * CASING_RIM, POINT_SIZE + 2 * CASING_RIM),
+  );
   context.fillStyle = color;
   context.fillRect(left, top, POINT_SIZE, POINT_SIZE);
 }
 
+/** Strokes a path on the screen in the colour and the width set on the context. */
+function strokePath(context: CanvasRenderingContext2D, screen: readonly (ScreenPoint | null)[], dashed: boolean): void {
+  context.setLineDash(dashed ? DASH : []);
+  strokeScreenPath(context, screen);
+  context.setLineDash([]);
+}
+
+/** Strokes a path on the screen in a colour and a width, without a casing. */
 function stroke(
   context: CanvasRenderingContext2D,
   screen: readonly (ScreenPoint | null)[],
@@ -721,9 +805,24 @@ function stroke(
 ): void {
   context.strokeStyle = color;
   context.lineWidth = width;
-  context.setLineDash(dashed ? DASH : []);
-  strokeScreenPath(context, screen);
-  context.setLineDash([]);
+  strokePath(context, screen, dashed);
+}
+
+/** Strokes dashed paths on the screen in a colour and a width, on their casings. */
+function strokeDashedOnCasing(
+  overlay: OverlayContext,
+  paths: readonly (readonly (ScreenPoint | null)[])[],
+  color: string,
+  width: number,
+): void {
+  paintCasing(overlay, width, () => {
+    for (const path of paths) {
+      strokePath(overlay.context, path, true);
+    }
+  });
+  for (const path of paths) {
+    stroke(overlay.context, path, color, width, true);
+  }
 }
 
 /** The entries of an index by name, each object as it is drawn on the main turn, or else on the first it is drawn on. */
@@ -792,41 +891,46 @@ function placesHeld(
 }
 
 /**
- * Draws a label centred on a screen point, or moved right beside the placed boxes it would cover (see `freeBox`), and
- * returns its box.
+ * Draws a label in the ink of `colors` on their paper, centred on a screen point, or moved right beside the placed
+ * boxes it would cover (see `freeBox`), and returns its box.
  */
 function drawLabel(
   context: CanvasRenderingContext2D,
   text: string,
   at: ScreenPoint,
-  color: string,
+  colors: BadgeColors,
   placed: readonly ScreenBox[],
 ): ScreenBox {
   context.font = LABEL_FONT;
   const width = context.measureText(text).width + 2 * LABEL_PADDING;
   const box = freeBox(at, width, LABEL_HEIGHT, LABEL_GAP, placed);
-  context.fillStyle = SKETCH_COLORS.labelBackground;
+  context.fillStyle = colors.paper;
   context.fillRect(box.left, box.top, width, LABEL_HEIGHT);
-  context.fillStyle = color;
+  context.fillStyle = colors.ink;
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   context.fillText(text, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
   return box;
 }
 
-function drawPreview(context: CanvasRenderingContext2D, preview: ToolPreview, drawing: SketchDrawing) {
-  for (const segment of preview.segments) {
-    stroke(context, drawing.path(segment), SKETCH_COLORS.preview, CURVE_WIDTH, true);
-  }
+/** Draws the segments, dashed, and the points of the preview of a tool in `color`. */
+function drawPreview(overlay: OverlayContext, preview: ToolPreview, color: string, drawing: SketchDrawing) {
+  strokeDashedOnCasing(
+    overlay,
+    preview.segments.map((segment) => drawing.path(segment)),
+    color,
+    CURVE_WIDTH,
+  );
   for (const at of preview.points
     .map((p) => drawing.point(p))
     .filter((point): point is ScreenPoint => point !== null)) {
-    drawPoint(context, at, SKETCH_COLORS.preview);
+    drawPoint(overlay, at, color);
   }
 }
 
 /** Draws the lines of the grid in a part of the plane, or nothing where there would be too many to tell apart. */
 function drawGrid(overlay: OverlayContext, bounds: PlaneBounds, project: Project): void {
+  const { grid } = SKETCH_COLORS[overlay.theme];
   const step = gridStep(overlay.pixel);
   const xs = gridLines(bounds.minX, bounds.maxX, step);
   const ys = gridLines(bounds.minY, bounds.maxY, step);
@@ -834,22 +938,10 @@ function drawGrid(overlay: OverlayContext, bounds: PlaneBounds, project: Project
     return;
   }
   for (const x of xs) {
-    stroke(
-      overlay.context,
-      [project([x, bounds.minY, 0]), project([x, bounds.maxY, 0])],
-      SKETCH_COLORS.grid,
-      GRID_WIDTH,
-      false,
-    );
+    stroke(overlay.context, [project([x, bounds.minY, 0]), project([x, bounds.maxY, 0])], grid, GRID_WIDTH, false);
   }
   for (const y of ys) {
-    stroke(
-      overlay.context,
-      [project([bounds.minX, y, 0]), project([bounds.maxX, y, 0])],
-      SKETCH_COLORS.grid,
-      GRID_WIDTH,
-      false,
-    );
+    stroke(overlay.context, [project([bounds.minX, y, 0]), project([bounds.maxX, y, 0])], grid, GRID_WIDTH, false);
   }
 }
 
@@ -927,12 +1019,12 @@ function traceSnapMark(context: CanvasRenderingContext2D, target: SnapTarget, { 
 
 /** Draws the work plane at the pointer: a square in it of [`WORK_PLANE_MARK_PX`] on the screen, and its name. */
 function drawWorkPlane(
-  context: CanvasRenderingContext2D,
+  { context, pixel, theme }: OverlayContext,
   { plane, at }: WorkPlaneMark,
   labels: SketchLabels,
   project: Project,
-  pixel: number,
 ): void {
+  const color = SKETCH_COLORS[theme].inference;
   const half = (WORK_PLANE_MARK_PX * pixel) / 2;
   const corners = [
     [-1, -1],
@@ -941,29 +1033,37 @@ function drawWorkPlane(
     [-1, 1],
     [-1, -1],
   ].map(([u = 0, v = 0]) => project(inPlane(workPlaneAt(plane, at), [u * half, v * half])));
-  stroke(context, corners, SKETCH_COLORS.inference, SNAP_MARK_WIDTH, false);
+  stroke(context, corners, color, SNAP_MARK_WIDTH, false);
   const corner = corners[2];
   if (corner) {
     context.font = LABEL_FONT;
-    context.fillStyle = SKETCH_COLORS.inference;
+    context.fillStyle = color;
     context.fillText(labels.workPlane(plane), corner.x + LABEL_GAP, corner.y - LABEL_GAP);
   }
 }
 
 /** Draws what the pointer snapped to: its mark, the dashed guides it lies on, and the badges of what it implies. */
-function drawSnap(context: CanvasRenderingContext2D, snap: Snap, drawing: SketchDrawing): void {
+function drawSnap(overlay: OverlayContext, snap: Snap, colors: SketchColors, drawing: SketchDrawing): void {
+  const { context } = overlay;
   const at = drawing.point(snap.position);
   if (!at) {
     return;
   }
-  for (const from of snap.guideOrigins) {
-    stroke(context, drawing.path([from, snap.position]), SKETCH_COLORS.inference, SNAP_MARK_WIDTH, true);
-  }
-  context.strokeStyle = SKETCH_COLORS.inference;
+  strokeDashedOnCasing(
+    overlay,
+    snap.guideOrigins.map((from) => drawing.path([from, snap.position])),
+    colors.inference,
+    SNAP_MARK_WIDTH,
+  );
+  const mark = () => {
+    context.beginPath();
+    traceSnapMark(context, snap.target, at);
+    context.stroke();
+  };
+  paintCasing(overlay, SNAP_MARK_WIDTH, mark);
+  context.strokeStyle = colors.inference;
   context.lineWidth = SNAP_MARK_WIDTH;
-  context.beginPath();
-  traceSnapMark(context, snap.target, at);
-  context.stroke();
+  mark();
   const symbols = [
     ...(snap.inference ? [inferenceSymbol(snap.inference.kind)] : []),
     ...snap.alignments.map(({ axis }) => inferenceSymbol(axis)),
@@ -974,7 +1074,7 @@ function drawSnap(context: CanvasRenderingContext2D, snap: Snap, drawing: Sketch
   const beside = { x: at.x + LABEL_OFFSET, y: at.y + LABEL_OFFSET };
   for (const symbol of symbols) {
     const box = freeBox(beside, BADGE_SIZE, BADGE_SIZE, LABEL_GAP, placed);
-    drawBadge(context, symbol, box, { ink: SKETCH_COLORS.inference, paper: SKETCH_COLORS.labelBackground });
+    drawBadge(context, symbol, box, { ink: colors.inference, paper: colors.labelBackground });
     placed.push(box);
   }
 }

@@ -103,7 +103,7 @@ describe('AssemblyBuffers', () => {
 describe('a frame with an assembly', () => {
   it('draws the context around the model as a ghost is drawn, and places the draws not instanced at the identity', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl, 'full');
+    const renderer = new Renderer(fake.gl, 'full', 'light');
     expect(fake.calls.filter((call) => call === 'vertexAttrib4f')).toHaveLength(4);
     const scene = new AssemblyScene();
     scene.set({ ...assembly([placement(7, SHIFTED)]), role: 'context' });

@@ -13,7 +13,7 @@ function canvasWithoutContexts(): HTMLCanvasElement {
 describe('availableViewer', () => {
   it('gives no viewer where the browser has no WebGL 2, instead of throwing', () => {
     const canvases = { model: canvasWithoutContexts(), overlay: canvasWithoutContexts() };
-    expect(availableViewer(canvases, { motion: 'full', rendering: 'full' })).toBeNull();
+    expect(availableViewer(canvases, { motion: 'full', rendering: 'full', theme: 'light' })).toBeNull();
   });
 
   it('lets any other error of the viewer through, as a bug', () => {
@@ -21,8 +21,8 @@ describe('availableViewer', () => {
     broken.getContext = () => {
       throw new TypeError('broken canvas');
     };
-    expect(() => availableViewer({ model: broken, overlay: broken }, { motion: 'full', rendering: 'full' })).toThrow(
-      'broken canvas',
-    );
+    expect(() =>
+      availableViewer({ model: broken, overlay: broken }, { motion: 'full', rendering: 'full', theme: 'light' }),
+    ).toThrow('broken canvas');
   });
 });

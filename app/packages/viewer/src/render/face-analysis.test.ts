@@ -199,7 +199,7 @@ describe('the analyses of a renderer', () => {
     let ready = false;
     const fragment = analysisFragment('draft');
     const fake = fakeGl({ parallel: true, complete: (source) => source !== fragment || ready });
-    const renderer = new Renderer(fake.gl, 'full');
+    const renderer = new Renderer(fake.gl, 'full', 'light');
     const frame = { ...cubeFrame(fake.gl), analysis: draft };
     drawFrame(renderer, frame);
     drawFrame(renderer, frame);
@@ -215,7 +215,7 @@ describe('the analyses of a renderer', () => {
 
   it('draws the ghost in the analysis, faint behind the model and opaque before it', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl, 'full');
+    const renderer = new Renderer(fake.gl, 'full', 'light');
     const frame = cubeFrame(fake.gl);
     const ghost = cubeFrame(fake.gl).active?.buffers ?? null;
     const analysed = { ...frame, analysis: draft, ghost };

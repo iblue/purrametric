@@ -19,6 +19,8 @@ const ENVIRONMENT: UiEnvironment = {
   nextFrame: () => () => undefined,
   motion: () => 'full',
   onMotionChange: () => () => undefined,
+  systemTheme: () => 'light',
+  onSystemThemeChange: () => () => undefined,
   onPixelRatioChange: () => () => undefined,
 };
 

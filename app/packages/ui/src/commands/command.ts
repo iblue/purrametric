@@ -10,7 +10,7 @@ import {
   type PartTests,
   type PartTestsState,
 } from '@purrametric/store';
-import type { Motion, Viewer } from '@purrametric/viewer/api';
+import type { Motion, Theme, Viewer } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
 import { type MessageKey, type MessageParams, translate, type Translate } from '../i18n/i18n';
@@ -51,6 +51,13 @@ export interface UiEnvironment {
   motion(): Motion;
   /** Calls `listener` with the motion the user's system asks for whenever it changes, until the returned function is called. */
   onMotionChange(listener: (motion: Motion) => void): () => void;
+  /** The theme the user's system asks for now: `dark` where the user set the system to dark, else `light`. */
+  systemTheme(): Theme;
+  /**
+   * Calls `listener` with the theme the user's system asks for whenever it changes, until the returned function is
+   * called.
+   */
+  onSystemThemeChange(listener: (theme: Theme) => void): () => void;
   /**
    * Calls `listener` whenever the screen shows another number of pixels per pixel of the page, e.g. when the window
    * moves to a screen with another scale or the page is zoomed, until the returned function is called.

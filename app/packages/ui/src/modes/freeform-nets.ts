@@ -33,7 +33,7 @@ import {
   withEntry,
 } from '../features/freeform-feature';
 import { changeDraft } from '../features/pages';
-import { BASE_COLOR } from './control-points';
+import { baseColor } from './control-points';
 import { PRIMARY_BUTTON } from './controller';
 import type { HandlesController, HandlesDependencies } from './handles';
 import {
@@ -48,7 +48,7 @@ import {
 } from './manipulator';
 import { paintHandles } from './manipulator-paint';
 import { changedComponents, draggedOffset, knobPlane, type OffsetDrag, shifting } from './offset-drag';
-import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR, MARK_LINE_WIDTH, paintKnob } from './knob';
+import { KNOB_HIT_PX, MARK_HOVER_COLOR, MARK_LINE_WIDTH, markColor, paintKnob } from './knob';
 
 /** The net of a face as the kernel reports it. */
 export type FaceNet = Revived<FreeformFaceView>;
@@ -248,14 +248,14 @@ export function paintNets(
   hovered: Handle | null,
   dragged: Handle | null,
 ): void {
-  const { context } = overlay;
+  const { context, theme } = overlay;
   const project = (point: Vec3) => overlay.project(point);
   const editable = editableNet(found);
   context.save();
   context.lineCap = 'round';
   context.lineJoin = 'round';
   context.lineWidth = MARK_LINE_WIDTH;
-  context.strokeStyle = MARK_COLOR;
+  context.strokeStyle = markColor(theme);
   for (const net of found.report.faces) {
     for (const line of linesOf(net)) {
       strokeScreenPath(context, line.map(project));
@@ -274,8 +274,8 @@ export function paintNets(
           : mine && picked.includes(node)
             ? PICKED_COLOR
             : net.bound[node] === true
-              ? BASE_COLOR
-              : MARK_COLOR;
+              ? baseColor(theme)
+              : markColor(theme);
       paintKnob(context, screen, color);
     });
   }
