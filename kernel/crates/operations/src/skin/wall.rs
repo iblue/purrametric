@@ -2418,6 +2418,32 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn over_an_edge_without_a_side_the_images_go_on_into_each_other() {
+        // Two walls that turn inwards by 3e-4 at (10, 10). The normals of the two part over the edge between them by
+        // 6e-4 in 2, no more than an edge may be off, and by 1.5e-3 in 5, where the images part and are mitred.
+        let turn = 3e-4;
+        let mut world = World::new();
+        let corners = [
+            (0.0, 0.0),
+            (20.0, 0.0),
+            (20.0, 10.0 + 10.0 * turn),
+            (10.0, 10.0),
+            (0.0, 10.0),
+        ];
+        let body = prism_at(&mut world, 1, &corners, 0.0, 40.0);
+        // `deep` under the edge, by the share `across` of the way from the normals of one wall to those of the other.
+        let at = |deep: f64, across: f64| [10.0 + turn * deep * across, 10.0 - deep, 20.0];
+        let points = [
+            (at(1.5, -2.0), Some(false)),
+            (at(1.5, 0.5), Some(false)),
+            (at(1.5, 3.0), Some(false)),
+            (at(2.5, 0.5), Some(true)),
+        ];
+        assert_holds(&world, body, false, &|_| 2.0, &points);
+        assert_holds(&world, body, false, &|_| 5.0, &[(at(4.0, 0.5), Some(false))]);
+    }
+
+    #[test]
     fn over_a_smooth_edge_an_image_ends_from_the_centre_of_the_round_across_on() {
         let mut world = World::new();
         let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0));

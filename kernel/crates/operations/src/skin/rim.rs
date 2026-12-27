@@ -9,7 +9,8 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Convexity, FacePlace};
 use pm_geometry::{Curve, CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance, larger_exact, smaller_exact,
+    Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, compare_exact, compare_with_tolerance, larger_exact,
+    smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceId, LaneRef, VertexRef};
@@ -98,9 +99,11 @@ impl<'w> Rim<'w> {
     /// Whether `p` lies on the inner side of the plane across the face along the lane; none within [`NEAR`] of it.
     /// Where `p` lies past an end of an edge that bends in the face, the edge run on leaves that plane: between the
     /// plane and twice as far from it as the curvature at the end carries the edge up to there it is not told either.
+    /// Nor is it where `p` lies between the planes across the two faces of an edge that has no side: the faces go on
+    /// into each other there, and `p` lies beside both.
     ///
     /// # Cost
-    /// At an end of an edge that is no line one evaluation of its second derivatives.
+    /// At an end of an edge that is no line one evaluation of its second derivatives; near the plane two normals.
     pub(super) fn is_inside(&self, p: Vec3) -> Option<bool> {
         let off = p - self.at;
         let (out, strays) = (off.dot(self.out), 2.0 * self.strays(off));
@@ -114,10 +117,22 @@ impl<'w> Rim<'w> {
             0.0,
             "two bounds of a zone, in their order; a tie changes nothing",
         );
-        match (is_less(out, least), is_less(most, out)) {
+        let clear_by = |room: f64| match (is_less(out, least - room), is_less(most + room, out)) {
             (Some(true), _) => Some(true),
             (_, Some(true)) => Some(false),
             (_, _) => None,
+        };
+        // Over an edge without a side its faces part by no more than that.
+        clear_by(MAX_LOCAL_TOL).or_else(|| clear_by(self.parts(off)))
+    }
+
+    /// How far the planes across the two faces of the edge part beside the place moved by `off`, where the edge has no
+    /// side; 0 where it has one, or is stored as smooth.
+    fn parts(&self, off: Vec3) -> f64 {
+        if self.is_smooth() {
+            self.lane.edge().opening(self.t).abs() * off.length()
+        } else {
+            0.0
         }
     }
 
