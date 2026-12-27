@@ -120,23 +120,23 @@
     {
       "feature": "Hollow 1",
       "counters": {
-        "Classifications": 1486,
-        "CurveEvaluations": 108150,
-        "FaceIntersections": 8,
+        "Classifications": 1380,
+        "CurveEvaluations": 101380,
+        "FaceIntersections": 6,
         "Fits": 3,
-        "IsolationParts": 1758,
+        "IsolationParts": 1656,
         "LeafCopies": 16,
-        "MarchingSteps": 3523,
+        "MarchingSteps": 3491,
         "MatrixRounds": 6207,
-        "NewtonSolves": 13909,
-        "NewtonSteps": 14451,
-        "NotConverged": 9,
-        "Projections": 2821,
+        "NewtonSolves": 13330,
+        "NewtonSteps": 13296,
+        "NotConverged": 4,
+        "Projections": 2657,
         "QuadratureIntervals": 2229,
-        "RootSteps": 5901,
-        "SubdivisionPairs": 2261,
-        "SurfaceEvaluations": 312197,
-        "SurfaceIntersections": 19
+        "RootSteps": 5872,
+        "SubdivisionPairs": 404,
+        "SurfaceEvaluations": 293878,
+        "SurfaceIntersections": 18
       }
     }
   ]

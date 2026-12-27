@@ -870,7 +870,7 @@ impl NurbsSurface {
     }
 
     /// Keep a verified rectangle of data without recomputing the control
-    /// points. Its open sides are [`DomainLimit::EndOfData`]. Periodic
+    /// points. Its open sides are [`DomainLimit::EndOfData`], a pole aside. Periodic
     /// directions repeat over their full original period.
     ///
     /// # Parameters
@@ -882,9 +882,10 @@ impl NurbsSurface {
     /// still describe the full polynomials for extraction.
     ///
     /// # Preconditions
-    /// The Surface has no poles. The finite rectangle has resolved
-    /// widths, lies within the defined region and spans the original
-    /// knot interval in every periodic direction.
+    /// The finite rectangle has resolved widths, lies within the
+    /// defined region, reaches every pole of the Surface and spans the
+    /// original knot interval in every periodic direction. A side that
+    /// is a pole stays one: the Surface ends there in a point.
     ///
     /// # Cost
     /// Constant time and storage. No knot insertion.
@@ -904,10 +905,6 @@ impl NurbsSurface {
     /// assert_eq!(domain.limit(SurfaceSide::VMax),Some(DomainLimit::EndOfData));
     /// ```
     pub fn limited_to_data(mut self, region: Box2) -> Self {
-        assert!(
-            !self.core.limits.contains(&Some(DomainLimit::Pole)),
-            "data for a regular patch have no collapsed sides"
-        );
         assert!(
             region.is_finite()
                 && !region.is_empty()
@@ -932,7 +929,22 @@ impl NurbsSurface {
                     "data on a periodic Surface must cover the whole period"
                 );
             } else {
-                core.limits[2 * i..2 * i + 2].fill(Some(DomainLimit::EndOfData));
+                for (side, (end, knot)) in [(ends.0, knots.range().0), (ends.1, knots.range().1)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let side = 2 * i + side;
+                    let limit = if self.pole(side) {
+                        assert!(
+                            equal_exact(&end, &knot, "a side that is one point is the end of the knots itself"),
+                            "data of a Surface with a pole reach it"
+                        );
+                        DomainLimit::Pole
+                    } else {
+                        DomainLimit::EndOfData
+                    };
+                    core.limits[side] = Some(limit);
+                }
             }
         }
         self.core = core;

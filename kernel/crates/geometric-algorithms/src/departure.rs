@@ -334,6 +334,69 @@ impl GeometricAlgorithmsSurfaceGraph for SurfaceGraph<'_> {
     }
 }
 
+/// Show that every point of `strip` over `region` lies within the height
+/// `allowed` of the graph, on either side of it.
+///
+/// # Preconditions
+/// `region` lies in the domain of the strip and has a width in both
+/// directions. `allowed` is a positive length.
+///
+/// # Errors
+/// [`UnverifiedClearance`] with the first cell that lies outside, or that
+/// neither the bounds nor a further cut settle within [`FIT_MAX_PATCHES`]
+/// cells.
+///
+/// # Cost
+/// One height enclosure per cell, the higher partials of the strip once per
+/// knot interval across.
+pub(crate) fn within_heights(
+    graph: &SurfaceGraph<'_>,
+    strip: &NurbsSurface,
+    region: Box2,
+    allowed: f64,
+) -> Result<(), UnverifiedClearance> {
+    let mut cells = 0;
+    for (_, lo, hi) in strip.v_knots().intervals() {
+        let Some(span) = Range::new(lo, hi).meet_exact(Range::new(region.min.y, region.max.y)) else {
+            continue;
+        };
+        if equal_exact(
+            &span.lo(),
+            &span.hi(),
+            "a knot at the end of the region bounds no cell in it",
+        ) {
+            continue;
+        }
+        let whole = Box2::new(Vec2::new(region.min.x, span.lo()), Vec2::new(region.max.x, span.hi()));
+        let higher = strip.tight_higher_derivative_bounds(whole).ok_or(UnverifiedClearance {
+            region: whole,
+            bounds: None,
+        })?;
+        let mut pending = vec![whole];
+        while let Some(r) = pending.pop() {
+            cells += 1;
+            let heights = graph.height(strip, r, &higher);
+            let part = UnverifiedClearance {
+                region: r,
+                bounds: heights.map(|h| h.height),
+            };
+            if let Some(h) = heights {
+                if Exit::below(-allowed, h.height.lo()) && Exit::below(h.height.hi(), allowed) {
+                    continue;
+                }
+                if Exit::below(allowed, h.height.lo()) || Exit::below(h.height.hi(), -allowed) {
+                    return Err(part);
+                }
+            }
+            if cells + pending.len() >= FIT_MAX_PATCHES {
+                return Err(part);
+            }
+            pending.extend(halves(strip, r, heights).ok_or(part)?);
+        }
+    }
+    Ok(())
+}
+
 /// Check the same exit conditions with a fixed projection throughout
 /// each retained part of a row. A missing chart leaves that part unresolved.
 /// `limits` are the tolerance of the height and the distance the search limits have to cover.
@@ -487,6 +550,38 @@ mod tests {
     use super::*;
     use pm_geometry::{Frame, KnotVector, Plane, Surface, greville_abscissae};
     use pm_numerics::{FIT_ACCURACY, Vec3};
+
+    /// The strip z = `slope` · y over [0, 1] × [−1, 1].
+    fn tilted(slope: f64) -> NurbsSurface {
+        let u = KnotVector::clamped_uniform(1, 1).unwrap();
+        let v = KnotVector::new(1, vec![-1.0, -1.0, 1.0, 1.0], false).unwrap();
+        let points = [0.0, 1.0]
+            .into_iter()
+            .flat_map(|x| [-1.0, 1.0].map(|y| Vec3::new(x, y, slope * y)))
+            .collect();
+        NurbsSurface::new(u.into(), v.into(), points, vec![]).unwrap()
+    }
+
+    #[test]
+    fn a_strip_lies_within_a_height_on_both_sides_of_a_wall_or_the_cell_beyond_it_is_told() {
+        let wall = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap()));
+        let chart = Box2::new(Vec2::new(-1.0, -2.0), Vec2::new(2.0, 2.0));
+        let graph = SurfaceGraph::new(&wall, chart, Vec3::Z).unwrap();
+        let whole = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(1.0, 1.0));
+        let half = FIT_ACCURACY / 2.0;
+        // In the wall, and up to half the height allowed below it on one side and above it on the other.
+        for slope in [0.0, half, -half] {
+            assert!(within_heights(&graph, &tilted(slope), whole, FIT_ACCURACY).is_ok());
+        }
+        // Up to twice the height: beyond it for |y| > 1/2, so a region up to y = 1/4 still holds.
+        for slope in [2.0 * FIT_ACCURACY, -2.0 * FIT_ACCURACY] {
+            let miss = within_heights(&graph, &tilted(slope), whole, FIT_ACCURACY).unwrap_err();
+            let far = miss.region.min.y.abs().max(miss.region.max.y.abs());
+            assert!(far > 0.5, "{miss:?}");
+            let inner = Box2::new(Vec2::new(0.0, -0.25), Vec2::new(1.0, 0.25));
+            assert!(within_heights(&graph, &tilted(slope), inner, FIT_ACCURACY).is_ok());
+        }
+    }
 
     /// On the outward path from v = 1 to 2 the cubic stays positive,
     /// yet crosses the exit level at 1.25, 1.5 and 1.75. Its spring

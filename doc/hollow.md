@@ -335,8 +335,7 @@ The corners at a Vertex of B can end at points a little apart, although nothing 
 |---|---|---|
 | 1 | the tolerance of the old Vertex | as the Surfaces give them |
 | 2 | the same | where the Curves themselves meet |
-| 3, only where the Faces go all around the Vertex | the Vertex lies where two new Edges cross (below) | |
-| 4, 5 | 0.001 mm | as 1 and 2 |
+| 3, 4 | 0.001 mm | as 1 and 2 |
 | otherwise | the Vertex splits, or the operation fails with `VertexSplits` | |
 
 - Between such Vertices runs the image of the smooth Edge under one of its Faces. Where the Faces open towards the offset, the other Face has to grow by α · d to reach it, as across a crease (`hold_parted_image`).
@@ -344,8 +343,6 @@ The corners at a Vertex of B can end at points a little apart, although nothing 
 - The centre and not one of the points, because from one of the points the others are up to twice as far away. A shared corner whose ends lie 0.00137 mm apart fits in the middle and does not on either end.
 - One Vertex and not two with an Edge between them: such an Edge would be shorter than 0.002 mm, and an Edge has to be ten times as long as the tolerances at it. The next round or offset at one of its ends would make it too short.
 - Points that agree within the linear resolution are the first of them, so that nothing moves where nothing parts.
-
-**The place where two new Edges cross.** Where a round closed in a point, the two Faces beside it are tangent there, and beside the touch their images lie on each other within the tolerances. Every Point in that zone at the distance of the third Face is a Point of all three, so the corners end at Points up to 0.00014 mm apart, although the new Edges meet in one place: the new Edge between the two Faces is one Curve through the zone and crosses the third Face once. Of the corners between two branches the one whose new Edges cross at the largest angle tells that place (`steepest_crossing`); at the corner between the two Faces that touch, the Edges run along each other and tell none. It is the Vertex where every new Edge runs through it.
 
 ## Vertices that split
 

@@ -187,7 +187,7 @@ fn a_flat_net_keeps_all_of_its_area_and_a_cell_the_outline_crosses_is_divided() 
         }
     }
     let poly = Loops2::new(vec![vec![v2(0.1, 0.1), v2(0.9, 0.1), v2(0.9, 0.9), v2(0.1, 0.9)]]);
-    assert!((regular(&grid, &x, &poly) - 1.0).abs() < 1e-9);
+    assert!((regularity(&grid, &x, &poly) - 1.0).abs() < 1e-9);
     assert_eq!(sub_cells(&poly, (0.0, 0.25), (0.0, 0.25)), DOME_SUB);
     assert_eq!(sub_cells(&poly, (0.25, 0.5), (0.25, 0.5)), 1);
 }

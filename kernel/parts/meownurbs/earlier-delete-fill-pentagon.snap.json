@@ -12,12 +12,12 @@
       "edges": 15,
       "vertices": 5,
       "genus": 0,
-      "volume": 52110.82358214625,
-      "area": 13229.46637846592,
+      "volume": 52110.2048855281,
+      "area": 13229.381793312363,
       "centroid": [
-        -0.5883339654553372,
-        5.31288434327552,
-        1.0582850599062144
+        -0.5882094515291796,
+        5.312755777463557,
+        1.0581936957808171
       ],
       "min": [
         -40.43952404882002,
@@ -26,7 +26,7 @@
       ],
       "max": [
         40.43952404882002,
-        21.15779864824354,
+        21.177426949104188,
         40.43952404882002
       ],
       "faceNames": [
@@ -295,13 +295,13 @@
     {
       "feature": "MeowNurbs 4",
       "counters": {
-        "CurveEvaluations": 14292,
+        "CurveEvaluations": 27424,
         "Fits": 6,
-        "MatrixRounds": 390,
-        "NewtonSolves": 1598,
-        "NewtonSteps": 2409,
+        "MatrixRounds": 428,
+        "NewtonSolves": 1622,
+        "NewtonSteps": 2432,
         "Projections": 46,
-        "SurfaceEvaluations": 13847
+        "SurfaceEvaluations": 14273
       }
     },
     {
@@ -309,18 +309,18 @@
       "counters": {
         "CandidatePairs": 90,
         "Classifications": 7,
-        "CurveEvaluations": 2955,
+        "CurveEvaluations": 3089,
         "CurveSurfaceIntersections": 21,
         "FaceIntersections": 11,
-        "IsolationParts": 106,
+        "IsolationParts": 192,
         "LeafCopies": 23,
         "MarchingSteps": 16,
         "NewtonSolves": 36,
         "NewtonSteps": 52,
-        "Projections": 188,
+        "Projections": 189,
         "RootSteps": 249,
         "SubdivisionPairs": 27,
-        "SurfaceEvaluations": 3772,
+        "SurfaceEvaluations": 3837,
         "SurfaceIntersections": 11
       }
     }

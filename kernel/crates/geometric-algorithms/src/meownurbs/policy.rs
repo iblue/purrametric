@@ -181,6 +181,10 @@ pub struct Policy {
     pub relief: f64,
     pub relief_min: [f64; 3],
     pub relief_keep: f64,
+    /// Over a rectangle or a band the reliefs' lengths go with the geometric mean of the piece that gives way and of
+    /// the fill's width across it, at most this many widths: what a corner disturbs fades over the width of the fill
+    /// there, however long it is and wherever a vertex divides its short side.
+    pub relief_widths: f64,
     /// A piece shorter than this share of a span is a sliver (see `solve_meow`).
     pub sliver: f64,
     /// The weight of an order's rows within its relief, against those in full.
@@ -295,6 +299,7 @@ impl Policy {
         relief: 0.3,
         relief_min: [0.108, 0.162, 0.216],
         relief_keep: 1.0 / 3.0,
+        relief_widths: 4.0,
         sliver: 0.25,
         relief_weight: 1e-3,
         joint_merge: 0.25,

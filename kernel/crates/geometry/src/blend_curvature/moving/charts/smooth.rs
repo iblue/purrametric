@@ -400,6 +400,45 @@ impl RowProofs<'_> {
         centres: Option<&crate::Pieces<Vec3>>,
         within: impl Fn(f64) -> bool,
     ) -> Option<CurvatureBounds> {
+        self.motion(shape, &solutions)?
+            .check(patches, solutions, centres, within)
+    }
+
+    /// Whether the sections over the interval of `solutions` can be enclosed at all, whatever the row that is to follow
+    /// them. The enclosure narrows with the interval, down to what rounding leaves of it: where it fails over a short
+    /// one, [`RowProofs::section_error`] gives no bound over any longer interval about it either.
+    ///
+    /// # Parameters
+    /// As for [`RowProofs::section_error`].
+    ///
+    /// # Preconditions
+    /// Those of [`RowProofs::section_error`] on the definition, the solutions and the shape.
+    ///
+    /// # Cost
+    /// That of [`RowProofs::section_error`] without the comparisons on the patches.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{BlendDefinition, SectionSolution};
+    /// # fn resolved(d: &BlendDefinition, at_the_thin_end: [SectionSolution; 3]) -> bool {
+    /// d.row_proofs().encloses(0.5, at_the_thin_end)
+    /// # }
+    /// ```
+    pub fn encloses(&self, shape: f64, solutions: [SectionSolution; 3]) -> bool {
+        self.motion(shape, &solutions)
+            .is_some_and(|motion| motion.encloses(&solutions))
+    }
+
+    /// The moving section over the interval of `solutions`: the charts of both supports about their contacts and the
+    /// guide; none where one of them has no enclosure.
+    ///
+    /// # Preconditions
+    /// Those of [`RowProofs::section_error`] on the definition and the solutions.
+    fn motion(
+        &self,
+        shape: f64,
+        solutions: &[SectionSolution; 3],
+    ) -> Option<Motion<'_, FULL, Pair<Local<'_>>, Guide<'_>>> {
         let definition = self.definition;
         assert!(
             matches!(definition.guide(), crate::BlendGuide::Edge),
@@ -409,12 +448,12 @@ impl RowProofs<'_> {
             let BlendSupport::Surface(surface, side) = definition.support_at(i) else {
                 panic!("the ball has two Surface supports")
             };
-            let positions = solutions.map(|s| s.on_support(i)[0]);
+            let positions = solutions.each_ref().map(|s| s.on_support(i)[0]);
             Local::new(surface, *side, positions)
         };
         let pair = Pair([chart(0)?, chart(1)?]);
         let guide = Guide::new(definition.edge(), Range::new(solutions[0].u, solutions[2].u))?;
-        Motion::new(definition, pair, guide, shape, self.lengths.clone()).check(patches, solutions, centres, within)
+        Some(Motion::new(definition, pair, guide, shape, self.lengths.clone()))
     }
 }
 

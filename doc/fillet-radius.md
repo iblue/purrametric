@@ -115,9 +115,11 @@ The [build of the round](../kernel/crates/geometric-algorithms/src/blend_build/r
 | --- | --- |
 | Place of the ball across the Edge | A cubic over the way, seen from the guide. It continues the place, the motion and the acceleration of the ball at the anchor and ends at the ball over the point where the Faces touch. |
 | Height of the ball | Each Face by itself, which tells it well at any opening: the centre lies at the distance of the radius from it. The ball is the middle between the two centres. |
-| Contact points | A point of each Face in the plane of the section, and there across the Edge where the ball that touches this Face alone touches it. They move together with the cube of the way, so that they meet at the end even if the Faces lack a small angle there. |
+| Contact points | A point of each Face in the plane of the section, and there across the Edge where the ball that touches this Face alone touches it. They move together with the cube of the way, so that they meet at the end even if the Faces lack a small angle there. Where they come to lie the wrong way round, both take the place halfway between them. |
 
 An error of the modelled place slides the ball along two Faces that are almost one. It moves the round off a Face only by that error times the opening, at most 0.003 of it. Where the two centres differ by more than the largest local tolerance, no ball touches both Faces, and the round is refused.
+
+A fill holds the direction of the wall it starts tangent to within the accuracy of a fit. Beside the end it can open to the other side for a short way, for example by 1.1·10⁻⁵ over 0.2 mm, which is 2·10⁻⁶ mm in height. A ball of 1 mm on each Face alone then touches the left one 1.1·10⁻⁵ mm to the right of the right one. The round has no width there: both contact points are one place, which lies on both Faces, and the round opens from where the Faces open to its side. Contact points that lie the wrong way round by more than the largest local tolerance have no such place, and the round is refused.
 
 #### Supports that miss each other at the tangent end
 
