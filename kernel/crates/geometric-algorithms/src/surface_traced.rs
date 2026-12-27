@@ -6486,35 +6486,10 @@ impl<'s> Search<'s> {
         (!self.in_touch_zone(&seed, tangent)).then_some(seed)
     }
 
-    /// True if the point `p` of both surfaces with the tangent `tangent` of their intersection lies in a zone of touch:
-    /// where the band across the branch in which the surfaces lie within the tolerance, tol / sin θ (θ the angle of
-    /// their normals), is wider than the way to where their normals would be parallel, sin θ / c with c = |Q · x| the
-    /// rate at which θ grows along the branch (Q of [`Search::second_order`], x the tangent): sin² θ ≤ tol · c; or
-    /// where that band is wider than half the diagonal of the space of the region, beside a curve along which the
-    /// surfaces touch (there the tangent runs along the curve, where θ does not grow, and c vanishes). There tangent
-    /// and curvature of the intersection are not determined, a seed there belongs to the singular point (or the
-    /// touch); at the distance s₀ of a crossing both sides are equal.
+    /// [`in_touch_zone`] at `p` of the surfaces of the search with its tolerance over the space of its region: a seed
+    /// there belongs to the singular point (or the touch).
     fn in_touch_zone(&self, p: &GuidePoint, tangent: Vec3) -> bool {
-        let Some(([e1, e2], [q11, q12, q22])) = self.second_order(p) else {
-            return true;
-        };
-        let sine = self.sine(p);
-        let (c, s) = (tangent.dot(e1), tangent.dot(e2));
-        let rate = Vec2::new(q11 * c + q12 * s, q12 * c + q22 * s).length();
-        // At the bound of the zone the band and the way to the touch are equal, and a seed there lies alike on both
-        // sides (at the distance s₀ of a crossing): the bound is the decision.
-        compare_exact(
-            sine * sine,
-            self.tol * rate,
-            "the band of a seed against its way to the touch, equal at the bound of the zone: the bound is the \
-             decision",
-        ) != Ordering::Greater
-            || compare_exact(
-                2.0 * self.tol,
-                sine * self.region.space.diagonal(),
-                "the band of a seed against half the space of the region, a bound of the search: the bound is the \
-                 decision",
-            ) != Ordering::Less
+        in_touch_zone([self.a, self.b], p, tangent, self.tol, self.region.space.diagonal())
     }
 
     /// True if a singular point can lie at `p`: the normals of both surfaces are parallel within the angular
@@ -6524,12 +6499,9 @@ impl<'s> Search<'s> {
         self.tangent(p).is_none_or(|tangent| self.in_touch_zone(p, tangent))
     }
 
-    /// sin θ of the normals of both surfaces at `p`: how far they are from touching.
+    /// [`sine`] at `p` of the surfaces of the search.
     fn sine(&self, p: &GuidePoint) -> f64 {
-        self.a
-            .normal(p.uv_a.x, p.uv_a.y)
-            .cross(self.b.normal(p.uv_b.x, p.uv_b.y))
-            .length()
+        sine([self.a, self.b], p)
     }
 
     /// The unit tangent n_a × n_b of the intersection at a point; empty where the normals are parallel within the
@@ -8730,6 +8702,47 @@ fn zones_at_ends(curve: &TracedBranch, zones: [Option<TouchZone>; 2], (t0, t1): 
     let zoned = curve.with_touch_zones(zones);
     [(zones[0], Direction::Behind, t0), (zones[1], Direction::Ahead, t1)]
         .map(|(zone, direction, t)| zone.filter(|_| zoned.in_touch_zone(direction, t)))
+}
+
+/// sin θ of the normals of both surfaces at `p`: how far they are from touching.
+fn sine([a, b]: [&Surface; 2], p: &GuidePoint) -> f64 {
+    a.normal(p.uv_a.x, p.uv_a.y)
+        .cross(b.normal(p.uv_b.x, p.uv_b.y))
+        .length()
+}
+
+/// True if the point `p` of both surfaces with the tangent `tangent` of their intersection lies in a zone of touch at
+/// the tolerance `tol`: where the band across the branch in which the surfaces lie within the tolerance, tol / sin θ (θ
+/// the angle of their normals), is wider than the way to where their normals would be parallel, sin θ / c with c = |Q ·
+/// x| the rate at which θ grows along the branch (Q of [`second_order`], x the tangent): sin² θ ≤ tol · c; or where
+/// that band is wider than half of `extent`, the diagonal of the space in which the surfaces are looked at, beside a
+/// curve along which they touch (there the tangent runs along the curve, where θ does not grow, and c vanishes). There
+/// tangent and curvature of the intersection are not determined: what the surfaces give for them is the error of their
+/// normals and of their second derivatives, on fitted surfaces any direction. At the distance s₀ of a crossing both
+/// sides are equal.
+///
+/// # Cost
+/// The second derivatives and the normals of both surfaces.
+pub(crate) fn in_touch_zone(surfaces: [&Surface; 2], p: &GuidePoint, tangent: Vec3, tol: f64, extent: f64) -> bool {
+    let Some(([e1, e2], [q11, q12, q22])) = second_order(surfaces, p) else {
+        return true;
+    };
+    let sine = sine(surfaces, p);
+    let (c, s) = (tangent.dot(e1), tangent.dot(e2));
+    let rate = Vec2::new(q11 * c + q12 * s, q12 * c + q22 * s).length();
+    // At the bound of the zone the band and the way to the touch are equal, and a point there lies alike on both sides
+    // (at the distance s₀ of a crossing): the bound is the decision.
+    compare_exact(
+        sine * sine,
+        tol * rate,
+        "the band of a point against its way to the touch, equal at the bound of the zone: the bound is the decision",
+    ) != Ordering::Greater
+        || compare_exact(
+            2.0 * tol,
+            sine * extent,
+            "the band of a point against half the space it is looked at in, a bound of the caller: the bound is the \
+             decision",
+        ) != Ordering::Less
 }
 
 /// The second order at `p` in an orthonormal basis (e₁, e₂) of the tangent plane of a: the entries (q₁₁, q₁₂,
