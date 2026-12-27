@@ -1,6 +1,6 @@
 //! Tests of the operation Freeform: the rows of the table of cases of the feature that the operation decides.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, PI};
 use std::sync::Arc;
 
@@ -1249,6 +1249,7 @@ fn a_face_with_an_edge_brought_to_a_target_is_not_cut() {
     let cut = world.clone().freeform(&asked).expect("a net per piece");
     assert_eq!(cut.cuts.len(), 1);
     asked.joints.insert(side, to(target, TargetPart::Whole));
+    let mut unsplit = world.clone();
     let report = world.freeform(&asked).expect("one net");
     assert_eq!((report.cuts.len(), report.faces.len()), (0, 1));
     let brought = report.faces[0].edges.iter().find(|edge| edge.edge == side);
@@ -1259,13 +1260,47 @@ fn a_face_with_an_edge_brought_to_a_target_is_not_cut() {
             && brought.joint.is_some_and(|joint| joint.gap < LINEAR_RESOLUTION),
         "{brought:?}"
     );
-    // Nothing to come off from: the Edges with the jumps go with the net and tell their gap.
-    assert!(report.faces[0].off.is_none());
-    assert!(
-        report.faces[0]
-            .edges
+    // The net is the one the option does not change.
+    asked.split = false;
+    let plain = unsplit.freeform(&asked).expect("one net");
+    assert_eq!(report.faces[0].surface, plain.faces[0].surface);
+}
+
+#[test]
+fn a_face_is_cut_where_only_the_finished_net_of_many_spans_holds_its_sides() {
+    // No count of spans meets the sides by a fit along them, and the net at the nearest count holds them all the same,
+    // measured on the finished Face. The option asks for the pieces then, with far fewer control points.
+    let mut world = World::new();
+    let face = fill_over_lines_and_arcs(&mut world);
+    let edges = world.face(face).lanes().map(|lane| lane.edge().id());
+    let conditions: BTreeMap<EdgeId, Option<Continuity>> = edges.map(|edge| (edge, Some(Continuity::G0))).collect();
+    let [cut, plain] = [true, false].map(|split| {
+        let asked = FreeformSpec {
+            conditions: conditions.clone(),
+            split,
+            ..spec_within(vec![face], [5, 5], 0.01)
+        };
+        world.clone().freeform(&asked).expect("nets that hold the Edges")
+    });
+    assert_eq!((cut.cuts.len(), cut.faces.len()), (1, 2));
+    assert_eq!((plain.cuts.len(), plain.faces.len()), (0, 1));
+    let held = |report: &FreeformReport| {
+        let mut edges = report.faces.iter().flat_map(|face| &face.edges);
+        report.faces.iter().all(|face| face.off.is_none()) && edges.all(|edge| edge.left.is_none())
+    };
+    assert!(held(&cut) && held(&plain));
+    let points = |report: &FreeformReport| {
+        report
+            .faces
             .iter()
-            .any(|edge| edge.left.is_some_and(|gap| gap > MAX_LOCAL_TOL))
+            .map(|face| face.surface.points().len())
+            .sum::<usize>()
+    };
+    assert!(
+        2 * points(&cut) < points(&plain),
+        "{} and {}",
+        points(&cut),
+        points(&plain)
     );
 }
 
