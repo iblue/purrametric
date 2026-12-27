@@ -2524,10 +2524,10 @@ impl<'s> Search<'s> {
     /// steeply enough at it. Where they cross too flatly, each side ends in the point of the turn, where the two are
     /// joined; the width of the touch across the crest is what both sides come together within.
     ///
-    /// Too flatly is a touch: a singular point can lie in the point of the turn ([`Search::may_be_singular`]). Where the
-    /// surfaces cross there more steeply, something else stopped the guide, such as the end of the data of a surface.
-    /// The turn does not explain that end, and it stays where it is: the way from there to the turn is no width of a
-    /// touch, and a branch led over it would leave the surfaces.
+    /// Too flatly is a touch: a singular point can lie in the point of the turn ([`Search::may_be_singular`]). Where
+    /// the surfaces cross there more steeply, something else stopped the guide, such as the end of the data of a
+    /// surface. The turn does not explain that end, and it stays where it is: the way from there to the turn is no
+    /// width of a touch, and a branch led over it would leave the surfaces.
     ///
     /// Which start the branch comes from does not matter. The start beside the crest is the one place of it the crest
     /// knows, and it has none where the branch lies beyond the part the crest explains at the middle of the stretch.
@@ -2535,8 +2535,8 @@ impl<'s> Search<'s> {
     /// nothing but that branch is. An end beyond that part, or beyond the zone along the crest, is none of the turn.
     ///
     /// # Cost
-    /// Per singular end without a zone and turn a place against the crest; for one that lies in the zone an evaluation, a
-    /// projection and the second order of the surfaces in the point of the turn.
+    /// Per singular end without a zone and turn a place against the crest; for one that lies in the zone an evaluation,
+    /// a projection and the second order of the surfaces in the point of the turn.
     fn zones_at_turns(
         &self,
         raw: &Raw,
@@ -10295,8 +10295,8 @@ mod tests {
 
     #[test]
     fn a_guide_stopped_within_the_zone_of_a_turn_in_which_the_surfaces_cross_is_not_led_into_it() {
-        // The cut of the guide that runs round its turn, where the surfaces cross at a sine of 0.007. A guide that stops
-        // beside the turn was stopped by something else, on either side of it.
+        // The cut of the guide that runs round its turn, where the surfaces cross at a sine of 0.007. A guide that
+        // stops beside the turn was stopped by something else, on either side of it.
         const C: f64 = 500.0;
         const GAP: f64 = TOL / 2.0;
         let (rising, round, region) = cut_of_a_cubic_graph(C, GAP, (0.7, 0.08));
