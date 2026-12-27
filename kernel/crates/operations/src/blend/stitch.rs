@@ -414,6 +414,9 @@ pub(super) struct Sewn {
     /// The flat end Faces among them that stand in front of a wall, each with the failure that names it
     /// ([`super::trace::EndFace::refusal`]).
     pub wrong_ends: Vec<(FaceId, BlendError)>,
+    /// The Edge of a band with a row beyond it that lies under one of the new Faces and finds no proof, if there is one
+    /// ([`keep_proven_rows`]).
+    pub unproven: Option<EdgeId>,
     /// Every split of an edge, in the order the splits happened ([`pieces_of`] follows them); an edge none of whose
     /// pieces is left was lost with a strip or in the wedge.
     pub splits: Vec<EdgePieces>,
@@ -1904,11 +1907,57 @@ impl Boundary<'_> {
         let refusal = |&(piece, face): &(usize, FaceId)| Some((face, traced.end_face(piece)?.refusal()?));
         Ok(Sewn {
             wrong_ends: faces.iter().filter_map(refusal).collect(),
+            unproven: keep_proven_rows(world, traced, &faces).err(),
             faces: faces.into_iter().map(|(_, f)| f).collect(),
             splits: split_pieces,
             supports: support_pieces,
         })
     }
+}
+
+/// Gives the new `faces` on a fitted curvature strip the part of it that is proven
+/// ([`GeometricAlgorithmsBlended::proven_over`]). Its rows beyond the Edge owe their proof while the sheet is traced
+/// and sewn ([`pm_geometric_algorithms::RowsBeyond::Owed`]): the sheet reaches far beyond the Edge there, and only now
+/// it is known how little of that its Faces keep. The Faces of one piece keep the same Surface, so that they can merge
+/// later: the rows under all of them, and one width of the strip beyond them where it can be proven, the room in which
+/// whatever meets the Faces lies.
+///
+/// # Parameters
+/// - `faces` are the new Faces with their pieces of the sheet, those of one piece one after the other.
+///
+/// # Errors
+/// The Edge of the first piece with a row under its Faces that finds no proof.
+///
+/// # Cost
+/// The proofs of the rows under the Faces beyond the Edge and of the room, few beside those of the whole strip.
+/// O(Faces) where no band is a curvature strip.
+fn keep_proven_rows(world: &mut World, traced: &Traced, faces: &[(usize, FaceId)]) -> Result<(), EdgeId> {
+    for of_piece in faces.chunk_by(|(a, _), (b, _)| a == b) {
+        let Some(piece) = traced.pieces.get(of_piece[0].0) else {
+            continue;
+        };
+        let Some((definition, _, _)) = piece.blended.curvature() else {
+            continue;
+        };
+        let needed = of_piece
+            .iter()
+            .map(|&(_, face)| {
+                let uv = world.face(face).uv_box();
+                Range::new(uv.min.x, uv.max.x)
+            })
+            .reduce(Range::union)
+            .expect("the Faces of a piece are at least one");
+        let reach = |t: f64| definition.edge().parameter_reach(t, piece.width);
+        let room = Range::new(
+            needed.lo() - reach(definition.t0()),
+            needed.hi() + reach(definition.t1()),
+        );
+        let kept = piece.blended.proven_over(needed, room).map_err(|_| piece.edge)?;
+        for &(_, face) in of_piece {
+            world.face_mut(face).set_surface(kept.surface.clone());
+        }
+    }
+    Ok(())
 }
 
 /// Records on every lane of a blend face along one of its contact curves the side of the blend on which the support of

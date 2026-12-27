@@ -105,7 +105,8 @@ pub use blend_build::{
     BLEND_MARCH_HALVINGS, BallAlong, BlendRidge, ContactContinuation, ContactCrossing, ContactPath, ContactWay,
     CurvatureBounds, ExposedSection, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild,
     GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended, GeometricAlgorithmsCurvatureStrip, OnTheWay, Room,
-    SectionCurve, SectionStep, SectionWalk, SoughtContact, SupportSearch, WalkDirection, WalkEnd, run_out_opening,
+    RowsBeyond, SectionCurve, SectionStep, SectionWalk, SoughtContact, SupportSearch, WalkDirection, WalkEnd,
+    run_out_opening,
 };
 pub use chain_offset::{ChainOffsetError, Join, MovedFrom, MovedPiece};
 pub use check::{GeometricAlgorithmsSurfaceCurve, UnverifiedClearance};

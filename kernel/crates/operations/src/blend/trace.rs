@@ -72,7 +72,8 @@ use pm_face_algorithms::{Containment, Convexity, Crossing, LaneSpan, Transition,
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BLEND_MARCH_HALVINGS, BallAlong, BlendRidge, BranchEnds, Contact, CurveOverlap, CurvePoint, Hints,
-    IntersectionBranch, IntersectionError, PreparedCurve, Room, SearchRegion, SupportSearch, SurfaceIntersection,
+    IntersectionBranch, IntersectionError, PreparedCurve, Room, RowsBeyond, SearchRegion, SupportSearch,
+    SurfaceIntersection,
 };
 use pm_geometry::{
     BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Carrier,
@@ -778,20 +779,37 @@ pub(super) fn contact_points_at(
 /// A map entry per edge asked for, and what its continuation traces.
 pub(super) struct Continuations {
     of_edge: KeyedCache<EdgeId, Option<Arc<dyn Continuation>>>,
+    rows_beyond: RowsBeyond,
     met_opposite_round: AtomicBool,
     kept_beyond: AtomicBool,
     rolled_beyond: AtomicBool,
 }
 
 impl Continuations {
-    /// None asked for yet, no older round met and no edge of a support the ball never stood on kept.
+    /// None asked for yet, no older round met and no edge of a support the ball never stood on kept. The rows of the
+    /// bands beyond their Edges owe their proof ([`RowsBeyond::Owed`]).
     pub(super) fn new() -> Continuations {
         Continuations {
             of_edge: KeyedCache::new(),
+            rows_beyond: RowsBeyond::Owed,
             met_opposite_round: AtomicBool::new(false),
             kept_beyond: AtomicBool::new(false),
             rolled_beyond: AtomicBool::new(false),
         }
+    }
+
+    /// The same with the bands resting on `rows_beyond` beyond their Edges.
+    pub(super) fn with_rows_beyond(self, rows_beyond: RowsBeyond) -> Continuations {
+        Continuations { rows_beyond, ..self }
+    }
+
+    /// `blended` over the window from `w0` to `w1` ([`GeometricAlgorithmsBlended::extended`]), its rows beyond the Edge
+    /// resting on what this pass asks of them.
+    ///
+    /// # Cost
+    /// That of the extension.
+    fn extended(&self, blended: &Blended, (w0, w1): (f64, f64)) -> Blended {
+        blended.extended(w0, w1, self.rows_beyond)
     }
 
     /// Whether the trace sent a ball along the edge of a support it never stood on, where the table of overflows keeps
@@ -3771,10 +3789,16 @@ impl RolledCorner {
 ///
 /// # Cost
 /// That of extending the band ([`GeometricAlgorithmsBlended::extended`]) where `u` lies beyond the edge.
-fn reaching(world: &World, edge: EdgeId, blended: &Blended, (u, k): (f64, usize)) -> Result<Blended, BlendError> {
+fn reaching(
+    world: &World,
+    edge: EdgeId,
+    blended: &Blended,
+    (u, k): (f64, usize),
+    along: &Continuations,
+) -> Result<Blended, BlendError> {
     let e = world.edge(edge);
     let run = Range::new(e.t0(), e.t1()).union(Range::point(u)).ends();
-    let band = blended.extended(run.0, run.1);
+    let band = along.extended(blended, run);
     match band.ends_within(run)[k] {
         Some((limit, _)) => Err(BlendError::CannotExtend(ExtendTarget::Edge(edge), limit)),
         None => Ok(band),
@@ -3885,7 +3909,7 @@ fn rolling_corner(
             .ball_through(centre, end_of((i, k)))
             .map_err(|_| unsupported())?;
         let e = world.edge(edges[i].1);
-        let band = reaching(world, edges[i].1, blended, (u, k))?;
+        let band = reaching(world, edges[i].1, blended, (u, k), along)?;
         if !station.receives(&band, blend.supports, u, k) {
             return Err(unsupported());
         }
@@ -4343,6 +4367,7 @@ fn standing_corner(
     edges: &[(usize, EdgeId)],
     blends: &[EdgeBlended],
     chain: &Chain,
+    along: &Continuations,
 ) -> Option<(SphereCorner, Vec<f64>)> {
     let radius = chain.constant_section()?.constant_size()?;
     let end_of = |(i, k): (usize, usize)| {
@@ -4408,7 +4433,7 @@ fn standing_corner(
     for &(i, k) in here {
         let blended = &blends[i].blended;
         let u = blended.ball_through(centre, end_of((i, k))).ok()?;
-        let blended = reaching(world, edges[i].1, blended, (u, k)).ok()?;
+        let blended = reaching(world, edges[i].1, blended, (u, k), along).ok()?;
         let (ball, contacts) = blended.ball_and_contacts(u).ok()?;
         if !ball.coincides(centre, LINEAR_RESOLUTION) {
             return None;
@@ -4427,7 +4452,7 @@ fn standing_corner(
     let frame = Frame::new(centre, mean.any_perpendicular(), mean)?;
     let mut rim = Vec::new();
     for (&(i, k), &u) in here.iter().zip(&at) {
-        let blended = reaching(world, edges[i].1, &blends[i].blended, (u, k)).ok()?;
+        let blended = reaching(world, edges[i].1, &blends[i].blended, (u, k), along).ok()?;
         let (v0, v1) = blended.contact_places_at(u);
         rim.extend(part_bounds(v0, v1, CORNER_RIM_PARTS).map(|v| {
             let place = blended.on_surface(u, v);
@@ -5577,7 +5602,12 @@ struct Bands<'a> {
     corners: &'a BTreeMap<(usize, usize), f64>,
     caps: &'a CapEnds,
     tried: &'a EndsTried,
+    along: &'a Continuations,
 }
+
+/// How far the sheet of a band reaches beyond an open end, with the edges that lie almost along the chain there
+/// ([`Bands::reaches`]).
+type OpenEndReach = (SheetReach, Vec<EdgeId>);
 
 impl Bands<'_> {
     /// The width of the widest strip that ends free at the vertex `v`, at least `width`.
@@ -5628,7 +5658,7 @@ impl Bands<'_> {
     ///
     /// # Cost
     /// That of [`cap_reach`] per open end, and O(bands).
-    fn reaches(&self, i: usize) -> Result<[Option<(SheetReach, Vec<EdgeId>)>; 2], BlendError> {
+    fn reaches(&self, i: usize) -> Result<[Option<OpenEndReach>; 2], BlendError> {
         let (_, edge) = self.edges[i];
         let mut reaches = [None, None];
         for (k, beyond) in reaches.iter_mut().enumerate() {
@@ -5808,7 +5838,7 @@ impl Bands<'_> {
             }
         };
         let window = sheet_window(e.curve(), (t0, t1), range, width);
-        let blended = blend.blended.extended(window.0, window.1);
+        let blended = self.along.extended(&blend.blended, window);
         // Where the range of the surface ends before the reach, the sheet reaches as far as it does: whether the
         // contact curves are ended before is decided with the segments, and only then is the end a failure.
         let ends = blended.ends_within(range);
@@ -6031,7 +6061,7 @@ fn trace_guided(
             .iter()
             .map(|&(e, upper)| (index_of[&e], usize::from(upper)))
             .collect();
-        let Some((corner, at)) = standing_corner(world, run, &here, &edges, &blends, chain) else {
+        let Some((corner, at)) = standing_corner(world, run, &here, &edges, &blends, chain, along) else {
             return Err(failure);
         };
         for (&(i, k), &u) in here.iter().zip(&at) {
@@ -6168,6 +6198,7 @@ fn trace_guided(
         corners: &corner_at,
         caps: &cap_ends,
         tried,
+        along,
     };
     let places: Vec<usize> = (0..edges.len()).collect();
     let asked = map_slots_until(Module::Operations, &places, |&i| bands.reaches(i), Result::is_err);
@@ -6216,6 +6247,7 @@ fn trace_guided(
             end: k,
             blend: &blends[i],
             width,
+            along,
         });
         let start = crossing_on_sheets(at, [&traced[i], &traced[j]]).unwrap_or_else(|| {
             let first = larger_exact(
@@ -7627,7 +7659,7 @@ fn walk_beyond(
                     start,
                     along.of(e),
                 )
-                .map(|b| b.extended(from, to)))
+                .map(|b| along.extended(&b, (from, to))))
         };
         let on_edge = compare_parameters(edge_end, at.t) == ahead;
         // Within the parameter resolution of the end of the edge, the end of the piece is that end: never past it.
@@ -8768,7 +8800,7 @@ fn cliff_from_start(
                 return Ok(None);
             };
             let window = sheet_window(e.curve(), piece.edge_range(world), (a, b), piece.width);
-            let blended = blended.extended(window.0, window.1);
+            let blended = along.extended(&blended, window);
             let unreached = short.or_else(|| piece.unreached.clone());
             rolled_part(piece, blended, (a, b), supports, rolls_on)
                 .map(|part| Some(TracedPiece { unreached, ..part }))
@@ -20364,7 +20396,7 @@ mod tests {
         let piece = TracedPiece {
             edge,
             chain: 0,
-            blended: blend.blended.extended(e.t0() - length, e.t1() + length),
+            blended: along.extended(&blend.blended, (e.t0() - length, e.t1() + length)),
             range: (e.t0(), beyond),
             rolls_on: [None; 2],
             passed: [Vec::new(), Vec::new()],

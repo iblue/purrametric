@@ -65,7 +65,7 @@ mod walk;
 pub use blended::GeometricAlgorithmsBlended;
 pub(crate) use blended::blend_opening;
 pub use contact::ContactContinuation;
-pub use curvature::{CurvatureBounds, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild};
+pub use curvature::{CurvatureBounds, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild, RowsBeyond};
 pub use curvature_fit::{GeometricAlgorithmsCurvatureStrip, SupportSearch};
 pub use edge_chord::{ContactCrossing, ContactWay, OnTheWay, SoughtContact};
 pub use opening::ExposedSection;

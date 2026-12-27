@@ -74,6 +74,29 @@ pub struct ContactBounds {
     pub least_curvature: LowerBound,
 }
 
+impl ContactBounds {
+    /// The bounds from enclosures of the normal difference and of the columns of the difference of the forms.
+    fn over(normal: [Range; 3], columns: [[Range; 3]; 3]) -> Self {
+        Self {
+            normal: UpperBound::length_over(normal),
+            curvature: UpperBound::matrix_norm_over(columns),
+            least_normal: LowerBound::length_over(normal),
+            least_curvature: LowerBound::new(largest_exact(
+                columns.map(|column| LowerBound::length_over(column).value()),
+                0.0,
+                "the strongest lower bound on the operator norm, equal bounds are interchangeable",
+            )),
+        }
+    }
+
+    /// The bounds from enclosures of the components of [`Form::difference`].
+    fn of_components(difference: [Range; FORM_COMPONENTS]) -> Self {
+        let normal = [difference[0], difference[1], difference[2]];
+        let columns = std::array::from_fn(|j| std::array::from_fn(|i| difference[3 + 3 * j + i]));
+        Self::over(normal, columns)
+    }
+}
+
 /// Normal and columns of the extended second form. The zeroth entry is
 /// the value, higher entries are rates along the PCurve. Constructed only
 /// where the area of the parameter basis is bounded away from zero.
@@ -281,16 +304,55 @@ impl SurfaceCurve {
                 a.whole.columns[j].minus(b.whole.columns[j]),
             )
         });
+        let bounds = ContactBounds::over(normal, form);
         Some(ContactBounds {
-            normal: UpperBound::length_over(normal).smaller(a.normal_difference(&b, reach)),
-            curvature: UpperBound::matrix_norm_over(form),
-            least_normal: LowerBound::length_over(normal),
-            least_curvature: LowerBound::new(largest_exact(
-                form.map(|column| LowerBound::length_over(column).value()),
-                0.0,
-                "the strongest lower bound on the operator norm, equal bounds are interchangeable",
-            )),
+            normal: bounds.normal.smaller(a.normal_difference(&b, reach)),
+            ..bounds
         })
+    }
+
+    /// The mismatches of [`Self::contact_bounds`] at one parameter, from the derivatives of both Surfaces there, which
+    /// are taken as given. Only the rounding of the formula widens the bounds, so they measure the contact at a
+    /// station; what lies between two stations they do not see.
+    ///
+    /// # Parameters
+    /// - `other` and `side` as for [`Self::contact_bounds`].
+    /// - `t` is the common parameter of the two PCurves.
+    ///
+    /// # Returns
+    /// The bounds at the one place.
+    ///
+    /// # Preconditions
+    /// Both PCurves cover `t` and lie in their Surface domains there, where both Surfaces are C2.
+    ///
+    /// # Errors
+    /// `None` where a parameter basis is singular.
+    ///
+    /// # Cost
+    /// One evaluation of the derivatives through order two on each Surface.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{Frame, Plane, Surface};
+    /// # use pm_numerics::Vec3;
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
+    /// let plane = Surface::Plane(Plane::new(frame));
+    /// # use pm_geometry::{Line2, NormalSide, PCurve, SurfaceCurve};
+    /// # use pm_numerics::Vec2;
+    /// let image = SurfaceCurve::new(plane, PCurve::Line2(Line2::new(Vec2::Y, Vec2::X)));
+    /// let same = image.contact_at(&image, NormalSide::Positive, 0.5).expect("a regular basis");
+    /// assert!(same.normal.value() < 1e-15 && same.curvature.value() < 1e-15);
+    /// ```
+    pub fn contact_at(&self, other: &Self, side: NormalSide, t: f64) -> Option<ContactBounds> {
+        let form = |on: &Self, side| {
+            let at = on.pcurve.eval(t);
+            let derivatives = on.surface.derivatives(at.x, at.y, 2);
+            let partials = [(1, 0), (0, 1), (2, 0), (1, 1), (0, 2)]
+                .map(|(i, j)| Jet3::constant(Range::coordinates_of(derivatives.at(i, j))));
+            Form::<1>::from_partials(partials, side)
+        };
+        let difference = form(self, NormalSide::Positive)?.difference(&form(other, side)?);
+        Some(ContactBounds::of_components(difference.map(|jet| jet.value())))
     }
 
     /// The surface along the curve over `interval` with every derivative order: where the surface is one polynomial
@@ -357,18 +419,7 @@ impl SurfaceCurve {
             .map(|jet| jet.derivative(NODE_ORDERS - 1));
         let enclosed: [Range; FORM_COMPONENTS] =
             std::array::from_fn(|c| QuinticNodes::enclosed(values[c], sixth[c], interval));
-        let normal = [enclosed[0], enclosed[1], enclosed[2]];
-        let columns: [[Range; 3]; 3] = std::array::from_fn(|j| std::array::from_fn(|i| enclosed[3 + 3 * j + i]));
-        Some(ContactBounds {
-            normal: UpperBound::length_over(normal),
-            curvature: UpperBound::matrix_norm_over(columns),
-            least_normal: LowerBound::length_over(normal),
-            least_curvature: LowerBound::new(largest_exact(
-                columns.map(|column| LowerBound::length_over(column).value()),
-                0.0,
-                "the strongest lower bound on the operator norm, equal bounds are interchangeable",
-            )),
-        })
+        Some(ContactBounds::of_components(enclosed))
     }
 
     /// Enclose each partial along the PCurve by the mean value theorem,
@@ -563,6 +614,53 @@ mod tests {
             );
             assert!(m.curvature.value() >= 1.0 && m.curvature.value() < 2.0, "{m:?}");
         }
+    }
+
+    #[test]
+    fn the_contact_at_a_place_lies_within_the_bounds_around_it_and_needs_a_regular_basis() {
+        // The saddle (u, v, uv) along v = 0 beside the plane it touches at the origin: there the normals are the same,
+        // and the second forms differ by the two ones off the diagonal.
+        let rounding = 1e-12;
+        let saddle = along(
+            patch(vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::new(1.0, 1.0, 1.0)]),
+            Vec2::X,
+        );
+        let plane = along(
+            Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"))),
+            Vec2::X,
+        );
+        let touch = saddle.contact_at(&plane, Positive, 0.0).expect("regular");
+        assert!(touch.normal.value() < rounding, "{touch:?}");
+        assert!((touch.curvature.value() - 1.0).abs() < rounding, "{touch:?}");
+        assert!((touch.least_curvature.value() - 1.0).abs() < rounding, "{touch:?}");
+        for t in [0.125, 0.5, 1.0] {
+            let at = saddle.contact_at(&plane, Positive, t).expect("regular");
+            let turned = saddle.surface().normal(t, 0.0).dist(Vec3::Z);
+            assert!((at.normal.value() - turned).abs() < rounding, "{t}: {at:?}");
+            assert!((at.least_normal.value() - turned).abs() < rounding, "{t}: {at:?}");
+            let around = saddle
+                .contact_bounds(&plane, Positive, Range::new(t - 0.125, t))
+                .expect("regular");
+            assert!(at.normal.value() <= around.normal.value() + rounding, "{t}: {around:?}");
+            assert!(
+                around.least_normal.value() <= at.least_normal.value() + rounding,
+                "{t}: {around:?}"
+            );
+            assert!(
+                at.curvature.value() <= around.curvature.value() + rounding,
+                "{t}: {around:?}"
+            );
+        }
+        // From the other side the same plane turns its normal around.
+        let opposite = plane.contact_at(&plane, Negative, 0.5).expect("regular");
+        assert!((opposite.normal.value() - 2.0).abs() < rounding, "{opposite:?}");
+        // A fan whose side u = 0 is one point has no tangent plane there, and one beside it.
+        let fan = along(
+            patch(vec![Vec3::ZERO, Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0)]),
+            Vec2::X,
+        );
+        assert_eq!(fan.contact_at(&plane, Positive, 0.0), None);
+        assert!(fan.contact_at(&plane, Positive, 0.5).is_some());
     }
 
     #[test]

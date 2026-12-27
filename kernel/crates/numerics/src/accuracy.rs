@@ -954,11 +954,52 @@ impl ContactBudget {
     /// assert!(budget.accepts(error, error));
     /// ```
     pub fn accepts(self, normal: UpperBound, curvature: UpperBound) -> bool {
-        let meets = |order, difference: UpperBound| {
-            let (power, factorial) = order_scale(order, self.lever, UpperBound::new(1.0), std::ops::Mul::mul);
-            (difference * power).over(LowerBound::new(factorial)).value() <= self.share
+        self.length_of(1, normal).value() <= self.share
+            && (!self.curvature || self.length_of(2, curvature).value() <= self.share)
+    }
+
+    /// The part of the allowances that the two differences take, the larger of the two parts: 1 where one takes all of
+    /// its own. It ranks differences the budget is far from or near to; whether it accepts them,
+    /// [`Self::accepts`] says.
+    ///
+    /// # Parameters
+    /// As for [`Self::accepts`].
+    ///
+    /// # Returns
+    /// A nonnegative number, infinite for an unbounded difference the budget asks for.
+    ///
+    /// # Preconditions
+    /// Those of [`Self::accepts`]. The tolerance of the budget is positive.
+    ///
+    /// # Cost
+    /// Constant work and storage.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_numerics::{ContactBudget, LINEAR_RESOLUTION, UpperBound};
+    /// # let lengths = [2.0, 5.0].map(UpperBound::new);
+    /// # let budget = ContactBudget::over(lengths, LINEAR_RESOLUTION).expect("two resolved lengths");
+    /// let error = UpperBound::new(budget.position() / 4.0);
+    /// // The 2 mm lever turns a quarter of a share into half of one.
+    /// assert!((budget.part_taken(error, error) - 0.5).abs() < 1e-12);
+    /// assert!((budget.part_taken(error, UpperBound::ZERO) - 0.5).abs() < 1e-12);
+    /// ```
+    pub fn part_taken(self, normal: UpperBound, curvature: UpperBound) -> f64 {
+        assert!(self.share > 0.0, "a budget without an allowance has no parts");
+        let normal = self.length_of(1, normal);
+        let taken = if self.curvature {
+            normal.larger(self.length_of(2, curvature))
+        } else {
+            normal
         };
-        meets(1, normal) && (!self.curvature || meets(2, curvature))
+        taken.value() / self.share
+    }
+
+    /// The length that a difference of the given order, 1 for the normals and 2 for the second forms, makes at the
+    /// lever: its Taylor term, rounded up.
+    fn length_of(self, order: u32, difference: UpperBound) -> UpperBound {
+        let (power, factorial) = order_scale(order, self.lever, UpperBound::new(1.0), std::ops::Mul::mul);
+        (difference * power).over(LowerBound::new(factorial))
     }
 
     /// Whether a mismatch is proved to exceed its allowance at the chosen
@@ -1042,6 +1083,39 @@ mod tests {
         assert!(ContactBudget::over([UpperBound::INFINITY; 2], tol).is_none());
         let exact = ContactBudget::over([length(lever); 2], 0.0).unwrap();
         assert!(exact.accepts(UpperBound::ZERO, UpperBound::ZERO));
+    }
+
+    #[test]
+    fn the_part_a_contact_takes_is_the_larger_one_of_its_two_orders_and_one_where_the_budget_ends() {
+        let length = UpperBound::new;
+        let lever = 4.0;
+        let budget = ContactBudget::over([length(lever); 2], LINEAR_RESOLUTION).unwrap();
+        let share = budget.position();
+        let (normal, curvature) = (share / lever, 2.0 * share / (lever * lever));
+        for (n, c) in [
+            (0.0, 0.0),
+            (0.25, 0.5),
+            (0.5, 0.25),
+            (0.99, 0.0),
+            (0.0, 1.01),
+            (3.0, 0.5),
+        ] {
+            let [normals, forms] = [length(n * normal), length(c * curvature)];
+            let part = budget.part_taken(normals, forms);
+            assert!((part - n.max(c)).abs() < 1e-12, "{n} and {c}: {part}");
+            assert_eq!(part <= 1.0, budget.accepts(normals, forms));
+            // Without the second order the normals alone count, however far the second forms lie apart.
+            let tangent = budget.first_order().part_taken(normals, UpperBound::INFINITY);
+            assert!((tangent - n).abs() < 1e-12, "{n}: {tangent}");
+        }
+        assert_eq!(budget.part_taken(UpperBound::ZERO, UpperBound::INFINITY), f64::INFINITY);
+    }
+
+    #[test]
+    #[should_panic(expected = "a budget without an allowance has no parts")]
+    fn a_budget_without_an_allowance_has_no_parts() {
+        let exact = ContactBudget::over([UpperBound::new(4.0); 2], 0.0).unwrap();
+        exact.part_taken(UpperBound::ZERO, UpperBound::ZERO);
     }
 
     #[test]
