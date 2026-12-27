@@ -6,9 +6,9 @@ use pm_geometry::{
     Circle, Curve, CurveEval, Line, PCurve, PCurveEval, ParameterAxis, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, classify, compare_exact,
-    compare_parameters, crossing_zone, exceeds_local_tolerance, floored_tolerance, larger_exact, larger_tolerance,
-    part_bound, same_parameter,
+    ANGULAR_RESOLUTION, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Minimum, Range, SolveError, Transform, Vec2, Vec3,
+    classify, compare_exact, compare_parameters, crossing_zone, exceeds_local_tolerance, floored_tolerance,
+    larger_exact, larger_tolerance, part_bound, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeRef, FaceId, LaneId, LaneRef, VertexId, VertexRef};
@@ -120,15 +120,18 @@ pub(super) fn image(
 /// The curve in the parameter plane of the offset of `plan` through the feet of the points of `curve` over `range`,
 /// each sought from the place of `near` at the same parameter, which also unrolls a periodic direction as `near` does:
 /// a curve of the face beside the image of the curve. With the largest distance of the curve from it in space, which
-/// holds the distance of the curve from the offset and the error of the fit. The special case of a curve on the
-/// offset is `near` itself, which the caller keeps where it holds the curve within the linear resolution.
-/// On a ring edge (`ring`) it repeats after the range, moving on by as much as `near` does over it.
+/// holds the distance of the curve from the offset and the error of the fit. A point that lies beyond the region of
+/// the plan by no more than the accuracy of a fit ([`FIT_ACCURACY`]) has its place on the rim of the region: the end of
+/// a curve beside the end of a band, where the offset ends and the curve goes on by the rounding of a solve. The bend
+/// of the feet where they come to the rim is then one the fit does not see. The special case of a curve on the offset
+/// is `near` itself, which the caller keeps where it holds the curve within the linear resolution ([`held_on`]). On a
+/// ring edge (`ring`) it repeats after the range, moving on by as much as `near` does over it.
 ///
 /// # Preconditions
 /// On a ring edge `range` is a period of the curve, and `near` repeats after it.
 ///
 /// # Returns
-/// None where a foot is not found within the region of the plan or the fit does not reach its accuracy.
+/// None where a foot is not found, lies farther beyond the region, or the fit does not reach its accuracy.
 ///
 /// # Cost
 /// That of the fit ([`Surface::fit_pcurve`]) with a foot per place, and the measurement of the curve against it.
@@ -144,10 +147,51 @@ pub(super) fn feet_of(
         near.repeat_shift()
             .unwrap_or_else(|| near.eval(range.1) - near.eval(range.0))
     });
-    let exact = |t: f64| surface.foot(curve.eval(t), near.eval(t), plan.region, PROJECTION_TARGET);
+    let exact = |t: f64| {
+        let point = curve.eval(t);
+        let found = surface.foot_within(point, near.eval(t), plan.region, PROJECTION_TARGET)?;
+        let uv = found.point();
+        match found {
+            Minimum::Stationary(_) => Ok(uv),
+            Minimum::OnBounds(_) => {
+                let beyond = (point - surface.eval(uv.x, uv.y)).perpendicular_to(surface.normal(uv.x, uv.y));
+                match classify(beyond.length(), FIT_ACCURACY) {
+                    Comparison::Less | Comparison::Within => Ok(uv),
+                    Comparison::Greater => Err(SolveError::Beyond),
+                }
+            }
+        }
+    };
     let (pcurve, _) = surface.fit_pcurve(vec![range.0, range.1], winding, exact).ok()?;
     let off = curve.deviation_on_surface(surface, &pcurve, range.0, range.1);
     Some((pcurve, off))
+}
+
+/// The curve in the parameter plane of the offset of `plan` that holds `curve`, a curve on that offset within the
+/// tolerances, over `range`, with the largest distance of `curve` from it in space: `beside`, a curve beside it with
+/// its parameter, where that holds it within the linear resolution, the special case, and otherwise the curve of its
+/// feet ([`feet_of`], with `ring` as there).
+///
+/// # Preconditions
+/// Those of [`feet_of`], with `beside` for `near`.
+///
+/// # Returns
+/// None where the feet give no curve.
+///
+/// # Cost
+/// The measurement of the curve against `beside`, and that of [`feet_of`] where it holds it not.
+pub(super) fn held_on(
+    curve: &Curve,
+    range: (f64, f64),
+    ring: bool,
+    plan: &FacePlan,
+    beside: PCurve,
+) -> Option<(PCurve, f64)> {
+    let off = curve.deviation_on_surface(&plan.surface, &beside, range.0, range.1);
+    match classify(off, LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => Some((beside, off)),
+        Comparison::Greater => feet_of(curve, range, ring, plan, &beside),
+    }
 }
 
 /// The longer of two distances, as a lever: how far the image of either face moves a point.
@@ -279,10 +323,8 @@ pub(super) fn edge_plan(
                     let mut pcurve = moved(lane);
                     // A stationary Face keeps its PCurve unless the contact has slid along it.
                     if !there.identity || matches!(kind, EdgeKind::Slide(_)) {
-                        let mut off = curve.deviation_on_surface(&there.surface, &pcurve, range.0, range.1);
-                        if classify(off, LINEAR_RESOLUTION) == Comparison::Greater {
-                            (pcurve, off) = feet_of(&curve, range, edge.is_ring(), there, &pcurve)?;
-                        }
+                        let off;
+                        (pcurve, off) = held_on(&curve, range, edge.is_ring(), there, pcurve)?;
                         deviation = larger_tolerance(deviation, larger_tolerance(off, there.deviation));
                     }
                     on.push((lane.id(), pcurve));
@@ -496,8 +538,8 @@ pub(super) fn edge_plan(
         }
         None => return Err(lost),
     };
-    // A transverse branch can end at an interior crossing of the two offsets. Ask for the
-    // opposite half only if the projection of an expected end stops at that crossing.
+    // A transverse branch can end at an interior crossing of the two offsets. Ask for the opposite half only where an
+    // expected end is missed at that crossing: its projection onto the branch stops there, or it lies in the crossing.
     let unmarked_crossing = |end: usize| {
         let p = &found.points[end];
         p.hint.is_none() && p.kind == PointKind::Junction
@@ -506,34 +548,45 @@ pub(super) fn edge_plan(
         && let BranchEnds::Open(start, stop) = found.branch.ends
         && (unmarked_crossing(start) || unmarked_crossing(stop))
     {
+        // From the crossing at `at` to the place the offsets lie on each other within the tolerance: the plane across
+        // the old end does not tell where they cross there, and the place lies on whichever of the branches it meets.
+        let in_crossing = |place: &Beside, at: Vec3| {
+            let [u, v] = place.uv;
+            let normals = [a.normal(u + a.shift), b.normal(v + b.shift)];
+            normals[0].is_parallel_within(normals[1], place.position.dist(at), tol)
+        };
         let branch = &found.branch;
-        let mut missed = Vec::new();
-        let mut last = None;
-        for place in [0, 1].into_iter().filter_map(at_end).filter(|p| !p.tangent) {
+        let expected = [places, drawn]
+            .into_iter()
+            .flat_map(|known| [0, EDGE_PLACES].map(|k| known.get(k).copied().flatten()))
+            .flatten()
+            .filter(|place| !place.tangent);
+        let mut missed: Vec<(Beside, Vec3)> = Vec::new();
+        for place in expected {
             let (t, off) = branch.curve.project(place.position, branch.t0, branch.t1);
-            let end = if same_parameter(t, branch.t0) {
-                start
-            } else if same_parameter(t, branch.t1) {
-                stop
-            } else {
+            if classify(off, tol + branch.tolerance()) != Comparison::Greater {
                 continue;
-            };
-            let point = &found.points[end];
-            if unmarked_crossing(end) && classify(off, tol + branch.tolerance()) == Comparison::Greater {
-                if last != Some(end) {
-                    through.push(point.position);
-                    last = Some(end);
-                }
-                missed.push(place.position);
+            }
+            let crossing = [(branch.t0, start), (branch.t1, stop)]
+                .into_iter()
+                .find_map(|(at, end)| {
+                    let point = found.points[end].position;
+                    (unmarked_crossing(end) && (same_parameter(t, at) || in_crossing(&place, point))).then_some(point)
+                });
+            missed.extend(crossing.map(|point| (place, point)));
+        }
+        for (_, point) in &missed {
+            if !through.contains(point) {
+                through.push(*point);
             }
         }
         if !missed.is_empty()
             && let Ok(Some(mut longer)) = trace(&through)
         {
             let next = &longer.branch;
-            if missed.iter().all(|&p| {
-                let (_, off) = next.curve.project(p, next.t0, next.t1);
-                classify(off, tol + next.tolerance()) == Comparison::Within
+            if missed.iter().all(|(place, crossing)| {
+                let (_, off) = next.curve.project(place.position, next.t0, next.t1);
+                classify(off, tol + next.tolerance()) == Comparison::Within || in_crossing(place, *crossing)
             }) {
                 longer.at = next.curve.project(from.position, next.t0, next.t1).0;
                 found = longer;
@@ -817,6 +870,83 @@ mod tests {
             "beyond, it lies 1 beside the edge at the far end"
         );
         assert!(exceeds_local_tolerance(tol((t0, far))));
+    }
+
+    /// The top of a block of 20 × 10 × 10 raised by 1, with the region its new edges may use, and a line on it from the
+    /// middle of the region to `beyond` past the end of its first parameter, with its length: in space over [0,
+    /// length], and beside itself by `beside` along the second parameter in the parameter plane.
+    fn line_on_a_raised_top(beyond: f64, beside: f64) -> (FacePlan, (Curve, f64), PCurve) {
+        use crate::skin::image::FaceImage;
+        use crate::skin::moving::Moving;
+        use crate::skin::needed::{Needed, face_plan};
+        use pm_geometry::Line2;
+        let mut world = World::new();
+        let body = crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+        let top = world.face(crate::skin_tests::face_facing(&world, body, Vec3::Z));
+        let moving = Moving::of(top, &FaceImage::offset(1.0));
+        let needed = Needed {
+            room: 1.0,
+            ..Needed::of(&moving)
+        };
+        let plan = face_plan(top.id(), &moving, &needed).expect("a plane has every offset");
+        let from = (plan.region.min + plan.region.max) * 0.5;
+        let to = Vec2::new(plan.region.max.x + beyond, from.y);
+        let [a, b] = [from, to].map(|uv| plan.surface.eval(uv.x, uv.y));
+        let (line, length) = Line::from_to(a, b).expect("two places");
+        let near = Line2::over(from + Vec2::new(0.0, beside), to - from, (0.0, length)).expect("two places");
+        (plan, (Curve::Line(line), length), PCurve::Line2(near))
+    }
+
+    #[test]
+    fn a_curve_that_ends_beyond_the_region_of_a_plan_has_its_foot_there_on_the_rim() {
+        // As the edge beside a band does whose end the offset does not reach by the rounding of a solve.
+        let beyond = 0.5 * FIT_ACCURACY;
+        let (plan, (line, length), near) = line_on_a_raised_top(beyond, 0.0);
+        let (feet, off) = feet_of(&line, (0.0, length), false, &plan, &near).expect("the feet");
+        let past_rim = feet.eval(length).x - plan.region.max.x;
+        assert!(past_rim.abs() < 0.1 * beyond, "on the rim, not {past_rim:e} past it");
+        assert!((off - beyond).abs() < 0.1 * beyond, "{off} against {beyond}");
+        let moved = (feet.eval(0.0) - near.eval(0.0)).length();
+        assert!(moved < 0.1 * beyond, "{moved:e} off its place at the far end");
+        // A curve that runs beyond the region by more than that accuracy leaves the offset there.
+        for (part, holds) in [(0.9, true), (1.1, false)] {
+            let (plan, (line, length), near) = line_on_a_raised_top(part * FIT_ACCURACY, 0.0);
+            let feet = feet_of(&line, (0.0, length), false, &plan, &near);
+            assert_eq!(
+                feet.is_some(),
+                holds,
+                "{part} of the accuracy of a fit beyond the region"
+            );
+        }
+        // A curve that ends on the rim has its feet on itself.
+        let (plan, (line, length), near) = line_on_a_raised_top(0.0, 0.0);
+        let (feet, off) = feet_of(&line, (0.0, length), false, &plan, &near).expect("the feet");
+        assert!(
+            feet.eval(length).coincides(near.eval(length), 1e-9) && off < 1e-9,
+            "{off}"
+        );
+    }
+
+    #[test]
+    fn a_curve_beside_the_edge_is_kept_only_where_it_holds_the_edge_within_the_linear_resolution() {
+        let (_, (_, length), on_it) = line_on_a_raised_top(-1.0, 0.0);
+        let places = [0.0, 0.3, 1.0].map(|part| part * length);
+        let held = |by: f64| {
+            let (plan, (line, _), beside) = line_on_a_raised_top(-1.0, by);
+            held_on(&line, (0.0, length), false, &plan, beside).expect("the feet")
+        };
+        let by = 0.5 * LINEAR_RESOLUTION;
+        let (kept, off) = held(by);
+        for t in places {
+            let itself = on_it.eval(t) + Vec2::new(0.0, by);
+            assert!(kept.eval(t).coincides(itself, 1e-12), "the curve itself at {t}");
+        }
+        assert!((off - by).abs() < 1e-9, "{off}");
+        let (feet, off) = held(0.1);
+        for t in places {
+            assert!(feet.eval(t).coincides(on_it.eval(t), 1e-9), "the foot at {t}");
+        }
+        assert!(off < 1e-9, "{off}");
     }
 
     #[test]

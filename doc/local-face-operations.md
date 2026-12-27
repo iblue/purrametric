@@ -124,6 +124,7 @@ Use this side both to select starting Points for tracing an Edge and to test whe
 | Place on a sharp Edge | Rule for the continuation |
 |---|---|
 | Both original Faces take the same offset and their displacements and normals agree at an end within the Edge tolerance | Pass the displaced endpoint to the intersection as a known touch. Match the normals over the largest displacement along the Edge. Follow the opposite half at the touch. |
+| A corner of a round that vanishes, at which it closes in a point (both sides of the [lens](hollow.md#faces-that-vanish) end there): the Faces across its sides take the same offset, and their displacements and normals agree there within the tolerance of the Vertex | The displaced corner is a known touch, and the new Edge between those Faces starts in it. No point problem finds it: the two Surfaces lie on each other in the plane across either side. |
 | Another place with matching displacement | Use the common Point and compare the normals at linear resolution. A regular interior Point can start a trace. |
 | The displacements disagree | Solve for the intersection in the plane across the transported Edge. |
 
@@ -1145,13 +1146,14 @@ The extra work is one pass over the existing interior samples and a bounded numb
 
 Two offset Surfaces can meet in two Curves that cross between the expected ends of a sharp Edge. Each of the four branches stops at the crossing. The Curve needed for the Edge may continue on the opposite branch.
 
-| Projection of the expected end | Action |
+| Expected end | Action |
 | --- | --- |
 | The branch reaches it within the combined tolerances | Keep the branch. |
-| The nearest Point is a boundary, a known tangency or an interior station | Leave the branch to the ordinary corner and trim checks. |
-| The nearest Point is a previously unmarked junction and the end lies beyond tolerance | Ask the intersection for a continuation through that junction. Use it only if it reaches every missing end within tolerance. |
+| Its nearest Point is a boundary, a known tangency or an interior station, and it does not lie in an unmarked crossing | Leave the branch to the ordinary corner and trim checks. |
+| Its nearest Point is a previously unmarked junction and it lies beyond tolerance | Ask the intersection for a continuation through that junction. Use it only if it reaches every missing end within tolerance. |
+| It lies in a previously unmarked crossing at which the branch stops, beyond tolerance: from the crossing to it the normals of the two Surfaces are parallel within the tolerance | The same. The two Surfaces lie on each other there, so the plane across the old end finds a Point of either branch and cannot tell which. The continuation through the crossing holds such an end as it is. |
 
-The continuation uses the opposite directions of the crossing determined by the two Surfaces. It cannot continue through a fold or a junction with no unique opposite half. The skin still checks the branch against the original interior station and checks the end positions at the Vertices. Only an open branch ending at an unmarked junction needs the additional projections. At most one extra intersection is required per Edge.
+An Edge drawn over a vanished round has the ends of both sides as its expected ends. The continuation uses the opposite directions of the crossing determined by the two Surfaces. It cannot continue through a fold or a junction with no unique opposite half. The skin still checks the branch against the original interior station and checks the end positions at the Vertices. Only an open branch ending at an unmarked junction needs the additional projections. At most one extra intersection is required per Edge.
 
 ## Contracts
 

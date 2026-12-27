@@ -223,6 +223,22 @@ impl Default for OverflowPolicy {
     }
 }
 
+/// How a blend closes at an end of its edge where its two faces become tangent. They do so within a tolerance: they may
+/// lack an angle there that the tolerance of the edge holds, or lie a little beside each other. Tangent faces part so
+/// slowly that either moves the place where the ball leaves its band, and the cross sections beside the end, by far
+/// more than that tolerance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TangentEnds {
+    /// As the faces tell: where a contact curve of the ball meets the edge, as near to its end as the ball between them
+    /// can be told, and every cross section up to there is one between both. Where they do not tell as much, the blend
+    /// has no end there.
+    #[default]
+    Told,
+    /// At the end itself, in a point, as between faces that are tangent there: the cross sections run into it from the
+    /// last place at which the faces tell them.
+    Closed,
+}
+
 /// The call of the blend that built a blend face: which blends were built together, when, and how they were to end
 /// where they meet each other and the edges of their supports. With the cross section and the edge it is what the blend
 /// was asked for, so that blends taken out of a body are built again as they were: the blends of one call together, the
@@ -246,6 +262,8 @@ pub struct BlendCall {
     /// The order of the chains of different convexity: the one in which the call built them in two rounds, as given
     /// where one round built them all.
     pub order: MixedOrder,
+    /// How its blends close where their faces become tangent: the way in which the call built them.
+    pub tangent_ends: TangentEnds,
 }
 
 impl BlendCall {
@@ -256,6 +274,7 @@ impl BlendCall {
         corner: None,
         overflow: OverflowPolicy::BOTH,
         order: MixedOrder::MinorityFirst,
+        tangent_ends: TangentEnds::Told,
     };
 }
 
@@ -284,7 +303,7 @@ impl BlendEdge {
     /// # Examples
     /// ```
     /// use pm_naming::{Name, Token};
-    /// use pm_topology::{BlendCall, BlendEdge, BlendSide, CornerStyle, MixedOrder, OverflowPolicy};
+    /// use pm_topology::{BlendCall, BlendEdge, BlendSide, CornerStyle, MixedOrder, OverflowPolicy, TangentEnds};
     ///
     /// let (top, side) = (Name::numbered(None, Token::Side, 1), Name::numbered(None, Token::Side, 2));
     /// let call = BlendCall {
@@ -292,6 +311,7 @@ impl BlendEdge {
     ///     corner: Some(CornerStyle::Mitre),
     ///     overflow: OverflowPolicy::default(),
     ///     order: MixedOrder::MinorityFirst,
+    ///     tangent_ends: TangentEnds::Told,
     /// };
     /// let edge = BlendEdge::new(top.clone(), side.clone(), call);
     /// assert_eq!((edge.face(BlendSide::Left), edge.face(BlendSide::Right)), (&top, &side));

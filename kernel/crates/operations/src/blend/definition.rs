@@ -27,12 +27,12 @@ use pm_geometry::{
     Surface,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Roots, Vec3,
-    classify, compare_exact, compare_with_tolerance, cos, equal_exact, larger_exact, larger_tolerance, largest_exact,
-    part_bounds, same_parameter, second_order_reach, smaller_exact,
+    ANGULAR_RESOLUTION, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Roots,
+    SolveError, Vec3, classify, compare_exact, compare_with_tolerance, cos, equal_exact, larger_exact,
+    larger_tolerance, largest_exact, part_bounds, same_parameter, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, BodyRef, EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
+use pm_topology::{BodyId, BodyKind, BodyRef, EdgeId, EdgeRef, FaceId, TangentEnds, VertexId, VertexRef, World};
 
 use super::chord::refusal;
 use super::course::{Placed, Run, RunPlace, places_on};
@@ -441,6 +441,24 @@ impl Chosen {
         Ball::of(&self.own, x)
     }
 
+    /// The check of the edge `e` over `range` for its own section and its ball ([`check_for`]).
+    ///
+    /// # Errors
+    /// Those of [`check_for`].
+    ///
+    /// # Cost
+    /// That of [`check_for`].
+    fn checked(
+        &self,
+        world: &World,
+        e: EdgeId,
+        range: (f64, f64),
+        rule: TangentRule<'_>,
+    ) -> Result<Checked, BlendError> {
+        let ball = self.ball(world, e);
+        check_for(&self.own, world, e, range, &ball, self.smallest(), rule)
+    }
+
     /// The size below which the own section fails as too small where it is placed; none before, when the size of no
     /// place is known ([`check`]).
     fn smallest(&self) -> Option<f64> {
@@ -621,38 +639,79 @@ impl Extent {
     }
 }
 
+/// How a blend closes at the ends where its faces become tangent, with a note of whether it met such an end that they
+/// do not tell. Only a cross section that closes in a point there ([`Ball::closes_where_tangent`]) can be closed at the
+/// end itself where the faces are tangent within the tolerance of the edge only.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TangentRule<'m> {
+    ends: TangentEnds,
+    untold: &'m Cell<bool>,
+}
+
+impl<'m> TangentRule<'m> {
+    /// The rule `ends`. `untold` becomes true where the blend closes as the faces tell ([`TangentEnds::Told`]) and
+    /// meets an end that they do not tell, so that the blend closed there would run otherwise.
+    pub(super) fn new(ends: TangentEnds, untold: &'m Cell<bool>) -> TangentRule<'m> {
+        TangentRule { ends, untold }
+    }
+
+    /// Whether the blend closes at such an end itself ([`TangentEnds::Closed`]).
+    fn closes(self) -> bool {
+        match self.ends {
+            TangentEnds::Told => false,
+            TangentEnds::Closed => true,
+        }
+    }
+
+    /// Notes that the blend met an end that its faces do not tell.
+    ///
+    /// # Preconditions
+    /// It closes as the faces tell.
+    fn note_untold(self) {
+        assert!(
+            !self.closes(),
+            "a blend that closes at every end asks for no end that its faces tell"
+        );
+        self.untold.set(true);
+    }
+}
+
 /// The ball of the check of a range of an edge ([`check`]): its radius at a place of the range, and the lever of the
 /// decisions that must not depend on a place, the largest size. A chamfer measured from its edge has a chord in place
 /// of the ball.
 ///
 /// Invariant: `course` is a size that varies, over the range of the curve it runs over, the share of the arc length
-/// from its start; `width_on` is the edge of the range where the size is a width ([`BallSize::Width`]); `failed` holds
-/// where an arc length did not converge. Established by [`Ball::of`] and [`Ball::sized_as`].
+/// from its start; `width_on` is the edge of the range where the size is a width ([`BallSize::Width`]); `closes` holds
+/// for a cross section that closes in a point where the faces become tangent ([`Ball::closes_where_tangent`]);
+/// `failed` holds where an arc length did not converge. Established by [`Ball::of`] and [`Ball::sized_as`].
 struct Ball<'a> {
     lever: f64,
     course: Option<(&'a Law, &'a Curve, (f64, f64))>,
     width_on: Option<EdgeRef<'a>>,
     chord: Option<EdgeChord>,
+    closes: bool,
     failed: Cell<bool>,
 }
 
 impl<'a> Ball<'a> {
-    /// The ball of one radius `radius` at every place.
+    /// The ball of one radius `radius` at every place, with its arc as the cross section.
     fn constant(radius: f64) -> Ball<'static> {
         Ball {
             lever: radius,
             course: None,
             width_on: None,
             chord: None,
+            closes: true,
             failed: Cell::new(false),
         }
     }
 
-    /// The same ball with its size of the kind of the size of `section` along `edge`: a radius as it is, a width as
-    /// the size whose radius the opening of the edge gives at each place.
+    /// The same ball with the cross section of `section` along `edge`: a radius as it is, a width as the size whose
+    /// radius the opening of the edge gives at each place.
     fn sized_as(self, section: &BlendSection, edge: EdgeRef<'a>) -> Ball<'a> {
         Ball {
             width_on: matches!(section.ball_size(), Some(BallSize::Width(_))).then_some(edge),
+            closes: Self::closes_where_tangent(section),
             ..self
         }
     }
@@ -670,8 +729,19 @@ impl<'a> Ball<'a> {
                 .map(|law| (law, edge.curve(), (edge.t0(), edge.t1()))),
             width_on: matches!(size, Some(BallSize::Width(_))).then_some(edge),
             chord: own.edge_chord(),
+            closes: Self::closes_where_tangent(own),
             failed: Cell::new(false),
         }
+    }
+
+    /// Whether both contact points of the cross section `section` come together where the faces become tangent, also
+    /// where these lack a small angle there: the arc of a ball of a given radius. Any other cross section takes its
+    /// shape from the directions or the curvatures of both faces and has no limit there.
+    ///
+    /// # Cost
+    /// O(1).
+    fn closes_where_tangent(section: &BlendSection) -> bool {
+        section.is_ball_arc() && section.shrinks_where_tangent()
     }
 
     /// The side the cross section opens to at the parameter t of `e`, whose opening there is `opening` ([`side_at`]). A
@@ -758,8 +828,9 @@ impl<'a> Ball<'a> {
 }
 
 /// The chains of the blend, from the given ones: every edge checked, split at the places where the blend runs out
-/// inside it, continued along the tangential edges that `propagate` admits, and united where chains continue each
-/// other ([`chains_with`] without own sections known before).
+/// inside it, continued along the tangential edges that `propagate` admits, closed as `rule` says where its faces are
+/// tangent within the tolerance of the edge only, and united where chains continue each other ([`chains_with`] without
+/// own sections known before).
 ///
 /// # Errors
 /// As for [`chains_with`].
@@ -768,9 +839,10 @@ pub(super) fn chains(
     body: BodyId,
     specs: &[BlendChainSpec],
     propagate: (impl Fn(EdgeId) -> bool, f64),
+    rule: TangentRule<'_>,
     splits: &mut Vec<EdgePieces>,
 ) -> Result<Vec<Chain>, BlendError> {
-    chains_with(world, body, specs, &BTreeMap::new(), propagate, splits)
+    chains_with(world, body, specs, &BTreeMap::new(), propagate, rule, splits)
 }
 
 /// The chains of the blend, from the given ones: every edge checked, split at the places where the blend runs out
@@ -827,9 +899,10 @@ pub(super) fn chains_with(
     specs: &[BlendChainSpec],
     known: &BTreeMap<EdgeId, Arc<BlendSection>>,
     propagate: (impl Fn(EdgeId) -> bool, f64),
+    rule: TangentRule<'_>,
     splits: &mut Vec<EdgePieces>,
 ) -> Result<Vec<Chain>, BlendError> {
-    let Defined { edges, refused, .. } = defined(world, body, specs, known, propagate, splits)?;
+    let Defined { edges, refused, .. } = defined(world, body, specs, known, propagate, rule, splits)?;
     let links = links(world, &edges)?;
     let mut chains = order(world, &edges, &links);
     for chain in &mut chains {
@@ -868,6 +941,7 @@ fn defined(
     specs: &[BlendChainSpec],
     known: &BTreeMap<EdgeId, Arc<BlendSection>>,
     propagate: (impl Fn(EdgeId) -> bool, f64),
+    rule: TangentRule<'_>,
     splits: &mut Vec<EdgePieces>,
 ) -> Result<Defined, BlendError> {
     let input = world.clone();
@@ -915,7 +989,7 @@ fn defined(
             }
             // The edge, or the pieces it splits into where the blend runs out inside it; a piece is checked again,
             // since its own samples may find a place that those of the edge passed.
-            let found = checked_pieces(world, edge, chosen, splits, |error| {
+            let found = checked_pieces(world, edge, chosen, rule, splits, |error| {
                 matches!(
                     error,
                     BlendError::LaminarEdge(_) | BlendError::SlitEdge(_) | BlendError::SmoothEdge(_)
@@ -929,11 +1003,11 @@ fn defined(
             edges.extend(found);
         }
     }
-    let refused = grow(world, &mut edges, propagate, splits);
+    let refused = grow(world, &mut edges, propagate, rule, splits);
     let mut controls = BTreeMap::new();
     if specs.iter().any(|s| !s.courses.is_constant()) {
         controls = place_courses(&input, world, specs, &mut edges, splits)?;
-        check_placed_courses(world, &mut edges, splits)?;
+        check_placed_courses(world, &mut edges, rule, splits)?;
     }
     Ok(Defined {
         edges,
@@ -957,11 +1031,19 @@ pub(super) fn course_markers(
     body: BodyId,
     specs: &[BlendChainSpec],
     propagate: (impl Fn(EdgeId) -> bool, f64),
+    rule: TangentRule<'_>,
 ) -> Result<Vec<CourseMarker>, BlendError> {
     let input = world;
     let mut world = world.clone();
-    let Defined { edges, controls, .. } =
-        defined(&mut world, body, specs, &BTreeMap::new(), propagate, &mut Vec::new())?;
+    let Defined { edges, controls, .. } = defined(
+        &mut world,
+        body,
+        specs,
+        &BTreeMap::new(),
+        propagate,
+        rule,
+        &mut Vec::new(),
+    )?;
     let mut markers: BTreeMap<VertexId, CourseMarker> = BTreeMap::new();
     for (&e, chosen) in edges.iter().filter(|(_, c)| !c.courses.is_constant()) {
         let edge = world.edge(e);
@@ -997,6 +1079,7 @@ fn checked_pieces(
     world: &mut World,
     edge: EdgeId,
     chosen: Chosen,
+    rule: TangentRule<'_>,
     splits: &mut Vec<EdgePieces>,
     pass: impl Fn(&BlendError) -> bool,
 ) -> Result<Vec<(EdgeId, Chosen)>, BlendError> {
@@ -1005,7 +1088,7 @@ fn checked_pieces(
     while let Some((e, chosen)) = pending.pop() {
         let x = world.edge(e);
         let range = (x.t0(), x.t1());
-        let checked = check_for(&chosen.own, world, e, range, &chosen.ball(world, e), chosen.smallest());
+        let checked = chosen.checked(world, e, range, rule);
         match checked {
             Ok(Checked::Opens(opening)) => {
                 let varies = chosen.placed && !chosen.own.is_constant();
@@ -1424,6 +1507,7 @@ fn split_at_controls(
 fn check_placed_courses(
     world: &mut World,
     edges: &mut BTreeMap<EdgeId, Chosen>,
+    rule: TangentRule<'_>,
     splits: &mut Vec<EdgePieces>,
 ) -> Result<(), BlendError> {
     let again: Vec<EdgeId> = edges
@@ -1433,7 +1517,7 @@ fn check_placed_courses(
         .collect();
     for e in again {
         let chosen = edges.remove(&e).expect("an edge of the map");
-        let found = checked_pieces(world, e, chosen, splits, |_| false)?;
+        let found = checked_pieces(world, e, chosen, rule, splits, |_| false)?;
         edges.extend(found);
     }
     Ok(())
@@ -1452,9 +1536,29 @@ pub(super) fn chains_of_whole_edges(
     propagate: (impl Fn(EdgeId) -> bool, f64),
 ) -> Result<Vec<Chain>, BlendError> {
     let mut splits = Vec::new();
-    let chains = chains(&mut world.clone(), body, specs, propagate, &mut splits);
+    let chains = chains_as_told(&mut world.clone(), body, specs, propagate, &mut splits);
     assert!(splits.is_empty(), "the blend runs out inside no edge");
     chains
+}
+
+/// [`chains`] for a blend that closes as its faces tell ([`TangentEnds::Told`]).
+#[cfg(test)]
+pub(super) fn chains_as_told(
+    world: &mut World,
+    body: BodyId,
+    specs: &[BlendChainSpec],
+    propagate: (impl Fn(EdgeId) -> bool, f64),
+    splits: &mut Vec<EdgePieces>,
+) -> Result<Vec<Chain>, BlendError> {
+    let untold = Cell::new(false);
+    chains(
+        world,
+        body,
+        specs,
+        propagate,
+        TangentRule::new(TangentEnds::Told, &untold),
+        splits,
+    )
 }
 
 /// [`check`] for the cross section `section`: where the supports become tangent along the edge, a section that does
@@ -1476,8 +1580,9 @@ fn check_for(
     range: (f64, f64),
     ball: &Ball<'_>,
     smallest: Option<f64>,
+    rule: TangentRule<'_>,
 ) -> Result<Checked, BlendError> {
-    let result = check(world, edge, range, ball, smallest);
+    let result = check(world, edge, range, ball, smallest, rule);
     if ball.failed.get() {
         return Err(BlendError::CourseWithoutLength(edge));
     }
@@ -1532,6 +1637,10 @@ fn check_for(
 /// part of the range beyond it does not count for the side: a place of both contact curves, or of one where the faces
 /// are tangent at that end. A place that near the one before is that one. A ring opens to one side at every sample.
 ///
+/// A place where one contact curve meets the edge has a cross section: one that no vertex holds as a point
+/// ([`is_point`]) and that is too short for an edge of the model ([`is_end_edge`]) closes no band, and the blend has no
+/// end there.
+///
 /// # Errors
 /// [`BlendError::LaminarEdge`], [`BlendError::SlitEdge`]; [`BlendError::SmoothEdge`] for an edge stored as smooth or
 /// without opening at every sample; [`BlendError::TooSmall`] for a radius not surely above the minimum size;
@@ -1539,7 +1648,8 @@ fn check_for(
 /// (the faces touch and part again, or a contact curve crosses the edge and back) or over more than the sample at an
 /// end, where a ring does not open to one side at every sample, where no sample opens beyond the places near the ends,
 /// where a contact curve alone meets the edge not surely farther than the minimum size from an end where the faces
-/// open, and where the ball beside the end is not found.
+/// open, or with a cross section that is neither a point nor long enough for an edge, and where the ball beside the end
+/// is not found.
 ///
 /// # Cost
 /// [`CONVEXITY_SAMPLES`] openings and the curvatures of both supports across the edge there, and a cross section of the
@@ -1552,6 +1662,7 @@ fn check(
     range: (f64, f64),
     ball: &Ball<'_>,
     smallest: Option<f64>,
+    rule: TangentRule<'_>,
 ) -> Result<Checked, BlendError> {
     let e = world.edge(edge);
     if e.lanes().count() != 2 {
@@ -1573,11 +1684,17 @@ fn check(
         }
     }
     let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(edge));
-    let openings: Vec<(f64, Option<(bool, f64)>)> = part_bounds(range.0, range.1, CONVEXITY_SAMPLES - 1)
+    let mut openings: Vec<(f64, Option<(bool, f64)>)> = part_bounds(range.0, range.1, CONVEXITY_SAMPLES - 1)
         .map(|t| (t, opening(e, t, ball.lever)))
         .collect();
     if openings.iter().all(|&(_, opens)| opens.is_none()) {
         return Err(BlendError::SmoothEdge(edge));
+    }
+    let n = openings.len();
+    if !e.is_ring() {
+        for (end, next) in [(0, 1), (n - 1, n - 2)] {
+            openings[end].1 = opening_at_end(e, openings[end], openings[next].1, ball, rule);
+        }
     }
     let sides: Vec<Option<Side>> = openings
         .iter()
@@ -1599,7 +1716,6 @@ fn check(
             _ => Err(unsupported()),
         };
     }
-    let n = samples.len();
     let open: Vec<usize> = (0..n).filter(|&i| samples[i].1.is_some()).collect();
     // Not open over more than the sample at an end: the band has no width beyond that end.
     if open.is_empty() || open[0] > 1 || open[open.len() - 1] + 2 < n {
@@ -1636,11 +1752,15 @@ fn check(
         let Some(convex) = samples[next].1 else {
             continue;
         };
-        match meeting_near_end(e, (samples[end].0, samples[next].0), ball, convex)? {
+        match meeting_near_end(e, openings[end], (samples[next].0, convex), ball, rule)? {
             Meeting::AtEnd(how) => runs_out[k] = Some(how),
             Meeting::Inside { t, width, tangent } => {
                 let place = Place::where_one_meets(e, t, width);
                 if apart(&ends[k], &place) {
+                    // The cross section that closes the band there has to be a point or an edge of the model.
+                    if !is_point(e, width) && !is_end_edge(e, width) {
+                        return Err(unsupported());
+                    }
                     alone[k] = Some(place);
                 } else if tangent {
                     // Within the minimum size of the end the place is that end: where the faces are tangent there,
@@ -1728,9 +1848,51 @@ enum Meeting {
     Turns(f64),
 }
 
-/// Where a contact curve of the ball of radius `radius` meets the edge `e` between `end`, the parameter of the sample
-/// at an end of a range where the ball does not touch both supports on their sides ([`side_at`]), and `next`, that of
-/// the sample next to it, where it does and opens to `convex`:
+/// The opening of the edge `e` at an end of a range as the blend takes it: `end` is the sample there, the parameter and
+/// the opening the ball finds ([`opening`]), and `beside` the opening at the sample next to it. Empty where the faces
+/// are tangent there.
+///
+/// | The faces at the end open | The blend takes them as |
+/// |---|---|
+/// | nowhere beyond the tolerance of the edge | tangent |
+/// | to the side of the sample next to it, or no other sample tells a side | open |
+/// | to the other side, by a band that no vertex holds as a point ([`is_point`]) | open: they turn before the end |
+/// | to the other side, by a band that is a point, in a blend that closes at tangent ends ([`TangentEnds::Closed`]) | tangent |
+/// | the same in one that closes as the faces tell ([`TangentEnds::Told`]) | open, and `rule` notes the end |
+///
+/// The faces of an edge hold it within its tolerance, and at a corner of a face made to be tangent to its neighbour the
+/// angle that is left between the two is of either sign. Where the band it opens is a point in the vertex, that sign
+/// says nothing of the side on which the ball rolls: from there to the place where the faces turn no band is wider
+/// than the vertex. Only a cross section that closes in a point where the faces are tangent can end so
+/// ([`Ball::closes_where_tangent`]); for any other the end is as it is found.
+///
+/// # Cost
+/// O(1); the opening at the end once more where the sides differ.
+fn opening_at_end(
+    e: EdgeRef<'_>,
+    end: (f64, Option<(bool, f64)>),
+    beside: Option<(bool, f64)>,
+    ball: &Ball<'_>,
+    rule: TangentRule<'_>,
+) -> Option<(bool, f64)> {
+    let (t, Some((convex, angle))) = end else {
+        return None;
+    };
+    let turns = beside.is_some_and(|(side, _)| side != convex);
+    if !turns || !ball.closes || !is_point(e, ball.arc(e, t)) {
+        return Some((convex, angle));
+    }
+    if rule.closes() {
+        return None;
+    }
+    rule.note_untold();
+    Some((convex, angle))
+}
+
+/// Where a contact curve of the ball `ball` meets the edge `e` between an end of a range where the ball does not touch
+/// both supports on their sides ([`side_at`]), and `next`, the parameter of the sample next to it, where it does and
+/// opens to `convex`. `end` is the parameter of the sample at the end and the opening there as the blend takes it
+/// ([`opening_at_end`]):
 ///
 /// | The faces at the end | The place |
 /// |---|---|
@@ -1744,13 +1906,26 @@ enum Meeting {
 /// | The faces at the end | The ball is asked |
 /// |---|---|
 /// | open | at the end |
-/// | tangent within the accuracy of a fit | at the last place before the end at which its cross section tells where its contact points lie ([`run_out_opening`]) |
-/// | tangent within the tolerance of the edge only | where its band closes to the tolerance of the edge ([`Ball::arc`]) |
+/// | tangent within the accuracy of a fit, a cross section that closes in a point there ([`Ball::closes_where_tangent`]) | at the last place before the end at which its cross section tells where its contact points lie ([`run_out_opening`]) |
+/// | tangent within the tolerance of the edge only, such a cross section of a blend that closes at such ends ([`TangentEnds::Closed`]) | the same |
+/// | the same of a blend that closes as the faces tell ([`TangentEnds::Told`]) | where its band closes to the tolerance of the edge ([`Ball::arc`]) |
+/// | tangent, any other cross section | the same |
 ///
-/// The edge lies on both faces within its tolerance. Where they open by an angle θ, it may lie beside their intersection
-/// by that tolerance over θ. From the place of the second row on the blend takes the limit at the end, and a contact
-/// point beyond the edge nearer to the end tells nothing about the faces. That limit is theirs only if they are tangent
-/// there: what the angle they lack moves over the way from that place to the end stays within [`FIT_ACCURACY`].
+/// The edge lies on both faces within its tolerance. Where they open by an angle θ, it may lie beside their
+/// intersection by that tolerance over θ, and what a face leaves its shape by moves a contact point as much. So nearer
+/// to the end than the place of the second row a contact point beyond the edge, or a ball that is not found, may come
+/// from there alone. The third row does not ask there either: from that place on the blend models its cross sections up
+/// to the end, where both contact points come together also if the faces lack an angle there that leaves the band no
+/// wider than the tolerance of the edge. At that place itself both faces tell the contact points. One that lies beyond
+/// the edge there has passed it farther from the end, where they open wider, and there the blend ends whatever it does
+/// at the end.
+///
+/// The last two rows take the faces at their word: the blend can end before, where one contact point meets the edge,
+/// and it looks for that place as near to the end as the band is wider than the tolerance of the edge. A cross section
+/// that has no limit where the faces become tangent can end only there, however little they lack at the end. Where the
+/// ball does not tell the end itself so, `rule` notes it for a cross section that could be closed there. Whether the
+/// faces are tangent within the accuracy of a fit is measured by what the angle they lack moves over the way from the
+/// place of the second row to the end ([`FIT_ACCURACY`]).
 ///
 /// A section stays on its supports while both signed contact clearances are positive. Where one contact has
 /// passed the Edge at the place asked, bisect the smaller clearance between it and the open sample. Either contact
@@ -1768,31 +1943,19 @@ enum Meeting {
 /// to the parameter resolution on both contacts together, about 50 sections.
 fn meeting_near_end(
     e: EdgeRef<'_>,
-    (end, next): (f64, f64),
+    (end, opens): (f64, Option<(bool, f64)>),
+    (next, convex): (f64, bool),
     ball: &Ball<'_>,
-    convex: bool,
+    rule: TangentRule<'_>,
 ) -> Result<Meeting, BlendError> {
-    let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(e.id()));
-    let tol = e.tolerance();
-    // The zero between the samples of a function of the place, given its value at the end and at the sample next to it.
-    let zero_from = |f: &dyn Fn(f64) -> f64, (from, at_from): (f64, f64), at_next: f64| {
-        let f = |t: f64| (f(t), 0.0);
-        let (a, b) = ((from, (at_from, 0.0)), (next, (at_next, 0.0)));
-        match compare_exact(
-            from,
-            next,
-            "a sample of a range and a place between it and the sample at its end, constructed in its order",
-        ) {
-            Ordering::Less => Roots::find_in_from(f, a, b, 0.0),
-            Ordering::Greater | Ordering::Equal => Roots::find_in_from(f, b, a, 0.0),
-        }
-    };
     let angle = |t: f64| e.opening(t);
-    let (asked, tangent) = match opening(e, end, ball.lever) {
-        None if ball.chord.is_some() => return Ok(Meeting::AtEnd(RunOut::Tangent)),
+    let finite = "the opening between two faces is finite";
+    match opens {
+        None if ball.chord.is_some() => Ok(Meeting::AtEnd(RunOut::Tangent)),
         None => {
-            if classify(ball.arc(e, end), tol) == Comparison::Greater {
-                return Err(unsupported());
+            let closes = ball.closes && rule.closes();
+            if !closes && classify(ball.arc(e, end), e.tolerance()) == Comparison::Greater {
+                return Err(BlendError::Unsupported(BlendUnsupported::RunOut(e.id())));
             }
             let told = |t: f64| angle(t).abs() - run_out_opening();
             let (at_end, at_next) = (told(end), told(next));
@@ -1800,25 +1963,83 @@ fn meeting_near_end(
                 // The faces are nowhere so nearly tangent, or everywhere: the open sample tells the sides.
                 return Ok(Meeting::AtEnd(RunOut::Tangent));
             }
-            let finite = "the opening between two faces is finite";
-            let place = zero_from(&told, (end, at_end), at_next).expect(finite);
-            // What the faces lack to be tangent at the end, over the way to the place where the blend leaves for its
-            // limit there: more than the fit resolves, and the limit is not theirs.
+            let place = zero_towards(&told, (end, at_end), (next, at_next)).expect(finite);
             let missed = angle(end).abs() * e.curve().eval(end).dist(e.curve().eval(place));
-            match classify(missed, FIT_ACCURACY) {
-                Comparison::Less | Comparison::Within => (place, true),
-                Comparison::Greater => {
-                    let open = |t: f64| ball.arc(e, t) - tol;
-                    (zero_from(&open, (end, open(end)), open(next)).expect(finite), true)
-                }
+            let fits = match classify(missed, FIT_ACCURACY) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            };
+            if closes || (ball.closes && fits) {
+                return meeting_from(e, (place, next), ball, convex, Faces::Tangent);
             }
+            let open = |t: f64| ball.arc(e, t) - e.tolerance();
+            let place = zero_towards(&open, (end, open(end)), (next, open(next))).expect(finite);
+            let met = meeting_from(e, (place, next), ball, convex, Faces::Tangent);
+            if ball.closes && !matches!(met, Ok(Meeting::AtEnd(_))) {
+                rule.note_untold();
+            }
+            met
         }
         Some((side, _)) if side != convex => {
-            let t = zero_from(&angle, (end, angle(end)), angle(next)).expect("the opening between two faces is finite");
-            return Ok(Meeting::Turns(t));
+            let turns = zero_towards(&angle, (end, angle(end)), (next, angle(next))).expect(finite);
+            Ok(Meeting::Turns(turns))
         }
-        Some(_) => (end, false),
-    };
+        Some(_) => meeting_from(e, (end, next), ball, convex, Faces::Open),
+    }
+}
+
+/// The zero of `f`, a function of the place on an edge, between a place at or beside an end of a range and the sample
+/// next to that end, each with the value of `f` there.
+///
+/// # Errors
+/// Those of [`Roots::find_in_from`].
+///
+/// # Cost
+/// A bisection down to the parameter resolution, about 50 values of `f`.
+fn zero_towards(
+    f: &dyn Fn(f64) -> f64,
+    (from, at_from): (f64, f64),
+    (next, at_next): (f64, f64),
+) -> Result<f64, SolveError> {
+    let f = |t: f64| (f(t), 0.0);
+    let (a, b) = ((from, (at_from, 0.0)), (next, (at_next, 0.0)));
+    match compare_exact(
+        from,
+        next,
+        "a sample of a range and a place between it and the sample at its end, constructed in its order",
+    ) {
+        Ordering::Less => Roots::find_in_from(f, a, b, 0.0),
+        Ordering::Greater | Ordering::Equal => Roots::find_in_from(f, b, a, 0.0),
+    }
+}
+
+/// The faces of an edge at an end of a range whose ball is asked where its contact curves meet the edge
+/// ([`meeting_from`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Faces {
+    /// They open.
+    Open,
+    /// They are tangent, and the ball beside it tells on which side of the edge its contact points lie.
+    Tangent,
+}
+
+/// [`meeting_near_end`] from the answer of the ball at the place `asked` of the edge on, whose faces are `at_end` at
+/// the end.
+///
+/// # Errors
+/// [`BlendUnsupported::RunOut`] where no ball is found at `asked`, or the bisection meets a place without one.
+///
+/// # Cost
+/// A cross section at `asked`; where a contact point lies beyond the edge there about 50 more.
+fn meeting_from(
+    e: EdgeRef<'_>,
+    (asked, next): (f64, f64),
+    ball: &Ball<'_>,
+    convex: bool,
+    at_end: Faces,
+) -> Result<Meeting, BlendError> {
+    let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(e.id()));
+    let tol = e.tolerance();
     let least = |[left, right]: [f64; 2]| {
         smaller_exact(
             left,
@@ -1828,10 +2049,9 @@ fn meeting_near_end(
     };
     let at_asked = clearances(e, asked, ball.at(asked), convex).map_err(|_| unsupported())?;
     if classify(least(at_asked), tol) != Comparison::Less {
-        return Ok(Meeting::AtEnd(if tangent {
-            RunOut::Tangent
-        } else {
-            closing(e, at_asked, convex)
+        return Ok(Meeting::AtEnd(match at_end {
+            Faces::Tangent => RunOut::Tangent,
+            Faces::Open => closing(e, at_asked, convex),
         }));
     }
     let at_next = clearances(e, next, ball.at(next), convex).map_err(|_| unsupported())?;
@@ -1839,7 +2059,7 @@ fn meeting_near_end(
         return Err(unsupported());
     }
     let clearance = |t: f64| clearances(e, t, ball.at(t), convex).map_or(f64::NAN, least);
-    let t = zero_from(&clearance, (asked, least(at_asked)), least(at_next)).map_err(|_| unsupported())?;
+    let t = zero_towards(&clearance, (asked, least(at_asked)), (next, least(at_next))).map_err(|_| unsupported())?;
     let [left, right] = clearances(e, t, ball.at(t), convex).map_err(|_| unsupported())?;
     if classify(least([left, right]), tol) != Comparison::Within {
         return Err(unsupported());
@@ -1847,7 +2067,7 @@ fn meeting_near_end(
     Ok(Meeting::Inside {
         t,
         width: left + right,
-        tangent,
+        tangent: at_end == Faces::Tangent,
     })
 }
 
@@ -1879,8 +2099,8 @@ fn closing(e: EdgeRef<'_>, clearance: [f64; 2], convex: bool) -> RunOut {
 /// Whether a cross section of the width `width` on the edge `e` is a point: not surely longer than the minimum size
 /// ([`MIN_FEATURE_FACTOR`] times the largest tolerance of the edge and its vertices), it is no object of its own, and a
 /// vertex holds it, whose tolerance encloses the width and the tolerance of the edge: the width surely below
-/// [`MAX_LOCAL_TOL`] by the largest tolerance. A cross section that no vertex can hold closes as an end edge also where
-/// it is shorter than the minimum size: the model holds that edge, not that point.
+/// [`MAX_LOCAL_TOL`] by the largest tolerance. A cross section that no vertex can hold closes as an end edge, where it
+/// is long enough for one ([`is_end_edge`]).
 ///
 /// # Cost
 /// O(1).
@@ -1897,6 +2117,20 @@ pub(super) fn is_point(e: EdgeRef<'_>, width: f64) -> bool {
         Comparison::Within | Comparison::Greater => false,
     };
     small && held
+}
+
+/// Whether a cross section of the width `width` that closes a band on the edge `e` is long enough for an edge of its
+/// own: not surely shorter than the minimum size of an edge ([`MIN_FEATURE_FACTOR`] times the largest tolerance of it
+/// and its vertices, below which the model holds none). One of its vertices lies on `e` and holds the end of a piece of
+/// `e` with the tolerance of `e`, the least that its own can be.
+///
+/// # Cost
+/// O(1).
+fn is_end_edge(e: EdgeRef<'_>, width: f64) -> bool {
+    match compare_with_tolerance(width, MIN_FEATURE_FACTOR * e.tolerance(), FIT_ACCURACY) {
+        Comparison::Greater | Comparison::Within => true,
+        Comparison::Less => false,
+    }
 }
 
 /// How far each contact point of the ball of radius `radius` at t lies from the edge `e`, whose faces open to `convex`,
@@ -2379,6 +2613,7 @@ fn grow(
     world: &mut World,
     edges: &mut BTreeMap<EdgeId, Chosen>,
     (admit, kink): (impl Fn(EdgeId) -> bool, f64),
+    rule: TangentRule<'_>,
     splits: &mut Vec<EdgePieces>,
 ) -> BTreeMap<End, BlendError> {
     let mut refused = BTreeMap::new();
@@ -2431,7 +2666,7 @@ fn grow(
                     along: blended.along == (at_end != f_end),
                     ..blended.clone()
                 };
-                match continuation(world, (f, f_end), &next) {
+                match continuation(world, (f, f_end), &next, rule) {
                     Ok(Some((opening, place))) => {
                         let (piece, rest) = match place {
                             None => (f, None),
@@ -2459,7 +2694,7 @@ fn grow(
                         // Beyond the place where the blend runs out the edge goes on, and with it the chain of edges:
                         // the rest is rounded wherever it opens, and the chain goes on from its far end.
                         for (piece, opening) in
-                            rest.map_or_else(Vec::new, |rest| open_pieces(world, rest, &next, splits))
+                            rest.map_or_else(Vec::new, |rest| open_pieces(world, rest, &next, rule, splits))
                         {
                             edges.insert(
                                 piece,
@@ -2547,20 +2782,14 @@ fn continuation(
     world: &World,
     (f, at_end): End,
     blended: &Chosen,
+    rule: TangentRule<'_>,
 ) -> Result<Option<(Opening, Option<Place>)>, BlendError> {
     let edge = world.edge(f);
     let from_start = !at_end;
     let mut range = (edge.t0(), edge.t1());
     let mut cut = None;
     let opening = loop {
-        match check_for(
-            &blended.own,
-            world,
-            f,
-            range,
-            &blended.ball(world, f),
-            blended.smallest(),
-        )? {
+        match blended.checked(world, f, range, rule)? {
             Checked::Opens(opening) => break opening,
             Checked::RunsOutAt { places, open } => {
                 let (near, opens) = if from_start {
@@ -2581,7 +2810,7 @@ fn continuation(
             }
         }
     };
-    if !runs_out_cleanly(world, f, range, &blended.own, &opening) {
+    if !runs_out_cleanly(world, f, range, &blended.own, &opening, rule) {
         return Err(BlendError::Unsupported(BlendUnsupported::RunOut(f)));
     }
     if opening.convex != blended.opening.convex {
@@ -2597,7 +2826,8 @@ fn continuation(
 }
 
 /// Whether the blend of the cross section `section` along the edge `f` over `range`, which opens as `opening` says,
-/// has its ball and a band that does not fold where it runs out: true for a blend that runs out at no end.
+/// has its ball and a band that does not fold where it runs out, closed as `rule` says where the faces are tangent
+/// there: true for a blend that runs out at no end.
 ///
 /// # Cost
 /// The surface of the blend over the range where it runs out; nothing otherwise.
@@ -2607,18 +2837,17 @@ fn runs_out_cleanly(
     range: (f64, f64),
     section: &Arc<BlendSection>,
     opening: &Opening,
+    rule: TangentRule<'_>,
 ) -> bool {
-    opening.run_outs.iter().all(Option::is_none)
-        || edge_blend(
-            world,
-            f,
-            range,
-            section,
-            opening.convex,
-            opening.run_outs,
-            &Continuations::new(),
-        )
-        .is_ok_and(|(b, ends)| ends == opening.run_outs && b.band_folds(range.0, range.1).is_none())
+    if opening.run_outs.iter().all(Option::is_none) {
+        return true;
+    }
+    let along = Continuations::closing(rule.ends);
+    let built = edge_blend(world, f, range, section, opening.convex, opening.run_outs, &along);
+    if along.met_untold_end() {
+        rule.note_untold();
+    }
+    built.is_ok_and(|(b, ends)| ends == opening.run_outs && b.band_folds(range.0, range.1).is_none())
 }
 
 /// The pieces of `edge` on which a blend of `blended` can be built, each with its opening: `edge` split at every place
@@ -2633,6 +2862,7 @@ fn open_pieces(
     world: &mut World,
     edge: EdgeId,
     blended: &Chosen,
+    rule: TangentRule<'_>,
     splits: &mut Vec<EdgePieces>,
 ) -> Vec<(EdgeId, Opening)> {
     let mut found = Vec::new();
@@ -2640,16 +2870,9 @@ fn open_pieces(
     while let Some(e) = pending.pop() {
         let x = world.edge(e);
         let range = (x.t0(), x.t1());
-        match check_for(
-            &blended.own,
-            world,
-            e,
-            range,
-            &blended.ball(world, e),
-            blended.smallest(),
-        ) {
+        match blended.checked(world, e, range, rule) {
             Ok(Checked::Opens(opening)) => {
-                if runs_out_cleanly(world, e, range, &blended.own, &opening) {
+                if runs_out_cleanly(world, e, range, &blended.own, &opening, rule) {
                     found.push((e, opening));
                 }
             }
@@ -3003,7 +3226,7 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{BlendSection, Law, SupportSide, SurfaceEval};
-    use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec3};
+    use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec3, sqrt};
     use pm_topology::{BodyId, EdgeId, World};
 
     use super::*;
@@ -3053,7 +3276,7 @@ mod tests {
             courses: SectionCourses::default(),
         }];
         let mut splits = Vec::new();
-        let chains = chains(world, body, &specs, (|_| false, NARROW_KINK), &mut splits);
+        let chains = chains_as_told(world, body, &specs, (|_| false, NARROW_KINK), &mut splits);
         (chains, splits)
     }
 
@@ -3107,7 +3330,7 @@ mod tests {
             skip_unblendable: false,
             courses: SectionCourses::default(),
         }];
-        chains(world, body, &specs, (|_| false, NARROW_KINK), &mut Vec::new()).expect("the edges open")
+        chains_as_told(world, body, &specs, (|_| false, NARROW_KINK), &mut Vec::new()).expect("the edges open")
     }
 
     #[test]
@@ -3123,7 +3346,8 @@ mod tests {
             skip_unblendable: false,
             courses: SectionCourses::default(),
         }];
-        let made = chains(&mut world, body, &specs, (|_| true, NARROW_KINK), &mut Vec::new()).expect("the edges open");
+        let made =
+            chains_as_told(&mut world, body, &specs, (|_| true, NARROW_KINK), &mut Vec::new()).expect("the edges open");
         let chain = &made[0];
         let directions: BTreeSet<bool> = chain.runs_along.values().copied().collect();
         assert_eq!(directions.len(), 2, "edges along the chain and against it");
@@ -3158,7 +3382,8 @@ mod tests {
             skip_unblendable: false,
             courses: SectionCourses::default(),
         }];
-        let made = chains(&mut world, body, &specs, (|_| true, NARROW_KINK), &mut Vec::new()).expect("the edges open");
+        let made =
+            chains_as_told(&mut world, body, &specs, (|_| true, NARROW_KINK), &mut Vec::new()).expect("the edges open");
         let [chain] = &made[..] else {
             panic!("one chain around the rim, got {}", made.len());
         };
@@ -3579,7 +3804,7 @@ mod tests {
             courses: SectionCourses::default(),
         }];
         let mut splits = Vec::new();
-        let chains = chains(&mut world, body, &specs, (|_| true, NARROW_KINK), &mut splits)
+        let chains = chains_as_told(&mut world, body, &specs, (|_| true, NARROW_KINK), &mut splits)
             .expect("the lower edge and two pieces");
         assert_eq!(splits.len(), 1, "the upper edge splits once");
         assert_eq!(splits[0].edge, upper);
@@ -3646,7 +3871,8 @@ mod tests {
             Some(true),
             "convex below"
         );
-        let Ok(Meeting::Turns(t)) = meeting_near_end(e, (end, next), &Ball::constant(1.0), true) else {
+        let (Ok(Meeting::Turns(t)), false) = meets(e, (end, next), &Ball::constant(1.0), true, TangentEnds::Told)
+        else {
             panic!("the faces turn between the samples");
         };
         let place = e.curve().eval(t);
@@ -3699,7 +3925,9 @@ mod tests {
                 given: None,
                 along: true,
             };
-            let goes_on = |chosen: &Chosen, at_end: bool| continuation(&world, (edge, at_end), chosen);
+            let untold = Cell::new(false);
+            let rule = TangentRule::new(TangentEnds::Told, &untold);
+            let goes_on = |chosen: &Chosen, at_end: bool| continuation(&world, (edge, at_end), chosen, rule);
             let steep = chosen(BlendSection::EdgeChord(at_an_angle(side, 0.4, 40.0)));
             assert!(steep.moves_away_from(&world, (edge, !bottom)) && !steep.moves_away_from(&world, (edge, bottom)));
             assert_eq!(
@@ -3806,7 +4034,9 @@ mod tests {
                 courses: SectionCourses::default(),
             }];
             let propagate = (|_: EdgeId| true, NARROW_KINK);
-            let found = super::defined(&mut world, body, &specs, &BTreeMap::new(), propagate, &mut Vec::new())
+            let (known, untold) = (BTreeMap::new(), Cell::new(false));
+            let rule = TangentRule::new(TangentEnds::Told, &untold);
+            let found = super::defined(&mut world, body, &specs, &known, propagate, rule, &mut Vec::new())
                 .expect("the rim opens")
                 .edges;
             let links = links(&world, &found).expect("one section");
@@ -4022,19 +4252,15 @@ mod tests {
     /// five tolerances beside it. A ball grown from the edge reaches it there.
     const CROSSED_GAP: f64 = 5.0 * CROSSED_TOL * CROSSED_TOL / CROSSED_ROUND;
 
-    /// The union of the cylinders of radius 1 about the z and the x axis, 6 long: their four intersection edges, concave,
-    /// run from (0, −1, 0) to (0, 1, 0), where the cylinders are tangent, the normal of both ±y. The surface of the
-    /// first face of the edge returned is moved by `gap` along y, and that edge gets the tolerance [`CROSSED_TOL`]: it
-    /// lies within it on both faces, but off their intersection, which then bypasses (0, 1, 0) at the distance
-    /// √(2·`gap`), gap / θ beside the edge where the faces open by θ. The body, the edge, and its parameters at
-    /// (0, 1, 0) and a seventh of its range from there.
-    fn crossed_cylinders(world: &mut World, gap: f64) -> (BodyId, EdgeId, f64, f64) {
+    /// What `op` makes of the cylinder of radius 1 about the z axis and the one of radius `r` about the line through
+    /// (0, 1 − `r`, 0) along x, each 6 long: both are tangent at (0, 1, 0), the normal of both y, where intersection
+    /// edges end. The body, one of these edges, and its parameters at (0, 1, 0) and a seventh of its range from there.
+    fn touching_cylinders(world: &mut World, r: f64, op: crate::BoolOp) -> (BodyId, EdgeId, f64, f64) {
         let along = |origin: Vec3, axis: Vec3, x: Vec3| pm_geometry::Frame::new(origin, axis, x).expect("not parallel");
-        let a = crate::boolean_tests::column_on(world, 1, along(Vec3::new(0.0, 0.0, -3.0), Vec3::Z, Vec3::X), 1.0, 6.0);
-        let b = crate::boolean_tests::column_on(world, 2, along(Vec3::new(-3.0, 0.0, 0.0), Vec3::X, Vec3::Y), 1.0, 6.0);
-        world
-            .boolean(a, &[b], crate::BoolOp::Unite)
-            .expect("two crossed cylinders unite");
+        let (up, across) = (Vec3::new(0.0, 0.0, -3.0), Vec3::new(-3.0, 1.0 - r, 0.0));
+        let a = crate::boolean_tests::column_on(world, 1, along(up, Vec3::Z, Vec3::X), 1.0, 6.0);
+        let b = crate::boolean_tests::column_on(world, 2, along(across, Vec3::X, Vec3::Y), r, 6.0);
+        world.boolean(a, &[b], op).expect("two crossed cylinders");
         crate::boolean_tests::name_all(world);
         let top = Vec3::new(0.0, 1.0, 0.0);
         let edge = world
@@ -4043,6 +4269,22 @@ mod tests {
             .map(|(id, _)| id)
             .find(|&id| world.edge(id).vertices().any(|v| v.point().dist(top) < 1e-9))
             .expect("an intersection edge ends at the tangent point");
+        let e = world.edge(edge);
+        let (end, other) = if e.end().expect("vertices").point().dist(top) < 1e-9 {
+            (e.t1(), e.t0())
+        } else {
+            (e.t0(), e.t1())
+        };
+        (a, edge, end, end + (other - end) / 7.0)
+    }
+
+    /// The union of the cylinders of radius 1 about the z and the x axis ([`touching_cylinders`]): their four
+    /// intersection edges, concave, run from (0, −1, 0) to (0, 1, 0), where the cylinders are tangent. The surface of
+    /// the first face of the edge returned is moved by `gap` along y, and that edge gets the tolerance
+    /// [`CROSSED_TOL`]: it lies within it on both faces, but off their intersection, which then bypasses (0, 1, 0) at
+    /// the distance √(2·`gap`), gap / θ beside the edge where the faces open by θ. What [`touching_cylinders`] returns.
+    fn crossed_cylinders(world: &mut World, gap: f64) -> (BodyId, EdgeId, f64, f64) {
+        let (body, edge, end, next) = touching_cylinders(world, 1.0, crate::BoolOp::Unite);
         let face = world
             .edge(edge)
             .lanes()
@@ -4056,13 +4298,33 @@ mod tests {
             .transformed(&Transform::from_translation(Vec3::new(0.0, gap, 0.0)));
         world.face_mut(face).set_surface(moved);
         world.edge_mut(edge).set_tol(CROSSED_TOL);
-        let e = world.edge(edge);
-        let (end, other) = if e.end().expect("vertices").point().dist(top) < 1e-9 {
-            (e.t1(), e.t0())
-        } else {
-            (e.t0(), e.t1())
-        };
-        (a, edge, end, end + (other - end) / 7.0)
+        (body, edge, end, next)
+    }
+
+    /// Both ways in which a blend may close where its faces are tangent within the tolerance of the edge only.
+    const BOTH_WAYS: [TangentEnds; 2] = [TangentEnds::Told, TangentEnds::Closed];
+
+    /// [`meeting_near_end`] for a blend that closes as `ends` says, and whether it noted an end that the faces do not
+    /// tell.
+    fn meets(
+        e: EdgeRef<'_>,
+        at: (f64, f64),
+        ball: &Ball<'_>,
+        convex: bool,
+        ends: TangentEnds,
+    ) -> (Result<Meeting, BlendError>, bool) {
+        let untold = Cell::new(false);
+        let rule = TangentRule::new(ends, &untold);
+        let [(end, opens), (next, beside)] = [at.0, at.1].map(|t| (t, opening(e, t, ball.lever)));
+        let opens = opening_at_end(e, (end, opens), beside, ball, rule);
+        let met = meeting_near_end(e, (end, opens), (next, convex), ball, rule);
+        (met, untold.get())
+    }
+
+    /// The parameter of the edge of [`crossed_cylinders`] that lies `distance` before its end `top`, from which `next`
+    /// lies towards its middle.
+    fn before_the_top(e: EdgeRef<'_>, (top, next): (f64, f64), distance: f64) -> f64 {
+        top + (next - top) * distance / e.curve().eval(top).dist(e.curve().eval(next))
     }
 
     #[test]
@@ -4076,39 +4338,396 @@ mod tests {
             Some(false),
             "concave below"
         );
-        assert!(matches!(
-            meeting_near_end(e, (top, next), &Ball::constant(CROSSED_ROUND), false),
-            Ok(Meeting::AtEnd(RunOut::Tangent))
-        ));
+        for ends in BOTH_WAYS {
+            assert!(matches!(
+                meets(e, (top, next), &Ball::constant(CROSSED_ROUND), false, ends),
+                (Ok(Meeting::AtEnd(RunOut::Tangent)), false)
+            ));
+        }
     }
 
     /// How far before the point where the cylinders of [`crossed_cylinders`] are tangent a range ends that ends where
     /// they are tangent within the tolerance of the edge only: there they open by about 7·10⁻⁴, less than tol / r =
-    /// 2·10⁻³ and more than the fit accuracy over the way to the opening of [`run_out_opening`], about 3·10⁻⁴.
+    /// 2·10⁻³, and the band is 3.5·10⁻⁵ wide.
     const SHORT_OF_TANGENT: f64 = 1e-3;
 
     #[test]
-    fn a_ball_is_asked_closer_to_an_end_where_the_faces_are_tangent_within_the_tolerance_of_the_edge_only() {
+    fn a_round_closes_where_the_faces_lack_an_angle_to_be_tangent_that_the_tolerance_of_the_edge_holds() {
+        // The faces cross beside the edge, by 1.1·10⁻⁴ where they open by the angle of `run_out_opening`, 3·10⁻³, and
+        // by more the less they open: 5·10⁻⁴ where the range ends short of the tangent point, five times the tolerance
+        // of the edge. By 3.5·10⁻⁷ alone they leave each other there, and which side of the edge a contact point lies
+        // on says nothing. The ball is asked where it does: there both lie on the edge within its tolerance, and the
+        // band closes at the end of the range as it does at the tangent point. Up to it the band lies on both faces.
+        let gap = 0.35 * CROSSED_GAP;
+        let mut world = World::new();
+        let (_, edge, top, next) = crossed_cylinders(&mut world, gap);
+        let e = world.edge(edge);
+        let ball = Ball::constant(CROSSED_ROUND);
+        let along = |distance: f64| before_the_top(e, (top, next), distance);
+        for (distance, lacking) in [(0.0, 0.0..1e-9), (SHORT_OF_TANGENT, 3e-4..run_out_opening())] {
+            let end = along(distance);
+            assert!(opening(e, end, CROSSED_ROUND).is_none(), "tangent within the tolerance");
+            let lacks = e.opening(end).abs();
+            assert!(lacking.contains(&lacks), "{distance} before the tangent point: {lacks}");
+            let met = meets(e, (end, next), &ball, false, TangentEnds::Closed);
+            assert!(
+                matches!(met, (Ok(Meeting::AtEnd(RunOut::Tangent)), false)),
+                "{distance} before the tangent point: {met:?}"
+            );
+            let (range, run_outs) = if end < next {
+                ((end, next), [Some(RunOut::Tangent), None])
+            } else {
+                ((next, end), [None, Some(RunOut::Tangent)])
+            };
+            let section = Extent::Ball(CROSSED_ROUND).section();
+            let along_edges = Continuations::closing(TangentEnds::Closed);
+            let (band, ends) = edge_blend(&world, edge, range, &section, false, run_outs, &along_edges)
+                .expect("the band up to the end");
+            assert_eq!(ends, run_outs);
+            for (side, lane) in [SupportSide::Left, SupportSide::Right]
+                .into_iter()
+                .zip(support_lanes(e, false))
+            {
+                let contact = band
+                    .contact(side, range.0, range.1)
+                    .expect("a contact curve up to the end");
+                let support = lane.face().surface();
+                for before in [0.0, 1e-3, 2e-3, 3e-3, 4e-3, 6e-3, 1e-2, 0.1] {
+                    let point = contact.curve.eval(along(distance + before));
+                    let near = support.uv_of(point, pm_numerics::Vec2::ZERO).expect("a cylinder");
+                    let off = point.dist(support.eval(near.x, near.y));
+                    assert!(
+                        off <= gap + FIT_ACCURACY,
+                        "{before} before an end {distance} short of the tangent point: {off:e} off a face"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn as_the_faces_tell_a_ball_is_asked_closer_to_an_end_where_they_are_tangent_within_the_tolerance_of_the_edge_only()
+    {
         // Where the faces open by the angle of `run_out_opening`, 3·10⁻³, both contact points lie on the edge within
-        // its tolerance; where the band closes, at 2·10⁻³, one lies beyond it. Up to the tangent point the blend takes
-        // the limit there from the first place on; up to an end before it there is no such limit, and the contact point
-        // beyond the edge counts.
+        // its tolerance; where the band closes, at 2·10⁻³, one lies beyond it. Up to the tangent point the ball is
+        // asked at the first place. Up to an end before it the faces lack more than the accuracy of a fit to be
+        // tangent, and as they tell a round ends where that contact point meets the edge.
         let mut world = World::new();
         let (_, edge, top, next) = crossed_cylinders(&mut world, 0.35 * CROSSED_GAP);
         let e = world.edge(edge);
-        let ball = Ball::constant(CROSSED_ROUND);
-        let met = meeting_near_end(e, (top, next), &ball, false);
-        assert!(matches!(met, Ok(Meeting::AtEnd(RunOut::Tangent))), "{met:?}");
-        let point = |t: f64| e.curve().eval(t);
-        let before = top + (next - top) * SHORT_OF_TANGENT / point(top).dist(point(next));
+        let round = Ball::constant(CROSSED_ROUND);
+        let before = before_the_top(e, (top, next), SHORT_OF_TANGENT);
+        let met = meets(e, (top, next), &round, false, TangentEnds::Told);
+        assert!(matches!(met, (Ok(Meeting::AtEnd(RunOut::Tangent)), false)), "{met:?}");
+        let met = meets(e, (before, next), &round, false, TangentEnds::Told);
         assert!(
-            opening(e, before, CROSSED_ROUND).is_none(),
-            "tangent within the tolerance"
+            matches!(met, (Ok(Meeting::Inside { tangent: true, .. }), true)),
+            "{met:?}"
         );
-        let lacking = e.opening(before).abs();
-        assert!((3e-4..run_out_opening()).contains(&lacking), "{lacking}");
-        let met = meeting_near_end(e, (before, next), &ball, false);
-        assert!(matches!(met, Ok(Meeting::Inside { tangent: true, .. })), "{met:?}");
+    }
+
+    #[test]
+    fn a_conic_ends_where_a_contact_point_meets_the_edge_before_an_end_where_the_faces_are_tangent() {
+        // It has no limit where the faces become tangent. So it is asked where its band closes to the tolerance of the
+        // edge, also up to the tangent point itself and whichever way a blend may close there, and one of its contact
+        // points lies beyond the edge there. No way to close is left out by that.
+        let mut world = World::new();
+        let (_, edge, top, next) = crossed_cylinders(&mut world, 0.35 * CROSSED_GAP);
+        let e = world.edge(edge);
+        let conic = BlendSection::conic(Law::Constant(CROSSED_ROUND), Law::Constant(0.5));
+        let before = before_the_top(e, (top, next), SHORT_OF_TANGENT);
+        for ball in [Ball::of(&conic, e), Ball::constant(CROSSED_ROUND).sized_as(&conic, e)] {
+            for end in [top, before] {
+                for ends in BOTH_WAYS {
+                    let met = meets(e, (end, next), &ball, false, ends);
+                    assert!(
+                        matches!(met, (Ok(Meeting::Inside { tangent: true, .. }), false)),
+                        "{met:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_blend_has_no_end_where_its_cross_section_is_neither_a_point_nor_long_enough_for_an_edge() {
+        // A contact curve meets the edge 2.3·10⁻³ before the point where the faces are tangent, where they open by
+        // about 3·10⁻³ and the cross section is about 9·10⁻⁴ wide: more than a vertex holds, less than ten times the
+        // tolerance of the edge. The faces tell no other end, and the round closes at the end of the range, where its
+        // band is as wide as that tolerance.
+        let (radius, tol) = (0.3, 2.0 * CROSSED_TOL);
+        let opens = 3e-3;
+        let mut world = World::new();
+        let (_, edge, top, next) = crossed_cylinders(&mut world, radius * opens * opens / 2.0);
+        world.edge_mut(edge).set_tol(tol);
+        let e = world.edge(edge);
+        let (end, ball) = (before_the_top(e, (top, next), 4.5e-4), Ball::constant(radius));
+        assert!(
+            opening(e, end, radius).is_none(),
+            "tangent within the tolerance of the edge"
+        );
+        let met = meets(e, (end, next), &ball, false, TangentEnds::Told);
+        let (Ok(Meeting::Inside { width, .. }), true) = met else {
+            panic!("a contact curve meets the edge before the end, got {met:?}");
+        };
+        assert!((width - radius * opens).abs() < 0.1 * radius * opens, "{width}");
+        assert!(!is_point(e, width) && !is_end_edge(e, width));
+        assert!(is_end_edge(e, MIN_FEATURE_FACTOR * tol) && is_end_edge(e, 1.01 * MIN_FEATURE_FACTOR * tol));
+        assert!(!is_end_edge(e, 0.99 * MIN_FEATURE_FACTOR * tol));
+        let middle = (e.t0() + e.t1()) / 2.0;
+        let range = (end.min(middle), end.max(middle));
+        let checked = |ends: TangentEnds| {
+            let untold = Cell::new(false);
+            let rule = TangentRule::new(ends, &untold);
+            let section = BlendSection::circular(Law::Constant(radius));
+            let checked = check_for(&section, &world, edge, range, &ball, Some(radius), rule);
+            (checked, untold.get())
+        };
+        let (told, untold) = checked(TangentEnds::Told);
+        let refused = matches!(told, Err(BlendError::Unsupported(BlendUnsupported::RunOut(id))) if id == edge);
+        assert!(refused && untold, "{told:?}");
+        let (Ok(Checked::Opens(opening)), false) = checked(TangentEnds::Closed) else {
+            panic!("the round closes at the end");
+        };
+        assert!(opening.run_outs.contains(&Some(RunOut::Tangent)), "{opening:?}");
+    }
+
+    /// The face beside the edge of [`edge_beside_a_patch`].
+    #[derive(Clone, Copy)]
+    struct Patch {
+        /// The angle it lacks to be tangent to the top at x = 0.
+        lacks: f64,
+        /// How much it is bent across the edge at x = 0.
+        bent: f64,
+        /// How far it lies above the edge.
+        lifted: f64,
+    }
+
+    /// The angle a patch lacks to be tangent to the top at which the band of a ball of radius 1 is half as wide as the
+    /// tolerance of the edge, [`CROSSED_TOL`].
+    const PATCH_LACKING: f64 = 0.5 * CROSSED_TOL;
+
+    /// The opening of the faces of the edge of [`edge_beside_a_patch`] by x², beyond what the patch lacks at x = 0: at
+    /// x = 1 they open by about the angle of [`run_out_opening`], 3·10⁻³.
+    const PATCH_OPENS: f64 = 3.1e-3;
+
+    /// Up to which x the patch of [`edge_beside_a_patch`] is bent.
+    const PATCH_BENT: f64 = 0.5;
+
+    /// The edge of [`box_edge`], along x from 0 to 10, with the tolerance [`CROSSED_TOL`] and `patch` in place of the
+    /// front: at the distance w beyond the edge it lies θ·w + c·w² below the plane of the top, less what it is lifted,
+    /// where the faces open by θ = [`Patch::lacks`] + [`PATCH_OPENS`] · x² and the patch is bent by c = [`Patch::bent`]
+    /// · (1 − x / [`PATCH_BENT`])³ up to x = [`PATCH_BENT`] and by 0 beyond. A ball of radius r in the box touches the
+    /// top and the patch beside the edge only where 2·c·r < 1: elsewhere the patch is bent more than the ball there.
+    fn edge_beside_a_patch(world: &mut World, patch: Patch) -> EdgeId {
+        use pm_geometry::{KnotVector, Line2, NurbsSurface, PCurve};
+        use pm_numerics::Vec2;
+        use pm_topology::Facing;
+        const LENGTH: f64 = 10.0;
+        let edge = box_edge(world);
+        let e = world.edge(edge);
+        let front = e
+            .faces()
+            .find(|f| f.lanes().all(|l| l.start_vertex().expect("a vertex").point().y < 1.0))
+            .expect("the front");
+        // Its normal u × v is that of the top for v against the way beyond the edge, as for a face that faces outwards.
+        let along_v = match front.facing() {
+            Facing::Outward => -1.0,
+            Facing::Inward => 1.0,
+        };
+        let (lane, front) = (e.lane_in(front.id()).expect("a lane of the edge").id(), front.id());
+        // The control values over x of θ and c, of degree 3 with a knot at PATCH_BENT, and of x itself: each the polar
+        // form at three knots in a row, the mean of these knots for x and that of their products for x².
+        let (across_knots, square) = (PATCH_BENT * LENGTH, LENGTH * LENGTH);
+        let x = [
+            0.0,
+            PATCH_BENT,
+            PATCH_BENT + LENGTH,
+            PATCH_BENT + 2.0 * LENGTH,
+            3.0 * LENGTH,
+        ]
+        .map(|sum| sum / 3.0);
+        let opens = [0.0, 0.0, across_knots, 2.0 * across_knots + square, 3.0 * square]
+            .map(|sum| patch.lacks + PATCH_OPENS * sum / 3.0);
+        let bend = [patch.bent, 0.0, 0.0, 0.0, 0.0];
+        let edge_height = LENGTH + patch.lifted;
+        // Those over w from −10 to 10 of 1, w and w², of degree 2 without a knot.
+        let across = [
+            (-LENGTH, LENGTH * LENGTH),
+            (0.0, -LENGTH * LENGTH),
+            (LENGTH, LENGTH * LENGTH),
+        ];
+        let points = (0..x.len())
+            .flat_map(|i| {
+                let across = if along_v > 0.0 {
+                    across
+                } else {
+                    [across[2], across[1], across[0]]
+                };
+                across.map(|(w, squared)| Vec3::new(x[i], -w, edge_height - opens[i] * w - bend[i] * squared))
+            })
+            .collect();
+        let knots =
+            |degree, values: &[f64]| Arc::new(KnotVector::new(degree, values.to_vec(), false).expect("clamped"));
+        let patch = NurbsSurface::new(
+            knots(3, &[0.0, 0.0, 0.0, 0.0, PATCH_BENT, LENGTH, LENGTH, LENGTH, LENGTH]),
+            knots(2, &[-LENGTH, -LENGTH, -LENGTH, LENGTH, LENGTH, LENGTH]),
+            points,
+            Vec::new(),
+        )
+        .expect("regular");
+        let on_patch = |t: f64| Vec2::new(world.edge(edge).curve().eval(t).x, 0.0);
+        let pcurve = PCurve::Line2(Line2::new(on_patch(0.0), on_patch(1.0) - on_patch(0.0)));
+        world.face_mut(front).set_surface(Surface::Nurbs(Arc::new(patch)));
+        world.lane_mut(lane).set_pcurve(pcurve);
+        world.edge_mut(edge).set_tol(CROSSED_TOL);
+        edge
+    }
+
+    #[test]
+    fn a_tangent_end_beside_which_no_ball_fits_is_told_by_the_ball_where_the_faces_open() {
+        // Tangent at x = 0 within the tolerance of the edge. Where the band closes to that tolerance, at x = 0.13, the
+        // patch is bent more than the ball beside the edge, and the solve finds none. With the bend gone at x = 1,
+        // where the faces open by the angle of `run_out_opening`, the ball there tells that no contact curve meets the
+        // edge.
+        let mut world = World::new();
+        let patch = Patch {
+            lacks: PATCH_LACKING,
+            bent: 2.0,
+            lifted: 0.0,
+        };
+        let edge = edge_beside_a_patch(&mut world, patch);
+        let e = world.edge(edge);
+        let at = |x: f64| e.curve().project(Vec3::new(x, 0.0, 10.0), e.t0(), e.t1()).0;
+        let ball = Ball::constant(1.0);
+        assert!(opening(e, at(0.0), 1.0).is_none(), "tangent within the tolerance");
+        let closed = sqrt((CROSSED_TOL - PATCH_LACKING) / PATCH_OPENS);
+        assert!((ball.arc(e, at(closed)) - CROSSED_TOL).abs() < 1e-9);
+        assert!(
+            clearances(e, at(closed), 1.0, true).is_err(),
+            "no ball where the band closes"
+        );
+        let met = meets(e, (at(0.0), at(2.0)), &ball, true, TangentEnds::Closed);
+        assert!(matches!(met, (Ok(Meeting::AtEnd(RunOut::Tangent)), false)), "{met:?}");
+        // The faces themselves tell no end: the ball that would is not found.
+        let met = meets(e, (at(0.0), at(2.0)), &ball, true, TangentEnds::Told);
+        assert!(
+            matches!(met, (Err(BlendError::Unsupported(BlendUnsupported::RunOut(_))), true)),
+            "{met:?}"
+        );
+    }
+
+    #[test]
+    fn a_blend_ends_where_a_contact_point_passes_the_edge_as_both_faces_tell_whichever_way_it_closes() {
+        // A patch lifted by g meets the top g / θ beside the edge where the faces open by θ. The contact points of a
+        // ball of radius 1 lie θ / 2 on either side of that place, so the one on the top passes the edge where
+        // θ² / 2 = g, and lies beyond it from there to the end. The last place at which the faces tell it is where
+        // they open by 3.2·10⁻³. A patch lifted by 2·10⁻⁶ has it pass nearer to the end: at the end the faces are
+        // tangent, and the blend closes there; only where they lack an angle there, and the blend closes as they tell,
+        // the ball is asked nearer to the end, and the blend ends before. A patch lifted by up to the tolerance of
+        // the edge has it pass farther from the end, and the blend ends there in either way.
+        for (part, lacks, ends_before) in [
+            (0.02, PATCH_LACKING, [true, false]),
+            (0.02, 0.0, [false, false]),
+            (0.5, PATCH_LACKING, [true, true]),
+            (0.5, 0.0, [true, true]),
+            (1.0, PATCH_LACKING, [true, true]),
+            (1.0, 0.0, [true, true]),
+        ] {
+            let lifted = part * CROSSED_TOL;
+            let mut world = World::new();
+            let patch = Patch {
+                lacks,
+                bent: 0.0,
+                lifted,
+            };
+            let edge = edge_beside_a_patch(&mut world, patch);
+            let e = world.edge(edge);
+            let at = |x: f64| e.curve().project(Vec3::new(x, 0.0, 10.0), e.t0(), e.t1()).0;
+            let opens = sqrt(2.0 * lifted);
+            let passes = sqrt((opens - lacks) / PATCH_OPENS);
+            for (ends, before) in BOTH_WAYS.into_iter().zip(ends_before) {
+                let (met, untold) = meets(e, (at(0.0), at(5.0)), &Ball::constant(1.0), true, ends);
+                match met {
+                    Ok(Meeting::Inside {
+                        t,
+                        width,
+                        tangent: true,
+                    }) if before => {
+                        let x = e.curve().eval(t).x;
+                        assert!((x - passes).abs() < 1e-3 * passes, "{part}: {x} for {passes}");
+                        assert!((width - opens).abs() < 1e-3 * opens, "{part}: {width} for {opens}");
+                    }
+                    Ok(Meeting::AtEnd(RunOut::Tangent)) if !before => {}
+                    met => panic!("{part}, {lacks}, {ends:?}: {met:?}"),
+                }
+                let asked_nearer = ends == TangentEnds::Told && lacks > 0.0;
+                assert_eq!(untold, asked_nearer, "{part}, {lacks}, {ends:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_end_at_which_the_faces_open_to_the_other_side_by_a_point_is_tangent_for_a_blend_that_closes_there() {
+        // At the end the faces open to the other side by the angle a, the band of a ball of radius 1 is a wide there,
+        // and they turn at x = √(a / 3.1·10⁻³). A band of twice the tolerance of the edge is a point.
+        for (turned, is_a_point) in [(2.0 * CROSSED_TOL, true), (20.0 * CROSSED_TOL, false)] {
+            let mut world = World::new();
+            let patch = Patch {
+                lacks: -turned,
+                bent: 0.0,
+                lifted: 0.0,
+            };
+            let edge = edge_beside_a_patch(&mut world, patch);
+            let e = world.edge(edge);
+            assert_eq!(is_point(e, turned), is_a_point);
+            let at = |x: f64| e.curve().project(Vec3::new(x, 0.0, 10.0), e.t0(), e.t1()).0;
+            assert_eq!(opening(e, at(0.0), 1.0).map(|(convex, _)| convex), Some(false));
+            let turns = sqrt(turned / PATCH_OPENS);
+            for ends in BOTH_WAYS {
+                let (met, untold) = meets(e, (at(0.0), at(5.0)), &Ball::constant(1.0), true, ends);
+                let closes = is_a_point && ends == TangentEnds::Closed;
+                match met {
+                    Ok(Meeting::AtEnd(RunOut::Tangent)) if closes => {}
+                    Ok(Meeting::Turns(t)) if !closes => {
+                        let x = e.curve().eval(t).x;
+                        assert!((x - turns).abs() < 1e-3 * turns, "{x} for {turns}");
+                    }
+                    met => panic!("{turned}, {ends:?}: {met:?}"),
+                }
+                assert_eq!(untold, is_a_point && !closes, "{turned}, {ends:?}");
+            }
+            // A conic does not close where the faces are tangent: it is taken as it is found in either way.
+            let conic = BlendSection::conic(Law::Constant(1.0), Law::Constant(0.5));
+            for ends in BOTH_WAYS {
+                let met = meets(e, (at(0.0), at(5.0)), &Ball::of(&conic, e), true, ends);
+                assert!(matches!(met, (Ok(Meeting::Turns(_)), false)), "{ends:?}: {met:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tangent_end_beside_which_no_ball_fits_where_the_faces_open_has_no_run_out() {
+        // The common part of cylinders of the radii 1 and 0.5 that are tangent at one point: a ball between both sizes
+        // touches the wide one from inside anywhere, but the narrow one, which it does not fit into, at that point
+        // alone.
+        let mut world = World::new();
+        let (_, edge, top, next) = touching_cylinders(&mut world, 0.5, crate::BoolOp::Intersect);
+        let e = world.edge(edge);
+        assert_eq!(
+            opening(e, next, 0.7).map(|(convex, _)| convex),
+            Some(true),
+            "convex below"
+        );
+        assert!(opening(e, top, 0.7).is_none(), "tangent at the top");
+        for ends in BOTH_WAYS {
+            let (met, untold) = meets(e, (top, next), &Ball::constant(0.7), true, ends);
+            assert!(
+                matches!(met, Err(BlendError::Unsupported(BlendUnsupported::RunOut(id))) if id == edge),
+                "{met:?}"
+            );
+            assert!(!untold, "the other way asks the ball at the same place");
+        }
     }
 
     #[test]
@@ -4117,11 +4736,23 @@ mod tests {
         let (body, edge, top, next) = crossed_cylinders(&mut world, CROSSED_GAP);
         let e = world.edge(edge);
         assert!(opening(e, top, CROSSED_ROUND).is_none(), "tangent at the top");
-        let met = meeting_near_end(e, (top, next), &Ball::constant(CROSSED_ROUND), false);
-        let Ok(Meeting::Inside { t, width, tangent }) = met else {
-            panic!("a contact curve crosses the edge before the top, got {met:?}");
-        };
-        assert!(tangent);
+        let ball = Ball::constant(CROSSED_ROUND);
+        // The faces are tangent within the accuracy of a fit: both ways ask the ball at the same place.
+        let [met, closing] = BOTH_WAYS.map(|ends| {
+            let (met, untold) = meets(e, (top, next), &ball, false, ends);
+            let Ok(Meeting::Inside {
+                t,
+                width,
+                tangent: true,
+            }) = met
+            else {
+                panic!("a contact curve crosses the edge before the top, got {met:?}");
+            };
+            assert!(!untold, "{ends:?}");
+            (t, width)
+        });
+        assert_eq!(met, closing);
+        let (t, width) = met;
         // There the contact curve meets the edge: one contact point on it within its tolerance, none beyond it, and
         // the cross section as wide as both clearances.
         let tol = e.tolerance();
@@ -4147,8 +4778,8 @@ mod tests {
     #[test]
     fn a_tangent_end_within_the_tolerance_only_refuses_neither_a_round_nor_a_curvature_section() {
         // Both contact points come together at the end within the tolerance of the edge, and a little before it one of
-        // them crosses the edge. A round is built either way, closed in the end or at the crossing. The conic and the
-        // curvature-continuous section would close in a pole at the end: they stop at the crossing.
+        // them crosses the edge. A round ends at the crossing or closes at the end, as it is asked to. The conic and
+        // the curvature-continuous section would close in a pole at the end: they stop at the crossing either way.
         let mut world = World::new();
         let (_, edge, top, next) = crossed_cylinders(&mut world, 0.35 * CROSSED_GAP);
         let e = world.edge(edge);
@@ -4163,23 +4794,29 @@ mod tests {
             },
             BallCurve::Curvature { shape: 0.5, g3: false },
         ];
-        for curve in curves {
+        for (curve, ends) in curves
+            .into_iter()
+            .flat_map(|curve| BOTH_WAYS.map(|ends| (curve.clone(), ends)))
+        {
             let section = BlendSection::Ball {
                 size: BallSize::Radius(Law::Constant(CROSSED_ROUND)),
                 curve,
             };
-            let ball = Ball::of(&section, e);
-            match check_for(&section, &world, edge, range, &ball, Some(CROSSED_ROUND)) {
-                Ok(Checked::RunsOutAt { places, .. }) => {
+            let (ball, untold) = (Ball::of(&section, e), Cell::new(false));
+            let rule = TangentRule::new(ends, &untold);
+            match check_for(&section, &world, edge, range, &ball, Some(CROSSED_ROUND), rule) {
+                Ok(Checked::RunsOutAt { places, .. }) if !(section.is_ball_arc() && rule.closes()) => {
                     assert_eq!(places.len(), 1, "{section:?}: {places:?}");
                     let clearance = clearances(e, places[0].t, CROSSED_ROUND, false).expect("a ball at the place");
                     let on_the_edge = |&c: &f64| classify(c, e.tolerance()) == Comparison::Within;
                     assert!(clearance.iter().any(on_the_edge), "{section:?}: {clearance:?}");
+                    assert_eq!(untold.get(), section.is_ball_arc(), "{section:?}");
                 }
-                Ok(Checked::Opens(opens)) if section.is_ball_arc() => {
+                Ok(Checked::Opens(opens)) if section.is_ball_arc() && rule.closes() => {
                     assert!(opens.run_outs.contains(&Some(RunOut::Tangent)), "{opens:?}");
+                    assert!(!untold.get());
                 }
-                other => panic!("{section:?} is refused: {other:?}"),
+                other => panic!("{section:?} closed as {ends:?}: {other:?}"),
             }
         }
     }

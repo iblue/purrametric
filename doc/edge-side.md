@@ -4,7 +4,7 @@ When is an Edge convex, when concave, and when neither? A Fillet, a Chamfer, an 
 
 ## The rule
 
-**An Edge has a side only over a size.** The size s is how far what is made at the Edge reaches beside it: the radius of a round, the lever of a chamfer, the distance of an offset. By the angle α between the normals of its two Faces the Faces part over that size by α · s. An Edge may be off by `MAX_LOCAL_TOL` (0.001 mm), so:
+**An Edge has a side only over a size.** The size s is how far what is made at the Edge reaches beside it: the radius of a round, the lever of a chamfer, the distance of an offset. By the angle α by which its two Faces turn against each other about the Edge they part over that size by α · s. An Edge may be off by `MAX_LOCAL_TOL` (0.001 mm), so:
 
 | α · s | the Edge is | what an operation does |
 |---|---|---|
@@ -13,6 +13,8 @@ When is an Edge convex, when concave, and when neither? A Fillet, a Chamfer, an 
 | > 0.001 mm, the Faces bend inwards | concave | the case of a concave Edge |
 
 It is the rule for directions of the whole kernel (the angle times a lever against a tolerance) with the lever of the operation and not that of the Faces. A round of 1 mm has no use for the fact that two Faces of 100 mm part by 0.01 mm at their far ends.
+
+**The angle is the turn about the Edge.** Where the Edge lies on the intersection of its Faces, both normals are perpendicular to it, and α is the whole angle between them. An Edge holds its Faces only within its tolerance, though, and within that they can part along it as well. Two fills with a common side lie 9·10⁻⁵ mm apart half a millimetre before the Vertex where they meet. Their normals lean against each other by the slope of that gap: 3.6·10⁻⁴ rad along the Edge, against 6·10⁻⁵ rad across it. The lean opens no wedge and moves no contact point of a round across the Edge. So `opening` measures α seen along the Edge, for its size and for its sign. With the lean counted in, the angle would not pass zero where the Faces turn from one side to the other, but jump there.
 
 **Why the sign of the angle alone does not do.** Two Faces that join almost tangentially (a rebuilt Face, an imported Body, a loft along guides, knitted Faces) have normals that differ by the error of their fits. The sign of that difference changes from place to place and from fit to fit. An operation that reads it takes a smooth joint for a rim at one place and for a foot at the next.
 
