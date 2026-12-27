@@ -998,8 +998,8 @@ fn top_round_and_mantle(world: &mut World) -> (BodyId, EdgeId, FaceId) {
 }
 
 /// The round of [`top_and_round`] alone, cut across in its middle: two faces of one radian each around the axis on one
-/// blend surface, with a quarter of a circle of radius 1 between them. Returns the body, that edge, and the first face
-/// with its edge along the top.
+/// blend surface, with a quarter of a circle of radius 1 between them. Returns the body, that edge, and the second face
+/// with its edge along the top, which that one follows in the loop of the face.
 fn round_in_halves(world: &mut World) -> (BodyId, EdgeId, FaceId, EdgeId) {
     let mut whole = World::new();
     let (_, low) = top_and_round(&mut whole);
@@ -1053,7 +1053,7 @@ fn round_in_halves(world: &mut World) -> (BodyId, EdgeId, FaceId, EdgeId) {
     });
     name_all(world);
     assert_eq!(world.deep_check(Some(body)), vec![], "the round in two faces");
-    (body, across[1].0, faces[0], along_top[0])
+    (body, across[1].0, faces[1], along_top[1])
 }
 
 #[test]
