@@ -2893,12 +2893,13 @@ pub trait OperationsWorld {
     /// or an intersection that ends before); [`ExtendError::SurfaceEnds`] where the surface of a face ends
     /// before the distance, including a pole, a fold inside the new boundary or a missing blend cross section
     /// ([`pm_analysis::AnalysisWorld::fold_check_faces`] checks the interior for folds).
-    /// [`ExtendError::SidesDoNotMeet`] where what joins a moved edge does not reach the distance from it, or two sides
-    /// meet before the distance; [`ExtendError::CrossesItself`] where the new boundary of a face would
-    /// cover a place of its surface twice: a moved edge would run back on itself or more than once around its closed
-    /// curve, a face would reach once around a periodic surface, or a face that grew does not pass the check of its
-    /// geometry ([`pm_analysis::AnalysisWorld::check_faces`]); [`ExtendError::NotConverged`] where the curve of a
-    /// moved edge cannot be fitted. The world is unchanged after an error.
+    /// [`ExtendError::SidesDoNotMeet`] where what joins a moved edge does not reach the distance from it or leaves the
+    /// surface of the face by more than [`pm_numerics::MAX_LOCAL_TOL`], or two sides meet before the distance;
+    /// [`ExtendError::CrossesItself`] where the new boundary of a face would cover a place of its surface twice: a
+    /// moved edge would run back on itself or more than once around its closed curve, a face would reach once around
+    /// a periodic surface, or a face that grew does not pass the check of its geometry
+    /// ([`pm_analysis::AnalysisWorld::check_faces`]); [`ExtendError::NotConverged`] where the curve of a moved edge
+    /// cannot be fitted. The world is unchanged after an error.
     ///
     /// # Cost
     /// The check of the geometry of every face that grew, a few evaluations per span of its edges.
@@ -3214,6 +3215,8 @@ pub trait OperationsWorld {
     /// 3. **Edges:** at every remaining vertex with exactly two edges between the same faces, the edge with the
     ///    larger ID is merged into the other ([`World::merge_edges_at`]) if it continues it on its curve: the pieces
     ///    of one curve, or a line or a periodic curve lying on the same curve within the sum of their tolerances.
+    ///    A Vertex at an end of the merged Edge that the Curve or a Lane misses takes the distance as its tolerance,
+    ///    up to [`pm_numerics::MAX_LOCAL_TOL`]. Beyond that the two Edges stay apart.
     ///    Removing a Vertex changes which lane ends have to fit. Reconsider the remaining members of each group
     ///    after such a change, until no further Vertex goes.
     ///
