@@ -309,7 +309,7 @@ pub struct NurbsSurface {
     points: Vec<Vec3>,
     weights: Vec<f64>,
     core: Domain,
-    /// Sides where the first two control rows each reduce to a point with one weight. The normal
+    /// Sides where the first two control rows each reduce to a point, with weights of the same ratios. The normal
     /// numerator has a second factor of the distance from that side, verified at construction.
     second_order_poles: [bool; 4],
     transitions: [[Option<f64>; 2]; 2],
@@ -559,24 +559,21 @@ impl NurbsSurface {
             poles[SurfaceSide::VMax.index()] = one_point(&points, (0..nu).map(|i| i * nv + nv - 1));
         }
         // A constant inner row makes the transverse derivative constant along a collapsed side. With weights the
-        // quotient still varies along that side, unless those of both rows are constant as well.
+        // quotient still varies along that side, unless they have the same ratios in both rows.
         let mut second_order_poles = [false; 4];
         let row = |i: usize| (0..nv).map(move |j| i * nv + j);
         let column = |j: usize| (0..nu).map(move |i| i * nv + j);
         if u_knots.degree() >= 2 {
             for (side, [outer, inner]) in [(0, [0, 1]), (1, [nu - 1, nu - 2])] {
-                second_order_poles[side] = poles[side]
-                    && one_point(&points, row(inner))
-                    && one_weight(&weights, row(outer))
-                    && one_weight(&weights, row(inner));
+                second_order_poles[side] =
+                    poles[side] && one_point(&points, row(inner)) && same_shares(&weights, row(outer), row(inner));
             }
         }
         if v_knots.degree() >= 2 {
             for (side, [outer, inner]) in [(2, [0, 1]), (3, [nv - 1, nv - 2])] {
                 second_order_poles[side] = poles[side]
                     && one_point(&points, column(inner))
-                    && one_weight(&weights, column(outer))
-                    && one_weight(&weights, column(inner));
+                    && same_shares(&weights, column(outer), column(inner));
             }
         }
         let transitions = [
@@ -2455,18 +2452,19 @@ fn one_point(points: &[Vec3], mut indices: impl Iterator<Item = usize>) -> bool 
     })
 }
 
-/// True if the control points at `indices` have one weight, as those of a surface that is not rational (`weights`
-/// empty) do.
-fn one_weight(weights: &[f64], mut indices: impl Iterator<Item = usize>) -> bool {
+/// True if the weights of two neighbouring control rows have the same ratios to one another, as those of a surface that
+/// is not rational (`weights` empty) do: the shares of the controls at a place along the rows are then the same in both.
+fn same_shares(weights: &[f64], outer: impl Iterator<Item = usize>, inner: impl Iterator<Item = usize>) -> bool {
     if weights.is_empty() {
         return true;
     }
-    let first = weights[indices.next().expect("a row has control points")];
-    indices.all(|i| {
+    let mut pairs = outer.zip(inner).map(|(o, i)| (weights[o], weights[i]));
+    let (first_outer, first_inner) = pairs.next().expect("a row has control points");
+    pairs.all(|(o, i)| {
         equal_exact(
-            &weights[i],
-            &first,
-            "weights as given: the derivative across a pole is constant along it only where they are one exactly",
+            &(o * first_inner),
+            &(i * first_outer),
+            "weights as given: the derivative across a pole is constant along it only where their ratios are the same",
         )
     })
 }
