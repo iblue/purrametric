@@ -15,12 +15,12 @@ use pm_geometry::{
     KnotVector, Law, NormalSide, NurbsCurve, PCurveEval, Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, acos, asin, sin_cos, sin_cos_degrees, sqrt};
+use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, acos, asin, sin, sin_cos, sin_cos_degrees, sqrt, tan};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, FaceRef, Facing, LaneRef, VertexRef, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, EdgeId, FaceId, FaceRef, Facing, LaneRef, VertexRef, World};
 
-use crate::boolean_tests::extruded_from;
-use crate::boolean_tests::{block, column, column_on, extruded, name_all};
+use crate::blend_tests::fillet;
+use crate::boolean_tests::{block, column, column_on, extruded, extruded_along, extruded_from, name_all};
 use crate::local_sweep_tests::keep;
 use crate::prelude::*;
 use crate::tests::segment as side;
@@ -288,6 +288,154 @@ fn a_crease_whose_faces_part_at_its_ends_is_where_their_offsets_cross() {
         assert!(
             near(at.x, 2.0 * sin / cos) && near(at.y, -2.0),
             "where the offsets cross at {angle}: {at:?}"
+        );
+    }
+}
+
+/// The sheet of [`creased_walls`] whose walls turn by `angle`, with the edge between them stored as smooth: over the
+/// size of the walls, 33, that takes a tolerance of 33 times the angle, and the edge gets 40 times.
+fn walls_stored_as_smooth(world: &mut World, angle: f64) -> BodyId {
+    let body = creased_walls(world, angle);
+    name_all(world);
+    let crease = world.body(body).edges().find(|e| e.lanes().count() == 2);
+    let crease = crease.map(|e| e.id()).expect("the crease");
+    world.edge_mut(crease).set_tol(40.0 * angle.abs());
+    world.edge_mut(crease).set_smooth(true);
+    assert_eq!(world.deep_check(Some(body)), vec![], "{angle}");
+    body
+}
+
+#[test]
+fn the_vertices_of_an_edge_stored_as_smooth_lie_in_the_middle_of_its_images() {
+    // Walls that turn by 10⁻⁵, either way: over the distance 20 the images of the ends of the edge part by 2·10⁻⁴.
+    // Halfway between them each lies 10⁻⁴ off, which the vertex holds.
+    let (angle, distance): (f64, f64) = (1e-5, 20.0);
+    for angle in [angle, -angle] {
+        let mut world = World::new();
+        let body = walls_stored_as_smooth(&mut world, angle);
+        let skin = skin_of(&mut world, body, distance);
+        let image = world.body(skin).edges().find(|e| e.lanes().count() == 2);
+        let (sin, cos) = sin_cos(angle);
+        let images = [Vec3::new(0.0, -distance, 0.0), Vec3::new(sin, -cos, 0.0) * distance];
+        for vertex in image.expect("the image of the crease").vertices() {
+            let height = Vec3::Z * vertex.point().z;
+            let middle = (images[0] + images[1]) * 0.5 + height;
+            assert!(vertex.point().coincides(middle, 1e-9), "{:?}", vertex.point());
+            let half = 0.5 * angle.abs() * distance;
+            let tolerance = vertex.tolerance();
+            assert!(
+                tolerance > half - 1e-9 && tolerance < half + LINEAR_RESOLUTION,
+                "{tolerance}"
+            );
+        }
+        assert_eq!(world.deep_check(Some(skin)), vec![], "{angle}");
+    }
+}
+
+#[test]
+fn a_vertex_does_not_hold_images_beyond_the_largest_local_tolerance() {
+    // The same walls over 220: the images part by 2.2·10⁻³, and either lies 1.1·10⁻³ from the middle, more than the
+    // 10⁻³ a vertex may take.
+    let mut world = World::new();
+    let body = walls_stored_as_smooth(&mut world, 1e-5);
+    let faces = faces_of(&world, body);
+    let failed = world.offset_faces(&faces, 220.0, |_| name(Token::Body, 9));
+    assert!(
+        matches!(failed, Err(OffsetFacesError::Skin(SkinError::VertexSplits(_)))),
+        "{failed:?}"
+    );
+}
+
+/// A prism of 40 × 20 × 10 along a direction that leans by 0.1, whose front bends inwards by twice 0.1° at its middle,
+/// with a round of 1 on both front edges of the top, and all faces moved outwards by `out`: made at the new places, so
+/// that nothing is offset.
+fn rounded_with_a_bent_front(world: &mut World, out: f64) -> BodyId {
+    let (half, depth, height, slant) = (20.0, 20.0, 10.0, 0.1);
+    let drop = -half * tan(0.1_f64.to_radians());
+    let ring = [
+        Vec3::new(-half, drop, 0.0),
+        Vec3::ZERO,
+        Vec3::new(half, drop, 0.0),
+        Vec3::new(half, depth, 0.0),
+        Vec3::new(-half, depth, 0.0),
+    ];
+    let next = |k: usize| (k + 1) % ring.len();
+    // The line of each side at the new height of the bottom. A side that leans by a share of the lean of the prism
+    // moves in the plane of the bottom by more than its distance.
+    let sides: Vec<(Vec3, Vec3)> = (0..ring.len())
+        .map(|k| {
+            let along = (ring[next(k)] - ring[k]).normalized().expect("a side");
+            let outwards = Vec3::new(along.y, -along.x, 0.0);
+            let lean = outwards.x * slant;
+            let by = out * sqrt(1.0 + lean * lean);
+            (ring[k] + outwards * by - Vec3::new(slant * out, 0.0, 0.0), along)
+        })
+        .collect();
+    let corners: Vec<Vec3> = (0..ring.len())
+        .map(|k| {
+            let ((p, d), (q, e)) = (sides[(k + ring.len() - 1) % ring.len()], sides[k]);
+            p + d * ((q - p).cross(e).z / d.cross(e).z) - Vec3::Z * out
+        })
+        .collect();
+    let up = Vec3::new(slant, 0.0, 1.0) * (height + 2.0 * out);
+    let loops = [ProfileLoop {
+        segments: (0..ring.len())
+            .map(|k| segment(corners[k], corners[next(k)], k as u32 + 1))
+            .collect(),
+        corners: corners.clone(),
+    }];
+    let bottom = Frame::new(Vec3::new(0.0, 0.0, -out), Vec3::Z, Vec3::X).expect("not parallel");
+    let body = extruded_along(world, 1, bottom, &loops, up);
+    name_all(world);
+    let tip = corners[1] + up;
+    let front: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| {
+            let ends: Vec<Vec3> = e.vertices().map(|v| v.point()).collect();
+            ends.iter().all(|p| (p.z - tip.z).abs() < 1e-9) && ends.iter().any(|p| p.coincides(tip, 1e-9))
+        })
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(front.len(), 2, "the two front edges of the top");
+    fillet(world, body, &[(front, 1.0 + out)]).expect("both rounds");
+    name_all(world);
+    body
+}
+
+#[test]
+fn a_corner_that_two_rounds_share_lies_in_the_middle_of_its_images() {
+    // The two rounds end on the crease of the front 3.5·10⁻⁴ apart, and one vertex between the two ends holds both.
+    // The offset by t moves the ends to (1 + t) times that. From one of them the other is too far for the tolerance of
+    // the old vertex at -0.1, and at 2 for any; from the middle none is farther than half of it.
+    let apart = 2.0 * 0.1 * sin(0.1_f64.to_radians()) * sqrt(1.01);
+    for out in [-0.5, -0.1, 0.5, 2.0, 4.0] {
+        let mut world = World::new();
+        let body = rounded_with_a_bent_front(&mut world, 0.0);
+        let before = counts(&world, body);
+        let made = world
+            .offset_solid(body, |_| FaceImage::offset(out), keep)
+            .unwrap_or_else(|why| panic!("by {out}: {why:?}"));
+        let [moved] = made[..] else {
+            panic!("one solid, by {out}, got {}", made.len());
+        };
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(moved)), vec![], "by {out}");
+        assert_eq!(counts(&world, moved), before, "the topology stays, by {out}");
+        let widest = world.body(moved).vertices().map(|v| v.tolerance()).fold(0.0, f64::max);
+        let own = world.body(body).vertices().map(|v| v.tolerance()).fold(0.0, f64::max);
+        let half = 0.5 * apart * (1.0 + out);
+        assert!(
+            widest <= own.max(half + 2.0 * LINEAR_RESOLUTION),
+            "by {out}: {widest} for {half}"
+        );
+        let anew = rounded_with_a_bent_front(&mut world, out);
+        let volume = |body: BodyId| world.body(body).mass_properties(1e-10).expect("a solid").volume;
+        assert!(
+            (volume(moved) - volume(anew)).abs() < 1e-6,
+            "by {out}: {} against {}",
+            volume(moved),
+            volume(anew)
         );
     }
 }

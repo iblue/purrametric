@@ -1758,8 +1758,8 @@ impl Surface {
     /// `b` meets the range of the knots of a NURBS surface and the data of a blend surface.
     ///
     /// # Cost
-    /// O(1); O(sections) for a loft; for a guided loft up to two inversions of the run per guide; for a surface on a
-    /// curve on a surface the held range of that curve, found once ([`crate::SurfaceCurve`]).
+    /// O(1); O(sections) for a loft; for a guided loft up to four inversions of the run per guide, once; for a surface
+    /// on a curve on a surface the held range of that curve, found once ([`crate::SurfaceCurve`]).
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
         match self {
             Surface::Nurbs(n) => n.held_at_ends(b),

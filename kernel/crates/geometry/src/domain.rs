@@ -10,7 +10,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Box2, Comparison, Range, Vec2, compare_exact, compare_parameters};
+use pm_numerics::{Box2, Comparison, Range, Vec2, compare_exact, compare_parameters, same_parameter};
 
 use crate::eval::SurfaceEval;
 use crate::surface::Surface;
@@ -249,6 +249,40 @@ impl Domain {
             && same(range.max.x, within.max.x)
             && same(range.min.y, within.min.y)
             && same(range.max.y, within.max.y)
+    }
+
+    /// True if the range is the whole of `within` up to the resolution of the parameters
+    /// ([`pm_numerics::same_parameter`]): what a Face asks of its Surface, whose Edges run along the end of the Surface
+    /// where that is one of its own, with the rounding of their curves. [`Domain::is_whole`] asks for every place of
+    /// the request.
+    ///
+    /// # Parameters
+    /// - `within`: the request this domain was computed for.
+    ///
+    /// # Returns
+    /// False where the range is empty or ends inside the request at any side by more than the resolution.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Domain;
+    /// use pm_numerics::{Box2, Vec2};
+    ///
+    /// // A surface that ends at v = 1, under a Face that ends there up to rounding, and under one that goes on.
+    /// let cut = Domain { range: Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)), limits: [None; 4] };
+    /// let rounded = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0 + 1e-15));
+    /// assert!(cut.covers(rounded) && !cut.is_whole(rounded));
+    /// assert!(!cut.covers(Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.1))));
+    /// ```
+    pub fn covers(&self, within: Box2) -> bool {
+        let range = self.range;
+        !range.is_empty()
+            && same_parameter(range.min.x, within.min.x)
+            && same_parameter(range.max.x, within.max.x)
+            && same_parameter(range.min.y, within.min.y)
+            && same_parameter(range.max.y, within.max.y)
     }
 
     /// The bounds the surface puts on a search for a point of it, e.g. a Newton in its parameters: `range` at each side
