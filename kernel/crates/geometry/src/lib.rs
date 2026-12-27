@@ -164,8 +164,8 @@ pub use blend_ball::{StandingBall, Touch, circle_across};
 pub use blend_conic::{CONIC_REACH, CONIC_REACH_WEIGHT, ConicArc};
 pub use blend_curvature::{
     CURVATURE_LAYOUT_NODES, CURVATURE_REACH, CurvatureArc, CurvatureArcRate, CurvatureBoundary, CurvatureBounds,
-    CurvatureFit, CurvatureStation, CurvatureStrip, KeptContacts, KeptProjections, LayoutError, LayoutMotion,
-    RowProofs, SectionResidual, SpringJet, curvature_spring_ratio,
+    CurvatureFit, CurvatureStation, CurvatureStrip, CurvatureTouch, KeptContacts, KeptProjections, LayoutError,
+    LayoutMotion, RowProofs, SectionResidual, SpringJet, curvature_spring_ratio,
 };
 pub use blend_surface::{
     ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BesideRunOut, BlendBuild, BlendCourse, BlendData,
@@ -213,8 +213,8 @@ pub use eval::{
 pub use extrusion::ExtrusionSurface;
 pub use fit::{
     ControlLaying, FIT_BETWEEN_PLACES, FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_PATCHES, FIT_MAX_SPANS,
-    FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint, Place, Progress, SplineProjection,
-    fit_breaks,
+    FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint, GRADED_RATIO, Place, Progress,
+    SplineProjection, fit_breaks,
 };
 pub use frame::{AxialSpread, Frame, Frame2};
 pub use geodesic::PathEnd;

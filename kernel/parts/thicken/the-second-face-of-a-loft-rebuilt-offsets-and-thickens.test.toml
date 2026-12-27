@@ -1,29 +1,30 @@
-description = "The second Face of a sheet lofted along rails that are edges of rounds is rebuilt, so it turns by up to 0.009° against the Faces beside it; then it is offset by 1 with the two beside it, and the whole sheet is thickened by 1 behind it."
+description = "The second Face of a sheet lofted along rails that are edges of rounds is rebuilt, so it turns by up to 0.006° against the Faces beside it; then it is offset by 1 with the two beside it, and the whole sheet is thickened by 1 behind it."
 
-# Checked by hand: the sheet before the Rebuild has the area A = 2191.5296, and over it the mean curvature adds up to
-# 46.609 and the Gaussian one to 0.571, by a sum over a grid on its Faces. A wall of thickness d behind has the volume
-# A d + 46.609 d² + 0.571 d³ / 3 = 2238.329 for d = 1, 0.010 from the measured one, which holds the error of the grid
-# (0.002) and the at most 0.01 the Rebuild may move the Face. The Offset without the Rebuild has the area 2087.2875.
+# Checked by hand: the sheet before the Rebuild has the area A = 2193.2330, and over it the mean curvature adds up to
+# 46.561 and the Gaussian one to 0.577, by a sum over a grid on its Faces. A wall of thickness d behind has the volume
+# A d + 46.561 d² + 0.577 d³ / 3 = 2239.986 for d = 1, 0.012 from the measured one, which holds the error of the grid
+# (0.002) and the at most 0.01 the Rebuild may move the Face. The Offset without the Rebuild has the area
+# A - 2 · 46.561 + 0.577 = 2100.688, 0.014 from the measured one with it.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
 faces = 21
-edges = 53
-vertices = 33
+edges = 52
+vertices = 32
 genus = 0
-area = 53789.89751887837
+area = 53790.8499872573
 
 [[bodies]]
 name = "Loft 4 · Body()"
 shells = 1
-faces = 18
-edges = 36
-vertices = 20
+faces = 14
+edges = 28
+vertices = 16
 genus = 0
-volume = 2238.31918620158
-area = 4665.794069087815
-centroid = [7.089466047265873, -52.703718760686364, 35.966623950807865]
+volume = 2239.9747576797254
+area = 4669.25292000376
+centroid = [7.063978432195216, -52.67790350642099, 35.94213818150256]
 
 [[bodies]]
 name = "OffsetSurface 2 · Body()"
@@ -32,4 +33,4 @@ faces = 3
 edges = 10
 vertices = 8
 genus = 0
-area = 2087.275526560606
+area = 2100.6740875184996

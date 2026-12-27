@@ -209,7 +209,7 @@ impl GeometricAlgorithmsCurvatureStrip for CurvatureStrip {
         tolerance: f64,
         distance: f64,
     ) -> Result<crate::SpringZone, crate::UnverifiedClearance> {
-        use pm_geometry::{BlendSupport, PCurveEval, SurfaceGraph};
+        use pm_geometry::BlendSupport;
         let i = side.index();
         let BlendSupport::Surface(wall, centre) = definition.support_at(i) else {
             panic!("a regular curvature strip has two Surface supports")
@@ -235,41 +235,23 @@ impl GeometricAlgorithmsCurvatureStrip for CurvatureStrip {
             (true, SupportSide::Left) => (domain.min.y, 0.0),
             (true, SupportSide::Right) => (0.0, domain.max.y),
         };
-        let on = &self.springs[i];
         let rows: Vec<Range> = self.retained_rows(retained).map(|(_, part)| part).collect();
         let runs_out = definition.run_out_ends().map(|end| end.is_some());
         crate::departure::check_rows(&self.net, &rows, side, [tolerance, distance], runs_out, |row| {
-            let at = on.eval(row.middle());
-            let e = wall.normal(at.x, at.y) * -centre.sign();
-            // Use the diameter of the row in each coordinate of the
-            // tangent plane at the spring. Between any two stations
-            // one path follows the spring, then crosses the patches.
-            // Its longitudinal range is the spring box itself. The
-            // projection only proposes a chart. The graph, lifts and
-            // separation from the rest of the wall are checked below.
-            let d = wall.derivatives(at.x, at.y, 1);
-            let dual = pm_numerics::Mat3::from_columns(d.at(1, 0), d.at(0, 1), e).inverse()?;
-            let axes = [0, 1].map(|i| Range::coordinates_of(dual.row(i)));
             // Cover the uncertainty at the spring and the distance
             // from which the remaining support must be excluded.
-            let margin = UpperBound::new(distance) + UpperBound::new(tolerance);
-            let mut travel = axes.map(|axis| UpperBound::length_over(axis) * margin);
-            for patch in self.net.patch_row(row.lo()) {
-                let r = patch.region();
-                let width = Range::new(r.min.y, r.max.y).reach_from(r.min.y);
-                let tangent = patch.partial_ranges(false);
-                for (extent, axis) in travel.iter_mut().zip(axes) {
-                    let rate = pm_numerics::dot_of_ranges(tangent, axis);
-                    *extent = *extent + width * rate.reach_from(0.0);
-                }
+            // A closing row is many times as long as wide. A chart as
+            // wide as the row is long leaves no more of the wall beside
+            // it than beside any other row.
+            let mut margin = UpperBound::new(distance) + UpperBound::new(tolerance);
+            if (0..2).any(|end| {
+                self.closing_row(end)
+                    .is_some_and(|closing| closing.overlap(row).is_some())
+            }) {
+                let [from, to] = [row.lo(), row.hi()].map(|u| self.net.eval(u, SPRINGS[i]));
+                margin = margin + UpperBound::new(from.dist(to));
             }
-            if !travel.into_iter().all(UpperBound::is_finite) {
-                return None;
-            }
-            let spring = on.bounding_box(row.lo(), row.hi());
-            let step = (spring.max - spring.min) + Vec2::new(travel[0].value(), travel[1].value());
-            let bounds = wall.domain(Box2::new(spring.min - step, spring.max + step)).range;
-            let graph = SurfaceGraph::new(wall, bounds, e)?;
+            let graph = row_graph(self, wall, -centre.sign(), i, row, margin)?;
             // The local graph proves departure over the whole section. Only the exclusion
             // of other sheets is split when the opposite spring also touches this wall.
             let rect = Box2::new(Vec2::new(row.lo(), low), Vec2::new(row.hi(), high));
@@ -371,7 +353,16 @@ impl Spring {
             })?;
         let mut remaining = cuts.as_slice();
         let mut parts = Vec::new();
-        for (span, part) in rows {
+        // A closing row meets its supports within the angle that its width allows ([`CurvatureStrip::closed_at`]), and
+        // its two images were compared with the contact above.
+        let prescribed = strip.prescribed();
+        for (span, part) in rows.filter(|(span, _)| {
+            equal_exact(
+                &prescribed.meet_exact(*span),
+                &Some(*span),
+                "the prescribed rows end at knots of the strip, and a row is a whole knot interval",
+            )
+        }) {
             let end = remaining.partition_point(|&u| pm_numerics::compare_parameters(u, part.hi()) == Comparison::Less);
             let inside = remaining[..end]
                 .iter()
@@ -403,8 +394,60 @@ impl Spring {
     }
 }
 
+/// The support `wall` of the spring `i` as a graph below the `row` of
+/// `strip` in u, wide enough to hold the lift of every point within `margin`
+/// of the row. Heights over it count along the normal of the wall at the
+/// middle of the spring times `inward`. None where the wall is no graph
+/// there or a bound of the row is not finite.
+///
+/// # Preconditions
+/// `row` lies within one row of the strip, whose spring `i` lies on `wall`.
+/// `inward` is 1 or −1.
+///
+/// # Cost
+/// One scan of the patches of the row and one [`pm_geometry::SurfaceGraph::new`].
+pub(super) fn row_graph<'w>(
+    strip: &CurvatureStrip,
+    wall: &'w Surface,
+    inward: f64,
+    i: usize,
+    row: Range,
+    margin: UpperBound,
+) -> Option<pm_geometry::SurfaceGraph<'w>> {
+    let on = &strip.springs[i];
+    let at = on.eval(row.middle());
+    let e = wall.normal(at.x, at.y) * inward;
+    // Use the diameter of the row in each coordinate of the
+    // tangent plane at the spring. Between any two stations
+    // one path follows the spring, then crosses the patches.
+    // Its longitudinal range is the spring box itself. The
+    // projection only proposes a chart. The graph, the lifts and,
+    // where asked for, the separation from the rest of the wall
+    // are checked by whoever uses it.
+    let d = wall.derivatives(at.x, at.y, 1);
+    let dual = pm_numerics::Mat3::from_columns(d.at(1, 0), d.at(0, 1), e).inverse()?;
+    let axes = [0, 1].map(|i| Range::coordinates_of(dual.row(i)));
+    let mut travel = axes.map(|axis| UpperBound::length_over(axis) * margin);
+    for patch in strip.net.patch_row(row.lo()) {
+        let r = patch.region();
+        let width = Range::new(r.min.y, r.max.y).reach_from(r.min.y);
+        let tangent = patch.partial_ranges(false);
+        for (extent, axis) in travel.iter_mut().zip(axes) {
+            let rate = pm_numerics::dot_of_ranges(tangent, axis);
+            *extent = *extent + width * rate.reach_from(0.0);
+        }
+    }
+    if !travel.into_iter().all(UpperBound::is_finite) {
+        return None;
+    }
+    let spring = on.bounding_box(row.lo(), row.hi());
+    let step = (spring.max - spring.min) + Vec2::new(travel[0].value(), travel[1].value());
+    let bounds = wall.domain(Box2::new(spring.min - step, spring.max + step)).range;
+    pm_geometry::SurfaceGraph::new(wall, bounds, e)
+}
+
 /// Normalized transverse coordinates in the order of the supports.
-const SPRINGS: [f64; 2] = [-1.0, 1.0];
+pub(super) const SPRINGS: [f64; 2] = [-1.0, 1.0];
 
 /// End conditions of a single march. Only open strips have adjoining chunks.
 #[derive(Clone, Copy)]
@@ -431,12 +474,13 @@ pub(super) struct Spring {
 }
 
 impl Spring {
-    /// Resolve the orientation at the initial chord length. An unresolved
-    /// direction cannot fix the normal throughout a candidate.
+    /// Resolve the orientation at the chord of the first prescribed section,
+    /// which has a width also where the strip closes in a point before it.
+    /// An unresolved direction cannot fix the normal throughout a candidate.
     pub(super) fn new(strip: &CurvatureStrip, support: &Surface, i: usize) -> Result<Self, SectionRejection> {
         let surface = Surface::Nurbs(strip.net.clone());
         let on = strip.springs[i].clone();
-        let u = strip.net.u_knots().range().0;
+        let u = strip.prescribed().lo();
         let start = on.eval(u);
         let w = SPRINGS[i];
         let contact = strip.net.eval(u, w);

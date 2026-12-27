@@ -11,6 +11,7 @@ use pm_geometry::*;
 use super::Build;
 use crate::prelude::*;
 
+mod closing;
 mod thin;
 mod transverse;
 

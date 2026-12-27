@@ -520,6 +520,19 @@ pub(crate) fn seal_tolerances(world: &mut World, edges: &[EdgeId]) -> Result<(),
             world.edge_mut(e).set_tol(deviation);
         }
     }
+    seal_vertices(world, vertices)
+}
+
+/// Raises the tolerance of each of `vertices` to the farthest end of the curve of an edge or of a lane at it: the
+/// second half of [`seal_tolerances`], also for an operation that knows the tolerances of its edges.
+///
+/// # Errors
+/// [`Unsealed`] with the first of them that would need more than [`pm_numerics::MAX_LOCAL_TOL`]; those before it are
+/// raised.
+///
+/// # Cost
+/// One evaluation per edge and per lane at each of the vertices.
+pub(crate) fn seal_vertices(world: &mut World, vertices: impl IntoIterator<Item = VertexId>) -> Result<(), Unsealed> {
     for v in vertices {
         let vertex = world.vertex(v);
         let deviation = vertex.deviation();
