@@ -61,6 +61,49 @@ fn boundaries_a_gap_apart_are_joined_within_the_tolerance_and_carry_the_gap() {
     }
 }
 
+/// How far the far edge of the plate of [`floor_and_plate`] lies above the floor, 5 · 10⁻⁵ mm over a length of 10 mm:
+/// a bend five times the linear resolution, far within half of [`ACROSS`], which the joined edge has during the knit.
+const RISE: f64 = 5e-5;
+
+/// The floor of [`floor_and_wall`] and a plate of 10 by 10 that goes on from its edge at x = 10, rising by `rise`.
+fn floor_and_plate(world: &mut World, rise: f64) -> [BodyId; 2] {
+    let floor = [
+        p(0.0, 0.0, 0.0),
+        p(10.0, 0.0, 0.0),
+        p(10.0, 10.0, 0.0),
+        p(0.0, 10.0, 0.0),
+    ];
+    let plate = [
+        p(10.0, 0.0, 0.0),
+        p(20.0, 0.0, rise),
+        p(20.0, 10.0, rise),
+        p(10.0, 10.0, 0.0),
+    ];
+    [polygon(world, &floor, 1), polygon(world, &plate, 2)]
+}
+
+#[test]
+fn a_joined_edge_is_stored_as_smooth_by_its_own_tolerance_and_not_by_that_of_the_knit() {
+    for (rise, tolerance, smooth) in [
+        (0.0, None, true),
+        (0.0, Some(ACROSS), true),
+        (RISE, None, false),
+        (RISE, Some(ACROSS), false),
+    ] {
+        let mut world = World::new();
+        let sheets = floor_and_plate(&mut world, rise);
+        let knitted = world.knit(&sheets, false, tolerance).expect("one common edge");
+        assert_eq!(knitted.joined.len(), 1);
+        let joined = world.edge(knitted.joined[0]);
+        assert_eq!(
+            joined.is_smooth(),
+            smooth,
+            "a rise of {rise}, knit within {tolerance:?}"
+        );
+        checked(&mut world, knitted.body);
+    }
+}
+
 #[test]
 fn a_boundary_edge_no_longer_than_the_tolerance_collapses() {
     // A floor whose corner at (10, 0) a sliver of 3.4 · 10⁻⁴ cuts, and the wall along its edge at x = 10: knit
