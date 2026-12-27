@@ -88,8 +88,8 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BlendEdge, BlendKind, BlendSide, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId,
-    VertexRef, World,
+    BlendEdge, BlendKind, BlendSide, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, TangentEnds,
+    VertexId, VertexRef, World,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -538,7 +538,8 @@ fn surface_failure(edge: EdgeId, why: BlendSurfaceError) -> BlendError {
 /// `run_outs`.
 ///
 /// # Errors
-/// [`BlendSurfaceError::NoSection`] where there is no cross section.
+/// [`BlendSurfaceError::NoSection`] where there is no cross section, and at a tangent end into which the cross sections
+/// do not run where `along` belongs to a blend that closes as its faces tell ([`Continuations::closing`]).
 ///
 /// # Cost
 /// Folded O(1); otherwise the fit of the blend surface over the range.
@@ -559,7 +560,7 @@ pub(super) fn edge_blend(
         let middle = (t0 + t1) / 2.0;
         BlendStart::RunOuts(BlendRunOuts {
             start: RunOutStart::Grown(middle, seeds(middle)),
-            ends: run_out_ends(ends, seeds, (t0, t1)),
+            ends: run_out_ends(ends, seeds, (t0, t1), along),
         })
     };
     let build = |start| {
@@ -582,7 +583,7 @@ pub(super) fn edge_blend(
         grow(ends)
     };
     loop {
-        let (stop, at) = match build(start) {
+        let (stop, at) = match along.noted(&start, build(start)) {
             Ok(band) => return Ok((band, ends)),
             Err(
                 why @ BlendSurfaceError::NoSection(SectionStop {
@@ -635,8 +636,8 @@ pub(super) fn ball_crosses(face: FaceRef<'_>, uv: Vec2, convex: bool, radius: f6
 
 /// How the blend of an edge over (t0, t1) ends at its ends where it runs out there (`run_outs`, by phase A): where the
 /// supports become tangent ([`RunOut::Tangent`]) in the limit of its cross section, whose system is seeded by `seeds` at
-/// that end, the places of the edge on the faces whose touch it is; where a contact curve meets the edge while they still
-/// open, at the cross section solved there ([`RunOutEnd::Meets`]).
+/// that end, the places of the edge on the faces whose touch it is ([`Continuations::tangent_end`] of `along`); where a
+/// contact curve meets the edge while they still open, at the cross section solved there ([`RunOutEnd::Meets`]).
 ///
 /// # Cost
 /// O(1) and `seeds` at an end that becomes tangent.
@@ -644,10 +645,11 @@ fn run_out_ends(
     run_outs: [Option<RunOut>; 2],
     seeds: impl Fn(f64) -> [Vec2; 2],
     (t0, t1): (f64, f64),
+    along: &Continuations,
 ) -> [Option<RunOutEnd>; 2] {
     let end = |k: usize, t: f64| {
         run_outs[k].map(|how| match how {
-            RunOut::Tangent => RunOutEnd::Tangent(seeds(t)),
+            RunOut::Tangent => along.tangent_end(seeds(t)),
             RunOut::Point | RunOut::Section(_) => RunOutEnd::Meets,
         })
     };
@@ -733,6 +735,10 @@ pub(super) fn contact_points_at(
 /// after that runs again with the notch there ([`super::BlendOptions::notch_beyond`]). A transfer onto the Face
 /// across a smooth rim is recorded separately since it permits a notch only if the sheet cannot be sewn.
 ///
+/// And how the blend closes at the ends where its faces are tangent ([`TangentEnds`]), the only place where the trace
+/// reads that option ([`Self::tangent_end`]), with whether a blend surface up to such an end failed while it was to
+/// close as its faces tell ([`Self::noted`]).
+///
 /// Invariant: each entry is the continuation of its edge in the World the trace reads, which does not change while
 /// the trace runs. Established by [`Continuations::of`].
 ///
@@ -743,17 +749,33 @@ pub(super) struct Continuations {
     met_opposite_round: Cell<bool>,
     kept_beyond: Cell<bool>,
     rolled_beyond: Cell<bool>,
+    ends: TangentEnds,
+    met_untold_end: Cell<bool>,
 }
 
 impl Continuations {
-    /// None asked for yet, no older round met and no edge of a support the ball never stood on kept.
-    pub(super) fn new() -> Continuations {
+    /// Those of a blend that closes at the ends where its faces are tangent as `ends` says: none asked for yet, no
+    /// older round and no end that the faces do not tell met, and no edge of a support the ball never stood on kept.
+    pub(super) fn closing(ends: TangentEnds) -> Continuations {
         Continuations {
             of_edge: RefCell::new(BTreeMap::new()),
             met_opposite_round: Cell::new(false),
             kept_beyond: Cell::new(false),
             rolled_beyond: Cell::new(false),
+            ends,
+            met_untold_end: Cell::new(false),
         }
+    }
+
+    /// [`Continuations::closing`] for a blend that closes as its faces tell.
+    pub(super) fn new() -> Continuations {
+        Continuations::closing(TangentEnds::Told)
+    }
+
+    /// Whether a blend surface failed that ends where its faces are tangent, while the blend was to close as they tell
+    /// ([`TangentEnds::Told`]). False: with [`TangentEnds::Closed`] the trace meets no blend surface more.
+    pub(super) fn met_untold_end(&self) -> bool {
+        self.met_untold_end.get()
     }
 
     /// Whether the trace sent a ball along the edge of a support it never stood on, where the table of overflows keeps
@@ -772,6 +794,37 @@ impl Continuations {
     /// trace ran as it would have with that option flipped.
     pub(super) fn met_opposite_round(&self) -> bool {
         self.met_opposite_round.get()
+    }
+
+    /// The end of a blend surface where its supports become tangent, `seeds` the parameters of the point they share: a
+    /// blend that closes as its faces tell solves every cross section up to there from both, and one that closes at the
+    /// end itself models those beside it.
+    ///
+    /// # Cost
+    /// O(1).
+    fn tangent_end(&self, seeds: [Vec2; 2]) -> RunOutEnd {
+        match self.ends {
+            TangentEnds::Told => RunOutEnd::Tangent(seeds),
+            TangentEnds::Closed => RunOutEnd::Modelled(seeds),
+        }
+    }
+
+    /// `built`, the blend surface from `start` or its failure. A failure of one that ends where its supports are
+    /// tangent is noted where the blend closes as its faces tell ([`Self::met_untold_end`]): they may not tell the
+    /// cross sections up to there.
+    ///
+    /// # Cost
+    /// O(1).
+    fn noted(
+        &self,
+        start: &BlendStart,
+        built: Result<Blended, BlendSurfaceError>,
+    ) -> Result<Blended, BlendSurfaceError> {
+        let closes = matches!(start, BlendStart::RunOuts(r) if r.touches().iter().any(Option::is_some));
+        if built.is_err() && closes && matches!(self.ends, TangentEnds::Told) {
+            self.met_untold_end.set(true);
+        }
+        built
     }
 
     /// What continues the edge `e` beyond the ends of the data of its curve, for an object built along it there;
@@ -7317,7 +7370,7 @@ fn walk_beyond(
             let start = match run_out {
                 Some((_, touch)) if reaches_run_out(if upper { hi } else { lo }) => {
                     let mut ends = [None, None];
-                    ends[usize::from(upper)] = Some(RunOutEnd::Tangent(touch));
+                    ends[usize::from(upper)] = Some(along.tangent_end(touch));
                     BlendStart::RunOuts(BlendRunOuts {
                         start: RunOutStart::Section(at.t, seeds),
                         ends,
@@ -7326,18 +7379,16 @@ fn walk_beyond(
                 Some(_) | None => BlendStart::Section(at.t, seeds),
             };
             // On the course of the piece it continues, so that both share the cross section of the change.
-            Ok(piece
-                .blended
-                .continued_on(
-                    &support(0),
-                    &support(1),
-                    &section,
-                    e.curve(),
-                    (lo, hi),
-                    start,
-                    along.of(e),
-                )
-                .map(|b| b.extended(from, to)))
+            let continued = piece.blended.continued_on(
+                &support(0),
+                &support(1),
+                &section,
+                e.curve(),
+                (lo, hi),
+                start,
+                along.of(e),
+            );
+            Ok(along.noted(&start, continued).map(|b| b.extended(from, to)))
         };
         let on_edge = compare_parameters(edge_end, at.t) == ahead;
         // Within the parameter resolution of the end of the edge, the end of the piece is that end: never past it.
@@ -7931,7 +7982,8 @@ fn up_to_the_last_section(
 }
 
 /// The blend of `edge` of `chain` on the faces `on` over `range`, from the cross section at `t`, an end of it, whose
-/// places on them lie near `seeds`; where it runs out at an end, it closes there as on the faces of the edge ([`run_out_ends`]).
+/// places on them lie near `seeds`; where it runs out at an end, it closes there as on the faces of the edge
+/// ([`run_out_ends`]).
 ///
 /// # Errors
 /// Those of [`Surface::blend_opening`].
@@ -7958,11 +8010,11 @@ fn blend_from_section(
         let lanes = support_lanes(e, chain.convex);
         BlendStart::RunOuts(BlendRunOuts {
             start: RunOutStart::Section(t, seeds),
-            ends: run_out_ends(run_outs, |s| lanes.map(|l| l.pcurve().eval(s)), range),
+            ends: run_out_ends(run_outs, |s| lanes.map(|l| l.pcurve().eval(s)), range, along),
         })
     };
     let section = chain.section_along(edge);
-    Surface::blend_opening(
+    let built = Surface::blend_opening(
         &first,
         &second,
         &section,
@@ -7972,7 +8024,8 @@ fn blend_from_section(
         start,
         None,
         along.of(e),
-    )
+    );
+    along.noted(&start, built)
 }
 
 /// The blend of `edge` of `chain` whose ball touches no place of a face of the edge, because that face is narrower than
@@ -9342,7 +9395,8 @@ fn is_cliff_edge(
 /// next edge of the support at that vertex, and where that edge is a cliff edge too ([`is_cliff_edge`]) the ball rolls
 /// on along it, from the cross section whose contact point on that side is the vertex. Empty where the contact curve
 /// passes no vertex of the edge so, or the next edge is no cliff edge: the contact curve beyond the vertex is then
-/// free ([`Builder::cliff_segments`]).
+/// free ([`Builder::cliff_segments`]). Empty too where the range ends at the vertex, as at an end where the band runs
+/// out on it ([`cliff_run_out`]).
 ///
 /// # Cost
 /// Per vertex of the edge a projection onto the contact curve, and the lanes of the support.
@@ -9377,12 +9431,16 @@ fn cliff_passage(
             return None;
         }
         // The part beyond the vertex lies on the side of the range where the contact point has passed it, out of the
-        // edge along its tangent there.
+        // edge along its tangent there. A range that ends at the vertex within the tolerance has no such part.
         let out = e.curve().derivative(at).normalized()? * outward;
-        let kind = match classify((contact.curve.eval(b) - v.point()).dot(out), contact.tolerance()) {
-            Comparison::Greater => Transition::Leaving,
-            Comparison::Less => Transition::Entering,
-            Comparison::Within => return None,
+        let passed = |end: f64| match classify((contact.curve.eval(end) - v.point()).dot(out), contact.tolerance()) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        };
+        let kind = match (passed(b), passed(a)) {
+            (true, _) => Transition::Leaving,
+            (false, true) => Transition::Entering,
+            (false, false) => return None,
         };
         let curve = cliff_support(world, support, next.id(), along)?;
         Some(Change {

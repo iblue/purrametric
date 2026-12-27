@@ -447,6 +447,7 @@ fn start_mapped(start: &BlendStart, side: usize, map: impl Fn(Vec2) -> Vec2) -> 
             ends: r.ends.map(|end| {
                 end.map(|end| match end {
                     RunOutEnd::Tangent(places) => RunOutEnd::Tangent(mapped(places)),
+                    RunOutEnd::Modelled(places) => RunOutEnd::Modelled(mapped(places)),
                     RunOutEnd::Meets => RunOutEnd::Meets,
                 })
             }),

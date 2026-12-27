@@ -1,0 +1,18 @@
+description = "Bug report 2026-12-26-212258: Fillet 9, of radius 6 along the foot of a fill that was made tangent to its wall at the start of the Edge, failed with Operation.Blend.Unsupported.RunOut, as every radius up to 14 did."
+
+# By hand the round takes 390.4209 of 631995.8952, which leaves 631605.4743: balls of 6 rolled along the foot on the
+# exact surfaces, apart from the kernel, the amount summed over the planes across the path of their centre.
+# The round adds four Faces to 11: on the cylinder and the fill, closing in the point where both are tangent; on the
+# front plane and the fill up to the end of its Edge, and beyond that up to its crease; on the front plane and the Loft.
+# The three Edges of the foot go, eight contact curves and four Edges across the round come: 29 - 3 + 12 = 38.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 15
+edges = 38
+vertices = 25
+genus = 0
+volume = 631605.4742660779
+area = 55301.60374609227
+centroid = [24.107387134379728, -38.1834296057275, 25.11168965616675]

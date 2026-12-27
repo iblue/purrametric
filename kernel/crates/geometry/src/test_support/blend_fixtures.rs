@@ -57,8 +57,8 @@ use pm_numerics::{Range, Vec2, Vec3, VectorSpace, sin_cos, sqrt};
 use crate::Sample;
 use crate::test_support::{StraightContinuation, plane, straight_data};
 use crate::{
-    BlendBuild, BlendDefinition, BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Circle2, Curve,
-    CurveEval, CurveSupport, Cylinder, DomainLimit, Ellipse, FitPoint, Frame, Law, Line, NormalSide, NurbsCurve,
+    BlendBuild, BlendDefinition, BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Circle2, ContactError,
+    Curve, CurveEval, CurveSupport, Cylinder, DomainLimit, Ellipse, FitPoint, Frame, Law, Line, NormalSide, NurbsCurve,
     PCurve, PIECE_POINTS, Pieces, SectionFit, SectionPoint, SplineEnds, Surface,
 };
 
@@ -443,6 +443,7 @@ pub fn surface_from(definition: BlendDefinition, text: &str) -> BlendSurface {
         .into_iter()
         .map(|(lo, hi, l, error, contact_error, winding, breaks, pieces)| {
             let spline = Pieces::from_power(breaks, pieces);
+            let contact_error = contact_error.map(ContactError::on_support);
             Arc::new(SectionFit::new(lo, hi, spline, winding, error, contact_error, l))
         })
         .collect();

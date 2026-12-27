@@ -71,7 +71,8 @@ pub use band::{Band, BandEdge, BandError};
 pub use blend::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendFailure, BlendOptions, BlendResult,
     BlendUnsupported, CONVEXITY_SAMPLES, Control, ControlPlace, ControlRef, CornerStyle, CourseKind, CourseMarker,
-    ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy, Propagation, SectionCourses, SewPartner, Transition,
+    ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy, Propagation, SectionCourses, SewPartner, TangentEnds,
+    Transition,
 };
 pub use boolean::shared::{ContactCurve, Contacts, SharedRegion};
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
@@ -3341,6 +3342,10 @@ pub trait OperationsWorld {
     /// with the notch there ([`BlendOptions::notch_beyond`]). If both fail, the notch failure is reported
     /// with the original rejection in [`BlendFailure::before_notch`]. The same retry applies to rebuilt rounds.
     ///
+    /// At an end where its two Faces become tangent the blend closes as they tell. Where it fails so and met such an
+    /// end that they do not tell, it runs once more from the start and is closed there
+    /// ([`BlendOptions::tangent_ends`]). The new Faces record which of both ways built them.
+    ///
     /// `name` gives the name of every new face from what it arises from ([`BlendCell`]), an object of the body
     /// before the operation also in the second round; the world before the operation is passed to read the names of
     /// the objects of the body. The edges and vertices of the rim stay unnamed; the feature names them
@@ -3370,8 +3375,9 @@ pub trait OperationsWorld {
     /// Per edge its blend surface (folded O(1), otherwise a fit), its contact curves traced against the loops of their
     /// supports and [`CONVEXITY_SAMPLES`] evaluations of its opening; per corner a Newton of three unknowns; per piece
     /// of the sheet an intersection with every face and piece near it; per support an imprint, O(lanes of the face).
-    /// One further pair of rounds if the automatic order of a mixed corner fails. Up to twice that for a blend
-    /// that fails after keeping the edge of such a narrow support.
+    /// One further pair of rounds if the automatic order of a mixed corner fails. Up to twice that for a blend that
+    /// fails after keeping the edge of such a narrow support, and up to twice for one that fails at a tangent end as
+    /// its Faces tell.
     ///
     /// # Examples
     /// ```

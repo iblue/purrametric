@@ -401,18 +401,9 @@ Three closed forms check the volume in the [tests](../kernel/crates/operations/s
 
 ## Closing a round at a tangent end
 
-When the supports become tangent at an Edge end, the section solve loses rank. The arc on their tangent planes measures the opening as the radius times the angle. Locate the station where that arc reaches the Edge tolerance by bisection from the neighbouring open section.
+When the supports become tangent at an Edge end, the section solve loses rank. [An Edge that ends where its Faces are tangent](fillet-radius.md#an-edge-that-ends-where-its-faces-are-tangent) tells where the sides of both contacts are asked before such an end, and how the round is built beyond that place.
 
-| Section at that station | Contact test |
-|---|---|
-| Solved | Use both signed distances from the shoulder of the ball |
-| Unresolved solve | Locate the arc of one minimum feature width using the same Edge tolerance. If a contact already lies beyond the Edge, use this section to bracket the crossing. Otherwise the sum of the two absolute distances must fit in a single Vertex by the local width and maximum tolerance tests |
-| A contact crosses but the crossing cannot be located | Keep the tangent end only if both measured spans fit in one Vertex, the wider probe lies within the minimum feature length of that end, and neither contact there crosses the Edge by more than its tolerance |
-| Geometric limit, no bracket, or no usable second section | Report that the runout cannot be constructed |
-
-An offset past the Edge by more than its tolerance requires a search for a crossing. From a fully open sample, bisect the smaller of the two signed contact clearances. The section lies on both supports only while that lower bound stays positive. The limiting contact can change during the search. In particular, one can leave its support and come back before the other leaves. Advance the open end of the bracket only when both distances are positive. Each sampled exit then limits the search to the interval before that exit. The final section must have one contact on the Edge within tolerance and neither beyond it. This costs one bisection and constant storage for both contacts. An excursion between samples can escape detection.
-
-A crossing found by this search takes precedence over a second probe. The wider probe supplies a bracket for a separate end when a contact lies outside. Only a section that can close at the original Vertex contributes to the decision to keep that Vertex. It costs at most one more bisection on the arc and one section solve per unresolved end.
+A contact there past the Edge by more than its tolerance requires a search for a crossing. From a fully open sample, bisect the smaller of the two signed contact clearances. The section lies on both supports only while that lower bound stays positive. The limiting contact can change during the search. In particular, one can leave its support and come back before the other leaves. Advance the open end of the bracket only when both distances are positive. Each sampled exit then limits the search to the interval before that exit. The final section must have one contact on the Edge within tolerance and neither beyond it. This costs one bisection and constant storage for both contacts. An excursion between samples can escape detection.
 
 ## A contact along a split rim
 
