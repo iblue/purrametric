@@ -210,10 +210,10 @@
 //!   says nothing of another part of that surface that may come near the ribbon too. A stretch between two borders of
 //!   the band that holds a point of the hints `touching` is that point. Where the least gap crosses zero, the branch
 //!   beside the crest turns round on it: in the point of the hints on the crest there, if there is one
-//!   ([`Search::turn_at`]). A branch whose guide passes the turn runs on; one whose guide stops within its zone, where
-//!   the surfaces touch in the turn, ends in it, whatever start it was traced from, joined there with the other side
-//!   ([`Search::zones_at_turns`]). Not covered: a crest that runs along a rim of a range, or whose feet run along a rim
-//!   of the other surface.
+//!   ([`Search::turn_at`]), and where the crest lies on a rim of its range, it leaves the range in the zero. A branch
+//!   whose guide passes the turn runs on; one whose guide stops within its zone, where the surfaces touch in the turn,
+//!   ends in it, whatever start it was traced from, joined there with the other side ([`Search::zones_at_turns`]). Not
+//!   covered: a crest that runs along a rim of a range, or whose feet run along a rim of the other surface.
 //! - **Touches along a rim both ranges share.** Where two pieces that both lie against a rim of their range are
 //!   nearly flat and no crest runs through them (the feet of the points of one lie beyond the range of the other),
 //!   the general way looks for the touches along the rims at once ([`Search::search_known_touches`], which otherwise
@@ -3328,11 +3328,14 @@ impl<'s> Search<'s> {
                         }
                     }
                     // One branch turns round there: traced from the stretch below the band beside it, or, where that
-                    // has no start within the ranges, from where it leaves them (below).
+                    // has no start within the ranges, from where it leaves them (below). On a rim of its range the
+                    // branch leaves it instead, in the zero: there the rim crosses the other surface.
                     CrestPart::Turn { s, zone } => {
-                        let at = self.turn_at(found, s, zone);
-                        turns.push((at, zone));
-                        if !found.crest.on_rim_at(at) {
+                        if found.crest.on_rim_at(s) {
+                            turns.push((s, zone));
+                        } else {
+                            let at = self.turn_at(found, s, zone);
+                            turns.push((at, zone));
                             self.crest_turns.borrow_mut().push(CrestTurn {
                                 crest: number,
                                 at,
@@ -3493,16 +3496,20 @@ impl<'s> Search<'s> {
         Ok(points)
     }
 
-    /// Where along the crest `found` the branch turns round whose turn was found at `s` with the zone `zone`
-    /// ([`CrestPart::Turn`]): at the point of the hints `through` that lies on the crest within that zone, the nearest
-    /// to `s`, or at `s` where none does. A point of both surfaces on the crest is a zero of the least gap, and the
-    /// zone holds one: the caller knows its place better than the gap tells it. The root search ends where the gap is
-    /// zero to its accuracy, and a gap that leaves zero to the third order is that over some thousandths of a
-    /// millimetre: along the contact curve of a circular blend beyond the one of a curvature-continuous blend it
-    /// crosses on their common support, where their cut ends in the crossing.
+    /// Where along the crest `found` the branch turns round whose turn was found at `s`, on no rim of the range of the
+    /// crest, with the zone `zone` ([`CrestPart::Turn`]): at the point of the hints `through` that lies on the crest
+    /// within that zone, the nearest to `s`, or at `s` where none does. A point of both surfaces on the crest is a zero
+    /// of the least gap, and the zone holds one: the caller knows its place better than the gap tells it. The root
+    /// search ends where the gap is zero to its accuracy, and a gap that leaves zero to the third order is that over
+    /// some thousandths of a millimetre: along the contact curve of a circular blend beyond the one of a
+    /// curvature-continuous blend it crosses on their common support, where their cut ends in the crossing.
+    ///
+    /// On a rim no branch turns round. It leaves the range there, where the rim crosses the other surface, and a point
+    /// of the hints on that rim within the tolerance is a place beside that crossing: none moves the turn.
     ///
     /// # Cost
-    /// Per point of the hints its place against the crest; an evaluation and a projection for one within the zone.
+    /// Per point of the hints its place against the crest; an evaluation, a projection and a point of the crest for one
+    /// within the zone.
     fn turn_at(&self, found: &FoundCrest<'_>, s: f64, zone: (f64, f64)) -> f64 {
         let along = found.crest.across().other().index();
         let period = found.crest.periods()[along];
@@ -3515,7 +3522,7 @@ impl<'s> Search<'s> {
                     let there = self.beside(found, found.crest.at(at)).position;
                     there.coincides(p.position, self.tol)
                 };
-                (within && on_crest()).then_some(at)
+                (within && on_crest() && !found.crest.on_rim_at(at)).then_some(at)
             })
             .min_by(|x, y| {
                 compare_exact(
@@ -10201,6 +10208,44 @@ mod tests {
         for arm in &x.branches {
             let nearest = lowest_along(arm);
             assert!((nearest - turn).abs() < turn / 100.0, "{nearest} against {turn}");
+        }
+    }
+
+    #[test]
+    fn a_cut_that_leaves_a_range_on_a_crest_ends_in_the_zero_of_the_gap_and_not_in_a_point_of_the_hints() {
+        // The range of the graph ends on the line along which the gap is least: the cut leaves it there, where the gap
+        // is zero. The point of the hints lies on the same rim, within the tolerance of the cylinder, and the zero
+        // 0.043 beyond it in the flat graph, 0.0036 in the steep one.
+        for (c, gap, rim) in [(0.05, 0.4 * TOL, 2.0), (47.0, 0.22 * TOL, 0.2)] {
+            let (rising, round, mut region) = cut_of_a_cubic_graph(c, gap, (0.9, rim));
+            region.uv_a.min.x = 0.0;
+            let hints = Hints {
+                through: vec![Vec3::ZERO],
+                ..Hints::default()
+            };
+            let zero = Vec3::new(0.0, cbrt(gap / c), gap);
+            for x in [
+                rising.intersect(&round, &region, &hints, TOL).expect("resolved"),
+                rising
+                    .intersect_through(&round, &region, &hints, TOL)
+                    .expect("resolved"),
+            ] {
+                on_both(&rising, &round, &x);
+                assert_eq!(x.branches.len(), 1, "one curve from rim to rim: {:?}", x.points);
+                let cut = &x.branches[0];
+                let BranchEnds::Open(s, e) = cut.ends else {
+                    panic!("the curve ends on the rims");
+                };
+                let ends = [(s, cut.t0), (e, cut.t1)].map(|(k, t)| (x.points[k].position, cut.curve.eval(t)));
+                assert!(
+                    ends.iter().all(|(point, end)| point.coincides(*end, TOL)),
+                    "each end in its point: {ends:?}"
+                );
+                assert!(
+                    ends.iter().any(|(_, end)| end.coincides(zero, TOL)),
+                    "{ends:?} against {zero:?}"
+                );
+            }
         }
     }
 
