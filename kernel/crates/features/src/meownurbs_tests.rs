@@ -4,8 +4,8 @@
 
 use pm_geometry::Continuity;
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::Vec3;
-use pm_operations::MEOW_STRENGTH_DEFAULT;
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_operations::{GapClosing, MEOW_STRENGTH_DEFAULT};
 use pm_sketch::{EntityGeometry, PointEntity, SketchEdit, SketchError};
 
 use crate::piece_tests::{hash, middles};
@@ -13,8 +13,8 @@ use crate::planar_tests::{at_height, box_walls, edges_where, last, new_part};
 use crate::tests::{created, rectangle};
 use crate::tool_tests::{reference, sketch_on};
 use crate::{
-    BasePlane, Fairing, Feature, FeatureError, MeowBoundary, MeowNurbsFeature, OperationError, OperationKind,
-    ParameterError, Part,
+    BasePlane, Fairing, Feature, FeatureError, FeatureWarning, MeowBoundary, MeowNurbsFeature, OperationError,
+    OperationKind, ParameterError, Part, State,
 };
 
 /// Every reference of `references` with the continuity `continuity`.
@@ -105,6 +105,32 @@ fn the_rim_of_open_walls_gets_a_curved_cap_of_its_own() {
     let face = world.body(cap).faces().next().expect("a face");
     assert!(matches!(face.surface(), pm_geometry::Surface::Nurbs(_)));
     assert_eq!(world.body(cap).edges().count(), 4);
+}
+
+#[test]
+fn a_gap_the_fill_closes_by_itself_is_a_warning_with_its_length_and_the_two_pieces() {
+    let mut part = box_walls();
+    let names = rim(&part);
+    let length_of = |state: &State, name: &Name| {
+        let world = state.world();
+        let mut edges = state.bodies().iter().flat_map(|&body| world.body(body).edges());
+        let edge = edges.find(|e| e.name() == Some(name)).expect("an edge of the rim");
+        edge.start()
+            .expect("open")
+            .point()
+            .dist(edge.end().expect("open").point())
+    };
+    let left_out = length_of(last(&part), &names[3]);
+    let sides: Vec<Reference> = names.iter().map(|name| reference(&part, name)).collect();
+    let whole = meow(&mut part, pieces(sides.clone(), Continuity::G0), Vec::new(), 0.5).expect("a fill");
+    assert_eq!(part.state_after(whole).expect("computed").warnings(), &[]);
+    let at = meow(&mut part, pieces(sides[..3].to_vec(), Continuity::G0), Vec::new(), 0.5).expect("a fill");
+    let [FeatureWarning::BoundaryGapClosed(gap)] = part.state_after(at).expect("computed").warnings() else {
+        panic!("one warning of a gap");
+    };
+    assert_eq!(gap.closing, GapClosing::Line);
+    assert!((gap.length - left_out).abs() < LINEAR_RESOLUTION);
+    assert!(gap.between[0] != gap.between[1] && gap.between.iter().all(|name| names[..3].contains(name)));
 }
 
 #[test]

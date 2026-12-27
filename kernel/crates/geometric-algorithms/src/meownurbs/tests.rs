@@ -18,7 +18,7 @@ fn segment(a: Vec3, b: Vec3) -> MeowEdge {
         curve: Curve::Line(Line::new(a, d.normalize())),
         t0: 0.0,
         t1: d.len(),
-        beside: None,
+        kind: MeowEdgeKind::Chosen { beside: None },
     }
 }
 
@@ -108,16 +108,18 @@ fn the_height_of_a_notched_fill_takes_both_slopes_from_the_held_plane() {
         Vec3::Y * WIDTH,
     ]);
     let normal = Vec3::new(0., -RISE, 1.).normalize();
-    src.edges[0].beside = Some(MeowBeside {
-        face: 0,
-        surface: Surface::Plane(Plane::new(
-            Frame::new(Vec3::ZERO, normal, Vec3::X).expect("orthogonal axes"),
-        )),
-        outward: true,
-        pcurve: PCurve::Line2(Line2::new(v2(0., 0.), v2(1., 0.))),
-        along: false,
-        tol: LINEAR_RESOLUTION,
-    });
+    src.edges[0].kind = MeowEdgeKind::Chosen {
+        beside: Some(MeowBeside {
+            face: 0,
+            surface: Surface::Plane(Plane::new(
+                Frame::new(Vec3::ZERO, normal, Vec3::X).expect("orthogonal axes"),
+            )),
+            outward: true,
+            pcurve: PCurve::Line2(Line2::new(v2(0., 0.), v2(1., 0.))),
+            along: false,
+            tol: LINEAR_RESOLUTION,
+        }),
+    };
     for order in [Continuity::G1, Continuity::G2, Continuity::G3] {
         rim[0].continuity = order;
         let loops = [rim.clone()];
@@ -169,7 +171,7 @@ fn a_square_of_bounded_curves_is_filled_without_evaluating_them_beyond_their_end
             )),
             t0: 0.0,
             t1: 1.0,
-            beside: None,
+            kind: MeowEdgeKind::Chosen { beside: None },
         }
     };
     let src = MeowSource {
@@ -190,7 +192,7 @@ fn a_circle_held_in_position_is_filled_flat() {
             curve: Curve::Circle(Circle::new(frame, 10.0)),
             t0: 0.0,
             t1: TAU,
-            beside: None,
+            kind: MeowEdgeKind::Chosen { beside: None },
         }],
     };
     let fill = meow_fill(&src, &[chain(1, Continuity::G0)], &Guides::NONE).expect("a fill");
@@ -212,14 +214,16 @@ fn the_tangent_cap_of_a_tube_is_a_dome() {
             curve: Curve::Circle(Circle::new(rim, radius)),
             t0: 0.0,
             t1: TAU,
-            beside: Some(MeowBeside {
-                face: 0,
-                surface: Surface::Cylinder(Cylinder::new(frame, radius)),
-                outward: true,
-                pcurve: PCurve::Line2(Line2::new(v2(0.0, height), v2(1.0, 0.0))),
-                along: false,
-                tol: LINEAR_RESOLUTION,
-            }),
+            kind: MeowEdgeKind::Chosen {
+                beside: Some(MeowBeside {
+                    face: 0,
+                    surface: Surface::Cylinder(Cylinder::new(frame, radius)),
+                    outward: true,
+                    pcurve: PCurve::Line2(Line2::new(v2(0.0, height), v2(1.0, 0.0))),
+                    along: false,
+                    tol: LINEAR_RESOLUTION,
+                }),
+            },
         }],
     };
     let fill = meow_fill(&src, &[chain(1, Continuity::G1)], &Guides::NONE).expect("a fill");
@@ -235,16 +239,18 @@ fn the_tangent_cap_of_a_tube_is_a_dome() {
 fn segment_on_the_ground(a: Vec3, b: Vec3) -> MeowEdge {
     let d = (b - a).normalize();
     MeowEdge {
-        beside: Some(MeowBeside {
-            face: 0,
-            surface: Surface::Plane(Plane::new(
-                Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
-            )),
-            outward: true,
-            pcurve: PCurve::Line2(Line2::new(v2(a.x, a.y), v2(d.x, d.y))),
-            along: true,
-            tol: LINEAR_RESOLUTION,
-        }),
+        kind: MeowEdgeKind::Chosen {
+            beside: Some(MeowBeside {
+                face: 0,
+                surface: Surface::Plane(Plane::new(
+                    Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+                )),
+                outward: true,
+                pcurve: PCurve::Line2(Line2::new(v2(a.x, a.y), v2(d.x, d.y))),
+                along: true,
+                tol: LINEAR_RESOLUTION,
+            }),
+        },
         ..segment(a, b)
     }
 }
@@ -632,7 +638,7 @@ fn ring_of_circles(ra: f64, rb: f64, height: f64) -> (MeowSource, Vec<Vec<FillEd
         )),
         t0: 0.0,
         t1: TAU,
-        beside: None,
+        kind: MeowEdgeKind::Chosen { beside: None },
     };
     let src = MeowSource {
         edges: vec![circle(ra, 0.0), circle(rb, height)],
@@ -722,7 +728,7 @@ fn ring_of_circle_and_rounded_square(radius: f64, (a, b, round): (f64, f64, f64)
             curve: Curve::Line(Line::new(from, d * (1.0 / d.len()))),
             t0: 0.0,
             t1: d.len(),
-            beside: None,
+            kind: MeowEdgeKind::Chosen { beside: None },
         }
     };
     let arc = |centre: Vec3, from: f64| MeowEdge {
@@ -732,7 +738,7 @@ fn ring_of_circle_and_rounded_square(radius: f64, (a, b, round): (f64, f64, f64)
         )),
         t0: from,
         t1: from + 0.25 * TAU,
-        beside: None,
+        kind: MeowEdgeKind::Chosen { beside: None },
     };
     let (x, y, z) = (a - round, b - round, height);
     let mut edges = vec![MeowEdge {
@@ -742,7 +748,7 @@ fn ring_of_circle_and_rounded_square(radius: f64, (a, b, round): (f64, f64, f64)
         )),
         t0: 0.0,
         t1: TAU,
-        beside: None,
+        kind: MeowEdgeKind::Chosen { beside: None },
     }];
     edges.extend([
         line(Vec3::new(-x, -b, z), Vec3::new(x, -b, z)),
@@ -849,18 +855,20 @@ fn a_g3_fill_does_not_ring_beside_a_curve_that_wanders_across_the_end_of_a_surfa
         )),
         t0: 0.0,
         t1: DEPTH,
-        beside: None,
+        kind: MeowEdgeKind::Chosen { beside: None },
     };
     let top = cubic_sheet_points(0.0, 0.0, DEPTH)[3];
     let mut held = segment(Vec3::ZERO, Vec3::X * WIDTH);
-    held.beside = Some(MeowBeside {
-        face: 0,
-        surface: Surface::Nurbs(Arc::new(sheet.expect("a sheet"))),
-        outward: true,
-        pcurve: PCurve::Nurbs2(Arc::new(wandering)),
-        along: false,
-        tol: WANDER,
-    });
+    held.kind = MeowEdgeKind::Chosen {
+        beside: Some(MeowBeside {
+            face: 0,
+            surface: Surface::Nurbs(Arc::new(sheet.expect("a sheet"))),
+            outward: true,
+            pcurve: PCurve::Nurbs2(Arc::new(wandering)),
+            along: false,
+            tol: WANDER,
+        }),
+    };
     let src = MeowSource {
         edges: vec![held, side(WIDTH), segment(top, top + Vec3::X * WIDTH), side(0.0)],
     };

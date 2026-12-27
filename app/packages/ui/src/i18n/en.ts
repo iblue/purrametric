@@ -2060,6 +2060,10 @@ export const en = {
   'warning.Freeform.NetBound':
     'The held edges bind every control point of the net of {o0}: none is left to move. Use more spans, or hold the edges with a lower continuity.',
   'warning.Freeform.EditsReplaced': 'Entry {n0} was made on another net and is applied approximately.',
+  'warning.Meow.GapClosedAlongRim':
+    'The chosen boundary was open by {n0} mm, from an end of {o0} to an end of {o1}. The fill closes it along the rim between them.',
+  'warning.Meow.GapClosedByLine':
+    'The chosen boundary was open by {n0} mm, from an end of {o0} to an end of {o1}. A straight line closes it, and the fill follows that line. For a smooth fill, let the two ends meet.',
   'warning.Rib.PartlyOpen':
     'Beside the curves {objects}, the bodies do not close off every part of the rib: the open parts are left out.',
   'warning.Sweep.SelfIntersecting':

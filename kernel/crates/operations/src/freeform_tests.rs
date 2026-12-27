@@ -688,7 +688,7 @@ fn fill_over_lines_and_arcs(world: &mut World) -> FaceId {
     pieces.extend([line(low_end, high_end, 5)]);
     pieces.extend(above.into_iter().rev());
     pieces.push(line(high, low, 6));
-    let body = world.meow_fill(&pieces, &[], 0.0, named).expect("a fill");
+    let body = world.meow_fill(&pieces, &[], 0.0, named).expect("a fill").body;
     let mut faces = world.body(body).faces();
     faces.next().expect("a fill has a Face").id()
 }

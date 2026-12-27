@@ -32,14 +32,16 @@ fn tube(radius: f64) -> MeowSource {
             curve: Curve::Circle(Circle::new(rim, radius)),
             t0: 0.0,
             t1: TAU,
-            beside: Some(MeowBeside {
-                face: 0,
-                surface: Surface::Cylinder(Cylinder::new(frame, radius)),
-                outward: true,
-                pcurve: PCurve::Line2(Line2::new(v2(0.0, height), v2(1.0, 0.0))),
-                along: false,
-                tol: LINEAR_RESOLUTION,
-            }),
+            kind: MeowEdgeKind::Chosen {
+                beside: Some(MeowBeside {
+                    face: 0,
+                    surface: Surface::Cylinder(Cylinder::new(frame, radius)),
+                    outward: true,
+                    pcurve: PCurve::Line2(Line2::new(v2(0.0, height), v2(1.0, 0.0))),
+                    along: false,
+                    tol: LINEAR_RESOLUTION,
+                }),
+            },
         }],
     }
 }
@@ -55,14 +57,16 @@ fn cap(rho: f64, latitude: f64) -> MeowSource {
             curve: Curve::Circle(Circle::new(rim, radius)),
             t0: 0.0,
             t1: TAU,
-            beside: Some(MeowBeside {
-                face: 0,
-                surface: Surface::Sphere(Sphere::new(centre, rho)),
-                outward: true,
-                pcurve: PCurve::Line2(Line2::new(v2(0.0, latitude), v2(1.0, 0.0))),
-                along: false,
-                tol: LINEAR_RESOLUTION,
-            }),
+            kind: MeowEdgeKind::Chosen {
+                beside: Some(MeowBeside {
+                    face: 0,
+                    surface: Surface::Sphere(Sphere::new(centre, rho)),
+                    outward: true,
+                    pcurve: PCurve::Line2(Line2::new(v2(0.0, latitude), v2(1.0, 0.0))),
+                    along: false,
+                    tol: LINEAR_RESOLUTION,
+                }),
+            },
         }],
     }
 }
@@ -81,14 +85,16 @@ fn wall_and_slope(radius: f64, latitude: f64) -> MeowSource {
         curve: Curve::Circle(Circle::new(rim, radius)),
         t0,
         t1: t0 + std::f64::consts::PI,
-        beside: Some(MeowBeside {
-            face,
-            surface,
-            outward: true,
-            pcurve: PCurve::Line2(Line2::new(v2(0.0, v), v2(1.0, 0.0))),
-            along: false,
-            tol: LINEAR_RESOLUTION,
-        }),
+        kind: MeowEdgeKind::Chosen {
+            beside: Some(MeowBeside {
+                face,
+                surface,
+                outward: true,
+                pcurve: PCurve::Line2(Line2::new(v2(0.0, v), v2(1.0, 0.0))),
+                along: false,
+                tol: LINEAR_RESOLUTION,
+            }),
+        },
     };
     MeowSource {
         edges: vec![

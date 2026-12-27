@@ -16,7 +16,7 @@ use pm_topology::{BodyId, BodyKind, CheckScope, EdgeId, World};
 
 use crate::boolean_tests::tube;
 use crate::prelude::*;
-use crate::{BesideEnd, BoundaryCurve, MeowCell, MeowError, MeowPiece, MeowSource};
+use crate::{BesideEnd, BoundaryCurve, GapClosing, MeowCell, MeowError, MeowPiece, MeowSource};
 
 /// Names the cells of a fill after their kind.
 pub(crate) fn named(cell: MeowCell<'_>) -> Name {
@@ -91,7 +91,8 @@ fn the_tangent_cap_of_a_tube_knits_to_it_tangent() {
     let rim = edge_near(&world, body, Vec3::new(10.0, 0.0, 0.0));
     let cap = world
         .meow_fill(&[whole(&world, rim, Continuity::G1)], &[], 0.0, named)
-        .expect("a cap");
+        .expect("a cap")
+        .body;
     let sheet = world.body(cap);
     assert_eq!((sheet.kind(), sheet.faces().count()), (BodyKind::Sheet, 1));
     assert!(matches!(
@@ -129,7 +130,8 @@ fn a_piece_of_an_edge_bounds_a_fill_as_its_curve_over_the_range_does() {
             0.0,
             named,
         )
-        .expect("a half disc");
+        .expect("a half disc")
+        .body;
     let of_curve = world
         .meow_fill(
             &[
@@ -149,7 +151,8 @@ fn a_piece_of_an_edge_bounds_a_fill_as_its_curve_over_the_range_does() {
             0.0,
             named,
         )
-        .expect("a half disc");
+        .expect("a half disc")
+        .body;
     let area = |body: BodyId| {
         world
             .body(body)
@@ -184,7 +187,7 @@ fn square_sheet(world: &mut World) -> BodyId {
     let pieces: Vec<MeowPiece> = (0..4)
         .map(|k| line(corners[k], corners[(k + 1) % 4], k as u32 + 1))
         .collect();
-    world.meow_fill(&pieces, &[], 0.0, named).expect("a face")
+    world.meow_fill(&pieces, &[], 0.0, named).expect("a face").body
 }
 
 #[test]
@@ -209,7 +212,7 @@ fn a_boundary_off_every_plane_is_filled_through_its_curves() {
     let pieces: Vec<MeowPiece> = (0..4)
         .map(|k| line(corners[k], corners[(k + 1) % 4], k as u32 + 1))
         .collect();
-    let sheet = world.meow_fill(&pieces, &[], 0.0, named).expect("a fill");
+    let sheet = world.meow_fill(&pieces, &[], 0.0, named).expect("a fill").body;
     let face = world.body(sheet).faces().next().expect("a face");
     assert!(matches!(face.surface(), Surface::Nurbs(_)));
     assert!(
@@ -232,7 +235,7 @@ fn half_disc(world: &mut World) -> BodyId {
         }),
         continuity: Continuity::G0,
     };
-    world.meow_fill(&[half], &[], 0.0, named).expect("a half disc")
+    world.meow_fill(&[half], &[], 0.0, named).expect("a half disc").body
 }
 
 #[test]
@@ -240,6 +243,43 @@ fn an_open_chain_is_closed_by_a_line_between_its_ends() {
     let mut world = World::new();
     let sheet = half_disc(&mut world);
     assert_eq!(world.body(sheet).edges().count(), 2);
+}
+
+#[test]
+fn a_gap_the_fill_closes_is_reported_with_its_length_and_the_pieces_it_parts() {
+    // Three sides of a square off every plane; the fourth side is left out, so a line closes the chain from the third
+    // piece to the first. The fourth side given, nothing is closed.
+    let corners = [
+        Vec3::ZERO,
+        Vec3::new(10.0, 0.0, 2.0),
+        Vec3::new(10.0, 10.0, 0.0),
+        Vec3::new(0.0, 10.0, 2.0),
+    ];
+    let side = |k: usize| line(corners[k], corners[(k + 1) % corners.len()], k as u32 + 1);
+    let whole_boundary: Vec<MeowPiece> = (0..corners.len()).map(side).collect();
+    let mut world = World::new();
+    let closed = world.meow_fill(&whole_boundary, &[], 0.0, named).expect("a fill");
+    assert_eq!(closed.gaps, Vec::new());
+    for by_thin_plate in [false, true] {
+        let open = &whole_boundary[..3];
+        let filled = match by_thin_plate {
+            false => world.meow_fill(open, &[], 0.0, named),
+            true => world.thin_plate_fill(open, named),
+        }
+        .expect("a fill");
+        assert_eq!(filled.gaps.len(), 1);
+        let gap = &filled.gaps[0];
+        let mut between = gap.between.clone();
+        between.sort();
+        assert_eq!(between, [1, 3].map(|n| Name::numbered(None, Token::Line, n)));
+        assert!((gap.length - corners[3].dist(corners[0])).abs() < LINEAR_RESOLUTION);
+        assert!(
+            [corners[3], corners[0]]
+                .iter()
+                .any(|&end| end.coincides(gap.at, LINEAR_RESOLUTION))
+        );
+        assert_eq!(gap.closing, GapClosing::Line);
+    }
 }
 
 #[test]
@@ -261,8 +301,12 @@ fn only_a_short_gap_closes_on_the_arc_past_the_end_of_the_diameter() {
                 line(top, end, 2),
             ];
             for _ in 0..pieces.len() {
-                let fill = world.meow_fill(&pieces, &[], 0.0, named).expect("a closed contour");
-                let rim = world.body(fill);
+                let filled = world.meow_fill(&pieces, &[], 0.0, named).expect("a closed contour");
+                let expected = if follow { GapClosing::Rim } else { GapClosing::Line };
+                assert_eq!(filled.gaps.len(), 1);
+                assert_eq!(filled.gaps[0].closing, expected);
+                assert!((filled.gaps[0].length - arc).abs() < LINEAR_RESOLUTION);
+                let rim = world.body(filled.body);
                 assert_eq!(rim.edges().count(), 4);
                 let mut arcs = rim.edges().filter(|e| matches!(e.curve(), Curve::Circle(_)));
                 if follow {
@@ -302,7 +346,7 @@ fn a_loose_end_on_an_edge_keeps_the_side_that_is_attached_in_either_direction() 
             line(at(3.0, -2.0), at(3.0, 0.0), 2),
         ];
         for _ in 0..pieces.len() {
-            let fill = world.meow_fill(&pieces, &[], 0.0, named).expect("one rectangle");
+            let fill = world.meow_fill(&pieces, &[], 0.0, named).expect("one rectangle").body;
             let body = world.body(fill);
             assert_eq!(body.edges().count(), 4);
             let area = body.faces().next().expect("a Face").area().expect("a planar area");
@@ -442,10 +486,12 @@ fn a_closed_curve_without_a_period_bounds_the_fill_its_halves_bound() {
     let mut world = World::new();
     let whole = world
         .meow_fill(&[rim_piece(0.0, 6.0, 1)], &[], 0.0, named)
-        .expect("a fill");
+        .expect("a fill")
+        .body;
     let halves = world
         .meow_fill(&[rim_piece(0.0, 3.0, 1), rim_piece(3.0, 6.0, 2)], &[], 0.0, named)
-        .expect("a fill");
+        .expect("a fill")
+        .body;
     let area = |body: BodyId| {
         world
             .body(body)
@@ -485,7 +531,8 @@ fn the_ring_between_two_circles_one_above_the_other_is_a_band() {
     let mut world = World::new();
     let band = world
         .meow_fill(&[circle(10.0, 0.0, 1), circle(10.0, 20.0, 2)], &[], 0.0, named)
-        .expect("a band");
+        .expect("a band")
+        .body;
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     let sheet = world.body(band);
     assert_eq!((sheet.faces().count(), sheet.edges().count()), (1, 2));
@@ -512,7 +559,8 @@ fn the_ring_between_two_circles_by_the_thin_plate_is_ruled() {
     let mut world = World::new();
     let band = world
         .thin_plate_fill(&[circle(10.0, 0.0, 1), circle(10.0, 20.0, 2)], named)
-        .expect("a band");
+        .expect("a band")
+        .body;
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     let sheet = world.body(band);
     assert_eq!((sheet.faces().count(), sheet.edges().count()), (1, 2));
@@ -531,7 +579,8 @@ fn the_tangent_cap_of_a_tube_by_the_thin_plate_is_its_dome_and_knits_to_it_tange
     let rim = edge_near(&world, body, Vec3::new(10.0, 0.0, 0.0));
     let cap = world
         .thin_plate_fill(&[whole(&world, rim, Continuity::G1)], named)
-        .expect("a cap");
+        .expect("a cap")
+        .body;
     let top = world.body(cap).faces().next().expect("a face").space_box().max.z;
     assert!((top - 10.0).abs() < 1e-2, "the dome's top at {top}");
     let knitted = world.knit(&[body, cap], false, None).expect("the cap shares the rim");

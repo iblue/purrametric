@@ -33,10 +33,10 @@ use pm_geometry::Continuity;
 use pm_naming::{Name, NameError};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
 use pm_operations::{
-    BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_JOINT_LIMITS,
-    FREEFORM_MAX_SPANS, FreeformError, ImportError, KnitError, LoftError, MeowError, NoChartReason, OffsetFacesError,
-    OpenEnd, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd, SweepError,
-    ThickenError, Undecided,
+    BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ClosedGap, ExtendError, FREEFORM_JOINT_LIMITS,
+    FREEFORM_MAX_SPANS, FreeformError, GapClosing, ImportError, KnitError, LoftError, MeowError, NoChartReason,
+    OffsetFacesError, OpenEnd, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd,
+    SweepError, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -1721,7 +1721,8 @@ impl Coded for CheckFailure {
     }
 }
 
-/// The warning `warning` as data, as an error of the kernel without a place: a code with the objects it names. The
+/// The warning `warning` as data, as an error of the kernel: a code with the objects it names and, where it has one, its
+/// place. The
 /// text comes from the UI, as for an error, under `warning.<code>`.
 pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorView {
     match warning {
@@ -1778,6 +1779,21 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             objects: vec![names.id(edge)],
             numbers: Vec::new(),
             position: None,
+        },
+        FeatureWarning::BoundaryGapClosed(ClosedGap {
+            between,
+            at,
+            length,
+            closing,
+        }) => ErrorView {
+            code: match closing {
+                GapClosing::Rim => "Meow.GapClosedAlongRim",
+                GapClosing::Line => "Meow.GapClosedByLine",
+            }
+            .to_string(),
+            objects: between.iter().map(|source| names.id(source)).collect(),
+            numbers: vec![*length],
+            position: Some([at.x, at.y, at.z]),
         },
         FeatureWarning::ConditionUnused { edge } => ErrorView {
             code: "Freeform.ConditionUnused".to_string(),
@@ -3643,6 +3659,28 @@ mod tests {
         }
         let view = warning_view(&FeatureWarning::PlaneNearCurves { deviation: 0.02 }, &mut names);
         assert_eq!((view.code.as_str(), view.numbers), ("Plane.CurvesNotFlat", vec![0.02]));
+        let other = Name::numbered(None, Token::Line, 1);
+        for (closing, code) in [
+            (GapClosing::Rim, "Meow.GapClosedAlongRim"),
+            (GapClosing::Line, "Meow.GapClosedByLine"),
+        ] {
+            let gap = ClosedGap {
+                between: [face(), other.clone()],
+                at: Vec3::new(1.0, 2.0, 3.0),
+                length: 0.04,
+                closing,
+            };
+            let view = warning_view(&FeatureWarning::BoundaryGapClosed(gap), &mut names);
+            assert_eq!(
+                view,
+                ErrorView {
+                    code: code.to_string(),
+                    objects: vec![names.id(&face()), names.id(&other)],
+                    numbers: vec![0.04],
+                    position: Some([1.0, 2.0, 3.0]),
+                }
+            );
+        }
         let view = warning_view(&FeatureWarning::GuideEdgeTaken { edge: face() }, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects),

@@ -2135,6 +2135,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.Freeform.NetBound':
     'Die gehaltenen Kanten binden jeden Kontrollpunkt des Netzes von {o0}: Keiner bleibt zum Verschieben. Mehr Abschnitte verwenden oder die Kanten mit einer niedrigeren Stetigkeit halten.',
   'warning.Freeform.EditsReplaced': 'Eintrag {n0} wurde an einem anderen Netz gemacht und wird angenähert angewendet.',
+  'warning.Meow.GapClosedAlongRim':
+    'Die gewählte Grenze war um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Die Füllung schließt sie dazwischen entlang des Randes.',
+  'warning.Meow.GapClosedByLine':
+    'Die gewählte Grenze war um {n0} mm offen, von einem Ende von {o0} bis zu einem Ende von {o1}. Eine gerade Linie schließt sie, und die Füllung folgt dieser Linie. Für eine glatte Füllung müssen sich die beiden Enden treffen.',
   'warning.Rib.PartlyOpen':
     'Neben den Kurven {objects} schließen die Körper nicht jeden Teil der Rippe ab: Die offenen Teile werden ausgelassen.',
   'warning.Sweep.SelfIntersecting':
