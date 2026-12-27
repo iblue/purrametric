@@ -19,7 +19,7 @@ use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, atan, cos, part_bound, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LanePos, LaneSpec, LoopSpec, VertexId, World,
+    BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LanePos, LaneSpec, LoopSpec, ShellId, VertexId, World,
 };
 
 use crate::classify::{Way, classify, first_crossing};
@@ -4661,6 +4661,66 @@ fn a_shell_that_encloses_nothing_has_no_orientation() {
         );
     }
     assert_eq!(world.shell(shell).try_points_outward(None), None);
+    // So it bounds no solid.
+    let first = world.shell(shell).faces().next().expect("two discs").id();
+    assert_eq!(world.body(flat).shells_by_solid(), Err(first));
+}
+
+/// A new shell of `body` that is a sphere about `centre` of radius `r`, facing `facing`.
+fn round_shell(world: &mut World, body: BodyId, centre: Vec3, r: f64, facing: Facing) -> ShellId {
+    let shell = world.add_shell(body);
+    let frame = Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel");
+    let sphere = Surface::Sphere(Sphere::new(frame, r));
+    world.add_face(shell, sphere, facing, name(91), None, Vec::new());
+    shell
+}
+
+#[test]
+fn a_cavity_belongs_to_the_innermost_outer_shell_around_it() {
+    // A ball of 10 with a cavity of 8, in which a ball of 6 stands that has a cavity of 2, whatever their order in the
+    // body.
+    for turned in [false, true] {
+        let mut world = World::new();
+        let body = world.add_body(BodyKind::Solid, name(9));
+        let mut radii = [10.0, 8.0, 6.0, 2.0];
+        if turned {
+            radii.reverse();
+        }
+        let shells = radii.map(|r| {
+            let facing = if r == 10.0 || r == 6.0 {
+                Facing::Outward
+            } else {
+                Facing::Inward
+            };
+            round_shell(&mut world, body, Vec3::ZERO, r, facing)
+        });
+        let of = |r: f64| shells[radii.iter().position(|&other| other == r).expect("one of the four")];
+        let mut solids = vec![(of(10.0), vec![of(8.0)]), (of(6.0), vec![of(2.0)])];
+        if turned {
+            solids.reverse();
+        }
+        assert_eq!(world.body(body).shells_by_solid(), Ok(solids), "turned {turned}");
+    }
+}
+
+#[test]
+fn a_cavity_that_touches_its_outer_shell_lies_in_it() {
+    // A ball as wide and as high as the cylinder around it: along its equator, where the first point inside its face
+    // lies, it touches the mantle.
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let outer = world.body(body).outer_shell().expect("a shell").id();
+    let cavity = round_shell(&mut world, body, Vec3::new(0.0, 0.0, 1.0), 1.0, Facing::Inward);
+    assert_eq!(world.body(body).shells_by_solid(), Ok(vec![(outer, vec![cavity])]));
+}
+
+#[test]
+fn a_cavity_in_no_outer_shell_bounds_no_solid() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let beside = round_shell(&mut world, body, Vec3::new(5.0, 0.0, 0.0), 1.0, Facing::Inward);
+    let face = world.shell(beside).faces().next().expect("a sphere").id();
+    assert_eq!(world.body(body).shells_by_solid(), Err(face));
 }
 
 #[test]

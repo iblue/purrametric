@@ -21,7 +21,7 @@ use pm_numerics::{
     classify as classify_value, compare_exact, compare_with_tolerance, smallest_exact,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyKind, BodyRef, EdgeId, FaceId, FaceRef, LanePos, ShellRef, VertexId, World};
+use pm_topology::{BodyKind, BodyRef, EdgeId, FaceId, FaceRef, LanePos, ShellId, ShellRef, VertexId, World};
 use pm_trace::{Counter, Module, Trace};
 
 use crate::classify::{attempt_in, classify as classify_in_face, inner_points};
@@ -739,6 +739,56 @@ pub(crate) fn points_outward(shell: ShellRef<'_>, index: &FaceIndex) -> bool {
             "no segment from outside the box of a shell decides its orientation".to_string(),
         )
     })
+}
+
+/// See [`crate::FaceAlgorithmsBodyRef::shells_by_solid`].
+pub(crate) fn shells_by_solid(body: BodyRef<'_>) -> Result<Vec<(ShellId, Vec<ShellId>)>, FaceId> {
+    let world = body.world();
+    let mut solids: Vec<(ShellId, FaceIndex, Vec<ShellId>)> = Vec::new();
+    let mut cavities = Vec::new();
+    for shell in body.shells() {
+        let index = FaceIndex::of_shell(shell);
+        match try_points_outward(shell, &index) {
+            Some(true) => solids.push((shell.id(), index, Vec::new())),
+            Some(false) => cavities.push((shell, index.faces[0])),
+            None => return Err(index.faces[0]),
+        }
+    }
+    for (cavity, first) in cavities {
+        // A point of the cavity on an outer shell decides nothing, since the cavity may only touch that shell there (a
+        // ball in a cylinder of its diameter, along its equator): the next inner point of its faces is asked.
+        let around = cavity
+            .faces()
+            .flat_map(|face| inner_points(face).map(move |uv| face.point(uv)))
+            .find_map(|p| {
+                let mut around = Vec::new();
+                for (k, (_, index, _)) in solids.iter().enumerate() {
+                    match classify_faces(world, p, index, body.name()) {
+                        Containment3::Inside => around.push(k),
+                        Containment3::Outside => {}
+                        Containment3::OnFace(..) => return None,
+                    }
+                }
+                Some(around)
+            });
+        let size = |k: usize| solids[k].1.hull.diagonal();
+        let nearest = around.into_iter().flatten().min_by(|&i, &j| {
+            compare_exact(
+                size(i),
+                size(j),
+                "sizes of the shells around a cavity, the smallest of which holds it; a tie keeps the first",
+            )
+            .then(i.cmp(&j))
+        });
+        match nearest {
+            Some(k) => solids[k].2.push(cavity.id()),
+            None => return Err(first),
+        }
+    }
+    Ok(solids
+        .into_iter()
+        .map(|(outer, _, cavities)| (outer, cavities))
+        .collect())
 }
 
 /// The decision by the first face, in the order of the distance of its box from `p` and then of the IDs, whose

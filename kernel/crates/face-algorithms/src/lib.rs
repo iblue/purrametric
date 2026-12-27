@@ -68,8 +68,8 @@ use pm_geometry::{
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::{OrientedFaceRef, PlannedFace};
 use pm_topology::{
-    BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneId, LanePos, LoopSpec, ShellRef, VertexId, VertexRef,
-    World,
+    BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneId, LanePos, LoopSpec, ShellId, ShellRef, VertexId,
+    VertexRef, World,
 };
 
 use crate::source::Against;
@@ -1642,6 +1642,54 @@ pub trait FaceAlgorithmsBodyRef {
     /// objects on two faces not proven apart and whose boxes meet a projection (with a vertex) or an intersection.
     fn self_contacts_of(self, faces: &[FaceId]) -> Vec<SelfContact>;
 
+    /// The solids that the shells of the body bound: per shell whose normals point out of what it encloses
+    /// ([`FaceAlgorithmsShellRef::points_outward`]) that shell and the cavities in it, the shells that point into what
+    /// they enclose. A cavity belongs to the innermost outer shell around it. What an operation asks that leaves closed
+    /// shells without knowing how they lie to each other.
+    ///
+    /// # Preconditions
+    /// Every shell is closed, and no two of them cut each other.
+    ///
+    /// # Returns
+    /// The solids in the order of their outer shells in the body, the cavities of each in their order there.
+    ///
+    /// # Errors
+    /// A face of the first shell that bounds no solid: one that encloses nothing thicker than the tolerances
+    /// ([`FaceAlgorithmsShellRef::try_points_outward`]), or a cavity that lies in no outer shell.
+    ///
+    /// # Cost
+    /// Per shell an index of its faces and the decision of a point in body; per cavity such a decision against every
+    /// outer shell, for the first point of it that lies on none of them.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometry::{Frame, Sphere, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::{BodyKind, Facing, World};
+    ///
+    /// // A ball of radius 5 with a cavity of radius 2, and beside it a ball of radius 1.
+    /// let mut world = World::new();
+    /// let name = Name::numbered(None, Token::Body, 1);
+    /// let body = world.add_body(BodyKind::Solid, name.clone());
+    /// let mut shells = Vec::new();
+    /// for (x, radius, facing) in [
+    ///     (0.0, 5.0, Facing::Outward),
+    ///     (1.0, 2.0, Facing::Inward),
+    ///     (9.0, 1.0, Facing::Outward),
+    /// ] {
+    ///     let shell = world.add_shell(body);
+    ///     let frame = Frame::new(Vec3::new(x, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+    ///     let sphere = Surface::Sphere(Sphere::new(frame, radius));
+    ///     world.add_face(shell, sphere, facing, name.clone(), None, Vec::new());
+    ///     shells.push(shell);
+    /// }
+    /// let solids = world.body(body).shells_by_solid();
+    /// assert_eq!(solids, Ok(vec![(shells[0], vec![shells[1]]), (shells[2], Vec::new())]));
+    /// ```
+    fn shells_by_solid(self) -> Result<Vec<(ShellId, Vec<ShellId>)>, FaceId>;
+
     /// Whether `p` lies in the material of the solid. The nearest hit decides, not the parity: a segment from `p` to
     /// the inner point of a face meets the boundary of the body first at a place h; pointing along the normal there it
     /// comes from inside. Faces are tried by the distance of their box from `p`; a hit on a boundary, a grazing hit or
@@ -2072,6 +2120,10 @@ impl FaceAlgorithmsBodyRef for BodyRef<'_> {
 
     fn self_contacts_of(self, faces: &[FaceId]) -> Vec<SelfContact> {
         self_contact::self_contacts(self, &faces.iter().copied().collect())
+    }
+
+    fn shells_by_solid(self) -> Result<Vec<(ShellId, Vec<ShellId>)>, FaceId> {
+        body::shells_by_solid(self)
     }
 
     fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3 {
