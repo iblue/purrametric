@@ -1,5 +1,5 @@
 //! The corners and the jumps of curvature along the sides of a grid that only one of two opposite sides has, taken off
-//! the sides before the surface they span is formed ([`Grid::spanned`](super::spline_ls::Grid::spanned)).
+//! the sides before the surface they span is formed (see `spanned`).
 //!
 //! A side that turns at a vertex, or whose curvature jumps there, as where a line runs into an arc, gives this to every
 //! line of the spanned surface that runs along it: a crease or a jump of the curvature lies across the whole surface from
@@ -11,7 +11,8 @@
 //! 1. A jump at a place is taken off a side by a *bump*: a function that is 0 beyond [`REACH`] of the range on either
 //!    side of the place, has the jump of its first or second derivative there and is smooth everywhere else.
 //! 2. The opposite side has the jump, too, as far as one of its own lies near the place ([`SAME_PLACE`]) and agrees with
-//!    it in size and direction ([`ALIKE`]). The bump is taken off by the rest.
+//!    it in size and direction ([`ALIKE`]): in space, or once turned as the sides turn along the two others, as far as
+//!    they show that they do. The bump is taken off by the rest.
 //!
 //! 3. So that the corners of the grid stay, the line between the values the bumps have at the two ends of a side is added
 //!    back: a line has no curvature, and the opposite side carries none of it.
@@ -21,7 +22,9 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Vec3, clamp_exact, compare_exact, equal_exact, largest_exact, smaller_exact, smoothstep};
+use pm_numerics::{
+    Mat3, Vec3, clamp_exact, compare_exact, equal_exact, larger_exact, largest_exact, smaller_exact, smoothstep,
+};
 
 use super::support::V3;
 
@@ -44,6 +47,13 @@ const ALIKE: (f64, f64) = (0.25, 0.75);
 
 /// The highest value of a bump of the reach 1: of [`corner_bump`] at 0 and, rounded up, of [`bend_bump`].
 const HIGHEST: [f64; 2] = [0.2, 0.01];
+
+/// How the sides along u and those along v turn from the one at the start of the other axis to the one at its end, and how
+/// far they show that they do, from 0 to 1.
+pub(super) type Turns = [(Mat3, f64); 2];
+
+/// The turns of sides that show none.
+pub(super) const UNTURNED: Turns = [(Mat3::IDENTITY, 0.0); 2];
 
 /// A jump of the derivatives along a side of a grid.
 #[derive(Clone, Copy, Debug)]
@@ -94,8 +104,12 @@ fn way(from: f64, to: f64, closed: bool) -> f64 {
 }
 
 /// How far a jump of the opposite side shows that the derivative `order` (0: the first) of `jump` belongs to the shape,
-/// from 0 (only this side has it) to 1: the best of them, by its distance and its agreement.
-fn shared(jump: &SideJump, order: usize, jumps: &[SideJump], closed: bool) -> f64 {
+/// from 0 (only this side has it) to 1: the best of them, by its distance and its agreement, in space or once turned with
+/// the sides.
+fn shared(jump: &SideJump, order: usize, jumps: &[SideJump], closed: bool, turns: &Turns) -> f64 {
+    let (turn, weight) = turns[jump.side % 2];
+    // (the sides 0 and 3 lie at the start of the other axis)
+    let at_start = jump.side == 0 || jump.side == 3;
     let opposite = |other: &&SideJump| other.side == (jump.side + 2) % 4;
     let by_each = jumps.iter().filter(opposite).map(|other| {
         let (one, two) = (jump.by[order], other.by[order]);
@@ -104,21 +118,24 @@ fn shared(jump: &SideJump, order: usize, jumps: &[SideJump], closed: bool) -> f6
             return 0.0;
         }
         let near = 1.0 - from_to(way(jump.at, other.at, closed).abs(), SAME_PLACE);
-        near * from_to(2.0 * one.dot(two) / squares, ALIKE)
+        let (first, second) = if at_start { (one, two) } else { (two, one) };
+        let alike = |first: Vec3| from_to(2.0 * first.dot(second) / squares, ALIKE);
+        near * larger_exact(alike(first), weight * alike(turn * first), "two weights of one jump")
     });
     largest_exact(by_each, 0.0, "weights of one jump")
 }
 
 impl LoneJumps {
     /// The parts of `jumps` that the opposite side does not have; none whose bumps stay within `resolution`. `closed`:
-    /// the sides run round a band.
+    /// the sides run round a band. `turns`: how the sides turn along the two others.
     ///
     /// # Cost
     /// The pairs of jumps on opposite sides.
-    pub(super) fn of(jumps: &[SideJump], closed: bool, resolution: f64) -> LoneJumps {
+    pub(super) fn of(jumps: &[SideJump], closed: bool, turns: &Turns, resolution: f64) -> LoneJumps {
         let lone = jumps.iter().map(|jump| SideJump {
-            by: [0, 1]
-                .map(|order| jump.by[order] * (inside(jump.at, closed) * (1.0 - shared(jump, order, jumps, closed)))),
+            by: [0, 1].map(|order| {
+                jump.by[order] * (inside(jump.at, closed) * (1.0 - shared(jump, order, jumps, closed, turns)))
+            }),
             ..*jump
         });
         let shows = |jump: &SideJump| {
@@ -229,11 +246,15 @@ mod tests {
                 ("on the same side", vec![make(0, 0.4, by), make(0, 0.405, by)], 2),
                 ("on the side beside", vec![make(0, 0.4, by), make(1, 0.4, by)], 2),
             ] {
-                assert_eq!(LoneJumps::of(&jumps, false, RESOLUTION).jumps.len(), want, "{name}");
+                assert_eq!(
+                    LoneJumps::of(&jumps, false, &UNTURNED, RESOLUTION).jumps.len(),
+                    want,
+                    "{name}"
+                );
             }
         }
         // a corner is not the jump of curvature opposite
-        let lone = LoneJumps::of(&[corner(0, 0.4, by), bend(2, 0.4, by)], false, RESOLUTION);
+        let lone = LoneJumps::of(&[corner(0, 0.4, by), bend(2, 0.4, by)], false, &UNTURNED, RESOLUTION);
         assert_eq!(lone.jumps.len(), 2);
     }
 
@@ -241,7 +262,7 @@ mod tests {
     fn a_side_loses_its_bumps_and_no_corner_moves() {
         let by = Vec3::new(0.0, 0.0, 70.0);
         for at in [0.4, 0.1, 0.02, 0.0, 1.0] {
-            let lone = LoneJumps::of(&[jump(1, at, by, by)], false, 0.0);
+            let lone = LoneJumps::of(&[jump(1, at, by, by)], false, &UNTURNED, 0.0);
             assert_eq!(
                 (lone.at(1, 0.0), lone.at(1, 1.0)),
                 (Vec3::ZERO, Vec3::ZERO),
@@ -250,7 +271,7 @@ mod tests {
             assert_eq!(lone.at(0, at), Vec3::ZERO, "another side");
         }
         // round a closed side a bump runs on across the seam
-        let lone = LoneJumps::of(&[jump(0, 0.95, by, Vec3::ZERO)], true, RESOLUTION);
+        let lone = LoneJumps::of(&[jump(0, 0.95, by, Vec3::ZERO)], true, &UNTURNED, RESOLUTION);
         assert!((lone.at(0, 0.05) - lone.at(0, 0.85)).length() < 1e-9 && lone.at(0, 0.05).length() > 0.1);
     }
 
@@ -266,7 +287,7 @@ mod tests {
                     if closed || (0.0..=1.0).contains(&at) {
                         jumps.push(jump(2, at, by * 0.8, by * 0.8));
                     }
-                    let lone = LoneJumps::of(&jumps, closed, 0.0);
+                    let lone = LoneJumps::of(&jumps, closed, &UNTURNED, 0.0);
                     move |place: f64| [lone.at(0, place), lone.at(2, place)]
                 };
                 let moved = |i: usize| {

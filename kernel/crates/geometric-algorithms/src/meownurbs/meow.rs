@@ -6,7 +6,7 @@
 //! third alone leave a tight bend of even curvature free of cost, and the
 //! fill gathers its turn in one at an edge held in position only), over the
 //! domain in full, a trace of it outside. The energy is that of what the
-//! fill adds to the surface its sides span ([`Grid::spanned`]), so that a
+//! fill adds to the surface its sides span (see `spanned`), so that a
 //! shape the boundary asks for costs nothing: a section that two rails carry
 //! along is carried along, where the energy of the fill itself would let it
 //! sink to the chord between the rails as soon as the ends are far. Over a
@@ -112,6 +112,8 @@
 use pm_numerics::{SolveError, acos, atan2, sin};
 
 use super::dome::ribbon;
+use super::jumps::UNTURNED;
+use super::spanned::{spanned, turns};
 use super::spline_ls::{
     Assembler, Layout, Op, Region, Rows, Rule, Square, Squares, Sum, Targets, TensorGrid, alm, diag_mean,
     penalty_system,
@@ -254,10 +256,16 @@ impl Setup<'_> {
         let spanned = if matches!(self.over, Over::Plane) {
             None
         } else {
-            let lone = LoneJumps::of(&self.side_jumps(), matches!(self.over, Over::Band(_)), self.tol);
+            let (jumps, closed) = (self.side_jumps(), matches!(self.over, Over::Band(_)));
+            let turns = if closed || jumps.is_empty() {
+                UNTURNED
+            } else {
+                turns(grid, &x)
+            };
+            let lone = LoneJumps::of(&jumps, closed, &turns, self.tol);
             if lone.is_empty() {
                 Some(Spanned {
-                    net: grid.spanned(&x),
+                    net: spanned(grid, &x),
                     holds: true,
                 })
             } else {
@@ -270,7 +278,7 @@ impl Setup<'_> {
                 let mut sides = x.clone();
                 m.pass(first, &eased, &soft, &none, &mut sides)?;
                 Some(Spanned {
-                    net: grid.spanned(&sides),
+                    net: spanned(grid, &sides),
                     holds: false,
                 })
             }

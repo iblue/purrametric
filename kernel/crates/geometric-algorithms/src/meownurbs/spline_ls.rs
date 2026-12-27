@@ -382,8 +382,8 @@ impl Grid {
         s
     }
 
-    /// The surface the sides of the net `x` span: straight from side to side as far as the sides let it, and `x` along
-    /// them. It takes the positions of the sides only.
+    /// The blend of the sides of the net `x`: straight from side to side as far as the sides let it, and `x` along them.
+    /// It takes the positions of the sides only.
     ///
     /// Over a grid clamped both ways it is the bilinearly blended patch P + Q − PQ, with P ruled between the sides
     /// u = start and u = end and Q between v = start and v = end. Round a closed u only the sides of v exist, and it
@@ -391,25 +391,25 @@ impl Grid {
     ///
     /// The result is a net of the same grid: a line lies in its spline space, with the mean of the knots inside the
     /// support of a function as its control value. It depends linearly on the control points on the border of `x` and
-    /// on no others, it is its own spanned surface, and it is the same whichever side is named first and whichever way
+    /// on no others, it is its own blend, and it is the same whichever side is named first and whichever way
     /// the parameters run.
     ///
     /// # Cost
     /// Eight control points read per control point written at most, and a net of storage.
-    pub fn spanned(&self, x: &[f64]) -> Vec<f64> {
+    pub fn blended(&self, x: &[f64]) -> Vec<f64> {
         let (nu, nv) = (self.functions_u(), self.cv);
         let share = |knots: &[f64], count: usize, i: usize| {
             let (start, end) = (knots[self.p], knots[count]);
             (greville(knots, self.p, i) - start) / (end - start)
         };
-        let mut spanned = vec![0.0; x.len()];
+        let mut blend = vec![0.0; x.len()];
         for iv in 0..nv {
             let v = share(&self.kv, self.cv, iv);
             for iu in 0..nu {
                 for c in 0..3 {
                     let at = |iu: usize, iv: usize| x[self.idx(iu, iv, c)];
                     let across_v = |iu: usize| at(iu, 0) * (1.0 - v) + at(iu, nv - 1) * v;
-                    spanned[self.idx(iu, iv, c)] = across_v(iu)
+                    blend[self.idx(iu, iv, c)] = across_v(iu)
                         + if self.period.is_some() {
                             0.0
                         } else {
@@ -419,7 +419,7 @@ impl Grid {
                 }
             }
         }
-        spanned
+        blend
     }
 
     /// The grid's rectangle: its parameters' ranges, closed round u its period.

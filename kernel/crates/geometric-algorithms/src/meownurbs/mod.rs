@@ -42,6 +42,7 @@ mod meow;
 mod plate;
 mod policy;
 mod profiles;
+mod spanned;
 mod spline_ls;
 mod support;
 

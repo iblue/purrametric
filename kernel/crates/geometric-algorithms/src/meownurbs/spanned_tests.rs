@@ -1,12 +1,13 @@
-//! Tests of what the energy of a fill counts from: the surface its sides span ([`Grid::spanned`]), the fills that are
-//! that surface, and the largest share of it where it folds.
+//! Tests of what the energy of a fill counts from: the blend of its sides ([`Grid::blended`]) and the surface they span
+//! ([`spanned`]), the fills that are that surface, and the largest share of it where it folds.
 
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
-use pm_geometry::{Circle, Cylinder, Frame, KnotVector, Line, Line2, NurbsCurve, Plane};
+use pm_geometry::{Circle, Cylinder, Frame, KnotVector, Line, Line2, NurbsCurve, Plane, Sphere, Torus};
 use pm_numerics::{atan2, cos, sin, sqrt};
 
+use super::spanned::spanned;
 use super::spline_ls::Grid;
 use super::support::Loops2;
 use super::*;
@@ -111,27 +112,60 @@ fn control(grid: &Grid, x: &[f64], iu: usize, iv: usize) -> Vec3 {
     Vec3::new(x[i], x[i + 1], x[i + 2])
 }
 
-#[test]
-fn a_spanned_surface_keeps_its_border_and_is_its_own() {
-    let (grid, x) = uneven();
-    let spanned = grid.spanned(&x);
+/// The net of `grid` whose control values on the border are the points of `patch` at their places, as shares of the
+/// ranges, and nothing inside.
+fn bordered(grid: &Grid, patch: &dyn Fn(f64, f64) -> Vec3) -> Vec<f64> {
+    let [(u0, u1), (v0, v1)] = grid.rectangle();
+    let mut x = vec![0.0; grid.unknowns()];
     for iu in 0..grid.cu {
         for iv in 0..grid.cv {
             if iu == 0 || iv == 0 || iu == grid.cu - 1 || iv == grid.cv - 1 {
-                let (got, want) = (control(&grid, &spanned, iu, iv), control(&grid, &x, iu, iv));
-                assert!(got.dist(want) < 1e-12, "({iu}, {iv}) moved from {want:?} to {got:?}");
+                let a = (domain::greville(&grid.ku, grid.p, iu) - u0) / (u1 - u0);
+                let b = (domain::greville(&grid.kv, grid.p, iv) - v0) / (v1 - v0);
+                let p = patch(a, b);
+                x[grid.idx(iu, iv, 0)..][..3].copy_from_slice(&[p.x, p.y, p.z]);
             }
         }
     }
-    for (a, b) in grid.spanned(&spanned).iter().zip(&spanned) {
-        assert!((a - b).abs() < 1e-12, "{b} became {a}");
+    x
+}
+
+/// The uneven grid with the border of a patch of a torus that turns by 100 degrees.
+fn turning() -> (Grid, Vec<f64>) {
+    let (grid, _) = uneven();
+    let x = bordered(&grid, &|a, b| {
+        let (turn, tilt) = (1.75 * a, 0.2 + 1.3 * b);
+        let from_axis = 30.0 + 10.0 * cos(tilt);
+        Vec3::new(from_axis * cos(turn), from_axis * sin(turn), 10.0 * sin(tilt))
+    });
+    (grid, x)
+}
+
+#[test]
+fn a_spanned_surface_keeps_its_border_and_is_its_own() {
+    let ways: [&dyn Fn(&Grid, &[f64]) -> Vec<f64>; 2] = [&|grid, x| grid.blended(x), &|grid, x| spanned(grid, x)];
+    for (grid, x) in [uneven(), turning()] {
+        for way in ways {
+            let net = way(&grid, &x);
+            for iu in 0..grid.cu {
+                for iv in 0..grid.cv {
+                    if iu == 0 || iv == 0 || iu == grid.cu - 1 || iv == grid.cv - 1 {
+                        let (got, want) = (control(&grid, &net, iu, iv), control(&grid, &x, iu, iv));
+                        assert!(got.dist(want) < 1e-11, "({iu}, {iv}) moved from {want:?} to {got:?}");
+                    }
+                }
+            }
+            for (a, b) in way(&grid, &net).iter().zip(&net) {
+                assert!((a - b).abs() < 1e-11, "{b} became {a}");
+            }
+        }
     }
 }
 
 #[test]
-fn a_spanned_surface_is_the_bilinear_blend_of_its_border() {
+fn the_blend_is_the_bilinear_one_of_its_border() {
     let (grid, x) = uneven();
-    let spanned = grid.spanned(&x);
+    let blend = grid.blended(&x);
     let [(u0, u1), (v0, v1)] = grid.rectangle();
     let point = |net: &[f64], a: f64, b: f64| {
         let q = v2(u0 + (u1 - u0) * a, v0 + (v1 - v0) * b);
@@ -147,7 +181,7 @@ fn a_spanned_surface_is_the_bilinear_blend_of_its_border() {
             b,
         );
         let want = across_u + across_v - corners;
-        assert!(point(&spanned, a, b).dist(want) < 1e-12, "at the shares {a}, {b}");
+        assert!(point(&blend, a, b).dist(want) < 1e-12, "at the shares {a}, {b}");
     }
 }
 
@@ -162,40 +196,45 @@ fn a_band_is_spanned_straight_from_rim_to_rim() {
             sin(1.3 * (iu % grid.functions_u()) as f64 + 0.7 * rest as f64)
         })
         .collect();
-    let spanned = grid.spanned(&x);
+    let net = spanned(&grid, &x);
     let at = |net: &[f64], u: f64, v: f64| grid.point(net, &grid.at(v2(u, v), 0), 0, 0);
     for i in 0..NET {
         let u = turn * i as f64 / NET as f64;
         for share in [0.0, 0.3, 1.0] {
             let want = at(&x, u, 0.0) * (1.0 - share) + at(&x, u, width) * share;
-            assert!(at(&spanned, u, width * share).dist(want) < 1e-12, "at {u}, {share}");
+            assert!(at(&net, u, width * share).dist(want) < 1e-12, "at {u}, {share}");
         }
     }
 }
 
 #[test]
 fn a_spanned_surface_does_not_depend_on_which_way_the_grid_runs() {
-    let (grid, x) = uneven();
     let mirrored = |s: f64| 3.0 - s;
     let turned = Grid::new(5, (-1.0, 4.0), (0.0, 3.0), 7, 6).with_lines(&[1.1], &[0.4, 2.2].map(mirrored), 1);
-    assert_eq!(
-        (turned.cu, turned.cv),
-        (grid.cv, grid.cu),
-        "the grid turned by a quarter"
-    );
-    // (iu, iv) of the grid lies at (iv, last − iu) of the turned one
-    let mut y = vec![0.0; x.len()];
-    for iu in 0..grid.cu {
-        for iv in 0..grid.cv {
-            let (from, to) = (grid.idx(iu, iv, 0), turned.idx(iv, grid.cu - 1 - iu, 0));
-            y[to..to + 3].copy_from_slice(&x[from..from + 3]);
+    for (grid, x) in [uneven(), turning()] {
+        assert_eq!(
+            (turned.cu, turned.cv),
+            (grid.cv, grid.cu),
+            "the grid turned by a quarter"
+        );
+        // (iu, iv) of the grid lies at (iv, last − iu) of the turned one
+        let mut y = vec![0.0; x.len()];
+        for iu in 0..grid.cu {
+            for iv in 0..grid.cv {
+                let (from, to) = (grid.idx(iu, iv, 0), turned.idx(iv, grid.cu - 1 - iu, 0));
+                y[to..to + 3].copy_from_slice(&x[from..from + 3]);
+            }
         }
-    }
-    let (a, b) = (grid.spanned(&x), turned.spanned(&y));
-    for iu in 0..grid.cu {
-        for iv in 0..grid.cv {
-            let (p, q) = (control(&grid, &a, iu, iv), control(&turned, &b, iv, grid.cu - 1 - iu));
-            assert!(p.dist(q) < 1e-12, "({iu}, {iv}): {p:?} against {q:?}");
+        for (a, b) in [
+            (grid.blended(&x), turned.blended(&y)),
+            (spanned(&grid, &x), spanned(&turned, &y)),
+        ] {
+            for iu in 0..grid.cu {
+                for iv in 0..grid.cv {
+                    let (p, q) = (control(&grid, &a, iu, iv), control(&turned, &b, iv, grid.cu - 1 - iu));
+                    assert!(p.dist(q) < 1e-11, "({iu}, {iv}): {p:?} against {q:?}");
+                }
+            }
         }
     }
 }
@@ -222,6 +261,217 @@ fn an_arc_two_straight_rails_carry_along_is_a_cylinder_and_a_shrinking_one_a_con
         (from_axis(p) - (10.0 - 5.0 * p.x / 40.0)).abs()
     });
     assert!(off < near(40.0), "{off} off the cone");
+}
+
+/// The radius of the section of [`turned_patch`].
+const SECTION: f64 = 10.0;
+
+/// The patch of a torus about the z axis whose section, of the radius [`SECTION`], runs from the angle `v0` to `v1`
+/// at `major` from the axis and turns by `turn`; of a sphere for `major` 0. All sides held in `continuity`.
+fn turned_patch(major: f64, turn: f64, (v0, v1): (f64, f64), continuity: Continuity) -> (MeowSource, Vec<FillEdge>) {
+    let frame = || Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let held = |curve: Circle, (t0, t1): (f64, f64), pcurve: Line2, along: bool| MeowEdge {
+        beside: Some(MeowBeside {
+            face: 0,
+            surface: if major > 0.0 {
+                Surface::Torus(Torus::new(frame(), major, SECTION))
+            } else {
+                Surface::Sphere(Sphere::new(frame(), SECTION))
+            },
+            outward: true,
+            pcurve: PCurve::Line2(pcurve),
+            along,
+            tol: LINEAR_RESOLUTION,
+        }),
+        ..edge(Curve::Circle(curve), t0, t1)
+    };
+    let parallel = |v: f64, along: bool| {
+        let frame = Frame::new(Vec3::Z * (SECTION * sin(v)), Vec3::Z, Vec3::X).expect("a frame");
+        let circle = Circle::new(frame, major + SECTION * cos(v));
+        held(circle, (0.0, turn), Line2::new(v2(0.0, v), v2(1.0, 0.0)), along)
+    };
+    let meridian = |u: f64, along: bool| {
+        let out = Vec3::new(cos(u), sin(u), 0.0);
+        let frame = Frame::new(out * major, out.cross(Vec3::Z), out).expect("a frame");
+        held(
+            Circle::new(frame, SECTION),
+            (v0, v1),
+            Line2::new(v2(u, 0.0), v2(0.0, 1.0)),
+            along,
+        )
+    };
+    chain_of(vec![
+        (parallel(v0, false), true, continuity),
+        (meridian(turn, false), true, continuity),
+        (parallel(v1, true), false, continuity),
+        (meridian(0.0, true), false, continuity),
+    ])
+}
+
+#[test]
+fn a_section_that_turns_with_its_rails_is_the_surface_of_revolution() {
+    // A ten-thousandth of the section's radius: what the conditions of the higher orders leave at their samples.
+    let least = 1e-4 * SECTION;
+    let held = [Continuity::G0, Continuity::G1, Continuity::G2];
+    for (major, turn, section, continuities) in [
+        (30.0, PI, (0.0, FRAC_PI_2), &held[..]),
+        (30.0, PI, (-0.8, 0.8), &held[..]),
+        (0.0, PI, (-0.7, 0.7), &held[..]),
+        (30.0, 1.5 * PI, (-0.8, 0.8), &held[..1]),
+    ] {
+        for &continuity in continuities {
+            let off = worst(&filled(&turned_patch(major, turn, section, continuity)), |p| {
+                (v2(v2(p.x, p.y).length() - major, p.z).length() - SECTION).abs()
+            });
+            assert!(off < least, "{major}, turned by {turn}, {continuity:?}: {off} off");
+        }
+    }
+}
+
+#[test]
+fn two_different_sides_are_ruled_between_however_the_rails_turn_their_chord() {
+    let bulge = [(0.0, 0.0), (7.0, 8.0), (13.0, 8.0), (20.0, 0.0)].map(|(y, z)| Vec3::new(0.0, y, z));
+    let wave = [(0.0, 0.0), (7.0, 8.0), (13.0, -8.0), (20.0, 0.0)];
+    for turn in [0.0, 0.35, 1.05] {
+        let far = wave.map(|(y, z)| Vec3::new(40.0, y * cos(turn) - z * sin(turn), y * sin(turn) + z * cos(turn)));
+        let fill = filled(&in_position(vec![
+            (segment(bulge[0], far[0]), true),
+            (cubic(far), true),
+            (segment(bulge[3], far[3]), false),
+            (cubic(bulge), false),
+        ]));
+        for (a, b) in net() {
+            let (from, to) = (at_shares(&fill.surface, 0.0, b), at_shares(&fill.surface, 1.0, b));
+            let off = at_shares(&fill.surface, a, b).dist(from * (1.0 - a) + to * a);
+            assert!(off < near(40.0), "turned by {turn}, at {a}, {b}: {off} off the line");
+        }
+    }
+    // (turned further, the ruled surface folds; the sides span it all the same)
+    let grid = Grid::new(5, (0.0, 1.0), (0.0, 1.0), 12, 8);
+    for turn in [0.0, 1.05, 2.1, 3.0] {
+        let sides = bordered(&grid, &|a, b| {
+            let (one, two) = (sin(PI * b), sin(TAU * b));
+            let (y, z) = (20.0 * b, 6.0 * two);
+            let far = Vec3::new(40.0, y * cos(turn) - z * sin(turn), y * sin(turn) + z * cos(turn));
+            Vec3::new(0.0, 20.0 * b, 6.0 * one) * (1.0 - a) + far * a
+        });
+        let off = moved(&spanned(&grid, &sides), &grid.blended(&sides));
+        assert!(off < 1e-9, "turned by {turn}: {off} from the blend");
+    }
+}
+
+/// The largest distance between the control points of two nets.
+fn moved(one: &[f64], two: &[f64]) -> f64 {
+    one.chunks(3)
+        .zip(two.chunks(3))
+        .map(|(a, b)| Vec3::new(a[0] - b[0], a[1] - b[1], a[2] - b[2]).length())
+        .fold(0.0, f64::max)
+}
+
+/// How often the steps of a sweep are made finer by four: down to a two hundred thousandth of the whole way.
+const FINER: usize = 6;
+
+#[test]
+fn a_spanned_surface_follows_its_sides_without_a_jump() {
+    type Patch = Box<dyn Fn(f64, f64) -> Vec3>;
+    // the end of a bulged strip turned about its chord by a whole turn, on rails that turn by `turn`: half way the
+    // twist of the sections is half a turn from that of the rails
+    let end_turned = |turn: f64| {
+        move |s: f64| -> Patch {
+            Box::new(move |a, b| {
+                let (bulge, about) = (5.0 * sin(PI * b), TAU * s * a);
+                let from_axis = 40.0 + bulge * cos(about);
+                let z = 20.0 * b + bulge * sin(about);
+                Vec3::new(from_axis * sin(turn * a), from_axis * cos(turn * a), z)
+            })
+        }
+    };
+    // rails along the path (t² − c, d·t) in t from −1 to 1: a cusp for c = 0 or d = 0, a loop for c > 0, where they
+    // turn by a whole turn, the one way or the other with the sign of d
+    let looped = |c: f64, d: f64| -> Patch {
+        Box::new(move |a, b| {
+            let t = 2.0 * a - 1.0;
+            let bend = sin(PI * a) * b;
+            Vec3::new(
+                60.0 * ((t * t * t + 1.0) / 3.0 - c * (t + 1.0)) + 5.0 * sin(PI * b),
+                30.0 * d * (t * t - 1.0) + 4.0 * bend,
+                20.0 * b + 6.0 * bend,
+            )
+        })
+    };
+    // rails of which one bends away while the other one stays
+    let apart = |s: f64| -> Patch {
+        Box::new(move |a, b| {
+            let bulge = 4.0 * sin(PI * b);
+            Vec3::new(
+                40.0 * a,
+                20.0 * b + b * s * 30.0 * a * a,
+                b * s * 60.0 * a * (1.0 - a) + bulge,
+            )
+        })
+    };
+    // rails that nearly meet half way
+    let closing = |s: f64| -> Patch {
+        Box::new(move |a, b| {
+            let (turn, from_axis) = (FRAC_PI_2 * a, 30.0 + 6.0 * sin(PI * b));
+            let height = 20.0 * (b - 0.5) * (1.0 - s * 0.98 * 4.0 * a * (1.0 - a));
+            Vec3::new(from_axis * cos(turn), from_axis * sin(turn), height)
+        })
+    };
+    // bowed rails that pass each other between two places at which their chord is taken, the one moving round the other by a
+    // whole turn at a hundredth: the chord turns back in a step, about an axis that turns with it, and so does the section
+    let passing = |s: f64| -> Patch {
+        const PASS: f64 = 0.5 + 1.0 / 96.0;
+        Box::new(move |a, b| {
+            let chord = Vec3::new(0.01 * cos(TAU * s), 60.0 * (a - PASS), 0.01 * sin(TAU * s));
+            let section = Vec3::Z * (0.5 * cos(PI * a) * sin(PI * b));
+            Vec3::new(40.0 * a, 8.0 * sin(PI * a), 0.0) + chord * b + section
+        })
+    };
+    let cases: [(&str, &dyn Fn(f64) -> Patch, f64); 8] = [
+        ("an end turned, rails straight", &end_turned(0.0), 2.0),
+        ("an end turned, rails turning by 150 degrees", &end_turned(2.62), 6.0),
+        ("an end turned, rails turning by 200 degrees", &end_turned(3.49), 8.0),
+        ("a cusp that opens to a loop", &|s| looped(0.8 * (s - 0.5), 1.0), 2.0),
+        ("a loop that turns over", &|s| looped(0.3, 2.0 * (s - 0.5)), 6.0),
+        ("rails that turn differently", &apart, 2.0),
+        ("rails that nearly meet", &closing, 2.0),
+        ("rails that pass each other", &passing, 2.0),
+    ];
+    let grid = Grid::new(5, (0.0, 1.0), (0.0, 1.0), 12, 8);
+    for (name, patch, most) in cases {
+        // the largest way of the surface over that of its sides, for `steps` from s0 to s1, and where
+        let steepest = |s0: f64, s1: f64, steps: usize| {
+            let mut last: Option<[Vec<f64>; 2]> = None;
+            let mut worst = (0.0, s0);
+            for i in 0..=steps {
+                let s = s0 + (s1 - s0) * i as f64 / steps as f64;
+                let sides = bordered(&grid, &*patch(s));
+                let net = spanned(&grid, &sides);
+                if let Some([before, from]) = &last {
+                    let by = moved(before, &sides);
+                    if by > 0.0 && moved(from, &net) / by > worst.0 {
+                        worst = (moved(from, &net) / by, s);
+                    }
+                }
+                last = Some([sides, net]);
+            }
+            worst
+        };
+        // round the steepest place with steps finer by four each time: a jump would grow with them, a steep way settles
+        const STEPS: usize = 200;
+        let (mut s0, mut s1) = (0.0, 1.0);
+        let mut steep = Vec::new();
+        for _ in 0..FINER {
+            let (by, at) = steepest(s0, s1, STEPS);
+            let reach = (s1 - s0) / 8.0;
+            (s0, s1) = (f64::max(at - reach, 0.0), f64::min(at + reach, 1.0));
+            steep.push(by);
+        }
+        let (last, before) = (steep[FINER - 1], steep[FINER - 2]);
+        assert!(last < most, "{name}: {steep:?} times as far as the sides");
+        assert!(last < 1.02 * before, "{name} settles: {steep:?}");
+    }
 }
 
 /// A cubic section carried along a cubic rail.
@@ -505,7 +755,7 @@ fn a_boundary_whose_spanned_surface_folds_is_filled_and_the_fill_follows_it_with
                 border[at..at + 3].copy_from_slice(&[p.x, p.y, p.z]);
             }
         }
-        folded |= regular_over(&grid, &grid.spanned(&border)) < 0.1;
+        folded |= regular_over(&grid, &spanned(&grid, &border)) < 0.1;
         if let Some(before) = &before {
             // A step moves the boundary by a hundredth of its bulges of 14 at most.
             let moved = net()
@@ -840,7 +1090,10 @@ fn rims_without_corners_have_no_jumps() {
         4,
         "a vertex between two pieces of a circle, twice on each rim"
     );
-    assert!(LoneJumps::of(&jumps, true, setup.tol).is_empty(), "{jumps:?}");
+    assert!(
+        LoneJumps::of(&jumps, true, &super::jumps::UNTURNED, setup.tol).is_empty(),
+        "{jumps:?}"
+    );
     let (source, loops) = ring(true);
     let cornered = Setup::new(&source, &loops).expect("a band");
     let sharp = cornered
@@ -849,4 +1102,40 @@ fn rims_without_corners_have_no_jumps() {
         .filter(|jump| jump.by[0].length() > 10.0)
         .count();
     assert_eq!(sharp, 2, "the two ends of the chord");
+}
+
+#[test]
+fn a_jump_of_curvature_turns_with_the_sides_that_have_it() {
+    const INNER: f64 = 30.0;
+    // a line outward, an arc upward and a line, in the half plane through the z axis at the angle `at`
+    let profile = |at: f64| {
+        let out = Vec3::new(cos(at), sin(at), 0.0);
+        let (from, corner) = (out * INNER, out * (INNER + 12.0));
+        let frame = Frame::new(corner + Vec3::Z * 20.0, out.cross(Vec3::Z), out).expect("a frame");
+        let round = edge(Curve::Circle(Circle::new(frame, 20.0)), -FRAC_PI_2, 0.6 - FRAC_PI_2);
+        let raised = round.curve.eval(round.t1);
+        let end = raised + (out * cos(0.6) + Vec3::Z * sin(0.6)) * 16.0;
+        ([segment(from, corner), round, segment(raised, end)], end)
+    };
+    let rail = |end: Vec3, turn: f64| {
+        let frame = Frame::new(Vec3::Z * end.z, Vec3::Z, Vec3::X).expect("a frame");
+        edge(Curve::Circle(Circle::new(frame, v2(end.x, end.y).length())), 0.0, turn)
+    };
+    for turn in [FRAC_PI_2, PI] {
+        let ((first, end), (second, _)) = (profile(0.0), profile(turn));
+        let mut edges: Vec<(MeowEdge, bool)> = first.into_iter().map(|piece| (piece, true)).collect();
+        edges.push((rail(end, turn), true));
+        edges.extend(second.into_iter().rev().map(|piece| (piece, false)));
+        edges.push((rail(Vec3::X * INNER, turn), false));
+        let fill = filled(&in_position(edges));
+        // every section is the first one, turned about the axis
+        let flat = |p: Vec3| v2(v2(p.x, p.y).length(), p.z);
+        for (a, b) in net() {
+            let off = (flat(at_shares(&fill.surface, a, b)) - flat(at_shares(&fill.surface, a, 0.0))).length();
+            assert!(
+                off < 1e-3,
+                "turned by {turn}: {off} off the surface of revolution at {a}, {b}"
+            );
+        }
+    }
 }
