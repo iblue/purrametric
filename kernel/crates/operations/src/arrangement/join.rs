@@ -232,7 +232,9 @@ impl CopyJoin {
 }
 
 /// Merges the vertices at the ends of the second Edge into those of the first, the tolerance enclosing both
-/// points, and returns the kept vertices; none for ring edges.
+/// points, and returns the kept vertices; none for ring edges. Where the tolerance of the second about its own point
+/// reaches farther than a Vertex may store, the kept one keeps its own, that of the group of both: what the ends of
+/// the Edges need there is measured once all are joined ([`seal_tolerances`]), which refuses what lies farther.
 fn merge_ends(world: &mut World, [a, b]: [EdgeId; 2], opposite: bool) -> Option<[VertexId; 2]> {
     let ends = |e: EdgeId| {
         let e = world.edge(e);
@@ -247,7 +249,16 @@ fn merge_ends(world: &mut World, [a, b]: [EdgeId; 2], opposite: bool) -> Option<
             continue;
         }
         let (k, r) = (world.vertex(keep), world.vertex(remove));
-        let tol = larger_tolerance(k.tolerance(), r.tolerance() + k.point().dist(r.point()));
+        // Both have the tolerance of their group, which holds the way between them already: the sum counts it twice.
+        let both = larger_tolerance(k.tolerance(), r.tolerance() + k.point().dist(r.point()));
+        let tol = match compare_exact(
+            both,
+            world.tolerance_bound(),
+            "a tolerance against the largest the world stores, which itself it stores",
+        ) {
+            Ordering::Less | Ordering::Equal => both,
+            Ordering::Greater => k.tolerance(),
+        };
         world.merge_vertices(keep, remove, tol);
     }
     Some([sa, ta])
@@ -1294,6 +1305,32 @@ mod tests {
             world.edge_mut(e).set_tol(tol);
         }
         (world, e)
+    }
+
+    #[test]
+    fn a_kept_vertex_holds_both_as_far_as_a_vertex_may() {
+        // Two edges side by side, their vertices with the tolerance `tol` and `apart` from each other: the kept ones
+        // reach over both. Where that is farther than a vertex may store, they keep theirs, which as that of a group
+        // holds the way between them.
+        let limit = pm_numerics::MAX_LOCAL_TOL;
+        for (tol, apart, kept) in [
+            (0.2 * limit, 0.1 * limit, 0.3 * limit),
+            (0.7 * limit, 0.35 * limit, 0.7 * limit),
+        ] {
+            let mut world = World::new();
+            let mut edge = |y: f64| {
+                let ends = [Vec3::new(0.0, y, 0.0), Vec3::new(1.0, y, 0.0)];
+                let [start, end] = ends.map(|p| world.add_vertex(p, Some(tol), None));
+                let line = Curve::Line(pm_geometry::Line::new(ends[0], Vec3::X));
+                world.add_edge(line, 0.0, 1.0, Some(start), Some(end), None, None)
+            };
+            let edges = [edge(0.0), edge(apart)];
+            let ends = merge_ends(&mut world, edges, false).expect("edges with vertices");
+            for v in ends {
+                assert!((world.vertex(v).tolerance() - kept).abs() < 1e-12);
+            }
+            assert_eq!(world.vertices().live(), 2);
+        }
     }
 
     #[test]

@@ -7,9 +7,9 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Curve, Cylinder, Frame, Plane, Sphere, Surface};
+use pm_geometry::{Curve, CurveEval, Cylinder, Frame, Plane, Sphere, Surface};
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, sin};
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, sin};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Direction, FaceId, FaceRef, Facing, World};
 
@@ -143,6 +143,35 @@ fn square(world: &mut World) -> BodyId {
             name(Token::Body, 1),
         )
         .expect("corners apart")
+}
+
+#[test]
+fn a_line_between_two_sides_lies_on_that_over_the_coarser_edge() {
+    // A square with one edge above the plane of its face, within its tolerance: the side over it stands beside the
+    // lines at its ends, which the sides over its finer neighbours share. Whichever edge it is, the lines and their
+    // vertices hold it.
+    let off = 0.3 * MAX_LOCAL_TOL;
+    for coarse in 0..4 {
+        for (front, behind) in [(2.0, 0.0), (0.0, 2.0), (2.0, 1.0)] {
+            let mut world = World::new();
+            let sheet = square(&mut world);
+            let edge = world.body(sheet).edges().nth(coarse).expect("four edges").id();
+            let lifted = world
+                .edge(edge)
+                .curve()
+                .transformed(&Transform::from_translation(Vec3::Z * off));
+            let ends: Vec<_> = world.edge(edge).vertices().map(|v| v.id()).collect();
+            world.edge_mut(edge).set_curve(lifted);
+            world.edge_mut(edge).raise_tol(1.1 * off);
+            for v in ends {
+                world.vertex_mut(v).raise_tol(1.1 * off);
+            }
+            name_all(&mut world);
+            assert_eq!(world.deep_check(Some(sheet)), vec![], "a sheet within its tolerances");
+            let solid = thickened(&mut world, sheet, front, behind);
+            assert_eq!(counts(&world, solid), (6, 12, 8), "{coarse}, {front}, {behind}");
+        }
+    }
 }
 
 #[test]
