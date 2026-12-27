@@ -328,7 +328,7 @@ fn the_two_springs_of_a_varying_curvature_band_reach_both_caps() {
     let springs = band.edges().filter(|e| e.is_smooth()).collect::<Vec<_>>();
     assert_eq!(springs.len(), 2);
     for spring in springs {
-        assert_eq!(spring.missed_continuity(Continuity::G2, 16).unwrap(), None);
+        assert_eq!(spring.missed_continuity(Continuity::G2, 16), Vec::new());
     }
     name_all(&mut world);
     assert_eq!(world.deep_check(Some(body)), vec![]);
@@ -8770,6 +8770,48 @@ fn a_round_ends_at_a_wall_where_one_contact_curve_leaves_and_the_other_goes_on()
     let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the round");
     assert_eq!(result.faces.len(), 1, "the wall takes the end of the round");
     assert_valid_with_volume(&mut world, body, 400.0 + 1800.0 - spandrel(2.0) * 9.0);
+}
+
+#[test]
+fn a_blend_ends_on_the_plane_of_a_step_that_its_cap_leaves_halfway() {
+    // At x = 10 the front of a block steps back, and the plane of the step is that of the cross section there. The cap
+    // runs from the contact on the front across the step, leaves it at its inner Edge and goes on in the same plane to
+    // the contact on the top. The step is as deep as the middle of the section lies from the front: half the width of
+    // the chamfer, or r · (1 − cos 45°) at the round, so that the middle of the cap is the place where it leaves the
+    // step. Beside that depth nothing is different, a little lower and a little higher.
+    const SIZE: f64 = 2.0;
+    const LENGTH: f64 = 10.0;
+    let size = Law::Constant(SIZE);
+    let chamfer = BlendSection::Chamfer(size.clone(), size.clone());
+    let round = BlendSection::circular(size);
+    for (section, middle, area) in [
+        (chamfer, SIZE / 2.0, SIZE * SIZE / 2.0),
+        (round, SIZE * (1.0 - sqrt(0.5)), spandrel(SIZE)),
+    ] {
+        for depth in [middle, 0.9 * middle, 1.1 * middle] {
+            let outline = [
+                (0.0, 0.0),
+                (LENGTH, 0.0),
+                (LENGTH, depth),
+                (40.0, depth),
+                (40.0, 10.0),
+                (0.0, 10.0),
+            ];
+            let mut world = World::new();
+            let body = prism_at(&mut world, 1, &outline, 0.0, 10.0);
+            name_all(&mut world);
+            let edge = edge_through(&world, body, Vec3::new(LENGTH / 2.0, 0.0, 10.0));
+            let blends = [(vec![edge], Arc::new(section.clone()))];
+            let blend = blend_sections(&mut world, body, &blends, BlendOptions::default()).expect("the blend");
+            assert_eq!(
+                blend.faces.len(),
+                2,
+                "{depth} deep: the band and its end in the plane of the step"
+            );
+            let whole = 400.0 - (40.0 - LENGTH) * depth;
+            assert_valid_with_volume(&mut world, body, 10.0 * whole - area * LENGTH);
+        }
+    }
 }
 
 #[test]

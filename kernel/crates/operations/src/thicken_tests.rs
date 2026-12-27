@@ -175,6 +175,56 @@ fn a_line_between_two_sides_lies_on_that_over_the_coarser_edge() {
 }
 
 #[test]
+fn a_side_closes_at_the_images_of_a_vertex_that_lies_beside_its_edges() {
+    // A patch of a cylinder of radius 5, an angle of 1 wide and 4 high. One of its vertices lies beside the ends of its
+    // two edges, along the arc, by the whole of its tolerance. The distance d in front takes the gap to (1 + d / 5)
+    // times that, more than the vertex had: the side over the edge along the axis stands in the plane through the end
+    // of the arc, and the line between the images of the vertex leaves that plane by as much.
+    const RADIUS: f64 = 5.0;
+    const HEIGHT: f64 = 4.0;
+    let off = 0.3 * MAX_LOCAL_TOL;
+    let about = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, HEIGHT), (0.0, HEIGHT)].map(|(u, v)| Vec2::new(u, v));
+    for corner in 0..corners.len() {
+        for beside in [off, -off] {
+            for (front, behind) in [(2.0, 0.0), (0.0, 2.0), (2.0, 1.0)] {
+                let mut world = World::new();
+                let sheet = world
+                    .surface_sheet(
+                        Surface::Cylinder(Cylinder::new(about, RADIUS)),
+                        &[corners.to_vec()],
+                        Facing::Outward,
+                        name(Token::Face, 1),
+                        name(Token::Body, 1),
+                    )
+                    .expect("corners apart");
+                let vertex = world.body(sheet).vertices().nth(corner).expect("four vertices");
+                let (vertex, at) = (vertex.id(), vertex.point());
+                let around = Vec3::Z.cross(at).normalized().expect("off the axis");
+                world.vertex_mut(vertex).set_point(at + around * beside);
+                let deviation = world.vertex(vertex).deviation();
+                assert!((deviation - off).abs() < 1e-9 * off, "{deviation}");
+                world.vertex_mut(vertex).raise_tol(deviation);
+                name_all(&mut world);
+                assert_eq!(world.deep_check(Some(sheet)), vec![], "a sheet within its tolerances");
+                let solid = thickened(&mut world, sheet, front, behind);
+                assert_eq!(
+                    counts(&world, solid),
+                    (6, 12, 8),
+                    "{corner}, {beside}, {front}, {behind}"
+                );
+                let (outer, inner) = (RADIUS + front, RADIUS - behind);
+                let expected = (outer * outer - inner * inner) / 2.0 * HEIGHT;
+                let volume = volume(&world, solid);
+                // The end of the wall moves by no more than the gap over its face.
+                let room = off * (1.0 + front / RADIUS) * (front + behind) * HEIGHT;
+                assert!((volume - expected).abs() < room, "{volume} against {expected}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_flat_face_becomes_a_plate_to_either_side_and_to_both() {
     // 10 × 10, by 2 in front and 1 behind: a plate from z = −1 to z = 2; to one side only, the face of the sheet is
     // one side of the plate, under its name.

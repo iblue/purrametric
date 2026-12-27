@@ -1476,6 +1476,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.edgesHint':
     'Auf das Etikett einer Kante klicken, um ihre Stetigkeit zu ändern. Frei gibt es nur an offenen Kanten.',
   'freeform.free': 'Frei',
+  'freeform.missed.G1':
+    '{o0} weicht um {n0}° von der Tangente ab: angenommen, aber nicht als glatte Kante gespeichert.',
+  'freeform.missed.G2': '{o0}: Die Krümmung weicht um {n0} % ab.',
+  'freeform.missed.G3': '{o0}: Die Änderung der Krümmung weicht um {n0} % ab.',
   'freeform.edits': 'Änderungen',
   'freeform.editsHint':
     'Kontrollpunkte des Netzes wählen (Umschalt fügt hinzu, Alt eine Reihe, Alt + Umschalt eine Spalte) und an den Pfeilen ziehen.',
@@ -2602,6 +2606,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.CannotExtend':
     'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß kann helfen.',
   'error.Operation.Blend.NoCap': 'Die Verrundung oder Fase lässt sich bei {o0} nicht abschließen.',
+  'error.Operation.Blend.SheetOpen':
+    'Bei {o0} ist der Flächenkörper entlang {o1} offen, und die Verrundung oder Fase würde in der Öffnung eine Stufe hinterlassen. Ihn zuerst mit der angrenzenden Fläche zusammenfügen oder die Kante verrunden, bevor die Öffnung entsteht.',
   'error.Operation.Blend.WallBeyondEnd':
     'Bei {o0} muss die Verrundung oder Fase an {o1} enden, lässt sich dort aber nicht anschließen.',
   'error.Operation.Blend.CornerFailed': 'Die Ecke bei {o0} ließ sich nicht bauen.',
@@ -2766,8 +2772,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Fläche neben {o0} lässt sich entlang der Kante nicht vermessen, um ihre Stetigkeit zu halten.',
   'error.Operation.Freeform.EdgeOff':
     'Das Netz erreicht {o0} nicht: Es bleibt bis zu {n0} mm von der Kante entfernt, erlaubt sind höchstens {n1} mm. Mehr Abschnitte oder ein höherer Grad können helfen. Eine offene Kante lässt sich auch auf „Frei“ stellen: Dann muss das Netz ihr nicht folgen.',
-  'error.Operation.Freeform.ContinuityMissed':
-    'Das Netz verfehlt G{n0} an {o0} (gemessen {n1}). Mehr Abschnitte oder ein höherer Grad können helfen.',
+  'error.Operation.Freeform.ContinuityMissed.G1':
+    'Das Netz ist an {o0} nicht tangential: Es weicht um {n0}° von der Fläche daneben ab, erlaubt sind höchstens {n1}°. Mehr Abschnitte oder ein höherer Grad können helfen; oder diese Kante auf G0 stellen, dann wird nur ihre Lage gehalten.',
+  'error.Operation.Freeform.ContinuityMissed.G2':
+    'An {o0} springt die Krümmung: Sie weicht um {n0} % von der Fläche daneben ab, erlaubt sind höchstens {n1} %. Mehr Abschnitte oder ein höherer Grad können helfen; oder diese Kante auf G1 stellen.',
+  'error.Operation.Freeform.ContinuityMissed.G3':
+    'An {o0} springt die Änderung der Krümmung: Sie weicht um {n0} % von der Fläche daneben ab, erlaubt sind höchstens {n1} %. Mehr Abschnitte oder ein höherer Grad können helfen; oder diese Kante auf G2 stellen.',
   'error.Operation.Freeform.CornerOffTangent':
     'Das Netz kann an {o0} nicht tangential sein: Am Ende dieser Kante weichen die Kanten, die das Netz halten, um {n0}° von der Fläche daneben ab. Mehr Abschnitte ändern daran nichts. Diese Kante auf G0 stellen, dann wird nur ihre Lage gehalten.',
   'error.Operation.Freeform.BaseFolds':
@@ -2781,6 +2791,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Das Netz von {o0} kommt mit bis zu {n1} Abschnitten je Richtung nicht näher als {n0} mm an die Fläche heran. Eine gröbere Toleranz oder einen höheren Grad wählen.',
   'error.Operation.Freeform.NetNotOrdered':
     'Kein Netz von {o0} innerhalb dieser Toleranz hat mit bis zu {n1} Abschnitten je Richtung geordnete Kontrollpunkte. Geordnet kommt ein Netz auf {n0} mm an die Fläche heran: diese oder eine gröbere Toleranz wählen oder die Zahl der Abschnitte selbst angeben.',
+  'error.Operation.Freeform.SidesNotOrdered':
+    'Kein Netz von {o0}, das seinen Kanten folgt, hat mit bis zu {n0} Abschnitten je Richtung geordnete Kontrollpunkte. Eine offene Kante auf „Frei“ stellen, wo das Netz ihr nicht folgen muss, oder die Zahl der Abschnitte selbst angeben.',
   'error.Operation.Freeform.NetNeverOrdered':
     'Kein Netz von {o0} hat mit bis zu {n0} Abschnitten je Richtung geordnete Kontrollpunkte, gleich bei welcher Toleranz: Die Fläche selbst ist uneben. Die Zahl der Abschnitte selbst angeben oder zuerst die Fläche glätten.',
   'error.Operation.Freeform.NotConverged':

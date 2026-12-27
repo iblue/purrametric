@@ -50,6 +50,8 @@ mod draft;
 mod draft_tests;
 mod enclosed_surface;
 mod fewest_spans;
+#[cfg(test)]
+mod fitted_between_tests;
 mod flatten;
 mod flattening;
 mod freeform;
@@ -79,6 +81,7 @@ mod result;
 mod sample;
 mod smooth;
 mod spine;
+mod square_lattice;
 mod surface_axial;
 mod surface_crest;
 mod surface_distance;
@@ -152,6 +155,7 @@ pub use result::{
     IntersectionError, IntersectionPoint, Lying, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection,
     UncertainReason, UncertainRegion, Verify,
 };
+pub use square_lattice::SquareLattice;
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use swept_path::{PathEnd, RunSections, SweptPath, SweptRun};
@@ -162,7 +166,7 @@ pub use triangulation::{Polygon, Sheet, Side, Triangulation, TriangulationError}
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Carrier, Continuation, Curve, CurveChain,
     CurveContinuation, CurveEval, DomainLimit, Frame, Frame2, Line, NormalSide, NurbsCurve, NurbsSurface, PCurve,
-    Plane, Singularity, Surface, SweepMotion,
+    Plane, SidesMap, Singularity, Surface, SweepMotion,
 };
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -2438,6 +2442,55 @@ pub trait GeometricAlgorithmsSurface {
     /// ```
     fn fitted(&self, region: Box2, accuracy: f64) -> Result<(NurbsSurface, f64), IntersectionError>;
 
+    /// The surface between four sides in its parameter plane as a bicubic NURBS surface over the unit square, fitted
+    /// until it lies within `accuracy` of the surface in space: at (s, t) for the surface at the point (s, t) of the
+    /// map of the sides ([`SidesMap::point`]). For a surface that is regular between the sides but not over the whole
+    /// rectangle around them, which [`GeometricAlgorithmsSurface::fitted`] fits: e.g. a round whose section folds
+    /// beyond a side that runs across it at a slant. The fit starts where a side goes from one piece to the next
+    /// ([`SidesMap::bends`]).
+    ///
+    /// # Parameters
+    /// - `map`: the map of the sides on this surface.
+    /// - `accuracy`: as in [`GeometricAlgorithmsSurface::fitted`].
+    ///
+    /// # Returns
+    /// The NURBS surface, whose normal S_s × S_t points along that of the surface where the sides run round a positive
+    /// area of the parameter plane and against it otherwise, and the largest deviation measured.
+    ///
+    /// # Preconditions
+    /// `map` was made on this surface; `accuracy` is positive.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] at the middle of the map if the map folds or leaves the domain of the
+    /// surface, or if the fit does not reach its accuracy, e.g. where the surface or the map is not regular or a side
+    /// has a kink.
+    ///
+    /// # Cost
+    /// That of [`NurbsSurface::fit_within`], with a point of the map (four curves in the parameter plane) and of the
+    /// surface as an exact point.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Cylinder, Frame, Line2, PCurve, SidePiece, SidesMap, Surface, SurfaceEval};
+    /// use pm_numerics::{FIT_ACCURACY, Vec2, Vec3};
+    ///
+    /// // A part of a cylinder between two rulings, its lower end slanted in the parameter plane.
+    /// let cylinder = Surface::Cylinder(Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"), 10.0));
+    /// let side = |from: Vec2, to: Vec2| {
+    ///     let length = (to - from).length();
+    ///     let curve = PCurve::Line2(Line2::new(from, (to - from) * (1.0 / length)));
+    ///     vec![SidePiece { curve, t0: 0.0, t1: length, reversed: false }]
+    /// };
+    /// let c = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 2.0), Vec2::new(1.0, 5.0), Vec2::new(0.0, 5.0)];
+    /// let map = SidesMap::new(&cylinder, [0, 1, 2, 3].map(|k| side(c[k], c[(k + 1) % 4]))).expect("four sides");
+    /// let (fitted, error) = cylinder.fitted_between(&map, FIT_ACCURACY).expect("a smooth surface");
+    /// assert!(error <= FIT_ACCURACY);
+    /// let uv = map.point(0.3, 0.6);
+    /// assert!(fitted.eval(0.3, 0.6).dist(cylinder.eval(uv.x, uv.y)) < 2.0 * FIT_ACCURACY);
+    /// ```
+    fn fitted_between(&self, map: &SidesMap, accuracy: f64) -> Result<(NurbsSurface, f64), IntersectionError>;
+
     /// The same surface with data over a larger window, where its data end before its definition does
     /// ([`DomainLimit::EndOfData`]): a blend surface with the next chunk of its fit beyond each such end
     /// ([`GeometricAlgorithmsBlendSurface::extended`]). The surface of whoever needs it beyond its data, e.g. of a
@@ -3480,6 +3533,10 @@ impl GeometricAlgorithmsSurface for Surface {
 
     fn fitted(&self, region: Box2, accuracy: f64) -> Result<(NurbsSurface, f64), IntersectionError> {
         create::fitted_surface(self, region, accuracy)
+    }
+
+    fn fitted_between(&self, map: &SidesMap, accuracy: f64) -> Result<(NurbsSurface, f64), IntersectionError> {
+        create::fitted_between(self, map, accuracy)
     }
 
     fn with_data_over(&self, region: Box2) -> Option<Surface> {

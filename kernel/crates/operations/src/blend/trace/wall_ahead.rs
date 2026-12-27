@@ -121,8 +121,8 @@ impl WallBeyond {
     }
 }
 
-/// The question stays open: a cut with the Body failed, no cross section stands at the end of the chain, or the middle of
-/// the chain is not found. That proves no wall, so the end Face stands.
+/// The question stays open: a cut with the Body failed, no cross section stands at the end of the chain, a contact is not
+/// known as far as there, or the middle of the chain is not found. That proves no wall, so the end Face stands.
 struct Untold;
 
 impl From<IntersectionError> for Untold {
@@ -793,11 +793,11 @@ impl<'a> ChainEnd<'a> {
     /// its chain ([`Stretch::of_chain`]).
     ///
     /// # Preconditions
-    /// The piece `i` holds the end of its Edge at `v`, or did so before a flat end that leans back cut it: its contacts
-    /// are known there.
+    /// The piece `i` holds the end of its Edge at `v`, or did so before a flat end that leans back cut it.
     ///
     /// # Errors
-    /// Those of [`Stretch::of_chain`].
+    /// [`Untold`] where a contact of the piece `i` ends before `v` ([`TracedPiece::has_contact_at`]); those of
+    /// [`Stretch::of_chain`].
     ///
     /// # Cost
     /// That of [`Stretch::of_chain`], and O(Edges of the supports of the last Edge).
@@ -811,6 +811,9 @@ impl<'a> ChainEnd<'a> {
         let piece = &traced[i];
         let edge = world.edge(piece.edge);
         let (direction, at) = [(WalkDirection::Down, edge.t0()), (WalkDirection::Up, edge.t1())][k];
+        if !(0..2).all(|side| piece.has_contact_at(side, at)) {
+            return Err(Untold);
+        }
         let (pieces, near) = Stretch::of_chain(world, traced, (chain, held), (i, k))?;
         let mut end = ChainEnd {
             edge,
@@ -1901,7 +1904,8 @@ impl Builder<'_> {
     /// What closes the band around the Vertex `v`, at the end `k` (0 at the start of its Edge, 1 at the end) of the
     /// chain of the piece `i`, so that a flat end Face in the section through `v` would stand in front of it or behind it
     /// (see the module). `found` is what the search for a cap has found at that end. None where nothing closes the band
-    /// there, and where that cannot be told: a cut with the Body fails, or no cross section stands at `v`.
+    /// there, and where that cannot be told: a cut with the Body fails, a contact ends before `v`, or no cross section
+    /// stands at `v`.
     ///
     /// # Preconditions
     /// The piece `i` holds the end of its Edge at `v`, or did so before a flat end that leans back cut it.

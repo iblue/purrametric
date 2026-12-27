@@ -89,6 +89,27 @@ impl ParameterAxis {
         }
     }
 
+    /// The halves of `piece` along this parameter, cut at its middle, in ascending order.
+    ///
+    /// # Preconditions
+    /// `piece` is not empty.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::ParameterAxis;
+    /// use pm_numerics::{Box2, Vec2};
+    ///
+    /// let [low, high] = ParameterAxis::V.halves(Box2::new(Vec2::ZERO, Vec2::new(1.0, 4.0)));
+    /// assert_eq!((low.max, high.min), (Vec2::new(1.0, 2.0), Vec2::new(0.0, 2.0)));
+    /// ```
+    pub fn halves(self, piece: Box2) -> [Box2; 2] {
+        let (low, high) = piece.split(self.index(), piece.center().component(self.index()));
+        [low, high]
+    }
+
     /// The band of the parameter plane over `range` in this parameter, unbounded in the other: e.g. to cut a box at the
     /// ends of a curve whose parameter is this one ([`Surface::held_at_ends`]); intersected with a box, it keeps every
     /// bit of the sides it does not cut.
@@ -531,6 +552,23 @@ mod tests {
             let nearly = along.with_component(across, on.component(across) + 0.1 * pm_numerics::PARAMETER_RESOLUTION);
             assert_eq!(axis.beyond_line(on, nearly), None, "{axis:?}");
         }
+    }
+
+    #[test]
+    fn the_halves_along_a_parameter_are_cut_at_its_middle_and_keep_the_other_range() {
+        let piece = Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(3.0, 8.0));
+        let halves = |axis: ParameterAxis| axis.halves(piece).map(|half| (half.min, half.max));
+        assert_eq!(
+            halves(ParameterAxis::U),
+            [(piece.min, Vec2::new(1.0, 8.0)), (Vec2::new(1.0, 2.0), piece.max)]
+        );
+        assert_eq!(
+            halves(ParameterAxis::V),
+            [(piece.min, Vec2::new(3.0, 5.0)), (Vec2::new(-1.0, 5.0), piece.max)]
+        );
+        // A piece without a width in the parameter is both its halves.
+        let line = Box2::new(Vec2::new(1.0, 0.0), Vec2::new(1.0, 4.0));
+        assert_eq!(ParameterAxis::U.halves(line), [line, line]);
     }
 
     #[test]

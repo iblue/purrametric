@@ -113,16 +113,15 @@
       "counters": {
         "BlendSections": 17316,
         "Classifications": 34,
-        "CurveEvaluations": 33696,
+        "CurveEvaluations": 33687,
         "Fits": 32,
         "MatrixRounds": 33307,
         "NewtonSolves": 35249,
         "NewtonSteps": 105881,
         "NotConverged": 6171,
         "Projections": 874,
-        "QuadratureIntervals": 22,
         "RootSteps": 310,
-        "SurfaceEvaluations": 930656,
+        "SurfaceEvaluations": 930650,
         "SurfaceIntersections": 3
       }
     }
