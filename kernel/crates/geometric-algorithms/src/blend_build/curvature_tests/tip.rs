@@ -1,6 +1,6 @@
 //! A curvature-continuous band up to the points where its supports touch, at one end of the Edge or at both.
 
-use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec3, sqrt};
+use pm_numerics::{CORRECTOR_TARGET, FIT_ACCURACY, LINEAR_RESOLUTION, Vec3, part_bounds, sqrt};
 
 use super::*;
 
@@ -120,4 +120,51 @@ fn a_section_closes_in_the_point_where_its_supports_touch() {
             assert!(normal.cross(Vec3::Z).length() < 1e-3, "{case}: {normal:?}");
         }
     }
+}
+
+/// The blend of `section` over a part of the oblique rim, along which it folds nowhere.
+fn on_the_rim(section: Arc<BlendSection>) -> BlendSurface {
+    let (mantle, cut, rim) = oblique_rim();
+    let start = BlendStart::Edge(seeds(&mantle, &cut, &rim, 0.0));
+    let [mantle, cut] = [mantle, cut].map(|wall| BlendSupport::Surface(wall, NormalSide::Negative));
+    BlendSurface::new(mantle, cut, section, rim, 0.0, 2.0, start).expect("the ball fits")
+}
+
+/// A straight path over the data of `surface`, which the band does not depend on.
+fn some_centres(surface: &BlendSurface) -> Pieces<Vec3> {
+    let (t0, t1) = surface.range();
+    Pieces::from_bezier(vec![t0, t1], &[std::array::from_fn(|k| Vec3::X * (k as f64))])
+}
+
+#[test]
+fn the_strip_of_a_conic_is_its_blend_surface() {
+    /// Places per direction at which both are compared.
+    const PLACES: usize = 9;
+    for rho in [0.2, 0.5, 0.8] {
+        let surface = on_the_rim(Arc::new(BlendSection::conic(Law::Constant(BALL), Law::Constant(rho))));
+        let strip = CurvatureStrip::of_conic(&surface, some_centres(&surface)).unwrap();
+        assert_eq!(strip.order, SpringOrder::Normal);
+        let (t0, t1) = surface.range();
+        for u in part_bounds(t0, t1, PLACES) {
+            for v in part_bounds(-1.0, 1.0, PLACES) {
+                let gap = strip.net.eval(u, v).dist(surface.eval(u, v));
+                assert!(gap < CORRECTOR_TARGET, "{rho} at {u}, {v}: {gap}");
+                let turned = strip.net.normal(u, v).cross(surface.normal(u, v)).length();
+                assert!(turned < FIT_ACCURACY, "{rho} at {u}, {v}: {turned}");
+            }
+        }
+        let data = strip.net.domain(strip.net.knot_range());
+        assert!(
+            SurfaceSide::ALL
+                .iter()
+                .all(|&side| data.limit(side) == Some(DomainLimit::EndOfData))
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "a conic section")]
+fn an_arc_has_no_strip_of_a_conic() {
+    let surface = on_the_rim(Arc::new(BlendSection::circular(Law::Constant(BALL))));
+    let _ = CurvatureStrip::of_conic(&surface, some_centres(&surface));
 }

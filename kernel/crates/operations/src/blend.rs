@@ -68,7 +68,8 @@
 //!   edge while another contact curve meets it, stays [`BlendUnsupported::Ring`]. A ring edge whose contact curves stay
 //!   inside or outside their supports or lie on a ring edge of them becomes an annulus.
 //! - **Runouts** where a contact curve meets the edge (`PieceEnd::RunOut`): where the supports become tangent at an end
-//!   of an edge, both contact curves meet in the vertex, and the band closes there. Where the opening changes its sign
+//!   of an edge, both contact curves meet in the vertex, and the band closes there: that of an arc in the limit of its
+//!   cross section, that of every other cross section that shrinks with the opening in a pole. Where the opening changes its sign
 //!   inside an edge, phase A splits the edge at the zero, and the pieces run out there, each for itself: a run-out is
 //!   no joint. Where an edge leaves the intersection of its faces within its tolerance, one contact curve crosses it
 //!   while the supports still open: phase A splits the edge there, the stretch beyond stays sharp, and the piece ends
@@ -475,8 +476,7 @@ pub enum SewPartner {
 pub enum BlendUnsupported {
     /// The opening of the edge vanishes inside it without changing its sign (its faces touch and part again), or over
     /// more than an end of it, so that the band of the blend has no width over a part of the edge; or the surface of
-    /// the blend finds no cross section towards an end where it runs out; or its supports are tangent at an end, where
-    /// the band of a cross section other than the arc of a ball would close in a pole.
+    /// the blend finds no cross section towards an end where it runs out.
     RunOut(EdgeId),
     /// The blend along the edge does not fold to a cylinder, torus or sphere: the edge is no line or circle, or a
     /// support does not keep its shape along it.

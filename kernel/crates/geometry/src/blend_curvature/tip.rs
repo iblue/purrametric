@@ -288,8 +288,13 @@ mod tests {
         Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap()))
     }
 
+    /// uᵐ, multiplied out.
+    fn power(u: f64, m: u32) -> f64 {
+        (0..m).fold(1.0, |product, _| product * u)
+    }
+
     /// The flat strip S(u, v) = (u, v · uᵐ, 0) over u from `a` to `b`, which closes in the origin with the order m.
-    fn wedge(m: i32, a: f64, b: f64, order: SpringOrder) -> CurvatureStrip {
+    fn wedge(m: u32, a: f64, b: f64, order: SpringOrder) -> CurvatureStrip {
         let basis: Arc<KnotVector> = KnotVector::new(5, [[-1.0; 6], [1.0; 6]].concat(), false)
             .unwrap()
             .into();
@@ -299,9 +304,9 @@ mod tests {
         };
         let end = |u: f64| {
             let width = [
-                u.powi(m),
-                f64::from(m) * u.powi(m - 1),
-                f64::from(m * (m - 1)) * u.powi(m - 2),
+                power(u, m),
+                f64::from(m) * power(u, m.saturating_sub(1)),
+                f64::from(m * m.saturating_sub(1)) * power(u, m.saturating_sub(2)),
             ];
             let along = [u, 1.0, 0.0];
             let at = |v: f64| -> Join<Vec3> { std::array::from_fn(|k| Vec3::new(along[k], v * width[k], 0.0)) };
@@ -348,7 +353,7 @@ mod tests {
                 for share in [0.0, 0.01, 0.3, 0.9, 1.7, 3.0] {
                     let u = 0.5 * share * side;
                     for (i, v) in [-1.0, 1.0].into_iter().enumerate() {
-                        let expected = Vec3::new(u, v * u.powi(m), 0.0);
+                        let expected = Vec3::new(u, v * power(u, m), 0.0);
                         assert!(
                             whole.net.eval(u, v).dist(expected) < CORRECTOR_TARGET,
                             "order {m} at {u}, {v}"

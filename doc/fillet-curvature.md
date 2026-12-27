@@ -45,7 +45,8 @@ Locate crossings of reported support joints along the spring PCurves, including 
 | No admissible layout at a station | Existing no-section limit and localized `TooBig` where the band requires it. Distinguish a failed numerical certificate from geometric infeasibility. |
 | Continuation requested outside the regular domain | Bound the domain by verified reach. Distinguish missing chunk data from a genuine limit of the section. |
 | End where one contact Curve meets the Edge while the Faces still open | The net ends in the section solved there, however thin it is ([beside a run-out](#beside-a-run-out)). |
-| Run-out in a point where the Faces are tangent, cliff, or corner requiring a patch | Keep `Unsupported.RunOut`, the notch construction and the unsupported corner respectively. No ball-arc shortcuts. |
+| Run-out in a point where the Faces are tangent | The net closes in a [pole](fillet-profiles.md#the-pole). |
+| Cliff, or corner requiring a patch | Keep the notch construction and the unsupported corner respectively. No ball-arc shortcuts. |
 | Procedural G3 | Keep `Unsupported.Surface`. The current rate-based fit would need fourth support derivatives for the motion of the curvature rate. The public derivative order is three. |
 
 ## Work in dependency order
@@ -523,7 +524,7 @@ On either cylinder the squared projection of the transverse tangent onto the mer
 
 For c = 2⁻ʲ and j from 0 to 17 the section solves in both directions. At j = 17 the contacts are 0.00004584 mm apart. Each transition measures 0.00001399 mm and the middle measures 0.00001785 mm. One more halving predicts a transition of 0.00000700 mm, below linear resolution. Both orders give `NoLayout` there. The [regression test](../kernel/crates/geometric-algorithms/src/blend_build/curvature_tests.rs) checks the section on both sides of the resolution limit, the limiting middle curvature and the directional curvatures of the two cylinders at the pole.
 
-The transverse measurement alone misses a geometric obstruction. In the common XY tangent plane the two curvature forms towards the centres are diag(1/R, 0) and diag(0, 1/R). Along X alone a single regular G2 endpoint would need curvature both 1/R and zero. Tightening the section tolerance cannot resolve this. The [rule of the run-out](fillet-profiles.md#6-the-section-where-the-blend-runs-out) therefore asks the curvature along the open contacts and only the common tangent plane at the point itself. A band that closes in such a point needs a net with a pole, including the limiting derivatives and the trim and material checks. It is not built yet, and the Edge is refused with `Unsupported.RunOut`.
+The transverse measurement alone misses a geometric obstruction. In the common XY tangent plane the two curvature forms towards the centres are diag(1/R, 0) and diag(0, 1/R). Along X alone a single regular G2 endpoint would need curvature both 1/R and zero. Tightening the section tolerance cannot resolve this. The [rule of the run-out](fillet-profiles.md#6-the-section-where-the-blend-runs-out) therefore asks the curvature along the open contacts and only the common tangent plane at the point itself. The band closes in such a point in a [pole](fillet-profiles.md#the-pole), where no curvature across it is asked.
 
 ### Bounding a change of basis at an end cut
 

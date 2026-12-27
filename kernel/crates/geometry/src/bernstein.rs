@@ -3352,6 +3352,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_patch_rises_over_a_plane_across_it_and_not_along_it() {
+        let knots = |degree: usize| {
+            let ends = [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat();
+            std::sync::Arc::new(crate::KnotVector::new(degree, ends, false).unwrap())
+        };
+        // At the first u a pole, at the second a line of the height 0.2 over the way 1 across.
+        let points = vec![
+            Vec3::ZERO,
+            Vec3::ZERO,
+            Vec3::new(1.0, 0.0, 3.0),
+            Vec3::new(1.0, 1.0, 3.2),
+        ];
+        for weights in [Vec::new(), vec![1.0, 0.5, 1.0, 0.5]] {
+            let net = crate::NurbsSurface::new(knots(1), knots(1), points.clone(), weights).unwrap();
+            let patch = net.patch_row(0.5).next().unwrap();
+            let rise = |half: f64| patch.rise_across(&NormalCone::new(Vec3::Z, half)).value();
+            // The way of 3 along u does not count, a normal that turns by α takes in α of the way across.
+            assert!((0.2..0.2 + 1e-12).contains(&rise(0.0)), "{}", rise(0.0));
+            assert!((0.29..0.31).contains(&rise(0.1)), "{}", rise(0.1));
+        }
+        let level = vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::X + Vec3::Y];
+        let level = crate::NurbsSurface::new(knots(1), knots(1), level, Vec::new()).unwrap();
+        let rise = level
+            .patch_row(0.5)
+            .next()
+            .unwrap()
+            .rise_across(&NormalCone::new(Vec3::Z, 0.0));
+        assert!(rise.value() < 1e-14);
+    }
+
+    #[test]
     fn a_piece_stands_still_where_a_move_of_its_points_would_take_its_direction() {
         const APART: f64 = 1e-6;
         let line = |points: &[(f64, f64)]| -> Vec<Vec2> { points.iter().map(|&(x, y)| Vec2::new(x, y)).collect() };

@@ -118,3 +118,34 @@ impl CurvatureStrip {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pm_numerics::CORRECTOR_TARGET;
+
+    #[test]
+    fn the_controls_of_a_conic_give_its_factors_and_its_denominator() {
+        for weight in [0.25, 1.0, 4.0] {
+            let controls = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(a, b)| control(weight, a, b));
+            for v in [-1.0, -0.4, 0.0, 0.7, 1.0] {
+                let s = (v + 1.0) / 2.0;
+                let bernstein = [(1.0 - s) * (1.0 - s), 2.0 * s * (1.0 - s), s * s];
+                let sum = |of: &dyn Fn(&[f64; 3]) -> f64| -> f64 {
+                    controls.iter().zip(bernstein).map(|(c, b)| b * of(c)).sum()
+                };
+                let lower = 1.0 + (weight - 1.0) * (1.0 - v * v) / 2.0;
+                for (value, expected) in [
+                    (sum(&|c| c[2]), lower),
+                    (sum(&|c| c[2] * c[0]), v),
+                    (sum(&|c| c[2] * c[1]), weight * (1.0 - v * v) / 2.0),
+                ] {
+                    assert!(
+                        (value - expected).abs() < CORRECTOR_TARGET,
+                        "{weight} at {v}: {value} for {expected}"
+                    );
+                }
+            }
+        }
+    }
+}

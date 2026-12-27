@@ -29,7 +29,7 @@ A conic cross section is the circular cross section with a different arc: ball, 
 | corner of three or more conic fillets | `Unsupported.Vertex` | a sphere exists only for the circle, the corner patch is missing |
 | corner of two fillets, end of a chain, cap | as for the circle and the chamfer: the surfaces intersect each other or the cap | sewing in, which does not know the kind of cross section |
 | cliff edge (ball rolls along an edge) | as for the chamfer: notch instead of cliff | without a tangent at an edge the conic has no control points there |
-| runout (supports become tangent) | as for the circle where one contact curve meets the edge; `Unsupported.RunOut` where both meet it in one point | the conic keeps its shape in the frame of L, P1, R while the three come together ([fillet-profiles.md](fillet-profiles.md#6-the-section-where-the-blend-runs-out)); where they coincide the band would close in a pole, which is not built |
+| runout (supports become tangent) | as for the circle where one contact curve meets the edge; a [pole](fillet-profiles.md#the-pole) where both meet it in one point | the conic keeps its shape in the frame of L, P1, R while the three come together ([fillet-profiles.md](fillet-profiles.md#6-the-section-where-the-blend-runs-out)); where they coincide the band closes in a pole |
 
 What the operation asks about the cross section, the cross section answers itself: `is_ball_arc` is false (no cliff, no sphere at the corner), `shrinks_where_tangent` is true (a runout), `is_chord` is false (no corner of the chamfer), `contacts_tangential` is true (smooth edges, second-order contact with the radius of curvature of the conic at the contact).
 
