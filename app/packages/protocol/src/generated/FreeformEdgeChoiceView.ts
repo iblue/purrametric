@@ -20,7 +20,7 @@ default: ContinuityLevel | null,
  */
 used: ContinuityLevel | null, 
 /**
- * The side of the net it lies along, as in [`FreeformEdgeView::side`]; none for a face without four sides, and where
- * the feature does not decide which of them is the first.
+ * The side of the net it lies along, as in [`FreeformEdgeView::side`]; none for a face without four sides, and
+ * where the feature does not decide which of them is the first.
  */
 side: number | null, };

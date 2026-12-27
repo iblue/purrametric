@@ -207,9 +207,9 @@ curve: CurvePreviewView | null,
  */
 freeform: FreeformView | null, 
 /**
- * The edges of the faces a changed or inserted Freeform rebuilds with their conditions, each once, also where it
- * fails, so that the user can change what it asks for; empty for other changes and other features, and where
- * the state before it is not computed.
+ * The edges of the faces a changed or inserted Freeform rebuilds with their conditions, each once, also where
+ * it fails, so that the user can change what it asks for; empty for other changes and other features, and
+ * where the state before it is not computed.
  */
 freeformEdges: Array<FreeformEdgeChoiceView>, } | { "type": "sketch", 
 /**
