@@ -675,6 +675,32 @@ fn a_single_loop_around_a_torus_cancels_with_nothing_and_one_around_a_cylinder_i
 }
 
 #[test]
+fn a_torus_cut_open_along_a_ring_covers_a_whole_period_from_the_ring_on() {
+    let (major, minor, at) = (3.0, 1.0, 5.5);
+    let mut world = World::new();
+    let circle = Circle::new(frame(minor * sin(at)), major + minor * cos(at));
+    let edge = world.add_edge(Curve::Circle(circle), 0.0, TAU, None, None, None, None);
+    let side = |direction| LoopSpec {
+        lanes: vec![LaneSpec {
+            edge,
+            direction,
+            pcurve: rim(at),
+        }],
+    };
+    let torus = Surface::Torus(Torus::new(frame(0.0), major, minor));
+    let loops = vec![side(Direction::Along), side(Direction::Against)];
+    let face = sheet_face(&mut world, torus, loops);
+    let layout = world.face(face).uv_layout();
+    assert_eq!(
+        layout.shifts,
+        vec![Vec2::ZERO, Vec2::new(0.0, TAU)],
+        "the far side a period up"
+    );
+    let b = layout.range;
+    assert!((b.min.y - at).abs() < EPS && (b.max.y - at - TAU).abs() < EPS, "{b:?}");
+}
+
+#[test]
 fn a_band_around_a_torus_across_two_pi_reaches_from_its_lower_circle_over_the_period() {
     // A band from v = 5.5 over v = 2π up to v = 0.8: its circles, each in [0, 2π), enclose the complement.
     let (major, minor, low, high) = (3.0, 1.0, 5.5, 0.8);

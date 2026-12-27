@@ -85,7 +85,6 @@ use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATI
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{SurfaceEval, derivatives_point_by_point};
 use crate::knots::{Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, check_weights};
-use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::{EXTENSION_TRANSITION_SPANS, NurbsCurve, REGULARITY_MAX_DEPTH, fade};
 use crate::nurbs_axis::{Axis, End, Kind, Piece, Place};
@@ -2976,9 +2975,7 @@ impl SurfaceEval for NurbsSurface {
             return None;
         }
         let surface_line = || {
-            let origin = Vec2::ZERO.with_component(axis.other().index(), at);
-            let direction = Vec2::ZERO.with_component(axis.index(), 1.0);
-            let line = PCurve::Line2(Line2::new(origin, direction));
+            let line = PCurve::Line2(axis.line_at(at));
             Curve::Surface(Arc::new(SurfaceCurve::new(
                 Surface::Nurbs(Arc::new(self.clone())),
                 line,

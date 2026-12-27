@@ -12,8 +12,8 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame,
-    KnotVector, Law, Line, Line2, NormalSide, NurbsCurve, NurbsSurface, OffsetSurface, PCurve, PCurveEval, Plane,
-    Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist,
+    KnotVector, Law, Line, Line2, NormalSide, NurbsCurve, NurbsSurface, OffsetSurface, PCurve, PCurveEval,
+    ParameterAxis, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, atan, cos, part_bound, sin, sqrt};
@@ -29,7 +29,7 @@ use crate::prelude::*;
 use crate::test_support::{ROUND_RANGE, on_top, top_and_round};
 use crate::{
     Containment, Containment3, Convexity, Cusp, EnclosedFace, FaceExtent, FaceIndex, FaceIntersection, LaneIndex,
-    LineCrossingError, Passage, SelfContact, Transition, settle_uncertain,
+    LineCrossingError, Passage, RangeEnds, SelfContact, Transition, settle_uncertain,
 };
 
 fn name(n: u32) -> Name {
@@ -4877,4 +4877,151 @@ fn beyond_a_shared_vertex_an_edge_meets_a_face_only_where_it_comes_back_to_it() 
         .intersect_face_beyond_shared_vertices(&mut EnclosedFace::new(world.face(top)))
         .expect("nothing is asked");
     assert_eq!((met.points.len(), met.sections.len()), (0, 0));
+}
+
+/// The stretches of the straight line from `a` to `b` on the planar face `face`: per stretch its two ends as distances
+/// from `a`, whether each is an end of the line and lies on an edge, and whether it runs along an edge.
+fn cuts_of_a_line(world: &World, face: FaceId, a: Vec3, b: Vec3) -> Vec<([f64; 2], [Option<usize>; 2], bool)> {
+    let line = Curve::Line(Line::new(a, (b - a).normalized().expect("apart")));
+    let Surface::Plane(plane) = world.face(face).surface() else {
+        panic!("a planar face");
+    };
+    let length = (b - a).length();
+    let pcurve = line.on_plane(plane, 0.0, length).0;
+    let face = world.face(face);
+    let cuts = face
+        .cuts(&line, &pcurve, (0.0, length), RangeEnds::Apart, LINEAR_RESOLUTION)
+        .expect("a line and lines");
+    for place in cuts.iter().flat_map(|cut| [cut.from, cut.to]) {
+        if let Some((lane, t)) = place.on {
+            let at = face.lane_at(lane).edge().curve().eval(t);
+            assert!(at.dist(line.eval(place.t)) < 1e-9, "the lane passes the place");
+        }
+    }
+    let told = |cut: &crate::FaceCut| ([cut.from.t, cut.to.t], [cut.from.end, cut.to.end], cut.along.is_some());
+    cuts.iter().map(told).collect()
+}
+
+#[test]
+fn a_curve_is_cut_where_it_enters_leaves_and_follows_the_boundary_of_a_face() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = box_face(&world, body, 1);
+    let line =
+        |a: (f64, f64), b: (f64, f64)| cuts_of_a_line(&world, top, Vec3::new(a.0, a.1, 1.0), Vec3::new(b.0, b.1, 1.0));
+    // From beside the face to beside it.
+    let [([from, to], ends, false)] = line((-1.0, 0.5), (3.0, 0.5))[..] else {
+        panic!("one stretch");
+    };
+    assert!((from - 1.0).abs() < 1e-9 && (to - 2.0).abs() < 1e-9);
+    assert_eq!(ends, [None, None]);
+    // From edge to edge, and between two places inside.
+    assert_eq!(line((0.0, 0.5), (1.0, 0.5))[0].1, [Some(0), Some(1)]);
+    assert_eq!(
+        line((0.25, 0.5), (0.75, 0.5)),
+        [([0.0, 0.5], [Some(0), Some(1)], false)]
+    );
+    // Along an edge, past a corner only, and beside the face.
+    let along = line((0.0, 0.0), (1.0, 0.0));
+    assert!(along.len() == 1 && along[0].2, "{along:?}");
+    assert_eq!(line((-1.0, 1.0), (1.0, -1.0)), []);
+    assert_eq!(line((2.0, 0.0), (2.0, 1.0)), []);
+}
+
+#[test]
+fn a_closed_curve_is_cut_at_its_start_only_where_that_is_a_place_of_it() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = box_face(&world, body, 1);
+    let face = world.face(top);
+    let Surface::Plane(plane) = face.surface() else {
+        panic!("a planar face");
+    };
+    // About the middle of the side y = 1, starting inside: half of the circle lies on the face, across its start.
+    let frame = Frame::new(Vec3::new(0.5, 1.0, 1.0), Vec3::Z, -Vec3::Y).expect("not parallel");
+    let circle = Curve::Circle(Circle::new(frame, 0.25));
+    let pcurve = circle.on_plane(plane, 0.0, TAU).0;
+    let ranges = |ends: RangeEnds| -> Vec<[f64; 2]> {
+        let cuts = face.cuts(&circle, &pcurve, (0.0, TAU), ends, LINEAR_RESOLUTION);
+        cuts.expect("a circle and lines")
+            .iter()
+            .map(|c| [c.from.t, c.to.t])
+            .collect()
+    };
+    let near = |found: &[[f64; 2]], expected: &[[f64; 2]]| {
+        found.len() == expected.len()
+            && found
+                .iter()
+                .flatten()
+                .zip(expected.iter().flatten())
+                .all(|(a, b)| (a - b).abs() < 1e-9)
+    };
+    let halves = [[0.0, FRAC_PI_2], [TAU - FRAC_PI_2, TAU]];
+    assert!(
+        near(&ranges(RangeEnds::OnePlace), &halves),
+        "{:?}",
+        ranges(RangeEnds::OnePlace)
+    );
+    let whole = [[TAU - FRAC_PI_2, TAU + FRAC_PI_2]];
+    assert!(
+        near(&ranges(RangeEnds::NoPlace), &whole),
+        "{:?}",
+        ranges(RangeEnds::NoPlace)
+    );
+    // Within the face it meets the boundary nowhere: one stretch over its range.
+    let frame = Frame::new(Vec3::new(0.5, 0.5, 1.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let circle = Curve::Circle(Circle::new(frame, 0.25));
+    let pcurve = circle.on_plane(plane, 0.0, TAU).0;
+    let cuts = face.cuts(&circle, &pcurve, (0.0, TAU), RangeEnds::NoPlace, LINEAR_RESOLUTION);
+    let [cut] = cuts.expect("a circle and lines")[..] else {
+        panic!("one stretch");
+    };
+    assert_eq!((cut.from.t, cut.to.t, cut.from.on, cut.to.on), (0.0, TAU, None, None));
+}
+
+#[test]
+fn a_face_cut_open_along_one_ring_only_holds_every_place_beside_the_ring() {
+    // The mantle of a torus whose boundary is one ring from both sides, along either parameter: the rest of the
+    // boundary cannot serve a path to the place, whose start lies on both lanes of the ring.
+    let (major, minor, at) = (6.0, 2.0, FRAC_PI_2);
+    let surface = Surface::Torus(Torus::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        major,
+        minor,
+    ));
+    for held in ParameterAxis::ALL {
+        let along = held.other();
+        let mut world = World::new();
+        let body = world.add_body(BodyKind::Sheet, name(1));
+        let shell = world.add_shell(body);
+        let curve = surface.parameter_line(along, at).expect("a circle");
+        let ring = world.add_edge(curve, 0.0, TAU, None, None, None, None);
+        // Every loop begins in the first turn of the surface, so that the lane against the ring runs in the turn before.
+        let side = |direction, turn: f64| {
+            let line = along.line_at(at);
+            let origin = line.origin() + Vec2::ZERO.with_component(along.index(), turn);
+            LoopSpec {
+                lanes: vec![LaneSpec {
+                    edge: ring,
+                    direction,
+                    pcurve: PCurve::Line2(Line2::new(origin, line.direction())),
+                }],
+            }
+        };
+        let loops = vec![side(Direction::Along, 0.0), side(Direction::Against, -TAU)];
+        let face = world.add_face(shell, surface.clone(), Facing::Outward, name(1), None, loops);
+        let face = world.face(face);
+        for place in [0.0, 1.0, 2.0, PI, 1.5 * PI, 6.0] {
+            for turn in [0.0, 1.0, PI, 5.0] {
+                let uv = Vec2::ZERO
+                    .with_component(held.index(), place)
+                    .with_component(along.index(), turn);
+                assert_eq!(classify(face, uv), Containment::Inside, "{held:?} at {uv:?}");
+            }
+        }
+        let on = Vec2::ZERO
+            .with_component(held.index(), at)
+            .with_component(along.index(), 1.0);
+        assert!(matches!(classify(face, on), Containment::Boundary(..)));
+    }
 }

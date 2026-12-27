@@ -123,4 +123,8 @@ A fill of four sides with a **chosen net** (degree and spans, at least 1 each) i
 
 ## State of the implementation
 
-See the end of the work on the branch; this section is written with it.
+See the end of the work on the branch; this section is written with it. What cuts and joins the patches is built:
+
+| Part | State |
+|---|---|
+| Cut along a line of constant u or v, exactly on the Surface | built as a second way of Split Line ([surface-features.md](surface-features.md#split-line-along-a-line-of-the-surface)) |

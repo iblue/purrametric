@@ -318,7 +318,8 @@ export const en = {
   'tip.deleteFace':
     'Remove faces from their bodies. What remains of a body is a surface, or the faces around close the hole.',
   'tip.deleteBody': 'Remove bodies from the part, solids or surfaces.',
-  'tip.splitLine': 'Split the faces of a surface sketch along its curves, into the pieces its regions are.',
+  'tip.splitLine':
+    'Split the faces of a surface sketch along its curves, or one face along a line of its surface (constant U or V).',
   'tip.extendSurface':
     'Extend surface bodies at boundary edges: along their surfaces, or by new faces beside the edges, linear or soft.',
   'tip.offsetSurface': 'Copy faces at a distance along their normals as a new surface body.',
@@ -1105,9 +1106,19 @@ export const en = {
   'import.section': 'File',
   'import.file': 'STEP file',
   'import.chooseFileHint': 'Choose another STEP file: the import reads its bodies from it.',
-  'splitLine.section': 'Sketch to split along',
+  'splitLine.section': 'What to split along',
+  'splitLine.along': 'Split along',
+  'splitLine.along.sketch': 'A surface sketch',
+  'splitLine.along.line': 'A surface line',
   'splitLine.sketch': 'Surface sketch',
   'splitLine.sketchHint': 'Pick a surface sketch in the tree, or one of its curves or regions.',
+  'splitLine.face': 'Face',
+  'splitLine.faceHint': 'Pick the face to split.',
+  'splitLine.held': 'Position along',
+  'splitLine.held.u': 'U (cut along V)',
+  'splitLine.held.v': 'V (cut along U)',
+  'splitLine.place': 'Position',
+  'splitLine.share': 'At the share of the face',
   'transform.bodiesSection': 'Bodies to move',
   'transform.bodies': 'Bodies',
   'transform.bodiesHint': 'Pick a face of each body to move.',
@@ -1969,7 +1980,7 @@ export const en = {
   'error.Parameter.NoAxis': '{o0} has no axis. Choose a straight edge or a line of a sketch, or a circle or an arc.',
   'error.Parameter.NoCurve': '{o0} is no curve. Choose an edge or a curve of a sketch.',
   'error.Parameter.ScaleNotPositive': 'The factor of the scaling must be above 0 (it is {n0}).',
-  'error.Parameter.ShareOutOfRange': 'The share of the length must lie between 0 and 1 (it is {n0}).',
+  'error.Parameter.ShareOutOfRange': 'The share must lie between 0 and 1 (it is {n0}).',
   'error.Parameter.HelixSize':
     'The pitch ({n0} mm), the height ({n1} mm) and the revolutions ({n2}) of the helix must be finite and greater than 0, the pitch and the height more than the linear resolution.',
   'error.Parameter.HelixTaper': 'The taper angle of the helix must lie between −90° and 90°.',
@@ -2063,6 +2074,8 @@ export const en = {
   'error.Parameter.FlatteningFolds':
     '{objects} fold over themselves when laid flat: they are curved too strongly. Choose fewer or flatter faces.',
   'error.Parameter.FlatteningFails': 'The faces could not be laid flat at {o0}: a failure of the kernel.',
+  'error.Parameter.LineCutsNothing':
+    'The line does not cross {o0} there: it runs along its edges or beside it. Move it into the face.',
   'error.Parameter.NothingSplit':
     'No curve of {o0} splits a face. Draw a closed loop or connect two edges. Even a small gap matters. Use Point on curve to attach an endpoint to the boundary.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
@@ -2424,6 +2437,20 @@ export const en = {
   'error.Operation.Knit.IntersectionFailed.Tangential': '{o0} and {o1} touch along a curve the kernel cannot follow.',
   'error.Operation.Knit.IntersectionFailed.Unsupported':
     'The kernel cannot intersect {o0} and {o1} yet: their intersection needs something it does not have.',
+  'error.Operation.ParameterCut.AtPole':
+    'The line is a single point there: the surface of {o0} comes to a tip. Move the line away from it.',
+  'error.Operation.ParameterCut.ToleranceExceeded':
+    'The cut would need a tolerance of {n0} mm, more than the model allows.',
+  'error.Operation.ParameterCut.BelowMinimumSize':
+    'The cut ends too close to a corner of {o0}. Move it onto the corner or away from it.',
+  'error.Operation.ParameterCut.IntersectionFailed.NotConverged':
+    'Where the line crosses the boundary of {o0} could not be computed.',
+  'error.Operation.ParameterCut.IntersectionFailed.Coincident':
+    'The line lies on the boundary of {o0} over a stretch whose ends could not be found.',
+  'error.Operation.ParameterCut.IntersectionFailed.Tangential':
+    'The line touches the boundary of {o0} along a stretch that could not be computed.',
+  'error.Operation.ParameterCut.IntersectionFailed.Unsupported':
+    'The kernel cannot cross the line with the boundary of {o0} yet.',
   'error.Operation.PipeCut.Folds': '{o0} bends too tightly for this radius: it must be smaller than {n0} mm.',
   'error.Operation.PipeCut.UnsupportedEdge': 'The kernel cannot cut along {o0} yet: its curve cannot be followed.',
   'error.Operation.PipeCut.Cusp':

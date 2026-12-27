@@ -1320,11 +1320,17 @@ export interface SliderFieldProps {
   /** The value as shown beside the slider, with its unit. */
   readonly shown: string;
   readonly change: (value: number) => void;
+  /**
+   * The number of the feature of the open page the slider moves, if it is one: while it follows an expression of
+   * variables, the slider shows its value and does not move it, as the wheel over its field does not.
+   */
+  readonly number?: Revived<FeatureParameter>;
 }
 
 /** A continuous value in a range, e.g. the brightness of the light, as a slider with the value beside it. */
-export function SliderField({ label, value, min, max, step, shown, change }: SliderFieldProps) {
+export function SliderField({ label, value, min, max, step, shown, change, number }: SliderFieldProps) {
   const t = useTranslate();
+  const driver = useDraftDriver(number);
   const id = useId();
   return (
     <div className="pm-row">
@@ -1340,6 +1346,7 @@ export function SliderField({ label, value, min, max, step, shown, change }: Sli
           max={max}
           step={step}
           value={value}
+          disabled={driver !== undefined && driver.expression !== null}
           onChange={(event) => change(Number(event.target.value))}
         />
         <output className="pm-slider-value" htmlFor={id}>

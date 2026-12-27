@@ -331,7 +331,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.deleteFace':
     'Flächen aus ihren Körpern entfernen. Was von einem Körper bleibt, ist eine Fläche, oder die Flächen ringsum schließen das Loch.',
   'tip.deleteBody': 'Körper aus dem Teil entfernen, Volumenkörper oder Flächen.',
-  'tip.splitLine': 'Die Flächen einer Flächenskizze entlang ihrer Kurven in die Stücke teilen, die ihre Bereiche sind.',
+  'tip.splitLine':
+    'Die Flächen einer Flächenskizze entlang ihrer Kurven teilen, oder eine Fläche an einer ihrer Linien (U oder V konstant).',
   'tip.extendSurface':
     'Flächenkörper an Randkanten verlängern: entlang ihrer Fläche oder durch neue Flächen neben den Kanten, ' +
     'linear oder weich.',
@@ -1143,9 +1144,19 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'import.section': 'Datei',
   'import.file': 'STEP-Datei',
   'import.chooseFileHint': 'Eine andere STEP-Datei wählen: der Import liest seine Körper aus ihr.',
-  'splitLine.section': 'Skizze, an der geteilt wird',
+  'splitLine.section': 'Woran geteilt wird',
+  'splitLine.along': 'Teilen an',
+  'splitLine.along.sketch': 'Einer Flächenskizze',
+  'splitLine.along.line': 'Einer Flächenlinie',
   'splitLine.sketch': 'Flächenskizze',
   'splitLine.sketchHint': 'Eine Flächenskizze im Baum wählen, oder eine ihrer Kurven oder Bereiche.',
+  'splitLine.face': 'Fläche',
+  'splitLine.faceHint': 'Die Fläche wählen, die geteilt wird.',
+  'splitLine.held': 'Position entlang',
+  'splitLine.held.u': 'U (Schnitt längs V)',
+  'splitLine.held.v': 'V (Schnitt längs U)',
+  'splitLine.place': 'Position',
+  'splitLine.share': 'Beim Anteil der Fläche',
   'transform.bodiesSection': 'Zu bewegende Körper',
   'transform.bodies': 'Körper',
   'transform.bodiesHint': 'Eine Fläche jedes Körpers wählen, der bewegt wird.',
@@ -2037,7 +2048,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{o0} hat keine Achse. Eine gerade Kante oder eine Linie einer Skizze wählen, oder einen Kreis oder Bogen.',
   'error.Parameter.NoCurve': '{o0} ist keine Kurve. Eine Kante oder eine Kurve einer Skizze wählen.',
   'error.Parameter.ScaleNotPositive': 'Der Faktor der Skalierung muss über 0 liegen (er ist {n0}).',
-  'error.Parameter.ShareOutOfRange': 'Der Anteil der Länge muss zwischen 0 und 1 liegen (er ist {n0}).',
+  'error.Parameter.ShareOutOfRange': 'Der Anteil muss zwischen 0 und 1 liegen (er ist {n0}).',
   'error.Parameter.HelixSize':
     'Steigung ({n0} mm), Höhe ({n1} mm) und Umdrehungen ({n2}) der Helix müssen endlich und größer als 0 sein, Steigung und Höhe größer als die lineare Auflösung.',
   'error.Parameter.HelixTaper': 'Der Kegelwinkel der Helix muss zwischen −90° und 90° liegen.',
@@ -2146,6 +2157,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.FlatteningFolds':
     '{objects} falten sich beim Abwickeln über sich selbst: Sie sind zu stark gekrümmt. Weniger oder flachere Flächen wählen.',
   'error.Parameter.FlatteningFails': 'Die Flächen ließen sich bei {o0} nicht abwickeln: ein Fehler des Kernels.',
+  'error.Parameter.LineCutsNothing':
+    'Die Linie durchquert {o0} dort nicht: Sie läuft an ihren Kanten entlang oder daneben. Sie in die Fläche schieben.',
   'error.Parameter.NothingSplit':
     'Keine Kurve von {o0} teilt eine Fläche. Einen geschlossenen Zug zeichnen oder zwei Kanten verbinden. Auch ein kleiner Spalt verhindert die Teilung. Den Endpunkt mit „Punkt auf Kurve“ auf den Rand legen.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
@@ -2535,6 +2548,20 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{o0} und {o1} berühren sich entlang einer Kurve, der der Kernel nicht folgen kann.',
   'error.Operation.Knit.IntersectionFailed.Unsupported':
     'Den Schnitt von {o0} und {o1} kann der Kernel noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht hat.',
+  'error.Operation.ParameterCut.AtPole':
+    'Die Linie ist dort ein einzelner Punkt: Die Fläche von {o0} läuft in eine Spitze. Die Linie davon weg schieben.',
+  'error.Operation.ParameterCut.ToleranceExceeded':
+    'Der Schnitt bräuchte eine Toleranz von {n0} mm, mehr als das Modell zulässt.',
+  'error.Operation.ParameterCut.BelowMinimumSize':
+    'Der Schnitt endet zu nah an einer Ecke von {o0}. Ihn auf die Ecke oder von ihr weg schieben.',
+  'error.Operation.ParameterCut.IntersectionFailed.NotConverged':
+    'Wo die Linie den Rand von {o0} kreuzt, ließ sich nicht berechnen.',
+  'error.Operation.ParameterCut.IntersectionFailed.Coincident':
+    'Die Linie liegt über ein Stück auf dem Rand von {o0}, dessen Enden sich nicht finden ließen.',
+  'error.Operation.ParameterCut.IntersectionFailed.Tangential':
+    'Die Linie berührt den Rand von {o0} entlang eines Stücks, das sich nicht berechnen ließ.',
+  'error.Operation.ParameterCut.IntersectionFailed.Unsupported':
+    'Der Kernel kann die Linie noch nicht mit dem Rand von {o0} schneiden.',
   'error.Operation.PipeCut.Folds':
     '{o0} ist für diesen Radius zu stark gekrümmt: Der Radius muss kleiner als {n0} mm sein.',
   'error.Operation.PipeCut.UnsupportedEdge':

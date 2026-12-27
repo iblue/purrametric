@@ -246,9 +246,9 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Approach, ApproachBuffers, Approximation, BlendSurface, C1_JOINT_ORDER, Curve, CurveEval, DomainLimit, Line2,
-    NurbsError, PCurve, PCurveEval, ParameterAxis, Ribbon, Segment, SingularityKind, SupportSide, Surface,
-    SurfaceCurve, SurfaceEval, SurfaceSide, TUBE_PROOF_HALVINGS, WaveZeros, covers_period, representative_from, unroll,
+    Approach, ApproachBuffers, Approximation, BlendSurface, C1_JOINT_ORDER, Curve, CurveEval, DomainLimit, NurbsError,
+    PCurve, PCurveEval, ParameterAxis, Ribbon, Segment, SingularityKind, SupportSide, Surface, SurfaceCurve,
+    SurfaceEval, SurfaceSide, TUBE_PROOF_HALVINGS, WaveZeros, covers_period, representative_from, unroll,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR,
@@ -409,10 +409,7 @@ impl RimLine {
 
     /// The line as a curve in the parameter plane of its surface, with the parameter along it as its parameter.
     fn pcurve(&self) -> PCurve {
-        PCurve::Line2(Line2::new(
-            self.uv_at(0.0),
-            Vec2::ZERO.with_component(self.axis.index(), 1.0),
-        ))
+        PCurve::Line2(self.axis.line_at(self.at))
     }
 
     /// A total order of the lines, equal for the same line.
@@ -9472,7 +9469,7 @@ mod tests {
 
     use std::sync::Arc;
 
-    use pm_geometry::{Cylinder, Frame, KnotVector, NurbsSurface, Plane, Sphere, Torus};
+    use pm_geometry::{Cylinder, Frame, KnotVector, Line2, NurbsSurface, Plane, Sphere, Torus};
     use pm_numerics::{Box3, UpperBound};
     use pm_numerics::{acos, asin, atan2, sin_cos};
 

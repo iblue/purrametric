@@ -628,6 +628,7 @@ impl Feature {
             Feature::Lip(f) => f.numbers(),
             Feature::Draft(f) => f.numbers(),
             Feature::TransformSketch(f) => f.numbers(),
+            Feature::SplitLine(f) => f.numbers(),
             Feature::Sketch(_)
             | Feature::Loft(_)
             | Feature::Boolean(_)
@@ -637,7 +638,6 @@ impl Feature {
             | Feature::TrimSurface(_)
             | Feature::CutWithSurface(_)
             | Feature::PlanarSurface(_)
-            | Feature::SplitLine(_)
             | Feature::PipeCut(_)
             | Feature::Subd(_)
             | Feature::Import(_) => Vec::new(),

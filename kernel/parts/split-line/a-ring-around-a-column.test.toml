@@ -1,0 +1,14 @@
+# Checked by hand: the cylinder keeps the volume π · 10² · 10 and the area 2 · 100π + 200π. The ring at the height 2.5
+# makes two bands of the mantle: 4 Faces with the two caps, and 3 ring Edges without a Vertex.
+description = "A cylinder of radius 10 and height 10 whose mantle is split along the ring a quarter up its axis, the place given by a variable as 25 %."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 3141.5926535897943
+area = 1256.6370614359175
+centroid = [0.0, 0.0, 5.0]

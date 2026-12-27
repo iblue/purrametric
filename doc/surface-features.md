@@ -447,6 +447,7 @@ The tab lists the commands of the features that work with sheets, plus Sketch an
 | Thicken | only there | makes a solid of the thickness from a sheet | |
 | Delete Face, Delete Body | yes | remove faces and bodies of solids and sheets | as on "Features" |
 | Pipe Cut | yes | removes from solids and sheets everything within a radius of chosen edges; the rest are sheets ([pipe-cut.md](pipe-cut.md)) | as on "Features" |
+| Split Line | yes | splits Faces of sheets and solids along a Surface Sketch or along a line of constant u or v | as on "Features" |
 | Fillet, Chamfer | no | the edge of a sheet is not manifold for the blend (`NotManifold`) | |
 | Hole | no | the scope takes only solids (`NotSolid`) | |
 
@@ -471,6 +472,33 @@ Pipe Cut also turns a solid into sheets: it removes everything of the faces with
 **Delete Body** removes the selected bodies, solids or sheets, with everything that belongs to them. The other bodies stay as they are; a part may be left without a body.
 
 Both pages open with the preview "Full": they only take away, a ghost over the input would have nothing to show. The option "Delete and Patch" closes the hole again with the faces around it; its rule and cases are in [delete-and-patch.md](delete-and-patch.md). Not built is "Delete and Fill" (a new face over the hole).
+
+### Split Line along a line of the surface
+
+Split Line splits Faces along curves that lie on them. The curves come from a Surface Sketch ([surface-sketch.md](surface-sketch.md#12-what-a-body-takes-from-a-surface-sketch)), or are one **line of the Surface** of one Face, on which a parameter is constant. Both answer the same question (where on its Faces is a Body split), give the same kind of result (new Edges in the role `SplitLine`) and differ only in where the curve comes from, so they are one feature with a choice "Split along", not two.
+
+**Rule:** a line of constant u or v is given by a Face, the parameter held constant and its place, a share from 0 to 1 of the range of the Face in that parameter. The new Edges are the parts of that line inside the Face, and each is the parameter line of the Surface itself: a line, a circle, or the NURBS curve the control points give, with a straight line as its curve in the parameter plane. Nothing is fitted, so the two pieces lie on the unchanged Surface and meet exactly.
+
+The share counts over the range of the **Face**, not of its Surface: on a trimmed Face 0 and 1 are where the Face begins and ends. A cut Face has pieces with ranges of their own, so a second cut counts over the piece it splits. The share is a number like any other: a variable can drive it.
+
+| The line at the place | Result |
+|---|---|
+| crosses the Face from Edge to Edge | one Edge; the Face becomes two |
+| crosses holes or notches | an Edge per stretch inside the Face, nothing across the holes; the Face falls into as many pieces as they separate |
+| runs partly along an Edge of the Face, partly through its inside | Edges only inside |
+| closes on a periodic Surface (a ring around a cylinder, a circle of a torus) and meets no Edge | a ring Edge without a Vertex; a cylinder falls into two bands, a torus stays one Face until the second ring |
+| closes and meets the boundary in one place | one Edge from its Vertex around to it |
+| runs open where the Face goes all the way around (a straight line of a whole cylinder) | one Edge, the Face stays one piece, cut open; a second one divides it. This is no failure: two cuts are two features, and the first would otherwise never be possible |
+| runs into a pole inside the Face (the top of a sphere, the tip of a cone) | an Edge that ends in a Vertex at the pole; a second one ends at the same Vertex and divides the Face |
+| is the pole itself (constant v at the top of a sphere) | `Operation.ParameterCut.AtPole` |
+| runs along Edges only, or beside the Face (the share 0 or 1 of a Face with four sides along its lines) | `Parameter.LineCutsNothing` |
+| ends within the tolerances of a Vertex | ends at that Vertex |
+| ends beside a Vertex, neither on it nor apart from it | `Operation.ParameterCut.BelowMinimumSize` or `ToleranceExceeded`; a longer sliver is refused by the check of the result (`EdgeTooShort`) |
+| a share outside [0, 1], from a variable | `Parameter.ShareOutOfRange` |
+
+The operation is `cut_along_parameter` in `pm-operations`. Where a curve on a Face ends at the lanes of the Face is decided by one function for both ways of Split Line (`FaceAlgorithmsFaceRef::cuts`).
+
+**Page:** the choice "Split along", the Face, the parameter the position counts along, and the position as a slider and as a percentage; the preview follows the slider. While a variable drives the position, the slider only shows it. A new Split Line takes a selected Surface Sketch, else a selected Face, else what the part has to offer.
 
 ### Trim Surface
 
@@ -526,7 +554,7 @@ An interval is short when both its middle and its end lie within the search tole
 
 The copy is needed because a trim leaves its tool as it is but changes its target: A, trimmed, ends at B and no longer divides it. Where one sheet does not divide the other (it ends inside the other's faces), that one cannot be trimmed (`NotDividing` or `NothingTrimmed`) and could not be knit along a rim that ends inside a face either (`Crosses`); a mutual trim is then not built. The translation of the earlier application's mutual trim builds exactly these five features ([fwpart-compatibility.md](fwpart-compatibility.md)).
 
-**Not built:** a sketch as tool (today: extrude its curves as a surface and trim at that), an edge of the sheet that lies along an edge of the tool (only an edge on a face of the tool is a cut of the sheet; the other stamps nothing, and what the result is there was not tested) and the choice of individual pieces by clicking; whoever does not want one of several pieces of a side deletes it with Delete Body.
+**Page:** the surfaces, the cutting solid (optional), and the pieces, each with a box that is checked while it stays. In the 3D view every piece has a tag, "Keep" or "Drop", at a point inside it; a click on the tag or the box turns it over. "Later changes" says what happens to pieces that a later change of the sheets adds, and with it whether the picks name the pieces that go or those that stay; switching it keeps the choice. The preview shows the result over the sheets as they were.
 
 ### Cut With Surface
 

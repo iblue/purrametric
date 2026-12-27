@@ -17,8 +17,8 @@ use pm_protocol::feature::{
     MotionSpace, MoveFrame, MoveTargetView, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
     ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick, PointChoice, PointDefinition,
     ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
-    Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep,
-    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    Seed, SeedParameterView, SurfaceLine, SurfaceOrigin, SurfaceParameter, ThickenSide, ThinWallSpec, Thread,
+    ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
@@ -14551,12 +14551,16 @@ fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_surviv
     let (planar, surface_sketch, _) = surface_sketch_on_a_mantle(&mut ui);
     let split = FeatureSpec::SplitLine {
         sketch: Some(surface_sketch),
+        line: None,
     };
     // A draft awaiting its sketch is no feature yet.
     assert!(matches!(
         ui.refused(RequestBody::Preview {
             edit: FeatureEdit::Insert {
-                spec: FeatureSpec::SplitLine { sketch: None },
+                spec: FeatureSpec::SplitLine {
+                    sketch: None,
+                    line: None
+                },
                 expressions: Vec::new()
             },
             quality: None,
@@ -14639,7 +14643,10 @@ fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_surviv
     // A sketch in a plane has no Faces to split.
     let (refused, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
-            spec: FeatureSpec::SplitLine { sketch: Some(planar) },
+            spec: FeatureSpec::SplitLine {
+                sketch: Some(planar),
+                line: None,
+            },
             expressions: Vec::new(),
         },
         quality: None,
@@ -14648,6 +14655,49 @@ fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_surviv
         panic!("a planar sketch is refused: {:?}", refused.features[4].status);
     };
     assert_eq!(error.code, "Reference.WrongKind");
+}
+
+#[test]
+fn a_split_line_along_a_line_of_a_surface_follows_a_variable_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (opened, views) = part(ui.send(RequestBody::OpenPart {
+        content: include_str!("../../../parts/split-line/a-ring-around-a-column.part.json").to_string(),
+        quality: None,
+    }));
+    let split = opened.features.last().expect("the split line");
+    assert_eq!(split.status, FeatureStatus::Ok);
+    let FeatureSpec::SplitLine {
+        sketch: None,
+        line: Some(line),
+    } = &split.spec
+    else {
+        panic!("along a line of the surface: {:?}", split.spec)
+    };
+    // The share follows the variable of the file, not the number stored beside it.
+    assert_eq!((line.held, line.share), (SurfaceParameter::V, 0.25));
+    assert_eq!(split.drivers.len(), 1, "{:?}", split.drivers);
+    assert_eq!(views[0].bodies[0].faces.len(), 4, "the mantle in two bands");
+    // Both at once are refused, and so is a line without its face.
+    for (sketch, face) in [(Some(opened.features[0].name), line.face), (None, None)] {
+        let spec = FeatureSpec::SplitLine {
+            sketch,
+            line: Some(SurfaceLine { face, ..line.clone() }),
+        };
+        let edit = FeatureEdit::Insert {
+            spec,
+            expressions: Vec::new(),
+        };
+        let refused = ui.refused(RequestBody::Preview { edit, quality: None });
+        assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+    }
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (again, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert!(matches!(
+        &again.features.last().expect("the split line").spec,
+        FeatureSpec::SplitLine { sketch: None, line: Some(line) } if line.share == 0.25
+    ));
 }
 
 #[test]

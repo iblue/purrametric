@@ -1000,7 +1000,8 @@ fn side_by_side_on_one_surface(world: &World, body: BodyRef<'_>) -> Vec<[FaceId;
 }
 
 /// True if a Split Line made the edge: its name, without the links later features gave it, is created in the role
-/// `SplitLine`, after the curve of the Surface Sketch that cut the face.
+/// `SplitLine`, after the curve of the Surface Sketch that cut the face or after the face cut along a line of its
+/// surface.
 fn is_split_line(edge: EdgeRef<'_>) -> bool {
     edge.name().is_some_and(|name| {
         matches!(

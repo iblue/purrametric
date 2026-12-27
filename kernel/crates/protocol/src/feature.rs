@@ -524,11 +524,16 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         /// Whether the faces joined to those chosen along smooth edges are drafted as well.
         propagate: bool,
     },
-    /// The Faces of a Surface Sketch split along its curves, as the regions of the sketch split them; the new Edges are
-    /// named after the entities lying on them.
+    /// Faces split along curves that lie on them: the Faces of a Surface Sketch along its curves, as the regions of the
+    /// sketch split them, with the new Edges named after the entities lying on them; or one Face along a line of its
+    /// Surface.
     SplitLine {
-        /// The Surface Sketch. None while a draft awaits it.
+        /// The Surface Sketch. None while a draft awaits it, and where the feature splits along `line`.
         sketch: Option<R>,
+        /// The line of the Surface of a Face to split along, instead of a sketch; absent in files written before a Split
+        /// Line could take one.
+        #[serde(default = "Option::default")]
+        line: Option<SurfaceLine<R>>,
     },
     /// The bodies of the surface of a control cage: a solid where the cage closes, a sheet where it has a boundary. The
     /// cage is edited separately in the mode of the cage; applying the spec to an existing Subd feature keeps its
@@ -546,6 +551,30 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         /// The content of the file; none keeps the content of the import the spec is applied to.
         text: Option<String>,
     },
+}
+
+/// A line of the Surface of a Face along which one of its parameters is constant.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId))]
+pub struct SurfaceLine<R = NameId> {
+    /// The Face. None while a draft awaits it.
+    pub face: Option<R>,
+    /// The parameter that is constant on the line, in which its place is given: for u the line runs in v.
+    pub held: SurfaceParameter,
+    /// The share of the range of the Face in that parameter at which the line lies, from 0 to 1.
+    pub share: f64,
+}
+
+/// A parameter of a Surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SurfaceParameter {
+    /// The first parameter, u.
+    U,
+    /// The second parameter, v.
+    V,
 }
 
 /// Whether the faces of the bodies of a Subd feature may reach across the edges of its cage.

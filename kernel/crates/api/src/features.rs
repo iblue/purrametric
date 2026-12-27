@@ -695,7 +695,10 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         }
         Some(FeatureSpec::DeleteFace { faces, .. }) => found.extend(faces),
         Some(FeatureSpec::DeleteBody { bodies }) => found.extend(bodies),
-        Some(FeatureSpec::SplitLine { sketch }) => found.extend(sketch),
+        Some(FeatureSpec::SplitLine { sketch, line }) => {
+            found.extend(sketch);
+            found.extend(line.as_ref().and_then(|line| line.face));
+        }
         Some(FeatureSpec::Subd { .. }) | Some(FeatureSpec::Import { .. }) => {}
         Some(FeatureSpec::Transform { bodies, motion, .. }) => {
             found.extend(bodies);

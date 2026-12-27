@@ -7,7 +7,7 @@ use pm_features::{
     AxisChoice, BaseAxis, BasePlane, DeleteFaceFeature, DeleteFaceOption, EndCondition, EndObject, ExtrudeExtent,
     ExtrudeFeature, Feature, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, LinearDirection, Located, Motion,
     PatternFeature, PatternLayout, PlaneChoice, ProfileResult, STANDARD_DRILL_POINT_ANGLE, Seed, SketchFeature,
-    SketchPlacement, SplitLineFeature, SurfacePlacement, ToolOperation, TransformFeature, resolve_faces,
+    SketchPlacement, SplitAlong, SplitLineFeature, SurfacePlacement, ToolOperation, TransformFeature, resolve_faces,
 };
 use pm_naming::{Reference, Token};
 use pm_numerics::Vec3;
@@ -189,7 +189,10 @@ fn surface_sketch_on(mut scene: Scene, faces: Vec<Reference>, split: bool) -> Sc
         let sketch = scene.reference_in(at, name);
         let name = scene.name(Token::SplitLine);
         let split = scene
-            .push(Feature::SplitLine(SplitLineFeature::new(name, sketch)))
+            .push(Feature::SplitLine(SplitLineFeature::new(
+                name,
+                SplitAlong::Sketch(sketch),
+            )))
             .expect("the Faces split");
         let _ = split;
         let disc = scene.faces_within(DISC_AT, DISC_REACH);

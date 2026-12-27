@@ -50,6 +50,7 @@ import type { Seed } from "./Seed";
 import type { SketchMotion } from "./SketchMotion";
 import type { SketchResult } from "./SketchResult";
 import type { SubdFaces } from "./SubdFaces";
+import type { SurfaceLine } from "./SurfaceLine";
 import type { SurfaceOrigin } from "./SurfaceOrigin";
 import type { ThickenSide } from "./ThickenSide";
 import type { ThinWallSpec } from "./ThinWallSpec";
@@ -714,9 +715,14 @@ flip: boolean,
  */
 propagate: boolean, } | { "type": "splitLine", 
 /**
- * The Surface Sketch. None while a draft awaits it.
+ * The Surface Sketch. None while a draft awaits it, and where the feature splits along `line`.
  */
-sketch: NameId | null, } | { "type": "subd", 
+sketch: NameId | null, 
+/**
+ * The line of the Surface of a Face to split along, instead of a sketch; absent in files written before a Split
+ * Line could take one.
+ */
+line: SurfaceLine | null, } | { "type": "subd", 
 /**
  * Whether a face of the result may reach across the edges of the cage.
  */

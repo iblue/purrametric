@@ -27,15 +27,16 @@ use pm_features::{
     PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
     ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense,
     RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind,
-    SketchMotion as KernelSketchMotion, SketchPlacement, SketchResult as KernelSketchResult, SplitLineFeature,
-    SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread,
-    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    SketchMotion as KernelSketchMotion, SketchPlacement, SketchResult as KernelSketchResult, SplitAlong,
+    SplitLineFeature, SurfaceLine as KernelSurfaceLine, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide,
+    ThinWall, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     TransformPlacement as KernelTransformPlacement, TransformSketchFeature, Transition as KernelTransition,
     TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
     UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary,
 };
 use pm_geometric_algorithms::{NetSpace, Rebuild as KernelRebuild, RebuildMethod as KernelRebuildMethod};
+use pm_geometry::ParameterAxis;
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::Vec3;
 use pm_operations::{GuideInfluence as KernelInfluence, Propagation};
@@ -51,9 +52,9 @@ use pm_protocol::feature::{
     LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionAxes, MotionSpace, MoveFrame, OfTwo, Overflow,
     ParameterValue, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
     ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed,
-    SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
-    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformPlacement, TrimKeep, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceLine, SurfaceOrigin, SurfaceParameter, ThickenSide,
+    ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformPlacement, TrimKeep,
+    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_sketch::SurfacePlace;
 use pm_subd::SubdFaces;
@@ -537,8 +538,22 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
         Feature::DeleteBody(f) => FeatureSpec::DeleteBody {
             bodies: f.bodies().iter().map(|r| to.reference(r)).collect(),
         },
-        Feature::SplitLine(f) => FeatureSpec::SplitLine {
-            sketch: Some(to.reference(f.sketch())),
+        Feature::SplitLine(f) => match f.along() {
+            SplitAlong::Sketch(sketch) => FeatureSpec::SplitLine {
+                sketch: Some(to.reference(sketch)),
+                line: None,
+            },
+            SplitAlong::SurfaceLine(line) => FeatureSpec::SplitLine {
+                sketch: None,
+                line: Some(SurfaceLine {
+                    face: Some(to.reference(&line.face)),
+                    held: match line.held {
+                        ParameterAxis::U => SurfaceParameter::U,
+                        ParameterAxis::V => SurfaceParameter::V,
+                    },
+                    share: line.share,
+                }),
+            },
         },
         Feature::Subd(f) => FeatureSpec::Subd {
             faces: match f.faces() {
@@ -2446,10 +2461,24 @@ pub(crate) fn feature_of<O: ReadObjects>(
             let bodies = references(bodies, "a delete body feature removes at least one body", read)?;
             Ok(Feature::DeleteBody(DeleteBodyFeature::new(name, bodies)))
         }
-        FeatureSpec::SplitLine { sketch } => Ok(Feature::SplitLine(SplitLineFeature::new(
-            name,
-            awaited(sketch.as_ref(), "a split line needs its sketch", read)?,
-        ))),
+        FeatureSpec::SplitLine { sketch, line } => {
+            let along = match (sketch, line) {
+                (Some(_), Some(_)) => {
+                    let both = "a split line splits along a sketch or along a line of a surface, not both";
+                    return Err(Refusal::BadRequest(both.to_string()));
+                }
+                (sketch, None) => SplitAlong::Sketch(awaited(sketch.as_ref(), "a split line needs its sketch", read)?),
+                (None, Some(line)) => SplitAlong::SurfaceLine(KernelSurfaceLine {
+                    face: awaited(line.face.as_ref(), "a split line along a surface needs its face", read)?,
+                    held: match line.held {
+                        SurfaceParameter::U => ParameterAxis::U,
+                        SurfaceParameter::V => ParameterAxis::V,
+                    },
+                    share: line.share,
+                }),
+            };
+            Ok(Feature::SplitLine(SplitLineFeature::new(name, along)))
+        }
         FeatureSpec::Transform { bodies, motion, copy } => {
             let bodies = references(bodies, "a transform moves at least one body", read)?;
             let motion = kernel_motion(motion, read)?;

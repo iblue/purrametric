@@ -32,9 +32,9 @@ use pm_geometric_algorithms::{IntersectionError, MeowFailure};
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
-    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, ImportError, KnitError,
-    LoftError, MeowError, NoChartReason, OffsetFacesError, PatchError, PipeCutError, PlanarError, ProfileError,
-    RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
+    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, GroupError, ImportError,
+    KnitError, LoftError, MeowError, NoChartReason, OffsetFacesError, ParameterCutError, PatchError, PipeCutError,
+    PlanarError, ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -657,6 +657,9 @@ impl Coded for ParameterError {
             ParameterError::NothingSplit { sketch } => {
                 data.segment("NothingSplit").objects([sketch]);
             }
+            ParameterError::LineCutsNothing { face } => {
+                data.segment("LineCutsNothing").objects([face]);
+            }
             ParameterError::EmptyScope => {
                 data.segment("EmptyScope");
             }
@@ -946,6 +949,23 @@ impl Coded for OperationFailure {
                     ThickenError::SidesDoNotClose(_) => "SidesDoNotClose",
                     ThickenError::SideFails(_) => "SideFails",
                 });
+            }
+            OperationError::ParameterCut(error) => {
+                data.segment("ParameterCut");
+                match &**error {
+                    ParameterCutError::AtPole => {
+                        data.segment("AtPole");
+                    }
+                    ParameterCutError::IntersectionFailed(why) => {
+                        data.segment("IntersectionFailed").segment(intersection_why(why));
+                    }
+                    ParameterCutError::Crowded(GroupError::ToleranceExceeded(_, needed)) => {
+                        data.segment("ToleranceExceeded").number(*needed);
+                    }
+                    ParameterCutError::Crowded(GroupError::BelowMinimumSize(..)) => {
+                        data.segment("BelowMinimumSize");
+                    }
+                }
             }
             OperationError::Knit(error) => {
                 data.segment("Knit");
@@ -3434,6 +3454,39 @@ mod tests {
             let failure = FeatureError::Operation(OperationFailure {
                 operation: OperationKind::PipeCut,
                 error: OperationError::PipeCut(Box::new(error)),
+                objects: vec![face()],
+                position: None,
+            });
+            let view = error_view(&failure, &mut names);
+            assert_eq!((view.code.as_str(), view.numbers), (code, numbers));
+            assert_eq!(view.objects, vec![names.id(&face())]);
+        }
+    }
+
+    #[test]
+    fn a_cut_along_a_line_of_a_surface_codes_its_failures_with_the_tolerance_they_name() {
+        use pm_arena::Id;
+        use pm_numerics::Vec3;
+        use pm_topology::VertexId;
+
+        let mut names = NameTable::new();
+        let (a, b) = (VertexId::from_index(1), VertexId::from_index(2));
+        for (error, code, numbers) in [
+            (ParameterCutError::AtPole, "Operation.ParameterCut.AtPole", vec![]),
+            (
+                ParameterCutError::Crowded(GroupError::ToleranceExceeded(Vec3::ZERO, 0.25)),
+                "Operation.ParameterCut.ToleranceExceeded",
+                vec![0.25],
+            ),
+            (
+                ParameterCutError::Crowded(GroupError::BelowMinimumSize(a, b)),
+                "Operation.ParameterCut.BelowMinimumSize",
+                vec![],
+            ),
+        ] {
+            let failure = FeatureError::Operation(OperationFailure {
+                operation: OperationKind::ParameterCut,
+                error: OperationError::ParameterCut(Box::new(error)),
                 objects: vec![face()],
                 position: None,
             });

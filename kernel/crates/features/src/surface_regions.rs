@@ -99,14 +99,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, LaneSpan};
+use pm_face_algorithms::{Containment, CutPlace, FaceCut, RangeEnds};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CUT_TOLERANCE, FlatCrossing, FlatJoin, FlatPatch, FlatPiece, LoopPiece, Turns};
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::{Bound, Name, RegionSide};
 use pm_numerics::{
-    Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, compare_parameters, equal_exact,
-    same_parameter,
+    Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, equal_exact, same_parameter,
 };
 use pm_operations::prelude::*;
 use pm_operations::{EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroups};
@@ -1209,33 +1208,12 @@ impl PieceCurve {
     }
 }
 
-/// A place where a Curve is cut by a Face: its parameter; the end of the range cut it is, 0 for the start and 1 for the
-/// end, if any; and the lane of the Face it lies on with the parameter of the lane's Edge there, if any.
-#[derive(Clone, Copy, Debug)]
-struct CutPlace {
-    t: f64,
-    end: Option<usize>,
-    on: Option<(LanePos, f64)>,
-}
-
-/// What the two ends of the range of a piece cut by a Face are ([`cut_places`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RangeEnds {
-    /// Two places of the curve.
-    Apart,
-    /// One place of the curve, a node of it: its Curve and its curve in the parameter plane repeat over the range.
-    OnePlace,
-    /// One point and no place of the curve, the start of a closed curve without nodes whose curves repeat over the
-    /// range: the curve runs on across it.
-    NoPlace,
-}
-
 /// The pieces of `piece`, a piece of a curve of a Surface Sketch on the Faces of `placement`, on the Faces `patches`
 /// of `input` as they are (step 2 of the module doc, Faces as they are): its Curve on the Surface of its patch cut by
-/// every Face of `patches` on that Surface ([`cut_places`]), each piece keeping the curve in the parameter plane of
+/// every Face of `patches` on that Surface ([`FaceAlgorithmsFaceRef::cuts`]), each piece keeping the curve in the parameter plane of
 /// `piece`, ending on the lanes it crosses and lying on the lane it runs along; in the order along the curve of the
 /// flat. A piece along an Edge that two of the Faces share is found on both. Where the curves of `piece` repeat over
-/// its range, the ends of its range are one place ([`cut_places`]); where also `closed` (the curve has no nodes) they
+/// its range, the ends of its range are one place ([`FaceAlgorithmsFaceRef::cuts`]); where also `closed` (the curve has no nodes) they
 /// are no place of it, and a piece across them runs on beyond the end of the range.
 ///
 /// # Errors
@@ -1243,7 +1221,7 @@ enum RangeEnds {
 ///
 /// # Cost
 /// The analytic Curve of the piece; per Face a comparison of the Surfaces, and per Face on the Surface of the piece
-/// that of [`cut_places`].
+/// that of [`FaceAlgorithmsFaceRef::cuts`].
 fn cut_by_faces(
     input: &World,
     patches: &Patches<'_>,
@@ -1278,7 +1256,14 @@ fn cut_by_faces(
                 t,
             })
         };
-        for (from, to, along) in cut_places(face, &image, range, ends)? {
+        let cuts = face
+            .cuts(&image.curve, &image.pcurve, range, ends, LINEAR_RESOLUTION)
+            .map_err(|_| {
+                FeatureError::Parameter(ParameterError::FlatteningFails {
+                    face: face.name().clone(),
+                })
+            })?;
+        for FaceCut { from, to, along } in cuts {
             let (a, b) = if forward { (from, to) } else { (to, from) };
             found.push(FlatPiece {
                 range: (s_at(&a), s_at(&b)),
@@ -1297,174 +1282,6 @@ fn cut_by_faces(
         )
     });
     Ok(found)
-}
-
-/// The stretches of the Curve of `image` over `range` that lie on `face`, whose Surface it lies on, ascending: those
-/// inside it between the places where it meets the boundary ([`FaceAlgorithmsFaceRef::crossings`], with the linear
-/// resolution as the tolerance of the Curve), decided by their middles, each ending where it meets the lane there; and
-/// those along a lane, with that lane. A stretch that ends at a place where the Curve meets the boundary is none where
-/// it is no longer than that tolerance: there the Curve only passes the boundary. So the first place on the boundary is
-/// the start of the range where no stretch lies before it, and the last one its end where none lies after it.
-///
-/// Where the Curve and its curve in the parameter plane repeat over the range, its ends are one point, and a place on
-/// the boundary at one end is the place at the other ([`RangeEnds::OnePlace`]). Where they are moreover no place of the
-/// curve ([`RangeEnds::NoPlace`], a closed curve without nodes), it is not cut there: the stretch after the last place
-/// on the boundary runs on across the end of the range to the first one, which it reaches a period later. Without a
-/// place on the boundary the stretch is the whole range, as otherwise.
-///
-/// # Errors
-/// [`ParameterError::FlatteningFails`] naming `face` where the crossings or the length of a stretch fail.
-///
-/// # Cost
-/// That of [`FaceAlgorithmsFaceRef::crossings`]; a length of the Curve (in closed form on a line or a circle) per
-/// stretch that ends at a place on the boundary and per hit on the first and the last place, from the end of the range;
-/// a classification per stretch between the places.
-fn cut_places(
-    face: FaceRef<'_>,
-    image: &PieceCurve,
-    (t0, t1): (f64, f64),
-    ends: RangeEnds,
-) -> Result<Vec<(CutPlace, CutPlace, Option<LanePos>)>, FeatureError> {
-    let tol = LINEAR_RESOLUTION;
-    let (curve, pcurve) = (&image.curve, &image.pcurve);
-    let fails = || {
-        FeatureError::Parameter(ParameterError::FlatteningFails {
-            face: face.name().clone(),
-        })
-    };
-    let crossings = face.crossings(curve, pcurve, t0, t1, tol).map_err(|_| fails())?;
-    // Whether the Curve over [a, b] is longer than the tolerance.
-    let longer = |a: f64, b: f64| -> Result<bool, FeatureError> {
-        if compare_parameters(a, b) != Comparison::Less {
-            return Ok(false);
-        }
-        let length = curve.length(a, b).map_err(|_| fails())?;
-        Ok(match classify(length, tol) {
-            Comparison::Greater => true,
-            Comparison::Within | Comparison::Less => false,
-        })
-    };
-    // The place on the lane of `span` at `t` of the place `k` on the boundary: an end of the range where it lies
-    // within the tolerance of it on the first or the last place.
-    let place = |k: usize, span: &LaneSpan, t: f64, lane_t: f64| -> Result<CutPlace, FeatureError> {
-        let end = if k == 0 && !longer(t0, t)? {
-            Some(0)
-        } else if k + 1 == crossings.len() && !longer(t, t1)? {
-            Some(1)
-        } else {
-            None
-        };
-        Ok(CutPlace {
-            t,
-            end,
-            on: Some((span.lane, lane_t)),
-        })
-    };
-    // Per place on the boundary where the Curve meets it first, the hit that starts first, and where it leaves it
-    // last, the hit that ends last, also where the place reaches on along the boundary; and the stretches along the
-    // lanes of its hits.
-    let mut stretches = Vec::new();
-    let mut places: Vec<(CutPlace, CutPlace)> = Vec::with_capacity(crossings.len());
-    for (k, crossing) in crossings.iter().enumerate() {
-        let first = crossing
-            .lanes
-            .first()
-            .expect("a place where a Curve meets the boundary meets a lane");
-        let last = crossing.lanes.iter().fold(first, |last, span| {
-            match compare_exact(
-                span.t1,
-                last.t1,
-                "ends of hits on one curve, the later of which leaves the boundary",
-            ) {
-                Ordering::Greater => span,
-                Ordering::Less | Ordering::Equal => last,
-            }
-        });
-        for span in &crossing.lanes {
-            if longer(span.t0, span.t1)? {
-                let (a, b) = (
-                    place(k, span, span.t0, span.lane_t0)?,
-                    place(k, span, span.t1, span.lane_t1)?,
-                );
-                stretches.push((a, b, Some(span.lane)));
-            }
-        }
-        places.push((
-            place(k, first, first.t0, first.lane_t0)?,
-            place(k, last, last.t1, last.lane_t1)?,
-        ));
-    }
-    // The gaps between the places, each from where the Curve leaves the boundary to where it meets it next.
-    let start = CutPlace {
-        t: t0,
-        end: Some(0),
-        on: None,
-    };
-    let end = CutPlace {
-        t: t1,
-        end: Some(1),
-        on: None,
-    };
-    let mut gaps: Vec<(CutPlace, CutPlace)> = places.windows(2).map(|w| (w[0].1, w[1].0)).collect();
-    let period = t1 - t0;
-    match (places.first(), places.last()) {
-        (Some(&(enter, _)), Some(&(_, leave))) if ends == RangeEnds::NoPlace => {
-            // The first place again, a period later: at the end of the range where it lies at its start.
-            let again = CutPlace {
-                t: enter.t + period,
-                end: (enter.end == Some(0)).then_some(1),
-                ..enter
-            };
-            gaps.push((leave, again));
-        }
-        (Some(&(enter, _)), Some(&(_, leave))) => {
-            // With the ends one place, the place at one end is that at the other.
-            let one = ends == RangeEnds::OnePlace;
-            let first = match leave.end {
-                Some(1) if one => CutPlace {
-                    t: leave.t - period,
-                    end: Some(0),
-                    ..leave
-                },
-                _ => start,
-            };
-            let last = match enter.end {
-                Some(0) if one => CutPlace {
-                    t: enter.t + period,
-                    end: Some(1),
-                    ..enter
-                },
-                _ => end,
-            };
-            gaps.insert(0, (first, enter));
-            gaps.push((leave, last));
-        }
-        _ => gaps.push((start, end)),
-    }
-    for (from, to) in gaps {
-        // The whole range, where the Curve meets the boundary nowhere, is a stretch of any length.
-        let stretch = match (from.on, to.on) {
-            (None, None) => compare_parameters(from.t, to.t) == Comparison::Less,
-            _ => longer(from.t, to.t)?,
-        };
-        if stretch && inside(face, pcurve, &from, &to) {
-            stretches.push((from, to, None));
-        }
-    }
-    stretches.sort_by(|a, b| {
-        compare_exact(
-            a.0.t,
-            b.0.t,
-            "starts of stretches of one curve, sorted exactly: a tolerance would not be transitive",
-        )
-    });
-    Ok(stretches)
-}
-
-/// Whether the stretch of the curve `pcurve` in the parameter plane of `face` from `from` to `to`, which meets its
-/// boundary nowhere between them, lies inside it: decided by its middle ([`FaceAlgorithmsFaceRef::classify`]).
-fn inside(face: FaceRef<'_>, pcurve: &PCurve, from: &CutPlace, to: &CutPlace) -> bool {
-    matches!(face.classify(pcurve.eval((from.t + to.t) / 2.0)), Containment::Inside)
 }
 
 /// Pieces of curves on Faces imprinted into a World (steps 2 and 3 of the module doc).

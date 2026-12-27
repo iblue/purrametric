@@ -48,6 +48,7 @@ mod loft;
 mod meownurbs;
 mod merge;
 mod nested;
+mod parameter_cut;
 mod patch;
 mod pipe_cut;
 mod planar;
@@ -92,6 +93,7 @@ pub use loft::{
     SheetConnection, SheetGuide,
 };
 pub use meownurbs::{MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource};
+pub use parameter_cut::ParameterCutError;
 pub use patch::PatchError;
 pub use pipe_cut::{PipeCutError, PipeCutRim, PipeCutSource};
 pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
@@ -110,7 +112,7 @@ use std::fmt::Debug;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::Draft;
-use pm_geometry::{Line, Plane, Surface};
+use pm_geometry::{Line, ParameterAxis, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{Transform, Vec2, Vec3};
 use pm_subd::Complex;
@@ -3013,6 +3015,63 @@ pub trait OperationsWorld {
     /// ```
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError>;
 
+    /// Cuts the face `face` along the line of its surface on which the parameter `held` is constant, at the share
+    /// `share` of the range of the face in that parameter: every stretch of the line inside the face becomes an edge in
+    /// it, which splits the face where it separates its parts. The edges are the parameter lines of the surface
+    /// themselves ([`pm_geometry::SurfaceEval::parameter_line`]), not fitted curves. The cases (holes, periodic
+    /// surfaces, poles, edges on the line) are in the module `parameter_cut`.
+    ///
+    /// # Parameters
+    /// - `face`: the face.
+    /// - `held`: the parameter that is constant on the line: U cuts along a line that runs in v.
+    /// - `share`: where the line lies between the least (0) and the largest (1) value of `held` on the face.
+    ///
+    /// # Returns
+    /// The new edges in their order along the line, without names. Empty where no stretch of the line lies inside the
+    /// face, as where it runs along its edges; the world is unchanged then.
+    ///
+    /// # Preconditions
+    /// `share` lies in [0, 1]; the range of the face is bounded, as that of every face with a loop is.
+    ///
+    /// # Errors
+    /// [`ParameterCutError::AtPole`] where the line is a pole of the surface; [`ParameterCutError::IntersectionFailed`]
+    /// where its places on the boundary cannot be found; [`ParameterCutError::Crowded`] where two of its ends, or an
+    /// end and a vertex, are neither one point nor apart. The world is unchanged by an error.
+    ///
+    /// # Cost
+    /// The intersections of one curve with the edges of the face, and [`OperationsWorld::imprint_face`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Frame, ParameterAxis, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::prelude::*;
+    /// use pm_topology::{Facing, World};
+    ///
+    /// // A rectangle of 10 × 4, cut at a quarter of its length: pieces of 10 and 30.
+    /// let named = |token, n| Name::numbered(None, token, n);
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (0.0, 4.0)].map(|(u, v)| Vec2::new(u, v));
+    /// let mut world = World::new();
+    /// let sheet = world
+    ///     .surface_sheet(plane, &[corners.to_vec()], Facing::Outward, named(Token::Face, 1), named(Token::Body, 1))
+    ///     .expect("corners apart");
+    /// let face = world.body(sheet).faces().next().expect("one face").id();
+    /// let edges = world.cut_along_parameter(face, ParameterAxis::U, 0.25).expect("a line of a plane");
+    /// assert_eq!(edges.len(), 1);
+    /// let mut areas: Vec<f64> = world.body(sheet).faces().map(|f| f.area().expect("converges")).collect();
+    /// areas.sort_by(f64::total_cmp);
+    /// assert!((areas[0] - 10.0).abs() < 1e-9 && (areas[1] - 30.0).abs() < 1e-9);
+    /// ```
+    fn cut_along_parameter(
+        &mut self,
+        face: FaceId,
+        held: ParameterAxis,
+        share: f64,
+    ) -> Result<Vec<EdgeId>, ParameterCutError>;
+
     /// Splits the band of width `width` along the chains of `edges` off the faces `faces`: the faces are split along
     /// the curve at that distance from the chain, measured across their surface along the geodesics that leave the
     /// chain perpendicularly, and the pieces between the chain and that curve are the band (see the module `band`).
@@ -3707,6 +3766,15 @@ impl OperationsWorld for World {
         freeform::freeform(self, spec)
     }
 
+    fn cut_along_parameter(
+        &mut self,
+        face: FaceId,
+        held: ParameterAxis,
+        share: f64,
+    ) -> Result<Vec<EdgeId>, ParameterCutError> {
+        parameter_cut::cut_along_parameter(self, face, held, share)
+    }
+
     fn split_band(
         &mut self,
         faces: &[FaceId],
@@ -3852,6 +3920,8 @@ mod long_sweep_tests;
 mod meownurbs_tests;
 #[cfg(test)]
 mod nested_tests;
+#[cfg(test)]
+mod parameter_cut_tests;
 #[cfg(test)]
 mod patch_tests;
 #[cfg(test)]

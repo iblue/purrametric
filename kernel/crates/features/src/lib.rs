@@ -161,7 +161,7 @@ pub use revolve::{RevolveExtent, RevolveFeature};
 pub use rib::RibFeature;
 pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
 pub use sketch_feature::{SketchFeature, SketchPlacement, resolve_faces};
-pub use split_line::SplitLineFeature;
+pub use split_line::{SplitAlong, SplitLineFeature, SurfaceLine};
 pub use state::{PlacedCurve, PlacedSketch, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
 pub use subd::{SubdFailure, SubdFeature, SubdMatch};
 pub use subd_geometry::{SUBD_CURVE_KINDS, SurfaceTargets};

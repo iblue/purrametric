@@ -19,8 +19,8 @@ use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
     BandError, BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MAX_KNIT_TOLERANCE,
-    MeowError, OffsetFacesError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError,
-    SweepError, ThickenError,
+    MeowError, OffsetFacesError, ParameterCutError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError,
+    SkinError, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -301,9 +301,10 @@ pub enum ParameterError {
         /// The radius at the end, r + h·tan α.
         radius: f64,
     },
-    /// Construction point on a curve: the share of its length is below 0, above 1 or not a number.
+    /// Construction point on a curve, Split Line along a line of the Surface: the share of the length of the curve or of
+    /// the range of the Face is below 0, above 1 or not a number.
     ShareOutOfRange {
-        /// The share, 0 at the start of the curve and 1 at its end.
+        /// The share, 0 at the start and 1 at the end.
         share: f64,
     },
     /// meowNURBS: the strength of the guides is below 0, above 1 or not a number.
@@ -371,6 +372,12 @@ pub enum ParameterError {
     NothingSplit {
         /// The sketch.
         sketch: Name,
+    },
+    /// Split Line along a line of the Surface: no stretch of the line lies inside the Face, as where it runs along Edges
+    /// of the Face or beyond it.
+    LineCutsNothing {
+        /// The Face.
+        face: Name,
     },
     /// Extrude with `Add`, `Remove` or `Intersect`: no reference in the scope.
     EmptyScope,
@@ -967,6 +974,8 @@ pub enum OperationKind {
     Projection,
     /// Removing what lies within a radius of Edges from the Faces of their Bodies.
     PipeCut,
+    /// Cutting a Face along a line of its Surface.
+    ParameterCut,
 }
 
 /// The error of an operation, as the operation reports it.
@@ -1015,6 +1024,8 @@ pub enum OperationError {
     /// Removing what lies within a radius of Edges; boxed, as the error of knitting, whose failures of the arrangement
     /// it shares.
     PipeCut(Box<PipeCutError>),
+    /// Cutting a Face along a line of its Surface; boxed for the reason of the boolean.
+    ParameterCut(Box<ParameterCutError>),
 }
 
 /// The result of a feature does not keep the minimum size.
