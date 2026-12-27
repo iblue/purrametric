@@ -2290,7 +2290,7 @@ export const en = {
   'error.Curve.SourceImageOverlaps': 'Seen along the direction, {o0} and {o1} lie on each other. Choose another plane.',
   'error.Curve.ProjectionMisses': 'The projection meets no face: choose other faces or another sense.',
   'error.Curve.ProjectionSeveral':
-    'The projection falls apart into {n0} curves (on {objects}), and it must be one. Choose fewer faces or one sense; the marked point is the first loose end.',
+    'The projection meets the faces in {n0} separate curves (on {objects}), and it must be one. If they lie on both sides of the source, choose one sense; if they lie side by side, choose fewer faces. The marked point is the first loose end.',
   'error.Curve.ProjectionBranches':
     'More than two pieces of the projection meet at the marked point (on {objects}). Choose fewer faces.',
   'error.Curve.FaceOnProjection':

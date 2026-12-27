@@ -11,8 +11,10 @@
 //! Faces lies on the Face of that Edge among the Faces with the smallest name. A touch is no piece: the arrangement
 //! imprints no tangential piece that no transversal one ends at.
 //!
-//! **Chain.** Two pieces join where they end at one group of the arrangement; more than two ends at a group are a
-//! branch. The pieces must make one chain, open or closed.
+//! **Chains.** Two pieces join where they end at one group of the arrangement; more than two ends at a group are a
+//! branch. The pieces make one chain or several that share no point, each open or closed: e.g. one over the front and
+//! one over the back of a body. They come in the order of their starts, those whose starts are one place within the
+//! tolerance in the order of their first pieces.
 //!
 //! **Order.** Every point x of the sheet has the source parameter s, the parameter along the contour of its image in
 //! the plane (segment k from k to k + 1 in the direction of travel, a closed contour from 0 below its number of
@@ -33,12 +35,11 @@
 //! |---|---|
 //! | no piece | [`ProjectionError::Misses`] |
 //! | more than two ends at one group | [`ProjectionError::Branches`] |
-//! | the pieces make several chains | [`ProjectionError::Several`] |
 //! | a Face lies on the sheet over a region | [`ProjectionError::FaceOnSheet`] |
 //! | two Faces of the sheet lie on each other (the image lies on itself): a question of the arrangement between them and a Face fails because one lies on the other | [`ProjectionError::SourceOverlaps`] |
 //! | an intersection or a group of the arrangement fails | [`ProjectionError::Intersection`] |
 //! | the contour does not join at a corner | [`ProjectionError::Profile`] |
-//! | one chain | its pieces in the order and direction above |
+//! | one chain or several | the pieces of each in the order and direction above |
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -66,7 +67,7 @@ const SHEET: ParticipantId = ParticipantId(0);
 /// The participant of the Faces projected onto.
 const CHOSEN: ParticipantId = ParticipantId(1);
 
-/// The curve of a projection: one chain of pieces on the Faces, in its order and direction (see the module).
+/// A curve of a projection: one chain of pieces on the Faces, in its order and direction (see the module).
 ///
 /// Invariant: at least one piece; consecutive pieces end at one group (the end of piece k is the start of piece k + 1
 /// with the same place and tolerance), and for a closed chain the end of the last piece is the start of the first;
@@ -140,16 +141,6 @@ pub enum ProjectionError {
     Profile(ProfileError),
     /// No piece: the extrusion meets the Faces nowhere.
     Misses,
-    /// The pieces make more than one chain: the Face of the first piece of each chain, the number of chains, and the
-    /// first loose end in the order of the module (the start of the first chain where every chain is closed).
-    Several {
-        /// The Face of the first piece of each chain, in the order of the pieces of the arrangement.
-        faces: Vec<FaceId>,
-        /// The number of chains.
-        count: usize,
-        /// The first loose end.
-        at: Vec3,
-    },
     /// More than two pieces end at one group: their Faces, sorted, and the place of the group.
     Branches {
         /// The Faces of the pieces at the group.
@@ -317,7 +308,7 @@ pub(crate) fn projection(
     contour: &ProfileContour,
     (h0, h1): (f64, f64),
     faces: &[FaceId],
-) -> Result<Projection, ProjectionError> {
+) -> Result<Vec<Projection>, ProjectionError> {
     assert!(!faces.is_empty(), "a curve is projected onto at least one Face");
     let d = plane.frame().z();
     let mut world = world.clone();
@@ -676,21 +667,22 @@ fn first_point(raw: &Raw, contour: &Contour<'_>) -> f64 {
     t
 }
 
-/// The pieces as one chain in the order and direction of the module.
+/// The pieces as chains, each in the order and direction of the module, in the order of their starts.
+///
+/// # Errors
+/// [`ProjectionError::Misses`] for no piece, [`ProjectionError::Branches`].
 fn chained(
     world: &World,
     table: &Table,
     sheet: &Sheet,
     contour: &Contour<'_>,
     mut raws: Vec<Raw>,
-) -> Result<Projection, ProjectionError> {
+) -> Result<Vec<Projection>, ProjectionError> {
     if raws.is_empty() {
         return Err(ProjectionError::Misses);
     }
-    // One closed piece without a group starts at its first point.
-    if let [raw] = &mut raws[..]
-        && raw.groups.is_none()
-    {
+    // A closed piece without a group starts at its first point.
+    for raw in raws.iter_mut().filter(|raw| raw.groups.is_none()) {
         assert!(
             raw.curve.period().is_some(),
             "a closed piece without a group is a whole periodic curve"
@@ -742,19 +734,6 @@ fn chained(
             sets.union(a, b);
         }
     }
-    let chains = sets.groups();
-    if chains.len() > 1 {
-        let loose = first(&mut at.iter().filter(|(_, ends)| ends.len() == 1).map(|(&g, _)| g));
-        let start = match loose {
-            Some(g) => group(g).position,
-            None => raws[chains[0][0]].curve.eval(raws[chains[0][0]].t0),
-        };
-        return Err(ProjectionError::Several {
-            faces: chains.iter().map(|chain| raws[chain[0]].face).collect(),
-            count: chains.len(),
-            at: start,
-        });
-    }
     // The ways that leave the start: the piece and whether it is run against its curve.
     let leaving = |i: usize, reversed: bool| {
         let raw = &raws[i];
@@ -781,51 +760,6 @@ fn chained(
         Comparison::Less => false,
         Comparison::Within => !matches!(compare_with_tolerance(a.1, b.1, ANGULAR_RESOLUTION), Comparison::Less),
     };
-    let ends_of: Vec<usize> = at.iter().filter(|(_, ends)| ends.len() == 1).map(|(&g, _)| g).collect();
-    let closed = ends_of.is_empty();
-    let mut order_of: Vec<(usize, bool)> = Vec::with_capacity(raws.len());
-    if raws.len() == 1 && raws[0].groups.is_none() {
-        // At its first point, its least s, the tangent of the piece lies along d: s grows both ways, and the way along
-        // which h grows leaves.
-        let (_, rate_of_h) = leaving(0, false);
-        let reversed = match classify(rate_of_h, ANGULAR_RESOLUTION) {
-            Comparison::Greater => false,
-            Comparison::Less => true,
-            Comparison::Within => inconsistent(
-                Vec::new(),
-                "the tangent of a closed piece at its least s lies across the direction".to_string(),
-            ),
-        };
-        order_of.push((0, reversed));
-    } else {
-        let start = if closed {
-            first(&mut at.keys().copied()).expect("a closed chain of several pieces has groups")
-        } else {
-            first(&mut ends_of.iter().copied()).expect("an open chain has two ends")
-        };
-        let ways: Vec<(usize, bool)> = at[&start].iter().map(|&(i, end)| (i, end == 1)).collect();
-        let mut way = ways[0];
-        if let [a, b] = ways[..]
-            && !before(leaving(a.0, a.1), leaving(b.0, b.1))
-        {
-            way = b;
-        }
-        loop {
-            order_of.push(way);
-            let (a, b) = raws[way.0]
-                .groups
-                .expect("a piece of a chain of several pieces has ends");
-            let next = if way.1 { a } else { b };
-            if next == start || at[&next].len() == 1 {
-                break;
-            }
-            let &(i, end) = at[&next]
-                .iter()
-                .find(|&&(i, _)| i != way.0)
-                .expect("a group of a chain has two pieces");
-            way = (i, end == 1);
-        }
-    }
     let end_of = |g: Option<usize>, raw: &Raw, t: f64| -> ProjectedEnd {
         match g {
             Some(g) => {
@@ -845,42 +779,112 @@ fn chained(
             },
         }
     };
-    let pieces = order_of
-        .into_iter()
-        .map(|(i, reversed)| {
-            let raw = &raws[i];
-            let (g0, g1) = match raw.groups {
-                Some((a, b)) => (Some(a), Some(b)),
-                None => (None, None),
+    // Every chain with the key of its start.
+    let mut chains: Vec<(Key, Projection)> = Vec::new();
+    for members in sets.groups() {
+        let of_chain = |ends: &[(usize, usize)]| members.contains(&ends[0].0);
+        let groups: Vec<usize> = at.iter().filter(|(_, ends)| of_chain(ends)).map(|(&g, _)| g).collect();
+        let ends_of: Vec<usize> = groups.iter().copied().filter(|g| at[g].len() == 1).collect();
+        let closed = ends_of.is_empty();
+        let mut order_of: Vec<(usize, bool)> = Vec::with_capacity(members.len());
+        let key = if groups.is_empty() {
+            // One closed piece without a group. At its first point, its least s, its tangent lies along d: s grows both
+            // ways, and the way along which h grows leaves.
+            let only = members[0];
+            let (_, rate_of_h) = leaving(only, false);
+            let reversed = match classify(rate_of_h, ANGULAR_RESOLUTION) {
+                Comparison::Greater => false,
+                Comparison::Less => true,
+                Comparison::Within => inconsistent(
+                    Vec::new(),
+                    "the tangent of a closed piece at its least s lies across the direction".to_string(),
+                ),
             };
-            let ends = [end_of(g0, raw, raw.t0), end_of(g1, raw, raw.t1)];
-            let source = match raw.over {
-                SheetPlace::Segment(k) => k,
-                SheetPlace::Corner(c) => c.min(contour.len() - 1),
-            };
-            if reversed {
-                let [a, b] = ends;
-                ProjectedPiece {
-                    curve: raw.curve.reversed(),
-                    t0: -raw.t1,
-                    t1: -raw.t0,
-                    face: raw.face,
-                    pcurve: raw.pcurve.as_ref().map(PCurve::reversed),
-                    source,
-                    ends: [b, a],
-                }
-            } else {
-                ProjectedPiece {
-                    curve: raw.curve.clone(),
-                    t0: raw.t0,
-                    t1: raw.t1,
-                    face: raw.face,
-                    pcurve: raw.pcurve.clone(),
-                    source,
-                    ends,
-                }
+            order_of.push((only, reversed));
+            let raw = &raws[only];
+            let start = raw.curve.eval(raw.t0);
+            Key {
+                s: contour.place(start, raw.over).0,
+                h: contour.height(start),
+                tol: raw.tol,
             }
-        })
-        .collect();
-    Ok(Projection { pieces, closed })
+        } else {
+            let start = if closed {
+                first(&mut groups.iter().copied()).expect("a closed chain of several pieces has groups")
+            } else {
+                first(&mut ends_of.iter().copied()).expect("an open chain has two ends")
+            };
+            let ways: Vec<(usize, bool)> = at[&start].iter().map(|&(i, end)| (i, end == 1)).collect();
+            let mut way = ways[0];
+            if let [a, b] = ways[..]
+                && !before(leaving(a.0, a.1), leaving(b.0, b.1))
+            {
+                way = b;
+            }
+            loop {
+                order_of.push(way);
+                let (a, b) = raws[way.0]
+                    .groups
+                    .expect("a piece of a chain of several pieces has ends");
+                let next = if way.1 { a } else { b };
+                if next == start || at[&next].len() == 1 {
+                    break;
+                }
+                let &(i, end) = at[&next]
+                    .iter()
+                    .find(|&&(i, _)| i != way.0)
+                    .expect("a group of a chain has two pieces");
+                way = (i, end == 1);
+            }
+            keys[&start]
+        };
+        let pieces = order_of
+            .into_iter()
+            .map(|(i, reversed)| {
+                let raw = &raws[i];
+                let (g0, g1) = match raw.groups {
+                    Some((a, b)) => (Some(a), Some(b)),
+                    None => (None, None),
+                };
+                let ends = [end_of(g0, raw, raw.t0), end_of(g1, raw, raw.t1)];
+                let source = match raw.over {
+                    SheetPlace::Segment(k) => k,
+                    SheetPlace::Corner(c) => c.min(contour.len() - 1),
+                };
+                if reversed {
+                    let [a, b] = ends;
+                    ProjectedPiece {
+                        curve: raw.curve.reversed(),
+                        t0: -raw.t1,
+                        t1: -raw.t0,
+                        face: raw.face,
+                        pcurve: raw.pcurve.as_ref().map(PCurve::reversed),
+                        source,
+                        ends: [b, a],
+                    }
+                } else {
+                    ProjectedPiece {
+                        curve: raw.curve.clone(),
+                        t0: raw.t0,
+                        t1: raw.t1,
+                        face: raw.face,
+                        pcurve: raw.pcurve.clone(),
+                        source,
+                        ends,
+                    }
+                }
+            })
+            .collect();
+        chains.push((key, Projection { pieces, closed }));
+    }
+    // The chain with the first start again and again: an order with a tolerance is no order to sort by.
+    let mut ordered = Vec::with_capacity(chains.len());
+    while !chains.is_empty() {
+        let next = (1..chains.len()).fold(0, |best, i| match order(chains[i].0, chains[best].0) {
+            Some(Ordering::Less) => i,
+            Some(Ordering::Equal | Ordering::Greater) | None => best,
+        });
+        ordered.push(chains.remove(next).1);
+    }
+    Ok(ordered)
 }

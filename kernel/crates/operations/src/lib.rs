@@ -863,8 +863,8 @@ pub trait OperationsWorld {
 
     /// The projection of the open or closed contour `contour` on `plane` along the normal d of the plane onto the
     /// Faces `faces`, over the heights `heights` = (h0, h1) above the plane: the points of the Faces whose image along
-    /// d lies on the contour and whose height lies in [h0, h1], as one chain of pieces on the Faces in the order of the
-    /// source parameter and the height (the module `projection` says how: the arrangement of the extrusion of the
+    /// d lies on the contour and whose height lies in [h0, h1], as chains of pieces on the Faces, each in the order of
+    /// the source parameter and the height (the module `projection` says how: the arrangement of the extrusion of the
     /// contour over the heights with the Faces, phases 1 to 4, in a clone of this World).
     ///
     /// # Parameters
@@ -874,11 +874,12 @@ pub trait OperationsWorld {
     /// - `faces`: the Faces projected onto, of solids and sheets.
     ///
     /// # Returns
-    /// The chain ([`Projection`]); this World is unchanged.
+    /// The chains ([`Projection`]), at least one, in the order of their starts: one per connected part of the set, e.g.
+    /// one over the front and one over the back of a body. This World is unchanged.
     ///
     /// # Errors
     /// [`ProjectionError::Profile`] if the contour does not join at a corner; [`ProjectionError::Misses`] for no piece;
-    /// [`ProjectionError::Branches`], [`ProjectionError::Several`] where the pieces make no one chain;
+    /// [`ProjectionError::Branches`] where more than two pieces meet at a point;
     /// [`ProjectionError::FaceOnSheet`] for a Face on the extrusion over a region; [`ProjectionError::SourceOverlaps`]
     /// where the contour lies on itself; [`ProjectionError::Intersection`] where the arrangement fails.
     ///
@@ -889,14 +890,14 @@ pub trait OperationsWorld {
     /// # Cost
     /// A clone of the World in O(1), a sheet of one Face per segment, and the table of the arrangement of the sheet
     /// with the Faces ([`crate::OperationsWorld::boolean`] pays the same for the same participants), nothing stamped;
-    /// O(pieces log pieces) for the chain.
+    /// O(pieces log pieces + pieces · chains) for the chains.
     fn projection(
         &self,
         plane: &Plane,
         contour: &ProfileContour,
         heights: (f64, f64),
         faces: &[FaceId],
-    ) -> Result<Projection, ProjectionError>;
+    ) -> Result<Vec<Projection>, ProjectionError>;
 
     /// New sheets in the same world, each named `body`: the curves of `profile` turned about `axis` by `angle`
     /// (counterclockwise looking against the direction of the axis); a full turn for an angle of exactly 2π, or one
@@ -3619,7 +3620,7 @@ impl OperationsWorld for World {
         contour: &ProfileContour,
         heights: (f64, f64),
         faces: &[FaceId],
-    ) -> Result<Projection, ProjectionError> {
+    ) -> Result<Vec<Projection>, ProjectionError> {
         projection::projection(self, plane, contour, heights, faces)
     }
 
