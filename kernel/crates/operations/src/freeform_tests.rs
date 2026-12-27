@@ -292,7 +292,11 @@ fn barrel(world: &mut World, below: f64, above: f64) -> BodyId {
     let half = 10.0;
     let p = [(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
     let arc = |radius: f64, chord: f64, side: f64, n: u32| {
-        let centre = Vec3::new(half, chord - side * pm_numerics::sqrt(radius * radius - half * half), 0.0);
+        let centre = Vec3::new(
+            half,
+            chord - side * pm_numerics::sqrt(radius * radius - half * half),
+            0.0,
+        );
         let (middle, opening) = (side * FRAC_PI_2, pm_numerics::asin(half / radius));
         ProfileSegment {
             curve: Curve::Circle(Circle::new(
