@@ -14,7 +14,7 @@ use super::drawn::{drawn_beside, images_meet};
 use super::edge::{edge_plan, new_range, run_on_tolerance};
 use super::gap::{Gaps, keeps_no_region};
 use super::image::FaceImage;
-use super::kind::{EdgeKind, edge_kinds, hold_crease, is_crease_in};
+use super::kind::{EdgeKind, edge_kinds, hold_parted_image, is_crease_in};
 use super::lanes::{lanes_around, lanes_in};
 use super::loops::{LoopSides, loop_sides};
 use super::mitre::{Closed, mitre_face};
@@ -392,7 +392,7 @@ pub(super) fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImag
                 let mut drawn_places: BTreeMap<EdgeId, Vec<Option<Beside>>> = BTreeMap::new();
                 for &id in &edge_ids {
                     if kinds[&id] == EdgeKind::Image {
-                        hold_crease(world.edge(id), &index, &moving, &mut needed);
+                        hold_parted_image(world.edge(id), &index, &moving, &mut needed);
                     }
                     if kinds[&id] != EdgeKind::Sharp {
                         continue;

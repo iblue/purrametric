@@ -79,7 +79,7 @@ fn step_side(
     let range = (edge.t0(), edge.t1());
     let images = plans.map(|plan| SideImage::keeping(&plan.curve, range));
     let tol = floored_tolerance(larger_tolerance(plans[0].tol, plans[1].tol));
-    let side = side_surface(a, range, &images, tol).ok()?;
+    let side = side_surface(a, range, &images, &[], tol).ok()?;
     let region = if side.surface.is_analytic() {
         whole_domain(&side.surface)
     } else {
@@ -532,14 +532,14 @@ pub(super) fn step_plan(
         // At the end of the image on a, then at the other end, where the image on b arrives.
         vec![corner_at(end_a, on_a)?, corner_at(1 - end_a, on_b)?]
     };
+    let tol = floored_tolerance(larger_tolerance(on_a.1.tol, on_b.1.tol));
     let closing: Vec<SideClosing<'_>> = corners
         .iter()
         .map(|&(vertex, k, _)| {
             let corner = &vertices[&vertex].corners[k];
-            (&corner.curve, corner.range)
+            (&corner.curve, corner.range, tol)
         })
         .collect();
-    let tol = floored_tolerance(larger_tolerance(on_a.1.tol, on_b.1.tol));
     let (curve_a, range_a) = (&on_a.1.curve, on_a.2);
     // The images keep the parameter of the edge.
     let along = (edge.t0(), edge.t1());

@@ -8,8 +8,8 @@ description = "The pebble cut by the plane z = 1.5 and hollowed inside with wall
 name = "Subd 1 · Body(Subd 1 / CageFace 1)"
 shells = 1
 faces = 217
-edges = 476
-vertices = 262
+edges = 456
+vertices = 242
 genus = 0
 volume = 217.4484889956068
 area = 574.7432170246526

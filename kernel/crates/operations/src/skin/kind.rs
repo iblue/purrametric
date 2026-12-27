@@ -7,7 +7,7 @@ use pm_geometric_algorithms::PROJECTION_TARGET;
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, exceeds_local_tolerance,
-    larger_exact, part_bound,
+    larger_exact, part_bound, part_bounds,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, LaneId, LaneRef, World};
@@ -407,19 +407,23 @@ pub(super) fn kind_along(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, mov
     Some(EdgeKind::Step)
 }
 
-/// Whether `edge` is a crease of the skin: an edge between two faces, `a` and `b`, offset on their own surfaces by one
-/// distance beyond the linear resolution, that is not stored as smooth. Its images under the two faces part by the
-/// distance times the angle between the faces; at the distance 0 they are the edge. Whether the image under one is the
-/// new edge, its ends and its plan decide ([`crease_kind`]).
-fn is_crease(edge: EdgeRef<'_>, [a, b]: [&Moving; 2]) -> bool {
+/// Whether the faces `a` and `b` are offset on their own surfaces by one distance beyond the linear resolution.
+fn share_a_distance([a, b]: [&Moving; 2]) -> bool {
     a.on_own
         && b.on_own
-        && !edge.is_smooth()
         && classify(a.distance.abs(), LINEAR_RESOLUTION) == Comparison::Greater
         && matches!(
             classify((a.distance - b.distance).abs(), LINEAR_RESOLUTION),
             Comparison::Less | Comparison::Within
         )
+}
+
+/// Whether `edge` is a crease of the skin: an edge between two faces, `a` and `b`, offset on their own surfaces by one
+/// distance ([`share_a_distance`]), that is not stored as smooth. Its images under the two faces part by the
+/// distance times the angle between the faces; at the distance 0 they are the edge. Whether the image under one is the
+/// new edge, its ends and its plan decide ([`crease_kind`]).
+fn is_crease(edge: EdgeRef<'_>, pair: [&Moving; 2]) -> bool {
+    !edge.is_smooth() && share_a_distance(pair)
 }
 
 /// A place of a crease ([`is_crease`]) as the image under one face lies over the other: the foot of the image on the
@@ -529,25 +533,37 @@ pub(super) fn is_crease_in(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, m
     }
 }
 
-/// Holds on each face of the crease `edge` ([`is_crease`]) that is its image the feet of the image under the other face
-/// ([`crease_places`]), as [`Needed::hold_beside`] holds the points of a sharp edge, with the room of how far the two
-/// images of a place lie apart: across a crease that opens towards the offset the new edge lies beyond the old one on
-/// the continuation of the face it is not the image under, which grows to it. Nothing for an image edge of another
-/// kind.
+/// Holds on each face of `edge`, an edge between two faces with one distance ([`share_a_distance`]) that is its image,
+/// the feet of the image under the other face ([`crease_places`]), as [`Needed::hold_beside`] holds the points of a
+/// sharp edge, with the room of how far the two images of a place lie apart: where the faces open towards the offset
+/// the new edge lies beyond the old one on the continuation of the face it is not the image under, which grows to it.
+/// That is so across a crease ([`is_crease`]), and across an edge stored as smooth whose faces turn a little. Nothing
+/// where the two images agree within the linear resolution at every place, and for an image edge of another kind.
 ///
 /// # Cost
-/// That of [`crease_places`] either way, and per place a box of a curve in the parameter plane.
-pub(super) fn hold_crease(
+/// Two images per place; where they part, [`crease_places`] either way, and per place a box of a curve in the
+/// parameter plane.
+pub(super) fn hold_parted_image(
     edge: EdgeRef<'_>,
     index: &BTreeMap<FaceId, usize>,
     moving: &[Moving],
     needed: &mut [Needed],
 ) {
-    if !is_crease_in(edge, index, moving) {
+    let [first, second] = lanes_in(edge, index)[..] else {
+        return;
+    };
+    let lanes = [first, second];
+    let faces = lanes.map(|lane| index[&lane.face().id()]);
+    if faces[0] == faces[1] || !share_a_distance(faces.map(|face| &moving[face])) {
         return;
     }
-    let lanes = lanes_in(edge, index);
-    let faces = [lanes[0], lanes[1]].map(|lane| index[&lane.face().id()]);
+    let part = |t: f64| {
+        let [a, b] = [0, 1].map(|k| moving[faces[k]].image_of(lanes[k].pcurve().eval(t)));
+        classify(a.dist(b), LINEAR_RESOLUTION) == Comparison::Greater
+    };
+    if !part_bounds(edge.t0(), edge.t1(), EDGE_PLACES).any(part) {
+        return;
+    }
     for (from, onto) in [(0, 1), (1, 0)] {
         let lanes = [lanes[from], lanes[onto]];
         let Some(places) = crease_places(edge, lanes, [&moving[faces[from]], &moving[faces[onto]]]) else {
@@ -630,7 +646,7 @@ mod tests {
         // the plan of a skin holds them, and the image on them.
         let moving = moving_by(above);
         let mut needed: Vec<Needed> = moving.iter().map(Needed::of).collect();
-        hold_crease(edge, &index, &moving, &mut needed);
+        hold_parted_image(edge, &index, &moving, &mut needed);
         let plans: Vec<(FaceId, FacePlan)> = faces
             .iter()
             .enumerate()

@@ -3,7 +3,10 @@
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, Surface, SurfaceEval};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, Range, Vec2, Vec3, compare_exact, larger_tolerance};
+use pm_numerics::{
+    Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec2, Vec3, classify, compare_exact,
+    exceeds_local_tolerance, larger_tolerance,
+};
 use pm_topology::{EdgeId, FaceId, LaneRef, VertexId, VertexRef, World};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,8 +48,8 @@ pub(super) struct PlacedEnds {
 }
 
 impl PlacedEnds {
-    /// Lets the end `key` of a new edge, whose new curve is `plan`, end at `point`, a point of the vertex of `node`: at
-    /// the parameter [`at_point`] gives (`known` that of an image).
+    /// Lets the end `key` of a new edge, whose new curve is `plan`, end at `point`, a point of the vertex known to
+    /// `tol`: at the parameter [`at_point`] gives (`known` that of an image).
     ///
     /// # Errors
     /// [`SkinError::EdgeLost`] with the edge where its new curve does not run through the point.
@@ -55,18 +58,17 @@ impl PlacedEnds {
     /// That of [`at_point`].
     pub(super) fn end(
         &mut self,
-        node: &Node<'_>,
         plan: &EdgePlan,
         key: (Image, usize),
-        point: Vec3,
+        (point, tol): (Vec3, f64),
         known: Option<f64>,
     ) -> Result<(), SkinError> {
         let lost = SkinError::EdgeLost(key.0.edge());
         let (t, off) = at_point(plan, key.1, point, known).ok_or(lost)?;
-        if !passes(plan, off, node.tolerance()) {
+        if !passes(plan, off, tol) {
             return Err(lost);
         }
-        let k = place(&mut self.points, point, larger_tolerance(node.tolerance(), off));
+        let k = place(&mut self.points, point, larger_tolerance(tol, off));
         self.on.insert(key, (k, t));
         Ok(())
     }
@@ -487,7 +489,8 @@ pub(super) fn met_with(
 /// vertex splits ([`split_vertex_plan`]).
 ///
 /// # Errors
-/// [`SkinError::VertexSplits`] where the vertex has no point and splits by no rule; [`SkinError::OverlapsAtRim`] at a
+/// [`SkinError::VertexSplits`] where the vertex has no point and splits by no rule, or where its new edges end farther
+/// from its point than the largest local tolerance; [`SkinError::OverlapsAtRim`] at a
 /// vertex of the boundary where the offsets of two faces that cut into each other end apart; [`SkinError::EdgeLost`]
 /// where the branch of a new edge does not run through the image of the vertex (it ends before it); those of
 /// [`step_vertex_plan`].
@@ -523,37 +526,46 @@ pub(super) fn vertex_plan(
     }) = at.image
     {
         // Every curve at the vertex is an image, with the parameter of the old one, or a branch, which has to run
-        // through the image: there the foot of the image, within the tolerances of both.
+        // through the image: there the foot of the image, within the tolerances of both. The tolerance of the image
+        // covers the ends of all of them, up to the largest local one: normals that differ within the tolerance of the
+        // vertex move the ends of the edges apart by a little more than they were.
         let mut on = BTreeMap::new();
+        let mut covers = tol;
         for corner in &at.corners {
             for key in corner.ends(steps, gaps) {
                 if on.contains_key(&key) {
                     continue;
                 }
                 let plan = edges[&key.0];
-                let t = match plan.span {
-                    None if slides && !plan.curve.eval(plan.at[key.1]).coincides(image, tol + plan.tol) => {
+                let own = plan.at[key.1];
+                let gap = |t: f64| plan.curve.eval(t).dist(image);
+                let (t, off) = match plan.span {
+                    None if slides && classify(gap(own), tol + plan.tol) == Comparison::Greater => {
                         let (t, off) = plan.curve.project(image, plan.at[0], plan.at[1]);
                         if !passes(plan, off, tol) {
                             return Err(SkinError::EdgeLost(key.0.edge()));
                         }
-                        t
+                        (t, off)
                     }
-                    None => plan.at[key.1],
+                    None => (own, gap(own)),
                     Some(_) => {
                         let lost = SkinError::EdgeLost(key.0.edge());
                         let (t, off) = at_point(plan, key.1, image, None).ok_or(lost)?;
                         if !passes(plan, off, vertex.tolerance()) {
                             return Err(lost);
                         }
-                        t
+                        (t, off)
                     }
                 };
+                covers = larger_tolerance(covers, off);
+                if exceeds_local_tolerance(covers) {
+                    return Err(SkinError::VertexSplits(vertex.id()));
+                }
                 on.insert(key, (0, t));
             }
         }
         return Ok(VertexPlan {
-            points: vec![(image, tol)],
+            points: vec![(image, covers)],
             on,
             corners: Vec::new(),
             mitres: Vec::new(),
@@ -561,16 +573,20 @@ pub(super) fn vertex_plan(
     }
     // Around an annulus the new edges run between the points of its two cycles.
     if !matches!(at.around, Some(split::Around::Annulus(_))) {
-        let single = |refine| one_point(at, edges, steps, gaps, vertex.tolerance(), refine);
-        if let Some(plan) = single(false) {
-            return Ok(plan);
-        }
         // At the free ends of a fan the surfaces may pass within tolerance well before the
         // images of the rim reach the actual branch. Intersect the curves themselves there.
-        if matches!(at.around, Some(split::Around::Fan(_, false)))
-            && let Some(plan) = single(true)
-        {
-            return Ok(plan);
+        let refines = match at.around {
+            Some(split::Around::Fan(_, false)) => &[false, true][..],
+            _ => &[false],
+        };
+        // Points as near to each other as the old vertex is known are one before any that need a larger tolerance.
+        for reach in [vertex.tolerance(), MAX_LOCAL_TOL] {
+            let plans = refines.iter();
+            let mut plans =
+                plans.filter_map(|&refine| one_point(at, edges, steps, gaps, vertex.tolerance(), reach, refine));
+            if let Some(plan) = plans.next() {
+                return Ok(plan);
+            }
         }
     }
     if let Ends::OnePoint = at.ends {
@@ -624,19 +640,35 @@ impl CornerPoint {
     }
 }
 
-/// The plan where the corners agree on one point within their tolerance and every new
-/// edge runs through it. With `refine`, locate free ends on the actual intersection curves.
-/// Each image retains its parameter from the corner that found it. Each branch uses
-/// the foot of the common point.
+/// The one point for `places`: the first where all coincide with it within the linear resolution, otherwise the centre
+/// of the smallest ball around them ([`Vec3::smallest_ball`]), from which the farthest place is as near as it can be.
+/// With it the radius, how far the places lie from it at most. None without a place.
 ///
 /// # Cost
-/// One projection per branch end, plus [`CornerPoint::on_curves`] when refining.
+/// That of [`Vec3::smallest_ball`].
+pub(super) fn middle_of(places: &[Vec3]) -> Option<(Vec3, f64)> {
+    let first = *places.first()?;
+    if places.iter().all(|place| place.coincides(first, LINEAR_RESOLUTION)) {
+        return Some((first, LINEAR_RESOLUTION));
+    }
+    Vec3::smallest_ball(places)
+}
+
+/// The plan where the corners end at points within `reach` of one point ([`middle_of`]) and every new edge runs through
+/// it: past it no farther than a corner lies from it, besides `tol`, the tolerance of the old vertex, and its own. With
+/// `refine`, locate free ends on the actual intersection curves. Each image retains its parameter from the corner that
+/// found it. Each branch uses the foot of the common point. The new vertex takes the tolerance that holds the ends of
+/// all its edges, at least `tol`; none where it exceeds the largest local tolerance ([`exceeds_local_tolerance`]).
+///
+/// # Cost
+/// The common point, a projection per branch end, plus [`CornerPoint::on_curves`] when refining.
 fn one_point(
     at: &VertexPoints<'_>,
     edges: &BTreeMap<Image, &EdgePlan>,
     steps: &BTreeSet<EdgeId>,
     gaps: &Gaps,
     tol: f64,
+    reach: f64,
     refine: bool,
 ) -> Option<VertexPlan> {
     let mut known: BTreeMap<(Image, usize), f64> = BTreeMap::new();
@@ -660,7 +692,7 @@ fn one_point(
         }
         _ => None,
     };
-    let mut common = None;
+    let mut places = Vec::with_capacity(at.corners.len());
     for (corner, found) in at.corners.iter().zip(&at.points) {
         if seam.is_some_and(|face| face != corner.face) {
             continue;
@@ -672,16 +704,18 @@ fn one_point(
         } else {
             (found.position, found.at)
         };
-        if !position.coincides(*common.get_or_insert(position), tol + tol) {
-            return None;
-        }
+        places.push(position);
         for (key, parameter) in ends.into_iter().zip(parameters) {
             if let Some(t) = parameter {
                 known.entry(key).or_insert(t);
             }
         }
     }
-    let point = common?;
+    let (point, apart) = middle_of(&places)?;
+    if classify(apart, larger_tolerance(tol, reach)) == Comparison::Greater {
+        return None;
+    }
+    let held = larger_tolerance(tol, apart);
     let mut tol = tol;
     let mut on = BTreeMap::new();
     for corner in &at.corners {
@@ -691,12 +725,15 @@ fn one_point(
             }
             let plan = edges[&key.0];
             let (t, off) = at_point(plan, key.1, point, known.get(&key).copied())?;
-            if !passes(plan, off, tol) {
+            if !passes(plan, off, held) {
                 return None;
             }
             tol = larger_tolerance(tol, off);
             on.insert(key, (0, t));
         }
+    }
+    if exceeds_local_tolerance(tol) {
+        return None;
     }
     Some(VertexPlan {
         points: vec![(point, tol)],

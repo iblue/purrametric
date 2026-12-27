@@ -205,13 +205,13 @@ The round of 5.08 mm past [the feet of two bosses](../kernel/parts/fillet/round-
 
 ## Which contact ends on a wall
 
-For the default overflow policy a wall can cap a chain across smooth seams. A contact can meet the rim one or more Faces beyond the guide Vertex, inside the length of the guide. The Edge there plays the same role as a terminal Edge incident to that Vertex. Decide from the cap walk before splitting the band for a change of support.
+For the default overflow policy a wall can cap a chain across smooth seams. A contact can meet the rim one or more Faces beyond the guide Vertex, inside the length of the guide. On a wall of a single Face it can meet the rim behind a Vertex that divides the foot, as the pole of a Sphere on its foot does. The Edge there plays the same role as a terminal Edge incident to that Vertex. Decide from the cap walk before splitting the band for a change of support.
 
 | Condition | Contact |
 | --- | --- |
 | The policy requires keeping Edges, the specific Edge has been selected for rolling, or the ball is already rolling on an Edge | Keep the requested roll. |
 | The wall has a sharp joint, a contact needs an extension, or a contact returns to its support | Keep the general support walk. |
-| Both contacts land on rim Edges of a wall joined across smooth seams | A crossing directed out of the support at the matching cap point ends that contact. Other crossings keep their support changes. |
+| Both contacts land on rim Edges of a wall of one Face, or of several joined across smooth seams | A crossing directed out of the support at the matching cap point ends that contact. Other crossings keep their support changes. |
 
 The cap must still close across all its Faces. The test scans the joints and the changes at an open end and uses the existing cap points. It needs no new intersections.
 

@@ -3152,7 +3152,10 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     use std::sync::Arc;
 
-    use pm_geometry::{Cone, Ellipse, PCurveEval, Sphere, Torus};
+    use pm_geometry::{
+        Cone, CurveChain, Ellipse, GuidedLoftSurface, LoftAnchor, LoftBlend, LoftGuidance, LoftGuide, LoftSection,
+        LoftSurface, PCurveEval, SectionMap, Sphere, StretchMap, SurfaceCurve, Torus,
+    };
     use pm_numerics::LINEAR_RESOLUTION;
 
     use super::*;
@@ -6019,5 +6022,54 @@ mod tests {
         assert_eq!(contact(&|| Some(outside.clone())), Contact::Tangential);
         let inside = continued(-1.0);
         assert_eq!(contact(&|| Some(inside.clone())), Contact::Transversal);
+    }
+
+    /// The loft of the segments of length 2 along x at z = 0 and z = 2, its start guided along the data of a vertical
+    /// line that end with the loft, its end kept: v is z, and there is no surface beyond z = 0 and z = 2.
+    fn loft_guided_by_data() -> Surface {
+        let points: [Vec3; 6] = std::array::from_fn(|k| Vec3::Z * (2.0 * k as f64 / 5.0));
+        let data = pm_geometry::NurbsCurve::from_c2_quintics(&[0.0, 2.0], &[points], None)
+            .expect("regular")
+            .bounded([DomainLimit::EndOfData; 2]);
+        let section = |z: f64| {
+            LoftSection::new(
+                line(Vec3::Z * z, Vec3::X),
+                SectionMap::Affine {
+                    t_start: 0.0,
+                    t_end: 2.0,
+                },
+            )
+        };
+        let guide = LoftGuide {
+            chain: CurveChain::single(Curve::Nurbs(Arc::new(data)), 0.0, 2.0),
+            parameters: vec![0.0, 2.0],
+            alone: None,
+        };
+        let kept = LoftAnchor::Kept([0.0, 2.0].map(|z| Vec3::new(2.0, 0.0, z)).to_vec());
+        Surface::GuidedLoft(Arc::new(GuidedLoftSurface::new(
+            LoftSurface::new(vec![section(0.0), section(2.0)], LoftBlend::new(&[0.0, 2.0])),
+            LoftGuidance::Span {
+                anchors: vec![LoftAnchor::Guide(guide), kept],
+                normals: vec![Vec3::Z; 2],
+                between: [0, 1],
+                fractions: [0.0, 1.0],
+                map: StretchMap::Affine,
+            },
+        )))
+    }
+
+    #[test]
+    fn a_curve_on_a_loft_along_data_is_followed_to_their_end_and_not_beyond() {
+        // The line u = 1/2 of the loft, over the whole of its data, against the planes of its two ends: the hit lies
+        // at the end of the curve, and its contact is asked of the side the curve has.
+        let rising = PCurve::Line2(Line2::new(Vec2::new(0.5, 0.0), Vec2::Y));
+        let curve = Curve::Surface(Arc::new(SurfaceCurve::new(loft_guided_by_data(), rising)));
+        for z in [0.0, 2.0] {
+            let plane = Surface::Plane(Plane::new(frame(Vec3::Z * z, Vec3::Z)));
+            let hits = intersect(&curve, &plane, (0.0, 2.0), region());
+            assert_eq!(hits.points.len(), 1, "at z = {z}");
+            assert!((hits.points[0].t - z).abs() < TOL);
+            assert_eq!(hits.points[0].contact, Contact::Transversal);
+        }
     }
 }

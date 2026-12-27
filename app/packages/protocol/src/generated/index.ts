@@ -190,6 +190,7 @@ export * from './MeshEdge';
 export * from './MeshQualityView';
 export * from './MeshVertex';
 export * from './MirrorPlaneSpec';
+export * from './MissedLevelView';
 export * from './ModelView';
 export * from './ModifiedInstance';
 export * from './Motion';

@@ -212,10 +212,10 @@ impl CapEnd {
         })
     }
 
-    /// Whether the way runs over one smooth wall with both cap points on the edges at its foot: every joint is smooth,
-    /// and no cap point lies at a vertex, on a continuation or beyond an exit. The division of such a wall into faces
-    /// is no part of its shape: a contact curve that leaves its support over any edge of the foot ends on the wall as
-    /// it does over the edge at the vertex.
+    /// Whether the way runs over one smooth wall with both cap points on the edges at its foot: it is a single face or
+    /// every joint is smooth, and no cap point lies at a vertex, on a continuation or beyond an exit. Neither the
+    /// division of such a wall into faces nor that of its foot into edges is part of its shape: a contact curve that
+    /// leaves its support over any edge of the foot ends on the wall as it does over the edge at the vertex.
     ///
     /// # Cost
     /// O(joints).
@@ -1545,19 +1545,15 @@ fn face_segment(
         .map_err(failed)?;
     // The cut meets the boundary of the face at its two points and at its exits; anywhere else it leaves the face.
     let at = |t: f64, (q, q_tol): (Vec3, f64)| branch.curve.eval(t).coincides(q, q_tol + branch.tolerance());
+    // Without an exit the cut lies on one side of the boundary from a to b or runs along it, which its middle tells.
+    // With one its middle can be the exit itself. There a run along the boundary is a crossing below that is no point
+    // or that reaches from one of the places to the next.
     let middle = branch.pcurve_b.eval((branch.t0 + branch.t1) / 2.0);
-    let on_boundary = match face.classify(middle) {
-        Containment::Inside | Containment::Outside => None,
-        Containment::Boundary(lane, _) => Some(lane),
-    };
-    if let Some(lane) = on_boundary
-        && exits.iter().all(Option::is_none)
+    if exits.iter().all(Option::is_none)
+        && let Containment::Boundary(lane, _) = face.classify(middle)
     {
         let supports: Vec<FaceId> = world.edge(edge).faces().map(|f| f.id()).collect();
         return edge_segment((edge, surface, &supports), face.lane_at(lane), [(a, a_tol), (b, b_tol)]);
-    }
-    if on_boundary.is_some() {
-        return Ok(None);
     }
     // A crossing can reach a stop along a stretch classified on the boundary. All its Lane hits
     // must be point hits that fit in a single Vertex there. Carry the reach of the hits at that

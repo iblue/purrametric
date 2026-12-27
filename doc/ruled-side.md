@@ -33,7 +33,7 @@ The facing of the side is read at the middle of the loft, (u, v) = (0.5, 0.5); o
 
 ## The loft over any curve
 
-The sections of a loft were limited to lines, circles, ellipses and polynomial NURBS curves, because the loft gave its fourth derivatives in closed form from those of its curves. The images of an edge are curves on offset surfaces, on blends, or rational NURBS from an import. The loft now takes every curve; it has fourth derivatives exactly where every curve of a section has them (`Curve::has_higher_derivatives`), as the sweep surface does with its profile. Everything else the loft computes from its curves (points, derivatives to the third order, boxes, bounds, domains, spans) every curve has.
+The sections of a loft were limited to lines, circles, ellipses and polynomial NURBS curves, because the loft gave its fourth derivatives in closed form from those of its curves. The images of an edge are curves on offset surfaces, on blends, or rational NURBS from an import. The loft now takes every curve; it has fourth derivatives exactly where every curve of a section has them (`Curve::has_fourth_derivative`): a curve drawn on a cylinder, a cone, a spline surface, an extrusion or a loft has them by the chain rule, one on a sphere, a torus, an offset or a round has none. Everything else the loft computes from its curves (points, derivatives to the third order, boxes, bounds, domains, spans) every curve has.
 
 ## What the loft needs of its curves
 

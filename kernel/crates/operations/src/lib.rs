@@ -80,8 +80,8 @@ pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
 pub use freeform::{
-    FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformEdge, FreeformError, FreeformFace, FreeformReport,
-    FreeformSpace, FreeformSpec, NoChartReason,
+    FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformEdge, FreeformError, FreeformFace,
+    FreeformReport, FreeformSpace, FreeformSpec, NoChartReason,
 };
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
@@ -3328,7 +3328,7 @@ pub trait OperationsWorld {
     ///
     /// Where chains of different convexity end at a vertex or their strips overlap, steps 2 to 4 run in two rounds,
     /// the convexity of `options.order` first; the second round blends the pieces of its edges that the first left,
-    /// with the tangential edges the first created, and fails with [`BlendError::Consumed`] for an edge it left none
+    /// with the tangential edges the first created, and fails with [`BlendError::Consumed`] for a chain it left none
     /// of. With [`MixedOrder::MinorityFirst`], two rounds defined by a shared Vertex with an unresolved section,
     /// missing cap or failed sewing are tried in the other order from the original Edges. If both attempts fail,
     /// the first failure stands.

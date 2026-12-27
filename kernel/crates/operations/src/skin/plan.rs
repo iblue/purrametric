@@ -458,6 +458,14 @@ impl Plan {
         self.vertex_plan(vertex).points[point].0
     }
 
+    /// The tolerance of the point `point` of the vertex `vertex`: the new edges that end there end within it.
+    ///
+    /// # Preconditions
+    /// The vertex is one of the faces the plan was made for, and the point one of its points.
+    pub(crate) fn point_tolerance(&self, vertex: VertexId, point: usize) -> f64 {
+        self.vertex_plan(vertex).points[point].1
+    }
+
     /// The plan of the vertex `vertex`.
     ///
     /// # Preconditions

@@ -930,9 +930,10 @@ pub trait SurfaceEval {
 
     /// The region of the parameter plane that the definition of a surface without an inverse in closed form gives:
     /// what a search for the nearest point covers where it has no start value, and beyond which the surface has no
-    /// points of its own. A NURBS surface the range of its knots, a loft its sections and nodes, a blend the range of
-    /// its data, an extrusion and a sweep the ranges of their curves ([`crate::Curve::defined_range`]). Empty (the
-    /// default) for a surface with an inverse in closed form, which is searched as a whole without bounds.
+    /// points of its own. A NURBS surface the range of its knots, a loft its sections and nodes, one along guides as
+    /// far as these are defined, a blend the range of its data, an extrusion and a sweep the ranges of their curves
+    /// ([`crate::Curve::defined_range`]). Empty (the default) for a surface with an inverse in closed form, which is
+    /// searched as a whole without bounds.
     ///
     /// # Cost
     /// O(1) or a call of `domain`.

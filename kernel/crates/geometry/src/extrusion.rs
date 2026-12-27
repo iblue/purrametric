@@ -228,9 +228,9 @@ impl SurfaceEval for ExtrusionSurface {
         d
     }
 
-    /// Where the profile has its fourth derivative in closed form ([`Curve::has_higher_derivatives`]).
+    /// Where the profile has its fourth derivative in closed form ([`Curve::has_fourth_derivative`]).
     fn has_fourth_derivatives(&self) -> bool {
-        self.profile.has_higher_derivatives()
+        self.profile.has_fourth_derivative()
     }
 
     /// ∂u⁴ S = P⁗(u), every other one 0: S is linear in v. Empty where the profile has no fourth derivative in closed
@@ -518,13 +518,12 @@ mod tests {
         );
         let (u0, u1) = cubic.profile().defined_range(0.0);
         check_fourth_derivatives(&cubic, u0 + 0.3 * (u1 - u0), 1.0);
-        // A curve on a surface has no fourth derivative in closed form, so neither has the surface extruded from it.
-        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
-        let on_plane = crate::SurfaceCurve::new(
-            Surface::Plane(crate::Plane::new(frame)),
+        // A curve on an offset has no fourth derivative in closed form, so neither has the surface extruded from it.
+        let on_offset = crate::SurfaceCurve::new(
+            offset_cylinder(),
             crate::PCurve::Line2(crate::Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
         );
-        let lifted = ExtrusionSurface::new(Curve::Surface(Arc::new(on_plane)), Vec3::Z);
+        let lifted = ExtrusionSurface::new(Curve::Surface(Arc::new(on_offset)), Vec3::Z);
         assert!(lifted.fourth_derivatives(0.5, 0.5).is_none());
     }
 

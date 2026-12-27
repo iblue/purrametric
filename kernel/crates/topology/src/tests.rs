@@ -1222,6 +1222,24 @@ fn a_tolerance_is_only_raised() {
 }
 
 #[test]
+fn the_tolerance_of_an_edge_is_only_raised() {
+    let mut world = World::new();
+    let ends = [Vec3::ZERO, Vec3::X].map(|p| world.add_vertex(p, None, None));
+    let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    let edge = world.add_edge(line, 0.0, 1.0, Some(ends[0]), Some(ends[1]), None, None);
+    let coarse = 4.0 * LINEAR_RESOLUTION;
+    for (tol, stored) in [
+        (LINEAR_RESOLUTION, None),
+        (coarse, Some(coarse)),
+        (coarse / 2.0, Some(coarse)),
+        (2.0 * coarse, Some(2.0 * coarse)),
+    ] {
+        world.edge_mut(edge).raise_tol(tol);
+        assert_eq!(world.edge(edge).tol(), stored);
+    }
+}
+
+#[test]
 fn setters_replace_names_surfaces_curves_and_blends() {
     let mut world = World::new();
     let body = cube(&mut world, 1);
