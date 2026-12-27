@@ -1,15 +1,16 @@
-description = "The wall of a shell as a lofted sheet: from the edge of a spline to a straight edge, along two rails that are chains of edges of rounds, two and three of them."
+description = "The wall of a shell as a lofted sheet: from the edge of a spline to a straight edge, along two rails that are chains of edges of rounds, one and three of them. The part names a second edge at the foot, the 0.23 long piece that a round leaves which ends before its vertex: this round takes the whole edge, and the loft leaves that guide out."
 
-# Checked by measurement: the edges of the sheet lie on the two sections and on the five rail edges to within 4.1e-6, the
-# largest at the arc of radius 24, and on their faces to within 8.9e-6, both below the tolerances of the edges of 9e-5.
-# The sheet has a face per stretch between the joints of the rails, at 1.471, 27.972 and 49.688 of its height 49.993,
-# so 4 faces, 2 + 4 + 4 + 3 = 13 edges and 5 · 2 = 10 vertices.
+# Checked by measurement: the edges of the sheet lie on the two sections and on the four rail edges to within 5e-6, as
+# near as a mesh in single precision tells, and the tolerances of the edges are 9e-5 and more.
+# The sheet has a face per stretch between the joints of the rails, at 1.468 and 27.969 of its height 49.993, so
+# 3 faces, 2 + 3 + 3 + 2 = 10 edges and 4 · 2 = 8 vertices. Its triangles, summed up and carried on to the chord 0, have
+# the area 2193.235.
 
 [[bodies]]
 name = "Loft 4 · Body()"
 shells = 1
-faces = 4
-edges = 13
-vertices = 10
+faces = 3
+edges = 10
+vertices = 8
 genus = 0
-area = 2191.5296467628773
+area = 2193.2329579576226

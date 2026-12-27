@@ -1,20 +1,21 @@
-description = "The part of bug report 2026-12-26-210657 with a radius of 2: both bands end at the first crease between two fills in one cross section, where their contact points lie so far apart that one Vertex holds both and the crease only where the crease passes midway between them. It failed with Operation.Blend.ToleranceExceeded."
+description = "The part of bug report 2026-12-26-210657 with a radius of 2. At the first crease between two fills the contacts of the ball with both lie farther apart than a Vertex holds, 1.6e-3, and the bands on both sides meet in a mitre. At the second one they lie 3.9e-4 apart, and the bands end in one cross section."
 
-# By hand the round takes 7.02177 of 656873.14694, which leaves 656866.12517: balls rolled along the foot on the exact
-# surfaces, apart from the kernel, the amount summed over the planes across the path of their centre. The Vertex at the
-# first crease holds the contact points of both bands, 7.8e-4 apart, and the kernel takes 3.5e-4 more.
-# The round adds five Faces to 13: on the wall and each of the fills, on the front plane and the last fill, and on both
+# By hand the round takes 7.21596 of 656027.80263, which leaves 656020.58667: balls rolled along the foot on the exact
+# surfaces, apart from the kernel, the amount summed over the planes across the path of their centre. The kernel takes
+# 3.9e-4 more. At the second crease the bands end in two arcs across one ball, from its contact with the wall to those
+# with both fills. The strip of the ball between the arcs counts in the sum over the Faces, by hand 3.9e-4.
+# The round adds six Faces to 13: on the wall and the first fill; on the wall and the second fill, up to the end of its
+# Edge, and beyond that up to its crease; on the wall and the third fill; on the front plane and the third fill; on both
 # planes. Of the four Edges of the foot the first keeps a piece up to the start of the round, where a contact curve
-# leaves it; the others go, and the five Faces have 17 Edges, two of them along the second and the third fill for the
-# third Face: 34 - 3 + 17 = 48.
+# leaves it; the others go, and the six Faces have 19 Edges: 34 - 3 + 19 = 50.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 18
-edges = 48
-vertices = 32
+faces = 19
+edges = 50
+vertices = 33
 genus = 0
-volume = 656866.1248191493
-area = 55351.66615253018
-centroid = [26.576362668886745, -38.330481345104126, 25.474595372921403]
+volume = 656020.5862766317
+area = 55381.2874720081
+centroid = [26.601644187054376, -38.31115083745078, 25.45792266344229]

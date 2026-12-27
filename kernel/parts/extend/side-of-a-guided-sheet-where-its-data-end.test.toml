@@ -1,6 +1,6 @@
 description = "The sheet lofted along rails that follow the edges of rounds, an upper edge moved by 1 beyond which the data of a guide end: the extension is refused with that reason and the sheet stays as it is."
 
-# Checked by hand: the sheet without the extension, 4 faces, 13 edges, 10 vertices.
+# Checked by hand: the sheet without the extension, 3 faces, 10 edges, 8 vertices.
 
 [fails]
 feature = "ExtendSurface 1"
@@ -10,16 +10,16 @@ error = "Operation.Extend.SurfaceEnds"
 name = "Extrude 1 · Body()"
 shells = 1
 faces = 21
-edges = 53
-vertices = 33
+edges = 52
+vertices = 32
 genus = 0
-area = 53789.89751887837
+area = 53790.8499872573
 
 [[bodies]]
 name = "Loft 4 · Body()"
 shells = 1
-faces = 4
-edges = 13
-vertices = 10
+faces = 3
+edges = 10
+vertices = 8
 genus = 0
-area = 2191.529646762877
+area = 2193.2329579576226
