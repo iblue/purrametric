@@ -31,7 +31,7 @@ use pm_fwpart::{Cause, Stop, TranslationError};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
 use pm_geometry::{Continuity, JOINT_LIMITS};
 use pm_naming::{Name, NameError};
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_operations::{
     BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_MAX_SPANS, FreeformError,
     ImportError, KnitError, LoftError, MeowError, NoChartReason, OffsetFacesError, OpenEnd, PatchError, PipeCutError,
@@ -1089,11 +1089,11 @@ impl Coded for OperationFailure {
                     FreeformError::NoTarget { .. } => {
                         data.segment("NoTarget");
                     }
-                    FreeformError::EdgeOff { gap, .. } => {
-                        data.segment("EdgeOff").number(gap).number(MAX_LOCAL_TOL);
+                    FreeformError::EdgeOff { gap, most, .. } => {
+                        data.segment("EdgeOff").number(gap).number(most);
                     }
-                    FreeformError::EdgeOffBothWays { gap, .. } => {
-                        data.segment("EdgeOffBothWays").number(gap).number(MAX_LOCAL_TOL);
+                    FreeformError::EdgeOffBothWays { gap, most, .. } => {
+                        data.segment("EdgeOffBothWays").number(gap).number(most);
                     }
                     FreeformError::ContinuityMissed { order, measured, .. } => {
                         // The angle in degrees, the relative differences in percent, as the user reads them.
@@ -3521,14 +3521,22 @@ mod tests {
                 vec![],
             ),
             (
-                FreeformError::EdgeOffBothWays { edge, gap: 0.25 },
+                FreeformError::EdgeOffBothWays {
+                    edge,
+                    gap: 0.25,
+                    most: 0.125,
+                },
                 "Operation.Freeform.EdgeOffBothWays",
-                vec![0.25, MAX_LOCAL_TOL],
+                vec![0.25, 0.125],
             ),
             (
-                FreeformError::EdgeOff { edge, gap: 0.25 },
+                FreeformError::EdgeOff {
+                    edge,
+                    gap: 0.25,
+                    most: 0.125,
+                },
                 "Operation.Freeform.EdgeOff",
-                vec![0.25, MAX_LOCAL_TOL],
+                vec![0.25, 0.125],
             ),
             (
                 FreeformError::ToleranceNotReached {
