@@ -1,0 +1,14 @@
+# By hand 97530.736153 mm³: the section of each round drawn from its definition, the area between the outline before and after
+# integrated over the height. The second round takes 26.659589 mm³.
+description = "The rim of a pocket in a block with a curvature-continuous round of 2 on one Edge and a round of 2 on the next. The search for their cut reaches a little beyond the contact Curve of the new round, and there a second arm of 0.036 mm leaves the corner of both contact Curves."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 20
+genus = 0
+volume = 97530.73615241815
+area = 18818.705692502226
+centroid = [-0.005590183025829223, -0.00691911037400647, 10.597343549418595]
