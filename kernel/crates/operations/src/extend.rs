@@ -32,8 +32,9 @@
 //! curve of a blend along the contact curve of the blend over the longer range. The edge, its new part and a
 //! boundary of a face extended before that lies on that curve all take the extended curve ([`Regrown`]): the pieces
 //! of one edge carry one curve, so that they merge into one edge again, also where the edge grows at both ends
-//! ([`Growths`]). A free boundary whose data end at the vertex stays in place. A new edge on the face continues
-//! it at its terminal geodesic curvature up to the moved boundary. No curve is evaluated beyond its data.
+//! ([`Growths`]). On a closed Curve an Edge grows by less than what it leaves of the turn. A free boundary whose data
+//! end at the vertex stays in place. A new edge on the face continues it at its terminal geodesic curvature up to the
+//! moved boundary. No curve is evaluated beyond its data.
 //!
 //! **A chosen edge moves as a whole.** Its new curve runs between the places of the edge its two new vertices lie
 //! opposite, at the distance each of them has from it; between them the distance changes in proportion to the length
@@ -62,9 +63,9 @@ use pm_geometry::{
 };
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS, LINEAR_RESOLUTION, NEWTON_MAX_STEPS, Newton, Range, Vec2, Vec3,
-    clamp_exact, compare_exact, compare_parameters, compare_with_tolerance, floored_tolerance, larger_exact,
-    larger_tolerance, parameter_resolution_at, smaller_exact,
+    Box2, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS, LINEAR_RESOLUTION, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, Range,
+    Vec2, Vec3, clamp_exact, compare_exact, compare_parameters, compare_with_tolerance, floored_tolerance,
+    larger_exact, larger_tolerance, parameter_resolution_at, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, LaneId, LaneRef, LaneSpec, VertexId, World};
@@ -546,25 +547,36 @@ const REACH_GROWTH: f64 = 2.0;
 /// takes at the speed of the end. A curve that slows down more than that on the way ends in a singular place.
 const REACH_ATTEMPTS: usize = 4;
 
-/// Grow the end `at` of a shared Edge by `distance` in the direction `beyond` (+1 or −1).
-/// Returns the end index for [`Growths::extent`]. Both Faces share that entry. A continuation joined
+/// How far an edge grows along its curve at most, in mm: as far as the model space is wide ([`MODEL_EXTENT`]). A
+/// straight edge ends outside of it beyond that, and along a curve that winds a length no longer tells a place.
+const LONGEST_GROWTH: f64 = 2.0 * MODEL_EXTENT;
+
+/// Grow the end `at` of the shared Edge of `lane` by `distance` in the direction `beyond` (+1 or −1), for the Face
+/// of `lane`. Returns the end index for [`Growths::extent`]. Both Faces share that entry. A continuation joined
 /// to the original data carries both ends. A separate intersection covers only the requested end.
 ///
 /// # Errors
-/// [`ExtendError::EdgeEnds`] if the Curve runs out of data and has no continuation, or if the intersection
-/// cannot be followed up to the requested distance.
+/// [`ExtendError::CrossesItself`] with the Face of `lane` if the Edge lies on a closed Curve and comes around to its
+/// other end within the distance. [`ExtendError::EdgeEnds`] if the Curve stands still at the end, runs out of data and
+/// has no continuation, if the intersection cannot be followed up to the requested distance, or if that is longer than
+/// [`LONGEST_GROWTH`].
 ///
 /// # Cost
-/// One arc length per Newton step. An analytic Curve needs an endpoint check on each carrier, including
-/// a PCurve fit if the old one drifts. A departure or an end of data can require tracing an intersection.
-/// A repeated request for the same end takes only a map lookup.
-fn grown(edge: EdgeRef<'_>, at: f64, beyond: f64, distance: f64, known: &mut Growths) -> Result<usize, ExtendError> {
+/// One arc length per Newton step, on a closed Curve one more and none over more than a turn. An analytic Curve needs
+/// an endpoint check on each carrier, including a PCurve fit if the old one drifts. A departure or an end of data can
+/// require tracing an intersection. A repeated request for the same end takes only a map lookup.
+fn grown(lane: LaneRef<'_>, at: f64, beyond: f64, distance: f64, known: &mut Growths) -> Result<usize, ExtendError> {
+    let edge = lane.edge();
     let end = usize::from(compare_parameters(at, edge.t1()) == Comparison::Within);
     let key = (edge.id(), end);
     if known.to.contains_key(&key) {
         return Ok(end);
     }
     let ends = ExtendError::EdgeEnds(edge.id());
+    match compare_with_tolerance(distance, LONGEST_GROWTH, LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => {}
+        Comparison::Greater => return Err(ends),
+    }
     let current = known.along.get(&edge.id()).cloned().unwrap_or_else(|| {
         Rc::new(Grown {
             curve: edge.curve().clone(),
@@ -572,30 +584,60 @@ fn grown(edge: EdgeRef<'_>, at: f64, beyond: f64, distance: f64, known: &mut Gro
         })
     });
     // At the speed of the end of the edge the length takes this much of the parameter.
-    let step = distance / edge.curve().derivatives(at, 1).at(1).length();
+    let velocity = edge.curve().derivatives(at, 1).at(1);
+    velocity.normalized().ok_or(ends)?;
+    let step = distance / velocity.length();
+    // On a closed curve the end comes around to the other end of the edge, where that has grown to.
+    let other = (edge.id(), 1 - end);
+    let other_end = known.to.get(&other).filter(|_| !known.separate.contains_key(&other));
+    let other_end = other_end.copied().unwrap_or([edge.t0(), edge.t1()][1 - end]);
+    let around = |curve: &Curve| curve.period().map(|period| other_end + beyond * period);
+    let length_to = |curve: &Curve, to: f64| {
+        let (a, b) = ordered(at, to);
+        curve.length(a, b).map_err(|_| ends)
+    };
     let reached = |curve: &Curve, estimate: f64| {
         let system = |x: &[f64; 1]| {
             if !reaches(curve, at, x[0]) {
                 return Err(ends);
             }
-            let (a, b) = ordered(at, x[0]);
-            let length = curve.length(a, b).map_err(|_| ends)?;
             Ok((
-                [length - distance],
+                [length_to(curve, x[0])? - distance],
                 [[beyond * curve.derivatives(x[0], 1).at(1).length()]],
             ))
         };
-        let anywhere = ([f64::NEG_INFINITY], [f64::INFINITY]);
-        solved(system, [at + beyond * estimate], anywhere.0, anywhere.1, GN_MAX_SHRINKS).map(|[to]| to)
+        let (lower, upper) = ordered(at, around(curve).unwrap_or(beyond * f64::INFINITY));
+        let first = clamp_exact(
+            at + beyond * estimate,
+            lower,
+            upper,
+            "a first guess held to where the end may lie",
+        );
+        solved(system, [first], [lower], [upper], GN_MAX_SHRINKS).map(|[to]| to)
     };
-    let directly = reached(&current.curve, step);
-    let separate = match directly {
-        Ok(to) if matches!(edge.curve(), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_)) => {
-            !stays_on_carriers(edge, at, to)
+    let comes_around = match around(&current.curve).filter(|&to| reaches(&current.curve, at, to)) {
+        Some(to) => {
+            let left = length_to(&current.curve, to)?;
+            (compare_with_tolerance(distance, left, LINEAR_RESOLUTION) != Comparison::Less).then_some(to)
         }
-        _ => false,
+        None => None,
     };
-    if let Ok(to) = directly
+    let directly = match comes_around {
+        Some(_) => None,
+        None => reached(&current.curve, step).ok(),
+    };
+    let separate = match edge.curve() {
+        Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {
+            // A closed curve that leaves a face does so in the middle of what the edge leaves of the turn.
+            let to = directly.or(comes_around.map(|to| (at + to) / 2.0));
+            to.is_some_and(|to| !stays_on_carriers(edge, at, to))
+        }
+        Curve::Nurbs(_) | Curve::Surface(_) => false,
+    };
+    if comes_around.is_some() && !separate {
+        return Err(ExtendError::CrossesItself(lane.face().id()));
+    }
+    if let Some(to) = directly
         && !separate
     {
         known.along.insert(edge.id(), current);
@@ -1197,7 +1239,7 @@ fn side(
     }
     // An edge between two faces grows by the distance along itself; the chosen lane ends opposite its new end.
     let from = other.at(other_end);
-    let which = grown(edge, from, other.beyond(other_end), distance, growths)?;
+    let which = grown(other.lane, from, other.beyond(other_end), distance, growths)?;
     let (along, to) = growths.extent(edge.id(), which);
     let tangent = |curve: &Curve, t| {
         curve
