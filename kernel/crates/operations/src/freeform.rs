@@ -43,13 +43,16 @@
 //!
 //! Of a Face that came off every Edge and Vertex goes with the new Surface. Its net is the one it would have in the
 //! Body: the conditions say what it aims at, and what it misses, the gap included, is measured against the Faces it came
-//! off ([`FreeformEdge::missed`]). No control point of it is bound. The base net alone decides, before the edits: they
-//! leave a held Edge where it is, so no edit takes a Face off or brings it back.
+//! off ([`FreeformEdge::missed`]). No control point of it is bound but those that decide how it continues itself across
+//! a seam: the two sides of a seam hold each other, so the sheet stays closed there whatever the edits do. Where they
+//! part by more than [`MAX_LOCAL_TOL`] without edits it fails with [`FreeformError::EdgeOff`]. The base net alone
+//! decides, before the edits: they leave a held Edge where it is, so no edit takes a Face off or brings it back.
 //!
 //! **Accepted** is a result whose held Edges and their Vertices stay within [`MAX_LOCAL_TOL`] and in which no rebuilt
 //! Face cuts a Face of its Body ([`FaceAlgorithmsBodyRef::crossing_faces_of`], which leaves out the Faces that share an
-//! Edge or a Vertex with it); one that came off is held against the Body it came off. How far the Faces at a shared held Edge or at a target are from continuing each other is
-//! measured and reported ([`FreeformEdge::joint`]), with the orders missed by the kernel's rule
+//! Edge or a Vertex with it); one that came off is held against the Body it came off. How far the Faces at a shared
+//! held Edge or at a target are from continuing each other is measured and reported ([`FreeformEdge::joint`]), with the
+//! orders missed by the kernel's rule
 //! ([`FreeformEdge::missed`]): in a net of given spans that is not judged, so that a user sees a net that misses an
 //! order and works on it. A net whose spans are sought is accepted only with its shared held Edges within
 //! [`FREEFORM_JOINT_LIMITS`].
@@ -92,8 +95,8 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     EditEntry, EditLayer, EditStroke, EntryReport, FoldingEdit, FreeformBase, FreeformDeviation, FreeformDistance,
     FreeformEditError, FreeformEdits, FreeformFitError, FreeformInput, FreeformJoint, FreeformPiece, NetSearch,
-    NetSearchError, NetSpace, NetWish, OtherSide, SquareLattice, freeform_base, freeform_edited, freeform_places,
-    passing_count, rectangle_place,
+    NetSearchError, NetSpace, NetWish, OtherSide, SquareLattice, freeform_base, freeform_bound, freeform_edited,
+    freeform_places, passing_count, rectangle_place,
 };
 use pm_geometry::{
     Continuity, Curve, CurveEval, Frame2, JointKind, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidePiece,
@@ -1153,8 +1156,27 @@ impl<'a> Chart<'a> {
         self.edges.iter().position(held).map(|k| self.lanes[k].axis)
     }
 
+    /// Per control point of the net `net` whether it decides how the Face continues itself across a seam.
+    fn bound_at_seams(&self, world: &World, net: &NurbsSurface) -> Vec<bool> {
+        let knots = [net.u_knots(), net.v_knots()].map(Arc::clone);
+        let Square::Sides { map, pieces, edges, .. } = &self.square else {
+            return vec![false; knots[0].count() * knots[1].count()];
+        };
+        let is_seam = |edge: &Option<EdgeId>| {
+            edge.is_some_and(|edge| world.edge(edge).lanes().any(|lane| across(lane) == Across::Itself))
+        };
+        let orders = [0, 1, 2, 3].map(|side| {
+            let held = pieces[side].iter().zip(&edges[side]);
+            held.map(|(piece, edge)| piece.as_ref().filter(|_| is_seam(edge)).map(|piece| piece.order))
+                .collect::<Vec<_>>()
+        });
+        let bound = freeform_bound(map, &orders, &knots);
+        bound.iter().map(Option::is_some).collect()
+    }
+
     /// The edits applied to the base net `base` of `space`, and the Face and its boundary that follow, all of it where
-    /// `released` takes the Face off its Body: then no control point is bound.
+    /// `released` takes the Face off its Body: then only the control points at its seams are bound, whose two sides hold
+    /// each other.
     fn plan(
         &self,
         world: &World,
@@ -1178,7 +1200,9 @@ impl<'a> Chart<'a> {
             let (edge, gap) = farthest_off(shared.map(|(edge, _, gap)| (edge, gap)))
                 .expect("a Face comes off its Body at an Edge to another Face");
             off = Some(EdgeMiss { edge, gap });
-            base.bound.fill(false);
+            for (bound, at_seam) in base.bound.iter_mut().zip(self.bound_at_seams(world, &base.surface)) {
+                *bound &= at_seam;
+            }
             edges.iter_mut().for_each(|condition| condition.follows = true);
         }
         let edited = match edits {
@@ -1721,7 +1745,7 @@ fn lay(world: &mut World, plan: &Plan) {
     }
 }
 
-/// The Edges that follow the Face of a plan given the curves of its Lanes ([`lay`]).
+/// The Edges that follow the Face of a plan given the curves of its Lanes ([`lay`]); a seam gets that of one of its two.
 fn follow(world: &mut World, plan: &Plan) {
     let surface = Surface::Nurbs(Arc::clone(&plan.report.surface));
     let following = plan.lanes.iter().zip(&plan.report.edges);
@@ -1757,7 +1781,7 @@ fn take_off(world: &mut World, plans: &mut [Plan]) -> Vec<BodyId> {
 }
 
 /// Moves the Vertices of the rebuilt Faces where only Edges meet that follow them onto the new Surfaces, and returns
-/// the others.
+/// those whose tolerance has to cover ends of Edges: the others, and every one at a seam, where two sides of a net meet.
 fn move_free_vertices(world: &mut World, plans: &[Plan]) -> BTreeSet<VertexId> {
     let free: BTreeSet<EdgeId> = plans
         .iter()
@@ -1773,11 +1797,14 @@ fn move_free_vertices(world: &mut World, plans: &[Plan]) -> BTreeSet<VertexId> {
             let Some(vertex) = lane.start_vertex() else {
                 continue;
             };
-            if vertex.edges().all(|edge| free.contains(&edge.id())) {
+            let is_free = vertex.edges().all(|edge| free.contains(&edge.id()));
+            if is_free {
                 // The Lane runs on the new Surface already: its start is the corner of the Vertex in the square.
                 let st = lane.start_uv();
                 moved.insert(vertex.id(), plan.report.surface.eval(st.x, st.y));
-            } else {
+            }
+            let is_at_seam = |edge: EdgeRef<'_>| edge.lanes().any(|lane| across(lane) == Across::Itself);
+            if !is_free || vertex.edges().any(is_at_seam) {
                 held.insert(vertex.id());
             }
         }
@@ -1838,14 +1865,16 @@ fn faces_leaving(world: &World, plans: &[Plan], edge: EdgeId) -> BTreeSet<FaceId
     }
 }
 
-/// Takes the gaps of the held Edges that stay where they are and of the Vertices `held` at them as their tolerances, where all of them stay
-/// below [`MAX_LOCAL_TOL`]. Otherwise every Edge that does not is at fault, the one farthest off the worst; a Vertex
-/// counts for the Edge with the largest gap among the held ones at it.
+/// Takes the gaps of the held Edges that stay where they are, of the seams, which stay closed also where they go with
+/// their Face, and of the Vertices `held` at them as their tolerances, where all of them stay below [`MAX_LOCAL_TOL`].
+/// Otherwise every Edge that does not is at fault, the one farthest off the worst; a Vertex counts for the Edge with the
+/// largest gap among the held ones at it.
 fn take_gaps(world: &mut World, plans: &[Plan], held: &BTreeSet<VertexId>) -> Result<(), Refusal> {
     let edges: BTreeMap<EdgeId, f64> = plans
         .iter()
-        .flat_map(|plan| plan.report.edges.iter().filter(|e| !e.follows))
-        .map(|condition| (condition.edge, world.edge(condition.edge).deviation()))
+        .flat_map(|plan| plan.lanes.iter().zip(&plan.report.edges))
+        .filter(|(planned, edge)| !edge.follows || across(world.lane(planned.lane)) == Across::Itself)
+        .map(|(_, edge)| (edge.edge, world.edge(edge.edge).deviation()))
         .collect();
     let vertices: BTreeMap<VertexId, f64> = held
         .iter()

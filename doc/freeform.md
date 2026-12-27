@@ -140,7 +140,8 @@ So a Freeform always gives the net the user asked for: in the Body where the Bod
 | two rebuilt Faces at the Edge that is missed | the one whose net leaves it comes off; both where both do, each as a sheet of its own, also where they would still meet at another Edge. So what happens to a Face does not depend on the others in the list |
 | spans by numbers | the Face comes off with the net of these numbers |
 | spans by a tolerance | the spans grow first. Where no number of spans brings the Edge near enough, or only nets with unordered rows would, the Face is released, and the search begins anew without it being held anywhere: it gets the fewest spans that lie within the tolerance and are ordered, not the most that were tried for the Edge |
-| a missed Edge that is a seam (both its Lanes in the same Face) | the Face cannot come off itself: `EdgeOff { edge, gap }` |
+| a missed Edge that is a seam (both its Lanes in the same Face), no shared Edge missed | the Face cannot come off itself: `EdgeOff { edge, gap }` |
+| a seam of a Face that comes off at another Edge | goes with the net like every Edge of it, but stays closed: the control points that decide how the Face continues itself there stay bound, and the gap between its two sides is its tolerance, `EdgeOff { edge, gap }` above `MAX_LOCAL_TOL` |
 | a net that folds, a Face that crosses another one of its Body, no square map, a continuity or a corner that a tolerance cannot meet | fails as before. The crossings are looked for in the Body the Face came off |
 
 **Cut or taken off (the order for the split at jumps, which is not built here).** Where the Face can also be split at the jumps of its sides ([section](#held-sides-whose-curvature-jumps)), the split comes first where its option is on, because it keeps the Face in its Body and every Edge joined. Taking off is the last step, for what neither a net nor a cut holds:

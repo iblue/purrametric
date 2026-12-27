@@ -8,9 +8,12 @@ use pm_analysis::MissedOrder;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{EditEntry, EditFrame, NetSpace};
-use pm_geometry::{Circle, Continuity, Curve, CurveEval, Cylinder, Frame, NurbsSurface, Plane, Surface, SurfaceEval};
+use pm_geometry::{
+    Circle, Continuity, Curve, CurveEval, Cylinder, Frame, KnotVector, NurbsCurve, NurbsSurface, Plane, Surface,
+    SurfaceEval,
+};
 use pm_naming::{Name, Token};
-use pm_numerics::{MAX_LOCAL_TOL, Vec2, Vec3, asin, atan2, cos, sin, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, asin, atan2, cos, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Direction, EdgeId, FaceId, Facing, VertexId, World};
 
@@ -1827,4 +1830,96 @@ fn no_order_takes_a_face_off_that_stays_without_it() {
         }
     }
     assert!(off > 0 && held > 0, "both occur: {off} off, {held} held");
+}
+
+/// A ring of 90 degrees about the y axis with the section of a drop: one curve that closes at a corner, so its one side
+/// runs through the arc of the corner twice, the seam. The Body, the side and the seam; an open sheet without its caps.
+fn drop_ring(world: &mut World, capped: bool) -> (BodyId, FaceId, EdgeId) {
+    let corner = Vec3::X * 10.0;
+    let points = [(16.0, -8.0), (22.0, 0.0), (16.0, 8.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let points = [&[corner], &points[..], &[corner]].concat();
+    let knots = KnotVector::new(3, [&[0.0; 4][..], &[0.5], &[1.0; 4]].concat(), false).expect("two spans");
+    let curve = NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular");
+    let drop = ProfileLoop {
+        segments: vec![ProfileSegment {
+            curve: Curve::Nurbs(Arc::new(curve)),
+            t0: 0.0,
+            t1: 1.0,
+            direction: Direction::Along,
+            name: name(Token::Arc, 1),
+        }],
+        corners: vec![corner],
+    };
+    let profile = crate::tests::sheet(world, &[drop]);
+    let axis = crate::sweep_tests::y_axis();
+    let body = world
+        .revolve(
+            profile,
+            &axis,
+            FRAC_PI_2,
+            name(Token::Body, 2),
+            crate::sweep_tests::by_cell,
+        )
+        .expect("a ring");
+    world.remove_body(profile);
+    let is_side = |f: &pm_topology::FaceRef<'_>| !matches!(f.surface(), Surface::Plane(_));
+    let side = world.body(body).faces().find(is_side).expect("the side").id();
+    if !capped {
+        let caps: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .map(|f| f.id())
+            .filter(|&f| f != side)
+            .collect();
+        world.delete_faces(&caps);
+    }
+    let twice = |e: &pm_topology::EdgeRef<'_>| e.lanes().filter(|l| l.face().id() == side).count() == 2;
+    let seam = world.body(body).edges().find(twice).expect("the seam").id();
+    (body, side, seam)
+}
+
+#[test]
+fn a_seam_too_far_from_the_net_fails_with_its_edge() {
+    let mut world = World::new();
+    let (_, side, seam) = drop_ring(&mut world, false);
+    // A cubic of one span does not reach the section of two. Its other Edges are open and only go with the net.
+    let mut asked = spec(vec![side], [3, 3], [1, 1]);
+    asked.direction = Some(seam);
+    let error = world.freeform(&asked).expect_err("the seam cannot be held");
+    assert!(
+        matches!(error, FreeformError::EdgeOff { edge, gap } if edge == seam && gap > MAX_LOCAL_TOL),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_face_that_comes_off_stays_closed_at_its_seam_whatever_the_edits_do() {
+    let mut world = World::new();
+    let (body, side, seam) = drop_ring(&mut world, true);
+    let space = NetSpace {
+        degree: [3, 3],
+        spans: [1, 1],
+    };
+    let mut asked = spec(vec![side], space.degree, space.spans);
+    asked.direction = Some(seam);
+    // A control point on one side of the seam, one on the arc towards a cap, and one inside.
+    let (at_seam, at_cap, inside) = ([1, 0], [0, 1], [1, 1]);
+    edit(&mut asked, side, entry(space, vec![at_seam, at_cap, inside], Vec3::Y));
+    let report = world.freeform(&asked).expect("the side comes off its caps");
+    let face = &report.faces[0];
+    assert!(face.off.is_some() && report.sheets.len() == 1);
+    let points = [&face.base, &face.surface].map(|net| net.points().to_vec());
+    let rows = face.base.v_knots().count();
+    let moved = |[i, j]: [usize; 2]| points[1][i * rows + j] - points[0][i * rows + j];
+    assert_eq!([at_seam, at_cap, inside].map(moved), [Vec3::ZERO, Vec3::Y, Vec3::Y]);
+    assert_eq!(
+        [at_seam, at_cap, inside].map(|[i, j]| face.bound[i * rows + j]),
+        [true, false, false]
+    );
+    name_all(&mut world);
+    for body in [body, report.sheets[0]] {
+        assert_eq!(world.deep_check(Some(body)), []);
+    }
+    let edge = world.edge(seam);
+    assert!(edge.lanes().count() == 2 && edge.deviation() < LINEAR_RESOLUTION);
 }
