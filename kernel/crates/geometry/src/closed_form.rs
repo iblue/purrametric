@@ -940,9 +940,11 @@ mod tests {
             PCurve::Ellipse2(Ellipse2::new(turned, 3.0, 1.5)),
             spline.clone(),
         ];
-        for curve in &curves {
-            let map = PlaneCurveMap::over(curve, Range::new(0.25, 0.75)).unwrap();
-            for t in [0.25, 0.4, 0.75] {
+        // The derivatives over a millionth of a piece are as exact as over half of it.
+        let parts = [Range::new(0.25, 0.75), Range::around(0.4, 1e-6)];
+        for (curve, part) in curves.iter().flat_map(|c| parts.map(|part| (c, part))) {
+            let map = PlaneCurveMap::over(curve, part).unwrap();
+            for t in [part.lo(), 0.4, part.hi()] {
                 let [x, y] = map.at(Jet::<Range, 3>::variable(Range::point(t)));
                 let d = curve.derivatives(t, 2);
                 for k in 0..3 {

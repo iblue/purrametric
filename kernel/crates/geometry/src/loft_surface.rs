@@ -728,7 +728,7 @@ impl SectionMap {
 ///
 /// Invariant: the map of a piece is valid ([`SectionMap`]); a point is finite. Established by [`LoftSection::new`]
 /// and [`LoftSection::of_point`]. The curve of a piece is any curve; it gives the fourth derivative of the piece where
-/// it has its own in closed form ([`Curve::has_higher_derivatives`]).
+/// it has its own in closed form ([`Curve::has_fourth_derivative`]).
 ///
 /// # Cost
 /// The curve (cheap to clone) and the map, about 170 bytes.
@@ -932,7 +932,7 @@ impl LoftSection {
     ///
     /// # Returns
     /// The fourth derivative, 0 for a point; empty where the curve has no fourth derivative in closed form (a curve on
-    /// a surface that is no helix: [`LoftSection::has_fourth_derivative`]). At a break of a cubic map, where its
+    /// a surface that has none: [`LoftSection::has_fourth_derivative`]). At a break of a cubic map, where its
     /// third derivative jumps, that of the side [`SectionMap::derivatives`] takes there.
     ///
     /// # Preconditions
@@ -960,7 +960,7 @@ impl LoftSection {
     }
 
     /// Whether the section has its fourth derivative in closed form ([`LoftSection::fourth_derivative`]): a point
-    /// always, a piece where its curve has ([`Curve::has_higher_derivatives`]). A property of the definition, the same
+    /// always, a piece where its curve has ([`Curve::has_fourth_derivative`]). A property of the definition, the same
     /// for every u.
     ///
     /// # Cost
@@ -977,8 +977,8 @@ impl LoftSection {
     /// ```
     pub fn has_fourth_derivative(&self) -> bool {
         match &self.shape {
-            SectionShape::Piece(p) => p.curve.has_higher_derivatives(),
-            SectionShape::Straight(p) => p.piece.curve.has_higher_derivatives(),
+            SectionShape::Piece(p) => p.curve.has_fourth_derivative(),
+            SectionShape::Straight(p) => p.piece.curve.has_fourth_derivative(),
             SectionShape::Point(_) => true,
         }
     }
@@ -1597,19 +1597,27 @@ struct Parts {
 impl CurvePiece {
     /// See [`LoftSection::point`].
     fn point(&self, u: f64) -> Vec3 {
-        self.curve.eval(self.map.eval(u))
+        self.curve.eval(self.on_curve(u, self.map.derivatives(u))[0])
+    }
+
+    /// The derivatives `map` of the map at u, its value held at the end of the data of the curve where u lies beyond
+    /// the end of the section by no more than the parameter resolution ([`Curve::end_within`]).
+    fn on_curve(&self, u: f64, map: [f64; MAX_DERIVATIVE_ORDER + 1]) -> [f64; MAX_DERIVATIVE_ORDER + 1] {
+        let mut held = map;
+        held[0] = self.curve.end_within(map[0], map[1].abs() * parameter_resolution_at(u));
+        held
     }
 
     /// See [`LoftSection::derivatives`].
     fn derivatives(&self, u: f64, order: usize) -> [Vec3; MAX_DERIVATIVE_ORDER + 1] {
         self.curve
-            .composed_jet(self.map.derivatives(u), order)
+            .composed_jet(self.on_curve(u, self.map.derivatives(u)), order)
             .expect("every curve has derivatives through the third order")
     }
 
     /// See [`LoftSection::fourth_derivative`].
     fn fourth_derivative(&self, u: f64) -> Option<Vec3> {
-        let [f0, f1, f2, f3] = self.map.derivatives(u);
+        let [f0, f1, f2, f3] = self.on_curve(u, self.map.derivatives(u));
         let jet = self.curve.composed_jet([f0, f1, f2, f3, 0.0], NEXT_DERIVATIVE_ORDER)?;
         Some(jet[NEXT_DERIVATIVE_ORDER])
     }

@@ -4,7 +4,8 @@
 //! handles every request on a thread of its own: the requests of different sessions (pages) side by side, those of one
 //! session one after the other, and a stop while its session works. The threads only carry requests; the kernel's
 //! parallel work runs on its pool. Every request is logged to standard error with its session, its size, the size of
-//! the reply and the time it took.
+//! the reply and the times it took to arrive, to handle and to answer; the line is written once the request is
+//! answered, so that no reply waits for the log.
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 // The session holds sketches down to the surfaces of their curves: that it can be sent to another thread is asked through
@@ -14,7 +15,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use pm_api::host::{DirectorySink, EXCHANGE_HEADER, SESSION_HEADER, Sessions, log};
 use pm_server::{DEFAULT_PORT, KERNEL_PATH, STOP_PATH};
@@ -135,14 +136,58 @@ fn main() {
     });
 }
 
-/// Answers one request, on its own thread. A request whose handling panics is answered with status 500, and the
-/// panicked session is dropped (see [`Sessions::handle`]).
+/// The response to a request, held in memory.
+type Reply = Response<std::io::Cursor<Vec<u8>>>;
+
+/// What the log says of a request that reached a session.
+enum Done {
+    /// The session handled the request.
+    Handled {
+        session: String,
+        request_bytes: usize,
+        reply_bytes: usize,
+        /// The time until the whole body was read.
+        arrived: Duration,
+        /// The time in the session, with the wait for the request before it.
+        worked: Duration,
+    },
+    /// The session was told to stop its work through the exchange of this number.
+    Stopped { session: String, exchange: u64 },
+}
+
+/// Answers one request, on its own thread, and logs it then: standard error may be a file on a disk that is busy, and
+/// a write to it can take seconds. A request whose handling panics is answered with status 500, and the panicked
+/// session is dropped (see [`Sessions::handle`]).
 fn answer(sessions: &Sessions, mut request: tiny_http::Request) {
-    let response = catch_unwind(AssertUnwindSafe(|| respond(sessions, &mut request)))
-        .unwrap_or_else(|_| status(STATUS_INTERNAL_ERROR, "the request panicked"));
-    if let Err(error) = request.respond(response) {
+    let (response, done) = catch_unwind(AssertUnwindSafe(|| respond(sessions, &mut request)))
+        .unwrap_or_else(|_| (status(STATUS_INTERNAL_ERROR, "the request panicked"), None));
+    let start = Instant::now();
+    let answered = request.respond(response);
+    let sent = start.elapsed();
+    match done {
+        Some(Done::Handled {
+            session,
+            request_bytes,
+            reply_bytes,
+            arrived,
+            worked,
+        }) => log(format_args!(
+            "{session}: {request_bytes} bytes -> {reply_bytes} bytes in {:.1} ms, arrived in {:.1} ms, sent in {:.1} ms",
+            millis(worked),
+            millis(arrived),
+            millis(sent)
+        )),
+        Some(Done::Stopped { session, exchange }) => log(format_args!("{session}: stop through exchange {exchange}")),
+        None => {}
+    }
+    if let Err(error) = answered {
         log(format_args!("cannot answer: {error}"));
     }
+}
+
+/// A time in ms, for the log.
+fn millis(time: Duration) -> f64 {
+    time.as_secs_f64() * MILLIS_PER_SECOND
 }
 
 /// The value of the header `name` of a request, if it has it.
@@ -154,46 +199,49 @@ fn header(request: &tiny_http::Request, name: &'static str) -> Option<String> {
         .map(|h| h.value.to_string())
 }
 
-/// The response to one HTTP request.
-fn respond(sessions: &Sessions, request: &mut tiny_http::Request) -> Response<std::io::Cursor<Vec<u8>>> {
+/// The response to one HTTP request, and what the log says of it if it reached a session.
+fn respond(sessions: &Sessions, request: &mut tiny_http::Request) -> (Reply, Option<Done>) {
+    let refused = |code: u16, text: &str| (status(code, text), None);
     let stops = match request.url() {
         KERNEL_PATH => false,
         STOP_PATH => true,
-        _ => return status(STATUS_NOT_FOUND, "not found"),
+        _ => return refused(STATUS_NOT_FOUND, "not found"),
     };
     if *request.method() != Method::Post {
-        return status(STATUS_METHOD_NOT_ALLOWED, "POST only");
+        return refused(STATUS_METHOD_NOT_ALLOWED, "POST only");
     }
     let Some(session) = header(request, SESSION_HEADER) else {
-        return status(STATUS_BAD_REQUEST, "no session header");
+        return refused(STATUS_BAD_REQUEST, "no session header");
     };
     let Some(exchange) = header(request, EXCHANGE_HEADER).and_then(|value| value.parse::<u64>().ok()) else {
-        return status(STATUS_BAD_REQUEST, "no exchange header with a number");
+        return refused(STATUS_BAD_REQUEST, "no exchange header with a number");
     };
     if stops {
-        log(format_args!("{session}: stop through exchange {exchange}"));
         sessions.stop(&session, exchange);
-        return status(STATUS_NO_CONTENT, "");
-    }
-    let mut body = Vec::new();
-    if let Err(error) = request.as_reader().read_to_end(&mut body) {
-        return status(STATUS_BAD_REQUEST, &format!("cannot read the body: {error}"));
+        return (status(STATUS_NO_CONTENT, ""), Some(Done::Stopped { session, exchange }));
     }
     let start = Instant::now();
+    let mut body = Vec::new();
+    if let Err(error) = request.as_reader().read_to_end(&mut body) {
+        return refused(STATUS_BAD_REQUEST, &format!("cannot read the body: {error}"));
+    }
+    let arrived = start.elapsed();
     let reply = sessions.handle(&session, exchange, &body);
-    log(format_args!(
-        "{session}: {} bytes -> {} bytes in {:.1} ms",
-        body.len(),
-        reply.len(),
-        start.elapsed().as_secs_f64() * MILLIS_PER_SECOND
-    ));
+    let done = Done::Handled {
+        session,
+        request_bytes: body.len(),
+        reply_bytes: reply.len(),
+        arrived,
+        worked: start.elapsed().saturating_sub(arrived),
+    };
     let content_type = Header::from_bytes("Content-Type", "application/octet-stream").expect("a valid header");
-    Response::from_data(reply)
+    let response = Response::from_data(reply)
         .with_status_code(StatusCode(STATUS_OK))
-        .with_header(content_type)
+        .with_header(content_type);
+    (response, Some(done))
 }
 
 /// A response with a status and a text for the developer.
-fn status(code: u16, text: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+fn status(code: u16, text: &str) -> Reply {
     Response::from_data(text.as_bytes().to_vec()).with_status_code(StatusCode(code))
 }

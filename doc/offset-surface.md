@@ -166,7 +166,9 @@ The remaining radius check applies at the centre of every visited piece. The pro
 
 ### Fourth derivatives
 
-`SurfaceEval::fourth_derivatives(u, v)` gives the five partial derivatives of fourth order at a point, or nothing where the type does not have them in closed form. It is the counterpart of `Curve::fourth_derivative` and has exactly one consumer: the third derivative of an offset surface.
+`SurfaceEval::fourth_derivatives(u, v)` gives the five partial derivatives of fourth order at a point, or nothing where the type does not have them in closed form. It is the counterpart of `Curve::fourth_derivative` and has two consumers: the third derivative of an offset surface, and the fourth derivative of a curve drawn on the surface (`SurfaceDerivatives::fourth_along_curve`), from which a loft or an extrusion over such a curve has its own.
+
+A wall that carries no offset surface gets a fit, and a fit cannot follow every offset. The skin runs a wall on straight beyond its Face. The offset of an arc of radius r by d has 1 − d / r times the speed of the arc, that of the straight part the full speed, so the speed jumps at the end of the arc. A spline with simple knots follows a jump of the speed only over spans as short as the accuracy divided by the jump, about 10⁻⁶ mm, and an intersection traced across such spans ends in them. The walls of a pad or a pocket drawn on a cylinder were of this kind (arcs of radius 2 on a cylinder of radius 20, moved by 0.59 mm: 193 spans, the shortest 10⁻⁶ of the parameter). With the fourth derivative of the drawn curve in closed form they carry the exact offset, whose joint is known to the intersection.
 
 | Type | fourth derivatives | from where |
 |---|---|---|

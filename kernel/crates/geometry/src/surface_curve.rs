@@ -26,7 +26,7 @@ use crate::bernstein::cone_of;
 use crate::cone::Cone;
 use crate::curve::{Carrier, Curve};
 use crate::cylinder::Cylinder;
-use crate::derivatives::{CurveDerivatives, FIFTH_DERIVATIVES, NEXT_DERIVATIVE_ORDER};
+use crate::derivatives::{CurveDerivatives, FIFTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, along_line};
 use crate::domain::{CurveDomain, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, NoRegion, PCurveEval, SurfaceEval, derivative_box_from};
 use crate::frame::Frame;
@@ -586,6 +586,13 @@ impl SurfaceCurve {
         }
     }
 
+    /// Whether the curve has its fourth derivative in closed form ([`crate::Curve::has_fourth_derivative`]): where its
+    /// surface has its partial derivatives of that order, as every curve in the parameter plane has its own
+    /// ([`PCurve::fourth_derivative`]). A property of the definition, the same at every parameter.
+    pub(crate) fn has_fourth_derivative(&self) -> bool {
+        self.surface.has_fourth_derivatives()
+    }
+
     /// Whether the curve has its fourth and fifth derivatives in closed form ([`crate::Curve::has_higher_derivatives`]):
     /// along a straight line in the parameter plane of a surface that has its partial derivatives of these orders in
     /// closed form (a cylinder, a cone: a helix). A property of the definition, the same at every parameter.
@@ -593,32 +600,49 @@ impl SurfaceCurve {
         self.straight().is_some() && self.surface.has_fourth_derivatives() && self.surface.has_fifth_derivatives()
     }
 
-    /// The derivative of the order `order`, the fourth or the fifth ([`crate::Curve::fourth_derivative`]), along a
-    /// straight line in the parameter plane: C⁽ᵏ⁾ = Σⱼ C(k, j)·Δuʲ·Δvᵏ⁻ʲ·∂uʲ ∂vᵏ⁻ʲ S at the point of the line, the
-    /// curve in the parameter plane being linear in t. Empty for another curve in the parameter plane, for a surface
-    /// without partial derivatives of that order in closed form, and for another order.
+    /// The fourth derivative ([`crate::Curve::fourth_derivative`]) by the chain rule
+    /// ([`SurfaceDerivatives::fourth_along_curve`]); along a straight line in the parameter plane, which has no
+    /// derivative above the first, from the partial derivatives of the fourth order alone ([`along_line`]). Empty for a
+    /// surface without them in closed form ([`SurfaceCurve::has_fourth_derivative`]).
+    ///
+    /// # Preconditions
+    /// `t` is finite and the point of the curve in the parameter plane lies in the domain of the surface.
+    ///
+    /// # Cost
+    /// One evaluation of the partial derivatives of the fourth order, and off a straight line of those up to the third
+    /// and of the derivatives of the curve in the parameter plane; no allocation.
+    pub(crate) fn fourth_derivative(&self, t: f64) -> Option<Vec3> {
+        if let Some(direction) = self.straight() {
+            let uv = self.pcurve.eval(t);
+            return Some(along_line(&self.surface.fourth_derivatives(uv.x, uv.y)?, direction));
+        }
+        let c = self.pcurve.derivatives(t, MAX_DERIVATIVE_ORDER);
+        let uv = c.at(0);
+        let fourth = self.surface.fourth_derivatives(uv.x, uv.y)?;
+        let lower = self.surface.derivatives(uv.x, uv.y, MAX_DERIVATIVE_ORDER);
+        Some(lower.fourth_along_curve(&fourth, &c, self.pcurve.fourth_derivative(t)))
+    }
+
+    /// The fifth derivative ([`crate::Curve::fifth_derivative`]) along a straight line in the parameter plane:
+    /// C⁽⁵⁾ = Σⱼ C(5, j)·Δuʲ·Δv⁵⁻ʲ·∂uʲ ∂v⁵⁻ʲ S at the point of the line, the curve in the parameter plane being linear
+    /// in t. Empty for another curve in the parameter plane and for a surface without partial derivatives of that order
+    /// in closed form.
     ///
     /// # Preconditions
     /// `t` is finite and the point of the line lies in the domain of the surface.
     ///
     /// # Cost
     /// One evaluation of the line and of the partial derivatives of the order, no allocation.
-    pub(crate) fn higher_derivative(&self, t: f64, order: usize) -> Option<Vec3> {
+    pub(crate) fn fifth_derivative(&self, t: f64) -> Option<Vec3> {
         let direction = self.straight()?;
         let uv = self.pcurve.eval(t);
-        if order == NEXT_DERIVATIVE_ORDER {
-            Some(along_line(&self.surface.fourth_derivatives(uv.x, uv.y)?, direction))
-        } else if order == FIFTH_DERIVATIVES - 1 {
-            Some(along_line(&self.surface.fifth_derivatives(uv.x, uv.y)?, direction))
-        } else {
-            None
-        }
+        Some(along_line(&self.surface.fifth_derivatives(uv.x, uv.y)?, direction))
     }
 
-    /// A bound of |C⁽⁵⁾| over [t0, t1] along a straight line in the parameter plane ([`SurfaceCurve::higher_derivative`]):
+    /// A bound of |C⁽⁵⁾| over [t0, t1] along a straight line in the parameter plane ([`SurfaceCurve::fifth_derivative`]):
     /// Σⱼ C(5, j)·|Δu|ʲ·|Δv|⁵⁻ʲ·Bⱼ, Bⱼ the bound of |∂uʲ ∂v⁵⁻ʲ S| over the region of the range
     /// ([`SurfaceCurve::bounds_region`], [`SurfaceEval::fifth_derivative_bounds`]), rounded up. Empty where
-    /// [`SurfaceCurve::higher_derivative`] is, and where the range has no region.
+    /// [`SurfaceCurve::fifth_derivative`] is, and where the range has no region.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite, in the domain.
@@ -1314,20 +1338,6 @@ impl SurfaceCurve {
     }
 }
 
-/// The derivative of the order N − 1 of a surface along the straight line t ↦ (u, v) + t·d from its partial derivatives
-/// of that order, place j holding ∂uʲ ∂vᴺ⁻¹⁻ʲ S: Σⱼ C(N − 1, j)·d.xʲ·d.yᴺ⁻¹⁻ʲ·partials[j], the rule of Leibniz on a
-/// linear argument.
-///
-/// # Cost
-/// O(N²) products, no allocation.
-fn along_line<const N: usize>(partials: &[Vec3; N], d: Vec2) -> Vec3 {
-    let order = N - 1;
-    let power = |x: f64, n: usize| (0..n).fold(1.0, |p, _| p * x);
-    (0..N).fold(Vec3::ZERO, |sum, j| {
-        sum + partials[j] * (binomial(order, j) * power(d.x, j) * power(d.y, order - j))
-    })
-}
-
 impl CurveEval for SurfaceCurve {
     fn eval(&self, t: f64) -> Vec3 {
         let uv = self.pcurve.eval(t);
@@ -1968,15 +1978,121 @@ mod tests {
                 }
             }
         }
-        // Along a curve in the parameter plane that is no line, a curve on a cylinder has none.
+        // Along a curve in the parameter plane that is no line, a curve on a cylinder has the fourth and no fifth.
         let frame = helix_frame();
         let bent = Curve::Surface(Arc::new(SurfaceCurve::new(
             Surface::Cylinder(Cylinder::new(frame, 2.0)),
             PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 0.0), Vec2::X, Vec2::Y), 0.5)),
         )));
-        assert!(!bent.has_higher_derivatives());
-        assert_eq!((bent.fourth_derivative(0.3), bent.fifth_derivative(0.3)), (None, None));
+        assert!(bent.has_fourth_derivative() && !bent.has_higher_derivatives());
+        assert!(bent.fourth_derivative(0.3).is_some());
+        assert_eq!(bent.fifth_derivative(0.3), None);
         assert_eq!(bent.fifth_derivative_bound(0.1, 0.4), None);
+        // On an offset, which has no partial derivatives of the fourth order, neither.
+        let on_offset = Curve::Surface(Arc::new(SurfaceCurve::new(
+            crate::test_support::offset_cylinder(),
+            PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 0.0), Vec2::X, Vec2::Y), 0.5)),
+        )));
+        assert!(!on_offset.has_fourth_derivative() && !on_offset.has_higher_derivatives());
+        assert_eq!(on_offset.fourth_derivative(0.3), None);
+        assert_eq!(on_offset.fifth_derivative(0.3), None);
+    }
+
+    /// A curve of every type in the parameter plane, over t in [0, 1] within (0, 1)².
+    fn plane_curves() -> Vec<PCurve> {
+        let centre = Vec2::new(0.5, 0.45);
+        let knots = |knots: Vec<f64>| Arc::new(crate::KnotVector::new(3, knots, false).expect("valid knots"));
+        let points = vec![
+            Vec2::new(0.1, 0.2),
+            Vec2::new(0.3, 0.9),
+            Vec2::new(0.5, 0.1),
+            Vec2::new(0.8, 0.7),
+            Vec2::new(0.9, 0.3),
+        ];
+        let nurbs = |weights: Vec<f64>| {
+            let knots = knots(vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0]);
+            PCurve::Nurbs2(Arc::new(
+                crate::NurbsCurve2::new(knots, points.clone(), weights).expect("regular"),
+            ))
+        };
+        vec![
+            PCurve::Line2(Line2::new(Vec2::new(0.1, 0.2), Vec2::new(0.7, 0.4))),
+            PCurve::Circle2(Circle2::new(Frame2::new(centre, Vec2::X, Vec2::Y), 0.3)),
+            PCurve::Ellipse2(crate::Ellipse2::new(Frame2::new(centre, Vec2::Y, -Vec2::X), 0.4, 0.15)),
+            PCurve::Sinusoid2(crate::Sinusoid2::new(Vec2::new(0.1, 0.5), 0.8, 0.2, -0.1)),
+            nurbs(Vec::new()),
+            nurbs(vec![1.0, 2.0, 0.7, 1.5, 1.0]),
+        ]
+    }
+
+    /// Checks that `next` is the derivative of `lower` at t, by its difference quotient.
+    fn check_next(lower: impl Fn(f64) -> Vec3, next: Vec3, t: f64, what: &str) {
+        let step = 1e-5;
+        let quotient = (lower(t + step) - lower(t - step)) * (0.5 / step);
+        assert!(
+            next.dist(quotient) < 1e-6 * (1.0 + quotient.length()),
+            "{what} at {t}: {next:?} against {quotient:?}"
+        );
+    }
+
+    #[test]
+    fn the_fourth_derivative_in_the_parameter_plane_is_the_derivative_of_the_third() {
+        for c in plane_curves() {
+            let in_space = |d: Vec2| Vec3::new(d.x, d.y, 0.0);
+            for t in [0.1, 0.35, 0.8] {
+                let third = |t: f64| in_space(c.derivatives(t, 3).at(3));
+                check_next(third, in_space(c.fourth_derivative(t)), t, &c.to_string());
+            }
+        }
+        // Beyond its range a spline runs on as a cubic and a line.
+        let spline = &plane_curves()[4];
+        assert_eq!(spline.fourth_derivative(-0.01), Vec2::ZERO);
+        assert_eq!(spline.fourth_derivative(5.0), Vec2::ZERO);
+    }
+
+    #[test]
+    fn the_fourth_derivative_of_a_curve_on_a_surface_is_the_derivative_of_the_third() {
+        let frame = helix_frame();
+        let wave = |u: f64, v: f64| {
+            Ok(Vec3::new(
+                u,
+                v,
+                0.2 * pm_numerics::sin(3.0 * u) * pm_numerics::cos(2.0 * v),
+            ))
+        };
+        let (waved, _) =
+            crate::NurbsSurface::fit(vec![0.0, 1.0], vec![0.0, 1.0], [false; 2], wave).expect("a smooth surface");
+        for surface in [
+            Surface::Cylinder(Cylinder::new(frame, 2.0)),
+            Surface::Cone(Cone::new(frame, 2.0, 0.4)),
+            Surface::Plane(crate::Plane::new(frame)),
+            Surface::Sphere(crate::Sphere::new(frame, 2.0)),
+            Surface::Torus(crate::Torus::new(frame, 3.0, 1.0)),
+            Surface::Nurbs(Arc::new(waved)),
+        ] {
+            for pcurve in plane_curves() {
+                let what = format!("{pcurve} on {surface}");
+                let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve)));
+                assert!(curve.has_fourth_derivative(), "{what}");
+                for t in [0.1, 0.3333, 0.8] {
+                    let fourth = curve.fourth_derivative(t).expect("a closed form");
+                    check_next(|t| curve.derivatives(t, 3).at(3), fourth, t, &what);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_chain_rule_of_the_fourth_order_gives_a_straight_line_what_its_surface_has_along_it() {
+        let cone = Surface::Cone(Cone::new(helix_frame(), 2.0, 0.4));
+        let line = PCurve::Line2(Line2::new(Vec2::new(0.1, 0.2), Vec2::new(0.7, 0.4)));
+        let c = line.derivatives(0.3, MAX_DERIVATIVE_ORDER);
+        let uv = c.at(0);
+        let fourth = cone.fourth_derivatives(uv.x, uv.y).expect("a closed form");
+        let lower = cone.derivatives(uv.x, uv.y, MAX_DERIVATIVE_ORDER);
+        let general = lower.fourth_along_curve(&fourth, &c, line.fourth_derivative(0.3));
+        let along = Curve::Surface(Arc::new(SurfaceCurve::new(cone, line))).fourth_derivative(0.3);
+        assert!(along.expect("a closed form").dist(general) < 1e-14);
     }
 
     #[test]
