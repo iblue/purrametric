@@ -171,6 +171,13 @@ pub enum SketchError {
     /// A pattern would follow from itself: its step, its centre or a seed is, or lies on, one of its own instances. The
     /// entity, or the pattern where a point brings it back to itself.
     PatternOfItself(Name),
+    /// An offset would follow from itself: an entity it is taken from ends on a point that follows from the offset. The
+    /// offset.
+    OffsetOfItself(Name),
+    /// The entity is the parallel of a freeform curve of the sketch, which it is offset from and follows, and which
+    /// alone tells its shape: no relation but a point on it takes it, no pattern repeats it or goes along it, and it
+    /// has no mirror image. The entity.
+    FollowsSource(Name),
     /// The object belongs to an instance of a pattern and follows its seed, where alone this can be changed. The
     /// object.
     FollowsSeed(Name),
@@ -233,6 +240,8 @@ impl SketchError {
             E::AlreadyMirrored(name) => E::AlreadyMirrored(f(name)),
             E::NotRepeatable(name) => E::NotRepeatable(f(name)),
             E::PatternOfItself(name) => E::PatternOfItself(f(name)),
+            E::OffsetOfItself(name) => E::OffsetOfItself(f(name)),
+            E::FollowsSource(name) => E::FollowsSource(f(name)),
             E::FollowsSeed(name) => E::FollowsSeed(f(name)),
             E::StepOfPattern(name) => E::StepOfPattern(f(name)),
             E::Held(name) => E::Held(f(name)),

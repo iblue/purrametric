@@ -653,6 +653,85 @@ test('the offset of a spline of an earlier sketch follows it until it is extende
   expect(points.find(({ name }) => name === start)?.position[1]).toBeCloseTo(-5, 6);
 });
 
+/** How high the curve `name` of the open sketch comes, as it is shown. */
+function topOf(page: Page, name: number): Promise<number> {
+  return page.evaluate((entity) => {
+    const shown = window.purrametric?.store.getState().sketch?.entities.find((e) => e.name === entity)?.polylines[0];
+    return Math.max(...[...(shown ?? [])].filter((_, i) => i % 3 === 1));
+  }, name);
+}
+
+test('a spline of the sketch is offset, the offset follows it, and is a spline of its own once extended', async ({
+  page,
+  kernel,
+}) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await addLine(page, [45, -40], [45, 40]);
+  await choose(page, 'tool.spline');
+  await clickAt(page, toPage, [-30, 0]);
+  await clickAt(page, toPage, [0, 20]);
+  await clickAt(page, toPage, [30, 0]);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => drawnKinds(page)).toEqual(['line', 'interpolatingSpline']);
+  const named = async (kind: string) => {
+    const found = (await openSketchView(page)).entities.find(({ geometry }) => geometry.type === kind);
+    if (!found) {
+      throw new Error(`the sketch has a curve of the kind ${kind}`);
+    }
+    return found.name;
+  };
+  const spline = await named('interpolatingSpline');
+  await choose(page, 'tool.select');
+  await clickAt(page, toPage, await alongShown(page, spline, 0.3));
+  expect((await snapshot(page)).selection).toEqual([spline]);
+  await choose(page, 'offsetEntities');
+  await enter(page, 'Distance (mm)', 5);
+  // The kernel previews it before it is confirmed.
+  const previewed = () =>
+    page.evaluate(() => {
+      const sketch = window.purrametric?.store.getState().sketch;
+      const names = new Set(sketch?.previewed);
+      return sketch?.entities.filter(({ name }) => names.has(name)).map(({ geometry }) => geometry.type);
+    });
+  await expect.poll(previewed).toEqual(['fixedCurve']);
+  await page.locator('.pm-ok').click();
+  const following = () =>
+    page.evaluate(() => window.purrametric?.store.getState().sketch?.derivations.map(({ ownSources }) => ownSources));
+  await expect.poll(following).toEqual([[spline]]);
+  const parallel = await named('fixedCurve');
+  // To the left of the spline, whose top is its second point.
+  expect(await topOf(page, parallel)).toBeCloseTo(25, 1);
+  // The top of the spline is dragged up, and the offset goes along.
+  await settled(page);
+  const [from, to] = [toPage([0, 20]), toPage([0, 30])];
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => topOf(page, spline)).toBeGreaterThan(28);
+  await settled(page);
+  expect((await topOf(page, parallel)) - (await topOf(page, spline))).toBeCloseTo(5, 1);
+  // A double click on the offset changes its distance.
+  const on = toPage(await alongShown(page, parallel, 0.3));
+  await page.mouse.dblclick(on.x, on.y);
+  await enter(page, 'Distance (mm)', 8);
+  await page.locator('.pm-ok').click();
+  await expect.poll(async () => (await topOf(page, parallel)) - (await topOf(page, spline))).toBeCloseTo(8, 1);
+  // Extended to the line it is a spline of the user, and the one it was taken from stays.
+  const before = await topOf(page, spline);
+  await choose(page, 'tool.extend');
+  await clickAt(page, toPage, await alongShown(page, parallel, 0.9));
+  await clickAt(page, toPage, [45, -20]);
+  await expect.poll(following).toEqual([]);
+  // Besides the lines, among them the legs of the new spline.
+  const curves = (await drawnKinds(page)).filter((kind) => kind !== 'line');
+  expect(curves).toEqual(['interpolatingSpline', 'controlPointSpline']);
+  expect(await topOf(page, spline)).toBe(before);
+  expect(await failedRequests(page)).toEqual([]);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
 test('a spline whose end is put on a spline of an earlier sketch is made tangent to it there', async ({
   page,
   kernel,

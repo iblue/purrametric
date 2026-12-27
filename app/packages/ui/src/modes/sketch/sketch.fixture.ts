@@ -145,6 +145,16 @@ export function withFreeformOf(type: 'offset' | 'convert'): Revived<SketchView> 
   };
 }
 
+/**
+ * The sketch of `withFreeformOf('offset')` with the offset taken from circle 6 of the sketch itself in place of an edge
+ * of the model.
+ */
+export function withOwnOffset(): Revived<SketchView> {
+  const sketch = withFreeformOf('offset');
+  const derivations = sketch.derivations.map((derivation) => ({ ...derivation, sources: [], ownSources: [6] }));
+  return { ...sketch, derivations };
+}
+
 /** The distance ratio of `RATIO_SKETCH`. */
 export const RATIO = 15;
 

@@ -57,7 +57,7 @@ use pm_numerics::{
     larger_exact, second_order_reach, sin,
 };
 
-use crate::entity::{ConicEntity, EntityGeometry};
+use crate::entity::{ConicEntity, Entity, EntityGeometry};
 use crate::hanging::{Hanging, HangingGroup};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::quantity::{self, Axis};
@@ -333,20 +333,35 @@ fn free_along(system: &System, x: &Vector, sizes: &[Rest]) -> Vec<bool> {
     free(&held, &gradients)
 }
 
-/// The sizes of the entities of the user, each with its entity. An entity of an instance has the size of its original.
+/// The sizes of the entities of the user and of the offsets of these whose points are solved for, each with its entity.
+/// An entity of an instance has the size of its original.
 ///
 /// # Cost
 /// O(entities).
 fn own_sizes(sketch: &Sketch, system: &System) -> Vec<(EntityId, Size)> {
+    let is_solved_for = |e: &Entity| e.geometry.points().into_iter().all(|p| system.has_unknowns(p));
     sketch
         .entities()
         .filter(|(_, e)| !e.is_taken() && e.copy.is_none() && e.instance.is_none())
+        .filter(|(_, e)| !e.follows || is_solved_for(e))
         .flat_map(|(id, e)| {
             Size::of(&e.geometry, id, system)
                 .into_iter()
                 .map(move |size| (id, size))
         })
         .collect()
+}
+
+/// The [`own_sizes`] of `solution` that `before` has as well: an offset of entities of the sketch may consist of
+/// something else in a solution, and what it has new or on other points was of no size before.
+///
+/// # Cost
+/// O(entities).
+fn sizes_kept(before: &Sketch, solution: &Sketch, system: &System) -> Vec<(EntityId, Size)> {
+    let points = |sketch: &Sketch, entity: EntityId| sketch.try_entity(entity).map(|e| e.geometry.points());
+    let mut sizes = own_sizes(solution, system);
+    sizes.retain(|&(entity, _)| points(before, entity) == points(solution, entity));
+    sizes
 }
 
 /// The entities of `sizes` that vanish from `start` to `x` (see the module), one per size that does. A conic left free
@@ -435,14 +450,14 @@ fn is_rest_of_nothing(system: &System, x: &Vector, rest: Rest) -> bool {
 /// The entities of the user that vanish from `before` to `after` (see the module), one per size that does.
 ///
 /// # Preconditions
-/// Both have the same points, entities and constraints.
+/// Both have the same points, entities and constraints, up to those of offsets of entities of the sketch.
 ///
 /// # Cost
 /// That of the system; where little is left of a size, that of [`free_along`] more.
 pub(crate) fn vanished(before: &Sketch, after: &Sketch) -> Vec<EntityId> {
     let system = System::after(after, before.into(), &[]);
-    let (was, is) = (system.state_of(before), system.state_of(after));
-    vanishing(&system, &own_sizes(after, &system), &was, &is)
+    let (was, is) = (system.state_before(before, after), system.state_of(after));
+    vanishing(&system, &sizes_kept(before, after, &system), &was, &is)
 }
 
 /// An entity of which nothing is left in a solution.
@@ -488,11 +503,13 @@ fn with_its_own_points<'a>(
 ///
 /// # Parameters
 /// - `sketch`: `before` with the change, not solved.
+/// - `solution`: its solution. An offset of entities of the sketch may consist of something else in it; what it has new
+///   or on other points is not asked for its size.
 /// - `system`: the system `solution` was found with.
 /// - `asks`: whether an entity is asked for its size.
 ///
 /// # Preconditions
-/// `solution` has the points, entities and constraints of `sketch`.
+/// `solution` has the points, entities and constraints of `sketch`, up to those of such offsets.
 ///
 /// # Cost
 /// O(entities · log entities), and O(points) per entity with another point than before; where little is left of a size
@@ -505,20 +522,20 @@ pub(crate) fn collapse(
     system: &System,
     asks: impl Fn(EntityId) -> bool,
 ) -> Option<Collapse> {
-    let (start, x) = (system.state_of(sketch), system.state_of(solution));
+    let (start, x) = (system.state_before(sketch, solution), system.state_of(solution));
     let is_lost = |start: &Vector, size: Size| match (size, size.fate(start, &x, system.dimension())) {
         (Size::Side(_), _) | (_, Fate::Stays) => false,
         (_, Fate::Vanishes) => true,
         (_, Fate::Dwindles(rest)) => is_rest_of_nothing(system, &x, rest),
     };
-    let mut sizes = own_sizes(sketch, system)
+    let mut sizes = sizes_kept(sketch, solution, system)
         .into_iter()
         .filter(|&(entity, _)| asks(entity));
     let (entity, size, start) = sizes.find_map(|(entity, size)| {
         let start = with_its_own_points(sketch, before, system, &start, entity);
         is_lost(&start, size).then_some((entity, size, start))
     })?;
-    let beside = moved_beside(system, &Group::all(sketch, system, &start, &[]), &start);
+    let beside = moved_beside(system, &Group::all(solution, system, &start, &[]), &start);
     let gradient = size.gradient(&beside, system.dimension());
     let rows = system.evaluate(&beside).1.rows_giving(&gradient);
     let held_by = owners(system, rows.into_iter().flatten());

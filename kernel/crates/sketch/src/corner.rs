@@ -56,6 +56,9 @@ pub(crate) struct Corner {
     pub point: SketchPointId,
     /// The two segments, ascending by ID.
     pub curves: [EntityId; 2],
+    /// What each of them was before the corner made it one of the user, e.g. an entity of an instance; itself where it
+    /// was one already.
+    pub were: [EntityId; 2],
     pub chain: CurveChain,
     pub plane: Plane,
 }
@@ -105,7 +108,7 @@ impl Sketch {
         }
         let ends = |entity: EntityId, point: SketchPointId| {
             let e = self.entity(entity);
-            !e.is_taken() && e.copy.is_none() && ends_a_segment(&e.geometry, point) && !self.is_held(point)
+            !e.is_derived() && e.copy.is_none() && ends_a_segment(&e.geometry, point) && !self.is_held(point)
         };
         let mut pairs = BTreeMap::new();
         for group in groups {
@@ -141,8 +144,9 @@ impl Sketch {
         }
         let [a, b] = self.corner_curves(point)?;
         self.refuse_seam(a, b)?;
-        let mut curves = [self.own_entity(a)?, self.own_entity(b)?];
-        curves.sort_unstable();
+        let mut owned = [(self.own_entity(a)?, a), (self.own_entity(b)?, b)];
+        owned.sort_unstable();
+        let (curves, were) = (owned.map(|(curve, _)| curve), owned.map(|(_, was)| was));
         let segment = |side: usize| {
             let path = self
                 .entity_curve(curves[side])?
@@ -170,6 +174,7 @@ impl Sketch {
         Ok(Corner {
             point,
             curves,
+            were,
             chain,
             plane,
         })

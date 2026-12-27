@@ -40,17 +40,13 @@ fn dissolved(s: &Sketch, id: PatternId) -> Sketch {
 
 /// Checks that all of `s` but the steps of the pattern is in `after`, at its place within `off` and under its name,
 /// every relation and dimension but those on the steps among it, and that nothing is an instance of the pattern there.
-/// A step stays where another pattern repeats it or lies about it.
+/// A step stays where another pattern repeats it or lies about it, or an offset is taken from it.
 ///
 /// # Parameters
 /// - `case`: what is checked, for the messages.
 pub(crate) fn assert_stays(s: &Sketch, after: &Sketch, id: PatternId, off: f64, case: &str) {
-    let is_needed = |step: EntityId| {
-        s.patterns()
-            .any(|(_, p)| p.seeds.contains(&step) || p.layout.guide() == Some(&step))
-    };
     let of_pattern = s.pattern(id).layout.steps().copied();
-    let steps: Vec<EntityId> = of_pattern.filter(|&step| !is_needed(step)).collect();
+    let steps: Vec<EntityId> = of_pattern.filter(|&step| !s.is_followed(step)).collect();
     for (entity, had) in s.entities().filter(|(entity, _)| !steps.contains(entity)) {
         let has = after.entity(entity);
         assert_eq!((&has.name, has.construction), (&had.name, had.construction), "{case}");

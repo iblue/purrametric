@@ -284,6 +284,7 @@ impl SketchContent {
                 .iter()
                 .map(|d| ContentDerivation {
                     name: name(&d.name),
+                    own: d.own.iter().map(|s| s.map(name)).collect(),
                     released: d
                         .released
                         .iter()
@@ -376,6 +377,7 @@ impl SketchContent {
             name: Name::numbered(Some(sketch.clone()), Token::Boundary, number),
             kind: DerivationKind::Boundary,
             sources: Vec::new(),
+            own: Vec::new(),
             construction: false,
             held: false,
             released: Vec::new(),
