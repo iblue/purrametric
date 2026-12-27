@@ -11,6 +11,7 @@ use pm_geometry::*;
 use pm_numerics::*;
 use pm_trace::{Counter, CounterSet, Trace, TraceLevel, monotonic_clock};
 
+use super::run_out::in_order;
 use super::{BLEND_MARCH_HALVINGS, Build, Room, SupportPoint, nearest_solution};
 use crate::march::{MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE};
 use crate::prelude::*;
@@ -703,13 +704,23 @@ fn the_anchor_of_a_run_out_takes_the_cross_sections_known_on_the_way_as_places_o
 /// in u = x / length, 1 in v = (y / width + 1) / 2), with the line along x where both meet: the normals of the two
 /// differ by the angle a·x² + `lacking` along the line. Seen from above, the patch bends down beyond y = 0.
 fn hardly_opening_parts(a: f64, lacking: f64, (length, width): (f64, f64)) -> (Surface, Surface, Curve) {
-    let u = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("clamped"));
+    opening_parts(&[lacking, lacking, a * length * length + lacking], (length, width))
+}
+
+/// The parts of [`hardly_opening_parts`] with the patch z = −s(x)·y, whose slope s is the polynomial of the Bernstein
+/// coefficients `slopes` over [0, `length`], in u of the degree of that polynomial.
+fn opening_parts(slopes: &[f64], (length, width): (f64, f64)) -> (Surface, Surface, Curve) {
+    let degree = slopes.len() - 1;
+    let ends = [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat();
+    let u = Arc::new(KnotVector::new(degree, ends, false).expect("clamped"));
     let v = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("clamped"));
-    let slopes = [lacking, lacking, a * length * length + lacking];
-    let points: Vec<Vec3> = [0.0, 0.5, 1.0]
-        .into_iter()
-        .zip(slopes)
-        .flat_map(|(part, slope)| [-width, width].map(|y| Vec3::new(length * part, y, -slope * y)))
+    let points: Vec<Vec3> = slopes
+        .iter()
+        .enumerate()
+        .flat_map(|(i, slope)| {
+            let x = length * i as f64 / degree as f64;
+            [-width, width].map(|y| Vec3::new(x, y, -slope * y))
+        })
         .collect();
     let weights = vec![1.0; points.len()];
     let patch = Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, points, weights).expect("regular")));
@@ -1034,6 +1045,73 @@ fn a_round_closes_where_its_supports_lack_a_little_to_be_tangent_at_the_end_of_a
         }
         assert!(build.beside_run_out(limit.solution.u).is_some());
     }
+}
+
+#[test]
+fn a_round_has_no_width_where_its_supports_turn_the_other_way_beside_the_end() {
+    // The supports open by 3.4e-3·x²·(x − 0.3): 2.4e-3 at 1 from the end, and to the other side by up to 1.4e-5 within
+    // 0.3 of it, as a fitted Face does beside the wall it was made tangent to. A ball of 6 on each of them by itself
+    // has its right contact point up to 8e-5 left of the left one there. The round takes both at one place, on both
+    // supports, and is as wide as the supports turn the ball from where they open to its side.
+    let (steep, turn, r) = (3.4e-3, 0.3, 6.0);
+    let (length, width) = (2.4, 4.0);
+    let slope = |x: f64| steep * x * x * (x - turn);
+    let most = steep * 4.0 / 27.0 * turn * turn * turn;
+    let slopes = [0.0, 0.0, -steep * turn * length * length / 3.0, slope(length)];
+    let d = with_modelled_ends(&running_out_at_the_start(
+        opening_parts(&slopes, (length, width)),
+        length,
+        Law::Constant(r),
+    ));
+    for b in [
+        along_the_edge(d.clone()),
+        by_the_rule(&d).expect("a ball fits along the whole edge"),
+    ] {
+        for x in [0.02, 0.1, 0.2, 0.28] {
+            let s = solution_at(&b, x);
+            assert!(Build::of_surface(&b).beside_run_out(x).is_some());
+            let apart = s.contacts[0].dist(s.contacts[1]);
+            assert!(apart < 10.0 * CORRECTOR_TARGET, "{x}: {apart:e} apart");
+        }
+        for x in [0.32, 0.4, 0.6, 0.8, 1.0] {
+            let s = solution_at(&b, x);
+            let (band, turned) = ((s.contacts[0] - s.contacts[1]).dot(Vec3::Y), r * slope(x));
+            assert!(
+                (band - turned).abs() < 0.01 * turned + r * most,
+                "{x}: {band:e} against {turned:e}"
+            );
+        }
+        for i in 0..=40 {
+            let x = length * f64::from(i) / 40.0;
+            let (s, c) = (solution_at(&b, x), b.fitted_point(x));
+            assert!((s.ball.z - r).abs() < r * most, "{x}: {:e}", s.ball.z - r);
+            for (side, contact) in [(0, c.left), (1, c.right)] {
+                let off = b.definition().support_position(side, contact).dist(s.ball) - r;
+                assert!(off.abs() < 2.0 * FIT_ACCURACY, "{x}: {off:e} on the support {side}");
+            }
+        }
+    }
+}
+
+#[test]
+fn two_contact_points_the_wrong_way_round_take_the_place_halfway_between() {
+    let at = |value: f64, rate: f64| Jet::new([value, rate]);
+    // In their order, and at one place, each keeps its own with its motion.
+    for told in [[at(-2.0, 1.0), at(3.0, 5.0)], [at(0.5, 1.0), at(0.5, 5.0)]] {
+        assert_eq!(in_order(told), Ok(told));
+    }
+    // The wrong way round both take the middle, and its motion.
+    let half = MAX_LOCAL_TOL / 2.0;
+    let middle = at(0.25, 3.0);
+    let told = [at(0.25 + 0.9 * half, 1.0), at(0.25 - 0.9 * half, 5.0)];
+    let [left, right] = in_order(told).expect("within the largest local tolerance");
+    for place in [left, right] {
+        assert!((place.value() - middle.value()).abs() < 1e-15);
+        assert_eq!(place.derivative(1), middle.derivative(1));
+    }
+    // By more than a tolerance can hold the supports tell another side.
+    let told = [at(0.25 + 1.1 * half, 1.0), at(0.25 - 1.1 * half, 5.0)];
+    assert_eq!(in_order(told), Err(SolveError::NotConverged));
 }
 
 /// The knots of degree 3 over [0, `length`], each end four times, with the knots `inner` between.
