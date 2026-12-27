@@ -61,7 +61,9 @@ pub trait GeometricAlgorithmsCurvatureStrip {
     /// On each row, all meetings with the support in the checked width lie on
     /// a single graph containing this spring. The remaining support is farther
     /// away than the search distance there. The graph height proof spans the
-    /// entire transverse Curve for either kind of search.
+    /// entire transverse Curve for either kind of search. Beside an end where the
+    /// blend runs out ([`BlendDefinition::run_out_ends`]) the sections are narrower than the
+    /// touch and need not leave the zone: the reach covers them whole.
     ///
     /// # Preconditions
     /// A shared search requires the same solver Surface for both supports. Verify both
@@ -235,7 +237,8 @@ impl GeometricAlgorithmsCurvatureStrip for CurvatureStrip {
         };
         let on = &self.springs[i];
         let rows: Vec<Range> = self.retained_rows(retained).map(|(_, part)| part).collect();
-        crate::departure::check_rows(&self.net, &rows, side, tolerance, distance, |row| {
+        let runs_out = definition.run_out_ends().map(|end| end.is_some());
+        crate::departure::check_rows(&self.net, &rows, side, [tolerance, distance], runs_out, |row| {
             let at = on.eval(row.middle());
             let e = wall.normal(at.x, at.y) * -centre.sign();
             // Use the diameter of the row in each coordinate of the

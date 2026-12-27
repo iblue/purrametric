@@ -29,6 +29,11 @@ const ORDERS: usize = PIECE_POINTS + 1;
 /// The last order of the jets over the interval, the sixth derivative.
 const SIXTH: usize = ORDERS - 1;
 
+/// The largest share of the shorter transition by which the tube of a proof displaces the section ([`Sample::radii`]).
+/// The map of the Newton certificate loses about twenty times that share of its contraction, as the four unknowns of
+/// the layout vary together over the tube: a hundredth leaves four fifths of it to the variation along the interval.
+const TUBE_SHARE: f64 = 0.01;
+
 /// The values at the nodes are ranges without derivatives.
 type Value = Jet<Range, 1>;
 type Scalar = Jet<Range, ORDERS>;
@@ -40,21 +45,45 @@ type State<T, const V: usize> = [T; V];
 struct Sample<const V: usize> {
     u: f64,
     values: State<f64, V>,
+    /// Per unknown the displacement of the section per unit of its change, taken from this station alone.
+    levers: State<f64, V>,
 }
 
 impl<const V: usize> Sample<V> {
-    fn new(solution: &SectionSolution, station: &CurvatureStation) -> Self {
+    /// The turn moves the second spring by the radius and a length moves its joint by itself. Where the section gets
+    /// thinner, the turn and the lengths shrink with its chord, but the curvature does not: a change of the curvature
+    /// by one share of itself weighs as much as a change of the chord by the same share.
+    fn new(solution: &SectionSolution, station: &CurvatureStation, supports: &impl Supports<V>) -> Self {
         let arc = &station.arc;
-        let end = arc.nodes[3].point;
+        let [start, end] = [0, 3].map(|i: usize| arc.nodes[i].point);
+        let curvature = arc.nodes[1].curvature;
         let mut values = [0.0; V];
-        values[..LAYOUT].copy_from_slice(&[
-            atan2(end.y, end.x),
-            arc.lengths[0],
-            arc.lengths[2],
-            arc.nodes[1].curvature,
-        ]);
+        values[..LAYOUT].copy_from_slice(&[atan2(end.y, end.x), arc.lengths[0], arc.lengths[2], curvature]);
         values[LAYOUT..].copy_from_slice(&solution.x[..V - LAYOUT]);
-        Self { u: solution.u, values }
+        let mut levers = [0.0; V];
+        levers[..LAYOUT].copy_from_slice(&[start.x, 1.0, 1.0, (end - start).length() / curvature]);
+        supports.contact_levers(&values[LAYOUT..], &mut levers[LAYOUT..]);
+        Self {
+            u: solution.u,
+            values,
+            levers,
+        }
+    }
+
+    /// The change of each unknown that displaces the section by one linear resolution, or by [`TUBE_SHARE`] of its
+    /// shorter transition where that is less, so that the tube of a thin section stays thin beside it.
+    fn radii(&self) -> State<f64, V> {
+        let shorter = smaller_exact(
+            self.values[1],
+            self.values[2],
+            "the lengths of two transitions, of which the shorter one limits the tube",
+        );
+        let displacement = smaller_exact(
+            LINEAR_RESOLUTION,
+            TUBE_SHARE * shorter,
+            "two limits of the tube, of which the smaller holds both",
+        );
+        self.levers.map(|lever| displacement / lever)
     }
 }
 
@@ -357,7 +386,8 @@ fn integrate(
 /// curvature of the middle. The remaining unknowns are the free
 /// contact coordinates in the order of the station solve.
 trait Supports<const V: usize> {
-    fn contact_levers(&self, out: &mut [f64]);
+    /// The lengths of the partials of the supports by the contact coordinates at the place `contacts`.
+    fn contact_levers(&self, contacts: &[f64], out: &mut [f64]);
 
     fn springs<const N: usize>(
         &self,
@@ -536,11 +566,12 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
         Some([values, solve(1)?])
     }
 
-    /// The predictor is tested in a tube corresponding to one linear
-    /// resolution of displacement at each unknown's natural lever.
-    /// Two adjacent certificates identify the same root at their
-    /// shared station if both predictor boxes contain the half box
-    /// about that station and both roots lie inside the half box.
+    /// The predictor is tested in a tube corresponding to at most one linear
+    /// resolution of displacement at each unknown's natural lever
+    /// ([`Sample::radii`]), the larger of the two ends. The box of a station
+    /// follows from the station alone. Two adjacent certificates identify
+    /// the same root at their shared station if both predictor boxes contain
+    /// the half box about that station and both roots lie inside the half box.
     ///
     /// At any particular u the correction is a constant in its certified box. The same constant holds at every node
     /// and in the sixth derivative, which is enclosed over the whole tube: no derivative of the unknown correction
@@ -560,17 +591,27 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
         let over = sizes.over;
         let [a, m, b] = [0, 1, 2].map(|i| self.refined(samples[i], sizes.samples[i]));
         let p = Prediction::new(domain, [a?, m?, b?]);
-        let r = self.size.law().min();
-        let mut levers = [0.0; V];
-        self.model.contact_levers(&mut levers[LAYOUT..]);
-        levers[..LAYOUT].copy_from_slice(&[r, 1.0, 1.0, r * r]);
-        let radii = levers.map(|lever| LINEAR_RESOLUTION / lever);
-        if !radii
+        let ends = [samples[0], samples[2]];
+        let r = smaller_exact(
+            ends[0].levers[0],
+            ends[1].levers[0],
+            "two radii of the ball, of which the smaller gives the smaller lever",
+        );
+        let boxes = ends.map(|sample| sample.radii());
+        if !boxes
+            .as_flattened()
             .iter()
             .all(|r| r.is_finite() && LowerBound::new(*r).exceeds(UpperBound::ZERO))
         {
             return None;
         }
+        let radii: State<f64, V> = std::array::from_fn(|i| {
+            larger_exact(
+                boxes[0][i],
+                boxes[1][i],
+                "the tube contains the box of each end, whichever is the larger",
+            )
+        });
         let u_over = Scalar::variable(domain);
         let predicted = p.at(u_over);
         let tube: State<Scalar, V> =
@@ -601,11 +642,11 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
             std::array::from_fn(|i| QuinticNodes::enclosed(residuals[i], whole[i].derivative(SIXTH), domain));
         let jacobian = self.jacobian(domain, over.value(), tube.map(|x| x.value()))?;
         let error = Newton::certified_error(residual, jacobian, radii)?;
-        for sample in [samples[0], samples[2]] {
+        for (sample, around) in ends.iter().zip(boxes) {
             let here = p.at(Value::constant(Range::point(sample.u)));
             for i in 0..V {
                 let separation = here[i].value().reach_from(sample.values[i]) + error[i];
-                if !LowerBound::new(radii[i] / 2.0).exceeds(separation) {
+                if !LowerBound::new(around[i] / 2.0).exceeds(separation) {
                     return None;
                 }
             }
@@ -1236,7 +1277,7 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
             .map(|s| CurvatureStation::at(self.supports, s, self.shape).ok());
         let stations = [a?, m?, b?];
         let spans = stations[1].arc.spans();
-        let samples = std::array::from_fn(|i| Sample::new(&solutions[i], &stations[i]));
+        let samples = std::array::from_fn(|i| Sample::new(&solutions[i], &stations[i], &self.model));
         let mut sections = self.sections(domain, samples)?;
         let [left, middle, right] = sections.over.lengths.map(|l| l.value());
         let total = left.plus(middle).plus(right);

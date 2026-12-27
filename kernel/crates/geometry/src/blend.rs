@@ -1437,31 +1437,37 @@ impl BlendSection {
     }
 
     /// Whether the cross section closes in a point where the supports become tangent, so that the blend can run out
-    /// there: the arc of a ball whose size is its radius, which keeps its contacts together as the wedge closes. A
-    /// conic needs the tangents of both supports, which a point where they become tangent does not give; a chamfer has
-    /// no ball.
+    /// there: the section of a ball whose size is its radius, whose contacts come together as the wedge closes. The
+    /// arc of the ball lies between them, a conic in the triangle of the two tangents, which closes with them, and the
+    /// transitions of a curvature-continuous section shrink with their distance. A width keeps the contacts apart, and
+    /// a chamfer has no ball.
     ///
-    /// What the run-out asks, from the curve of the section and from what fixes its ball.
+    /// What the run-out asks, from what fixes the ball alone.
     ///
     /// # Returns
-    /// True for the arc of a ball of a radius, false otherwise.
+    /// True for a ball of a radius, whatever its curve, false otherwise.
     ///
     /// # Cost
     /// O(1).
     ///
     /// # Examples
     /// ```
-    /// use pm_geometry::{BlendSection, Law};
+    /// use pm_geometry::{BallCurve, BallSize, BlendSection, Law};
     ///
     /// assert!(BlendSection::circular(Law::Constant(1.0)).shrinks_where_tangent());
-    /// assert!(!BlendSection::conic(Law::Constant(1.0), Law::Constant(0.5)).shrinks_where_tangent());
+    /// assert!(BlendSection::conic(Law::Constant(1.0), Law::Constant(0.5)).shrinks_where_tangent());
+    /// let width = BlendSection::Ball {
+    ///     size: BallSize::Width(Law::Constant(1.0)),
+    ///     curve: BallCurve::Arc,
+    /// };
+    /// assert!(!width.shrinks_where_tangent());
     /// ```
     pub fn shrinks_where_tangent(&self) -> bool {
         matches!(
             self,
             BlendSection::Ball {
                 size: BallSize::Radius(_),
-                curve: BallCurve::Arc,
+                ..
             }
         )
     }
@@ -5481,6 +5487,48 @@ impl Blended {
         }
     }
 
+    /// The signed distance of `p` from the plane of the cross section at u, positive on the side towards which the
+    /// cross section moves as u grows. Empty for a folded blend, whose cross sections do not come closer together
+    /// along the edge, and where the cross section spans no plane.
+    ///
+    /// Its sign on both sides of a place encloses the cross section through `p` where an end of the blend is near, from
+    /// which [`Blended::section_through`] would have to start beyond it. On a fitted strip the plane is that of the
+    /// centre and the tangent at the middle of the section ([`CurvatureStrip::section_motion`]).
+    ///
+    /// # Parameters
+    /// - `p`: the point, anywhere in space.
+    /// - `u`: the parameter of the cross section.
+    ///
+    /// # Returns
+    /// The signed distance, in model units.
+    ///
+    /// # Preconditions
+    /// The blend has a cross section at u.
+    ///
+    /// # Cost
+    /// One evaluation of the fit of the blend surface or of the strip.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn look(blended: &pm_geometry::Blended, u: f64, p: pm_numerics::Vec3) {
+    /// use pm_geometry::Blended;
+    /// if let Some(ahead) = blended.ahead_of_section(p, u) {
+    ///     // The cross section through p lies at a larger u where p lies ahead of this one.
+    ///     let _further = ahead > 0.0;
+    /// }
+    /// # }
+    /// ```
+    pub fn ahead_of_section(&self, p: Vec3, u: f64) -> Option<f64> {
+        let (centre, motion) = match self.curvature() {
+            Some((_, strip, _)) => (strip.centre(u), strip.section_motion(u)),
+            None => {
+                let circle = self.procedural()?.circle(u);
+                (circle.centre, circle.motion())
+            }
+        };
+        motion.map(|along| (p - centre).dot(along))
+    }
+
     /// The parameter u of the ball whose centre is `centre`: the plane perpendicular to the edge at u through it, in
     /// which the centre of the ball at u lies by the definition of the blend (see [`BlendSurface`]); unrolled next to
     /// `near_u` for a rotation. Whether the ball there has that centre is the question of the caller.
@@ -6270,7 +6318,14 @@ mod tests {
             (BlendSection::circular(one()), [true, true, false, true]),
             (
                 BlendSection::conic(one(), Law::Constant(0.5)),
-                [false, false, false, true],
+                [false, true, false, true],
+            ),
+            (
+                BlendSection::Ball {
+                    size: BallSize::Radius(one()),
+                    curve: BallCurve::Curvature { shape: 0.5, g3: false },
+                },
+                [false, true, false, true],
             ),
             (chord_width(1.0), [true, false, false, true]),
             (

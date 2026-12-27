@@ -16,10 +16,9 @@ const TERMS: usize = NEXT_DERIVATIVE_ORDER + 1;
 type Derivatives = Jet<Range, TERMS>;
 
 /// A rectangle containing the entire prediction and correction.
-/// Both representations use the same local scale for the unknowns.
 struct Local<'a> {
+    surface: &'a Surface,
     region: Box2,
-    levers: [f64; 2],
     map: Map<'a>,
 }
 
@@ -52,7 +51,7 @@ impl<'a> Local<'a> {
     /// the correction tube. The complete argument is tested at every use.
     fn new(surface: &'a Surface, side: NormalSide, [a, centre, b]: [Vec2; 3]) -> Option<Self> {
         let derivatives = surface.derivatives(centre.x, centre.y, MAX_DERIVATIVE_ORDER);
-        let levers = [derivatives.at(1, 0).length(), derivatives.at(0, 1).length()];
+        let levers = partial_lengths(&derivatives);
         let extent = |i: usize| {
             let travel = |p: Vec2| Range::point(p.component(i)).reach_from(centre.component(i));
             let correction = Range::point(2.0 * LINEAR_RESOLUTION).over(Range::point(levers[i]));
@@ -68,8 +67,13 @@ impl<'a> Local<'a> {
             Some(map) => Map::Closed(map, side),
             None => Map::Enclosed(Taylor::new(surface, side, region)?),
         };
-        Some(Self { region, levers, map })
+        Some(Self { surface, region, map })
     }
+}
+
+/// The lengths of the two partials, the levers of the parameters there.
+fn partial_lengths(derivatives: &SurfaceDerivatives) -> [f64; 2] {
+    [derivatives.at(1, 0).length(), derivatives.at(0, 1).length()]
 }
 
 impl<'a> Taylor<'a> {
@@ -113,8 +117,8 @@ fn powers<const N: usize>(x: Jet<Range, N>) -> [Jet<Range, N>; TERMS] {
 }
 
 impl Support for Local<'_> {
-    fn levers(&self) -> [f64; 2] {
-        self.levers
+    fn levers(&self, uv: Vec2) -> [f64; 2] {
+        partial_lengths(&self.surface.derivatives(uv.x, uv.y, 1))
     }
 
     fn at<const N: usize>(&self, uv: [Jet<Range, N>; 2]) -> Option<(Jet3<Range, N>, Form<N>)> {

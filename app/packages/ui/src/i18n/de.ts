@@ -2436,7 +2436,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.CourseWithoutLength':
     'Die Länge von {o0} lässt sich nicht messen, daher kann sich der Radius an ihr entlang nicht ändern.',
   'error.Operation.Blend.CannotRunOut':
-    'Die Fase kann entlang {o0} nicht auslaufen: Die Flächen werden dort tangential, und sie hätte keine Tiefe.',
+    'Eine Fase oder eine Verrundung mit fester Sehnenbreite kann entlang {o0} nicht auslaufen: Die Flächen werden dort tangential, und sie hätte keine Tiefe.',
   'error.Operation.Blend.AngleMisses':
     'Im angegebenen Winkel erreicht der Schnitt der Fase entlang {o0} die zweite Fläche nicht. Einen kleineren Winkel wählen.',
   'error.Operation.Blend.TooSmall': 'Die Verrundung oder Fase entlang {o0} wird kleiner als die Mindestgröße.',

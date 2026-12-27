@@ -631,6 +631,42 @@ impl CurvatureStrip {
         self.centres.eval(self.net.u_knots().reduce(u))
     }
 
+    /// The direction in which the section moves along the strip as u grows: the unit normal, on that side, of the
+    /// plane through the centre and the tangent of the section at its middle. Empty where that tangent points at the
+    /// centre or vanishes.
+    ///
+    /// The middle of the section keeps its direction from the centre and its tangent apart for every turn, where the
+    /// directions to the two springs become parallel as the section gets thin or opens to a half turn. The side
+    /// follows from the order of the two springs, as for a circle ([`crate::SectionCircle::motion`]), so it is known
+    /// also where the section stands still.
+    ///
+    /// # Preconditions
+    /// The parameter belongs to the fitted longitudinal interval or
+    /// a periodic copy of it.
+    ///
+    /// # Cost
+    /// The first derivatives of the net and one centre.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn motion(strip: &pm_geometry::CurvatureStrip) {
+    /// use pm_geometry::SurfaceEval;
+    /// let start = strip.net.u_knots().range().0;
+    /// let along = strip.section_motion(start).expect("a section with a plane");
+    /// // The spring moves forward with the section.
+    /// assert!(strip.net.derivatives(start, -1.0, 1).at(1, 0).dot(along) > 0.0);
+    /// # }
+    /// ```
+    pub fn section_motion(&self, u: f64) -> Option<Vec3> {
+        let u = self.net.u_knots().reduce(u);
+        let middle = self.net.derivatives(u, 0.0, 1);
+        // The tangent runs from the left spring to the right one.
+        middle
+            .at(0, 1)
+            .cross(middle.at(0, 0) - self.centres.eval(u))
+            .normalized()
+    }
+
     /// Find a ray from a rolling centre through the strip to a point.
     /// The whole Curve at a fixed u participates even when it leaves
     /// the plane of the prescribed section.
@@ -780,6 +816,76 @@ mod tests {
             })
             .collect();
         NurbsSurface::new(basis(0.0, 1.0, &[]), basis(-1.0, 1.0, &[]), points, Vec::new()).unwrap()
+    }
+
+    /// The angle about the axis over which the ball of [`around_a_room`] rolls.
+    const ROLLED: f64 = 0.3;
+
+    /// The strip of a ball of radius 1 that rolls about z in the corner of the floor z = 0, on its left, and the wall of
+    /// a round room of radius 4, over the angles from 0 to [`ROLLED`]. Its centre runs on the circle of radius 3.
+    fn around_a_room() -> CurvatureStrip {
+        use crate::{Cylinder, Frame, Surface, test_support::plane};
+        let (room, path) = (4.0, 3.0);
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let wall = Surface::Cylinder(Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap(), room));
+        let balls: Vec<_> = (0..=3)
+            .map(|k| {
+                let u = ROLLED * f64::from(k) / 3.0;
+                let (out, along) = (radial(u), radial(u + std::f64::consts::FRAC_PI_2));
+                let contacts = [out * path, out * room + Vec3::Z];
+                let places = [&floor, &wall].map(|s| s.uv_of(contacts[usize::from(s == &wall)], Vec2::new(u, 1.0)));
+                let [on_floor, on_wall] = places.map(|place| place.expect("a contact on its support"));
+                let ahead = floor
+                    .uv_of(contacts[0] + along * path, Vec2::ZERO)
+                    .expect("the floor is flat")
+                    - on_floor;
+                SectionSolution {
+                    u,
+                    x: [on_floor.x, on_floor.y, on_wall.x, on_wall.y],
+                    rate: [ahead.x, ahead.y, 1.0, 0.0],
+                    ball: out * path + Vec3::Z,
+                    ball_rate: along * path,
+                    radius: 1.0,
+                    radius_rate: 0.0,
+                    radius_accel: 0.0,
+                    contacts,
+                    contact_rates: [along * path, along * room],
+                }
+            })
+            .collect();
+        let sections: Vec<_> = balls
+            .iter()
+            .map(|s| CurvatureStation::at([&floor, &wall], s, 0.5).unwrap())
+            .collect();
+        CurvatureStrip::interpolate(&balls, &sections, &[], false, [None; 2], &KeptProjections::default())
+            .unwrap()
+            .pop()
+            .unwrap()
+    }
+
+    /// The unit vector at the angle `u` about z from x.
+    fn radial(u: f64) -> Vec3 {
+        let (sin, cos) = pm_numerics::sin_cos(u);
+        Vec3::new(cos, sin, 0.0)
+    }
+
+    #[test]
+    fn a_section_moves_along_the_circle_its_ball_rolls_on_and_has_no_plane_through_a_centre_on_it() {
+        let strip = around_a_room();
+        for k in 0..=12 {
+            let u = ROLLED * f64::from(k) / 12.0;
+            let along = strip.section_motion(u).expect("a section with a plane");
+            let expected = radial(u + std::f64::consts::FRAC_PI_2);
+            assert!(along.dist(expected) < 1e-7, "{u}: {along:?} against {expected:?}");
+        }
+        // The same net with its centre on the middle of the first section.
+        let middle = strip.net.eval(0.0, 0.0);
+        let still = [middle, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO];
+        let centred = CurvatureStrip {
+            centres: Arc::new(Pieces::from_power(vec![0.0, ROLLED], vec![still])),
+            ..strip
+        };
+        assert_eq!(centred.section_motion(0.0), None);
     }
 
     #[test]

@@ -4,12 +4,15 @@
 use pm_geometry::{FIT_MAX_PATCHES, HigherDerivativeBounds, NurbsSurface, SupportSide, SurfaceEval, SurfaceGraph};
 use pm_numerics::{Box2, Range, UpperBound, Vec2, compare_exact, equal_exact, is_finite_range};
 use std::cmp::Ordering;
+use std::collections::VecDeque;
 
 use crate::UnverifiedClearance;
 
 /// Search limits over one side of the fitted strip, established by
 /// the complete graph checks. A point inside the limits still needs
 /// a contact test. The bounds apply at the checked tolerance and below.
+/// On rows beside a run-out the zone may hold the whole section, and the limits
+/// are then those of the section itself.
 #[derive(Clone, Copy, Debug)]
 pub struct SpringZone {
     /// Number of accepted rectangles, including the continuations.
@@ -138,6 +141,45 @@ pub trait GeometricAlgorithmsSurfaceGraph {
     ) -> Result<SpringZone, UnverifiedClearance>;
 }
 
+/// Where a transverse path ends against the zone of the wall, over an interval in u.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    /// Strictly beyond the zone everywhere.
+    Beyond,
+    /// Strictly inside it everywhere: the section is narrower there than the touch of the strip.
+    Inside,
+    /// The bounds hold the level of the exit.
+    Unresolved,
+}
+
+/// The part of one path of a row over a knot rectangle of the strip.
+struct Piece {
+    exit: Exit,
+    rectangle: Box2,
+    /// Bounds of the higher partials of the strip over the rectangle, which holds every cell of its subdivision.
+    higher: HigherDerivativeBounds,
+}
+
+/// The two halves of the cell `r`, cut across the direction in which the enclosed quantity varies most: the height where
+/// its bounds `heights` are known, the place in space until then. None where the cell cannot be cut there.
+fn halves(strip: &NurbsSurface, r: Box2, heights: Option<pm_geometry::GraphHeights>) -> Option<[Box2; 2]> {
+    let delta = r.max - r.min;
+    let speed = match heights {
+        Some(h) => Vec2::new(h.along.largest_magnitude(), h.rate.largest_magnitude()),
+        None => strip.derivative_bounds(r)?,
+    };
+    let axis = usize::from(
+        compare_exact(
+            speed.x * delta.x,
+            speed.y * delta.y,
+            "relative sizes of two bounds to schedule a split, either partition suffices on a tie",
+        ) == Ordering::Less,
+    );
+    let interval = Range::new(r.min.component(axis), r.max.component(axis));
+    let (left, right) = r.split(axis, interval.resolved_middle()?);
+    Some([left, right])
+}
+
 /// One of the two transverse paths, from the spring to a domain limit.
 /// Its orientation is fixed for the whole interval in u.
 struct Exit {
@@ -149,39 +191,104 @@ struct Exit {
 }
 
 impl Exit {
-    /// Every point stays above the wrong-side threshold. At a meeting
-    /// with the exit level the derivative away from the spring is positive.
-    fn certified(&self, r: Box2, level: Range, h: pm_geometry::GraphHeights) -> bool {
-        let same = |a, b| equal_exact(&a, &b, "a stored end of the subdivision against its original cut");
-        let below = |a, b| {
-            compare_exact(
-                a,
-                b,
-                "a strict comparison of outward-rounded bounds against the prescribed level",
-            ) == Ordering::Less
-        };
-        let before = below(level.hi(), self.tolerance);
-        let beyond = below(self.tolerance, level.lo());
-        below(-self.tolerance, level.lo())
-            && (before || beyond || below(0.0, h.rate.scaled(self.spring).lo()))
-            && [r.min.y, r.max.y].into_iter().zip(h.ends).all(|(at, bound)| {
-                let edge = bound.scaled(self.sign);
-                (!same(at, self.spring) || below(edge.hi(), self.tolerance))
-                    && (!same(at, self.end) || below(self.tolerance, edge.lo()))
-            })
+    /// Whether the strict order of two bounds rounded outward is proven.
+    fn below(a: f64, b: f64) -> bool {
+        compare_exact(
+            a,
+            b,
+            "a strict comparison of outward-rounded bounds against the prescribed level",
+        ) == Ordering::Less
     }
 
-    /// Check one knot rectangle on this side of the spring, into the zone of its row. The cells of the row and the
-    /// rectangles still pending stay below [`FIT_MAX_PATCHES`]. `higher` bounds the higher partials of the strip over
-    /// the knot rectangle, which holds every cell of its subdivision.
+    /// The bounds of the oriented height on the sides of the cell `r` that lie at the place `at` of the path.
+    fn heights_at(&self, r: Box2, h: pm_geometry::GraphHeights, at: f64) -> impl Iterator<Item = Range> {
+        let sides = [r.min.y, r.max.y].into_iter().zip(h.ends);
+        let sign = self.sign;
+        sides
+            .filter(move |(v, _)| equal_exact(v, &at, "a stored end of the subdivision against its original cut"))
+            .map(move |(_, bound)| bound.scaled(sign))
+    }
+
+    /// Every point stays above the wrong-side threshold and starts inside the zone. At a meeting
+    /// with the exit level the derivative away from the spring is positive: the path leaves the zone at most once.
+    fn certified(&self, r: Box2, level: Range, h: pm_geometry::GraphHeights) -> bool {
+        let before = Self::below(level.hi(), self.tolerance);
+        let beyond = Self::below(self.tolerance, level.lo());
+        Self::below(-self.tolerance, level.lo())
+            && (before || beyond || Self::below(0.0, h.rate.scaled(self.spring).lo()))
+            && self
+                .heights_at(r, h, self.spring)
+                .all(|edge| Self::below(edge.hi(), self.tolerance))
+    }
+
+    /// Where the path ends over the cell `r`; beyond the zone for a cell that does not reach the end.
+    fn ending(&self, r: Box2, h: pm_geometry::GraphHeights) -> Ending {
+        self.heights_at(r, h, self.end).fold(Ending::Beyond, |_, edge| {
+            if Self::below(self.tolerance, edge.lo()) {
+                Ending::Beyond
+            } else if Self::below(edge.hi(), self.tolerance) {
+                Ending::Inside
+            } else {
+                Ending::Unresolved
+            }
+        })
+    }
+}
+
+impl Piece {
+    /// Whether the cell `r` of the subdivision reaches the end of the path.
+    fn reaches_the_end(&self, r: Box2) -> bool {
+        let same = |v| {
+            equal_exact(
+                &v,
+                &self.exit.end,
+                "a stored end of the subdivision against its original cut",
+            )
+        };
+        same(r.min.y) || same(r.max.y)
+    }
+
+    /// Whether the path is shown to end beyond the zone at every u of the piece; so it is for a piece that does not
+    /// reach the end.
+    ///
+    /// The cells along the end are taken in the order of their size, the largest first. Beside a place where the end
+    /// crosses the level of the exit a cell then soon lies inside as a whole, which answers the question. Without a
+    /// proof, where no cut separates the end from the level or [`FIT_MAX_PATCHES`] cells do not, the answer is no.
+    fn leaves(&self, graph: &SurfaceGraph<'_>, strip: &NurbsSurface) -> bool {
+        let reaches = |r: &Box2| self.reaches_the_end(*r);
+        let mut pending: VecDeque<Box2> = Some(self.rectangle).into_iter().filter(reaches).collect();
+        let mut cells = 0;
+        while let Some(r) = pending.pop_front() {
+            cells += 1;
+            let heights = graph.height(strip, r, &self.higher);
+            match heights.map_or(Ending::Unresolved, |h| self.exit.ending(r, h)) {
+                Ending::Beyond => {}
+                Ending::Inside => return false,
+                Ending::Unresolved => match halves(strip, r, heights) {
+                    Some(halves) if cells + pending.len() < FIT_MAX_PATCHES => {
+                        pending.extend(halves.into_iter().filter(reaches));
+                    }
+                    Some(_) | None => return false,
+                },
+            }
+        }
+        true
+    }
+
+    /// Check the piece, into the `zone` of its row. The cells of the row and the rectangles still pending stay below
+    /// [`FIT_MAX_PATCHES`].
+    ///
+    /// Every cell proves at most one exit. On a row that `leaves` the zone every path also has to end beyond it; a cell
+    /// that proves the opposite ends the check.
     fn cover(
         &self,
         graph: &SurfaceGraph<'_>,
         strip: &NurbsSurface,
-        higher: &HigherDerivativeBounds,
-        pending: &mut Vec<Box2>,
+        leaves: bool,
         zone: &mut SpringZone,
     ) -> Result<(), UnverifiedClearance> {
+        let exit = &self.exit;
+        let mut pending = vec![self.rectangle];
         while let Some(r) = pending.pop() {
             let mut part = UnverifiedClearance {
                 region: r,
@@ -190,35 +297,20 @@ impl Exit {
             if zone.cells + pending.len() >= FIT_MAX_PATCHES {
                 return Err(part);
             }
-            let heights = graph.height(strip, r, higher);
+            let heights = graph.height(strip, r, &self.higher);
             if let Some(h) = heights {
-                let level = h.height.scaled(self.sign);
+                let level = h.height.scaled(exit.sign);
                 part.bounds = Some(level);
-                if part.violation(-self.tolerance).is_some() {
+                let ending = exit.ending(r, h);
+                if part.violation(-exit.tolerance).is_some() || (leaves && ending == Ending::Inside) {
                     return Err(part);
                 }
-                if self.certified(r, level, h) {
-                    zone.include(r, h, self.allowed);
+                if exit.certified(r, level, h) && (!leaves || ending == Ending::Beyond) {
+                    zone.include(r, h, exit.allowed);
                     continue;
                 }
             }
-            // Refine the direction of greatest variation of the
-            // quantity being enclosed. Until a lift exists, subdivide
-            // in space. Once lifted, measure the height change.
-            let delta = r.max - r.min;
-            let speed = match heights {
-                Some(h) => Vec2::new(h.along.largest_magnitude(), h.rate.largest_magnitude()),
-                None => strip.derivative_bounds(r).ok_or(part)?,
-            };
-            let axis = usize::from(
-                compare_exact(
-                    speed.x * delta.x,
-                    speed.y * delta.y,
-                    "relative sizes of two bounds to schedule a split, either partition suffices on a tie",
-                ) == Ordering::Less,
-            );
-            let interval = Range::new(r.min.component(axis), r.max.component(axis));
-            let (left, right) = r.split(axis, interval.resolved_middle().ok_or(part)?);
+            let [left, right] = halves(strip, r, heights).ok_or(part)?;
             pending.push(right);
             pending.push(left);
         }
@@ -238,12 +330,18 @@ impl GeometricAlgorithmsSurfaceGraph for SurfaceGraph<'_> {
             .intervals()
             .map(|(_, lo, hi)| Range::new(lo, hi))
             .collect();
-        check_rows(strip, &rows, side, tolerance, tolerance, |_| Some(self))
+        check_rows(strip, &rows, side, [tolerance; 2], [false; 2], |_| Some(self))
     }
 }
 
 /// Check the same exit conditions with a fixed projection throughout
 /// each retained part of a row. A missing chart leaves that part unresolved.
+/// `limits` are the tolerance of the height and the distance the search limits have to cover.
+///
+/// The strip closes at an end that `runs_out` names, first for the range of the rows, then for its end. Beside it the
+/// section is narrower than the touch of the strip, and a path may end inside the zone. There at most one exit is
+/// proven, and the limits hold the whole section. This holds from such an end up to the first row that leaves the zone
+/// everywhere; every row from there on has to leave it, and a strip that does so on no row is not verified.
 ///
 /// The rows are independent proofs, each with its own chart and subdivision budget: side by side on the threads of the
 /// pool, up to the first that fails in their order, whose failure is that of the rows one after the other. The zone
@@ -252,10 +350,11 @@ pub(crate) fn check_rows<'s, T: std::borrow::Borrow<SurfaceGraph<'s>>>(
     strip: &NurbsSurface,
     rows: &[Range],
     side: SupportSide,
-    tolerance: f64,
-    distance: f64,
+    limits: [f64; 2],
+    runs_out: [bool; 2],
     chart: impl Fn(Range) -> Option<T> + Sync,
 ) -> Result<SpringZone, UnverifiedClearance> {
+    let [tolerance, distance] = limits;
     let knots = strip.knot_range();
     let domain = strip.domain(knots).range;
     assert!(
@@ -293,16 +392,17 @@ pub(crate) fn check_rows<'s, T: std::borrow::Borrow<SurfaceGraph<'s>>>(
                 })?
                 .y,
         );
-    let row_zone = |part: Range| -> Result<(SpringZone, UpperBound), UnverifiedClearance> {
+    let whole = |part: Range| UnverifiedClearance {
+        region: Box2::new(Vec2::new(part.lo(), domain.min.y), Vec2::new(part.hi(), domain.max.y)),
+        bounds: None,
+    };
+    // Per row its zone, the reach of its touch and whether every path leaves the zone.
+    let row_zone = |part: Range| -> Result<(SpringZone, UpperBound, bool), UnverifiedClearance> {
         let (l, h) = part.ends();
-        let graph = chart(part).ok_or_else(|| UnverifiedClearance {
-            region: Box2::new(Vec2::new(l, domain.min.y), Vec2::new(h, domain.max.y)),
-            bounds: None,
-        })?;
+        let graph = chart(part).ok_or_else(|| whole(part))?;
         let graph = graph.borrow();
         let allowed = Range::around(0.0, graph.height_within(UpperBound::new(distance)).value());
-        let mut row = SpringZone::new(spring, distance);
-        let mut pending = Vec::new();
+        let mut pieces = Vec::new();
         for (_, lo, hi) in strip.v_knots().intervals() {
             let paths = [(domain.min.y, -1.0), (domain.max.y, 1.0)];
             for (end, dir) in paths {
@@ -319,7 +419,6 @@ pub(crate) fn check_rows<'s, T: std::borrow::Borrow<SurfaceGraph<'s>>>(
                         region: rectangle,
                         bounds: None,
                     })?;
-                pending.push(rectangle);
                 let exit = Exit {
                     spring,
                     end,
@@ -327,15 +426,25 @@ pub(crate) fn check_rows<'s, T: std::borrow::Borrow<SurfaceGraph<'s>>>(
                     tolerance,
                     allowed,
                 };
-                exit.cover(graph, strip, &higher, &mut pending, &mut row)?;
+                pieces.push(Piece {
+                    exit,
+                    rectangle,
+                    higher,
+                });
             }
+        }
+        // Without a run-out every row has to leave the zone, which its cells then show.
+        let leaves = !runs_out.contains(&true) || pieces.iter().all(|piece| piece.leaves(graph, strip));
+        let mut row = SpringZone::new(spring, distance);
+        for piece in &pieces {
+            piece.cover(graph, strip, leaves, &mut row)?;
         }
         let region = Box2::new(Vec2::new(l, row.transverse.lo()), Vec2::new(h, row.transverse.hi()));
         let speed = strip
             .derivative_bounds(region)
             .ok_or(UnverifiedClearance { region, bounds: None })?
             .y;
-        Ok((row, UpperBound::new(speed) * row.transverse.reach_from(spring)))
+        Ok((row, UpperBound::new(speed) * row.transverse.reach_from(spring), leaves))
     };
     let proven = pm_trace::map_slots_until(
         pm_trace::Module::GeometricAlgorithms,
@@ -343,19 +452,40 @@ pub(crate) fn check_rows<'s, T: std::borrow::Borrow<SurfaceGraph<'s>>>(
         |&part| row_zone(part),
         Result::is_err,
     );
+    let mut leaves = Vec::with_capacity(rows.len());
     for proof in proven {
-        let (row, reach) = proof?;
+        let (row, reach, all) = proof?;
         zone.reach = zone.reach.larger(reach);
         zone.transverse = zone.transverse.union(row.transverse);
         zone.cells += row.cells;
+        leaves.push(all);
     }
-    Ok(zone)
+    let [first, last] = [leaves.iter().position(|&all| all), leaves.iter().rposition(|&all| all)];
+    let (Some(first), Some(last)) = (first, last) else {
+        return Err(whole(span_of(rows)));
+    };
+    let from = if runs_out[0] { first } else { 0 };
+    let to = if runs_out[1] { last + 1 } else { rows.len() };
+    match (from..to).find(|&k| !leaves[k]) {
+        Some(k) => Err(whole(rows[k])),
+        None => Ok(zone),
+    }
+}
+
+/// The range from the start of the first row to the end of the last.
+///
+/// # Preconditions
+/// There is a row, and they are in order.
+fn span_of(rows: &[Range]) -> Range {
+    let (first, last) = (rows.first(), rows.last());
+    let (first, last) = first.zip(last).expect("a strip has a row");
+    Range::new(first.lo(), last.hi())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pm_geometry::{Frame, KnotVector, Plane, Surface};
+    use pm_geometry::{Frame, KnotVector, Plane, Surface, greville_abscissae};
     use pm_numerics::{FIT_ACCURACY, Vec3};
 
     /// On the outward path from v = 1 to 2 the cubic stays positive,
@@ -426,5 +556,68 @@ mod tests {
             assert!(check(&plane(0.0, 0.0)).is_err());
             assert!(check(&plane(slope, 0.0)).is_err());
         }
+    }
+
+    /// A strip whose sections are lines across the wall z = 0 through the spring at v = 1, with the slopes `slopes` at
+    /// the stations u = 0, 1, … and slopes between those of the two neighbours elsewhere. The path to the far side ends at
+    /// the height 3 times the slope, the other one at the slope.
+    fn fan(slopes: &[f64]) -> NurbsSurface {
+        // Three control rows per station with the same slope make its first two rates zero there, which a quintic of
+        // class C2 needs to hold every station by itself.
+        let last = (slopes.len() - 1) as f64;
+        let stations = (0..slopes.len()).flat_map(|station| [station as f64; 3]);
+        let knots: Vec<f64> = [0.0; 3].into_iter().chain(stations).chain([last; 3]).collect();
+        let along = greville_abscissae(5, &knots, false);
+        let points = along
+            .into_iter()
+            .enumerate()
+            .flat_map(|(i, x)| [-2.0, 2.0].map(|y| Vec3::new(x, y, slopes[i / 3] * (y - 1.0))));
+        let u = KnotVector::new(5, knots, false).unwrap();
+        let v = KnotVector::new(1, vec![-2.0, -2.0, 2.0, 2.0], false).unwrap();
+        NurbsSurface::new(u.into(), v.into(), points.collect(), vec![]).unwrap()
+    }
+
+    /// Beside a run-out a section may be too flat to leave the zone: up to the first row that leaves it everywhere,
+    /// from the end that runs out alone, and not on a strip that leaves it on no row. The reach of the touch is then the
+    /// whole section, also on the row where the sections begin to leave.
+    #[test]
+    fn beside_a_run_out_the_zone_may_hold_the_whole_section() {
+        let wall = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap()));
+        let chart = Box2::new(Vec2::new(-1.0, -3.0), Vec2::new(5.0, 3.0));
+        let graph = SurfaceGraph::new(&wall, chart, Vec3::Z).unwrap();
+        let check = |slopes: &[f64], runs_out| {
+            let strip = fan(slopes);
+            let rows: Vec<_> = strip.u_knots().intervals().map(|(_, a, b)| Range::new(a, b)).collect();
+            check_rows(&strip, &rows, SupportSide::Right, [FIT_ACCURACY; 2], runs_out, |_| {
+                Some(&graph)
+            })
+        };
+        let (flat, steep) = (FIT_ACCURACY / 8.0, 0.5);
+        let closing = [flat, steep, steep, steep];
+        let zone = check(&closing, [true, false]).unwrap();
+        assert!(zone.transverse.lo() <= -2.0 && zone.transverse.hi() >= 2.0);
+        assert!(zone.reach.value() >= 3.0 && zone.reach.value() < 3.5);
+        assert!(check(&closing, [true; 2]).is_ok());
+        for runs_out in [[false; 2], [false, true]] {
+            let part = check(&closing, runs_out).unwrap_err();
+            assert!(part.region.min.x >= 0.0 && part.region.max.x <= 1.0, "{part:?}");
+        }
+        // Closed at both ends, wide in the middle row.
+        let both = [flat, steep, steep, flat];
+        assert!(check(&both, [true; 2]).is_ok());
+        for runs_out in [[true, false], [false, true]] {
+            assert!(check(&both, runs_out).is_err());
+        }
+        // Flat again behind a row that has left the zone, and flat everywhere.
+        let waist = check(&[flat, steep, steep, flat, steep], [true, false]).unwrap_err();
+        assert_eq!((waist.region.min.x, waist.region.max.x), (2.0, 3.0));
+        let nowhere = check(&[flat; 4], [true; 2]).unwrap_err();
+        assert_eq!((nowhere.region.min.x, nowhere.region.max.x), (0.0, 3.0));
+        // A section on the wrong side stays refused beside a run-out.
+        assert!(check(&[-steep, steep, steep, steep], [true, false]).is_err());
+        // On a strip that leaves everywhere the ends make no difference.
+        let zones = [[false; 2], [true; 2]].map(|runs_out| check(&[steep; 4], runs_out).unwrap());
+        assert_eq!(zones[0].cells, zones[1].cells);
+        assert_eq!(zones[0].reach, zones[1].reach);
     }
 }

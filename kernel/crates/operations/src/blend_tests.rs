@@ -6172,20 +6172,58 @@ fn a_chamfer_runs_out_nowhere() {
     // Two equal cylinders crossing: where their edges meet at the top, the walls are tangent. A chamfer has no ball to
     // run out with.
     let mut world = World::new();
+    let (body, edge) = crossed_cylinders(&mut world);
+    match chamfer(&mut world, body, vec![edge], 1.0, 1.0) {
+        Err(BlendError::CannotRunOut(e, _)) => assert_eq!(e, edge),
+        other => panic!("cannot run out, got {other:?}"),
+    }
+}
+
+/// Two cylinders of radius 5 that cross at a right angle, and an edge between their walls: where it ends, on top of the
+/// crossing, the walls touch.
+fn crossed_cylinders(world: &mut World) -> (BodyId, EdgeId) {
     let along = |axis: Vec3, x: Vec3| Frame::new(axis * -12.0, axis, x).expect("a frame");
-    let body = column_on(&mut world, 1, along(Vec3::X, Vec3::Y), 5.0, 24.0);
-    let other = column_on(&mut world, 2, along(Vec3::Y, Vec3::Z), 5.0, 24.0);
+    let body = column_on(world, 1, along(Vec3::X, Vec3::Y), 5.0, 24.0);
+    let other = column_on(world, 2, along(Vec3::Y, Vec3::Z), 5.0, 24.0);
     world.boolean(body, &[other], BoolOp::Unite).expect("the crossing");
-    name_all(&mut world);
+    name_all(world);
     let edge = world
         .body(body)
         .edges()
         .find(|e| e.faces().all(|f| matches!(f.surface(), Surface::Cylinder(_))) && !e.is_ring())
         .map(|e| e.id())
         .expect("an edge between the walls");
-    match chamfer(&mut world, body, vec![edge], 1.0, 1.0) {
-        Err(BlendError::CannotRunOut(e, _)) => assert_eq!(e, edge),
-        other => panic!("cannot run out, got {other:?}"),
+    (body, edge)
+}
+
+#[test]
+fn only_the_arc_of_a_ball_closes_in_the_point_where_its_walls_touch() {
+    // The contacts of every ball of a radius come together there. The band of the arc has a limit in that point, the
+    // conic and the curvature-continuous section end in it with a pole.
+    let ball = |curve| {
+        Arc::new(BlendSection::Ball {
+            size: pm_geometry::BallSize::Radius(Law::Constant(1.0)),
+            curve,
+        })
+    };
+    let round = |curve| {
+        let mut world = World::new();
+        let (body, edge) = crossed_cylinders(&mut world);
+        let sets = [(vec![edge], ball(curve))];
+        (
+            edge,
+            blend_sections(&mut world, body, &sets, BlendOptions::default()).map(drop),
+        )
+    };
+    let (_, arc) = round(pm_geometry::BallCurve::Arc);
+    assert!(arc.is_ok(), "{arc:?}");
+    let conic = pm_geometry::BallCurve::Conic {
+        rho: Law::Constant(0.5),
+    };
+    let curvature = pm_geometry::BallCurve::Curvature { shape: 0.5, g3: false };
+    for curve in [conic, curvature] {
+        let (edge, refused) = round(curve);
+        assert_eq!(refused, Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge))));
     }
 }
 
@@ -6194,17 +6232,7 @@ fn a_chord_width_runs_out_nowhere() {
     // The crossing of two equal cylinders: where the walls become tangent the ball of a width grows without bound, and
     // the band keeps its width there. It has a ball, but one that does not shrink.
     let mut world = World::new();
-    let along = |axis: Vec3, x: Vec3| Frame::new(axis * -12.0, axis, x).expect("a frame");
-    let body = column_on(&mut world, 1, along(Vec3::X, Vec3::Y), 5.0, 24.0);
-    let other = column_on(&mut world, 2, along(Vec3::Y, Vec3::Z), 5.0, 24.0);
-    world.boolean(body, &[other], BoolOp::Unite).expect("the crossing");
-    name_all(&mut world);
-    let edge = world
-        .body(body)
-        .edges()
-        .find(|e| e.faces().all(|f| matches!(f.surface(), Surface::Cylinder(_))) && !e.is_ring())
-        .map(|e| e.id())
-        .expect("an edge between the walls");
+    let (body, edge) = crossed_cylinders(&mut world);
     let width = Arc::new(BlendSection::Ball {
         size: pm_geometry::BallSize::Width(Law::Constant(1.0)),
         curve: pm_geometry::BallCurve::Arc,
