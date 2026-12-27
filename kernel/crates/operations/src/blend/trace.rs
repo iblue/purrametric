@@ -1765,6 +1765,11 @@ impl TracedPiece {
         if e.is_ring() { self.range } else { (e.t0(), e.t1()) }
     }
 
+    /// The range of the piece with its end `k` (0 the start, 1 the end) moved to `at`.
+    fn range_to(&self, k: usize, at: f64) -> (f64, f64) {
+        if k == 0 { (at, self.range.1) } else { (self.range.0, at) }
+    }
+
     /// Moves the piece to `range` of its blend, with its contact curves over it where a side has one.
     ///
     /// # Errors
@@ -4870,7 +4875,7 @@ impl Corners<'_> {
     /// # Cost
     /// O(corners) per corner added, an evaluation of an edge.
     fn add(&mut self, position: pm_numerics::Vec3, tol: f64, on: CornerOn) -> usize {
-        let tol = self.enclosing(position, tol, on);
+        let tol = Corners::enclosing(self.world, position, tol, on);
         let world = self.world;
         // A tolerance beyond the model makes no place: such a corner fails the sewing (C1), and it swallows no other.
         let modelled = |t: f64| !exceeds_local_tolerance(t);
@@ -4935,15 +4940,15 @@ impl Corners<'_> {
     ///
     /// # Cost
     /// One evaluation of the curve of an edge.
-    fn enclosing(&self, position: pm_numerics::Vec3, tol: f64, on: CornerOn) -> f64 {
+    fn enclosing(world: &World, position: pm_numerics::Vec3, tol: f64, on: CornerOn) -> f64 {
         let body = match on {
             CornerOn::Nothing => 0.0,
             CornerOn::Vertex(v) => {
-                let vertex = self.world.vertex(v);
+                let vertex = world.vertex(v);
                 position.dist(vertex.point()) + vertex.tolerance()
             }
             CornerOn::Edge(e, t) => {
-                let edge = self.world.edge(e);
+                let edge = world.edge(e);
                 position.dist(edge.curve().eval(t)) + edge.tolerance()
             }
         };
@@ -6518,6 +6523,10 @@ fn beyond_joints(
 /// changes that follow it within the minimum size, each of the one before, change their sides at its cross section and
 /// are walked beyond with it ([`changes_at_one_cross_section`]).
 ///
+/// The joint of two Edges of a chain lies at the cross section through their Vertex. Where a contact passes onto the
+/// supports of the next Edge so near to it that the part between certainly is no piece, it lies beside the change
+/// instead, and the next piece begins there ([`joint_beside_the_end`]).
+///
 /// Returns the edge along which a ball sent there by the table of overflows does not get on, if one is met, with the
 /// failure of that ball; the pieces are then to be traced again ([`Attempt::NoRoll`]).
 ///
@@ -6549,6 +6558,8 @@ fn change_supports(
     continue_walls(world, traced, ends)?;
     let mut i = 0;
     let mut cleared: BTreeSet<(usize, usize)> = BTreeSet::new();
+    // The ends whose joint lies beside a change of support instead of at the Vertex.
+    let mut moved: BTreeSet<(usize, usize)> = BTreeSet::new();
     // The changes of the pieces that a walk beyond asked already, by the index of the piece.
     let mut asked: BTreeMap<usize, Changes> = BTreeMap::new();
     while i < traced.len() {
@@ -6677,6 +6688,24 @@ fn change_supports(
         // The part outside the old support lies after the crossing where the contact curve leaves it.
         let upper = matches!(change.kind, Transition::Leaving);
         let group = changes_at_one_cross_section(piece, &changes, change, towards(upper));
+        // No piece fits between a change and a joint beside it: the joint moves to the change, once.
+        let k = usize::from(upper);
+        if let ([change], PieceEnd::Joint(j, h)) = (&group[..], ends[i][k])
+            && !moved.contains(&(i, k))
+            && let section = &chains[piece.chain].sections[&piece.edge]
+            && let Some([at, at_next]) = joint_beside_the_end(world, section, (piece, k), (&traced[j], h), change)
+        {
+            for (p, end, at) in [(i, k, at), (j, h, at_next)] {
+                let range = traced[p].range_to(end, at);
+                traced[p].end_at(range)?;
+                moved.insert((p, end));
+                // What the piece was asked before holds for its old range.
+                asked.remove(&p);
+                known.retain(|&(of, _), _| of != p);
+            }
+            i = i.min(j);
+            continue;
+        }
         let walked = Trace::span(Span::BlendWalkBeyond, Module::Operations, || {
             walk_beyond(
                 world,
@@ -8828,6 +8857,111 @@ fn changes_at_one_cross_section(
         group.push(next);
         from = next.t;
     }
+}
+
+/// Where `piece` at its end `k` and `next` at its end `h`, joined there, share a cross section instead if a contact of
+/// `piece` passes at `change` onto the support of `next` so near to that end that the part between is no piece of its
+/// own: the parameter of that section on either.
+///
+/// The part from the change to the end stands on the supports of `next`, and the ball of `section` that touches them is
+/// the one of `next`: the part is a stretch of its band. As a piece of its own its contact becomes an Edge of the Body,
+/// from the corner on the crossed Edge to the one at the end. The corner on the crossed Edge holds that Edge and the
+/// contacts of both balls beside it, which the opening of that Edge moves apart. The check of the Body refuses an Edge
+/// shorter than [`MIN_FEATURE_FACTOR`] times the tolerance of either Vertex. Where the contact is certainly shorter
+/// than that for the corner on the crossed Edge, `next` begins at the change: in the cross section in which the contact
+/// of the one ball lies as far beyond the crossed Edge as that of the other lies before it, where one corner holds both
+/// and that Edge with the least tolerance.
+///
+/// None where the part is a piece, however short. None as well where the joint has no other place and the change is one
+/// like any other: where the contacts are those of no ball ([`BlendSection::has_contacts_of_a_ball`]) but measured from
+/// the Edge of each piece, where both pieces run along one Edge, where the part stands on other supports than `next`,
+/// where a ball rolls along an Edge or has no contact Curve on a side, where the blend of `next` ends before that
+/// section, and where the contacts lie farther apart than one corner holds.
+///
+/// # Preconditions
+/// `change` lies inside the range of `piece`, whose contact leaves its support there towards the end `k`.
+///
+/// # Cost
+/// Two Points for a change farther from the end than any two corners ask for. Beside the end a projection onto the
+/// crossed Edge, and up to three cross sections of `next` through a Point with its contact in them.
+fn joint_beside_the_end(
+    world: &World,
+    section: &BlendSection,
+    (piece, k): (&TracedPiece, usize),
+    (next, h): (&TracedPiece, usize),
+    change: &Change,
+) -> Option<[f64; 2]> {
+    let stands_on_both =
+        |p: &TracedPiece| p.rolls_on == [None; 2] && p.contacts.iter().all(Option::is_some) && p.unreached.is_none();
+    let asked = section.has_contacts_of_a_ball() && piece.edge != next.edge && change.is_plain();
+    if !asked || !stands_on_both(piece) || !stands_on_both(next) {
+        return None;
+    }
+    // Both ends at their start or both at their end: the Edges run against each other, and the sides swap.
+    let other = |side: usize| if k == h { 1 - side } else { side };
+    let side = change.side;
+    let mut supports = piece.supports;
+    supports[side] = change.beyond;
+    if (0..2).any(|s| supports[s] != next.supports[other(s)]) {
+        return None;
+    }
+
+    let contact = piece.contact(side);
+    let (own_tol, next_tol) = (contact.tolerance(), next.contact_tolerance(other(side)));
+    let p = contact.curve.eval(change.t);
+    let begin = [next.range.0, next.range.1][h];
+    let q_end = next.contact_point(other(side), begin);
+    // Each end of the contact of the part lies within one corner of the Point of `piece` and `next` there.
+    let most = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL + MAX_LOCAL_TOL + MAX_LOCAL_TOL;
+    if compare_with_tolerance(p.dist(q_end), most, own_tol + next_tol) == Comparison::Greater {
+        return None;
+    }
+
+    // The contact of the part is that of `next` in the cross section in which both touch the common support in one
+    // Point.
+    let on_next = |u: f64| -> Option<(f64, Vec3)> {
+        let u = next
+            .blended
+            .section_through(piece.contact_point(1 - side, u), begin)
+            .ok()?;
+        let sides = [SupportSide::Left, SupportSide::Right];
+        Some((u, next.blended.contact_at(sides[other(side)], u).ok()?))
+    };
+    let (_, q) = on_next(change.t)?;
+    let (_, part_end) = on_next([piece.range.0, piece.range.1][k])?;
+    let on = support_change(
+        world,
+        (piece.supports[side], contact.on_support.eval(change.t)),
+        (change.beyond, change.uv_beyond),
+        p,
+        (own_tol, piece.radius),
+    )?;
+    if !matches!(on, CornerOn::Edge(..)) {
+        return None;
+    }
+    // The corner there lies at the contact of `piece`, on the crossed Edge, and holds that of the part.
+    let tol = larger_tolerance(own_tol, next_tol);
+    let apart = p.dist(q) + tol;
+    if exceeds_local_tolerance(apart) {
+        return None;
+    }
+    let corner = larger_tolerance(Corners::enclosing(world, p, own_tol, on), apart);
+    match compare_with_tolerance(q.dist(part_end), MIN_FEATURE_FACTOR * corner, tol) {
+        Comparison::Less => {}
+        Comparison::Within | Comparison::Greater => return None,
+    }
+
+    // Half the way between both contacts, along that of `piece` in the direction of its parameter.
+    let along = contact.curve.derivatives(change.t, 1).at(1);
+    let own = change.t - (q - p).dot(along) / (2.0 * along.dot(along));
+    let (theirs, _) = on_next(own)?;
+    let (kept, grown) = (piece.range_to(k, own), next.range_to(h, theirs));
+    let has_room = inside(piece.range.0, piece.range.1, own)
+        && !is_sliver(kept.0, kept.1)
+        && compare_parameters(grown.0, grown.1) == Comparison::Less
+        && !is_sliver(grown.0, grown.1)
+        && next.blended.ends_within(grown).iter().all(Option::is_none);
+    has_room.then_some([own, theirs])
 }
 
 /// The change of `asked` nearest to the change at `from` on the side `ahead` of it, of the kind `leaving`.
@@ -18000,11 +18134,12 @@ fn on_support(world: &World, (support, uv): (FaceId, Vec2)) -> bool {
 /// The parameter of `edge` at which the contact point `p` lies on it: within the tolerance `tol` of the contact curve
 /// and that of the edge; on an edge smooth for the ball of radius `radius` there
 /// ([`FaceAlgorithmsEdgeRef::joins_smoothly_at`]: its faces move the contact points of that ball apart by no more than
-/// the largest local tolerance) also up to the largest local tolerance off it, as long as no other edge of the faces of
-/// `edge` lies nearer to `p`; none farther off. The one question whether a contact point lies on an edge it crosses:
-/// where the support changes at a joint ([`support_change`]) and where a piece rolled on from a change begins on the
-/// edge it crossed ([`changes`]). The corner there takes the gap into its tolerance ([`Corners::add`]), which C3 bounds
-/// by the largest local tolerance as for every group of points.
+/// the largest local tolerance) also as far off it as one corner holds `p` and the edge, the distance and the tolerance
+/// of the edge up to the largest local tolerance, as long as no other edge of the faces of `edge` lies nearer to `p`;
+/// none farther off. The one question whether a contact point lies on an edge it crosses: where the support changes at
+/// a joint ([`support_change`]) and where a piece rolled on from a change begins on the edge it crossed ([`changes`]).
+/// The corner there takes the gap into its tolerance ([`Corners::add`]), which C3 bounds by the largest local tolerance
+/// as for every group of points.
 ///
 /// # Cost
 /// A projection onto the edge; beyond the tolerances one onto every other edge of its faces.
@@ -18016,9 +18151,9 @@ fn on_edge_within(edge: EdgeRef<'_>, p: Vec3, (tol, radius): (f64, f64)) -> Opti
         Comparison::Greater => {}
     }
     let beyond_bound = compare_exact(
-        d,
+        d + edge.tolerance(),
         MAX_LOCAL_TOL,
-        "a gap that a corner takes into its tolerance against the upper bound of a tolerance, which the world checks \
+        "what a corner takes into its tolerance against the upper bound of a tolerance, which the world checks \
          exactly: at the bound it is allowed",
     ) == Ordering::Greater;
     if beyond_bound || !edge.joins_smoothly_at(t, radius) {
@@ -18776,28 +18911,27 @@ mod tests {
         let on_curve = edge.curve().eval(t);
         let vertex = edge.start().expect("an edge of a block has vertices");
         let (v, at_v) = (vertex.id(), vertex.point());
-        let corners = Corners {
-            world: &world,
-            corners: Vec::new(),
-        };
         let off = Vec3::new(0.0, 0.0, 3.0 * TOL).cross(Vec3::X) + Vec3::new(0.0, 3.0 * TOL, 0.0);
         let d = off.length();
         // The edges and vertices of a block have no tolerance of their own: the linear resolution.
         let curves = LINEAR_RESOLUTION;
         let expected = d + LINEAR_RESOLUTION;
         assert_eq!(
-            corners.enclosing(on_curve + off, curves, CornerOn::Edge(e, t)),
+            Corners::enclosing(&world, on_curve + off, curves, CornerOn::Edge(e, t)),
             expected
         );
-        assert_eq!(corners.enclosing(at_v + off, curves, CornerOn::Vertex(v)), expected);
+        assert_eq!(
+            Corners::enclosing(&world, at_v + off, curves, CornerOn::Vertex(v)),
+            expected
+        );
         // Curves that deviate farther than the edge or vertex keep their own tolerance.
         assert_eq!(
-            corners.enclosing(on_curve, 2.0 * expected, CornerOn::Edge(e, t)),
+            Corners::enclosing(&world, on_curve, 2.0 * expected, CornerOn::Edge(e, t)),
             2.0 * expected
         );
         // A corner on nothing of the body: the curves alone, at least the linear resolution.
         assert_eq!(
-            corners.enclosing(on_curve + off, 0.0, CornerOn::Nothing),
+            Corners::enclosing(&world, on_curve + off, 0.0, CornerOn::Nothing),
             LINEAR_RESOLUTION
         );
     }

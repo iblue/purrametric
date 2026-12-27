@@ -474,6 +474,19 @@ Let **a** be the unit tangent of the chain and **b** the unit tangent of the sea
 
 The estimate uses the speed at the Vertex and stops at the opposite end of the Edge. It costs one Curve evaluation at the seam endpoint and constant storage per seam. The completed shared Curve still requires verification over both Lanes.
 
+### A joint beside the seam
+
+The section that two rolls share goes through their Vertex. A contact can pass the seam a little before or behind it: the seam leans along the chain, or the two supports open with the distance from the Vertex. Between the seam and that section the roll stands on the support of its neighbour. This part is a band of its own only if its contact can be an Edge of the Body, which has to be longer than ten times the tolerance of either Vertex at its ends. The corner on the seam holds the contacts of both rolls there, about the opening times the radius apart, and the seam itself. The corner at the other end belongs to that end and is not asked.
+
+| Contact of the part between the seam and the section through the Vertex | Shared section |
+|---|---|
+| Certainly shorter than ten times the tolerance of the corner on the seam | At the seam: the contact of the one roll lies as far beyond it as that of the other lies before it, and the neighbour begins there |
+| Longer, or not told apart from that | Through the Vertex, and the part is a band of its own |
+
+The rule holds for the round of a ball and for a chamfer with two equal offsets, whose contacts are those of a ball. The contacts of any other chamfer are measured from the Edge of each piece and lie apart at the seam however little it opens.
+
+The [joint](../kernel/crates/operations/src/blend/trace.rs) asks only for changes of support beside an end. It solves up to three sections of the neighbour through a given contact and projects one Point onto the seam.
+
 ## A free section at the end of the Surface data
 
 The last available section of a roll can coincide with the guide endpoint. The [end search](../kernel/crates/operations/src/blend/trace.rs) admits that section when the data ends there and both contacts can move freely. A support change or a return of the guide still needs the ordinary cap search.

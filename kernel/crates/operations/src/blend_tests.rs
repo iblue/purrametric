@@ -9346,6 +9346,162 @@ fn two_rims_that_end_on_a_loose_crease_end_in_one_corner_or_in_two_by_what_its_t
     }
 }
 
+/// Where the crease up the middle of the front in [`rounded_beside_a_slight_crease`] runs: from (10 + `below`, 5) at
+/// z = 0 to (10 + `above`, 5 + 10 · `lean`) at z = 10, with the tolerance `known`.
+#[derive(Clone, Copy, Debug)]
+struct SlightCrease {
+    below: f64,
+    above: f64,
+    lean: f64,
+    known: f64,
+}
+
+/// Both halves of the front edge at z = 0 of the loft between two pentagons rounded with `r`, whose front bends in a
+/// slight crease up its middle. The rounded body passes the full check and has the volume computed by hand but for what
+/// the gap between both cross sections at their joint leaves open. Its count of Faces, the angle by which the front
+/// opens at the height r times r, which is how far both balls touch it apart there, and the largest tolerance of a
+/// Vertex.
+///
+/// By hand the ball takes r²(1 − π/4) per length of the edge where the front stands upright. At the distance s from the
+/// far end of its half the front leans by s · `above` / 50 if `below` is 0, which takes half as much less, in radians:
+/// together r² · `above` / 4. The arcs of both balls at the joint leave a gap, half as wide in the middle, up to 7.1 mm
+/// from the middle of the body. The volume within a shell with a gap misses a third of that distance times its area:
+/// less than 2.5 · r times how far apart both touch the front.
+///
+/// # Preconditions
+/// `below` is 0 or the same as `above`.
+fn rounded_beside_a_slight_crease(crease: SlightCrease, r: f64) -> (usize, f64, f64) {
+    let SlightCrease {
+        below,
+        above,
+        lean,
+        known,
+    } = crease;
+    let mut world = World::new();
+    let ends = [
+        Vec3::new(10.0 + below, 5.0, 0.0),
+        Vec3::new(10.0 + above, 5.0 + 10.0 * lean, 10.0),
+    ];
+    let body = pentagons_lofted_with_corners(&mut world, (ends[0].x, ends[0].y), (ends[1].x, ends[1].y), 0.0);
+    name_all(&mut world);
+    let volume = |world: &World| world.body(body).mass_properties(1e-10).expect("a solid").volume;
+    let before = volume(&world);
+    let corners = [Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.0)];
+    let halves = corners.map(|end| edge_between(&world, body, end, ends[0]));
+    let upright = edge_between(&world, body, ends[0], ends[1]);
+    world.edge_mut(upright).set_tol(known);
+    let vertices: Vec<VertexId> = world.edge(upright).vertices().map(|v| v.id()).collect();
+    for v in vertices {
+        world.vertex_mut(v).set_tol(known);
+    }
+
+    fillet(&mut world, body, &[(halves.to_vec(), r)]).unwrap_or_else(|why| panic!("{crease:?}, r = {r}: {why:?}"));
+    name_all(&mut world);
+    let wrong = world.deep_check(Some(body));
+    assert!(wrong.is_empty(), "{crease:?}, r = {r}: {wrong:?}");
+
+    let apart = r * 2.0 * (below + (above - below) * r / 10.0).abs() / 5.0;
+    let length = ends[0].dist(corners[0]) + ends[0].dist(corners[1]);
+    let expected = r * r * ((1.0 - PI / 4.0) * length - (above - below) / 4.0);
+    let taken = before - volume(&world);
+    assert!(
+        (taken - expected).abs() <= 2.5 * r * apart + 1e-6,
+        "{crease:?}, r = {r}: {taken} taken against {expected}"
+    );
+    let rounded = world.body(body);
+    let widest = rounded.vertices().map(|v| v.tolerance()).fold(0.0, f64::max);
+    (rounded.faces().count(), apart, widest)
+}
+
+#[test]
+fn two_rounds_join_where_a_contact_passes_a_slight_crease_too_near_to_their_vertex_for_a_piece_between() {
+    // The crease leans along the front, so that both balls pass it beside their common vertex, 10⁻³ to 5·10⁻³ mm along
+    // the edge, and touch the front up to 5.6·10⁻⁴ mm apart. A piece from there to the vertex would have an edge
+    // shorter than ten times the tolerance of its corner: the two rounds join at the crease, and one corner there holds
+    // both. Where the piece is longer than that, it is a third band: 8·10⁻³ mm off, and already 10⁻³ mm off where the
+    // balls touch the front only up to 8·10⁻⁵ mm apart.
+    for (front, lean, r, faces) in [
+        (0.0010, 0.002, 1.0, 9),
+        (0.0010, -0.002, 1.0, 9),
+        (-0.0010, 0.003, 1.0, 9),
+        (-0.0010, -0.003, 1.0, 9),
+        (0.0014, 0.005, 0.5, 9),
+        (0.0014, 0.00105, 1.0, 9),
+        (-0.0014, -0.00105, 1.0, 9),
+        (0.0004, 0.002, 0.5, 10),
+        (-0.0004, -0.0021, 0.5, 10),
+        (0.0001, 0.002, 0.5, 10),
+        (-0.0002, 0.002, 1.0, 10),
+        (0.0010, 0.008, 1.0, 10),
+        (-0.0010, -0.008, 1.0, 10),
+    ] {
+        let crease = SlightCrease {
+            below: front,
+            above: front,
+            lean,
+            known: LINEAR_RESOLUTION,
+        };
+        let (found, apart, widest) = rounded_beside_a_slight_crease(crease, r);
+        assert_eq!(found, faces, "{crease:?}, r = {r}");
+        assert!(
+            widest <= apart + 2.0 * LINEAR_RESOLUTION,
+            "{crease:?}, r = {r}: a corner of {widest}"
+        );
+    }
+}
+
+#[test]
+fn two_rounds_join_at_a_loose_crease_whose_tolerance_a_corner_at_their_vertex_does_not_hold() {
+    // The balls pass the crease 9·10⁻⁴ mm beside the vertex. A corner in the cross section through the vertex would
+    // hold the crease at that distance, but not with its own tolerance of 1.5·10⁻⁴ mm on top. At the crease it needs
+    // that tolerance and half the way between both contacts.
+    let known = 1.5e-4;
+    for (front, lean, r) in [
+        (0.0004, 0.0009, 1.0),
+        (0.0004, -0.0009, 1.0),
+        (0.0001, 0.0003, 3.0),
+        (-0.0001, -0.0003, 3.0),
+    ] {
+        let crease = SlightCrease {
+            below: front,
+            above: front,
+            lean,
+            known,
+        };
+        let (faces, apart, widest) = rounded_beside_a_slight_crease(crease, r);
+        assert_eq!(faces, 9, "{crease:?}, r = {r}");
+        let needed = (apart / 2.0 + known).max(apart + LINEAR_RESOLUTION);
+        assert!(
+            widest <= needed + 2.0 * LINEAR_RESOLUTION,
+            "{crease:?}, r = {r}: a corner of {widest}"
+        );
+    }
+}
+
+#[test]
+fn two_rounds_beside_a_crease_that_opens_with_the_depth_share_one_corner_or_meet_in_a_mitre() {
+    // The front is flat at the edge and bends more and more above it, as two fitted faces do that are tangent at their
+    // foot, and the crease between them is known to 1.55·10⁻⁴ mm. The larger the ball, the farther beside the vertex
+    // it passes the crease, and the farther apart it touches both sides. Up to r = 1.3 one corner at the vertex holds
+    // that, with a tolerance of up to 10⁻³ mm. From r = 2.3 on both contacts lie farther apart than that, and the two
+    // are bands of their own that meet in a mitre, whose corners need no more than the crease does. Between those radii
+    // neither is so.
+    let crease = SlightCrease {
+        below: 0.0,
+        above: 4.79e-3,
+        lean: 5.25e-4,
+        known: 1.55e-4,
+    };
+    for (steps, corner) in [(5..=13, MAX_LOCAL_TOL), (23..=40, 1.1 * crease.known)] {
+        for step in steps {
+            let r = f64::from(step) / 10.0;
+            let (faces, _, widest) = rounded_beside_a_slight_crease(crease, r);
+            assert_eq!(faces, 9, "r = {r}");
+            assert!(widest < corner, "r = {r}: a corner of {widest}");
+        }
+    }
+}
+
 #[test]
 fn two_rounds_whose_contact_curves_meet_on_the_creases_at_their_vertex_meet_in_a_mitre() {
     // A square turned by 45° in the ground plane, swept up along z and on along a line turned about y by a slight
