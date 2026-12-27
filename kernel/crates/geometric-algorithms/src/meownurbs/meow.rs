@@ -105,6 +105,15 @@
 //! The ring between two rims that stands on
 //! the plane it could be filled over is filled that way: over a band, both
 //! rims lines of its grid and their continuity its rows (see `band`).
+//!
+//! A side held to a rate of the curvature that the fill does not have by
+//! itself bends it within the first interval across that side, and the wider
+//! the interval, the farther the curvature swings back beyond it. So that
+//! interval is only as wide as keeps the swing unseen
+//! (`Meow::wide_beside_rates`). This covers the third order alone: beside a
+//! side held to its curvature at most, where the fill turns towards that
+//! curvature within less than an interval, nothing narrows the interval, and
+//! the curvature may swing there.
 
 #![cfg_attr(
     dylint_lib = "float_comparison",
@@ -114,7 +123,7 @@
     )
 )]
 
-use pm_numerics::{Extremum, SolveError, acos, atan2, equal_exact, sin};
+use pm_numerics::{Extremum, SolveError, acos, atan2, cbrt, equal_exact, sin};
 
 use super::border::Border;
 use super::course::carried;
@@ -130,6 +139,16 @@ use super::*;
 /// found again after each).
 pub(super) const GUIDE_ROUNDS: usize = 3;
 
+/// How far a rate of the curvature asked of a fill at a side carries its curvature back beyond where it began, as a
+/// share of the rate times the width of the first interval across the side: measured on a quintic spline of twelve even
+/// intervals of the least third derivative, whose end asks for a rate and for nothing else.
+const RATE_SWING: f64 = 0.063;
+
+/// The share of the curvature at a side up to which a swing beside it does not show: the smallest step of a map of the
+/// curvature that an eye tells apart. Over a map whose colours run from blue over cyan, green and yellow to red, a
+/// hundredth of its range is a difference of colour of 1.6 to 3.8 in the CIELAB space, where about 2.3 is just seen.
+const HIDDEN_SWING: f64 = 0.01;
+
 /// The power of the span with which the weight of a sample's position falls where the edges are lines of the grid. A
 /// miss that the splines cannot take away is shared between two spans side by side by the inverse of their weights. By
 /// that estimate, for two spans alone:
@@ -138,8 +157,8 @@ pub(super) const GUIDE_ROUNDS: usize = 3;
 ///   of about m / n², so what comes there curves it as m / w² curves the wide one, however narrow it is. With a lower
 ///   power the curvature of the narrow span grows with every halving of it. (Through a row of spans, each narrower than
 ///   the one before, it grows with this power too, but slowly.)
-/// - Beside a jump of the curvature the miss falls with the square of the span. The narrow span leaves (w / n)² of it to
-///   the wide one: the same amount however narrow it is. With a higher power every halving pushes more into the wide
+/// - Beside a jump of the curvature the miss falls with the square of the span. The narrow span leaves (w / n)² of it
+///   to the wide one: the same amount however narrow it is. With a higher power every halving pushes more into the wide
 ///   span, which then misses and is halved in its turn.
 const SHARED_MISS: usize = 2;
 
@@ -244,6 +263,7 @@ impl Setup<'_> {
             hs: &hs,
             shares: &shares,
             size: self.size,
+            tol: self.tol,
             position_rounds,
             aligned: !matches!(self.over, Over::Plane),
         };
@@ -318,6 +338,7 @@ impl Setup<'_> {
             }
         }
         let mut z = vec![(0.0, 0.0); if first < self.top.order() { samples.len() } else { 0 }];
+        let mut wide = Vec::new();
         for j in first + 1..=self.top.order() {
             let blend = m.reliefs(j, &misfit);
             let laid = Laid {
@@ -329,6 +350,9 @@ impl Setup<'_> {
                 },
             };
             m.targets(j, &x, &blend, &laid, &mut tg, &mut soft, &mut z, &mut relieved);
+            if j == Continuity::G3.order() {
+                wide = m.wide_beside_rates(&x, &z, &soft);
+            }
             if pull.any() {
                 gr = pull.rows(&m, &x);
             }
@@ -355,18 +379,10 @@ impl Setup<'_> {
                 }
             })
             .collect();
-        Ok(finish(
-            src,
-            chain,
-            &self.closed,
-            next,
-            dm,
-            grid,
-            x,
-            &measured,
-            &ts,
-            self.tol,
-        ))
+        let mut solved = finish(src, chain, &self.closed, next, dm, grid, x, &measured, &ts, self.tol);
+        solved.widest = wide.iter().map(|miss| miss.by).fold(0.0, f64::max);
+        solved.missed.extend(wide);
+        Ok(solved)
     }
 }
 
@@ -1140,6 +1156,43 @@ impl<'a> Meow<'a> {
             }
             tg[si][j] = target * (1.0 - beta) + own * beta;
         }
+    }
+}
+
+impl Meow<'_> {
+    /// The intervals across the sides held to a rate of the curvature that are too wide for it, as misses by how many
+    /// times too wide: at each sample held in full (`soft`) the interval of the grid that holds it across its side.
+    ///
+    /// The fill takes the rate at the side and carries it on over the first interval, where nothing asks for it. What
+    /// it lacks of it without being held to it (`x`, solved to the order before), at most the rate asked for, carries
+    /// the curvature [`RATE_SWING`] of that times the interval too far, and back. The interval is as wide as keeps this
+    /// within [`HIDDEN_SWING`] of the curvature asked for (`asked`: per sample the second and third derivative across),
+    /// but no narrower than the length over which the lacking rate moves the surface by the tolerance: over a shorter
+    /// one the sides do not say what they ask for.
+    fn wide_beside_rates(&self, x: &[f64], asked: &[(f64, f64)], soft: &[[f64; 4]]) -> Vec<Miss> {
+        let order = Continuity::G3.order();
+        let samples = self.f.samples.iter().enumerate();
+        samples
+            .filter(|&(si, _)| {
+                self.order_of(si, order) == order
+                    && equal_exact(&soft[si][order], &1.0, "discrete choice of full or relieved weight")
+            })
+            .filter_map(|(si, s)| {
+                let (_, _, normal) = s.nb?;
+                let (curvature, rate) = asked[si];
+                let own = self.rows.point(self.f.grid, 4 * si + order, x).dot(normal);
+                let lacking = (rate - own).abs().min(rate.abs());
+                let speed = self.rows.point(self.f.grid, 4 * si + 1, x).len2();
+                let shown =
+                    HIDDEN_SWING * curvature.abs().max(CONTINUITY_CURVATURE_FLOOR * speed) / (RATE_SWING * lacking);
+                let told = cbrt(6.0 * self.f.tol / lacking);
+                let axis = axis_of(s.d);
+                let spans = self.f.spans;
+                let (from, to) = spans.interval(axis, spans.holding(axis, if axis == 0 { s.uv.x } else { s.uv.y }));
+                let by = (to - from) / shown.max(told);
+                (by > 1.0).then_some(Miss { at: s.uv, axis, by })
+            })
+            .collect()
     }
 }
 

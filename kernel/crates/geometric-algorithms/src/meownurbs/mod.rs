@@ -52,8 +52,8 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    ChainPiece, Continuity, Curve, CurveEval, GRADED_RATIO, JointKind, KnotVector, NurbsError, NurbsSurface, PCurve,
-    Place, Surface, SurfaceEval,
+    CONTINUITY_CURVATURE_FLOOR, ChainPiece, Continuity, Curve, CurveEval, GRADED_RATIO, JointKind, KnotVector,
+    NurbsError, NurbsSurface, PCurve, Place, Surface, SurfaceEval,
 };
 use pm_numerics::{
     Box2, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, asin, compare_exact, equal_exact, exceeds_local_tolerance,
@@ -644,10 +644,10 @@ impl Spans {
 }
 
 /// The most of an interval's miss that reaches the one beside it. In a quintic spline through given values over even
-/// intervals a disturbance fades to 0.43 of itself from one interval to the next. In a fill it fades less, as its energy
-/// takes part: beside a bend that its grid does not follow to between 0.67 and 0.8 per interval, over even intervals too.
-/// With a share below what reaches the next interval, every interval beside the bend counts as missing by itself, and
-/// the knots go there instead of to the bend.
+/// intervals a disturbance fades to 0.43 of itself from one interval to the next. In a fill it fades less, as its
+/// energy takes part: beside a bend that its grid does not follow to between 0.67 and 0.8 per interval, over even
+/// intervals too. With a share below what reaches the next interval, every interval beside the bend counts as missing
+/// by itself, and the knots go there instead of to the bend.
 const MISS_SPREADS: f64 = 0.8;
 
 /// A point of the domain where the fill misses what it is held to.
@@ -1190,6 +1190,14 @@ fn diagonal(pts: &[Vec3]) -> f64 {
     if pts.is_empty() { 0.0 } else { (hi - lo).len() }
 }
 
+/// The place of a grid among those tried, the smaller the better, compared from the first number on: how far its fill
+/// `miss`es what is accepted, as a multiple of that, where every fill that is accepted counts the same; then how many
+/// times too wide its `widest` interval beside a rate of the curvature is; then the miss itself. So a narrower interval
+/// never outranks a fill that meets its edges.
+fn rank(miss: f64, widest: f64) -> [f64; 3] {
+    [miss.max(1.0), widest, miss]
+}
+
 /// Refined where the fill misses until it misses nowhere, the next grid would take more work to solve than the largest
 /// square grid of [`SPANS_MAX`] spans, or its system is singular: the best grid's fill, checked and built.
 ///
@@ -1198,7 +1206,9 @@ fn diagonal(pts: &[Vec3]) -> f64 {
 /// of an edge farther from the fill than the tolerance, or a sample where the fill is not tangent as asked
 /// ([`finish`]), is halved along the axis the edge mainly runs along there ([`axis_of`]), where it may be
 /// ([`Setup::halves`]). An interval much wider than the one beside it is halved with it ([`Spans`]), on the first grid
-/// too, where a joint line lies close to an end of the range or to another one.
+/// too, where a joint line lies close to an end of the range or to another one. An interval beside a side held to a
+/// rate of the curvature is halved while it is too wide for that rate ([`Solved::widest`]), and the best grid is the
+/// first by [`rank`].
 fn refine(s: &Setup, guides: &Guides, position_rounds: usize, height: bool) -> Result<MeowFill, MeowFailure> {
     let (nu, nv) = s.dims(s.first_spans());
     let base = s.base((nu, nv));
@@ -1211,7 +1221,7 @@ fn refine(s: &Setup, guides: &Guides, position_rounds: usize, height: bool) -> R
     let mut spans = Spans::new(base, &first(), &lines, s.ends(base), s.tol);
     let largest = Grid::new(s.p, (0.0, 1.0), (0.0, 1.0), SPANS_MAX, SPANS_MAX).solve_work();
     let mut grid = spans.grid(first());
-    let mut best: Option<(f64, Grid, Solved)> = None;
+    let mut best: Option<([f64; 3], Grid, Solved)> = None;
     loop {
         let out = match s.solve(&grid, &spans, guides, position_rounds, height) {
             Ok(out) => out,
@@ -1224,9 +1234,10 @@ fn refine(s: &Setup, guides: &Guides, position_rounds: usize, height: bool) -> R
         }
         // (the worst miss against what is accepted of it)
         let miss = (out.off / s.tol).max(out.g1 / Policy::DEFAULT.g1_fail);
+        let place = rank(miss, out.widest);
         let halved = spans.halve(&out.missed, |axis, interval| s.halves(&grid, axis, interval));
-        if best.as_ref().is_none_or(|b| miss < b.0) {
-            best = Some((miss, grid, out));
+        if best.as_ref().is_none_or(|b| place < b.0) {
+            best = Some((place, grid, out));
         }
         if !halved {
             break;
@@ -1259,6 +1270,9 @@ struct Solved {
     dev: f64,
     off: f64,
     g1: f64,
+    /// How many times too wide the interval beside a side is that is the most so for what the side asks for; 0 where
+    /// none is.
+    widest: f64,
     missed: Vec<Miss>,
 }
 
@@ -1332,6 +1346,8 @@ struct Fit<'a> {
     /// Per sample the share of the first grid's span that the one where it lies takes.
     shares: &'a [f64],
     size: f64,
+    /// What a fill of that size meets its edges within ([`tol_of`]).
+    tol: f64,
     /// Maximum number of position corrections with the same factorization.
     position_rounds: usize,
     /// Whether every edge runs along a line of the grid: over a rectangle or a band.
@@ -1583,6 +1599,7 @@ fn finish(
         dev,
         off,
         g1,
+        widest: 0.0,
         missed,
     }
 }

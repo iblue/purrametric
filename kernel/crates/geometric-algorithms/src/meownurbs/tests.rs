@@ -1415,3 +1415,189 @@ fn a_g3_fill_does_not_ring_beside_a_curve_that_wanders_across_the_end_of_a_surfa
         }
     }
 }
+
+/// A side of 30 held with the rate of the curvature of the extrusion that ends there, whose profile has the curvature
+/// `bend` and its `rate` at the end. The sides beside it run on with both and then flatten out over 24, so that nothing
+/// contradicts; the fourth side is a segment.
+fn beside_a_rate(bend: f64, rate: f64) -> (MeowSource, Vec<FillEdge>) {
+    const LENGTH: f64 = 24.0;
+    const WIDTH: f64 = 30.0;
+    let along = Vec3::Y * WIDTH;
+    // the profile z = bend x² / 2 + rate x³ / 6 over [−LENGTH, 0] as a cubic, by its polar form
+    let polar = |a: f64, b: f64, c: f64| {
+        let z = bend * (a * b + b * c + c * a) / 6.0 + rate * a * b * c / 6.0;
+        Vec3::new((a + b + c) / 3.0, 0.0, z)
+    };
+    let end = -LENGTH;
+    let profile = [
+        polar(end, end, end),
+        polar(end, end, 0.0),
+        polar(end, 0.0, 0.0),
+        polar(0.0, 0.0, 0.0),
+    ];
+    let profile = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(one_span(3, 0.0, 1.0), profile.to_vec(), Vec::new()).expect("a profile"),
+    ));
+    // of degree 6 over [0, LENGTH]: the first four points have the profile's derivatives, the last three stay level
+    let step = LENGTH / 6.0;
+    let (second, third) = (
+        bend * step * step * 6.0 / 5.0,
+        rate * step * step * step * 6.0 * 6.0 / 20.0,
+    );
+    let level = 3.0 * second + third;
+    let heights = [0.0, 0.0, second, level, level, level, level];
+    let points = heights
+        .into_iter()
+        .enumerate()
+        .map(|(k, z)| Vec3::new(step * k as f64, 0.0, z));
+    let points: Vec<Vec3> = points.collect();
+    let side = |by: Vec3| MeowEdge {
+        curve: Curve::Nurbs(Arc::new(
+            NurbsCurve::new(
+                one_span(6, 0.0, 1.0),
+                points.iter().map(|p| *p + by).collect(),
+                Vec::new(),
+            )
+            .expect("a side"),
+        )),
+        t0: 0.0,
+        t1: 1.0,
+        beside: None,
+    };
+    let far = points[6];
+    let held = MeowEdge {
+        beside: Some(MeowBeside {
+            face: 0,
+            surface: Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Y))),
+            outward: true,
+            pcurve: PCurve::Line2(Line2::new(v2(1.0, 0.0), v2(0.0, 1.0))),
+            along: true,
+            tol: LINEAR_RESOLUTION,
+        }),
+        ..segment(Vec3::ZERO, along)
+    };
+    let src = MeowSource {
+        edges: vec![held, side(along), segment(far + along, far), side(Vec3::ZERO)],
+    };
+    let mut pieces = chain(4, Continuity::G0);
+    pieces[0].continuity = Continuity::G3;
+    pieces[3].forward = false;
+    (src, pieces)
+}
+
+#[test]
+fn the_interval_beside_a_side_is_as_narrow_as_its_rate_of_curvature_asks_for_and_no_narrower_than_it_can_tell() {
+    // the intervals from the held side to the one opposite, for a curvature of the side and its rate, and the tolerance
+    let across = |bend: f64, rate: f64| {
+        let (src, pieces) = beside_a_rate(bend, rate);
+        let loops = [pieces];
+        let s = Setup::new(&src, &loops).expect("a rectangle");
+        let fill = refine(&s, &Guides::NONE, POSITION_ROUNDS, false).expect("a fill");
+        let mut knots = fill.surface.v_knots().knots().to_vec();
+        knots.dedup();
+        let widths: Vec<f64> = knots.windows(2).map(|w| w[1] - w[0]).collect();
+        (widths, s.tol)
+    };
+    // the sides beside it run on with the rate, and the fill has it without being asked: even intervals
+    for rate in [0.0, 0.001, 0.02] {
+        let (widths, _) = across(0.03, rate);
+        assert!(
+            widths.iter().all(|w| (w - widths[0]).abs() < 1e-9 * widths[0]),
+            "rate {rate}: {widths:?}"
+        );
+    }
+    // the curvature would change by its own size within 0.3 mm, and within 0.03 mm
+    for rate in [0.1, 1.0] {
+        let (widths, tol) = across(0.03, rate);
+        let told = pm_numerics::cbrt(6.0 * tol / rate);
+        assert!(widths[0] < 0.1 * widths[widths.len() / 2], "rate {rate}: {widths:?}");
+        assert!(
+            widths[0] > 0.5 * told,
+            "rate {rate}: narrower than {told} tells: {widths:?}"
+        );
+    }
+}
+
+/// A side of 30 held with the rate of the curvature of the plane that ends there: a curvature and a rate of zero. The
+/// side beside it runs on along a line and turns into an arc 2 mm from the corner, where its curvature jumps; the other
+/// two are segments.
+fn beside_no_rate_with_a_jump_at_the_corner() -> (MeowSource, Vec<FillEdge>) {
+    const LINE: f64 = 2.0;
+    const ARC: f64 = 22.0;
+    const TURN: f64 = 1.0;
+    let along = Vec3::Y * 30.0;
+    let joint = Vec3::X * LINE;
+    let arc = Frame::new(joint + Vec3::Z * ARC, -Vec3::Y, -Vec3::Z).expect("orthogonal axes");
+    let bend = MeowEdge {
+        curve: Curve::Circle(Circle::new(arc, ARC)),
+        t0: 0.0,
+        t1: TURN,
+        beside: None,
+    };
+    let end = bend.curve.eval(TURN);
+    let held = MeowEdge {
+        beside: Some(MeowBeside {
+            face: 0,
+            surface: Surface::Plane(Plane::new(Frame::WORLD)),
+            outward: true,
+            pcurve: PCurve::Line2(Line2::new(v2(0.0, 0.0), v2(0.0, 1.0))),
+            along: true,
+            tol: LINEAR_RESOLUTION,
+        }),
+        ..segment(Vec3::ZERO, along)
+    };
+    let src = MeowSource {
+        edges: vec![
+            held,
+            segment(along, end + along),
+            segment(end + along, end),
+            bend,
+            segment(Vec3::ZERO, joint),
+        ],
+    };
+    let mut pieces = chain(5, Continuity::G0);
+    pieces[0].continuity = Continuity::G3;
+    pieces[3].forward = false;
+    pieces[4].forward = false;
+    (src, pieces)
+}
+
+#[test]
+fn a_side_that_asks_for_no_rate_of_curvature_narrows_no_interval_beside_a_corner_with_a_jump() {
+    let (src, pieces) = beside_no_rate_with_a_jump_at_the_corner();
+    let loops = [pieces];
+    let s = Setup::new(&src, &loops).expect("a rectangle");
+    let (nu, nv) = s.dims(s.first_spans());
+    let base = s.base((nu, nv));
+    let lines = s.joint_lines(base);
+    assert_eq!(
+        lines.iter().map(Vec::len).sum::<usize>(),
+        1,
+        "the jump where the line runs into the arc"
+    );
+    let [us, vs] = lines
+        .each_ref()
+        .map(|lines| lines.iter().map(|line| line.at).collect::<Vec<f64>>());
+    let first = s.first_grid(nu, nv, &us, &vs, None);
+    let spans = Spans::new(base, &first, &lines, s.ends(base), s.tol);
+    let out = s
+        .solve(&spans.grid(first), &spans, &Guides::NONE, POSITION_ROUNDS, false)
+        .expect("a fill");
+    assert_eq!(out.widest, 0.0);
+    assert!(out.missed.is_empty(), "the first grid follows the boundary");
+}
+
+#[test]
+fn a_grid_whose_fill_is_accepted_comes_before_one_with_narrower_intervals() {
+    let accepted_but_wide = rank(0.9, 3.0);
+    assert!(accepted_but_wide < rank(1.5, 0.0), "what is accepted comes first");
+    assert!(
+        rank(0.95, 1.5) < accepted_but_wide,
+        "of two accepted ones the narrower interval"
+    );
+    assert!(rank(0.4, 1.5) < rank(0.95, 1.5), "of two as wide the smaller miss");
+    assert!(
+        rank(1.2, 5.0) < rank(1.5, 0.0),
+        "of two that are not accepted the smaller miss"
+    );
+}
