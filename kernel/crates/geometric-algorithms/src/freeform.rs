@@ -454,12 +454,11 @@ impl Places {
     /// The places of the space of `knots` and the Surface at them through `map`.
     fn new(surface: &Surface, map: &SidesMap, knots: [Arc<KnotVector>; 2]) -> Result<Places, FreeformFitError> {
         let places = Places::of(&knots);
-        map.check(surface, &places[0], &places[1])
+        let grid = map
+            .grid(surface, &places[0], &places[1])
             .map_err(FreeformFitError::Map)?;
-        Ok(Places::with_values(knots, places, |s, t| {
-            let uv = map.point(s, t);
-            surface.eval(uv.x, uv.y)
-        }))
+        let grid = grid.into_iter().map(|uv| surface.eval(uv.x, uv.y)).collect();
+        Ok(Places::with_grid(knots, places, grid))
     }
 
     /// The places of the fit of the space of `knots` per direction ([`freeform_places`]).
@@ -473,12 +472,17 @@ impl Places {
         places: [Vec<f64>; 2],
         value: impl Fn(f64, f64) -> Vec3,
     ) -> Places {
-        let counts = [knots[0].count(), knots[1].count()];
-        let grid: Vec<Vec3> = places[0]
+        let grid = places[0]
             .iter()
             .flat_map(|&s| places[1].iter().map(move |&t| (s, t)))
             .map(|(s, t)| value(s, t))
             .collect();
+        Places::with_grid(knots, places, grid)
+    }
+
+    /// The fit of the space of `knots` to the values `grid` at the places `places`, those of one s together.
+    fn with_grid(knots: [Arc<KnotVector>; 2], places: [Vec<f64>; 2], grid: Vec<Vec3>) -> Places {
+        let counts = [knots[0].count(), knots[1].count()];
         let bases = [0, 1].map(|d| places[d].iter().map(|&x| knots[d].basis(x, 0)).collect::<Vec<_>>());
         let gram = [0, 1].map(|d| {
             let (n, p) = (counts[d], knots[d].degree());

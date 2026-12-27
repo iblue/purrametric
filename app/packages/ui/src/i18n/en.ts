@@ -1441,6 +1441,9 @@ export const en = {
   'freeform.edges': 'Edges',
   'freeform.edgesHint': 'Click the tag of an edge to change its continuity. Free is offered on open edges only.',
   'freeform.free': 'Free',
+  'freeform.missed.G1': '{o0} is {n0}° off tangent: accepted, but not stored as a smooth edge.',
+  'freeform.missed.G2': '{o0}: the curvature differs by {n0} %.',
+  'freeform.missed.G3': '{o0}: the rate of curvature differs by {n0} %.',
   'freeform.edits': 'Edits',
   'freeform.editsHint':
     'Pick control points of the net (Shift adds, Alt a row, Alt + Shift a column) and drag the arrows.',
@@ -2635,8 +2638,12 @@ export const en = {
   'error.Operation.Freeform.NoTarget': 'The face beside {o0} cannot be measured along the edge to keep its continuity.',
   'error.Operation.Freeform.EdgeOff':
     'The net cannot reach {o0}: it stays up to {n0} mm away from the edge, and at most {n1} mm is allowed. More spans or a higher degree can help. An open edge can also be set to Free: the net then need not follow it.',
-  'error.Operation.Freeform.ContinuityMissed':
-    'The net misses G{n0} at {o0} (measured {n1}). More spans or a higher degree can help.',
+  'error.Operation.Freeform.ContinuityMissed.G1':
+    'The net is not tangent at {o0}: it is {n0}° off the face beside it, and at most {n1}° is allowed. More spans or a higher degree can help, or set this edge to G0 to hold it in position only.',
+  'error.Operation.Freeform.ContinuityMissed.G2':
+    'The curvature jumps at {o0}: it is {n0} % off that of the face beside it, and at most {n1} % is allowed. More spans or a higher degree can help, or set this edge to G1.',
+  'error.Operation.Freeform.ContinuityMissed.G3':
+    'The rate of curvature jumps at {o0}: it is {n0} % off that of the face beside it, and at most {n1} % is allowed. More spans or a higher degree can help, or set this edge to G2.',
   'error.Operation.Freeform.CornerOffTangent':
     'The net cannot be tangent at {o0}: at the end of this edge, the edges that hold the net are {n0}° off the face beside it. More spans do not change that. Set this edge to G0 to hold it in position only.',
   'error.Operation.Freeform.BaseFolds':
@@ -2650,6 +2657,8 @@ export const en = {
     'The net of {o0} comes no closer to the face than {n0} mm with up to {n1} spans in each direction. Choose a coarser tolerance or a higher degree.',
   'error.Operation.Freeform.NetNotOrdered':
     'No net of {o0} within this tolerance has its control points in order with up to {n1} spans in each direction. In order, a net comes to {n0} mm from the face: choose that tolerance or a coarser one, or give the number of spans yourself.',
+  'error.Operation.Freeform.SidesNotOrdered':
+    'No net of {o0} that follows its edges has its control points in order with up to {n0} spans in each direction. Set an open edge to Free where the net need not follow it, or give the number of spans yourself.',
   'error.Operation.Freeform.NetNeverOrdered':
     'No net of {o0} has its control points in order with up to {n0} spans in each direction, whatever the tolerance: the face itself is uneven. Give the number of spans yourself, or smooth the face first.',
   'error.Operation.Freeform.NotConverged': 'The net of {o0} did not settle to keep its edges.',
