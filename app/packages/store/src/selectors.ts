@@ -26,6 +26,7 @@ import { sketchOfRegion } from './views';
 export function shownAnswer(preview: PreviewState): PreviewAnswer | null {
   switch (preview.status) {
     case 'none':
+    case 'lost':
       return null;
     case 'pending':
       return preview.previous;

@@ -18,6 +18,7 @@ import {
   type RequestLogEntry,
   type RequestOptions,
   type RequestOutcome,
+  type SessionLossCause,
   type Transport,
 } from '@purrametric/kernel-client';
 import {
@@ -112,6 +113,7 @@ import {
   type Mode,
   MODEL_MODE,
   type PreviewMode,
+  type PreviewState,
   type Spec,
 } from './mode';
 import { addNames, EMPTY_NAMES, type NameTable, toggled } from './names';
@@ -622,7 +624,18 @@ export interface AppActions {
   setBodiesHidden(bodies: readonly NameId[], hidden: boolean): void;
   /** Sets hover without a kernel request; reference fields request visible source geometry even behind the model. */
   setHover(name: NameId | null, reference?: boolean): void;
-  /** What the application holds by name now, with the nodes of the names (see `held`). */
+  /**
+   * Tells that the user did something, whatever it is (a click, a key, a turn of the wheel): what is sent from then on
+   * may be a request the kernel ended on before (see `KernelClient.acted`).
+   *
+   * # Preconditions
+   * Called for every action of the user, before what the action does, and for nothing else.
+   */
+  userActed(): void;
+  /**
+   * What the application holds by name now, with the nodes of the names (see `held`), or what it is about to bring back
+   * while a session opens the part again.
+   */
   held(): Held;
   /**
    * Brings back what the application held in a session that ended (after a reload of the page): the kernel gives the
@@ -1061,6 +1074,7 @@ function heldMode(mode: Mode): HeldMode {
         preview: mode.draft.previewable,
         previewMode: mode.draft.previewMode,
         expressions: mode.draft.expressions,
+        ...(mode.draft.preview.status === 'lost' && { previewLost: true }),
         ...(mode.draft.picks && { picks: mode.draft.picks.objects }),
       };
     case 'assembly':
@@ -1070,6 +1084,25 @@ function heldMode(mode: Mode): HeldMode {
     case 'subd':
       return mode;
   }
+}
+
+/** The requests a page makes of its draft: where a session ended on one, the preview of the draft would end the next. */
+const DRAFT_REQUESTS: ReadonlySet<RequestBody['type']> = new Set(['preview', 'edit']);
+
+/**
+ * What was held, `held`, as it comes back after a session that ended for `cause` on a request of the kind `endedOn`:
+ * the page of a feature without its preview where that is what ended the session, or what the user cancelled.
+ */
+function afterLoss(held: Held, cause: SessionLossCause, endedOn: RequestBody['type'] | null): Held {
+  const onDraft = endedOn !== null && DRAFT_REQUESTS.has(endedOn);
+  return held.mode.kind === 'editFeature' && (onDraft || cause === 'cancelled')
+    ? { ...held, mode: { ...held.mode, previewLost: true } }
+    : held;
+}
+
+/** Whether the kernel holds or computes the preview of a draft, which then is to be ended or asked for again. */
+function isPreviewed(preview: PreviewState): boolean {
+  return preview.status !== 'none' && preview.status !== 'lost';
 }
 
 /** `request` asking its meshes at `quality`, if it asks any; the kernel's default for none. */
@@ -1254,8 +1287,17 @@ export function createApp(dependencies: AppDependencies): App {
     return heldNames(held, selection, names, dependencies.specNames);
   };
 
-  /** What was held when the session was lost, to bring back once the part is restored. */
-  let heldAtLoss: Held | null = null;
+  /**
+   * What is to be brought back once a session holds the part, none while the store holds what is open: what was held
+   * when a session was lost, or in an earlier page (see `AppActions.restore`), until this session numbered its names.
+   */
+  let returning: Held | null = null;
+
+  /** Counts the sessions that were lost, so that a flow notices that the names it holds are of one that is gone. */
+  let losses = 0;
+
+  /** The connection to a new session that does not hold the part yet, none outside a restart. */
+  let restarted: Connection | null = null;
 
   const onClientEvent = (event: ClientEvent) => {
     switch (event.type) {
@@ -1265,9 +1307,16 @@ export function createApp(dependencies: AppDependencies): App {
       case 'busy':
         store.setState({ busy: event.busy });
         break;
-      case 'connected':
-        store.setState({ connection: { status: 'ready', build: event.build, basePlanes: event.basePlanes } });
+      case 'connected': {
+        const ready: Connection = { status: 'ready', build: event.build, basePlanes: event.basePlanes };
+        if (returning !== null && store.getState().part === null && store.getState().assembly === null) {
+          // Ready once the part is back: until then the application would look as if it held none.
+          restarted = ready;
+        } else {
+          store.setState({ connection: ready });
+        }
         break;
+      }
       case 'incompatible':
         store.setState({ connection: { status: 'incompatible', kernelVersion: event.kernelVersion } });
         break;
@@ -1277,7 +1326,9 @@ export function createApp(dependencies: AppDependencies): App {
         break;
       case 'sessionLost':
         // What was held when the part was last open, where the session that restores it is lost as well.
-        heldAtLoss ??= heldNow();
+        losses += 1;
+        returning = afterLoss(returning ?? heldNow(), event.cause, event.endedOn);
+        store.setState({ connection: { status: 'connecting' } });
         resetSession();
         notify('error', { kind: 'sessionLost', cause: event.cause });
         break;
@@ -1293,8 +1344,11 @@ export function createApp(dependencies: AppDependencies): App {
         } else {
           store.setState({ assembly: null });
         }
-        const held = heldAtLoss;
-        heldAtLoss = null;
+        if (restarted !== null) {
+          store.setState({ connection: restarted });
+          restarted = null;
+        }
+        const held = returning;
         // The kept part opened again after a loss is the part it was; an empty part instead of one that did not open is
         // not, nor is the first one of the application.
         const document = labelledDocument(event.label);
@@ -1304,12 +1358,17 @@ export function createApp(dependencies: AppDependencies): App {
         store.setState({ unopened: event.unopened, document });
         if (event.unopened !== null) {
           notify('error', { kind: 'autosaveUnopened' });
-        }
-        if (held !== null) {
+          // What was held is of a part the session does not hold.
+          returning = null;
+        } else if (held !== null) {
           void actions.restore(held);
         }
-        // Opened before the size of a pixel was known, the views are at the kernel's default.
-        scheduleRefresh();
+        // Opened before the size of a pixel was known, the views are at the kernel's default, and are asked for again.
+        // Where the client chose the default although it is known, the kernel died on finer meshes: then only the next
+        // change of the view asks for them.
+        if (event.quality !== null || viewQuality() === null) {
+          scheduleRefresh();
+        }
         break;
       }
       case 'log':
@@ -1882,7 +1941,7 @@ export function createApp(dependencies: AppDependencies): App {
 
   /** Ends the preview of `draft` in the kernel if it has one. Leaves the draft as it is. */
   const endPreview = async (draft: FeatureDraft) => {
-    if (draft.preview.status !== 'none') {
+    if (isPreviewed(draft.preview)) {
       await send({ type: 'endPreview' }, { replace: PREVIEW_TAG });
     }
   };
@@ -1970,6 +2029,8 @@ export function createApp(dependencies: AppDependencies): App {
       });
     } else if (outcome.kind === 'failed') {
       setDraft({ ...current, spec: kept, preview: { status: 'refused', error: outcome.error } });
+    } else if (outcome.kind === 'withheld') {
+      setDraft({ ...current, spec: kept, preview: { status: 'lost' } });
     } else if (outcome.kind === 'cancelled') {
       // The kernel stopped the preview in place: it still shows the answer before, or none.
       const before =
@@ -1997,12 +2058,13 @@ export function createApp(dependencies: AppDependencies): App {
     shown = quality;
     const views = send({ type: 'refresh', quality }, { replace: REFRESH_TAG });
     const draft = currentDraft();
-    if (draft !== null && draft.preview.status !== 'none' && !dragging) {
+    if (draft !== null && isPreviewed(draft.preview) && !dragging) {
       void preview(draft, true);
     }
-    // A stopped refresh leaves the views at the quality before, so that the next refresh asks again; unless something
-    // announced another quality meanwhile.
-    if ((await views).kind === 'cancelled' && shown === quality) {
+    // A refresh stopped or not sent leaves the views at the quality before, so that the next refresh asks again; unless
+    // something announced another quality meanwhile.
+    const { kind } = await views;
+    if ((kind === 'cancelled' || kind === 'withheld') && shown === quality) {
       shown = before;
     }
   };
@@ -2044,10 +2106,17 @@ export function createApp(dependencies: AppDependencies): App {
       return false;
     }
     draftNumber++;
+    // A session that ends takes the page with it, and the names the draft holds are its; the page comes back on its own.
+    const session = losses;
     await endPreview(draft);
+    if (session !== losses) {
+      return false;
+    }
     const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft), quality: shown });
     if (!applied) {
-      setDraft({ ...draft, preview: { status: 'none' } });
+      if (session === losses) {
+        setDraft({ ...draft, preview: { status: 'none' } });
+      }
       return false;
     }
     toModel();
@@ -2492,21 +2561,32 @@ export function createApp(dependencies: AppDependencies): App {
           return { kind: 'refused', error: outcome.error };
         case 'cancelled':
         case 'lost':
+        case 'withheld':
         case 'superseded':
         case 'unavailable':
           return { kind: 'unavailable' };
       }
     },
 
-    held: heldNow,
+    held: () => returning ?? heldNow(),
+
+    userActed() {
+      client.acted();
+    },
 
     async restore(held) {
+      returning = held;
       const ids = heldIds(held, dependencies.specNames);
       let renamed = held;
       if (ids.length > 0) {
         const outcome = await send({ type: 'resync', nodes: [...held.nodes], names: ids });
+        if (outcome.kind === 'lost' || outcome.kind === 'cancelled' || outcome.kind === 'unavailable') {
+          // No session numbered them: they are brought back in the next one.
+          return;
+        }
         // The kernel numbers every name asked for, in order; anything else counts as refused.
         if (outcome.kind !== 'ok' || outcome.body.type !== 'resynced' || outcome.body.names.length !== ids.length) {
+          returning = null;
           return;
         }
         const { names } = outcome.body;
@@ -2523,6 +2603,7 @@ export function createApp(dependencies: AppDependencies): App {
           dependencies.specNames,
         );
       }
+      returning = null;
       if (store.getState().mode.kind !== 'model') {
         return;
       }
@@ -2532,7 +2613,11 @@ export function createApp(dependencies: AppDependencies): App {
       } else if (mode.kind === 'subd') {
         await openSubd(mode.feature);
       } else if (mode.kind === 'editFeature') {
-        const { spec, target, preview: wanted, awaiting, previewMode, expressions, picks } = mode;
+        const { spec, target, preview: wanted, awaiting, previewMode, expressions, picks, previewLost } = mode;
+        if (previewLost === true) {
+          // Known also where another page of the browser saw the session end.
+          client.withhold('preview');
+        }
         actions.beginFeature(spec, target, wanted, awaiting, previewMode, expressions, picks);
       }
       store.setState({ selection: renamed.selection });
@@ -2792,6 +2877,7 @@ export function createApp(dependencies: AppDependencies): App {
         case 'cancelled':
           return [];
         case 'lost':
+        case 'withheld':
         case 'superseded':
         case 'unavailable':
           return null;
@@ -2906,7 +2992,7 @@ export function createApp(dependencies: AppDependencies): App {
       dragging = now;
       recorder.rest();
       const draft = currentDraft();
-      if (!now && previewedCoarse && draft !== null && draft.preview.status !== 'none') {
+      if (!now && previewedCoarse && draft !== null && isPreviewed(draft.preview)) {
         void preview(draft, true);
       }
     },
