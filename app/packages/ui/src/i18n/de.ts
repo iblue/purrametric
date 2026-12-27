@@ -2802,6 +2802,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Offset.LoopsPass':
     'Die Kanten von {o0} würden aneinander vorbeilaufen: Die Fläche wird zu weit verschoben.',
   'error.Operation.Offset.Unclosed': 'Die Flächen um {o0} schließen die Lücke nicht, die sie hinterlässt.',
+  'error.Operation.Offset.UnevenWall':
+    'Bei {o0} hätten die Wände nicht überall ihre Dicke. Die Flächen, die dort nötig wären, lassen sich noch nicht bauen.',
   'error.Operation.Offset.BlendInTheWay':
     '{o0} lässt sich noch nicht herausnehmen und auf den geänderten Flächen neu aufbauen, deshalb werden sie nicht geändert.',
   'error.Operation.Offset.Blend':

@@ -942,6 +942,9 @@ impl Coded for OperationFailure {
             OperationError::OffsetFaces(OffsetFacesError::Skin(error)) | OperationError::Skin(error) => {
                 data.segment("Offset").segment(skin_segment(error));
             }
+            OperationError::UnevenWall(_) => {
+                data.segment("Offset").segment("UnevenWall");
+            }
             OperationError::Rebuild(error) => {
                 data.segment("Offset").segment(match error {
                     RebuildError::InTheWay(_) => "BlendInTheWay",
@@ -2811,11 +2814,12 @@ mod tests {
     }
 
     #[test]
-    fn a_move_face_codes_its_offset_and_the_round_it_cannot_build_again_with_their_objects() {
+    fn the_offset_of_a_solid_and_the_round_it_cannot_build_again_are_coded_with_their_objects() {
         // The failures of a Move Face on the ball and the column: the moved faces no longer meet along an edge, the
-        // edges of a face pass each other, a round taken out cannot be built again. Each names its objects.
+        // edges of a face pass each other, a round taken out cannot be built again; and that of a Hollow whose wall is
+        // uneven. Each names its objects.
         use pm_arena::Id;
-        use pm_operations::{BlendError, RebuildError};
+        use pm_operations::{BlendError, RebuildError, SkinFace};
         use pm_topology::{EdgeId, FaceId, VertexId};
         let mut names = NameTable::new();
         let round = Name::numbered(None, Token::Fillet, 1);
@@ -2836,14 +2840,19 @@ mod tests {
                 "Operation.Offset.SurfaceEnds",
             ),
             (
+                OperationError::UnevenWall(SkinFace::Step(EdgeId::from_index(7))),
+                face(),
+                "Operation.Offset.UnevenWall",
+            ),
+            (
                 OperationError::OffsetFaces(OffsetFacesError::Skin(SkinError::SurfaceEnds(FaceId::from_index(0)))),
                 face(),
                 "Operation.Offset.SurfaceEnds",
             ),
             (
                 OperationError::Thicken(ThickenError::Skin(SkinError::Crosses(
-                    pm_operations::SkinFace::Image(FaceId::from_index(0)),
-                    pm_operations::SkinFace::Image(FaceId::from_index(0)),
+                    SkinFace::Image(FaceId::from_index(0)),
+                    SkinFace::Image(FaceId::from_index(0)),
                 ))),
                 face(),
                 "Operation.Thicken.LayersCross",

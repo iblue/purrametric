@@ -2669,6 +2669,8 @@ export const en = {
     'The moved faces at {o0} and {o1} cut each other: the result would run through itself.',
   'error.Operation.Offset.LoopsPass': 'The edges of {o0} would pass each other: the face is moved too far.',
   'error.Operation.Offset.Unclosed': 'The faces around {o0} do not close the gap it leaves.',
+  'error.Operation.Offset.UnevenWall':
+    'At {o0} the walls would not have their thickness everywhere. The faces that would be needed there cannot be built yet.',
   'error.Operation.Offset.BlendInTheWay':
     '{o0} cannot yet be taken out and built again on the changed faces, so they are not changed.',
   'error.Operation.Offset.Blend': '{objects} cannot be built again on the changed faces: they no longer fit there.',

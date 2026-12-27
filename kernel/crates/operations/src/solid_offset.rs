@@ -30,6 +30,13 @@
 //! 3. Where the solid has no pieces, or a piece fails in turn, it fails with the failure of its own skin, which names
 //!    what the caller sees: the half ball with its flat face moved past its top has no piece with fewer faces.
 //!
+//! In two cases nothing in the way an offset was built tells that it is the raw offset regularized. A skin takes a face
+//! that keeps no region beside its neighbours out, whatever its image bounds elsewhere: that of the top of a boss that
+//! moves down past the foot of the boss bounds a pit below it. And how the image of a face ends beside those of another
+//! piece no one asks where pieces are combined. Such an offset stands only where the wall between the faces and their
+//! images does not refute it ([`crate::skin::refuted`]): a refuted skin is taken by its pieces like one that fails, and
+//! fails with the place at which it is none where they give nothing, as a refuted offset by pieces does.
+//!
 //! The pieces are temporary bodies of the world, removed once their offsets exist; the offset may be empty (a ring
 //! thinner than twice the distance) or fall into several solids.
 
@@ -57,7 +64,7 @@ use crate::boolean::{BoolOp, BooleanError};
 use crate::merge;
 use crate::patch;
 use crate::sides;
-use crate::skin::{self, FaceImage, SkinCell, SkinError, SkinFace};
+use crate::skin::{self, FaceImage, Refuted, SkinCell, SkinError, SkinFace};
 
 /// Why a solid has no offset.
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +73,19 @@ pub enum SolidOffsetError {
     Skin(SkinError),
     /// The boolean that combines the offsets of the pieces fails.
     Boolean(BooleanError),
+    /// What was built is not the offset: over this face of the solid, or beside this edge of it
+    /// ([`SkinFace::Step`]), the wall between the faces and their images would be thinner or thicker than the faces
+    /// move.
+    UnevenWall(SkinFace),
+}
+
+impl From<Refuted> for SolidOffsetError {
+    fn from(refuted: Refuted) -> SolidOffsetError {
+        SolidOffsetError::UnevenWall(match refuted {
+            Refuted::EndsOver(edge) => SkinFace::Step(edge),
+            Refuted::Lacks(face) | Refuted::Exceeds(face) => SkinFace::Image(face),
+        })
+    }
 }
 
 /// The kind of a feature standing on its feet, by the edges at its feet.
@@ -1074,9 +1094,9 @@ fn shell_pieces(world: &mut World, body: BodyId) -> (Vec<Piece>, Vec<Piece>) {
     (lumps, pieces(false))
 }
 
-/// How the solid is read whose image is taken ([`image_of_solid`]).
+/// How a solid is read whose image is taken ([`regularized`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Reading {
+enum Reading {
     /// The solid is the set of points its boundary encloses, and its image the regularized image of that boundary:
     /// an offset of the solid, the inner side of a hollow. Its skin is its image wherever the skin holds
     /// ([`skin::solid_skin`]).
@@ -1098,36 +1118,66 @@ pub(crate) enum Extent {
     AsFarAsItsSides,
 }
 
-/// See [`crate::OperationsWorld::offset_solid`].
+/// See [`crate::OperationsWorld::offset_solid`]: by the skin of the solid ([`by_skin`]), unless a face is missing from
+/// it and it is refuted ([`skin::refuted`]); where that gives nothing by the pieces of the solid ([`by_pieces`]),
+/// unless they are refuted. Where the pieces give nothing either, the place at which the skin is none is what is told,
+/// not what kept its pieces from being combined.
 pub(crate) fn offset_solid(
     world: &mut World,
     body: BodyId,
     image: impl Fn(FaceId) -> FaceImage,
     name: impl Fn(SkinCell<'_>) -> Name,
 ) -> Result<Vec<BodyId>, SolidOffsetError> {
-    image_of_solid(world, body, image, name, Reading::Boundary)
+    let (reading, caps) = (Reading::Boundary, BTreeSet::new());
+    let images = images_of(world, body, image, &name);
+    // The solids, unless they are refuted: then they go, and the place at which they are is told.
+    let proven = |world: &mut World, solids: Vec<BodyId>| match skin::refuted(world, body, &images, &solids) {
+        None => Ok(solids),
+        Some(place) => {
+            for solid in solids {
+                world.remove_body(solid);
+            }
+            Err(SolidOffsetError::from(place))
+        }
+    };
+    let failure = match by_skin(world, body, &images, &name, reading)? {
+        Ok(skin) if skin.is_whole => return Ok(skin.solids),
+        Ok(skin) => match proven(world, skin.solids) {
+            Ok(solids) => return Ok(solids),
+            Err(refuted) => refuted,
+        },
+        Err(failure) => SolidOffsetError::Skin(failure),
+    };
+    let pieces = by_pieces(
+        world,
+        body,
+        &caps,
+        &images,
+        &name,
+        reading,
+        Extent::Bounded,
+        failure.clone(),
+    );
+    let solids = pieces.map_err(|of_pieces| match failure {
+        SolidOffsetError::UnevenWall(_) => failure,
+        SolidOffsetError::Skin(_) | SolidOffsetError::Boolean(_) => of_pieces,
+    })?;
+    proven(world, solids)
 }
 
-/// The regularized image of the solid `body`, each face under its image (`image`), read as `reading` says: the
-/// offset of a solid ([`crate::OperationsWorld::offset_solid`], [`Reading::Boundary`]) or the solid of a local
-/// operation ([`crate::OperationsWorld::local_operation`], [`Reading::Pieces`]). The new solids, named by `name`.
+/// The image of every face of the solid `body` (`image`).
 ///
 /// # Preconditions
-/// `body` is a solid; not every image is the identity; `name` gives the body a name it gives no face of `body`
-/// ([`SkinCell`]).
-///
-/// # Errors
-/// Those of [`crate::OperationsWorld::offset_solid`].
+/// Those of [`image_of_solid`].
 ///
 /// # Cost
-/// That of [`regularized`], and the name of every face of `body` once.
-pub(crate) fn image_of_solid(
-    world: &mut World,
+/// O(faces), and the name of every face once.
+fn images_of(
+    world: &World,
     body: BodyId,
     image: impl Fn(FaceId) -> FaceImage,
     name: impl Fn(SkinCell<'_>) -> Name,
-    reading: Reading,
-) -> Result<Vec<BodyId>, SolidOffsetError> {
+) -> BTreeMap<FaceId, FaceImage> {
     assert!(
         world.body(body).kind() == BodyKind::Solid,
         "the image of a solid is taken of a solid"
@@ -1145,7 +1195,31 @@ pub(crate) fn image_of_solid(
             .all(|face| name(SkinCell::Face(face.id(), face.name())) != whole),
         "the image of a solid names the body as none of its faces: what is no face of the solid carries that name"
     );
-    regularized(world, body, &BTreeSet::new(), &images, &name, reading, Extent::Bounded)
+    images
+}
+
+/// The regularized image of the solid `body` of a local operation ([`crate::OperationsWorld::local_operation`]), each
+/// face under its image (`image`), the solid read as what it is made of ([`Reading::Pieces`]). The new solids, named by
+/// `name`.
+///
+/// # Preconditions
+/// `body` is a solid; not every image is the identity; `name` gives the body a name it gives no face of `body`
+/// ([`SkinCell`]).
+///
+/// # Errors
+/// Those of [`regularized`].
+///
+/// # Cost
+/// That of [`regularized`], and the name of every face of `body` once.
+pub(crate) fn image_of_solid(
+    world: &mut World,
+    body: BodyId,
+    image: impl Fn(FaceId) -> FaceImage,
+    name: impl Fn(SkinCell<'_>) -> Name,
+) -> Result<Vec<BodyId>, SolidOffsetError> {
+    let images = images_of(world, body, image, &name);
+    let (reading, extent) = (Reading::Pieces, Extent::Bounded);
+    regularized(world, body, &BTreeSet::new(), &images, &name, reading, extent)
 }
 
 /// The edges of the skin `skin` across which it brings faces side by side on one surface where the solid given did not
@@ -1440,39 +1514,101 @@ fn regularized(
     reading: Reading,
     extent: Extent,
 ) -> Result<Vec<BodyId>, SolidOffsetError> {
-    if images.values().all(FaceImage::is_identity) {
-        return Ok(vec![unchanged(world, body, name)]);
-    }
-    let failure = match skin::solid_skin(world, body, |face| images[&face].clone(), name) {
-        // Every face vanishes, or the image is turned inside out: nothing is left, and nothing is uncovered.
-        Ok(None) => return Ok(Vec::new()),
-        Ok(Some(skin)) => {
-            let failure = match reading {
-                Reading::Boundary => None,
-                // The cells asked one by one without a boolean, then all at once of the union of the pieces.
-                Reading::Pieces => uncovered(world, body, images, &skin)
-                    .map(|(face, other)| SkinError::Crosses(face, other))
-                    .or_else(|| {
-                        sides::not_the_union(world, body, &skin)
-                            .or_else(|| sides::skin_left_the_union(world, body, images, skin.body, name))
-                            .map(|(face, other)| SkinError::Crosses(SkinFace::Image(face), SkinFace::Image(other)))
-                    }),
-            };
-            match failure {
-                None => {
-                    let edges = brought_together(world, &skin, images);
-                    merge::merge_faces_along(world, &edges);
-                    return shells_combined(world, skin.body);
-                }
-                Some(failure) => {
-                    world.remove_body(skin.body);
-                    failure
-                }
-            }
+    match by_skin(world, body, images, name, reading)? {
+        Ok(skin) => Ok(skin.solids),
+        Err(failure) => {
+            let failure = SolidOffsetError::Skin(failure);
+            by_pieces(world, body, caps, images, name, reading, extent, failure)
         }
-        Err(error) => error,
+    }
+}
+
+/// The image of a solid by its skin ([`by_skin`]).
+struct SkinImage {
+    /// The new solids; none where nothing is left of the solid.
+    solids: Vec<BodyId>,
+    /// Whether every face of the solid has its image in the skin. The skin is the raw offset then: its faces lie on the
+    /// images, joined as those of the solid, and no two of them cut each other. A face without one keeps no region
+    /// beside its neighbours, which does not tell that its image bounds nothing.
+    is_whole: bool,
+}
+
+/// The regularized image of `body` by its skin, each face under its image in `images`, with the faces it brings side by
+/// side merged and its shells combined; the inner error, for which the body is as it was, where the skin does not hold.
+///
+/// # Errors
+/// [`SolidOffsetError::Boolean`] where the shells of the skin cannot be combined.
+///
+/// # Cost
+/// That of [`skin::solid_skin`], for a solid read by its pieces that of [`uncovered`] and of the readings by the sides,
+/// and that of [`shells_combined`].
+fn by_skin(
+    world: &mut World,
+    body: BodyId,
+    images: &BTreeMap<FaceId, FaceImage>,
+    name: &dyn Fn(SkinCell<'_>) -> Name,
+    reading: Reading,
+) -> Result<Result<SkinImage, SkinError>, SolidOffsetError> {
+    if images.values().all(FaceImage::is_identity) {
+        return Ok(Ok(SkinImage {
+            solids: vec![unchanged(world, body, name)],
+            is_whole: true,
+        }));
+    }
+    let skin = match skin::solid_skin(world, body, |face| images[&face].clone(), name) {
+        // Every face vanishes, or the image is turned inside out: nothing is left, and nothing is uncovered.
+        Ok(None) => {
+            return Ok(Ok(SkinImage {
+                solids: Vec::new(),
+                is_whole: false,
+            }));
+        }
+        Ok(Some(skin)) => skin,
+        Err(failure) => return Ok(Err(failure)),
     };
-    if let SkinError::SurfaceEnds(wall) = failure
+    let failure = match reading {
+        Reading::Boundary => None,
+        // The cells asked one by one without a boolean, then all at once of the union of the pieces.
+        Reading::Pieces => uncovered(world, body, images, &skin)
+            .map(|(face, other)| SkinError::Crosses(face, other))
+            .or_else(|| {
+                sides::not_the_union(world, body, &skin)
+                    .or_else(|| sides::skin_left_the_union(world, body, images, skin.body, name))
+                    .map(|(face, other)| SkinError::Crosses(SkinFace::Image(face), SkinFace::Image(other)))
+            }),
+    };
+    if let Some(failure) = failure {
+        world.remove_body(skin.body);
+        return Ok(Err(failure));
+    }
+    let edges = brought_together(world, &skin, images);
+    merge::merge_faces_along(world, &edges);
+    Ok(Ok(SkinImage {
+        solids: shells_combined(world, skin.body)?,
+        is_whole: skin.faces.len() == images.len(),
+    }))
+}
+
+/// The regularized image of `body` where its skin does not give it: that of its pieces, combined. `failure`: why the
+/// skin does not, the error where no pieces do either. The other parameters are those of [`regularized`].
+///
+/// # Errors
+/// Those of [`regularized`].
+///
+/// # Cost
+/// That of [`decomposed`].
+#[allow(clippy::too_many_arguments)]
+fn by_pieces(
+    world: &mut World,
+    body: BodyId,
+    caps: &BTreeSet<FaceId>,
+    images: &BTreeMap<FaceId, FaceImage>,
+    name: &dyn Fn(SkinCell<'_>) -> Name,
+    reading: Reading,
+    extent: Extent,
+    failure: SolidOffsetError,
+) -> Result<Vec<BodyId>, SolidOffsetError> {
+    if let SolidOffsetError::Skin(SkinError::SurfaceEnds(wall)) = failure
         && reading == Reading::Boundary
         && caps.is_empty()
         && covered_wall(world, wall, images)
@@ -1482,12 +1618,12 @@ fn regularized(
     if let Some(result) = decomposed(world, body, caps, images, name, reading, extent)? {
         return Ok(result);
     }
-    if let SkinError::LoopsPass(wall) = failure
+    if let SolidOffsetError::Skin(SkinError::LoopsPass(wall)) = failure
         && let Some(result) = sides::clipped_end(world, body, wall, images, name)
     {
         return Ok(result);
     }
-    Err(SolidOffsetError::Skin(failure))
+    Err(failure)
 }
 
 /// Whether an inward offset of a closed wall trimmed by one fixed plane leaves no cavity.
@@ -2144,20 +2280,28 @@ mod tests {
     use std::f64::consts::PI;
 
     use pm_analysis::prelude::*;
-    use pm_geometry::{Frame, Surface};
+    use pm_geometry::{BlendSection, Frame, Law, Surface};
     use pm_numerics::{Transform, Vec3, atan};
-    use pm_topology::World;
+    use pm_topology::{FaceRef, World};
 
     use super::*;
     use crate::blend_tests::ball_and_column;
     use crate::boolean_tests::{ball, block, column, column_on, name_all, prism_at};
-    use crate::local::tests::keep;
+    use crate::local::tests::{blended, edge, keep};
     use crate::local_face_tests::{dimpled_block, dome_on_plate, half_ball};
     use crate::local_sweep_tests::{Layout, Part, ROUND_RADIUS, layouts, rounded};
     use crate::prelude::*;
 
     /// The radius of the ball of [`ball_and_column`].
     const BALL_RADIUS: f64 = 30.0;
+
+    /// The volume of the one solid of `solids`.
+    fn volume_of(world: &World, solids: &[BodyId]) -> f64 {
+        let &[solid] = solids else {
+            panic!("one solid: {solids:?}");
+        };
+        world.body(solid).mass_properties(1e-6).expect("converges").volume
+    }
 
     #[test]
     fn a_cell_of_a_piece_is_named_by_the_solid_and_a_step_where_faces_meet_anew_by_itself() {
@@ -2549,7 +2693,7 @@ mod tests {
     /// the column of [`ball_in_a_wide_column`] united with the ball larger by `distance`.
     fn assert_the_ball_grows(world: &mut World, body: BodyId, images: &BTreeMap<FaceId, FaceImage>, distance: f64) {
         let image = |face: FaceId| images[&face].clone();
-        let [result] = image_of_solid(world, body, image, keep, Reading::Pieces).expect("the ball grows")[..] else {
+        let [result] = image_of_solid(world, body, image, keep).expect("the ball grows")[..] else {
             panic!("one solid");
         };
         let general = ball_in_a_wide_column()
@@ -2753,8 +2897,7 @@ mod tests {
         assert_eq!(face, sphere);
         assert!(caps.contains(&other), "{other:?}");
         world.remove_body(skin.body);
-        let [result] = image_of_solid(&mut world, body, image, keep, Reading::Pieces).expect("the ball grows")[..]
-        else {
+        let [result] = image_of_solid(&mut world, body, image, keep).expect("the ball grows")[..] else {
             panic!("one solid");
         };
         let general = layout.moved(Part::Sphere, grown).united(&mut world).expect("the union")[0];
@@ -2812,7 +2955,7 @@ mod tests {
         );
         assert_eq!(world.bodies().iter().count(), bodies, "the skin leaves nothing behind");
         assert_eq!(
-            image_of_solid(&mut world, body, image, keep, Reading::Pieces),
+            image_of_solid(&mut world, body, image, keep),
             Err(SolidOffsetError::Skin(SkinError::LoopsPass(back)))
         );
         assert_eq!(world.bodies().iter().count(), bodies, "nothing is left behind");
@@ -2974,6 +3117,160 @@ mod tests {
             world.remove_body(made);
         }
         assert_eq!(world.bodies().iter().count(), bodies, "every copy removed");
+    }
+
+    #[test]
+    fn an_offset_by_the_pieces_that_closes_where_the_wall_does_not_is_refused_beside_the_edge() {
+        // A block of 40 by 40 and 20 high with a pocket of 10 by 10, 3 deep, in its top, walls of 4 to the inside and
+        // the floor of the pocket open. The offset of the block without the pocket ends 4 below its top, that of the
+        // pocket 1 above there: the first less the second is a cavity that ends under the open floor. The wall over the
+        // top ends below the edges of the pocket, beside no image.
+        let mut world = World::new();
+        let plate = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let pocket = block(&mut world, 2, Vec3::new(15.0, 15.0, 17.0), Vec3::new(25.0, 25.0, 30.0));
+        let body = world
+            .boolean(plate, &[pocket], BoolOp::Subtract)
+            .expect("a pocket")
+            .bodies[0];
+        name_all(&mut world);
+        let lies_at = |face: FaceId, z: f64| {
+            let bounds = world.face(face).space_box();
+            (bounds.min.z - z).abs() < 1e-9 && (bounds.max.z - z).abs() < 1e-9
+        };
+        let faces: Vec<FaceId> = world.body(body).faces().map(|face| face.id()).collect();
+        let floor = faces
+            .iter()
+            .copied()
+            .find(|&face| lies_at(face, 17.0))
+            .expect("the floor");
+        let top = faces
+            .iter()
+            .copied()
+            .find(|&face| lies_at(face, 20.0))
+            .expect("the top");
+        let distance = |face: FaceId| if face == floor { 0.0 } else { -4.0 };
+        let bodies = world.bodies().iter().count();
+
+        let images: BTreeMap<FaceId, FaceImage> = faces
+            .iter()
+            .map(|&face| (face, FaceImage::offset(distance(face))))
+            .collect();
+        let mut other = world.clone();
+        let (reading, extent) = (Reading::Boundary, Extent::Bounded);
+        let [closed] = decomposed(&mut other, body, &BTreeSet::new(), &images, &keep, reading, extent)
+            .expect("the pieces have offsets")
+            .expect("the pocket is a feature")[..]
+        else {
+            panic!("one cavity");
+        };
+        let volume = other.body(closed).mass_properties(1e-6).expect("converges").volume;
+        assert!((volume - 32.0 * 32.0 * 12.0).abs() < 1e-6 * volume);
+
+        let refused = world.offset_solid(body, |face| FaceImage::offset(distance(face)), keep);
+        let Err(SolidOffsetError::UnevenWall(SkinFace::Step(edge))) = refused else {
+            panic!("the walls end beside an edge: {refused:?}");
+        };
+        let on: Vec<FaceId> = world.edge(edge).faces().map(|face| face.id()).collect();
+        assert!(on.contains(&top) && !on.contains(&floor), "{on:?}");
+        assert_eq!(world.bodies().iter().count(), bodies, "nothing is left behind");
+    }
+
+    #[test]
+    fn an_offset_without_a_boss_is_refused_where_the_wall_below_the_boss_is_thicker_than_the_boss_is_high() {
+        // A block of 40 by 40 and 20 high with a boss 3 high on its top, and a wall below the top of the boss alone.
+        // The image of that top bounds a pit 1 deep below the foot for a wall of 4: a boss that is round is missing
+        // from the skin, without the pit, and one of flat sides leaves nothing of itself where the pieces are combined.
+        // What is told is an edge of the top, below which the side of the pit is missing. With a wall of 2 the boss is
+        // lower.
+        let (radius, area) = (5.0, 100.0);
+        for (is_round, foot) in [(true, PI * radius * radius), (false, area)] {
+            let mut world = World::new();
+            let plate = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+            let boss = if is_round {
+                column(&mut world, 2, 20.0, 20.0, radius, 20.0, 3.0)
+            } else {
+                block(&mut world, 2, Vec3::new(15.0, 15.0, 20.0), Vec3::new(25.0, 25.0, 23.0))
+            };
+            let body = world.boolean(plate, &[boss], BoolOp::Unite).expect("a boss").bodies[0];
+            name_all(&mut world);
+            let faces: Vec<FaceId> = world.body(body).faces().map(|face| face.id()).collect();
+            let is_top = |face: &FaceId| (world.face(*face).space_box().min.z - 23.0).abs() < 1e-9;
+            let top = faces.iter().copied().find(is_top).expect("the top of the boss");
+            let image = |t: f64| move |face: FaceId| FaceImage::offset(if face == top { -t } else { 0.0 });
+
+            let lower = world.offset_solid(body, image(2.0), keep).expect("a lower boss");
+            let volume = volume_of(&world, &lower);
+            assert!((volume - 32000.0 - foot).abs() < 1e-6 * volume, "{volume}");
+
+            let images: BTreeMap<FaceId, FaceImage> = faces.iter().map(|&face| (face, image(4.0)(face))).collect();
+            let mut other = world.clone();
+            let skin = by_skin(&mut other, body, &images, &keep, Reading::Boundary).expect("one shell");
+            assert_eq!(skin.is_ok_and(|skin| !skin.is_whole), is_round);
+            let bodies = world.bodies().iter().count();
+            let refused = world.offset_solid(body, image(4.0), keep);
+            let Err(SolidOffsetError::UnevenWall(SkinFace::Step(edge))) = refused else {
+                panic!("a wall uneven below an edge: {refused:?}");
+            };
+            assert!(world.edge(edge).faces().any(|face| face.id() == top));
+            assert_eq!(world.bodies().iter().count(), bodies, "nothing is left behind");
+        }
+    }
+
+    #[test]
+    fn a_top_that_moves_down_past_the_floor_of_a_pocket_is_refused_where_the_floor_stays() {
+        // A block of 40 by 40 and 20 high with a pocket of 20 by 20 and 10 deep, whose top alone moves down. By 9 it
+        // leaves a pocket 1 deep. By 11 the pocket is gone from the block 9 high as a piece of it, but the millimeter
+        // below its floor is not under the top: no piece holds that.
+        let mut world = World::new();
+        let plate = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let pocket = block(&mut world, 2, Vec3::new(10.0, 10.0, 10.0), Vec3::new(30.0, 30.0, 30.0));
+        let body = world
+            .boolean(plate, &[pocket], BoolOp::Subtract)
+            .expect("a pocket")
+            .bodies[0];
+        name_all(&mut world);
+        let lies_on_top = |face: &FaceRef<'_>| (face.space_box().min.z - 20.0).abs() < 1e-9;
+        let top = world.body(body).faces().find(lies_on_top).expect("the top").id();
+        let image = |t: f64| move |face: FaceId| FaceImage::offset(if face == top { -t } else { 0.0 });
+
+        let lower = world.offset_solid(body, image(9.0), keep).expect("a shallow pocket");
+        let volume = volume_of(&world, &lower);
+        assert!(
+            (volume - (40.0 * 40.0 * 11.0 - 20.0 * 20.0)).abs() < 1e-6 * volume,
+            "{volume}"
+        );
+
+        let bodies = world.bodies().iter().count();
+        let refused = world.offset_solid(body, image(11.0), keep);
+        assert!(matches!(refused, Err(SolidOffsetError::UnevenWall(_))), "{refused:?}");
+        assert_eq!(world.bodies().iter().count(), bodies, "nothing is left behind");
+    }
+
+    #[test]
+    fn past_a_round_smaller_than_the_wall_the_image_beside_it_goes_on_up_to_the_open_face() {
+        // A block of 40 by 30 and 20 high, its front open and rounded by 2 at the edge to the top, walls of 3 inside.
+        // Nothing is left of the image of the round, and that of the top goes on up to the plane of the front: a
+        // cavity of 34 by 27 by 14. A step beside the round would leave the wall 2 thick there.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0));
+        let upper = edge(&world, body, Vec3::new(0.0, 0.0, 20.0), Vec3::new(40.0, 0.0, 20.0));
+        blended(&mut world, body, &[upper], BlendSection::circular(Law::Constant(2.0)));
+        let is_front = |face: &FaceId| world.face(*face).space_box().max.y < 1e-9;
+        let faces: Vec<FaceId> = world.body(body).faces().map(|face| face.id()).collect();
+        let front = faces.iter().copied().find(is_front).expect("the front");
+        let image = |face: FaceId| FaceImage::offset(if face == front { 0.0 } else { -3.0 });
+        let images: BTreeMap<FaceId, FaceImage> = faces.iter().map(|&face| (face, image(face))).collect();
+
+        let cavity = world.offset_solid(body, image, keep).expect("the cavity");
+        let volume = volume_of(&world, &cavity);
+        assert!((volume - 34.0 * 27.0 * 14.0).abs() < 1e-6 * volume, "{volume}");
+        // With the step the cavity takes 1 by 2 more below the top, along all of the front.
+        let more = block(&mut world, 9, Vec3::new(3.0, 0.0, 17.0), Vec3::new(37.0, 2.0, 18.0));
+        let stepped = world
+            .boolean(cavity[0], &[more], BoolOp::Unite)
+            .expect("one cavity")
+            .bodies;
+        assert!(skin::refuted(&world, body, &images, &stepped).is_some());
     }
 
     #[test]

@@ -19,15 +19,19 @@ use super::loops::{SideLane, side_of};
 use super::moving::Moving;
 use super::needed::{Needed, face_plan, search_region, whole_domain};
 use super::plan::FacePlan;
+use super::rim::{Rim, goes_outward};
 
-/// The side of a displaced Lane on which the two supports of a vanished Face meet.
-/// Established from the two contacts and their common offset by [`MeetingSide::of`].
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// The side of a displaced Lane on which its Face, a support of a vanished one, meets the other support.
+/// Established from the two contacts and their offsets by [`MeetingSide::of`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MeetingSide {
-    /// Each Face grows over the vanished Face.
+    /// The Face grows over the vanished Face.
     Beyond,
     /// The offset has passed the centres of a round or a lens has passed an opening. Both supports lose a strip.
     Inside,
+    /// The Face grows or loses a strip: the other support goes farther than it and, over an Edge at which their images
+    /// do not part, has come over the vanished Face to its Lane or past it.
+    Either,
 }
 
 impl MeetingSide {
@@ -45,19 +49,26 @@ impl MeetingSide {
         .then_some((cap, round))
     }
 
+    /// The sides for the two `lanes`, whose Faces go to the images `a` and `b`.
+    ///
     /// A vanished lens at a planar opening leaves the round and the plane cutting
     /// into one another. At the radius of a constant round the two contact images meet on the locus of
-    /// centres. Past the radius the sharp intersection trims both supports.
+    /// centres. Past the radius the sharp intersection trims both supports. Where one support goes less far than the
+    /// other ([`Moving::goes_less_far_than`]), as at an opening, the other one grows over the vanished Face and trims
+    /// it wherever it comes to it: the side beside a round up to the plane of the opening. Over an Edge at which the
+    /// images part it comes to nothing that is left of it: the end of a peg moved into the ball the peg stands on lies
+    /// inside the ball.
     ///
     /// # Cost
-    /// Two partner lookups. At most one inversion test on the Surface of the round.
-    fn of(lanes: [LaneRef<'_>; 2], [a, b]: [&Moving; 2]) -> Self {
+    /// Two partner lookups. At most one inversion test on the Surface of the round, or the convexity of an Edge at
+    /// [`EDGE_PLACES`] + 1 places.
+    fn of(lanes: [LaneRef<'_>; 2], [a, b]: [&Moving; 2]) -> [Self; 2] {
         let [Some(first), Some(second)] = lanes.map(|lane| lane.partner()) else {
-            return Self::Beyond;
+            return [Self::Beyond; 2];
         };
         let face = first.face();
         if face.id() == second.face().id() && face.lanes().count() == 2 && Self::at_opening(lanes, [a, b]).is_some() {
-            return Self::Inside;
+            return [Self::Inside; 2];
         }
         if face.id() == second.face().id()
             && let (Some(left), Some(right)) = (first.blend_side(), second.blend_side())
@@ -71,18 +82,36 @@ impl MeetingSide {
             }
             && a.image.inverts(face)
         {
-            Self::Inside
-        } else {
-            Self::Beyond
+            return [Self::Inside; 2];
         }
+        [(lanes[0], [a, b]), (lanes[1], [b, a])].map(|(lane, [own, other])| {
+            if own.goes_less_far_than(other) && Self::closes_along(lane, other.distance) {
+                Self::Either
+            } else {
+                Self::Beyond
+            }
+        })
+    }
+
+    /// Whether the images of the two Faces of the Edge of `lane` part at none of its places where one goes `distance`
+    /// along its normals ([`Rim::opens`]).
+    ///
+    /// # Preconditions
+    /// `distance` is not 0.
+    fn closes_along(lane: LaneRef<'_>, distance: f64) -> bool {
+        let outward = goes_outward(distance) == Some(true);
+        let edge = lane.edge();
+        (0..=EDGE_PLACES)
+            .map(|place| part_bound(edge.t0(), edge.t1(), EDGE_PLACES, place))
+            .all(|t| Rim::at(lane, t).is_some_and(|rim| !rim.opens(outward)))
     }
 
     /// The direction of a Point from the Lane. Equal includes the Lane on either side.
     fn accepts(self, side: Ordering) -> bool {
         match side {
-            Ordering::Less => self == Self::Beyond,
+            Ordering::Less => self != Self::Inside,
             Ordering::Equal => true,
-            Ordering::Greater => self == Self::Inside,
+            Ordering::Greater => self != Self::Beyond,
         }
     }
 
@@ -130,14 +159,14 @@ impl MeetingSide {
 /// faces in the order of `lanes`. The foot on the face across the other edge is sought from that edge at its point
 /// nearest to the place. A point counts only within the reach of both faces around the vanished face
 /// ([`reach_around`]): the box of each with the feet of the places of the edge across from it, widened by the room.
-/// Keep only the Points on the meeting side of the Lane. With the Points return the longest displacement of either
+/// Keep only the Points on the meeting side of their Lane. With the Points return the longest displacement of either
 /// Edge. A place with no reachable Point gives none. None of the Points is a touch.
 ///
 /// # Cost
 /// Per place of each edge a projection onto the other edge, one point at three distances and the first derivatives of
 /// the base surface of its face; per face the feet of the places of the edge across from it.
 pub(super) fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<Beside>>; 2], f64) {
-    let side = MeetingSide::of(lanes, moving);
+    let meets = MeetingSide::of(lanes, moving);
     let DrawnReach { places, room, reach } = DrawnReach::of(lanes, moving);
     let found = [0, 1].map(|k| {
         let ring = lanes[k].edge();
@@ -158,7 +187,7 @@ pub(super) fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([V
                 let found = MeetingPoint::at_distances(sides, point).ok()?;
                 let feet = [found.feet[0], found.feet[1]];
                 ((0..2).all(|face| moving[face].surface.region_holds(reach[face], feet[face]))
-                    && side.reaches(lanes[k], moving[k], t, uv[k], found.position, ring.tolerance()))
+                    && meets[k].reaches(lanes[k], moving[k], t, uv[k], found.position, ring.tolerance()))
                 .then_some(Beside {
                     position: found.position,
                     uv: feet,
@@ -253,9 +282,9 @@ pub(super) fn images_meet(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> Opti
         larger_tolerance(a.deviation, b.deviation),
     ));
     let found = a.surface.intersect(&b.surface, &region, &Hints::default(), tol).ok()?;
-    let side = MeetingSide::of(lanes, moving);
+    let meets = MeetingSide::of(lanes, moving);
     let on_both =
-        |uv_a: Vec2, uv_b: Vec2| side.at_ring(lanes[0], &a, uv_a, tol) && side.at_ring(lanes[1], &b, uv_b, tol);
+        |uv_a: Vec2, uv_b: Vec2| meets[0].at_ring(lanes[0], &a, uv_a, tol) && meets[1].at_ring(lanes[1], &b, uv_b, tol);
     let at_point = found.points.iter().any(|point| on_both(point.uv_a, point.uv_b));
     let on_branch = found.branches.iter().any(|branch| {
         (0..=EDGE_PLACES).any(|place| {
@@ -340,6 +369,8 @@ mod tests {
     use pm_topology::{EdgeRef, FaceId, FaceRef, World};
 
     use super::*;
+    use crate::boolean::BoolOp;
+    use crate::prelude::*;
     use crate::skin::image::FaceImage;
 
     /// The lanes of the faces across the two rings of the band `band`, each on its ring, the ring of the lower ID
@@ -387,28 +418,52 @@ mod tests {
         for (offset, inside) in [(3.0, false), (-1.0, false), (-2.0, false), (-3.0, true)] {
             let pair = lanes.map(|lane| Moving::of(lane.face(), &FaceImage::offset(offset)));
             let moving = [&pair[0], &pair[1]];
-            assert_eq!(
-                MeetingSide::of(lanes, moving) == MeetingSide::Inside,
-                inside,
-                "{offset}"
-            );
+            let side = if inside {
+                MeetingSide::Inside
+            } else {
+                MeetingSide::Beyond
+            };
+            assert_eq!(MeetingSide::of(lanes, moving), [side; 2], "{offset}");
             assert_eq!(images_meet(lanes, moving), Some(true), "{offset}");
         }
     }
 
     #[test]
-    fn the_faces_across_a_band_meet_only_where_both_grew_over_it() {
+    fn the_faces_across_a_band_meet_where_one_grew_over_it_and_the_other_at_the_ring_or_past_it() {
         // The chamfer 1 × 1 on the rim of the hole of radius 5 in the block 40 × 40 × 20, the top raised by 3: the top
         // at z = 23 and the wall of the hole meet in the circle of radius 5 there, inside the ring of the top (radius
         // 6) and above the ring of the wall (z = 19): both grew over the chamfer. Lowered by 3 instead, the top meets
-        // the wall at z = 17, below the ring of the wall, on the wall itself: no meeting over the band.
+        // the wall at z = 17, below the ring of the wall: the wall loses what lies above.
         let mut world = World::new();
         let (_, band) = crate::blend_tests::chamfered_hole(&mut world, 1.0);
         let lanes = across_band(&world, band);
-        for (top, meet) in [(3.0, Some(true)), (-3.0, Some(false))] {
+        for (top, of_wall) in [(3.0, MeetingSide::Beyond), (-3.0, MeetingSide::Either)] {
             let moving = lanes.map(|lane| Moving::of(lane.face(), &top_moved(lane.face(), top)));
-            assert_eq!(images_meet(lanes, [&moving[0], &moving[1]]), meet, "{top}");
+            let moving = [&moving[0], &moving[1]];
+            let is_top = lanes.map(|lane| matches!(lane.face().surface(), Surface::Plane(_)));
+            let sides = is_top.map(|is_top| if is_top { MeetingSide::Beyond } else { of_wall });
+            assert_eq!(MeetingSide::of(lanes, moving), sides, "{top}");
+            assert_eq!(images_meet(lanes, moving), Some(true), "{top}");
         }
+        // The end of a column of radius 5 that stands on a ball of radius 10 and 2 out of it, moved in by 4: its plane
+        // cuts the ball where the ball is, over an edge at which the two part. The ball stays whole.
+        let mut world = World::new();
+        let ball = crate::boolean_tests::ball(&mut world, 1, Vec3::ZERO, 10.0);
+        let peg = crate::boolean_tests::column(&mut world, 2, 0.0, 0.0, 5.0, 0.0, 12.0);
+        let body = world.boolean(ball, &[peg], BoolOp::Unite).expect("one solid").bodies[0];
+        let side = world
+            .body(body)
+            .faces()
+            .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+            .expect("the side of the peg")
+            .id();
+        let lanes = across_band(&world, side);
+        let moving = lanes.map(|lane| Moving::of(lane.face(), &top_moved(lane.face(), -4.0)));
+        assert_eq!(
+            MeetingSide::of(lanes, [&moving[0], &moving[1]]),
+            [MeetingSide::Beyond; 2]
+        );
+        assert_eq!(images_meet(lanes, [&moving[0], &moving[1]]), Some(false));
         // The column of radius 5 and height 10 moved inwards by 6 everywhere: the start and the end across its side
         // are parallel and do not meet at all.
         let mut world = World::new();

@@ -4,9 +4,10 @@
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{AtDistance, LiftedCurve};
 use pm_geometry::{Carrier, Curve, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval};
-use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
+use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceId, FaceRef, Facing, LaneRef};
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -119,6 +120,18 @@ impl Moving {
     /// Whether both original Faces undergo the same offset, with their parameters unchanged.
     pub(super) fn shares_offset(&self, other: &Moving) -> bool {
         self.on_own && other.on_own && self.image.is_same_as(&other.image)
+    }
+
+    /// Whether both images are offsets of the faces on their own surfaces and this one goes less far than `other`, to
+    /// whichever side. Not told of other images: false.
+    pub(super) fn goes_less_far_than(&self, other: &Moving) -> bool {
+        self.on_own
+            && other.on_own
+            && compare_exact(
+                self.distance.abs(),
+                other.distance.abs(),
+                "distances as given: equal ones are the same number",
+            ) == Ordering::Less
     }
 
     /// Whether this face and `other` are one face of the image where they meet: both on one surface, facing one side,

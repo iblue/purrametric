@@ -20,7 +20,7 @@ use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
     BandError, BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MAX_KNIT_TOLERANCE,
     MeowError, OffsetFacesError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError,
-    SweepError, ThickenError,
+    SkinFace, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -1020,6 +1020,9 @@ pub enum OperationError {
     OffsetFaces(OffsetFacesError),
     /// The skin of a solid in a local operation.
     Skin(SkinError),
+    /// The offset of a solid would leave a wall that has not the thickness everywhere, over this face of the solid or
+    /// beside this edge of it.
+    UnevenWall(SkinFace),
     /// A blend that a local operation takes out is not built again.
     Rebuild(RebuildError),
     /// Thickening a sheet.

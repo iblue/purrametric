@@ -1,4 +1,4 @@
-//! Tests of local operations on solids through [`crate::OperationsWorld::offset_solid`]: chosen faces moved along their
+//! Tests of local operations on solids through [`crate::solid_offset::image_of_solid`]: chosen faces moved along their
 //! normals, every other face at rest, with the volumes by hand.
 
 use std::f64::consts::PI;
@@ -16,6 +16,7 @@ use crate::blend_tests::{ball_and_column, ball_and_column_apart, chamfered_hole}
 use crate::boolean_tests::{ball, block, column, extruded, extruded_from, name_all};
 use crate::local_sweep_tests::{Case, Outcome, Part, ROUND_RADIUS, keep, layouts, orientations, round_sets, run};
 use crate::prelude::*;
+use crate::solid_offset::image_of_solid;
 use crate::tests::{entity, segment};
 use crate::{BoolOp, EdgeSplit, FaceImage, ProfileLoop, ProfileSegment, SkinCell, SkinError, SolidOffsetError};
 
@@ -57,7 +58,7 @@ fn moved_by(
     image: impl Fn(FaceId) -> FaceImage,
 ) -> Result<Vec<BodyId>, SolidOffsetError> {
     name_all(world);
-    let result = world.offset_solid(body, image, |cell| match cell {
+    let result = image_of_solid(world, body, image, |cell| match cell {
         SkinCell::Body => name(Token::Body, 9),
         SkinCell::Face(_, source) => Name::created(name(Token::MoveFace, 9), Token::Offset, vec![source.clone()]),
         SkinCell::Step(_, source) => Name::created(

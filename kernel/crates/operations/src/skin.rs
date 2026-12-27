@@ -65,6 +65,8 @@
 //! | [`plan`], [`planned`](mod@planned) | the plan, and the order in which it is made |
 //! | [`built`](mod@built) | the body of a plan |
 //! | [`shells`] | the skin of a solid, and what tells it from one |
+//! | [`rim`], [`outline`], [`reach`], [`wall`] | the wall between the faces of a solid and their images as a set of points: the places on their edges, what edges that have moved bound, how far the images go on beyond the faces, and whether the result holds a point |
+//! | [`proof`] | whether solids are what that wall leaves, however they were built |
 
 use crate::product::separate_pinches;
 use pm_analysis::DeepCheckError;
@@ -92,8 +94,12 @@ mod met_tests;
 mod mitre;
 mod moving;
 mod needed;
+mod outline;
 mod plan;
 mod planned;
+mod proof;
+mod reach;
+mod rim;
 #[cfg(test)]
 mod rule_tests;
 mod shells;
@@ -101,6 +107,7 @@ mod split;
 mod step;
 mod swept;
 mod vertex;
+mod wall;
 
 pub(crate) use built::built;
 pub use image::FaceImage;
@@ -110,6 +117,7 @@ pub(crate) use mitre::{Closed, Mitre};
 use moving::Moving;
 pub(crate) use plan::Plan;
 pub(crate) use planned::{Unpatched, patched, planned};
+pub(crate) use proof::{Refuted, refuted};
 pub(crate) use shells::{solid_skin, unwound};
 
 /// Why faces have no offset as sheets ([`crate::OperationsWorld::offset_faces`]).

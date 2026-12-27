@@ -11,21 +11,23 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve};
 use pm_geometry::test_support::blend_fixtures::{circular, seeds};
 use pm_geometry::{
-    BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, DomainLimit, Ellipse, Frame,
-    KnotVector, Law, NormalSide, NurbsCurve, PCurveEval, Plane, Surface, SurfaceEval,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, DomainLimit,
+    Ellipse, Frame, KnotVector, Law, NormalSide, NurbsCurve, PCurveEval, Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, acos, asin, sin_cos, sin_cos_degrees, sqrt};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, FaceRef, Facing, LaneRef, VertexRef, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, EdgeRef, FaceId, FaceRef, Facing, LaneRef, VertexRef, World};
 
 use crate::boolean_tests::extruded_from;
 use crate::boolean_tests::{block, column, column_on, extruded, name_all};
+use crate::local::tests::blended;
 use crate::local_sweep_tests::keep;
 use crate::prelude::*;
+use crate::sweep_tests::{by_cell, polygon, y_axis};
 use crate::tests::segment as side;
 use crate::tests::{segment, slot};
-use crate::{BoolOp, FaceImage, OffsetFacesError, ProfileLoop, SkinCell, SkinError};
+use crate::{BoolOp, FaceImage, OffsetFacesError, ProfileLoop, SkinCell, SkinError, SkinFace, SolidOffsetError};
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -1188,7 +1190,7 @@ pub(crate) fn pyramid(world: &mut World, base: [(f64, f64); 4]) -> BodyId {
 
 /// The flat faces bounded by `polygons`, each facing the side from which its corners run counterclockwise, knit along
 /// the sides they share: a solid (`closed`), or a sheet.
-fn flat_faces(world: &mut World, polygons: &[Vec<Vec3>], closed: bool) -> BodyId {
+pub(crate) fn flat_faces(world: &mut World, polygons: &[Vec<Vec3>], closed: bool) -> BodyId {
     let sheets: Vec<BodyId> = polygons
         .iter()
         .zip(1..)
@@ -2366,6 +2368,120 @@ fn a_round_of_a_radius_below_the_distance_vanishes_and_its_neighbours_meet_in_an
         );
         assert!(has_vertex(&world, gone, Vec3::new(distance, distance, distance)));
     }
+}
+
+/// A disc about the y axis, 25 high from its foot at y = 0 and 30 in radius there but for the round of 2 around the rim
+/// of the foot, whose side leans out by `lean` per height; with its foot.
+fn disc_rounded_at_its_foot(world: &mut World, lean: f64) -> (BodyId, FaceId) {
+    let wide = 30.0 + 25.0 * lean;
+    let profile = [(0.0, 0.0), (30.0, 0.0), (wide, 25.0), (0.0, 25.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let sheet = crate::tests::sheet(world, &[polygon(&profile)]);
+    let body = world
+        .revolve(sheet, &y_axis(), 2.0 * PI, name(Token::Body, 1), by_cell)
+        .expect("a disc");
+    let foot = face_facing(world, body, -Vec3::Y);
+    let rim = world.face(foot).edges().next().expect("a rim").id();
+    blended(world, body, &[rim], BlendSection::circular(Law::Constant(2.0)));
+    (body, face_facing(world, body, -Vec3::Y))
+}
+
+/// The volume of the frustum of a cone `high` high with the radii `a` and `b` at its ends.
+fn frustum(a: f64, b: f64, high: f64) -> f64 {
+    PI * high / 3.0 * (a * a + a * b + b * b)
+}
+
+#[test]
+fn a_face_at_rest_is_cut_by_the_side_beyond_a_vanished_round_on_either_side_of_its_ring() {
+    // The foot of the disc stays and all else moves inwards by t, past the centre of the round: the side goes on over
+    // the round up to the plane of the foot and cuts it, beyond the ring in which the round touched it or inside. Left
+    // is what lies between the two planes, 25 − t apart, inside the side moved by t.
+    for (lean, distances) in [(-0.08, [2.5, 3.5]), (0.0, [2.0, 3.5]), (0.08, [2.0, 3.5])] {
+        let mut world = World::new();
+        let (body, foot) = disc_rounded_at_its_foot(&mut world, lean);
+        for t in distances {
+            let [kept] = regular_offset(&mut world, body, |face| if face == foot { 0.0 } else { -t })[..] else {
+                panic!("one solid by {t} with a side that leans by {lean}");
+            };
+            let radius = |y: f64| 30.0 + lean * y - t * sqrt(1.0 + lean * lean);
+            let expected = frustum(radius(0.0), radius(25.0 - t), 25.0 - t);
+            let found = volume(&world, kept);
+            assert!(
+                near(found, expected),
+                "by {t}, leaning by {lean}: {found} instead of {expected}"
+            );
+            assert_eq!(counts(&world, kept), (3, 2, 0), "by {t}, leaning by {lean}");
+        }
+    }
+}
+
+#[test]
+fn a_vanished_round_is_refused_until_the_side_that_leans_over_a_face_at_rest_has_come_to_its_ring() {
+    // The side of the disc leans in by the angle whose tangent is 0.1, and all but the foot moves inwards by t. The
+    // round touches the foot at the radius of its centre and sweeps what lies above up to there. By less than its
+    // radius a step stands over that ring, and something is left of the round above the step. By its radius nothing is
+    // left of it, and the image of the side still passes the ring outside: up to the plane of the foot it would take a
+    // strip of the round with it. From the distance on at which it goes through the ring the round is covered.
+    let lean: f64 = -0.1;
+    let slope = sqrt(1.0 + lean * lean);
+    let (sine, cosine) = (-lean / slope, 1.0 / slope);
+    let mut world = World::new();
+    let (body, foot) = disc_rounded_at_its_foot(&mut world, lean);
+    let ring = 30.0 - 2.0 * (1.0 + sine) / cosine;
+    let over = world.face(foot).edges().next().expect("a rim").id();
+    assert!((world.edge(over).middle().length() - ring).abs() < 1e-9);
+    let moved = |t: f64| move |face: FaceId| if face == foot { 0.0 } else { -t };
+    let radius = |y: f64, t: f64| 30.0 + lean * y - t * slope;
+
+    let t = 1.999;
+    let [kept] = regular_offset(&mut world, body, moved(t))[..] else {
+        panic!("one solid by {t}");
+    };
+    // The arc left of the round goes from right above its centre's foot to the side, around by a right angle and more.
+    let left = 2.0 - t;
+    let height = left * (1.0 + sine);
+    let arc = ring * left * left * (sine * cosine + asin(sine) + FRAC_PI_2) + (ring * ring + left * left) * height
+        - left * left * left * (sine * sine * sine + 1.0) / 3.0;
+    let above = 2.0 + left * sine;
+    let expected = PI * (ring * ring * t + arc) + frustum(radius(above, t), radius(25.0 - t, t), 25.0 - t - above);
+    let found = volume(&world, kept);
+    assert!(near(found, expected), "by {t}: {found} instead of {expected}");
+    assert_eq!(counts(&world, kept), (5, 4, 0), "by {t}");
+
+    let through_the_ring = 2.0 * (1.0 + sine);
+    for t in [2.0, 2.1, through_the_ring - 0.002] {
+        let refused = world.offset_solid(body, |face| FaceImage::offset(moved(t)(face)), keep);
+        assert_eq!(
+            refused,
+            Err(SolidOffsetError::UnevenWall(SkinFace::Step(over))),
+            "by {t}"
+        );
+    }
+    for t in [through_the_ring, 2.25, 3.0] {
+        let [kept] = regular_offset(&mut world, body, moved(t))[..] else {
+            panic!("one solid by {t}");
+        };
+        let expected = frustum(radius(0.0, t), radius(25.0 - t, t), 25.0 - t);
+        let found = volume(&world, kept);
+        assert!(near(found, expected), "by {t}: {found} instead of {expected}");
+        assert_eq!(counts(&world, kept), (3, 2, 0), "by {t}");
+    }
+}
+
+#[test]
+fn a_refuted_skin_tells_its_place_where_its_pieces_are_not_combined() {
+    // A disc 25 high, 30 in radius at its foot and narrower above, the rim of the foot rounded by 2. The side stays and
+    // all else moves inwards by 2, the radius of the round: the image of the foot goes on over the round up to the side
+    // and leaves a strip of what the round sweeps out of the wall. The pieces of the disc are not combined either.
+    let mut world = World::new();
+    let (body, _) = disc_rounded_at_its_foot(&mut world, -0.08);
+    let is_side = |face: &FaceRef<'_>| matches!(face.surface(), Surface::Cone(_));
+    let side = world.body(body).faces().find(is_side).expect("a side").id();
+    let is_round = |face: FaceRef<'_>| matches!(face.surface(), Surface::Torus(_));
+    let ends_round = |edge: &EdgeRef<'_>| edge.faces().any(is_round);
+    let step = world.face(side).edges().find(ends_round).expect("a rim").id();
+    let image = |face: FaceId| FaceImage::offset(if face == side { 0.0 } else { -2.0 });
+    let refused = world.offset_solid(body, image, keep);
+    assert_eq!(refused, Err(SolidOffsetError::UnevenWall(SkinFace::Step(step))));
 }
 
 /// The area of the disc of radius `r` about the origin over y > `d`, between x = −`half` and x = `half`.
