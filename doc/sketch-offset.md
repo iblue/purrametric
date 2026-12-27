@@ -50,7 +50,7 @@ The radius of an offset circle is that of the source and the distance.
 | What happens to a source | What becomes of the offset |
 |---|---|
 | it is moved, dragged or reshaped, a spline point is inserted, a spline is converted or its degree is raised | it follows |
-| it is split | both pieces are sources |
+| it is split | both pieces are sources; of an image of a pattern whose seed is split, the images of the pieces |
 | it is trimmed or extended | it follows the new extent; a piece trimmed out of the middle leaves two sources |
 | it is cut at an image of its own offset | the cut ends at a point of its own, as nothing follows from itself |
 | a corner of the chain is rounded or chamfered | the arc or the line is a source too, so the offset has the corner as well |
@@ -59,7 +59,7 @@ The radius of an offset circle is that of the source and the distance.
 
 | What is done to the offset | What happens |
 |---|---|
-| its distance is changed | it moves; the source stays |
+| its distance is changed | it moves with what hangs on it, e.g. a curve of it that the user took over; the source stays, unless a relation or a dimension leaves no other way |
 | a relation or a dimension on it | holds; the source moves where it has to; on the parallel of a freeform curve only a point (principle 5) |
 | dragging a curve or a point of it | the source moves; a dragged circle or arc grows with its source |
 | dropping a dragged point on it | the point snaps to it like to any curve, but not to the offset of its own curve, which goes along; nor does a point of the offset snap to what this is taken from |
@@ -79,6 +79,8 @@ The radius of an offset circle is that of the source and the distance.
 
 The derivation of an offset has its sources as `own`: the name of each entity and the side of it the offset lies on. The field is additive, a file without it has offsets of objects outside the sketch only, and the version of the format stays.
 
+A few files say the side the other way round, as `isLeft` instead of `right`: the app wrote them on 2026-12-26 and 27 with another build of this command. They are read, and written with `right`. That build also let a relation or a pattern take the parallel of a freeform curve by its points, which principle 5 refuses. An offset of a file with a parallel that something takes so is held where it is when the file is opened, as one whose link to the model is broken: nothing moves and every relation holds, but the offset follows no more, and has to be made anew to follow again.
+
 ## Keys of points that several curves use
 
 A point can serve several curves in different ways: a line starts at the centre of a circle, an arc has the end of a line as its middle. Offset, each use moves another way, and one point cannot lie at both places. So the centre and the middle keep the key of their point only where nothing else uses it; otherwise they are keyed `Center` and `Mid` by their curve.
@@ -89,6 +91,7 @@ A point can serve several curves in different ways: a line starts at the centre 
 - [ ] An ellipse arc and a conic, drawn or as parallels, cannot be extended.
 - [ ] An offset of an offset whose first one is cut back at a corner beside a freeform curve: the end of the second is taken from the end of the first curve instead of the cut. Settling after the solve notices and refuses with `NotOffsettable`.
 - [ ] At a corner so sharp that the moved curves cross only beyond the ends of the chain (a few degrees), the nearest crossing can lie on the continuation of a curve on the far side, and the offset runs out there instead of being refused. This is a rule of the offset of a chain (`chain_offset`), which Offset Entities on edges of the model and the walls of thin features share.
+- [ ] Where the two sides of a narrow neck pass each other, far from any bend, the parallel crosses itself, of one spline as of a chain of lines. It is made as it is, and its regions end at the crossing; it is neither refused nor cut there.
 - [ ] The parallel close to a cusp takes several hundred control points when it is taken over.
 
 ## Cost

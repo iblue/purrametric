@@ -1,8 +1,9 @@
 //! An offset of a spline of the same sketch over the session: previewed, made, dragged with its spline, given another
-//! distance, saved and opened, taken over, and what it is refused for.
+//! distance, saved and opened, taken over, and what it is refused for; and the files that say the sides of an offset
+//! the other way round.
 
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
-use pm_protocol::sketch::SplineEndsSpec;
+use pm_protocol::sketch::{SketchEntityView, SplineEndsSpec};
 
 use super::*;
 
@@ -82,12 +83,16 @@ impl Shown {
     /// How far the middle of what is drawn of `of` lies from what is drawn of `from`.
     fn apart(&self, of: NameId, from: NameId) -> f64 {
         let of = self.drawn(of);
-        let middle = of[of.len() / 2];
+        self.gap(of[of.len() / 2], from)
+    }
+
+    /// How far `place` lies from what is drawn of `from`.
+    fn gap(&self, place: Vec3, from: NameId) -> f64 {
         let from = self.drawn(from);
         let gaps = from.windows(2).map(|leg| {
             let (start, way) = (leg[0], leg[1] - leg[0]);
-            let share = ((middle - start).dot(way) / way.dot(way)).clamp(0.0, 1.0);
-            middle.dist(start + way * share)
+            let share = ((place - start).dot(way) / way.dot(way)).clamp(0.0, 1.0);
+            place.dist(start + way * share)
         });
         gaps.fold(f64::INFINITY, f64::min)
     }
@@ -95,6 +100,13 @@ impl Shown {
 
 /// How far what is drawn may lie from the curve: the tolerance of the polylines and the resolution of their numbers.
 const DRAWN: f64 = 0.02;
+
+/// By how much another distance of an offset is larger than the one it had: small enough that every curve of the
+/// earlier files still has its parallel.
+const FARTHER: f64 = 1.1;
+
+/// By how much more than its distance an offset moves at a corner: √2 at a right angle, and a little for sharper ones.
+const CORNER_STEP: f64 = 1.5;
 
 #[test]
 fn a_spline_of_the_sketch_is_offset_and_its_offset_follows_it() {
@@ -251,4 +263,158 @@ fn an_offset_of_the_sketch_is_refused_without_a_parallel_a_curve_or_a_distance()
             .iter()
             .all(|p| Vec3::from(p.position).z.abs() < LINEAR_RESOLUTION)
     );
+}
+
+/// A part with offsets within a sketch, as a file says their sides with `isLeft`.
+struct Earlier {
+    case: &'static str,
+    file: &'static str,
+    /// How many offsets have a parallel of a freeform curve that something takes by its points: they are held where
+    /// they are.
+    held: usize,
+}
+
+const EARLIER: [Earlier; 9] = [
+    Earlier {
+        case: "a spline on both sides, dragged",
+        file: include_str!("earlier_offsets/a-spline-on-both-sides.part.json"),
+        held: 0,
+    },
+    Earlier {
+        case: "a rectangle on both sides",
+        file: include_str!("earlier_offsets/a-rectangle-on-both-sides.part.json"),
+        held: 0,
+    },
+    Earlier {
+        case: "two lines that run against each other",
+        file: include_str!("earlier_offsets/two-lines-that-run-against-each-other.part.json"),
+        held: 0,
+    },
+    Earlier {
+        case: "an offset of an offset",
+        file: include_str!("earlier_offsets/an-offset-of-an-offset.part.json"),
+        held: 0,
+    },
+    Earlier {
+        case: "a line taken over",
+        file: include_str!("earlier_offsets/a-line-taken-over.part.json"),
+        held: 0,
+    },
+    Earlier {
+        case: "a parallel taken over",
+        file: include_str!("earlier_offsets/a-parallel-taken-over.part.json"),
+        held: 0,
+    },
+    Earlier {
+        case: "a line tangent to a parallel",
+        file: include_str!("earlier_offsets/a-line-tangent-to-a-parallel.part.json"),
+        held: 1,
+    },
+    Earlier {
+        case: "a point in the middle of a parallel",
+        file: include_str!("earlier_offsets/the-middle-of-a-parallel.part.json"),
+        held: 1,
+    },
+    Earlier {
+        case: "a pattern along a parallel",
+        file: include_str!("earlier_offsets/a-pattern-along-a-parallel.part.json"),
+        held: 1,
+    },
+];
+
+/// The sketch of the only feature of the file `content`, opened in a session of its own, once the part is regenerated.
+fn opened_sketch(content: &str, case: &str) -> (Ui, Shown) {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (opened, _) = part(ui.send(RequestBody::OpenPart {
+        content: content.to_string(),
+        quality: None,
+    }));
+    assert_eq!(opened.features[0].status, FeatureStatus::Ok, "{case}");
+    let feature = opened.features[0].name;
+    let shown = Shown::to(&mut ui, RequestBody::OpenSketch { feature, quality: None });
+    (ui, shown)
+}
+
+/// How many curves of the sketch are fixed: here the parallels of freeform curves that follow them.
+fn parallels(view: &SketchView) -> usize {
+    let is_parallel = |e: &&SketchEntityView| matches!(e.geometry, EntitySpec::FixedCurve { .. });
+    view.entities.iter().filter(is_parallel).count()
+}
+
+#[test]
+fn a_file_that_says_the_sides_of_an_offset_the_other_way_round_opens_as_it_was() {
+    for Earlier { case, file, held } in EARLIER {
+        assert!(file.contains("\"isLeft\""), "{case}: the file has the other form");
+        let stored: serde_json::Value = serde_json::from_str(file).expect("the file is JSON");
+        let stored = &stored["features"][0]["content"]["sketch"];
+        let (mut ui, shown) = opened_sketch(file, case);
+        // Every point is where it was, and what is on it.
+        for point in stored["points"].as_array().expect("points") {
+            let [x, y] = [0, 1].map(|k| point["position"][k].as_f64().expect("a coordinate"));
+            let place = Vec3::new(x, y, 0.0);
+            let is_there = |p: &SketchPointView| Vec3::from(p.position).coincides(place, LINEAR_RESOLUTION);
+            assert!(shown.view.points.iter().any(is_there), "{case}: a point at {place:?}");
+        }
+        let entities = stored["entities"].as_array().expect("entities");
+        let were = entities.iter().filter(|e| e["geometry"]["type"] == "fixedCurve");
+        assert_eq!(parallels(&shown.view), were.count(), "{case}");
+        let count = |list: &str| stored[list].as_array().map_or(0, Vec::len);
+        assert_eq!(shown.view.constraints.len(), count("constraints"), "{case}");
+        assert_eq!(shown.view.patterns.len(), count("patterns"), "{case}");
+        let (stay, follow): (Vec<_>, Vec<_>) = shown
+            .view
+            .derivations
+            .iter()
+            .cloned()
+            .partition(|offset| offset.own_sources.is_empty());
+        assert_eq!(stay.len(), held, "{case}");
+
+        // Another distance moves each offset that follows on, to the side it lies on.
+        for offset in follow {
+            let DerivationKindSpec::Offset { distance } = offset.kind else {
+                panic!("{case}: an offset, got {:?}", offset.kind);
+            };
+            let before = Shown::to(&mut ui, RequestBody::EndSketchPreview);
+            let wider = SketchOp::SetDerivationKind {
+                derivation: SketchRef::Name { name: offset.name },
+                kind: DerivationKindSpec::Offset {
+                    distance: distance * FARTHER,
+                },
+            };
+            let after = Shown::edited(&mut ui, wider);
+            let of_offset = |e: &&SketchEntityView| e.derivation == Some(offset.name);
+            for curve in after.view.entities.iter().filter(of_offset) {
+                let drawn = after.drawn(curve.name);
+                let gap = |shown: &Shown, names: &[NameId]| {
+                    let gaps = names.iter().map(|&name| shown.gap(drawn[drawn.len() / 2], name));
+                    gaps.fold(f64::INFINITY, f64::min)
+                };
+                let from_source = gap(&after, &offset.own_sources);
+                assert!(
+                    (from_source - (distance * FARTHER).abs()).abs() < DRAWN,
+                    "{case}: {from_source}"
+                );
+                let step = distance.abs() * (FARTHER - 1.0);
+                assert!(
+                    gap(&before, &[curve.name]) < step * CORNER_STEP + DRAWN,
+                    "{case}: it changed sides"
+                );
+            }
+        }
+
+        // The file it is saved to has the form of today, and opens the same.
+        ui.send(RequestBody::FinishSketch { quality: None });
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("{case}: a file");
+        };
+        assert!(!content.contains("isLeft"), "{case}");
+        let (mut again, _) = opened_sketch(&content, case);
+        let ReplyBody::PartFile { content: same } = again.send(RequestBody::SavePart) else {
+            panic!("{case}: a file");
+        };
+        assert_eq!(same, content, "{case}");
+    }
 }

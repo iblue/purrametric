@@ -805,6 +805,16 @@ struct OwnSourceFile {
     /// Whether the offset lies to the right of it for a positive distance. Missing where it does not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     right: bool,
+    /// The same said the other way round, as files of version 2 can have it in place of `right`. Read, never written.
+    #[serde(default, skip_serializing)]
+    is_left: Option<bool>,
+}
+
+impl OwnSourceFile {
+    /// Whether the offset lies to the right of the entity for a positive distance, whichever way the file says it.
+    fn is_right(&self) -> bool {
+        self.is_left.map_or(self.right, |is_left| !is_left)
+    }
 }
 
 /// An entity of an offset that the user took over ([`ReleasedEntity`]).
@@ -1856,6 +1866,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     .map(|source| OwnSourceFile {
                         entity: table.name(&source.entity),
                         right: source.right,
+                        is_left: None,
                     })
                     .collect(),
                 released: d
@@ -2872,7 +2883,7 @@ impl<'f> NameReader<'f> {
                         .map(|source| {
                             Ok(OffsetSource {
                                 entity: self.at(source.entity)?,
-                                right: source.right,
+                                right: source.is_right(),
                             })
                         })
                         .collect::<Result<_, Refusal>>()?,

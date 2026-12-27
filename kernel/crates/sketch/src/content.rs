@@ -260,7 +260,9 @@ impl Sketch {
     /// equals the sketch the content was taken from.
     ///
     /// The points and entities of a derivation keep the place they had when the content was taken; the sketch
-    /// feature brings them up to date with the model at its next regeneration.
+    /// feature brings them up to date with the model at its next regeneration. An offset within the
+    /// sketch whose parallel of a freeform curve a constraint or a pattern of the content takes by its points is held
+    /// where it is and follows no more, as nothing takes a parallel so that follows.
     ///
     /// A Surface Sketch keeps the places of its points and R as the content has them, until its feature lays it on its
     /// Faces ([`Sketch::laid_on`]).
@@ -418,7 +420,6 @@ impl Sketch {
         }
         sketch.restore_copies(copied_points, copied_entities)?;
         sketch.restore_patterns(content.patterns, repeated_points, repeated_entities)?;
-        let mut constraints = Vec::with_capacity(content.constraints.len());
         for constraint in content.constraints {
             let condition = constraint
                 .constraint
@@ -429,12 +430,12 @@ impl Sketch {
             let id = sketch.insert_named_constraint(constraint.name, condition);
             sketch.set_label(id, constraint.label);
             sketch.set_expression(id, constraint.expression);
-            constraints.push(id);
         }
+        sketch.hold_offsets_taken_by_points();
         // Checked against the whole sketch: a relation at a point of two curves needs the constraint that holds the
         // point, wherever that one stands among the constraints.
-        for id in constraints {
-            sketch.check_constraint(&sketch.constraint(id).constraint)?;
+        for (_, constraint) in sketch.constraints() {
+            sketch.check_constraint(&constraint.constraint)?;
         }
         sketch.release_relations();
         if sketch.has_driven_pattern() {

@@ -169,7 +169,8 @@ impl Sketch {
     ///
     /// # Errors
     /// Those of [`Sketch::checked_seeds`], [`Sketch::checked_numbers`], [`Sketch::check_axis`],
-    /// [`Sketch::check_along`], [`Sketch::make_linear_step`] and [`Sketch::make_angular_step`].
+    /// [`Sketch::refuse_linked_parallel`], [`Sketch::check_along`], [`Sketch::make_linear_step`] and
+    /// [`Sketch::make_angular_step`].
     ///
     /// # Cost
     /// That of [`Sketch::settle_patterns`].
@@ -395,7 +396,8 @@ impl Sketch {
     /// another one, as its source did.
     ///
     /// # Errors
-    /// Those of [`Sketch::line`] for the axis of a pattern and of [`Sketch::check_path`] for its curve.
+    /// Those of [`Sketch::line`] for the axis of a pattern, and of [`Sketch::refuse_linked_parallel`] and
+    /// [`Sketch::check_path`] for its curve.
     ///
     /// # Cost
     /// O(patterns), and for each along the entity that of [`Sketch::check_path`].
@@ -403,7 +405,10 @@ impl Sketch {
         let of_entity = self.patterns().filter(|(_, p)| p.layout.guide() == Some(&entity));
         for (_, pattern) in of_entity {
             match &pattern.layout {
-                PatternLayout::Along(along) => self.check_path(entity, along.turned)?,
+                PatternLayout::Along(along) => {
+                    self.refuse_linked_parallel(entity)?;
+                    self.check_path(entity, along.turned)?;
+                }
                 PatternLayout::Circular { .. } | PatternLayout::Linear { .. } => {
                     self.line(entity)?;
                 }
@@ -434,13 +439,11 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] with an entity that is no line, arc, spline or curve of the model;
-    /// [`SketchError::Degenerate`] with one that has no curve, or one whose length cannot be measured; those of
-    /// [`Sketch::refuse_linked_parallel`].
+    /// [`SketchError::Degenerate`] with one that has no curve, or one whose length cannot be measured.
     ///
     /// # Cost
     /// That of [`PlacedPath::new`].
     pub(super) fn check_path(&self, path: EntityId, turned: bool) -> Result<(), SketchError> {
-        self.refuse_linked_parallel(path)?;
         let entity = self.entity(path);
         match &entity.geometry {
             EntityGeometry::Line(_)
@@ -551,6 +554,7 @@ impl Sketch {
                 })
             }
             (&PatternSpec::Along(along), None | Some(PatternLayout::Along(_))) => {
+                self.refuse_linked_parallel(along.path)?;
                 self.check_along(&along)?;
                 Ok(PatternLayout::Along(along))
             }

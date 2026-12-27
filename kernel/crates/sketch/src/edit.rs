@@ -555,7 +555,7 @@ impl Sketch {
     ///
     /// # Cost
     /// The edits, each O(1) to O(entities + constraints), and after one that takes a pattern away that of
-    /// [`Sketch::settle_patterns`].
+    /// [`Sketch::settle_patterns`]; with another distance of an offset that of [`Sketch::move_offsets_alone`].
     fn apply_to(&self, work: &mut Sketch, edits: &[SketchEdit]) -> Result<Vec<Vec<Name>>, SketchError> {
         let mut created: Vec<Vec<Name>> = Vec::with_capacity(edits.len());
         for edit in edits {
@@ -576,6 +576,7 @@ impl Sketch {
         }
         work.settle_copies()?;
         work.lay_out_followers(&moved, self);
+        work.move_offsets_alone(self);
         Ok(created)
     }
 
@@ -2041,10 +2042,8 @@ impl Sketch {
     pub(crate) fn check_constraint(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
         use GeometricConstraint as G;
         constraint.check_value()?;
-        if !matches!(constraint, Constraint::Geometric(G::PointOnCurve { .. })) {
-            let entities = constraint.entities();
-            entities.into_iter().try_for_each(|e| self.refuse_linked_parallel(e))?;
-        }
+        self.parallels_by_points(constraint)
+            .try_for_each(|e| self.refuse_linked_parallel(e))?;
         use ValueConstraint as V;
         let wrong = |e: EntityId| Err(SketchError::WrongEntityKind(self.entity(e).name.clone()));
         let kind = |e: EntityId| &self.entity(e).geometry;

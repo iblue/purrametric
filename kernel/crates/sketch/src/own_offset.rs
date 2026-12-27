@@ -44,6 +44,7 @@ use pm_geometry::CurveEval;
 use pm_naming::{LinkKind, Name, Relation, Token};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, equal_exact};
 
+use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::curve::placed_curve;
 use crate::derivation::{Derivation, DerivationKind, Derived, DerivedKey};
 use crate::entity::{ArcEntity, CircleEntity, Entity, EntityGeometry};
@@ -52,6 +53,7 @@ use crate::id::{DerivationId, EntityId, SketchObject, SketchPointId};
 use crate::offset::AreaBeside;
 use crate::parallel::{CurveEnd, Parallel};
 use crate::sketch::Sketch;
+use crate::solve::{Diagnosis, solve};
 use crate::taken::TakenName;
 
 /// An entity of the sketch an offset is taken from.
@@ -263,6 +265,62 @@ impl Sketch {
         self.derivations_arena_mut().get_mut(id).kind = kind;
         let derived = self.own_yield_again(id)?;
         self.settle_own_offset(id, &derived).map(|_| ())
+    }
+
+    /// Moves what hangs on the offsets of entities of the sketch whose distance is another than in `before`, e.g. a
+    /// curve of one that the user took over, to where it lies with these entities held where they are. Nothing where no
+    /// distance changed, and where the constraints do not let it move alone, as with a dimension on the offset.
+    ///
+    /// A solve moves all of a sketch as little as it can: it would share a new distance out between what hangs on the
+    /// offset and the entities this is taken from. From here it has nothing left to move.
+    ///
+    /// # Cost
+    /// O(derivations); with a changed distance a copy of the sketch and a solve.
+    pub(crate) fn move_offsets_alone(&mut self, before: &Sketch) {
+        let mut sources: BTreeSet<EntityId> = BTreeSet::new();
+        for id in self.own_offsets() {
+            let offset = self.derivation(id);
+            let is_moved = before
+                .derivations_arena()
+                .try_get(id)
+                .is_some_and(|had| had.kind != offset.kind);
+            if is_moved {
+                sources.extend(offset.own.iter().map(|source| source.entity));
+            }
+        }
+        if sources.is_empty() {
+            return;
+        }
+        let mut held = self.clone();
+        let mut points: BTreeSet<SketchPointId> = BTreeSet::new();
+        for source in sources {
+            let geometry = &self.entity(source).geometry;
+            points.extend(geometry.points());
+            if let EntityGeometry::Circle(circle) = geometry {
+                held.insert_constraint(Constraint::Value(ValueConstraint::Radius {
+                    circle: source,
+                    value: circle.radius,
+                }));
+            }
+        }
+        for point in points {
+            held.insert_constraint(Constraint::Geometric(GeometricConstraint::Fix { point }));
+        }
+        let Ok(solved) = solve(&held, before.into(), &[], Diagnosis::Worst) else {
+            return;
+        };
+        for (id, point) in solved.sketch.points() {
+            if self.has_point(id) {
+                self.set_position(id, point.position);
+            }
+        }
+        for (id, entity) in solved.sketch.entities() {
+            if let EntityGeometry::Circle(circle) = &entity.geometry
+                && self.try_entity(id).is_some()
+            {
+                self.set_radius(id, circle.radius);
+            }
+        }
     }
 
     /// Makes everything an offset of entities of the sketch yields the user's ([`Sketch::own_offset_entity`]), and the
@@ -602,6 +660,16 @@ impl Sketch {
         });
         let resolved = resolved.collect::<Result<Vec<OffsetSource<EntityId>>, SketchError>>()?;
         self.derivations_arena_mut().get_mut(id).own = resolved;
+        self.mark_followers(id);
+        Ok(())
+    }
+
+    /// Marks what the derivation yields as what follows entities of the sketch, or as what does not, by the sources it
+    /// has now ([`crate::SketchPoint::follows`], [`Entity::follows`]).
+    ///
+    /// # Cost
+    /// O(points + entities).
+    fn mark_followers(&mut self, id: DerivationId) {
         for point in self.derived_points(id) {
             let derivations = self.point(point).derivations.clone();
             self.set_point_derivations(point, derivations);
@@ -614,7 +682,6 @@ impl Sketch {
             } = self.entity(entity).clone();
             self.set_entity_derivations(entity, derivations, construction);
         }
-        Ok(())
     }
 
     /// Puts `pieces` in the place of the entity `old` among the sources of every offset taken from it, on its side.
@@ -772,6 +839,44 @@ impl Sketch {
         match self.is_linked_parallel(id) {
             true => Err(SketchError::FollowsSource(self.entity(id).name.clone())),
             false => Ok(()),
+        }
+    }
+
+    /// The parallels of freeform curves of the sketch that `constraint` takes by their points: all it is about, but for
+    /// a point on a curve, which it holds at its distance from the source ([`Sketch::parallel_along`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn parallels_by_points(
+        &self,
+        constraint: &Constraint<SketchPointId, EntityId>,
+    ) -> impl Iterator<Item = EntityId> + '_ {
+        let entities = match constraint {
+            Constraint::Geometric(GeometricConstraint::PointOnCurve { .. }) => Vec::new(),
+            other => other.entities(),
+        };
+        entities.into_iter().filter(|&e| self.is_linked_parallel(e))
+    }
+
+    /// Holds the offsets for good that have a parallel of a freeform curve which a constraint or a pattern takes by its
+    /// points ([`Sketch::hold_derivation`]): all of it stays where it is, with what is on it, and follows no more. No
+    /// edit lets a parallel be taken so ([`Sketch::refuse_linked_parallel`]); the content of a stored sketch can say
+    /// it.
+    ///
+    /// # Cost
+    /// O(constraints + patterns), and per offset held that of [`Sketch::hold_derivation`].
+    pub(crate) fn hold_offsets_taken_by_points(&mut self) {
+        let guides = self.patterns().filter_map(|(_, pattern)| pattern.layout.guide());
+        let guides = guides.copied().filter(|&e| self.is_linked_parallel(e));
+        let constraints = self.constraints();
+        let taken = guides.chain(constraints.flat_map(|(_, c)| self.parallels_by_points(&c.constraint)));
+        for id in taken
+            .filter_map(|e| self.offset_of(e))
+            .collect::<BTreeSet<DerivationId>>()
+        {
+            self.derivations_arena_mut().get_mut(id).own.clear();
+            self.mark_followers(id);
+            self.hold_derivation(id);
         }
     }
 
