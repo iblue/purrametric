@@ -1,6 +1,6 @@
 //! The band of a conic up to the points where its supports touch, at one end of the Edge or at both.
 
-use pm_numerics::{CORRECTOR_TARGET, FIT_ACCURACY, LINEAR_RESOLUTION, Vec3, part_bounds, sqrt};
+use pm_numerics::{CORRECTOR_TARGET, FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, part_bounds, sqrt};
 
 use super::*;
 
@@ -10,17 +10,26 @@ const AXES: [Vec3; 2] = [Vec3::Y, Vec3::X];
 /// The shares of the way to a touch at which a band is measured: from the solved sections into the row that closes.
 const SHARES: [f64; 9] = [0.3, 0.1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8];
 
+/// How a band ends at a touch of its supports, with their parameters in the point.
+type Closing = fn([Vec2; 2]) -> RunOutEnd;
+
 /// The band with the cross section `curve` of a ball of radius `ball` outside of two tubes of radius `tube` along the half
 /// of their ellipse on the side x, y > 0, between the points at the top and at the bottom where the tubes touch: over
 /// the range `(t0, t1)` within [−π/2, π/2], of which each end at ±π/2 is one where they do.
-fn between_tubes(tube: f64, ball: f64, curve: &BallCurve, (t0, t1): (f64, f64)) -> Result<Blended, BlendSurfaceError> {
+fn between_tubes(
+    tube: f64,
+    ball: f64,
+    curve: &BallCurve,
+    (t0, t1): (f64, f64),
+    end: Closing,
+) -> Result<Blended, BlendSurfaceError> {
     let [left, right] = AXES.map(|axis| {
         let frame = Frame::new(Vec3::ZERO, axis, axis.any_perpendicular()).expect("an axis");
         Surface::Cylinder(Cylinder::new(frame, tube))
     });
     let plane = Frame::new(Vec3::ZERO, Vec3::new(-1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0)).expect("a frame");
     let edge = Curve::Ellipse(Ellipse::new(plane, tube * sqrt(2.0), tube));
-    let touch = |t: f64| (t.abs() == PI / 2.0).then(|| RunOutEnd::Tangent(seeds(&left, &right, &edge, t)));
+    let touch = |t: f64| (t.abs() == PI / 2.0).then(|| end(seeds(&left, &right, &edge, t)));
     let middle = (t0 + t1) / 2.0;
     let start = BlendStart::RunOuts(BlendRunOuts {
         start: RunOutStart::Grown(middle, seeds(&left, &right, &edge, middle)),
@@ -75,9 +84,10 @@ fn a_conic_closes_in_the_point_where_its_supports_touch() {
         (7.25, 10.0, conic(0.7), (-half, 0.5)),
     ] {
         let case = format!("tubes of {tube}, ball of {ball}, {curve:?}, {range:?}");
-        let band = between_tubes(tube, ball, &curve, range).unwrap_or_else(|why| panic!("{case}: {why:?}"));
+        let band = between_tubes(tube, ball, &curve, range, RunOutEnd::Tangent)
+            .unwrap_or_else(|why| panic!("{case}: {why:?}"));
         let (_, strip) = band.fitted().expect("a strip");
-        let closing = strip.closing_rows();
+        let closing = [0, 1].map(|end| strip.closing_row(end));
         for (k, end) in [range.0, range.1].into_iter().enumerate() {
             assert_eq!(closing[k].is_some(), end.abs() == half, "{case}: {closing:?}");
             if closing[k].is_none() {
@@ -104,6 +114,15 @@ fn a_conic_closes_in_the_point_where_its_supports_touch() {
     }
 }
 
+#[test]
+fn a_conic_is_refused_at_an_end_whose_sections_are_modelled() {
+    let curve = BallCurve::Conic {
+        rho: Law::Constant(0.5),
+    };
+    let refused = between_tubes(24.0, 2.0, &curve, (0.0, PI / 2.0), RunOutEnd::Modelled);
+    assert!(matches!(refused, Err(BlendSurfaceError::Unsupported)));
+}
+
 /// The blend of `section` over a part of the oblique rim, along which it folds nowhere.
 fn on_the_rim(section: Arc<BlendSection>) -> BlendSurface {
     let (mantle, cut, rim) = oblique_rim();
@@ -114,7 +133,7 @@ fn on_the_rim(section: Arc<BlendSection>) -> BlendSurface {
 
 /// A straight path over the nodes of `surface` and the middle of its first span, which the band does not depend on.
 fn some_centres(surface: &BlendSurface) -> Pieces<Vec3> {
-    let mut nodes = super::super::tip::nodes_of(surface);
+    let mut nodes = super::super::conic_band::nodes_of(surface);
     nodes.insert(1, (nodes[0] + nodes[1]) / 2.0);
     let spans = nodes.len() - 1;
     Pieces::from_bezier(nodes, &vec![std::array::from_fn(|k| Vec3::X * (k as f64)); spans])
@@ -155,14 +174,4 @@ fn the_strip_of_a_conic_is_its_blend_surface() {
 fn an_arc_has_no_strip_of_a_conic() {
     let surface = on_the_rim(Arc::new(BlendSection::circular(Law::Constant(BALL))));
     let _ = CurvatureStrip::of_conic(&surface, some_centres(&surface));
-}
-
-#[test]
-fn a_curvature_section_is_refused_where_its_supports_touch() {
-    let half = PI / 2.0;
-    let curve = BallCurve::Curvature { shape: 0.5, g3: false };
-    for range in [(0.0, half), (-half, 0.5)] {
-        let refused = between_tubes(24.0, 2.0, &curve, range);
-        assert!(matches!(refused, Err(BlendSurfaceError::Unsupported)), "{range:?}");
-    }
 }

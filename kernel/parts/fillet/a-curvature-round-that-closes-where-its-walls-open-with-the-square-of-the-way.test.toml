@@ -1,0 +1,19 @@
+description = "A block whose top falls away behind a line across it, by an angle that grows from nothing at one end of the Edge: the drop at the far end is 4 over 5, and it shrinks with the square of the way. The Edge between the two parts of the top is rounded with a curvature-continuous section of the shape 0.5 and size 2. The walls are tangent at the end of the Edge, and the band closes there in one Vertex."
+
+# Checked by hand: the block has 7 Faces, 15 Edges, 10 Vertices and the volume 750 + 50 / 3 = 766.666667. The round adds
+# one Face. The Edge it replaces gives way to its two contacts, which meet in the Vertex at the closed end, and to its
+# section at the other, where a second Vertex comes: 8 Faces, 17 Edges, 11 Vertices.
+# The volume it takes off, by a calculation of its own from the walls alone (the ball of 2 / 0.7061, the lengths and the
+# middle curvature of its section, the integral of the area between the section and the walls along the Edge), is
+# 0.105846. The kernel takes off 0.105863.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 17
+vertices = 11
+genus = 0
+volume = 766.5608034243468
+area = 500.9992425070083
+centroid = [4.890787771560689, -0.14494482059585304, -4.13969285902233]

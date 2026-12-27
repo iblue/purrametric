@@ -287,16 +287,16 @@ impl MeowNurbsFeature {
         })
         .map(|_| ())
         .map_err(|error| {
-            let objects = match &error {
-                MeowError::NotClosed(source) => vec![source.clone()],
-                MeowError::NotAChain(sources) => sources.clone(),
-                MeowError::TooManyChains | MeowError::Fill(_) => Vec::new(),
+            let (objects, position) = match &error {
+                MeowError::NotClosed(open) => (open.sources().into_iter().cloned().collect(), Some(open.at)),
+                MeowError::NotAChain(sources) => (sources.clone(), None),
+                MeowError::TooManyChains | MeowError::Fill(_) => (Vec::new(), None),
             };
             FeatureError::Operation(OperationFailure {
                 operation: OperationKind::MeowFill,
                 error: OperationError::Meow(error),
                 objects,
-                position: None,
+                position,
             })
         })
     }

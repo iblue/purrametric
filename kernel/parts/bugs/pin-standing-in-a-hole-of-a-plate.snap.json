@@ -45,14 +45,14 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 58,
+        "CurveEvaluations": 78,
         "Projections": 2
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 485,
+        "CurveEvaluations": 515,
         "CurveSurfaceIntersections": 24,
         "Projections": 26,
         "SurfaceEvaluations": 396
@@ -63,12 +63,14 @@
       "counters": {
         "CandidatePairs": 11,
         "Classifications": 256,
-        "CurveEvaluations": 2563,
+        "CurveEvaluations": 3620,
         "CurveSurfaceIntersections": 25,
         "FaceIntersections": 3,
         "IsolationParts": 36,
         "LeafCopies": 11,
-        "Projections": 1118,
+        "NewtonSolves": 249,
+        "NewtonSteps": 532,
+        "Projections": 983,
         "SurfaceEvaluations": 473,
         "SurfaceIntersections": 3
       }

@@ -994,28 +994,6 @@ impl ContactBudget {
         meets(1, normal) && (!self.curvature || meets(2, curvature))
     }
 
-    /// Whether one of the two surfaces rises over the tangent plane of the other by no more than the share of the
-    /// normal: the angle between them times the travel over which it acts, known as a length where the travel shrinks
-    /// to nothing and no angle is.
-    ///
-    /// # Parameters
-    /// - `rise` is the upper bound on that height, in length units.
-    ///
-    /// # Cost
-    /// Constant work and storage.
-    ///
-    /// # Examples
-    /// ```
-    /// # use pm_numerics::{ContactBudget, LINEAR_RESOLUTION, UpperBound};
-    /// # let lengths = [2.0, 5.0].map(UpperBound::new);
-    /// # let budget = ContactBudget::over(lengths, LINEAR_RESOLUTION).expect("two resolved lengths");
-    /// assert!(budget.allows_rise(UpperBound::new(budget.position() / 2.0)));
-    /// assert!(!budget.allows_rise(UpperBound::new(LINEAR_RESOLUTION)));
-    /// ```
-    pub fn allows_rise(self, rise: UpperBound) -> bool {
-        rise.value() <= self.share
-    }
-
     /// Whether a mismatch is proved to exceed its allowance at the chosen
     /// lever. A negative answer need not mean that the upper bounds fit.
     ///

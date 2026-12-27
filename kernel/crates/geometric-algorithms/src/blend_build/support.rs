@@ -352,12 +352,13 @@ impl Build<'_> {
             .filter(move |closing| closing.side == side)
     }
 
-    /// The contact point of the solution `s` on the support `side` itself, without the displacement of a [`Closing`].
+    /// The contact point of the solution `s` on the support `side` itself: without the displacement of a [`Closing`],
+    /// and where the cross section is modelled the point of the support beside that of the circle ([`Self::modelled`]).
     ///
     /// # Cost
-    /// O(1); with a closing for this side an evaluation of the support.
+    /// O(1); with a closing for this side or for a modelled cross section an evaluation of the support.
     pub(super) fn contact_on_support(&self, s: &SectionSolution, side: usize) -> Vec3 {
-        if self.closings_of(side).next().is_none() {
+        if self.closings_of(side).next().is_none() && self.beside_run_out(s.u).is_none() {
             return s.contacts[side];
         }
         self.definition

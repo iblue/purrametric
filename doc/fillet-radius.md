@@ -74,7 +74,7 @@ When two events on a spring belong to one corner, removing the intervening Curve
 
 ### An Edge that ends where its Faces are tangent
 
-A Fillet of an Edge whose two Faces become tangent at its end narrows to that end and closes in a point. An Edge lies on both Faces within its tolerance. Where they open by an angle θ, it can lie beside their intersection by that tolerance over θ. Close to the tangent end this is more than the width of the round, and a contact point that lies beyond the Edge there says nothing about the Faces. The [check of the Edge](../kernel/crates/operations/src/blend/definition.rs) therefore asks for the sides of the contact points only down to the opening at which a cross section is still conditioned (`run_out_opening`, about 0.003). From there on the blend takes the limit at the end instead of solving sections.
+A Fillet of an Edge whose two Faces become tangent at its end narrows to that end and closes in a point. An Edge lies on both Faces within its tolerance. Where they open by an angle θ, it can lie beside their intersection by that tolerance over θ. Close to the tangent end this is more than the width of the round, and a contact point that lies beyond the Edge there says nothing about the Faces. The [check of the Edge](../kernel/crates/operations/src/blend/definition.rs) therefore asks for the sides of the contact points only down to the opening at which a cross section is still conditioned (`run_out_opening`, about 0.003). From there on the round runs into its limit at the end.
 
 | Contact points at that opening | End of the round |
 | --- | --- |
@@ -82,7 +82,44 @@ A Fillet of an Edge whose two Faces become tangent at its end narrows to that en
 | One lies beyond the Edge | The place where its contact Curve crosses the Edge. The Edge is split there. |
 | The Faces open less than this at the next sample as well | The tangent end. The sample already told the sides. |
 
-The limit belongs to the Faces only if they are tangent at the end. If they lack an angle there that moves a point by more than the accuracy of a fit over the way from that place to the end, they are tangent only within the tolerance of the Edge. The sides are then asked closer to the end, where the band of the round is as narrow as the tolerance of the Edge.
+The limit belongs to the Faces only if they are tangent at the end. Two fitted Faces usually lack a small angle there, or lie a little beside each other. They still count as tangent where the band of the round is no wider at the end than the tolerance of the Edge.
+
+The opening is the angle by which the Faces turn against each other about the Edge. What they part along it, within the tolerance of the Edge, is no part of it ([The side of an Edge](edge-side.md)).
+
+#### As the Faces tell, or closed
+
+Often such Faces still tell where the round between them ends and how its sections run up to there. Sometimes they do not: closer to the end a slight waviness of a Face decides on which side of the Edge a contact point lies and whether a ball is found at all. So there are two ways to close a round (`TangentEnds`):
+
+| | As the Faces tell (`Told`) | Closed at the end itself (`Closed`) |
+| --- | --- | --- |
+| Faces that lack more than the accuracy of a fit to be tangent | The sides are asked closer to the end, where the band is as narrow as the tolerance of the Edge. Where a contact Curve crosses the Edge there, the round ends at that place. | The sides are asked at the opening of a conditioned section, as between Faces that are tangent. |
+| Faces that open to the other side at the end, by a band that is a point in the Vertex | The Edge is split where they turn, and the piece beyond has to be rounded on the other side. | Tangent. That band is no wider than the Vertex, so its side says nothing. |
+| Sections beside the tangent end | All solved from both Faces. | [Modelled](#sections-beside-the-tangent-end) from the last conditioned section on. |
+| [Between the knots of a support](#between-the-knots-of-a-support) | Not looked at. | Looked at. |
+
+The first way comes first, and what can be built that way stays: later Features refer to its Faces and Edges. The [blend](../kernel/crates/operations/src/blend.rs) goes the second way only after the first has failed and met an end that the Faces do not tell: the check found no end there, or the solved sections do not run into the limit within the accuracy of the fit. Both ways hold for the whole call. The Edges of one call can meet each other at a corner or in a mitre and share cross sections, so their rounds are built as one, and no order among them decides which of them closes how. Which way a round is built follows from the input of the blend alone, never from what was built before. The round records its way with its call (`BlendCall`), and an operation that builds it again later closes it the same way.
+
+Where a contact point lies beyond the Edge at the conditioned section, both Faces tell it. It has passed the Edge farther from the end, where they open wider, and the round ends there in either way. This happens where the Edge lies beside the intersection of its Faces: 9·10⁻⁵ mm at an opening of 0.003 are 0.03 mm, ten times the width of a round of 1 mm there. Then both contact points lie on one side of the Edge, and no Face of the Body holds the one beyond it.
+
+Only the arc of a ball of a given radius is closed at the end itself. The band of a conic or of a cross section of continuous curvature has the first way only and can end only before the tangent end, where one contact Curve alone meets the Edge. Its sides are therefore asked closer to the end, where the band is as narrow as the tolerance of the Edge, however little the Faces lack to be tangent.
+
+An end inside the Edge needs an Edge of its own across the band, unless a single Vertex holds the whole width. That Edge has to be as long as the kernel admits: ten times the tolerance of the Edge it stands on (`MIN_FEATURE_FACTOR`). Where it would be shorter there is no such end, and the first way fails.
+
+#### Sections beside the tangent end
+
+Towards a tangent end the opening θ goes to zero, and with it what the two Faces tell about a section. A Face that leaves its ideal shape by δ moves the place of the section across the Edge by δ / θ, and its motion along the Edge by δ / θ². A fill of 40 mm that starts tangent to its wall can lie 4·10⁻⁸ mm beside it. At an opening of 10⁻⁵ no section can be solved there, although [a round of 6 mm](../kernel/parts/bugs/round-r6-of-the-foot-of-a-fill-that-starts-tangent-to-its-wall.test.toml) is only 6·10⁻⁵ mm wide at that place.
+
+The [build of the round](../kernel/crates/geometric-algorithms/src/blend_build/run_out.rs) solves its sections up to the last one at which the Faces open by `run_out_opening`, the anchor. A round that closes as its Faces tell solves the sections beyond the anchor as well. At the end itself the section closes in the point where the Faces touch, and its motion there follows from four sections beside it. A section whose solve does not resolve its motion takes one between that at the anchor and that at the end. A round closed at the end itself has a model of the ball from the anchor on:
+
+| Part of the section | Comes from |
+| --- | --- |
+| Place of the ball across the Edge | A cubic over the way, seen from the guide. It continues the place, the motion and the acceleration of the ball at the anchor and ends at the ball over the point where the Faces touch. |
+| Height of the ball | Each Face by itself, which tells it well at any opening: the centre lies at the distance of the radius from it. The ball is the middle between the two centres. |
+| Contact points | A point of each Face in the plane of the section, and there across the Edge where the ball that touches this Face alone touches it. They move together with the cube of the way, so that they meet at the end even if the Faces lack a small angle there. Where they come to lie the wrong way round, both take the place halfway between them. |
+
+An error of the modelled place slides the ball along two Faces that are almost one. It moves the round off a Face only by that error times the opening, at most 0.003 of it. Where the two centres differ by more than the largest local tolerance, no ball touches both Faces, and the round is refused.
+
+A fill holds the direction of the wall it starts tangent to within the accuracy of a fit. Beside the end it can open to the other side for a short way, for example by 1.1·10⁻⁵ over 0.2 mm, which is 2·10⁻⁶ mm in height. A ball of 1 mm on each Face alone then touches the left one 1.1·10⁻⁵ mm to the right of the right one. The round has no width there: both contact points are one place, which lies on both Faces, and the round opens from where the Faces open to its side. Contact points that lie the wrong way round by more than the largest local tolerance have no such place, and the round is refused.
 
 #### Supports that miss each other at the tangent end
 
@@ -107,6 +144,28 @@ Near the tangent end a cross section hardly knows where it lies along the suppor
 | Both contact points slide the same way | Times the opening θ, never more than the plain distance. |
 | The contact points move differently | In full. |
 | No tangent end | In full. |
+
+#### Between the knots of a support
+
+The fit checks every span at its middle. That tells the error over the span only where the exact sections run smoothly, and their contact places do so only between the knots of the supports. An earlier round can be a support. Its parameter follows the Edge it was rolled along, and that Edge can have a short piece with an end that lies 2·10⁻⁸ mm beside its place. Within a piece of 0.006 mm the parameter then runs back and forth by 10⁻⁵ mm. A new round whose fit steps over that piece would carry contact points that lie this far beside the ball.
+
+Where sections are modelled, the [fit](../kernel/crates/geometric-algorithms/src/blend_build/chunks.rs) therefore looks at the middle between every two knots its contact places pass. It carries each contact point twice, as the point of the support at its place and as the point of the ball next to that, and compares both:
+
+| Distance of the two points | Then |
+| --- | --- |
+| At most twice the accuracy of the fit | Nothing. Each of them may miss the one contact point by that accuracy. |
+| More, and the fit misses the exact section there | The knots become breaks of the fit, and it is solved again. |
+| More, and the fit meets the exact section there | Nothing. Beside a tangent end the exact section itself holds the two apart, by what the supports lack to touch one ball. |
+
+The contact Curve takes what is left of the distance into its tolerance.
+
+A round that closes as its Faces tell does without this look, and its fit has breaks only where the middle of a span asks for them. The sewing verifies its contact Curves on their Faces. Where one leaves its Face by more than its tolerance, the blend fails.
+
+#### Faces that touch a round only in its last point
+
+At a tangent end a third Face is often tangent to both supports as well: the wall two earlier rounds run out on, when the Edge between those rounds is rounded. The new round touches that wall in the point where its band ends and nowhere beside it, because the band lies between its two contact Curves and over its two supports. The intersection of the two Surfaces about that point is made of the tolerances of both. The [sewing](../kernel/crates/operations/src/blend/stitch.rs) cuts the round with such a Face only if they also meet somewhere else.
+
+The same holds for a ball that rolls along a cliff Edge up to the tangent end. It passes the Vertex there only if its contact Curve goes on beyond it by more than the tolerance; otherwise the band ends at the Vertex, and no part of it belongs to the next Edge.
 
 ## A cap on the continuation of an earlier Fillet
 

@@ -30,14 +30,14 @@ use serde::Deserialize;
 use crate::debug::{inspection, inspection_fields};
 use crate::errors::{Refusal, error_view, request_error};
 use crate::evaluate::{
-    comb_views, continuity_view, curvature_at_view, curvature_map_view, direction_view, measure_view,
+    comb_views, continuity_view, curvature_at_view, curvature_map_view, direction_view, measure_view, normal_map_view,
     open_tangent_chain_view, smooth_neighbours_view, tangent_chain_view,
 };
 use crate::export::{step_file, stl_file};
 use crate::features::{
     Input, apply_edit, base_plane_views, connector_views, curve_preview_view, feature_at, fillet_preview_view,
-    freeform_preview_view, manipulator_view, marker_views, names_in_edit, parameter_views, part_view, plane_ways,
-    seed_parameter_views, shown_in_edit, sketch_feature,
+    freeform_edge_views, freeform_preview_view, manipulator_view, marker_views, names_in_edit, parameter_views,
+    part_view, plane_ways, seed_parameter_views, shown_in_edit, sketch_feature,
 };
 use crate::file::{FileFormat, open_part, write_part};
 use crate::interference::{body_interference_view, body_region_view};
@@ -834,11 +834,17 @@ impl SessionState {
                 )?;
                 Ok(ReplyBody::Comb { combs })
             }
-            RequestBody::CurvatureMap { view, faces } => {
+            RequestBody::CurvatureMap { view, faces, scale } => {
                 let (state, cache) = self.shown(*view)?;
                 let held = cache.held(state.world());
-                let map = curvature_map_view(&state, held, faces, &mut self.names, writer)?;
+                let map = curvature_map_view(&state, held, faces, *scale, &mut self.names, writer)?;
                 Ok(ReplyBody::CurvatureMap { map })
+            }
+            RequestBody::NormalMap { view, faces } => {
+                let (state, cache) = self.shown(*view)?;
+                let held = cache.held(state.world());
+                let map = normal_map_view(&state, held, faces, &mut self.names, writer)?;
+                Ok(ReplyBody::NormalMap { map })
             }
             RequestBody::CurvatureAt { view, face, point } => {
                 let (state, _) = self.shown(*view)?;
@@ -1305,12 +1311,13 @@ impl SessionState {
             views,
             parameters: parameter_views(&step.part, edit, &self.names),
             manipulator: manipulator_view(&step.part, edit, &self.names).map(Box::new),
-            connectors: connector_views(&step.part, edit, &mut self.names),
+            connectors: connector_views(&step.part, edit, &mut self.names).map(Box::new),
             instances: marker_views(&step.part, edit, &self.names),
             seed_parameters: seed_parameter_views(&step.part, edit, &mut self.names),
             fillet: fillet_preview_view(&step.part, edit, &mut self.names),
             curve: curve_preview_view(&step.part, edit, &self.names).map(Box::new),
             freeform: freeform_preview_view(&step.part, edit, &mut self.names).map(Box::new),
+            freeform_edges: freeform_edge_views(&step.part, edit, &mut self.names),
         })
     }
 

@@ -41,10 +41,7 @@ pub(crate) fn blend_opening(
         curve: BallCurve::Curvature { shape, g3: false },
     } = section.as_ref()
     {
-        // Where its supports touch the band closes in a point, which its fit does not reach.
-        if matches!(start, BlendStart::RunOuts(r) if r.touches().iter().any(Option::is_some))
-            || !matches!((left, right), (BlendSupport::Surface(..), BlendSupport::Surface(..)))
-        {
+        if !matches!((left, right), (BlendSupport::Surface(..), BlendSupport::Surface(..))) {
             return Err(BlendSurfaceError::Unsupported);
         }
         // Only the size enters the offset equations. The section between
@@ -54,7 +51,7 @@ pub(crate) fn blend_opening(
             curve: BallCurve::Arc,
         });
         let definition = BlendDefinition::new(left.clone(), right.clone(), spring, edge.clone(), (t0, t1), start)?;
-        let build = BlendBuild::new(super::frames::framed(definition), continuation)?;
+        let build = super::with_run_outs(BlendBuild::new(super::frames::framed(definition), continuation)?)?;
         let fit = build
             .fitted_curvature_strips(*shape, &[])
             .map_err(|why| BlendSurfaceError::NoSection(SectionStop::unresolved(t0, why)))?
@@ -79,7 +76,7 @@ pub(crate) fn blend_opening(
             (t0, t1),
             start,
         )?;
-        return super::tip::conic_band(&super::frames::framed(definition), continuation, [t0, t1]);
+        return super::conic_band::conic_band(&super::frames::framed(definition), continuation, [t0, t1]);
     }
     let surface = BlendSurface::new_continued(
         left.clone(),
@@ -483,7 +480,7 @@ impl GeometricAlgorithmsBlended for Blended {
             return self.clone();
         }
         if let Some((definition, _)) = self.fitted() {
-            return super::tip::conic_band(definition, None, [w0, w1]).unwrap_or_else(|_| self.clone());
+            return super::conic_band::conic_band(definition, None, [w0, w1]).unwrap_or_else(|_| self.clone());
         }
         match &self.surface {
             Surface::Blend(b) => self.with_extension(b.extended(w0, w1)),

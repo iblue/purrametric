@@ -63,14 +63,14 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 200,
+        "CurveEvaluations": 264,
         "Projections": 14
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 1772,
+        "CurveEvaluations": 1868,
         "CurveSurfaceIntersections": 114,
         "FaceIntersections": 4,
         "Projections": 158,
@@ -81,7 +81,7 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 148,
+        "CurveEvaluations": 196,
         "Projections": 12
       }
     },
@@ -90,35 +90,37 @@
       "counters": {
         "CandidatePairs": 198,
         "Classifications": 388,
-        "CurveEvaluations": 4558,
+        "CurveEvaluations": 4498,
         "CurveSurfaceIntersections": 264,
         "FaceIntersections": 60,
         "IsolationParts": 1646,
         "LeafCopies": 49,
-        "Projections": 2057,
+        "NewtonSolves": 78,
+        "NewtonSteps": 89,
+        "Projections": 1784,
         "RootSteps": 13,
-        "SurfaceEvaluations": 2242,
+        "SurfaceEvaluations": 2558,
         "SurfaceIntersections": 60
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "BlendSections": 228,
-        "Classifications": 74,
-        "CurveEvaluations": 13510,
-        "CurveSurfaceIntersections": 157,
+        "BlendSections": 222,
+        "Classifications": 78,
+        "CurveEvaluations": 14244,
+        "CurveSurfaceIntersections": 153,
         "FaceIntersections": 2,
         "Fits": 32,
         "IsolationParts": 864,
         "LeafCopies": 71,
         "MarchingSteps": 80,
         "MatrixRounds": 94,
-        "NewtonSolves": 1219,
-        "NewtonSteps": 350,
-        "Projections": 4380,
-        "RootSteps": 828,
-        "SurfaceEvaluations": 14436,
+        "NewtonSolves": 1151,
+        "NewtonSteps": 346,
+        "Projections": 4336,
+        "RootSteps": 724,
+        "SurfaceEvaluations": 15306,
         "SurfaceIntersections": 8
       }
     }

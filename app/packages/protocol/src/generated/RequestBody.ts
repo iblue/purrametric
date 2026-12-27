@@ -4,6 +4,7 @@ import type { Bytes } from "./Bytes";
 import type { ContinuityLevel } from "./ContinuityLevel";
 import type { ContinuityScope } from "./ContinuityScope";
 import type { ContinuityTolerancesView } from "./ContinuityTolerancesView";
+import type { CurvatureScaleView } from "./CurvatureScaleView";
 import type { DimensionPick } from "./DimensionPick";
 import type { DirectionTarget } from "./DirectionTarget";
 import type { FeatureEdit } from "./FeatureEdit";
@@ -374,6 +375,19 @@ lines: number,
  * Which parameter lines of a face.
  */
 directions: IsolineDirections, } | { "type": "curvatureMap", 
+/**
+ * The view whose meshes are mapped: `main` or `preview`.
+ */
+view: ViewKind, 
+/**
+ * The faces; empty for every face of the view.
+ */
+faces: Array<NameId>, 
+/**
+ * The colours shown where they are not those over an automatic range: the values are dense enough for them as
+ * well.
+ */
+scale: CurvatureScaleView | null, } | { "type": "normalMap", 
 /**
  * The view whose meshes are mapped: `main` or `preview`.
  */

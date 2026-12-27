@@ -164,14 +164,15 @@ pub use blend_ball::{StandingBall, Touch, circle_across};
 pub use blend_conic::{CONIC_REACH, CONIC_REACH_WEIGHT, ConicArc};
 pub use blend_curvature::{
     CURVATURE_LAYOUT_NODES, CURVATURE_REACH, CurvatureArc, CurvatureArcRate, CurvatureBoundary, CurvatureBounds,
-    CurvatureFit, CurvatureStation, CurvatureStrip, KeptContacts, KeptProjections, LayoutError, LayoutMotion,
-    RowProofs, SectionResidual, SpringJet, SpringOrder, StripTip, curvature_spring_ratio,
+    CurvatureFit, CurvatureStation, CurvatureStrip, CurvatureTouch, KeptContacts, KeptProjections, LayoutError,
+    LayoutMotion, RowProofs, SectionResidual, SpringJet, SpringOrder, curvature_spring_ratio,
 };
 pub use blend_surface::{
-    ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BlendBuild, BlendCourse, BlendData, BlendDefinition,
-    BlendGuide, BlendRunOuts, BlendStart, BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CHORD_PLACE_REACH,
-    CrossSection, RunOutEnd, RunOutSection, RunOutStart, SectionCircle, SectionFit, SectionPoint, SectionProfile,
-    SectionRejection, SectionSolution, SectionStop, TUBE_CONE_HALVINGS, TUBE_PROOF_HALVINGS,
+    ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BesideRunOut, BlendBuild, BlendCourse, BlendData,
+    BlendDefinition, BlendGuide, BlendRunOuts, BlendStart, BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY,
+    CHORD_PLACE_REACH, ContactError, CrossSection, ModelledBall, RunOutEnd, RunOutSection, RunOutStart, SectionCircle,
+    SectionFit, SectionPoint, SectionProfile, SectionRejection, SectionSolution, SectionStop, TUBE_CONE_HALVINGS,
+    TUBE_PROOF_HALVINGS,
 };
 pub use blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_curve};
 pub use carried::CarriedParameters;
@@ -182,7 +183,9 @@ pub use circle2::Circle2;
 pub use coincidence::Coincidence;
 pub use comb::{COMB_END_INSET, COMB_LENGTH_CHORDS, COMB_MIN_TEETH_PER_SPAN, CombTooth};
 pub use cone::Cone;
-pub use continuity::Continuity;
+pub use continuity::{
+    CONTINUITY_CURVATURE_FLOOR, CONTINUITY_RATE_FLOOR, Continuity, ContinuityTolerances, JOINT_LIMITS, JointSide,
+};
 pub use curve::{
     Carrier, Continuation, Curve, CurveContinuation, CurvePlane, CurveSeparation, SEPARATION_ORDER, SpanLengths,
 };
@@ -210,8 +213,8 @@ pub use eval::{
 pub use extrusion::ExtrusionSurface;
 pub use fit::{
     ControlLaying, FIT_BETWEEN_PLACES, FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_PATCHES, FIT_MAX_SPANS,
-    FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint, Place, Progress, SplineProjection,
-    fit_breaks,
+    FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint, GRADED_RATIO, Place, Progress,
+    SplineProjection, fit_breaks,
 };
 pub use frame::{AxialSpread, Frame, Frame2};
 pub use geodesic::PathEnd;

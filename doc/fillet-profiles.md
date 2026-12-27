@@ -124,41 +124,22 @@ Let θ be the turn of the section, R the radius of its ball and w the distance o
 
 **The rule of the ends:**
 
-| At the end | Circle | Conic, curvature continuous | Chord width, chamfer |
-|---|---|---|---|
-| One contact Curve meets the Edge while the Faces still open | The section solved there closes the band: in its Vertex, or in an Edge on the Face of the other contact where it is surely longer than the minimum size | the same. A conic is solved only down to a chord of 10⁻⁴ mm (`MIN_CHORD_WIDTH`); an end with a shorter one is refused with `Unsupported.RunOut` | `CannotRunOut` |
-| Both contact Curves meet the Edge in a point where the Faces are tangent | The band closes in the limit of its section | A conic closes in a [pole](#the-pole). A curvature-continuous section is refused with `Unsupported.RunOut` before its fit starts ([open point](#open-curvature-continuous-sections-that-run-out)) | `CannotRunOut` |
+| At the end | Circle | Curvature continuous | Conic | Chord width, chamfer |
+|---|---|---|---|---|
+| One contact Curve meets the Edge while the Faces still open | The section solved there closes the band: in its Vertex, or in an Edge on the Face of the other contact where it is surely longer than the minimum size | the same | the same. It is solved only down to a chord of 10⁻⁴ mm (`MIN_CHORD_WIDTH`); an end with a shorter one is refused with `Unsupported.RunOut` | `CannotRunOut` |
+| Both contact Curves meet the Edge in a point where the Faces are tangent | The band closes in the limit of its section | One [closing row](fillet-curvature.md#the-closing-row) leads from the last section into the point, a pole of the net | the same closing row, of the conic as a [rational net](#the-pole), for a constant rho. `Unsupported.RunOut` for a varying rho, and in a blend that closes at ends which the Faces do not tell | `CannotRunOut` |
 
 #### The pole
 
 **Only the circle keeps its curvature across while it shrinks.** Its Surface is a tube, of which the band is a part that gets narrower: the tube goes on regularly through the point, and the band is trimmed out of it. Every other section is a curve scaled to its chord, so the whole Surface shrinks to the point with it and has no regular continuation there. It is a net whose last row of controls is one point.
 
-**One rule closes every section that shrinks** ([`CurvatureStrip::closed_at`](../kernel/crates/geometry/src/blend_curvature/tip.rs)):
+**One rule closes every such section.** The sections are solved up to a thin last one, and one [closing row](fillet-curvature.md#the-closing-row) leads from there into the point. Where it begins depends on the ball and its contacts alone and not on the curve between them, so a conic and a curvature-continuous section end at the same place.
 
-It asks only for a strip of sections and not for their kind. Today the conic uses it.
+**The conic as a net.** Its Surface is held for this as a rational net, quintic along the Edge and quadratic across it ([`CurvatureStrip::of_conic`](../kernel/crates/geometry/src/blend_curvature/conic.rs)): the same Surface as its fitted vectors M, X and Y. The weights change only across the band. So every control runs along the Edge as a polynomial of its own, the closing row continues it as it continues that of a polynomial net, and the row keeps the weights. The knots of the net are those of the path of the centre of the ball, which has more of them than the fit of the sections where that path needs it. The contacts of a conic are proven to the first order only, because its curvature at its ends is its own.
 
-1. The sections are solved and fitted as anywhere, up to a last one with a chord between 10⁻⁴ mm (`MIN_CHORD_WIDTH`) and twice that.
-2. One closing row goes from there to the point. It starts with the last section and its first two derivatives along the Edge.
-3. The left contact Curve runs into the point on its support. The offset of every other control from it is dᵐ times a quadratic in the distance d to the end. m is the order to which the chord vanishes: 1 where the opening vanishes linearly, 2 where it does so quadratically. It is read from the last section as d·w′/w, and an end that is neither is refused.
-4. The contact of the closing row is proven on both supports as for every row, with one difference: a direction across the band has no meaning in the pole, so the proof bounds how far the band rises over the tangent plane of the support, a length, in place of an angle.
+**An end that the Faces do not tell** ([`TangentEnds::Closed`](../kernel/crates/topology/src/objects.rs)) is modelled for the ball. The sections of a conic are solved from both Faces, so it is refused there before its fit starts.
 
-The bulge of so narrow a section over its chord is w²/(8R), far below the accuracy of the fit, so the closing row needs no solved sections of its own.
-
-A conic is held for this as a rational net, quintic along the Edge and quadratic across it, which is the same Surface as its fitted vectors M, X and Y. Its contacts are proven to the first order only, because the curvature of a conic at its ends is its own.
-
-**What has no pole.** A chord width and a chamfer keep their width and cannot close. A curvature-continuous section with G3 is not built as a net at all: the motion of its curvature rate needs fourth derivatives of the supports, and Surfaces give three. On supports along which it does not fold it is refused with `Unsupported.Surface`, at a run-out as anywhere else ([the cases](fillet-curvature.md)).
-
-#### Open: curvature-continuous sections that run out
-
-The construction of the pole takes them as it takes a conic, but it is not in use for them: the check of the Edge refuses them with `Unsupported.RunOut` where both contact Curves meet in a point, before a fit starts. What was measured with the construction switched on:
-
-| Case | Result |
-|---|---|
-| Ball of 2 mm between two tubes of radius 24 mm in a T, shapes 0.2, 0.5 and 0.8 | builds; the band lies within 1.3·10⁻⁷ mm of the tubes up to the point |
-| Ball of 0.3 mm between the same tubes | refused: the proof that the net has a single inverse does not hold between two of its patches |
-| Ball of 2 mm between two extrusions of a quintic that become tangent to a wall | no result; the fit was stopped after about 6 minutes, in the proof of its rows |
-
-The cause of the long fit is not known. The refusal is one condition in the check of the Edge (`check_for`) and one at the start of the build of the blend.
+**What has no pole.** A chord width and a chamfer keep their width and cannot close. A conic of a varying rho has no net whose weights change only across the band. A curvature-continuous section with G3 is not built as a net at all: the motion of its curvature rate needs fourth derivatives of the supports, and Surfaces give three. On supports along which it does not fold it is refused with `Unsupported.Surface`, at a run-out as anywhere else ([the cases](fillet-curvature.md)).
 
 The first row of the table of the ends is the common one beside a fitted Face. A fill holds the tangent plane of its neighbour within a tolerance and not exactly. The Edge between them keeps a small opening, and one contact Curve crosses the Edge a little before the point where both should meet it. The band ends there with a section of about a micrometre, and the short rest of the Edge stays as it is, with every section alike.
 
@@ -186,7 +167,7 @@ The first row of the table of the ends is the common one beside a fitted Face. A
 | 4 | Edge and supports without symmetry | procedural; `Unsupported.Surface` until the procedural surface knows the section | procedural, r solved per station |
 | 5 | a curved support (cylinder) | the spring's jet takes the cylinder's normal curvature: G2 to it | as the circle |
 | 6 | no layout (a support that curves toward the band about as tightly as the middle) | `TooBig` at the place | – |
-| 7 | the supports become tangent along the Edge | the band ends where one contact Curve meets the Edge; where both do a conic in a [pole](#the-pole), and a curvature-continuous section `Unsupported.RunOut` | `CannotRunOut` |
+| 7 | the supports become tangent along the Edge | the band ends where one contact Curve meets the Edge, or closes in the point where both do ([Principle 6](#6-the-section-where-the-blend-runs-out)) | `CannotRunOut` |
 | 8 | the contact runs off a Face toward a sharp Edge (cliff) | notch | cliff, the ball rolls along the Edge with the contacts w apart |
 | 9 | two blends meet at a Vertex | mitre or cap, as for any section | as for the circle |
 | 10 | three or more blends at a Vertex | `Unsupported.Vertex` | sphere where the pieces are constant with one radius, else `Unsupported.Vertex` |
@@ -322,7 +303,7 @@ Nothing new is needed in pm-numerics: the quadrature of a transition is `gauss_l
 | shape against its range | a given number | `compare_exact` ("the shape as given against the range of the feature") | – |
 | the layout's residual: turns, and gaps times κ | dimensionless | Newton to `CORRECTOR_TARGET` over R, the size of the section | – (converged) |
 | L₀, L₁ and κ positive | lengths and a curvature, measured | `classify(Lᵢ, LINEAR_RESOLUTION)`, `classify(κ·R, PARAMETER_RESOLUTION)`; at shape 1 the middle has the length 0 by construction and is not asked | no layout: `TooBig` at the place, a clean failure |
-| the turn θ against 0 (runout) | angle times lever | as the opening of every blend: `classify(θ · R, tol)` with the tolerance of the Edge | a conic closes in a [pole](#the-pole); a curvature-continuous section `Unsupported.RunOut` |
+| the turn θ against 0 (runout) | angle times lever | as the opening of every blend: `classify(θ · R, tol)` with the tolerance of the Edge | the band closes in a point |
 | \|A − B\| against w | length | Newton to `CORRECTOR_TARGET` | – (converged) |
 | the chord width's r against the largest size that fits | length | as `TooBig` for the circle | as for the circle |
 

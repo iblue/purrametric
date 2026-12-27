@@ -43,7 +43,7 @@ mod lying_tests;
 #[cfg(test)]
 mod tests;
 
-pub use body::FaceIndex;
+pub use body::{FaceIndex, NearestFaces};
 pub use enclosed_body::EnclosedBody;
 pub use enclosed_face::EnclosedFace;
 pub use face_face::{pair_tolerance, settle_uncertain};
@@ -68,8 +68,8 @@ use pm_geometry::{
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::{OrientedFaceRef, PlannedFace};
 use pm_topology::{
-    BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneId, LanePos, LoopSpec, ShellRef, VertexId, VertexRef,
-    World,
+    BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneId, LanePos, LoopSpec, ShellId, ShellRef, VertexId,
+    VertexRef, World,
 };
 
 use crate::source::Against;
@@ -130,6 +130,24 @@ pub enum Containment {
     Boundary(LanePos, f64),
 }
 
+/// A place of a face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FacePlace {
+    /// In the interior, at these parameters.
+    Inside(Vec2),
+    /// On the boundary: the place of the lane and the parameter there.
+    Boundary(LanePos, f64),
+}
+
+/// Where a face comes nearest to a point ([`FaceAlgorithmsFaceRef::nearest_below`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NearestPlace {
+    /// The distance between the two, in mm.
+    pub distance: f64,
+    /// The place of the face.
+    pub at: FacePlace,
+}
+
 /// Where a point lies relative to a solid.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Containment3 {
@@ -145,9 +163,9 @@ pub enum Containment3 {
 /// ([`FaceAlgorithmsEdgeRef::convexity`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Convexity {
-    /// The faces bend outwards; the angle between their normals, 0 < angle ≤ π.
+    /// The faces bend outwards; the angle by which they turn across the edge, 0 < angle ≤ π.
     Convex(f64),
-    /// The faces bend inwards (a hollow edge); the angle between their normals.
+    /// The faces bend inwards (a hollow edge); the angle by which they turn across the edge.
     Concave(f64),
     /// The edge is stored as smooth, or its faces part over the size by no more than an edge may be off: it has no
     /// side.
@@ -654,6 +672,55 @@ pub trait FaceAlgorithmsFaceRef {
     /// per lane.
     fn distance_below(self, p: Vec3, bound: f64) -> Option<f64>;
 
+    /// The place at which the trimmed face comes nearest to `p`, with its distance, if that is below `bound`: what
+    /// [`FaceAlgorithmsFaceRef::distance_below`] measures to. Of places of the boundary equally near, e.g. the end of
+    /// one lane and the start of the next, the first in the order of the loops and their lanes.
+    ///
+    /// # Preconditions
+    /// `bound` > 0.
+    ///
+    /// # Errors
+    /// None. A foot whose classification is undecided counts as outside.
+    ///
+    /// # Cost
+    /// That of [`FaceAlgorithmsFaceRef::distance_below`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_face_algorithms::FacePlace;
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometry::{Curve, Frame, Line, Line2, PCurve, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+    ///
+    /// // The square from (0, 0) to (1, 1) in the plane z = 0.
+    /// let name = |k: u32| Name::numbered(None, Token::Extrude, k);
+    /// let mut world = World::new();
+    /// let sheet = world.add_body(BodyKind::Sheet, name(1));
+    /// let shell = world.add_shell(sheet);
+    /// let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| Vec2::new(x, y));
+    /// let vertices = corners.map(|c| world.add_vertex(Vec3::new(c.x, c.y, 0.0), None, None));
+    /// let lanes = (0..4)
+    ///     .map(|k| {
+    ///         let (from, to) = (corners[k], corners[(k + 1) % 4]);
+    ///         let along = Vec3::new(to.x - from.x, to.y - from.y, 0.0);
+    ///         let curve = Curve::Line(Line::new(Vec3::new(from.x, from.y, 0.0), along));
+    ///         let edge = world.add_edge(curve, 0.0, 1.0, Some(vertices[k]), Some(vertices[(k + 1) % 4]), None, None);
+    ///         LaneSpec { edge, direction: Direction::Along, pcurve: PCurve::Line2(Line2::new(from, to - from)) }
+    ///     })
+    ///     .collect();
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let square = world.add_face(shell, plane, Facing::Outward, name(2), None, vec![LoopSpec { lanes }]);
+    ///
+    /// // Above its middle the place lies inside, beside it on the side that is nearest.
+    /// let above = world.face(square).nearest_below(Vec3::new(0.5, 0.5, 2.0), f64::INFINITY).expect("any distance");
+    /// assert_eq!((above.distance, above.at), (2.0, FacePlace::Inside(Vec2::new(0.5, 0.5))));
+    /// let beside = world.face(square).nearest_below(Vec3::new(3.0, 0.25, 0.0), f64::INFINITY).expect("any distance");
+    /// assert!(matches!(beside.at, FacePlace::Boundary(lane, t) if lane.index == 1 && t == 0.25));
+    /// ```
+    fn nearest_below(self, p: Vec3, bound: f64) -> Option<NearestPlace>;
+
     /// How deep the foot of `p` lies inside the face: the distance in space from the foot on the surface to the nearest
     /// edge of the face; 0 where the foot lies outside the face or on its boundary, infinite for a face without edges
     /// (a closed surface). With the distance of [`FaceAlgorithmsFaceRef::distance_below`] it tells a point over the
@@ -693,6 +760,41 @@ pub trait FaceAlgorithmsFaceRef {
     /// Lazy: per line its intersections with the lanes when its first point is asked, a classification per piece
     /// when it is its turn.
     fn inner_points(self) -> impl Iterator<Item = Vec2>;
+
+    /// Points (u, v) all over the interior of the face, deterministic: on `lines` lines of constant v, evenly over the
+    /// range of v, and on every piece of a line inside the face so many, evenly over it, that a line across the whole
+    /// range of u has `lines` of them, at least one. For a statement about all of a face that is asked at places of it:
+    /// the [`FaceAlgorithmsFaceRef::inner_points`] all lie in the middle of the face, and none near its corners. Empty
+    /// for a face that no such line meets inside.
+    ///
+    /// # Preconditions
+    /// `lines` > 0.
+    ///
+    /// # Cost
+    /// An index of the lanes ([`LaneIndex::new`]). Then lazy: per line its intersections with the lanes and a
+    /// classification per point of it when its first point is asked.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometry::{Frame, Sphere, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_oriented_geometry::prelude::*;
+    /// use pm_topology::{BodyKind, Facing, World};
+    ///
+    /// // A whole sphere about the origin: on two lines, one on either side of the equator, two points each.
+    /// let mut world = World::new();
+    /// let body = world.add_body(BodyKind::Solid, Name::numbered(None, Token::Body, 1));
+    /// let shell = world.add_shell(body);
+    /// let ball = Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 2.0);
+    /// let name = Name::numbered(None, Token::Face, 1);
+    /// let face = world.add_face(shell, Surface::Sphere(ball), Facing::Outward, name, None, vec![]);
+    /// let heights: Vec<f64> = world.face(face).spread_points(2).map(|uv| world.face(face).point(uv).z).collect();
+    /// assert_eq!(heights.len(), 4);
+    /// assert_eq!(heights.iter().filter(|&&z| z > 1.0).count(), 2);
+    /// ```
+    fn spread_points(self, lines: usize) -> impl Iterator<Item = Vec2>;
 
     /// The places in [t0, t1] where `curve`, whose curve on the surface of the face is `pcurve`, meets the boundary
     /// of the face or lies on it for a while, ascending, with the transition: curve × curve in space against every
@@ -1102,21 +1204,32 @@ pub trait FaceAlgorithmsEdgeRef {
     /// That of [`FaceAlgorithmsEdgeRef::opening`].
     fn convexity(self, t: f64, size: f64) -> Convexity;
 
-    /// The angle between the normals of the faces of the edge at t, with a sign: positive where the direction into the
-    /// first face points against the normal of the second (the faces bend outwards), negative where it points with it
-    /// (inwards), 0 where the edge is stored as smooth or the normals agree within the angular resolution. Where the
-    /// normals are opposite, a crack is negative and a knife positive ([`FaceAlgorithmsEdgeRef::cusp_at`]), and faces
-    /// that do not part from each other at all are taken as a knife.
+    /// The opening of the edge at t: the angle by which its faces turn against each other about the edge, seen along
+    /// its tangent, with a sign. It is positive where the direction into the first face points against the normal of
+    /// the second (the faces bend outwards), negative where it points with it (inwards), and 0 where the edge is stored
+    /// as smooth or the faces do not turn across it within the angular resolution. Where the normals are opposite, a
+    /// crack is negative and a knife positive ([`FaceAlgorithmsEdgeRef::cusp_at`]), and faces that do not part from
+    /// each other at all are taken as a knife. Where the curve of the edge stands still it has no direction to turn
+    /// about: the whole angle between the normals is taken there, as positive.
     ///
-    /// Along an edge whose faces cross each other's tangent plane it changes its sign where they are tangent, and a
-    /// root search finds that place on it. It is a measured value: whoever asks for the side of the edge asks
-    /// [`FaceAlgorithmsEdgeRef::convexity`], which knows from which angle on the sign means something.
+    /// Where the edge lies on the intersection of its faces, both normals are perpendicular to it, and the opening is
+    /// the whole angle between them. An edge that both faces hold within its tolerance only can lie beside that
+    /// intersection. There the faces also part along it: the gap between them grows from one place of the edge to the
+    /// next, and their normals lean against each other along the edge by the slope of that gap. That lean opens no
+    /// wedge about the edge, and a ball that rolls along it finds its contact points no farther apart across it. So it
+    /// counts neither for the size of the opening nor for its sign: near a place where the faces become tangent it can
+    /// be the larger part of the angle between the normals, which does not go through 0 there.
+    ///
+    /// Along an edge whose faces cross each other's tangent plane the opening changes its sign where they are tangent
+    /// across it, and a root search finds that place on it. It is a measured value: whoever asks for the side of the
+    /// edge asks [`FaceAlgorithmsEdgeRef::convexity`], which knows from which angle on the sign means something.
     ///
     /// # Preconditions
     /// The edge has two lanes in different faces.
     ///
     /// # Cost
-    /// The normals of both faces; where they are opposite, also their second derivatives.
+    /// The normals of both faces and the tangent of the edge; where the normals are opposite, also the second
+    /// derivatives of the faces.
     fn opening(self, t: f64) -> f64;
 
     /// The side to which the edge opens in the middle of its range, by parameter, over its own extent, the diagonal of
@@ -1131,8 +1244,8 @@ pub trait FaceAlgorithmsEdgeRef {
     /// That of [`FaceAlgorithmsEdgeRef::convexity`].
     fn middle_convexity(self) -> Convexity;
 
-    /// Where along the edge its faces turn least against each other, and by how much there: the angle between their
-    /// normals, whichever way the edge opens ([`FaceAlgorithmsEdgeRef::convexity`]).
+    /// Where along the edge its faces turn least against each other, and by how much there: the angle by which they
+    /// turn across it, whichever way the edge opens ([`FaceAlgorithmsEdgeRef::convexity`]).
     ///
     /// The angle is asked at `samples` places at equal steps of the parameter, the two ends of the edge among them.
     /// Beside every place that is no higher than its neighbours, on a ring also across the place where it closes, the
@@ -1551,6 +1664,54 @@ pub trait FaceAlgorithmsBodyRef {
     /// objects on two faces not proven apart and whose boxes meet a projection (with a vertex) or an intersection.
     fn self_contacts_of(self, faces: &[FaceId]) -> Vec<SelfContact>;
 
+    /// The solids that the shells of the body bound: per shell whose normals point out of what it encloses
+    /// ([`FaceAlgorithmsShellRef::points_outward`]) that shell and the cavities in it, the shells that point into what
+    /// they enclose. A cavity belongs to the innermost outer shell around it. What an operation asks that leaves closed
+    /// shells without knowing how they lie to each other.
+    ///
+    /// # Preconditions
+    /// Every shell is closed, and no two of them cut each other.
+    ///
+    /// # Returns
+    /// The solids in the order of their outer shells in the body, the cavities of each in their order there.
+    ///
+    /// # Errors
+    /// A face of the first shell that bounds no solid: one that encloses nothing thicker than the tolerances
+    /// ([`FaceAlgorithmsShellRef::try_points_outward`]), or a cavity that lies in no outer shell.
+    ///
+    /// # Cost
+    /// Per shell an index of its faces and the decision of a point in body; per cavity such a decision against every
+    /// outer shell, for the first point of it that lies on none of them.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometry::{Frame, Sphere, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::{BodyKind, Facing, World};
+    ///
+    /// // A ball of radius 5 with a cavity of radius 2, and beside it a ball of radius 1.
+    /// let mut world = World::new();
+    /// let name = Name::numbered(None, Token::Body, 1);
+    /// let body = world.add_body(BodyKind::Solid, name.clone());
+    /// let mut shells = Vec::new();
+    /// for (x, radius, facing) in [
+    ///     (0.0, 5.0, Facing::Outward),
+    ///     (1.0, 2.0, Facing::Inward),
+    ///     (9.0, 1.0, Facing::Outward),
+    /// ] {
+    ///     let shell = world.add_shell(body);
+    ///     let frame = Frame::new(Vec3::new(x, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+    ///     let sphere = Surface::Sphere(Sphere::new(frame, radius));
+    ///     world.add_face(shell, sphere, facing, name.clone(), None, Vec::new());
+    ///     shells.push(shell);
+    /// }
+    /// let solids = world.body(body).shells_by_solid();
+    /// assert_eq!(solids, Ok(vec![(shells[0], vec![shells[1]]), (shells[2], Vec::new())]));
+    /// ```
+    fn shells_by_solid(self) -> Result<Vec<(ShellId, Vec<ShellId>)>, FaceId>;
+
     /// Whether `p` lies in the material of the solid. The nearest hit decides, not the parity: a segment from `p` to
     /// the inner point of a face meets the boundary of the body first at a place h; pointing along the normal there it
     /// comes from inside. Faces are tried by the distance of their box from `p`; a hit on a boundary, a grazing hit or
@@ -1729,7 +1890,11 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
     }
 
     fn distance_below(self, p: Vec3, bound: f64) -> Option<f64> {
-        body::distance_below(self, p, bound)
+        self.nearest_below(p, bound).map(|nearest| nearest.distance)
+    }
+
+    fn nearest_below(self, p: Vec3, bound: f64) -> Option<NearestPlace> {
+        body::nearest_below(self, p, bound)
     }
 
     fn depth_of_foot(self, p: Vec3) -> f64 {
@@ -1742,6 +1907,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn inner_points(self) -> impl Iterator<Item = Vec2> {
         classify::inner_points(self)
+    }
+
+    fn spread_points(self, lines: usize) -> impl Iterator<Item = Vec2> {
+        classify::spread_points(self, lines)
     }
 
     fn crossings(
@@ -1977,6 +2146,10 @@ impl FaceAlgorithmsBodyRef for BodyRef<'_> {
 
     fn self_contacts_of(self, faces: &[FaceId]) -> Vec<SelfContact> {
         self_contact::self_contacts(self, &faces.iter().copied().collect())
+    }
+
+    fn shells_by_solid(self) -> Result<Vec<(ShellId, Vec<ShellId>)>, FaceId> {
+        body::shells_by_solid(self)
     }
 
     fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3 {

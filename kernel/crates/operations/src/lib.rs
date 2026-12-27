@@ -71,17 +71,18 @@ pub use band::{Band, BandEdge, BandError};
 pub use blend::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendFailure, BlendOptions, BlendResult,
     BlendUnsupported, CONVEXITY_SAMPLES, Control, ControlPlace, ControlRef, CornerStyle, CourseKind, CourseMarker,
-    ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy, Propagation, SectionCourses, SewPartner, Transition,
+    ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy, Propagation, SectionCourses, SewPartner, TangentEnds,
+    Transition,
 };
 pub use boolean::shared::{ContactCurve, Contacts, SharedRegion};
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
-pub use chains::{BoundaryChain, ChainBranch};
+pub use chains::{BesideEnd, BoundaryChain, ChainBranch, OpenEnd};
 pub use draft::DraftError;
 pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
 pub use freeform::{
-    FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCut, FreeformEdge, FreeformError,
+    FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCut, FreeformEdge, FreeformEdgeChoice, FreeformError,
     FreeformFace, FreeformReport, FreeformSpace, FreeformSpec, NoChartReason,
 };
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
@@ -169,7 +170,7 @@ pub trait OperationsWorld {
     /// | closed chains inside each other | the outer one with those directly inside it as holes; a chain inside a hole bounds a further face |
     /// | closed chains beside each other | a face per chain, a sheet per face |
     /// | an end that joins no other curve | [`PlanarError::NotClosed`] |
-    /// | more than two curves at a point | [`PlanarError::NotAChain`] |
+    /// | more than two curves at a point | [`PlanarError::NotAChain`]; if one of them is closed by itself, a whole circle, [`PlanarError::NotClosed`] |
     /// | curves that cross, touch or lie on each other elsewhere than at a common end | [`PlanarError::Crosses`] |
     /// | a loop that encloses no area in the plane | [`PlanarError::NoArea`] |
     /// | curves that lie in no common plane, or on one line | [`PlanarError::NotPlanar`] |
@@ -2226,23 +2227,26 @@ pub trait OperationsWorld {
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Vec<Skin>, OffsetFacesError>;
 
-    /// The local operation on the solid `body`: every face taken to its image (`image` per face, [`FaceImage`]: an
+    /// The offset of the solid `body` by a distance per face: every face taken to its image (`image`, [`FaceImage`]: an
     /// offset along its normal, a place on another surface, or the identity for a face that stays where it is), as new
     /// solids. The result is the regularized raw image: the points the raw image winds around at least once. The raw
     /// image follows one rule: every face lies on its image, every edge between two faces is decided by the images of
     /// its places under the two faces (where they agree, its image; where they differ and the normals of the two image
     /// surfaces agree, a step with a step face; otherwise where the two images meet), and every vertex is its image
     /// where the images of it under all its faces agree, and otherwise where its edges meet. For an offset this is the
-    /// rule of [`OperationsWorld::offset_faces`] with a distance per face. Where the raw image keeps the topology of the
-    /// solid it is the skin of the solid; wherever the skin fails, the solid is taken by what it is made of: decomposed
-    /// at its shells and at its features, the parts of the solid or of the space outside it that discs cut off (holes,
-    /// pockets, bosses, a column standing in a ball): each disc on the surface of a face, bounded by a loop of it, and
-    /// otherwise inside the solid for a protrusion, outside it for a depression; each piece with fewer faces than the
-    /// solid. Each feature is closed by its own faces where they close it within the solid, each
-    /// piece taken by the same rule (a piece every face of which stays is its own result), and the results united or
-    /// subtracted, as the winding numbers add, by the boolean, which finds every edge between them anew (see the module
-    /// `solid_offset`). Faces of the result that the operation brings side by side on one surface (a step in the
-    /// plane of a wall, a face moved into the plane of its neighbour) are one face, merged as after a boolean
+    /// rule of [`OperationsWorld::offset_faces`] with a distance per face. Where the raw image keeps the topology of
+    /// the solid it is the skin of the solid. Where a face keeps no region beside its neighbours, the skin without it
+    /// is the result only if it is what the faces leave as they move: the round over an edge that moves in by more than
+    /// its radius leaves nothing behind, a boss whose top moves down past its foot leaves a pit. Wherever there is no
+    /// such skin, the solid is taken by what it is made of: decomposed at its shells and at its features, the parts of
+    /// the solid or of the space outside it that discs cut off (holes, pockets, bosses, a column standing in a ball):
+    /// each disc on the surface of a face, bounded by a loop of it, and otherwise inside the solid for a protrusion,
+    /// outside it for a depression; each piece with fewer faces than the solid. Each feature is closed by its own faces
+    /// where they close it within the solid, each piece taken by the same rule (a piece every face of which stays is
+    /// its own result), and the results united or subtracted, as the winding numbers add, by the boolean, which finds
+    /// every edge between them anew (see the module `solid_offset`); solids that are not what the faces leave as they
+    /// move are refused. Faces of the result that the operation brings side by side on one surface (a step in the plane
+    /// of a wall, a face moved into the plane of its neighbour) are one face, merged as after a boolean
     /// ([`OperationsWorld::merge_faces_along`]), with `Merged` of their names; faces the solid given already kept side
     /// by side on one surface (across the edge of a Split Line) stay apart. The solid given stays as it is.
     ///
@@ -2262,11 +2266,12 @@ pub trait OperationsWorld {
     /// ([`SkinCell`]).
     ///
     /// # Errors
-    /// [`SolidOffsetError::Skin`] with the failure of the skin of the solid where no decomposition helps: those of
+    /// [`SolidOffsetError::Skin`] with the failure of the skin of the solid where nothing else helps: those of
     /// [`OperationsWorld::offset_faces`], [`SkinError::Steps`] where the step face at a smooth edge between faces whose
     /// images part does not close, and [`SkinError::Crosses`] where the images of two faces apart cut each other;
-    /// [`SolidOffsetError::Boolean`] where the boolean that combines the results of the pieces fails. The world is
-    /// unchanged then.
+    /// [`SolidOffsetError::Boolean`] where the boolean that combines the results of the pieces fails;
+    /// [`SolidOffsetError::UnevenWall`] where the skin or the pieces give solids that are not the offset, with the face
+    /// or the edge over which they are not. The world is unchanged then.
     ///
     /// # Cost
     /// That of [`OperationsWorld::offset_faces`] for all faces of the solid, where an edge between two faces that stay
@@ -2275,8 +2280,12 @@ pub trait OperationsWorld {
     /// that moved whether its faces share their surface. Decomposed, only where the skin fails: per loop that bounds a
     /// disc away from its face with edges of one kind two copies of the solid and a boolean of the disc with the solid;
     /// per pair of discs of one decomposition whose boxes meet two booleans of the two; per feature a copy of the solid
-    /// for B₀ and one for the feature, the patch of the caps of the feature and, where it closes, one boolean
-    /// that tells whether what grew lies in the solid, the result of each piece and a boolean that combines it.
+    /// for B₀ and one for the feature, the patch of the caps of the feature and, where it closes, one boolean that
+    /// tells whether what grew lies in the solid, the result of each piece and a boolean that combines it. Where a face
+    /// keeps no region, and where the solid is decomposed, the result is proven: up to about a hundred questions per
+    /// face of the solid and of the result, each how a point lies to the solid and to the faces beside it. On freeform
+    /// faces, onto which every question projects its point, that can cost several times what the offset itself does.
+    /// Where every face keeps a region, nothing is asked.
     ///
     /// # Examples
     /// ```
@@ -2332,25 +2341,27 @@ pub trait OperationsWorld {
     ) -> Result<Vec<BodyId>, SolidOffsetError>;
 
     /// The local operation on the solid `body` with its rounds and chamfers kept: the faces `chosen` taken to their
-    /// images (`image`, [`FaceImage`]), every other face where it is, the result that of
-    /// [`OperationsWorld::offset_solid`], and every blend that touches what changes built again on the result. A blend
-    /// is no face with a shape of its own but the blend of the sharp edge between its two supports, as the solid
-    /// records it ([`pm_topology::BlendKind`]): taken out are the blends one of whose supports is chosen, the blends
-    /// chosen themselves (which get no image), and every blend that shares an edge with one of those; the sharp edges
-    /// under them come back, the faces of that solid are taken to their images, and each blend is built again on the
-    /// edges between the faces that descend from its supports by their names: those that hold the name of the support
-    /// ([`pm_naming::Name::holds`]: a face merged with a face beside it holds the names of both) and no other name that
-    /// held it before (a face merged from a piece of the support earlier), with its cross section and its name. The
-    /// blends that one call built are built again together, with its corners, its policy of overflows and its order,
-    /// and the calls in the order in which they were made ([`pm_topology::BlendCall`]); where the order of a call no
-    /// longer closes, it is arranged anew.
-    /// A blend that stands on another blend taken out is taken out before it, in layers; the edges of a chain of blends
-    /// in the result are its one path, band after band, from an end of the chain.
-    /// For a single Face clear of all the lower layers, the operation first rebuilds only the top layer.
-    /// The sharp image must respect the neighbours exposed by its removal and the final solid must respect
-    /// the original neighbours of each retained blend. A failed trial leaves the full group to be rebuilt.
-    /// Where no blend is touched, this is [`OperationsWorld::offset_solid`]. The operation of Move Face, Draft, Dome and
-    /// the band of a Lip; the offset of a solid by distances from all of its boundary (Hollow, Thicken) is
+    /// images (`image`, [`FaceImage`]), every other face where it is, and every blend that touches what changes built
+    /// again on the result. The solid is read as what it is made of: a face moves the piece it belongs to and no other.
+    /// The end of a column that stands in a ball, moved past the top of the ball, takes the column away and leaves the
+    /// ball whole; by [`OperationsWorld::offset_solid`], which moves the boundary as it is, it leaves a pit in the
+    /// ball.
+    ///
+    /// A blend is no face with a shape of its own but the blend of the sharp edge between its two supports, as the
+    /// solid records it ([`pm_topology::BlendKind`]): taken out are the blends one of whose supports is chosen, the
+    /// blends chosen themselves (which get no image), and every blend that shares an edge with one of those; the sharp
+    /// edges under them come back, the faces of that solid are taken to their images, and each blend is built again on
+    /// the edges between the faces that descend from its supports by their names: those that hold the name of the
+    /// support ([`pm_naming::Name::holds`]: a face merged with a face beside it holds the names of both) and no other
+    /// name that held it before (a face merged from a piece of the support earlier), with its cross section and its
+    /// name. The blends that one call built are built again together, with its corners, its policy of overflows and its
+    /// order, and the calls in the order in which they were made ([`pm_topology::BlendCall`]); where the order of a
+    /// call no longer closes, it is arranged anew. A blend that stands on another blend taken out is taken out before
+    /// it, in layers; the edges of a chain of blends in the result are its one path, band after band, from an end of
+    /// the chain. For a single Face clear of all the lower layers, the operation first rebuilds only the top layer. The
+    /// sharp image must respect the neighbours exposed by its removal and the final solid must respect the original
+    /// neighbours of each retained blend. A failed trial leaves the full group to be rebuilt. The operation of Move
+    /// Face, Draft, Dome and the band of a Lip; the offset of a solid by distances from all of its boundary (Hollow) is
     /// [`OperationsWorld::offset_solid`], in which a round is offset like every face. The solid given stays as it is.
     ///
     /// What is taken out at this stage, and what fails the operation as in the way ([`RebuildError::InTheWay`]), is
@@ -2882,12 +2893,13 @@ pub trait OperationsWorld {
     /// or an intersection that ends before); [`ExtendError::SurfaceEnds`] where the surface of a face ends
     /// before the distance, including a pole, a fold inside the new boundary or a missing blend cross section
     /// ([`pm_analysis::AnalysisWorld::fold_check_faces`] checks the interior for folds).
-    /// [`ExtendError::SidesDoNotMeet`] where what joins a moved edge does not reach the distance from it, or two sides
-    /// meet before the distance; [`ExtendError::CrossesItself`] where the new boundary of a face would
-    /// cover a place of its surface twice: a moved edge would run back on itself or more than once around its closed
-    /// curve, a face would reach once around a periodic surface, or a face that grew does not pass the check of its
-    /// geometry ([`pm_analysis::AnalysisWorld::check_faces`]); [`ExtendError::NotConverged`] where the curve of a
-    /// moved edge cannot be fitted. The world is unchanged after an error.
+    /// [`ExtendError::SidesDoNotMeet`] where what joins a moved edge does not reach the distance from it or leaves the
+    /// surface of the face by more than [`pm_numerics::MAX_LOCAL_TOL`], or two sides meet before the distance;
+    /// [`ExtendError::CrossesItself`] where the new boundary of a face would cover a place of its surface twice: a
+    /// moved edge would run back on itself or more than once around its closed curve, a face would reach once around
+    /// a periodic surface, or a face that grew does not pass the check of its geometry
+    /// ([`pm_analysis::AnalysisWorld::check_faces`]); [`ExtendError::NotConverged`] where the curve of a moved edge
+    /// cannot be fitted. The world is unchanged after an error.
     ///
     /// # Cost
     /// The check of the geometry of every face that grew, a few evaluations per span of its edges.
@@ -3104,6 +3116,17 @@ pub trait OperationsWorld {
     /// ```
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError>;
 
+    /// The Edges of the Faces the Freeform `spec` rebuilds with their default conditions and those it asks for, each
+    /// Edge once, by Face in the order of the sides of its net from the first (in the order of its Loops where it has
+    /// no four sides). Read from the World before the rebuild, so that they are known also where the rebuild fails.
+    ///
+    /// # Preconditions
+    /// The Faces and Edges of `spec` are of the World.
+    ///
+    /// # Cost
+    /// The sides of the Faces and a tangency test per Edge.
+    fn freeform_edges(&self, spec: &FreeformSpec) -> Vec<FreeformEdgeChoice>;
+
     /// Splits the band of width `width` along the chains of `edges` off the faces `faces`: the faces are split along
     /// the curve at that distance from the chain, measured across their surface along the geodesics that leave the
     /// chain perpendicularly, and the pieces between the chain and that curve are the band (see the module `band`).
@@ -3192,6 +3215,8 @@ pub trait OperationsWorld {
     /// 3. **Edges:** at every remaining vertex with exactly two edges between the same faces, the edge with the
     ///    larger ID is merged into the other ([`World::merge_edges_at`]) if it continues it on its curve: the pieces
     ///    of one curve, or a line or a periodic curve lying on the same curve within the sum of their tolerances.
+    ///    A Vertex at an end of the merged Edge that the Curve or a Lane misses takes the distance as its tolerance,
+    ///    up to [`pm_numerics::MAX_LOCAL_TOL`]. Beyond that the two Edges stay apart.
     ///    Removing a Vertex changes which lane ends have to fit. Reconsider the remaining members of each group
     ///    after such a change, until no further Vertex goes.
     ///
@@ -3342,6 +3367,10 @@ pub trait OperationsWorld {
     /// with the notch there ([`BlendOptions::notch_beyond`]). If both fail, the notch failure is reported
     /// with the original rejection in [`BlendFailure::before_notch`]. The same retry applies to rebuilt rounds.
     ///
+    /// At an end where its two Faces become tangent the blend closes as they tell. Where it fails so and met such an
+    /// end that they do not tell, it runs once more from the start and is closed there
+    /// ([`BlendOptions::tangent_ends`]). The new Faces record which of both ways built them.
+    ///
     /// `name` gives the name of every new face from what it arises from ([`BlendCell`]), an object of the body
     /// before the operation also in the second round; the world before the operation is passed to read the names of
     /// the objects of the body. The edges and vertices of the rim stay unnamed; the feature names them
@@ -3371,8 +3400,9 @@ pub trait OperationsWorld {
     /// Per edge its blend surface (folded O(1), otherwise a fit), its contact curves traced against the loops of their
     /// supports and [`CONVEXITY_SAMPLES`] evaluations of its opening; per corner a Newton of three unknowns; per piece
     /// of the sheet an intersection with every face and piece near it; per support an imprint, O(lanes of the face).
-    /// One further pair of rounds if the automatic order of a mixed corner fails. Up to twice that for a blend
-    /// that fails after keeping the edge of such a narrow support.
+    /// One further pair of rounds if the automatic order of a mixed corner fails. Up to twice that for a blend that
+    /// fails after keeping the edge of such a narrow support, and up to twice for one that fails at a tangent end as
+    /// its Faces tell.
     ///
     /// # Examples
     /// ```
@@ -3803,6 +3833,10 @@ impl OperationsWorld for World {
 
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError> {
         freeform::freeform(self, spec)
+    }
+
+    fn freeform_edges(&self, spec: &FreeformSpec) -> Vec<FreeformEdgeChoice> {
+        freeform::freeform_edges(self, spec)
     }
 
     fn split_band(

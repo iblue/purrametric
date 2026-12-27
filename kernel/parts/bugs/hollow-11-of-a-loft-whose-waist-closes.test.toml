@@ -1,0 +1,16 @@
+description = "A Loft from two overlapping circles to a rectangle, hollowed by 11 with both ends open. At the lower end the walls at the waist, where the circles cross, have grown together and part the opening in two."
+
+# Checked by hand: the cavity lies between the images of the six ruled sides, each cut where others cross it, and has
+# two arms below the place at which those of the waist come together. The solid has 676,224.0433 and the cavity
+# 418,481.7660: 257,742.2773 are left. The walls at the waist touch from a thickness of 10.807 on.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 14
+edges = 43
+vertices = 30
+genus = 2
+volume = 257742.2774196383
+area = 56568.8277188777
+centroid = [-0.9027920382349718, -0.01316483527613845, 28.517350067897127]

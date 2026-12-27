@@ -2596,7 +2596,9 @@ impl Patch {
 
     /// The coordinate ranges of the partial derivative in u (`along_u`) or v.
     /// Encloses the convex hull of [the derivative coefficients](Self::partial_coefficients)
-    /// of the stored polynomial, rounding each operation outwards.
+    /// of the stored polynomial, rounding each operation outwards. A rational patch S = H / w has
+    /// the derivative ((H − c w)′ − (S − c) w′) / w for every point c; with c in the middle of its
+    /// points each factor is enclosed on its own.
     ///
     /// # Parameters
     /// - `along_u` selects the u derivative when true and the v derivative otherwise.
@@ -2605,10 +2607,11 @@ impl Patch {
     /// Enclosures of the x, y and z components over the whole patch.
     ///
     /// # Preconditions
-    /// The patch is not rational and has a positive width in the chosen direction.
+    /// The patch has a positive width in the chosen direction.
     ///
     /// # Cost
-    /// One pass over adjacent pairs of controls, without allocation.
+    /// One pass over adjacent pairs of controls, without allocation; for a rational patch
+    /// two more over its controls.
     ///
     /// # Examples
     /// ```
@@ -2626,6 +2629,9 @@ impl Patch {
     /// assert!(z.lo() <= 0.0 && z.hi() >= 1.0);
     /// ```
     pub fn partial_ranges(&self, along_u: bool) -> [Range; 3] {
+        if self.rational {
+            return self.rational_partial_ranges(along_u);
+        }
         let (degree, lo, hi, pairs) = self.partial_pairs(along_u);
         let scale = Range::point(degree as f64).over(Range::point(hi).minus(Range::point(lo)));
         pairs
@@ -2638,53 +2644,37 @@ impl Patch {
             .map(|d| d.times(scale))
     }
 
-    /// How far the patch extends along the normals of a plane at any fixed u at most: a bound of |(p − q) · n| for every
-    /// two of its points p, q at one u and every normal n in `normals`.
-    ///
-    /// Each control moves along u on a polynomial of its own, and a point is a convex combination of them. Unlike an
-    /// angle between two surfaces the bound needs no regular patch: it is known up to a pole.
-    ///
-    /// # Preconditions
-    /// The weights of the patch change only across v, if at all.
-    ///
-    /// # Cost
-    /// One product per control, without allocation.
-    ///
-    /// # Examples
-    /// ```
-    /// # use std::sync::Arc;
-    /// # use pm_geometry::{KnotVector, NormalCone, NurbsSurface};
-    /// # use pm_numerics::Vec3;
-    /// # let k = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("clamped"));
-    /// let points = vec![Vec3::ZERO, Vec3::new(0.0, 1.0, 0.5), Vec3::X, Vec3::new(1.0, 1.0, 0.0)];
-    /// let surface = NurbsSurface::new(k.clone(), k, points, Vec::new()).expect("bilinear");
-    /// let patch = surface.patch_row(0.0).next().expect("one span");
-    /// // The line at u = 0 rises by 0.5, that at u = 1 not at all.
-    /// let rise = patch.rise_across(&NormalCone::new(Vec3::Z, 0.0)).value();
-    /// assert!((rise - 0.5).abs() < 1e-12);
-    /// ```
-    pub fn rise_across(&self, normals: &NormalCone) -> UpperBound {
-        let along = normals.dot_range();
-        let projected = |i: usize, j: usize| {
-            let point = self.points[self.index(i, j)];
-            if self.rational {
-                point * (1.0 / self.weights[self.index(i, j)])
-            } else {
-                point
-            }
+    /// [`Self::partial_ranges`] of a rational patch.
+    fn rational_partial_ranges(&self, along_u: bool) -> [Range; 3] {
+        let count = (self.degree_u + 1) * (self.degree_v + 1);
+        let centre = self.hull().fold(Vec3::ZERO, |sum, p| sum + p) * (1.0 / count as f64);
+        let weight = |k: usize| Range::point(self.weights[k]);
+        let shifted = |k: usize| -> [Range; 3] {
+            let (point, c) = (Range::coordinates_of(self.points[k]), Range::coordinates_of(centre));
+            std::array::from_fn(|i| point[i].minus(c[i].times(weight(k))))
         };
-        // What the division by a weight and the subtraction round, in the size of the controls.
-        let rounding = |a: Vec3, b: Vec3| UpperBound::new(4.0 * f64::EPSILON * (a.max_norm() + b.max_norm()));
-        (0..=self.degree_u).fold(UpperBound::ZERO, |most, i| {
-            let first = projected(i, 0);
-            let heights = (1..=self.degree_v).fold(Range::point(0.0), |heights, j| {
-                let p = projected(i, j);
-                heights
-                    .union(along(p - first))
-                    .union(Range::around(0.0, rounding(p, first).value()))
-            });
-            most.larger(heights.reach_from(heights.lo()))
-        })
+        let union = |a: [Range; 3], b: [Range; 3]| std::array::from_fn(|i| a[i].union(b[i]));
+        let offset = (0..count)
+            .map(|k| shifted(k).map(|h| h.over(weight(k))))
+            .reduce(union)
+            .expect("a patch has controls");
+        let weights = (0..count)
+            .map(weight)
+            .reduce(Range::union)
+            .expect("a patch has controls");
+        let (degree, lo, hi, places) = self.partial_places(along_u);
+        let scale = Range::point(degree as f64).over(Range::point(hi).minus(Range::point(lo)));
+        let slopes = places
+            .map(|(a, b)| {
+                let (from, to) = (shifted(a), shifted(b));
+                let slope: [Range; 3] = std::array::from_fn(|i| to[i].minus(from[i]));
+                (slope, weight(b).minus(weight(a)))
+            })
+            .reduce(|(a, s), (b, t)| (union(a, b), s.union(t)));
+        let Some((slope, change)) = slopes else {
+            return [Range::point(0.0); 3];
+        };
+        std::array::from_fn(|i| slope[i].minus(offset[i].times(change)).times(scale).over(weights))
     }
 
     /// Degree, interval and consecutive controls in the direction of the derivative.
@@ -2693,6 +2683,13 @@ impl Patch {
             !self.rational,
             "the partial coefficients are those of a patch that is not rational"
         );
+        let (degree, lo, hi, places) = self.partial_places(along_u);
+        let pairs = places.map(|(a, b)| (self.points[a], self.points[b]));
+        (degree, lo, hi, pairs)
+    }
+
+    /// Degree, interval and the places of consecutive controls in the direction of the derivative.
+    fn partial_places(&self, along_u: bool) -> (usize, f64, f64, impl Iterator<Item = (usize, usize)> + Clone + '_) {
         let (p, q) = (self.degree_u, self.degree_v);
         let r = self.region;
         let (degree, lo, hi, rows, columns) = if along_u {
@@ -2703,7 +2700,7 @@ impl Patch {
         let pairs = (0..rows).flat_map(move |i| {
             (0..columns).map(move |j| {
                 let next = if along_u { (i + 1, j) } else { (i, j + 1) };
-                (self.points[self.index(i, j)], self.points[self.index(next.0, next.1)])
+                (self.index(i, j), self.index(next.0, next.1))
             })
         });
         (degree, lo, hi, pairs)
@@ -3321,37 +3318,6 @@ mod tests {
     use pm_numerics::{Box3, bernstein_value_and_slope};
 
     use super::*;
-
-    #[test]
-    fn a_patch_rises_over_a_plane_across_it_and_not_along_it() {
-        let knots = |degree: usize| {
-            let ends = [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat();
-            std::sync::Arc::new(crate::KnotVector::new(degree, ends, false).unwrap())
-        };
-        // At the first u a pole, at the second a line of the height 0.2 over the way 1 across.
-        let points = vec![
-            Vec3::ZERO,
-            Vec3::ZERO,
-            Vec3::new(1.0, 0.0, 3.0),
-            Vec3::new(1.0, 1.0, 3.2),
-        ];
-        for weights in [Vec::new(), vec![1.0, 0.5, 1.0, 0.5]] {
-            let net = crate::NurbsSurface::new(knots(1), knots(1), points.clone(), weights).unwrap();
-            let patch = net.patch_row(0.5).next().unwrap();
-            let rise = |half: f64| patch.rise_across(&NormalCone::new(Vec3::Z, half)).value();
-            // The way of 3 along u does not count, a normal that turns by α takes in α of the way across.
-            assert!((0.2..0.2 + 1e-12).contains(&rise(0.0)), "{}", rise(0.0));
-            assert!((0.29..0.31).contains(&rise(0.1)), "{}", rise(0.1));
-        }
-        let level = vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::X + Vec3::Y];
-        let level = crate::NurbsSurface::new(knots(1), knots(1), level, Vec::new()).unwrap();
-        let rise = level
-            .patch_row(0.5)
-            .next()
-            .unwrap()
-            .rise_across(&NormalCone::new(Vec3::Z, 0.0));
-        assert!(rise.value() < 1e-14);
-    }
 
     #[test]
     fn a_piece_stands_still_where_a_move_of_its_points_would_take_its_direction() {
@@ -4427,7 +4393,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "not rational")]
     fn a_rational_partial_is_not_the_difference_of_neighbouring_controls() {
-        sample_patch(true).partial_ranges(false);
+        let _ = sample_patch(true).partial_coefficients(false).count();
     }
 
     #[test]
@@ -4443,6 +4409,39 @@ mod tests {
         }
         let line = Patch::new(0, 1, p.region(), false);
         assert_eq!(line.partial_ranges(true), [Range::point(0.0); 3]);
+    }
+
+    #[test]
+    fn signed_partial_ranges_enclose_the_partials_of_a_rational_patch() {
+        // The step of the central difference: its error, about the square, lies far below the slack asked for.
+        const STEP: f64 = 1e-5;
+        const SLACK: f64 = 1e-8;
+        let mut p = sample_patch(true);
+        for (k, weight) in [1.0, 0.25, 0.5, 2.0, 1.5, 0.7].into_iter().enumerate() {
+            p.points[k] = p.points[k] * weight;
+            p.weights[k] = weight;
+        }
+        for (along_u, step) in [(true, Vec2::X * STEP), (false, Vec2::Y * STEP)] {
+            let bounds = p.partial_ranges(along_u);
+            for (u, v) in [(0.1, 0.1), (0.5, 1.0), (0.9, 0.2), (0.2, 1.9), (0.9, 1.9)] {
+                let [ahead, behind] = [1.0, -1.0].map(|side| eval_patch(&p, u + side * step.x, v + side * step.y));
+                let slope = (ahead - behind) * (0.5 / STEP);
+                for (value, bound) in [slope.x, slope.y, slope.z].into_iter().zip(bounds) {
+                    assert!(
+                        value > bound.lo() - SLACK && value < bound.hi() + SLACK,
+                        "{value}, {bound:?}"
+                    );
+                }
+            }
+        }
+        // Equal weights: the derivative of the polynomial patch, within the rounding.
+        let [equal, own] = [true, false].map(|rational| sample_patch(rational).partial_ranges(false));
+        for (a, b) in equal.into_iter().zip(own) {
+            assert!(
+                (a.lo() - b.lo()).abs() < 1e-12 && (a.hi() - b.hi()).abs() < 1e-12,
+                "{a:?}, {b:?}"
+            );
+        }
     }
 
     #[test]

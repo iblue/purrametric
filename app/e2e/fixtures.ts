@@ -72,6 +72,25 @@ export async function viewShown(page: Page): Promise<void> {
   await expect.poll(() => page.evaluate(() => window.purrametricViewer?.drawn() ?? false)).toBe(true);
 }
 
+/**
+ * What `read` finds, once it finds something. For what a page holds only while the answer to its preview is there: the
+ * page may ask for a preview it shows once more in finer meshes, at any time after the part opened, and holds none of
+ * the answer until the next one comes. So a test takes the value from the read that found it and does not read again.
+ */
+export async function awaited<T>(read: () => Promise<T | null>): Promise<T> {
+  const values: T[] = [];
+  await expect
+    .poll(async () => {
+      const value = await read();
+      if (value !== null) values.push(value);
+      return values.length;
+    })
+    .toBeGreaterThan(0);
+  const [value] = values;
+  if (value === undefined) throw new Error('the poll ends with a value');
+  return value;
+}
+
 /** The address of the app for a kernel. */
 export function appUrl(kernel: TestOptions['kernel']): string {
   return kernel === 'http' ? '/?kernel=http' : '/?kernel=worker';

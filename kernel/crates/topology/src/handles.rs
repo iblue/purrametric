@@ -1008,6 +1008,28 @@ impl<'w> EdgeRef<'w> {
         self.data().end.map(|v| VertexRef::new(self.world, v))
     }
 
+    /// The vertex at t0 and the one at t1, by their places: the same vertex twice for a closed curve between them, none
+    /// at either for a ring.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::World;
+    ///
+    /// let mut world = World::new();
+    /// let [from, to] = [0.0, 2.0].map(|x| world.add_vertex(Vec3::X * x, None, None));
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let edge = world.add_edge(line, 0.0, 2.0, Some(from), Some(to), None, None);
+    /// assert_eq!(world.edge(edge).ends(), [Some(from), Some(to)]);
+    /// ```
+    pub fn ends(self) -> [Option<VertexId>; 2] {
+        [self.data().start, self.data().end]
+    }
+
     /// The vertices at the start and the end (see [`Edge::vertices`]): the same vertex twice for a closed curve
     /// between them, none for a ring.
     pub fn vertices(self) -> impl Iterator<Item = VertexRef<'w>> + 'w {

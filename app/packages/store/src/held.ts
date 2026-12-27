@@ -29,6 +29,11 @@ export type HeldMode =
        */
       readonly expressions?: readonly Revived<DriverView>[];
       /**
+       * Set where the session ended on the preview of the held parameters or on applying them: the page opens again
+       * without asking for the preview, until the user acts (see `PreviewState`).
+       */
+      readonly previewLost?: true;
+      /**
        * The objects picked for the draft where the kernel makes its parameters of them (see `FeatureDraft.picks`), which
        * a new session asks for again; absent for every other page.
        */

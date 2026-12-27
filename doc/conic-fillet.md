@@ -29,7 +29,7 @@ A conic cross section is the circular cross section with a different arc: ball, 
 | corner of three or more conic fillets | `Unsupported.Vertex` | a sphere exists only for the circle, the corner patch is missing |
 | corner of two fillets, end of a chain, cap | as for the circle and the chamfer: the surfaces intersect each other or the cap | sewing in, which does not know the kind of cross section |
 | cliff edge (ball rolls along an edge) | as for the chamfer: notch instead of cliff | without a tangent at an edge the conic has no control points there |
-| runout (supports become tangent) | as for the circle where one contact curve meets the edge; a [pole](fillet-profiles.md#the-pole) where both meet it in one point | the conic keeps its shape in the frame of L, P1, R while the three come together ([fillet-profiles.md](fillet-profiles.md#6-the-section-where-the-blend-runs-out)); where they coincide the band closes in a pole |
+| runout (supports become tangent) | as for the circle where one contact curve meets the edge; one [closing row](fillet-curvature.md#the-closing-row) into the point where both meet in one, for a constant rho; `Unsupported.RunOut` for a varying one | the conic keeps its shape in the frame of L, P1, R while the three come together ([fillet-profiles.md](fillet-profiles.md#6-the-section-where-the-blend-runs-out)); where they coincide the band closes in a pole |
 
 What the operation asks about the cross section, the cross section answers itself: `is_ball_arc` is false (no cliff, no sphere at the corner), `shrinks_where_tangent` is true (a runout), `is_chord` is false (no corner of the chamfer), `contacts_tangential` is true (smooth edges, second-order contact with the radius of curvature of the conic at the contact).
 
@@ -38,6 +38,12 @@ Where the operation asks for a region of the surface, it converts it into the pa
 ## Open
 
 - The procedural surface for conic cross sections of a constant rho (edges without symmetry, free-form surfaces as supports, change of support) is built: the profile of the conic in the frame of its fitted vectors ([fillet-profiles.md](fillet-profiles.md), stage 4); the library parts 00263318, 00542344, 00703026 are not measured with it yet. A conic whose rho varies along such an edge has no profile and stays `Unsupported.Surface`. The question the operation asked as `rolls_a_ball` is now two, `is_ball_arc` (the cliff edge, the sphere corner) and `shrinks_where_tangent` (the run-out) ([fillet-profiles.md](fillet-profiles.md), Principle 4); the conic answers no to the first and yes to the second.
+- The band of a conic does not close in a point where the Faces are tangent (`Unsupported.RunOut`). The [closing row](fillet-curvature.md#the-closing-row) of the curvature-continuous band can be formed for the three fitted Curves M, X and Y in the same way: X falls with the angle between the walls, Y with its square. What is missing is the Surface they span, which is computed from the Curves and knows no pole. It needs:
+  - an end of the domain that is a pole, where all v name one point,
+  - the limit of the normal there,
+  - a regularity proof that takes the zero of the width out of the normal before it bounds the rest,
+  - patches and a tessellation that end in the point,
+  - the export to STEP, which writes the band as a net with a collapsed side.
 - The corner patch for three conic fillets at a corner: 00291226, 00980192.
 - Rho as a course along the run ([fillet-variable.md](fillet-variable.md)): the feature takes control values of the rho, and a constant piece folds as here or is procedural; a piece whose radius varies is procedural, one whose rho varies fails with `Unsupported.Surface` (its conic has no profile).
 - The STEP reader now reads the conic surfaces of the reference as rings of strips ([spline-kinks.md](spline-kinks.md)): 00119756, 00264719, 00388616, 00576130 are correct; 00545102 and 00829924 are built, their volume deviates by 3.5% and 5%.

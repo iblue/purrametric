@@ -1,0 +1,18 @@
+description = "The part of bug report 2026-12-26-210657 with a radius of 5. At both creases between two fills the contacts of the ball with both lie farther apart than a Vertex holds, 8.7e-3 and 3.5e-3, and the bands on both sides meet in a mitre."
+
+# By hand the round takes 45.09566 of 656027.80263, which leaves 655982.70697: balls rolled along the foot on the exact
+# surfaces, apart from the kernel, the amount summed over the planes across the path of their centre.
+# The round adds five Faces to 13: on the wall and each of the fills, on the front plane and the third fill, and on both
+# planes. Of the four Edges of the foot the first keeps a piece up to the start of the round, where a contact curve
+# leaves it; the others go, and the five Faces have 16 Edges: 34 - 3 + 16 = 47.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 47
+vertices = 31
+genus = 0
+volume = 655982.7069689658
+area = 55370.3372664519
+centroid = [26.59896119899081, -38.31004394181304, 25.4582430364783]

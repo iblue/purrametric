@@ -27,6 +27,10 @@ export const UNIT_BACK_GLASS = 10;
 export const UNIT_OVERLAP_NEAREST = 11;
 /** The first and the last body on the nearest surface. */
 export const UNIT_OVERLAP_BODIES = 12;
+/** The levels and the first nodes of the triangles of a face analysis (an unsigned integer texture). */
+export const UNIT_LATTICE_TRIANGLES = 13;
+/** The values at the nodes of a face analysis. */
+export const UNIT_LATTICE_NODES = 14;
 
 /**
  * Unbinds textures from their units and leaves unit 0 active.

@@ -3,7 +3,7 @@
 
 use std::cmp::Ordering;
 
-use crate::compare::compare_exact;
+use crate::compare::{compare_exact, largest_exact, smallest_exact};
 
 /// The swings of `values`, the largest first: how far the sequence goes to and fro besides its largest rise or fall.
 ///
@@ -80,6 +80,44 @@ pub fn swings(values: &[f64]) -> Vec<f64> {
     found
 }
 
+/// The swings of `values` ([`swings`]) that are larger than the share `share` of the range of the values, the largest
+/// first: the waves that are seen at the scale of the whole course, without its ripples.
+///
+/// # Parameters
+/// - `values`: the sequence, finite.
+/// - `share`: the smallest share of the range, from the lowest to the highest value, that counts; at least 0.
+///
+/// # Returns
+/// The sizes in descending order; empty for a monotone sequence and for fewer than three values.
+///
+/// # Preconditions
+/// The values are finite.
+///
+/// # Cost
+/// That of [`swings`].
+///
+/// # Examples
+/// ```
+/// use pm_numerics::swings_above;
+///
+/// // A rise by 100 with a dip by 10 and a ripple of 1: above a twentieth of the range only the dip counts.
+/// assert_eq!(swings_above(&[0.0, 40.0, 30.0, 70.0, 69.0, 100.0], 0.05), [10.0]);
+/// ```
+pub fn swings_above(values: &[f64], share: f64) -> Vec<f64> {
+    let ends = "the ends of the range of one sequence";
+    let Some(&first) = values.first() else {
+        return Vec::new();
+    };
+    let all = || values.iter().copied();
+    let range = largest_exact(all(), first, ends) - smallest_exact(all(), first, ends);
+    let mut found = swings(values);
+    found.retain(|&swing| {
+        let reason = "a size against the share that decides whether it counts; one at the share does not";
+        compare_exact(swing, share * range, reason) == Ordering::Greater
+    });
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +177,20 @@ mod tests {
         let found = swings(&sampled(|x| x + 0.1 * sin(20.0 * std::f64::consts::PI * x)));
         assert_eq!(found.len(), 12);
         assert!(found.iter().all(|&s| (0.1..0.2).contains(&s)), "{found:?}");
+    }
+
+    #[test]
+    fn a_ripple_below_the_share_of_the_range_does_not_count() {
+        let wave = [0.0, 5.0, 4.0, 8.0, 7.0, 9.0, 1.0];
+        assert_eq!(swings_above(&wave, 0.0), swings(&wave));
+        assert_eq!(swings_above(&wave, 0.2), [8.0]);
+        assert_eq!(swings_above(&[0.0, 10.0, 9.0, 10.0], 0.1), [0.0; 0], "one at the share");
+        // The same course twice as high has the same waves.
+        let twice = wave.map(|v| 2.0 * v);
+        assert_eq!(swings_above(&twice, 0.1).len(), swings_above(&wave, 0.1).len());
+        for values in [&[][..], &[1.0], &[2.0, 2.0, 2.0], &[1.0, 2.0, 3.0]] {
+            assert!(swings_above(values, 0.0).is_empty(), "{values:?}");
+        }
     }
 
     #[test]

@@ -69,7 +69,7 @@
 //!   inside or outside their supports or lie on a ring edge of them becomes an annulus.
 //! - **Runouts** where a contact curve meets the edge (`PieceEnd::RunOut`): where the supports become tangent at an end
 //!   of an edge, both contact curves meet in the vertex, and the band closes there: that of an arc in the limit of its
-//!   cross section, that of a conic in a pole; a curvature-continuous one stays [`BlendUnsupported::RunOut`]. Where the
+//!   cross section, that of a conic or a curvature-continuous section in a pole. Where the
 //!   opening changes its sign inside an edge, phase A splits the edge at the zero, and the pieces run out there, each
 //!   for itself: a run-out is no joint. Where an edge leaves the intersection of its faces within its tolerance, one
 //!   contact curve crosses it while the supports still open: phase A splits the edge there, the stretch beyond stays
@@ -130,12 +130,12 @@ use pm_naming::Name;
 use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, equal_exact};
 use pm_oriented_geometry::OrientedFaceRef;
 use pm_topology::{BlendCall, BodyId, CheckScope, EdgeId, EdgeRef, FaceId, LaneRef, VertexId, World};
-pub use pm_topology::{CornerStyle, MixedOrder, OverflowPolicy};
+pub use pm_topology::{CornerStyle, MixedOrder, OverflowPolicy, TangentEnds};
 
 use crate::EdgePieces;
 use crate::arrangement::join::seal_tolerances;
 pub use course::{Control, ControlPlace, ControlRef, CourseKind, CourseMarker, SectionCourses, Transition};
-use definition::Chain;
+use definition::{Chain, TangentRule};
 use pm_trace::{Counter, Module, Span, Trace};
 pub(crate) use reblend::{
     BandChain, Joint, JointNames, LeftLane, SHARP_EDGE_REACH, Spine, Unblended, calls, left_lanes, paths_of,
@@ -263,6 +263,11 @@ pub struct BlendOptions {
     pub notch_beyond: bool,
     /// What happens to older rounds in the way of the ball ([`reblend`]).
     pub older_rounds: OlderRounds,
+    /// How the blends close where their faces become tangent; empty: as the faces tell ([`TangentEnds::Told`]), and
+    /// closed at that end ([`TangentEnds::Closed`]) where the blend fails so and met an end they do not tell
+    /// ([`BlendFailure::met_untold_end`]). A caller that tries other arrangements of the same blend first names the way
+    /// ([`BlendOptions::closing_where_told_fails`]).
+    pub tangent_ends: Option<TangentEnds>,
     /// The number the faces of the blend record as that of their call ([`BlendCall::number`]): 0 for a new call, which
     /// gets the number after the highest in the body; for a call made again the number it had, which it keeps.
     pub call: u32,
@@ -280,17 +285,69 @@ impl BlendOptions {
             corner: self.corner,
             overflow: self.overflow,
             order: self.order,
+            tangent_ends: self.tangent_ends(),
         }
     }
 
-    /// The options that build the blends of `call` again on their edges ([`BlendOptions::rebuilds`]): its own, along the
-    /// edges given and those the blends built with them create.
+    /// How the blends of one run with these options close where their faces become tangent: as they say, or as the
+    /// faces tell.
+    fn tangent_ends(&self) -> TangentEnds {
+        self.tangent_ends.unwrap_or_default()
+    }
+
+    /// `run`, one or more tries of a blend with the options it is given, for each way in which that blend may close at
+    /// the ends where its faces become tangent: the one these options name; where they name none, first as the faces
+    /// tell ([`TangentEnds::Told`]), and where that fails and met an end they do not tell
+    /// ([`BlendFailure::met_untold_end`]), closed at such ends ([`TangentEnds::Closed`]) on the World as it was.
+    ///
+    /// So a blend that can be built as its faces tell is, and which way built one follows from its input alone.
+    ///
+    /// One way holds for every chain of the call, also for those that could close as their faces tell while another
+    /// cannot. Chains of one call can meet: in a corner, in a mitre, at a cross section they share or along a rim that
+    /// one leaves to the other. What one of them is cut to is then a blend of the other, so they are traced and sewn
+    /// together, and a way per chain would have to be found for chains that decide each other's ends.
+    ///
+    /// # Errors
+    /// Those of `run`; where both ways fail that of [`BlendFailure::of_both_ways`].
+    ///
+    /// # Cost
+    /// That of `run`; a clone of the World, O(1), and a second time that of `run` only after such a failure, counted as
+    /// [`Counter::BlendReruns`].
+    pub fn closing_where_told_fails<T>(
+        self,
+        world: &mut World,
+        mut run: impl FnMut(&mut World, BlendOptions) -> Result<T, BlendFailure>,
+    ) -> Result<T, BlendFailure> {
+        if self.tangent_ends.is_some() {
+            return run(world, self);
+        }
+        let closing = |ends: TangentEnds| BlendOptions {
+            tangent_ends: Some(ends),
+            ..self.clone()
+        };
+        let before = world.clone();
+        let told = match run(world, closing(TangentEnds::Told)) {
+            Err(failure) if failure.met_untold_end => failure,
+            result => return result,
+        };
+        *world = before;
+        Trace::count(Counter::BlendReruns, 1);
+        run(world, closing(TangentEnds::Closed)).map_err(|closed| BlendFailure::of_both_ways(told, closed))
+    }
+
+    /// The options that build the blends of `call` again on their edges ([`BlendOptions::rebuilds`]): its own, along
+    /// the edges given and those the blends built with them create. Blends closed at ends that their faces do not tell
+    /// close there again; those that closed as the faces told do as a new call does.
     fn again(call: BlendCall) -> BlendOptions {
         BlendOptions {
             propagation: Propagation::None,
             corner: call.corner,
             order: call.order,
             overflow: call.overflow,
+            tangent_ends: match call.tangent_ends {
+                TangentEnds::Told => None,
+                TangentEnds::Closed => Some(TangentEnds::Closed),
+            },
             call: call.number,
             rebuilds: true,
             ..BlendOptions::default()
@@ -317,8 +374,9 @@ pub enum OlderRounds {
 }
 
 impl Default for BlendOptions {
-    /// Propagation along the body as the rounds leave it, smooth corners, the minority first, cliff edges and notches allowed, no cliff edge named, older
-    /// rounds rebuilt where they are in the way: the defaults of the documentation.
+    /// Propagation along the body as the rounds leave it, smooth corners, the minority first, cliff edges and notches
+    /// allowed, no cliff edge named, older rounds rebuilt where they are in the way, ends as the faces tell and closed
+    /// where the blend fails so: the defaults of the documentation.
     fn default() -> BlendOptions {
         BlendOptions {
             propagation: Propagation::BodyAsRounded,
@@ -329,6 +387,7 @@ impl Default for BlendOptions {
             no_roll_edges: Vec::new(),
             notch_beyond: false,
             older_rounds: OlderRounds::RebuildOnFailure,
+            tangent_ends: None,
             call: BlendCall::UNKNOWN.number,
             rebuilds: false,
         }
@@ -389,6 +448,10 @@ pub struct BlendFailure {
     /// kept, the only place where [`OverflowPolicy::keep_before_rounds`] is read. False: the same blend with that
     /// option flipped runs exactly as this one did and fails the same way.
     pub met_opposite_round: bool,
+    /// Whether the blend, asked to close as the faces tell ([`TangentEnds::Told`]), met an end that they do not tell:
+    /// one at which it found no end, or up to which its cross sections do not run. False: closed at its tangent ends
+    /// ([`TangentEnds::Closed`]) it would meet the same reason to fail.
+    pub met_untold_end: bool,
     /// The given edge from which propagation took up the edge on which the error names a place without a cross section
     /// ([`BlendError::sectionless_place`]). Such a failure says that the blend cannot run along the whole chain, not that
     /// the edges given have none. Empty where the error names a given edge, and for every other error.
@@ -404,13 +467,27 @@ impl BlendFailure {
             before_notch: None,
             may_come_from_an_older_round: false,
             met_opposite_round: false,
+            met_untold_end: false,
             taken_up_from: None,
+        }
+    }
+
+    /// The failure of a blend that fails both ways of closing at the ends where its faces become tangent: `told`, that
+    /// of the blend that closes as they tell ([`TangentEnds::Told`]), unless it is such an end that they do not tell;
+    /// `closed`, that of the blend closed there ([`TangentEnds::Closed`]), then says what else is in the way.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn of_both_ways(told: BlendFailure, closed: BlendFailure) -> BlendFailure {
+        match told.error {
+            BlendError::Unsupported(BlendUnsupported::RunOut(_)) => closed,
+            _ => told,
         }
     }
 }
 
-/// What the passes of phase B of a blend met, over all its runs, rounds and arrangements: the facts that tell whether
-/// a run with other options can end differently. Each becomes true in the pass that meets it ([`phase_b`]) and stays.
+/// What the phases A and B of a blend met, over all its runs, rounds and arrangements: the facts that tell whether a
+/// run with other options can end differently. Each becomes true in the pass that meets it ([`phase_b`]) and stays.
 #[derive(Debug, Default)]
 struct Met {
     /// A smooth edge of a support to an older round of the opposite convexity while edges were kept
@@ -421,6 +498,26 @@ struct Met {
     kept_beyond: Cell<bool>,
     /// A ball transferred over a smooth Edge from the start, where a notch may also close the sheet.
     rolled_beyond: Cell<bool>,
+    /// An end that the faces do not tell, while the blend was to close as they tell ([`TangentRule`]).
+    untold_end: Cell<bool>,
+}
+
+impl Met {
+    /// How a blend with `options` closes at the ends where its faces become tangent, noting here where it met one that
+    /// they do not tell.
+    fn rule(&self, options: &BlendOptions) -> TangentRule<'_> {
+        TangentRule::new(options.tangent_ends(), &self.untold_end)
+    }
+
+    /// The failure `error` of a blend that met what is noted here, without a reason in another arrangement of its older
+    /// rounds.
+    fn failure(&self, error: BlendError) -> BlendFailure {
+        BlendFailure {
+            met_opposite_round: self.opposite_round.get(),
+            met_untold_end: self.untold_end.get(),
+            ..BlendFailure::unexplained(error)
+        }
+    }
 }
 
 /// Runs `run`, a run of a blend with `options` whose passes of phase B note in `met` what they met, and where it fails
@@ -477,7 +574,8 @@ pub enum BlendUnsupported {
     /// The opening of the edge vanishes inside it without changing its sign (its faces touch and part again), or over
     /// more than an end of it, so that the band of the blend has no width over a part of the edge; or the surface of
     /// the blend finds no cross section towards an end where it runs out; or its supports are tangent at an end, where
-    /// the band of a curvature-continuous cross section would close in a pole.
+    /// the band of its cross section closes in no point ([`BlendSection::closes_in_a_point`]), or that of a conic is to
+    /// close although the faces do not tell its sections there ([`TangentEnds::Closed`]).
     RunOut(EdgeId),
     /// The blend along the edge does not fold to a cylinder, torus or sphere: the edge is no line or circle, or a
     /// support does not keep its shape along it.
@@ -807,7 +905,15 @@ pub(crate) fn course_markers(
     let mut world = world.clone();
     flag_smooth_edges(&mut world, body);
     let follows = |_| options.propagation.follows_tangents();
-    definition::course_markers(&world, body, specs, (follows, options.propagation.kink()))
+    options
+        .clone()
+        .closing_where_told_fails(&mut world, |world, options| {
+            let met = Met::default();
+            let propagate = (follows, options.propagation.kink());
+            definition::course_markers(world, body, specs, propagate, met.rule(&options))
+                .map_err(|error| met.failure(error))
+        })
+        .map_err(|failure| failure.error)
 }
 
 /// See [`crate::OperationsWorld::ball_contacts`].
@@ -824,11 +930,13 @@ pub(crate) fn blend(
     mut name: impl FnMut(&World, BlendCell) -> Option<Name>,
 ) -> Result<BlendResult, BlendFailure> {
     let rebuilding = options.older_rounds == OlderRounds::Rebuild;
-    let met = Met::default();
     // The caller names every cell; inside the blend a rebuilt round may have none for an end face ([`named`]).
     let mut name = |world: &World, cell| Some(name(world, cell).unwrap_or_else(|| crate::unnamed(cell)));
-    let result = notching_beyond_where_kept_fails(world, options, &met, |world, options| {
-        blend_rounds(world, body, specs, options, &mut name, &met)
+    let result = options.closing_where_told_fails(world, |world, options| {
+        let met = Met::default();
+        notching_beyond_where_kept_fails(world, options, &met, |world, options| {
+            blend_rounds(world, body, specs, options, &mut name, &met)
+        })
     });
     // The rebuild is a last attempt after failures already told: its own failure tells nothing new.
     if !rebuilding && let Err(failure) = &result {
@@ -909,7 +1017,8 @@ fn blend_rounds(
         let mut splits = Vec::new();
         let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
             let follows = |_| options.propagation.follows_tangents();
-            definition::chains(world, body, specs, (follows, options.propagation.kink()), &mut splits)
+            let propagate = (follows, options.propagation.kink());
+            definition::chains(world, body, specs, propagate, met.rule(&options), &mut splits)
         });
         let lineage = Lineage::new(&input, world, &splits);
         let chains = chains.map_err(|error| {
@@ -917,7 +1026,7 @@ fn blend_rounds(
             let error = lineage.error(error, &[]);
             BlendFailure {
                 taken_up_from: taken_up_from(specs, &lineage, &[], &error),
-                ..BlendFailure::unexplained(error)
+                ..met.failure(error)
             }
         })?;
         if chains.is_empty() {
@@ -929,10 +1038,8 @@ fn blend_rounds(
             let error = lineage.error(error, &chains);
             BlendFailure {
                 taken_up_from: taken_up_from(specs, &lineage, &chains, &error),
-                error,
-                before_notch: None,
                 may_come_from_an_older_round: !rounds.is_empty(),
-                met_opposite_round: met.opposite_round.get(),
+                ..met.failure(error)
             }
         };
         // The rebuild takes the older rounds out of the input and defines the blend there anew.
@@ -1284,7 +1391,8 @@ fn re_blend(
         .collect();
     let mut splits = Vec::new();
     let follows = |_| options.propagation.follows_tangents();
-    let new = definition::chains(world, body, &alive, (follows, options.propagation.kink()), &mut splits).ok()?;
+    let propagate = (follows, options.propagation.kink());
+    let new = definition::chains(world, body, &alive, propagate, met.rule(options), &mut splits).ok()?;
     if new.is_empty() {
         return None;
     }
@@ -1301,7 +1409,10 @@ fn re_blend(
             ..BlendOptions::again(call[0].call)
         };
         let along = (&BTreeSet::new(), again.propagation.kink());
-        let chains = spine_chains(world, body, &call, along, &mut splits, &mut spine_of).ok()?;
+        // Another way of closing the new blend changes nothing in how the older ones close.
+        let of_older = Met::default();
+        let rule = of_older.rule(&again);
+        let chains = spine_chains(world, body, &call, along, rule, &mut splits, &mut spine_of).ok()?;
         after.extend(Round::of_call(definition::rounds(world, chains, again.order), &again));
     }
     let bare = world.clone();
@@ -1340,8 +1451,8 @@ fn re_blend(
 /// own along its edges and, beyond them, along the edges of `created` that continue it tangentially (over kinks up to
 /// `kink`, which also holds for the joints of its own edges), with its section as that chain takes it
 /// ([`reblend::Spine::section_along_edges`]). The closed edge of a closed run becomes a ring again first where it can
-/// ([`reblend::Spine::close_into_ring`]). Phase A splits an edge where a blend runs out inside it; the splits are
-/// appended to `splits`.
+/// ([`reblend::Spine::close_into_ring`]). Phase A splits an edge where a blend runs out inside it, and closes the ends
+/// where its faces become tangent as `rule` says; the splits are appended to `splits`.
 ///
 /// `spine_of` receives per edge of the chains (the edges of the spines, or their pieces after the splits, and the
 /// edges of `created` a chain goes on along) its spine: what names a face of the blend of that edge. An edge of
@@ -1358,6 +1469,7 @@ fn spine_chains<'s>(
     body: BodyId,
     call: &[&'s reblend::Spine],
     (created, kink): (&BTreeSet<EdgeId>, f64),
+    rule: TangentRule<'_>,
     splits: &mut Vec<EdgePieces>,
     spine_of: &mut BTreeMap<EdgeId, &'s reblend::Spine>,
 ) -> Result<Vec<Chain>, BlendError> {
@@ -1375,7 +1487,8 @@ fn spine_chains<'s>(
         });
     }
     let before = splits.len();
-    let chains = definition::chains(world, body, &specs, (|e: EdgeId| created.contains(&e), kink), splits)?;
+    let propagate = (|e: EdgeId| created.contains(&e), kink);
+    let chains = definition::chains(world, body, &specs, propagate, rule, splits)?;
     for split in &splits[before..] {
         if let Some(&spine) = spine_of.get(&split.edge) {
             spine_of.extend(split.pieces.iter().map(|&piece| (piece, spine)));
@@ -1416,13 +1529,14 @@ fn merge_passed_vertices(world: &mut World, body: BodyId, input: &World) {
 /// Builds the blends `spines` of one call again on `body`, which no longer has them: blends a local operation took out
 /// ([`reblend::unblend`]), on the sharp edges between their supports in its result. They are built as the call that
 /// built them was ([`arranged`]), with what they record of it ([`BlendCall`]): the same corners, the same policy of
-/// overflows and the same order at the corners of both convexities, each blend along its own edges and, like a later
-/// round of one blend, on along the tangential edges that the calls before it created (`created`). Where the recorded
-/// order fails on this body, the call is arranged anew, as a new blend of its edges. Every face of the blend of a spine
-/// carries the name of the spine: the face along its edges, and a corner face or an end face where none was taken out;
-/// a face of the run of a course the name of the face of the old run at its place ([`reblend::name_parts`]); a corner
-/// face or an end face in the place of one taken out its name (`joints`). The namer at the end of the feature tells
-/// apart faces of one name.
+/// overflows, the same order at the corners of both convexities and the same way of closing where the faces become
+/// tangent, each blend along its own edges and, like a later round of one blend, on along the tangential edges that the
+/// calls before it created (`created`). Where the recorded order fails on this body, the call is arranged anew, as a
+/// new blend of its edges, and where it closed as its faces told and they no longer do, it is closed at such an end.
+/// Every face of the blend of a spine carries the name of the spine: the face along its edges, and a corner face or an
+/// end face where none was taken out; a face of the run of a course the name of the face of the old run at its place
+/// ([`reblend::name_parts`]); a corner face or an end face in the place of one taken out its name (`joints`). The namer
+/// at the end of the feature tells apart faces of one name.
 ///
 /// # Parameters
 /// - `world`: the world of `body`, changed in place.
@@ -1443,7 +1557,8 @@ fn merge_passed_vertices(world: &mut World, body: BodyId, input: &World) {
 /// Those of [`crate::OperationsWorld::blend`]. The world is a working copy then, in no meaningful state.
 ///
 /// # Cost
-/// That of a blend of the edges of the spines; twice where the recorded order fails.
+/// That of a blend of the edges of the spines; twice where the recorded order fails, and as much again where the faces
+/// no longer tell an end.
 pub(crate) fn blend_again(
     world: &mut World,
     body: BodyId,
@@ -1454,64 +1569,91 @@ pub(crate) fn blend_again(
     let options = BlendOptions::again(spines[0].call);
     Trace::span(Span::Blend, Module::Operations, || {
         flag_smooth_edges(world, body);
-        let input = world.clone();
-        let mut splits = Vec::new();
-        let mut spine_of = BTreeMap::new();
-        let call: Vec<&reblend::Spine> = spines.iter().collect();
-        let along = (created, options.propagation.kink());
-        let chains = spine_chains(world, body, &call, along, &mut splits, &mut spine_of)?;
-        // The edges of the spines, which every arrangement must blend.
-        let all = BlendChainSpec {
-            edges: spines.iter().flat_map(|s| s.edges.iter().copied()).collect(),
-            section: spines[0].section.clone(),
-            skip_unblendable: false,
-            courses: SectionCourses::default(),
-        };
-        let all = as_pieces(&[all], &splits);
-        let bare = world.clone();
-        // A corner lies among blended edges only, each of a spine or a piece of one.
-        let mut named = |at: &World, cell: BlendCell| match cell {
-            BlendCell::Blend(e) => {
-                let spine = spine_of.get(&e)?;
-                spine.name_of_piece(&bare, &input, e).or_else(|| spine.name.clone())
-            }
-            BlendCell::End(e, v) => {
-                let spine = spine_of.get(&e)?;
-                joints.ends.get(&(v, spine.round)).or(spine.name.as_ref()).cloned()
-            }
-            BlendCell::Corner(v) => match joints.corners.get(&v) {
-                Some(name) => Some(name.clone()),
-                None => {
-                    at.vertices().try_get(v)?;
-                    let spine = at.vertex(v).edges().find_map(|e| spine_of.get(&e.id()))?;
-                    spine.name.clone()
-                }
-            },
-        };
-        let met = Met::default();
-        let result = notching_beyond_where_kept_fails(world, options, &met, |world, options| {
-            let mut build = |world: &mut World, options: &BlendOptions| {
-                arranged(world, body, &all, options, (&chains, &[]), &bare, &mut named, &met)
-            };
-            let anew = BlendOptions {
-                order: MixedOrder::default(),
-                ..options.clone()
-            };
-            build(world, &options)
-                .or_else(|failure| {
-                    if anew.order == options.order {
-                        return Err(failure);
-                    }
-                    *world = bare.clone();
-                    build(world, &anew).map_err(|_| failure)
-                })
-                .map_err(BlendFailure::unexplained)
-        })
-        .map_err(|failure| failure.error)?;
-        reblend::name_parts(world, &input, &result.faces, spines);
-        merge_passed_vertices(world, body, &input);
-        Ok(result)
+        options
+            .closing_where_told_fails(world, |world, options| {
+                built_again(world, body, spines, joints, created, options)
+            })
+            .map_err(|failure| failure.error)
     })
+}
+
+/// One run of [`blend_again`] with `options`, on `body` with its smooth edges flagged.
+///
+/// # Errors
+/// Those of [`blend_again`], with what the run met.
+fn built_again(
+    world: &mut World,
+    body: BodyId,
+    spines: &[reblend::Spine],
+    joints: &JointNames,
+    created: &BTreeSet<EdgeId>,
+    options: BlendOptions,
+) -> Result<BlendResult, BlendFailure> {
+    let met = Met::default();
+    let input = world.clone();
+    let mut splits = Vec::new();
+    let mut spine_of = BTreeMap::new();
+    let call: Vec<&reblend::Spine> = spines.iter().collect();
+    let along = (created, options.propagation.kink());
+    let chains = spine_chains(
+        world,
+        body,
+        &call,
+        along,
+        met.rule(&options),
+        &mut splits,
+        &mut spine_of,
+    )
+    .map_err(|error| met.failure(error))?;
+    // The edges of the spines, which every arrangement must blend.
+    let all = BlendChainSpec {
+        edges: spines.iter().flat_map(|s| s.edges.iter().copied()).collect(),
+        section: spines[0].section.clone(),
+        skip_unblendable: false,
+        courses: SectionCourses::default(),
+    };
+    let all = as_pieces(&[all], &splits);
+    let bare = world.clone();
+    // A corner lies among blended edges only, each of a spine or a piece of one.
+    let mut named = |at: &World, cell: BlendCell| match cell {
+        BlendCell::Blend(e) => {
+            let spine = spine_of.get(&e)?;
+            spine.name_of_piece(&bare, &input, e).or_else(|| spine.name.clone())
+        }
+        BlendCell::End(e, v) => {
+            let spine = spine_of.get(&e)?;
+            joints.ends.get(&(v, spine.round)).or(spine.name.as_ref()).cloned()
+        }
+        BlendCell::Corner(v) => match joints.corners.get(&v) {
+            Some(name) => Some(name.clone()),
+            None => {
+                at.vertices().try_get(v)?;
+                let spine = at.vertex(v).edges().find_map(|e| spine_of.get(&e.id()))?;
+                spine.name.clone()
+            }
+        },
+    };
+    let result = notching_beyond_where_kept_fails(world, options, &met, |world, options| {
+        let mut build = |world: &mut World, options: &BlendOptions| {
+            arranged(world, body, &all, options, (&chains, &[]), &bare, &mut named, &met)
+        };
+        let anew = BlendOptions {
+            order: MixedOrder::default(),
+            ..options.clone()
+        };
+        build(world, &options)
+            .or_else(|failure| {
+                if anew.order == options.order {
+                    return Err(failure);
+                }
+                *world = bare.clone();
+                build(world, &anew).map_err(|_| failure)
+            })
+            .map_err(|error| met.failure(error))
+    })?;
+    reblend::name_parts(world, &input, &result.faces, spines);
+    merge_passed_vertices(world, body, &input);
+    Ok(result)
 }
 
 /// The end cell at the edge `e` and the vertex `v` of a later world as a cell of `input`, if `vertices` takes `v` back
@@ -1905,7 +2047,8 @@ fn later_edges(rounds: &[Round]) -> Vec<EdgeId> {
 
 /// Phase B of a round; `later` are the edges of the rounds after it on the body as it is ([`later_edges`]). Each fact
 /// of `met` becomes true where the trace met it, and stays as it was otherwise: over all passes of a blend they say
-/// whether [`OverflowPolicy::keep_before_rounds`] and [`BlendOptions::notch_beyond`] were read.
+/// whether [`OverflowPolicy::keep_before_rounds`] and [`BlendOptions::notch_beyond`] were read, and whether the way of
+/// closing at an end that the faces do not tell was.
 fn phase_b(
     world: &World,
     chains: &[Chain],
@@ -1914,7 +2057,7 @@ fn phase_b(
     met: &Met,
 ) -> Result<Tracing, BlendError> {
     Trace::span(Span::BlendGeometry, Module::Operations, || {
-        let along = trace::Continuations::new();
+        let along = trace::Continuations::closing(options.tangent_ends());
         let tracing = trace::trace(world, chains, later, options, &along);
         if along.met_opposite_round() {
             met.opposite_round.set(true);
@@ -1924,6 +2067,9 @@ fn phase_b(
         }
         if along.rolled_beyond() {
             met.rolled_beyond.set(true);
+        }
+        if along.met_untold_end() {
+            met.untold_end.set(true);
         }
         if let Ok(Tracing::Traced(traced)) = &tracing {
             trace::step_sheet(traced);
@@ -2149,6 +2295,7 @@ fn second_round(
             &pieces,
             &known,
             (follows, options.propagation.kink()),
+            met.rule(options),
             &mut defined,
         )
     });
@@ -2523,7 +2670,8 @@ mod tests {
         let input = world.clone();
         let mut splits = Vec::new();
         let propagate = (|_: EdgeId| true, NARROW_KINK);
-        let mut chains = definition::chains(&mut world, body, &specs, propagate, &mut splits).expect("both rims open");
+        let mut chains =
+            definition::chains_as_told(&mut world, body, &specs, propagate, &mut splits).expect("both rims open");
         assert_eq!(chains.iter().map(|c| c.edges.len()).collect::<Vec<_>>(), [8, 8]);
         let lineage = Lineage::new(&input, &world, &splits);
         let limit = |edge: EdgeId| BlendError::NoSection(edge, SectionStop::limit(0.0));
@@ -2614,6 +2762,87 @@ mod tests {
             assert!(world.same_version(&before));
             assert_eq!(failure.before_notch.as_deref(), keep.then_some(&initial));
             assert_eq!(&failure.error, if keep { &next } else { &initial });
+        }
+    }
+
+    #[test]
+    fn a_blend_is_closed_at_its_tangent_ends_only_where_it_fails_as_its_faces_tell() {
+        use TangentEnds::{Closed, Told};
+        let mut input = World::new();
+        let body = crate::boolean_tests::cube(&mut input);
+        let edge = input.body(body).edges().next().expect("a cube has Edges").id();
+        let face = input.body(body).faces().next().expect("a cube has Faces").id();
+        let run_out = BlendError::Unsupported(BlendUnsupported::RunOut(edge));
+        let (open, loose) = (
+            BlendError::Unclosed(face, None),
+            BlendError::ToleranceExceeded(Vec3::ZERO, 0.0),
+        );
+        // Runs the ways the options leave with the answers of both, a failure with whether it met an untold end: the
+        // ways run and the answer.
+        let ways = |given: Option<TangentEnds>, told: Option<(&BlendError, bool)>, closed: Option<&BlendError>| {
+            let options = BlendOptions {
+                tangent_ends: given,
+                ..BlendOptions::default()
+            };
+            let (mut world, mut run) = (input.clone(), Vec::new());
+            let answer = options.closing_where_told_fails(&mut world, |world, options| {
+                assert!(world.same_version(&input), "each way starts from the input");
+                world.edge_mut(edge).set_smooth(true);
+                let way = options.tangent_ends.expect("each run has one way");
+                run.push(way);
+                let error = match way {
+                    Told => told,
+                    Closed => closed.map(|error| (error, false)),
+                };
+                error.map_or(Ok(way), |(error, met_untold_end)| {
+                    Err(BlendFailure {
+                        met_untold_end,
+                        ..BlendFailure::unexplained(error.clone())
+                    })
+                })
+            });
+            (run, answer.map_err(|failure| failure.error))
+        };
+        // What the faces tell stands, and a failure without such an end is told as it is.
+        assert_eq!(ways(None, None, None), (vec![Told], Ok(Told)));
+        assert_eq!(ways(None, Some((&open, false)), None), (vec![Told], Err(open.clone())));
+        // After a failure that met one the blend is closed there.
+        assert_eq!(ways(None, Some((&open, true)), None), (vec![Told, Closed], Ok(Closed)));
+        // Where both ways fail the first says why, unless it is such an end itself.
+        assert_eq!(
+            ways(None, Some((&open, true)), Some(&loose)),
+            (vec![Told, Closed], Err(open.clone()))
+        );
+        assert_eq!(
+            ways(None, Some((&run_out, true)), Some(&loose)),
+            (vec![Told, Closed], Err(loose.clone()))
+        );
+        // Options that name a way have no other.
+        assert_eq!(
+            ways(Some(Told), Some((&run_out, true)), None),
+            (vec![Told], Err(run_out.clone()))
+        );
+        assert_eq!(ways(Some(Closed), None, None), (vec![Closed], Ok(Closed)));
+    }
+
+    #[test]
+    fn a_blend_made_again_closes_where_its_call_closed_it_and_otherwise_as_a_new_one() {
+        for (given, recorded, again) in [
+            (None, TangentEnds::Told, None),
+            (Some(TangentEnds::Told), TangentEnds::Told, None),
+            (
+                Some(TangentEnds::Closed),
+                TangentEnds::Closed,
+                Some(TangentEnds::Closed),
+            ),
+        ] {
+            let options = BlendOptions {
+                tangent_ends: given,
+                ..BlendOptions::default()
+            };
+            let call = options.recorded();
+            assert_eq!(call.tangent_ends, recorded);
+            assert_eq!(BlendOptions::again(call).tangent_ends, again);
         }
     }
 

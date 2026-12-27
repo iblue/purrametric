@@ -164,37 +164,16 @@ impl CurvatureFit {
         closed: bool,
         joins: [Option<Join<&[Vec3]>>; 2],
     ) -> Result<NurbsSurface, SectionRejection> {
-        assert_eq!(
-            basis.degree(),
-            crate::PIECE_DEGREE,
-            "the transverse basis of a fitted section is quintic"
-        );
-        Self::weighted_surface(ts, (basis, &[]), rows, closed, joins)
-    }
-
-    /// [`Self::surface`] on any clamped transverse basis, with a weight per transverse control, the same in every row,
-    /// or none for a polynomial Surface.
-    ///
-    /// # Errors
-    /// As for [`Self::surface`].
-    pub(crate) fn weighted_surface(
-        ts: &[f64],
-        (basis, weights): (Arc<KnotVector>, &[f64]),
-        rows: &[[Vec<Vec3>; 2]],
-        closed: bool,
-        joins: [Option<Join<&[Vec3]>>; 2],
-    ) -> Result<NurbsSurface, SectionRejection> {
         assert_eq!(ts.len(), rows.len(), "one row pair per station");
         assert!(
             !closed || joins.iter().all(Option::is_none),
             "a periodic fit has no adjoining end"
         );
-        assert!(basis.period().is_none(), "the transverse basis is clamped");
-        let width = basis.count();
         assert!(
-            weights.is_empty() || weights.len() == width,
-            "one weight per transverse control"
+            basis.degree() == crate::PIECE_DEGREE && basis.period().is_none(),
+            "the transverse basis is a clamped quintic"
         );
+        let width = basis.count();
         assert!(
             rows.iter().flatten().all(|row| row.len() == width)
                 && joins.iter().flatten().flatten().all(|row| row.len() == width),
@@ -220,8 +199,7 @@ impl CurvatureFit {
             });
             assert!(rows.next().is_none(), "a column fills the longitudinal basis");
         }
-        let weights = weights.repeat(u.count());
-        let net = NurbsSurface::new(Arc::new(u), basis, points, weights).map_err(SectionRejection::Interpolation)?;
+        let net = NurbsSurface::new(Arc::new(u), basis, points, Vec::new()).map_err(SectionRejection::Interpolation)?;
         let data = net.knot_range();
         Ok(net.limited_to_data(data))
     }

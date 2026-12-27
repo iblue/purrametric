@@ -1,6 +1,7 @@
 //! The build of the data of a blend surface: the exact cross sections (the Newton of the system of four unknowns,
-//! [`system`]), the march along the edge and the limits at the run-outs ([`run_out`]), and the fit of the cross
-//! sections in chunks ([`chunks`], [`section`]); what the evaluation of the surface does not do.
+//! [`system`]), the march along the edge, the limits at the run-outs and the cross sections modelled beside them
+//! ([`run_out`]), and the fit of the cross sections in chunks ([`chunks`], [`section`]); what the evaluation of the
+//! surface does not do.
 //!
 //! The build reads the definition and the data built so far through the seam of the blend surface
 //! ([`BlendDefinition`], [`BlendData`], [`BlendCourse`]) and hands its results to it ([`BlendBuild`],
@@ -22,9 +23,12 @@
 //! the contact points fall together in the common point S of the supports and the system is singular, since all its
 //! columns lie in the common tangent plane. The cross section there is the limit: the centre S ± r·n in closed form
 //! with the common normal n, the full circle about it, and both contact points at the shoulder, which the data keep
-//! ([`RunOutSection`](pm_geometry::RunOutSection)). Where a contact curve meets the edge at an end while the supports
-//! still open ([`RunOutEnd::Meets`](pm_geometry::RunOutEnd::Meets)), the system is regular there and the surface grows
-//! from inside the range as at a tangent end, without a limit; before the surface is built, the side test of
+//! ([`RunOutSection`](pm_geometry::RunOutSection)). Beside that end the supports open too little for the system to tell
+//! how the cross sections move, and nearer to it where across the edge they lie: up to the limit the motion alone or
+//! the cross sections as a whole are modelled, as the definition says for that end ([`run_out`]). Where
+//! a contact curve meets the edge at an end while the supports still open
+//! ([`RunOutEnd::Meets`](pm_geometry::RunOutEnd::Meets)), the system is regular there and the surface grows from inside
+//! the range as at a tangent end, without a limit; before the surface is built, the side test of
 //! [`GeometricAlgorithmsBlendSurface::contact_offsets`] tells where that happens.
 //!
 //! **Guide.** The fourth equation holds the centre in the normal plane of the curve that guides the cross sections
@@ -42,11 +46,14 @@ use pm_geometry::{
     SectionRejection, SectionSolution, SupportSide, SurfaceEval,
 };
 use pm_numerics::{
-    Comparison, Placement, Range, SolveError, Vec2, Vec3, compare_exact, compare_parameters, same_parameter,
+    Comparison, Placement, Range, SolveError, Vec2, Vec3, compare_exact, compare_parameters, parameter_resolution_at,
+    same_parameter,
 };
 
 mod blended;
 mod chunks;
+mod closing;
+mod conic_band;
 mod contact;
 mod curvature;
 mod curvature_fit;
@@ -60,7 +67,6 @@ mod run_out;
 mod section;
 mod support;
 mod system;
-mod tip;
 mod walk;
 
 pub use blended::GeometricAlgorithmsBlended;
@@ -183,9 +189,35 @@ impl<'s> Build<'s> {
     }
 }
 
+/// The build with the limit of the cross section ([`Build::run_out_section`]) at every end where its supports become
+/// tangent; `build` itself where they do so at none.
+///
+/// # Preconditions
+/// No limit is set yet.
+///
+/// # Errors
+/// [`BlendSurfaceError::NoSection`] at the start where it has no cross section, and at an end where the limit there is
+/// not found.
+///
+/// # Cost
+/// The first cross section and that of each limit.
+fn with_run_outs(mut build: BlendBuild) -> Result<BlendBuild, BlendSurfaceError> {
+    let ends = [build.definition().t0(), build.definition().t1()];
+    if let BlendStart::RunOuts(r) = *build.definition().start() {
+        let first = Build::of(&build).first().map_err(unsolved(r.start.at()))?;
+        for (k, end) in ends.into_iter().enumerate() {
+            let limit = Build::of(&build).run_out_section(k, first).map_err(unsolved(end))?;
+            if let Some(limit) = limit {
+                build.set_run_out(k, limit);
+            }
+        }
+    }
+    Ok(build)
+}
+
 /// The surface of the build `build` from its first cross section on: where it runs out at an end where its supports
-/// become tangent the limit of the cross section there ([`Build::run_out_section`]), then the core of the fit over
-/// [t0, t1] ([`Build::core`]), whatever guides its cross sections ([`pm_geometry::BlendGuide`]).
+/// become tangent the limit of the cross section there ([`with_run_outs`]), then the core of the fit over [t0, t1]
+/// ([`Build::core`]), whatever guides its cross sections ([`pm_geometry::BlendGuide`]).
 ///
 /// # Errors
 /// [`BlendSurfaceError::NoSection`] at the start where it has no cross section, at an end where the limit there is
@@ -193,20 +225,8 @@ impl<'s> Build<'s> {
 ///
 /// # Cost
 /// That of the limits and of the fit of the core.
-fn built(
-    mut build: BlendBuild,
-    continuation: Option<Arc<dyn Continuation>>,
-) -> Result<BlendSurface, BlendSurfaceError> {
-    let (t0, t1) = (build.definition().t0(), build.definition().t1());
-    if let BlendStart::RunOuts(r) = *build.definition().start() {
-        let first = Build::of(&build).first().map_err(unsolved(r.start.at()))?;
-        for (k, end) in r.touches().iter().enumerate() {
-            if let Some(seeds) = end {
-                let limit = Build::of(&build).run_out_section(k, *seeds, first);
-                build.set_run_out(k, limit.map_err(unsolved(if k == 0 { t0 } else { t1 }))?);
-            }
-        }
-    }
+fn built(build: BlendBuild, continuation: Option<Arc<dyn Continuation>>) -> Result<BlendSurface, BlendSurfaceError> {
+    let build = with_run_outs(build)?;
     let data = Build::of(&build);
     match data.core() {
         Ok(core) => Ok(build.finished(core)),
@@ -245,8 +265,10 @@ pub(crate) fn defined(
     definition: BlendDefinition,
     continuation: Option<Arc<dyn Continuation>>,
 ) -> Result<BlendSurface, BlendSurfaceError> {
-    // Only a circle has a limit where its supports touch; the band of a conic closes there as a strip ([`tip`]).
-    if tip::runs_into_a_tip(&definition) && !definition.profile().is_circle() {
+    // Only a circle has a limit where its supports touch; the band of a conic closes there as a strip ([`conic_band`]).
+    if !definition.profile().is_circle()
+        && matches!(definition.start(), BlendStart::RunOuts(r) if r.touches().iter().any(Option::is_some))
+    {
         return Err(BlendSurfaceError::Unsupported);
     }
     let definition = frames::framed(definition);
@@ -710,7 +732,8 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// through the breaks of the edge, as the fit of an extension would march, without fitting. None where the blended
     /// edge is not defined at u ([`CurveEval::domain`](pm_geometry::CurveEval::domain)): the system of the cross
     /// section holds the point of the edge at u; none beyond an end of the data with another limit, where the cross
-    /// sections end.
+    /// sections end. Where the edge ends no farther than the parameter resolution before u, the cross section is that
+    /// of its end.
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] if there is none at u, also where the edge is not defined at u or u lies beyond
@@ -834,7 +857,9 @@ fn grown_section<T>(
 }
 
 /// The exact solution of the system of the cross section of `surface` at u, with `build` the build of the surface: as
-/// [`GeometricAlgorithmsBlendSurface::section_at`] finds it, which says where there is none.
+/// [`GeometricAlgorithmsBlendSurface::section_at`] finds it, which says where there is none. Where the course of the
+/// cross sections ends no farther than the parameter resolution before u, it is that of the end: a place that comes to
+/// the end by another way than the edge does, as a length along a chain, lies a rounding beside it.
 ///
 /// # Errors
 /// [`BlendSurfaceError::NoSection`] if there is none at u; unresolved where the course of the cross sections is not
@@ -843,12 +868,14 @@ fn grown_section<T>(
 /// # Cost
 /// That of [`GeometricAlgorithmsBlendSurface::section_at`].
 fn solution_at(surface: &BlendSurface, build: &Build<'_>, u: f64) -> Result<SectionSolution, BlendSurfaceError> {
-    let course = build.course().domain(u, u);
+    let resolution = parameter_resolution_at(u);
+    let course = build.course().domain(u - resolution, u + resolution);
     if course.range.is_none() {
         let ended = course.start.or(course.end);
         let why = SectionRejection::Domain(ended.expect("an empty domain names why it ends"));
         return Err(BlendSurfaceError::NoSection(SectionStop::unresolved(u, why)));
     }
+    let u = course.end_within(u, resolution);
     let (lo, hi) = surface.data_range();
     let at = if surface.is_closed() {
         Placement::Within

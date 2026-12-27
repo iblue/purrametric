@@ -12,19 +12,18 @@ use pm_features::{
     ReferenceError, SketchFeature, SketchPlacement, SketchResult as KernelSketchResult, State, SubdFeature,
     SurfacePlacement, copy_of, resolve_faces, seed_numbers,
 };
-use pm_geometry::CarriedParameters;
+use pm_geometry::{CarriedParameters, JOINT_LIMITS};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Range, Vec2, Vec3, compare_exact};
-use pm_operations::FREEFORM_JOINT_LIMITS;
 use pm_protocol::NameId;
 use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ControlMarkerView, CurveFitView, CurvePreviewView, DeviationView,
     DirectionMarkerView, EditCurveView, EndCondition, ExtendEnd, ExtrudeExtent, FeatureSpec, FilletPreviewView,
-    FreeformCutView, FreeformEdgeView, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformView, InstanceIndex,
-    InstanceMarkerView, LoftConnectorView, LoftConnectorsView, MissedLevelView, MoveTargetView, OutlinePointView,
-    ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick, PointChoice,
-    SeedParameterView, SketchResult, SpringView, SurfaceOrigin, TransformPlacement, Vary,
+    FreeformCutView, FreeformEdgeChoiceView, FreeformEdgeView, FreeformEntryView, FreeformFaceView, FreeformFrame,
+    FreeformView, InstanceIndex, InstanceMarkerView, LoftConnectorView, LoftConnectorsView, MissedLevelView,
+    MoveTargetView, OutlinePointView, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle,
+    PlanePick, PointChoice, SeedParameterView, SketchResult, SpringView, SurfaceOrigin, TransformPlacement, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_protocol::sketch::FrameView;
@@ -1024,12 +1023,30 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
             .map(|&vertex| id(before.vertex_name(vertex), names))
             .collect(),
         angle: cut.missed.map(|missed| missed.value.to_degrees()),
-        sharp: cut
-            .missed
-            .is_some_and(|missed| !missed.is_within(&FREEFORM_JOINT_LIMITS)),
+        sharp: cut.missed.is_some_and(|missed| !missed.is_within(&JOINT_LIMITS)),
     });
     let cuts = cuts.collect();
     Some(FreeformView { faces, cuts })
+}
+
+/// The edges of the faces of the Freeform that `edit` inserts or replaces in `part` (the part with the edit applied)
+/// with their conditions, from the state before it ([`Feature::freeform_edges`]): also where the Freeform fails. Empty
+/// for other edits and other features, and where the state before it is not computed.
+///
+/// # Cost
+/// That of [`Feature::freeform_edges`]; finding a replaced feature is O(features).
+pub fn freeform_edge_views(part: &Part, edit: &FeatureEdit, names: &mut NameTable) -> Vec<FreeformEdgeChoiceView> {
+    let edges = edited_at(part, edit, names)
+        .and_then(|at| Some(part.features()[at].freeform_edges(part.state_before(at)?)))
+        .unwrap_or_default();
+    edges
+        .into_iter()
+        .map(|(choice, name)| FreeformEdgeChoiceView {
+            edge: names.id(&name.expect("the edges of a regenerated state are named")),
+            default: choice.default.map(level_view),
+            used: choice.used.map(level_view),
+        })
+        .collect()
 }
 
 /// The wire form of the report of an Edit Curve.

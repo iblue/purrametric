@@ -928,6 +928,14 @@ impl General {
         let best = best.expect("a finite range has corners");
         self.nearest_from(s, p, uv, best, &visited)
     }
+
+    /// [`project_general_within`] of `p` onto `s` over `uv`, for which this was prepared.
+    fn project_within(&self, s: &Surface, p: Vec3, uv: Box2, reach: f64) -> Option<(Vec2, f64)> {
+        if !self.areas.any_within(p, reach) {
+            return None;
+        }
+        Some(self.project(s, p, uv)).filter(|&(_, distance)| within_reach(distance, reach))
+    }
 }
 
 /// True if the distance `d` is smaller than `than`: of two places of a surface the nearer one, a tie being none.
@@ -1021,11 +1029,7 @@ fn is_minimum_at(s: &Surface, p: Vec3, q: Vec2, uv: Box2) -> bool {
 /// # Cost
 /// The boxes of the span areas, and where one comes within the reach [`project_general`].
 fn project_general_within(s: &Surface, p: Vec3, uv: Box2, reach: f64) -> Option<(Vec2, f64)> {
-    let general = General::new(s, uv);
-    if !general.areas.any_within(p, reach) {
-        return None;
-    }
-    Some(general.project(s, p, uv)).filter(|&(_, distance)| within_reach(distance, reach))
+    General::new(s, uv).project_within(s, p, uv, reach)
 }
 
 /// The indices of the start values of a direction with `count` of them over `spans` spans that span `k` owns:
@@ -1287,6 +1291,124 @@ impl<'s> OntoSurface<'s> {
     }
 }
 
+/// A surface over a range onto which many points are projected, as [`crate::PreparedCurve`] is a curve: each projection
+/// gives what the one onto the surface gives ([`crate::GeometricAlgorithmsSurface::project_within`]), to the bit. On a
+/// surface searched by its span areas over the range as given (NURBS, loft, guided loft, offset) the boxes of the areas
+/// and the points at the start values are computed once for all of them, which is most of what a projection evaluates
+/// there; every other type is asked anew.
+///
+/// Invariant: `general`, once a projection asked for it, prepares the general projection onto `surface` over `uv`, for
+/// the surfaces of [`projects_generally`] only. Established by [`PreparedSurface::project_within`].
+///
+/// # Cost
+/// Nothing until a projection asks; then on a surface searched by its span areas a box per area, and per area visited
+/// its [`DISTANCE_SAMPLES`]² points.
+///
+/// # Examples
+/// ```
+/// use std::sync::Arc;
+///
+/// use pm_geometric_algorithms::{GeometricAlgorithmsSurface, PreparedSurface};
+/// use pm_geometry::{KnotVector, NurbsSurface, Surface};
+/// use pm_numerics::{Box2, Vec2, Vec3};
+///
+/// // A square with the side 4 whose one corner is raised by 1.
+/// let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+/// let corners = [(0.0, 0.0, 0.0), (0.0, 4.0, 0.0), (4.0, 0.0, 0.0), (4.0, 4.0, 1.0)];
+/// let corners = corners.map(|(x, y, z)| Vec3::new(x, y, z)).to_vec();
+/// let patch = NurbsSurface::new(Arc::clone(&linear), linear, corners, Vec::new()).expect("a ruled patch");
+/// let patch = Surface::Nurbs(Arc::new(patch));
+/// let range = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+/// let prepared = PreparedSurface::new(&patch, range);
+/// for point in [Vec3::new(1.0, 1.0, 3.0), Vec3::new(3.0, 2.0, 4.0)] {
+///     assert_eq!(prepared.project_within(point, 10.0), Some(patch.project(point, range)));
+///     assert_eq!(prepared.project_within(point, 1.0), None);
+/// }
+/// ```
+pub struct PreparedSurface<'s> {
+    surface: &'s Surface,
+    uv: Box2,
+    general: OnceCell<General>,
+}
+
+impl<'s> PreparedSurface<'s> {
+    /// `surface` over `uv` for the projection of many points.
+    ///
+    /// # Parameters
+    /// - `surface`: the surface to project onto.
+    /// - `uv`: the range of it the feet lie in.
+    ///
+    /// # Returns
+    /// The prepared surface, with nothing computed yet.
+    ///
+    /// # Preconditions
+    /// Those of [`crate::GeometricAlgorithmsSurface::project`] for the range; that it is finite where the surface needs
+    /// that is checked by the first projection.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::PreparedSurface;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let square = PreparedSurface::new(&plane, Box2::new(Vec2::ZERO, Vec2::new(4.0, 4.0)));
+    /// // Beyond a side of the square the foot lies on that side.
+    /// assert_eq!(square.project_within(Vec3::new(5.0, 1.0, 0.0), 2.0), Some((Vec2::new(4.0, 1.0), 1.0)));
+    /// ```
+    pub fn new(surface: &'s Surface, uv: Box2) -> PreparedSurface<'s> {
+        assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
+        PreparedSurface {
+            surface,
+            uv,
+            general: OnceCell::new(),
+        }
+    }
+
+    /// The nearest point of the surface over the range to `point` where it lies within `reach`, as
+    /// [`crate::GeometricAlgorithmsSurface::project_within`] gives it.
+    ///
+    /// # Parameters
+    /// - `point`: the point, in the coordinates of the surface.
+    /// - `reach`: the largest distance that counts, in model units; a point exactly at it counts.
+    ///
+    /// # Returns
+    /// ((u, v), distance), none where the distance is larger than `reach`.
+    ///
+    /// # Preconditions
+    /// Those of [`crate::GeometricAlgorithmsSurface::project_within`].
+    ///
+    /// # Cost
+    /// That of [`crate::GeometricAlgorithmsSurface::project_within`], on a surface searched by its span areas less
+    /// the boxes and the points a projection before it computed: usually a Newton solve.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::PreparedSurface;
+    /// use pm_geometry::{Cylinder, Frame, Surface};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let mantle = Surface::Cylinder(Cylinder::new(frame, 1.0));
+    /// let half = PreparedSurface::new(&mantle, Box2::new(Vec2::ZERO, Vec2::new(std::f64::consts::PI, 2.0)));
+    /// let outside = Vec3::new(3.0, 0.0, 1.0);
+    /// assert_eq!(half.project_within(outside, 2.5), Some((Vec2::new(0.0, 1.0), 2.0)));
+    /// assert_eq!(half.project_within(outside, 1.5), None);
+    /// ```
+    pub fn project_within(&self, point: Vec3, reach: f64) -> Option<(Vec2, f64)> {
+        if !projects_generally(self.surface) {
+            return project_within(self.surface, point, self.uv, reach);
+        }
+        assert!(!reach.is_nan(), "a reach to project within is a number");
+        Trace::count(Counter::Projections, 1);
+        let general = self.general.get_or_init(|| General::new(self.surface, self.uv));
+        general.project_within(self.surface, point, self.uv, reach)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
@@ -1471,6 +1593,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_prepared_surface_projects_to_the_bit_as_the_surface_and_evaluates_its_start_values_once() {
+        for (surface, uv) in projected_surfaces() {
+            let prepared = PreparedSurface::new(&surface, uv);
+            for p in points() {
+                let (_, distance) = project(&surface, p, uv);
+                for reach in [0.5 * distance, distance, f64::INFINITY] {
+                    assert_eq!(
+                        prepared.project_within(p, reach),
+                        project_within(&surface, p, uv, reach),
+                        "{surface} at {p:?} within {reach}"
+                    );
+                }
+            }
+        }
+        // The second point near the first finds the points of the grid there.
+        let (surface, uv) = projected_surfaces().swap_remove(0);
+        let prepared = PreparedSurface::new(&surface, uv);
+        let evaluations = |x: f64| {
+            let (_, record) = Trace::record(TraceLevel::Spans, "Test 1".to_string(), monotonic_clock, || {
+                prepared.project_within(Vec3::new(x, 1.5, 1.0), f64::INFINITY)
+            });
+            record.expect("recorded").counters.get(Counter::SurfaceEvaluations)
+        };
+        let (first, second) = (evaluations(2.0), evaluations(2.1));
+        assert!(
+            second + (DISTANCE_SAMPLES * DISTANCE_SAMPLES) as u64 <= first,
+            "{first} and {second}"
+        );
     }
 
     #[test]

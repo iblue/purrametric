@@ -799,9 +799,8 @@ impl NurbsSurface {
     }
 
     /// Keep a verified rectangle of data without recomputing the control
-    /// points. Its open sides are [`DomainLimit::EndOfData`], and a side
-    /// that is a pole stays one. Periodic directions repeat over their
-    /// full original period.
+    /// points. Its open sides are [`DomainLimit::EndOfData`], a pole aside. Periodic
+    /// directions repeat over their full original period.
     ///
     /// # Parameters
     /// - `region` is the available data in the knot rectangle.
@@ -812,9 +811,10 @@ impl NurbsSurface {
     /// still describe the full polynomials for extraction.
     ///
     /// # Preconditions
-    /// The finite rectangle has resolved widths, lies within the defined
-    /// region, reaches every side that is a pole and spans the original
-    /// knot interval in every periodic direction.
+    /// The finite rectangle has resolved widths, lies within the
+    /// defined region, reaches every pole of the Surface and spans the
+    /// original knot interval in every periodic direction. A side that
+    /// is a pole stays one: the Surface ends there in a point.
     ///
     /// # Cost
     /// Constant time and storage. No knot insertion.
@@ -834,19 +834,6 @@ impl NurbsSurface {
     /// assert_eq!(domain.limit(SurfaceSide::VMax),Some(DomainLimit::EndOfData));
     /// ```
     pub fn limited_to_data(mut self, region: Box2) -> Self {
-        let sides = |b: Box2| [b.min.x, b.max.x, b.min.y, b.max.y];
-        let poles: [bool; 4] = std::array::from_fn(|side| self.pole(side));
-        assert!(
-            (0..4).all(|side| {
-                !poles[side]
-                    || equal_exact(
-                        &sides(region)[side],
-                        &sides(self.core.range)[side],
-                        "a side of the data as given: the pole itself, whose line of parameters is one point",
-                    )
-            }),
-            "the data reach every collapsed side"
-        );
         assert!(
             region.is_finite()
                 && !region.is_empty()
@@ -871,12 +858,21 @@ impl NurbsSurface {
                     "data on a periodic Surface must cover the whole period"
                 );
             } else {
-                for (side, limit) in core.limits.iter_mut().enumerate().skip(2 * i).take(2) {
-                    *limit = Some(if poles[side] {
+                for (side, (end, knot)) in [(ends.0, knots.range().0), (ends.1, knots.range().1)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let side = 2 * i + side;
+                    let limit = if self.pole(side) {
+                        assert!(
+                            equal_exact(&end, &knot, "a side that is one point is the end of the knots itself"),
+                            "data of a Surface with a pole reach it"
+                        );
                         DomainLimit::Pole
                     } else {
                         DomainLimit::EndOfData
-                    });
+                    };
+                    core.limits[side] = Some(limit);
                 }
             }
         }
@@ -902,33 +898,6 @@ impl NurbsSurface {
     /// Cut a search to the sides at which no evaluation is available.
     pub(crate) fn held_at_ends(&self, b: Box2) -> Box2 {
         b.intersection(&self.core.bounds())
-    }
-
-    /// Whether the Surface closes in a pole at an end of the knot interval `span` in u.
-    ///
-    /// # Preconditions
-    /// `span` is a knot interval in u, its ends the knots themselves.
-    ///
-    /// # Cost
-    /// O(1).
-    ///
-    /// # Examples
-    /// ```
-    /// use std::sync::Arc;
-    ///
-    /// use pm_geometry::{KnotVector, NurbsSurface};
-    /// use pm_numerics::{Range, Vec3};
-    ///
-    /// // A triangle with its corner at u = 0.
-    /// let knots = Arc::new(KnotVector::clamped_uniform(1, 1).expect("one span"));
-    /// let points = vec![Vec3::ZERO, Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y];
-    /// let corner = NurbsSurface::new(knots.clone(), knots, points, vec![]).expect("regular up to the corner");
-    /// assert!(corner.closes_over(Range::new(0.0, 1.0)));
-    /// ```
-    pub fn closes_over(&self, span: Range) -> bool {
-        let (lo, hi) = self.u_knots.range();
-        let same = |a: f64, b: f64| equal_exact(&a, &b, "the end of a knot interval against that of the knots");
-        (self.pole(0) && same(span.lo(), lo)) || (self.pole(1) && same(span.hi(), hi))
     }
 
     /// Whether the side of the index `side` ([`SurfaceSide::index`]) is one point.

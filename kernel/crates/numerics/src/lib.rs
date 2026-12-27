@@ -137,10 +137,10 @@ pub use math::{
 pub use matrix3::Mat3;
 pub use motion2::Motion2;
 pub use oriented_box::OrientedBox;
-pub use parts::{part_at, part_bound, part_bounds, smoothstep};
+pub use parts::{part_at, part_bound, part_bounds, part_middles, smoothstep};
 pub use places::with_places;
 pub use polynomial_places::PolynomialPlaces;
-pub use predicates::{crossing_share, in_circle, orient};
+pub use predicates::{convex_hull, crossing_share, in_circle, left_turns, orient};
 pub use quadrature::{
     BLOCK_NODES, COLUMN_EXACT_DEGREE, Integrand, KRONROD_EXACT_DEGREE, QUADRATURE_MAX_INTERVALS, Quadrature,
     QuadratureTarget, gauss_legendre,
@@ -156,7 +156,7 @@ pub use solve::{
     GN_PART_STEPS, GN_SHRINK, GN_SLIDE_FALL, GN_SLIDE_RATIO, GN_SLIDE_SHRINKS, GaussNewton, GaussNewtonResult,
     LeastSquares, Minimum, NEWTON_MAX_STEPS, Newton, SMALL_SYSTEM, SolveError, solve_small, solve_small_over,
 };
-pub use swings::swings;
+pub use swings::{swings, swings_above};
 pub use traced::{TracedPoints, TracedPolyline, TracedSegments, TracedVector};
 pub use transform::Transform;
 pub use trig::TrigPolynomial;

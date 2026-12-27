@@ -18,11 +18,11 @@ pub use pm_geometry::CurvatureBounds;
 /// both from one trial. Only [`CurvatureBounds::transverse_range`]
 /// has verified reach, even where the polynomial net continues farther.
 pub struct FittedCurvatureStrip {
-    /// Prescribed section at the lower end approached from inside.
+    /// Prescribed section at the lower end of [`CurvatureStrip::prescribed`], approached from inside.
     pub reference: pm_geometry::CurvatureArc,
     /// The polynomial Surface and PCurves on the two solver supports.
     pub strip: CurvatureStrip,
-    /// Position and reach over the entire longitudinal interval.
+    /// Position and reach over all rows with prescribed sections.
     pub bounds: CurvatureBounds,
 }
 
@@ -99,7 +99,11 @@ pub trait GeometricAlgorithmsBlendBuild {
     /// sections and on the material retained after trimming.
     ///
     /// # Preconditions
-    /// As for [`Self::verified_curvature_strip`] with a regular ball.
+    /// As for [`Self::verified_curvature_strip`] with a regular ball. An
+    /// end may run out where the supports become tangent, with its limit in
+    /// the data of the build ([`BlendBuild::set_run_out`]): there the
+    /// prescribed sections end short of it, and one row closes the strip in
+    /// the point of the touch ([`CurvatureStrip::closed_at`]).
     /// The interior joints are strictly increasing and resolved. At
     /// each joint the ball solution is C1 and the supports are C2 with
     /// smooth incident cells. A periodic selection has no interior
@@ -184,10 +188,15 @@ impl GeometricAlgorithmsBlendBuild for BlendBuild {
     ) -> Result<Vec<FittedCurvatureStrip>, SectionRejection> {
         let build = Build::of(self);
         let definition = self.definition();
+        let mut closings = [None; 2];
+        for (closing, limit) in closings.iter_mut().zip(self.data().run_outs()) {
+            *closing = limit.as_ref().map(|limit| build.closing(shape, limit)).transpose()?;
+        }
+        let last_section = |end: usize, given: f64| closings[end].map_or(given, |(at, _)| at);
         let mut ends = Vec::with_capacity(joints.len() + 2);
-        ends.push(definition.t0());
+        ends.push(last_section(0, definition.t0()));
         ends.extend_from_slice(joints);
-        ends.push(definition.t1());
+        ends.push(last_section(1, definition.t1()));
         assert!(
             ends.windows(2)
                 .all(|p| match pm_numerics::compare_parameters(p[0], p[1]) {
@@ -203,22 +212,30 @@ impl GeometricAlgorithmsBlendBuild for BlendBuild {
             patches: [first, second],
         })?;
         let mut rows = checks.into_iter();
+        let last = nets.len() - 1;
         let strips = nets
             .into_iter()
-            .map(|net| {
+            .enumerate()
+            .map(|(i, net)| {
                 let count = net.stations.len() - 1;
                 let bounds = rows
                     .by_ref()
                     .take(count)
                     .reduce(CurvatureBounds::combined)
                     .expect("each accepted strip covers at least one checked row");
-                FittedCurvatureStrip {
-                    reference: net.reference,
-                    strip: net.strip,
-                    bounds,
+                let mut strip = net.strip;
+                for (end, outer) in [0, last].into_iter().enumerate() {
+                    if let Some((_, touch)) = closings[end].filter(|_| i == outer) {
+                        strip = build.closed_strip(&strip, end, &touch)?;
+                    }
                 }
+                Ok(FittedCurvatureStrip {
+                    reference: net.reference,
+                    strip,
+                    bounds,
+                })
             })
-            .collect();
+            .collect::<Result<_, SectionRejection>>()?;
         assert_eq!(rows.len(), 0, "every verified row belongs to one strip");
         Ok(strips)
     }
@@ -235,7 +252,7 @@ impl GeometricAlgorithmsBlendBuild for BlendBuild {
             ),
             "the strip must cover the entire selection"
         );
-        build.check_rows(net, shape, None)
+        build.check_rows(net, Range::new(range.0, range.1), shape, None)
     }
 }
 
@@ -343,7 +360,11 @@ impl Build<'_> {
         Ok((nets, checks))
     }
 
-    /// Check the final controls after any change of basis or of domain.
+    /// Check the final controls of the rows over `rows` after any change of
+    /// basis or of domain.
+    ///
+    /// # Preconditions
+    /// `rows` starts and ends at knots of `net`.
     ///
     /// # Cost
     /// The proofs of the rows side by side on the threads of the pool ([`pm_trace::map_slots_until`]), a row of
@@ -351,11 +372,22 @@ impl Build<'_> {
     fn check_rows(
         &self,
         net: &NurbsSurface,
+        rows: Range,
         shape: f64,
         centres: Option<&pm_geometry::Pieces<pm_numerics::Vec3>>,
     ) -> Result<CurvatureBounds, SectionRejection> {
-        let mut breaks = vec![net.u_knots().range().0];
-        breaks.extend(net.u_knots().intervals().map(|(_, _, b)| b));
+        let mut breaks = vec![rows.lo()];
+        let ends = net.u_knots().intervals().map(|(_, _, b)| b);
+        breaks.extend(ends.filter(|&b| {
+            let above = |x: f64, y: f64| {
+                compare_exact(
+                    x,
+                    y,
+                    "a knot against the ends of the prescribed rows, knots of the same net",
+                ) == Ordering::Greater
+            };
+            above(b, rows.lo()) && !above(b, rows.hi())
+        }));
         let stations = self.curvature_stations(&breaks)?;
         let pairs: Vec<[SectionSolution; 2]> = stations.windows(2).map(|pair| [pair[0], pair[1]]).collect();
         let proofs = self.definition.row_proofs();
@@ -410,7 +442,7 @@ impl Build<'_> {
         let bounds = match strip.motion.filter(CheckedRows::accepts) {
             Some(bounds) => bounds,
             None => self
-                .check_rows(&strip.net, shape, Some(&strip.centres))
+                .check_rows(&strip.net, strip.prescribed(), shape, Some(&strip.centres))
                 .map_err(failed)?,
         };
         let data = FittedCurvatureStrip {
