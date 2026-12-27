@@ -678,6 +678,9 @@ For H held intervals, ordering costs O(H log H) time and O(H) space. A free rect
 Not built in this stage, each a point of its own:
 
 - **Entries on a Face that is split** ([section](#held-sides-whose-curvature-jumps)): an entry has to name its piece.
+- **The names of the nets of a Face that is split:** the page lists a line per net, all with the name of the Face. "Piece 1 of 3" from the i18n tells them apart, together with the entries per piece.
+- **An Edge that is almost tangent and not named** (its Faces turn by more than the tangency rule of the kernel allows, but by at most 0.1°) is held in position only and may turn by some tenths of a degree afterwards: measured from 0.003° to 0.36° and from 0.007° to 0.18° on one Face that is split. No warning tells it. The condition G1 on such an Edge asks for the tangency; on that Face it leaves 0.0001° and 0.0098°, with 343 control points instead of 253. The way out by default is the rule that a joint gets no worse than it was: an Edge whose Faces turn by at most 0.1° everywhere along it is held tangent without being named, and the net is accepted place by place up to the larger of 0.01° and the angle at that place before; the page shows the angle where it is above 0.01°. A prototype of this rule reached the same 0.0001° and 0.0098° on that Face.
+- **Faces beside a very short bent side:** two lofted Faces with a side of 0.35 mm and one of 1.3 mm that turn by about 13° miss that side by 0.0016 mm and 0.0019 mm at the largest number of spans, where 0.001 mm is allowed, and are refused with `EdgeOff`. The cause is not known.
 - **Held trims on a box map**, images requiring a change of Edge parameter, `extend` and `shrink` off.
 - **The tube map** (`NoChart { reason: Tube }`, open point 4).
 - **Edges held through spans** (open point 1): on the sides map every held Edge lies on a side.
