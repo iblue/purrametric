@@ -121,6 +121,45 @@ describe('A tool chosen by its key while the pointer rests', () => {
   });
 });
 
+/**
+ * Two lines that meet in the point 62 at (−20, 40), or are cut back from it: the level one ends at the point `level`,
+ * the upright one begins at `upright`.
+ */
+function cornerOfTwo(level: 62 | 65, upright: 62 | 66): Pick<SketchView, 'points' | 'entities'> {
+  const along = lineBetween(60, [61, [-60, 40]], [level, [level === 62 ? -20 : -26, 40]]);
+  const up = lineBetween(63, [upright, [-20, upright === 62 ? 40 : 46]], [64, [-20, 90]]);
+  const others = [...along.points, ...up.points].filter(({ name }) => name !== 62);
+  return { points: [pointOn(62, [-20, 40]), ...others], entities: [along.entity, up.entity] };
+}
+
+describe('A corner the pointer comes back to', () => {
+  it('is cut in the preview again where the pointer was there before the last preview ended', async () => {
+    // The preview cuts the lines back until the kernel answers that it ended.
+    const whole = { ...answerOfOpen(), ...cornerOfTwo(62, 62) };
+    const cut = { ...answerOfOpen(), ...cornerOfTwo(65, 66) };
+    const opened = await slowSketch((request) => {
+      const { type } = request.body;
+      if (type === 'previewSketch') {
+        return { kind: 'ok', body: { type: 'sketch', sketch: cut, views: [] } };
+      }
+      return type === 'endSketchPreview'
+        ? held({ type: 'sketch', sketch: whole, views: [] })
+        : withSketch((sketch) => ({ ...sketch, ...cornerOfTwo(62, 62) }))(request);
+    });
+    const { app, transport, overlay, release } = opened;
+    const shown = () => app.store.getState().sketch?.entities[0]?.geometry;
+    chooseTool('chamfer');
+    fireEvent.pointerMove(overlay, pointerAt(-20, 40));
+    await waitFor(() => expect(shown()).toMatchObject({ end: 65 }));
+    fireEvent.pointerMove(overlay, pointerAt(100, -60));
+    fireEvent.pointerMove(overlay, pointerAt(-20, 40));
+    expect(transport.requestsOf('previewSketch')).toHaveLength(1);
+    await release();
+    await waitFor(() => expect(transport.requestsOf('previewSketch')).toHaveLength(2));
+    await waitFor(() => expect(shown()).toMatchObject({ end: 65 }));
+  });
+});
+
 describe('A modifier pressed while the pointer rests', () => {
   it('changes what the pointer shows as the click takes it: Ctrl a free position, released the snap again', async () => {
     const { app, overlay, transport } = await openSketchShell();
