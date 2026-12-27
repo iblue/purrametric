@@ -523,7 +523,16 @@ Identifying a single constrained contact takes constant time and one optional Ed
 
 ## A cliff beside a notch
 
-Where a support is narrower than the reach of the ball, the ball never stands on it. The table of overflows then prefers its far Edge: the ball rolls along it where the blend can be built with it, and the blend notches over it otherwise. Decided for each blended Edge alone, two blends that meet at a corner of that support could end differently: the ball on the far Edge has its centre nearer to the support than the one that notches, so the two bands meet in a step, although both have the same radius. Blends of one convexity that meet at a Vertex over one support, and all lie beyond it, therefore keep its far Edges together or notch over it together.
+Where a support is narrower than the reach of the ball, the ball never stands on it. What becomes of its far Edge is asked in this order:
+
+| The far Edge of the support | The blend |
+|---|---|
+| Meets a Vertex at which the chain ends: the Face behind that Edge closes the blend there. | Is carried on along both supports and cut off by that Face all along, as at any [end](blend-end-faces.md#what-ends-a-band). Where the Edge runs from the one end of the chain to the other, the two cuts are one. The ball rolls along the Edge only if the caller names it. |
+| Lies in the middle of the chain. | The ball rolls along the Edge where the blend can be built with it, and the blend notches over it otherwise. |
+
+The end comes first so that the result goes on smoothly with the size. A flat milled into a shaft of radius 13 ends at a wall 2.5 mm high, and the arc over that wall runs from the one end of its foot to the other. The shaft cuts a round of that foot off at both ends up to the size of 2.5 mm, and all along from there on: the round adds 18.142 mm³ at 2.4999 mm and 18.145 mm³ at 2.5001 mm. A ball that rolled along the arc from 2.5 mm on would add about 15.4 mm³ there. A [unit test](../kernel/crates/operations/src/blend_tests.rs) holds the volumes at 2.4, 2.6 and 7 mm against the integral over the height of the wall.
+
+In the middle of a chain the choice is not made for each blended Edge alone. Two blends that meet at a corner of that support could then end differently: the ball on the far Edge has its centre nearer to the support than the one that notches, so the two bands meet in a step, although both have the same radius. Blends of one convexity that meet at a Vertex over one support, and all lie beyond it, therefore keep its far Edges together or notch over it together.
 
 | The blend beside a kept far Edge, over the same support | The kept Edge |
 |---|---|

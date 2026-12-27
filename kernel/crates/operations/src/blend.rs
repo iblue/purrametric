@@ -2056,7 +2056,7 @@ pub(super) fn beyond_on_a_support(world: &World, supports: &[FaceId], lane: Lane
 ///
 /// # Errors
 /// [`BlendError::Consumed`] for the first edge given without `skip_unblendable` in a chain of which no piece of any
-/// edge survived the first round. An edge gone from a chain that goes on beside it goes without a word, as the part of a
+/// edge survived the first round. An edge gone from a chain that goes on beside it goes without a word, as a part of a
 /// longer one would: where vertices divide a run into edges is no part of its shape. So does a chain of edges that may
 /// be passed over;
 /// [`BlendError::CourseWithoutLength`] where the part of a course over a piece has no arc length. The errors of the

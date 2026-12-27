@@ -8912,7 +8912,10 @@ enum OverflowPlace {
 
 impl OverflowPlace {
     /// The place of an overflow in the middle of a chain unless `at_chain_end`: a crossing of the contact curve, or a
-    /// support it never stood on (`beyond`).
+    /// support it never stood on (`beyond`). The end of the chain comes first: the face behind an edge there closes the
+    /// blend, and beside a support lower than the ball everywhere that edge can run from the one end of the chain to
+    /// the other. The face then cuts the blend off all along, and the shape goes on smoothly from the largest size at
+    /// which the ball still stands on the support.
     fn of(at_chain_end: bool, beyond: bool) -> OverflowPlace {
         match (at_chain_end, beyond) {
             (true, _) => OverflowPlace::ChainEnd,

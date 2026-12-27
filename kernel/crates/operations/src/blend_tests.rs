@@ -3928,6 +3928,35 @@ fn a_blend_ends_on_the_wall_at_its_end_whichever_edge_of_the_foot_its_contact_me
     }
 }
 
+#[test]
+fn a_blend_beside_a_wall_lower_than_its_size_is_cut_off_all_along_where_one_face_closes_both_its_ends() {
+    // A flat milled into a shaft of the radius 13 ends at a wall 2.5 high, the segment of the circle beyond the flat.
+    // The arc over the wall runs from the one end of its foot to the other. Up to the size 2.5 the shaft cuts the blend
+    // off at both ends; from there on the two cuts are one, and the volume goes on without a step. With a ball that
+    // rolled along the arc from there on it would jump.
+    const SHAFT: f64 = 13.0;
+    const FLAT: f64 = 10.5;
+    // The part of the wall below the height d.
+    let wall = |d: f64| {
+        let below = |u: f64| u * sqrt(SHAFT * SHAFT - u * u) + SHAFT * SHAFT * asin(u / SHAFT);
+        below(f64::min(FLAT + d, SHAFT)) - below(FLAT)
+    };
+    for size in [2.4, 2.6, 7.0] {
+        for round in [true, false] {
+            let mut world = World::new();
+            let body = column(&mut world, 1, 0.0, 0.0, SHAFT, -10.0, 24.0);
+            let tool = block(&mut world, 2, Vec3::new(FLAT, -20.0, 0.0), Vec3::new(20.0, 20.0, 20.0));
+            world
+                .boolean(body, &[tool], BoolOp::Subtract)
+                .expect("a flat on a shaft");
+            name_all(&mut world);
+            let foot = edge_through(&world, body, Vec3::new(FLAT, 0.0, 0.0));
+            let added = taken_along_a_rim(round, size, wall, SHAFT - FLAT);
+            assert_blended_apart(&mut world, body, &[foot], (round, size), -added);
+        }
+    }
+}
+
 /// A rib of the height 10 on a plate, whose end Face of `width` stands at x = 0 before the rest of it. Carried on
 /// before that Face, the wall beside it at y = 0 comes in over it by `leans[0]` per length, that at y = `width` by
 /// `leans[1]`, or goes away from it where that is negative. The plate goes on before x = 0.3 as far as the line `front`
