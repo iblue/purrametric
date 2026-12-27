@@ -1198,7 +1198,10 @@ fn an_edge_has_a_side_from_the_size_on_over_which_its_faces_part_by_more_than_an
         let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([rise; 3]), 1.0);
         let edge = world.edge(edge);
         let opening = edge.opening(0.5);
-        assert!((opening + rise).abs() < 1e-11, "a strip that rises makes a valley: {opening}");
+        assert!(
+            (opening + rise).abs() < 1e-11,
+            "a strip that rises makes a valley: {opening}"
+        );
         for size in [0.0, 1.0, 9.9] {
             assert_eq!(edge.convexity(0.5, size), Convexity::Smooth, "over {size} mm");
             assert!(edge.joins_smoothly_at(0.5, size));

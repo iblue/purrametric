@@ -36,12 +36,12 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Basis, Curve, CurveEval, Frame2, KnotVector, NurbsError, NurbsSurface, PCurve, SQUARE_SIDES, SidesMap,
-    SquareMapError, Surface, SurfaceDerivatives, SurfaceEval,
+    Basis, ControlLaying, Curve, CurveEval, Frame2, KnotVector, NurbsError, NurbsSurface, PCurve, SQUARE_SIDES,
+    SidesMap, SplineData, SquareMapError, Surface, SurfaceDerivatives, SurfaceEval,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, Extremum, LINEAR_RESOLUTION, SolveError, SymmetricEnvelope, Vec2, Vec3,
-    atan2, classify, compare_exact, compare_parameters, larger_exact, part_bound, part_bounds,
+    atan2, classify, compare_exact, compare_parameters, larger_exact, part_bound, part_bounds, sin_cos,
 };
 
 use crate::rebuild::REBUILD_PLACES_PER_POINT;
@@ -109,6 +109,29 @@ pub struct OtherSide<'a> {
     pub left: bool,
 }
 
+/// The degree in which the tangent planes of [`SmoothPlanes`] change along their Edge: that of one span of a net with
+/// the default degree, so that a net with few spans can follow them.
+const PLANE_DEGREE: usize = 5;
+
+/// Tangent planes along an Edge that change along it as smoothly as one span of a net. Two nets that are held to the
+/// same planes along a common Edge are tangent to each other; both follow them with few spans, which they could not do
+/// with the planes of a Surface that waves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SmoothPlanes {
+    /// A field of the degree [`PLANE_DEGREE`] over the parameters of the Edge, without weights. Its part across the Edge
+    /// is the direction of the normal.
+    field: SplineData,
+}
+
+impl SmoothPlanes {
+    /// The normal at the parameter `t` of the Edge that runs there in the direction `along`, of length 1; none where the
+    /// field runs along the Edge.
+    fn normal(&self, t: f64, along: Vec3) -> Option<Vec3> {
+        let field = self.field.eval(t);
+        (field - along * field.dot(along)).normalized()
+    }
+}
+
 /// A held interval of a side of the net. The caller supplies one or two other sides and a valid order.
 #[derive(Clone, Debug)]
 pub struct FreeformPiece<'a> {
@@ -121,6 +144,9 @@ pub struct FreeformPiece<'a> {
     /// The other side: one Surface (a Face that stays, or the Face itself for an open Edge), or two (the mean of two
     /// rebuilt Faces).
     pub others: Vec<OtherSide<'a>>,
+    /// The tangent planes the piece follows in place of those of the other sides; none where it follows these. They are
+    /// of the order 1: with them, `order` is at most 1.
+    pub planes: Option<Arc<SmoothPlanes>>,
 }
 
 /// Why a held piece has no tangent plane to follow at a place.
@@ -133,9 +159,9 @@ enum NoNormal {
 }
 
 impl FreeformPiece<'_> {
-    /// The outward normal the piece asks of the net at the parameter `tau` of its Edge, of length 1: that of the other
-    /// side, of two rebuilt Faces the normalized sum of both. With it the derivatives of the other sides there up to
-    /// the order `m`, as many as there are other sides.
+    /// The outward normal the piece asks of the net at the parameter `tau` of its Edge, of length 1: that of its own
+    /// planes, or without them that of the other side, of two rebuilt Faces the normalized sum of both. With it the
+    /// derivatives of the other sides there up to the order `m`, as many as there are other sides.
     fn target_normal(&self, tau: f64, m: usize, lever: f64) -> Result<(Vec3, [SurfaceDerivatives; 2]), NoNormal> {
         let mut sides = [SurfaceDerivatives::new(m); 2];
         let mut sum = Vec3::ZERO;
@@ -152,7 +178,17 @@ impl FreeformPiece<'_> {
                 Comparison::Less => panic!("a length is not negative, got {}", sum.length()),
             },
         };
-        Ok((normal, sides))
+        let Some(planes) = &self.planes else {
+            return Ok((normal, sides));
+        };
+        assert!(
+            self.order <= 1,
+            "planes along an Edge are followed in the order 1, asked {}",
+            self.order
+        );
+        let along = self.curve.derivative(tau).normalized().ok_or(NoNormal::Undefined)?;
+        let own = planes.normal(tau, along).ok_or(NoNormal::Undefined)?;
+        Ok((own, sides))
     }
 }
 
@@ -202,50 +238,105 @@ impl FreeformInput<'_> {
         }
     }
 
-    /// How far the tangent plane that a held piece asks for lies, at a corner of the square, from the one the net has
-    /// there: the plane of the two held sides that meet in the corner, which the net follows in position. Where the two
-    /// differ, the net misses the tangency at that corner with any number of spans.
+    /// How the tangent plane that a held piece asks for lies, at the corners of the square, against the one the net has
+    /// there: the plane of the two held sides that meet in the corner, which the net follows in position.
     ///
     /// # Parameters
     /// - `side`, `piece`: the piece asked about.
     ///
     /// # Returns
-    /// The larger angle between the two planes at the ends of the piece that are corners, in radians, from 0 to π/2;
-    /// none for a free piece, one held in position only, one that reaches no corner with a held side, and where the
-    /// two sides run along each other or a tangent or a normal is undefined.
+    /// For the start and the end of the piece in the sense of its side: at a corner the turn about the Edge that takes
+    /// the plane asked for into that of the sides. None for a free piece, one held in position only, an end that is no
+    /// corner with a held side, and where the two sides run along each other or a tangent or a normal is undefined.
     ///
     /// # Preconditions
     /// `side` < 4; `piece` is a piece of that side.
     ///
     /// # Cost
     /// Per corner a point of three curves and the first derivatives of the Surfaces of the other sides.
-    pub fn corner_mismatch(&self, side: usize, piece: usize) -> Option<f64> {
-        let asked = self.pieces[side][piece].as_ref().filter(|asked| asked.order >= 1)?;
+    pub fn corner_turns(&self, side: usize, piece: usize) -> [Option<CornerTurn>; 2] {
         let at_corner = |own_share: f64, next: usize, next_share: f64| {
-            let (own_piece, tau) = self.map.on_side(side, own_share);
+            let asked = self.pieces[side][piece].as_ref().filter(|asked| asked.order >= 1)?;
+            let (own_piece, parameter) = self.map.on_side(side, own_share);
             if own_piece != piece {
                 return None;
             }
-            let (next_piece, next_tau) = self.map.on_side(next, next_share);
+            let (next_piece, next_parameter) = self.map.on_side(next, next_share);
             let met = self.pieces[next][next_piece].as_ref()?;
-            let own = asked.curve.derivative(tau).normalized()?;
-            let across = own.cross(met.curve.derivative(next_tau).normalized()?);
-            match classify(across.length(), ANGULAR_RESOLUTION) {
+            let own = asked.curve.derivative(parameter).normalized()?;
+            let sides = own.cross(met.curve.derivative(next_parameter).normalized()?);
+            match classify(sides.length(), ANGULAR_RESOLUTION) {
                 Comparison::Greater => (),
                 Comparison::Within | Comparison::Less => return None,
             }
-            let (normal, _) = asked.target_normal(tau, 1, self.lever).ok()?;
-            Some(atan2(across.cross(normal).length(), across.dot(normal).abs()))
+            let (normal, _) = asked.target_normal(parameter, 1, self.lever).ok()?;
+            // The planes have no sides: the turn is the smaller one, at most a right angle.
+            let (sine, cosine) = (own.dot(normal.cross(sides)), normal.dot(sides));
+            let angle = match classify(cosine, ANGULAR_RESOLUTION) {
+                Comparison::Less => atan2(-sine, -cosine),
+                Comparison::Within | Comparison::Greater => atan2(sine, cosine),
+            };
+            Some(CornerTurn { parameter, angle })
         };
-        let corners = [
+        [
             at_corner(0.0, (side + SQUARE_SIDES - 1) % SQUARE_SIDES, 1.0),
             at_corner(1.0, (side + 1) % SQUARE_SIDES, 0.0),
-        ];
-        corners
-            .into_iter()
-            .flatten()
+        ]
+    }
+
+    /// Smooth tangent planes along a held piece that agree at its ends with the held sides that meet there: those the
+    /// piece asks for, turned about the Edge by the angles `ends` at its ends ([`FreeformInput::corner_turns`]) and
+    /// between them by an angle that changes evenly, brought to the degree [`PLANE_DEGREE`] by least squares with fixed
+    /// ends. None where a normal is undefined or the least squares fail.
+    ///
+    /// # Preconditions
+    /// `side` < 4; `piece` is a held piece of that side; the parameters of `ends` ascend.
+    ///
+    /// # Cost
+    /// The derivatives of the Surfaces of the other sides at some twenty places.
+    pub fn smooth_planes(&self, side: usize, piece: usize, ends: [CornerTurn; 2]) -> Option<SmoothPlanes> {
+        let asked = self.pieces[side][piece].as_ref()?;
+        let [start, end] = ends;
+        let turned = |part: f64| {
+            let t = start.parameter + (end.parameter - start.parameter) * part;
+            let along = asked.curve.derivative(t).normalized()?;
+            let (normal, _) = asked.target_normal(t, 1, self.lever).ok()?;
+            let (sine, cosine) = sin_cos(start.angle + (end.angle - start.angle) * part);
+            Some((t, normal * cosine + along.cross(normal) * sine))
+        };
+        let samples = freeform_places(PLANE_DEGREE, 1).into_iter().map(turned);
+        let (places, normals): (Vec<f64>, Vec<Vec3>) = samples.collect::<Option<Vec<_>>>()?.into_iter().unzip();
+        let mut layings = [ControlLaying::Free; PLANE_DEGREE + 1];
+        layings[0] = ControlLaying::Held(*normals.first()?);
+        layings[PLANE_DEGREE] = ControlLaying::Held(*normals.last()?);
+        let knots = [start.parameter, end.parameter].map(|t| [t; PLANE_DEGREE + 1]).concat();
+        let fitted = SplineData::least_squares(PLANE_DEGREE, knots, false, &layings, &places, &normals);
+        let (field, _) = fitted.ok()?;
+        Some(SmoothPlanes { field })
+    }
+
+    /// The larger angle at the corners of a held piece between the tangent plane it asks for and that of the held sides
+    /// ([`FreeformInput::corner_turns`]), in radians, from 0 to π/2; none where neither end has one. Where it is not
+    /// zero, the net misses the tangency at that corner with any number of spans.
+    ///
+    /// # Preconditions
+    /// Those of [`FreeformInput::corner_turns`].
+    pub fn corner_mismatch(&self, side: usize, piece: usize) -> Option<f64> {
+        let turns = self.corner_turns(side, piece).into_iter().flatten();
+        turns
+            .map(|turn| turn.angle.abs())
             .reduce(|a, b| larger_exact(a, b, "two angles of one piece, the larger decides"))
     }
+}
+
+/// The turn at a corner of the square that takes the tangent plane a held piece asks for into that of the held sides
+/// ([`FreeformInput::corner_turns`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CornerTurn {
+    /// The parameter of the piece's Edge at the corner.
+    pub parameter: f64,
+    /// The angle about the direction of the Edge's curve, by the right hand, in radians, from −π/2 to π/2.
+    pub angle: f64,
 }
 
 /// Why a base net cannot be made.

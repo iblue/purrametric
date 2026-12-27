@@ -1069,6 +1069,9 @@ impl Coded for OperationFailure {
                     FreeformError::FreeOnSharedEdge { .. } => {
                         data.segment("FreeOnSharedEdge");
                     }
+                    FreeformError::EditsOnPieces { .. } => {
+                        data.segment("EditsOnPieces");
+                    }
                     FreeformError::NoCommonTangentPlane { .. } => {
                         data.segment("NoCommonTangentPlane");
                     }
@@ -1077,6 +1080,9 @@ impl Coded for OperationFailure {
                     }
                     FreeformError::EdgeOff { gap, .. } => {
                         data.segment("EdgeOff").number(gap).number(MAX_LOCAL_TOL);
+                    }
+                    FreeformError::EdgeOffBothWays { gap, .. } => {
+                        data.segment("EdgeOffBothWays").number(gap).number(MAX_LOCAL_TOL);
                     }
                     FreeformError::ContinuityMissed { order, measured, .. } => {
                         // The angle in degrees, the relative differences in percent, as the user reads them.
@@ -3476,6 +3482,11 @@ mod tests {
                 vec![],
             ),
             (
+                FreeformError::EdgeOffBothWays { edge, gap: 0.25 },
+                "Operation.Freeform.EdgeOffBothWays",
+                vec![0.25, MAX_LOCAL_TOL],
+            ),
+            (
                 FreeformError::EdgeOff { edge, gap: 0.25 },
                 "Operation.Freeform.EdgeOff",
                 vec![0.25, MAX_LOCAL_TOL],
@@ -3526,6 +3537,11 @@ mod tests {
                 FreeformError::SidesNotOrdered { face: face_id },
                 "Operation.Freeform.SidesNotOrdered",
                 vec![50.0],
+            ),
+            (
+                FreeformError::EditsOnPieces { face: face_id },
+                "Operation.Freeform.EditsOnPieces",
+                vec![],
             ),
             (
                 FreeformError::CornerOffTangent {

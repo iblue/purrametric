@@ -584,7 +584,12 @@ edges: Array<FreeformEdgeSpec>,
 /**
  * The entries, in the order they apply.
  */
-edits: Array<FreeformEntrySpec>, } | { "type": "knit", 
+edits: Array<FreeformEntrySpec>, 
+/**
+ * Whether a face is cut into pieces with a net each where the curvature of its sides jumps so far that no net
+ * follows them. False where it is missing.
+ */
+split: boolean, } | { "type": "knit", 
 /**
  * The surface bodies, in the order chosen; at least one. The first gives the result its body and its name.
  */
