@@ -259,7 +259,7 @@ pub use released::ReleasedEntity;
 pub use shape::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, Shape};
 pub use sight::Pointer;
 pub use sketch::{FramePlane, Sketch, SketchSpace};
-pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, snap_points};
+pub use snap_points::{SegmentEnd, SnapAxis, SnapCurve, SnapKind, SnapPoint, snap_points};
 pub use solve::DragPull;
 pub use sources::PointOnSource;
 pub use taken::SourceInUse;

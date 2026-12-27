@@ -1,0 +1,90 @@
+{
+  "format": "purrametric-part",
+  "version": 2,
+  "names": [
+    { "type": "numbered", "owner": null, "kind": 1, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 26, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 53, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 1 },
+    { "type": "numbered", "owner": null, "kind": 61, "number": 1 },
+    { "type": "numbered", "owner": null, "kind": 112, "number": 1 }
+  ],
+  "groups": [],
+  "counters": [
+    { "kind": 1, "next": 3 },
+    { "kind": 61, "next": 2 },
+    { "kind": 112, "next": 2 }
+  ],
+  "features": [
+    {
+      "name": 0,
+      "suppressed": false,
+      "hidden": false,
+      "drivers": [],
+      "spec": { "type": "sketch", "placement": { "type": "base", "plane": "Right" }, "flip": false },
+      "content": {
+        "type": "sketch",
+        "sketch": {
+          "counters": [
+            { "kind": 26, "next": 2 },
+            { "kind": 52, "next": 2 }
+          ],
+          "nextPiece": 1,
+          "points": [],
+          "entities": [
+            {
+              "name": 1,
+              "geometry": { "type": "circle", "center": 2, "radius": 29.210000003127185 },
+              "construction": false
+            }
+          ],
+          "constraints": [
+            {
+              "name": 3,
+              "condition": { "type": "diameter", "circle": 1, "value": 58.42 },
+              "label": [69.428505153831, 52.398699139236314]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": 4,
+      "suppressed": false,
+      "hidden": true,
+      "drivers": [],
+      "spec": {
+        "type": "plane",
+        "definition": {
+          "type": "offset",
+          "base": { "type": "base", "plane": "Right" },
+          "distance": 10.0,
+          "reverse": true
+        },
+        "flip": false
+      },
+      "content": null
+    },
+    {
+      "name": 5,
+      "suppressed": false,
+      "hidden": false,
+      "drivers": [],
+      "spec": {
+        "type": "transformSketch",
+        "source": { "kind": "Sketch", "name": 0 },
+        "result": "link",
+        "placement": {
+          "type": "plane",
+          "placement": { "type": "on", "reference": { "kind": "Plane", "name": 4 } },
+          "flip": false
+        },
+        "origin": null,
+        "axes": "sketch",
+        "motion": { "shift": [-1.0, 3.0, 0.0], "axis": "x", "angle": 0.06981317007977318 }
+      },
+      "content": null
+    }
+  ],
+  "rollback": 3
+}

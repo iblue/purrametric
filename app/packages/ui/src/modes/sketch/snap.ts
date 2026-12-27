@@ -2,7 +2,7 @@
 // else to the free position. Of several points the nearest is meant, and of those the hand cannot aim apart
 // (`SAME_AIM_PX`) the first in this order: a point the tool placed already, an existing point, the middle of a line, a point of the model (a vertex, a
 // point of an earlier sketch), a point the kernel offers (an intersection, a quadrant, a tangent point, a foot, the
-// middle or centre of an edge); of curves likewise one of the sketch, then one of the model (an edge, a curve of an
+// middle or centre of an edge, an outermost point of a circle seen edge-on); of curves likewise one of the sketch, then one of the model (an edge, a curve of an
 // earlier sketch). Nothing is found that the view does not show: what the kernel offers on a curve of the model counts
 // where the curve is seen, and of several at the same place of the screen the one in front.
 //

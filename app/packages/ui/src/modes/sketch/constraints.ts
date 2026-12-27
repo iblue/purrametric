@@ -10,6 +10,7 @@ import { named, type Op } from '@purrametric/store';
 
 import {
   commonPoint,
+  hasCenterOutside,
   hasRelation,
   hasTwoEnds,
   isElliptical,
@@ -111,8 +112,7 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
   let other = false;
   for (const name of selection) {
     const geometry = lookup.entity(name)?.geometry;
-    const object = lookup.outside(name);
-    const kind = object === null ? null : outsideKind(object, lookup.sketch.space);
+    const kind = outsideKind(name, lookup);
     if (isFixed(name, lookup)) {
       fixed.add(name);
     }
@@ -140,7 +140,8 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  * cannot move (see `isFixed`):
  *
  * - coincident: two or more points, which become one (the point that cannot move stays, else the first point); or a point
- *   and a circle or an arc, of the sketch or outside it, whose centre and the point become one;
+ *   and a circle or an arc of the sketch, or a circle, an ellipse or an arc outside it however it is seen (see
+ *   `hasCenterOutside`), whose centre and the point become one;
  * - horizontal, vertical: one or more lines that can move (each), or two or more points, all level with one of them
  *   (e.g. a point and the origin: the point on an axis);
  * - parallel, collinear, equal length: two or more lines, each related to one of them;
@@ -301,9 +302,8 @@ function endsThroughPoints(geometry: ViewGeometry | undefined): boolean {
  * outside it, or another open spline through points.
  */
 function takesSplineEnd(kind: Direction, curve: NameId, spline: ViewGeometry, lookup: SketchLookup): boolean {
-  const object = lookup.outside(curve);
-  if (object !== null) {
-    const outside = outsideKind(object, lookup.sketch.space);
+  if (lookup.outside(curve) !== null) {
+    const outside = outsideKind(curve, lookup);
     return outside === 'line' || (kind === 'tangent' && (outside === 'round' || outside === 'fixedCurve'));
   }
   const geometry = lookup.entity(curve)?.geometry;
@@ -370,11 +370,12 @@ function coincidence(selection: readonly NameId[], lookup: SketchLookup): readon
   const { points, rounds, fixed } = parts(selection, lookup);
   const [point] = points;
   const [round] = rounds;
-  if (selection.length === 2 && point !== undefined && round !== undefined && lookup.outside(round) !== null) {
+  const outside = selection.find((name) => hasCenterOutside(name, lookup));
+  if (selection.length === 2 && point !== undefined && outside !== undefined) {
     // The centre of a curve of the model is a point the kernel takes into the sketch, which has no name before.
     return fixed.has(point)
       ? []
-      : [{ type: 'mergePoints', keep: { type: 'pointOf', curve: round, role: 'center' }, remove: named(point) }];
+      : [{ type: 'mergePoints', keep: { type: 'pointOf', curve: outside, role: 'center' }, remove: named(point) }];
   }
   const geometry = round === undefined ? undefined : lookup.entity(round)?.geometry;
   const centre = geometry?.type === 'circle' || geometry?.type === 'arc' ? geometry.center : undefined;
@@ -441,7 +442,7 @@ function pivotPairs(names: readonly NameId[], lookup: SketchLookup): readonly Pi
 function hasMiddle(curve: NameId, lookup: SketchLookup): boolean {
   const object = lookup.outside(curve);
   if (object !== null) {
-    return 'closed' in object && !object.closed;
+    return 'closed' in object && (!object.closed || outsideKind(curve, lookup) === 'line');
   }
   const geometry = lookup.entity(curve)?.geometry;
   return (

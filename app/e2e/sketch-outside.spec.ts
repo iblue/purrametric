@@ -1,10 +1,21 @@
 // Linking a sketch to the model under it as a user meets it: what the pointer finds on a block from every side, and which
 // object of the block the sketch then holds. Checked against what the kernel reported: the sources of the derivations of
 // the open sketch, looked up in the view of the model before it, and the solved positions.
+import { readFile } from 'node:fs/promises';
+
 import type { Page } from '@playwright/test';
 
 import { appUrl, choose, expect, settled, snapshot, test } from './fixtures';
-import { BLOCK, clickWorld, constraintTypes, openSketchOnBlock, openSketchView, turnView } from './sketch';
+import {
+  BLOCK,
+  clickWorld,
+  constraintTypes,
+  expectAt,
+  openSketchOnBlock,
+  openSketchView,
+  SOLVED,
+  turnView,
+} from './sketch';
 
 /** How close a point of a mesh of the view lies to where the block has it, in mm: the rounding of single precision. */
 const ON_MESH = 1e-4;
@@ -90,4 +101,50 @@ test('nothing links to a body that is hidden', async ({ page, kernel }) => {
   await clickWorld(page, [0, y, height], [1, -1]);
   expect(await linkedHeights(page)).toEqual([]);
   expect((await openSketchView(page)).points).toHaveLength(4);
+});
+
+/** The lean of the copied circle of `circle-seen-edge-on.part.json` against the z axis, in radians: 4°. */
+const LEAN = 0.06981317007977318;
+
+/** The top of that circle as the sketch on Front sees it: its centre at (−10, 3) and its radius along the lean. */
+const LEANING_TOP = [-10 + 29.210000003127185 * Math.sin(LEAN), 3 + 29.210000003127185 * Math.cos(LEAN)] as const;
+
+/** Opens the part of a circle on Right and its leaning copy beside it, and a sketch on Front, which sees both edge-on. */
+async function openSketchBesideCircles(page: Page, url: string): Promise<void> {
+  await page.goto(url);
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
+  const part = await readFile(new URL('files/circle-seen-edge-on.part.json', import.meta.url), 'utf8');
+  await page.evaluate(async (text) => {
+    const actions = window.purrametric?.actions;
+    await actions?.openPart(text, 'circles');
+    const placement = { type: 'base', plane: 'Front' } as const;
+    await actions?.edit({ type: 'insert', spec: { type: 'sketch', placement, flip: false }, expressions: [] });
+    await actions?.openSketch(window.purrametric?.store.getState().part?.features.at(-1)?.name ?? 0);
+  }, part);
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('sketch');
+  await expect.poll(() => page.evaluate(() => window.purrametricViewer?.moving() ?? true)).toBe(false);
+  await settled(page);
+}
+
+test('a line from the top of a circle seen edge-on stands across it', async ({ page, kernel }) => {
+  await openSketchBesideCircles(page, appUrl(kernel));
+  await choose(page, 'tool.line');
+  const [x, y] = LEANING_TOP;
+  await clickWorld(page, [x, 0, y], [1, -1]);
+  // To the left and slightly up, a few pixels beside the direction across the circle.
+  const length = 20;
+  await clickWorld(page, [x - length * Math.cos(LEAN), 0, y + length * Math.sin(LEAN)], [0, 3]);
+  expect(await constraintTypes(page)).toEqual(['perpendicular']);
+  const { points, entities } = await openSketchView(page);
+  const at = (name: number) => points.find((point) => point.name === name)?.position ?? [Number.NaN, Number.NaN];
+  const drawn = entities.at(-1)?.geometry;
+  if (drawn?.type !== 'line') {
+    throw new Error('a line was drawn');
+  }
+  const [start, end] = [at(drawn.start), at(drawn.end)];
+  expectAt(start, [x, y]);
+  // Across the circle, which leans by `LEAN` from upright: no part along it, and away to the left.
+  expect(Math.abs((end[0] - x) * Math.sin(LEAN) + (end[1] - y) * Math.cos(LEAN))).toBeLessThan(SOLVED);
+  expect(end[0]).toBeLessThan(x - length / 2);
+  expect((await snapshot(page)).notices).toEqual([]);
 });

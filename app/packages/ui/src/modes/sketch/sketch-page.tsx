@@ -203,7 +203,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
   const status = sketchStatus(sketch);
   const tool = uiState.sketchTool;
   const selected = new Set(state.selection);
-  const lookup = lookupSketch(sketch, outsideObjects(state));
+  const lookup = lookupSketch(sketch, outsideObjects(state), state.curveImages);
   const text = selectedText(state.selection, lookup);
   const fullness = tool === 'conic' ? previewedFullness(lookup) : null;
   // The links to other components always show: what follows another component is no matter of the selection.

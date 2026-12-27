@@ -2015,12 +2015,14 @@ describe('what a snap means', () => {
     expect(constraints).toEqual([{ type: 'midpoint', point: created(1), curve: named(7) }]);
   });
 
-  it('starts a line on the centre or the middle of an edge, a point of its reference geometry', () => {
-    for (const [type, role] of [
-      ['center', 'center'],
-      ['arcMiddle', 'mid'],
+  it('starts a line on the centre, the middle or an outermost point of an edge, a point of its reference geometry', () => {
+    for (const [offer, role] of [
+      [{ type: 'center', curve: 7 }, 'center'],
+      [{ type: 'arcMiddle', curve: 7 }, 'mid'],
+      [{ type: 'outermost', curve: 7, end: 'start' }, 'start'],
+      [{ type: 'outermost', curve: 7, end: 'end' }, 'end'],
     ] as const) {
-      const ops = lineTo(snapped(5, 0, offered({ type, curve: 7 })));
+      const ops = lineTo(snapped(5, 0, offered(offer)));
       const line = ops.find((op) => op.type === 'addEntity');
       expect(line).toMatchObject({ geometry: { end: { type: 'pointOf', curve: 7, role } } });
       expect(ops.filter((op) => op.type === 'addPoint')).toHaveLength(1);

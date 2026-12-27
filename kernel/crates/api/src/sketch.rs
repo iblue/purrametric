@@ -27,20 +27,20 @@ use pm_protocol::NameId;
 use pm_protocol::feature::BasePlane;
 use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint, SketchPieceView};
 use pm_protocol::sketch::{
-    BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CopyLossView, CurvePoint, DerivationKindSpec, DimensionCandidate,
-    DimensionGeometryView, DimensionPick, DimensionView, EntitySpec, FrameView, LaidFaceView, LaidFacesView,
-    LaidRegionView, RegionView, ShapeSpec, SketchChamferSpec, SketchConstraintView, SketchDerivationView,
-    SketchEntityView, SketchLinkView, SketchOp, SketchPointView, SketchRef as WireRef, SketchSpaceView, SketchView,
-    SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec, SplitPlaceSpec, StagedFaceView, SurfaceSketchView,
-    TurnCopyView, TurnView, TurnedRef, UnwrapStageView,
+    BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CopyLossView, CurveImageKind, CurveImageView, CurvePoint,
+    DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionPick, DimensionView, EntitySpec, FrameView,
+    LaidFaceView, LaidFacesView, LaidRegionView, RegionView, SegmentEndView, ShapeSpec, SketchChamferSpec,
+    SketchConstraintView, SketchDerivationView, SketchEntityView, SketchLinkView, SketchOp, SketchPointView,
+    SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec,
+    SplitPlaceSpec, StagedFaceView, SurfaceSketchView, TurnCopyView, TurnView, TurnedRef, UnwrapStageView,
 };
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, ChamferSize, CircleEntity, ConicEntity, Constraint, ControlPointSplineEntity,
     CopyLoss, CurveOnFaces, DerivationId, DerivationKind, Derived, DerivedPoint, DimensionGeometry, EllipseEntity,
     EllipticalArcEntity, Entity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane,
     GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, OffsetSides, PointEntity,
-    Pointer, Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind,
-    SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
+    Pointer, Region, SegmentEnd, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve,
+    SnapKind, SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -740,6 +740,8 @@ impl<'a> Translation<'a> {
         let token = match role {
             CurvePoint::Center => Token::Center,
             CurvePoint::Mid => Token::Mid,
+            CurvePoint::Start => Token::Start,
+            CurvePoint::End => Token::End,
         };
         let kind = DerivationKind::Convert;
         let is_outside = sketch.object(&curve).is_err();
@@ -800,11 +802,13 @@ fn yielded_point(derived: &Derived, at: usize) -> usize {
     FIRST_YIELDED + derived.entities.len() + at
 }
 
-/// The point in the role `role` that a curve is built on; none for a curve that has no such point.
+/// The centre or the middle that a curve is built on; none for a curve that has no such point, and for its ends, which
+/// the sketch names as points of its own.
 fn point_in_role<P>(geometry: &EntityGeometry<P>, role: CurvePoint) -> Option<&P> {
     match role {
         CurvePoint::Center => geometry.center(),
         CurvePoint::Mid => geometry.mid(),
+        CurvePoint::Start | CurvePoint::End => None,
     }
 }
 
@@ -1070,9 +1074,9 @@ pub fn dimension_candidates(
 }
 
 /// How an operation names what a derivation would take into a sketch under `name`: by the object outside the sketch it
-/// is the image of, or as the centre or the middle of that object's curve. The inverse of what [`Translation::named`]
-/// and [`Translation::point_of`] resolve. None for what no operation can name, e.g. the ends of the line a circle is
-/// seen as.
+/// is the image of, or as the centre, the middle or an outermost point of that object's curve. The inverse of what
+/// [`Translation::named`] and [`Translation::point_of`] resolve. None for what no operation can name, e.g. the ends of
+/// the semi-axes of an ellipse.
 fn outside_reference(name: &Name, names: &mut NameTable) -> Option<TurnedRef> {
     let NameBody::Created { role, sources, .. } = name.body() else {
         return None;
@@ -1084,6 +1088,8 @@ fn outside_reference(name: &Name, names: &mut NameTable) -> Option<TurnedRef> {
         Token::Projected => return Some(TurnedRef::Name { name: names.id(source) }),
         Token::Center => CurvePoint::Center,
         Token::Mid => CurvePoint::Mid,
+        Token::Start => CurvePoint::Start,
+        Token::End => CurvePoint::End,
         _ => return None,
     };
     Some(TurnedRef::PointOf {
@@ -1169,10 +1175,66 @@ pub fn snap_point_views(
                 SnapKind::Center { curve } => SnapKindView::Center {
                     curve: names.id(&curve),
                 },
+                SnapKind::Outermost { curve, end } => SnapKindView::Outermost {
+                    curve: names.id(&curve),
+                    end: match end {
+                        SegmentEnd::Start => SegmentEndView::Start,
+                        SegmentEnd::End => SegmentEndView::End,
+                    },
+                },
             },
             turn: point.turn,
         })
         .collect())
+}
+
+/// What the curves outside the open sketch become in it, on the session's names: the kind of the image a relation to
+/// the curve holds for, with the direction of a line and the centre of a circle or an arc. A curve seen edge-on is a
+/// line there and a circle in a tilted plane an ellipse, whatever they are in space.
+///
+/// # Parameters
+/// - `outside`: the curves of the model before the sketch, as it takes them.
+/// - `names`: the session's names, which get the names of the curves.
+///
+/// # Returns
+/// The images in the order of `outside`.
+///
+/// # Preconditions
+/// The curves are such as a derivation yields: none is a conic by its tangents, a spline of the sketch or a text.
+///
+/// # Cost
+/// O(curves).
+pub fn curve_image_views(outside: &[SnapCurve], names: &mut NameTable) -> Vec<CurveImageView> {
+    let image = |geometry: &EntityGeometry<Vec3>| match geometry {
+        // The ends of a line lie apart, or the curve would be a point there.
+        EntityGeometry::Line(line) => (line.end - line.start)
+            .normalized()
+            .map(|direction| CurveImageKind::Line {
+                direction: direction.into(),
+            }),
+        EntityGeometry::Circle(circle) => Some(CurveImageKind::Round {
+            center: circle.center.into(),
+        }),
+        EntityGeometry::Arc(arc) => Some(CurveImageKind::Round {
+            center: arc.center.into(),
+        }),
+        EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => Some(CurveImageKind::Ellipse),
+        EntityGeometry::FixedCurve(_) => Some(CurveImageKind::FixedCurve),
+        EntityGeometry::Point(_)
+        | EntityGeometry::Conic(_)
+        | EntityGeometry::InterpolatingSpline(_)
+        | EntityGeometry::ControlPointSpline(_)
+        | EntityGeometry::Text(_)
+        | EntityGeometry::FixedPlane(_) => panic!("no derivation of a curve yields {geometry:?} as its image"),
+    };
+    outside
+        .iter()
+        .filter_map(|curve| {
+            let image = image(&curve.geometry)?;
+            let curve = names.id(&curve.name);
+            Some(CurveImageView { curve, image })
+        })
+        .collect()
 }
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions but that

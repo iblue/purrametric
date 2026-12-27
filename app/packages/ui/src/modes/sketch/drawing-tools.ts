@@ -637,13 +637,13 @@ function leavingFrom(start: Snap, context: ToolContext): LeavingInSpace | null {
 function leavingOnPlane(start: Snap, context: ToolContext): Leaving | null {
   const { target, position } = start;
   if (target.kind === 'point') {
-    return leavingPoint({ name: target.point, turn: target.turn }, context.lookup, context.outside);
+    return leavingPoint({ name: target.point, turn: target.turn }, context.lookup);
   }
   // The centre of an edge lies on no curve; everything else names the curves it lies on.
   if (target.kind === 'offered' && target.offered.type === 'center') {
     return null;
   }
-  return leavingCurves(startCurves({ kind: 'snap', snap: start }), position, context.lookup, context.outside);
+  return leavingCurves(startCurves({ kind: 'snap', snap: start }), position, context.lookup);
 }
 
 /** The batch of a tangent arc to `cursor`; none before its start is placed or with its end on its start. */

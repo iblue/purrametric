@@ -890,7 +890,7 @@ function selectedPicks({ selection, lookup }: ToolContext): readonly Seen[] {
     const object = lookup.outside(name);
     return object === null
       ? lookup.point(name) !== null || isCurveEntity(lookup, name)
-      : outsideKind(object, lookup.sketch.space) !== null;
+      : outsideKind(name, lookup) !== null;
   };
   return selection.length <= 2 && selection.every(measurable) ? selection.map((name) => ({ name, turn: 0 })) : [];
 }

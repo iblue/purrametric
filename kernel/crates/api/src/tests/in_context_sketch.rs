@@ -353,7 +353,7 @@ fn an_edge_and_a_corner_of_another_component_are_taken_by_every_operation_as_tho
 
 fn snap_points_around(context: &mut Context, around: Vec<Vec<NameId>>) -> Vec<SnapPointView> {
     match context.ui.send(RequestBody::SnapPoints { anchor: None, around }) {
-        ReplyBody::SnapPoints { points } => points,
+        ReplyBody::SnapPoints { points, .. } => points,
         other => panic!("no points: {other:?}"),
     }
 }

@@ -367,7 +367,7 @@ const CONSTRAINT_LOOK: { readonly [K in ConstraintKind]: { icon: IconName; label
 
 /** The open sketch by name, with the objects outside it, or none if no sketch is open. */
 function openLookup(state: AppState) {
-  return state.sketch ? lookupSketch(state.sketch, outsideObjects(state)) : null;
+  return state.sketch ? lookupSketch(state.sketch, outsideObjects(state), state.curveImages) : null;
 }
 
 /** The operations of a constraint kind on the sketch's selection. */

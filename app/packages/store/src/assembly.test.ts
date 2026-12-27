@@ -356,7 +356,7 @@ function kernel(shown: { assembly: AssemblyView }) {
       return { kind: 'ok', body: { type: 'sketch', sketch: SKETCH, views: [view([1], true)] } };
     }
     if (body.type === 'snapPoints') {
-      return { kind: 'ok', body: { type: 'snapPoints', points: [] } };
+      return { kind: 'ok', body: { type: 'snapPoints', points: [], images: [] } };
     }
     if (body.type === 'sketchSurroundings') {
       // The component 6 offers its face 40 by the name 600, every other nothing the kernel could name.
