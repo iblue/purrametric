@@ -760,7 +760,8 @@ pub(crate) fn regenerated_copy(
 }
 
 /// Whether `error` says that a feature has no effect: its tools and the bodies of its scope do not meet (an addition
-/// that touches nothing, a removal or an intersection that shares no volume, a trim whose tools cut no body it trims).
+/// that touches nothing, a removal or an intersection that shares no volume, a trim whose tools cut no body it trims,
+/// sheets that do not divide each other).
 fn without_effect(error: &FeatureError) -> bool {
     matches!(
         error,
@@ -769,6 +770,7 @@ fn without_effect(error: &FeatureError) -> bool {
                 | ParameterError::NothingRemoved
                 | ParameterError::NoOverlap(_)
                 | ParameterError::NothingTrimmed(_)
+                | ParameterError::NothingDivided(_)
         )
     )
 }

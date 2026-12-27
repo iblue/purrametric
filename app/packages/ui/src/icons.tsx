@@ -1001,6 +1001,15 @@ const BODIES = {
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M17.2 10L20.66 12L12 17L8.54 15Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6" stroke="${A}"` +
     ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>`,
+  // Two sheets that cross in the vertical line of the middle, as `trimSurface` draws them: the two arms that stay form a
+  // corner in grey, the two that go are dashed outlines in the accent.
+  mutualTrim:
+    `<path d="M12 6L20.66 11L20.66 18L12 13Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>` +
+    `<path d="M12 6L20.66 1L20.66 8L12 13Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>` +
+    `<path d="M12 6L3.34 1L3.34 8L12 13Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 6L3.34 11L3.34 18L12 13Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
   // The cube of `part` cut by a sheet across its middle: the lower part stays grey, the sheet in the accent reaches
   // beyond it, and the upper part that goes is a dashed outline in the accent.
   cutWithSurface:

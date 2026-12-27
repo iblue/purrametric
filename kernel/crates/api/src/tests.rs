@@ -15,10 +15,10 @@ use pm_protocol::feature::{
     FreeformEntrySpec, FreeformFrame, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
     InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion,
     MotionSpace, MoveFrame, MoveTargetView, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
-    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick, PointChoice, PointDefinition,
+    ParameterView, PiecePick, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick, PointChoice, PointDefinition,
     ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
     Seed, SeedParameterView, SurfaceLine, SurfaceOrigin, SurfaceParameter, ThickenSide, ThinWallSpec, Thread,
-    ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    ThreadExtent, ToolOperation, TrimKeep, TrimPieceView, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
@@ -7698,6 +7698,96 @@ fn a_sheet_is_trimmed_at_a_plane_by_a_feature_that_survives_the_file() {
     assert_eq!(reopened.features[4].spec, spec, "the same names in the same session");
     assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
     assert!(!views[0].bodies[0].solid);
+}
+
+#[test]
+fn the_pieces_of_a_mutual_trim_come_with_the_preview_and_the_picked_ones_survive_the_file() {
+    // Two walls 10 high that cross in the z axis, along x from −15 to 10 and along y from −10 to 20, not joined and with
+    // nothing picked.
+    let mut ui = Ui::new();
+    let content = include_str!("../../../parts/mutual-trim/two-walls-that-stay-apart.part.json").to_owned();
+    let (opened, views) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(views[0].bodies.len(), 2);
+    let trim = opened.features.last().expect("the mutual trim").clone();
+    let FeatureSpec::MutualTrim { sheets, .. } = trim.spec else {
+        panic!("a mutual trim: {:?}", trim.spec);
+    };
+    let spec = |picks: Vec<NameId>, meaning: PiecePick| FeatureSpec::MutualTrim {
+        sheets: sheets.clone(),
+        solid: None,
+        picks,
+        meaning,
+        join: true,
+    };
+    let replaced = |spec: FeatureSpec| FeatureEdit::Replace {
+        feature: trim.name,
+        spec,
+        expressions: Vec::new(),
+    };
+    let previewed_pieces = |ui: &mut Ui, spec: FeatureSpec| {
+        let reply = ui.send(RequestBody::Preview {
+            edit: replaced(spec),
+            quality: None,
+        });
+        let ReplyBody::Previewed { pieces, part, .. } = reply else {
+            panic!("a preview: {reply:?}");
+        };
+        let status = part.features.last().expect("the mutual trim").status.clone();
+        (pieces, status)
+    };
+    // All four pieces cannot be joined; the preview shows them all the same.
+    let (pieces, status) = previewed_pieces(&mut ui, spec(Vec::new(), PiecePick::Drop));
+    assert_eq!(pieces.len(), 4);
+    assert!(
+        pieces
+            .iter()
+            .all(|piece| !piece.picked && sheets.contains(&piece.sheet))
+    );
+    let FeatureStatus::Failed { error } = status else {
+        panic!("four pieces meet in one edge: {status:?}");
+    };
+    assert_eq!(
+        (error.code.as_str(), error.objects.len()),
+        ("Parameter.PiecesCrowded", 2)
+    );
+    // The short arms, along x > 0 and y < 0, go.
+    let short = |piece: &TrimPieceView| piece.position[0] > 1e-6 || piece.position[1] < -1e-6;
+    let picks: Vec<NameId> = pieces.iter().filter(|p| short(p)).map(|p| p.piece).collect();
+    let dropped = spec(picks.clone(), PiecePick::Drop);
+    let (again, status) = previewed_pieces(&mut ui, dropped.clone());
+    assert_eq!(status, FeatureStatus::Ok);
+    assert!(again.iter().all(|piece| piece.picked == picks.contains(&piece.piece)));
+    let (trimmed, views) = part(ui.send(RequestBody::Edit {
+        edit: replaced(dropped.clone()),
+        quality: None,
+    }));
+    let last = trimmed.features.last().expect("the mutual trim");
+    assert_eq!((&last.status, &last.spec), (&FeatureStatus::Ok, &dropped));
+    assert_eq!(ui.text(last.name), "MutualTrim 1");
+    assert_eq!((views[0].bodies.len(), views[0].bodies[0].faces.len()), (1, 2));
+    // The other pieces kept are the same.
+    let others = pieces.iter().filter(|p| !short(p)).map(|p| p.piece).collect();
+    let (_, status) = previewed_pieces(&mut ui, spec(others, PiecePick::Keep));
+    assert_eq!(status, FeatureStatus::Ok);
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"mutualTrim""#) && content.contains(r#""meaning":"drop""#));
+    let (reopened, views) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    let last = reopened.features.last().expect("the mutual trim");
+    assert_eq!(
+        (&last.status, &last.spec),
+        (&FeatureStatus::Ok, &dropped),
+        "the same names"
+    );
+    assert_eq!(views[0].bodies.len(), 1);
+    // A piece of no sheet is refused only as an unknown name.
+    let refused = ui.refused(RequestBody::Edit {
+        edit: replaced(spec(vec![NameId(u32::MAX)], PiecePick::Drop)),
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
 }
 
 #[test]

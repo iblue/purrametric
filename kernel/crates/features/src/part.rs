@@ -7,7 +7,7 @@ use pm_arena::ID_REBUILD_THRESHOLD;
 use pm_cache::Scope;
 use pm_errors::{Bug, BugPayload};
 use pm_expression::{VariableTable, VariableValues};
-use pm_naming::{Name, NameBody, NameCounters, Relation, Token};
+use pm_naming::{Name, NameBody, NameCounters, Reference, Relation, Token};
 use pm_trace::{Clock, Module, Span, Trace, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 
 use crate::KERNEL_VERSION;
@@ -15,7 +15,6 @@ use crate::appearance::{Appearance, AppearanceTarget, Look, LookError};
 use crate::drivers::VariableRefusal;
 use crate::error::{BugFile, BugReport, BugSink, FeatureError, FeatureFailure, FeatureWarning, OperationKind};
 use crate::feature::Feature;
-use crate::reference::{FeaturesReference, Resolution};
 use crate::regeneration::{Regenerated, Regeneration};
 use crate::state::{PlacedSketch, State};
 
@@ -780,7 +779,7 @@ impl Part {
             let run = self.run(at, &input, &inputs, kept.as_ref())?;
             let state = run.state;
             kept = run.kept;
-            self.refresh(at, &input, &state, &run.resolutions);
+            self.refresh(at, &input, &state, run.refreshed);
             Arc::make_mut(&mut self.states)[at] = Some(state.clone());
             inputs.push(std::mem::replace(&mut input, state));
         }
@@ -896,10 +895,10 @@ impl Part {
         }
     }
 
-    /// Replaces the references of `features[at]` that its resolutions on `input` refresh, and the names its sketch
-    /// knows what it takes from outside by that have changed as those of the references have ([`Sketch::refreshed`]):
-    /// `state` is the state after the feature, which holds the sketch as it is now.
-    fn refresh(&mut self, at: usize, input: &State, state: &State, resolutions: &[Option<Resolution>]) {
+    /// Replaces the references of `features[at]` by those its regeneration on `input` refreshed, per reference one or
+    /// none, and the names its sketch knows what it takes from outside by that have changed as those of the references
+    /// have ([`Sketch::refreshed`]): `state` is the state after the feature, which holds the sketch as it is now.
+    fn refresh(&mut self, at: usize, input: &State, state: &State, refreshed: Vec<Option<Reference>>) {
         let feature = &self.features[at];
         let sketch = feature
             .edited_sketch()
@@ -912,24 +911,14 @@ impl Part {
         if let Some(sketch) = sketch {
             Arc::make_mut(&mut self.features)[at].set_edited_sketch(Arc::new(sketch));
         }
-        let refreshed: Vec<_> = self.features[at]
-            .references()
-            .into_iter()
-            .zip(resolutions)
-            .enumerate()
-            .filter_map(|(i, (reference, resolution))| {
-                resolution
-                    .as_ref()
-                    .and_then(|r| reference.refreshed(input, r))
-                    .map(|r| (i, r))
-            })
-            .collect();
-        if refreshed.is_empty() {
+        if refreshed.iter().all(Option::is_none) {
             return;
         }
         let feature = &mut Arc::make_mut(&mut self.features)[at];
-        for (i, reference) in refreshed {
-            feature.set_reference(i, reference);
+        for (i, reference) in refreshed.into_iter().enumerate() {
+            if let Some(reference) = reference {
+                feature.set_reference(i, reference);
+            }
         }
     }
 
@@ -947,7 +936,7 @@ impl Part {
         if feature.is_suppressed() {
             return Ok(Regenerated {
                 state: input.clone(),
-                resolutions: vec![None; feature.references().len()],
+                refreshed: vec![None; feature.references().len()],
                 kept: kept.cloned(),
             });
         }

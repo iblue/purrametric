@@ -1,0 +1,156 @@
+{
+  "test": "mutual-trim/two-walls-and-a-block-across-one",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 2,
+      "edges": 7,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 200.0,
+      "centroid": [
+        -7.5,
+        2.5,
+        5.0
+      ],
+      "min": [
+        -15.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        0.0,
+        5.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 2 · Side(Sketch 2 / Line 1) ‹MutualTrim 1: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 1))›"
+      ]
+    },
+    {
+      "name": "Extrude 2 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 120.0,
+      "centroid": [
+        0.0,
+        14.0,
+        5.0
+      ],
+      "min": [
+        0.0,
+        8.0,
+        0.0
+      ],
+      "max": [
+        0.0,
+        20.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 2 · Side(Sketch 2 / Line 1) ‹MutualTrim 1: Piece›"
+      ]
+    },
+    {
+      "name": "Extrude 3 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 600.0000000000003,
+      "area": 580.0000000000001,
+      "centroid": [
+        0.0,
+        6.5,
+        10.0
+      ],
+      "min": [
+        -5.0,
+        5.0,
+        0.0
+      ],
+      "max": [
+        5.0,
+        8.0,
+        20.0
+      ],
+      "faceNames": [
+        "Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)",
+        "Extrude 3 · Side(Sketch 3 / Line 1)",
+        "Extrude 3 · Side(Sketch 3 / Line 2)",
+        "Extrude 3 · Side(Sketch 3 / Line 3)",
+        "Extrude 3 · Side(Sketch 3 / Line 4)",
+        "Extrude 3 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 60
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 420,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "MutualTrim 1",
+      "counters": {
+        "CandidatePairs": 19,
+        "Classifications": 26,
+        "CurveEvaluations": 338,
+        "CurveSurfaceIntersections": 15,
+        "FaceIntersections": 4,
+        "LeafCopies": 27,
+        "Projections": 65,
+        "SurfaceEvaluations": 190,
+        "SurfaceIntersections": 4
+      }
+    }
+  ]
+}

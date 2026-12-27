@@ -47,6 +47,7 @@ mod local;
 mod loft;
 mod meownurbs;
 mod merge;
+mod mutual_trim;
 mod nested;
 mod parameter_cut;
 mod patch;
@@ -93,6 +94,7 @@ pub use loft::{
     SheetConnection, SheetGuide,
 };
 pub use meownurbs::{MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource};
+pub use mutual_trim::{FaceSide, KeptPieces, SheetDivision, SheetPiece};
 pub use parameter_cut::ParameterCutError;
 pub use patch::PatchError;
 pub use pipe_cut::{PipeCutError, PipeCutRim, PipeCutSource};
@@ -1952,6 +1954,148 @@ pub trait OperationsWorld {
     /// ```
     fn knit(&mut self, sheets: &[BodyId], solid: bool, tolerance: Option<f64>) -> Result<Knitted, KnitError>;
 
+    /// Divides `sheets` along the curves in which they meet each other and the boundaries of `solids`, all at once, into
+    /// their pieces: the faces of a sheet that hang together across edges that are no cuts. The sheets stay bodies,
+    /// their faces split along the cuts; which pieces stay the caller then says to [`OperationsWorld::keep_pieces`].
+    /// The solids only cut, and are unchanged.
+    ///
+    /// A cut that ends inside a face, because the other sheet ends there, separates nothing. A sheet no other body
+    /// divides is one piece. Faces of two sheets that lie on each other are divided along each other's boundaries.
+    ///
+    /// # Parameters
+    /// - `sheets`: the sheets that cut each other, in the order that decides which name a joined sheet gets.
+    /// - `solids`: solids that cut them too.
+    ///
+    /// # Returns
+    /// The division with its pieces ([`SheetDivision::pieces`]).
+    ///
+    /// # Preconditions
+    /// The bodies are of this world, each named once; `sheets` are sheets, at least one, `solids` solids; two bodies or
+    /// more in all.
+    ///
+    /// # Errors
+    /// The failures of the arrangement: [`KnitError::IntersectionFailed`], [`KnitError::ToleranceExceeded`],
+    /// [`KnitError::BelowMinimumSize`], [`KnitError::SeamedRing`] and [`KnitError::Unresolved`]. The world may be
+    /// changed after them and is to be given up.
+    ///
+    /// # Cost
+    /// The arrangement of the bodies, a question per pair of their objects whose boxes meet; a copy of every solid;
+    /// O(lanes) to find the pieces and a reading of the faces at every cut edge.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileLoop, ProfileSegment};
+    /// use pm_topology::{Direction, World};
+    ///
+    /// let named = |token, n: u32| Name::numbered(None, token, n);
+    /// let square = |world: &mut World, corners: [Vec3; 4], normal: Vec3, n: u32| {
+    ///     let segments = (0..4)
+    ///         .map(|i| {
+    ///             let d = corners[(i + 1) % 4] - corners[i];
+    ///             ProfileSegment {
+    ///                 curve: Curve::Line(Line::new(corners[i], d * (1.0 / d.length()))),
+    ///                 t0: 0.0,
+    ///                 t1: d.length(),
+    ///                 direction: Direction::Along,
+    ///                 name: named(Token::Line, 10 * n + i as u32),
+    ///             }
+    ///         })
+    ///         .collect();
+    ///     let frame = Frame::new(corners[0], normal, corners[1] - corners[0]).expect("not parallel");
+    ///     let loops = [ProfileLoop { segments, corners: corners.to_vec() }];
+    ///     world
+    ///         .planar_sheet(Plane::new(frame), &loops, named(Token::Face, n), named(Token::Body, n))
+    ///         .expect("the corners match")
+    /// };
+    /// // A floor of side 10, and a wall across its middle that reaches as far below it as above.
+    /// let p = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    /// let mut world = World::new();
+    /// let on_ground = [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(10.0, 10.0, 0.0), p(0.0, 10.0, 0.0)];
+    /// let upright = [p(5.0, 0.0, -5.0), p(5.0, 10.0, -5.0), p(5.0, 10.0, 5.0), p(5.0, 0.0, 5.0)];
+    /// let floor = square(&mut world, on_ground, Vec3::Z, 1);
+    /// let wall = square(&mut world, upright, Vec3::X, 2);
+    /// let division = world.divide_sheets(&[floor, wall], &[]).expect("two planes cross");
+    /// assert_eq!(division.pieces().iter().map(|piece| piece.sheet).collect::<Vec<_>>(), [floor, floor, wall, wall]);
+    /// ```
+    fn divide_sheets(&mut self, sheets: &[BodyId], solids: &[BodyId]) -> Result<SheetDivision, KnitError>;
+
+    /// Keeps the pieces of a `division` that `keep` marks and drops the others. With `join` the pieces that stay are
+    /// joined along the cuts at which two of them meet, turned to face the same way where they do not (the pieces of
+    /// the sheet named first stay as they are), and every set that hangs together is one sheet, the body of the first
+    /// sheet it has faces of; without it every sheet keeps what stays of it, one body per connected set.
+    ///
+    /// Faces that lie side by side on one surface across a cut are not merged: the caller does so along the edges of
+    /// the result ([`OperationsWorld::merge_faces_along`]).
+    ///
+    /// # Parameters
+    /// - `division`: the division of the sheets.
+    /// - `keep`: per piece whether it stays, in the order of [`SheetDivision::pieces`].
+    /// - `join`: whether the pieces that stay are joined.
+    ///
+    /// # Returns
+    /// The sheets that remain, and the edges the cuts created or changed.
+    ///
+    /// # Preconditions
+    /// `division` was made in this world, which nothing changed since; `keep` has an entry per piece, at least one of
+    /// them true.
+    ///
+    /// # Errors
+    /// With `join` [`KnitError::NonManifold`] for the edges of a cut at which more than two faces would meet, and
+    /// [`KnitError::NotOrientable`]; in either case [`KnitError::ToleranceExceeded`] where an edge of the result lies
+    /// too far off its faces. The world is changed after them and is to be given up.
+    ///
+    /// # Cost
+    /// O(lanes of the dropped faces) to remove them; per pair of cut edges a merge; O(faces of the world) per sheet to
+    /// gather and regroup them.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileLoop, ProfileSegment};
+    /// use pm_topology::{Direction, World};
+    ///
+    /// let named = |token, n: u32| Name::numbered(None, token, n);
+    /// let square = |world: &mut World, corners: [Vec3; 4], normal: Vec3, n: u32| {
+    ///     let segments = (0..4)
+    ///         .map(|i| {
+    ///             let d = corners[(i + 1) % 4] - corners[i];
+    ///             ProfileSegment {
+    ///                 curve: Curve::Line(Line::new(corners[i], d * (1.0 / d.length()))),
+    ///                 t0: 0.0,
+    ///                 t1: d.length(),
+    ///                 direction: Direction::Along,
+    ///                 name: named(Token::Line, 10 * n + i as u32),
+    ///             }
+    ///         })
+    ///         .collect();
+    ///     let frame = Frame::new(corners[0], normal, corners[1] - corners[0]).expect("not parallel");
+    ///     let loops = [ProfileLoop { segments, corners: corners.to_vec() }];
+    ///     world
+    ///         .planar_sheet(Plane::new(frame), &loops, named(Token::Face, n), named(Token::Body, n))
+    ///         .expect("the corners match")
+    /// };
+    /// // A floor of side 10, and a wall across its middle that reaches as far below it as above.
+    /// let p = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    /// let mut world = World::new();
+    /// let on_ground = [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(10.0, 10.0, 0.0), p(0.0, 10.0, 0.0)];
+    /// let upright = [p(5.0, 0.0, -5.0), p(5.0, 10.0, -5.0), p(5.0, 10.0, 5.0), p(5.0, 0.0, 5.0)];
+    /// let floor = square(&mut world, on_ground, Vec3::Z, 1);
+    /// let wall = square(&mut world, upright, Vec3::X, 2);
+    /// let division = world.divide_sheets(&[floor, wall], &[]).expect("two planes cross");
+    /// // One half of the floor and one half of the wall, joined into an angle.
+    /// let kept = world.keep_pieces(&division, &[true, false, true, false], true).expect("two pieces meet");
+    /// assert_eq!(kept.bodies, [floor]);
+    /// assert_eq!((world.body(floor).faces().count(), world.body(floor).edges().count()), (2, 7));
+    /// ```
+    fn keep_pieces(&mut self, division: &SheetDivision, keep: &[bool], join: bool) -> Result<KeptPieces, KnitError>;
+
     /// What [`OperationsWorld::knit`] of `sheets` with `tolerance` would meet in its first steps, without changing the
     /// world: the groups of the sheets that hang together through the boundary edges they share, directly or through
     /// others (the sheets it would join into one body, where it does not refuse them for lying apart), and the pairs
@@ -3744,6 +3888,14 @@ impl OperationsWorld for World {
         knit::knit(self, sheets, solid, tolerance)
     }
 
+    fn divide_sheets(&mut self, sheets: &[BodyId], solids: &[BodyId]) -> Result<SheetDivision, KnitError> {
+        mutual_trim::divide_sheets(self, sheets, solids)
+    }
+
+    fn keep_pieces(&mut self, division: &SheetDivision, keep: &[bool], join: bool) -> Result<KeptPieces, KnitError> {
+        mutual_trim::keep_pieces(self, division, keep, join)
+    }
+
     fn knit_survey(&self, sheets: &[BodyId], tolerance: Option<f64>) -> Result<KnitSurvey, KnitError> {
         knit::knit_survey(self, sheets, tolerance)
     }
@@ -3918,6 +4070,8 @@ mod local_sweep_tests;
 mod long_sweep_tests;
 #[cfg(test)]
 mod meownurbs_tests;
+#[cfg(test)]
+mod mutual_trim_tests;
 #[cfg(test)]
 mod nested_tests;
 #[cfg(test)]

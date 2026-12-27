@@ -1,0 +1,33 @@
+# Checked by hand: as the corner of two walls, with a block over y from 5 to 8 that cuts the long arm along y; the piece
+# in it is dropped too. The corner is 15 · 10 and 5 · 10; beyond the block stays a sheet of 12 · 10 of its own. The block
+# of 10 · 3 · 20 is as it was: volume 600, area 60 + 26 · 20.
+description = "Two walls that cross in the z axis, trimmed with each other and by a block across one of them: the short arms and the piece in the block are dropped, and the block stays."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 2
+edges = 7
+vertices = 6
+genus = 0
+area = 200.0
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 120.0
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 600.0
+area = 580.0
+centroid = [0.0, 6.5, 10.0]

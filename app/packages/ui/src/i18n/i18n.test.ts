@@ -378,6 +378,28 @@ describe('the codes of a draft', () => {
   });
 });
 
+describe('the codes of a mutual trim', () => {
+  it('have a text in both languages', () => {
+    const codes = [
+      'Parameter.NotSheet',
+      'Parameter.NotSolid',
+      'Parameter.TooFewBodies',
+      'Parameter.NothingDivided',
+      'Parameter.NothingLeft',
+      'Parameter.PiecesCrowded',
+      'Operation.Knit.NotOrientable',
+      'Operation.Knit.Unresolved',
+      'Operation.Knit.IntersectionFailed.Coincident',
+      'Operation.Knit.IntersectionFailed.Tangential',
+    ];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+    }
+  });
+});
+
 describe('the codes of a pipe cut', () => {
   it('have a text in both languages', () => {
     const codes = [

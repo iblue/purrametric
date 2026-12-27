@@ -57,7 +57,7 @@
 //! stitching. This kernel keeps solids and sheets apart.
 
 mod assemble;
-mod regions;
+pub(crate) mod regions;
 pub(crate) mod shared;
 
 use regions::Classes;
@@ -290,11 +290,6 @@ impl Operands {
     /// The tools.
     pub(crate) fn tools(&self) -> &[BodyId] {
         &self.bodies[self.targets..]
-    }
-
-    /// The side (0 the target, 1 the tool) of a face of the operands, empty for another face.
-    pub(crate) fn side_of_face(&self, face: FaceId) -> Option<usize> {
-        self.participants.of_face(face).map(|p| p.0)
     }
 }
 

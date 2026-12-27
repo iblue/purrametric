@@ -1385,7 +1385,19 @@ describe('the registry of features', () => {
       [['plane', 'constructionPoint', 'helix', 'projectCurve', 'editCurve']],
       [['extrude', 'revolve', 'sweep', 'loft']],
       [['planarSurface', 'meowNurbs']],
-      [['pipeCut', 'offsetSurface', 'extendSurface', 'freeform', 'rebuildFace', 'trimSurface', 'knit', 'thicken']],
+      [
+        [
+          'pipeCut',
+          'offsetSurface',
+          'extendSurface',
+          'freeform',
+          'rebuildFace',
+          'trimSurface',
+          'mutualTrim',
+          'knit',
+          'thicken',
+        ],
+      ],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
       [['boolean', 'cutWithSurface', 'deleteFace', 'deleteBody', 'splitLine']],
     ]);

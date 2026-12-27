@@ -1820,7 +1820,12 @@ fn add_sheets(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) ->
             regions.dedup();
             Err(FeatureError::Parameter(ParameterError::NoContact(regions)))
         }
-        Err(error) => Err(crate::knit::knit_failure(ctx.state().world(), &sheets, error)),
+        Err(error) => Err(crate::knit::knit_failure(
+            OperationKind::Knit,
+            ctx.state().world(),
+            &sheets,
+            error,
+        )),
     }
 }
 

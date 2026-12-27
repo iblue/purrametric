@@ -508,6 +508,21 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         /// The radius of the zone, in mm; above 0.
         radius: f64,
     },
+    /// Sheets that cut each other along their intersections, and a solid that may cut them too; of the pieces the user
+    /// keeps some, joined into one sheet where they meet. Every piece keeps the names of its Faces, the solid stays as
+    /// it is.
+    MutualTrim {
+        /// The sheets; at least one, and two or more without a solid.
+        sheets: Vec<R>,
+        /// The solid that cuts the sheets.
+        solid: Option<R>,
+        /// The picked pieces, by the names the preview gives them ([`TrimPieceView`]).
+        picks: Vec<R>,
+        /// What picking a piece means.
+        meaning: PiecePick,
+        /// Whether the pieces that stay are joined where they meet; else every sheet stays one of its own.
+        join: bool,
+    },
     /// Faces of solids tilted to a draft angle against a pull direction, about the curve in which they cross a
     /// neutral plane, so that the part narrows along the pull; the faces around them grow or are cut back to meet
     /// them. Every face keeps its name, every solid its name.
@@ -784,6 +799,17 @@ impl TrimTool {
             TrimTool::Plane { plane } => plane.reference().into_iter().collect(),
         }
     }
+}
+
+/// What picking a piece of sheets that cut each other means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PiecePick {
+    /// The picked pieces stay, all others go.
+    Keep,
+    /// The picked pieces go, all others stay.
+    Drop,
 }
 
 /// Which pieces of a trimmed sheet, or which part of a cut solid, remain.
@@ -1394,6 +1420,20 @@ pub struct InstanceMarkerView {
     /// The centre of the box of the bodies moved by the motion of the instance; in a sketch the point its step starts
     /// at, moved so, in the coordinates of the sketch.
     pub position: [f64; 3],
+}
+
+/// A piece of sheets that cut each other, for the UI to show it and for the user to pick it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TrimPieceView {
+    /// The name a pick of it goes by; no object of the part carries it.
+    pub piece: NameId,
+    /// The sheet it is a piece of.
+    pub sheet: NameId,
+    /// A point inside it, in mm.
+    pub position: [f64; 3],
+    /// Whether it is picked, by its own name or by that of a piece it was cut from.
+    pub picked: bool,
 }
 
 /// Which heights over the plane of a projection of curves count.

@@ -1546,6 +1546,30 @@ fn regrouping_splits_shells_by_connectivity_and_reuses_them() {
 }
 
 #[test]
+fn gathering_takes_the_shells_of_sheets_and_solids_into_the_first_body() {
+    for kind in [BodyKind::Solid, BodyKind::Sheet] {
+        let mut world = World::new();
+        let bodies = [1, 2, 3].map(|number| cube(&mut world, number));
+        for body in bodies {
+            world.body_mut(body).set_kind(kind);
+        }
+        let first = world.body(bodies[0]).outer_shell().expect("a shell").id();
+        let shells = world.gather_shells(&bodies);
+        assert_eq!(shells.len(), 3, "a sheet may have several until each has a body");
+        assert_eq!(shells[0], first, "the component with the smallest face keeps the shell");
+        assert!(shells.iter().all(|&shell| world.shell(shell).faces().count() == 6));
+        assert!(shells.iter().all(|&shell| world.shell(shell).body().id() == bodies[0]));
+        assert!(
+            bodies[1..]
+                .iter()
+                .all(|&body| world.body(body).shells().next().is_none())
+        );
+        let alone = world.gather_shells(&bodies[..1]);
+        assert_eq!((alone.len(), alone[0]), (3, first), "alone a body is regrouped");
+    }
+}
+
+#[test]
 fn compacting_renumbers_and_keeps_the_structure() {
     let mut world = World::new();
     let a = cube(&mut world, 1);

@@ -44,6 +44,7 @@ import { MEOW_NURBS_FEATURE } from './meownurbs-feature';
 import { MIRROR_FEATURE } from './mirror-feature';
 import { LIP_FEATURE } from './lip-feature';
 import { MOVE_FACE_FEATURE } from './move-face-feature';
+import { MUTUAL_TRIM_FEATURE } from './mutual-trim-feature';
 import { PIPE_CUT_FEATURE } from './pipe-cut-feature';
 import { PLANAR_SURFACE_FEATURE } from './planar-surface-feature';
 import { PLANE_FEATURE } from './plane-feature';
@@ -95,6 +96,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   extendSurface: EXTEND_SURFACE_FEATURE,
   freeform: FREEFORM_FEATURE,
   trimSurface: TRIM_SURFACE_FEATURE,
+  mutualTrim: MUTUAL_TRIM_FEATURE,
   knit: KNIT_FEATURE,
   thicken: THICKEN_FEATURE,
   mirror: MIRROR_FEATURE,
@@ -179,6 +181,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.deleteBody, spec);
     case 'cutWithSurface':
       return apply(FEATURES.cutWithSurface, spec);
+    case 'mutualTrim':
+      return apply(FEATURES.mutualTrim, spec);
     case 'trimSurface':
       return apply(FEATURES.trimSurface, spec);
     case 'extendSurface':

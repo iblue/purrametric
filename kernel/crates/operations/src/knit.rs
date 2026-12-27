@@ -10,7 +10,7 @@
 //! | 2 Crossing | nothing may meet in the interior of a face ([`crossings`]) |
 //! | 3 Together | every sheet shares an edge with the others, directly or through others ([`together`]) |
 //! | 4 Splitting | edges split at the vertices of the others, and the pairs of counterparts (stamping) |
-//! | 5 Turning | no curve carries more than two edges ([`crowded`]); sheets turned so that the lanes of every pair run against each other ([`turned`]) |
+//! | 5 Turning | no curve carries more than two edges ([`crowded`]); sheets turned so that the lanes of every pair run against each other ([`to_reverse`]) |
 //! | 6 Joining | the pairs joined; a pair that would get more than two lanes fails |
 //! | 7 One body | all faces in the body of the first sheet, the others removed |
 //! | 8 A solid | where asked: no boundary edge is left, and the normals point outward |
@@ -41,7 +41,7 @@ use pm_geometric_algorithms::IntersectionError;
 use pm_numerics::{DisjointSets, Vec3};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, ShellId, VertexId, World};
 
-use crate::arrangement::join::{join, seal_tolerances, separate_fans};
+use crate::arrangement::join::{Joined, join, seal_tolerances, separate_fans};
 use crate::arrangement::stamp::{Stamped, Stamping};
 use crate::arrangement::table::{Carrier, Neighbours, SectionPartner, Table};
 use crate::arrangement::{ArrangementError, CandidatePair, Imprint, ParticipantSpec, Participants};
@@ -71,6 +71,9 @@ pub enum KnitError {
     BelowMinimumSize(VertexId, VertexId),
     /// A ring edge that another sheet splits has a curve that does not repeat over its range.
     SeamedRing(EdgeId),
+    /// The cuts bound a piece of this face without area: what the intersections give for sheets that touch within their
+    /// tolerances need not be consistent. Only where the sheets are cut, not where they are knit as they are.
+    Unresolved(FaceId),
 }
 
 impl From<ArrangementError> for KnitError {
@@ -82,9 +85,7 @@ impl From<ArrangementError> for KnitError {
             ArrangementError::BelowMinimumSize(a, b) => KnitError::BelowMinimumSize(a, b),
             ArrangementError::SeamedRing(edge) => KnitError::SeamedRing(edge),
             ArrangementError::NotManifold(edges) => KnitError::NonManifold(edges),
-            ArrangementError::NoRing(face) => {
-                unreachable!("knitting refuses what would be imprinted into a face, {face:?}")
-            }
+            ArrangementError::NoRing(face) => KnitError::Unresolved(face),
         }
     }
 }
@@ -231,45 +232,55 @@ pub(crate) fn knit_survey(world: &World, sheets: &[BodyId], tolerance: Option<f6
     })
 }
 
-/// The edges of the first pairs of counterparts that put more than two edges on one curve: an edge with two
-/// counterparts, and those two. Joined, they would be an edge with three faces.
+/// The edges of the first curve along which more than two faces would meet if every pair of counterparts were joined:
+/// a T of three sheets, or the interior of one sheet and the rim of another. Edges that are gone have no face.
 ///
 /// # Cost
 /// O(pairs · log pairs).
-fn crowded(stamped: &Stamped) -> Option<Vec<EdgeId>> {
-    let mut counterpart: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
+fn crowded(world: &World, stamped: &Stamped) -> Option<Vec<EdgeId>> {
+    let mut edges: Vec<EdgeId> = stamped.pairs.iter().flat_map(|pair| pair.edges).collect();
+    edges.retain(|&edge| world.edges().try_get(edge).is_some());
+    edges.sort_unstable();
+    edges.dedup();
+    let mut curves = DisjointSets::new(edges.len());
     for pair in &stamped.pairs {
-        for (edge, other) in [(pair.edges[0], pair.edges[1]), (pair.edges[1], pair.edges[0])] {
-            match counterpart.get(&edge) {
-                Some(&known) if known != other => return Some(vec![edge, known, other]),
-                _ => {
-                    counterpart.insert(edge, other);
-                }
-            }
+        if let [Ok(a), Ok(b)] = pair.edges.map(|edge| edges.binary_search(&edge)) {
+            curves.union(a, b);
         }
     }
-    None
+    let faces = |curve: &[EdgeId]| {
+        curve
+            .iter()
+            .map(|&edge| world.edge(edge).lanes().count())
+            .sum::<usize>()
+    };
+    curves
+        .groups_of(&edges)
+        .into_iter()
+        .find(|curve| curve.len() > 1 && faces(curve) > 2)
 }
 
-/// Per sheet whether it is reversed so that at every pair of counterparts the lanes of the two sheets run against
-/// each other, as the two lanes of one edge do: the first sheet stays, and each other one follows from a sheet it is
-/// joined to. Only pairs of two boundary edges count; what else lies on each other, joining refuses.
+/// The shells of `bodies` to reverse so that at every pair of counterparts the lanes of the two shells run against
+/// each other, as the two lanes of one edge do: of the shells that hang together through pairs the first in the order
+/// of `bodies` stays, and each other one follows from a shell it is joined to. Only pairs of two boundary edges count;
+/// what else lies on each other, joining refuses.
 ///
 /// # Errors
-/// [`KnitError::NotOrientable`] with the first edge of a pair whose sheets are turned otherwise by other pairs.
+/// [`KnitError::NotOrientable`] with the first edge of a pair whose shells are turned otherwise by other pairs.
 ///
 /// # Cost
-/// O(sheets · pairs).
-fn turned(
-    world: &World,
-    participants: &Participants,
-    stamped: &Stamped,
-    sheets: usize,
-) -> Result<Vec<bool>, KnitError> {
-    // Per pair the two sheets and whether their lanes run the same way along the common curve as they are.
+/// O(shells · pairs · log shells).
+fn to_reverse(world: &World, bodies: &[BodyId], stamped: &Stamped) -> Result<Vec<ShellId>, KnitError> {
+    let shells: Vec<ShellId> = bodies
+        .iter()
+        .flat_map(|&body| world.body(body).shells().map(|s| s.id()))
+        .collect();
+    let place: BTreeMap<ShellId, usize> = shells.iter().enumerate().map(|(k, &shell)| (shell, k)).collect();
+    // Per pair the two shells and whether their lanes run the same way along the common curve as they are.
     let mut links: Vec<(usize, usize, bool, EdgeId)> = Vec::new();
     for pair in &stamped.pairs {
         let lane_of = |edge: EdgeId| {
+            world.edges().try_get(edge)?;
             let mut lanes = world.edge(edge).lanes();
             match (lanes.next(), lanes.next()) {
                 (Some(lane), None) => Some(lane),
@@ -279,38 +290,88 @@ fn turned(
         let (Some(first), Some(second)) = (lane_of(pair.edges[0]), lane_of(pair.edges[1])) else {
             continue;
         };
-        let (Some(a), Some(b)) = (
-            participants.of_face(first.face().id()),
-            participants.of_face(second.face().id()),
-        ) else {
-            continue;
-        };
+        let [a, b] = [first, second].map(|lane| place[&lane.face().shell().id()]);
         let along = |direction: Direction| direction == Direction::Along;
         // The second lane seen along the first edge: reversed where the edges run against each other.
         let same = along(first.direction()) == (along(second.direction()) != pair.opposite);
-        links.push((a.0, b.0, same, pair.edges[0]));
+        links.push((a, b, same, pair.edges[0]));
     }
-    let mut flips: Vec<Option<bool>> = vec![None; sheets];
-    flips[0] = Some(false);
-    let mut grew = true;
-    while grew {
-        grew = false;
-        for &(a, b, same, edge) in &links {
-            match (flips[a], flips[b]) {
-                (Some(x), Some(y)) if (x != y) != same => return Err(KnitError::NotOrientable(edge)),
-                (Some(x), None) => {
-                    flips[b] = Some(x != same);
-                    grew = true;
+    let mut flips: Vec<Option<bool>> = vec![None; shells.len()];
+    for first in 0..shells.len() {
+        if flips[first].is_some() {
+            continue;
+        }
+        flips[first] = Some(false);
+        let mut grew = true;
+        while grew {
+            grew = false;
+            for &(a, b, same, edge) in &links {
+                match (flips[a], flips[b]) {
+                    (Some(x), Some(y)) if (x != y) != same => return Err(KnitError::NotOrientable(edge)),
+                    (Some(x), None) => {
+                        flips[b] = Some(x != same);
+                        grew = true;
+                    }
+                    (None, Some(y)) => {
+                        flips[a] = Some(y != same);
+                        grew = true;
+                    }
+                    (Some(_), Some(_)) | (None, None) => {}
                 }
-                (None, Some(y)) => {
-                    flips[a] = Some(y != same);
-                    grew = true;
-                }
-                _ => {}
             }
         }
     }
-    Ok(flips.into_iter().map(|flip| flip.unwrap_or(false)).collect())
+    Ok(shells
+        .into_iter()
+        .zip(flips)
+        .filter_map(|(shell, flip)| (flip == Some(true)).then_some(shell))
+        .collect())
+}
+
+/// Steps 5 and 6 of the module: the shells of the sheets `bodies`, imprinted as `stamped` tells and without the faces
+/// the operation dropped, turned to face the same way across every pair of counterparts, the pairs joined, and every
+/// fan of faces at their ends given a vertex of its own. The faces stay in their bodies, which share the joined edges
+/// until the caller gathers them.
+///
+/// # Preconditions
+/// Every shell of `bodies` hangs together through its edges; nothing but the removal of faces and the regrouping of
+/// shells changed them since they were stamped.
+///
+/// # Errors
+/// [`KnitError::NonManifold`] for a curve along which more than two faces would meet, and for faces pinched at a
+/// vertex; [`KnitError::NotOrientable`].
+///
+/// # Cost
+/// O(shells · pairs) to turn them, and that of [`join`].
+pub(crate) fn turn_and_join(world: &mut World, bodies: &[BodyId], stamped: &Stamped) -> Result<Joined, KnitError> {
+    if let Some(edges) = crowded(world, stamped) {
+        return Err(KnitError::NonManifold(edges));
+    }
+    for shell in to_reverse(world, bodies, stamped)? {
+        world.reverse_shell(shell);
+    }
+    let met = join(world, stamped);
+    if let Some(pair) = met.apart.first() {
+        return Err(KnitError::NonManifold(pair.to_vec()));
+    }
+    separate_fans(world, &met.at)?;
+    Ok(met)
+}
+
+/// The edges of `stamped` along which two faces hang together now, the kept ones of the joined pairs, ascending.
+///
+/// # Cost
+/// O(pairs · log pairs).
+pub(crate) fn joined_edges(world: &World, stamped: &Stamped) -> Vec<EdgeId> {
+    let mut joined: Vec<EdgeId> = stamped
+        .pairs
+        .iter()
+        .map(|pair| pair.edges[0])
+        .filter(|&edge| world.edges().try_get(edge).is_some() && world.edge(edge).lanes().count() == 2)
+        .collect();
+    joined.sort_unstable();
+    joined.dedup();
+    joined
 }
 
 /// See [`crate::OperationsWorld::knit`].
@@ -362,38 +423,12 @@ fn assembled(
             return Err(KnitError::Apart(sheets[k]));
         }
         let stamped = Stamping::plan(world, &participants, &table)?.imprint(world)?;
-        if let Some(edges) = crowded(&stamped) {
-            return Err(KnitError::NonManifold(edges));
-        }
-        let flips = turned(world, &participants, &stamped, sheets.len())?;
-        for (&sheet, _) in sheets.iter().zip(&flips).filter(|&(_, &flip)| flip) {
-            let shells: Vec<ShellId> = world.body(sheet).shells().map(|s| s.id()).collect();
-            for shell in shells {
-                world.reverse_shell(shell);
-            }
-        }
-        let met = join(world, &stamped);
-        if let Some(pair) = met.apart.first() {
-            return Err(KnitError::NonManifold(pair.to_vec()));
-        }
-        separate_fans(world, &met.at)?;
-        let shell = world.body(body).shells().next().expect("a sheet has a shell").id();
+        turn_and_join(world, sheets, &stamped)?;
+        world.gather_shells(sheets);
         for &other in &sheets[1..] {
-            let faces: Vec<FaceId> = world.body(other).faces().map(|f| f.id()).collect();
-            for face in faces {
-                world.move_face(face, shell);
-            }
             world.remove_body(other);
         }
-        world.regroup_shells(body);
-        joined = stamped
-            .pairs
-            .iter()
-            .map(|pair| pair.edges[0])
-            .filter(|&edge| world.edges().try_get(edge).is_some() && world.edge(edge).lanes().count() == 2)
-            .collect();
-        joined.sort_unstable();
-        joined.dedup();
+        joined = joined_edges(world, &stamped);
         seal_tolerances(world, &joined).map_err(ArrangementError::from)?;
     }
     if let Some(loose) = &loose {

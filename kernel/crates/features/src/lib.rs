@@ -62,6 +62,7 @@ mod loft_feature;
 mod meownurbs;
 mod mirror;
 mod move_face;
+mod mutual_trim;
 mod namer;
 mod offset_surface;
 mod parameter;
@@ -138,6 +139,7 @@ pub use loft_feature::{
 pub use meownurbs::{MeowBoundary, MeowNurbsFeature};
 pub use mirror::MirrorFeature;
 pub use move_face::{FaceMotion, MotionSpace, MoveFaceFeature};
+pub use mutual_trim::{MutualTrimFeature, PiecePick, TrimPiece};
 pub use namer::Namer;
 pub use offset_surface::OffsetSurfaceFeature;
 pub use parameter::{Coordinate, FeatureParameter, OfTwo, ParameterGeometry, ParameterLocation};
@@ -245,6 +247,8 @@ mod mirror_tests;
 mod move_face_sweep_tests;
 #[cfg(test)]
 mod move_face_tests;
+#[cfg(test)]
+mod mutual_trim_tests;
 #[cfg(test)]
 mod offset_surface_tests;
 #[cfg(test)]

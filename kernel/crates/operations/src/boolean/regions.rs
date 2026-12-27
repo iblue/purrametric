@@ -38,16 +38,16 @@ use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, Vec2, Vec3, classify as classify_value, compare_exact,
-    larger_exact, larger_tolerance, second_order_angle, sqrt,
+    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, Vec2, Vec3, classify as classify_value, compare_exact, larger_exact,
+    larger_tolerance, second_order_angle, sqrt,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
 use pm_trace::{Module, Span, Trace};
 
-use crate::arrangement::stamp::{Against, Stamped};
+use crate::arrangement::stamp::{Against, Stamped, pieces_between};
 use crate::arrangement::table::Table;
-use crate::arrangement::{face_names, inconsistent};
+use crate::arrangement::{ParticipantId, face_names, inconsistent};
 use crate::boolean::{BooleanError, Operands};
 
 /// The class of a region relative to the other operand.
@@ -105,38 +105,12 @@ pub(crate) fn classify(
     stamped: &Stamped,
 ) -> Result<Classes, BooleanError> {
     Trace::span(Span::BooleanClassify, Module::Operations, || {
-        let mut seams: BTreeMap<EdgeId, Vec<Against>> = BTreeMap::new();
-        for p in &stamped.pairs {
-            seams.entry(p.edges[0]).or_default().push(Against::Edge(p.edges[1]));
-            seams.entry(p.edges[1]).or_default().push(Against::Edge(p.edges[0]));
-        }
-        for (&edge, against) in &stamped.lonely {
-            seams.entry(edge).or_default().push(against.clone());
-        }
+        let seams = stamped.seams();
         let on = coincident_pieces(world, table, stamped)?;
         let mut of_face = BTreeMap::new();
         for side in 0..2 {
-            let faces: Vec<FaceId> = stamped
-                .root
-                .iter()
-                .filter(|&(_, root)| ops.side_of_face(*root) == Some(side))
-                .map(|(&f, _)| f)
-                .collect();
-            let mut sets = DisjointSets::new(faces.len());
-            for (i, &f) in faces.iter().enumerate() {
-                for lane in world.face(f).lanes() {
-                    let e = lane.edge().id();
-                    if seams.contains_key(&e) {
-                        continue;
-                    }
-                    if let Some(partner) = lane.partner()
-                        && let Ok(j) = faces.binary_search(&partner.face().id())
-                    {
-                        sets.union(i, j);
-                    }
-                }
-            }
-            let regions = sets.groups_of(&faces);
+            let faces = stamped.faces_of(&ops.participants, ParticipantId(side));
+            let regions = pieces_between(world, &faces, |edge| seams.contains_key(&edge));
             if ops.sheet_result && side == 1 {
                 // The faces of the tool of a sheet target all go; nothing decides about them.
                 for region in regions.iter() {
@@ -440,7 +414,7 @@ impl<'w> OtherSide<'w> {
 /// perpendicular to the normals by the rule for directions over the seam (the tolerances of both edges, at least the
 /// angular resolution, over its length), and
 /// at an edge whose two faces meet with opposite normals (a cusp).
-fn at_seam(world: &World, lane: LaneRef<'_>, against_other: &Against) -> Option<Class> {
+pub(crate) fn at_seam(world: &World, lane: LaneRef<'_>, against_other: &Against) -> Option<Class> {
     let edge = lane.edge();
     let t = (edge.t0() + edge.t1()) / 2.0;
     let x = edge.curve().eval(t);

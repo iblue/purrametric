@@ -131,7 +131,7 @@ A seed feature in which nothing moves according to rules 1 and 2 would do the sa
 | Hole | points, axis (normal of the sketch) | start at the part (where the axis enters), Through all; scope |
 | Planar Surface | boundary from sketch | boundary from edges of the model |
 | Fillet, Chamfer | – | edges and faces of the sets |
-| Delete Face, Offset Surface, Thicken, Extend Surface, Trim Surface, Knit, Move Face | – | faces, edges, sheets and tool |
+| Delete Face, Offset Surface, Thicken, Extend Surface, Trim Surface, Mutual Trim, Knit, Move Face | – | faces, edges, sheets and tool |
 | Draft | – | the faces and a neutral face; a base plane or a construction plane outside the seed stays where it is and is solved anew, and with it the pull ([draft.md](draft.md)) |
 | Boolean, Delete Body, Mirror, Linear Pattern, Circular Pattern | – | bodies, plane or direction and axis |
 
@@ -244,7 +244,7 @@ Mirror is a pattern with exactly one instance whose motion is the reflection in 
 | Sweep | sign of `twist` |
 | Hole | `flip` (side of the normal on which drilling happens) |
 | Loft, Planar Surface | nothing |
-| Fillet, Chamfer, Delete Face, Offset Surface, Thicken, Extend Surface, Trim Surface, Knit, Move Face, Boolean | nothing: their specifications refer to faces and edges or are magnitudes (the distance of Move Face along the normal of each face) |
+| Fillet, Chamfer, Delete Face, Offset Surface, Thicken, Extend Surface, Trim Surface, Mutual Trim, Knit, Move Face, Boolean | nothing: their specifications refer to faces and edges or are magnitudes (the distance of Move Face along the normal of each face) |
 | Draft | nothing: a neutral face takes its side of the material along, a construction plane that is a seed gets the reflected normal (section 14); where the plane stays and the reflection reverses the pull (a mirror at the neutral plane), the instance is drafted along the pull of the seed and is not the image of the seed ([draft.md](draft.md)) |
 
 That is one method per feature (`reflected`) that implements the table; the regeneration calls it for an instance with reversal of orientation, not for a rigid motion.

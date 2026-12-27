@@ -37,7 +37,7 @@ use crate::export::{step_file, stl_file};
 use crate::features::{
     Input, apply_edit, base_plane_views, connector_views, curve_preview_view, feature_at, fillet_preview_view,
     freeform_preview_view, manipulator_view, marker_views, names_in_edit, parameter_views, part_view, plane_ways,
-    seed_parameter_views, shown_in_edit, sketch_feature,
+    seed_parameter_views, shown_in_edit, sketch_feature, trim_piece_views,
 };
 use crate::file::{FileFormat, open_part, write_part};
 use crate::interference::{body_interference_view, body_region_view};
@@ -1267,8 +1267,9 @@ impl SessionState {
             views,
             parameters: parameter_views(&step.part, edit, &self.names),
             manipulator: manipulator_view(&step.part, edit, &self.names).map(Box::new),
-            connectors: connector_views(&step.part, edit, &mut self.names),
+            connectors: connector_views(&step.part, edit, &mut self.names).map(Box::new),
             instances: marker_views(&step.part, edit, &self.names),
+            pieces: trim_piece_views(&step.part, edit, &mut self.names),
             seed_parameters: seed_parameter_views(&step.part, edit, &mut self.names),
             fillet: fillet_preview_view(&step.part, edit, &mut self.names),
             curve: curve_preview_view(&step.part, edit, &self.names).map(Box::new),

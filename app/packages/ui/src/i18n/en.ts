@@ -343,6 +343,8 @@ export const en = {
     'Move control points of a face rebuilt as a NURBS surface; its edges keep their continuity to the faces beside them.',
   'tip.rebuildFace':
     'Rebuild faces as NURBS surfaces of a chosen degree and number of spans, keeping their edges and their continuity.',
+  'tip.mutualTrim':
+    'Let surface bodies cut each other where they cross, drop the pieces that hang over, and join the rest into one surface body.',
   'tip.trimSurface': 'Trim surface bodies at a body or a plane and keep the pieces on one side of it.',
   'tip.cutWithSurface': 'Cut solids at a surface or a plane and keep the part on one side of it.',
   'tip.finishSketch': 'Close the sketch; the part is rebuilt with it.',
@@ -1340,6 +1342,22 @@ export const en = {
   'freeform.enabled': 'Enabled',
   'freeform.deleteEntry': 'Delete the entry',
   'freeform.kept': '{n0} % kept',
+  'mutualTrim.section': 'Mutual trim',
+  'mutualTrim.sheets': 'Surfaces',
+  'mutualTrim.sheetsHint': 'Pick a face of each surface body that cuts the others and is cut by them.',
+  'mutualTrim.solid': 'Cutting solid',
+  'mutualTrim.solidHint': 'Pick a face of a solid that cuts the surfaces too. Optional.',
+  'mutualTrim.result': 'Pieces',
+  'mutualTrim.pieces': 'Pieces that stay',
+  'mutualTrim.piecesHint': 'The pieces appear once the surfaces cut each other.',
+  'mutualTrim.piece': '{sheet}: piece {number}',
+  'mutualTrim.stays': 'Keep',
+  'mutualTrim.goes': 'Drop',
+  'mutualTrim.meaning': 'Later changes',
+  'mutualTrim.meaning.drop': 'Keep new pieces',
+  'mutualTrim.meaning.keep': 'Drop new pieces',
+  'mutualTrim.lost': 'Picks whose piece is gone',
+  'mutualTrim.join': 'Join the pieces',
   'trimSurface.section': 'Trim surface',
   'trimSurface.targets': 'Surfaces to trim',
   'trimSurface.targetsHint': 'Pick a face of each surface body to trim.',
@@ -1882,6 +1900,7 @@ export const en = {
   'token.OffsetSurface': 'Offset surface',
   'token.PlanarSurface': 'Planar surface',
   'token.MeowNurbs': 'meowNURBS',
+  'token.MutualTrim': 'Mutual trim',
   'token.TrimSurface': 'Trim surface',
   'token.CutWithSurface': 'Cut with surface',
   'token.LinearPattern': 'Linear pattern',
@@ -2102,6 +2121,10 @@ export const en = {
   'error.Parameter.BodyInBothRoles': '{o0} is both target and tool.',
   'error.Parameter.NotSheet': '{o0} is a solid; this feature works on surface bodies only.',
   'error.Parameter.NothingTrimmed': 'The tool does not cut {o0}: it would stay whole or go whole.',
+  'error.Parameter.NothingDivided':
+    'The surfaces do not divide each other: no cut runs through one of them from edge to edge.',
+  'error.Parameter.PiecesCrowded':
+    'More than two of the pieces that stay meet where {objects} cross. Drop pieces until at most two are left at each cut, or do not join them.',
   'error.Parameter.NothingMerged': 'No body touches another; nothing was united.',
   'error.Parameter.EdgeInTwoSets': '{o0} is in two sets with different measures.',
   'error.Parameter.NothingToBlend': 'No edge to round or chamfer: the chosen faces have only smooth or open edges.',
@@ -2427,6 +2450,7 @@ export const en = {
     'The surfaces cannot be turned so that they all face the same way: they contradict each other at {o0}.',
   'error.Operation.Knit.NotClosed':
     'The surfaces do not close: {objects} stay open, so the result is no solid. Choose the result "Surface body" to join them as they are.',
+  'error.Operation.Knit.Unresolved': 'Where the cuts run, a piece of {o0} is left without area.',
   'error.Operation.Knit.ToleranceExceeded':
     'The surfaces would only meet with a tolerance of {n0} mm, more than the model allows.',
   'error.Operation.Knit.BelowMinimumSize': '{objects} lie closer together than the model resolves.',

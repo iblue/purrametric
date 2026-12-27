@@ -16,6 +16,7 @@ import type {
   PlanePick,
   RequestError,
   Revived,
+  TrimPieceView,
   ViewKind,
 } from '@purrametric/protocol';
 
@@ -32,6 +33,7 @@ export type PreviewAnswer =
    * `parameters` its lengths and angles with where they lie in the model, for the marks the user drags, and
    * `connectors` those of a loft with the outlines of its sections, for the handles the user drags along them, and
    * `instances` the markers of the instances of a pattern, for the user to pick the instances to skip, and
+   * `pieces` those the surface bodies of a mutual trim cut each other into, for the user to pick them, absent for none, and
    * `seedParameters` the numbers of the seed features of a pattern of features, for the user to pick those to vary, and
    * `fillet` the control places of a fillet with courses, with the radius at each, and `curve` what a curve feature
    * reports for its page, with the direction of a projection, and `freeform` the nets of the faces a Freeform rebuilds,
@@ -46,6 +48,7 @@ export type PreviewAnswer =
       readonly parameters: readonly Revived<ParameterView>[];
       readonly connectors: Revived<LoftConnectorsView> | null;
       readonly instances: readonly Revived<InstanceMarkerView>[];
+      readonly pieces?: readonly Revived<TrimPieceView>[];
       readonly seedParameters: readonly Revived<SeedParameterView>[];
       readonly fillet: Revived<FilletPreviewView> | null;
       readonly curve: Revived<CurvePreviewView> | null;

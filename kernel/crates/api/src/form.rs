@@ -21,15 +21,16 @@ use pm_features::{
     HollowSide as KernelHollowSide, KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear,
     LipFeature, LipKind as KernelLipKind, LoftConnection, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature,
     MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion, MotionAxes as KernelMotionAxes,
-    MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame, OfTwo as KernelOfTwo,
-    OffsetSurfaceFeature, Overflow as KernelOverflow, PatternFeature, PatternLayout, PipeCutFeature,
-    PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
-    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
-    ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense,
-    RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind,
-    SketchMotion as KernelSketchMotion, SketchPlacement, SketchResult as KernelSketchResult, SplitAlong,
-    SplitLineFeature, SurfaceLine as KernelSurfaceLine, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide,
-    ThinWall, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame, MutualTrimFeature,
+    OfTwo as KernelOfTwo, OffsetSurfaceFeature, Overflow as KernelOverflow, PatternFeature, PatternLayout,
+    PiecePick as KernelPiecePick, PipeCutFeature, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
+    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
+    PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
+    ProjectCurveFeature, ProjectionSense as KernelSense, RevolveExtent as KernelRevolveExtent, RevolveFeature,
+    RibFeature, Seed as KernelSeed, SizeKind, SketchMotion as KernelSketchMotion, SketchPlacement,
+    SketchResult as KernelSketchResult, SplitAlong, SplitLineFeature, SurfaceLine as KernelSurfaceLine, SweepFeature,
+    ThickenFeature, ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread,
+    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     TransformPlacement as KernelTransformPlacement, TransformSketchFeature, Transition as KernelTransition,
     TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
@@ -50,11 +51,11 @@ use pm_protocol::feature::{
     FilletSizeKind, FilletTransition, FreeformEdgeSpec, FreeformEntrySpec, FreeformFrame, GuideInfluence, HelixSize,
     HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind,
     LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionAxes, MotionSpace, MoveFrame, OfTwo, Overflow,
-    ParameterValue, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
-    ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed,
-    SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceLine, SurfaceOrigin, SurfaceParameter, ThickenSide,
-    ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformPlacement, TrimKeep,
-    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    ParameterValue, PiecePick, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
+    ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
+    Seed, SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceLine, SurfaceOrigin, SurfaceParameter,
+    ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    TransformPlacement, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_sketch::SurfacePlace;
 use pm_subd::SubdFaces;
@@ -88,6 +89,12 @@ pub(crate) trait ReadObjects {
     /// # Errors
     /// A refusal where it stands for none.
     fn reference(&mut self, form: &Self::Reference) -> Result<Reference, Refusal>;
+
+    /// The reference `form` stands for to a piece that a feature makes on its way and picks from, which no state holds.
+    ///
+    /// # Errors
+    /// A refusal where it stands for no name.
+    fn piece(&mut self, form: &Self::Reference) -> Result<Reference, Refusal>;
 
     /// The name `form` stands for.
     ///
@@ -711,6 +718,16 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
             edges: f.edges().iter().map(|r| to.reference(r)).collect(),
             faces: f.faces().iter().map(|r| to.reference(r)).collect(),
             radius: f.radius(),
+        },
+        Feature::MutualTrim(f) => FeatureSpec::MutualTrim {
+            sheets: f.sheets().iter().map(|r| to.reference(r)).collect(),
+            solid: f.solid().map(|r| to.reference(r)),
+            picks: f.picks().iter().map(|r| to.reference(r)).collect(),
+            meaning: match f.meaning() {
+                KernelPiecePick::Keep => PiecePick::Keep,
+                KernelPiecePick::Drop => PiecePick::Drop,
+            },
+            join: f.join(),
         },
         Feature::Draft(f) => FeatureSpec::Draft {
             neutral: choice_view(f.neutral(), to),
@@ -2728,6 +2745,26 @@ pub(crate) fn feature_of<O: ReadObjects>(
                 .map(|id| read.reference(id))
                 .collect::<Result<Vec<Reference>, Refusal>>()?;
             Ok(Feature::PipeCut(PipeCutFeature::new(name, edges, faces, *radius)))
+        }
+        FeatureSpec::MutualTrim {
+            sheets,
+            solid,
+            picks,
+            meaning,
+            join,
+        } => {
+            let sheets = references(sheets, "a mutual trim trims at least one sheet", read)?;
+            let solid = solid.as_ref().map(|id| read.reference(id)).transpose()?;
+            let picks = picks.iter().map(|id| read.piece(id)).collect::<Result<_, _>>()?;
+            let meaning = match meaning {
+                PiecePick::Keep => KernelPiecePick::Keep,
+                PiecePick::Drop => KernelPiecePick::Drop,
+            };
+            Ok(Feature::MutualTrim(
+                MutualTrimFeature::new(name, sheets, solid)
+                    .with_picks(picks, meaning)
+                    .with_join(*join),
+            ))
         }
         FeatureSpec::Draft {
             neutral,

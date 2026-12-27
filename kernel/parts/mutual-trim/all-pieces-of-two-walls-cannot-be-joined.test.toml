@@ -1,0 +1,24 @@
+# Checked by hand: the walls of 25 · 10 and 30 · 10 cross in the z axis, so four pieces would share one Edge.
+description = "Two walls that cross, all four pieces kept and joined: more than two meet along the cut."
+
+[fails]
+feature = "MutualTrim 1"
+error = "Parameter.PiecesCrowded"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 250.0
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 300.0

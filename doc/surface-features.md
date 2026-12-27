@@ -438,6 +438,7 @@ The tab lists the commands of the features that work with sheets, plus Sketch an
 | Mirror | yes | mirrors sheets, but does not unite them with their image (`NotSolid`) | without uniting |
 | Boolean | yes | intersects a solid with a sheet, a sheet with a solid and a sheet with a sheet; no union with a sheet (`SheetOperands`) | subtract |
 | Trim Surface | only there | trims sheets at bodies or a plane | |
+| Mutual Trim | only there | sheets cut each other, pieces are dropped, the rest is joined | |
 | Cut With Surface | yes | cuts solids at a sheet or a plane, of which one side remains | as on "Features" |
 | Extend Surface | only there | pushes boundary edges of sheets outward along their surface | |
 | Freeform, Rebuild Face | only there | rebuild faces of sheets and solids as B-spline nets and move their control points, the edges held to the faces beside them ([freeform.md](freeform.md)) | |
@@ -544,15 +545,52 @@ An interval is short when both its middle and its end lie within the search tole
 
 **On the page** the tool has one field, whatever its kind. A base plane or a plane selected into this field is the tool: the choice "trim at" does not have to be switched beforehand, and the field stays active. A face stands for its body as long as trimming at bodies, and for its plane as soon as trimming at a plane; only for this the choice is needed. A plane can also be selected in the feature tree while a page is open, like a base plane.
 
-**Mutual trimming** is not an option of its own: features of the kernel build it. Two sheets A and B that trim each other, each keeping its pieces on one side of the other, and that are joined along the cut, are:
+The translation of the earlier application's mutual trim builds the result from other features (a copy, two trims at each other, Delete Body and Knit, [fwpart-compatibility.md](fwpart-compatibility.md)); in this application the feature is Mutual Trim.
 
-1. a copy A′ of A in place (Transform with the vector 0 and Copy);
-2. Trim Surface of A at B, keeping the side of B that A keeps;
-3. Trim Surface of B at A′, keeping the side of A that B keeps;
-4. Delete Body of A′;
-5. Knit of what remains of A and B into a sheet.
+### Mutual Trim
 
-The copy is needed because a trim leaves its tool as it is but changes its target: A, trimmed, ends at B and no longer divides it. Where one sheet does not divide the other (it ends inside the other's faces), that one cannot be trimmed (`NotDividing` or `NothingTrimmed`) and could not be knit along a rim that ends inside a face either (`Crosses`); a mutual trim is then not built. The translation of the earlier application's mutual trim builds exactly these five features ([fwpart-compatibility.md](fwpart-compatibility.md)).
+A feature of its own, only on the tab "Surfaces": sheets cut each other along their intersections all at once, a solid may cut them too, the user picks the pieces to drop or to keep, and what stays is joined where it meets.
+
+**Rule:** all cuts are made first, on the sheets as they are; only then pieces are dropped. So no sheet has to be trimmed at one that is itself already cut back, and the order of the sheets does not matter for the shape. The operation is the arrangement of the Boolean with every sheet as a participant of its own, and the join is that of Knit: neither has a second implementation.
+
+| Step | What |
+|---|---|
+| 1 Dividing | `divide_sheets`: the sheets imprinted with the intersections of each other and of the solid; a piece is what hangs together across Edges that are no cuts |
+| 2 Choosing | the picks resolved to pieces; the picked ones go or stay, as the feature says |
+| 3 Keeping | `keep_pieces`: the Faces of the other pieces go, the rest is turned to face one way and joined along the cuts, and cuts that divide nothing are removed |
+| 4 Merging | Faces that lie side by side on one Surface across a cut become one |
+
+| Position of the sheets | Pieces |
+|---|---|
+| a cut runs from boundary to boundary, or closes | two pieces |
+| a cut ends inside a Face, because the other sheet ends there | it separates nothing there: one piece, and no Edge is left of it |
+| no other body divides the sheet | one piece; it can be picked like the others |
+| nothing is divided at all | `Parameter.NothingDivided` |
+| two sheets lie on each other in part | the rim of the common part is the cut, where both have an Edge there; else `Operation.Knit.IntersectionFailed.Coincident` |
+
+| The pieces that stay | Joined | Not joined |
+|---|---|---|
+| one of either sheet at a cut | one sheet with an Edge there | two sheets that touch |
+| both of one sheet at a cut, none of the other | the sheet runs on; the cut leaves no Edge | alike |
+| three or four at a cut | `Parameter.PiecesCrowded` with the Faces there: an Edge has two Faces at most | sheets that cross |
+| pieces that meet nothing that stays | sheets of their own | alike |
+| pieces that face against each other | the later ones are turned | as they were |
+| none | `Parameter.NothingLeft` | alike |
+
+With nothing picked every piece stays, and four meet at the cut of two sheets that cross. The page then says so and shows the pieces; it is the state in which the user starts to pick.
+
+**The solid** only cuts. It stays in the part unchanged, and no piece of it goes into the result: a sheet closed by a solid's Face is the work of Cut With Surface or of a solid from sheets.
+
+**What a pick is.** A piece is named by its sheet and by the Faces that cut it from the rest, each with the side the piece lies on: "the piece of A in front of B". The name is that of the regions of a sketch, with Faces in place of the entities, and resolves by the same rules. So a pick holds while the sheets move, bend and grow, and changes only with the cuts:
+
+| Since the pick | The pick |
+|---|---|
+| the sheets changed, the cuts are the same | the same piece |
+| the piece was cut further, e.g. by a sheet that joined the list | all pieces it was cut into |
+| the cut that made the piece is gone, so that it is part of a larger one | lost (`Reference.Lost`): the larger piece holds more than was picked. The page lists it, and the next pick or its button drops it |
+| two pieces have the same Faces on the same sides, e.g. the crests of a wave above a plane | told apart by their places, as pieces of a split are |
+
+**Names of the result:** the pieces keep the names of their Faces; a joined sheet has the name of the first of its sheets, in the order of their names. New Edges are named by the Faces that meet there.
 
 **Page:** the surfaces, the cutting solid (optional), and the pieces, each with a box that is checked while it stays. In the 3D view every piece has a tag, "Keep" or "Drop", at a point inside it; a click on the tag or the box turns it over. "Later changes" says what happens to pieces that a later change of the sheets adds, and with it whether the picks name the pieces that go or those that stay; switching it keeps the choice. The preview shows the result over the sheets as they were.
 

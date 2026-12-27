@@ -699,6 +699,12 @@ impl Coded for ParameterError {
             ParameterError::NothingTrimmed(sheets) => {
                 data.segment("NothingTrimmed").objects(sheets);
             }
+            ParameterError::NothingDivided(sheets) => {
+                data.segment("NothingDivided").objects(sheets);
+            }
+            ParameterError::PiecesCrowded(faces) => {
+                data.segment("PiecesCrowded").objects(faces);
+            }
             ParameterError::NoContact(regions) => {
                 data.segment("NoContact").objects(regions);
             }
@@ -984,6 +990,9 @@ impl Coded for OperationFailure {
                     }
                     KnitError::NotClosed(_) => {
                         data.segment("NotClosed");
+                    }
+                    KnitError::Unresolved(_) => {
+                        data.segment("Unresolved");
                     }
                     KnitError::ToleranceExceeded(_, needed) => {
                         data.segment("ToleranceExceeded").number(*needed);
@@ -3493,6 +3502,37 @@ mod tests {
             let view = error_view(&failure, &mut names);
             assert_eq!((view.code.as_str(), view.numbers), (code, numbers));
             assert_eq!(view.objects, vec![names.id(&face())]);
+        }
+    }
+
+    #[test]
+    fn a_mutual_trim_codes_what_does_not_divide_what_crowds_and_a_piece_without_area() {
+        use pm_arena::Id;
+        use pm_topology::FaceId;
+
+        let mut names = NameTable::new();
+        let parameter = FeatureError::Parameter;
+        for (error, code) in [
+            (
+                parameter(ParameterError::NothingDivided(vec![face()])),
+                "Parameter.NothingDivided",
+            ),
+            (
+                parameter(ParameterError::PiecesCrowded(vec![face()])),
+                "Parameter.PiecesCrowded",
+            ),
+            (
+                FeatureError::Operation(OperationFailure {
+                    operation: OperationKind::MutualTrim,
+                    error: OperationError::Knit(Box::new(KnitError::Unresolved(FaceId::from_index(1)))),
+                    objects: vec![face()],
+                    position: None,
+                }),
+                "Operation.Knit.Unresolved",
+            ),
+        ] {
+            let view = error_view(&error, &mut names);
+            assert_eq!((view.code.as_str(), view.objects), (code, vec![names.id(&face())]));
         }
     }
 
