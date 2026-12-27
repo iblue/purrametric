@@ -1,11 +1,14 @@
 //! Tests of the regions sheets enclose: sheets that hang over, regions that share a wall, a solid that takes part,
 //! cavities, fins, open and tangent sheets, and what a region is told about its faces.
 
+use std::f64::consts::PI;
+
 use pm_analysis::prelude::*;
-use pm_numerics::Vec3;
+use pm_geometry::Frame;
+use pm_numerics::{Transform, Vec3};
 use pm_topology::{BodyId, BodyKind, World};
 
-use crate::boolean_tests::block;
+use crate::boolean_tests::{ball, block, sheet_in, tube};
 use crate::knit_tests::{checked, p, polygon};
 use crate::prelude::*;
 use crate::{EnclosedRegion, FaceSide, KnitError};
@@ -312,4 +315,68 @@ fn faces_that_touch_along_an_edge_with_a_third_are_refused() {
         matches!(&error, KnitError::Tangent(faces) if faces.len() == 3),
         "{error:?}"
     );
+}
+
+/// A flat sheet of side 40 through `at` across `normal`, named after `n`.
+fn flat(world: &mut World, n: u32, at: Vec3, normal: Vec3) -> BodyId {
+    let along = if normal == Vec3::Z { Vec3::X } else { Vec3::Z };
+    let frame = Frame::new(at, normal, along).expect("perpendicular axes");
+    sheet_in(world, n, frame, 40.0)
+}
+
+#[test]
+fn a_tube_between_two_flat_sheets_is_a_column_and_a_sheet_along_its_axis_divides_it() {
+    // A tube of radius 5 that reaches beyond the sheets at z = 0 and 6, whose cuts are rings.
+    for divided in [false, true] {
+        let mut world = World::new();
+        let mut sheets = vec![tube(&mut world, 1, 5.0, -3.0, 12.0)];
+        sheets.extend([(2, 0.0), (3, 6.0)].map(|(n, z)| flat(&mut world, n, p(0.0, 0.0, z), Vec3::Z)));
+        if divided {
+            sheets.push(flat(&mut world, 4, p(0.0, 0.0, 3.0), Vec3::Y));
+        }
+        let regions = world.enclosed_regions(&sheets, &[]).expect("rings and lines");
+        let halves = [75.0 * PI, 75.0 * PI];
+        let expected = if divided { &halves[..] } else { &[150.0 * PI] };
+        assert_volumes(&mut world, &regions, expected);
+    }
+}
+
+#[test]
+fn a_ball_a_tube_through_it_and_a_flat_sheet_enclose_four_regions() {
+    // A ball of radius 5, a tube of radius 3 about its axis that ends outside, and the plane of its equator. In each
+    // half lies the core in the tube and the ring around it. A ring of the height 8 has the volume of a ball of that
+    // diameter; the core is what is left of the ball.
+    let mut world = World::new();
+    let sphere = ball(&mut world, 1, Vec3::ZERO, 5.0);
+    world.body_mut(sphere).set_kind(BodyKind::Sheet);
+    let pipe = tube(&mut world, 2, 3.0, -9.0, 18.0);
+    let equator = flat(&mut world, 3, Vec3::ZERO, Vec3::Z);
+    let regions = world
+        .enclosed_regions(&[sphere, pipe, equator], &[])
+        .expect("circles about one axis");
+    let ring = 4.0 / 3.0 * PI * 64.0;
+    let core = 4.0 / 3.0 * PI * 125.0 - ring;
+    assert_volumes(&mut world, &regions, &[core / 2.0, core / 2.0, ring / 2.0, ring / 2.0]);
+}
+
+#[test]
+fn a_tube_across_a_tube_encloses_with_flat_sheets_what_lies_in_both_and_beside() {
+    // A tube of radius 5 between z = -6 and 6 and one of radius 3 across it, whose cuts are curves of the fourth order.
+    // What the two have in common and what is left of the first are together its column.
+    let mut world = World::new();
+    let upright = tube(&mut world, 1, 5.0, -8.0, 16.0);
+    let across = tube(&mut world, 2, 3.0, -8.0, 16.0);
+    let turn = Transform::from_rotation(Vec3::X, PI / 2.0);
+    world.transform_body(across, &turn).expect("a motion");
+    let ends = [(3, -6.0), (4, 6.0)].map(|(n, z)| flat(&mut world, n, p(0.0, 0.0, z), Vec3::Z));
+    let regions = world
+        .enclosed_regions(&[upright, across, ends[0], ends[1]], &[])
+        .expect("curves between tubes");
+    let found = volumes(&mut world, &regions);
+    assert_eq!(found.len(), 2, "{found:?}");
+    let column = 300.0 * PI;
+    assert!((found[0] + found[1] - column).abs() < 1e-5 * column, "{found:?}");
+    // The smaller one lies between the column of the narrow tube in the inscribed and in the circumscribed slab.
+    let narrow = 9.0 * PI;
+    assert!(found[0] > narrow * 8.0 && found[0] < narrow * 10.0, "{found:?}");
 }

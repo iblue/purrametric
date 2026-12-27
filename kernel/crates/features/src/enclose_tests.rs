@@ -11,6 +11,7 @@ use pm_operations::KnitError;
 use pm_topology::BodyKind;
 
 use crate::planar_tests::last;
+use crate::project_curve_tests::source_spline;
 use crate::surface_tests::polyline;
 use crate::tests::{Collect, near, rectangle};
 use crate::tool_tests::{reference, region, sketch_on};
@@ -341,4 +342,21 @@ fn a_region_that_touches_itself_is_refused_with_the_names_of_the_faces_that_meet
         "{failure:?}"
     );
     assert_eq!(failure.objects, crossing);
+}
+
+#[test]
+fn a_sheet_along_a_spline_divides_the_box_in_two_halves_with_its_curved_face_in_both() {
+    // The box of 12 · 10 · 6 between z = 2 and 8, and a wave across it that is symmetric about the point x = 0, z = 5:
+    // what lies above it is what lies below, turned.
+    let (mut part, mut sheets) = six_sheets();
+    let points = [(-15.0, 4.0), (-7.0, 6.5), (0.0, 5.0), (7.0, 3.5), (15.0, 6.0)];
+    let wave = source_spline(&mut part, BasePlane::Front, &points);
+    sheets.push(extruded(&mut part, wave, 30.0, ProfileResult::Surface));
+    let feature = enclose(&mut part, &sheets, &[]);
+    insert(&mut part, feature).expect("the wave crosses every wall");
+    let state = last(&part);
+    let found = volumes(state);
+    assert_eq!(found.len(), 2);
+    assert!(found.iter().all(|&volume| near(volume, 360.0)), "{found:?}");
+    assert!(names_are_unique(state));
 }

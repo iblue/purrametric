@@ -525,7 +525,7 @@ fn banded_cylinder(source: &[(f64, f64)]) -> (Part, Vec<Reference>) {
 
 /// The sketch on `plane` of one spline with natural ends through `points`, inserted into `part` and regenerated: a
 /// reference to the spline.
-fn source_spline(part: &mut Part, plane: BasePlane, points: &[(f64, f64)]) -> Vec<Reference> {
+pub(crate) fn source_spline(part: &mut Part, plane: BasePlane, points: &[(f64, f64)]) -> Vec<Reference> {
     let mut edits: Vec<SketchEdit> = points
         .iter()
         .map(|&(x, y)| SketchEdit::AddPoint {
