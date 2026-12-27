@@ -46,6 +46,7 @@ mod enclose;
 mod error;
 mod extend_surface;
 mod extrude;
+mod facing;
 mod feature;
 mod fillet;
 mod freeform;
@@ -226,6 +227,8 @@ mod extrude_start_tests;
 mod extrude_tests;
 #[cfg(test)]
 mod extrude_up_to_tests;
+#[cfg(test)]
+mod facing_tests;
 #[cfg(test)]
 mod fillet_tests;
 #[cfg(test)]

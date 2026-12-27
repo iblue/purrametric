@@ -1704,21 +1704,13 @@ fn an_old_projection_of_the_curves_of_a_sketch_lies_on_the_faces_it_names() {
         "{a:?} {b:?}"
     );
     // Without faces it takes every face, and one the old part did not show is hidden. Along the old normal, up from
-    // the bottom the line lies on, it meets the bottom and the top: two curves, which the kernel refuses.
+    // the bottom the line lies on, it meets the bottom and the top: the bottom faces the line, the top lies behind it.
     let mut features = projected_onto_the_top();
     features[3] = json!({"id": "F4", "type": "projectCurve", "sketch": "F3", "direction": "forward", "visible": false});
     let translation = translate(features).expect("translated");
-    assert!(
-        matches!(
-            &translation.result,
-            Err(pm_features::FeatureFailure {
-                error: pm_features::FeatureError::Curve(pm_features::CurveFailure::ProjectionSeveral { count: 2, .. }),
-                ..
-            })
-        ),
-        "{:?}",
-        translation.result
-    );
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let ends = ends(curve_of(&translation, 3));
+    assert!(ends.iter().all(|end| end.z.abs() < 1e-9), "{ends:?}");
     let Feature::ProjectCurve(feature) = &translation.part.features()[3] else {
         panic!("a projection of curves");
     };

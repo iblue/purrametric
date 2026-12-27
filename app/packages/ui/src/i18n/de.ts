@@ -2383,7 +2383,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Entlang der Richtung gesehen liegen {o0} und {o1} aufeinander. Eine andere Ebene wählen.',
   'error.Curve.ProjectionMisses': 'Die Projektion trifft keine Fläche: andere Flächen oder einen anderen Sinn wählen.',
   'error.Curve.ProjectionSeveral':
-    'Die Projektion zerfällt in {n0} Kurven (auf {objects}), sie muss eine sein. Weniger Flächen oder einen Sinn wählen; der markierte Punkt ist das erste lose Ende.',
+    'Die Projektion trifft die Flächen in {n0} getrennten Kurven (auf {objects}), sie muss eine sein. Liegen sie beiderseits der Quelle, einen Sinn wählen; liegen sie nebeneinander, weniger Flächen wählen. Der markierte Punkt ist das erste lose Ende.',
   'error.Curve.ProjectionBranches':
     'Am markierten Punkt treffen sich mehr als zwei Stücke der Projektion (auf {objects}). Weniger Flächen wählen.',
   'error.Curve.FaceOnProjection':

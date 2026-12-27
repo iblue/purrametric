@@ -15309,6 +15309,38 @@ fn a_projected_curve_reports_its_curve_takes_a_plane_at_its_point_hides_and_surv
 }
 
 #[test]
+fn a_line_just_above_a_leaning_tube_projects_onto_the_side_it_lies_over() {
+    // The part test of a line 0.017 mm above the top of an open tube of radius 29.21 that leans by 4°. Its projection
+    // along the vertical meets the one Face of the tube on its near and on its far side, 58 mm below the line, and the
+    // two do not join: the near side is meant.
+    use pm_numerics::Vec3;
+
+    let content =
+        include_str!("../../../parts/bugs/project-a-line-just-above-a-leaning-tube-onto-its-near-side.part.json");
+    let opened = crate::file::read_part(content, &pm_font::NoFonts).expect("reads");
+    let mut part = pm_features::Part::restore(
+        Arc::new(Count::default()),
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables apply");
+    part.regenerate(0).expect("the part builds");
+    let name = part.features().last().expect("the projection").name();
+    let curve = part
+        .current()
+        .curves()
+        .find(|curve| curve.name() == name)
+        .expect("the feature made its curve");
+    assert_eq!((curve.chain().pieces().len(), curve.chain().is_closed()), (1, false));
+    // From the rim of the tube, under the start of the line, to the place under its end.
+    let (start, end) = (curve.point(0), curve.point(1));
+    assert!(start.dist(Vec3::new(-7.9636, 0.0, 32.1218)) < 1e-4, "{start:?}");
+    assert!(end.dist(Vec3::new(-13.338, 0.0, 32.498)) < 1e-2, "{end:?}");
+}
+
+#[test]
 fn an_edit_curve_reports_its_control_points_refuses_a_bad_move_and_survives_the_file_with_its_drivers() {
     let mut ui = Ui::new();
     // The first line of the sketch a block stands on, rebuilt with five control points, the middle one lifted.
