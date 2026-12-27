@@ -1,6 +1,7 @@
 // Draws the nets of the open Freeform page on the overlay of the 3D view: lines, control points by what they do (see
 // `Role`), the picked ones with the manipulator, the box of a pick, and the needles that show how far each place of a
-// face went. A control point that moves is a knob, one that slides a diamond, one that stays a dot.
+// face went. A control point that moves is a knob, one that slides a diamond, one that stays a dot; a knob or a diamond
+// is dark, in the colour of the selection where it is picked and in that of the hover under the pointer.
 import type { OverlayContext, ScreenPoint, Vec3 } from '@purrametric/viewer/api';
 import { emphasisCssColor, strokeScreenPath } from '@purrametric/viewer/api';
 
@@ -15,6 +16,7 @@ import {
   MARK_COLOR,
   MARK_HOVER_COLOR,
   MARK_LINE_WIDTH,
+  NET_POINT_COLOR,
   paintKnob,
 } from './knob';
 import type { Handle, Projection, ShownHandle } from './manipulator';
@@ -122,7 +124,7 @@ export function paintNets(overlay: OverlayContext, report: FreeformReport, paint
         return;
       }
       const role = roleOf(net, node);
-      const color = node === hot ? MARK_HOVER_COLOR : chosen.has(node) ? PICKED_COLOR : MARK_COLOR;
+      const color = node === hot ? MARK_HOVER_COLOR : chosen.has(node) ? PICKED_COLOR : NET_POINT_COLOR;
       switch (role.kind) {
         case 'free':
           paintKnob(context, seen, color);
