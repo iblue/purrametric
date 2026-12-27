@@ -2309,7 +2309,8 @@ pub struct FreeformFaceView {
     pub nodes: Vec<[f64; 3]>,
     /// The control points of the base net, before the entries, in the same order.
     pub base: Vec<[f64; 3]>,
-    /// Per control point whether a held edge binds it: it does not move. None is bound where the face came off its body.
+    /// Per control point whether a held edge binds it: it does not move. Where the face came off its body only an edge
+    /// along which it continues itself does.
     pub bound: Vec<bool>,
     /// Per control point the frame of the base net there: along U, across it, the outward normal, unit vectors.
     pub frames: Vec<[[f64; 3]; 3]>,

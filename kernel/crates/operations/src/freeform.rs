@@ -616,7 +616,7 @@ pub struct FreeformFace {
     /// The largest distance of a point of the base net from the point of the Face it stands for, in mm
     /// ([`FreeformBase`]). How far the Face with its edits lies off is [`FreeformFace::deviation`].
     pub base_deviation: f64,
-    /// Per control point of the net whether a held Edge binds it; none is bound where the Face came off its Body.
+    /// Per control point of the net whether a held Edge binds it; where the Face came off its Body only a seam does.
     pub bound: Vec<bool>,
     /// The new Surface S.
     pub surface: Arc<NurbsSurface>,
