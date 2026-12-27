@@ -645,6 +645,71 @@ fn a_guide_on_the_spanned_surface_leaves_it_there() {
     assert!(off < near(length), "{off} off the cylinder");
 }
 
+/// A fill 82 wide and 127.6 long whose four sides arch up by 14.3, with a guide across it halfway between the short sides,
+/// from the top of one long side to that of the other, its middle at the height `middle`. The surface its sides span has
+/// its middle at 28.6.
+fn arched_over_a_guide(middle: f64, strength: f64) -> MeowFill {
+    let arch = 14.3;
+    // (the middle of the cubic lies three quarters of the way to its inner control points)
+    let arched = |a: Vec3, b: Vec3, by: f64| {
+        let (third, up) = ((b - a) * (1.0 / 3.0), Vec3::Z * (by * 4.0 / 3.0));
+        cubic([a, a + third + up, b - third + up, b])
+    };
+    let corners = [(-41.0, -63.8), (41.0, -63.8), (41.0, 63.8), (-41.0, 63.8)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let sides = (0..4).map(|k| (arched(corners[k], corners[(k + 1) % 4], arch), true));
+    let (src, chain) = in_position(sides.collect());
+    let guide = arched(Vec3::new(-41.0, 0.0, arch), Vec3::new(41.0, 0.0, arch), middle - arch);
+    let guide = [GuideCurve {
+        curve: guide.curve,
+        t0: guide.t0,
+        t1: guide.t1,
+    }];
+    let guides = Guides {
+        curves: &guide,
+        strength,
+    };
+    meow_fill(&src, &[chain], &guides).expect("a fill")
+}
+
+#[test]
+fn a_fill_whose_guide_leaves_the_spanned_surface_bends_evenly_to_it() {
+    for (middle, most) in [(18.0, 0.002), (14.3, 0.004), (10.0, 0.007)] {
+        let fill = arched_over_a_guide(middle, 1.0);
+        let bends: Vec<f64> = (1..20)
+            .map(|i| bent(&fill.surface, [0.5, i as f64 / 20.0], 1))
+            .collect();
+        let swing = bends.iter().copied().fold(f64::MIN, f64::max) - bends.iter().copied().fold(f64::MAX, f64::min);
+        assert!(
+            swing < most,
+            "a guide at {middle}: the curvature along the fill changes by {swing}"
+        );
+    }
+}
+
+#[test]
+fn a_fill_follows_its_guide_and_its_strength_without_a_jump() {
+    // from below the fill of least energy to above the surface its sides span, and from no guide to a strong one
+    let by_height = |t: f64| arched_over_a_guide(5.0 + 30.0 * t, 0.8);
+    let by_strength = |t: f64| arched_over_a_guide(12.0, 0.9 * t);
+    let ways: [(&str, &dyn Fn(f64) -> MeowFill, f64); 2] =
+        [("height", &by_height, 30.0), ("strength", &by_strength, 16.6)];
+    for (name, at, whole) in ways {
+        let steepest = |steps: usize| {
+            let fills: Vec<MeowFill> = (0..=steps).map(|i| at(i as f64 / steps as f64)).collect();
+            let step = |w: &[MeowFill]| {
+                let moved = net().map(|(a, b)| at_shares(&w[0].surface, a, b).dist(at_shares(&w[1].surface, a, b)));
+                moved.fold(0.0, f64::max) * steps as f64 / whole
+            };
+            fills.windows(2).map(step).fold(0.0, f64::max)
+        };
+        let (coarse, fine) = (steepest(10), steepest(40));
+        assert!(
+            fine < 3.0 && fine < 1.5 * coarse,
+            "by {name}: the fill moves by {coarse} and with finer steps by {fine} of what the guide does"
+        );
+    }
+}
+
 /// The corners of a square of 20, each side bulging by its vector along half a wave of a cubic through its thirds.
 fn bulging(bulges: [Vec3; 4]) -> Vec<(MeowEdge, bool)> {
     let corners = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)].map(|(x, y)| Vec3::new(x, y, 0.0));

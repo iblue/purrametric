@@ -74,6 +74,26 @@ Two simpler rules were tried. The twist from the sections alone, without the rai
 
 A torus patch of the radii 30 and 10 and a patch of a sphere of radius 10, over a quarter and over a half turn, are met within 0.00001 mm when held in position, 0.0001 mm in G1 and 0.0006 mm in G2; what remains is what the conditions of the higher orders leave between their samples.
 
+**Guides that leave the surface.** (*to be confirmed by the user*) A guide far from R says that the fill is another surface than the one its sides span. Counted from R all the same, the fill keeps the curvature of its sides up to the guide and turns back there: four sides that arch up and a guide that lies flat across the middle gave a section that bends by 0.006 one way and by 0.005 the other. **Rule: R counts by the share the guides ask for.** The solver has two fills before a guide draws them, F(0) with the energy of the fill itself and F(1) with that of its difference from R. The share is the place between the two that lies nearest to the guides, in least squares over their length, held between 0 and 1.
+
+| The guide lies | Share of R at full strength |
+|---|---|
+| on the fill counted from R, or beyond it | 1 |
+| between the two fills | in proportion |
+| on the fill counted from nothing, or on its far side | 0 |
+| where the two fills are nearer to each other than a tenth of their mean distance | towards 1: the guide does not tell them apart |
+
+At a strength s below 1 the share is 1 − s (1 − share), so that a guide without strength changes nothing. The fill follows the guide and its strength without a jump: its largest step is 1.0 times that of the guide, and settles under finer steps. Sides 82 and 127.6 long that arch up by 14.3, R with its middle at 28.6, strength 1; the curvature along the long way through the middle:
+
+| Middle of the guide | R in full | R by its share |
+|---|---|---|
+| 28.6, on R | −0.0070 to −0.0056 | the same |
+| 18 | −0.0060 to 0.0022 | −0.0021 to −0.0014 |
+| 14.3, a flat guide | −0.0059 to 0.0052 | −0.0017 to 0.0018 |
+| 10 | −0.0057 to 0.0085 | −0.0015 to 0.0053 |
+
+The largest curvature of the whole fill, at the ends of the guide, is 2 to 7 % higher with the share for the last three. The guides look for their nearest points on the fill at the share they ask for.
+
 **Corners and jumps of curvature along a side.** Where a line runs into an arc the second derivative of the side jumps, and where a rim of a band turns sharply the first one does. R carries both along a line of the grid to the opposite side: a line of curvature or a crease across the whole fill, where the energy of the fill itself lets them fade beside their side. **Rule: a jump belongs to the surface where both opposite sides have it, and only to its side where one of them has it.** R is therefore made of sides without their lone jumps. A jump J at the place t₀ of a side is taken off by a bump b that has the jump of its first or of its second derivative at t₀, no other jump up to the third derivative, and is 0 from a quarter of the side on. Where a jump lies nearer to an end than that, the line between the values the bump has at the two ends is added back, so that the corners stay; a line has no curvature. The sides without them are laid through the same samples and by the same system as the sides themselves. What was taken off is then a condition of the boundary that Δ meets, and it fades into the fill as it does without R.
 
 | The opposite side | R has the jump |
@@ -102,7 +122,7 @@ That the two sides have the same shape on the whole does not decide it: a line, 
 | a ring over its band (section 8) | ruled from rim to rim, without the corners and jumps only one rim has; round the ring nothing is spanned |
 | three corners, five and more, a chain without corners, a ring over its plane | 0: the chain runs across the grid and no line of the grid is a side, so nothing is spanned between opposite sides. The energy counts from the plane, whose own is 0 |
 | sides held in G1 or more | from the same surface: what they ask for beyond it is what the fill adds |
-| guides | from the same surface; they draw the fill away from it by their strength (section 6) |
+| guides | from the share of the same surface that the guides ask for (below); they draw the fill by their strength (section 6) |
 | R folds or crowds | λR with the largest share λ at which the fill is regular (below) |
 
 **Where the spanned surface folds.** Sides that bend far into the domain span a surface that folds although a fill of the boundary need not. A choice between R and 0 would make the fill jump with a small change of the boundary. The fill of a pass depends linearly on what its energy counts from: counted from λR it is F(λ) = (1 − λ) F(0) + λ F(1), and it meets the conditions of the pass for every λ, as both do. **Rule: the energy counts from λR with the largest λ in [0, 1] at which F(λ) is regular.** Regular is a fill whose regularity is at least a quarter: over neighbouring points of a grid finer than its spans the least of N · N′ / √(|N| |N′|), N = S_u × S_v, as a share of the mean |N| (1 on an even flat net, 0 where the parameters collapse or the normal turns by a quarter within a step, negative across a fold). Where even the best share reaches it only just, four fifths of the best are enough: there the boundary itself makes the parameters crowd (a corner of nearly no angle). λ is 1 for nearly every boundary, and follows the boundary continuously. It costs a second solve of the pass where λ < 1 and nothing where λ = 1. Where every share folds, the fill folds and is refused (section 5).

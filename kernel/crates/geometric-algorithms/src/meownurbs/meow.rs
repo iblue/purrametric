@@ -253,7 +253,7 @@ impl Setup<'_> {
         m.pass(first, &tg, &soft, &none, &mut x)?;
         // the surface the sides span, and the natural fill counted from it; over a plane the chain runs across the grid
         // and no line of it is a side
-        let spanned = if matches!(self.over, Over::Plane) {
+        let mut spanned = if matches!(self.over, Over::Plane) {
             None
         } else {
             let (jumps, closed) = (self.side_jumps(), matches!(self.over, Over::Band(_)));
@@ -283,6 +283,7 @@ impl Setup<'_> {
                 })
             }
         };
+        let free = x.clone();
         if let Some(spanned) = &spanned {
             m.pass_from(spanned, first, &tg, &soft, &none, &mut x)?;
         }
@@ -292,6 +293,13 @@ impl Setup<'_> {
         let mut pull = Pull::new(&m, guides, area, &x);
         let mut gr = none;
         if pull.any() {
+            if let Some(spanned) = &mut spanned {
+                // (the guides look for their nearest points from the natural fill at the share they ask for)
+                let share = pull.share_asked(&m, &free, &x);
+                spanned.count_by(share);
+                x = between(&free, &x, share);
+                pull = Pull::new(&m, guides, area, &x);
+            }
             for _ in 0..GUIDE_ROUNDS {
                 gr = pull.rows(&m, &x);
                 match &spanned {
@@ -349,6 +357,22 @@ struct Spanned {
     /// ([`LoneJumps`]).
     holds: bool,
 }
+
+impl Spanned {
+    /// Lets the surface count by `share`: the fill then lies this share of the way from the one whose energy counts from
+    /// nothing to the one whose energy counts from the whole surface. The whole of it is left as it is.
+    fn count_by(&mut self, share: f64) {
+        if share < 1.0 {
+            self.net.iter_mut().for_each(|v| *v *= share);
+            self.holds = false;
+        }
+    }
+}
+
+/// A guide tells whether a fill is the surface its sides span ([`Pull::share_asked`]) where the fill with that surface and
+/// the one without it lie farther apart than this part of their mean distance over the fill, a tenth: nearer than that
+/// they pass the guide at nearly the same distance, and the surface of the sides keeps its whole share.
+const GUIDE_TELLS: f64 = 0.1;
 
 /// A fill counted from the surface its sides span is regular enough from this [`regularity`] on: a quarter of its mean
 /// area element at the narrowest place. A fold begins at 0; just above it the surface turns within a fraction of a
@@ -1119,6 +1143,8 @@ struct GuideRows {
 /// each with the length of guide it stands for and its guide, their nearest
 /// points of the fill, and per guide its weight per length.
 struct Pull {
+    /// How strongly the guides draw the fill, from 0 to 1.
+    strength: f64,
     pts: Vec<(Vec3, f64, usize)>,
     feet: Vec<Vec2>,
     gmu: Vec<f64>,
@@ -1139,6 +1165,7 @@ impl Pull {
         let strength = guides.strength.clamp(0.0, Policy::DEFAULT.guide_max);
         let pull = Policy::DEFAULT.guide_unit * strength / (1.0 - strength);
         let mut out = Pull {
+            strength: guides.strength.clamp(0.0, 1.0),
             pts,
             feet: Vec::new(),
             gmu: Vec::new(),
@@ -1148,16 +1175,7 @@ impl Pull {
             return out;
         }
         let [(u0, u1), (v0, v1)] = grid.rectangle();
-        let net: Vec<(Vec2, Vec3)> = (0..=GUIDE_COARSE)
-            .flat_map(|i| {
-                (0..=GUIDE_COARSE).map(move |j| {
-                    v2(
-                        u0 + (u1 - u0) * i as f64 / GUIDE_COARSE as f64,
-                        v0 + (v1 - v0) * j as f64 / GUIDE_COARSE as f64,
-                    )
-                })
-            })
-            .filter(|&q| poly.contains(q))
+        let net: Vec<(Vec2, Vec3)> = Pull::places(m)
             .map(|q| (q, grid.point(x, &grid.at(q, 0), 0, 0)))
             .collect();
         out.feet = out
@@ -1188,6 +1206,50 @@ impl Pull {
 
     fn any(&self) -> bool {
         !self.pts.is_empty()
+    }
+
+    /// The places of an even net over the grid that lie in the fill, [`GUIDE_COARSE`] steps along each side.
+    fn places(m: &Meow) -> impl Iterator<Item = Vec2> {
+        let [(u0, u1), (v0, v1)] = m.f.grid.rectangle();
+        let step = |from: f64, to: f64, i: usize| from + (to - from) * i as f64 / GUIDE_COARSE as f64;
+        (0..=GUIDE_COARSE)
+            .flat_map(move |i| (0..=GUIDE_COARSE).map(move |j| v2(step(u0, u1, i), step(v0, v1, j))))
+            .filter(|&q| m.poly.contains(q))
+    }
+
+    /// The share, from 0 to 1, of the surface its sides span that the guides ask for: of the way from the fill `free`,
+    /// whose energy counts from nothing, to the fill `whole`, whose energy counts from that surface, both without guides.
+    ///
+    /// It is the share at which the fill between the two lies nearest to the guides, in least squares over their length:
+    /// 1 for a guide on `whole`, 0 for one on `free` or on the far side of it, which says that the fill is another surface
+    /// than the one its sides span. The guides decide by their strength; the rest of the decision is for the whole surface.
+    /// They decide nothing where the two fills pass them at one distance ([`GUIDE_TELLS`]). So the share follows the
+    /// guides, their strength and the boundary without a jump.
+    ///
+    /// # Cost
+    /// Two points of a net per sample of the guides and per place of [`Pull::places`].
+    fn share_asked(&self, m: &Meow, free: &[f64], whole: &[f64]) -> f64 {
+        let grid = m.f.grid;
+        let between = |q: Vec2| {
+            let at = grid.at(q, 0);
+            let from = grid.point(free, &at, 0, 0);
+            (from, grid.point(whole, &at, 0, 0) - from)
+        };
+        let (mut asked, mut apart, mut length) = (0.0, 0.0, 0.0);
+        for (&(p, w, _), &q) in self.pts.iter().zip(&self.feet).filter(|&(_, &q)| m.poly.contains(q)) {
+            let (from, way) = between(q);
+            asked += w * (p - from).dot(way);
+            apart += w * way.dot(way);
+            length += w;
+        }
+        let over: Vec<f64> = Pull::places(m).map(|q| between(q).1).map(|way| way.dot(way)).collect();
+        let mean = over.iter().sum::<f64>() / f64::max(over.len() as f64, 1.0);
+        let silent = GUIDE_TELLS * GUIDE_TELLS * length * mean;
+        if !(apart + silent > 0.0) {
+            return 1.0;
+        }
+        let share = ((asked + silent) / (apart + silent)).clamp(0.0, 1.0);
+        1.0 - self.strength * (1.0 - share)
     }
 
     /// The samples' nearest points of the fill x, from where they were; a
