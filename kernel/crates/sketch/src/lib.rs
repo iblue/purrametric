@@ -189,6 +189,8 @@ mod own_offset_tests;
 #[cfg(test)]
 mod pattern_tests;
 #[cfg(test)]
+mod perpendicular_tests;
+#[cfg(test)]
 mod place_tests;
 #[cfg(test)]
 mod refusal_tests;

@@ -722,7 +722,9 @@ impl Sketch {
     /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] if an entity has not the
     /// kind the constraint needs (e.g. a circle for `Parallel`; for `CurvatureContinuous` and `G3` see
     /// [`GeometricConstraint::CurvatureContinuous`]; for `Tangent` with a fixed curve a line or an arc with a point on
-    /// it: an end they share, or a point a constraint holds on one of them);
+    /// it: an end they share, or a point a constraint holds on one of them; for `Perpendicular`, which needs a line,
+    /// see [`GeometricConstraint::Perpendicular`]); [`SketchError::NoSharedEnd`] for a `Tangent` or a `Perpendicular`
+    /// with an arc in a spatial sketch that shares no end with the other curve;
     /// [`SketchError::NotOnEntity`] for a `Tangent` or a `Perpendicular` with a spline through points none of whose
     /// ends lies on the other curve; [`SketchError::OutOfRange`] for a value outside the range of the dimension
     /// (see [`Constraint::check_value`]); those of the solve, e.g. [`SketchError::Overconstrained`].
@@ -1913,16 +1915,16 @@ impl Sketch {
         Ok(())
     }
 
-    /// Refuses a tangency or a continuity of a spline by control points with a leg of its own, as one of a spline
-    /// through points is refused ([`Sketch::relate_spline_ends`]): the leg is its tangent already, and is shaped by the
-    /// points the continuity would move.
+    /// Refuses a relation of direction of a spline by control points with a leg of its own, as one of a spline through
+    /// points is refused ([`Sketch::relate_spline_ends`]): the leg is its tangent already, never across it, and is
+    /// shaped by the points a continuity would move.
     ///
     /// Asked where a user relates two curves, not where a sketch is read: one that has such a relation opens.
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] with the leg.
     fn refuse_own_leg(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
-        let Some(([curve_a, curve_b], _)) = constraint.smooth_joint() else {
+        let Some([curve_a, curve_b]) = constraint.meeting_curves() else {
             return Ok(());
         };
         for (spline, leg) in [(curve_a, curve_b), (curve_b, curve_a)] {
@@ -1971,8 +1973,11 @@ impl Sketch {
     ///
     /// - a curvature continuity, a G3, and a tangency with a spline by control points: where the two meet
     ///   ([`Sketch::meet`]);
-    /// - a tangency of a fixed curve or of a conic with another curve: their common point ([`Sketch::common_point`]);
-    /// - a tangency of an arc in a spatial sketch, where one anywhere on it is not formulated: an end the two share.
+    /// - a tangency of a fixed curve or of a conic with another curve, and a line across one: their common point
+    ///   ([`Sketch::common_point`]);
+    /// - a line across a spline by control points: an end the two share;
+    /// - a tangency of an arc in a spatial sketch and a line across one, where one anywhere on it is not formulated: an
+    ///   end the two share.
     ///
     /// Every other constraint needs none and has it. A contact is an end the curves share or a point a constraint
     /// holds on a curve, so a relation can lose it when that constraint or the point goes.
@@ -1991,17 +1996,21 @@ impl Sketch {
                 EntityGeometry::FixedCurve(_) | EntityGeometry::Conic(_)
             )
         };
+        let share_end =
+            |a: EntityId, b: EntityId| self.entity(a).geometry.shared_end(&self.entity(b).geometry).is_some();
+        let arc = |e: EntityId| matches!(self.entity(e).geometry, EntityGeometry::Arc(_));
         match *constraint {
-            Constraint::Geometric(G::Tangent { curve_a, curve_b }) => {
+            Constraint::Geometric(G::Tangent { curve_a, curve_b } | G::Perpendicular { curve_a, curve_b }) => {
                 if spline(curve_a) || spline(curve_b) {
-                    self.meet(curve_a, curve_b)
+                    match constraint.smooth_joint() {
+                        Some(_) => self.meet(curve_a, curve_b),
+                        None => share_end(curve_a, curve_b),
+                    }
                 } else if at_point(curve_a) || at_point(curve_b) {
                     self.common_point(curve_a, curve_b).is_some()
                 } else {
-                    let geometry = [curve_a, curve_b].map(|e| &self.entity(e).geometry);
-                    let any_arc = geometry.iter().any(|g| matches!(g, EntityGeometry::Arc(_)));
                     match self.space() {
-                        SketchSpace::Spatial if any_arc => geometry[0].shared_end(geometry[1]).is_some(),
+                        SketchSpace::Spatial if arc(curve_a) || arc(curve_b) => share_end(curve_a, curve_b),
                         SketchSpace::Spatial | SketchSpace::Planar => true,
                     }
                 }
@@ -2097,6 +2106,10 @@ impl Sketch {
                     | EntityGeometry::ControlPointSpline(_)
             )
         };
+        let no_shared_end = |a: EntityId, b: EntityId| {
+            let [a, b] = [a, b].map(|curve| self.entity(curve).name.clone());
+            Err(SketchError::NoSharedEnd { a, b })
+        };
         let spline = |e: EntityId| matches!(kind(e), EntityGeometry::ControlPointSpline(_));
         let conic = |e: EntityId| match kind(e) {
             EntityGeometry::Conic(_) => Ok(()),
@@ -2143,9 +2156,26 @@ impl Sketch {
                     Ok(())
                 }
                 G::Parallel { line_a, line_b }
-                | G::Perpendicular { line_a, line_b }
                 | G::Collinear { line_a, line_b }
                 | G::EqualLength { line_a, line_b } => line(line_a).and(line(line_b)),
+                // A line and a curve the solver has a direction of: that of a circle or an arc across its radius, that
+                // of a fixed curve, a conic and a spline by control points where the line meets it.
+                G::Perpendicular { curve_a, curve_b } => {
+                    let other = match line(curve_a) {
+                        Ok(()) => curve_b,
+                        Err(_) => line(curve_b).map(|()| curve_a)?,
+                    };
+                    if !(continues(other) || round(other).is_ok()) {
+                        return wrong(other);
+                    }
+                    if self.has_contact(constraint) {
+                        return Ok(());
+                    }
+                    if arc(other).is_ok() {
+                        return no_shared_end(curve_a, curve_b);
+                    }
+                    wrong(other)
+                }
                 G::Tangent { curve_a, curve_b } => {
                     // A fixed curve, a conic and a spline by control points are tangent to another curve at a point
                     // of both, where the solver takes their tangent: a fixed curve to a line or an arc at their common
@@ -2183,11 +2213,10 @@ impl Sketch {
                     }
                     curve(curve_a)?;
                     curve(curve_b)?;
-                    if !self.has_contact(constraint) {
-                        let [a, b] = [curve_a, curve_b].map(|curve| self.entity(curve).name.clone());
-                        return Err(SketchError::NoSharedEnd { a, b });
+                    match self.has_contact(constraint) {
+                        true => Ok(()),
+                        false => no_shared_end(curve_a, curve_b),
                     }
-                    Ok(())
                 }
                 G::CurvatureContinuous { curve_a, curve_b } | G::G3 { curve_a, curve_b } => {
                     continuous(curve_a, curve_b)

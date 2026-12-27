@@ -354,8 +354,8 @@ fn the_leg_of_an_end_goes_on_with_its_direction_when_the_point_next_to_the_end_b
                 line_b: name(&s, last),
             }),
             condition(G::Perpendicular {
-                line_a: name(&s, last),
-                line_b: name(&s, straight),
+                curve_a: name(&s, last),
+                curve_b: name(&s, straight),
             }),
         ])
         .expect("they hold");

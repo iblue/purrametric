@@ -970,14 +970,20 @@ pub enum ConstraintSpec<R> {
         /// The second line.
         line_b: R,
     },
-    /// Two perpendicular lines. An operation may name an open spline through points for a line: it stands for the leg
-    /// of its end that lies on the other curve (the line from the end to its handle, which the kernel shows), and the
-    /// sketch then holds the constraint on that leg.
+    /// Two curves at a right angle, at least one of them a line: two lines wherever they lie; a line and a circle or an
+    /// arc, whose centre the straight line then runs through, in a 3D sketch across the tangent of the arc at an end
+    /// they share; a line and a curve the sketch takes from the model as it is (a fixed curve), at a point the sketch
+    /// puts on both, a conic, at an end of it on the line, or a spline by control points, at an end they share. An
+    /// operation may name an open spline through points for a curve: it stands for the leg of its end that lies on the
+    /// other curve (the line from the end to its handle, which the kernel shows), and the sketch then holds the
+    /// constraint on that leg.
     Perpendicular {
-        /// The first line.
-        line_a: R,
-        /// The second line.
-        line_b: R,
+        /// The first curve; read also as `lineA`, its name in files written while the relation was one of two lines.
+        #[serde(alias = "lineA")]
+        curve_a: R,
+        /// The second curve; read also as `lineB`.
+        #[serde(alias = "lineB")]
+        curve_b: R,
     },
     /// Two lines on the same straight line.
     Collinear {

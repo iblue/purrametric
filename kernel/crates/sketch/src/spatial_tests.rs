@@ -153,8 +153,8 @@ fn parallel_lines_in_space_take_two_rows_and_collinear_four() {
 fn perpendicular_lines_in_space_take_one_row() {
     let mut edits = two_lines();
     edits.push(condition(G::Perpendicular {
-        line_a: FIRST,
-        line_b: SECOND,
+        curve_a: FIRST,
+        curve_b: SECOND,
     }));
     let (s, c) = build(&edits);
     assert_eq!(s.analysis().degrees_of_freedom, 12 - 1);

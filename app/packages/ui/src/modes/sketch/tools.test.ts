@@ -2000,15 +2000,14 @@ describe('what a snap means', () => {
 
   it('makes a line perpendicular at the foot on a line', () => {
     const constraints = constraintsOf(lineTo(snapped(5, 0, offered({ type: 'foot', curve: 7, round: false }))));
-    expect(constraints[1]).toMatchObject({ type: 'perpendicular', lineB: named(7) });
+    expect(constraints[1]).toMatchObject({ type: 'perpendicular', curveB: named(7) });
   });
 
-  it('runs a line through the centre at the foot on a circle', () => {
+  it('makes a line perpendicular at the foot on a circle', () => {
     const constraints = constraintsOf(lineTo(snapped(5, 0, offered({ type: 'foot', curve: 7, round: true }))));
-    expect(constraints[1]).toMatchObject({
-      type: 'pointOnCurve',
-      point: { type: 'pointOf', curve: 7, role: 'center' },
-    });
+    expect(constraints).toHaveLength(2);
+    expect(constraints[0]).toEqual({ type: 'pointOnCurve', point: created(1), curve: named(7) });
+    expect(constraints[1]).toMatchObject({ type: 'perpendicular', curveB: named(7) });
   });
 
   it('puts a point on the middle of an edge', () => {
@@ -2045,7 +2044,7 @@ describe('what a snap means', () => {
       ],
       [
         { kind: 'perpendicular', curve: 7, turn: 0 },
-        { type: 'perpendicular', lineB: named(7) },
+        { type: 'perpendicular', curveB: named(7) },
       ],
       [
         { kind: 'tangent', curve: 7, turn: 0 },
@@ -2531,12 +2530,14 @@ describe('the tools on the turns of a Surface Sketch', () => {
     expect(endingOn({ type: 'tangent', curve: 6 })).toEqual([
       { type: 'tangent', curveA: lineToCurve, curveB: copyOfCircle },
     ]);
-    expect(endingOn({ type: 'foot', curve: 4, round: false })).toEqual([
-      { type: 'perpendicular', lineA: lineToCurve, lineB: copyOfLine },
+    expect(constraintsOf(lineTo(free(45, 9, { kind: 'perpendicular', curve: 6, turn: 1 })))).toEqual([
+      { type: 'perpendicular', curveA: line, curveB: copyOfCircle },
     ]);
-    const center = turned({ type: 'pointOf', curve: 6, role: 'center' }, 1);
+    expect(endingOn({ type: 'foot', curve: 4, round: false })).toEqual([
+      { type: 'perpendicular', curveA: lineToCurve, curveB: copyOfLine },
+    ]);
     expect(endingOn({ type: 'foot', curve: 6, round: true })).toEqual([
-      { type: 'pointOnCurve', point: center, curve: lineToCurve },
+      { type: 'perpendicular', curveA: lineToCurve, curveB: copyOfCircle },
     ]);
   });
 

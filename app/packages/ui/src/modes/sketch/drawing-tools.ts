@@ -162,8 +162,7 @@ function startPosition(start: LineStart): SketchPosition {
 /**
  * The relations of a new line that its end snap implies: of how it lies from its start (`HorizontalLine`, `VerticalLine`,
  * in a 3D sketch `DepthLine`, `Parallel`, `Perpendicular`, `Tangent`), and of what its end is on (`Tangent` at a tangent
- * point; at a foot `Perpendicular`, or on a circle or arc its centre on the line, which runs through it); each with the
- * object as found on its turn.
+ * point, `Perpendicular` at a foot, on a line as on a circle or an arc); each with the object as found on its turn.
  */
 function lineRelations(line: Ref, { inference, target }: Snap, batch: SketchBatch): void {
   const constrain = (constraint: OpConstraint) => batch.add({ type: 'addConstraint', constraint });
@@ -178,11 +177,11 @@ function lineRelations(line: Ref, { inference, target }: Snap, batch: SketchBatc
       constrain({ type: 'depthLine', line });
       break;
     case 'parallel':
-    case 'perpendicular':
-      constrain({ type: inference.kind, lineA: line, lineB: turned(named(inference.curve), inference.turn) });
+      constrain({ type: 'parallel', lineA: line, lineB: turned(named(inference.curve), inference.turn) });
       break;
+    case 'perpendicular':
     case 'tangent':
-      constrain({ type: 'tangent', curveA: line, curveB: turned(named(inference.curve), inference.turn) });
+      constrain({ type: inference.kind, curveA: line, curveB: turned(named(inference.curve), inference.turn) });
       break;
     case 'angle':
     case undefined:
@@ -194,14 +193,8 @@ function lineRelations(line: Ref, { inference, target }: Snap, batch: SketchBatc
   const { offered, turn } = target;
   if (offered.type === 'tangent') {
     constrain({ type: 'tangent', curveA: line, curveB: turned(named(offered.curve), turn) });
-  } else if (offered.type === 'foot' && offered.round) {
-    constrain({
-      type: 'pointOnCurve',
-      point: turned({ type: 'pointOf', curve: offered.curve, role: 'center' }, turn),
-      curve: line,
-    });
   } else if (offered.type === 'foot') {
-    constrain({ type: 'perpendicular', lineA: line, lineB: turned(named(offered.curve), turn) });
+    constrain({ type: 'perpendicular', curveA: line, curveB: turned(named(offered.curve), turn) });
   }
 }
 

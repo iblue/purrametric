@@ -660,10 +660,16 @@ impl Hand {
             1 => C::VerticalLine {
                 line: n(self.straight(s, input)?),
             },
-            2 => C::Perpendicular {
-                line_a: n(self.straight(s, input)?),
-                line_b: n(self.straight(s, input)?),
-            },
+            2 => {
+                let across = match self.below(2) {
+                    0 => self.straight(s, input)?,
+                    _ => self.entity(s, round)?,
+                };
+                C::Perpendicular {
+                    curve_a: n(self.straight(s, input)?),
+                    curve_b: n(across),
+                }
+            }
             3 => C::Parallel {
                 line_a: n(self.straight(s, input)?),
                 line_b: n(self.straight(s, input)?),

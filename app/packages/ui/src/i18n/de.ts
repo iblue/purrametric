@@ -573,7 +573,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.constraint.depth': 'Linien entlang z legen oder Punkte entlang z hintereinander bringen (3D-Skizze).',
   'tip.constraint.parallel': 'Linien parallel machen.',
   'tip.constraint.perpendicular':
-    'Zwei Linien rechtwinklig zueinander machen, oder das Ende eines Splines rechtwinklig zu der Linie, auf der es liegt.',
+    'Eine Linie rechtwinklig zu einer Linie, einem Kreis oder einem Bogen machen, oder das Ende eines Splines rechtwinklig zu der Kurve, auf der es liegt.',
   'tip.constraint.collinear': 'Linien auf eine gemeinsame Gerade legen.',
   'tip.constraint.tangent':
     'Zwei Kurven tangential machen, einen Spline oder Kegelschnitt an dem Ende, an dem er die andere Kurve trifft.',
@@ -2879,7 +2879,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.NotAChain': '{objects} bilden keine Kette. Linien und Bögen wählen, die aufeinander folgen.',
   'error.Sketch.NotOnEntity': '{o0} liegt nicht auf {o1}.',
   'error.Sketch.NoSharedEnd':
-    '{o0} und {o1} haben kein gemeinsames Ende. In einer 3D-Skizze wird ein Bogen nur zu einer Kurve tangential, die an einem seiner Enden beginnt oder endet.',
+    '{o0} und {o1} haben kein gemeinsames Ende. In einer 3D-Skizze wird ein Bogen nur zu einer Kurve tangential oder rechtwinklig, die an einem seiner Enden beginnt oder endet.',
   'error.Sketch.NoIntersection': '{o0} trifft dort auf nichts, woran getrimmt oder bis wohin verlängert werden könnte.',
   'error.Sketch.IntersectionFailed':
     'Der Schnitt von {o0} und {o1} ist gescheitert. Wo sie dicht nebeneinander her laufen, eines auf das andere legen oder sie auseinanderschieben.',

@@ -131,7 +131,9 @@ impl Sketch {
         for (id, constraint) in self.constraints() {
             let (a, b, tangent) = match constraint.constraint {
                 Constraint::Geometric(GeometricConstraint::Tangent { curve_a, curve_b }) => (curve_a, curve_b, true),
-                Constraint::Geometric(GeometricConstraint::Perpendicular { line_a, line_b }) => (line_a, line_b, false),
+                Constraint::Geometric(GeometricConstraint::Perpendicular { curve_a, curve_b }) => {
+                    (curve_a, curve_b, false)
+                }
                 Constraint::Geometric(_) | Constraint::Value(_) => continue,
             };
             let is_new = before.try_constraint(id).is_none();
@@ -358,8 +360,9 @@ impl Sketch {
     ) -> Result<Option<Vec<Name>>, SketchError> {
         use GeometricConstraint as G;
         let (a, b) = match *constraint {
-            Constraint::Geometric(G::Tangent { curve_a, curve_b }) => (curve_a, curve_b),
-            Constraint::Geometric(G::Perpendicular { line_a, line_b }) => (line_a, line_b),
+            Constraint::Geometric(G::Tangent { curve_a, curve_b } | G::Perpendicular { curve_a, curve_b }) => {
+                (curve_a, curve_b)
+            }
             Constraint::Geometric(_) | Constraint::Value(_) => return Ok(None),
         };
         let (spline, other) = match (self.is_through_points(a), self.is_through_points(b)) {
