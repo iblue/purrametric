@@ -41,7 +41,7 @@ A stop is an unwind with its own payload. It takes the path a bug takes, except 
 | The stop arrives before its exchange started on the server | The server keeps the number; the exchange starts with its token already set and ends at its first check | Unchanged |
 | The running request is the client's own (the handshake, restoring the part, an autosave) | The client does not offer to cancel it; the busy badge shows no button | — |
 | Requests wait behind the running one | The `display` requests among them are dropped at the click; the `command`s run after the stopped one | Unchanged by the dropped ones; changed by the commands as the UI expects |
-| The kernel as WebAssembly (worker) | No token is ever set and the check compiles to nothing. A panic aborts in WebAssembly, so the worker is ended as before | Lost, then restored from the autosave |
+| The kernel as WebAssembly (worker) | No token is ever set and the check compiles to nothing. A panic aborts in WebAssembly, so the worker is ended as before | Lost, then restored from the autosave, without asking for the cancelled request again (see [Restarting the kernel](kernel-restart.md)) |
 
 ## Server
 

@@ -72,6 +72,7 @@ export const en = {
   'plane.Right': 'Right plane',
 
   'preview.label': 'Preview',
+  'preview.lost': 'The kernel stopped while it computed the preview of these values. Change a value to preview again.',
   'preview.none': 'None',
   'preview.ghost': 'Ghost',
   'preview.full': 'Full',
@@ -1817,6 +1818,7 @@ export const en = {
   'log.status.superseded': 'Superseded',
   'log.status.cancelled': 'Cancelled',
   'log.status.lost': 'Lost',
+  'log.status.withheld': 'Not sent',
   'log.status.unavailable': 'No kernel',
 
   'notice.stopped': 'Cancelled.',

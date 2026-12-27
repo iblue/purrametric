@@ -6,9 +6,9 @@ import type { RequestBody } from '@purrametric/protocol';
 /** Number of entries the log keeps; older ones are dropped. A session of editing rarely needs more to find a bug. */
 export const LOG_LIMIT = 200;
 
-/** How a logged request ended, or where it is. */
+/** How a logged request ended, or where it is; `withheld` was never sent (see `RequestOutcome`). */
 export type RequestStatus =
-  'queued' | 'running' | 'ok' | 'failed' | 'superseded' | 'cancelled' | 'lost' | 'unavailable';
+  'queued' | 'running' | 'ok' | 'failed' | 'superseded' | 'cancelled' | 'lost' | 'withheld' | 'unavailable';
 
 /** Why the client sent a request on its own. */
 export type RequestPurpose = 'user' | 'handshake' | 'autosave' | 'restore' | 'fonts';
