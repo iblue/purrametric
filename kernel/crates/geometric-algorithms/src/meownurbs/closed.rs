@@ -25,24 +25,78 @@ use super::{FillEdge, MeowSource, range};
 /// The part of a chain's length over which what a step moves its points by fades by the factor e: an eighth, which is
 /// half a side of a square. Over a shorter part the fill bends more to follow it, over a longer one steps far away from
 /// each other add up.
-const REACH: f64 = 0.125;
+pub(super) const REACH: f64 = 0.125;
 
-/// A step of a chain.
-#[derive(Clone, Copy, Debug)]
-struct Step {
-    /// Its place, as a share of the length of the chain.
-    at: f64,
-    /// From the end of the piece before it to the start of the one after it.
-    by: Vec3,
+/// The chains of a fill, each by its first and its last piece, of the piece that follows each piece.
+///
+/// # Preconditions
+/// The pieces of a chain stand in a row, and the last one is followed by the first.
+pub(super) fn chains_of(next: &[usize]) -> Vec<(usize, usize)> {
+    let mut chains = Vec::new();
+    let mut first = 0;
+    while first < next.len() {
+        let last = (first..next.len())
+            .find(|&piece| next[piece] == first)
+            .expect("a chain ends in the piece its first one follows");
+        chains.push((first, last));
+        first = last + 1;
+    }
+    chains
 }
 
-/// A chain with steps: its pieces by their length, and the steps.
-struct Stepped {
-    /// The first of its pieces, and per piece its table of (parameter, share of its length), and where it starts and
-    /// how long it is, as shares of the length of the chain.
+/// A chain by its length.
+pub(super) struct Lengths {
     first: usize,
-    pieces: Vec<(Vec<(f64, f64)>, f64, f64)>,
-    steps: Vec<Step>,
+    /// Per piece where it starts and how long it is, as shares of the length of the chain.
+    pieces: Vec<(f64, f64)>,
+    /// The length of the chain.
+    pub(super) whole: f64,
+}
+
+impl Lengths {
+    /// The chain of pieces of the lengths `lengths`, one after the other, from the piece `first` on.
+    pub(super) fn new(first: usize, lengths: &[f64]) -> Lengths {
+        let whole: f64 = lengths.iter().sum();
+        let mut start = 0.0;
+        let pieces = lengths
+            .iter()
+            .map(|length| {
+                let piece = (start, length / whole);
+                start += length / whole;
+                piece
+            })
+            .collect();
+        Lengths { first, pieces, whole }
+    }
+
+    /// Where a piece stands among those of the chain; None for a piece of another one.
+    pub(super) fn place(&self, piece: usize) -> Option<usize> {
+        piece.checked_sub(self.first).filter(|&place| place < self.pieces.len())
+    }
+
+    /// How far a point lies behind the end of the piece at the place `joint`, the chain's way, as a share of the length
+    /// of the chain: from 0 right behind it to 1 right before it. The point lies on the piece at the place `place`, at
+    /// the share `along` of the length of that.
+    pub(super) fn behind(&self, joint: usize, place: usize, along: f64) -> f64 {
+        let (joint_start, joint_share) = self.pieces[joint];
+        let (start, share) = self.pieces[place];
+        let (at, along) = (joint_start + joint_share, along * share);
+        // (from the joint on to the point: the joint at the end of the point's own piece lies ahead of all of it)
+        let behind = if joint < place {
+            start - at + along
+        } else {
+            1.0 - at + start + along
+        };
+        clamp_exact(behind, 0.0, 1.0, "a share of the whole length, up to rounding")
+    }
+}
+
+/// A chain with steps.
+struct Stepped {
+    lengths: Lengths,
+    /// Per piece of it the table of (parameter, share of its length), and the way from its end to the start of the next
+    /// one.
+    pieces: Vec<(Vec<(f64, f64)>, Vec3)>,
 }
 
 /// The chains of a fill, closed (see the module).
@@ -76,33 +130,19 @@ impl Closed {
             src.curve(fe.edge).eval(if at_end { b } else { a })
         };
         let mut stepped = Vec::new();
-        let mut first = 0;
-        while first < chain.len() {
-            let last = (first..chain.len())
-                .find(|&piece| next[piece] == first)
-                .expect("a chain ends in the piece its first one follows");
+        for (first, last) in chains_of(next) {
             let steps: Vec<Vec3> = (first..=last)
                 .map(|piece| end(next[piece], false) - end(piece, true))
                 .collect();
             let none = |step: &Vec3| equal_exact(step, &Vec3::ZERO, "the same point of two curves, computed twice");
             if !steps.iter().all(none) {
-                let tables: Vec<_> = chain[first..=last].iter().map(|fe| length_table(src, fe)).collect();
-                let whole: f64 = tables.iter().map(|(_, length)| length).sum();
-                let mut start = 0.0;
-                let mut pieces = Vec::new();
-                let mut places = Vec::new();
-                for ((table, length), by) in tables.into_iter().zip(steps) {
-                    pieces.push((table, start, length / whole));
-                    start += length / whole;
-                    places.push(Step { at: start, by });
-                }
+                let (tables, lengths): (Vec<_>, Vec<f64>) =
+                    chain[first..=last].iter().map(|fe| length_table(src, fe)).unzip();
                 stepped.push(Stepped {
-                    first,
-                    pieces,
-                    steps: places,
+                    lengths: Lengths::new(first, &lengths),
+                    pieces: tables.into_iter().zip(steps).collect(),
                 });
             }
-            first = last + 1;
         }
         Closed { stepped }
     }
@@ -116,22 +156,13 @@ impl Closed {
     /// A point of the curve, and on a chain with a step O(pieces of the chain).
     pub(super) fn point(&self, src: &MeowSource, chain: &[FillEdge], piece: usize, t: f64) -> Vec3 {
         let p = src.curve(chain[piece].edge).eval(t);
-        let own = |stepped: &&Stepped| (stepped.first..stepped.first + stepped.pieces.len()).contains(&piece);
-        let Some(stepped) = self.stepped.iter().find(own) else {
+        let on = |stepped: &'_ Stepped| stepped.lengths.place(piece);
+        let Some((stepped, place)) = self.stepped.iter().find_map(|s| Some((s, on(s)?))) else {
             return p;
         };
-        let within = piece - stepped.first;
-        let (table, start, share) = &stepped.pieces[within];
-        let along = table_at(table, t) * share;
-        stepped.steps.iter().enumerate().fold(p, |p, (k, step)| {
-            // (from the step on to the point: the step at the end of the piece lies ahead of all of it)
-            let after = if k < within {
-                start - step.at + along
-            } else {
-                1.0 - step.at + start + along
-            };
-            let after = clamp_exact(after, 0.0, 1.0, "a share of the whole length, up to rounding");
-            p - step.by * faded(after)
+        let along = table_at(&stepped.pieces[place].0, t);
+        stepped.pieces.iter().enumerate().fold(p, |p, (joint, (_, by))| {
+            p - *by * faded(stepped.lengths.behind(joint, place, along))
         })
     }
 }

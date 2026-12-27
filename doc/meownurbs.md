@@ -50,6 +50,31 @@ Compute the matches on the original ranges before trimming any of them, then joi
 | each piece moved within its own length | sinks by 0.108 |
 | moved along the chain over 0.03, 1/16, 1/8, 1/4 or all of its length | stays within 0.0005 of the plane |
 
+### The bends no smooth surface follows
+
+**Status: built, to be confirmed by the user.** Where two pieces of the boundary meet, run straight on over the plane of the fill and bend across it, no surface with a tangent plane holds both: along one line of the plane it has one slope. The energy of section 1 has no least value there. The nearer the fill has to come to the bend, the more it costs, without limit, and the fill trades that against whatever costs it less, above all against a bulge of even curvature over its whole width, which has no third derivatives at all. How deep it goes, and to which side, depends on the grid: the fill of eight pieces of a cut loft, 88 wide with a rim 92.6 to 94.0 high that bends by 0.03 to 0.08 at its joints, reached down to 79.5 before the pull of section 1 was taken out and down to 16.2 after it. With half of the bends it rose to 170, without them it lies at 92.6 to 94.5. A larger share c of the plate does not cure it: with a hundred times c the fill with half of the bends still rises to 128, with a thousand times to 108.
+
+Where the boundary turns over the plane by a small angle θ and bends across it by j, a smooth surface can hold both pieces, by a slope of j / (2 sin(θ/2)) across the rim. A whole rim of such joints makes a dome out of a wave: five arcs round a circle of radius 50, each risen by 0.5 in its middle, gave a fill 83 high at θ = 1° and 28 high at 3°.
+
+**Rule: a fill over a plane is laid through the rim without the bends no smooth surface follows, and the energy counts from a surface of their own that holds them.** It is the rule for steps, one order higher (module `bends`).
+
+- **How much of a bend** is taken out goes by the turn alone: 1 − k with k = min(1, 2 · 2 sin(θ/2))². The share k left to the fill asks for a slope across the rim of twice the bend at most, and of less the smaller the turn is, down to none. From 29° on the fill follows the whole bend, so the corners of a polygon with up to twelve even sides are as they were.
+- **Along the rim** what is taken out of the height fades over an eighth of the length of the chain, by the place in arc length. The rim without a bend j curves by 4 j / L at most instead (L the length of the chain).
+- **The surface of the bends** is a height field that takes that height along the rim with the least ∫∫ |∇²h|² + τ |∇h|², τ one over the square of a span of the first grid. The bending alone would again make a dome (9 high instead of 28 at θ = 3°), the slope alone leaves the splines to ripple beside the rim. What it misses of the bends stays missed: the fill does not go after it.
+- **Only joints between two pieces held in position.** A face beside a piece held to it says how steep the fill stands there. Over a rectangle or a band every side is a straight line of the domain, a slope across it bends no rim, and there is nothing to trade: a ring of the same arcs over its band stays between its rims.
+
+| Five arcs risen by 0.5 round a circle of radius 50, θ at each joint | 0° | 0.5° | 1° | 3° | 10° | 20° | 28.9° | 29° | 40° | 70° |
+|---|---|---|---|---|---|---|---|---|---|---|
+| highest place of the fill | 0.50 | 0.50 | 0.50 | 0.96 | 1.49 | 2.28 | 2.92 | 2.91 | 2.10 | 1.17 |
+| the same without the rule | 0.58 | 114 | 83 | 28 | 8.4 | 4.2 | 2.92 | 2.91 | 2.10 | 1.17 |
+
+| The eight pieces, share of their bends | 0.1 | 0.25 | 0.5 | 1 |
+|---|---|---|---|---|
+| the fill lies at | 92.6 to 94.4 | 92.6 to 94.2 | 92.6 to 94.2 | 92.6 to 94.2 |
+| the same without the rule | 90.4 to 98.6 | 91.5 to 150 | 92.1 to 170 | 16.2 to 93.8 |
+
+The price is a second system of the same size on every grid, only for boundaries with such joints. The other pieces of a fill, and every fill without such a joint, are as they were.
+
 ### 1. One energy over one space
 
 **Rule: the fill is the B-spline surface S = R + Δ that minimizes the energy of Δ, of what it adds to the surface R its sides span,**

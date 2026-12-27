@@ -11,7 +11,8 @@
 //! along is carried along, where the energy of the fill itself would let it
 //! sink to the chord between the rails as soon as the ends are far. Over a
 //! plane the chain is no line of the grid and spans no such surface; there
-//! the energy counts from the plane, whose own is nothing. Where the spanned
+//! the energy counts from the plane, whose own is nothing, with the bends of
+//! the rim on it that no smooth surface follows (see `bends`). Where the spanned
 //! surface folds or crowds, the energy counts from the largest share of it
 //! at which the fill does not (`Meow::pass_from`): the fill depends linearly
 //! on what the energy counts from, so the share needs no solve of its own,
@@ -293,6 +294,9 @@ impl Setup<'_> {
         // (a plane has no energy: counted from its own the fill is the same, and the unknowns are only what it adds)
         if matches!(self.over, Over::Plane) {
             dm.lift_into(grid, &vec![0.0; grid.unknowns() / 3], &mut m.reference);
+            if !self.bends.are_none() {
+                m.count_from_bends(&self.bends, area, &mut tg)?;
+            }
         }
         m.pass(first, &tg, &soft, &none, &mut x)?;
         // the surface the sides span, and the natural fill counted from it; over a plane the chain runs across the grid
@@ -471,6 +475,12 @@ fn regular_share(grid: &Grid, poly: &Loops2, free: &[f64], whole: &[f64]) -> f64
     regular
 }
 
+/// The weight of the rim's rows in the height field of its bends ([`Meow::count_from_bends`]), as a share of what the
+/// positions of a fill weigh against its own energy: a tenth. The energy of that field leaves the splines freer beside
+/// the rim than the third derivatives do: held as strictly they ripple there, and held much more loosely the field
+/// takes more knots to come as close. The rounds bring the heights to the rim with any weight.
+const BENDS_WEIGHT: f64 = 0.1;
+
 /// A meowNURBS fill in the making: its chain and samples, per sample its
 /// rows of the orders 0 to 3 (row 4 si + o; their weights set per pass),
 /// the length it stands for (`w`: eased about a joint, light by a kink),
@@ -490,6 +500,8 @@ struct Meow<'a> {
     rows: Rows,
     /// A height fit with a held tangent plane has a further row per sample along the rim.
     gradient: bool,
+    /// Per sample the length of the rim it stands for, and that eased by a kink.
+    stretch: Vec<f64>,
     w: Vec<f64>,
     vertex: Vec<bool>,
     /// Per sample the orders' weights: their ratio by the span where it lies, that of the position by it too, or where
@@ -586,6 +598,7 @@ impl<'a> Meow<'a> {
             .collect();
         let mut rows = Rows::new(f.grid.p);
         let (mut w, mut vertex) = (Vec::with_capacity(samples.len()), Vec::with_capacity(samples.len()));
+        let mut stretch: Vec<f64> = Vec::with_capacity(samples.len());
         for (si, s) in samples.iter().enumerate() {
             let at = f.grid.at(s.uv, 3);
             rows.push(&at, Op::Value, Vec3::ZERO, 0.0);
@@ -601,13 +614,12 @@ impl<'a> Meow<'a> {
                 1.0
             };
             vertex.push(along[si] == 0.0);
-            w.push(
-                kink * if along[si] == 0.0 {
-                    hs[si]
-                } else {
-                    len[s.piece] / count[s.piece] * shares[si]
-                },
-            );
+            stretch.push(if along[si] == 0.0 {
+                hs[si]
+            } else {
+                len[s.piece] / count[s.piece] * shares[si]
+            });
+            w.push(kink * stretch[si]);
         }
         // A height field fixes the projected tangent. The slope along the
         // Edge completes the two derivatives of the neighbouring tangent plane.
@@ -652,6 +664,7 @@ impl<'a> Meow<'a> {
             along,
             rows,
             gradient,
+            stretch,
             w,
             vertex,
             mu,
@@ -751,6 +764,88 @@ impl<'a> Meow<'a> {
         Ok(())
     }
 
+    /// Count the energy from the plane with the bends of the rim on it, a height field, and leave in the targets `tg` of
+    /// the positions what the fill adds to that.
+    ///
+    /// The height field takes the height of the bends along the rim ([`Bends::height`]) with the least
+    /// ∫∫ |∇²h|² + τ |∇h|². At a bend its second derivatives grow without limit, but their energy only as the logarithm
+    /// of how close it comes to it. The slope keeps it at the height of the rim: alone it would not leave the heights
+    /// it has there at all, but the splines would ripple beside the rim, as a ripple has next to no slope. τ is one over
+    /// the square of a span of the first grid, √area / [`SPANS_START`]: bending rules what is shorter, the slope what is
+    /// longer.
+    ///
+    /// What the height field misses of the bends within its rounds stays missed: the fill does not go after it, with the
+    /// energy that has no least value there.
+    ///
+    /// # Preconditions
+    /// The fill is one over a plane.
+    ///
+    /// # Errors
+    /// [`MeowFailure::Singular`] where its system is not positive definite within rounding.
+    ///
+    /// # Cost
+    /// The energy of one more grid and one decomposition, as those of a pass.
+    fn count_from_bends(&mut self, bends: &Bends, area: f64, tg: &mut [[Vec3; 4]]) -> Result<(), MeowFailure> {
+        let (grid, samples) = (self.f.grid, self.f.samples);
+        let up = self.f.dm.e1.cross(self.f.dm.e2);
+        let tension = (SPANS_START * SPANS_START) as f64 / area;
+        let mut rows = Rows::new(grid.p);
+        for (si, s) in samples.iter().enumerate() {
+            // (the weight of the positions is made for the third derivatives: here by the stiffness of this energy
+            // against that one, at the shortest wave the interval there shows, half of it an interval long)
+            let h = self.f.hs[si];
+            let k2 = powi(std::f64::consts::PI / h, 2);
+            let weight = BENDS_WEIGHT * Policy::DEFAULT.weight / powi(h, 5) * (k2 + tension) / (k2 * k2);
+            rows.push(&grid.at(s.uv, 0), Op::Value, Vec3::ZERO, weight * self.stretch[si]);
+        }
+        let heights: Vec<f64> = samples
+            .iter()
+            .zip(self.ts)
+            .map(|(s, &t)| bends.height(self.f.src, self.chain, s.piece, t))
+            .collect();
+        let layout = Layout::Scalar {
+            band: grid.scalar_band(),
+        };
+        let squares = [
+            Square::of(2, 0, 1.0),
+            Square::of(1, 1, 2.0),
+            Square::of(0, 2, 1.0),
+            Square::of(1, 0, tension),
+            Square::of(0, 1, tension),
+        ];
+        let mut system = penalty_system(&energy_of(grid, self.poly, &squares), &[&rows], grid, layout, 1.0, 0.0);
+        system.factor().map_err(|_: SolveError| MeowFailure::Singular)?;
+        let goal = self.f.tol * POSITION_GOAL;
+        let limit = self.f.position_rounds;
+        let mut targets = Targets::new(1, vec![heights.clone()]);
+        let net = alm(
+            &system,
+            &[&rows],
+            grid,
+            layout,
+            1.0,
+            limit + 1,
+            &mut targets,
+            &mut |round, y, t| {
+                if round == limit {
+                    return false;
+                }
+                let mut worst: f64 = 0.0;
+                for si in 0..samples.len() {
+                    let missed = t.t[0][si] - rows.value(grid, layout, si, &y[0]);
+                    t.mu[0][si] -= missed;
+                    worst = worst.max(missed.abs());
+                }
+                worst > goal
+            },
+        );
+        self.f.dm.lift_into(grid, &net[0], &mut self.reference);
+        for (si, t) in tg.iter_mut().enumerate() {
+            t[0] = t[0] + up * (rows.value(grid, layout, si, &net[0]) - heights[si]);
+        }
+        Ok(())
+    }
+
     /// Decompose the system of the boundary's rows at their weights and of the rows of the guides, unless the last pass
     /// left it: what the energy counts from and the targets change its right-hand side only.
     ///
@@ -835,8 +930,10 @@ impl<'a> Meow<'a> {
                 .flat_map(|(i, p)| added(&gr.rows, i, p))
                 .collect();
         if gradient && let Some(axis) = normal {
-            rim.extend(self.f.samples.iter().map(|s| {
-                s.nb.map_or(0.0, |(_, _, nn)| self.f.dm.slope(v2(s.d.y, -s.d.x), nn, axis.dot(nn)))
+            rim.extend(self.f.samples.iter().enumerate().map(|(si, s)| {
+                let slope =
+                    s.nb.map_or(0.0, |(_, _, nn)| self.f.dm.slope(v2(s.d.y, -s.d.x), nn, axis.dot(nn)));
+                slope - axis.dot(rows.point(grid, 4 * n + si, &self.reference))
             }));
         }
         let mut targets = Targets::new(dimensions, vec![pulled, rim]);
@@ -882,8 +979,12 @@ impl<'a> Meow<'a> {
                 },
             )
         };
-        if normal.is_some() {
-            self.f.dm.lift_into(grid, &y[0], x);
+        if let Some(axis) = normal {
+            for (i, height) in y[0].iter().enumerate() {
+                for (c, up) in [axis.x, axis.y, axis.z].into_iter().enumerate() {
+                    x[i * 3 + c] = self.reference[i * 3 + c] + up * height;
+                }
+            }
             return Ok(());
         }
         for (c, yc) in y.iter().enumerate() {
@@ -1566,6 +1667,31 @@ impl FairingEnergy {
 /// definite.
 fn meow_energy(grid: &Grid, poly: &Loops2, energy: FairingEnergy) -> Banded {
     let plate = energy.plate;
+    let squares = [
+        Square::of(3, 0, 1.0),
+        Square::of(2, 1, 3.0),
+        Square::of(1, 2, 3.0),
+        Square::of(0, 3, 1.0),
+        Square::of(2, 0, plate),
+        Square::of(1, 1, 2.0 * plate),
+        Square::of(0, 2, plate),
+        Square::of(1, 0, energy.tension),
+        Square::of(0, 1, energy.tension),
+    ];
+    energy_of(
+        grid,
+        poly,
+        if energy.height {
+            &squares
+        } else {
+            &squares[..squares.len() - 2]
+        },
+    )
+}
+
+/// The energy of a scalar field on the grid from the squares of its derivatives: Gauss points per cell, inside the domain
+/// in full, outside at `Policy::outside_meow`.
+fn energy_of(grid: &Grid, poly: &Loops2, squares: &[Square]) -> Banded {
     let tg = TensorGrid::new(grid, Rule::whole(grid.p, 3));
     let asm = Assembler::new(
         grid,
@@ -1578,28 +1704,10 @@ fn meow_energy(grid: &Grid, poly: &Loops2, energy: FairingEnergy) -> Banded {
             by_centre: false,
         },
     );
-    let squares = [
-        Square::of(3, 0, 1.0),
-        Square::of(2, 1, 3.0),
-        Square::of(1, 2, 3.0),
-        Square::of(0, 3, 1.0),
-        Square::of(2, 0, plate),
-        Square::of(1, 1, 2.0 * plate),
-        Square::of(0, 2, plate),
-        Square::of(1, 0, energy.tension),
-        Square::of(0, 1, energy.tension),
-    ];
-    asm.energy(
-        &Squares(if energy.height {
-            &squares
-        } else {
-            &squares[..squares.len() - 2]
-        }),
-        Layout::Scalar {
-            band: grid.scalar_band(),
-        },
-        Sum::PerCell,
-    )
+    let layout = Layout::Scalar {
+        band: grid.scalar_band(),
+    };
+    asm.energy(&Squares(squares), layout, Sum::PerCell)
 }
 
 #[cfg(test)]

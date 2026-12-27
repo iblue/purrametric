@@ -35,6 +35,7 @@
 )]
 
 mod band;
+mod bends;
 mod border;
 mod closed;
 mod course;
@@ -61,6 +62,7 @@ use pm_numerics::{
 };
 
 use band::Band;
+use bends::Bends;
 use closed::Closed;
 use domain::{chain_order, fill_plane, four_sides, kinks_of, polys_of, ring_steepness, ring_width, table_at};
 use dome::dome_walls;
@@ -205,7 +207,13 @@ impl MeowSource {
         n.cross(tangent).normalize()
     }
 
-    /// The length of edge e.
+    /// The length of a piece.
+    fn whole_length(&self, fe: &FillEdge) -> f64 {
+        let (a, b) = range(self, fe);
+        self.length(fe.edge, a, b)
+    }
+
+    /// The length of edge e between two of its parameters, in either order.
     fn length(&self, e: usize, a: f64, b: f64) -> f64 {
         let ed = &self.edges[e];
         ed.curve.length(a.min(b), a.max(b)).unwrap_or_else(|_| {
@@ -751,6 +759,7 @@ struct Setup<'a> {
     chain: Vec<FillEdge>,
     next: Vec<usize>,
     closed: Closed,
+    bends: Bends,
     pts: Vec<Vec3>,
     size: f64,
     tol: f64,
@@ -810,6 +819,7 @@ impl<'a> Setup<'a> {
             src,
             loops,
             closed: Closed::new(src, &chain, &next),
+            bends: Bends::NONE,
             chain,
             next,
             pts,
@@ -831,6 +841,9 @@ impl<'a> Setup<'a> {
             s.poly = Loops2::band(band.l, band.w);
             (s.over, s.dm, s.p) = (Over::Band(band), free, 5);
             s.place(&prev);
+        }
+        if matches!(s.over, Over::Plane) {
+            s.bends = Bends::new(src, &s.chain, &s.next, &s.dm);
         }
         Ok(s)
     }
@@ -1727,6 +1740,8 @@ fn build(
 /// Points along each edge for the box the fill must stay near.
 const BOX_SAMPLES: usize = 16;
 
+#[cfg(test)]
+mod bends_tests;
 #[cfg(test)]
 mod closed_tests;
 #[cfg(test)]

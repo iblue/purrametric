@@ -5,7 +5,7 @@ use pm_geometry::{Circle, Frame, SurfaceEval};
 use pm_numerics::sqrt;
 use std::f64::consts::FRAC_PI_2;
 
-use super::closed::Closed;
+use super::closed::{Closed, Lengths};
 use super::domain::length_table;
 use super::spanned_tests::{edge, filled, in_position, segment};
 use super::*;
@@ -168,4 +168,21 @@ fn a_fill_does_not_climb_the_step_between_two_curves_that_meet_within_a_toleranc
     };
     let steepest = slopes(&fill).iter().map(slope).fold(0.0, f64::max);
     assert!(steepest < 4.0 * STEP / HEIGHT, "{steepest:e}");
+}
+
+#[test]
+fn a_point_lies_behind_a_joint_by_the_length_of_the_chain_from_it_on() {
+    // pieces of 1, 2 and 5 from the fourth piece of the fill on: joints at 1/8, 3/8 and 1
+    let lengths = Lengths::new(3, &[1.0, 2.0, 5.0]);
+    assert_eq!(lengths.whole, 8.0);
+    assert_eq!(
+        [2, 3, 5, 6].map(|piece| lengths.place(piece)),
+        [None, Some(0), Some(2), None]
+    );
+    // the middle of the second piece, at 2/8
+    let middle = [0, 1, 2].map(|joint| lengths.behind(joint, 1, 0.5));
+    assert_eq!(middle, [0.125, 0.875, 0.25]);
+    // right behind a joint, and right before it
+    assert_eq!(lengths.behind(0, 1, 0.0), 0.0);
+    assert_eq!(lengths.behind(1, 1, 1.0), 1.0);
 }
