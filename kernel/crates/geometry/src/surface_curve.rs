@@ -21,6 +21,7 @@ use pm_numerics::{
     same_parameter, sin_cos, smaller_exact, total_order_key,
 };
 
+use crate::analytic_box::{box3, plus3, ranges3, times3};
 use crate::approximation::composed_surface_bounds;
 use crate::bernstein::cone_of;
 use crate::cone::Cone;
@@ -121,6 +122,18 @@ enum CutEnds {
 /// either end. As fine as the start values of the general ways divide a span (eight per span), which see the curve at
 /// that resolution anyway; the pieces are built once per part a range cuts, a box of the surface each.
 pub const CUT_BOX_PIECES: usize = 8;
+
+/// How many times as large as the box of three points of a range, its ends and its middle, the box of a curve on a
+/// surface over the range may be before a closer one is looked for ([`SurfaceCurve::close_box`]): twice, by the
+/// diagonals. Three points of a curve that turns by up to half a circle have a box about 0.7 times as large as the curve
+/// or larger, so that a box twice as large as theirs is loose, and one of a curve that turns less is not taken for loose
+/// where it is not.
+const LOOSE_PART_BOX: f64 = 2.0;
+
+/// How often a range is halved at most for a closer box of the curve over it ([`SurfaceCurve::close_box`]): four times,
+/// into sixteen pieces. What the bounds of the derivatives add shrinks to a quarter with every halving, so that four
+/// make a box a hundred times too large into one that is not loose; halves that are not loose are not halved further.
+const PART_BOX_HALVINGS: usize = 4;
 
 /// How much longer than the cut piece the pieces of a part that it meets may be before the box of the cut piece is
 /// taken from the surface instead ([`SurfaceCurve::cut_box`]): twice, so that the box of the pieces holds at most as
@@ -1126,9 +1139,57 @@ impl SurfaceCurve {
     }
 
     /// The box of the curve over the part [t0, t1] of a span: that of the surface over the box of the curve in the
-    /// parameter plane.
+    /// parameter plane, closer where that is loose ([`SurfaceCurve::close_box`]).
     fn part_box(&self, t0: f64, t1: f64) -> Box3 {
-        self.surface.bounding_box(self.pcurve.bounding_box(t0, t1))
+        self.close_box(t0, t1, PART_BOX_HALVINGS)
+    }
+
+    /// The box of the surface over the box of the curve in the parameter plane over [t0, t1]. Where it is loose, more
+    /// than [`LOOSE_PART_BOX`] times as large as the box of the two ends and the middle m of the range, only what the
+    /// curve reaches of it: C(t) lies in C(m) + (t − m) · D, D the box of the derivatives over the range
+    /// ([`SurfaceCurve::mean_value_derivative_box`]); and where that is loose too, the boxes of the two halves alike,
+    /// down to `halvings` times.
+    ///
+    /// The box of an offset is loose where the normals of its surface turn far over the range: it adds the range of the
+    /// distance along the normals to the box of the base, though on the inner side of a bend the one takes back what
+    /// the other goes. The same holds for the bounds of its derivatives, but what they add shrinks with the square of
+    /// the range.
+    ///
+    /// # Cost
+    /// A box of the surface over a region and three evaluations; where it is loose the bounds of the derivatives over
+    /// the range, and per halving all that for both halves.
+    fn close_box(&self, t0: f64, t1: f64, halvings: usize) -> Box3 {
+        let over_region = self.surface.bounding_box(self.pcurve.bounding_box(t0, t1));
+        if !is_finite_range(t0, t1) {
+            return over_region;
+        }
+        let m = 0.5 * (t0 + t1);
+        let middle = self.eval(m);
+        let of_points = Box3::from_points([self.eval(t0), middle, self.eval(t1)]);
+        let is_loose = |b: &Box3| {
+            compare_exact(
+                b.diagonal(),
+                LOOSE_PART_BOX * of_points.diagonal(),
+                "the size of a box against a bound, a choice between boxes that all enclose the curve: at it either",
+            ) == Ordering::Greater
+        };
+        if !is_loose(&over_region) {
+            return over_region;
+        }
+        let near = match self.mean_value_derivative_box(t0, t1) {
+            Some((_, derivatives)) => {
+                let way = times3(Range::new(t0 - m, t1 - m), ranges3(&derivatives));
+                over_region.common(&box3(plus3(ranges3(&Box3::from_point(middle)), way)))
+            }
+            None => over_region,
+        };
+        if halvings == 0 || !is_loose(&near) {
+            return near;
+        }
+        let halves = self
+            .close_box(t0, m, halvings - 1)
+            .union(&self.close_box(m, t1, halvings - 1));
+        near.common(&halves)
     }
 
     /// The boxes of `pieces` ([`SurfaceCurve::pieces`]): those of the whole parts kept, at the first and the last the
@@ -2497,6 +2558,45 @@ mod tests {
             }
             assert_eq!(c.span_boxes(t0, t1), (spans.clone(), kept.clone()));
             assert_eq!(c.clone().span_boxes(t0, t1), (spans, kept));
+        }
+    }
+
+    #[test]
+    fn the_box_of_a_curve_on_the_inner_offset_of_a_bend_is_not_that_of_the_way_to_its_base() {
+        // A wall over a circle of radius 2, offset inwards by 1.9: its curve is a circle of radius 0.1. Over a quarter
+        // the base goes 2 one way and the offset up to 1.9 back, which added up are a box of about 4 by 4.
+        let ground = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let wall = Surface::Extrusion(Arc::new(crate::ExtrusionSurface::new(
+            Curve::Circle(crate::Circle::new(ground, 2.0)),
+            Vec3::Z,
+        )));
+        let quarter = Box2::new(Vec2::ZERO, Vec2::new(FRAC_PI_2, 0.0));
+        for (distance, radius) in [(-1.9, 0.1), (-1.0, 1.0), (1.0, 3.0)] {
+            let offset = Surface::Offset(Arc::new(
+                crate::OffsetSurface::on(wall.clone(), distance).expect("the wall carries the offset"),
+            ));
+            let over_region = offset.bounding_box(quarter);
+            let c = SurfaceCurve::new(offset, PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)));
+            for (t0, t1) in [(0.0, FRAC_PI_2), (0.0, PI), (0.3, 5.0), (0.0, TAU)] {
+                let samples = (0..=360).map(|i| c.eval(t0 + (t1 - t0) * f64::from(i) / 360.0));
+                let hull = Box3::from_points(samples);
+                let found = c.bounding_box(t0, t1);
+                assert!(
+                    found.expanded(1e-12).contains_box(&hull),
+                    "{distance} over [{t0}, {t1}]"
+                );
+                let share = found.diagonal() / hull.diagonal();
+                assert!(
+                    share < LOOSE_PART_BOX,
+                    "{distance} over [{t0}, {t1}]: {share} times {radius}"
+                );
+            }
+            if radius < 1.0 {
+                assert!(
+                    over_region.diagonal() > 10.0 * LOOSE_PART_BOX * radius,
+                    "the case is a loose one"
+                );
+            }
         }
     }
 
