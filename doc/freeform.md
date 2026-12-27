@@ -502,13 +502,22 @@ A realistic World (the module `arena` of `pm-arena`): a part of a few thousand F
 |---|---|
 | Faces | selection of Faces (several; one when entries exist) |
 | Net | degree u, degree v (1 to 11); spans by a tolerance (the default, 0.01 mm) or by numbers u, v (1 to 50; switching from the tolerance takes the counts found); direction (an Edge, empty = automatic); below it per Face the spans and control points of its net and how far it lies from the Face, as the kernel reports them. Extend and shrink wait for the box map (State of the implementation). |
-| Edges | the Edges of the chosen Faces with a tag each: Free (open Edges only), G0, G1, G2, G3; the default shown as the kernel reports it; picking an Edge in the view cycles its tag, as meowNURBS does with its pieces (the same continuity options) |
+| Edges | the Edges of the chosen Faces with a tag each: Free (open Edges only), G0, G1, G2, G3; the default shown as the kernel reports it; picking an Edge in the view cycles its tag, as meowNURBS does with its pieces (the same continuity options). The rows and the tags are there also where the feature fails (below) |
 | Edits (Freeform only) | the entries: picked nodes, frame (world, surface, plane with a plane reference), offset dx, dy, dz, falloff radius, symmetric (a plane reference), enabled, delete |
 | Display | the deviation of the rebuild as a colour map on the Face; a key that shows the original Face while it is held (not built) |
 
 **In the view.** The net of the Face (nodes and the lines between them) from the view the kernel sends; bound nodes grey (they do not move); nodes picked by a click, the modifier of the selection (Shift, Ctrl or Cmd) adds or removes, Alt picks a row, Alt with the modifier a column (the picking is screen computation on the positions the kernel sends; picking by a box is not built). The manipulator of the control points (`modes/manipulator.ts`, its drag of an offset in `modes/offset-drag.ts`, shared with `modes/control-points.ts`) stands at the middle of the picked nodes with the axes of the frame of the entry a drag changes: the world, the frame of the Surface at the first picked node, or the axes of its plane (the kernel sends the frame per node and the axes of each plane entry). A drag along an arrow sets the offset of the entry along that axis: the first drag on a selection creates an entry in the space of the current net; further drags on the same selection and frame change that entry. The preview is the full preview of the feature (`fullPreview`), the result itself.
 
 **View from the kernel.** `ReplyBody::Previewed` gets an optional field `freeform: Option<FreeformView>`, as the loft has `connectors`: per rebuilt Face the net (degree, spans, the nodes of S and of B), the bound nodes, the frames per node (world, surface, plane of each entry in use), the Edges with their default and their used condition and the continuity measured, the deviation of B (maximum, mean, where; per vertex of the Face's mesh for the colour map), the `direction` used, and per entry the nodes of the current net it moves and the share kept. The UI computes nothing of it.
+
+**What the page shows where the feature fails.** A failed Freeform has no nets, so `freeform` is empty then; the Edges of the chosen Faces with their conditions do not depend on a net and come in a field of their own, `freeform_edges: Vec<FreeformEdgeChoiceView>` (the Edge, its default condition, the condition asked), read from the state before the feature (`OperationsWorld::freeform_edges`). The page draws the rows of the Edges and their tags always from this field, never from the nets, so a user takes back what the feature fails at where they asked for it, also in a Freeform that fails as soon as it is opened.
+
+| Answer to the preview | Rows and tags of the Edges | What an Edge misses, the share an entry keeps, the net |
+|---|---|---|
+| nets | from `freeform_edges` | from the nets |
+| the feature fails | from `freeform_edges` | not shown: they belong to a net that is not there |
+| the preview is refused as a whole | those of the last answer, while the Faces are the same | not shown |
+| none yet, or a Face that does not resolve | none for that Face | not shown |
 
 **i18n keys** (English and German, as every key):
 

@@ -12,13 +12,14 @@ use pm_protocol::feature::{
     ChamferSet, CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
     DeleteFaceOption, Draft, EndCondition, ExtendEnd, ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, Fairing,
     FeatureParameter, FeatureSpec, FilletControl, FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition,
-    FreeformEntrySpec, FreeformFrame, FreeformSpans, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape,
-    HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec,
-    ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, OutlinePointView, Overflow,
-    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick,
-    PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
-    RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
-    ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    FreeformEdgeChoiceView, FreeformEntrySpec, FreeformFrame, FreeformSpans, GuideInfluence, HelixSize, HoleEnd,
+    HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind,
+    LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView,
+    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
+    PlaneMiddle, PlanePick, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild,
+    ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide,
+    ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
+    Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
@@ -15407,13 +15408,18 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
         edits,
         split: false,
     };
-    let ReplyBody::Previewed { freeform, .. } = ui.send(RequestBody::Preview {
+    let ReplyBody::Previewed {
+        freeform,
+        freeform_edges,
+        ..
+    } = ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: spec(vec![lift.clone()]),
             expressions: Vec::new(),
         },
         quality: None,
-    }) else {
+    })
+    else {
         panic!("a preview reply")
     };
     let view = freeform.expect("the nets of a Freeform");
@@ -15437,6 +15443,13 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
             .all(|e| e.default == Some(ContinuityLevel::G0) && e.used == Some(ContinuityLevel::G0))
     );
     assert!(face.edges.iter().any(|e| e.edge == face.direction));
+    // The edges without the nets are the same ones, in the same order.
+    let reported = face.edges.iter().map(|e| FreeformEdgeChoiceView {
+        edge: e.edge,
+        default: e.default,
+        used: e.used,
+    });
+    assert_eq!(freeform_edges, reported.collect::<Vec<_>>());
     let middle_node = 2 * 6 + 2;
     assert!((face.nodes[middle_node][2] - face.base[middle_node][2] - 1.0).abs() < 1e-12);
     assert!(
@@ -15463,6 +15476,22 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
         points: vec![[6, 0]],
         ..lift.clone()
     };
+    // The preview of a Freeform that fails has no nets, and still the edges with their conditions.
+    let ReplyBody::Previewed {
+        freeform: None,
+        freeform_edges: edges_without_nets,
+        ..
+    } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: spec(vec![outside.clone()]),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    })
+    else {
+        panic!("a preview without nets")
+    };
+    assert_eq!(edges_without_nets, freeform_edges);
     let (failed, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: spec(vec![outside]),

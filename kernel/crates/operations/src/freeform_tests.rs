@@ -19,8 +19,8 @@ use crate::meownurbs_tests::{line, named};
 use crate::prelude::*;
 use crate::tests::segment;
 use crate::{
-    BoundaryCurve, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FreeformError, FreeformFace, FreeformReport,
-    FreeformSpace, FreeformSpec, MeowPiece, MeowSource, NoChartReason, ProfileLoop, ProfileSegment,
+    BoundaryCurve, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FreeformEdgeChoice, FreeformError, FreeformFace,
+    FreeformReport, FreeformSpace, FreeformSpec, MeowPiece, MeowSource, NoChartReason, ProfileLoop, ProfileSegment,
 };
 
 fn name(token: Token, n: u32) -> Name {
@@ -947,6 +947,52 @@ fn conditions_and_directions_are_checked_against_the_chosen_faces() {
     assert_eq!(report.faces[0].direction, on_top);
     // A condition on an Edge of no chosen Face is not used.
     assert_eq!(report.unused, vec![on_bottom]);
+}
+
+#[test]
+fn the_edges_of_a_freeform_are_known_with_their_conditions_whether_its_net_is_or_not() {
+    let mut world = World::new();
+    let body = rounded_block(&mut world);
+    let round = round_of(&world, body);
+    // A net that is there: the edges of its report, in its order.
+    let asked = spec(vec![round], [5, 3], [3, 1]);
+    let choices = world.freeform_edges(&asked);
+    let report = world.clone().freeform(&asked).expect("a round rebuilt");
+    let reported = report.faces[0].edges.iter().map(|e| FreeformEdgeChoice {
+        edge: e.edge,
+        default: e.default,
+        used: e.used,
+    });
+    assert_eq!(choices, reported.collect::<Vec<_>>());
+    let of = |order| choices.iter().filter(|choice| choice.default == Some(order)).count();
+    assert_eq!((of(Continuity::G0), of(Continuity::G1)), (2, 2));
+
+    // One that is not, as an edge between two faces cannot be free: the same edges, that one with what is asked of it.
+    let shared = choices[0].edge;
+    let mut refused = asked.clone();
+    refused.conditions.insert(shared, None);
+    let error = world.clone().freeform(&refused).expect_err("a free shared edge");
+    assert_eq!(error, FreeformError::FreeOnSharedEdge { edge: shared });
+    let mut expected = choices.clone();
+    expected[0].used = None;
+    assert_eq!(world.freeform_edges(&refused), expected);
+
+    // Without the four sides of a net (a direction that is no edge of the face): every edge of the face.
+    let on_round: BTreeSet<EdgeId> = choices.iter().map(|choice| choice.edge).collect();
+    let mut astray = asked;
+    astray.direction = world.body(body).edges().map(|e| e.id()).find(|e| !on_round.contains(e));
+    let edges: BTreeSet<EdgeId> = world.freeform_edges(&astray).iter().map(|choice| choice.edge).collect();
+    assert_eq!(edges, on_round);
+
+    // An edge between two of the faces stands once.
+    let beside = world
+        .edge(arcs_of(&world, round)[0])
+        .lanes()
+        .map(|l| l.face().id())
+        .find(|&f| f != round);
+    let both = spec(vec![round, beside.expect("the end")], [5, 3], [3, 1]);
+    let edges: Vec<EdgeId> = world.freeform_edges(&both).iter().map(|choice| choice.edge).collect();
+    assert_eq!(edges.iter().collect::<BTreeSet<_>>().len(), edges.len());
 }
 
 #[test]

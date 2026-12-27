@@ -81,8 +81,8 @@ pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
 pub use freeform::{
-    FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCut, FreeformEdge, FreeformError,
-    FreeformFace, FreeformReport, FreeformSpace, FreeformSpec, NoChartReason,
+    FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCut, FreeformEdge, FreeformEdgeChoice,
+    FreeformError, FreeformFace, FreeformReport, FreeformSpace, FreeformSpec, NoChartReason,
 };
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
@@ -3104,6 +3104,17 @@ pub trait OperationsWorld {
     /// ```
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError>;
 
+    /// The Edges of the Faces the Freeform `spec` rebuilds with their default conditions and those it asks for, each
+    /// Edge once, by Face in the order of the sides of its net from the first (in the order of its Loops where it has
+    /// no four sides). Read from the World before the rebuild, so that they are known also where the rebuild fails.
+    ///
+    /// # Preconditions
+    /// The Faces and Edges of `spec` are of the World.
+    ///
+    /// # Cost
+    /// The sides of the Faces and a tangency test per Edge.
+    fn freeform_edges(&self, spec: &FreeformSpec) -> Vec<FreeformEdgeChoice>;
+
     /// Splits the band of width `width` along the chains of `edges` off the faces `faces`: the faces are split along
     /// the curve at that distance from the chain, measured across their surface along the geodesics that leave the
     /// chain perpendicularly, and the pieces between the chain and that curve are the band (see the module `band`).
@@ -3803,6 +3814,10 @@ impl OperationsWorld for World {
 
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError> {
         freeform::freeform(self, spec)
+    }
+
+    fn freeform_edges(&self, spec: &FreeformSpec) -> Vec<FreeformEdgeChoice> {
+        freeform::freeform_edges(self, spec)
     }
 
     fn split_band(
