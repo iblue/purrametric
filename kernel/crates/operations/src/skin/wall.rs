@@ -601,28 +601,27 @@ impl<'w> Wall<'w> {
 
     /// Whether an image still goes on where it passes over the point, as far as the edges of its face from that at
     /// `rim` on tell, the place of the face nearest to the point, and the corners between them: whether what they bound
-    /// holds the point once each has gone as far out as the image goes on beyond it ([`Sides`]). The loop is opened at
-    /// its corner farthest from that place.
+    /// holds the point once each has gone as far out as the image goes on beyond it ([`Sides`]). Each of the two ways
+    /// along the loop from there ends with the first edge that bends, both with the same one where no other does. Where
+    /// none but that at `rim` bends, the loop is opened at its corner farthest from the place, so that no edge counts
+    /// on both ways.
     ///
     /// The edge at a corner up to which the one at `rim` bends around ([`Turn::bends_around`]) ends nothing on the way
     /// from there to the point; over it the image may go on to the point as well ([`Wall::passes_gap`]).
     fn passes_rim(&self, passing: &Passing<'_>, rim: &Rim<'w>) -> Option<bool> {
         let own = self.goes_on(passing, rim);
-        let farthest = rim
-            .lane
-            .r#loop()
-            .lanes()
-            .filter_map(LaneRef::end_vertex)
-            .max_by(|a, b| {
-                let [a_off, b_off] = [a, b].map(|vertex| vertex.point().dist(rim.at));
-                compare_exact(
-                    a_off,
-                    b_off,
-                    "distances of which the largest is sought; of two alike the vertex of the lower ID counts",
-                )
-                .then(b.id().cmp(&a.id()))
-            });
-        let opened_at = farthest.map(VertexRef::id);
+        let lanes = || rim.lane.r#loop().lanes();
+        let bends_elsewhere = lanes().any(|lane| lane.id() != rim.lane.id() && bends(lane));
+        let farthest = lanes().filter_map(LaneRef::end_vertex).max_by(|a, b| {
+            let [a_off, b_off] = [a, b].map(|vertex| vertex.point().dist(rim.at));
+            compare_exact(
+                a_off,
+                b_off,
+                "distances of which the largest is sought; of two alike the vertex of the lower ID counts",
+            )
+            .then(b.id().cmp(&a.id()))
+        });
+        let opened_at = farthest.filter(|_| !bends_elsewhere).map(VertexRef::id);
         let (on, past_end) = self.sides(passing, rim, own, true, opened_at)?;
         let (back, past_start) = self.sides(passing, rim, own, false, opened_at)?;
         let mut told = on.told_with(back);
@@ -696,7 +695,7 @@ impl<'w> Wall<'w> {
                 past = Some(turn.vertex);
             }
             sides = sides.with(joint, tells);
-            if !matches!(turn.other.edge().curve(), Curve::Line(_)) {
+            if bends(turn.other) {
                 break;
             }
             from = beside;
@@ -980,6 +979,11 @@ impl<'w> Wall<'w> {
         }
         told
     }
+}
+
+/// Whether the edge of `lane` bends: it is no line.
+fn bends(lane: LaneRef<'_>) -> bool {
+    !matches!(lane.edge().curve(), Curve::Line(_))
 }
 
 /// Whether the image of `other` has come over a point, which lies `over` high over the face of `other`, by the time
@@ -1500,6 +1504,38 @@ pub(super) mod tests {
             ([2.6, 5.3, -2.1], Some(true)),
         ];
         assert_holds(&world, body, false, &|_| 2.0, &points);
+    }
+
+    #[test]
+    fn the_image_of_a_face_ends_at_its_round_side_whichever_corner_of_it_is_the_farthest() {
+        // A round pocket of radius 2, what lies past x = 0 and y = 1 of it left standing. Of a wall of 1.5 inside the
+        // image of the floor goes on under both flat sides as far as it meets their images, and ends all around at
+        // that of the round side, 3.5 from the axis: also where the flat side at x = 0 lies nearest, from which the
+        // farthest corner of the floor is the one between the other flat side and the round one.
+        let mut world = World::new();
+        let plate = block(
+            &mut world,
+            1,
+            Vec3::new(-20.0, -20.0, -10.0),
+            Vec3::new(20.0, 20.0, 4.0),
+        );
+        let tool = column(&mut world, 2, 0.0, 0.0, 2.0, 0.0, 10.0);
+        let rest = block(&mut world, 3, Vec3::new(0.0, 1.0, -1.0), Vec3::new(10.0, 10.0, 12.0));
+        let tool = world.boolean(tool, &[rest], BoolOp::Subtract).expect("a pocket").bodies[0];
+        let body = world
+            .boolean(plate, &[tool], BoolOp::Subtract)
+            .expect("a pocket")
+            .bodies[0];
+        let points = [
+            ([3.2, 1.35, -0.75], Some(false)),
+            ([3.48, 1.52, -0.75], Some(true)),
+            ([3.48, 1.52, -1.2], Some(true)),
+            ([2.0, 2.4, -0.75], Some(false)),
+            ([2.0, 2.6, -0.75], Some(true)),
+            ([1.4, 3.1, -0.75], Some(false)),
+            ([1.4, 3.3, -0.75], Some(true)),
+        ];
+        assert_holds(&world, body, false, &|_| 1.5, &points);
     }
 
     #[test]
