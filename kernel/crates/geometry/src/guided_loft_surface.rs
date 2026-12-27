@@ -2222,7 +2222,7 @@ impl SurfaceEval for GuidedLoftSurface {
         self.loft.has_fourth_derivatives()
             && self
                 .deviations()
-                .all(|d| d.chain.pieces().iter().all(|p| p.curve.has_higher_derivatives()))
+                .all(|d| d.chain.pieces().iter().all(|p| p.curve.has_fourth_derivative()))
     }
 
     /// The five fourth partials of the moved loft, from the same jets as the lower orders.

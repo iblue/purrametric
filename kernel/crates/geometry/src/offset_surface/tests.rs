@@ -612,14 +612,13 @@ fn the_types_with_an_offset_of_their_own_type_and_those_without_fourth_derivativ
     let on_offset = Surface::Offset(Arc::new(offset(extruded_circle(2.0), 0.5)));
     assert!(!on_offset.carries_offset());
     assert!(OffsetSurface::on(on_offset, 0.5).is_none());
-    // The equator of a sphere has no fourth derivative in closed form: a sphere has no partial derivatives of the
-    // fifth order.
-    let sphere = Surface::Sphere(crate::Sphere::new(frame(), 1.0));
-    let equator = Curve::Surface(Arc::new(SurfaceCurve::new(
-        sphere,
+    // A circle drawn on an offset has no fourth derivative in closed form: an offset has no partial derivatives of the
+    // fourth order.
+    let ring = Curve::Surface(Arc::new(SurfaceCurve::new(
+        offset_cylinder(),
         PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0))),
     )));
-    let extruded = Surface::Extrusion(Arc::new(ExtrusionSurface::new(equator, Vec3::Z)));
+    let extruded = Surface::Extrusion(Arc::new(ExtrusionSurface::new(ring, Vec3::Z)));
     assert!(!extruded.has_fourth_derivatives() && extruded.fourth_derivatives(0.5, 0.0).is_none());
     assert!(OffsetSurface::on(extruded, 0.5).is_none());
     // A quarter circle as a rational quadratic has its fourth derivative in closed form: its extrusion carries one.

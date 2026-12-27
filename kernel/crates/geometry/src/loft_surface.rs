@@ -727,7 +727,7 @@ impl SectionMap {
 ///
 /// Invariant: the map of a piece is valid ([`SectionMap`]); a point is finite. Established by [`LoftSection::new`]
 /// and [`LoftSection::of_point`]. The curve of a piece is any curve; it gives the fourth derivative of the piece where
-/// it has its own in closed form ([`Curve::has_higher_derivatives`]).
+/// it has its own in closed form ([`Curve::has_fourth_derivative`]).
 ///
 /// # Cost
 /// The curve (cheap to clone) and the map, about 170 bytes.
@@ -931,7 +931,7 @@ impl LoftSection {
     ///
     /// # Returns
     /// The fourth derivative, 0 for a point; empty where the curve has no fourth derivative in closed form (a curve on
-    /// a surface that is no helix: [`LoftSection::has_fourth_derivative`]). At a break of a cubic map, where its
+    /// a surface that has none: [`LoftSection::has_fourth_derivative`]). At a break of a cubic map, where its
     /// third derivative jumps, that of the side [`SectionMap::derivatives`] takes there.
     ///
     /// # Preconditions
@@ -959,7 +959,7 @@ impl LoftSection {
     }
 
     /// Whether the section has its fourth derivative in closed form ([`LoftSection::fourth_derivative`]): a point
-    /// always, a piece where its curve has ([`Curve::has_higher_derivatives`]). A property of the definition, the same
+    /// always, a piece where its curve has ([`Curve::has_fourth_derivative`]). A property of the definition, the same
     /// for every u.
     ///
     /// # Cost
@@ -976,8 +976,8 @@ impl LoftSection {
     /// ```
     pub fn has_fourth_derivative(&self) -> bool {
         match &self.shape {
-            SectionShape::Piece(p) => p.curve.has_higher_derivatives(),
-            SectionShape::Straight(p) => p.piece.curve.has_higher_derivatives(),
+            SectionShape::Piece(p) => p.curve.has_fourth_derivative(),
+            SectionShape::Straight(p) => p.piece.curve.has_fourth_derivative(),
             SectionShape::Point(_) => true,
         }
     }

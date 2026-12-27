@@ -173,6 +173,45 @@ fn nurbs_pieces(nurbs: &NurbsCurve2, t0: f64, t1: f64, visit: &mut impl FnMut(&S
 }
 
 impl PCurve {
+    /// The fourth derivative c⁗(t), one order above [`MAX_DERIVATIVE_ORDER`], in closed form for every type: 0 on a
+    /// line; on a circle and an ellipse that of the angle, c⁗ = c − centre; on a sinusoid that of its wave, 0 along u; on
+    /// a NURBS curve from its knot interval in Bernstein form, 0 in the extension beyond its range. For the fourth
+    /// derivative of the curve on a surface ([`crate::Curve::fourth_derivative`]).
+    ///
+    /// # Parameters
+    /// - `t`: the parameter.
+    ///
+    /// # Returns
+    /// The fourth derivative by the parameter.
+    ///
+    /// # Preconditions
+    /// `t` is finite and lies in the domain.
+    ///
+    /// # Cost
+    /// O(1) for the analytic types; for a NURBS curve the extraction of the piece that holds `t` to Bernstein form,
+    /// O(degree²), without allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle2, Frame2, PCurve, PCurveEval};
+    /// use pm_numerics::Vec2;
+    ///
+    /// // The derivatives of a circle by its angle repeat every four orders: the fourth is the radius vector itself.
+    /// let centre = Vec2::new(1.0, 0.0);
+    /// let circle = PCurve::Circle2(Circle2::new(Frame2::new(centre, Vec2::X, Vec2::Y), 2.0));
+    /// assert!((circle.fourth_derivative(0.3) - (circle.eval(0.3) - centre)).length() < 1e-15);
+    /// ```
+    pub fn fourth_derivative(&self, t: f64) -> Vec2 {
+        const ORDER: usize = NEXT_DERIVATIVE_ORDER;
+        match self {
+            PCurve::Line2(_) => Vec2::ZERO,
+            PCurve::Circle2(c) => c.derivative_of_order(t, ORDER),
+            PCurve::Ellipse2(e) => e.derivative_of_order(t, ORDER),
+            PCurve::Sinusoid2(s) => s.derivative_of_order(t, ORDER),
+            PCurve::Nurbs2(n) => n.higher_derivative_at(t, ORDER),
+        }
+    }
+
     /// The parameters in [t0, t1] (closed) at which a derivative of the curve may jump, ascending, each with the order
     /// of the lowest such derivative: the joins of a NURBS curve ([`crate::Nurbs::joints`]); none for a line, a
     /// circle, an ellipse and a sinusoid, which are smooth.

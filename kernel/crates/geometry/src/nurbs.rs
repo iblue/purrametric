@@ -2212,6 +2212,62 @@ impl<P: InnerProductSpace> Nurbs<P> {
         };
         Range::new(held(End::Min, lo, f64::NEG_INFINITY), held(End::Max, hi, f64::INFINITY))
     }
+
+    /// The derivative of the order `order` above [`MAX_DERIVATIVE_ORDER`] at t (see [`Curve::fourth_derivative`],
+    /// [`Curve::fifth_derivative`], [`crate::PCurve::fourth_derivative`]), in closed form: in the range of the knots from the knot interval that holds t in
+    /// Bernstein form, of a curve that is not rational the derivative of its hodograph of the order `order` − 1, of a
+    /// rational one C = A / w the quotient rule ([`quotient_derivatives`]) on the derivatives up to `order` of its
+    /// homogeneous numerator A and its weight w, two polynomials, from their hodographs; 0 in the extension, a cubic
+    /// and a line. The rational form with every weight 1 is the curve that is not rational, A = C and w = 1.
+    ///
+    /// # Parameters
+    /// - `t`: the parameter.
+    /// - `order`: the order of the derivative, the fourth or the fifth.
+    ///
+    /// # Returns
+    /// The derivative by the parameter.
+    ///
+    /// # Preconditions
+    /// t is finite and lies in the domain; [`MAX_DERIVATIVE_ORDER`] < `order` < [`HIGHER_JET`].
+    ///
+    /// # Cost
+    /// The extraction of one knot interval, O(degree²), and `order` hodographs of it, without allocation; for a
+    /// rational curve its weights as well, and a value of every hodograph.
+    pub(crate) fn higher_derivative_at(&self, t: f64, order: usize) -> P {
+        assert!(
+            order > MAX_DERIVATIVE_ORDER && order < HIGHER_JET,
+            "the derivatives above the order {MAX_DERIVATIVE_ORDER} up to the fifth are those in closed form, asked \
+             for {order}"
+        );
+        let Place::Inside(r) = self.axis().place(t) else {
+            return P::ZERO;
+        };
+        let piece = self.extracted(self.knots.span(r));
+        if !piece.rational {
+            let mut below = piece;
+            for _ in 1..order {
+                below = below.hodograph();
+            }
+            return below.value_and_derivative(r).1;
+        }
+        let n = piece.degree;
+        let mut numerator = Segment::polynomial(piece.t0, piece.t1, &piece.points[..=n]);
+        let mut weight = Segment::polynomial(piece.t0, piece.t1, &piece.weights[..=n]);
+        let mut a = [P::ZERO; HIGHER_JET];
+        let mut w = [0.0; HIGHER_JET];
+        (a[0], w[0]) = (numerator.value(r), weight.value(r));
+        for k in 1..=order {
+            a[k] = numerator.value_and_derivative(r).1;
+            w[k] = weight.value_and_derivative(r).1;
+            if k < order {
+                numerator = numerator.hodograph();
+                weight = weight.hodograph();
+            }
+        }
+        let mut c = [P::ZERO; HIGHER_JET];
+        quotient_derivatives(&a[..=order], &w[..=order], &mut c[..=order]);
+        c[order]
+    }
 }
 
 impl Nurbs<f64> {
@@ -2500,62 +2556,6 @@ impl NurbsCurve {
             d.set(k, v);
         }
         d
-    }
-
-    /// The derivative of the order `order` above [`MAX_DERIVATIVE_ORDER`] at t (see [`Curve::fourth_derivative`],
-    /// [`Curve::fifth_derivative`]), in closed form: in the range of the knots from the knot interval that holds t in
-    /// Bernstein form, of a curve that is not rational the derivative of its hodograph of the order `order` − 1, of a
-    /// rational one C = A / w the quotient rule ([`quotient_derivatives`]) on the derivatives up to `order` of its
-    /// homogeneous numerator A and its weight w, two polynomials, from their hodographs; 0 in the extension, a cubic
-    /// and a line. The rational form with every weight 1 is the curve that is not rational, A = C and w = 1.
-    ///
-    /// # Parameters
-    /// - `t`: the parameter.
-    /// - `order`: the order of the derivative, the fourth or the fifth.
-    ///
-    /// # Returns
-    /// The derivative by the parameter.
-    ///
-    /// # Preconditions
-    /// t is finite and lies in the domain; [`MAX_DERIVATIVE_ORDER`] < `order` < [`HIGHER_JET`].
-    ///
-    /// # Cost
-    /// The extraction of one knot interval, O(degree²), and `order` hodographs of it, without allocation; for a
-    /// rational curve its weights as well, and a value of every hodograph.
-    pub(crate) fn higher_derivative_at(&self, t: f64, order: usize) -> Vec3 {
-        assert!(
-            order > MAX_DERIVATIVE_ORDER && order < HIGHER_JET,
-            "the derivatives above the order {MAX_DERIVATIVE_ORDER} up to the fifth are those in closed form, asked \
-             for {order}"
-        );
-        let Place::Inside(r) = self.axis().place(t) else {
-            return Vec3::ZERO;
-        };
-        let piece = self.extracted(self.knots.span(r));
-        if !piece.rational {
-            let mut below = piece;
-            for _ in 1..order {
-                below = below.hodograph();
-            }
-            return below.value_and_derivative(r).1;
-        }
-        let n = piece.degree;
-        let mut numerator = Segment::polynomial(piece.t0, piece.t1, &piece.points[..=n]);
-        let mut weight = Segment::polynomial(piece.t0, piece.t1, &piece.weights[..=n]);
-        let mut a = [Vec3::ZERO; HIGHER_JET];
-        let mut w = [0.0; HIGHER_JET];
-        (a[0], w[0]) = (numerator.value(r), weight.value(r));
-        for k in 1..=order {
-            a[k] = numerator.value_and_derivative(r).1;
-            w[k] = weight.value_and_derivative(r).1;
-            if k < order {
-                numerator = numerator.hodograph();
-                weight = weight.hodograph();
-            }
-        }
-        let mut c = [Vec3::ZERO; HIGHER_JET];
-        quotient_derivatives(&a[..=order], &w[..=order], &mut c[..=order]);
-        c[order]
     }
 
     /// Enclosures per coordinate of C′ and C″ over [t0, t1] in the centred form ([`Range::centred_coordinates`]): the
