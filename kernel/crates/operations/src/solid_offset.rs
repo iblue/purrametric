@@ -32,7 +32,8 @@
 //!    a local operation, in which a face moves the piece of the solid it belongs to and no other.
 //!
 //! 4. Where that gives nothing either, the solid fails with the failure of its own skin, which names what the caller
-//!    sees. Where an offset was built but refuted, it fails with the place at which it is not the offset.
+//!    sees. Where the skin or the pieces built an offset that was refuted, it fails with the place at which that is not
+//!    the offset. A refuted arrangement tells nothing: the wall that chose its pieces contradicts them.
 //!
 //! In two cases nothing in the way an offset was built tells that it is the raw offset regularized. A skin takes a face
 //! that keeps no region beside its neighbours out, whatever its image bounds elsewhere: that of the top of a boss that
@@ -68,7 +69,7 @@ use crate::boolean::{BoolOp, BooleanError};
 use crate::merge;
 use crate::patch;
 use crate::sides;
-use crate::skin::{self, FaceImage, Refuted, SkinCell, SkinError, SkinFace, Unarranged};
+use crate::skin::{self, FaceImage, Refuted, SkinCell, SkinError, SkinFace};
 
 /// Why a solid has no offset.
 #[derive(Clone, Debug, PartialEq)]
@@ -1125,8 +1126,8 @@ pub(crate) enum Extent {
 /// See [`crate::OperationsWorld::offset_solid`]: by the skin of the solid ([`by_skin`]), unless a face is missing from
 /// it and it is refuted ([`skin::refuted`]); where that gives nothing by the pieces of the solid ([`by_pieces`]),
 /// unless they are refuted; and where they give nothing either by the arrangement of the raw images
-/// ([`skin::arranged`]). Where that gives nothing as well, the first place at which one of them is no offset is what is
-/// told, and where none is known what kept the pieces from being combined.
+/// ([`skin::arranged`]). Where that gives nothing as well, the place at which the skin is no offset is what is told,
+/// or else that at which the pieces are none, and where neither is refuted what kept the pieces from being combined.
 pub(crate) fn offset_solid(
     world: &mut World,
     body: BodyId,
@@ -1168,23 +1169,11 @@ pub(crate) fn offset_solid(
         Ok(solids) => return Ok(solids),
         Err(failure) => failure,
     };
-    skin::arranged(world, body, &images, &name).map_err(|unarranged| {
-        let of_arrangement = match unarranged {
-            Unarranged::Refuted(place) => Some(SolidOffsetError::from(place)),
-            Unarranged::NotAWall
-            | Unarranged::NoImage(_)
-            | Unarranged::EndsBefore(_)
-            | Unarranged::Arrangement(_)
-            | Unarranged::Untold(_)
-            | Unarranged::Open(_)
-            | Unarranged::Unsound(_) => None,
-        };
-        let is_place = |failure: &SolidOffsetError| matches!(failure, SolidOffsetError::UnevenWall(_));
-        [Some(failure), Some(of_pieces.clone()), of_arrangement]
-            .into_iter()
-            .flatten()
-            .find(is_place)
-            .unwrap_or(of_pieces)
+    // Why the images do not divide into the offset says nothing of the solid: told is where the skin or the pieces are
+    // refuted, or else why the pieces fail.
+    skin::arranged(world, body, &images, &name).map_err(|_| {
+        let is_uneven = |failure: &SolidOffsetError| matches!(failure, SolidOffsetError::UnevenWall(_));
+        if is_uneven(&failure) { failure } else { of_pieces }
     })
 }
 

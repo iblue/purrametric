@@ -110,7 +110,7 @@ mod swept;
 mod vertex;
 mod wall;
 
-pub(crate) use arranged::{Unarranged, arranged};
+pub(crate) use arranged::arranged;
 pub(crate) use built::built;
 pub use image::FaceImage;
 use kind::{EdgeKind, kind_along};

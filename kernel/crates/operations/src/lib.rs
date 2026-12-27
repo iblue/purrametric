@@ -2267,8 +2267,8 @@ pub trait OperationsWorld {
     /// [`OperationsWorld::offset_faces`], [`SkinError::Steps`] where the step face at a smooth edge between faces whose
     /// images part does not close, and [`SkinError::Crosses`] where the images of two faces apart cut each other;
     /// [`SolidOffsetError::Boolean`] where the boolean that combines the results of the pieces fails;
-    /// [`SolidOffsetError::UnevenWall`] where solids were built that are not the offset, with the face or the edge over
-    /// which they are not. The world is unchanged then.
+    /// [`SolidOffsetError::UnevenWall`] where the skin or the pieces give solids that are not the offset, with the face
+    /// or the edge over which they are not. The world is unchanged then.
     ///
     /// # Cost
     /// That of [`OperationsWorld::offset_faces`] for all faces of the solid, where an edge between two faces that stay
