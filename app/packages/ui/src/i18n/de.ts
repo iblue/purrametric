@@ -74,6 +74,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'plane.Right': 'Ebene rechts',
 
   'preview.label': 'Vorschau',
+  'preview.lost':
+    'Der Kernel ist bei der Vorschau dieser Werte abgebrochen. Eine geänderte Eingabe fordert die Vorschau neu an.',
   'preview.none': 'Keine',
   'preview.ghost': 'Transparent',
   'preview.full': 'Vollständig',
@@ -178,6 +180,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.continuity': 'Stetigkeit prüfen',
   'log.request.comb': 'Krümmungskämme',
   'log.request.curvatureMap': 'Krümmungskarte',
+  'log.request.normalMap': 'Normalen der Flächen',
   'log.request.curvatureAt': 'Krümmung an einem Punkt',
   'log.request.interference': 'Kollisionsprüfung',
   'log.request.interferenceRegion': 'Bereich eines Paars von Volumenkörpern',
@@ -1903,6 +1906,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.status.superseded': 'Ersetzt',
   'log.status.cancelled': 'Abgebrochen',
   'log.status.lost': 'Verloren',
+  'log.status.withheld': 'Nicht gesendet',
   'log.status.unavailable': 'Kein Kernel',
 
   'notice.stopped': 'Abgebrochen.',
@@ -2743,6 +2747,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.PipeCut.IntersectionFailed.Unsupported':
     'Den Schnitt der Zone der Kugel mit dem Modell kann der Kernel hier noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht hat.',
   'error.Operation.Planar.NotClosed': 'Die Grenze bleibt offen: Ein Ende von {o0} schließt an keine andere Kurve an.',
+  'error.Operation.Planar.NotClosed.Apart': 'Die Grenze bleibt offen: Ein Ende von {o0} liegt {n0} mm neben {o1}.',
+  'error.Operation.Planar.NotClosed.OnClosed':
+    '{o1} schließt sich selbst, aber ein Ende von {o0} liegt darauf. Statt des Ganzen das Stück wählen, an dem die Grenze entlangläuft.',
+  'error.Operation.Planar.NotClosed.OnPiece':
+    'Die Grenze bleibt offen: {o1} läuft über das Ende von {o0} hinaus. Nur das Stück bis dorthin wählen.',
   'error.Operation.Planar.NotAChain': '{objects} treffen sich in einem Punkt. Eine Grenze kann sich nicht verzweigen.',
   'error.Operation.Planar.Crosses':
     '{objects} kreuzen oder berühren sich oder liegen aufeinander. Die Kurven einer Grenze treffen sich nur an ihren Enden.',
@@ -2750,6 +2759,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Planar.NotPlanar': '{o0} liegt nicht in der Ebene der Grenze.',
   'error.Operation.Planar.NoPlane': 'Die Kurven liegen auf einer Geraden: Sie legen keine Ebene fest.',
   'error.Operation.Meow.NotClosed': 'Die Grenze bleibt offen: Ein Ende von {o0} schließt an kein anderes Stück an.',
+  'error.Operation.Meow.NotClosed.Apart': 'Die Grenze bleibt offen: Ein Ende von {o0} liegt {n0} mm neben {o1}.',
+  'error.Operation.Meow.NotClosed.OnClosed':
+    '{o1} schließt sich selbst, aber ein Ende von {o0} liegt darauf. Statt des Ganzen das Stück wählen, an dem die Grenze entlangläuft.',
+  'error.Operation.Meow.NotClosed.OnPiece':
+    'Die Grenze bleibt offen: {o1} läuft über das Ende von {o0} hinaus. Nur das Stück bis dorthin wählen.',
   'error.Operation.Meow.NotAChain': '{objects} treffen sich in einem Punkt. Eine Grenze kann sich nicht verzweigen.',
   'error.Operation.Meow.TooManyChains':
     'Die Stücke bilden mehr als zwei geschlossene Schleifen. Eine Füllung schließt eine Schleife oder den Ring zwischen zweien.',
@@ -2830,6 +2844,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Offset.LoopsPass':
     'Die Kanten von {o0} würden aneinander vorbeilaufen: Die Fläche wird zu weit verschoben.',
   'error.Operation.Offset.Unclosed': 'Die Flächen um {o0} schließen die Lücke nicht, die sie hinterlässt.',
+  'error.Operation.Offset.UnevenWall':
+    'Bei {o0} hätten die Wände nicht überall ihre Dicke. Die Flächen, die dort nötig wären, lassen sich noch nicht bauen.',
   'error.Operation.Offset.BlendInTheWay':
     '{o0} lässt sich noch nicht herausnehmen und auf den geänderten Flächen neu aufbauen, deshalb werden sie nicht geändert.',
   'error.Operation.Offset.Blend':

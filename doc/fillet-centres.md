@@ -401,18 +401,9 @@ Three closed forms check the volume in the [tests](../kernel/crates/operations/s
 
 ## Closing a round at a tangent end
 
-When the supports become tangent at an Edge end, the section solve loses rank. The arc on their tangent planes measures the opening as the radius times the angle. Locate the station where that arc reaches the Edge tolerance by bisection from the neighbouring open section.
+When the supports become tangent at an Edge end, the section solve loses rank. [An Edge that ends where its Faces are tangent](fillet-radius.md#an-edge-that-ends-where-its-faces-are-tangent) tells where the sides of both contacts are asked before such an end, and how the round is built beyond that place.
 
-| Section at that station | Contact test |
-|---|---|
-| Solved | Use both signed distances from the shoulder of the ball |
-| Unresolved solve | Locate the arc of one minimum feature width using the same Edge tolerance. If a contact already lies beyond the Edge, use this section to bracket the crossing. Otherwise the sum of the two absolute distances must fit in a single Vertex by the local width and maximum tolerance tests |
-| A contact crosses but the crossing cannot be located | Keep the tangent end only if both measured spans fit in one Vertex, the wider probe lies within the minimum feature length of that end, and neither contact there crosses the Edge by more than its tolerance |
-| Geometric limit, no bracket, or no usable second section | Report that the runout cannot be constructed |
-
-An offset past the Edge by more than its tolerance requires a search for a crossing. From a fully open sample, bisect the smaller of the two signed contact clearances. The section lies on both supports only while that lower bound stays positive. The limiting contact can change during the search. In particular, one can leave its support and come back before the other leaves. Advance the open end of the bracket only when both distances are positive. Each sampled exit then limits the search to the interval before that exit. The final section must have one contact on the Edge within tolerance and neither beyond it. This costs one bisection and constant storage for both contacts. An excursion between samples can escape detection.
-
-A crossing found by this search takes precedence over a second probe. The wider probe supplies a bracket for a separate end when a contact lies outside. Only a section that can close at the original Vertex contributes to the decision to keep that Vertex. It costs at most one more bisection on the arc and one section solve per unresolved end.
+A contact there past the Edge by more than its tolerance requires a search for a crossing. From a fully open sample, bisect the smaller of the two signed contact clearances. The section lies on both supports only while that lower bound stays positive. The limiting contact can change during the search. In particular, one can leave its support and come back before the other leaves. Advance the open end of the bracket only when both distances are positive. Each sampled exit then limits the search to the interval before that exit. The final section must have one contact on the Edge within tolerance and neither beyond it. This costs one bisection and constant storage for both contacts. An excursion between samples can escape detection.
 
 ## A contact along a split rim
 
@@ -473,6 +464,19 @@ Let **a** be the unit tangent of the chain and **b** the unit tangent of the sea
 | Ahead and the opening times the radius exceeds the limit | Separate the rolls and seek a mitre |
 
 The estimate uses the speed at the Vertex and stops at the opposite end of the Edge. It costs one Curve evaluation at the seam endpoint and constant storage per seam. The completed shared Curve still requires verification over both Lanes.
+
+### A joint beside the seam
+
+The section that two rolls share goes through their Vertex. A contact can pass the seam a little before or behind it: the seam leans along the chain, or the two supports open with the distance from the Vertex. Between the seam and that section the roll stands on the support of its neighbour. This part is a band of its own only if its contact can be an Edge of the Body, which has to be longer than ten times the tolerance of either Vertex at its ends. The corner on the seam holds the contacts of both rolls there, about the opening times the radius apart, and the seam itself. The corner at the other end belongs to that end and is not asked.
+
+| Contact of the part between the seam and the section through the Vertex | Shared section |
+|---|---|
+| Certainly shorter than ten times the tolerance of the corner on the seam | At the seam: the contact of the one roll lies as far beyond it as that of the other lies before it, and the neighbour begins there |
+| Longer, or not told apart from that | Through the Vertex, and the part is a band of its own |
+
+The rule holds for the round of a ball and for a chamfer with two equal offsets, whose contacts are those of a ball. The contacts of any other chamfer are measured from the Edge of each piece and lie apart at the seam however little it opens.
+
+The [joint](../kernel/crates/operations/src/blend/trace.rs) asks only for changes of support beside an end. It solves up to three sections of the neighbour through a given contact and projects one Point onto the seam.
 
 ## A free section at the end of the Surface data
 

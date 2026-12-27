@@ -1,19 +1,17 @@
-description = "Bug report 2026-11-01-233327: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; a slot on Top (ends of radius 28.6, 98.3 apart) extruded 106 and added; five edges of the foot of the slot boss rounded with r = 9 (Fillet 17). When reported, Fillet 17 aborted with a bug: a ball rolling along a cliff edge, an intersection curve, asked for its contact point at t = −520 on that curve, far beyond its end (the Newton of the cross section left the curve). The reporter was unsure whether the round should build; it now fails cleanly. The convex rounds of the call are built first; the search for the cross sections of the concave ones after them leaves the curve that guides them at the end of an Edge at any radius from 1 to 9 mm, which says nothing about the size (UnresolvedSection)."
+description = "Bug report 2026-11-01-233327: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; a slot on Top (ends of radius 28.6, 98.3 apart) extruded 106 and added; five edges of the foot of the slot boss rounded with r = 9 (Fillet 17). When reported, Fillet 17 aborted with a bug: a ball rolling along a cliff edge, an intersection curve, asked for its contact point at t = −520 on that curve, far beyond its end (the Newton of the cross section left the curve). Until the cuts between neighbouring bands ended in the corner in which the bands touch, it failed with UnresolvedSection."
 
-# Not checked by hand: the body is the one before Fillet 17, the values are the kernel's. What counts is that the
-# fillet fails with an error of its own instead of aborting.
-
-[fails]
-feature = "Fillet 17"
-error = "Operation.Blend.UnresolvedSection"
+# At r = 9 the values are the kernel's. Checked by hand is the limit of small radii: what the rounds of the seven edges
+# take per r² goes to the integral of tan(φ/2) − φ/2 along them, φ being the angle between the outward normals of the
+# walls and concave edges counting negative, which gives 2.443. The kernel takes 3.129 at r = 0.5, 3.807 at 1, 5.160 at
+# 2 and, without a jump at any radius between, 16.295 at 9; carried on to r = 0 that is 2.449.
 
 [[bodies]]
 name = "Revolve 1 · Body()"
 shells = 1
-faces = 14
-edges = 36
-vertices = 24
+faces = 29
+edges = 75
+vertices = 48
 genus = 0
-volume = 1224370.9368182416
-area = 83213.18427040092
-centroid = [-4.283996907540562, -60.572852175126684, 42.927096010756145]
+volume = 1223051.0305973708
+area = 82363.18763153243
+centroid = [-4.159110854869251, -60.45581580883421, 42.943581627497664]

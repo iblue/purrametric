@@ -8,19 +8,22 @@ use pm_analysis::MissedOrder;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{EditEntry, EditFrame, NetSpace};
-use pm_geometry::{Circle, Continuity, Curve, CurveEval, Frame, NurbsSurface, PCurveEval, Plane, Surface, SurfaceEval};
+use pm_geometry::{
+    Circle, Continuity, Curve, CurveEval, Frame, JOINT_LIMITS, Line2, NurbsSurface, PCurve, PCurveEval, Plane, Surface,
+    SurfaceEval,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, cos, part_bounds, sin};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, CheckScope, Direction, EdgeId, FaceId, Facing, World};
+use pm_topology::{BodyId, CheckScope, Direction, EdgeId, FaceId, Facing, LaneRef, VertexId, World};
 
 use crate::boolean_tests::{block, extruded_from, name_all, tube};
 use crate::meownurbs_tests::{line, named};
 use crate::prelude::*;
 use crate::tests::segment;
 use crate::{
-    BoundaryCurve, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FreeformError, FreeformFace, FreeformReport,
-    FreeformSpace, FreeformSpec, MeowPiece, MeowSource, NoChartReason, ProfileLoop, ProfileSegment,
+    BoundaryCurve, FREEFORM_MAX_SPANS, FreeformEdgeChoice, FreeformError, FreeformFace, FreeformReport, FreeformSpace,
+    FreeformSpec, MeowPiece, MeowSource, NoChartReason, ProfileLoop, ProfileSegment,
 };
 
 fn name(token: Token, n: u32) -> Name {
@@ -479,7 +482,7 @@ fn within_a_tolerance_a_held_round_takes_the_fewest_spans_that_are_accepted() {
     for edge in &face.edges {
         for missed in &edge.missed {
             assert_eq!(missed.order, Continuity::G1);
-            assert!(missed.is_within(&FREEFORM_JOINT_LIMITS), "{missed:?}");
+            assert!(missed.is_within(&JOINT_LIMITS), "{missed:?}");
         }
     }
     let fixed = |spans: usize| {
@@ -629,7 +632,7 @@ fn a_face_is_cut_where_a_side_runs_from_a_line_into_an_arc_and_its_pieces_are_ta
     // Within the limits of the acceptance, and stored as smooth only by the kernel's rule.
     assert_eq!(edge.is_smooth(), cut.missed.is_none());
     assert!(
-        cut.missed.is_none_or(|missed| missed.is_within(&FREEFORM_JOINT_LIMITS)),
+        cut.missed.is_none_or(|missed| missed.is_within(&JOINT_LIMITS)),
         "{cut:?}"
     );
     let ends: Vec<f64> = edge.vertices().map(|v| v.point().y).collect();
@@ -656,6 +659,45 @@ fn a_face_is_cut_where_a_side_runs_from_a_line_into_an_arc_and_its_pieces_are_ta
         .map(|face| face.surface.eval(1.0, 0.5).x - face.surface.eval(0.0, 0.5).x);
     let signs: BTreeSet<bool> = runs.map(|run| run > 0.0).collect();
     assert_eq!(signs.len(), 1, "one sense");
+    checked(&mut world, body);
+}
+
+#[test]
+fn a_cut_starts_and_ends_on_its_sides_where_these_leave_a_gap_at_a_corner() {
+    let mut world = World::new();
+    let (body, upper, _) = line_into_arc(&mut world);
+    // The side beside the end of the arc runs beside its Edge in the parameter plane, as far as its tolerance allows
+    // and forty times that of the side in which the cut ends.
+    let (gap, tol) = (4e-4, 5e-4);
+    let is_beside = |lane: &LaneRef<'_>| lane.edge().vertices().all(|v| v.point().x > 130.0);
+    let lane = world.face(upper).lanes().find(is_beside).map(|lane| lane.id());
+    let lane = lane.expect("the side between the arc and the opposite side");
+    let edge = world.lane(lane).edge().id();
+    let vertices: Vec<VertexId> = world.edge(edge).vertices().map(|v| v.id()).collect();
+    let PCurve::Line2(line) = world.lane(lane).pcurve() else {
+        panic!("a line in a plane");
+    };
+    let moved = Line2::new(line.origin() + Vec2::new(gap, 0.0), line.direction());
+    world.lane_mut(lane).set_pcurve(PCurve::Line2(moved));
+    world.edge_mut(edge).set_tol(tol);
+    for vertex in vertices {
+        world.vertex_mut(vertex).set_tol(tol);
+    }
+    checked(&mut world, body);
+    let spec = FreeformSpec {
+        split: true,
+        ..spec_within(vec![upper], [5, 5], 0.01)
+    };
+    let report = world.freeform(&spec).expect("a net per piece");
+    let [cut] = &report.cuts[..] else {
+        panic!("one jump, one cut: {:?}", report.cuts);
+    };
+    let edge = world.edge(cut.edge);
+    for (t, vertex) in [(edge.t0(), edge.start()), (edge.t1(), edge.end())] {
+        let vertex = vertex.expect("a cut has ends");
+        assert!(edge.curve().eval(t).dist(vertex.point()) <= vertex.tolerance());
+        assert!(vertex.tolerance() < 0.25 * gap, "{}", vertex.tolerance());
+    }
     checked(&mut world, body);
 }
 
@@ -813,7 +855,7 @@ fn the_curvature_jumps_across_a_cut_by_no_more_than_the_sides_do() {
     assert_eq!(cut.jumps.len(), 2);
     // Reflections may bend at the cut but not break: the nets are tangent.
     assert!(
-        cut.missed.is_none_or(|missed| missed.is_within(&FREEFORM_JOINT_LIMITS)),
+        cut.missed.is_none_or(|missed| missed.is_within(&JOINT_LIMITS)),
         "{cut:?}"
     );
     let edge = world.edge(cut.edge);
@@ -947,6 +989,52 @@ fn conditions_and_directions_are_checked_against_the_chosen_faces() {
     assert_eq!(report.faces[0].direction, on_top);
     // A condition on an Edge of no chosen Face is not used.
     assert_eq!(report.unused, vec![on_bottom]);
+}
+
+#[test]
+fn the_edges_of_a_freeform_are_known_with_their_conditions_whether_its_net_is_or_not() {
+    let mut world = World::new();
+    let body = rounded_block(&mut world);
+    let round = round_of(&world, body);
+    // A net that is there: the edges of its report, in its order.
+    let asked = spec(vec![round], [5, 3], [3, 1]);
+    let choices = world.freeform_edges(&asked);
+    let report = world.clone().freeform(&asked).expect("a round rebuilt");
+    let reported = report.faces[0].edges.iter().map(|e| FreeformEdgeChoice {
+        edge: e.edge,
+        default: e.default,
+        used: e.used,
+    });
+    assert_eq!(choices, reported.collect::<Vec<_>>());
+    let of = |order| choices.iter().filter(|choice| choice.default == Some(order)).count();
+    assert_eq!((of(Continuity::G0), of(Continuity::G1)), (2, 2));
+
+    // One that is not, as an edge between two faces cannot be free: the same edges, that one with what is asked of it.
+    let shared = choices[0].edge;
+    let mut refused = asked.clone();
+    refused.conditions.insert(shared, None);
+    let error = world.clone().freeform(&refused).expect_err("a free shared edge");
+    assert_eq!(error, FreeformError::FreeOnSharedEdge { edge: shared });
+    let mut expected = choices.clone();
+    expected[0].used = None;
+    assert_eq!(world.freeform_edges(&refused), expected);
+
+    // Without the four sides of a net (a direction that is no edge of the face): every edge of the face.
+    let on_round: BTreeSet<EdgeId> = choices.iter().map(|choice| choice.edge).collect();
+    let mut astray = asked;
+    astray.direction = world.body(body).edges().map(|e| e.id()).find(|e| !on_round.contains(e));
+    let edges: BTreeSet<EdgeId> = world.freeform_edges(&astray).iter().map(|choice| choice.edge).collect();
+    assert_eq!(edges, on_round);
+
+    // An edge between two of the faces stands once.
+    let beside = world
+        .edge(arcs_of(&world, round)[0])
+        .lanes()
+        .map(|l| l.face().id())
+        .find(|&f| f != round);
+    let both = spec(vec![round, beside.expect("the end")], [5, 3], [3, 1]);
+    let edges: Vec<EdgeId> = world.freeform_edges(&both).iter().map(|choice| choice.edge).collect();
+    assert_eq!(edges.iter().collect::<BTreeSet<_>>().len(), edges.len());
 }
 
 #[test]

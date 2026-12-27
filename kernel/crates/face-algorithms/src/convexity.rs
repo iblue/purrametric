@@ -3,6 +3,7 @@
 //! tolerance.
 
 use std::cmp::Ordering;
+use std::f64::consts::PI;
 
 use pm_geometry::{CurveEval, PCurveEval};
 use pm_numerics::{
@@ -98,30 +99,42 @@ pub(crate) fn opening(edge: EdgeRef<'_>, t: f64) -> f64 {
     // Two lanes in two loops of one face (a side edge on both rims of the side face of a twisted sweep) open like
     // two faces: each lane has its place (u, v) on the face.
     assert!(!edge.is_slit(), "the opening of an edge needs two loops, not a slit");
-    let na = a.face().normal(a.pcurve().eval(t));
-    let nb = b.face().normal(b.pcurve().eval(t));
-    let angle = na.angle(nb);
-    // An angle is not negative: within the angular resolution the normals agree.
-    if classify(angle, ANGULAR_RESOLUTION) == Comparison::Within {
-        return 0.0;
+    let turn = turn_across(a, b, t);
+    // Within the angular resolution the faces do not turn across the edge.
+    match classify(turn, ANGULAR_RESOLUTION) {
+        Comparison::Within => return 0.0,
+        Comparison::Less | Comparison::Greater => {}
     }
-    // The normal of b lies in the plane of the normal of a and its inward direction (both are perpendicular to the
-    // edge), so the dot product is the sine of the angle between the normals times the length of the inward
-    // direction, compared with the angular resolution times that length. That sine is within the resolution where
-    // the normals agree or where they are opposite. Where they agree, the edge is smooth, decided just before by the
-    // angle against the same resolution, so `Within` cannot meet that case here.
-    let inward = a.inward(t);
-    match classify(inward.dot(nb), ANGULAR_RESOLUTION * inward.length()) {
-        Comparison::Less => angle,
+    let angle = turn.abs();
+    match compare_with_tolerance(angle, PI, ANGULAR_RESOLUTION) {
+        Comparison::Less => turn,
         // The normals are opposite within the angular resolution: the faces fold onto each other. The edge is the
         // limit of a convex wedge as its angle goes to 0 or of a concave one as the empty space closes, and only the
         // curvatures tell which. Where they do not either, the faces lie on each other: a wedge of no thickness,
         // which the check of the body finds, not the convexity of its edge.
-        Comparison::Within => match cusp_at(edge, t, edge.tolerance()) {
+        Comparison::Within | Comparison::Greater => match cusp_at(edge, t, edge.tolerance()) {
             Some(Cusp::Crack) => -angle,
             Some(Cusp::Knife) | None => angle,
         },
-        Comparison::Greater => -angle,
+    }
+}
+
+/// The turn from the normal of the face of `a` to that of the face of `b`, two lanes of one edge, about the edge at t:
+/// positive where the faces bend outwards, in (−π, π].
+///
+/// The face of `a` lies left of the tangent of its lane, so the normals turn right-handed about that tangent where the
+/// faces bend outwards. Only what they turn across the edge counts, in size as in sign: on an edge that both faces
+/// hold within its tolerance only, their normals can lean against each other along the edge as well
+/// ([`crate::FaceAlgorithmsEdgeRef::opening`]). Where the curve of the edge stands still it gives no direction to turn
+/// about, and the angle between the normals is the turn, outwards.
+///
+/// # Cost
+/// The normals of both faces and the tangent of the edge.
+fn turn_across(a: LaneRef<'_>, b: LaneRef<'_>, t: f64) -> f64 {
+    let [na, nb] = [a, b].map(|lane| OrientedLaneRef::normal(lane, t));
+    match a.tangent(t).normalized() {
+        Some(along) => na.angle_about(nb, along),
+        None => na.angle(nb),
     }
 }
 

@@ -23,7 +23,7 @@ The terms of the rule:
 
 The faces of the cage that are not drawn are still picked (see below). A frame in the display style wireframe draws neither faces nor surface; the lines and dots are then drawn once, over everything.
 
-The surface is shaded by the same passes as the faces of the model (shadow, ambient occlusion, looks, section caps), in the default look of solids; a cage with a boundary edge is a sheet (no caps). The zebra and draft analyses colour it as they colour the faces of the model. A curvature map and a strain tint need values per point that the surface does not have, so it keeps its look under them. The pieces of the surface do not take part in the stripes of faces that lie on each other, and the shadow and occlusion of a set of faces (the model's, the cage's, the surface's) are computed for that set alone.
+The surface is shaded by the same passes as the faces of the model (shadow, ambient occlusion, looks, section caps), in the default look of solids; a cage with a boundary edge is a sheet (no caps). The zebra and draft analyses colour it by the normals of its mesh; those of the surface, which the faces of the model have ([surface-maps.md](../surface-maps.md)), it does not have. A curvature map and a strain tint need values per point that the surface does not have, so it keeps its look under them. The pieces of the surface do not take part in the stripes of faces that lie on each other, and the shadow and occlusion of a set of faces (the model's, the cage's, the surface's) are computed for that set alone.
 
 ## Marks
 

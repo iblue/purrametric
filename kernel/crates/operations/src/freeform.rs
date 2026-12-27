@@ -25,7 +25,7 @@
 //! that makes it smooth ([`settle_tangency`]); that of a Vertex at a held Edge covers the ends there.
 //!
 //! **Accepted** is a result whose held Edges and their Vertices stay within [`MAX_LOCAL_TOL`], whose shared held Edges
-//! meet their orders within [`FREEFORM_JOINT_LIMITS`], and in which no rebuilt Face cuts a Face of its Body
+//! meet their orders within [`JOINT_LIMITS`], and in which no rebuilt Face cuts a Face of its Body
 //! ([`FaceAlgorithmsBodyRef::crossing_faces_of`], which leaves out the Faces that share an Edge or a Vertex with it).
 //!
 //! **Smooth** in the World is an accepted Edge only by the tangency rule of the kernel, which is stricter: over two
@@ -60,8 +60,8 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pm_analysis::MissedOrder;
 use pm_analysis::prelude::*;
-use pm_analysis::{ContinuityTolerances, MissedOrder};
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     CornerTurn, EditEntry, EntryReport, FreeformBase, FreeformEditError, FreeformFitError, FreeformInput,
@@ -69,15 +69,15 @@ use pm_geometric_algorithms::{
     freeform_edited, freeform_places, passing_count,
 };
 use pm_geometry::{
-    Continuity, Curve, Frame2, JointKind, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidePiece, SidesMap,
-    SquareMapError, Surface, SurfaceCurve, SurfaceEval,
+    Continuity, Curve, Frame2, JOINT_LIMITS, JointKind, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES,
+    SidePiece, SidesMap, SquareMapError, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, agrees_to_order_within,
     compare_parameters, compare_with_tolerance, exceeds_local_tolerance, same_parameter, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, FaceId, Facing, LaneId, LaneRef, VertexId, World};
+use pm_topology::{EdgeId, EdgeRef, FaceId, Facing, LaneId, LaneRef, VertexId, World};
 
 use crate::CONVEXITY_SAMPLES;
 use crate::freeform_split::{Division, FaceCuts, SquareSides, divided};
@@ -98,19 +98,6 @@ fn most_spans(degree: usize) -> usize {
         FREEFORM_MAX_SPANS
     }
 }
-
-/// How far the two Faces of a held Edge may miss its order for the result to be accepted: a tenth of the tolerances at
-/// which a check of continuity usually starts (0.1° between the normals, a twentieth of the curvature, a tenth of its
-/// rate), so that a joint accepted here shows in no reflection and passes also a much sharper check. The kernel's own
-/// rule ([`AnalysisEdgeRef::missed_continuity`]) is no use as this limit: it asks that the two Surfaces, extended over
-/// the whole Faces, part by no more than the tolerance of an Edge, and a net pays for that with many times the control
-/// points. The gap is that of every Edge.
-pub const FREEFORM_JOINT_LIMITS: ContinuityTolerances = ContinuityTolerances {
-    gap: MAX_LOCAL_TOL,
-    angle: std::f64::consts::PI / 18_000.0,
-    curvature: 0.005,
-    rate: 0.01,
-};
 
 /// The most control points of the nets that make an accepted Edge smooth by the kernel's rule, in percent of those of
 /// the nets with the fewest: half as many again. Later Features treat a smooth Edge better, but a user picks and reads
@@ -281,7 +268,7 @@ pub enum FreeformError {
         /// Its gap, in mm.
         gap: f64,
     },
-    /// A shared held Edge misses an order of its condition by more than [`FREEFORM_JOINT_LIMITS`].
+    /// A shared held Edge misses an order of its condition by more than [`JOINT_LIMITS`].
     ContinuityMissed {
         /// The Edge that misses the lowest order, and that order by the most.
         edge: EdgeId,
@@ -292,7 +279,7 @@ pub enum FreeformError {
         measured: f64,
     },
     /// At an end of a shared Edge that is held to be tangent or more, the held sides of the net that meet there span
-    /// another tangent plane than the one the Edge asks for, farther from it than [`FREEFORM_JOINT_LIMITS`] allow. The
+    /// another tangent plane than the one the Edge asks for, farther from it than [`JOINT_LIMITS`] allow. The
     /// net follows its sides, so it misses the tangency there with any number of spans; the Edge can be held in
     /// position.
     CornerOffTangent {
@@ -358,7 +345,7 @@ pub struct FreeformCut {
     /// The Vertices at which the curvature of a side of the Face jumps and from which the cut runs: one or two.
     pub jumps: Vec<VertexId>,
     /// The tangency of the two nets along it where they miss it by the kernel's rule: a sharp Edge where it is beyond
-    /// [`FREEFORM_JOINT_LIMITS`]. None where the Edge is smooth.
+    /// [`JOINT_LIMITS`]. None where the Edge is smooth.
     pub missed: Option<MissedOrder>,
 }
 
@@ -374,8 +361,20 @@ pub struct FreeformEdge {
     /// The condition used (none: free).
     pub used: Option<Continuity>,
     /// The orders of the condition that the Edge misses by the kernel's rule of continuity though it is accepted, the
-    /// lowest first, each within [`FREEFORM_JOINT_LIMITS`]; none where it meets them all and is smooth.
+    /// lowest first, each within [`JOINT_LIMITS`]; none where it meets them all and is smooth.
     pub missed: Vec<MissedOrder>,
+}
+
+/// An Edge of a Face to rebuild and its condition, known before the rebuild
+/// ([`crate::OperationsWorld::freeform_edges`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FreeformEdgeChoice {
+    /// The Edge.
+    pub edge: EdgeId,
+    /// Its default condition (none: free).
+    pub default: Option<Continuity>,
+    /// The condition asked for it, the default where none is asked (none: free).
+    pub used: Option<Continuity>,
 }
 
 /// What a Freeform did to one Face.
@@ -870,6 +869,17 @@ fn smooth_along_cut(charts: &mut [Chart<'_>], cut: EdgeId) {
     }
 }
 
+/// The default condition of an Edge of a Face to rebuild and the one `spec` asks for, the default where it asks for
+/// none: free on an open Edge, G1 where the Faces beside it continue each other, G0 elsewhere.
+fn conditions(edge: EdgeRef<'_>, spec: &FreeformSpec) -> (Option<Continuity>, Option<Continuity>) {
+    let default = match edge.lanes().count() {
+        0 | 1 => None,
+        _ if edge.joins_smoothly_along(CONVEXITY_SAMPLES) => Some(Continuity::G1),
+        _ => Some(Continuity::G0),
+    };
+    (default, spec.conditions.get(&edge.id()).copied().unwrap_or(default))
+}
+
 /// Resolve an Edge condition and the Surfaces it must follow. Include all neighbours in the lever.
 fn boundary_piece<'a>(
     lane: LaneRef<'a>,
@@ -879,12 +889,7 @@ fn boundary_piece<'a>(
 ) -> Result<(FreeformEdge, Option<FreeformPiece<'a>>), FreeformError> {
     let edge = lane.edge();
     let other = edge.lanes().find(|l| l.id() != lane.id());
-    let default = match other {
-        None => None,
-        Some(_) if edge.joins_smoothly_along(CONVEXITY_SAMPLES) => Some(Continuity::G1),
-        Some(_) => Some(Continuity::G0),
-    };
-    let used = spec.conditions.get(&edge.id()).copied().unwrap_or(default);
+    let (default, used) = conditions(edge, spec);
     if other.is_some() && used.is_none() {
         return Err(FreeformError::FreeOnSharedEdge { edge: edge.id() });
     }
@@ -928,6 +933,33 @@ fn runs_smoothly(world: &World, side: &[LaneId]) -> bool {
     })
 }
 
+/// The pieces of a side given by its Lanes.
+fn pieces_of(world: &World, side: &[LaneId]) -> Vec<SidePiece> {
+    side.iter().map(|&lane| world.lane(lane).side_piece()).collect()
+}
+
+/// The Lanes of `face` along the four sides of its net, the first side the one its first direction runs along (see the
+/// module).
+///
+/// # Errors
+/// [`FreeformError::NoChart`] for a Face without four smooth sides, [`FreeformError::DirectionNotOnFace`] and
+/// [`FreeformError::DirectionAmbiguous`] where the first is not decided.
+fn net_sides(world: &World, face: FaceId, spec: &FreeformSpec) -> Result<[Vec<LaneId>; SQUARE_SIDES], FreeformError> {
+    let mut sides = <[Vec<LaneId>; SQUARE_SIDES]>::try_from(world.face(face).side_lanes())
+        .ok()
+        .filter(|sides| sides.iter().all(|side| runs_smoothly(world, side)))
+        .ok_or_else(|| without_sides(world, face))?;
+    let first = match spec.direction {
+        Some(edge) => sides
+            .iter()
+            .position(|side| side.iter().any(|&lane| world.lane(lane).edge().id() == edge))
+            .ok_or(FreeformError::DirectionNotOnFace { edge })?,
+        None => default_rotation(face, &sides.each_ref().map(|side| pieces_of(world, side)), spec.space)?,
+    };
+    sides.rotate_left(first);
+    Ok(sides)
+}
+
 /// The chart with the four chains of Lanes as the sides of the square.
 fn sides_chart<'a>(
     world: &'a World,
@@ -936,21 +968,8 @@ fn sides_chart<'a>(
     rebuilt: &BTreeSet<FaceId>,
 ) -> Result<Chart<'a>, FreeformError> {
     let f = world.face(face);
-    let side_lanes = f.side_lanes();
-    let sides = match f.sides() {
-        Ok(sides) if side_lanes.len() == SQUARE_SIDES && side_lanes.iter().all(|side| runs_smoothly(world, side)) => {
-            sides
-        }
-        _ => return Err(without_sides(world, face)),
-    };
-    let rotation = match spec.direction {
-        Some(edge) => (0..SQUARE_SIDES)
-            .find(|&k| side_lanes[k].iter().any(|&lane| world.lane(lane).edge().id() == edge))
-            .ok_or(FreeformError::DirectionNotOnFace { edge })?,
-        None => default_rotation(face, &sides, spec.space)?,
-    };
-    let turned = |k: usize| (k + rotation) % SQUARE_SIDES;
-    let sides: [Vec<SidePiece>; SQUARE_SIDES] = [0, 1, 2, 3].map(|k| sides[turned(k)].clone());
+    let side_lanes = net_sides(world, face, spec)?;
+    let sides = side_lanes.each_ref().map(|side| pieces_of(world, side));
     let surface = f.surface();
     let map = SidesMap::new(surface, sides).map_err(|error| chart_error(face, error))?;
     // The conditions, piece by piece, and the box of the Faces involved.
@@ -959,7 +978,7 @@ fn sides_chart<'a>(
     let mut pieces: [Vec<Option<FreeformPiece<'_>>>; SQUARE_SIDES] = Default::default();
     let mut owners: [Vec<Option<EdgeId>>; SQUARE_SIDES] = Default::default();
     for (side, side_pieces) in pieces.iter_mut().enumerate() {
-        for (piece, &id) in side_lanes[turned(side)].iter().enumerate() {
+        for (piece, &id) in side_lanes[side].iter().enumerate() {
             let lane = world.lane(id);
             let (condition, data) = boundary_piece(lane, spec, rebuilt, &mut bounds)?;
             owners[side].push(Some(condition.edge));
@@ -1363,7 +1382,7 @@ fn accept_continuity(world: &mut World, plans: &mut [Plan], sharp: &BTreeSet<Edg
         let may_miss = |order: Continuity| order == Continuity::G1 && sharp.contains(&edge);
         let refused = missed
             .iter()
-            .filter(|missed| !may_miss(missed.order) && !missed.is_within(&FREEFORM_JOINT_LIMITS));
+            .filter(|missed| !may_miss(missed.order) && !missed.is_within(&JOINT_LIMITS));
         worst_missed(refused.map(|&missed| (edge, missed)))
     };
     let beyond: Vec<(EdgeId, MissedOrder)> = found.iter().filter_map(beyond).collect();
@@ -1739,7 +1758,7 @@ fn rebuilt(
         .iter()
         .map(|(&edge, &angle)| (edge, angle))
         .filter(|&(_, angle)| {
-            let limit = FREEFORM_JOINT_LIMITS.angle;
+            let limit = JOINT_LIMITS.angle;
             compare_with_tolerance(angle, limit, ANGULAR_RESOLUTION) == Comparison::Greater
         })
         .collect();
@@ -1949,6 +1968,29 @@ fn before_cuts(fault: FreeformError, division: &Division) -> Option<FreeformErro
             measured,
         },
     })
+}
+
+/// See [`crate::OperationsWorld::freeform_edges`].
+pub(crate) fn freeform_edges(world: &World, spec: &FreeformSpec) -> Vec<FreeformEdgeChoice> {
+    let (mut choices, mut seen) = (Vec::new(), BTreeSet::new());
+    for &face in &spec.faces {
+        let lanes: Vec<LaneId> = match net_sides(world, face, spec) {
+            Ok(sides) => sides.concat(),
+            Err(_) => world.face(face).lanes().map(|lane| lane.id()).collect(),
+        };
+        for lane in lanes {
+            let edge = world.lane(lane).edge();
+            if seen.insert(edge.id()) {
+                let (default, used) = conditions(edge, spec);
+                choices.push(FreeformEdgeChoice {
+                    edge: edge.id(),
+                    default,
+                    used,
+                });
+            }
+        }
+    }
+    choices
 }
 
 /// See [`crate::OperationsWorld::freeform`].

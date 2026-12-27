@@ -7,7 +7,7 @@
 //! | any, by the distance 0 | the surface itself | (u, v) |
 //! | plane | the plane moved along its normal | (u, v) |
 //! | cylinder, sphere | the same about the same axis or centre, of the radius r + σ · d | (u, v) |
-//! | torus | the same with the minor radius r + σ · d | (u, v) |
+//! | torus | the same with the minor radius r + σ · d | (u, v); where the offset meets its axis, by whole turns of v next to 0 |
 //! | cone | the cone of the same axis and half angle α, of the radius R + σ · d / cos α at its origin | (u, v − σ · d · tan α) |
 //! | offset surface on B at the distance e | the offset of B by e + d, by this table | (u, v) |
 //! | every other that carries an offset surface ([`Surface::carries_offset`]) | the offset surface on it ([`pm_geometry::OffsetSurface`]) | (u, v) |
@@ -42,12 +42,13 @@
 
 use std::cell::Cell;
 use std::cmp::Ordering;
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Cone, CrossSection, Cylinder, DomainLimit,
     Law, NormalSide, NurbsSurface, OffsetSurface, Plane, Principal, Sphere, Surface, SurfaceEval, SurfaceSide, Torus,
-    covers_period, fit_breaks,
+    Wave, covers_period, fit_breaks, periods_between,
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, SolveError, Transform, Vec2, Vec3, classify, compare_exact,
@@ -96,6 +97,33 @@ fn offset_radius(radius: f64, grow: f64) -> Result<f64, SurfaceOffsetError> {
         return Err(SurfaceOffsetError::Focal);
     }
     Ok(radius + grow)
+}
+
+/// The offset of a torus over `region` ([`offset`]): the torus about the same middle circle whose tube has grown. Where
+/// that meets its axis it ends at its poles and has no period across its tube any more: `region`, which a ring torus
+/// may be given over in any copy of its parameters, moves by whole turns into the one about v = 0, over which the
+/// offset lies.
+///
+/// # Errors
+/// [`SurfaceOffsetError::Focal`] where the distance reaches the middle circle, or where a lemon (a middle circle of a
+/// negative radius) no longer reaches across the axis.
+fn offset_torus(torus: &Torus, distance: f64, region: Box2) -> Result<SurfaceOffset, SurfaceOffsetError> {
+    let frame = torus.frame();
+    let minor = offset_radius(torus.minor(), frame.sigma() * distance)?;
+    if !Principal::radius_clears(minor, -torus.major()) {
+        return Err(SurfaceOffsetError::Focal);
+    }
+    let offset = Torus::new(*frame, torus.major(), minor);
+    let turns = if offset.is_spindle() {
+        periods_between(region.center().y, 0.0, TAU)
+    } else {
+        0.0
+    };
+    Ok(SurfaceOffset {
+        surface: Surface::Torus(offset),
+        shift: Vec2::new(0.0, turns * TAU),
+        deviation: 0.0,
+    })
 }
 
 /// The offset of a cone ([`offset`]): the cone of the same axis and half angle through the points moved along its
@@ -198,16 +226,7 @@ pub(crate) fn offset_over(
             let radius = offset_radius(sphere.radius(), frame.sigma() * distance)?;
             unmoved(Surface::Sphere(Sphere::new(*frame, radius)))
         }
-        Surface::Torus(torus) => {
-            let frame = torus.frame();
-            let minor = offset_radius(torus.minor(), frame.sigma() * distance)?;
-            // A torus whose middle circle has a negative radius (a lemon) is no surface once its tube no longer
-            // reaches across the axis.
-            if !Principal::radius_clears(minor, -torus.major()) {
-                return Err(SurfaceOffsetError::Focal);
-            }
-            unmoved(Surface::Torus(Torus::new(*frame, torus.major(), minor)))
-        }
+        Surface::Torus(torus) => offset_torus(torus, distance, region)?,
         Surface::Cone(cone) => offset_cone(cone, distance),
         // The points of an offset surface lie both distances from its base along the same normal.
         Surface::Offset(inner) => return offset_over(inner.base(), inner.distance() + distance, parts),
@@ -458,25 +477,58 @@ fn ball_growth(
     }
 }
 
-/// See [`crate::GeometricAlgorithmsSurface::inverted_by`].
-pub(crate) fn inverted_by(surface: &Surface, distance: f64) -> bool {
-    let Some(centres) = distance_to_centres(surface) else {
-        return false;
-    };
-    let towards = compare_exact(
-        centres * distance,
-        0.0,
-        "the product of two signed distances along one normal: positive where both go to one side",
-    ) == Ordering::Greater;
-    towards && !Principal::radius_clears(centres.abs(), distance.abs())
+/// See [`crate::GeometricAlgorithmsSurface::inverted_over`].
+pub(crate) fn inverted_over(surface: &Surface, distance: f64, region: Box2) -> bool {
+    let is_none = compare_exact(distance, 0.0, "a distance as given: exactly zero offsets nothing") == Ordering::Equal;
+    !is_none
+        && offset_reach(surface, NormalSide::of(distance), region)
+            .is_some_and(|reach| !Principal::radius_clears(reach, distance.abs()))
 }
 
-/// See [`crate::GeometricAlgorithmsSurface::distance_to_centres`].
-pub(crate) fn distance_to_centres(surface: &Surface) -> Option<f64> {
+/// See [`crate::GeometricAlgorithmsSurface::offset_reach`].
+///
+/// With σ the sign of the frame, the normal points away from the axis, the centre or the middle circle where σ is 1.
+/// Towards it and away from it the first centre over the place (u, v) lies at the distance:
+///
+/// | Surface | Towards | Away |
+/// |---|---|---|
+/// | cylinder, sphere of the radius r | r | none |
+/// | cone of the half angle α, of the radius ρ at v | ρ / cos α, on the axis | none |
+/// | torus of the radii R, r | r, on the middle circle; on a lemon (R < 0) r + R / cos v, on the axis | −R / cos v − r, on the axis, where cos v < 0; else none |
+/// | round of the radius r | r, the centre of the ball, or nearer | none, or not known |
+pub(crate) fn offset_reach(surface: &Surface, side: NormalSide, region: Box2) -> Option<f64> {
+    let leads_away = |sigma: f64| {
+        compare_exact(
+            sigma * side.sign(),
+            0.0,
+            "a product of two signs, 1 where the side leads away from the axis",
+        ) == Ordering::Greater
+    };
     match surface {
-        Surface::Cylinder(cylinder) => Some(-cylinder.frame().sigma() * cylinder.radius()),
-        Surface::Sphere(sphere) => Some(-sphere.frame().sigma() * sphere.radius()),
-        Surface::Torus(torus) => Some(-torus.frame().sigma() * torus.minor()),
+        Surface::Cylinder(cylinder) => (!leads_away(cylinder.frame().sigma())).then(|| cylinder.radius()),
+        Surface::Sphere(sphere) => (!leads_away(sphere.frame().sigma())).then(|| sphere.radius()),
+        Surface::Cone(cone) => {
+            let (sin, cos) = sin_cos(cone.half_angle());
+            (!leads_away(cone.frame().sigma())).then(|| (cone.radius() + region.max.y * sin) / cos)
+        }
+        Surface::Torus(torus) => {
+            let (major, minor) = (torus.major(), torus.minor());
+            // The larger the cosine of v, the farther the centre on the axis lies, towards it over a lemon and away
+            // from it over the inner half of a ring.
+            let cos = Wave::new(0.0, 1.0, 0.0).range(region.min.y, region.max.y).hi();
+            let is_below = |a: f64| {
+                compare_exact(
+                    a,
+                    0.0,
+                    "a radius as given and a cosine as computed: at 0 the axis lies farther than any distance",
+                ) == Ordering::Less
+            };
+            match leads_away(torus.frame().sigma()) {
+                false if is_below(major) => Some(minor + major / cos),
+                false => Some(minor),
+                true => is_below(cos).then(|| -major / cos - minor),
+            }
+        }
         Surface::Blend(blend) => {
             let radius = blend.tube_radius()?;
             // A parameter at which the surface has a cross section by its definition.
@@ -485,15 +537,14 @@ pub(crate) fn distance_to_centres(surface: &Surface) -> Option<f64> {
                 BlendStart::Section(u, _) => *u,
                 BlendStart::RunOuts(runs) => runs.start.at(),
             };
-            // By how much the radius grows when the surface moves by its radius along the normal: towards the centres
-            // it shrinks by it.
-            let (grow, _) = ball_growth(surface, blend, radius, radius, at).ok()?;
-            Some(-grow)
+            // By how much the radius grows when the surface moves by its radius to the side: towards the centres it
+            // shrinks.
+            let (grow, _) = ball_growth(surface, blend, radius, side.sign() * radius, at).ok()?;
+            (NormalSide::of(grow) == NormalSide::Negative).then_some(radius)
         }
-        // A surface with such centres has an offset of its own type, and carries no offset surface.
+        // A surface with centres that are known has an offset of its own type, and carries no offset surface.
         Surface::Offset(_)
         | Surface::Plane(_)
-        | Surface::Cone(_)
         | Surface::Nurbs(_)
         | Surface::Extrusion(_)
         | Surface::Sweep(_)
@@ -843,7 +894,7 @@ mod tests {
     use pm_geometry::{
         Circle, Curve, Ellipse2, Frame, LoftBlend, LoftSection, LoftSurface, PCurve, SectionMap, SurfaceCurve,
     };
-    use pm_numerics::{FIT_ACCURACY, Range, Vec3, part_bound};
+    use pm_numerics::{FIT_ACCURACY, Range, Vec3, cos, part_bound, part_bounds, sin};
 
     use pm_geometry::test_support::blend_fixtures::{box_edge_as_data, chamfer, circular, rim_parts, seeds};
     use pm_geometry::test_support::{check_fourth_derivatives, check_surface_derivatives};
@@ -947,7 +998,7 @@ mod tests {
         // The closed forms against the general case around the surface: over a region that holds more than a turn of a
         // cylinder, and more than a turn of a torus both ways, the fit closes with the periods of the surface, exactly,
         // and gives the offset at every place of the region, also beyond the first turn.
-        let turn = std::f64::consts::TAU;
+        let turn = TAU;
         let cylinder = Surface::Cylinder(Cylinder::new(frame(), 5.0));
         let torus = Surface::Torus(Torus::new(frame(), 20.0, 5.0));
         let around = Box2::new(Vec2::new(0.2, -0.5), Vec2::new(0.2 + turn + 1.0, 0.9));
@@ -1143,6 +1194,29 @@ mod tests {
     }
 
     #[test]
+    fn the_offset_of_a_ring_past_its_axis_is_found_in_any_copy_of_its_parameters() {
+        // A ring of radius 10 whose tube of radius 3 grows to 11: that meets the axis at v = ±acos(−10 / 11) = ±2.71,
+        // and the outer part of it lies between. The lower side of the ring, v from 3.6 to 4.71 and whole turns of
+        // that, has its offset from −2.68 to −1.57.
+        let ring = Surface::Torus(Torus::new(frame(), 10.0, 3.0));
+        let below = Box2::new(Vec2::new(0.2, 3.6), Vec2::new(1.1, 4.71));
+        for turns in [-2.0, -1.0, 0.0, 1.0] {
+            let region = below.translated(Vec2::new(0.0, turns * TAU));
+            let found = offset(&ring, 8.0, region).expect("short of the pole");
+            assert_eq!(found.shift, Vec2::new(0.0, -(turns + 1.0) * TAU));
+            check(&ring, &found, 8.0, region, 1e-12);
+            // Short of the axis the tube still closes, and the offset has the parameters of the ring.
+            let short = offset(&ring, 6.0, region).expect("a ring");
+            assert_eq!(short.shift, Vec2::ZERO);
+            check(&ring, &short, 6.0, region, 1e-12);
+        }
+        // The side next to the axis has gone past it.
+        let inner = Box2::new(Vec2::new(0.2, 2.5), Vec2::new(1.1, 3.6));
+        let ends = SurfaceOffsetError::SurfaceEnds(DomainLimit::Pole);
+        assert_eq!(offset(&ring, 8.0, inner).err(), Some(ends));
+    }
+
+    #[test]
     fn a_chamfer_on_a_curved_rim_carries_its_offset_over_the_same_sections() {
         let (mantle, top, rim) = rim_parts();
         let start = BlendStart::Edge(seeds(&mantle, &top, &rim, 0.5));
@@ -1257,17 +1331,23 @@ mod tests {
             (box_blend(), Box2::new(Vec2::new(1.0, -0.7), Vec2::new(9.0, 0.7))),
             (rim_blend(), Box2::new(Vec2::new(0.6, -0.6), Vec2::new(1.9, 0.6))),
         ] {
-            let centres = distance_to_centres(&round).expect("a round of one radius");
+            // The side on which the centres lie, and how far.
+            let reach = |surface: &Surface| {
+                [NormalSide::Positive, NormalSide::Negative]
+                    .into_iter()
+                    .find_map(|side| Some((side, offset_reach(surface, side, region)?)))
+                    .expect("a round of one radius")
+            };
+            let (side, centres) = reach(&round);
             for (t, s) in [(larger, 2.5), (Transform::from_scale(0.1), 0.1)] {
                 let scaled = round.similar(&t).expect("the image of a round");
                 // A reflection turns the normal against the image of the old one.
                 let turned = if t.is_mirror() { -s } else { s };
-                let far = distance_to_centres(&scaled).expect("a round of one radius");
-                assert!(
-                    (far - turned * centres).abs() < 1e-9,
-                    "{far} against {centres} times {turned}"
-                );
-                assert!(inverted_by(&scaled, far * 1.1) && !inverted_by(&scaled, far * 0.9));
+                let (towards, far) = reach(&scaled);
+                assert_eq!(towards == side, !t.is_mirror());
+                assert!((far - s * centres).abs() < 1e-9, "{far} against {centres} times {s}");
+                let by = |share: f64| towards.sign() * far * share;
+                assert!(inverted_over(&scaled, by(1.1), region) && !inverted_over(&scaled, by(0.9), region));
                 for distance in [0.3, -0.3] {
                     let own = offset(&round, distance, region).expect("short of the centres of the balls");
                     let found = offset(&scaled, turned * distance, region).expect("short of the centres of the balls");
@@ -1426,46 +1506,96 @@ mod tests {
         assert!(matches!(found.surface, Surface::Blend(_)), "{}", found.surface);
     }
 
+    /// Whether the offset of `surface` by `distance` is regular and faces the same side at one of 25 by 25 places of
+    /// `region`, its ends among them.
+    fn is_left(surface: &Surface, distance: f64, region: Box2) -> bool {
+        let places = || part_bounds(0.0, 1.0, 24);
+        places().any(|s| {
+            places().any(|t| {
+                let at = region.min + Vec2::new((region.max - region.min).x * s, (region.max - region.min).y * t);
+                let forms = surface.derivatives(at.x, at.y, 2).fundamental_forms();
+                forms.expect("a regular place").principal().stretch(distance) > 0.0
+            })
+        })
+    }
+
     #[test]
-    fn a_surface_of_one_radius_is_inverted_by_a_distance_that_reaches_its_axis() {
-        // The surfaces that are curved the same everywhere on the side of their axis, their centre or their middle
-        // circle: towards it by their radius or more the offset is turned inside out at every point, by less it is a
-        // surface, and away from it by any distance. The offset fails as focal exactly where the surface is inverted.
+    fn an_offset_reaches_as_far_as_the_farthest_first_centre_of_a_place() {
+        // By what the reach says, over boxes of each surface at which its centres lie differently: less leaves a place
+        // of the box, more leaves none, and without a reach a place is left by any distance.
+        let over = |v0: f64, v1: f64| Box2::new(Vec2::new(0.2, v0), Vec2::new(2.0, v1));
         for frame in [frame(), mirrored()] {
-            let inwards = -frame.sigma();
-            for surface in [
-                Surface::Cylinder(Cylinder::new(frame, 5.0)),
-                Surface::Sphere(Sphere::new(frame, 5.0)),
-                Surface::Torus(Torus::new(frame, 20.0, 5.0)),
-            ] {
-                for (distance, inverted) in [(4.0, false), (5.0, true), (6.0, true), (-4.0, false), (-6.0, false)] {
-                    let distance = inwards * distance;
-                    assert_eq!(inverted_by(&surface, distance), inverted, "{surface} by {distance}");
-                    assert_eq!(
-                        offset(&surface, distance, region()).err() == Some(SurfaceOffsetError::Focal),
-                        inverted,
-                        "{surface} by {distance}"
-                    );
+            let ring = Surface::Torus(Torus::new(frame, 20.0, 5.0));
+            let apple = Surface::Torus(Torus::new(frame, 3.0, 5.0));
+            let lemon = Surface::Torus(Torus::new(frame, -2.0, 4.0));
+            let cone = Surface::Cone(Cone::new(frame, 5.0, 0.4));
+            let cases = [
+                (
+                    Surface::Cylinder(Cylinder::new(frame, 5.0)),
+                    over(-3.0, 8.0),
+                    Some(5.0),
+                    None,
+                ),
+                (
+                    Surface::Sphere(Sphere::new(frame, 5.0)),
+                    over(-0.4, 1.2),
+                    Some(5.0),
+                    None,
+                ),
+                (Surface::Plane(Plane::new(frame)), over(-3.0, 8.0), None, None),
+                (
+                    cone.clone(),
+                    over(-2.0, 4.0),
+                    Some((5.0 + 4.0 * sin(0.4)) / cos(0.4)),
+                    None,
+                ),
+                (cone, over(-7.0, -6.0), Some((5.0 - 6.0 * sin(0.4)) / cos(0.4)), None),
+                (ring.clone(), over(-1.0, 1.0), Some(5.0), None),
+                (ring.clone(), over(2.0, 2.5), Some(5.0), Some(-20.0 / cos(2.0) - 5.0)),
+                (ring.clone(), over(3.0, 3.5), Some(5.0), Some(-20.0 / cos(3.5) - 5.0)),
+                (
+                    ring.clone(),
+                    over(2.0 + TAU, 3.0 + TAU),
+                    Some(5.0),
+                    Some(-20.0 / cos(2.0) - 5.0),
+                ),
+                (ring, over(1.0, 2.5), Some(5.0), None),
+                (apple.clone(), over(1.8, 2.1), Some(5.0), Some(-3.0 / cos(1.8) - 5.0)),
+                (apple, over(-0.5, 0.5), Some(5.0), None),
+                (lemon.clone(), over(-0.5, 0.7), Some(2.0), None),
+                (lemon.clone(), over(0.4, 0.9), Some(4.0 - 2.0 / cos(0.4)), None),
+                (lemon, over(-0.9, -0.3), Some(4.0 - 2.0 / cos(0.3)), None),
+            ];
+            for (surface, region, towards, away) in cases {
+                let inwards = NormalSide::of(-frame.sigma());
+                let outwards = NormalSide::of(frame.sigma());
+                for (side, expected) in [(inwards, towards), (outwards, away)] {
+                    let told = offset_reach(&surface, side, region);
+                    let is_close = match (told, expected) {
+                        (Some(told), Some(expected)) => (told - expected).abs() < 1e-9,
+                        (told, expected) => told == expected,
+                    };
+                    assert!(is_close, "{surface} to {side:?}: {told:?} instead of {expected:?}");
+                    let by = |distance: f64| side.sign() * distance;
+                    let Some(reach) = told else {
+                        assert!(is_left(&surface, by(1e4), region), "{surface} to {side:?}");
+                        assert!(!inverted_over(&surface, by(1e4), region));
+                        continue;
+                    };
+                    assert!(is_left(&surface, by(0.999 * reach), region), "{surface} to {side:?}");
+                    assert!(!is_left(&surface, by(1.001 * reach), region), "{surface} to {side:?}");
+                    assert!(!inverted_over(&surface, by(0.999 * reach), region));
+                    for distance in [reach, 1.001 * reach, 3.0 * reach] {
+                        assert!(inverted_over(&surface, by(distance), region), "{surface} by {distance}");
+                        assert!(
+                            offset(&surface, by(distance), region).is_err(),
+                            "{surface} by {distance}"
+                        );
+                    }
                 }
+                assert!(!inverted_over(&surface, 0.0, region));
             }
         }
-        // The distance to the centres is the radius, on their side.
-        for frame in [frame(), mirrored()] {
-            let centres = -frame.sigma() * 5.0;
-            for surface in [
-                Surface::Cylinder(Cylinder::new(frame, 5.0)),
-                Surface::Sphere(Sphere::new(frame, 5.0)),
-                Surface::Torus(Torus::new(frame, 20.0, 5.0)),
-            ] {
-                assert_eq!(distance_to_centres(&surface), Some(centres), "{surface}");
-            }
-        }
-        // A plane and a cone are inverted by no distance: a cone passes its apex in a part only.
-        let flat = Surface::Plane(Plane::new(frame()));
-        let cone = Surface::Cone(Cone::new(frame(), 5.0, 0.4));
-        assert!(distance_to_centres(&flat).is_none() && distance_to_centres(&cone).is_none());
-        assert!(!inverted_by(&flat, 50.0) && !inverted_by(&flat, -50.0));
-        assert!(!inverted_by(&cone, 50.0) && !inverted_by(&cone, -50.0));
     }
 
     #[test]
@@ -1473,21 +1603,23 @@ mod tests {
         // The round of radius 2 of the box and the one that runs out between two tubes (radius 10): towards the
         // centres of their balls by the radius or more, whichever way their normals point; a blend whose radius
         // changes is not asked.
+        let region = Box2::new(Vec2::new(1.0, -0.7), Vec2::new(9.0, 0.7));
+        let inverted = |round: &Surface, distance: f64| inverted_over(round, distance, region);
         for (round, radius) in [
             (box_blend(), 2.0),
             (Surface::Blend(Arc::new(tubes_in_a_t(7.25, 10.0))), 10.0),
         ] {
-            let inverted = [1.0, -1.0].map(|sign| inverted_by(&round, sign * (radius + 0.5)));
+            let sides = [NormalSide::Positive, NormalSide::Negative];
+            let reaches = sides.map(|side| offset_reach(&round, side, region));
             assert!(
-                inverted[0] != inverted[1],
-                "{round}: to one side only, got {inverted:?}"
+                reaches == [Some(radius), None] || reaches == [None, Some(radius)],
+                "{round}: to one side only, got {reaches:?}"
             );
-            let inwards = if inverted[0] { 1.0 } else { -1.0 };
-            assert!(inverted_by(&round, inwards * radius));
-            assert_eq!(distance_to_centres(&round), Some(inwards * radius));
-            assert!(!inverted_by(&round, inwards * (radius - 0.5)));
+            let inwards = if reaches[0].is_some() { 1.0 } else { -1.0 };
+            assert!(inverted(&round, inwards * radius) && inverted(&round, inwards * (radius + 0.5)));
+            assert!(!inverted(&round, inwards * (radius - 0.5)) && !inverted(&round, -inwards * (radius + 0.5)));
         }
-        assert!(!inverted_by(&growing_blend(), 5.0) && !inverted_by(&growing_blend(), -5.0));
+        assert!(!inverted(&growing_blend(), 5.0) && !inverted(&growing_blend(), -5.0));
     }
 
     #[test]

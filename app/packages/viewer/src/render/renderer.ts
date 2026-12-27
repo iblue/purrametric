@@ -88,7 +88,7 @@ import {
 } from './palette';
 import { FULLSCREEN_VERTEX } from './shaders/common';
 import { BACKGROUND_FRAGMENT, FLAT_FRAGMENT, FLAT_VERTEX } from './shaders/flat';
-import { hasCornerValues } from './shaders/analysis';
+import { needsValues } from './shaders/analysis';
 import { LINE_FRAGMENT, LINE_VERTEX, STYLED_LINE_VERTEX } from './shaders/line';
 import { GHOST_FRAGMENT, GHOST_VERTEX, TRANSLUCENT_FRAGMENT, TRANSLUCENT_VERTEX } from './shaders/surface';
 import { UNIT_SLOT_STATES, UNIT_THREADS, unbindTextures } from './texture-units';
@@ -559,7 +559,8 @@ export class Renderer {
     if (shaded && active !== null && active.buffers.faces.count > 0 && active.faceBounds !== null) {
       let nearGlass: WebGLTexture | null = null;
       if (analysis !== null && analysisProgram !== null) {
-        const faces = { buffers: active.buffers, values: active.buffers.values };
+        const { values, lattices } = active.buffers;
+        const faces = { buffers: active.buffers, values, lattices };
         const overlap = this.faces.findOverlap(shading, active.buffers);
         this.analysis.draw(analysisProgram, analysis, shading, faces, 1, overlap);
       } else {
@@ -592,21 +593,15 @@ export class Renderer {
     if (frame.ghost !== null) {
       if (analysis !== null && analysisProgram !== null) {
         const ghost = frame.ghost;
+        const faces = { buffers: ghost, values: ghost.values, lattices: ghost.lattices };
         this.drawAnalysisGhost(
           ghost,
           () => {
-            this.analysis.draw(analysisProgram, analysis, shading, { buffers: ghost, values: ghost.values }, 1, null);
+            this.analysis.draw(analysisProgram, analysis, shading, faces, 1, null);
           },
           () => {
             const faint = GHOST_ANALYSIS_BEHIND_OPACITY;
-            this.analysis.draw(
-              analysisProgram,
-              analysis,
-              shading,
-              { buffers: ghost, values: ghost.values },
-              faint,
-              null,
-            );
+            this.analysis.draw(analysisProgram, analysis, shading, faces, faint, null);
           },
           lines,
         );
@@ -842,7 +837,7 @@ export class Renderer {
 
   /**
    * The faces of the cage or the pieces of its surface (see `CageBuffers.shaded`), shaded as the faces of the model are,
-   * or in the zebra or draft analysis if one is shown (a curvature map and a strain tint need values per corner that
+   * or in the zebra or draft analysis if one is shown (a curvature map and a strain tint need values that
    * these faces do not have: they keep their look), with the caps of a section.
    *
    * # Cost
@@ -857,9 +852,16 @@ export class Renderer {
     lighting: Lighting,
   ): DrawnModel {
     let nearGlass: WebGLTexture | null = null;
-    if (analysis !== null && analysisProgram !== null && !hasCornerValues(analysis.kind)) {
+    if (analysis !== null && analysisProgram !== null && !needsValues(analysis.kind)) {
       const overlap = this.faces.findOverlap(shading, set.faces);
-      this.analysis.draw(analysisProgram, analysis, shading, { buffers: set.faces, values: null }, 1, overlap);
+      this.analysis.draw(
+        analysisProgram,
+        analysis,
+        shading,
+        { buffers: set.faces, values: null, lattices: null },
+        1,
+        overlap,
+      );
     } else {
       nearGlass = this.faces.draw(shading, set.faces, set.bounds, lighting);
     }
@@ -1001,6 +1003,7 @@ export class Renderer {
     this.inFlight.length = 0;
     this.swatches.dispose();
     this.faces.dispose();
+    this.analysis.dispose();
     this.target.dispose();
     this.programs.dispose();
   }

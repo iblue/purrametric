@@ -1,0 +1,27 @@
+description = "A disc of radius 45 and 40 high with a boss of radius 15 on its open top, 14 high, drafted by 4 degrees, with a round of 2 at its foot, and a wall of 6 outside. The image of the round is turned inside out and drops out, and that of the side of the boss goes on down to the open top, which it cuts beyond the round. The wall around the boss is a body of its own."
+
+# Checked by hand: the wall around the disc has π · (51² · 46 − 45² · 40) = 121,409.990. That of the boss is a cone of
+# the radius 15 + 6 / cos 4° at the open top and 20 high, 25,941.877, without the boss, 9,264.204, and its round,
+# 70.376: 16,607.296.
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Hollow 1: Piece, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Circle 1)), Hollow 1 · Offset(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)), Hollow 1 · Side(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))›"
+shells = 1
+faces = 5
+edges = 4
+vertices = 0
+genus = 0
+volume = 121409.98969063113
+area = 42392.65126754067
+centroid = [-0.000000000000007508559613631695, 0.000000000000006100704686075751, 10.712156497438283]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Hollow 1: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Extrude 2 · Side(Sketch 2 / Circle 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Fillet 1 · Blend(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Extrude 2 · Side(Sketch 2 / Circle 1))), Hollow 1 · Offset(Extrude 2 · Side(Sketch 2 / Circle 1)), Hollow 1 · Offset(Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)))›"
+shells = 1
+faces = 6
+edges = 5
+vertices = 0
+genus = 0
+volume = 16607.29629231134
+area = 6278.660950345029
+centroid = [-0.00000000000000026507690070957686, -0.0000000000000053449285782957845, 51.443646708373855]

@@ -666,14 +666,11 @@ impl SurfaceCurve {
     /// middle m, B₂ the bound of |C″| over the range ([`CurveEval::derivative_bounds_to_fourth`]), so in the cube about
     /// C′(m) of half the width B₂ · (t1 − t0) / 2. It shrinks with the range, linearly about a derivative that does not
     /// vanish, which a box from a cone of directions and a bound of the speed never does. Over a range of a single
-    /// parameter it is C′ there, whatever the bounds. A range within the parameter resolution, e.g. a parameter with
-    /// the rounding of its computation, takes the bounds over the spans about it
-    /// ([`SurfaceCurve::bounds_about_a_sliver`]): it has no region of the surface of its own. Empty where the range is
-    /// not finite or the curve has no bound of C″ over it.
+    /// parameter it is C′ there, whatever the bounds. Empty where the range is not finite or the curve has no bound of
+    /// C″ over it.
     ///
     /// # Cost
-    /// One evaluation of the first derivative and the bounds of the derivatives of the curve over the range, or over
-    /// the spans about it.
+    /// One evaluation of the first derivative and the bounds of the derivatives of the curve over the range.
     fn mean_value_derivative_box(&self, t0: f64, t1: f64) -> Option<(f64, Box3)> {
         if !is_finite_range(t0, t1) {
             return None;
@@ -682,12 +679,7 @@ impl SurfaceCurve {
             let there = self.derivatives(t0, 1).at(1);
             return Some((UpperBound::length(there).value(), Box3::from_point(there)));
         }
-        let [first, second] = if is_sliver(t0, t1) {
-            self.bounds_about_a_sliver(t0, t1)?
-        } else {
-            let [first, second, _, _] = self.derivative_bounds_to_fourth(t0, t1)?;
-            [first, second]
-        };
+        let [first, second, _, _] = self.derivative_bounds_to_fourth(t0, t1)?;
         let reach = (second * UpperBound::new((t1 - t0) / 2.0)).value();
         if !reach.is_finite() {
             return None;
@@ -696,23 +688,25 @@ impl SurfaceCurve {
         Some((first.value(), Box3::from_point(middle).expanded(reach)))
     }
 
-    /// The bounds of |C′| and |C″| over a range within the parameter resolution: the larger ones of those over the span
-    /// that holds t0 and the span that holds t1 ([`CurveEval::span_at`]), one span unless a joint lies between them.
-    /// Every range that holds [t0, t1] bounds the curve over it. A span is held within the length 1 + |t| about the
-    /// range, the scale of the parameter resolution, so that one without end has bounds too. Empty where the curve has
-    /// none over a span, e.g. beyond the end of the data of its surface, or where a further span lies between the two.
+    /// The bounds of the derivatives up to the fourth over a range within the parameter resolution, which has no region
+    /// of the surface of its own ([`NoRegion::Point`]): a single parameter, or one with the rounding of its
+    /// computation. The larger ones of those over the span that holds t0 and the span that holds t1
+    /// ([`CurveEval::span_at`]), one span unless a joint lies between them. Every range that holds [t0, t1] bounds the
+    /// curve over it; the third derivative may jump at a joint, so the bound of the fourth over two spans is ∞. A span
+    /// is held within the length 1 + |t| about the range, the scale of the parameter resolution, so that one without
+    /// end has bounds too. Empty where the curve has none over a span, e.g. beyond the end of the data of its surface,
+    /// or where a further span lies between the two.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite and equal within the parameter resolution.
     ///
     /// # Cost
-    /// Two spans and the bounds of the derivatives over them.
-    fn bounds_about_a_sliver(&self, t0: f64, t1: f64) -> Option<[UpperBound; 2]> {
+    /// Two spans and the bounds of the derivatives over them ([`SurfaceCurve::bounds_over_region`]).
+    fn bounds_about_a_sliver(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
         let near = Range::new(t0 - (1.0 + t0.abs()), t1 + (1.0 + t1.abs()));
         let over = |(lo, hi): (f64, f64)| {
             let (lo, hi) = Range::new(lo, hi).meet_exact(near)?.ends();
-            let [first, second, _, _] = self.derivative_bounds_to_fourth(lo, hi)?;
-            Some([first, second])
+            self.bounds_over_region(lo, hi)
         };
         let (before, after) = (self.span_at(t0), self.span_at(t1));
         if compare_exact(before.1, t1, "the end of the span of t0 against t1, both of one curve") != Ordering::Less {
@@ -721,8 +715,17 @@ impl SurfaceCurve {
         if compare_exact(after.0, before.1, "ends of the spans of one curve") == Ordering::Greater {
             return None;
         }
-        let ([a, b], [c, d]) = (over(before)?, over(after)?);
-        Some([a.larger(c), b.larger(d)])
+        let ([a1, a2, a3, _], [b1, b2, b3, _]) = (over(before)?, over(after)?);
+        Some([a1.larger(b1), a2.larger(b2), a3.larger(b3), UpperBound::INFINITY])
+    }
+
+    /// Those of [`SurfaceCurve::composed_bounds_to_fourth`], computed once per range and kept.
+    ///
+    /// # Cost
+    /// For a range asked before a lookup, O(log n) in the n ranges kept; otherwise that of the computation.
+    fn bounds_over_region(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
+        let key = (total_order_key(t0), total_order_key(t1));
+        self.bounds.get_or_build(key, || self.composed_bounds_to_fourth(t0, t1))
     }
 
     /// The region of the parameter plane over which the surface bounds the curve over [t0, t1]: the box the curve
@@ -1326,7 +1329,7 @@ impl SurfaceCurve {
         let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
         let region = match self.bounds_region(t0, t1) {
             Ok(region) => region,
-            // A piece within the parameter resolution in the plane has no region whose bounds would not carry the
+            // A piece on which the curve stands still in the plane has no region whose bounds would not carry the
             // rounding divided by its width, one without room in the domain none at all: no bounds either way, as
             // for a curve whose piece the surface gives none over.
             Err(NoRegion::Point | NoRegion::BeyondDomain) => return None,
@@ -1420,13 +1423,19 @@ impl CurveEval for SurfaceCurve {
         Some((bound(surface.x, pcurve.x) + bound(surface.y, pcurve.y)).value())
     }
 
-    /// Those of [`SurfaceCurve::composed_bounds_to_fourth`], computed once per range and kept.
+    /// By the chain rule over the region of the range ([`SurfaceCurve::composed_bounds_to_fourth`]), kept per range;
+    /// over a range within the parameter resolution those of the spans about it
+    /// ([`SurfaceCurve::bounds_about_a_sliver`]). Empty where the curve in the parameter plane or the surface has no
+    /// bounds.
     ///
     /// # Cost
-    /// For a range asked before a lookup, O(log n) in the n ranges kept; otherwise that of the computation.
+    /// For a range asked before a lookup, O(log n) in the n ranges kept; otherwise that of the computation. A range
+    /// within the parameter resolution takes the spans that hold its ends and their bounds.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
-        let key = (total_order_key(t0), total_order_key(t1));
-        self.bounds.get_or_build(key, || self.composed_bounds_to_fourth(t0, t1))
+        if is_sliver(t0, t1) {
+            return self.bounds_about_a_sliver(t0, t1);
+        }
+        self.bounds_over_region(t0, t1)
     }
 
     /// [`SurfaceCurve::domain_over`]. The domain over the whole parameter line, which a course asks at every evaluation
@@ -2287,18 +2296,75 @@ mod tests {
         ];
         for surface in &surfaces {
             for pcurve in pcurves() {
-                let line = matches!(pcurve, PCurve::Line2(_));
                 let c = SurfaceCurve::new(surface.clone(), pcurve);
                 for (t0, t1) in [(0.1, 0.9), (0.4, 0.45)] {
                     check_curve_bounds_to_fourth(&c, t0, t1);
                 }
-                // A piece of a line within the parameter resolution in the plane, whose box is a point, has no region
-                // about it ([`NoRegion::Point`]) and no bounds.
-                if line {
-                    assert_eq!(c.derivative_bounds_to_fourth(0.4, 0.4), None, "{c}");
-                }
+                // A single parameter, whose box in the plane is a point, has no region about it ([`NoRegion::Point`]):
+                // the bounds over the span about it hold there.
+                assert_eq!(c.bounds_region(0.4, 0.4), Err(NoRegion::Point), "{c}");
+                check_bounds_at(&c, 0.4);
             }
         }
+    }
+
+    /// The bounds of the curve `c` over the single parameter `t` hold there, up to the fourth derivative.
+    fn check_bounds_at(c: &SurfaceCurve, t: f64) {
+        let bounds = c
+            .derivative_bounds_to_fourth(t, t)
+            .unwrap_or_else(|| panic!("no bounds of {c} at {t}"));
+        let at = c.derivatives(t, 3);
+        let fourth = c
+            .fourth_derivative(t)
+            .unwrap_or_else(|| panic!("no fourth derivative of {c} at {t}"));
+        for (k, d) in [at.at(1), at.at(2), at.at(3), fourth].into_iter().enumerate() {
+            let bound = bounds[k].value();
+            assert!(
+                bound.is_finite() && d.length() <= bound * (1.0 + 1e-12) + 1e-12,
+                "{c} at {t}: derivative {} of length {}, bound {bound}",
+                k + 1,
+                d.length()
+            );
+        }
+    }
+
+    #[test]
+    fn over_a_single_parameter_the_bounds_are_those_of_its_span_and_across_a_joint_the_fourth_is_unbounded() {
+        // A cubic on a cone with a simple knot at 1, where its third derivative jumps: two spans.
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0], false).expect("knots");
+        let points = vec![
+            Vec2::new(0.1, 0.0),
+            Vec2::new(0.3, 0.4),
+            Vec2::new(0.6, 0.5),
+            Vec2::new(0.9, 0.1),
+            Vec2::new(1.1, 0.6),
+        ];
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let c = SurfaceCurve::new(
+            Surface::Cone(Cone::new(frame, 2.0, 0.1)),
+            PCurve::Nurbs2(Arc::new(
+                NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("a cubic"),
+            )),
+        );
+        // Within the first span, and at the knot, which the span that begins there holds.
+        for t in [0.5, 1.0] {
+            let (lo, hi) = c.span_at(t);
+            assert_eq!(
+                c.derivative_bounds_to_fourth(t, t),
+                c.derivative_bounds_to_fourth(lo, hi),
+                "at {t}, over the span from {lo} to {hi}"
+            );
+            check_bounds_at(&c, t);
+        }
+        // A range that takes in the knot by a rounding to either side: the bounds of both spans, and none of the fourth
+        // derivative across the jump of the third.
+        let (before, after) = (1.0 - f64::EPSILON, 1.0 + f64::EPSILON);
+        let across = c.derivative_bounds_to_fourth(before, after).expect("bounds");
+        let [left, right] = [before, after].map(|t| c.derivative_bounds_to_fourth(t, t).expect("bounds"));
+        for k in 0..3 {
+            assert_eq!(across[k], left[k].larger(right[k]), "derivative {}", k + 1);
+        }
+        assert!(!across[3].is_finite(), "{across:?}");
     }
 
     #[test]

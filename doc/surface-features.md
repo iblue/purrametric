@@ -819,9 +819,9 @@ What can be selected:
 |---|---|
 | region of a sketch | its loops (outer contour and holes), as in the profile of a surface |
 | curve of a sketch (entity) | the whole entity |
-| piece of a curve of a sketch, between two neighbouring points where other curves or point entities of the sketch cut it | the curve over the range of the piece |
+| piece of a curve of a sketch, between two neighbouring points where other curves or point entities of the sketch, ends of curves of other sketches or Vertices cut it | the curve over the range of the piece |
 | edge of a body (solid or sheet) | the curve of the edge between its vertices |
-| piece of an edge, between two neighbouring points that sketches put on it, or such a point and a vertex | the curve of the edge over the range of the piece |
+| piece of an edge, between two neighbouring points that sketches put on it or Vertices of other Bodies on it, or such a point and a vertex | the curve of the edge over the range of the piece |
 
 What the pieces are is decided as for meowNURBS ([boundary-pieces.md](boundary-pieces.md)): where the curve or the edge under the pointer is cut, the piece is picked, elsewhere the whole. A reference to a whole curve or edge stays one, also where it is cut later.
 
@@ -832,7 +832,7 @@ Curves from sketch and body may be mixed: a chain may consist of edges of a body
 | one closed chain in a plane | one face, one sheet |
 | closed chains inside each other | the outer one with those directly inside it as holes; a chain in a hole is a further face |
 | closed chains next to each other | one face per chain, one sheet of the same name per face |
-| a chain stays open (an end without connection) | error `NotClosed` with the curve at the open end |
+| a chain stays open (an end without connection) | error `NotClosed` with the open end, the piece nearest to it and the distance, as for meowNURBS ([meownurbs.md](meownurbs.md)) |
 | three curves at one point | error `NotAChain`, as for `Sketch::paths` |
 | two curves cross or touch or lie on each other, elsewhere than at a common end | error `Crosses` with both; whoever wants the pieces up to the intersection points selects the pieces, or the regions of the sketch |
 | a chain encloses no area | error `NoArea` |
@@ -1029,9 +1029,18 @@ A cut-off end is told by the sharp Edge between the two Faces: at a concave one 
 
 A point at the distance d above a place p of a Face belongs to the offset only if no other place of the Faces lies nearer to it. Let κ > 0 be the principal curvature of the Face at p towards the side of the offset, and 1/κ ≤ d. Along the direction of κ the distance from the point to the Face then has a maximum at p where 1/κ < d, so the places beside p lie nearer; where 1/κ = d, the points above the places along that direction fall together. So a Face with 1/κ ≤ d at each of its places has no part with an area on the offset, whatever the other Faces are; only at its rim, where it has no places beside one, it may hold single points or a line. If every Face is of that kind, nothing is left: `NothingLeft`.
 
-The kernel decides it where one curvature is the same everywhere (`GeometricAlgorithmsSurface::distance_to_centres`): the Cylinder, the Sphere, the tube of a Torus, a round of one radius, and the offsets of these. Any other Face leaves the question open, and the failure is that of the construction.
+The kernel decides it where it knows the first center over every place of the Face in closed form (`GeometricAlgorithmsSurface::offset_reach`), which lies at the distance
 
-The radius in the failure is the largest among the Faces. From that distance on nothing is left: that is proven. Below it, that Face alone has points on the offset; other Faces chosen with it may lie nearer to all of them, so for several Faces the radius is a bound and not the largest distance that works.
+| Surface | on the side of the axis or of the middle circle of the tube | on the other side |
+|---|---|---|
+| Cylinder, Sphere | the radius | none |
+| Cone | the radius at the place divided by the cosine of the half angle: on the axis | none |
+| Torus of the radii R and r | r, on the middle circle; on a lemon (R < 0) r + R / cos v, on the axis | −R / cos v − r on the inner half of a ring, on the axis; none on the outer half |
+| round of one radius | the radius, or less where the Edge it runs along bends more tightly | none, or not known |
+
+The largest of these over the Face is what the failure names. Any other Face leaves the question open, and the failure is that of the construction.
+
+From the distance in the failure on nothing is left: that is proven. Below it, that Face alone has points on the offset (for a round this is known only where the Edge bends less tightly than the ball); other Faces chosen with it may lie nearer to all of them, so for several Faces the distance is a bound and not the largest one that works.
 
 **The offset of a surface:** plane, cylinder, cone, sphere and torus have an offset of the same kind (exact). Every other surface (NURBS, extrusion, sweep, loft, blend) gets a fit: a NURBS with the parameters of the surface that hits S + d · n over the region of the face in the parameter plane (enlarged by the reach) within the accuracy of a fit; its deviation goes into the tolerance of the edges. This is the general case, the analytic ones are optimizations and are tested against it.
 

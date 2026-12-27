@@ -39,6 +39,7 @@ import type {
   CageHit,
   CagePickKind,
   FaceAnalysis,
+  FaceValues,
   FaceHit,
   BasePlaneLabels,
   CameraState,
@@ -93,8 +94,10 @@ import { overlayContext, paintOverlay, type PlaneLabel, projectForOverlay } from
 import { pickCage, pickCageBox } from './pick/cage-picking';
 import { curveDepth, faceAt, occlusion, pick, type PickCamera } from './pick/picking';
 import { normalizedSection } from './scene/section';
-import { keepingValues, normalizedAnalysis } from './render/face-analysis';
+import { keepingValues, latticesOf, normalizedAnalysis } from './render/face-analysis';
+import { tableRoom } from './render/gpu-buffers';
 import { expandCornerValues } from './scene/corner-values';
+import { layOutLattices } from './scene/value-lattices';
 import { createContext, ViewerUnavailableError } from './render/gl/context';
 import { clampedLighting, DEFAULT_LIGHTING } from './render/lighting';
 import { AssemblyBuffers } from './render/assembly-buffers';
@@ -143,8 +146,10 @@ interface Uploaded {
   rows: Uint16Array | null;
   /** The sides of the triangles last uploaded, or none before any. */
   sides: TriangleSides | null;
-  /** The values of a face analysis per point last uploaded (expanded for `geometry`), or none. */
+  /** The values of a strain tint per point last uploaded (expanded for `geometry`), or none. */
   values: ReadonlyMap<NameId, Float32Array> | null;
+  /** The values of another face analysis last uploaded (laid out for `geometry`), or none. */
+  lattices: ReadonlyMap<NameId, FaceValues> | null;
 }
 
 /** The size of a drawing buffer in device pixels. */
@@ -934,7 +939,15 @@ class ViewerImpl implements Viewer {
     if (entry === undefined) {
       entry = {
         buffers: new ViewBuffers(this.gl),
-        uploaded: { geometry: null, emphasis: null, looks: null, rows: null, sides: null, values: null },
+        uploaded: {
+          geometry: null,
+          emphasis: null,
+          looks: null,
+          rows: null,
+          sides: null,
+          values: null,
+          lattices: null,
+        },
       };
       this.buffers.set(key, entry);
     }
@@ -960,9 +973,14 @@ class ViewerImpl implements Viewer {
     }
     uploaded.rows = rows;
     uploaded.looks = looks;
-    // The values of a curvature map or strain tint, expanded for the corners of the geometry.
-    const values =
-      this.analysis?.kind === 'curvature' || this.analysis?.kind === 'strain' ? this.analysis.values : null;
+    // The values of the analysis shown, laid out for the corners or the triangles of the geometry.
+    const lattices = this.analysis === null ? null : latticesOf(this.analysis);
+    if (lattices !== null && (uploaded.lattices !== lattices.values || uploaded.geometry !== geometry)) {
+      const room = tableRoom(this.gl);
+      buffers.lattices.upload(layOutLattices(geometry, lattices.values, lattices.components, room));
+      uploaded.lattices = lattices.values;
+    }
+    const values = this.analysis?.kind === 'strain' ? this.analysis.values : null;
     if (values !== null && (uploaded.values !== values || uploaded.geometry !== geometry)) {
       buffers.uploadValues(expandCornerValues(geometry, values), geometry.cornerCount);
       uploaded.values = values;

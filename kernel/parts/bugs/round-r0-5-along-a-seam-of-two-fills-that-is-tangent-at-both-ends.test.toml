@@ -1,0 +1,17 @@
+description = "The part of bug report 2026-12-01-225757 with a radius of 0.5. A contact curve leaves the seam where the round is too wide for a Vertex and too narrow for an end Edge, and it failed in the check of the body with EdgeTooShort; it closes in the Vertices, where both fills are tangent within the tolerance of the seam. From 0.26 to 0.335 the round is refused with Operation.Blend.Unsupported.RunOut: the contact curve leaves the seam where the fills still tell the cross section of the round, 0.9 to 1.1 µm wide there. A Vertex, which holds 1 µm, does not hold that beside the tolerance of the seam of 0.12 µm, and the shortest Edge is ten times that tolerance. Some radii between 0.34 and 0.845 are refused as well, most with Operation.Blend.Unclosed, while those beside them build."
+
+# By hand the round takes 0.2472366 of 48234.3139702, which leaves 48234.0667335: a ball rolled along the seam on the
+# exact surfaces, apart from the kernel, the amount summed over the planes across the path of its centre.
+# The round adds a Face to 7. The seam goes and two contact curves come: 15 - 1 + 2 = 16 Edges, and the 10 Vertices
+# stay.
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 8
+edges = 16
+vertices = 10
+genus = 0
+volume = 48234.06673057207
+area = 9834.328812805652
+centroid = [-32.567457952952466, 44.80989138721393, 40.20865724763678]

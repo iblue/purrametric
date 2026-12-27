@@ -11,9 +11,12 @@ use std::sync::Arc;
 
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
-use pm_geometry::{CombTooth, Curve, Line2, PCurve, ParameterAxis, Principal, SurfaceCurve, SurfaceEval};
+use pm_geometry::{
+    CombTooth, Curve, Line2, PCurve, ParameterAxis, Principal, SurfaceCurve, SurfaceDerivatives, SurfaceEval,
+};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance, largest_exact, total_order_key,
+    Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance, larger_exact, smaller_exact,
+    total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceRef, Facing};
@@ -34,10 +37,16 @@ pub const CURVATURE_POLE_ATTEMPTS: usize = 6;
 /// of a flat point is infinite and has no colour on a scale of radii.
 pub const CURVATURE_FLAT: f64 = 1e-6;
 
-/// The shares of the area below the lower and the upper end of an automatic range: the 5th and the 95th percentile,
-/// so that the few points of extreme curvature (a tight corner of a blend, the neighbourhood of a pole) do not
-/// squeeze the colours of the rest of the faces into one end of the scale.
+/// The shares of the area below the lower and the upper end of an automatic range: the 5th and the 95th percentile of
+/// the area that is not flat, so that the few points of extreme curvature (a tight corner of a blend, the
+/// neighbourhood of a pole) do not squeeze the colours of the rest of the faces into one end of the scale.
 pub const CURVATURE_PERCENTILES: [f64; 2] = [0.05, 0.95];
+
+/// The end of the automatic range of a curvature where no point of the faces has any, in 1/mm: that of a radius of a
+/// metre, the largest of [`RADIUS_RANGE_WITHOUT_CURVATURE`], a thousand times [`CURVATURE_FLAT`], so that a flat face
+/// has the one colour of 0 and the rounding of its curvature none. The Gaussian curvature, a product of two, has its
+/// square.
+pub const CURVATURE_RANGE_WITHOUT_CURVATURE: f64 = 1e-3;
 
 /// The automatic range of the radius where no point of the faces is curved, in mm: three decades about the size of a
 /// common part, so that a scale exists and no point takes a colour from it.
@@ -76,7 +85,92 @@ impl PointCurvature {
     }
 }
 
+/// A quantity a curvature map colours the points of a face by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CurvatureQuantity {
+    /// The Gaussian curvature k1 · k2, in 1/mm².
+    Gaussian,
+    /// The mean curvature (k1 + k2) / 2, in 1/mm.
+    Mean,
+    /// The larger principal curvature k1, in 1/mm.
+    Max,
+    /// The smaller principal curvature k2, in 1/mm.
+    Min,
+    /// The smallest radius 1 / max(|k1|, |k2|), in mm.
+    Radius,
+}
+
+impl CurvatureQuantity {
+    /// Every quantity, each once.
+    pub const ALL: [CurvatureQuantity; 5] = [
+        CurvatureQuantity::Gaussian,
+        CurvatureQuantity::Mean,
+        CurvatureQuantity::Max,
+        CurvatureQuantity::Min,
+        CurvatureQuantity::Radius,
+    ];
+
+    /// The value of the quantity at a point.
+    ///
+    /// # Parameters
+    /// - `curvatures`: the principal curvatures k1 ≥ k2 of the point, in 1/mm.
+    ///
+    /// # Returns
+    /// The value in the unit of the quantity; the radius is infinite where both curvatures are 0.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::CurvatureQuantity;
+    ///
+    /// // A saddle that bulges with the radius 2 one way and sinks with the radius 4 the other way.
+    /// assert_eq!(CurvatureQuantity::Mean.of([0.5, -0.25]), 0.125);
+    /// assert_eq!(CurvatureQuantity::Gaussian.of([0.5, -0.25]), -0.125);
+    /// assert_eq!(CurvatureQuantity::Radius.of([0.5, -0.25]), 2.0);
+    /// ```
+    pub fn of(self, curvatures: [f64; 2]) -> f64 {
+        let [k1, k2] = curvatures;
+        match self {
+            CurvatureQuantity::Gaussian => k1 * k2,
+            CurvatureQuantity::Mean => (k1 + k2) / 2.0,
+            CurvatureQuantity::Max => k1,
+            CurvatureQuantity::Min => k2,
+            CurvatureQuantity::Radius => 1.0 / larger_magnitude(k1, k2),
+        }
+    }
+
+    /// Whether the quantity is flat where the principal curvatures are `k1` ≥ `k2`: the curvature it is made of is at
+    /// most [`CURVATURE_FLAT`]. The Gaussian curvature is flat where one of the two is, as on a cylinder, whatever the
+    /// other one: its value there is the rounding of 0. The radius is flat where both are.
+    fn is_flat(self, [k1, k2]: [f64; 2]) -> bool {
+        let decisive = match self {
+            CurvatureQuantity::Gaussian => smaller_exact(
+                k1.abs(),
+                k2.abs(),
+                "magnitudes of curvatures, the smaller of which makes their product flat; a tie changes nothing",
+            ),
+            CurvatureQuantity::Mean | CurvatureQuantity::Max | CurvatureQuantity::Min => self.of([k1, k2]).abs(),
+            CurvatureQuantity::Radius => larger_magnitude(k1, k2),
+        };
+        compare_exact(
+            decisive,
+            CURVATURE_FLAT,
+            "a curvature against the flat one, a tie is flat",
+        ) != Ordering::Greater
+    }
+}
+
+/// The larger of |k1| and |k2|, the curvature whose radius is the smallest at a point.
+fn larger_magnitude(k1: f64, k2: f64) -> f64 {
+    larger_exact(
+        k1.abs(),
+        k2.abs(),
+        "magnitudes of curvatures, the larger of which gives the radius; a tie changes nothing",
+    )
+}
+
 /// The automatic ranges of the quantities of a curvature map: each [lo, hi] for a scale of colours.
+///
+/// Invariant: lo < hi, both finite. Established by [`CurvatureRanges::of`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CurvatureRanges {
     /// The Gaussian curvature, in 1/mm², symmetric about 0.
@@ -91,34 +185,41 @@ pub struct CurvatureRanges {
     pub radius: [f64; 2],
 }
 
+/// The curvature of `face` where its surface has the derivatives `d`; none where they are degenerate (a pole).
+///
+/// # Preconditions
+/// The order of `d` is at least 2.
+pub(crate) fn curvature_from(face: FaceRef<'_>, d: &SurfaceDerivatives) -> Option<PointCurvature> {
+    let principal = d.fundamental_forms()?.principal();
+    // The forms bend positive towards S_u × S_v; the face bulges out where it bends away from its outward
+    // normal, which is S_u × S_v on an outward face.
+    let principal: Principal = match face.facing() {
+        Facing::Outward => principal.negated(),
+        Facing::Inward => principal,
+    };
+    let direction = |p: Vec2| d.image(p).normalized().unwrap_or(Vec3::ZERO);
+    Some(PointCurvature {
+        k1: principal.k1,
+        k2: principal.k2,
+        d1: direction(principal.d1),
+        d2: direction(principal.d2),
+    })
+}
+
 /// The curvature of `face` at (u, v): see [`crate::AnalysisFaceRef::curvature_at`].
 pub(crate) fn curvature_at(face: FaceRef<'_>, uv: Vec2) -> Option<PointCurvature> {
     let surface = face.surface();
-    let middle = face.uv_box().center();
-    let mut share = CURVATURE_POLE_STEP;
-    let mut at = uv;
-    for _ in 0..=CURVATURE_POLE_ATTEMPTS {
-        let d = surface.derivatives(at.x, at.y, 2);
-        if let Some(forms) = d.fundamental_forms() {
-            let principal = forms.principal();
-            // The forms bend positive towards S_u × S_v; the face bulges out where it bends away from its outward
-            // normal, which is S_u × S_v on an outward face.
-            let principal: Principal = match face.facing() {
-                Facing::Outward => principal.negated(),
-                Facing::Inward => principal,
-            };
-            let direction = |p: Vec2| d.image(p).normalized().unwrap_or(Vec3::ZERO);
-            return Some(PointCurvature {
-                k1: principal.k1,
-                k2: principal.k2,
-                d1: direction(principal.d1),
-                d2: direction(principal.d2),
-            });
-        }
-        at = uv + (middle - uv) * share;
-        share *= 10.0;
-    }
-    None
+    let at = |uv: Vec2| curvature_from(face, &surface.derivatives(uv.x, uv.y, 2));
+    at(uv).or_else(|| {
+        // Off a pole. The range of the face is asked for only here: its box costs as much as many evaluations.
+        let middle = face.uv_box().center();
+        let mut share = CURVATURE_POLE_STEP;
+        (0..CURVATURE_POLE_ATTEMPTS).find_map(|_| {
+            let beside = uv + (middle - uv) * share;
+            share *= 10.0;
+            at(beside)
+        })
+    })
 }
 
 /// The curvatures of `face` at every point of its mesh: see [`crate::AnalysisFaceRef::mesh_curvatures`].
@@ -151,12 +252,41 @@ fn percentile(values: &mut [(f64, f64)], share: f64) -> Option<f64> {
 }
 
 impl CurvatureRanges {
+    /// The range of one quantity.
+    ///
+    /// # Parameters
+    /// - `quantity`: the quantity.
+    ///
+    /// # Returns
+    /// Its range [lo, hi], in its unit.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::{CurvatureQuantity, CurvatureRanges};
+    ///
+    /// let ranges = CurvatureRanges::of(&[]);
+    /// assert_eq!(ranges.of_quantity(CurvatureQuantity::Mean), ranges.mean);
+    /// ```
+    pub fn of_quantity(&self, quantity: CurvatureQuantity) -> [f64; 2] {
+        match quantity {
+            CurvatureQuantity::Gaussian => self.gaussian,
+            CurvatureQuantity::Mean => self.mean,
+            CurvatureQuantity::Max => self.max,
+            CurvatureQuantity::Min => self.min,
+            CurvatureQuantity::Radius => self.radius,
+        }
+    }
+
     /// The automatic ranges over meshes with the curvatures of their points ([`crate::AnalysisFaceRef::mesh_curvatures`]):
-    /// per quantity the [`CURVATURE_PERCENTILES`] of its values weighted by the area of the mesh around each point (a
-    /// third of each triangle at it). A signed quantity gets the range symmetric about 0 out to the larger end, at
-    /// least [`CURVATURE_FLAT`] (its square for the Gaussian curvature); the radius its percentiles over the points
-    /// that are not flat, [`RADIUS_RANGE_OF_ONE_RADIUS`] of a radius where both ends agree within the linear
-    /// resolution, and [`RADIUS_RANGE_WITHOUT_CURVATURE`] where no point is curved.
+    /// per quantity the [`CURVATURE_PERCENTILES`] of its values over the points where it is not flat (its curvature
+    /// is above [`CURVATURE_FLAT`]; the Gaussian curvature is flat where one principal curvature is), weighted by the
+    /// area of the mesh around each point (a third of each triangle at it). Flat points have the colour of 0 on every
+    /// range, so however much of a part is flat, its curved faces keep the whole scale.
+    ///
+    /// A curvature gets the range symmetric about 0 out to the larger of the two ends, or
+    /// [`CURVATURE_RANGE_WITHOUT_CURVATURE`] (its square for the Gaussian curvature) where every point is flat. The
+    /// radius gets the range between the ends, [`RADIUS_RANGE_OF_ONE_RADIUS`] of a radius where both agree within the
+    /// linear resolution, and [`RADIUS_RANGE_WITHOUT_CURVATURE`] where every point is flat.
     ///
     /// # Parameters
     /// - `meshes`: each mesh with the curvatures (k1, k2) of its points, in the order of its points.
@@ -172,15 +302,15 @@ impl CurvatureRanges {
     ///
     /// # Examples
     /// ```
-    /// use pm_analysis::CurvatureRanges;
+    /// use pm_analysis::{CURVATURE_RANGE_WITHOUT_CURVATURE, CurvatureRanges, RADIUS_RANGE_WITHOUT_CURVATURE};
     ///
-    /// // No mesh: no curvature, the default scale of radii.
+    /// // No mesh: no curvature, the scales of flat faces.
     /// let ranges = CurvatureRanges::of(&[]);
-    /// assert_eq!(ranges.radius, pm_analysis::RADIUS_RANGE_WITHOUT_CURVATURE);
-    /// assert_eq!(ranges.mean, [-pm_analysis::CURVATURE_FLAT, pm_analysis::CURVATURE_FLAT]);
+    /// assert_eq!(ranges.radius, RADIUS_RANGE_WITHOUT_CURVATURE);
+    /// assert_eq!(ranges.mean, [-CURVATURE_RANGE_WITHOUT_CURVATURE, CURVATURE_RANGE_WITHOUT_CURVATURE]);
     /// ```
     pub fn of(meshes: &[(&FaceMesh, &[[f64; 2]])]) -> CurvatureRanges {
-        let mut quantities: [Vec<(f64, f64)>; 5] = Default::default();
+        let mut curved: [Vec<(f64, f64)>; CurvatureQuantity::ALL.len()] = Default::default();
         for (mesh, curvatures) in meshes {
             assert_eq!(mesh.points.len(), curvatures.len(), "one curvature per point of a mesh");
             let mut weights = vec![0.0; mesh.points.len()];
@@ -194,56 +324,42 @@ impl CurvatureRanges {
                     weights[i] += area / 3.0;
                 }
             }
-            for (&[k1, k2], &w) in curvatures.iter().zip(&weights) {
-                quantities[0].push((k1 * k2, w));
-                quantities[1].push(((k1 + k2) / 2.0, w));
-                quantities[2].push((k1, w));
-                quantities[3].push((k2, w));
-                let largest = largest_exact(
-                    [k1.abs(), k2.abs()],
-                    0.0,
-                    "magnitudes of curvatures, the larger of which gives the radius; a tie changes nothing",
-                );
-                if compare_exact(
-                    largest,
-                    CURVATURE_FLAT,
-                    "a curvature against the flat one, a tie is flat",
-                ) == Ordering::Greater
-                {
-                    quantities[4].push((1.0 / largest, w));
+            for (&at, &w) in curvatures.iter().zip(&weights) {
+                for (values, quantity) in curved.iter_mut().zip(CurvatureQuantity::ALL) {
+                    if !quantity.is_flat(at) {
+                        values.push((quantity.of(at), w));
+                    }
                 }
             }
         }
-        let [gaussian, mean, max, min, radius] = quantities;
-        let symmetric = |mut values: Vec<(f64, f64)>, floor: f64| {
-            let lo = percentile(&mut values, CURVATURE_PERCENTILES[0]).unwrap_or(0.0);
-            let hi = percentile(&mut values, CURVATURE_PERCENTILES[1]).unwrap_or(0.0);
-            let reach = largest_exact(
-                [lo.abs(), hi.abs()],
-                floor,
-                "the magnitudes of the ends and the floor, the largest of which bounds the range; a tie changes nothing",
-            );
+        let [low, high] = CURVATURE_PERCENTILES;
+        let [gaussian, mean, max, min, radius] =
+            curved.map(|mut values| Some([percentile(&mut values, low)?, percentile(&mut values, high)?]));
+        let symmetric = |ends: Option<[f64; 2]>, without: f64| {
+            let reach = ends.map_or(without, |[lo, hi]| {
+                larger_exact(
+                    lo.abs(),
+                    hi.abs(),
+                    "the magnitudes of the ends, the larger of which bounds the range; a tie changes nothing",
+                )
+            });
             [-reach, reach]
         };
-        let radius = {
-            let mut values = radius;
-            match (
-                percentile(&mut values, CURVATURE_PERCENTILES[0]),
-                percentile(&mut values, CURVATURE_PERCENTILES[1]),
-            ) {
-                (Some(lo), Some(hi)) => match compare_with_tolerance(lo, hi, LINEAR_RESOLUTION) {
+        CurvatureRanges {
+            gaussian: symmetric(
+                gaussian,
+                CURVATURE_RANGE_WITHOUT_CURVATURE * CURVATURE_RANGE_WITHOUT_CURVATURE,
+            ),
+            mean: symmetric(mean, CURVATURE_RANGE_WITHOUT_CURVATURE),
+            max: symmetric(max, CURVATURE_RANGE_WITHOUT_CURVATURE),
+            min: symmetric(min, CURVATURE_RANGE_WITHOUT_CURVATURE),
+            radius: match radius {
+                Some([lo, hi]) => match compare_with_tolerance(lo, hi, LINEAR_RESOLUTION) {
                     Comparison::Within => RADIUS_RANGE_OF_ONE_RADIUS.map(|f| f * lo),
                     Comparison::Less | Comparison::Greater => [lo, hi],
                 },
-                _ => RADIUS_RANGE_WITHOUT_CURVATURE,
-            }
-        };
-        CurvatureRanges {
-            gaussian: symmetric(gaussian, CURVATURE_FLAT * CURVATURE_FLAT),
-            mean: symmetric(mean, CURVATURE_FLAT),
-            max: symmetric(max, CURVATURE_FLAT),
-            min: symmetric(min, CURVATURE_FLAT),
-            radius,
+                None => RADIUS_RANGE_WITHOUT_CURVATURE,
+            },
         }
     }
 }

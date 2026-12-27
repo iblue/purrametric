@@ -141,9 +141,10 @@ impl HollowFeature {
     /// [`ParameterError::LengthNotPositive`] for a thickness not above 0; [`FeatureError::Reference`] for a face or a
     /// body that does not resolve; [`ParameterError::NotSolid`] for a sheet; [`ParameterError::EveryFaceOpen`] for a
     /// solid every face of which is chosen to be open; [`ParameterError::NoRoomForWalls`] for a solid whose offset
-    /// inside has nothing left, so that the walls would fill it; [`FeatureError::Operation`] with the
-    /// error of the offset ([`OperationKind::OffsetSolid`]) and the face, the edge or the vertex it names (a boolean
-    /// between pieces of the offset names none), or that of the boolean.
+    /// inside has nothing left, so that the walls would fill it; [`FeatureError::Operation`] with the error of the
+    /// offset ([`OperationKind::OffsetSolid`]) and the face, the edge or the vertex it names (a boolean between pieces
+    /// of the offset names none), among them [`OperationError::UnevenWall`](crate::OperationError::UnevenWall) where
+    /// the walls would not be as thick everywhere as asked for, or that of the boolean.
     ///
     /// # Cost
     /// The resolutions, and per solid its offset and a boolean with it.

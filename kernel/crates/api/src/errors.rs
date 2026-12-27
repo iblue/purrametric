@@ -29,13 +29,13 @@ use pm_features::{
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_fwpart::{Cause, Stop, TranslationError};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
-use pm_geometry::Continuity;
+use pm_geometry::{Continuity, JOINT_LIMITS};
 use pm_naming::{Name, NameError};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
 use pm_operations::{
-    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS,
-    FreeformError, ImportError, KnitError, LoftError, MeowError, NoChartReason, OffsetFacesError, PatchError,
-    PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
+    BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_MAX_SPANS, FreeformError,
+    ImportError, KnitError, LoftError, MeowError, NoChartReason, OffsetFacesError, OpenEnd, PatchError, PipeCutError,
+    PlanarError, ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -946,6 +946,9 @@ impl Coded for OperationFailure {
             OperationError::OffsetFaces(OffsetFacesError::Skin(error)) | OperationError::Skin(error) => {
                 data.segment("Offset").segment(skin_segment(error));
             }
+            OperationError::UnevenWall(_) => {
+                data.segment("Offset").segment("UnevenWall");
+            }
             OperationError::Rebuild(error) => {
                 data.segment("Offset").segment(match error {
                     RebuildError::InTheWay(_) => "BlendInTheWay",
@@ -1007,14 +1010,25 @@ impl Coded for OperationFailure {
                 }
             }
             OperationError::Planar(error) => {
-                data.segment("Planar").segment(match error {
-                    PlanarError::NotClosed(_) => "NotClosed",
-                    PlanarError::NotAChain(_) => "NotAChain",
-                    PlanarError::Crosses(..) => "Crosses",
-                    PlanarError::NoArea(_) => "NoArea",
-                    PlanarError::NotPlanar(Some(_)) => "NotPlanar",
-                    PlanarError::NotPlanar(None) => "NoPlane",
-                });
+                data.segment("Planar");
+                match error {
+                    PlanarError::NotClosed(open) => open.describe(data),
+                    PlanarError::NotAChain(_) => {
+                        data.segment("NotAChain");
+                    }
+                    PlanarError::Crosses(..) => {
+                        data.segment("Crosses");
+                    }
+                    PlanarError::NoArea(_) => {
+                        data.segment("NoArea");
+                    }
+                    PlanarError::NotPlanar(Some(_)) => {
+                        data.segment("NotPlanar");
+                    }
+                    PlanarError::NotPlanar(None) => {
+                        data.segment("NoPlane");
+                    }
+                }
             }
             OperationError::PipeCut(error) => {
                 data.segment("PipeCut");
@@ -1083,7 +1097,7 @@ impl Coded for OperationFailure {
                     }
                     FreeformError::ContinuityMissed { order, measured, .. } => {
                         // The angle in degrees, the relative differences in percent, as the user reads them.
-                        let limit = FREEFORM_JOINT_LIMITS.of(order);
+                        let limit = JOINT_LIMITS.of(order);
                         let (level, [measured, limit]) = match order {
                             Continuity::G0 => unreachable!("a gap is an Edge too far off"),
                             Continuity::G1 => ("G1", [measured, limit].map(f64::to_degrees)),
@@ -1136,18 +1150,27 @@ impl Coded for OperationFailure {
                 }
             }
             OperationError::Meow(error) => {
-                data.segment("Meow").segment(match error {
-                    MeowError::NotClosed(_) => "NotClosed",
-                    MeowError::NotAChain(_) => "NotAChain",
-                    MeowError::TooManyChains => "TooManyChains",
-                    MeowError::Fill(MeowFailure::NoDomain) => "NoDomain",
-                    MeowError::Fill(MeowFailure::Singular) => "Singular",
-                    MeowError::Fill(MeowFailure::ContinuityNotMet) => "ContinuityNotMet",
-                    MeowError::Fill(MeowFailure::Folds) => "Folds",
-                    MeowError::Fill(MeowFailure::Surface) => "Surface",
-                    MeowError::Fill(MeowFailure::Invalid) => "Invalid",
-                    MeowError::Fill(MeowFailure::OffEdges) => "OffEdges",
-                });
+                data.segment("Meow");
+                match error {
+                    MeowError::NotClosed(open) => open.describe(data),
+                    MeowError::NotAChain(_) => {
+                        data.segment("NotAChain");
+                    }
+                    MeowError::TooManyChains => {
+                        data.segment("TooManyChains");
+                    }
+                    MeowError::Fill(failure) => {
+                        data.segment(match failure {
+                            MeowFailure::NoDomain => "NoDomain",
+                            MeowFailure::Singular => "Singular",
+                            MeowFailure::ContinuityNotMet => "ContinuityNotMet",
+                            MeowFailure::Folds => "Folds",
+                            MeowFailure::Surface => "Surface",
+                            MeowFailure::Invalid => "Invalid",
+                            MeowFailure::OffEdges => "OffEdges",
+                        });
+                    }
+                }
             }
             OperationError::LineCrossings(error) => {
                 data.segment("LineCrossings");
@@ -1163,6 +1186,25 @@ impl Coded for OperationFailure {
         }
         data.objects(&self.objects);
         data.position = self.position;
+    }
+}
+
+/// The piece whose end is loose and what lies next to it come as the objects of the failure, the end as its position.
+impl Coded for OpenEnd {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("NotClosed");
+        match &self.beside {
+            BesideEnd::Nothing => {}
+            BesideEnd::Apart { distance, .. } => {
+                data.segment("Apart").number(*distance);
+            }
+            BesideEnd::On { closes: true, .. } => {
+                data.segment("OnClosed");
+            }
+            BesideEnd::On { closes: false, .. } => {
+                data.segment("OnPiece");
+            }
+        }
     }
 }
 
@@ -2844,11 +2886,12 @@ mod tests {
     }
 
     #[test]
-    fn a_move_face_codes_its_offset_and_the_round_it_cannot_build_again_with_their_objects() {
+    fn the_offset_of_a_solid_and_the_round_it_cannot_build_again_are_coded_with_their_objects() {
         // The failures of a Move Face on the ball and the column: the moved faces no longer meet along an edge, the
-        // edges of a face pass each other, a round taken out cannot be built again. Each names its objects.
+        // edges of a face pass each other, a round taken out cannot be built again; and that of a Hollow whose wall is
+        // uneven. Each names its objects.
         use pm_arena::Id;
-        use pm_operations::{BlendError, RebuildError};
+        use pm_operations::{BlendError, RebuildError, SkinFace};
         use pm_topology::{EdgeId, FaceId, VertexId};
         let mut names = NameTable::new();
         let round = Name::numbered(None, Token::Fillet, 1);
@@ -2869,14 +2912,19 @@ mod tests {
                 "Operation.Offset.SurfaceEnds",
             ),
             (
+                OperationError::UnevenWall(SkinFace::Step(EdgeId::from_index(7))),
+                face(),
+                "Operation.Offset.UnevenWall",
+            ),
+            (
                 OperationError::OffsetFaces(OffsetFacesError::Skin(SkinError::SurfaceEnds(FaceId::from_index(0)))),
                 face(),
                 "Operation.Offset.SurfaceEnds",
             ),
             (
                 OperationError::Thicken(ThickenError::Skin(SkinError::Crosses(
-                    pm_operations::SkinFace::Image(FaceId::from_index(0)),
-                    pm_operations::SkinFace::Image(FaceId::from_index(0)),
+                    SkinFace::Image(FaceId::from_index(0)),
+                    SkinFace::Image(FaceId::from_index(0)),
                 ))),
                 face(),
                 "Operation.Thicken.LayersCross",
@@ -3450,7 +3498,7 @@ mod tests {
     #[test]
     fn a_freeform_codes_its_failures_and_warnings_with_entries_numbered_from_one() {
         use pm_arena::Id;
-        use pm_geometry::Continuity;
+        use pm_geometry::{Continuity, JOINT_LIMITS};
         use pm_topology::{EdgeId, FaceId};
 
         let mut names = NameTable::new();
@@ -3513,7 +3561,7 @@ mod tests {
                     measured: std::f64::consts::FRAC_PI_2,
                 },
                 "Operation.Freeform.ContinuityMissed.G1",
-                vec![90.0, FREEFORM_JOINT_LIMITS.angle.to_degrees()],
+                vec![90.0, JOINT_LIMITS.angle.to_degrees()],
             ),
             (
                 FreeformError::ContinuityMissed {

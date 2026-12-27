@@ -20,6 +20,7 @@ import type { DirectionView } from "./DirectionView";
 import type { EvaluationView } from "./EvaluationView";
 import type { FilletPreviewView } from "./FilletPreviewView";
 import type { FrameView } from "./FrameView";
+import type { FreeformEdgeChoiceView } from "./FreeformEdgeChoiceView";
 import type { FreeformView } from "./FreeformView";
 import type { InContextAround } from "./InContextAround";
 import type { InstanceMarkerView } from "./InstanceMarkerView";
@@ -31,6 +32,7 @@ import type { MateView } from "./MateView";
 import type { MeasureView } from "./MeasureView";
 import type { ModelView } from "./ModelView";
 import type { NameId } from "./NameId";
+import type { NormalMapView } from "./NormalMapView";
 import type { OccurrenceView } from "./OccurrenceView";
 import type { ParameterView } from "./ParameterView";
 import type { PartView } from "./PartView";
@@ -160,7 +162,7 @@ manipulator: FrameView | null,
 /**
  * The connectors of a changed or inserted loft in the state before it, also if the loft fails after its
  * matching; none for other changes and other features, and where the state before the loft is not computed or
- * its sections cannot be matched.
+ * its sections cannot be matched. Boxed, because almost no reply has them.
  */
 connectors: LoftConnectorsView | null, 
 /**
@@ -193,7 +195,13 @@ curve: CurvePreviewView | null,
  * features, and where the state before it is not computed or it fails. Boxed, because it is larger than the
  * rest of a reply needs to be for the many replies without it.
  */
-freeform: FreeformView | null, } | { "type": "sketch", 
+freeform: FreeformView | null, 
+/**
+ * The edges of the faces a changed or inserted Freeform rebuilds with their conditions, each once, also where
+ * it fails, so that the user can change what it asks for; empty for other changes and other features, and
+ * where the state before it is not computed.
+ */
+freeformEdges: Array<FreeformEdgeChoiceView>, } | { "type": "sketch", 
 /**
  * The sketch. Boxed, because it is far larger than the other variants.
  */
@@ -343,7 +351,11 @@ combs: Array<CombView>, } | { "type": "curvatureMap",
 /**
  * The curvatures and their ranges.
  */
-map: CurvatureMapView, } | { "type": "curvatureAt", 
+map: CurvatureMapView, } | { "type": "normalMap", 
+/**
+ * The normals.
+ */
+map: NormalMapView, } | { "type": "curvatureAt", 
 /**
  * The curvature at the point.
  */

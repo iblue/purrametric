@@ -1,0 +1,42 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Two circles extruded as sheets and two splines between them, extruded as well, whose edges should bound a fill (G0) with the rims of the circles. The upper circle leans by 4 degrees and is shifted by 1 mm off the plane of the splines, whose ends come from its projection onto that plane: they lie 0.0171 mm beside it, computed from the numbers of the part. The failure said only that the boundary does not close, without a place, and the other rim could not be picked up to the spline that ends on it."
+
+[fails]
+feature = "MeowNurbs 1"
+error = "Operation.Meow.NotClosed.Apart"
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 3 / InterpolatingSpline 1))›"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 86.27077655455881
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 3 / InterpolatingSpline 2))›"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 125.80314177391017
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 1
+edges = 2
+vertices = 0
+genus = 0
+area = 1835.3184284236436
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 1
+edges = 2
+vertices = 0
+genus = 0
+area = 1835.3184284236443
