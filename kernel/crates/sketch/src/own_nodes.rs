@@ -14,6 +14,34 @@ use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 
+/// The curve of `geometry` with its points where they lie `at`, the nodes of its own gone along with them.
+///
+/// # Parameters
+/// - `laid`: the places of the fit points, of a closed spline with the first repeated, that these nodes belong to
+///   ([`Sketch::path_with_nodes`]); none for a curve without any.
+///
+/// # Cost
+/// O(points), and two square roots per span of a spline with nodes of its own.
+pub(crate) fn lying_with_nodes<K: Clone>(
+    geometry: &EntityGeometry<K>,
+    laid: Option<&[Vec3]>,
+    at: impl Fn(&K) -> Vec3,
+) -> EntityGeometry<Vec3> {
+    let mut lying = geometry.map(at);
+    if let (EntityGeometry::InterpolatingSpline(spline), Some(laid)) = (&mut lying, laid) {
+        let there: Vec<Vec3> = spline.chain().copied().collect();
+        let stays = equal_exact(
+            there.as_slice(),
+            laid,
+            "places against those the nodes belong to: where none moved, the nodes stay to the last digit",
+        );
+        if let (false, Some(nodes)) = (stays, &spline.nodes) {
+            spline.nodes = Some(moved_nodes(nodes, laid, &there));
+        }
+    }
+    lying
+}
+
 impl Sketch {
     /// Lets the own nodes of the splines follow their points, which a solve moved to where this sketch has them. A
     /// spline that is a copy on another turn or an instance has those of its original.

@@ -51,8 +51,11 @@ impl NetOrder {
     /// assert!(!NetOrder { excess: 2.0 * ORDERED_EXCESS, ..rows }.is_ordered());
     /// ```
     pub fn is_ordered(&self) -> bool {
-        let turned = "how much the rows turn against the bound of ordered ones; a tie counts as ordered";
-        compare_exact(self.excess, ORDERED_EXCESS, turned) != Ordering::Greater
+        compare_exact(
+            self.excess,
+            ORDERED_EXCESS,
+            "how much the rows turn against the bound of ordered ones; a tie counts as ordered",
+        ) != Ordering::Greater
     }
 }
 
@@ -101,8 +104,11 @@ impl NurbsSurface {
             .windows(2)
             .map(|t| t[1] - t[0])
             .map(|step| {
-                let rises = "a step between means of the knots of one vector; it falls where the period starts anew";
-                match compare_exact(step, 0.0, rises) {
+                match compare_exact(
+                    step,
+                    0.0,
+                    "a step between means of the knots of one vector; it falls where the period starts anew",
+                ) {
                     Ordering::Greater => step,
                     Ordering::Less | Ordering::Equal => step + along.period().unwrap_or(0.0),
                 }
@@ -138,9 +144,11 @@ impl NurbsSurface {
                 .windows(2)
                 .zip(&steps)
                 .filter(|(leg, _)| {
-                    let length = leg[0].dist(leg[1]);
-                    let long = "the length of a leg against the least one that counts; a tie counts for nothing";
-                    compare_exact(length, LINEAR_RESOLUTION, long) == Ordering::Greater
+                    compare_exact(
+                        leg[0].dist(leg[1]),
+                        LINEAR_RESOLUTION,
+                        "the length of a leg against the least one that counts; a tie counts for nothing",
+                    ) == Ordering::Greater
                 })
                 .map(|(leg, step)| (leg[1] - leg[0]) * (1.0 / step))
                 .collect();

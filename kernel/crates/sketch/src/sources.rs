@@ -93,12 +93,11 @@ impl Sketch {
     pub fn points_on_sources(&self) -> Vec<PointOnSource> {
         let mut found: Vec<PointOnSource> = self
             .points()
-            .filter(|(_, p)| p.is_taken() && !self.follows_own(&p.derivations))
+            .filter(|(_, p)| p.is_taken())
             .filter_map(|(point, p)| one_source(&p.name).map(|source| PointOnSource { point, source }))
             .collect();
         for (entity, e) in self.own_entities() {
             if e.is_taken()
-                && !self.follows_own(&e.derivations)
                 && let Some(source) = one_source(&e.name)
             {
                 found.extend(self.points_on(entity).map(|point| PointOnSource {

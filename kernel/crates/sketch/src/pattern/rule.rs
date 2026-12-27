@@ -85,7 +85,6 @@ impl Sketch {
             self.insert_constraint(Constraint::Geometric(equal));
         }
         self.replace_in_patterns(id, &[own]);
-        self.replace_in_offsets(id, &[own]);
         self.repeat_instead(id, own);
         self.remove_entity_only(id);
         let pattern = self.patterns_arena_mut().get_mut(instance.pattern);
@@ -376,15 +375,6 @@ impl Sketch {
         std::iter::successors(Some(point), |&p| {
             let p = self.point(p);
             p.copy.map(|copy| copy.of).or(p.instance.map(|instance| instance.of))
-        })
-    }
-
-    /// The entity, what it repeats in an instance or on another turn, what that repeats, and so on up to the entity that
-    /// repeats none.
-    pub(super) fn origins_of_entity(&self, entity: EntityId) -> impl Iterator<Item = EntityId> + '_ {
-        std::iter::successors(Some(entity), |&e| {
-            let e = self.entity(e);
-            e.copy.map(|copy| copy.of).or(e.instance.map(|instance| instance.of))
         })
     }
 }

@@ -169,7 +169,6 @@ impl Sketch {
     pub(crate) fn release_sources(&mut self, id: DerivationId) -> Vec<Reference> {
         let derivation = self.derivations_arena_mut().get_mut(id);
         derivation.held = true;
-        derivation.own.clear();
         std::mem::take(&mut derivation.sources)
     }
 

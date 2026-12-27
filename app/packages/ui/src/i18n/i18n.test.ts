@@ -295,10 +295,10 @@ describe('the codes of the patterns of a sketch', () => {
   });
 });
 
-describe('the codes of an offset of a sketch', () => {
+describe('the codes of the offset of curves of a sketch', () => {
   it('have a text in both languages', () => {
     for (const locale of LOCALES) {
-      for (const code of ['NotOffsettable', 'OffsetOfItself']) {
+      for (const code of ['OffsetOfItself', 'FollowsSource', 'NotOffsettable']) {
         expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.Sketch.${code}`)]).toEqual([
           locale,
           code,

@@ -11,14 +11,14 @@ use pm_numerics::{Box3, Mat3, Motion2, Transform, Vec2, Vec3, Vector, gauss_lege
 use crate::id::SketchObject;
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
-use crate::derivation::{DerivationKind, Derived, DerivedKey};
+use crate::derivation::{Derivation, DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef};
 use crate::entity::{
     ArcEntity, CircleEntity, ConicEntity, ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, EntityGeometry,
     InterpolatingSplineEntity, LineEntity, PointEntity,
 };
 use crate::error::SketchError;
-use crate::id::{ConstraintId, EntityId, SketchPointId};
+use crate::id::{ConstraintId, DerivationId, EntityId, SketchPointId};
 use crate::pattern::{CurveDirection, CurveSpacing, PatternLayout, SketchPattern};
 use crate::place::{FacesLaidFlat, PointPlace, SurfacePlace};
 use crate::sketch::{Sketch, SketchSpace};
@@ -144,8 +144,15 @@ pub(crate) fn motion_along(s: &Sketch, along: &CurveDirection<EntityId>, steps: 
 
 /// Whether the point `p` of `before` is one of an instance that follows a curve which ends at other points in `after`
 /// or lies elsewhere: a cut or a corner took a part of it, so that the instances over its length are others. An
-/// instance follows the curve its pattern goes along, and what its original and the axis of its pattern follow.
+/// instance follows the curve its pattern goes along, and what its original and the axis of its pattern follow, and an
+/// offset of entities of the sketch its sources.
 pub(crate) fn goes_with_a_path(before: &Sketch, after: &Sketch, p: SketchPointId) -> bool {
+    if before.point(p).follows {
+        let offsets = before.point(p).derivations.iter();
+        return offsets
+            .into_iter()
+            .any(|&offset| sources_go_with_a_path(before, after, offset));
+    }
     let Some(instance) = before.point(p).instance else {
         return false;
     };
@@ -156,21 +163,12 @@ pub(crate) fn goes_with_a_path(before: &Sketch, after: &Sketch, p: SketchPointId
 /// Whether the curve the pattern `pattern` of `before` goes along ends at other points in `after` or lies elsewhere, or
 /// its axis is of an instance that follows such a curve ([`goes_with_a_path`]).
 fn guide_goes_with_a_path(before: &Sketch, after: &Sketch, pattern: &SketchPattern) -> bool {
-    /// How far a point of a curve that stays may move, in mm: a hundredth of the linear resolution, as an instance far
-    /// from its curve moves by many times as much.
-    const STAYS: f64 = 1e-8;
-    let points = |s: &Sketch, path: EntityId| -> Vec<(Name, Vec3)> {
-        let points = s.entity(path).geometry.points().into_iter();
-        points.map(|p| (s.point(p).name.clone(), s.point(p).position)).collect()
-    };
     if let PatternLayout::Along(along) = &pattern.layout {
-        let was = points(before, along.path);
         let is = after.patterns().find_map(|(_, p)| match &p.layout {
-            PatternLayout::Along(along) if p.name == pattern.name => Some(points(after, along.path)),
+            PatternLayout::Along(along) if p.name == pattern.name => Some(along.path),
             _ => None,
         });
-        let is_same = |((is, at), (was, from)): (&(Name, Vec3), &(Name, Vec3))| is == was && at.coincides(*from, STAYS);
-        if !is.is_some_and(|is| is.len() == was.len() && is.iter().zip(&was).all(is_same)) {
+        if !is.is_some_and(|is| lies_the_same(before, &[along.path], after, &[is])) {
             return true;
         }
     }
@@ -178,16 +176,44 @@ fn guide_goes_with_a_path(before: &Sketch, after: &Sketch, pattern: &SketchPatte
     guide.into_iter().any(|p| goes_with_a_path(before, after, p))
 }
 
-/// Whether something of the user is held by an instance that follows a curve cut in `after` ([`goes_with_a_path`]): an
-/// entity that ends on it, a relation, or the step of a pattern about it. Then the solve moves what that is held by as
-/// well.
+/// Whether the sources of the offset `offset` of `before` are others in `after`, end at other points there or lie
+/// elsewhere, or follow such a curve ([`goes_with_a_path`]).
+fn sources_go_with_a_path(before: &Sketch, after: &Sketch, offset: DerivationId) -> bool {
+    let sources = |of: &Derivation| of.own.iter().map(|source| source.entity).collect::<Vec<EntityId>>();
+    let was = before.derivation(offset);
+    let is = after.derivations().find(|(_, d)| d.name == was.name);
+    !is.is_some_and(|(_, is)| lies_the_same(before, &sources(was), after, &sources(is)))
+        || sources(was).into_iter().any(|source| {
+            let points = before.entity(source).geometry.points();
+            points.into_iter().any(|p| goes_with_a_path(before, after, p))
+        })
+}
+
+/// Whether the entities `was` of `before` run between the same points as `is` in `after`, which lie where they did.
+fn lies_the_same(before: &Sketch, was: &[EntityId], after: &Sketch, is: &[EntityId]) -> bool {
+    /// How far a point of a curve that stays may move, in mm: a hundredth of the linear resolution, as an instance far
+    /// from its curve moves by many times as much.
+    const STAYS: f64 = 1e-8;
+    let points = |s: &Sketch, entities: &[EntityId]| -> Vec<(Name, Vec3)> {
+        let points = entities.iter().flat_map(|&e| s.entity(e).geometry.points());
+        points.map(|p| (s.point(p).name.clone(), s.point(p).position)).collect()
+    };
+    let (was, is) = (points(before, was), points(after, is));
+    let is_same = |((is, at), (was, from)): (&(Name, Vec3), &(Name, Vec3))| is == was && at.coincides(*from, STAYS);
+    is.len() == was.len() && is.iter().zip(&was).all(is_same)
+}
+
+/// Whether something of the user is held by an instance or an offset that follows a curve cut in `after`
+/// ([`goes_with_a_path`]): an entity that ends on it, a relation, or the step of a pattern about it. Then the solve
+/// moves what that is held by as well.
 pub(crate) fn takes_others_with_a_path(before: &Sketch, after: &Sketch) -> bool {
     let is_held = |p: SketchPointId| {
         !before.constraints_on_point(p).is_empty()
             || before
                 .entities_on_point(p)
                 .into_iter()
-                .any(|e| before.entity(e).instance.is_none() || !before.constraints_on_entity(e).is_empty())
+                .map(|e| (before.entity(e), before.constraints_on_entity(e)))
+                .any(|(e, relations)| (e.instance.is_none() && !e.follows) || !relations.is_empty())
     };
     before
         .points()
