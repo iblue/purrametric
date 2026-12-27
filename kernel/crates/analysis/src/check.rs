@@ -5,14 +5,13 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::f64::consts::FRAC_PI_2;
 
 use pm_arena::ArenaChange;
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, SelfContact, UV_CROSSING_TOL};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Contact, CurveOverlap, DistanceCheck, IntersectionError};
-use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{CurveEval, PCurve, PCurveEval, ParameterAxis, Regularity, Surface, SurfaceEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, classify,
     compare_exact, compare_parameters, exceeds_stored_tolerance, larger_exact, largest_exact, same_parameter,
@@ -120,12 +119,14 @@ pub enum DeepCheckError {
     MeetsItself(SelfContact),
     /// The surface of a face folds over itself inside the face: S_u × S_v vanishes along a curve and turns over, so that
     /// the face covers a part of space twice with opposite normals, e.g. a blend whose ball runs along a path more
-    /// tightly bent than its radius. Found by [`crate::AnalysisWorld::fold_check`], not by the full check.
+    /// tightly bent than its radius. For an offset surface also where it is turned over all over the face: its distance
+    /// has reached a centre of curvature of its base there. Found by [`crate::AnalysisWorld::fold_check`], not by the
+    /// full check.
     FaceFolds {
         /// The face.
         face: FaceId,
         /// A point of the face near the fold: the centre of the smallest cell of the search where the normals point
-        /// apart.
+        /// apart, or a place at which an offset surface has reached a centre of curvature of its base.
         at: Vec3,
     },
 }
@@ -641,80 +642,58 @@ pub(crate) fn fold_check_faces(world: &World, faces: &[FaceId]) -> Vec<DeepCheck
 /// A point near a fold of the surface inside `face`, none if it has none there. Only on a surface whose type can fold
 /// ([`Surface::can_fold`]); an analytic one turns its normal over only at a pole, where it has none.
 ///
-/// The (u, v) range of the face is subdivided into cells, depth first, in a fixed order. A cell whose normal cone
-/// ([`SurfaceEval::normal_cone`], a bound of every S_u × S_v over the cell) is narrower than a quarter turn has every
-/// normal on one side of a plane: S_u × S_v vanishes nowhere in it, and it holds no fold. A wider cell is halved in the
-/// direction in which it is longer in space (by the largest speeds over it), until it is no larger in space than the minimum size of the face; there a
-/// fold shows as two of its corners and its centre whose normals point apart (a negative product): across a fold
-/// S_u × S_v turns over, so that the normals of its two sides point apart by nearly a half turn at any distance, while
-/// on a regular surface a cell of that size turns its normal by far less. The cell is a fold of the face if no curve of
-/// the loops crosses it and it lies inside the face: a crossed cell of that size lies within about the minimum size of
-/// the boundary, nearer than the check resolves anything of the face. Cells that touch a pole are left out: around a
-/// pole the normals of a regular surface fan over every direction. So is a cell that no
-/// curve of the loops crosses (it meets none of their boxes, [`BoundarySpan::crosses`]) and whose centre lies outside
-/// the face: it lies wholly outside, and so do its smaller cells. A cell that no curve crosses and that touches the
-/// last such cell takes its side without a classification: no boundary runs through their union.
+/// The (u, v) range of the face is subdivided into cells, depth first, in a fixed order. A cell all over which the
+/// surface is regular ([`Surface::regularity_in`]) holds no fold. Any other is halved, in the direction in which it is
+/// longer in space (by the largest speeds over it), until it is no larger in space than the minimum size of the face.
+/// Such a cell is a fold of the face if the surface folds in it ([`folds_in`]), no curve of the loops crosses it and it
+/// lies inside the face: a crossed cell of that size lies within about the minimum size of the boundary, nearer than
+/// the check resolves anything of the face. Cells that touch a pole are left out: around a pole the normals of a
+/// regular surface fan over every direction. So is a cell that lies wholly outside the face ([`CellSides`]), and with
+/// it its smaller cells.
+///
+/// An offset surface tells more of a cell. Where it has reached a centre of curvature of its base at the middle, the
+/// cell of the minimum size there is a fold of the face, whatever the size of the cell: a face that is turned over as a
+/// whole is found with the first one. And it names the direction in which halving helps, which is taken as long as the
+/// cell is longer than the minimum size in it: a wall is halved across its bend, however tall it is. Its cells are
+/// measured on the base, since the offset itself has no width along the bend where it runs through the centres.
 ///
 /// The limit: a fold that collapses to one point in space (a rotation whose cross section crosses its axis) lies on
 /// the edges of the face that pass through that point as well, so that their curves cross its cells, and the fold is
 /// not reported.
 ///
 /// # Cost
-/// Nothing on a surface that cannot fold. Otherwise per cell visited a normal cone, the bounds of the first
-/// derivatives and a box, and five normals per cell of the minimum size inside the face; the layout of the face for its
-/// range and the boxes of the spans of the curves of its loops once, and a classification per run of touching cells
-/// with a wide cone that none of them meets.
+/// Nothing on a surface that cannot fold. Otherwise per cell visited that of [`Surface::regularity_in`]; for a cell
+/// that is not regular all over also its side, the bounds of the first derivatives and a box, and five normals for one
+/// of the minimum size inside the face; the layout of the face for its range and the boxes of the spans of the curves
+/// of its loops once.
 ///
-/// A cell is halved only where its normal cone is as wide as a quarter turn. The cone of a cell narrows with its size
-/// ([`pm_geometry::SurfaceEval::normal_cone`]), so away from a fold every cell below a size h₀ is excluded, h₀ about the
-/// least |S_u × S_v| over the largest second derivative in space: a regular face is covered by about its area over h₀²
-/// cells, and a fold of length L by about 2 L / m more, two per level of halving down to the minimum size m. A cone
-/// that did not narrow would take every cell down to the minimum size, (diagonal / m)² of them for a face of that
-/// diagonal in space; the bound of the cost of the check is that of the cone it is given.
+/// The normal cone of a cell narrows with its size ([`pm_geometry::SurfaceEval::normal_cone`]), and so do the bounds of
+/// an offset surface, so away from a fold every cell below a size h₀ is excluded, h₀ about the least |S_u × S_v| over
+/// the largest second derivative in space: a regular face is covered by about its area over h₀² cells, and a fold of
+/// length L by about 2 L / m more, two per level of halving down to the minimum size m. A cone that did not narrow
+/// would take every cell down to the minimum size, (diagonal / m)² of them for a face of that diagonal in space; the
+/// bound of the cost of the check is that of the cone it is given.
 fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
     let surface = face.surface();
     if !surface.can_fold() {
         return None;
     }
+    let range = face.uv_box();
+    let (measured, mut cells) = match surface {
+        Surface::Offset(offset) => (offset.base(), surface.span_regions(range).collect()),
+        _ => (surface, vec![range]),
+    };
     let minimum = MIN_FEATURE_FACTOR * face.largest_edge_tolerance();
     let pole_tol = face.largest_edge_tolerance();
-    let mut boundary: Option<Vec<BoundarySpan<'_>>> = None;
-    let mut cells = vec![face.uv_box()];
-    let mut last_uncrossed: Option<(Box2, Containment)> = None;
+    let mut sides = CellSides::of(face);
     while let Some(cell) = cells.pop() {
-        let narrow = compare_exact(
-            surface.normal_cone(cell).half_angle(),
-            FRAC_PI_2,
-            "a bound of the normals against the right angle from which they may point apart: the bound encloses \
-             them, and a cone of a right angle may hold opposite normals at its rim",
-        ) == Ordering::Less;
-        if narrow {
+        let Regularity::Open { ends_at_middle, halve } = surface.regularity_in(cell) else {
+            continue;
+        };
+        if cell.corners().iter().any(|&c| surface.is_pole(c, pole_tol)) {
             continue;
         }
-        let corners = [
-            cell.min,
-            Vec2::new(cell.max.x, cell.min.y),
-            cell.max,
-            Vec2::new(cell.min.x, cell.max.y),
-        ];
-        if corners.iter().any(|&c| surface.is_pole(c, pole_tol)) {
-            continue;
-        }
-        // A cell that no curve of the loops crosses lies wholly inside the face or wholly outside it, as its centre
-        // does: outside it holds no fold of the face, and its smaller cells need no look. A cell within the resolution
-        // of the crossings of a curve counts as crossed: there the side of its centre is not decided (beside the tip of
-        // a blend at a run-out, where both contact curves come together, every path to the centre runs along them).
-        let crossed = boundary
-            .get_or_insert_with(|| boundary_spans(face))
-            .iter()
-            .any(|span| span.crosses(cell));
-        let side = (!crossed).then(|| match last_uncrossed {
-            Some((known, side)) if known.intersects(&cell) => side,
-            _ => face.classify(cell.center()),
-        });
-        if let Some(side) = side {
-            last_uncrossed = Some((cell, side));
-        }
+        let side = sides.side_of(cell);
         if side == Some(Containment::Outside) {
             continue;
         }
@@ -722,54 +701,109 @@ fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
         // vanish, however long the cell is in that direction. Its size is at most their sum, and at most its box, which
         // sums what a surface far beyond its definition cancels.
         let mid = cell.center();
-        let bounds = surface.derivative_bounds(cell).filter(|b| b.is_finite());
+        let bounds = measured.derivative_bounds(cell).filter(|b| b.is_finite());
         let speeds = bounds.unwrap_or_else(|| {
-            let at_mid = surface.derivatives(mid.x, mid.y, 1);
+            let at_mid = measured.derivatives(mid.x, mid.y, 1);
             Vec2::new(at_mid.at(1, 0).length(), at_mid.at(0, 1).length())
         });
-        let (across_u, across_v) = (
+        let across = Vec2::new(
             speeds.x * (cell.max.x - cell.min.x),
             speeds.y * (cell.max.y - cell.min.y),
         );
-        let diagonal = surface.bounding_box(cell).diagonal();
+        let diagonal = measured.bounding_box(cell).diagonal();
         let size = match bounds {
             Some(_) => smaller_exact(
-                across_u + across_v,
+                across.x + across.y,
                 diagonal,
                 "two bounds of the size of a cell, the smaller of which holds",
             ),
             None => diagonal,
         };
-        let halve = compare_exact(
-            size,
-            minimum,
-            "the size of a cell against the minimum size at which the halving stops: the minimum is the decision, a \
-             cell of the minimum size is examined",
-        ) == Ordering::Greater;
-        if halve {
-            let along_u = compare_exact(
-                across_u,
-                across_v,
-                "lengths of a cell in space, of which the larger is halved: either side only decides the shape of the \
-                 cells, a tie halving v",
-            ) == Ordering::Greater;
-            // Pushed in reverse, so that the cells are taken in order along the direction halved.
-            if along_u {
-                cells.push(Box2::new(Vec2::new(mid.x, cell.min.y), cell.max));
-                cells.push(Box2::new(cell.min, Vec2::new(mid.x, cell.max.y)));
-            } else {
-                cells.push(Box2::new(Vec2::new(cell.min.x, mid.y), cell.max));
-                cells.push(Box2::new(cell.min, Vec2::new(cell.max.x, mid.y)));
+        let is_longer_than_minimum = |length: f64| {
+            compare_exact(
+                length,
+                minimum,
+                "the size of a cell against the minimum size at which the halving stops: the minimum is the decision, \
+                 a cell of the minimum size is examined",
+            ) == Ordering::Greater
+        };
+        // Where an offset surface has run together, a place that no loop crosses may lie on the boundary in space.
+        let is_on_face = |side: Option<Containment>| match side {
+            Some(Containment::Inside) => true,
+            Some(Containment::Boundary(..)) => matches!(surface, Surface::Offset(_)),
+            Some(Containment::Outside) | None => false,
+        };
+        if !is_longer_than_minimum(size) {
+            if is_on_face(side) && folds_in(surface, cell) {
+                return Some(surface.eval(mid.x, mid.y));
             }
             continue;
         }
-        if side == Some(Containment::Inside)
-            && let Some(at) = fold_in(surface, cell, corners)
-        {
-            return Some(at);
+        if ends_at_middle {
+            let smallest = Box2::around(mid, (cell.max - cell.min) * (0.5 * minimum / size));
+            if is_on_face(sides.side_of(smallest)) {
+                return Some(surface.eval(mid.x, mid.y));
+            }
         }
+        let longer = match compare_exact(
+            across.x,
+            across.y,
+            "lengths of a cell in space, of which the larger is halved: either side only decides the shape of the \
+             cells, a tie halving v",
+        ) {
+            Ordering::Greater => ParameterAxis::U,
+            Ordering::Less | Ordering::Equal => ParameterAxis::V,
+        };
+        let axis = halve.filter(|axis| is_longer_than_minimum(across.component(axis.index())));
+        // Pushed in reverse, so that the cells are taken in order along the direction halved.
+        let [low, high] = axis.unwrap_or(longer).halves(cell);
+        cells.extend([high, low]);
     }
     None
+}
+
+/// On which side of a face the cells of its (u, v) range lie.
+struct CellSides<'w> {
+    /// The face.
+    face: FaceRef<'w>,
+    /// The spans of the curves of its loops, laid out for the first cell that is asked.
+    boundary: Option<Vec<BoundarySpan<'w>>>,
+    /// The last cell that no curve crosses, with its side.
+    last_uncrossed: Option<(Box2, Containment)>,
+}
+
+impl<'w> CellSides<'w> {
+    /// The sides of the cells of `face`; none asked yet.
+    fn of(face: FaceRef<'w>) -> CellSides<'w> {
+        CellSides {
+            face,
+            boundary: None,
+            last_uncrossed: None,
+        }
+    }
+
+    /// The side of the face on which all of `cell` lies, as its centre does: none where a curve of the loops crosses
+    /// it. A cell within the resolution of the crossings of a curve ([`BoundarySpan::crosses`]) counts as crossed:
+    /// there the side of its centre is not decided (beside the tip of a blend at a run-out, where both contact curves
+    /// come together, every path to the centre runs along them). A cell that no curve crosses and that touches the last
+    /// such cell has its side: no boundary runs through their union. `Boundary` tells no side: the centre lies on the
+    /// boundary in space, within the tolerance of its edge.
+    ///
+    /// # Cost
+    /// The boxes of the spans of the loops against the cell, and a classification where no curve crosses it and it does
+    /// not touch the last such cell; for the first cell also the boxes of the spans.
+    fn side_of(&mut self, cell: Box2) -> Option<Containment> {
+        let boundary = self.boundary.get_or_insert_with(|| boundary_spans(self.face));
+        if boundary.iter().any(|span| span.crosses(cell)) {
+            return None;
+        }
+        let side = match self.last_uncrossed {
+            Some((known, side)) if known.intersects(&cell) => side,
+            _ => self.face.classify(cell.center()),
+        };
+        self.last_uncrossed = Some((cell, side));
+        Some(side)
+    }
 }
 
 /// A span of the curve of a lane in the parameter plane, with its box.
@@ -835,25 +869,32 @@ fn boundary_spans<'w>(face: FaceRef<'w>) -> Vec<BoundarySpan<'w>> {
     spans
 }
 
-/// The point of `face` at the centre of `cell` if the normals S_u × S_v at the `corners` of the cell and at its centre
-/// point apart (a negative product of two of them, beyond the angular resolution times their lengths: normals
-/// perpendicular within it do not point apart): a fold of the surface there.
-fn fold_in(surface: &Surface, cell: Box2, corners: [Vec2; 4]) -> Option<Vec3> {
-    let mid = cell.center();
+/// Whether `surface` folds in `cell`, a cell of the minimum size over which it is not known to be regular
+/// ([`Surface::regularity_in`]): the normals S_u × S_v at the corners of the cell and at its centre point apart (a
+/// negative product of two of them, beyond the angular resolution times their lengths: normals perpendicular within it
+/// do not point apart). Across a fold S_u × S_v turns over, so that the normals of its two sides point apart by nearly
+/// a half turn at any distance, while on a regular surface a cell of that size turns its normal by far less.
+///
+/// An offset surface folds in every such cell: its bounds are wider than what is left of its radii over so small a cell
+/// only where that is no longer than the cell itself.
+fn folds_in(surface: &Surface, cell: Box2) -> bool {
+    if matches!(surface, Surface::Offset(_)) {
+        return true;
+    }
     let normal = |uv: Vec2| {
         let d = surface.derivatives(uv.x, uv.y, 1);
         d.at(1, 0).cross(d.at(0, 1))
     };
-    let normals = [corners[0], corners[1], corners[2], corners[3], mid].map(normal);
-    let apart = normals.iter().enumerate().any(|(i, a)| {
+    let [a, b, c, d] = cell.corners();
+    let normals = [a, b, c, d, cell.center()].map(normal);
+    normals.iter().enumerate().any(|(i, a)| {
         normals[i + 1..].iter().any(
             |b| match classify(a.dot(*b), ANGULAR_RESOLUTION * a.length() * b.length()) {
                 Comparison::Less => true,
                 Comparison::Within | Comparison::Greater => false,
             },
         )
-    });
-    apart.then(|| surface.eval(mid.x, mid.y))
+    })
 }
 
 /// The length of an edge below its minimum size, [`MIN_FEATURE_FACTOR`] times the largest tolerance of the edge and
