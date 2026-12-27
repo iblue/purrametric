@@ -915,7 +915,8 @@ impl<'a> Meow<'a> {
                     // (the piece met there asking for this order where it cannot
                     // have it up to the vertex: both give way there)
                     let theirs = g_of(other) >= j && self.face_at(other, !end).is_some() && needs(other, !end);
-                    let lref = root(len[pi] * len[other]);
+                    let (short, long) = (len[pi].min(len[other]), len[pi].max(len[other]));
+                    let lref = root(short * long.min(Policy::DEFAULT.relief_longer * short));
                     if needs(pi, end) {
                         wid[e] = (Policy::DEFAULT.relief * misfit[pi][e][0] * lref)
                             .max(Policy::DEFAULT.relief_min[j - 1] * lref)

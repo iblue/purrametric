@@ -181,6 +181,9 @@ pub struct Policy {
     pub relief: f64,
     pub relief_min: [f64; 3],
     pub relief_keep: f64,
+    /// In the mean length of the two pieces at a vertex the longer one counts at most as this many times the shorter: what a
+    /// corner disturbs fades over the width of the fill there, however long the fill is.
+    pub relief_longer: f64,
     /// A piece shorter than this share of a span is a sliver (see `solve_meow`).
     pub sliver: f64,
     /// The weight of an order's rows within its relief, against those in full.
@@ -295,6 +298,7 @@ impl Policy {
         relief: 0.3,
         relief_min: [0.108, 0.162, 0.216],
         relief_keep: 1.0 / 3.0,
+        relief_longer: 16.0,
         sliver: 0.25,
         relief_weight: 1e-3,
         joint_merge: 0.25,

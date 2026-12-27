@@ -55,7 +55,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, asin, compare_exact, equal_exact, exceeds_local_tolerance,
-    sqrt,
+    larger_exact, sqrt,
 };
 
 use band::Band;
@@ -603,14 +603,23 @@ impl Spans {
         self.base[0].min(self.base[1])
     }
 
-    /// Halve the intervals that hold one of the `missed` points of the domain, each along its axis, where one may be
-    /// (`may`, asked with the axis and the interval), and grade the rest towards them. Whether any was halved.
-    fn halve(&mut self, missed: &[(Vec2, usize)], may: impl Fn(usize, (f64, f64)) -> bool) -> bool {
-        let mut marked = [0, 1].map(|axis| vec![false; self.places[axis].len() - 1]);
-        for &(q, axis) in missed {
-            let index = self.holding(axis, if axis == 0 { q.x } else { q.y });
-            marked[axis][index] = marked[axis][index] || may(axis, self.interval(axis, index));
+    /// Halve the intervals that hold one of the points of the domain where the fill `missed`, each along its axis, where
+    /// one may be (`may`, asked with the axis and the interval) and the miss is its own, and grade the rest towards them.
+    /// Whether any was halved.
+    ///
+    /// The miss of an interval is not its own where it is no more than what a worse one spreads there ([`MISS_SPREADS`]):
+    /// it waits until that one is halved. The worst of those that may be halved never waits, so every call halves one as
+    /// long as one of them misses.
+    fn halve(&mut self, missed: &[Miss], may: impl Fn(usize, (f64, f64)) -> bool) -> bool {
+        let mut worst = [0, 1].map(|axis| vec![0.0; self.places[axis].len() - 1]);
+        for miss in missed {
+            let index = self.holding(miss.axis, if miss.axis == 0 { miss.at.x } else { miss.at.y });
+            if may(miss.axis, self.interval(miss.axis, index)) {
+                let worst = &mut worst[miss.axis][index];
+                *worst = larger_exact(*worst, miss.by, "the worst of the measured misses of one interval");
+            }
         }
+        let marked = [0, 1].map(|axis| own_misses(&worst[axis], self.closed && axis == 0));
         if !marked.iter().any(|axis| axis.contains(&true)) {
             return false;
         }
@@ -632,6 +641,41 @@ impl Spans {
         });
         first.with_knots(&new[0], &new[1])
     }
+}
+
+/// The most of an interval's miss that reaches the one beside it. In a quintic spline through given values over even
+/// intervals a disturbance fades by 0.43 from one interval to the next; over the graded intervals of a fill, whose energy
+/// takes part, it fades unevenly, on average by up to 0.59 per interval.
+const MISS_SPREADS: f64 = 0.6;
+
+/// A point of the domain where the fill misses what it is held to.
+struct Miss {
+    at: Vec2,
+    /// The axis its edge mainly runs along ([`axis_of`]).
+    axis: usize,
+    /// The miss as a multiple of what is accepted, above 1.
+    by: f64,
+}
+
+/// Which of the intervals in a row miss by themselves, given the worst miss of each (0 where it meets what it is held to):
+/// those whose miss is more than what any other one spreads to it, [`MISS_SPREADS`] of its miss per interval between them.
+/// `closed`: the last one lies beside the first.
+fn own_misses(worst: &[f64], closed: bool) -> Vec<bool> {
+    let n = worst.len();
+    let mut spread = vec![0.0; n];
+    let reason = "one miss against what another one spreads; a tie is spread";
+    let rounds = if closed { 2 * n } else { n };
+    for backward in [false, true] {
+        let mut reaches = 0.0;
+        for step in 0..rounds {
+            let i = if backward { n - 1 - step % n } else { step % n };
+            spread[i] = larger_exact(spread[i], reaches, reason);
+            reaches = MISS_SPREADS * larger_exact(reaches, worst[i], reason);
+        }
+    }
+    (0..n)
+        .map(|i| compare_exact(worst[i], spread[i], reason) == Ordering::Greater)
+        .collect()
 }
 
 /// Values below this are no length, no determinant: far below every quantity of the model space.
@@ -1270,8 +1314,7 @@ struct Solved {
     x: Vec<f64>,
     dev: f64,
     g1: f64,
-    /// The points of the domain where the fill misses its tolerance, each with the axis its edge mainly runs along.
-    missed: Vec<(Vec2, usize)>,
+    missed: Vec<Miss>,
 }
 
 /// Rounds of a foot's search at most.
@@ -1433,9 +1476,9 @@ fn range(src: &MeowSource, fe: &FillEdge) -> (f64, f64) {
 }
 
 /// The boundary samples along the chain (per span length), each with its edge parameter, the span where it lies and the
-/// share of the first grid's span that one takes.
-/// Even in each piece's parameter on the first grid; where an interval along the piece has been halved, each of those
-/// is divided as often.
+/// share it takes of an even stretch between two samples of the first grid.
+/// Even in each piece's parameter on the first grid, at the start of a stretch each; a stretch is halved until it is halved as
+/// often as the intervals at the middles of its two halves.
 fn samples_of(
     src: &MeowSource,
     chain: &[FillEdge],
@@ -1463,15 +1506,20 @@ fn samples_of(
         };
         let own = spans.base[along((a + b) / 2.0).1];
         let m = ((len / own * Policy::DEFAULT.samples_per_span).ceil() as usize).max(4);
-        let params: Vec<f64> = (0..m)
-            .flat_map(|i| {
-                let (q, axis) = along(a + (b - a) * (i as f64 + 0.5) / m as f64);
-                let x = if axis == 0 { q.x } else { q.y };
-                let parts = (1.0 / spans.share(axis, x)).round() as usize;
-                (0..parts).map(move |k| a + (b - a) * (i as f64 + k as f64 / parts as f64) / m as f64)
-            })
-            .collect();
-        for t in params {
+        // (the stretches still to be looked at, the next one last, each with its share of an even one)
+        let mut stretches: Vec<(f64, f64)> = (0..m).rev().map(|i| (i as f64, 1.0)).collect();
+        while let Some((start, part)) = stretches.pop() {
+            let at = |share: f64| a + (b - a) * (start + share * part) / m as f64;
+            let finer = [0.25, 0.75].into_iter().any(|middle_of_half| {
+                let (q, axis) = along(at(middle_of_half));
+                let reason = "powers of two";
+                compare_exact(spans.share(axis, if axis == 0 { q.x } else { q.y }), part, reason) == Ordering::Less
+            });
+            if finer {
+                stretches.extend([(start + part / 2.0, part / 2.0), (start, part / 2.0)]);
+                continue;
+            }
+            let t = at(0.0);
             let pt = src.curve(fe.edge).eval(t);
             let uv = uv_at(pi, t);
             // (along the chain, in the domain; inward: to its left)
@@ -1503,7 +1551,7 @@ fn samples_of(
             ts.push(t);
             let (q, axis) = along(t);
             hs.push(spans.at(q, axis));
-            shares.push(spans.share(axis, if axis == 0 { q.x } else { q.y }));
+            shares.push(part);
         }
     }
     (samples, ts, hs, shares)
@@ -1549,7 +1597,11 @@ fn finish(
                 let (lo, hi) = (a.min(b), a.max(b));
                 let tangent = hint_at(grid, &feet, next, pi, (t + step).clamp(lo, hi), a, b)
                     - hint_at(grid, &feet, next, pi, (t - step).clamp(lo, hi), a, b);
-                missed.push((hint, axis_of(tangent)));
+                missed.push(Miss {
+                    at: hint,
+                    axis: axis_of(tangent),
+                    by: d / tol,
+                });
             }
         }
     }
@@ -1569,7 +1621,11 @@ fn finish(
             g1 = g1.max(angle);
             if angle > Policy::DEFAULT.g1_fail {
                 // (the edge runs square to the direction across it)
-                missed.push((s.uv, axis_of(v2(s.d.y, -s.d.x))));
+                missed.push(Miss {
+                    at: s.uv,
+                    axis: axis_of(v2(s.d.y, -s.d.x)),
+                    by: angle / Policy::DEFAULT.g1_fail,
+                });
             }
         }
     }

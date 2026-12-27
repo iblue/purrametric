@@ -409,7 +409,11 @@ fn a_span_is_halved_once_for_every_halving_of_an_interval_that_holds_the_place()
         [0.0, 8.0, 15.0, 24.0].map(interval),
         [(0.0, 8.0), (8.0, 16.0), (8.0, 16.0), (16.0, 24.0)]
     );
-    let holds = |x: f64, axis: usize| (v2(x, x), axis);
+    let holds = |x: f64, axis: usize| Miss {
+        at: v2(x, x),
+        axis,
+        by: 2.0,
+    };
     assert!(!spans.halve(&[], |_, _| true) && !spans.halve(&[holds(1.0, 0)], |_, _| false));
     assert!(
         spans.halve(&[holds(1.0, 0), holds(3.0, 0)], |axis, interval| (axis, interval)
@@ -434,7 +438,14 @@ fn round_a_closed_grid_the_first_and_the_last_interval_are_neighbours() {
     let first = || Grid::closed_u(5, (0.0, 80.0), (0.0, 16.0), 10, 2);
     let mut spans = Spans::new([8.0; 2], &first(), &NO_LINES, NO_ENDS, 1e-4);
     for x in [1.0, 81.0] {
-        assert!(spans.halve(&[(v2(x, 0.0), 0)], |_, _| true));
+        assert!(spans.halve(
+            &[Miss {
+                at: v2(x, 0.0),
+                axis: 0,
+                by: 2.0
+            }],
+            |_, _| true
+        ));
     }
     let widths = [1.0, 3.0, 5.0, 9.0, 73.0, -1.0].map(|x| spans.at(v2(x, 0.0), 0));
     assert_eq!(widths, [2.0, 2.0, 4.0, 8.0, 4.0, 4.0]);
@@ -694,8 +705,11 @@ fn strip_between_planes(length: f64, continuity: Continuity) -> MeowFill {
 
 #[test]
 fn a_strip_has_few_points_and_does_not_swing_beside_its_ends() {
-    for length in [50.0, 200.0, 800.0] {
-        let fill = strip_between_planes(length, Continuity::G1);
+    for (length, continuity) in [50.0, 200.0, 800.0]
+        .into_iter()
+        .flat_map(|length| [(length, Continuity::G1), (length, Continuity::G2)])
+    {
+        let fill = strip_between_planes(length, continuity);
         let s = &fill.surface;
         let along = s.points().len() / 11;
         assert!((21..=29).contains(&along), "{length} long: {along} points along it");
@@ -716,6 +730,153 @@ fn a_strip_has_few_points_and_does_not_swing_beside_its_ends() {
             turns += usize::from(rise * fall < 0.0 && rise.abs().max(fall.abs()) > 1e-3 * largest);
         }
         assert!(turns <= 2, "{length} long: the curvature along it turns {turns} times");
+        // across it the curvature near the end keeps to the values it has far from it, but for a hundredth
+        let across = |x: f64, y: f64| {
+            let d = s.derivatives(r.min.x + x, r.min.y + y * (r.max.y - r.min.y), 2);
+            let f = d.fundamental_forms().expect("regular");
+            f.n / f.g
+        };
+        let far = (0..=20).map(|j| across(0.5 * length, f64::from(j) / 20.0));
+        let (least, most) = far.fold((f64::MAX, f64::MIN), |(a, b), k| (a.min(k), b.max(k)));
+        // and the sides give way over no more than two widths, however long the strip is
+        for i in 1..=200 {
+            let x = 0.1 * f64::from(i);
+            for j in 0..=20 {
+                let k = across(x, f64::from(j) / 20.0);
+                let over = (least - k).max(k - most);
+                assert!(
+                    over < 0.01 * (most - least),
+                    "{length} long, {continuity:?}: {k} at {x}, {j}"
+                );
+            }
+            let normal = s.derivatives(r.min.x + x, r.max.y, 1);
+            let normal = normal.at(1, 0).cross(normal.at(0, 1)).normalize();
+            let tilt = 8.0_f64.to_radians();
+            let off = normal.cross(Vec3::new(0.0, -pm_numerics::sin(tilt), pm_numerics::cos(tilt)));
+            assert!(
+                x < 4.0 || off.len() < 0.1_f64.to_radians(),
+                "{length} long, {continuity:?}: {} off the plane at {x}",
+                off.len()
+            );
+        }
+    }
+}
+
+/// A flat strip 2 wide between straight lines, whose far side bends out by `by` within a length of 2 about its middle.
+fn strip_with_a_bend(length: f64, by: f64) -> MeowFill {
+    let bend = |x: f64| {
+        let t = 1.0 - (x - 0.5 * length) * (x - 0.5 * length);
+        if t > 0.0 { by * t * t * t * t } else { 0.0 }
+    };
+    // (a cubic through its own values at its Greville points, far narrower than the bend)
+    let (degree, n) = (3, 40 * length as usize);
+    let mut knots = vec![0.0; degree + 1];
+    knots.extend((1..n).map(|i| length * i as f64 / n as f64));
+    knots.extend(vec![length; degree + 1]);
+    let points = (0..n + degree)
+        .map(|i| {
+            let x = knots[i + 1..=i + degree].iter().sum::<f64>() / degree as f64;
+            Vec3::new(x, 2.0 + bend(x), 0.0)
+        })
+        .collect();
+    let knots = Arc::new(KnotVector::new(degree, knots, false).expect("rising knots"));
+    let far = pm_geometry::NurbsCurve::new(knots, points, Vec::new()).expect("a curve");
+    let end = Vec3::X * length;
+    let mut far_side = segment(Vec3::ZERO, end);
+    (far_side.curve, far_side.t0, far_side.t1) = (Curve::Nurbs(Arc::new(far)), 0.0, length);
+    let src = MeowSource {
+        edges: vec![
+            segment(Vec3::ZERO, end),
+            segment(end, end + Vec3::Y * 2.0),
+            far_side,
+            segment(Vec3::ZERO, Vec3::Y * 2.0),
+        ],
+    };
+    let chain = [(0, true), (1, true), (2, false), (3, false)].map(|(edge, forward)| FillEdge {
+        edge,
+        forward,
+        continuity: Continuity::G0,
+        joins: true,
+        joint_tolerance: LINEAR_RESOLUTION,
+    });
+    meow_fill(&src, &[chain.to_vec()], &Guides::NONE).expect("a strip")
+}
+
+#[test]
+fn a_strip_is_refined_where_its_side_bends_and_only_there() {
+    // the narrowest interval of the bend, 2 long, and the intervals of the first grid beside it
+    for (length, by, first) in [
+        (50.0, 0.3, 3.125),
+        (50.0, 0.05, 3.125),
+        (200.0, 0.3, 12.5),
+        (200.0, 0.05, 12.5),
+    ] {
+        let fill = strip_with_a_bend(length, by);
+        assert!(fill.deviation <= fill.tolerance);
+        let s = &fill.surface;
+        let r = s.knot_range();
+        let mut ends: Vec<f64> = s.u_knots().knots().to_vec();
+        ends.retain(|x| (r.min.x..=r.max.x).contains(x));
+        ends.dedup();
+        assert!(
+            ends.len() <= 60,
+            "{length} long, bent by {by}: {} intervals",
+            ends.len() - 1
+        );
+        for w in ends.windows(2) {
+            let (width, middle) = (w[1] - w[0], 0.5 * (w[0] + w[1]) - r.min.x);
+            // (graded away from the bend an interval is no wider than its distance from it, nor much narrower)
+            let away = (middle - 0.5 * length).abs() - 1.0;
+            let beside_an_end = middle.min(length - middle) < 2.0 * first;
+            assert!(
+                beside_an_end || width >= 0.99 * first.min(away / 8.0),
+                "{length} long, bent by {by}: {width} wide, {away} from the bend"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_interval_misses_by_itself_unless_a_worse_one_spreads_to_it() {
+    // a miss of 100 spreads 60, 36, 21.6 ... to either side
+    assert_eq!(
+        own_misses(&[30.0, 20.0, 50.0, 100.0, 61.0, 0.0, 2.0], false),
+        [true, false, false, true, true, false, false]
+    );
+    // equal ones do not hold each other back, none where nothing misses
+    assert_eq!(own_misses(&[5.0, 5.0], false), [true, true]);
+    assert_eq!(own_misses(&[0.0, 0.0], true), [false, false]);
+    assert!(own_misses(&[], false).is_empty());
+    // round a closed row the first one spreads to the last one, not along a row with ends
+    let row = [100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0];
+    assert!(own_misses(&row, false)[6] && !own_misses(&row, true)[6]);
+}
+
+#[test]
+fn every_interval_along_an_edge_has_its_samples() {
+    // three intervals of 8, the first and the last quartered beside their ends
+    let first = Grid::new(5, (0.0, 24.0), (0.0, 16.0), 3, 2);
+    let ends = [[Some(2.0); 2], [None; 2]];
+    let spans = Spans::new([8.0; 2], &first, &NO_LINES, ends, 1e-4);
+    assert_eq!(spans.ends[0], [0.0, 2.0, 4.0, 8.0, 16.0, 20.0, 22.0, 24.0]);
+    let src = MeowSource {
+        edges: vec![segment(Vec3::ZERO, Vec3::X * 24.0)],
+    };
+    let chain = [FillEdge {
+        edge: 0,
+        forward: true,
+        continuity: Continuity::G0,
+        joins: true,
+        joint_tolerance: LINEAR_RESOLUTION,
+    }];
+    let (samples, _, _, shares) = samples_of(&src, &chain, &|_, t| v2(t, 0.0), &spans);
+    let held = |from: f64, to: f64| samples.iter().filter(|s| from <= s.uv.x && s.uv.x < to).count();
+    let per_interval: Vec<usize> = spans.ends[0].windows(2).map(|w| held(w[0], w[1])).collect();
+    assert!(per_interval.iter().all(|&count| count >= 3), "{per_interval:?}");
+    // the shares are the lengths the samples stand for
+    let even = 24.0 / shares.iter().sum::<f64>();
+    for (i, w) in samples.windows(2).enumerate() {
+        assert!((w[1].uv.x - w[0].uv.x - even * shares[i]).abs() < 1e-9, "sample {i}");
     }
 }
 
