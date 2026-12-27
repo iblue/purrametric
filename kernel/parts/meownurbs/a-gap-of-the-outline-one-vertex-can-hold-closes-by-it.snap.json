@@ -1,0 +1,56 @@
+{
+  "test": "meownurbs/a-gap-of-the-outline-one-vertex-can-hold-closes-by-it",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "MeowNurbs 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 8,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 258.69341474394554,
+      "centroid": [
+        3.759284905751306,
+        18.342285394026568,
+        62.326708383539554
+      ],
+      "min": [
+        2.128993159228752,
+        -16.08270426478978,
+        57.59591486606174
+      ],
+      "max": [
+        5.389576652273861,
+        52.76727505284292,
+        67.05750190101736
+      ],
+      "faceNames": [
+        "MeowNurbs 1 · Face(SpatialSketch 1 / Line 1, SpatialSketch 1 / Line 2, SpatialSketch 1 / Line 3, SpatialSketch 1 / Line 4, SpatialSketch 1 / Line 5, SpatialSketch 1 / Arc 1, SpatialSketch 1 / Arc 2, SpatialSketch 1 / ControlPointSpline 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "SpatialSketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 46592,
+        "Fits": 8,
+        "MatrixRounds": 808,
+        "NewtonSolves": 2269,
+        "NewtonSteps": 3154,
+        "Projections": 61,
+        "QuadratureIntervals": 22,
+        "SurfaceEvaluations": 20328
+      }
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "test": "meownurbs/a-step-of-the-outline-closes-by-a-line-and-is-said",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "MeowNurbs 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 9,
+      "vertices": 9,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 258.9161110999252,
+      "centroid": [
+        4.249627733045948,
+        17.4214613575502,
+        62.21652162432851
+      ],
+      "min": [
+        0.41928464161185736,
+        -18.005548300235738,
+        57.375798121277015
+      ],
+      "max": [
+        8.079970824480037,
+        52.84847101533614,
+        67.05724512738
+      ],
+      "faceNames": [
+        "MeowNurbs 1 · Face(SpatialSketch 1 / Line 1, SpatialSketch 1 / Line 2, SpatialSketch 1 / Line 3, SpatialSketch 1 / Line 4, SpatialSketch 1 / Line 5, SpatialSketch 1 / Arc 1, SpatialSketch 1 / Arc 2, SpatialSketch 1 / ControlPointSpline 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "SpatialSketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 75814,
+        "Fits": 9,
+        "MatrixRounds": 1366,
+        "NewtonSolves": 3049,
+        "NewtonSteps": 5609,
+        "Projections": 71,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 32864
+      }
+    }
+  ]
+}

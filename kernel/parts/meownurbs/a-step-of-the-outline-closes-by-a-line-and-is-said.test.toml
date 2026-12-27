@@ -1,0 +1,14 @@
+description = "The outline of a wall between two pipes, whose last line ends 0.037 mm beside its first arc, across the rim: a line closes the step, and the fill says so."
+
+[[warns]]
+feature = "MeowNurbs 1"
+warning = "Meow.GapClosedByLine"
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 1
+edges = 9
+vertices = 9
+genus = 0
+area = 258.9161110999252

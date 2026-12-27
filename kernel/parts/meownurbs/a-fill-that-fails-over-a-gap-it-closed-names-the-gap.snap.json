@@ -1,0 +1,29 @@
+{
+  "test": "meownurbs/a-fill-that-fails-over-a-gap-it-closed-names-the-gap",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 1,
+    "name": "MeowNurbs 1",
+    "error": "Operation.Meow.OverGap.Operation.Meow.OffEdges"
+  },
+  "bodies": [],
+  "counters": [
+    {
+      "feature": "SpatialSketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 214098,
+        "Fits": 9,
+        "MatrixRounds": 680,
+        "NewtonSolves": 2243,
+        "NewtonSteps": 3375,
+        "Projections": 62,
+        "QuadratureIntervals": 50,
+        "SurfaceEvaluations": 17428
+      }
+    }
+  ]
+}
