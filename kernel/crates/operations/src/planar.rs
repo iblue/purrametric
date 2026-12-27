@@ -34,7 +34,7 @@ use pm_numerics::{
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
-use crate::chains::{Corner, Corners, PieceEnd};
+use crate::chains::{Corner, Corners, OpenEnd, PieceEnd};
 use crate::profile::ProfileLoop;
 
 /// Straight Edges shared by polygonal Faces of a single Shell. Each unordered pair of Vertices has
@@ -208,8 +208,8 @@ pub struct AgainstCurve {
 /// Why curves bound no planar faces.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlanarError {
-    /// An end of the curve of this source joins no other curve: its chain stays open.
-    NotClosed(Name),
+    /// An end of a curve joins no other curve: its chain stays open.
+    NotClosed(Box<OpenEnd>),
     /// More than two curves end at one point: the curves of these sources, sorted.
     NotAChain(Vec<Name>),
     /// The curves of these two sources cross, touch or lie on each other elsewhere than at a common end, or it cannot
@@ -240,6 +240,22 @@ struct Piece {
     t1: f64,
     tol: f64,
     source: Name,
+}
+
+impl Piece {
+    /// The piece as a curve of a boundary.
+    ///
+    /// # Cost
+    /// A clone of the curve, which is shared.
+    fn as_curve(&self) -> BoundaryCurve {
+        BoundaryCurve {
+            curve: self.curve.clone(),
+            t0: self.t0,
+            t1: self.t1,
+            tol: self.tol,
+            source: self.source.clone(),
+        }
+    }
 }
 
 /// A closed loop of pieces.
@@ -320,11 +336,13 @@ fn plane_of(pieces: &[Piece], side: &PlanarSide) -> Result<(Plane, Option<Agains
 /// smallest index, run along its curve.
 ///
 /// # Errors
-/// [`PlanarError::NotAChain`] for the first corner at which more than two ends meet; [`PlanarError::NotClosed`] for the
-/// first piece with an end that joins no other.
+/// [`PlanarError::NotAChain`] for the first corner at which more than two ends meet; [`PlanarError::NotClosed`] where
+/// an end joins no other ([`Corners::open_end`]) or lies where a whole closed curve starts
+/// ([`Corners::end_on_closed`]).
 ///
 /// # Cost
-/// O(n²) comparisons of points for n loose pieces.
+/// O(n²) comparisons of points for n loose pieces; where a chain stays open a projection onto every other curve per
+/// loose end.
 fn chained(pieces: &[Piece], loose: std::ops::Range<usize>) -> Result<Vec<Ring>, PlanarError> {
     let first = loose.start;
     let ends: Vec<[PieceEnd; 2]> = pieces[loose]
@@ -338,6 +356,9 @@ fn chained(pieces: &[Piece], loose: std::ops::Range<usize>) -> Result<Vec<Ring>,
         .collect();
     let corners = Corners::of(&ends);
     let chains = corners.chains().map_err(|meeting| {
+        if let Some(open) = corners.end_on_closed(&meeting, &ends, |piece| pieces[first + piece].source.clone()) {
+            return PlanarError::NotClosed(Box::new(open));
+        }
         let mut sources: Vec<Name> = meeting
             .into_iter()
             .map(|piece| pieces[first + piece].source.clone())
@@ -346,12 +367,11 @@ fn chained(pieces: &[Piece], loose: std::ops::Range<usize>) -> Result<Vec<Ring>,
         sources.dedup();
         PlanarError::NotAChain(sources)
     })?;
-    // the first end in the order of the pieces that is alone at its corner
-    let alone = (0..ends.len())
-        .flat_map(|piece| [(piece, false), (piece, true)])
-        .find(|&(piece, at_end)| corners.ends_at(piece, at_end) == 1);
-    if let Some((piece, _)) = alone {
-        return Err(PlanarError::NotClosed(pieces[first + piece].source.clone()));
+    if chains.iter().any(|chain| !chain.closed) {
+        let curves: Vec<BoundaryCurve> = pieces[first..first + ends.len()].iter().map(Piece::as_curve).collect();
+        return Err(PlanarError::NotClosed(Box::new(
+            corners.open_end(&chains, &ends, &curves),
+        )));
     }
     Ok(chains
         .into_iter()

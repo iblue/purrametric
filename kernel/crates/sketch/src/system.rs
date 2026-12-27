@@ -126,7 +126,7 @@ impl LineColumns {
 }
 
 /// A straight direction an equation takes: that of a line by its points, end − start, or the unit tangent of a fixed
-/// curve at a point the sketch holds on it, which tangency there takes as the line along it.
+/// curve at a point the sketch holds on it, which tangency and a right angle there take as the line along it.
 #[derive(Clone, Copy, Debug)]
 enum Straight {
     /// The direction from the start to the end of a line, or between two points.
@@ -429,8 +429,16 @@ enum Equation {
     /// The components of da × db / |db| across: parallel lines, and a line tangent to a fixed curve at their common
     /// point.
     Parallel { a: Straight, b: Straight, across: Across },
-    /// dot(da, db) / |db|: perpendicular lines.
-    Perpendicular { a: LineColumns, b: LineColumns },
+    /// dot(da, db) / |db|: perpendicular lines, and a line across a fixed curve, a conic or a spline by control points
+    /// at their common point.
+    Perpendicular { a: Straight, b: Straight },
+    /// dot(t, d) / |d| for the direction d of the line and t = n̂ × (p − c) along the arc at the point p on it, in
+    /// space: a line across an arc at their common point.
+    AcrossArcInSpace {
+        line: LineColumns,
+        arc: ArcColumns,
+        point: usize,
+    },
     /// The components across the line of the distance of the point from the straight line through `line`: a point
     /// on a line, and with both points of another line collinear lines.
     OnLine {
@@ -654,6 +662,7 @@ impl Equation {
             | Equation::HeldRadius { .. }
             | Equation::OnPlane { .. }
             | Equation::Perpendicular { .. }
+            | Equation::AcrossArcInSpace { .. }
             | Equation::LineDistance { .. }
             | Equation::GapFromLine { .. }
             | Equation::LineTouchesRound { .. }
@@ -744,9 +753,21 @@ impl Equation {
                 }
             }
             Equation::Perpendicular { a, b } => {
-                let (da, db) = (a.direction(at), b.direction(at));
+                let (da, db) = (a.direction(at, curves), b.direction(at, curves));
                 let (r, ga, gb) = dot_over_length(da.value, db.value);
                 rows.row(r).spatial(ga, &da).spatial(gb, &db);
+            }
+            Equation::AcrossArcInSpace { line, arc, point } => {
+                let d = line.direction(at);
+                let q = at.point(point).minus(&at.point(arc.center));
+                let (a, b, normal) = arc.plane(at);
+                let (r, gt, gd) = dot_over_length(normal.value.cross(q.value), d.value);
+                let (ga, gb) = normal.back(q.value.cross(gt));
+                rows.row(r)
+                    .spatial(ga, &a)
+                    .spatial(gb, &b)
+                    .spatial(gt.cross(normal.value), &q)
+                    .spatial(gd, &d);
             }
             Equation::OnLine { line, point, across } => {
                 let (s, d) = (line.start(at), line.direction(at));
@@ -2064,7 +2085,8 @@ impl Builder<'_> {
                 start: center,
                 end: self.column(point),
             };
-            self.push(None, Equation::Perpendicular { a: way, b: axis });
+            let (a, b) = (Straight::Line(way), Straight::Line(axis));
+            self.push(None, Equation::Perpendicular { a, b });
         }
     }
 
@@ -2406,6 +2428,48 @@ impl Builder<'_> {
         }
     }
 
+    /// Two curves at a right angle, at least one of them a line: a line across a circle or an arc in the plane has the
+    /// centre on it, in space it runs across the tangent of the arc at their common point; any other two are straight
+    /// directions ([`Builder::straight`]) at a right angle, of a curve that has a direction only at a point of it that
+    /// at their common point ([`Builder::common_point`]).
+    ///
+    /// A line that ends at the centre of the circle runs through it wherever it lies: its row is zero.
+    fn perpendicular(&mut self, a: EntityId, b: EntityId) -> Equation {
+        // The line first: its row is the length of the line along the other curve.
+        let (line, other) = if self.is_line(a) { (a, b) } else { (b, a) };
+        match self.geometry(other) {
+            EntityGeometry::Arc(_) if self.dimension == 3 => {
+                let end = self.common_point(line, other).expect(
+                    "a line across an arc in space shares an end with it, as the kinds of a constraint are checked",
+                );
+                Equation::AcrossArcInSpace {
+                    line: self.line(line),
+                    arc: self.arc(other),
+                    point: self.column(end),
+                }
+            }
+            EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => {
+                let line = self.line(line);
+                Equation::OnLine {
+                    line,
+                    point: self.round(other).center_column(),
+                    across: self.across(line),
+                }
+            }
+            EntityGeometry::Line(_) => Equation::Perpendicular {
+                a: self.straight(line, None),
+                b: self.straight(other, None),
+            },
+            _ => {
+                let common = self.common_point(line, other);
+                Equation::Perpendicular {
+                    a: self.straight(line, None),
+                    b: self.straight(other, common),
+                }
+            }
+        }
+    }
+
     /// Two straight directions parallel, the components of da × db / |db| across `b`: of two lines, or of tangents at
     /// the common point `common` ([`Builder::straight`]).
     fn parallel(&mut self, a: EntityId, b: EntityId, common: Option<SketchPointId>) -> Equation {
@@ -2565,25 +2629,30 @@ impl Builder<'_> {
     }
 
     /// The straight direction of `e` in a condition at the point `common`: of a line its own; of a conic the leg from
-    /// that end of it to its apex; of a fixed curve its unit tangent at the foot of that point, which the sketch holds
-    /// on it (an end of the curve among them).
+    /// that end of it to its apex, of a spline by control points that to the control point next to it; of a fixed curve
+    /// its unit tangent at the foot of that point, which the sketch holds on it (an end of the curve among them).
     ///
     /// # Preconditions
-    /// `e` is a line, a conic that ends at `common`, or a fixed curve with that point on it, as the kinds of a
-    /// constraint are checked.
+    /// `e` is a line, a conic or a spline by control points that ends at `common`, or a fixed curve with that point on
+    /// it, as the kinds of a constraint are checked.
     fn straight(&mut self, e: EntityId, common: Option<SketchPointId>) -> Straight {
         match self.geometry(e) {
             EntityGeometry::FixedCurve(f) => {
                 let f = f.clone();
                 let point = common
-                    .expect("a fixed curve is tangent at a point on it, as the kinds of a constraint are checked");
+                    .expect("a fixed curve has a tangent at a point on it, as the kinds of a constraint are checked");
                 Straight::Tangent(self.foot_on(self.column(point), &f))
             }
-            EntityGeometry::Conic(c) => {
-                let end = common.expect("a conic is tangent at an end of it, as the kinds of a constraint are checked");
+            geometry @ (EntityGeometry::Conic(_) | EntityGeometry::ControlPointSpline(_)) => {
+                let end = common.expect(
+                    "a conic and a spline have a direction at an end of them, as the kinds of a constraint are checked",
+                );
+                let leg = geometry.leg_pairs().into_iter().find(|leg| leg.contains(&end));
+                let [a, b] =
+                    leg.expect("a conic and an open spline by control points have a leg at each of their ends");
                 Straight::Line(LineColumns {
                     start: self.column(end),
-                    end: self.column(c.apex),
+                    end: self.column(if a == end { b } else { a }),
                 })
             }
             _ => Straight::Line(self.line(e)),
@@ -2714,10 +2783,7 @@ impl Builder<'_> {
                     return;
                 }
                 G::Parallel { line_a, line_b } => self.parallel(line_a, line_b, None),
-                G::Perpendicular { line_a, line_b } => Equation::Perpendicular {
-                    a: self.line(line_a),
-                    b: self.line(line_b),
-                },
+                G::Perpendicular { curve_a, curve_b } => self.perpendicular(curve_a, curve_b),
                 G::Collinear { line_a, line_b } => return self.collinear(id, line_a, line_b),
                 G::Tangent { curve_a, curve_b } => return self.tangent(id, curve_a, curve_b),
                 G::CurvatureContinuous { curve_a, curve_b } => return self.continuous(id, curve_a, curve_b, 2),

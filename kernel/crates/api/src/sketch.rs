@@ -13,9 +13,7 @@ use std::sync::Arc;
 use pm_analysis::MeshQuality;
 use pm_assembly::{AssemblyError, Surroundings};
 use pm_expression::{Expression, VariableValues};
-use pm_features::{
-    LaidFaces, LaidRegion, ParameterError, SketchEntry, SketchPlace, State, SurfacePlacement, SurfaceRegions,
-};
+use pm_features::{LaidFaces, LaidRegion, ParameterError, SketchPlace, State, SurfacePlacement, SurfaceRegions};
 use pm_font::FontSource;
 use pm_geometric_algorithms::Turns;
 use pm_geometric_algorithms::prelude::*;
@@ -27,20 +25,20 @@ use pm_protocol::NameId;
 use pm_protocol::feature::BasePlane;
 use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint, SketchPieceView};
 use pm_protocol::sketch::{
-    BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CopyLossView, CurvePoint, DerivationKindSpec, DimensionCandidate,
-    DimensionGeometryView, DimensionPick, DimensionView, EntitySpec, FrameView, LaidFaceView, LaidFacesView,
-    LaidRegionView, RegionView, ShapeSpec, SketchChamferSpec, SketchConstraintView, SketchDerivationView,
-    SketchEntityView, SketchLinkView, SketchOp, SketchPointView, SketchRef as WireRef, SketchSpaceView, SketchView,
-    SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec, SplitPlaceSpec, StagedFaceView, SurfaceSketchView,
-    TurnCopyView, TurnView, TurnedRef, UnwrapStageView,
+    BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CopyLossView, CurveImageKind, CurveImageView, CurvePoint,
+    DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionPick, DimensionView, EntitySpec, FrameView,
+    LaidFaceView, LaidFacesView, LaidRegionView, PierceNear, RegionView, SegmentEndView, ShapeSpec, SketchChamferSpec,
+    SketchConstraintView, SketchDerivationView, SketchEntityView, SketchLinkView, SketchOp, SketchPointView,
+    SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec,
+    SplitPlaceSpec, StagedFaceView, SurfaceSketchView, TurnCopyView, TurnView, TurnedRef, UnwrapStageView,
 };
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, ChamferSize, CircleEntity, ConicEntity, Constraint, ControlPointSplineEntity,
     CopyLoss, CurveOnFaces, DerivationId, DerivationKind, Derived, DerivedPoint, DimensionGeometry, EllipseEntity,
     EllipticalArcEntity, Entity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane,
     GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, OffsetSides, PointEntity,
-    Pointer, Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind,
-    SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
+    Pointer, Region, SegmentEnd, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve,
+    SnapKind, SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -89,7 +87,7 @@ pub struct SketchScope<'a> {
 /// # Errors
 /// [`Refusal::BadRequest`] for a name the session did not give or of no object of the sketch or the input, a
 /// reference to an object of a later operation or of an operation that creates nothing, a reference to a second
-/// object of an operation that creates one, and a pierce of a curve of the sketch or near to no point of it;
+/// object of an operation that creates one, and a pierce of a curve of the sketch or near to no point or place of it;
 /// [`Refusal::Reference`] if an object outside the sketch cannot be referred to (it could not be found again) or a
 /// derivation does not take its kind; [`Refusal::Parameter`] if it cannot be projected, or gives no one place where it
 /// pierces the plane nearest to the point ([`ParameterError::NotPierced`], [`ParameterError::PierceTied`],
@@ -116,12 +114,12 @@ enum Outside {
     /// An object, which stands for its reference geometry of a kind: its projection (`Convert`), or where the operation
     /// takes a plane, the plane of a construction plane or a planar face (`Plane`).
     Object(Name, DerivationKind),
-    /// The point where a curve pierces the plane of the sketch, the one nearest to a point of the sketch.
+    /// The point where a curve pierces the plane of the sketch, the one nearest to a place in it.
     Pierce {
         /// The curve.
         curve: Name,
-        /// The point of the sketch.
-        near: Name,
+        /// The place, in the coordinates of the sketch: given, or that of a point of the sketch before the batch.
+        near: Vec2,
     },
 }
 
@@ -236,7 +234,7 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             }
             WireRef::Pierce { curve, near } => Some(Outside::Pierce {
                 curve: known(curve, names)?,
-                near: known(near, names)?,
+                near: place_near(near, names, sketch)?,
             }),
             WireRef::Created { .. }
             | WireRef::OnTurn {
@@ -247,6 +245,35 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
         found.extend(used.filter(|used| !found.contains(used)));
     }
     Ok(found)
+}
+
+/// The place in `sketch` that tells which point where a curve pierces its plane is meant.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a name the session did not give or of no point of the sketch, and for a place that is
+/// not finite.
+fn place_near(near: PierceNear, names: &NameTable, sketch: &Sketch) -> Result<Vec2, Refusal> {
+    match near {
+        PierceNear::Point { name } => {
+            let name = known(name, names)?;
+            match sketch.object(&name) {
+                Ok(SketchObject::Point(point)) => Ok(sketch.point(point).position.xy()),
+                _ => Err(Refusal::BadRequest(format!(
+                    "{} is no point of the sketch",
+                    name.to_text()
+                ))),
+            }
+        }
+        PierceNear::Place { at } => {
+            let at = Vec3::from(at).xy();
+            if !(at.x.is_finite() && at.y.is_finite()) {
+                return Err(Refusal::BadRequest(format!(
+                    "the place {at:?} of a pierce is not finite"
+                )));
+            }
+            Ok(at)
+        }
+    }
 }
 
 /// An implicit derivation at the front of a batch.
@@ -300,7 +327,7 @@ impl<'a> Translation<'a> {
                     None => translation.take(*kind, name)?,
                 },
                 Outside::Pierce { curve, near } => {
-                    let point = translation.pierce(curve, near)?;
+                    let point = translation.pierce(curve, *near)?;
                     translation.pierces.push((used, point));
                 }
             }
@@ -336,20 +363,14 @@ impl<'a> Translation<'a> {
     }
 
     /// The reference of the point where the curve named `curve`, outside the sketch, pierces its plane nearest to the
-    /// point named `near` of the sketch: of an implicit `Intersection` of the curve, which the sketch or the batch has
-    /// or which is added to the batch.
+    /// place `near`: of an implicit `Intersection` of the curve, which the sketch or the batch has or which is added to
+    /// the batch.
     ///
     /// # Errors
-    /// [`Refusal::BadRequest`] if `near` names no point of the sketch; those of [`derivation_edit`];
-    /// [`Refusal::Parameter`] with [`ParameterError::NotPierced`] or [`ParameterError::PierceTied`].
-    fn pierce(&mut self, curve: &Name, near: &Name) -> Result<SketchRef, Refusal> {
+    /// Those of [`derivation_edit`]; [`Refusal::Parameter`] with [`ParameterError::NotPierced`] or
+    /// [`ParameterError::PierceTied`].
+    fn pierce(&mut self, curve: &Name, near: Vec2) -> Result<SketchRef, Refusal> {
         let sketch = self.scope.sketch;
-        let Ok(SketchObject::Point(point)) = sketch.object(near) else {
-            return Err(Refusal::BadRequest(format!(
-                "{} is no point of the sketch",
-                near.to_text()
-            )));
-        };
         let kind = DerivationKind::Intersection;
         // The points where the curve pierces the plane, with the reference of each: those the sketch has, else those
         // the batch adds.
@@ -384,7 +405,7 @@ impl<'a> Translation<'a> {
         let places: Vec<Vec2> = points.iter().map(|(at, _)| *at).collect();
         // The sum of the tolerances of two places.
         let tol = LINEAR_RESOLUTION + LINEAR_RESOLUTION;
-        let at = match sketch.point(point).position.xy().nearest_of(&places, tol) {
+        let at = match near.nearest_of(&places, tol) {
             None => return Err(Refusal::Parameter(ParameterError::NotPierced { curve: curve.clone() })),
             Some(NearestPlace::Tied(..)) => {
                 return Err(Refusal::Parameter(ParameterError::PierceTied { curve: curve.clone() }));
@@ -670,7 +691,7 @@ impl<'a> Translation<'a> {
             WireRef::Pierce { curve, near } => {
                 let used = Outside::Pierce {
                     curve: known(curve, self.names)?,
-                    near: known(near, self.names)?,
+                    near: place_near(near, self.names, self.scope.sketch)?,
                 };
                 let (_, point) = self
                     .pierces
@@ -759,6 +780,8 @@ impl<'a> Translation<'a> {
         let token = match role {
             CurvePoint::Center => Token::Center,
             CurvePoint::Mid => Token::Mid,
+            CurvePoint::Start => Token::Start,
+            CurvePoint::End => Token::End,
         };
         let kind = DerivationKind::Convert;
         let is_outside = sketch.object(&curve).is_err();
@@ -819,11 +842,13 @@ fn yielded_point(derived: &Derived, at: usize) -> usize {
     FIRST_YIELDED + derived.entities.len() + at
 }
 
-/// The point in the role `role` that a curve is built on; none for a curve that has no such point.
+/// The centre or the middle that a curve is built on; none for a curve that has no such point, and for its ends, which
+/// the sketch names as points of its own.
 fn point_in_role<P>(geometry: &EntityGeometry<P>, role: CurvePoint) -> Option<&P> {
     match role {
         CurvePoint::Center => geometry.center(),
         CurvePoint::Mid => geometry.mid(),
+        CurvePoint::Start | CurvePoint::End => None,
     }
 }
 
@@ -1089,9 +1114,9 @@ pub fn dimension_candidates(
 }
 
 /// How an operation names what a derivation would take into a sketch under `name`: by the object outside the sketch it
-/// is the image of, or as the centre or the middle of that object's curve. The inverse of what [`Translation::named`]
-/// and [`Translation::point_of`] resolve. None for what no operation can name, e.g. the ends of the line a circle is
-/// seen as.
+/// is the image of, or as the centre, the middle or an outermost point of that object's curve. The inverse of what
+/// [`Translation::named`] and [`Translation::point_of`] resolve. None for what no operation can name, e.g. the ends of
+/// the semi-axes of an ellipse.
 fn outside_reference(name: &Name, names: &mut NameTable) -> Option<TurnedRef> {
     let NameBody::Created { role, sources, .. } = name.body() else {
         return None;
@@ -1103,6 +1128,8 @@ fn outside_reference(name: &Name, names: &mut NameTable) -> Option<TurnedRef> {
         Token::Projected => return Some(TurnedRef::Name { name: names.id(source) }),
         Token::Center => CurvePoint::Center,
         Token::Mid => CurvePoint::Mid,
+        Token::Start => CurvePoint::Start,
+        Token::End => CurvePoint::End,
         _ => return None,
     };
     Some(TurnedRef::PointOf {
@@ -1188,10 +1215,69 @@ pub fn snap_point_views(
                 SnapKind::Center { curve } => SnapKindView::Center {
                     curve: names.id(&curve),
                 },
+                SnapKind::Outermost { curve, end } => SnapKindView::Outermost {
+                    curve: names.id(&curve),
+                    end: match end {
+                        SegmentEnd::Start => SegmentEndView::Start,
+                        SegmentEnd::End => SegmentEndView::End,
+                    },
+                },
+                SnapKind::Pierce { curve } => SnapKindView::Pierce {
+                    curve: names.id(&curve),
+                },
             },
             turn: point.turn,
         })
         .collect())
+}
+
+/// What the curves outside the open sketch become in it, on the session's names: the kind of the image a relation to
+/// the curve holds for, with the direction of a line and the centre of a circle or an arc. A curve seen edge-on is a
+/// line there and a circle in a tilted plane an ellipse, whatever they are in space.
+///
+/// # Parameters
+/// - `outside`: the curves of the model before the sketch, as it takes them.
+/// - `names`: the session's names, which get the names of the curves.
+///
+/// # Returns
+/// The images in the order of `outside`.
+///
+/// # Preconditions
+/// The curves are such as a derivation yields: none is a conic by its tangents, a spline of the sketch or a text.
+///
+/// # Cost
+/// O(curves).
+pub fn curve_image_views(outside: &[SnapCurve], names: &mut NameTable) -> Vec<CurveImageView> {
+    let image = |geometry: &EntityGeometry<Vec3>| match geometry {
+        // The ends of a line lie apart, or the curve would be a point there.
+        EntityGeometry::Line(line) => (line.end - line.start)
+            .normalized()
+            .map(|direction| CurveImageKind::Line {
+                direction: direction.into(),
+            }),
+        EntityGeometry::Circle(circle) => Some(CurveImageKind::Round {
+            center: circle.center.into(),
+        }),
+        EntityGeometry::Arc(arc) => Some(CurveImageKind::Round {
+            center: arc.center.into(),
+        }),
+        EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => Some(CurveImageKind::Ellipse),
+        EntityGeometry::FixedCurve(_) => Some(CurveImageKind::FixedCurve),
+        EntityGeometry::Point(_)
+        | EntityGeometry::Conic(_)
+        | EntityGeometry::InterpolatingSpline(_)
+        | EntityGeometry::ControlPointSpline(_)
+        | EntityGeometry::Text(_)
+        | EntityGeometry::FixedPlane(_) => panic!("no derivation of a curve yields {geometry:?} as its image"),
+    };
+    outside
+        .iter()
+        .filter_map(|curve| {
+            let image = image(&curve.geometry)?;
+            let curve = names.id(&curve.name);
+            Some(CurveImageView { curve, image })
+        })
+        .collect()
 }
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions but that
@@ -1617,9 +1703,9 @@ pub fn constraint_of<R, Q: Clone, X>(
             line_a: r(line_a)?,
             line_b: r(line_b)?,
         }),
-        S::Perpendicular { line_a, line_b } => Constraint::Geometric(G::Perpendicular {
-            line_a: r(line_a)?,
-            line_b: r(line_b)?,
+        S::Perpendicular { curve_a, curve_b } => Constraint::Geometric(G::Perpendicular {
+            curve_a: r(curve_a)?,
+            curve_b: r(curve_b)?,
         }),
         S::Collinear { line_a, line_b } => Constraint::Geometric(G::Collinear {
             line_a: r(line_a)?,
@@ -1766,9 +1852,9 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
                 line_a: r(line_a),
                 line_b: r(line_b),
             },
-            G::Perpendicular { line_a, line_b } => S::Perpendicular {
-                line_a: r(line_a),
-                line_b: r(line_b),
+            G::Perpendicular { curve_a, curve_b } => S::Perpendicular {
+                curve_a: r(curve_a),
+                curve_b: r(curve_b),
             },
             G::Collinear { line_a, line_b } => S::Collinear {
                 line_a: r(line_a),
@@ -2225,20 +2311,26 @@ fn surface_view(
     }
 }
 
-/// A solved sketch of a state as a model view shows it, in world coordinates: the entities that are not
+/// The solved sketch `sketch` of `state` as a model view shows it, in world coordinates: the entities that are not
 /// construction geometry as polylines with the middle of each, the regions, and the pieces of the curves as polylines
 /// with the middle of each, all at `quality`. Pieces that cannot be formed leave none to pick; a feature that takes
 /// one reports why.
 ///
+/// # Preconditions
+/// The index `sketch` is below the number of sketches of the state.
+///
 /// # Cost
 /// The sampling of every entity and every piece, the forming of the pieces on first use
-/// ([`SketchEntry::pieces`]), and the triangulation of every region.
+/// ([`State::sketch_pieces`]), and the triangulation of every region.
 pub fn sketch_display(
-    entry: &SketchEntry,
+    state: &State,
+    sketch: u32,
     quality: MeshQuality,
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> SketchDisplay {
+    let entry = state.sketch_at(sketch);
+    let cut = state.sketch_pieces(sketch).unwrap_or_default();
     let sketch = &entry.sketch;
     let place = entry.place();
     let curves = sketch
@@ -2287,9 +2379,7 @@ pub fn sketch_display(
                 })
             })
             .collect(),
-        pieces: entry
-            .pieces()
-            .unwrap_or_default()
+        pieces: cut
             .iter()
             .filter_map(|piece| {
                 // A piece lies on the Faces of a Surface Sketch as a whole or not at all: the boundary cuts it.

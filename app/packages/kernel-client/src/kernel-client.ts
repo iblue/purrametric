@@ -14,6 +14,13 @@
 // are invalid, and the new session sends them again. A kept part that does not open (e.g. written by another version of
 // the kernel) gives way to an empty part, but stays kept until the part changes, so that a developer can still take it
 // from the storage.
+//
+// No loop of restarts: a request that ended a session is never sent again on its own. What the application sends without
+// the user doing anything (e.g. the preview of the page that opens again with the part) is the same in every session, so
+// the client withholds the kind of request a session ended on until the user acts (`acted`), and after
+// `LOSSES_BEFORE_SILENCE` sessions lost without that everything but what brings back what was open (`RETURNING`). The
+// client's own requests are not repeated either: the kept part that killed the kernel is opened with coarser meshes,
+// then not at all (`Opening`), and a font that killed it is left out.
 import {
   type AssemblyRequest,
   type BasePlaneView,
@@ -55,6 +62,11 @@ export type RequestOutcome =
   | { readonly kind: 'cancelled' }
   /** The kernel's session died before it was answered; the client restores the part in a new session. */
   | { readonly kind: 'lost' }
+  /**
+   * It was not sent: a session ended on a request of its kind, or too many sessions ended, and the user did nothing
+   * since (see `KernelClient.acted`).
+   */
+  | { readonly kind: 'withheld' }
   /** No kernel can answer: none reachable, an incompatible one, or a reply that broke the protocol. */
   | { readonly kind: 'unavailable' };
 
@@ -90,8 +102,12 @@ export type ClientEvent =
   | { readonly type: 'incompatible'; readonly kernelVersion: number }
   /** The kernel could not be reached. */
   | { readonly type: 'unreachable'; readonly detail: string }
-  /** The session died; every `NameId` and view of it is invalid. The client restores the part next. */
-  | { readonly type: 'sessionLost'; readonly cause: SessionLossCause }
+  /**
+   * The session died; every `NameId` and view of it is invalid. The client restores the part next. `endedOn` is the kind
+   * of the request the session ended on, as far as the client knows: the one that got no answer, or none where the
+   * session ended by itself.
+   */
+  | { readonly type: 'sessionLost'; readonly cause: SessionLossCause; readonly endedOn: RequestBody['type'] | null }
   /**
    * `cancel` ended the running request, which resolved `cancelled`: the kernel stopped it, or the client gave it up
    * because it only computes what is shown. The session lives on, unchanged by it, and the waiting requests run on.
@@ -102,7 +118,7 @@ export type ClientEvent =
    * new part (`newPart`) if nothing was kept or the kept part did not open. `unopened` is the kept part that did not
    * open (the kernel refused it or died on it), or none. `label` is the application's label of the part the session
    * holds now: that of the kept part if it opened, none for an empty part. `quality` is the quality of the meshes the
-   * views of the reply were asked at.
+   * views of the reply were asked at: that of the views, or the kernel's default (none) where the kernel died on it.
    */
   | {
       readonly type: 'restored';
@@ -401,12 +417,28 @@ function openedContent(body: Revived<RequestBody>): string | null {
   return body.type === 'assembly' && body.request.type === 'openAssembly' ? body.request.content : null;
 }
 
-/** The quality of the meshes an assembly request that restores the kept part asks the views at. */
-function restoredQuality(request: Revived<AssemblyRequest>): Revived<MeshQualityView> | null {
-  if (request.type !== 'openAssembly') {
-    throw new Error('the client restores an assembly by opening it');
+/**
+ * The quality of the meshes a request of the client that opens the kept part or an empty one asks the views at.
+ *
+ * # Preconditions
+ * `body` is a request `#restore` of the client makes.
+ */
+function openedQuality(body: Revived<RequestBody>): Revived<MeshQualityView> | null {
+  if (body.type === 'openPart' || body.type === 'newPart') {
+    return body.quality;
   }
-  return request.quality;
+  if (body.type === 'assembly' && body.request.type === 'openAssembly') {
+    return body.request.quality;
+  }
+  throw new Error('the client restores by opening the kept part or a new one');
+}
+
+/** What a session is given before the kept part is opened in it. */
+interface RestoreSession {
+  /** Whether the session is new and begins with the handshake. */
+  readonly handshake: boolean;
+  /** Whether the session was given no fonts yet. */
+  readonly fonts: boolean;
 }
 
 /** A font for the texts of the parts. */
@@ -415,6 +447,39 @@ export interface FontFile {
   readonly name: string;
   /** The bytes of its file (TrueType), in Base64. */
   readonly data: string;
+}
+
+/**
+ * How many sessions may end without the user doing anything before the client sends nothing more on its own but what
+ * brings back what was open: the first on the request the user made, the second on something the application asked for
+ * after the restart. A third would mean that what the application asks for on its own keeps ending sessions.
+ */
+const LOSSES_BEFORE_SILENCE = 2;
+
+/**
+ * The requests that bring back what was open when a session ended. They are sent however many sessions ended, but as
+ * every other one no more once a session ended on one of their kind, so that they can end one session each at most.
+ */
+const RETURNING: ReadonlySet<RequestBody['type']> = new Set(['resync', 'openSketch', 'openSubd']);
+
+/**
+ * How many times in a row the reply to opening the kept part may stay away, with a kernel that answered the handshake
+ * before, until the part counts as one the kernel dies on: once can be the network.
+ */
+const UNANSWERED_OPENINGS = 2;
+
+/**
+ * How the kept content is opened the next time a session needs it:
+ *
+ * - `asked`: with the meshes the views ask for.
+ * - `coarse`: with the kernel's default meshes, as the kernel died on finer ones.
+ * - `never`: not at all, as the kernel died on it or refused it; an empty part is opened in its place.
+ */
+type Opening = 'asked' | 'coarse' | 'never';
+
+/** The kind of a request, which the client withholds after a session ended on it; that of an assembly by what it asks. */
+function requestKind(body: Revived<RequestBody>): string {
+  return body.type === 'assembly' ? `${body.type}/${body.request.type}` : body.type;
 }
 
 /** How the requests of a session end that ended for `cause`. */
@@ -474,6 +539,21 @@ export class KernelClient {
   #unsure = false;
   /** Set while the client opens the kept part in a session: what it opens. */
   #restoring: 'autosave' | 'empty' | null = null;
+  /** How the kept content is opened next. Invariant: `asked` for a content no session has opened yet (`#keep`). */
+  #opening: Opening = 'asked';
+  /** How many times in a row opening the kept content got no reply. */
+  #unansweredOpenings = 0;
+  /** The kinds of the requests a session ended on since the user last did something (see `requestKind`). */
+  readonly #withheld = new Set<string>();
+  /** How many sessions ended since the user last did something. */
+  #losses = 0;
+  /** The files (Base64) of the fonts the kernel died on, which no session is given again. */
+  readonly #deadlyFonts = new Set<string>();
+  /**
+   * The last request the kernel could not be reached for, none once the session answered a later one: the kernel may
+   * have died on it.
+   */
+  #unanswered: Job | null = null;
   /** Resolved once the kept part is open in the session or the client gave up; set exactly while `#restoring` is. */
   #restored: Deferred<void> | null = null;
 
@@ -578,7 +658,35 @@ export class KernelClient {
     if (this.#restoring !== null) {
       throw new Error('the client opens the kept part already');
     }
-    return this.#restore(false);
+    this.#blame(this.#unanswered);
+    return this.#restore({ handshake: false, fonts: true });
+  }
+
+  /**
+   * Tells the client that the user did something (a click, a key, a turn of the wheel): what the application sends from
+   * now on can be what the user asks for, also where the kernel died on such a request before. Ignored while the client
+   * opens the kept part, as nothing the user does then reaches a session.
+   *
+   * # Preconditions
+   * Called for an action of the user only, never for something the application does by itself: this is what bounds the
+   * number of restarts.
+   */
+  acted(): void {
+    if (this.#restoring === null) {
+      this.#withheld.clear();
+      this.#losses = 0;
+    }
+  }
+
+  /**
+   * Withholds the requests of the kind `type` until the user acts, as after a session that ended on one: for what the
+   * application remembers of a session of an earlier page (e.g. a draft whose preview ended it).
+   *
+   * # Preconditions
+   * `type` is not `assembly`, whose requests are told apart by what they ask.
+   */
+  withhold(type: Exclude<RequestBody['type'], 'assembly'>): void {
+    this.#withheld.add(type);
   }
 
   /**
@@ -592,7 +700,8 @@ export class KernelClient {
    * The listener got `restored` and, since then, `unreachable`; the client is not opening the kept part.
    */
   async reconnect(): Promise<void> {
-    if (!this.#unsure) {
+    // A kernel that may have died on writing the part is not asked for it again.
+    if (!this.#unsure && this.#unanswered?.purpose !== 'autosave') {
       const saved = await this.#enqueue(this.#saveRequest(), AUTOSAVE_TAG, 'autosave', 'front');
       if (saved.kind === 'unavailable') {
         return;
@@ -604,7 +713,7 @@ export class KernelClient {
       }
     }
     this.#transport.renewSession();
-    await this.#startOver('disconnected');
+    await this.#startOver('disconnected', this.#unanswered);
   }
 
   /**
@@ -617,7 +726,8 @@ export class KernelClient {
    * `label`.
    *
    * # Errors
-   * Every way a request can end is a `RequestOutcome`. Rejects only with an exception thrown while its reply was
+   * Every way a request can end is a `RequestOutcome`; `withheld` without being sent where sessions ended and the user
+   * did nothing since (see `acted`). Rejects only with an exception thrown while its reply was
    * handled, i.e. by the listener: a bug above the client, which must not pass for an unavailable kernel.
    */
   request(body: Revived<RequestBody>, options: RequestOptions = {}): Promise<RequestOutcome> {
@@ -627,7 +737,18 @@ export class KernelClient {
     if (this.#incompatible) {
       return Promise.resolve({ kind: 'unavailable' });
     }
+    if (this.#withholds(body)) {
+      this.#logEntry(this.#nextId++, body.type, options.replace ?? null, 'user', 'withheld');
+      this.#emitLog();
+      return Promise.resolve({ kind: 'withheld' });
+    }
     return this.#enqueue(body, options.replace ?? null, 'user', 'back', options.label ?? null);
+  }
+
+  /** Whether a request of the application is not sent before the user acts (see the module comment). */
+  #withholds(body: Revived<RequestBody>): boolean {
+    const silent = this.#losses >= LOSSES_BEFORE_SILENCE && !RETURNING.has(body.type);
+    return silent || this.#withheld.has(requestKind(body));
   }
 
   /**
@@ -788,20 +909,7 @@ export class KernelClient {
       done: deferred<RequestOutcome>(),
       settled: false,
     };
-    this.#log.add({
-      id: job.id,
-      type: body.type,
-      tag,
-      purpose,
-      status: 'queued',
-      queuedAt: this.#now(),
-      sentAt: null,
-      doneAt: null,
-      network: null,
-      requestBytes: null,
-      replyBytes: null,
-      detail: null,
-    });
+    this.#logEntry(job.id, body.type, tag, purpose, 'queued');
     const replaced = tag === null ? -1 : this.#queue.findIndex((queued) => queued.tag === tag);
     const superseded = this.#queue[replaced];
     if (superseded) {
@@ -817,6 +925,30 @@ export class KernelClient {
       this.#reportWaiting();
     }
     return job.done.promise;
+  }
+
+  /** Adds a request to the log that is queued or withheld now. */
+  #logEntry(
+    id: number,
+    type: RequestBody['type'],
+    tag: string | null,
+    purpose: RequestPurpose,
+    status: 'queued' | 'withheld',
+  ): void {
+    this.#log.add({
+      id,
+      type,
+      tag,
+      purpose,
+      status,
+      queuedAt: this.#now(),
+      sentAt: null,
+      doneAt: null,
+      network: null,
+      requestBytes: null,
+      replyBytes: null,
+      detail: null,
+    });
   }
 
   /** Runs the next job if none runs. */
@@ -897,12 +1029,17 @@ export class KernelClient {
       this.#lose(job, 'expired', 'the kernel does not know the session');
       return;
     }
+    if (job.purpose !== 'handshake') {
+      // The session lives, so the request that got no reply did not end it. A handshake can be that of a new one.
+      this.#unanswered = null;
+    }
     if (reply.result.type === 'failed') {
       this.#settle(job, { kind: 'failed', error: reply.result.error }, 'failed', JSON.stringify(reply.result.error));
       if (job.purpose === 'restore') {
         // The kept content does not open (e.g. written by another version of the kernel): the session lives on and
         // opens an empty part instead.
-        void this.#restore(false);
+        this.#opening = 'never';
+        void this.#restoreNext(job, { handshake: false, fonts: false });
       }
       return;
     }
@@ -912,8 +1049,7 @@ export class KernelClient {
       return;
     }
     if ((body.type === 'partFile' || body.type === 'assemblyFile') && job.purpose === 'autosave') {
-      this.#autosave = body.content;
-      this.#keptUnopened = false;
+      this.#keep(body.content);
       const stored = this.#storage?.save({ content: body.content, label: this.#label }) ?? true;
       this.#settle(job, { kind: 'ok', body }, 'ok', stored ? null : 'storage refused the autosave');
       return;
@@ -925,9 +1061,8 @@ export class KernelClient {
     if (job.purpose !== 'restore' && replaced !== null) {
       // The session holds another part, which is the kept one from now on: a session lost before its first autosave
       // restores it, and a label stored before then is stored with its content.
-      this.#autosave = openedContent(job.body);
+      this.#keep(openedContent(job.body));
       this.#label = job.label;
-      this.#keptUnopened = false;
     }
     // Opening the kept part changes nothing worth keeping, and an empty part that replaced a kept part that did not
     // open must not overwrite it.
@@ -943,11 +1078,22 @@ export class KernelClient {
         this.#label = null;
         this.#keptUnopened = unopened !== null;
       }
+      this.#unansweredOpenings = 0;
       this.#endRestore();
-      const quality = job.body.type === 'assembly' ? restoredQuality(job.body.request) : job.body.quality;
+      const quality = openedQuality(job.body);
       this.#listener({ type: 'restored', request: job.body.type, body, unopened, label: this.#label, quality });
     }
     this.#settle(job, { kind: 'ok', body }, 'ok', null);
+  }
+
+  /** Takes `content` as the kept part's, none for a new part. */
+  #keep(content: string | null): void {
+    if (content !== this.#autosave) {
+      this.#opening = 'asked';
+      this.#unansweredOpenings = 0;
+    }
+    this.#autosave = content;
+    this.#keptUnopened = false;
   }
 
   /** Compares the versions of the handshake. */
@@ -984,6 +1130,7 @@ export class KernelClient {
       return;
     }
     if (error instanceof TransportError) {
+      this.#unanswered = job;
       this.#unsure ||= job.purpose === 'user' && replacedDocument(job.body) !== null;
       this.#listener({ type: 'unreachable', detail: error.detail });
       this.#unavailable(job, error.detail);
@@ -1006,42 +1153,99 @@ export class KernelClient {
     throw error;
   }
 
-  /** The session died with the running job. */
+  /** The session died with the running job, or before it: then it is the job that got no reply that ended it. */
   #lose(job: Job, cause: SessionLossCause, detail: string): void {
     this.#settle(job, lossOutcome(cause), lossOutcome(cause).kind, detail);
-    void this.#startOver(cause);
-  }
-
-  /** Restores the part in a new session after the one before ended: everything queued belonged to that one. */
-  #startOver(cause: SessionLossCause): Promise<void> {
-    this.#dropQueue(lossOutcome(cause), lossOutcome(cause).kind);
-    this.#unsure = false;
-    this.#listener({ type: 'sessionLost', cause });
-    return this.#restore(true);
+    if (cause !== 'expired') {
+      void this.#startOver(cause, job);
+      return;
+    }
+    // A session the kernel does not know can have ended by itself, e.g. with a kernel that was started anew. While the
+    // client restores the part, or where one ended before without the user doing anything, it is taken for the job's.
+    const suspect = this.#restoring !== null || this.#losses > 0 ? job : null;
+    void this.#startOver(cause, this.#unanswered ?? suspect);
   }
 
   /**
-   * Opens the kept part in the session, after the handshake of a new session if `handshake`, and after the fonts,
-   * which a session is given once: a new one, and the first one before its first part. If the first attempt
-   * fails (the kept content kills the kernel or does not open), the client opens an empty part instead; if even that
-   * fails, it gives up and reports the kernel unreachable. Resolves once the part is open or the client gave up.
+   * Restores the part in a new session after the one before ended on `job`, or by itself for none: everything queued
+   * belonged to that one.
    */
-  #restore(handshake: boolean): Promise<void> {
-    const restored = (this.#restored ??= deferred<void>());
-    if (this.#restoring === 'empty') {
-      this.#endRestore();
-      this.#listener({ type: 'unreachable', detail: 'the kernel fails on an empty part' });
-      return restored.promise;
+  #startOver(cause: SessionLossCause, job: Job | null): Promise<void> {
+    this.#dropQueue(lossOutcome(cause), lossOutcome(cause).kind);
+    this.#unsure = false;
+    this.#losses += 1;
+    this.#blame(job);
+    this.#listener({ type: 'sessionLost', cause, endedOn: job?.body.type ?? null });
+    return this.#restoreNext(job, { handshake: true, fonts: true });
+  }
+
+  /**
+   * Takes `job` as what ended a session, or may have where the kernel could not be reached, so that it is not sent
+   * again on its own: a request of the application is withheld, a font left out, and the kept part opened otherwise.
+   * Does nothing for none.
+   */
+  #blame(job: Job | null): void {
+    const certain = job !== this.#unanswered;
+    this.#unanswered = null;
+    if (job === null) {
+      return;
     }
-    const what = this.#restoring === null ? 'autosave' : 'empty';
-    this.#restoring = what;
-    const content = what === 'autosave' ? this.#autosave : null;
-    const quality = this.#restoreQuality();
+    const { body } = job;
+    if (body.type === 'addFont') {
+      this.#deadlyFonts.add(body.data);
+    }
+    if (job.purpose === 'user') {
+      this.#withheld.add(requestKind(body));
+      if (body.type === 'refresh' && this.#opening === 'asked') {
+        // The kernel died on the part's meshes as the views ask for them, which opening the part would compute too.
+        this.#opening = 'coarse';
+      }
+    } else if (job.purpose === 'restore') {
+      this.#unansweredOpenings += 1;
+      if (openedQuality(body) !== null) {
+        this.#opening = 'coarse';
+      } else if (certain || this.#unansweredOpenings >= UNANSWERED_OPENINGS) {
+        this.#opening = 'never';
+      }
+    }
+  }
+
+  /**
+   * Opens the kept part after `job` failed or ended the session, or gives up and reports the kernel unreachable where
+   * nothing is left to try: `job` opened an empty part, or it was the handshake of the session that was to open the part.
+   */
+  #restoreNext(job: Job | null, session: RestoreSession): Promise<void> {
+    const opensEmpty = this.#restoring === 'empty' || this.#autosave === null;
+    const nothingLeft = job?.purpose === 'handshake' || (job?.purpose === 'restore' && opensEmpty);
+    // Not restoring, the job is one that got no reply in a session before, which the new one tries once more.
+    if (this.#restoring === null || !nothingLeft) {
+      return this.#restore(session);
+    }
+    const restored = this.#restored?.promise ?? Promise.resolve();
+    this.#endRestore();
+    this.#listener({
+      type: 'unreachable',
+      detail: job.purpose === 'handshake' ? 'the kernel fails on the handshake' : 'the kernel fails on an empty part',
+    });
+    return restored;
+  }
+
+  /**
+   * Opens the kept part in the session as `#opening` says, after the handshake of a new session and after the fonts,
+   * which a session is given once: a new one, and the first one before its first part. Resolves once the part is open or
+   * the client gave up.
+   */
+  #restore({ handshake, fonts }: RestoreSession): Promise<void> {
+    const restored = (this.#restored ??= deferred<void>());
+    const content = this.#opening === 'never' ? null : this.#autosave;
+    this.#restoring = this.#opening === 'never' ? 'empty' : 'autosave';
+    const quality = this.#opening === 'coarse' ? null : this.#restoreQuality();
     const body: Revived<RequestBody> = content === null ? { type: 'newPart', quality } : openRequest(content, quality);
     // From the last to the first, as each goes to the front.
     void this.#insert(body, null, 'restore', 'front');
-    if (handshake || what === 'autosave') {
-      for (const { name, data } of this.#fonts().toReversed()) {
+    if (fonts) {
+      const given = this.#fonts().filter(({ data }) => !this.#deadlyFonts.has(data));
+      for (const { name, data } of given.toReversed()) {
         void this.#insert({ type: 'addFont', name, data }, null, 'fonts', 'front');
       }
     }

@@ -109,6 +109,7 @@ import type { Page } from '@playwright/test';
 import { appUrl, expect, isEnabled, snapshot, test, settled } from './fixtures';
 import {
   buildModel,
+  circlePiece,
   curveAt,
   MARK_ABOVE_END,
   MODEL,
@@ -1749,7 +1750,7 @@ test('[curves] extrude curves, revolve, pipe, loft and from faces make cages tha
   // Extrude curves: the circle round the foot of the path, moved 20 mm along z, in 8 faces round and 4 along: a tube.
   await chooseTool(page, 'extrudeCurves');
   await pickAt(page, MODEL.circle);
-  expect(await pickedNames(page, 'curves')).toEqual([await curveAt(page, MODEL.circle)]);
+  expect(await pickedNames(page, 'curves')).toEqual([await circlePiece(page)]);
   await expect.poll(async () => (await cage(page)).previewing).toBe(true);
   const tube = await applied(page, 'extrudeCurves');
   expect(sizes(tube)).toEqual({ vertices: 40, edges: 72, faces: 32 });
@@ -1843,7 +1844,7 @@ test('[sweep] a circle is carried along a path, with and without a second rail',
   await pickAt(page, MODEL.circle);
   await activateField(page, 'Path');
   await pickAt(page, MODEL.path);
-  expect(await pickedNames(page, 'profiles')).toEqual([await curveAt(page, MODEL.circle)]);
+  expect(await pickedNames(page, 'profiles')).toEqual([await circlePiece(page)]);
   expect(await pickedNames(page, 'path')).toEqual([await curveAt(page, MODEL.path)]);
   // 8 faces round the circle and 8 along the path: an open tube as high as the path.
   await expect.poll(async () => (await cage(page)).previewing).toBe(true);

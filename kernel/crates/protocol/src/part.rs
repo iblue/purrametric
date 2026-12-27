@@ -29,7 +29,7 @@ use crate::measure::{
 use crate::model::{MeshQualityView, ModelView, ViewKind};
 use crate::name::{NameId, NameNode};
 use crate::sketch::{
-    CopyLossView, DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView,
+    CopyLossView, CurveImageView, DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView,
     SurroundingObjectView, UnwrapStageView,
 };
 use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdView};
@@ -307,7 +307,8 @@ pub enum RequestBody {
     },
     /// The points of the open sketch's curves and of the edges of the model before it that the pointer snaps to, as
     /// the current state of the sketch's history has them: not a preview or a drag, whose own objects are no targets.
-    /// In a 3D sketch only the middles and the centres of the curves outside it.
+    /// In a 3D sketch only the middles and the centres of the curves outside it. The reply is [`ReplyBody::SnapPoints`],
+    /// which also says what those curves become in the sketch.
     SnapPoints {
         /// Where a line being drawn starts, in the sketch's coordinates, if one is: it adds the tangent points and the
         /// feet from there. Without effect in a 3D sketch.
@@ -917,6 +918,10 @@ pub enum ReplyBody {
     SnapPoints {
         /// The points, in the order the kernel offers them.
         points: Vec<SnapPointView>,
+        /// What the curves outside the sketch that were asked about become in it, first those of the model before it,
+        /// then those around it; without a curve the sketch takes none of or sees as a point. None for a Surface
+        /// Sketch, which has what it takes of the model as its boundary.
+        images: Vec<CurveImageView>,
     },
     /// The answer to [`RequestBody::SketchSurroundings`].
     SketchSurroundings {

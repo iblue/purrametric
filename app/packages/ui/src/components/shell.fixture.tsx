@@ -594,7 +594,7 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'tangentChain', objects } };
     }
     case 'snapPoints':
-      return { kind: 'ok', body: { type: 'snapPoints', points: [] } };
+      return { kind: 'ok', body: { type: 'snapPoints', points: [], images: [] } };
     case 'sketchSurroundings':
       return { kind: 'ok', body: { type: 'sketchSurroundings', objects: [] } };
     case 'planeWays': {

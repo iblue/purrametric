@@ -370,7 +370,7 @@ pub enum DerivationKindSpec {
 
 /// A reference to an object of the open sketch in an operation: an existing name, or an object an earlier operation
 /// of the same batch creates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum SketchRef {
@@ -397,14 +397,14 @@ pub enum SketchRef {
         /// Which of its points.
         role: CurvePoint,
     },
-    /// The point where a curve outside the sketch pierces its plane, where there are several the one nearest to a point
-    /// of the sketch: a point of the reference geometry the sketch takes from the curve (see the module). Merging the
-    /// point of the sketch into it puts the point on the curve in space.
+    /// The point where a curve outside the sketch pierces its plane, where there are several the one nearest to a place:
+    /// a point of the reference geometry the sketch takes from the curve (see the module). Merging a point of the sketch
+    /// into it puts the point on the curve in space.
     Pierce {
         /// The curve: an edge of the model, or an entity of an earlier sketch.
         curve: NameId,
-        /// The point of the sketch as it lies before the batch.
-        near: NameId,
+        /// The place that tells which of its points is meant.
+        near: PierceNear,
     },
     /// A point or an entity on another turn of a Surface Sketch whose Faces go around: its copy `turn` turns on, as
     /// the sketch shows it in its shadows, made where it does not exist yet. The copy follows the original.
@@ -413,6 +413,23 @@ pub enum SketchRef {
         of: TurnedRef,
         /// The turn, counted from the object: negative against the direction of the turns, 0 the object itself.
         turn: i32,
+    },
+}
+
+/// The place that tells which of the points where a curve pierces the plane [`SketchRef::Pierce`] refers to.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum PierceNear {
+    /// A point of the sketch as it lies before the batch.
+    Point {
+        /// Its name.
+        name: NameId,
+    },
+    /// A place in the coordinates of the sketch, as that of a point to snap to ([`SnapKindView::Pierce`]).
+    Place {
+        /// The place, in mm.
+        at: [f64; 3],
     },
 }
 
@@ -451,6 +468,11 @@ pub enum CurvePoint {
     Center,
     /// The point in the middle of an arc.
     Mid,
+    /// The end of the segment a curve outside the sketch covers seen edge-on that lies nearer to the image of its start
+    /// (see [`SnapKindView::Outermost`]).
+    Start,
+    /// The other end of that segment.
+    End,
 }
 
 /// The axis through the centre of a circle that a quadrant lies on.
@@ -462,6 +484,17 @@ pub enum SnapAxisView {
     Horizontal,
     /// The y axis of the sketch: the quadrant has the x of the centre.
     Vertical,
+}
+
+/// An end of the segment a curve covers seen edge-on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SegmentEndView {
+    /// The end nearer to the image of the start of the curve.
+    Start,
+    /// The other end.
+    End,
 }
 
 /// What a point to snap to is: the curves it lies on tell the UI which relations a snap to it makes.
@@ -513,6 +546,54 @@ pub enum SnapKindView {
         /// The curve, as it lies in space: its image in the sketch may be another kind.
         curve: NameId,
     },
+    /// An outermost point of a curve outside the sketch that is no line and that the sketch sees edge-on, e.g. the top
+    /// of a circle seen from its side: an end of the segment the curve covers.
+    Outermost {
+        /// The curve, as it lies in space.
+        curve: NameId,
+        /// Which end, by which an operation names it ([`CurvePoint::Start`], [`CurvePoint::End`]).
+        end: SegmentEndView,
+    },
+    /// Where a curve outside the sketch pierces its plane or touches it: a point of the curve in space, unlike the other
+    /// points of its image. An operation names it by the curve and the place ([`SketchRef::Pierce`],
+    /// [`PierceNear::Place`]).
+    Pierce {
+        /// The curve.
+        curve: NameId,
+    },
+}
+
+/// What a curve outside the open sketch, an edge of the model or a curve of an earlier sketch, becomes in the sketch,
+/// where a relation to it holds: of a curve with several images the first, which a relation names.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CurveImageView {
+    /// The curve.
+    pub curve: NameId,
+    /// What it becomes.
+    pub image: CurveImageKind,
+}
+
+/// The kinds of curves a sketch takes from outside.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum CurveImageKind {
+    /// A line: the image of a line, and of any other curve seen edge-on.
+    Line {
+        /// Its unit direction, in the sketch's coordinates.
+        direction: [f64; 3],
+    },
+    /// A circle or an arc of one.
+    Round {
+        /// Its centre, in the sketch's coordinates.
+        center: [f64; 3],
+    },
+    /// An ellipse or an arc of one, e.g. the image of a circle in a tilted plane.
+    Ellipse,
+    /// The curve as it is, or its image as it is.
+    FixedCurve,
 }
 
 /// A point to snap to that is no point of the sketch (see [`crate::part::RequestBody::SnapPoints`]).
@@ -522,8 +603,8 @@ pub enum SnapKindView {
 pub struct SnapPointView {
     /// Where, in the sketch's coordinates.
     pub position: [f64; 3],
-    /// Where the pointer finds it, in the sketch's coordinates: `position`, but for the middle and the centre of a
-    /// curve outside the plane of the sketch where that curve has them, off the plane.
+    /// Where the pointer finds it, in the sketch's coordinates: `position`, but for the middle, the centre and the
+    /// outermost points of a curve outside the plane of the sketch where that curve has them, off the plane.
     pub seen: [f64; 3],
     /// What it is.
     pub kind: SnapKindView,
@@ -889,14 +970,20 @@ pub enum ConstraintSpec<R> {
         /// The second line.
         line_b: R,
     },
-    /// Two perpendicular lines. An operation may name an open spline through points for a line: it stands for the leg
-    /// of its end that lies on the other curve (the line from the end to its handle, which the kernel shows), and the
-    /// sketch then holds the constraint on that leg.
+    /// Two curves at a right angle, at least one of them a line: two lines wherever they lie; a line and a circle or an
+    /// arc, whose centre the straight line then runs through, in a 3D sketch across the tangent of the arc at an end
+    /// they share; a line and a curve the sketch takes from the model as it is (a fixed curve), at a point the sketch
+    /// puts on both, a conic, at an end of it on the line, or a spline by control points, at an end they share. An
+    /// operation may name an open spline through points for a curve: it stands for the leg of its end that lies on the
+    /// other curve (the line from the end to its handle, which the kernel shows), and the sketch then holds the
+    /// constraint on that leg.
     Perpendicular {
-        /// The first line.
-        line_a: R,
-        /// The second line.
-        line_b: R,
+        /// The first curve; read also as `lineA`, its name in files written while the relation was one of two lines.
+        #[serde(alias = "lineA")]
+        curve_a: R,
+        /// The second curve; read also as `lineB`.
+        #[serde(alias = "lineB")]
+        curve_b: R,
     },
     /// Two lines on the same straight line.
     Collinear {

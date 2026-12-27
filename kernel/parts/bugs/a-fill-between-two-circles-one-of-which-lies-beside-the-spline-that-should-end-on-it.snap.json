@@ -1,0 +1,189 @@
+{
+  "test": "bugs/a-fill-between-two-circles-one-of-which-lies-beside-the-spline-that-should-end-on-it",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 7,
+    "name": "MeowNurbs 1",
+    "error": "Operation.Meow.NotClosed.Apart"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 3 / InterpolatingSpline 1))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 86.27077655455881,
+      "centroid": [
+        -3.981206700857979,
+        5.000000000000001,
+        30.674422957168105
+      ],
+      "min": [
+        -7.962423401715958,
+        -0.00001,
+        29.209990003127178
+      ],
+      "max": [
+        0.00001,
+        10.000010000000001,
+        32.138855911209035
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 3 / InterpolatingSpline 1)"
+      ]
+    },
+    {
+      "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 3 / InterpolatingSpline 2))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 125.80314177391017,
+      "centroid": [
+        -6.018793299142021,
+        5.000000000000001,
+        -27.674422957168105
+      ],
+      "min": [
+        -12.037596598284042,
+        -0.00001,
+        -29.210010003127177
+      ],
+      "max": [
+        0.00001,
+        10.000010000000001,
+        -26.138835911209036
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 3 / InterpolatingSpline 2)"
+      ]
+    },
+    {
+      "name": "Extrude 2 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 1835.3184284236436,
+      "centroid": [
+        -14.987820251299123,
+        -1.0,
+        3.3487823687206273
+      ],
+      "min": [
+        -22.013227100882286,
+        -30.210000003127185,
+        -26.13884591120903
+      ],
+      "max": [
+        -7.962413401715958,
+        28.210000003127185,
+        32.836410648650286
+      ],
+      "faceNames": [
+        "Extrude 2 · Side(TransformSketch 1 / Circle 1)"
+      ]
+    },
+    {
+      "name": "Extrude 3 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 1835.3184284236443,
+      "centroid": [
+        5.0,
+        0.0,
+        0.0
+      ],
+      "min": [
+        0.0,
+        -29.210000003127185,
+        -29.210000003127185
+      ],
+      "max": [
+        10.0,
+        29.210000003127185,
+        29.210000003127185
+      ],
+      "faceNames": [
+        "Extrude 3 · Side(Sketch 1 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 8
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "TransformSketch 1",
+      "counters": {
+        "CurveEvaluations": 8
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 1857,
+        "LeafCopies": 3,
+        "MatrixRounds": 6,
+        "NewtonSolves": 208,
+        "NewtonSteps": 201,
+        "Projections": 260
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 284,
+        "MatrixRounds": 30,
+        "QuadratureIntervals": 8,
+        "SurfaceEvaluations": 120
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 82,
+        "SurfaceEvaluations": 66
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 82,
+        "SurfaceEvaluations": 66
+      }
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 56,
+        "NewtonSolves": 2,
+        "NewtonSteps": 6,
+        "Projections": 12,
+        "QuadratureIntervals": 16
+      }
+    }
+  ]
+}
