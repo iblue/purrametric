@@ -4,20 +4,21 @@
 
 use std::sync::Arc;
 
-use super::Build;
 use super::curvature::CurvatureBounds;
 use super::longitudinal::{Residual, Stations, within};
+use super::{BLEND_MARCH_HALVINGS, Build};
 use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve, GeometricAlgorithmsSurfaceCurve, UnverifiedContact};
-use pm_geometry::{BlendDefinition, BlendSurfaceError, ContactCurve, ParameterAxis, SectionStop, SupportSide};
+use pm_geometry::{BlendDefinition, BlendSurfaceError, ContactCurve, Curve, ParameterAxis, SectionStop, SupportSide};
 use pm_geometry::{
     CurvatureBoundary, CurvatureStation, CurvatureStrip, CurveEval, KeptContacts, KeptProjections, Line2, NormalSide,
-    NurbsSurface, PCurve, PCurveEval, Patch, SectionRejection, SectionSolution, Surface, SurfaceCurve, SurfaceEval,
+    NurbsSurface, PCurve, PCurveEval, Patch, SectionRejection, SectionSolution, SpringOrder, Surface, SurfaceCurve,
+    SurfaceEval,
 };
 use pm_numerics::{
     Box2, Comparison, ContactBudget, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, equal_exact, larger_exact,
     same_parameter, total_order_key,
 };
-use pm_trace::Module;
+use pm_trace::{Module, Refined};
 
 /// The part of a support against which a fitted strip needs a clearance proof.
 /// The caller supplies the finite search rectangle in solver coordinates. A shared
@@ -428,6 +429,7 @@ pub(super) struct Spring {
     pub band: SurfaceCurve,
     pub support: SurfaceCurve,
     pub side: NormalSide,
+    pub order: SpringOrder,
 }
 
 impl Spring {
@@ -436,7 +438,8 @@ impl Spring {
     pub(super) fn new(strip: &CurvatureStrip, support: &Surface, i: usize) -> Result<Self, SectionRejection> {
         let surface = Surface::Nurbs(strip.net.clone());
         let on = strip.springs[i].clone();
-        let u = strip.net.u_knots().range().0;
+        // Where the strip starts in a pole, the first section is that at the end of its row.
+        let u = strip.closing_rows()[0].map_or(strip.net.u_knots().range().0, Range::hi);
         let start = on.eval(u);
         let w = SPRINGS[i];
         let contact = strip.net.eval(u, w);
@@ -452,6 +455,7 @@ impl Spring {
             band: SurfaceCurve::new(surface, curve),
             support: SurfaceCurve::new(support.clone(), PCurve::Nurbs2(on)),
             side,
+            order: strip.order,
         })
     }
 
@@ -459,7 +463,11 @@ impl Spring {
     /// through any subdivision of its contact proof.
     pub(super) fn budget(&self, span: Range) -> Option<ContactBudget> {
         let steps = [span.reach_from(span.lo()), UpperBound::new(1.0)];
-        ContactBudget::over(self.band.tangent_lengths(span, steps)?, LINEAR_RESOLUTION)
+        let budget = ContactBudget::over(self.band.tangent_lengths(span, steps)?, LINEAR_RESOLUTION)?;
+        Some(match self.order {
+            SpringOrder::Normal => budget.first_order(),
+            SpringOrder::Curvature => budget,
+        })
     }
     /// [`Self::verify_on`] against the support of the solver along the spring itself, kept with `strip`
     /// ([`KeptContacts::proven`]): a row whose data a kept proof read, to the bit, holds without proving it again.
@@ -495,11 +503,72 @@ impl Spring {
             error: SolveError::NotConverged,
             deviation: None,
         })?;
-        self.band
-            .verified_contact(image, self.side, part, budget)
-            .map_err(|failure| SectionRejection::Spring { side, failure })?;
-        Ok(())
+        let Surface::Nurbs(net) = self.band.surface() else {
+            unreachable!("the band of a spring is the net of its strip")
+        };
+        if net.closes_over(span) {
+            verified_beside_a_pole(net, &self.band, image, part, budget)
+        } else {
+            self.band.verified_contact(image, self.side, part, budget).map(|_| ())
+        }
+        .map_err(|failure| SectionRejection::Spring { side, failure })
     }
+}
+
+/// The contact of the row of `net` that closes in a pole with a support along `image`, over the part `part`: position
+/// as in any other row, and in place of the normal and the curvature, which have no lever where the band vanishes, the
+/// rise of the band over the tangent plane of the support at its spring. The whole width of the band is the lever, so
+/// the rise is the angle times the lever and every higher order with it, and has to stay within the share of the normal.
+///
+/// # Errors
+/// [`UnverifiedContact::Position`], and [`UnverifiedContact::Differential`] without bounds over the first part where
+/// the rise is not proven.
+///
+/// # Cost
+/// The proof of the position, and per part of the bisection the cone of the normals of the support and one pass over
+/// the controls of the row.
+fn verified_beside_a_pole(
+    net: &NurbsSurface,
+    band: &SurfaceCurve,
+    image: &SurfaceCurve,
+    part: Range,
+    budget: ContactBudget,
+) -> Result<(), UnverifiedContact> {
+    let curve = Curve::Surface(Arc::new(band.clone()));
+    let share = Range::point(budget.position());
+    curve
+        .verified_on_surface(image.surface(), image.pcurve(), part.lo(), part.hi(), share)
+        .map_err(UnverifiedContact::Position)?;
+    let rises_within = |part: Range| {
+        let normals = image
+            .surface()
+            .normal_cone(image.pcurve().bounding_box(part.lo(), part.hi()));
+        let rise = net
+            .v_knots()
+            .intervals()
+            .try_fold(UpperBound::ZERO, |sum, (_, lo, hi)| {
+                let region = Box2::new(Vec2::new(part.lo(), lo), Vec2::new(part.hi(), hi));
+                Some(sum + net.exact_patch(region)?.rise_across(&normals))
+            });
+        rise.is_some_and(|rise| budget.allows_rise(rise))
+    };
+    pm_trace::refine_slots(Module::GeometricAlgorithms, (part, 0), |&(range, depth)| {
+        if rises_within(range) {
+            return Refined::Done(());
+        }
+        match range.resolved_middle() {
+            Some(at) if depth < BLEND_MARCH_HALVINGS => Refined::Split(vec![
+                (Range::new(range.lo(), at), depth + 1),
+                (Range::new(at, range.hi()), depth + 1),
+            ]),
+            Some(_) | None => Refined::Fails(UnverifiedContact::Differential {
+                range,
+                bounds: None,
+                budget,
+            }),
+        }
+    })
+    .map(|_| ())
 }
 
 /// A trial strip together with the stations and contact images used to

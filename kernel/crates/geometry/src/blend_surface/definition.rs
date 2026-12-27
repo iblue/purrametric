@@ -2,9 +2,10 @@
 //! the supports and the cross section of a fitted point evaluated without data. The build of the data reads the
 //! definition only through these; the evaluation of the surface uses them as well.
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Vec2, Vec3, compare_exact};
 
 use super::{
     BlendDefinition, BlendGuide, BlendRunOuts, BlendStart, BlendSurfaceError, GivenSupport, RunOutEnd, RunOutStart,
@@ -250,6 +251,44 @@ impl BlendDefinition {
         );
         self.guide = BlendGuide::Spine(Arc::new(spine));
         self
+    }
+
+    /// The blend over the part `range` of its Edge, whose cross sections are solved as anywhere else up to both ends: an
+    /// end where the supports become tangent is one at which the blend only runs out ([`RunOutEnd::Meets`]). What
+    /// solves the sections before such an end asks for this definition, which has no limit there.
+    ///
+    /// # Preconditions
+    /// The blend runs out and is guided by its Edge. `range` lies in [t0, t1] and holds the place of the start, inside
+    /// or at an end where the blend does not run out.
+    ///
+    /// # Cost
+    /// A copy of the definition.
+    pub fn opened_within(&self, range: (f64, f64)) -> BlendDefinition {
+        let BlendStart::RunOuts(run_outs) = self.start else {
+            panic!("a blend that runs out, got {:?}", self.start);
+        };
+        assert!(matches!(self.guide, BlendGuide::Edge), "a blend guided by its Edge");
+        let order = |a, b| compare_exact(a, b, "ends of the parts of one Edge and its start, as given");
+        let at = run_outs.start.at();
+        assert!(
+            order(self.t0, range.0) != Ordering::Greater
+                && order(range.0, at) != Ordering::Greater
+                && order(at, range.1) != Ordering::Greater
+                && order(range.1, self.t1) != Ordering::Greater,
+            "a part of [{}, {}] with the start {at}, got {range:?}",
+            self.t0,
+            self.t1
+        );
+        BlendDefinition {
+            t0: range.0,
+            t1: range.1,
+            start: BlendStart::RunOuts(BlendRunOuts {
+                ends: run_outs.ends.map(|end| end.map(|_| RunOutEnd::Meets)),
+                ..run_outs
+            }),
+            closed: false,
+            ..self.clone()
+        }
     }
 
     /// The start t0 of the range of the face on the edge.
@@ -634,10 +673,10 @@ mod tests {
         assert_eq!(whole.run_out_ends(), [None; 2]);
     }
 
-    /// Where a contact curve meets the edge while the supports open, a conic of a radius has its triangle as anywhere.
-    /// In a touch of the supports the triangle is a point. A width runs out at neither end.
+    /// A conic of a radius runs out where a contact curve meets the edge and where its supports touch, in which its
+    /// triangle shrinks to a point. A width runs out at neither end.
     #[test]
-    fn a_conic_of_a_radius_runs_out_where_its_supports_open_and_in_no_touch() {
+    fn a_conic_of_a_radius_runs_out_and_one_of_a_width_does_not() {
         let d = box_definition(BlendSection::circular(Law::Constant(2.0))).expect("a circle");
         let ends_at = |size: BallSize, end: RunOutEnd| {
             let curve = BallCurve::Conic {
@@ -656,13 +695,44 @@ mod tests {
         let meets = ends_at(radius(), RunOutEnd::Meets).expect("a conic up to where its contact curve meets the edge");
         assert_eq!(meets.profile(), SectionProfile::conic(0.6));
         let touch = RunOutEnd::Tangent([Vec2::ZERO; 2]);
+        let closes = ends_at(radius(), touch).expect("a conic up to where its supports touch");
+        assert_eq!(closes.run_out_ends(), [None, Some(touch)]);
         for (size, end) in [
-            (radius(), touch),
             (BallSize::Width(Law::Constant(2.0)), RunOutEnd::Meets),
             (BallSize::Width(Law::Constant(2.0)), touch),
         ] {
             assert!(matches!(ends_at(size, end), Err(BlendSurfaceError::Unsupported)));
         }
+    }
+
+    #[test]
+    fn a_definition_opened_within_a_part_only_meets_its_edge_at_both_ends() {
+        let whole = box_between_run_outs();
+        let start = BlendStart::RunOuts(BlendRunOuts {
+            start: RunOutStart::Grown(5.0, [Vec2::ZERO; 2]),
+            ends: [Some(RunOutEnd::Tangent([Vec2::ZERO; 2])), None],
+        });
+        let supports = [whole.left(), whole.right()].map(BlendSupport::clone);
+        let [left, right] = supports;
+        let d = BlendDefinition::new(
+            left,
+            right,
+            whole.section().clone(),
+            whole.edge().clone(),
+            (0.0, 10.0),
+            start,
+        )
+        .expect("a circle");
+        let part = d.opened_within((1.0, 10.0));
+        assert_eq!((part.t0(), part.t1()), (1.0, 10.0));
+        assert_eq!(part.run_out_ends(), [Some(RunOutEnd::Meets), None]);
+        assert_eq!((part.edge(), part.section()), (d.edge(), d.section()));
+    }
+
+    #[test]
+    #[should_panic(expected = "with the start 5")]
+    fn a_part_without_the_start_is_a_violated_precondition() {
+        let _ = box_between_run_outs().opened_within((6.0, 10.0));
     }
 
     #[test]

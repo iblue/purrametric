@@ -2638,6 +2638,84 @@ impl Patch {
             .map(|d| d.times(scale))
     }
 
+    /// The coordinate ranges of the directions of the partial derivative in u (`along_u`) or v: a box that holds, for
+    /// every place of the patch, the partial there up to a factor from 0 to 1.
+    ///
+    /// The partial is a convex combination of the differences of neighbouring controls. Those that vanish exactly only
+    /// shorten it, and are left out: where a side of the patch is a pole, the partial along it shrinks to 0, and the box
+    /// holds the direction in which it does so.
+    ///
+    /// # Returns
+    /// The box, that of [`Self::partial_ranges`] where no difference vanishes, and 0 where all do.
+    ///
+    /// # Preconditions
+    /// Those of [`Self::partial_ranges`].
+    ///
+    /// # Cost
+    /// One pass over adjacent pairs of controls, without allocation.
+    pub(crate) fn partial_directions(&self, along_u: bool) -> [Range; 3] {
+        let (degree, lo, hi, pairs) = self.partial_pairs(along_u);
+        let scale = Range::point(degree as f64).over(Range::point(hi).minus(Range::point(lo)));
+        pairs
+            .filter(|(a, b)| !equal_exact(a, b, "two controls of a collapsed side are one point, to the bit"))
+            .map(|(a, b)| {
+                let (a, b) = (Range::coordinates_of(a), Range::coordinates_of(b));
+                std::array::from_fn(|i| b[i].minus(a[i]))
+            })
+            .reduce(|a: [Range; 3], b| std::array::from_fn(|i| a[i].union(b[i])))
+            .unwrap_or([Range::point(0.0); 3])
+            .map(|d| d.times(scale))
+    }
+
+    /// How far the patch extends along the normals of a plane at any fixed u at most: a bound of |(p − q) · n| for every
+    /// two of its points p, q at one u and every normal n in `normals`.
+    ///
+    /// Each control moves along u on a polynomial of its own, and a point is a convex combination of them. Unlike an
+    /// angle between two surfaces the bound needs no regular patch: it is known up to a pole.
+    ///
+    /// # Preconditions
+    /// The weights of the patch change only across v, if at all.
+    ///
+    /// # Cost
+    /// One product per control, without allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// # use std::sync::Arc;
+    /// # use pm_geometry::{KnotVector, NormalCone, NurbsSurface};
+    /// # use pm_numerics::Vec3;
+    /// # let k = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("clamped"));
+    /// let points = vec![Vec3::ZERO, Vec3::new(0.0, 1.0, 0.5), Vec3::X, Vec3::new(1.0, 1.0, 0.0)];
+    /// let surface = NurbsSurface::new(k.clone(), k, points, Vec::new()).expect("bilinear");
+    /// let patch = surface.patch_row(0.0).next().expect("one span");
+    /// // The line at u = 0 rises by 0.5, that at u = 1 not at all.
+    /// let rise = patch.rise_across(&NormalCone::new(Vec3::Z, 0.0)).value();
+    /// assert!((rise - 0.5).abs() < 1e-12);
+    /// ```
+    pub fn rise_across(&self, normals: &NormalCone) -> UpperBound {
+        let along = normals.dot_range();
+        let projected = |i: usize, j: usize| {
+            let point = self.points[self.index(i, j)];
+            if self.rational {
+                point * (1.0 / self.weights[self.index(i, j)])
+            } else {
+                point
+            }
+        };
+        // What the division by a weight and the subtraction round, in the size of the controls.
+        let rounding = |a: Vec3, b: Vec3| UpperBound::new(4.0 * f64::EPSILON * (a.max_norm() + b.max_norm()));
+        (0..=self.degree_u).fold(UpperBound::ZERO, |most, i| {
+            let first = projected(i, 0);
+            let heights = (1..=self.degree_v).fold(Range::point(0.0), |heights, j| {
+                let p = projected(i, j);
+                heights
+                    .union(along(p - first))
+                    .union(Range::around(0.0, rounding(p, first).value()))
+            });
+            most.larger(heights.reach_from(heights.lo()))
+        })
+    }
+
     /// Degree, interval and consecutive controls in the direction of the derivative.
     fn partial_pairs(&self, along_u: bool) -> (usize, f64, f64, impl Iterator<Item = (Vec3, Vec3)> + Clone + '_) {
         assert!(

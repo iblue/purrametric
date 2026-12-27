@@ -2027,6 +2027,8 @@ enum CrossShape {
     Conic {
         /// The arc at the reference.
         arc: ConicArc,
+        /// The spring solve and its fitted data where the band is a strip, which closes where its supports touch.
+        fit: Option<Arc<(BlendDefinition, CurvatureStrip)>>,
         /// The radius of the ball whose feet are the contact points.
         radius: f64,
         /// The range of v that [`Blended::section_range`] gives, the arc with its reach.
@@ -3465,6 +3467,7 @@ impl Surface {
                 };
                 let shape = CrossShape::Conic {
                     arc,
+                    fit: None,
                     radius: cross.radius,
                     range: arc.place_range(),
                 };
@@ -3651,7 +3654,7 @@ impl Blended {
         if let Some(surface) = self.procedural() {
             return surface.centre_length(span.lo(), span.hi());
         }
-        if let Some((_, strip, _)) = self.curvature() {
+        if let Some((_, strip)) = self.fitted() {
             let region = Box2::new(Vec2::new(span.lo(), -1.0), Vec2::new(span.hi(), 1.0));
             let (spans, _) = strip.net.spans(region);
             return crate::eval::length_over_spans(
@@ -3892,11 +3895,33 @@ impl Blended {
     /// # }
     /// ```
     pub fn curvature(&self) -> Option<(&BlendDefinition, &CurvatureStrip, &CurvatureArc)> {
-        if let CrossShape::Curvature { fit, arc, .. } = &self.shape {
-            let (definition, strip) = fit.as_deref()?;
+        if let CrossShape::Curvature { arc, .. } = &self.shape {
+            let (definition, strip) = self.fitted()?;
             return Some((definition, strip, arc));
         }
         None
+    }
+
+    /// The solver definition and the strip of a band that is one, whatever its section: a curvature-continuous band
+    /// ([`Self::curvature`]) or a conic that closes where its supports touch. None for every other blend.
+    ///
+    /// # Cost
+    /// O(1), without copying any geometry.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn inspect(b: &pm_geometry::Blended) {
+    /// // Every curvature band that does not fold is a strip.
+    /// assert!(b.curvature().is_none() || b.fitted().is_some());
+    /// # }
+    /// ```
+    pub fn fitted(&self) -> Option<(&BlendDefinition, &CurvatureStrip)> {
+        match &self.shape {
+            CrossShape::Curvature { fit, .. } | CrossShape::Conic { fit, .. } => {
+                fit.as_deref().map(|(definition, strip)| (definition, strip))
+            }
+            CrossShape::Arc { .. } | CrossShape::Chord { .. } => None,
+        }
     }
 
     /// Assemble a curvature band from the fitted net and its spring solve.
@@ -3905,7 +3930,8 @@ impl Blended {
     /// # Parameters
     /// - `definition` supplies the rolling ball, Edge and solver frames.
     /// - `strip` is the accepted fit over the selected interval.
-    /// - `arc` is the reference profile at the lower end.
+    /// - `arc` is the reference profile at the lower end, of a strip that
+    ///   closes there ([`CurvatureStrip::closing_rows`]) that of its first section.
     ///
     /// # Preconditions
     /// The strip covers the entire selection. The moving section,
@@ -3934,6 +3960,51 @@ impl Blended {
         definition: BlendDefinition,
         strip: CurvatureStrip,
         arc: CurvatureArc,
+    ) -> Result<Self, SolveError> {
+        let shoulder = arc.shoulder();
+        Self::on_strip(definition, strip, shoulder, |fit, radius, range| {
+            CrossShape::Curvature {
+                arc: Box::new(arc),
+                fit: Some(fit),
+                radius,
+                range,
+            }
+        })
+    }
+
+    /// The band of a conic section on the strip `strip`, which closes in a pole where its supports touch
+    /// ([`CurvatureStrip::of_conic`], [`CurvatureStrip::closed_at`]).
+    ///
+    /// # Parameters
+    /// - `definition` supplies the rolling ball, Edge and solver frames.
+    /// - `strip` covers the selected interval.
+    /// - `arc` is the reference conic at the lower end, of a strip that closes there that of its first section.
+    ///
+    /// # Preconditions
+    /// The strip belongs to the definition and spans [t0, t1].
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] where the centre of the ball, the contact and the normal at the start give no side.
+    ///
+    /// # Cost
+    /// As for [`Self::with_curvature`].
+    pub fn with_conic(definition: BlendDefinition, strip: CurvatureStrip, arc: ConicArc) -> Result<Self, SolveError> {
+        let shoulder = arc.point(0.5);
+        Self::on_strip(definition, strip, shoulder, |fit, radius, range| CrossShape::Conic {
+            arc,
+            fit: Some(fit),
+            radius,
+            range,
+        })
+    }
+
+    /// The band on `strip` with the shoulder point `shoulder` of its reference section, whose shape `shape` makes from
+    /// the shared fit, the radius of the ball and the range of v.
+    fn on_strip(
+        definition: BlendDefinition,
+        strip: CurvatureStrip,
+        shoulder: Vec3,
+        shape: impl FnOnce(Arc<(BlendDefinition, CurvatureStrip)>, f64, (f64, f64)) -> CrossShape,
     ) -> Result<Self, SolveError> {
         let t_ref = definition.t0();
         let selected = Range::new(t_ref, definition.t1());
@@ -3971,7 +4042,11 @@ impl Blended {
             Comparison::Greater => false,
             Comparison::Within => return Err(SolveError::Singular),
         };
-        let shoulder = (arc.shoulder() - centre).normalized().ok_or(SolveError::Singular)?;
+        // Where the band starts in the point in which its supports touch, both contact points lie at the shoulder.
+        let shoulder = match strip.closing_rows()[0] {
+            Some(_) => outward,
+            None => (shoulder - centre).normalized().ok_or(SolveError::Singular)?,
+        };
         Ok(Self {
             surface,
             normal_reversed,
@@ -3981,12 +4056,7 @@ impl Blended {
             supports,
             centre,
             shoulder,
-            shape: CrossShape::Curvature {
-                arc: Box::new(arc),
-                fit: Some(Arc::new((definition, strip))),
-                radius,
-                range,
-            },
+            shape: shape(Arc::new((definition, strip)), radius, range),
             map: PlaceMap::Same,
             beta: 0.0,
             standing: None,
@@ -4062,7 +4132,12 @@ impl Blended {
                     .expect("the profile of a conic has a range");
                 let arc = ConicArc::of_ball_weighted(c.ball, c.centre - c.x, c.centre + c.x, weight)
                     .expect("the build solved the cross section of a conic where its apex is decided");
-                let shape = CrossShape::Conic { arc, radius, range };
+                let shape = CrossShape::Conic {
+                    arc,
+                    fit: None,
+                    radius,
+                    range,
+                };
                 (
                     shape,
                     c.y.normalized()
@@ -4807,7 +4882,7 @@ impl Blended {
     /// ```
     pub fn beyond_section(&self, x: Vec3, u: f64, centre: Vec3, left: Vec3) -> f64 {
         assert!(
-            self.curvature().is_none(),
+            self.fitted().is_none(),
             "a planar section has a distance at a given station"
         );
         match &self.shape {
@@ -5466,7 +5541,7 @@ impl Blended {
     /// returning the station of the ray through the point. Other profiles
     /// use [`BlendSurface::section_through`].
     pub fn section_through(&self, p: Vec3, near_u: f64) -> Result<f64, SectionThroughError> {
-        if let Some((_, strip, _)) = self.curvature() {
+        if let Some((_, strip)) = self.fitted() {
             let (start, end) = strip.net.u_knots().range();
             let (lo, hi) = self.section_range();
             let region = self.surface_region((start, end), (lo, hi));
@@ -5519,8 +5594,8 @@ impl Blended {
     /// # }
     /// ```
     pub fn ahead_of_section(&self, p: Vec3, u: f64) -> Option<f64> {
-        let (centre, motion) = match self.curvature() {
-            Some((_, strip, _)) => (strip.centre(u), strip.section_motion(u)),
+        let (centre, motion) = match self.fitted() {
+            Some((_, strip)) => (strip.centre(u), strip.section_motion(u)),
             None => {
                 let circle = self.procedural()?.circle(u);
                 (circle.centre, circle.motion())
@@ -5571,7 +5646,7 @@ impl Blended {
     /// Folded O(1); otherwise a few evaluations of the second derivatives of the edge, and where the foot lies beyond
     /// the data the pieces of the continuation up to that end of the grown range, on first use.
     pub fn ball_through(&self, centre: Vec3, near_u: f64) -> Result<f64, SectionThroughError> {
-        if let Some((definition, strip, _)) = self.curvature() {
+        if let Some((definition, strip)) = self.fitted() {
             let edge = definition.edge();
             let (a, b) = strip.net.u_knots().range();
             let range = Range::new(a, b);

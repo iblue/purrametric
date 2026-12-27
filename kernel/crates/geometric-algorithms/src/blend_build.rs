@@ -60,6 +60,7 @@ mod run_out;
 mod section;
 mod support;
 mod system;
+mod tip;
 mod walk;
 
 pub use blended::GeometricAlgorithmsBlended;
@@ -244,6 +245,10 @@ pub(crate) fn defined(
     definition: BlendDefinition,
     continuation: Option<Arc<dyn Continuation>>,
 ) -> Result<BlendSurface, BlendSurfaceError> {
+    // Only a circle has a limit where its supports touch; the band of a conic closes there as a strip ([`tip`]).
+    if tip::runs_into_a_tip(&definition) && !definition.profile().is_circle() {
+        return Err(BlendSurfaceError::Unsupported);
+    }
     let definition = frames::framed(definition);
     let (t0, t1) = (definition.t0(), definition.t1());
     let start = *definition.start();

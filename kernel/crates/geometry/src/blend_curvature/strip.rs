@@ -225,6 +225,9 @@ pub struct CurvatureBoundary {
     pub u: f64,
     /// Common clamped transverse basis of the three rows.
     pub basis: Arc<KnotVector>,
+    /// The weight of each transverse control, the same in every row;
+    /// empty for a polynomial strip.
+    pub weights: Vec<f64>,
     /// Control rows in order of increasing transverse parameter.
     pub rows: Join<Vec<Vec3>>,
     /// Centre of the rolling ball and its first two derivatives.
@@ -233,14 +236,28 @@ pub struct CurvatureBoundary {
     pub images: [Join<Vec2>; 2],
 }
 
+/// How closely the band of a strip meets its supports along the springs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpringOrder {
+    /// With the normal of the support: a conic, whose curvature at its
+    /// ends is its own.
+    Normal,
+    /// With the normal and the curvature of the support.
+    Curvature,
+}
+
 /// A candidate biquintic Surface, the rolling centres and the two
 /// spring PCurves on the solver supports. [`Self::interpolate`] uses
 /// the same station grid throughout. Agreement between stations
 /// needs a separate check.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurvatureStrip {
-    /// Polynomial Surface with the springs at v = −1 and +1.
+    /// Surface with the springs at v = −1 and +1, quintic along u.
+    /// Polynomial, or for a conic rational and quadratic in v with
+    /// weights that change only across v.
     pub net: Arc<NurbsSurface>,
+    /// How the net meets the supports at the springs.
+    pub order: SpringOrder,
     /// Path of the spring ball. The centre may be stationary.
     pub centres: Arc<Pieces<Vec3>>,
     /// Fitted support coordinates in order of increasing v. Open
@@ -407,6 +424,7 @@ impl CurvatureStrip {
                 Ok([s.ball, s.ball_rate])
             })?;
             strips.push(Self {
+                order: SpringOrder::Curvature,
                 motion: None,
                 contacts: Arc::default(),
                 centres: Arc::new(Pieces::from_bezier(ts.to_vec(), &path)),
@@ -492,7 +510,10 @@ impl CurvatureStrip {
             controls.push(NurbsCurve::across_join(a[i - count], a[i], width, next_width));
         }
         controls.extend_from_slice(&b[2 * count..]);
-        let net = NurbsSurface::new(along, v.clone(), controls, Vec::new()).map_err(Interpolation)?;
+        // The weights change only across v, and are those of every row.
+        let weights = self.boundary(end).weights;
+        let weights = weights.repeat(along.count());
+        let net = NurbsSurface::new(along, v.clone(), controls, weights).map_err(Interpolation)?;
         // The joined strip ends with its data, as each of its parts.
         let data = net.knot_range();
         let net = net.limited_to_data(data);
@@ -512,6 +533,7 @@ impl CurvatureStrip {
             Some(carry(a, &first.net)?.combined(carry(b, &last.net)?))
         });
         Ok(Self {
+            order: self.order,
             motion,
             contacts: Arc::clone(&self.contacts),
             net: Arc::new(net),
@@ -783,6 +805,13 @@ impl CurvatureStrip {
             centre: [point, rate, acceleration],
             u,
             basis: self.net.v_knots().clone(),
+            weights: self
+                .net
+                .weights()
+                .iter()
+                .copied()
+                .take(self.net.v_knots().count())
+                .collect(),
             rows,
             images,
         }

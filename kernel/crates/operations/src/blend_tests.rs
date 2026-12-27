@@ -6568,33 +6568,42 @@ fn crossed_cylinders(world: &mut World) -> (BodyId, EdgeId) {
 }
 
 #[test]
-fn only_the_arc_of_a_ball_closes_in_the_point_where_its_walls_touch() {
+fn every_section_of_a_ball_closes_in_the_point_where_its_walls_touch() {
     // The contacts of every ball of a radius come together there. The band of the arc has a limit in that point, the
     // conic and the curvature-continuous section end in it with a pole.
-    let ball = |curve| {
-        Arc::new(BlendSection::Ball {
-            size: pm_geometry::BallSize::Radius(Law::Constant(1.0)),
-            curve,
-        })
-    };
     let round = |curve| {
         let mut world = World::new();
         let (body, edge) = crossed_cylinders(&mut world);
-        let sets = [(vec![edge], ball(curve))];
-        (
-            edge,
-            blend_sections(&mut world, body, &sets, BlendOptions::default()).map(drop),
-        )
+        let before = world.body(body).mass_properties(1e-6).expect("converges").volume;
+        let ball = Arc::new(BlendSection::Ball {
+            size: pm_geometry::BallSize::Radius(Law::Constant(1.0)),
+            curve,
+        });
+        let sets = [(vec![edge], ball)];
+        blend_sections(&mut world, body, &sets, BlendOptions::default()).unwrap_or_else(|why| panic!("{why:?}"));
+        let problems = world.check_topology(pm_topology::CheckScope::Operation);
+        assert!(problems.is_empty(), "{problems:?}");
+        let body = world.body(body);
+        let shortest = body
+            .edges()
+            .map(|e| e.curve().length(e.t0(), e.t1()).expect("a regular edge"))
+            .fold(f64::INFINITY, f64::min);
+        let counts = [body.faces().count(), body.edges().count(), body.vertices().count()];
+        let volume = body.mass_properties(1e-6).expect("converges").volume;
+        (counts, shortest, volume - before)
     };
-    let (_, arc) = round(pm_geometry::BallCurve::Arc);
-    assert!(arc.is_ok(), "{arc:?}");
-    let conic = pm_geometry::BallCurve::Conic {
-        rho: Law::Constant(0.5),
+    let (counts, shortest, filled) = round(pm_geometry::BallCurve::Arc);
+    let conic = |rho| pm_geometry::BallCurve::Conic {
+        rho: Law::Constant(rho),
     };
-    let curvature = pm_geometry::BallCurve::Curvature { shape: 0.5, g3: false };
-    for curve in [conic, curvature] {
-        let (edge, refused) = round(curve);
-        assert_eq!(refused, Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge))));
+    let curvature = |shape| pm_geometry::BallCurve::Curvature { shape, g3: false };
+    for curve in [conic(0.3), conic(0.5), curvature(0.2), curvature(0.5), curvature(0.8)] {
+        let case = format!("{curve:?}");
+        let other = round(curve);
+        assert_eq!(other.0, counts, "{case}");
+        assert!((other.1 - shortest).abs() < 0.1, "{case}: {} for {shortest}", other.1);
+        // The same contacts, another curve between them: the same volume but for its bulge.
+        assert!((other.2 / filled - 1.0).abs() < 0.5, "{case}: {} for {filled}", other.2);
     }
 }
 
