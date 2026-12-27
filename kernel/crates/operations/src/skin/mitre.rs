@@ -21,7 +21,7 @@
 //!
 //! | The edge at the vertex | What ends it |
 //! |---|---|
-//! | its faces have one normal there | the image of the vertex, which both faces share; beside an edge that is cut (below) its tip, where this edge runs in the plane across that one |
+//! | its faces have one normal there | the image of the vertex, which both faces share; where the normals differ by the little that an edge stored as smooth may have, and the images with them, the middle of the images ([`middle_of`]); beside an edge that is cut (below) its tip, where this edge runs in the plane across that one |
 //! | its faces part: the tip lies beyond the edge, seen from either face | the tip; each face ends in the plane across the edge from there on, up to its image of the vertex or to the tip of its other edge where that lies in the same plane |
 //! | its faces cut into each other: the tip lies before the edge | at the boundary of a sheet the end of the first of its two faces that ends (below); at the end of a step this rule gives none |
 //!
@@ -75,8 +75,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometry::{Curve, CurveEval, Line, PCurveEval, Plane, Surface};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_parameters, floored_tolerance, larger_exact,
-    larger_tolerance, part_bounds,
+    Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_parameters, exceeds_local_tolerance, floored_tolerance,
+    larger_exact, larger_tolerance, part_bounds,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, FaceId, Facing, LaneRef, VertexId};
@@ -89,7 +89,7 @@ use super::moving::Moving;
 use super::needed::whole_domain;
 use super::plan::{CornerPlan, EdgePlan, FacePlan, Hang, Image, VertexPlan};
 use super::step::{StepEdge, StepPlan, section_between};
-use super::vertex::{Ends, PlacedEnds, corner_images, place};
+use super::vertex::{Ends, PlacedEnds, corner_images, middle_of, place};
 use super::{EDGE_PLACES, SkinError};
 use crate::ruled::on_side;
 
@@ -213,7 +213,9 @@ struct FlatEnd {
 /// the two edges of one face, in one plane. Established by [`rim_ends`] and [`step_ends`].
 pub(super) struct FanEnds<'w> {
     corners: Vec<Corner<'w>>,
-    images: Vec<Vec3>,
+    /// Per corner the image of the vertex on its face, and how far it is known: that of all faces that share it
+    /// ([`shared_images`]).
+    images: Vec<(Vec3, f64)>,
     joints: Vec<Joint>,
     /// Per end of the fan the end of the image of its boundary edge where that is flat and ends at the tip; it ends at
     /// the image of the vertex otherwise.
@@ -294,12 +296,40 @@ pub(super) fn joints(
     Some(joints)
 }
 
+/// Per corner of a fan the one image of the vertex for all faces around it whose joints share theirs
+/// ([`Joint::Shared`]): the middle of `images`, those on the faces ([`middle_of`]), with how far they lie from it, at
+/// least `tol`, the tolerance of the old vertex. None where that exceeds the largest local tolerance
+/// ([`exceeds_local_tolerance`]).
+///
+/// # Preconditions
+/// An image per corner, and a joint between every two that follow each other.
+///
+/// # Cost
+/// That of [`middle_of`] per group of faces.
+fn shared_images(images: &[Vec3], joints: &[Joint], tol: f64) -> Option<Vec<(Vec3, f64)>> {
+    let mut shared = Vec::with_capacity(images.len());
+    while shared.len() < images.len() {
+        let first = shared.len();
+        let further = joints[first..]
+            .iter()
+            .take_while(|joint| matches!(joint, Joint::Shared));
+        let count = 1 + further.count();
+        let (middle, apart) = middle_of(&images[first..first + count])?;
+        let known = larger_tolerance(tol, apart);
+        if exceeds_local_tolerance(known) {
+            return None;
+        }
+        shared.resize(first + count, (middle, known));
+    }
+    Some(shared)
+}
+
 /// The ends of the offsets at the vertex of `node`, one of the boundary of a sheet, by the rule of the module, from the
 /// images of the vertex and the points of the new edges beside it (`known`): [`Ends::Mitred`]; [`Ends::Overlapping`]
 /// where the faces of an edge cut into each other and it does not lie at an end of the fan, where its face stops, while
 /// its other face stops or goes on, or where the wall over an edge whose faces part meets another wall beside its mitre
-/// ([`Strip`]); [`Ends::Corners`] where the rule says nothing: [`joints`] has none, or an edge parts seen from one of
-/// its faces and is cut seen from the other.
+/// ([`Strip`]); [`Ends::Corners`] where the rule says nothing: [`joints`] or [`shared_images`] has none, or an edge
+/// parts seen from one of its faces and is cut seen from the other.
 ///
 /// # Preconditions
 /// `corners` are an open fan around the one vertex of `node`, in its order.
@@ -459,6 +489,9 @@ pub(super) fn rim_ends<'w>(
         }
         first = last + 1;
     }
+    let Some(images) = shared_images(&images, &joints, node.tolerance()) else {
+        return Ends::Corners;
+    };
     Ends::Mitred(FanEnds {
         corners: corners.to_vec(),
         images,
@@ -609,8 +642,8 @@ pub(super) fn end_in_one_point(
 
 /// The ends of the offsets at the vertex of `node`, at which one step ends, by the rule of the module, from the images
 /// of the vertex and the points of the new edges beside it (`known`). None where the rule gives none: another number of
-/// steps ends there, [`joints`] has none, there are not two tips of the two edges of one face in one plane, a tip lies
-/// before its edge or none beyond it, or the step face lies in the plane of the mitre.
+/// steps ends there, [`joints`] or [`shared_images`] has none, there are not two tips of the two edges of one face in
+/// one plane, a tip lies before its edge or none beyond it, or the step face lies in the plane of the mitre.
 ///
 /// # Preconditions
 /// `corners` are a closed fan around the one vertex of `node`, in its order.
@@ -671,8 +704,8 @@ pub(super) fn step_ends<'w>(
     }
     let step = corners[0].into.edge().id();
     Some(FanEnds {
+        images: shared_images(&images, &joints, node.tolerance())?,
         corners,
-        images,
         joints,
         flat: [None; 2],
         step: Some(step),
@@ -827,7 +860,8 @@ pub(super) fn mitred_plan(
     let corners = &ends.corners;
     let mut placed = PlacedEnds::default();
     let mut end_at =
-        |key: (Image, usize), point: Vec3, known: Option<f64>| placed.end(node, edges[&key.0], key, point, known);
+        |key: (Image, usize), point: (Vec3, f64), known: Option<f64>| placed.end(edges[&key.0], key, point, known);
+    let tol = node.tolerance();
     // The first and the last edge of the fan are images. They end at the image of the vertex, or, where they are flat,
     // at the tip beside them.
     let last = corners.len() - 1;
@@ -841,15 +875,15 @@ pub(super) fn mitred_plan(
     ];
     for ((key, image, joint), flat) in outer.into_iter().zip(ends.flat) {
         match (joint, flat) {
-            (Some(Joint::Tip { point, .. }), Some(flat)) => end_at(key, *point, Some(flat.at))?,
+            (Some(Joint::Tip { point, .. }), Some(flat)) => end_at(key, (*point, tol), Some(flat.at))?,
             _ => end_at(key, image, edges[&key.0].own_end(key.1))?,
         }
     }
     for (i, joint) in ends.joints.iter().enumerate() {
         let key = corners[i].ends(steps, gaps)[1];
         match joint {
-            Joint::Tip { point, .. } => end_at(key, *point, None)?,
-            Joint::InPlane { point, at, .. } => end_at(key, *point, Some(*at))?,
+            Joint::Tip { point, .. } => end_at(key, (*point, tol), None)?,
+            Joint::InPlane { point, at, .. } => end_at(key, (*point, tol), Some(*at))?,
             Joint::Shared => end_at(key, ends.images[i], edges[&key.0].own_end(key.1))?,
         }
     }
@@ -894,7 +928,8 @@ pub(super) fn mitred_plan(
         beside.push(if ends.joins_tips(i) {
             [section(from, to, leaves, &points)?; 2]
         } else {
-            let image = place(&mut points, ends.images[i], node.tolerance());
+            let (image, known) = ends.images[i];
+            let image = place(&mut points, image, known);
             [
                 section(from, image, arrives, &points)?,
                 section(image, to, leaves, &points)?,
