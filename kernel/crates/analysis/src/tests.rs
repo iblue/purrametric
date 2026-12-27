@@ -2060,6 +2060,32 @@ fn an_edge_below_its_minimum_size_says_its_length_as_the_full_check_finds_it() {
 }
 
 #[test]
+fn an_edge_bears_the_largest_tolerance_with_which_it_meets_its_minimum_size() {
+    // Squares shorter and longer than the minimum size at the largest local tolerance, 0.01.
+    let minimum = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
+    for (side, borne) in [
+        (minimum / 4.0, MAX_LOCAL_TOL / 4.0),
+        (minimum, MAX_LOCAL_TOL),
+        (2.0 * minimum, MAX_LOCAL_TOL),
+    ] {
+        let mut world = World::new();
+        square(&mut world, side, Facing::Outward);
+        name_all(&mut world);
+        let (_, e, v, ..) = square_objects(&world);
+        let most = world.edge(e[1]).largest_tolerance_borne();
+        assert!((most - borne).abs() < LINEAR_RESOLUTION * borne, "side {side}: {most}");
+        // Half of it is borne, twice as much is not where the length decides; what the edge has does not count.
+        world.vertex_mut(v[2]).set_tol(most / 2.0);
+        assert_eq!(world.edge(e[1]).below_minimum_size(), None, "side {side}");
+        if side < minimum {
+            world.vertex_mut(v[2]).set_tol(2.0 * most);
+            assert!(world.edge(e[1]).below_minimum_size().is_some(), "side {side}");
+        }
+        assert_eq!(world.edge(e[1]).largest_tolerance_borne(), most, "side {side}");
+    }
+}
+
+#[test]
 fn the_full_check_finds_short_edges_and_vertices_off_their_curves() {
     let mut world = World::new();
     square(&mut world, 1.0, Facing::Outward);

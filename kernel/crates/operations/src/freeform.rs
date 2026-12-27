@@ -30,8 +30,14 @@
 //! far the angle between its Faces parts them over their size where that makes it smooth ([`settle_tangency`]); that of
 //! a Vertex at one covers the ends there.
 //!
+//! **What an Edge bears.** A tolerance is at most [`MAX_LOCAL_TOL`], and an Edge is at least [`MIN_FEATURE_FACTOR`]
+//! times as long as the largest one it and its Vertices have ([`AnalysisEdgeRef::below_minimum_size`]). So a short Edge
+//! bears less ([`AnalysisEdgeRef::largest_tolerance_borne`]): one of 0.004 mm at most 0.0004 mm. This holds for every
+//! tolerance a Freeform gives. A gap that an Edge does not bear asks for a nearer net, and where no net asked for is
+//! near enough, the Face comes off; an angle that it does not bear leaves it an Edge that is not smooth.
+//!
 //! **A Face comes off** its Body, as a sheet of its own ([`unknit`]), where its base net leaves an Edge that it shares
-//! with another Face, or a Vertex there, by more than [`MAX_LOCAL_TOL`]:
+//! with another Face, or a Vertex there, by more than the Edges there bear:
 //!
 //! | The Edge the base net leaves | What happens |
 //! |---|---|
@@ -45,17 +51,16 @@
 //! Body: the conditions say what it aims at, and what it misses, the gap included, is measured against the Faces it came
 //! off ([`FreeformEdge::missed`]). No control point of it is bound but those that decide how it continues itself across
 //! a seam: the two sides of a seam hold each other, so the sheet stays closed there whatever the edits do. Where they
-//! part by more than [`MAX_LOCAL_TOL`] without edits it fails with [`FreeformError::EdgeOff`]. The base net alone
-//! decides, before the edits: they leave a held Edge where it is, so no edit takes a Face off or brings it back.
+//! part by more than the seam bears without edits it fails with [`FreeformError::EdgeOff`]. The base net alone decides,
+//! before the edits: they leave a held Edge where it is, so no edit takes a Face off or brings it back.
 //!
-//! **Accepted** is a result whose held Edges and their Vertices stay within [`MAX_LOCAL_TOL`] and in which no rebuilt
-//! Face cuts a Face of its Body ([`FaceAlgorithmsBodyRef::crossing_faces_of`], which leaves out the Faces that share an
-//! Edge or a Vertex with it); one that came off is held against the Body it came off. How far the Faces at a shared
-//! held Edge or at a target are from continuing each other is measured and reported ([`FreeformEdge::joint`]), with the
-//! orders missed by the kernel's rule
-//! ([`FreeformEdge::missed`]): in a net of given spans that is not judged, so that a user sees a net that misses an
-//! order and works on it. A net whose spans are sought is accepted only with its shared held Edges within
-//! [`JOINT_LIMITS`].
+//! **Accepted** is a result in which every Edge bears the gaps of the held Edges and of their Vertices, and in which no
+//! rebuilt Face cuts a Face of its Body ([`FaceAlgorithmsBodyRef::crossing_faces_of`], which leaves out the Faces that
+//! share an Edge or a Vertex with it); one that came off is held against the Body it came off. How far the Faces at a
+//! shared held Edge or at a target are from continuing each other is measured and reported ([`FreeformEdge::joint`]),
+//! with the orders missed by the kernel's rule ([`FreeformEdge::missed`]): in a net of given spans that is not judged,
+//! so that a user sees a net that misses an order and works on it. A net whose spans are sought is accepted only with
+//! its shared held Edges within [`JOINT_LIMITS`].
 //!
 //! **Smooth** in the World is an Edge only by the tangency rule of the kernel, which is stricter: over two Faces 100 mm
 //! wide, with the largest tolerance an Edge may have, it allows 0.0006° where the limits allow 0.01°.
@@ -97,7 +102,7 @@
 //! without a Face, and the crossings of a rebuilt Face with the Faces that share an Edge or a Vertex with it.
 
 use std::cell::OnceCell;
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -118,8 +123,8 @@ use pm_geometry::{
 use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, agrees_to_order_within,
-    compare_parameters, compare_with_tolerance, equal_exact, exceeds_local_tolerance, largest_exact, part_bounds,
-    same_parameter, total_order_key,
+    compare_exact, compare_parameters, compare_with_tolerance, equal_exact, exceeds_local_tolerance, largest_exact,
+    part_bounds, same_parameter, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneId, LaneRef, VertexId, World};
@@ -444,13 +449,16 @@ pub enum FreeformError {
         /// The Edge.
         edge: EdgeId,
     },
-    /// A held seam, both Lanes of which lie in the rebuilt Face, or a Vertex at one, lies farther than [`MAX_LOCAL_TOL`]
-    /// from the new Face: along every other held Edge the Face comes off instead.
+    /// A held seam, both Lanes of which lie in the rebuilt Face, or a Vertex at one, lies farther from the new Face than
+    /// the Edges there bear: than [`MAX_LOCAL_TOL`], or than the length of a short one allows. Along every other held
+    /// Edge the Face comes off instead.
     EdgeOff {
-        /// The Edge farthest off.
+        /// The Edge whose gap is the largest multiple of what it may be.
         edge: EdgeId,
         /// Its gap, in mm.
         gap: f64,
+        /// The most the gap may be, in mm.
+        most: f64,
     },
     /// A shared held Edge misses an order of its condition by more than [`JOINT_LIMITS`] in every net tried within the
     /// tolerance asked.
@@ -576,7 +584,11 @@ impl FreeformError {
             EditsOnPieces { face: f } => EditsOnPieces { face: face(f) },
             NoCommonTangentPlane { edge: e } => NoCommonTangentPlane { edge: edge(e) },
             NoTarget { edge: e } => NoTarget { edge: edge(e) },
-            EdgeOff { edge: e, gap } => EdgeOff { edge: edge(e), gap },
+            EdgeOff { edge: e, gap, most } => EdgeOff {
+                edge: edge(e),
+                gap,
+                most,
+            },
             ContinuityMissed {
                 edge: e,
                 order,
@@ -677,7 +689,7 @@ pub struct FreeformEdge {
     /// apart there, and at a target.
     pub joint: Option<JointMismatch>,
     /// The orders of the condition missed by the kernel's rule of continuity though the Edge is accepted, the lowest first;
-    /// none where it meets them all and is smooth. Where the gap is more than [`MAX_LOCAL_TOL`] (at a target, at an Edge
+    /// none where it meets them all and is smooth. Where the gap is more than the Edge bears (at a target, at an Edge
     /// where two Faces came apart, at an open Edge that does not stay where it was) that is G0 alone.
     pub missed: Vec<MissedOrder>,
     /// The angle in radians by which the held sides that meet at an end of the Edge span another tangent plane than the
@@ -707,6 +719,8 @@ pub struct EdgeMiss {
     pub edge: EdgeId,
     /// How far the base net leaves it, or a Vertex at its ends, in mm.
     pub gap: f64,
+    /// The most the gap may be, in mm: [`MAX_LOCAL_TOL`], or what the length of a short Edge there allows.
+    pub most: f64,
     /// Whether the Face was to be cut where its sides jump ([`FreeformSpec::split`]) and could not be, because they
     /// jump in both directions of the net and cuts across both would cross.
     pub jumps_both_ways: bool,
@@ -872,31 +886,71 @@ fn across(lane: LaneRef<'_>) -> Across {
     }
 }
 
-/// How far the trim `carried` on `surface` lies from the curve of `edge` and, at its ends, from the Vertices there: what
-/// the tolerances of these would have to cover.
-///
-/// # Cost
-/// A few evaluations per span of the Edge.
-fn gap_on(edge: EdgeRef<'_>, carried: &PCurve, surface: &Surface) -> f64 {
-    let (t0, t1) = (edge.t0(), edge.t1());
-    let along = edge.curve().deviation_on_surface(surface, carried, t0, t1);
-    let ends = [(edge.start(), t0), (edge.end(), t1)];
-    let at_ends = ends
-        .into_iter()
-        .filter_map(|(vertex, t)| Some(carried.eval_on(surface, t).dist(vertex?.point())));
-    largest_exact(
-        at_ends,
-        along,
-        "distances of one trim from its Edge, the largest decides",
-    )
+/// A gap at an Edge against the most it may be there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Gap {
+    /// How far a trim lies from the Edge, or from a Vertex at its end, in mm.
+    size: f64,
+    /// The largest tolerance that the Edges which would have it bear ([`AnalysisEdgeRef::largest_tolerance_borne`]).
+    most: f64,
 }
 
-/// Whether an Edge or a Vertex cannot have the gap `gap` as its tolerance.
-fn is_too_far(gap: f64) -> bool {
-    match compare_with_tolerance(gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
-        Comparison::Less => false,
-        Comparison::Within | Comparison::Greater => true,
+impl Gap {
+    /// The multiple of what it may be.
+    fn excess(self) -> f64 {
+        self.size / self.most
     }
+
+    /// Of the two the larger multiple of what it may be; of equal ones this.
+    fn worse(self, other: Gap) -> Gap {
+        match total_order_key(self.excess()).cmp(&total_order_key(other.excess())) {
+            Ordering::Less => other,
+            Ordering::Equal | Ordering::Greater => self,
+        }
+    }
+
+    /// Whether the Edges there cannot have it as their tolerance.
+    fn is_too_far(self) -> bool {
+        match compare_with_tolerance(self.size, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
+            Comparison::Less => {
+                compare_exact(
+                    self.size,
+                    self.most,
+                    "a gap against the most the minimum size of an Edge leaves it, which is the rule checked",
+                ) == Ordering::Greater
+            }
+            Comparison::Within | Comparison::Greater => true,
+        }
+    }
+}
+
+/// The Edge with the gap that is the largest multiple of what it may be, whatever their order; of equal ones the Edge
+/// with the lowest ID.
+fn worst_gap(gaps: impl IntoIterator<Item = (EdgeId, Gap)>) -> Option<(EdgeId, Gap)> {
+    gaps.into_iter()
+        .max_by_key(|&(edge, gap)| (total_order_key(gap.excess()), Reverse(edge)))
+}
+
+/// How far the trim `carried` on `surface` lies from the curve of `edge` or, at its ends, from the Vertices there: of
+/// these gaps the worst against what the Edge bears, and at a Vertex every Edge that ends in it.
+///
+/// # Cost
+/// A few evaluations per span of the Edge, and what the Edges at its Vertices bear.
+fn gap_on(edge: EdgeRef<'_>, carried: &PCurve, surface: &Surface) -> Gap {
+    let (t0, t1) = (edge.t0(), edge.t1());
+    let along = Gap {
+        size: edge.curve().deviation_on_surface(surface, carried, t0, t1),
+        most: edge.largest_tolerance_borne(),
+    };
+    let ends = [(edge.start(), t0), (edge.end(), t1)];
+    let at_ends = ends.into_iter().filter_map(|(vertex, t)| {
+        let vertex = vertex?;
+        let size = carried.eval_on(surface, t).dist(vertex.point());
+        let around = vertex.edges().map(|edge| edge.largest_tolerance_borne());
+        let gaps = around.map(move |most| Gap { size, most });
+        gaps.reduce(Gap::worse)
+    });
+    at_ends.fold(along, Gap::worse)
 }
 
 /// The reason of a sides map that cannot be made.
@@ -1239,7 +1293,7 @@ impl<'a> Chart<'a> {
     }
 
     /// Its Edges that are to stay where they are, each with its index and how far the base net `net` leaves it.
-    fn gaps(&self, world: &World, net: &NurbsSurface) -> impl Iterator<Item = (EdgeId, usize, f64)> {
+    fn gaps(&self, world: &World, net: &NurbsSurface) -> impl Iterator<Item = (EdgeId, usize, Gap)> {
         let surface = Surface::Nurbs(Arc::new(net.clone()));
         let staying = self.edges.iter().enumerate().filter(|(_, edge)| !edge.follows);
         staying.map(move |(k, edge)| {
@@ -1334,7 +1388,7 @@ impl<'a> Chart<'a> {
         let mut edges = self.edges.clone();
         for (edge, planned, gap) in self.gaps(world, &base.surface) {
             if released.edges.contains(&edge) {
-                edges[planned].left = Some(gap);
+                edges[planned].left = Some(gap.size);
                 edges[planned].follows = true;
             }
         }
@@ -1342,11 +1396,12 @@ impl<'a> Chart<'a> {
         if released.faces.contains(&face) {
             let gaps = self.gaps(world, &base.surface);
             let shared = gaps.filter(|&(_, k, _)| across(world.lane(self.lanes[k].lane)) == Across::Other);
-            let (edge, gap) = farthest_off(shared.map(|(edge, _, gap)| (edge, gap)))
+            let (edge, gap) = worst_gap(shared.map(|(edge, _, gap)| (edge, gap)))
                 .expect("a Face comes off its Body at an Edge to another Face");
             off = Some(EdgeMiss {
                 edge,
-                gap,
+                gap: gap.size,
+                most: gap.most,
                 jumps_both_ways: false,
             });
             for (bound, at_seam) in base.bound.iter_mut().zip(self.bound_at_seams(world, &base.surface)) {
@@ -2055,7 +2110,7 @@ fn faces_leaving(world: &World, plans: &[Plan], edge: EdgeId) -> BTreeSet<FaceId
     });
     let at_edge: Vec<LaneRef<'_>> = at_edge.collect();
     let of = |lanes: &mut dyn Iterator<Item = &LaneRef<'_>>| lanes.map(|lane| lane.face().id()).collect();
-    let is_leaving = |lane: &&LaneRef<'_>| is_too_far(gap_on(lane.edge(), lane.pcurve(), lane.face().surface()));
+    let is_leaving = |lane: &&LaneRef<'_>| gap_on(lane.edge(), lane.pcurve(), lane.face().surface()).is_too_far();
     let leaving: BTreeSet<FaceId> = of(&mut at_edge.iter().filter(is_leaving));
     match leaving.is_empty() {
         true => of(&mut at_edge.iter()),
@@ -2063,10 +2118,40 @@ fn faces_leaving(world: &World, plans: &[Plan], edge: EdgeId) -> BTreeSet<FaceId
     }
 }
 
+/// The refusal of a result with the held Edges `off`, each with a gap, in any order and with repetitions; none where
+/// there are none. An Edge given twice counts with the gap that is the larger multiple of what it may be, and of all
+/// Edges the one with the largest multiple is the worst.
+fn too_far_off(world: &World, plans: &[Plan], off: impl IntoIterator<Item = (EdgeId, Gap)>) -> Option<Refusal> {
+    let mut faults: BTreeMap<EdgeId, Gap> = BTreeMap::new();
+    for (edge, gap) in off {
+        let known = faults.entry(edge).or_insert(gap);
+        *known = known.worse(gap);
+    }
+    let fault = |(edge, gap): (EdgeId, Gap)| FreeformError::EdgeOff {
+        edge,
+        gap: gap.size,
+        most: gap.most,
+    };
+    let worst = worst_gap(faults.iter().map(|(&edge, &gap)| (edge, gap)))?;
+    Some(Refusal {
+        error: fault(worst),
+        leaving: faults
+            .keys()
+            .map(|&edge| (edge, faces_leaving(world, plans, edge)))
+            .collect(),
+        edges: faults
+            .into_iter()
+            .map(|(edge, gap)| (edge, fault((edge, gap))))
+            .collect(),
+    })
+}
+
 /// Takes the gaps of the held Edges that stay where they are, of the seams, which stay closed also where they go with
-/// their Face, and of the Vertices `held` at them as their tolerances, where all of them stay below [`MAX_LOCAL_TOL`].
-/// Otherwise every Edge that does not is at fault, the one farthest off the worst; a Vertex counts for the Edge with the
-/// largest gap among the held ones at it.
+/// their Face, and of the Vertices `held` at them as their tolerances, where every Edge bears them (see the module),
+/// itself or in a Vertex at its end. Such an Edge may bound other Faces only and end in a Vertex of a rebuilt one.
+///
+/// Otherwise every Edge with a gap that is too large is at fault ([`too_far_off`]); a Vertex counts for the Edge with
+/// the largest gap among the held ones at it.
 fn take_gaps(world: &mut World, plans: &[Plan], held: &BTreeSet<VertexId>) -> Result<(), Refusal> {
     let edges: BTreeMap<EdgeId, f64> = plans
         .iter()
@@ -2074,37 +2159,38 @@ fn take_gaps(world: &mut World, plans: &[Plan], held: &BTreeSet<VertexId>) -> Re
         .filter(|(planned, edge)| !edge.follows || across(world.lane(planned.lane)) == Across::Itself)
         .map(|(_, edge)| (edge.edge, world.edge(edge.edge).deviation()))
         .collect();
-    let vertices: BTreeMap<VertexId, f64> = held
+    // Per Vertex its gap and the Edge it counts for.
+    let vertices: BTreeMap<VertexId, (f64, Option<EdgeId>)> = held
         .iter()
-        .map(|&vertex| (vertex, world.vertex(vertex).deviation()))
+        .map(|&vertex| {
+            let around = world.vertex(vertex).edges().map(|edge| edge.id());
+            let farthest = farthest_off(around.filter_map(|edge| edges.get(&edge).map(|&own| (edge, own))));
+            (
+                vertex,
+                (world.vertex(vertex).deviation(), farthest.map(|(edge, _)| edge)),
+            )
+        })
         .collect();
-    let at_vertices = vertices.iter().filter_map(|(&vertex, &gap)| {
-        let around = world.vertex(vertex).edges().map(|edge| edge.id());
-        let (edge, _) = farthest_off(around.filter_map(|edge| edges.get(&edge).map(|&own| (edge, own))))?;
-        Some((edge, gap))
-    });
-    let mut off: Vec<(EdgeId, f64)> = edges.iter().map(|(&edge, &gap)| (edge, gap)).collect();
-    off.extend(at_vertices);
-    off.retain(|&(_, gap)| is_too_far(gap));
-    if let Some((edge, gap)) = farthest_off(off.iter().copied()) {
-        // An Edge that is off itself and at a Vertex takes the larger gap: the later of two entries counts.
-        off.sort_by_key(|&(_, gap)| total_order_key(gap));
-        return Err(Refusal {
-            error: FreeformError::EdgeOff { edge, gap },
-            leaving: off
-                .iter()
-                .map(|&(edge, _)| (edge, faces_leaving(world, plans, edge)))
-                .collect(),
-            edges: off
-                .into_iter()
-                .map(|(edge, gap)| (edge, FreeformError::EdgeOff { edge, gap }))
-                .collect(),
+    let around = vertices.keys().flat_map(|&vertex| world.vertex(vertex).edges());
+    let touched: BTreeSet<EdgeId> = around.map(|edge| edge.id()).chain(edges.keys().copied()).collect();
+    let off = touched.into_iter().flat_map(|edge| {
+        let most = world.edge(edge).largest_tolerance_borne();
+        let own = edges.get(&edge).map(|&size| (edge, size));
+        let ends = world.edge(edge).vertices().filter_map(|vertex| {
+            let &(size, at_fault) = vertices.get(&vertex.id())?;
+            Some((at_fault?, size))
         });
+        own.into_iter()
+            .chain(ends)
+            .map(move |(at_fault, size)| (at_fault, Gap { size, most }))
+    });
+    if let Some(refusal) = too_far_off(world, plans, off.filter(|(_, gap)| gap.is_too_far())) {
+        return Err(refusal);
     }
     for (edge, gap) in edges {
         world.edge_mut(edge).set_tol(gap);
     }
-    for (vertex, gap) in vertices {
+    for (vertex, (gap, _)) in vertices {
         world.vertex_mut(vertex).raise_tol(gap);
     }
     Ok(())
@@ -2131,7 +2217,7 @@ fn joint_segments(segments: usize) -> usize {
 /// has one of two reasons:
 /// - **the gap**, how far the Edge lies from its Faces, which it has from [`take_gaps`];
 /// - **the turn**, angle times size, how far the Faces part by their angle: for an Edge held to G1 or more whose gap is
-///   less, where an Edge may hold it ([`MAX_LOCAL_TOL`]) and is smooth with it. It is an upper bound of the gap.
+///   less, where the Edge bears it (see the module) and is smooth with it. It is an upper bound of the gap.
 ///
 /// An Edge that is not smooth keeps the tolerance of its gap.
 fn settle_tangency(world: &mut World, edge: EdgeId, order: Continuity, segments: usize) -> Vec<MissedOrder> {
@@ -2147,7 +2233,8 @@ fn settle_tangency(world: &mut World, edge: EdgeId, order: Continuity, segments:
         world.edge_mut(edge).set_tol(tol);
     }
     world.edge_mut(edge).set_smooth(false);
-    let smooth = world.edge(edge).joins_smoothly_along(CONVEXITY_SAMPLES);
+    let bears = world.edge(edge).below_minimum_size().is_none();
+    let smooth = bears && world.edge(edge).joins_smoothly_along(CONVEXITY_SAMPLES);
     world.edge_mut(edge).set_smooth(smooth);
     match of_turn {
         Some(tol) if smooth => missed.retain(|missed| missed.is_missed_with(tol)),
@@ -2245,7 +2332,7 @@ fn measure_joints(before: &World, world: &World, plans: &mut [Plan]) {
             let Some(other) = planned.target.or(planned.beside) else {
                 if condition.follows {
                     let gap = gap_on(before.edge(condition.edge), lane.pcurve(), lane.face().surface());
-                    condition.missed = is_too_far(gap).then(|| position(gap)).into_iter().collect();
+                    condition.missed = gap.is_too_far().then(|| position(gap.size)).into_iter().collect();
                 } else {
                     let measured = || lane.edge().joint_mismatch(joint_segments(segments));
                     condition.joint = *shared.entry(condition.edge).or_insert_with(measured);
@@ -2253,9 +2340,27 @@ fn measure_joints(before: &World, world: &World, plans: &mut [Plan]) {
                 continue;
             };
             let joint = lane.joint_mismatch_to(world.lane(other), segments);
-            condition.missed = match compare_with_tolerance(joint.gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
-                Comparison::Less | Comparison::Within => joint.missed(order, lane.edge().tolerance()),
-                Comparison::Greater => vec![position(joint.gap)],
+            let gap = match planned.target {
+                // No Edge has the gap to another Body as its tolerance.
+                Some(_) => Gap {
+                    size: joint.gap,
+                    most: MAX_LOCAL_TOL,
+                },
+                // What the Edge would have to bear were the two still joined there.
+                None => {
+                    let edge = before.edge(condition.edge);
+                    let between = Gap {
+                        size: joint.gap,
+                        most: edge.largest_tolerance_borne(),
+                    };
+                    let sides = [lane, world.lane(other)];
+                    let of_sides = sides.map(|side| gap_on(edge, side.pcurve(), side.face().surface()));
+                    of_sides.into_iter().fold(between, Gap::worse)
+                }
+            };
+            condition.missed = match gap.is_too_far() {
+                true => vec![position(gap.size)],
+                false => joint.missed(order, lane.edge().tolerance()),
             };
             condition.joint = Some(joint);
         }
@@ -2667,7 +2772,7 @@ impl Released {
         for (chart, base) in bases.filter(|(chart, _)| !task.pieces.contains_key(&chart.face)) {
             let missed = chart
                 .gaps(world, &base.surface)
-                .filter(|&(_, _, gap)| is_too_far(gap))
+                .filter(|(_, _, gap)| gap.is_too_far())
                 .map(|(edge, k, _)| (edge, across(world.lane(chart.lanes[k].lane))));
             released.add(chart.face, missed);
         }

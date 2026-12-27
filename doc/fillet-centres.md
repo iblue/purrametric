@@ -340,7 +340,9 @@ Where no corner within the largest local tolerance holds the crossings one way, 
 
 One corner for near crossings is right because of what it leaves to the next operation. Between two corners stands an Edge as long as their distance d, and a later operation may widen them to a tenth of d before that Edge is too short. One corner in the middle takes d / 2 and what the crossings are known to, and leaves the rest of the largest local tolerance. For crossings 3 × 10⁻⁴ mm apart that is 3 × 10⁻⁵ mm against 8.4 × 10⁻⁴ mm. A round that grows also changes its topology only once this way.
 
-The middle matters most on a crease between two fitted Faces. Two rounds of 1 mm cross one that is known to 1.55 × 10⁻⁴ mm at places 8.7 × 10⁻⁴ mm apart. A corner on either crossing would need 1.02 × 10⁻³ mm to hold the other. The one between them needs 5.9 × 10⁻⁴ mm, and it lies within 10⁻⁷ mm of both rounds.
+The middle matters most on a crease between two fitted Faces. Two rounds of 1 mm cross one that is known to 1.55 × 10⁻⁴ mm at places 8.7 × 10⁻⁴ mm apart. A corner on either crossing would need 8.8 × 10⁻⁴ mm to hold the other. The one between them needs 4.5 × 10⁻⁴ mm, and it lies within 10⁻⁷ mm of both rounds.
+
+The tolerance of the crease is no part of these ways. A corner is the larger of what it needs for the crease and of what it needs for the ends of the two contacts, each of them its distance and what the contact is known to. The same holds along the stretch between two corners: a corner holds the end of the stretch by its distance and the tolerance of the stretch, and its own tolerance beside that, not on top of it. Two rounds of 1.8 mm that cross a crease known to 1.9 × 10⁻⁴ mm at places 1.76 × 10⁻³ mm apart are too near for an Edge of that tolerance. The corner between them needs 8.9 × 10⁻⁴ mm. With the tolerance of the crease on top of the way it would need 1.07 × 10⁻³ mm, more than a Vertex may have, and both rounds together would be refused.
 
 | The corner on the crease | The mitre |
 |---|---|
@@ -504,13 +506,16 @@ The endpoint widths determine the space needed by neighbouring rolls. The strip 
 
 A contact can enter a Face at a tangent runout, stay inside and still touch the Edge being rounded over a short interval. Splitting there would leave the two sides of the strip indistinguishable. Read the ordered crossings from the tangent end, reversing entry and exit when reading from the upper end.
 
+A contact can also pass the guide beside such an end. In a blend that [closes there itself](fillet-radius.md#sections-beside-the-tangent-end) the place of the ball across the guide is modelled. An error of that place slides both contacts along two Faces that are almost one, and one of them can lie outside the guide up to the Vertex, by more than the tolerances of contact and guide. It lies on the Face beyond the guide all the while, so it has left neither support, and the strip runs on.
+
 | Evidence | Treatment |
 |---|---|
 | A hit at the terminal Point itself | Keep the hit with the end. |
 | Immediately after entry at the original tangent endpoint, a touching interval lies entirely on Lanes of the guide, its midpoint classifies inside, and the strip still fits in one Vertex at the far end of the interval | Keep that hit with the end too. Both hits remain available for the boundary walk. |
+| Next to the terminal hit at the original tangent endpoint of a blend that closes there itself, the contact passes out over Lanes of the guide towards that end, and halfway from the hit to the end it lies on the other support within its own tolerance | Keep that hit with the end too. |
 | A later hit, a different Edge, a resolved strip, or any other classification | Use the ordinary support transition rules. |
 
-The bound on strip width is the sum of the two contact distances to the guide at the same station. It uses the same Edge tolerance, minimum size and local tolerance limit as a terminal section. Checking the immediate neighbour needs at most one extra section sample and one Face classification per end and side, with constant extra storage.
+The bound on strip width is the sum of the two contact distances to the guide at the same station. It uses the same Edge tolerance, minimum size and local tolerance limit as a terminal section. Checking the immediate neighbour needs at most one extra section sample and one Face classification, or one projection onto the other support, per end and side, with constant extra storage.
 
 ## A cliff at a shared section
 

@@ -13,8 +13,8 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Contact, CurveOverlap, DistanceCheck, IntersectionError};
 use pm_geometry::{CurveEval, PCurve, PCurveEval, ParameterAxis, Regularity, Surface, SurfaceEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, classify,
-    compare_exact, compare_parameters, exceeds_stored_tolerance, larger_exact, largest_exact, same_parameter,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3,
+    classify, compare_exact, compare_parameters, exceeds_stored_tolerance, larger_exact, largest_exact, same_parameter,
     smaller_exact, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
@@ -898,14 +898,26 @@ fn folds_in(surface: &Surface, cell: Box2) -> bool {
 }
 
 /// The length of an edge below its minimum size, [`MIN_FEATURE_FACTOR`] times the largest tolerance of the edge and
-/// its vertices; none for an edge that meets it. A chord of the curve longer than the minimum size by more than the
-/// linear resolution, to which lengths are measured, proves the edge long enough without measuring its length
-/// ([`GeometricAlgorithmsCurve::is_longer_than`]); every other edge is measured.
+/// its vertices; none for an edge that meets it.
+///
+/// # Cost
+/// That of [`length_below`].
+pub(crate) fn below_minimum_size(edge: EdgeRef<'_>) -> Option<f64> {
+    length_below(edge, MIN_FEATURE_FACTOR * edge.largest_tolerance())
+}
+
+/// See [`crate::AnalysisEdgeRef::largest_tolerance_borne`].
+pub(crate) fn largest_tolerance_borne(edge: EdgeRef<'_>) -> f64 {
+    length_below(edge, MIN_FEATURE_FACTOR * MAX_LOCAL_TOL).map_or(MAX_LOCAL_TOL, |length| length / MIN_FEATURE_FACTOR)
+}
+
+/// The length of an edge shorter than the size `minimum`; none for an edge that reaches it. A chord of the curve longer
+/// than that by more than the linear resolution, to which lengths are measured, proves the edge long enough without
+/// measuring its length ([`GeometricAlgorithmsCurve::is_longer_than`]); every other edge is measured.
 ///
 /// # Cost
 /// Two or three evaluations of the curve where a chord decides; otherwise the length ([`OrientedEdgeRef::length`]).
-pub(crate) fn below_minimum_size(edge: EdgeRef<'_>) -> Option<f64> {
-    let minimum = MIN_FEATURE_FACTOR * edge.largest_tolerance();
+fn length_below(edge: EdgeRef<'_>, minimum: f64) -> Option<f64> {
     if edge
         .curve()
         .is_longer_than(edge.t0(), edge.t1(), minimum + LINEAR_RESOLUTION)

@@ -31,7 +31,7 @@ use pm_fwpart::{Cause, Stop, TranslationError};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
 use pm_geometry::{Continuity, JOINT_LIMITS};
 use pm_naming::{Name, NameError};
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_operations::{
     BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_MAX_SPANS, FreeformError,
     GroupError, ImportError, KnitError, LoftError, MeowError, NetFailure, NoChartReason, OffsetFacesError, OpenEnd,
@@ -1154,8 +1154,8 @@ impl Coded for OperationFailure {
                     FreeformError::NoTarget { .. } => {
                         data.segment("NoTarget");
                     }
-                    FreeformError::EdgeOff { gap, .. } => {
-                        data.segment("EdgeOff").number(gap).number(MAX_LOCAL_TOL);
+                    FreeformError::EdgeOff { gap, most, .. } => {
+                        data.segment("EdgeOff").number(gap).number(most);
                     }
                     FreeformError::TargetRefused { reason, .. } => {
                         data.segment("TargetRefused").segment(match reason {
@@ -1879,6 +1879,7 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             face,
             edge,
             gap,
+            most,
             jumps_both_ways,
         } => ErrorView {
             code: match jumps_both_ways {
@@ -1887,7 +1888,7 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             }
             .to_string(),
             objects: vec![names.id(face), names.id(edge)],
-            numbers: vec![*gap, MAX_LOCAL_TOL],
+            numbers: vec![*gap, *most],
             position: None,
         },
         FeatureWarning::ContinuityMissed { edge, order, measured } => ErrorView {
@@ -3637,9 +3638,13 @@ mod tests {
                 vec![],
             ),
             (
-                FreeformError::EdgeOff { edge, gap: 0.25 },
+                FreeformError::EdgeOff {
+                    edge,
+                    gap: 0.25,
+                    most: 0.125,
+                },
                 "Operation.Freeform.EdgeOff",
-                vec![0.25, MAX_LOCAL_TOL],
+                vec![0.25, 0.125],
             ),
             (
                 FreeformError::ToleranceNotReached {
@@ -3840,13 +3845,14 @@ mod tests {
                 face: face(),
                 edge: Name::numbered(None, Token::Line, 1),
                 gap: 0.25,
+                most: 0.125,
                 jumps_both_ways,
             };
             let view = warning_view(&taken_off, &mut names);
             let objects = vec![names.id(&face()), names.id(&Name::numbered(None, Token::Line, 1))];
             assert_eq!(
                 (view.code.as_str(), view.objects, view.numbers),
-                (code, objects, vec![0.25, MAX_LOCAL_TOL])
+                (code, objects, vec![0.25, 0.125])
             );
         }
         let view = warning_view(&FeatureWarning::NetBound { face: face() }, &mut names);

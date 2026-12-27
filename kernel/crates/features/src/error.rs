@@ -1207,8 +1207,8 @@ pub enum FeatureWarning {
         /// The Edge.
         edge: Name,
     },
-    /// Freeform: the net of a Face does not reach an Edge that the Face shares with another one, by more than a Body may
-    /// bridge ([`pm_numerics::MAX_LOCAL_TOL`]); the Face came off its Body as a sheet of its own.
+    /// Freeform: the net of a Face does not reach an Edge that the Face shares with another one, by more than the Edges
+    /// there may bridge; the Face came off its Body as a sheet of its own.
     TakenOff {
         /// The Face.
         face: Name,
@@ -1216,6 +1216,8 @@ pub enum FeatureWarning {
         edge: Name,
         /// By how much, in mm, before the net was shaped by hand.
         gap: f64,
+        /// The most it may be, in mm: [`pm_numerics::MAX_LOCAL_TOL`], or what the length of a short Edge there allows.
+        most: f64,
         /// Whether the Face was to be cut where its sides jump and could not be, because they jump in both directions.
         jumps_both_ways: bool,
     },

@@ -33,6 +33,11 @@
 //! lies in the plane across the guide, and the foot of the centre on a support that leans along the guide by δ′ against
 //! the path of the ball lies r·δ′ along it. So the contact point is asked for in the plane of the cross section, and
 //! only its place across the edge comes from the ball.
+//!
+//! **Supports that turn the other way.** A support is known to a small angle only, and beside the end the two open by
+//! less than that. They can turn the other way there, and a ball of each by itself then puts the left contact point
+//! right of the right one. A band has no width there, not a negative one: both contact points take the place halfway
+//! between ([`in_order`]).
 
 use std::cmp::Ordering;
 
@@ -143,6 +148,32 @@ impl<const N: usize> Touching<N> {
             PointOfBall::Contact => self.contact,
             PointOfBall::Centre => self.centre,
         }
+    }
+}
+
+/// The places of both contact points of a cross section across the edge, the left one first and growing to the right,
+/// each with its first derivative by u, from those a ball on each support by itself has: these where they come in that
+/// order, and the place halfway between for both where the left one lies right of the right one. The change between the
+/// two is continuous: the places meet there.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] where they lie the wrong way round by more than the largest local tolerance: supports
+/// that turn the other way so far tell a side of their own, and no band of this one lies between them.
+///
+/// # Cost
+/// O(1).
+pub(super) fn in_order([left, right]: [Jet<f64, 2>; 2]) -> Result<[Jet<f64, 2>; 2], SolveError> {
+    let reversed = left.value() - right.value();
+    if exceeds_local_tolerance(reversed) {
+        return Err(SolveError::NotConverged);
+    }
+    match compare_exact(
+        reversed,
+        0.0,
+        "how far two places lie the wrong way round: at none both answers are the one place, so either side serves",
+    ) {
+        Ordering::Greater => Ok([left.plus(right).times(Jet::constant(0.5)); 2]),
+        Ordering::Less | Ordering::Equal => Ok([left, right]),
     }
 }
 
@@ -677,13 +708,14 @@ impl Build<'_> {
     /// 5. **Contact points on the supports.** In the plane of the cross section, (X − B)·B′ = −r·r′, and across it
     ///    where the ball of step 3 touches the support ([`Self::tells_across`]), moved by the slip of the limit times
     ///    f³. So both come together at the end, although the supports still open a little there where they are tangent
-    ///    only within a tolerance. In space they are the points of the circle of the cross section next to those places
+    ///    only within a tolerance. Between two surfaces that turn the other way both lie at one place ([`in_order`]).
+    ///    In space they are the points of the circle of the cross section next to those places
     ///    ([`Self::contact_on_support`] has those on the supports).
     ///
     /// # Errors
     /// Those of [`Self::touching`] on either support; [`SolveError::NotConverged`] where both centres lie farther
-    /// apart than the largest local tolerance: no ball touches both supports there within what a model may carry;
-    /// [`SolveError::Singular`] where the ball stands still.
+    /// apart than the largest local tolerance: no ball touches both supports there within what a model may carry; that
+    /// of [`in_order`]; [`SolveError::Singular`] where the ball stands still.
     ///
     /// # Cost
     /// Four times that of [`Self::touching`].
@@ -709,9 +741,17 @@ impl Build<'_> {
         let part = model.part(u);
         let slipped = part.times(part).times(part).lower::<2>();
         let across = along.cross(line.normal.lower());
-        let contact = |side: usize| {
-            let of = self.tells_across(side);
+        let tells = [0, 1].map(|side| self.tells_across(side));
+        let told = [0, 1].map(|side| {
             let slip = Jet3::of([model.slip[side], Vec3::ZERO]).times(slipped);
+            alone[side].point(tells[side]).lower().plus(slip).dot(across)
+        });
+        // The centre of the ball and a contact point of it have no order across the edge.
+        let places = match tells {
+            [PointOfBall::Contact, PointOfBall::Contact] => in_order(told)?,
+            [PointOfBall::Centre, _] | [_, PointOfBall::Centre] => told,
+        };
+        let contact = |side: usize| {
             let conditions = [
                 Condition {
                     of: PointOfBall::Contact,
@@ -719,9 +759,9 @@ impl Build<'_> {
                     level: ball.lower().dot(along).minus(growing),
                 },
                 Condition {
-                    of,
+                    of: tells[side],
                     across,
-                    level: alone[side].point(of).lower().plus(slip).dot(across),
+                    level: places[side],
                 },
             ];
             self.touching(side, r, &conditions, alone[side].place[0])

@@ -13,7 +13,9 @@ use pm_geometry::{
     PCurve, PCurveEval, Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, asin, atan2, cos, part_bounds, sin, sqrt};
+use pm_numerics::{
+    LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3, asin, atan2, cos, part_bounds, sin, sqrt,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Direction, EdgeId, FaceId, Facing, LaneRef, VertexId, World};
 
@@ -325,7 +327,7 @@ fn counts(world: &World, body: BodyId) -> [usize; 3] {
 /// point is bound. Returns the Edge the net leaves the farthest and its gap.
 fn came_off(world: &World, face: &FreeformFace) -> EdgeMiss {
     let miss = face.off.expect("the Face came off");
-    assert!(miss.gap > MAX_LOCAL_TOL);
+    assert!(miss.gap > miss.most, "{miss:?}");
     let body = world.face(face.face).body();
     assert_eq!((body.kind(), body.faces().count()), (BodyKind::Sheet, 1));
     assert!(face.edges.iter().all(|edge| edge.follows));
@@ -422,35 +424,56 @@ fn an_open_edge_the_net_misses_goes_with_it_and_the_face_stays() {
 /// A block 20 wide whose sides y = 0 and y = 10 bulge outwards as arcs of the radii `below` and `above`; without
 /// `above` that side is flat.
 fn barrel(world: &mut World, below: f64, above: Option<f64>) -> BodyId {
+    barrel_of(world, (below, above), 5.0, None)
+}
+
+/// The block of [`barrel`], `height` high; with `short` the arc of the side y = 0 is divided into three on one circle,
+/// of which the middle one begins at the share `short.0` of the whole and is `short.1` long.
+fn barrel_of(world: &mut World, (below, above): (f64, Option<f64>), height: f64, short: Option<(f64, f64)>) -> BodyId {
     let half = 10.0;
     let p = [(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
-    let arc = |radius: f64, chord: f64, side: f64, n: u32| {
+    // The parts of an arc between the shares `from` and `to`, with the point at its start.
+    let arc = |radius: f64, chord: f64, side: f64, [from, to]: [f64; 2], n: u32| {
         let centre = Vec3::new(
             half,
             chord - side * pm_numerics::sqrt(radius * radius - half * half),
             0.0,
         );
         let (middle, opening) = (side * FRAC_PI_2, pm_numerics::asin(half / radius));
-        ProfileSegment {
-            curve: Curve::Circle(Circle::new(
-                Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel"),
-                radius,
-            )),
-            t0: middle - opening,
-            t1: middle + opening,
+        let at = |share: f64| middle + opening * (2.0 * share - 1.0);
+        let circle = Circle::new(Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel"), radius);
+        let start = circle.eval(at(from));
+        let segment = ProfileSegment {
+            curve: Curve::Circle(circle),
+            t0: at(from),
+            t1: at(to),
             direction: Direction::Along,
             name: name(Token::Arc, n),
-        }
+        };
+        (segment, start)
     };
-    let segments = vec![
-        arc(below, 0.0, -1.0, 1),
+    let length = 2.0 * below * pm_numerics::asin(half / below);
+    let parts = short.map_or(vec![[0.0, 1.0]], |(from, long)| {
+        let to = from + long / length;
+        vec![[0.0, from], [from, to], [to, 1.0]]
+    });
+    let (mut segments, mut corners): (Vec<ProfileSegment>, Vec<Vec3>) = parts
+        .into_iter()
+        .zip([1, 5, 6])
+        .map(|(part, n)| arc(below, 0.0, -1.0, part, n))
+        .unzip();
+    segments.extend([
         segment(p[1], p[2], 2),
-        above.map_or_else(|| segment(p[2], p[3], 3), |above| arc(above, 10.0, 1.0, 3)),
+        above.map_or_else(
+            || segment(p[2], p[3], 3),
+            |above| arc(above, 10.0, 1.0, [0.0, 1.0], 3).0,
+        ),
         segment(p[3], p[0], 4),
-    ];
+    ]);
+    corners[0] = p[0];
+    corners.extend([p[1], p[2], p[3]]);
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
-    let corners = p.to_vec();
-    extruded_from(world, 1, frame, &[ProfileLoop { segments, corners }], 5.0)
+    extruded_from(world, 1, frame, &[ProfileLoop { segments, corners }], height)
 }
 
 #[test]
@@ -581,6 +604,91 @@ fn whether_a_face_comes_off_does_not_depend_on_its_edits_and_all_control_points_
         Err(FreeformError::Crosses { .. }) => {}
         other => panic!("the end through the opposite one, got {other:?}"),
     }
+}
+
+/// The end of the block of [`barrel_of`] with a radius of 20 below and 40 above, `height` high, rebuilt in the space
+/// `space`; the block passes the full check. The gap of the net of degree 4 with one span lies between 0.0003 and
+/// 0.0005 where `short` begins at the share 0.4.
+fn end_of_barrel_in(
+    height: f64,
+    short: (f64, f64),
+    space: FreeformSpace,
+) -> Result<(World, FreeformFace), FreeformError> {
+    let mut world = World::new();
+    let body = barrel_of(&mut world, (20.0, Some(40.0)), height, Some(short));
+    let end = facing(&world, body, Vec3::Z);
+    let report = world.freeform(&FreeformSpec {
+        space,
+        ..spec(vec![end], [1, 1], [1, 1])
+    });
+    checked(&mut world, body);
+    report.map(|mut report| (world, report.faces.remove(0)))
+}
+
+#[test]
+fn a_gap_that_a_short_edge_does_not_bear_gets_more_spans() {
+    let degree = [4, 5];
+    let one = FreeformSpace::Fixed(NetSpace { degree, spans: [1, 1] });
+    let within = FreeformSpace::Tolerance {
+        degree,
+        tolerance: 0.01,
+    };
+    let share = 0.4;
+    let short = 0.003;
+    // Every Edge long: one span is enough.
+    let (_, face) = end_of_barrel_in(5.0, (share, 1.0), within).expect("the end rebuilt");
+    assert_eq!(spans_of(&face.base), [1, 1]);
+    // The Edge of the end itself is short, or two Edges of the walls beside it that end in its Vertices.
+    for (height, length) in [(5.0, short), (short, 1.0)] {
+        // The one span the user asked for takes the Face off; a search takes more first.
+        let (world, face) = end_of_barrel_in(height, (share, length), one).expect("a sheet");
+        let EdgeMiss { edge, gap, most, .. } = came_off(&world, &face);
+        assert!((most - short / MIN_FEATURE_FACTOR).abs() < 1e-9, "{most}");
+        assert!(gap > most && gap < MAX_LOCAL_TOL, "{gap}");
+        // The Edge misses its position, also where only an Edge at its Vertex does not bear the gap.
+        let (order, value) = first_missed(&face, edge).expect("the Edge missed");
+        assert_eq!(order, Continuity::G0);
+        assert!((value - gap).abs() < gap / 100.0, "{value} against {gap}");
+        let (world, face) = end_of_barrel_in(height, (share, length), within).expect("the end rebuilt");
+        assert!(face.off.is_none());
+        assert_eq!(spans_of(&face.base), [2, 1]);
+        for edge in &face.edges {
+            assert_eq!(world.edge(edge.edge).below_minimum_size(), None);
+        }
+    }
+}
+
+#[test]
+fn a_short_edge_takes_no_tolerance_from_the_turn_that_it_does_not_bear() {
+    // The round meets its planes in lines as long as the block is high. With seven spans the angle there parts the
+    // Faces by 0.0001 on the higher block, which its lines bear, and by 0.0005 and 0.001 on the lower one, whose lines
+    // bear 0.0002.
+    let degree = [5, 5];
+    let fixed = FreeformSpace::Fixed(NetSpace { degree, spans: [7, 1] });
+    for (height, is_smooth) in [(0.02, true), (0.002, false)] {
+        let (mut world, body, report) = tall_round_in(height, fixed);
+        let face = report.expect("a round rebuilt").faces.remove(0);
+        checked(&mut world, body);
+        let lines: Vec<&FreeformEdge> = face.edges.iter().filter(|e| e.used == Some(Continuity::G1)).collect();
+        assert_eq!(lines.len(), 2);
+        for line in lines {
+            assert_eq!(world.edge(line.edge).is_smooth(), is_smooth, "height {height}");
+            // The angle is told where the Edge is not smooth, and lies far within the limit.
+            assert_eq!(line.missed.is_empty(), is_smooth);
+            assert!(line.missed.iter().all(|missed| missed.is_within(&JOINT_LIMITS)));
+        }
+    }
+    // Within a tolerance the search finds the spans at which the short lines are smooth and bear it.
+    let (mut world, body, report) = tall_round_in(
+        0.002,
+        FreeformSpace::Tolerance {
+            degree,
+            tolerance: 0.01,
+        },
+    );
+    let face = report.expect("a round rebuilt").faces.remove(0);
+    checked(&mut world, body);
+    assert_eq!(missed_edges(&face), 0);
 }
 
 #[test]
@@ -2507,7 +2615,7 @@ fn a_seam_too_far_from_the_net_fails_with_its_edge() {
     asked.direction = Some(seam);
     let error = world.freeform(&asked).expect_err("the seam cannot be held");
     assert!(
-        matches!(error, FreeformError::EdgeOff { edge, gap } if edge == seam && gap > MAX_LOCAL_TOL),
+        matches!(error, FreeformError::EdgeOff { edge, gap, most } if edge == seam && gap > most && most == MAX_LOCAL_TOL),
         "{error:?}"
     );
 }

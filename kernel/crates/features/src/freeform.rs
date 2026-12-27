@@ -721,12 +721,14 @@ impl FreeformFeature {
             let EdgeMiss {
                 edge,
                 gap,
+                most,
                 jumps_both_ways,
             } = face.off?;
             Some(FeatureWarning::TakenOff {
                 face: world.face_name(face.face)?,
                 edge: world.edge_name(edge)?,
                 gap,
+                most,
                 jumps_both_ways,
             })
         }));

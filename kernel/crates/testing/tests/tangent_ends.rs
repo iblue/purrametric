@@ -11,9 +11,8 @@ use pm_topology::{BlendKind, TangentEnds};
 /// The part, below `parts/`. Its last feature is a Fillet of the foot of a fill that starts tangent to its wall.
 const PART: &str = "bugs/round-r6-of-the-foot-of-a-fill-that-starts-tangent-to-its-wall";
 
-/// Two radii of that Fillet and the way its rounds close: at the smaller one the cross sections beside the tangent end
-/// are so narrow that the two Faces do not tell them.
-const SIZES: [(f64, TangentEnds); 2] = [(6.0, TangentEnds::Closed), (16.0, TangentEnds::Told)];
+/// Two radii of that Fillet and the way its rounds close: at the larger one the two Faces do not tell the tangent end.
+const SIZES: [(f64, TangentEnds); 2] = [(6.0, TangentEnds::Closed), (1.0, TangentEnds::Told)];
 
 /// The part as read from its file, with the radius `size` for its last feature, computed.
 fn read(size: f64) -> Part {

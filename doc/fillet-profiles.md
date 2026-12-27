@@ -124,10 +124,10 @@ Let θ be the turn of the section, R the radius of its ball and w the distance o
 
 **The rule of the ends:**
 
-| At the end | Circle | Conic, curvature continuous | Chord width, chamfer |
-|---|---|---|---|
-| One contact Curve meets the Edge while the Faces still open | The section solved there closes the band: in its Vertex, or in an Edge on the Face of the other contact where it is surely longer than the minimum size | the same. A conic is solved only down to a chord of 10⁻⁴ mm (`MIN_CHORD_WIDTH`); an end with a shorter one is refused with `Unsupported.RunOut` | `CannotRunOut` |
-| Both contact Curves meet the Edge in a point where the Faces are tangent | The band closes in the limit of its section | `Unsupported.RunOut`: the band would close in a pole, which the fit does not build yet | `CannotRunOut` |
+| At the end | Circle | Curvature continuous | Conic | Chord width, chamfer |
+|---|---|---|---|---|
+| One contact Curve meets the Edge while the Faces still open | The section solved there closes the band: in its Vertex, or in an Edge on the Face of the other contact where it is surely longer than the minimum size | the same | the same. It is solved only down to a chord of 10⁻⁴ mm (`MIN_CHORD_WIDTH`); an end with a shorter one is refused with `Unsupported.RunOut` | `CannotRunOut` |
+| Both contact Curves meet the Edge in a point where the Faces are tangent | The band closes in the limit of its section | One [closing row](fillet-curvature.md#the-closing-row) leads from the last section into the point, a pole of the net | `Unsupported.RunOut`: the band would close in a pole, which its Surface does not have ([what it needs](conic-fillet.md)) | `CannotRunOut` |
 
 The first row is the common one beside a fitted Face. A fill holds the tangent plane of its neighbour within a tolerance and not exactly. The Edge between them keeps a small opening, and one contact Curve crosses the Edge a little before the point where both should meet it. The band ends there with a section of about a micrometre, and the short rest of the Edge stays as it is, with every section alike.
 
@@ -155,7 +155,7 @@ The first row is the common one beside a fitted Face. A fill holds the tangent p
 | 4 | Edge and supports without symmetry | procedural; `Unsupported.Surface` until the procedural surface knows the section | procedural, r solved per station |
 | 5 | a curved support (cylinder) | the spring's jet takes the cylinder's normal curvature: G2 to it | as the circle |
 | 6 | no layout (a support that curves toward the band about as tightly as the middle) | `TooBig` at the place | – |
-| 7 | the supports become tangent along the Edge | the band ends where one contact Curve meets the Edge; `Unsupported.RunOut` where both do ([Principle 6](#6-the-section-where-the-blend-runs-out)) | `CannotRunOut` |
+| 7 | the supports become tangent along the Edge | the band ends where one contact Curve meets the Edge, or closes in the point where both do ([Principle 6](#6-the-section-where-the-blend-runs-out)) | `CannotRunOut` |
 | 8 | the contact runs off a Face toward a sharp Edge (cliff) | notch | cliff, the ball rolls along the Edge with the contacts w apart |
 | 9 | two blends meet at a Vertex | mitre or cap, as for any section | as for the circle |
 | 10 | three or more blends at a Vertex | `Unsupported.Vertex` | sphere where the pieces are constant with one radius, else `Unsupported.Vertex` |
@@ -291,7 +291,7 @@ Nothing new is needed in pm-numerics: the quadrature of a transition is `gauss_l
 | shape against its range | a given number | `compare_exact` ("the shape as given against the range of the feature") | – |
 | the layout's residual: turns, and gaps times κ | dimensionless | Newton to `CORRECTOR_TARGET` over R, the size of the section | – (converged) |
 | L₀, L₁ and κ positive | lengths and a curvature, measured | `classify(Lᵢ, LINEAR_RESOLUTION)`, `classify(κ·R, PARAMETER_RESOLUTION)`; at shape 1 the middle has the length 0 by construction and is not asked | no layout: `TooBig` at the place, a clean failure |
-| the turn θ against 0 (runout) | angle times lever | as the opening of every blend: `classify(θ · R, tol)` with the tolerance of the Edge | the band closes in a point: `Unsupported.RunOut` |
+| the turn θ against 0 (runout) | angle times lever | as the opening of every blend: `classify(θ · R, tol)` with the tolerance of the Edge | the band closes in a point |
 | \|A − B\| against w | length | Newton to `CORRECTOR_TARGET` | – (converged) |
 | the chord width's r against the largest size that fits | length | as `TooBig` for the circle | as for the circle |
 

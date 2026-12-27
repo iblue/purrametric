@@ -297,6 +297,34 @@ pub trait AnalysisEdgeRef {
     /// ```
     fn below_minimum_size(self) -> Option<f64>;
 
+    /// The largest tolerance the edge and its vertices may have: [`pm_numerics::MAX_LOCAL_TOL`], and for a shorter edge
+    /// the one whose minimum size is its length ([`Self::below_minimum_size`]). The tolerances it has do not count.
+    ///
+    /// # Cost
+    /// Two or three evaluations of the curve where a chord proves the edge long enough for every tolerance; otherwise
+    /// its length.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::{MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec3};
+    /// use pm_topology::World;
+    ///
+    /// // An edge as long as the minimum size at half of the largest local tolerance, and one of 1 mm.
+    /// let mut world = World::new();
+    /// let mut edge_of = |length: f64| {
+    ///     let start = world.add_vertex(Vec3::ZERO, None, None);
+    ///     let end = world.add_vertex(Vec3::new(length, 0.0, 0.0), None, None);
+    ///     let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    ///     world.add_edge(line, 0.0, length, Some(start), Some(end), None, None)
+    /// };
+    /// let (short, long) = (edge_of(MIN_FEATURE_FACTOR * MAX_LOCAL_TOL / 2.0), edge_of(1.0));
+    /// assert_eq!(world.edge(short).largest_tolerance_borne(), MAX_LOCAL_TOL / 2.0);
+    /// assert_eq!(world.edge(long).largest_tolerance_borne(), MAX_LOCAL_TOL);
+    /// ```
+    fn largest_tolerance_borne(self) -> f64;
+
     /// Whether the edge joins two faces whose normals come within [`CONTINUITY_NEAR_SMOOTH_ANGLE`] of each other at
     /// one of [`CONTINUITY_NEAR_SMOOTH_PROBES`] probes along it, or that are stored as joining smoothly: the edges a
     /// judgement of continuity over a whole body takes. False for an edge with one face and for a slit.
@@ -1043,6 +1071,10 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
 
     fn below_minimum_size(self) -> Option<f64> {
         check::below_minimum_size(self)
+    }
+
+    fn largest_tolerance_borne(self) -> f64 {
+        check::largest_tolerance_borne(self)
     }
 
     fn missed_continuity(self, required: Continuity, segments: usize) -> Vec<MissedOrder> {

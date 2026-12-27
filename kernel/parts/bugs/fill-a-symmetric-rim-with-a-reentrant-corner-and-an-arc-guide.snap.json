@@ -45,21 +45,21 @@
       "vertices": 6,
       "genus": 0,
       "volume": 0.0,
-      "area": 3921.028474634022,
+      "area": 3908.9303258342757,
       "centroid": [
-        73.13704246057637,
-        3.1812064094083325e-10,
-        15.248470386627085
+        72.39039133407277,
+        -9.419338198313199e-9,
+        15.049871955290318
       ],
       "min": [
-        62.34527001855474,
-        -60.141056817897535,
-        -11.702113079850502
+        61.601440437600374,
+        -60.14105674120193,
+        -12.327362867290937
       ],
       "max": [
-        83.928814902598,
-        60.14105681853378,
-        42.19905385310467
+        83.17934223054516,
+        60.14105672236325,
+        42.42710677787157
       ],
       "faceNames": [
         "MeowNurbs 3 · Face(Loft 1 · StartEdge(Sketch 1 / Arc 2), Loft 1 · EndEdge(Sketch 2 / Line 2), Mirror 1 · Copy(Loft 1 · StartEdge(Sketch 1 / Arc 2)), Mirror 1 · Copy(Loft 1 · EndEdge(Sketch 2 / Line 2)), Edge(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / InterpolatingSpline 2), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)), Edge(Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / InterpolatingSpline 2)), Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))"
@@ -82,7 +82,7 @@
       "feature": "Sketch 2",
       "counters": {
         "CurveEvaluations": 68,
-        "LeafCopies": 1,
+        "LeafCopies": 2,
         "MatrixRounds": 1,
         "Projections": 8
       }
@@ -129,7 +129,7 @@
       "counters": {
         "CandidatePairs": 72,
         "Classifications": 28,
-        "CurveEvaluations": 39985,
+        "CurveEvaluations": 40007,
         "CurveSurfaceIntersections": 16,
         "FaceIntersections": 4,
         "Fits": 4,
@@ -169,7 +169,7 @@
         "BandParts": 38,
         "CandidatePairs": 248,
         "Classifications": 30,
-        "CurveEvaluations": 38412,
+        "CurveEvaluations": 38472,
         "CurveSurfaceIntersections": 53,
         "Fits": 8,
         "LeafCopies": 35,
@@ -196,25 +196,25 @@
     {
       "feature": "Sketch 3",
       "counters": {
-        "LeafCopies": 1
+        "LeafCopies": 2
       }
     },
     {
       "feature": "Sketch 4",
       "counters": {
-        "LeafCopies": 1
+        "LeafCopies": 2
       }
     },
     {
       "feature": "MeowNurbs 3",
       "counters": {
-        "CurveEvaluations": 31930,
+        "CurveEvaluations": 80603,
         "Fits": 6,
-        "MatrixRounds": 1578,
-        "NewtonSolves": 4324,
-        "NewtonSteps": 5869,
+        "MatrixRounds": 1870,
+        "NewtonSolves": 4676,
+        "NewtonSteps": 6189,
         "Projections": 56,
-        "SurfaceEvaluations": 40036
+        "SurfaceEvaluations": 44650
       }
     }
   ]

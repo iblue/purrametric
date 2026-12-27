@@ -772,6 +772,14 @@ impl Continuations {
         Continuations::closing(TangentEnds::Told)
     }
 
+    /// Whether the blend closes at an end where its faces are tangent itself ([`TangentEnds::Closed`]).
+    fn closes(&self) -> bool {
+        match self.ends {
+            TangentEnds::Told => false,
+            TangentEnds::Closed => true,
+        }
+    }
+
     /// Whether a blend surface failed that ends where its faces are tangent, while the blend was to close as they tell
     /// ([`TangentEnds::Told`]). False: with [`TangentEnds::Closed`] the trace meets no blend surface more.
     pub(super) fn met_untold_end(&self) -> bool {
@@ -9828,9 +9836,10 @@ struct Beyond {
     runs_out: Option<VertexId>,
 }
 
-/// Ordered hits with the support. A contact owns its terminal Point and a return within
-/// tolerance to its guide at a tangent end. These hits do not split the contact again.
-/// They still belong to the boundary walked across pieces.
+/// Ordered hits with the support. A contact owns its terminal Point. At a tangent end it also
+/// owns a return within tolerance to its guide and, where the blend closes at that end itself,
+/// a passage across the guide onto the other support. These hits do not split the contact
+/// again. They still belong to the boundary walked across pieces.
 /// The mask has one entry per hit, established by the search for changes of support.
 #[derive(Default)]
 struct ContactEvents {
@@ -10075,8 +10084,8 @@ impl Change {
 /// The changes of support of a piece along its edge ([`change_supports`]): the crossings of its contact curves with the
 /// loops of their supports inside the range of the piece at which the contact passes over a single edge in its
 /// interior, across it ([`change_place`]), or over the edges at a vertex ([`support_beyond`]), unless the face beyond
-/// caps the blend ([`caps_beyond_end`]). A hit belonging to an end of the range ([`is_own_end`]) is already a corner
-/// and cannot change support inside the piece. A ring has only its seam.
+/// caps the blend ([`caps_beyond_end`]). A hit belonging to an end of the range ([`is_own_end`], [`ContactEvents`]) is
+/// already a corner and cannot change support inside the piece. A ring has only its seam.
 ///
 /// A crossing lies on its edge from an end of the range where the contact curve lies on the edge it crosses
 /// ([`on_edge_within`]) from that end up to the crossing: for a crossing in a point at the end and halfway to the
@@ -10090,7 +10099,8 @@ impl Change {
 /// [`BlendError::IntersectionFailed`] where the crossings fail.
 ///
 /// # Cost
-/// The crossings of both contact curves with the loops of their supports.
+/// The crossings of both contact curves with the loops of their supports. Beside an end at which the supports are
+/// tangent also a width of the band and a classification, or a projection onto the other support.
 fn changes(
     world: &World,
     rules: (&BlendOptions, &[Chain]),
@@ -10154,35 +10164,32 @@ fn changes(
                 (true, true) | (false, false) => None,
             }
         };
-        // After entering at a tangent end, the contact may still touch the guide within
-        // tolerance. A return to the inside across the same Lane leaves the strip intact.
-        // Look only at the neighbour of the terminal hit, in either direction of travel.
-        let tangent_touch = |i: usize, hit: &Crossing| {
-            if hit.kind != Transition::Touching
-                || hit.in_a_point()
-                || !hit
+        // The hit at the end `k` of the range: the first one or the last.
+        let terminal = |k: usize| &crossings[if k == 0 { 0 } else { crossings.len() - 1 }];
+        // Whether the hit `i` on the guide is the neighbour of the terminal hit at the end `k`, where the supports are
+        // tangent and the band closes in a Point. In either direction of travel it can belong to that end as well.
+        let beside_tangent_end = |i: usize, hit: &Crossing, k: usize| {
+            let distance = if k == 0 { i } else { crossings.len() - 1 - i };
+            let edge = world.edge(piece.edge);
+            let run_outs = rules.1[piece.chain].run_outs.get(&piece.edge);
+            distance == 1
+                && hit
                     .lanes
                     .iter()
                     .all(|span| face.lane_at(span.lane).edge().id() == piece.edge)
-            {
+                && run_outs.is_some_and(|run_outs| run_outs[k] == Some(RunOut::Tangent))
+                && same_parameter([a, b][k], [edge.t0(), edge.t1()][k])
+                && from_an_end(terminal(k)) == Some(k)
+        };
+        // After entering at a tangent end, the contact may still touch the guide within
+        // tolerance. A return to the inside across the same Lane leaves the strip intact.
+        let tangent_touch = |i: usize, hit: &Crossing| {
+            if hit.kind != Transition::Touching || hit.in_a_point() {
                 return false;
             }
-            let Some(run_outs) = rules.1[piece.chain].run_outs.get(&piece.edge) else {
-                return false;
-            };
             let edge = world.edge(piece.edge);
-            let adjacent = [(0, i), (1, crossings.len() - 1 - i)].into_iter().any(|(k, distance)| {
-                if distance != 1 || run_outs[k] != Some(RunOut::Tangent) {
-                    return false;
-                }
-                let (end, station, terminal) = if k == 0 {
-                    (a, edge.t0(), &crossings[0])
-                } else {
-                    (b, edge.t1(), &crossings[crossings.len() - 1])
-                };
-                if !same_parameter(end, station)
-                    || from_an_end(terminal) != Some(k)
-                    || terminal.kind != [Transition::Entering, Transition::Leaving][k]
+            let adjacent = [0, 1].into_iter().any(|k| {
+                if !beside_tangent_end(i, hit, k) || terminal(k).kind != [Transition::Entering, Transition::Leaving][k]
                 {
                     return false;
                 }
@@ -10197,10 +10204,33 @@ fn changes(
             });
             adjacent && face.classify(contact.on_support.eval((hit.t0 + hit.t1) / 2.0)) == Containment::Inside
         };
+        // Beside an end the blend closes itself the supports are almost one, and the place of the ball across the guide
+        // is modelled. The contact can pass off its support over the guide there and come back at the Vertex. In
+        // between it has left neither support where it lies on the other one within its tolerance, asked halfway.
+        let passes_onto_the_other = |i: usize, hit: &Crossing| {
+            along.closes()
+                && [0, 1].into_iter().any(|k| {
+                    let towards_the_end = [Transition::Entering, Transition::Leaving][k];
+                    if hit.kind != towards_the_end || !beside_tangent_end(i, hit, k) {
+                        return false;
+                    }
+                    let halfway = contact.curve.eval(([a, b][k] + [hit.t0, hit.t1][k]) / 2.0);
+                    let other = world.face(piece.supports[1 - side]);
+                    let (_, off) = other.surface().project(halfway, other.uv_box());
+                    // A distance is not negative: within the tolerance the contact lies on that support.
+                    match classify(off, tol) {
+                        Comparison::Less | Comparison::Within => true,
+                        Comparison::Greater => false,
+                    }
+                })
+        };
         let mut owned = Vec::with_capacity(crossings.len());
         for (i, crossing) in crossings.iter().enumerate() {
             let from_end = from_an_end(crossing);
-            let at_end = !around && (is_own_end(crossing, from_end, piece.range) || tangent_touch(i, crossing));
+            let at_end = !around
+                && (is_own_end(crossing, from_end, piece.range)
+                    || tangent_touch(i, crossing)
+                    || passes_onto_the_other(i, crossing));
             owned.push(at_end);
             if at_end {
                 continue;

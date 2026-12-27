@@ -8,7 +8,7 @@ use std::sync::Arc;
 use pm_geometric_algorithms::{EditLayer, Evening, NetSpace};
 use pm_geometry::{Continuity, JOINT_LIMITS, Surface, SurfaceEval};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{Vec2, Vec3, cos, sin};
+use pm_numerics::{MAX_LOCAL_TOL, Vec2, Vec3, cos, sin};
 use pm_operations::{FreeformError, FreeformSpace, TargetPart};
 use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, SketchEdit};
 use pm_topology::BodyKind;
@@ -877,6 +877,7 @@ fn a_face_whose_net_misses_an_edge_comes_off_with_its_names_and_goes_back_when_i
             face,
             edge: missed,
             gap,
+            most,
             jumps_both_ways: false,
         },
     ] = part.warnings(at)
@@ -885,6 +886,7 @@ fn a_face_whose_net_misses_an_edge_comes_off_with_its_names_and_goes_back_when_i
     };
     assert_eq!(face, top.name());
     assert!(*gap > 2.0 && *gap < 4.0, "{gap}");
+    assert_eq!(*most, MAX_LOCAL_TOL);
     let sheet = Name::created(part.features()[at].name().clone(), Token::Body, Vec::new());
     let parted = [(block.clone(), BodyKind::Sheet, 5), (sheet, BodyKind::Sheet, 1)];
     assert_eq!(bodies(&off), parted);

@@ -453,7 +453,7 @@ fn as_net(world: &mut World, parts: &[Part], built: &Built, space: NetSpace) -> 
             | FreeformError::DirectionNotOnFace { .. }
             | FreeformError::DirectionAmbiguous { .. }
             | FreeformError::CornersNotOnFace { .. } => NetFailure::NoSides,
-            FreeformError::EdgeOff { edge, gap } => NetFailure::OffPiece {
+            FreeformError::EdgeOff { edge, gap, .. } => NetFailure::OffPiece {
                 source: source(edge),
                 gap,
             },

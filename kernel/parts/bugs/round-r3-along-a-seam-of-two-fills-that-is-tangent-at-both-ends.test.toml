@@ -1,17 +1,19 @@
-description = "The part of bug report 2026-12-01-225757 with a radius of 3. It failed with Operation.Blend.Unsupported.RunOut; the round ends in an Edge at both ends of the seam, where a contact curve leaves it."
+description = "The part of bug report 2026-12-01-225757 with a radius of 3. It failed with Operation.Blend.Unsupported.RunOut; the round closes in the Vertices at both ends of the seam, where the fills are tangent."
 
-# By hand the round takes 8.9206020 of 48234.3139702, which leaves 48225.3933681: a ball rolled along the seam on the
-# exact surfaces, apart from the kernel, the amount summed over the planes across the path of its centre.
-# The round adds a Face to 7. The seam keeps a piece at each end, and two contact curves and two end Edges come:
-# 15 - 1 + 2 + 4 = 20 Edges, 10 + 4 = 14 Vertices.
+# By hand the round takes 9.1450470 of 48116.6202508, which leaves 48107.4752038: a ball rolled along the seam on the
+# exact surfaces, apart from the kernel, the amount summed over the planes across the path of its centre. The kernel
+# takes 3.5e-4 more, as much as at the radii 0.5 and 1: the Faces before the round end up to 1.8e-4 beside the line in
+# which they meet.
+# The round adds a Face to 7. The seam goes and two contact curves come: 15 - 1 + 2 = 16 Edges, and the 10 Vertices
+# stay.
 
 [[bodies]]
 name = "Sweep 2 · Body()"
 shells = 1
 faces = 8
-edges = 20
-vertices = 14
+edges = 16
+vertices = 10
 genus = 0
-volume = 48225.39337097487
-area = 9829.607505083664
-centroid = [-32.56714155066363, 44.811866803741324, 40.207608046247]
+volume = 48107.474857082736
+area = 9832.764537832698
+centroid = [-32.59089830892862, 44.864046980189364, 40.189687633585145]
