@@ -33,7 +33,7 @@
 use std::sync::Arc;
 
 use pm_geometry::{Curve, CurveEval};
-use pm_naming::{Evidence, Link, LinkKind, Name, NameBody, SplitGroup};
+use pm_naming::{Evidence, Link, LinkKind, Name, SplitGroup};
 use pm_numerics::{Box3, Vec3};
 
 use crate::curve::NamedCurve;
@@ -47,10 +47,11 @@ use crate::sketch::Sketch;
 ///
 /// Invariant: `curve` is the curve of `entity` in the coordinates of the sketch; t0 < t1, the range lies in that of the
 /// entity, for a closed entity possibly across the start of its range (t1 beyond the end of the range by less than a
-/// period); `name` is the name of the entity with a link `Piece`. Established by [`Sketch::pieces`].
+/// period); `name` is the name of the entity with a link `Piece`, and `ends` is its evidence. Established by
+/// [`Sketch::pieces`]; whoever cuts a piece further keeps it for the pieces cut from it.
 ///
 /// # Cost
-/// A name, a shared curve, an ID and two numbers, about 60 bytes.
+/// A name, a shared curve, an ID, two numbers and two lists of names, about 110 bytes and the lists.
 #[derive(Clone, Debug)]
 pub struct SketchPiece {
     /// `Sketch 1 / Line 1 ‹Sketch 1: Piece, Around(Sketch 1 / Circle 2, Sketch 1 / SketchPoint 1)›`.
@@ -63,30 +64,11 @@ pub struct SketchPiece {
     pub t0: f64,
     /// The end of the range of the piece on the curve.
     pub t1: f64,
+    /// The names of what bounds the piece at its start and at its end (see the module), in no order.
+    pub ends: [Vec<Name>; 2],
 }
 
 impl SketchPiece {
-    /// True if `name` has the form of the name of a piece of a curve of the sketch `sketch` (see the module): its
-    /// outermost link is a `Piece` in that sketch with the evidence `Around`. Tells a name that may name a piece from
-    /// those of entities, their split pieces (evidence `Stored`) and regions (`Twin`), without forming the pieces.
-    ///
-    /// # Cost
-    /// O(1).
-    pub fn may_name(name: &Name, sketch: &Name) -> bool {
-        match name.body() {
-            NameBody::Linked { link, .. } => {
-                link.kind() == LinkKind::Piece
-                    && link.feature() == sketch
-                    && matches!(link.key().evidence, Evidence::Around(_))
-            }
-            NameBody::Numbered { .. }
-            | NameBody::Created { .. }
-            | NameBody::Edge { .. }
-            | NameBody::Vertex { .. }
-            | NameBody::Merged { .. } => false,
-        }
-    }
-
     /// The point of the curve in the middle of the range of the piece by parameter, in the coordinates of the sketch:
     /// a point on the piece away from its ends, where a label of the piece can stand.
     ///
@@ -112,7 +94,7 @@ struct Unnamed {
     curve: usize,
     t0: f64,
     t1: f64,
-    evidence: Vec<Name>,
+    ends: [Vec<Name>; 2],
 }
 
 impl Sketch {
@@ -181,22 +163,22 @@ impl Sketch {
             let last = edges.len() - 1;
             for (k, edge) in edges.iter().enumerate() {
                 let node = |n: Option<usize>| n.expect("a curve cut somewhere has a node at both ends of every edge");
-                let mut evidence = if !curve.closed && k == 0 {
+                let start = if !curve.closed && k == 0 {
                     end_point(curve.start)
                 } else {
                     at_cut(c, node(edge.from))
                 };
-                evidence.extend(if !curve.closed && k == last {
+                let end = if !curve.closed && k == last {
                     end_point(curve.end)
                 } else {
                     at_cut(c, node(edge.to))
-                });
+                };
                 unnamed.push(Unnamed {
                     entity: entities[c],
                     curve: c,
                     t0: edge.t0,
                     t1: edge.t1,
-                    evidence,
+                    ends: [start, end],
                 });
             }
         }
@@ -226,7 +208,7 @@ impl Sketch {
         let mut named = Vec::with_capacity(unnamed.len());
         for of_entity in unnamed.chunk_by(|a, b| a.entity == b.entity) {
             let curve = &curves[of_entity[0].curve];
-            let evidence = of_entity.iter().map(|p| Evidence::around(p.evidence.clone())).collect();
+            let evidence = of_entity.iter().map(|p| Evidence::around(p.ends.concat())).collect();
             let boxes = of_entity
                 .iter()
                 .map(|p| curve.curve.curve.bounding_box(p.t0, p.t1))
@@ -247,6 +229,7 @@ impl Sketch {
                     curve: curve.curve.curve.clone(),
                     t0: piece.t0,
                     t1: piece.t1,
+                    ends: piece.ends.clone(),
                 });
             }
         }

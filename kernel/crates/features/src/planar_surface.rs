@@ -229,8 +229,16 @@ impl PlanarSurfaceFeature {
         })
         .map(|_| ())
         .map_err(|error| {
+            let position = match &error {
+                PlanarError::NotClosed(open) => Some(open.at),
+                PlanarError::NotAChain(_)
+                | PlanarError::Crosses(..)
+                | PlanarError::NoArea(_)
+                | PlanarError::NotPlanar(_) => None,
+            };
             let named: Vec<&Name> = match &error {
-                PlanarError::NotClosed(source) | PlanarError::NoArea(source) => vec![source],
+                PlanarError::NotClosed(open) => open.sources(),
+                PlanarError::NoArea(source) => vec![source],
                 PlanarError::NotAChain(of_chain) => of_chain.iter().collect(),
                 PlanarError::Crosses(first, second) => vec![first, second],
                 PlanarError::NotPlanar(source) => source.iter().collect(),
@@ -243,7 +251,7 @@ impl PlanarSurfaceFeature {
                 operation: OperationKind::PlanarFaces,
                 error: OperationError::Planar(error),
                 objects,
-                position: None,
+                position,
             })
         })
     }
