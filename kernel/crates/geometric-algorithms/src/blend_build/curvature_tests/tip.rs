@@ -94,7 +94,6 @@ fn a_conic_closes_in_the_point_where_its_supports_touch() {
             for share in SHARES {
                 let u = end + (middle - end) * share;
                 let worst = measured(&band, tube, u);
-                println!("TMP {case} end {end:.2} at {share:e}: {worst:?}");
                 assert!(worst.gap < FIT_ACCURACY, "{case} at {share}: {worst:?}");
                 assert!(worst.tilted_by < LINEAR_RESOLUTION, "{case} at {share}: {worst:?}");
             }
@@ -113,10 +112,12 @@ fn on_the_rim(section: Arc<BlendSection>) -> BlendSurface {
     BlendSurface::new(mantle, cut, section, rim, 0.0, 2.0, start).expect("the ball fits")
 }
 
-/// A straight path over the data of `surface`, which the band does not depend on.
+/// A straight path over the nodes of `surface` and the middle of its first span, which the band does not depend on.
 fn some_centres(surface: &BlendSurface) -> Pieces<Vec3> {
-    let (t0, t1) = surface.range();
-    Pieces::from_bezier(vec![t0, t1], &[std::array::from_fn(|k| Vec3::X * (k as f64))])
+    let mut nodes = super::super::tip::nodes_of(surface);
+    nodes.insert(1, (nodes[0] + nodes[1]) / 2.0);
+    let spans = nodes.len() - 1;
+    Pieces::from_bezier(nodes, &vec![std::array::from_fn(|k| Vec3::X * (k as f64)); spans])
 }
 
 #[test]
@@ -127,6 +128,10 @@ fn the_strip_of_a_conic_is_its_blend_surface() {
         let surface = on_the_rim(Arc::new(BlendSection::conic(Law::Constant(BALL), Law::Constant(rho))));
         let strip = CurvatureStrip::of_conic(&surface, some_centres(&surface)).unwrap();
         assert_eq!(strip.order, SpringOrder::Normal);
+        // The net is divided where the path of the centres is.
+        let knots: Vec<f64> = strip.net.u_knots().intervals().map(|(_, u, _)| u).collect();
+        let breaks = strip.centres.breaks();
+        assert_eq!(knots, breaks[..breaks.len() - 1]);
         let (t0, t1) = surface.range();
         for u in part_bounds(t0, t1, PLACES) {
             for v in part_bounds(-1.0, 1.0, PLACES) {

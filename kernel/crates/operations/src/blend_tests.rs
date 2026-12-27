@@ -6569,6 +6569,9 @@ fn crossed_cylinders(world: &mut World) -> (BodyId, EdgeId) {
 
 #[test]
 fn an_arc_and_a_conic_close_in_the_point_where_their_walls_touch() {
+    /// How far the ratio of two filled volumes may lie from that of the areas of their sections: these lie at different
+    /// distances from the Edge, which bends with the radius 5 of the walls under a ball of 1.
+    const SPREAD: f64 = 0.05;
     // The contacts of every ball of a radius come together there. The band of the arc has a limit in that point, that of
     // the conic ends in it with a pole.
     let round = |curve| {
@@ -6592,17 +6595,32 @@ fn an_arc_and_a_conic_close_in_the_point_where_their_walls_touch() {
         let volume = body.mass_properties(1e-6).expect("converges").volume;
         (counts, shortest, volume - before)
     };
-    let (counts, shortest, filled) = round(pm_geometry::BallCurve::Arc);
-    let conic = |rho| pm_geometry::BallCurve::Conic {
-        rho: Law::Constant(rho),
+    let (counts, shortest, _) = round(pm_geometry::BallCurve::Arc);
+    let conic = |rho: f64| {
+        let other = round(pm_geometry::BallCurve::Conic {
+            rho: Law::Constant(rho),
+        });
+        assert_eq!(other.0, counts, "{rho}");
+        assert!((other.1 - shortest).abs() < 0.1, "{rho}: {} for {shortest}", other.1);
+        other.2
     };
-    for curve in [conic(0.2), conic(0.5), conic(0.8)] {
-        let case = format!("{curve:?}");
-        let other = round(curve);
-        assert_eq!(other.0, counts, "{case}");
-        assert!((other.1 - shortest).abs() < 0.1, "{case}: {} for {shortest}", other.1);
-        // The same contacts, another curve between them: the same volume but for its bulge.
-        assert!((other.2 / filled - 1.0).abs() < 0.5, "{case}: {} for {filled}", other.2);
+    // The conic cuts from the triangle of its contacts and its apex, on the side of the apex, the share
+    // ∫ 2 t (1 − t) / D² dt over [0, 1] with D = (1 − t)² + 2 ω t (1 − t) + t², ω = ρ / (1 − ρ), whatever the angle.
+    let share = |rho: f64| {
+        const STEPS: usize = 1000;
+        let weight = rho / (1.0 - rho);
+        let term = |i: usize| {
+            let t = (i as f64 + 0.5) / STEPS as f64;
+            let product = t * (1.0 - t);
+            let lower = 1.0 + 2.0 * (weight - 1.0) * product;
+            2.0 * product / (lower * lower)
+        };
+        (0..STEPS).map(term).sum::<f64>() / STEPS as f64
+    };
+    let parabola = conic(0.5);
+    for rho in [0.2, 0.8] {
+        let (ratio, expected) = (conic(rho) / parabola, share(rho) / share(0.5));
+        assert!((ratio / expected - 1.0).abs() < SPREAD, "{rho}: {ratio} for {expected}");
     }
 }
 

@@ -30,6 +30,11 @@ use super::{Build, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurvature
 /// halvings more meet a zone as wide as this one.
 const LAST_CHORD_SPREAD: f64 = 2.0;
 
+/// How often the spans of the fit are halved at most until the path of the ball meets [`pm_numerics::FIT_ACCURACY`]
+/// between its nodes. The error of a quintic falls with the sixth power of its span, by 64 per halving, so that four
+/// take it down by 1.7e7: a path that still misses then has a jump or noise, which no further node removes.
+const PATH_HALVINGS: usize = 4;
+
 /// The definition whose sections are solved for the strip of `definition`: that over `range`, or the whole range of the
 /// blend, without a limit at its tangent ends ([`BlendDefinition::opened_within`]); `definition` itself where it has no
 /// such end.
@@ -159,38 +164,64 @@ pub(super) fn conic_band(
     Blended::with_conic(definition.clone(), strip, arc).map_err(super::unsolved(definition.t0()))
 }
 
-/// The path of the centre of the ball over the data of `surface`, on the nodes of its fit.
-///
-/// # Errors
-/// [`BlendSurfaceError::NoSection`] where a section is not solved, and with [`SectionRejection::Fit`] over the span at
-/// whose middle the path lies further than [`FIT_ACCURACY`] from the centre there.
+/// The nodes of the fit of `surface` along u, ascending.
 ///
 /// # Cost
-/// Two solved sections per span.
-fn ball_path(surface: &BlendSurface) -> Result<Pieces<Vec3>, BlendSurfaceError> {
-    let build = Build::of_surface(surface);
-    let ball = |u: f64| super::solution_at(surface, &build, u).map(|s| [s.ball, s.ball_rate]);
+/// O(nodes), one allocation.
+pub(super) fn nodes_of(surface: &BlendSurface) -> Vec<f64> {
     let mut nodes: Vec<f64> = Vec::new();
     for chunk in surface.data().chunks() {
         // Consecutive chunks share the node between them.
         nodes.pop();
         nodes.extend_from_slice(chunk.spline().breaks());
     }
-    let known = nodes.iter().map(|&u| ball(u)).collect::<Result<Vec<_>, _>>()?;
-    let path = SectionFit::interpolate(&nodes, None, [None; 2], |i| Ok(known[i])).map_err(failed(nodes[0]))?;
-    let path = Pieces::from_bezier(nodes, &path);
-    for span in path.breaks().windows(2) {
-        let at = Range::new(span[0], span[1]).middle();
-        let deviation = path.eval(at).dist(ball(at)?[0]);
-        if !within(deviation) {
-            return Err(failed(at)(SectionRejection::Fit {
-                interval: (span[0], span[1]),
-                error: SolveError::NotConverged,
-                deviation: Some(deviation),
-            }));
+    nodes
+}
+
+/// The path of the centre of the ball over the data of `surface`: interpolated on the nodes of its fit, and on the
+/// middle of every span in which it lies further than [`pm_numerics::FIT_ACCURACY`] from the centre there, up to
+/// [`PATH_HALVINGS`] times. The fit is one of the section, whose centre is not among its values.
+///
+/// # Errors
+/// [`BlendSurfaceError::NoSection`] where a section is not solved, and with [`SectionRejection::Fit`] over the first
+/// span that still misses after the last halving.
+///
+/// # Cost
+/// Two solved sections per span of the path, and an interpolation per halving.
+fn ball_path(surface: &BlendSurface) -> Result<Pieces<Vec3>, BlendSurfaceError> {
+    let build = Build::of_surface(surface);
+    let ball = |u: f64| super::solution_at(surface, &build, u).map(|s| (u, [s.ball, s.ball_rate]));
+    let mut known = nodes_of(surface).into_iter().map(ball).collect::<Result<Vec<_>, _>>()?;
+    let mut halvings = 0;
+    loop {
+        let nodes: Vec<f64> = known.iter().map(|&(u, _)| u).collect();
+        let path = SectionFit::interpolate(&nodes, None, [None; 2], |i| Ok(known[i].1)).map_err(failed(nodes[0]))?;
+        let path = Pieces::from_bezier(nodes, &path);
+        let mut refined = Vec::with_capacity(2 * known.len());
+        for span in known.windows(2) {
+            refined.push(span[0]);
+            let interval = Range::new(span[0].0, span[1].0);
+            let middle = ball(interval.middle())?;
+            let deviation = path.eval(middle.0).dist(middle.1[0]);
+            if within(deviation) {
+                continue;
+            }
+            if halvings == PATH_HALVINGS {
+                return Err(failed(middle.0)(SectionRejection::Fit {
+                    interval: interval.ends(),
+                    error: SolveError::NotConverged,
+                    deviation: Some(deviation),
+                }));
+            }
+            refined.push(middle);
         }
+        refined.push(known[known.len() - 1]);
+        if refined.len() == known.len() {
+            return Ok(path);
+        }
+        known = refined;
+        halvings += 1;
     }
-    Ok(path)
 }
 
 impl<'s> Build<'s> {
