@@ -2418,7 +2418,11 @@ pub(crate) fn fitted_curve(
 }
 
 /// See [`crate::GeometricAlgorithmsSurface::fitted`].
-pub(crate) fn fitted_surface(surface: &Surface, region: Box2) -> Result<(NurbsSurface, f64), IntersectionError> {
+pub(crate) fn fitted_surface(
+    surface: &Surface,
+    region: Box2,
+    accuracy: f64,
+) -> Result<(NurbsSurface, f64), IntersectionError> {
     assert!(
         region.is_finite()
             && compare_parameters(region.min.x, region.max.x) == Comparison::Less
@@ -2437,6 +2441,7 @@ pub(crate) fn fitted_surface(surface: &Surface, region: Box2) -> Result<(NurbsSu
         surface_fit_breaks(&u_spans, region.min.x, region.max.x),
         surface_fit_breaks(&v_spans, region.min.y, region.max.y),
         closed,
+        accuracy,
         exact,
     )
     .map_err(|_| IntersectionError::NotConverged(surface.eval(region.center().x, region.center().y)))

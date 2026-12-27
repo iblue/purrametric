@@ -405,7 +405,8 @@ fn without_sides(world: &World, face: FaceId) -> FreeformError {
 enum Square<'a> {
     /// Along its four sides.
     Sides {
-        map: SidesMap,
+        /// Behind a pointer, as it is many times the size of a rectangle.
+        map: Box<SidesMap>,
         /// Per side the conditions of its pieces.
         pieces: [Vec<Option<FreeformPiece<'a>>>; SQUARE_SIDES],
         /// Per side the Edges of its pieces; none for a part that no Edge covers.
@@ -743,7 +744,7 @@ fn sides_chart<'a>(
         face,
         surface,
         square: Square::Sides {
-            map,
+            map: Box::new(map),
             pieces,
             edges: owners,
             lever: bounds.diagonal(),
@@ -928,7 +929,7 @@ fn box_chart<'a>(
                     .map(|index| index.map(|i: usize| edges[i].edge))
                     .collect()
             }),
-            map,
+            map: Box::new(map),
             pieces,
             lever: global.diagonal(),
         }
