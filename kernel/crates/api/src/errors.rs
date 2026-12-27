@@ -1860,6 +1860,12 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             numbers: Vec::new(),
             position: None,
         },
+        FeatureWarning::TakenOff { face, edge, gap } => ErrorView {
+            code: "Freeform.TakenOff".to_string(),
+            objects: vec![names.id(face), names.id(edge)],
+            numbers: vec![*gap, MAX_LOCAL_TOL],
+            position: None,
+        },
         FeatureWarning::ContinuityMissed { edge, order, measured } => ErrorView {
             code: format!("Freeform.ContinuityMissed.{}", level_number(*order, *measured).0),
             objects: vec![names.id(edge)],
@@ -3765,6 +3771,17 @@ mod tests {
         assert_eq!(
             (view.code.as_str(), view.numbers),
             ("Freeform.CornerOffTangent", vec![90.0])
+        );
+        let taken_off = FeatureWarning::TakenOff {
+            face: face(),
+            edge: Name::numbered(None, Token::Line, 1),
+            gap: 0.25,
+        };
+        let view = warning_view(&taken_off, &mut names);
+        let objects = vec![names.id(&face()), names.id(&Name::numbered(None, Token::Line, 1))];
+        assert_eq!(
+            (view.code.as_str(), view.objects, view.numbers),
+            ("Freeform.TakenOff", objects, vec![0.25, MAX_LOCAL_TOL])
         );
         let view = warning_view(&FeatureWarning::NetBound { face: face() }, &mut names);
         assert_eq!(

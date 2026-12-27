@@ -9,7 +9,7 @@ import type { NameId } from "./NameId";
  */
 export type FreeformEdgeView = { 
 /**
- * The edge.
+ * The edge, by its name before the feature.
  */
 edge: NameId, 
 /**
@@ -30,11 +30,13 @@ target: NameId | null,
  */
 side: number | null, 
 /**
- * How far the faces are from continuing each other there; none for a free edge and one held to the face before.
+ * How far the faces are from continuing each other there, also where they came apart; none for a free edge and one
+ * held to the face before.
  */
 joint: FreeformJointView | null, 
 /**
  * The levels of the condition that the edge misses by the kernel's rule although the net is accepted, the lowest
- * first; none where the edge meets them all. At a target farther than the kernel closes that is G0 alone.
+ * first; none where the edge meets them all. Where the gap is more than a body may bridge (at a target, where the
+ * face came off its body, at an open edge the net does not reach) that is G0 alone.
  */
 missed: Array<MissedLevelView>, };

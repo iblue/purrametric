@@ -352,8 +352,13 @@ function symmetricField(k: number): SelectionField<'freeform'> {
   );
 }
 
-/** What `edge` misses as a text, e.g. an angle in degrees; none where it holds. */
-function missText(locale: Locale, edge: EdgeView): string | null {
+/**
+ * What `edge` misses as a text, e.g. an angle in degrees; none where it holds.
+ *
+ * # Preconditions
+ * None.
+ */
+export function missText(locale: Locale, edge: EdgeView): string | null {
   const missed = missOf(edge);
   if (missed === null) {
     return null;

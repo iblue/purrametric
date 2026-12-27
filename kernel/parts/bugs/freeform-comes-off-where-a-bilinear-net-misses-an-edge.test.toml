@@ -1,0 +1,19 @@
+description = 'Bug report 2026-12-27-143925 ("Freeform 2 does not build. It should unknit the surface if it can only be built with gaps that are too large."): a net of degree 1 × 6 with one span leaves an Edge it shares by 0.226 mm, so the Face comes off the knitted sheet of 12 Faces as a sheet of its own. The Body left keeps all its 29 Edges and 19 Vertices.'
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 29
+vertices = 19
+genus = 0
+area = 57994.456556012265
+
+[[bodies]]
+name = "Freeform 2 · Body()"
+shells = 1
+faces = 1
+edges = 5
+vertices = 5
+genus = 0
+area = 2103.589029387138

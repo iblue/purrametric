@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { draggedPage } from '../modes/dragged-page.fixture';
 import { type FreeformReport, freeformReportOf, type FreeformSpec, newFreeform, withEdge } from './freeform';
 import { EDGE_CHOICES, edgeView, NET, REPORT } from './freeform.fixture';
-import { edgeTags, FACES, FREEFORM_FEATURE, selectedFreeform } from './freeform-feature';
+import { edgeTags, FACES, FREEFORM_FEATURE, missText, selectedFreeform } from './freeform-feature';
 import { faceMenu, FEATURES, shapingFeature, SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
 /** The state of an app without a part. */
@@ -103,6 +103,25 @@ describe('edgeTags', () => {
     const { app, shown } = draggedPage(newFreeform([7]), {});
     expect(shown()).toEqual(newFreeform([7]));
     expect(edgeTags(app.store.getState(), newFreeform([7]))).toEqual([]);
+  });
+
+  it('say the gap at the edge a face came off along', () => {
+    const [edge, ...others] = NET.edges;
+    if (edge === undefined) {
+      throw new Error('the net has four edges');
+    }
+    const spec = newFreeform([7]);
+    const off = { ...edge, missed: [{ level: 'G0', value: 0.226 } as const] };
+    const report: FreeformReport = { faces: [{ ...NET, edges: [off, ...others] }] };
+    const { app } = draggedPage(spec, { freeform: report, freeformEdges: EDGE_CHOICES });
+    const views = {
+      ...app.store.getState().views,
+      Main: composeView(EMPTY_VIEW, change({ faces: [mesh(7, 1, [11, 12])] })),
+    };
+    // The tag stands at the edge as the input has it, where the body that is left keeps it.
+    const [tag] = edgeTags({ ...app.store.getState(), views }, spec);
+    expect(tag).toMatchObject({ object: 11, look: { text: 'freeform.tagMissed', warns: true } });
+    expect(missText('en', off)).toContain('0.226 mm');
   });
 
   it('say what the edge misses, and warn', () => {

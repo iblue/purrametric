@@ -2,7 +2,7 @@
 
 Status: signed off; the first stage, the sides map, is built through every layer from the geometry to the UI and the translation of old files (section [State of the implementation](#state-of-the-implementation), with what it does not build yet). The stage for class A work, specified in [class-a-surfacing.md](class-a-surfacing.md), is built on it and changes three decisions of this document: entries on several Faces, a miss of G1 to G3 is reported instead of refused, and the targets of a held Edge can be set (another Edge, tension, fullness).
 
-This document specifies the feature **Freeform**: the Surfaces of chosen Faces are rebuilt as B-spline nets of a degree and a number of spans the user chooses, and the user moves control points of the net while every Edge of the Face that is held keeps its continuity to the Face beside it. The topology of the Body does not change: every Face, Edge and Vertex keeps its name, only geometry and tolerances change. The same feature without moved control points is the command **Rebuild Face**. It replaces the feature `freeform` of the earlier application, whose files must open with it (section [Translation of old files](#translation-of-old-files)). How the code is documented is in [writing-docs.md](writing-docs.md).
+This document specifies the feature **Freeform**: the Surfaces of chosen Faces are rebuilt as B-spline nets of a degree and a number of spans the user chooses, and the user moves control points of the net while every Edge of the Face that is held keeps its continuity to the Face beside it. The topology of the Body does not change: every Face, Edge and Vertex keeps its name, only geometry and tolerances change. The one exception is a Face whose net cannot reach an Edge it shares: it comes off its Body as a sheet of its own (section [A Face whose net does not reach an Edge](#6a-a-face-whose-net-does-not-reach-an-edge)). The same feature without moved control points is the command **Rebuild Face**. It replaces the feature `freeform` of the earlier application, whose files must open with it (section [Translation of old files](#translation-of-old-files)). How the code is documented is in [writing-docs.md](writing-docs.md).
 
 ## Goal
 
@@ -33,7 +33,7 @@ S = B + Π_V(D)
 - **A displacement that moves no bound control point** (D in V) is taken exactly: a control point dragged by 2 mm moves by 2 mm. The share of each edit that is kept is reported.
 - V holds the continuity of B exactly, which is stricter than geometric continuity: a move of the row next to a side within the tangent plane of the Face beside would keep G1 too, and is not offered. The stricter space is linear, the same for the three coordinates, and keeps every order of B at once.
 
-What B itself can hold follows from the same fact. Along a side of the net its rows are fitted to the Edge and to the targets of its continuity, and the gap that is left is the error of a fit of curves. Along an Edge through spans, B meets the Edge as near as its spans allow. Either way the gap is measured, becomes the tolerance of the Edge, and is refused beyond `MAX_LOCAL_TOL` (section 6). The edits do not change it.
+What B itself can hold follows from the same fact. Along a side of the net its rows are fitted to the Edge and to the targets of its continuity, and the gap that is left is the error of a fit of curves. Along an Edge through spans, B meets the Edge as near as its spans allow. Either way the gap is measured, becomes the tolerance of the Edge, and beyond `MAX_LOCAL_TOL` the Face comes off its Body (section 6a). The edits do not change it.
 
 **How B stands for the Face.** "Nearest" is meant point by point, as the rebuild of a curve means it ([edit-curve.md](edit-curve.md), principle 2, carried to two parameters): B at (s, t) stands for the point of the input Surface at Q(s, t), Q the square map of section 3, and B is the net whose sum of the squared distances between B(s, t) and the input Surface at Q(s, t), over places that lie evenly in the square, is least among the nets that meet the conditions. The sum stands for the integral of the squared distance over the square; it is a linear least squares with one solution. The rule carries every part of the curve's rule:
 
@@ -118,15 +118,71 @@ The share of an entry that is kept, |Π_V(D_e)| / |D_e| over its nodes, is repor
 |---|---|
 | Face | `FaceMut::set_surface` with the new `NurbsSurface` (built by `NurbsSurface::new`, which refuses a Surface that is not regular: a fold, section 7) |
 | Lane of the Face | `LaneMut::set_pcurve` with its PCurve carried by the inverse of Q: a line of the grid on a sides map, the affine image on a box map (`PCurve::affine_image`, or the fit of section 3); the same parameter as its Edge in both cases |
-| held Edge | keeps its curve and its other Lanes; tolerance (`EdgeMut::set_tol`) = the largest deviation over all its Lanes, measured as the full check measures it (the deviation of `DeepCheckError::EdgeOffTolerance`); it must stay below `MAX_LOCAL_TOL`, otherwise `EdgeOff { edge, gap }`; the `smooth` flag is set by the tangency rule on the result, and where the angle needs a larger tolerance for it than the gap, the Edge gets that one (section 7, "Accepted is not smooth") |
+| held Edge | keeps its curve and its other Lanes; tolerance (`EdgeMut::set_tol`) = the largest deviation over all its Lanes, measured as the full check measures it (the deviation of `DeepCheckError::EdgeOffTolerance`); it must stay below `MAX_LOCAL_TOL`, otherwise section 6a decides; the `smooth` flag is set by the tangency rule on the result, and where the angle needs a larger tolerance for it than the gap, the Edge gets that one (section 7, "Accepted is not smooth") |
 | free Edge | its curve becomes the curve of its PCurve on the new Surface (`Curve::Surface`, exact, gap zero); set with `EdgeMut::set_curve`, whose contract today takes only the same curve with more of it and is widened to any curve at the same parameter whose Lanes the caller sets with it |
 | Vertex | where a held Edge ends: stays, its tolerance raised to cover the ends of the curves of its Edges and Lanes (`VertexMut::raise_tol`); where only free Edges meet: moves to the point of the new Surface at its corner of Q (`VertexMut::set_point`, new) |
 
 Several rebuilt Faces are replaced together, after all their nets are solved from the same input World.
 
+### 6a. A Face whose net does not reach an Edge
+
+**Rule: where the base net B of a Face leaves an Edge that the Face shares with another one by more than the tolerance an Edge may have (`MAX_LOCAL_TOL`), the Face comes off its Body along all its Edges, as Unknit takes it off, and the feature succeeds with the warning `TakenOff`. The net is the one asked for; B alone decides, never the edits.**
+
+So a Freeform always gives the net the user asked for: in the Body where the Body can take it, beside it where not.
+
+| Case | What happens |
+|---|---|
+| one Edge missed, the others met | the whole Face comes off, not only along that Edge: a Face that hangs by some of its Edges is neither joined nor free. The warning names the Edge missed by the most and its gap |
+| a Face of a solid | the Body left behind is an open sheet with its name; the Face is the sheet `Body()` of the feature |
+| a Face of a sheet | the same; a sheet that falls apart without the Face becomes several, as with Unknit |
+| only open Edges missed, e.g. the only Face of its Body | there is nothing to come off from. Such an Edge goes with the net like a free one and is reported with its gap (warning `ContinuityMissed`, G0); the Edges that are met stay held |
+| several Faces, some of whose nets reach their Edges | the others come off, each for its own misses. A Face whose own net meets every Edge stays, also where its neighbour comes off beside it: it keeps the Edge between them |
+| two rebuilt Faces at the Edge that is missed | the one whose net leaves it comes off; both where both do, each as a sheet of its own, also where they would still meet at another Edge. So what happens to a Face does not depend on the others in the list |
+| spans by numbers | the Face comes off with the net of these numbers |
+| spans by a tolerance | the spans grow first. Where no number of spans brings the Edge near enough, or only nets with unordered rows would, the Face is released, and the search begins anew without it being held anywhere: it gets the fewest spans that lie within the tolerance and are ordered, not the most that were tried for the Edge |
+| a missed Edge that is a seam (both its Lanes in the same Face) | the Face cannot come off itself: `EdgeOff { edge, gap }` |
+| a net that folds, a Face that crosses another one of its Body, no square map, a continuity or a corner that a tolerance cannot meet | fails as before. The crossings are looked for in the Body the Face came off |
+
+**Cut or taken off (the order for the split at jumps, which is not built here).** Where the Face can also be split at the jumps of its sides ([section](#held-sides-whose-curvature-jumps)), the split comes first where its option is on, because it keeps the Face in its Body and every Edge joined. Taking off is the last step, for what neither a net nor a cut holds:
+
+1. the net of the space asked, with a tolerance after its spans have grown;
+2. with the option on, and only where no number of spans up to `FREEFORM_MAX_SPANS` meets the held sides: the cuts, with a net for every piece;
+3. the whole Face, without cuts, comes off with one net.
+
+| Case | What happens |
+|---|---|
+| the option is off | step 3 follows step 1 |
+| numbers of spans that miss an Edge which more spans would meet | no cut: the sides can be followed, only not by the net asked for. The Face comes off with that net |
+| sides that jump in both directions, so that cuts would cross (`EdgeOffBothWays`) | no failure any more: the Face comes off. The code goes, or stays only as the reason the warning gives |
+| no cut is possible for another reason: a strip that would be too narrow, a second cut that would end in the same Edge, a missed side without a jump | the Face comes off |
+| a piece misses a held Edge all the same | the cuts are undone and the whole Face comes off, with the gap of its own net. Never a part of the pieces: a Face partly joined is what the first row of the table above excludes, and one net is what the user can go on shaping |
+| pieces that fail for another reason | as the split decides, never by taking off |
+| entries, layer or strokes on a Face that is cut | refused with `EditsOnPieces`, not taken off. Whether a Face is cut is decided by the sides and B, without the edits, as taking off is; were an edit to choose between the two, the first drag would turn three joined Faces into one loose sheet. Who wants to shape the Face turns the option off: then it comes off and every control point is free |
+
+**Position or order.** A net can fail an Edge in two ways, and each has one answer. The position decides whether a Face is in its Body; an order (G1 to G3) never does:
+
+| The net asked for | The Edges in position | Answer |
+|---|---|---|
+| is not there: the base net folds, no net sought is ordered or within the tolerance, or the Face crosses its Body; with a lower order at one Edge it is there | not asked | refused with that Edge and its order (`EdgeFolds`, `EndsDiffer`); the Face stays where it was |
+| is not there with any order | not asked | refused with what fails (`Folds`, `NetNotOrdered`, `ToleranceNotReached`, `Crosses`) |
+| is there | every shared one held | the Face stays. An order that is missed is shown at its Edge; within a tolerance it is refused (`ContinuityMissed`, or `EndsDiffer` where the ends rule it out) |
+| is there | a shared one missed, whatever the orders | the Face comes off, and the warning names that Edge and its gap. The orders missed at the other Edges are shown there as before |
+
+The two never claim the same case, because the position is fitted before the orders (section 1): how far a net of given spans misses an Edge is the same with every order. More spans do not turn an order into a miss of position either. What an order moves in the rows beside its Edge falls with the square of the span or faster, and the distance of the rows only with the span itself, so a net that is ordered with few spans is ordered with more.
+
+**Conditions.** They stay in the feature and say what the net aims at: B is fitted to them whether the Face comes off or not, tension, fullness and targets included. What each Edge misses is measured on the finished sheet against the Face it came apart from, as at a target: the gap first, and where that is within `MAX_LOCAL_TOL` the orders of the condition. The page shows it per Edge. The default of an Edge is that of the input, so a shared Edge is never offered `Free`.
+
+**Edges and names.** Every Edge of the Face that came off becomes the curve of its PCurve on the new Surface, and its Vertices the corners of the net, without a gap. The Face, the Edges and the Vertices keep the names later features use, with the rules of Unknit ([surface-features.md](surface-features.md#unknit)): a reference to an Edge from before finds both Edges it became. When a changed parameter lets the net hold its Edges again, the Face is back in its Body with the names it had, and the warning is gone; a later feature that names it goes on in both cases.
+
+**Control points.** None is bound once the Face is off. A binding protects the joint of a Body, and there is none; bound rows would leave a light net, whose control points nearly all lie at its Edges, with nothing to move. The user sees at each Edge what a move costs.
+
+**A drag never flips between the two states.** B depends on the space, the conditions, the joints and the softness, not on entries, layer and strokes. While the Face is held, these move no control point that a held Edge binds, so S is B along every held Edge and holds where B does. While it is off, they may move an Edge back onto its neighbour, and the Face still does not join: otherwise the control points at that Edge would become bound in the middle of the drag, spring back to B, and the Edge would be off again.
+
+**A layer across a change of state.** Displacements of control points at the Edges, made while the Face was off, stay in the feature when the net holds again, but move nothing there. They act again when the Face comes off again. The next stroke on the held Face folds the layer anew and drops them.
+
 ### 7. What is accepted
 
-**Rule: a result is accepted when every Edge stays within `MAX_LOCAL_TOL`, the new Surface is regular, and the rebuilt Face crosses no other Face of its Body; where the spans are sought by a tolerance, also only when every held Edge meets its order within the limits of a joint (below) outside the reliefs of section 2. Otherwise the feature fails, with the Edge, the entry or the Face where it misses. With given spans the net is the one the user asked for: what a held Edge misses of its order is reported at the Edge and the feature succeeds with a warning ([class-a-surfacing.md](class-a-surfacing.md), principle 4).**
+**Rule: a result is accepted when every held Edge stays within `MAX_LOCAL_TOL` (those of a Face that came off are not held, section 6a), the new Surface is regular, and the rebuilt Face crosses no other Face of its Body; where the spans are sought by a tolerance, also only when every held Edge meets its order within the limits of a joint (below) outside the reliefs of section 2. Otherwise the feature fails, with the Edge, the entry or the Face where it misses. With given spans the net is the one the user asked for: what a held Edge misses of its order is reported at the Edge and the feature succeeds with a warning ([class-a-surfacing.md](class-a-surfacing.md), principle 4).**
 
 - **Position:** the tolerance of the Edge, section 6.
 - **G1 to G3:** measured as Evaluate › Continuity measures them (`pm-analysis`, `continuity`), and accepted within `FREEFORM_JOINT_LIMITS`: 0.01° between the normals, 0.5 % of the curvature, 1 % of its rate, each a tenth of the tolerance that check starts with. Missed: with a tolerance the search fails with `ContinuityMissed { edge, order, measured }`; with given spans the same values are the warning `ContinuityMissed` and stand in the report of the Edge. An Edge that meets the kernel's own rule (`missed_continuity`) is accepted too, also where that rule is the wider one (two Faces a few millimetres wide).
@@ -199,7 +255,7 @@ Every case follows from the rule of section 1 and the rules of sections 2 to 7; 
 | 36a | spans by tolerance, nets within it, none of them ordered up to `FREEFORM_MAX_SPANS` | `NetNotOrdered { face, deviation }` with the distance of the nearest net that is ordered, the tolerance that has one; never a net that is not ordered | 7 |
 | 37 | fixed spans | the net as asked; deviation reported | 7 |
 | 37a | a net all of whose control points are bound by held Edges, with entries or without | accepted: the Face is rebuilt; warning `NetBound { face }`, since no control point is left to move | 1, 5 |
-| 38 | a held Edge farther than `MAX_LOCAL_TOL` from the new Face | `EdgeOff { edge, gap }`, of all such Edges the one farthest off; in the mode `Tolerance` the spans along that Edge grow first (open point 3) | 6 |
+| 38 | a held Edge farther than `MAX_LOCAL_TOL` from the new Face | the Face comes off its Body, warning `TakenOff { face, edge, gap }` with the Edge farthest off; an open Edge goes with the net instead; in the mode `Tolerance` the spans along that Edge grow first (open point 3) | 6a |
 | 39 | `direction` not an Edge of the Face | `DirectionNotOnFace { edge }` | 3 |
 | 40 | no `direction`, both pairs of sides equal, degree or spans differ per direction | `DirectionAmbiguous { face }` | 3 |
 | 41 | upstream change of the Face's shape | rebuilt; fixed spans keep the net; a tolerance chooses the spans of a Face again as long as nothing on it is shaped, and keeps those of its first entry, layer or stroke from then on; edits applied in the square, frames from the new B | 4 |
@@ -235,7 +291,7 @@ The protocol carries the feature as `FeatureSpec::Freeform` with the fields abov
 
 ### Names
 
-No object is created; every Face, Edge, Vertex and the Body keep their names, as with Extend Surface. The feature has a token for its kind, `Token::Freeform` (the next free value after `FaceCap`), used for its label and in the trace, not in any name of an object.
+Every Face, Edge, Vertex and the Body keep their names, as with Extend Surface. The feature has a token for its kind, `Token::Freeform` (the next free value after `FaceCap`), used for its label, in the trace, and in the name of the one kind of object it creates: the sheet `Body()` of a Face that came off its Body (section 6a).
 
 ### Suppression and rollback
 
@@ -304,7 +360,7 @@ The general case (held Edges through spans) is the constrained least squares of 
 
 What is exact and what is not: with a span less than step 1 finds, one of the 13 lines is off by more than the tolerance or its control points swing. The net found is within the tolerance and ordered. That no net with fewer control points passes holds as far as more spans along v pass wherever fewer do; the search tries two neighbouring counts because a Face with a joint in its middle is met better by even counts than by odd ones. In steps 3 and 4 the predecessor of the count found does not hold; since holding need not grow with the count, fewer might, and where the control points are bounded, fewer than the most allowed might help where the most do not.
 
-An Edge that no count up to `FREEFORM_MAX_SPANS` meets, even as a line on its own, ends the search at once with `EdgeOff` and its gap (section [Held sides whose curvature jumps](#held-sides-whose-curvature-jumps)).
+An Edge that no count up to `FREEFORM_MAX_SPANS` meets, even as a line on its own, takes the Face off at once, and the search begins anew without the Face being held (section 6a, and [Held sides whose curvature jumps](#held-sides-whose-curvature-jumps)).
 
 **What is shaped keeps the counts.** An entry, a layer and a stroke name control points of one net. If the counts were chosen again after an upstream change, the net under the entry would change with a bend that has nothing to do with it, the entry would be applied approximately, and a control point the user placed would lie elsewhere. So a Face with an entry, a layer or a stroke, enabled or not, keeps the space the first of them was made on (`FreeformParameters::net_space`, `FreeformSpace::kept_by`), each Face for itself, and the deviation of the net is reported, not enforced, as with fixed spans. On a Face without them nothing of the user's hangs on the net, and the counts are chosen again. The search is made on the plain net, without targets, tension, fullness, softness and what is shaped by hand; those are applied to the net it finds.
 
@@ -312,7 +368,7 @@ An Edge that no count up to `FREEFORM_MAX_SPANS` meets, even as a line on its ow
 
 ### Held sides whose curvature jumps
 
-A line that runs into an arc is smooth in its tangent, and its curvature jumps from zero to that of the arc. A spline of the kernel has a continuous curvature in its inside: `KnotVector` allows an inner knot at most the multiplicity degree − 2, and offset, intersection and every fit rely on it. So the row of a net along such an Edge can come near it but not have its jump. With uniform spans it does not come within `MAX_LOCAL_TOL`: along the held sides of a fill over lines and arcs (degree 5; a line of 30 mm, an arc of radius 22 and a line of 19 mm opposite an arc of radius 24 and a line) the gap is 0.0026 mm with 20 spans and 0.0012 mm with 50. More spans are no way out: the gap falls with the square of their length but depends on where in its span the jump lies, so it falls unevenly (that side alone, by its length: 0.0021 mm with 50, 0.0010 mm with 60, 0.0013 mm with 64), and nets that dense are no longer edited by hand. The Rebuild fails there with `EdgeOff` and names the Edge; set to free, if it is open, the Edge follows the net and the Rebuild holds the tolerance of the net.
+A line that runs into an arc is smooth in its tangent, and its curvature jumps from zero to that of the arc. A spline of the kernel has a continuous curvature in its inside: `KnotVector` allows an inner knot at most the multiplicity degree − 2, and offset, intersection and every fit rely on it. So the row of a net along such an Edge can come near it but not have its jump. With uniform spans it does not come within `MAX_LOCAL_TOL`: along the held sides of a fill over lines and arcs (degree 5; a line of 30 mm, an arc of radius 22 and a line of 19 mm opposite an arc of radius 24 and a line) the gap is 0.0026 mm with 20 spans and 0.0012 mm with 50. More spans are no way out: the gap falls with the square of their length but depends on where in its span the jump lies, so it falls unevenly (that side alone, by its length: 0.0021 mm with 50, 0.0010 mm with 60, 0.0013 mm with 64), and nets that dense are no longer edited by hand. The Face comes off its Body there with a warning that names the Edge, or an open Edge follows the net (section 6a), and the Rebuild holds the tolerance of the net.
 
 The knot rule is not loosened. A knot of multiplicity degree − 1 would hold the jump exactly, and every algorithm that reads a second derivative of a Surface would have to know on which side of that line it stands. What remains are two ways. The Face is to be split at the jumps, with nets that are tangent to each other along the new Edges (not built yet); small spans beside the jumps are rejected, because control points that lie up to 14 times nearer to each other than elsewhere cannot be edited by hand. The two in numbers:
 
@@ -375,7 +431,7 @@ The nets of the split are those of the kernel: a Surface Sketch with two lines o
 
 | Quantity | Kind | Tolerance |
 |---|---|---|
-| gap of a held Edge against `MAX_LOCAL_TOL` | length | `compare_with_tolerance(gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION)`: `Less` holds; `Within` and `Greater` fail with `EdgeOff` (the bound is the precondition of `set_tol`, a value at it is not stored safely) |
+| gap of a held Edge against `MAX_LOCAL_TOL` | length | `compare_with_tolerance(gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION)`: `Less` holds; `Within` and `Greater` take the Face off (section 6a; the bound is the precondition of `set_tol`, a value at it is not stored safely) |
 | deviation against the user's tolerance | length | `LINEAR_RESOLUTION`; `Within` meets it |
 | normals of two rebuilt Faces folding back | direction | angle times the lever of the two Faces' box against the Edge's tolerance; `Within` fails |
 | default direction: change of u along the pairs of sides | parameter | the parameter resolution of the Surface; `Within` as section 3 says |
@@ -390,7 +446,7 @@ The nets of the split are those of the kernel: a Surface Sketch with two lines o
 **`OperationsWorld::freeform`.**
 
 - Preconditions (violated = bug): the Faces are distinct Faces of Bodies of the World; the parameters are in their ranges (the feature checked them); edits only with one Face; every node of an entry inside its space.
-- Postconditions: every rebuilt Face has a regular, non-rational `NurbsSurface` of the degree asked and of the spans asked or chosen, over its square map; the IDs and names of every object are unchanged; held Edges keep their curves, with tolerances at most `MAX_LOCAL_TOL`, and meet their order within the limits of a joint (section 7) outside the reliefs; the gap of a held Edge is that of the base net B, whatever the edits; free Edges lie on the new Surface exactly; the Body passes the full check; the rebuilt Face crosses no other Face of the Body; the result does not depend on the order of the Faces or on the memo.
+- Postconditions: every rebuilt Face has a regular, non-rational `NurbsSurface` of the degree asked and of the spans asked or chosen, over its square map; the IDs and names of every object are unchanged, except along a Face that came off its Body (section 6a); held Edges keep their curves, with tolerances at most `MAX_LOCAL_TOL`, and meet their order within the limits of a joint (section 7) outside the reliefs; the gap of a held Edge is that of the base net B, whatever the edits; free Edges lie on the new Surface exactly; the Body passes the full check; the rebuilt Face crosses no other Face of the Body; the result does not depend on the order of the Faces or on the memo.
 - Errors (`FreeformError`, each a code with data, no text):
 
 | Variant | Data | When |
@@ -401,14 +457,14 @@ The nets of the split are those of the kernel: a Surface Sketch with two lines o
 | `FreeOnSharedEdge` | edge | section 2 |
 | `NoCommonTangentPlane` | edge | section 2 |
 | `NoTarget` | edge | the Face beside a held Edge has no normal or no curvature at a place of it (a pole on the Edge) |
-| `EdgeOff` | edge, gap | section 6 |
+| `EdgeOff` | edge, gap | section 6a, at a seam |
 | `ContinuityMissed` | edge, order, measured | section 7 |
 | `CornerOffTangent` | edge, angle | section 7 |
 | `ToleranceNotReached` | face, deviation (of the nearest net) | section 7 |
 | `NetNotOrdered` | face, deviation (of the nearest ordered net; optional) | section 7 |
-| `SidesNotOrdered` | face | ordered nets lie within the tolerance, but have too few spans to follow the held Edges |
+| `SidesNotOrdered` | face | ordered nets lie within the tolerance, but have too few spans to follow the held Edges, all of them seams (section 6a) |
 | `Folds` | face, entry (optional) | section 7 |
-| `EdgeFolds` | face, edge, order | section 7: the base net folds, or no net sought is ordered (`NetNotOrdered`, `SidesNotOrdered`), while one is with every Edge held to G1 at most, and none is with the G2 or G3 of this Edge added |
+| `EdgeFolds` | face, edge, order | section 7: the base net folds, or no net sought is ordered (`NetNotOrdered`, `SidesNotOrdered`), while one is with every Edge held to G1 at most, and none is with the G2 or G3 of this Edge added; where each order alone leaves a net, with that of this Edge added to those of the Edges before it |
 | `EndsDiffer` | face, edge, order | a held Edge at an end of this Edge rules out its G2 or G3 for every net ([Corners that rule out G2](#corners-that-rule-out-g2)), and the rebuild fails because of it: the base net folds as for `EdgeFolds`, the spans sought end without an ordered net or without one within the tolerance (`ToleranceNotReached`), or with the order missed (`ContinuityMissed`), or the rebuilt Face crosses another one, which it does not with this Edge at G1 (`Crosses`) |
 | `Crosses` | face, other | section 7 |
 | `NotSymmetric` | entry | section 4 |
@@ -597,7 +653,7 @@ None. Decided at the sign-off:
 
 1. **Edges through spans are held by the mechanism of meowNURBS,** one solver for both features: positions by multipliers until their residual is within the tolerance, the orders of derivatives as rows whose weight follows from the width of a span. Strict priority (each order within the null space of the orders before) needs no weights, but its rank is a threshold on rows that become nearly dependent wherever an Edge clips the corner of a span, and the result jumps with it. Freeform's sides map is built first: it does not depend on this, and it covers every Face of the old corpus checked so far. On a side of the net nothing was open: its rows are fitted to the Edge and its targets and then stay.
 2. **The kernel owns the tolerance of continuity,** by one rule for all orders: the mismatch of order k times lever^k / k! (the gap it makes over the lever, the diagonal of the Face's box) against the tolerance of the tangency rule of the kernel; for G1 that is the rule of `joins_smoothly_along`. It decides which Edges are smooth. meowNURBS, which takes `ContinuityTolerances` from the UI today, moves to it with its own design. **Changed after the sign-off:** the acceptance of a Freeform has limits of its own (section 7). As the measure of what is accepted, the kernel's rule asked for up to three times the control points, or refused the Face, over angles a sixteenth of what the check of continuity calls tangent.
-3. **The cap of an Edge's tolerance stays** (`MAX_LOCAL_TOL`, 1 µm; the old implementation allowed 0.01 mm and more). In the mode `Tolerance` the spans grow until the Edges hold; in the mode `Fixed` the feature fails with `EdgeOff` and the gap, and the UI names the spans that hold. A net of degree 5 with one span along a long arc may miss 1 µm, and 14 of the 16 old features have one span: the 15 old parts are measured with the sides map, and only if one misses does its translation raise its spans. A World with a wider bound of its tolerances is rejected: it softens every operation after it.
+3. **The cap of an Edge's tolerance stays** (`MAX_LOCAL_TOL`, 1 µm; the old implementation allowed 0.01 mm and more). In the mode `Tolerance` the spans grow until the Edges hold; where they do not, and in the mode `Fixed`, the Face comes off its Body with a warning (section 6a; until 2026-12-27 the feature failed). A net of degree 5 with one span along a long arc may miss 1 µm, and 14 of the 16 old features have one span: the 15 old parts are measured with the sides map, and only if one misses does its translation raise its spans. A World with a wider bound of its tolerances is rejected: it softens every operation after it.
 4. **Tube Faces are a second stage.** A periodic net around a tube follows from the rule (the rings are the held sides); until it is built such a Face gives `NoChart { reason: Tube }`, as the earlier implementation refused periodic Faces. No old file contains one.
 5. **A shared sharp Edge gets the condition "follows", as a stage after the local face operations are built,** on their skin and not on a mechanism of its own: the Edge becomes the intersection of the new Surface with the Surface of the Face beside it, which grows or is cut back to it (the row "sharp" of the rule for Edges in [local-face-operations.md](local-face-operations.md), with the rebuilt Surface as the image of the Face). Until then `FreeOnSharedEdge`. A held Edge through spans binds every control point of the spans it passes (section 1), so a trimmed Face between held Edges can be edited only away from them. A tangent Edge cannot follow (the two Surfaces do not cross there) and stays held.
 
@@ -645,7 +701,7 @@ Not built in this stage, each a point of its own:
 - **Held trims on a box map**, images requiring a change of Edge parameter, `extend` and `shrink` off.
 - **The tube map** (`NoChart { reason: Tube }`, open point 4).
 - **Edges held through spans** (open point 1): on the sides map every held Edge lies on a side.
-- **The reliefs at Vertices** where two held Edges ask incompatible derivatives (meowNURBS's Vertex rule): the acceptance reports or refuses `CornerOffTangent` and `ContinuityMissed` there instead (section 7), and fails with `EdgeOff`. At G2 beside a tight round this is what keeps the order from being reached, not the number of spans ([Corners that rule out G2](#corners-that-rule-out-g2)).
+- **The reliefs at Vertices** where two held Edges ask incompatible derivatives (meowNURBS's Vertex rule): the acceptance reports or refuses `CornerOffTangent` and `ContinuityMissed` there instead (section 7), and an Edge that is missed takes its Face off (section 6a). At G2 beside a tight round this is what keeps the order from being reached, not the number of spans ([Corners that rule out G2](#corners-that-rule-out-g2)).
 - **Crossings with the neighbours** away from what they share: the acceptance asks `crossing_faces_of`, which leaves out Faces that share an Edge or a Vertex with a rebuilt Face.
 - **The meowNURBS port on the shared target** `matched_cross_derivative`: it keeps its own copy until its own design moves it.
 - **The memo of the prepared fit** (F2, F3): every regeneration and every drag step fits B again.

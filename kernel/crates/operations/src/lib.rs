@@ -84,9 +84,9 @@ pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
 pub use freeform::{
-    EdgeJoint, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformEdge, FreeformEdgeChoice,
-    FreeformError, FreeformFace, FreeformFaceEdits, FreeformReport, FreeformSpace, FreeformSpec, JointTarget,
-    LightestNet, NoChartReason, TargetPart, TargetReason,
+    EdgeJoint, EdgeMiss, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformEdge,
+    FreeformEdgeChoice, FreeformError, FreeformFace, FreeformFaceEdits, FreeformReport, FreeformSpace, FreeformSpec,
+    JointTarget, LightestNet, NoChartReason, TargetPart, TargetReason,
 };
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
@@ -3282,15 +3282,17 @@ pub trait OperationsWorld {
     /// Rebuilds every Face of `spec` as a B-spline net of the space asked over its square map, nearest to the Face
     /// while it meets the condition of each held Edge, and moves the control points of the net as the edits say, the
     /// ones a held Edge binds left where they are; see the module `freeform`. The topology stays: no ID and no name
-    /// changes, held Edges keep their curves, free Edges and their Vertices follow the new Surface.
+    /// changes, held Edges keep their curves, free Edges and their Vertices follow the new Surface. Only a Face whose net
+    /// does not reach an Edge that it shares with another Face comes off its Body along all its Edges, as
+    /// [`OperationsWorld::unknit`] takes it off: a sheet of its own with the name of the Body.
     ///
     /// # Parameters
     /// - `spec`: the Faces, the space or the tolerance that finds it, the direction, the corners, the conditions and joints, the softness and the edits.
     ///
     /// # Returns
     /// Per Face its base net and how far that lies from the Face, the control points bound, the new Surface, the conditions of its Edges and how far they
-    /// are met, what each entry moved, the edits as one layer, and how far the Face went; the Edges asked for that lie on
-    /// no chosen Face.
+    /// are met, why it came off its Body, what each entry moved, the edits as one layer, and how far the Face went; the
+    /// Edges asked for that lie on no chosen Face; the sheets of the Faces that came off.
     ///
     /// # Preconditions
     /// The Faces are distinct Faces of the World, at least one; edits only of these, corners only with one Face; the

@@ -53,7 +53,7 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec,
 
 use crate::align::aligned;
 use crate::chains::{Chained, Corners, OpenEnd, PieceEnd};
-use crate::freeform::{EdgeJoint, FreeformError, FreeformSpec, JointTarget, freeform};
+use crate::freeform::{EdgeJoint, FreeformError, FreeformSpec, JointTarget, farthest_off, freeform};
 use crate::planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide, planar_faces};
 
 /// The strength of the guides where none is given: about half of the way to a guide that runs along the middle of
@@ -476,6 +476,14 @@ fn as_net(world: &mut World, parts: &[Part], built: &Built, space: NetSpace) -> 
         })
     })?;
     let edges = report.faces.iter().flat_map(|face| &face.edges);
+    // A fill is bounded by its pieces: an Edge that the net leaves is none.
+    let left = edges.clone().filter_map(|e| Some((e.edge, e.left?)));
+    if let Some((edge, gap)) = farthest_off(left) {
+        return Err(MeowError::Net(NetFailure::OffPiece {
+            source: source(edge),
+            gap,
+        }));
+    }
     let missed: BTreeMap<EdgeId, MissedOrder> = edges
         .filter_map(|e| e.missed.first().map(|&missed| (e.edge, missed)))
         .collect();

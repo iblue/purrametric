@@ -1198,12 +1198,22 @@ pub enum FeatureWarning {
         /// The Edge.
         edge: Name,
     },
+    /// Freeform: the net of a Face does not reach an Edge that the Face shares with another one, by more than a Body may
+    /// bridge ([`pm_numerics::MAX_LOCAL_TOL`]); the Face came off its Body as a sheet of its own.
+    TakenOff {
+        /// The Face.
+        face: Name,
+        /// The Edge the net leaves the farthest.
+        edge: Name,
+        /// By how much, in mm, before the net was shaped by hand.
+        gap: f64,
+    },
     /// Freeform: the Faces at an Edge do not continue each other as its condition asks; the net is the nearest to it, and
     /// more control points across the Edge bring it nearer.
     ContinuityMissed {
         /// The Edge.
         edge: Name,
-        /// The order missed first, G0 for an Edge that does not reach its target.
+        /// The order missed first, G0 for an Edge that does not reach its target and an open one that the net leaves.
         order: Continuity,
         /// Its largest value: a gap in mm, the angle between the normals in rad, or the relative difference of the
         /// curvatures or of their rates.
