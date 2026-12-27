@@ -3,8 +3,9 @@
 //! and their exponential map, polynomials in Bernstein form, trigonometric polynomials, jets (derivatives at a point
 //! and their enclosures), the isolation of zeros by a Lipschitz constant, the band of a function of one variable (where
 //! it lies within a bound, by enclosures), boxes, disjoint sets, assignments of the least cost, the bridges of a graph,
-//! the swings of a sequence, oriented boxes and their separating axes, the hasher, the division of ranges into equal parts, the global accuracy,
-//! the comparisons of floating-point numbers and the exact predicates of the plane (orientation and in-circle).
+//! the swings of a sequence, the turning of a run of directions, oriented boxes and their separating axes, the hasher,
+//! the division of ranges into equal parts, the global accuracy, the comparisons of floating-point numbers and the
+//! exact predicates of the plane (orientation and in-circle).
 //! Numerics knows nothing of curves, surfaces, topology or sketches; what it computes it receives through callbacks.
 //!
 //! # Determinism
@@ -82,6 +83,7 @@ mod swings;
 mod traced;
 mod transform;
 mod trig;
+mod turning;
 mod twist2;
 mod vector;
 
@@ -158,5 +160,6 @@ pub use swings::swings;
 pub use traced::{TracedPoints, TracedPolyline, TracedSegments, TracedVector};
 pub use transform::Transform;
 pub use trig::TrigPolynomial;
+pub use turning::{polyline_turning, turning};
 pub use twist2::{TWIST_SERIES_BELOW, Twist2, Twisted};
 pub use vector::{NearestPlace, Vec2, Vec3};

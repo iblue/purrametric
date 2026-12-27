@@ -405,9 +405,9 @@ pub trait OrientedLaneRef {
     /// The derivatives of the surface of the face at the place of the lane at `t`, up to `order`, as the face has them
     /// on its own side of the edge. Where the edge runs along a line across which a derivative of the surface jumps,
     /// the end of the knots of a NURBS or a knot inside it, the stored curve in the parameter plane wanders to both
-    /// sides of that line within the tolerance of the edge; the derivatives are those of the side the face lies on at
-    /// every `t` ([`Surface::beside_curve`]). Whoever compares or continues the derivatives of a face at its edge asks
-    /// for them here, not at pcurve(t).
+    /// sides of that line by up to twice the tolerance of the edge; the derivatives are those of the side the face
+    /// lies on at every `t` ([`Surface::beside_curve`]). Whoever compares or continues the derivatives of a face at its
+    /// edge asks for them here, not at pcurve(t).
     ///
     /// # Parameters
     /// - `t`: the parameter of the edge.

@@ -8,8 +8,8 @@ use crate::compare::compare_exact;
 /// The swings of `values`, the largest first: how far the sequence goes to and fro besides its largest rise or fall.
 ///
 /// A swing is a rise that a fall at least as large precedes or follows, or a fall that a rise does, by its size. The
-/// smallest is taken out first, as a ripple on what is left, so that a ripple on a hump and the hump are two swings, the
-/// small one and the large one, and not many of the size of the pieces between the ripples (the counting of load
+/// smallest is taken out first, as a ripple on what is left, so that a ripple on a hump and the hump are two swings,
+/// the small one and the large one, and not many of the size of the pieces between the ripples (the counting of load
 /// cycles from their history by the same rule is known as rainflow counting). A sequence that only rises or only falls
 /// has none; one that rises by 5 and falls by 2 has one of size 2; a course with n waves of a size has n of about that
 /// size, and one more for a part of a wave at either end.

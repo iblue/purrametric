@@ -102,7 +102,7 @@ fn wall_of(
                 p.edge == edge && p.range.0 <= at && at <= p.range.1
             };
             let i = traced.pieces.iter().position(holds).expect("a piece at the end");
-            let end = ChainEnd::of(world, &traced.pieces, &chains[0], (i, k), end);
+            let end = ChainEnd::of(world, &traced.pieces, (&chains[0], None), (i, k), end);
             let asked = end.and_then(|end| end.wall(&chains[0], way));
             asked.unwrap_or_else(|_| panic!("the question at {p:?} has an answer"))
         }
@@ -789,7 +789,7 @@ fn a_band_that_a_flat_end_has_cut_off_before_the_middle_of_its_edge_is_asked_at_
                 .expect("an open Edge")
                 .id();
             traced.pieces[0].range = [(t1 - (t1 - t0) / 4.0, t1), (t0, t0 + (t1 - t0) / 4.0)][k];
-            let end = ChainEnd::of(&world, &traced.pieces, &chains[0], (0, k), end);
+            let end = ChainEnd::of(&world, &traced.pieces, (&chains[0], None), (0, k), end);
             let asked = end.and_then(|end| end.wall(&chains[0], None));
             assert!(
                 matches!(asked, Ok(Some(found)) if found.face == wall),
@@ -826,7 +826,7 @@ fn a_band_that_a_flat_end_has_cut_beside_its_vertex_is_asked_up_to_it() {
             0 => traced.pieces[0].range.0 = world.edge(edge).t0() + tenth,
             _ => traced.pieces[0].range.1 = world.edge(edge).t1() - tenth,
         }
-        let end = ChainEnd::of(&world, &traced.pieces, &chains[0], (0, k), v);
+        let end = ChainEnd::of(&world, &traced.pieces, (&chains[0], None), (0, k), v);
         let asked = end.and_then(|end| end.wall(&chains[0], None));
         let Ok(Some(WallBeyond { face, contacts, .. })) = asked else {
             panic!("{section:?}: the wall ends the band");
@@ -865,7 +865,7 @@ fn a_contact_stands_on_a_wall_only_where_it_comes_to_it() {
     let Ok(Tracing::Traced(traced)) = traced else {
         panic!("the end walls close the band");
     };
-    let Ok(end) = ChainEnd::of(&world, &traced.pieces, &chains[0], (0, k), v) else {
+    let Ok(end) = ChainEnd::of(&world, &traced.pieces, (&chains[0], None), (0, k), v) else {
         panic!("the chain has a middle");
     };
     // Where a contact lies beyond the wall at the start and at the end of its way.

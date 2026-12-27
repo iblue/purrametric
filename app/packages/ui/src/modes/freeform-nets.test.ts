@@ -43,6 +43,9 @@ const SURFACE_FRAME: readonly [
 const NET: FaceNet = {
   face: 7,
   direction: 11,
+  degree: [1, 2],
+  spans: [1, 1],
+  deviation: 0,
   counts: [2, 3],
   nodes: [
     [0, 0, 0],
@@ -103,7 +106,7 @@ describe('netFrame', () => {
 
   it('takes the axes of the entry a drag changes: the frame of the surface, or the axes of its plane', () => {
     const spec = newFreeform([7]);
-    const entry = newEntry(spec, [[1, 1]]);
+    const entry = newEntry(NET, [[1, 1]]);
     const surface = { ...spec, edits: [{ ...entry, frame: { type: 'surface' as const } }] };
     expect(netFrame({ spec: surface, report: REPORT }, NET, [4])?.axes).toEqual(SURFACE_FRAME);
     const planeAxes: FaceNet['entries'][number] = {
@@ -208,7 +211,7 @@ describe('freeformNetsController', () => {
     handles.pointerMove(pointerAt(10, 30));
     handles.pointerMove(pointerAt(30, 50));
     handles.pointerUp();
-    expect(edits()).toEqual([{ ...newEntry(FOUND.spec, [[1, 1]]), offset: [20, 40, 0] }]);
+    expect(edits()).toEqual([{ ...newEntry(NET, [[1, 1]]), offset: [20, 40, 0] }]);
     handles.dispose();
   });
 });

@@ -12,7 +12,9 @@ import type {
   FeatureParameter,
   FreeformEdgeView,
   FreeformEntrySpec,
+  FreeformFaceView,
   FreeformFrame,
+  FreeformSpans,
   FreeformView,
   NameId,
   Revived,
@@ -60,14 +62,23 @@ export type Entry = Revived<FreeformEntrySpec>;
 /** What the kernel reports of the nets of a Freeform. */
 export type FreeformReport = Revived<FreeformView>;
 
+/** The space of a net as the kernel reports it: its degree and its number of spans along U and V. */
+export type NetSpace = Pick<Revived<FreeformFaceView>, 'degree' | 'spans'>;
+
 /** A control point of a net by its row along U and its column along V. */
 export type NetPoint = readonly [number, number];
 
 /** The degree of the nets of a new Freeform along U and V: 5, as the kernel's default and the earlier application's. */
 export const FREEFORM_DEFAULT_DEGREE = 5;
 
-/** The spans of the nets of a new Freeform along U and V: one, a single Bézier patch. */
-export const FREEFORM_DEFAULT_SPANS = 1;
+/**
+ * The tolerance of the nets of a new Freeform, in millimetres: 0.01, that of the earlier application. The kernel finds
+ * the fewest spans that keep it, so that a new net lies on its face with its control points in order.
+ */
+export const FREEFORM_DEFAULT_TOLERANCE = 0.01;
+
+/** The spans along U and V where the page has none to go by: one, a single Bézier patch. */
+const ONE_SPAN: [number, number] = [1, 1];
 
 /** The lowest degree of a net: 1, bilinear. */
 export const FREEFORM_MIN_DEGREE = 1;
@@ -84,7 +95,23 @@ export type Condition = 'free' | ContinuityLevel;
 /** The codes of the errors that concern the net and the entries. */
 const DEGREE_FAILURE = 'Parameter.DegreeOutOfRange';
 const SPANS_FAILURES: ReadonlySet<string> = new Set(['Parameter.SpansOutOfRange', 'Parameter.SpansBelowCubic']);
+const TOLERANCE_FAILURES: ReadonlySet<string> = new Set([
+  'Parameter.LengthNotPositive',
+  'Parameter.NetToleranceTooFine',
+  'Operation.Freeform.ToleranceNotReached',
+  'Operation.Freeform.NetNotOrdered',
+  'Operation.Freeform.NetNeverOrdered',
+]);
 const RADIUS_FAILURE = 'Parameter.RadiusOutOfRange';
+
+/** The ways the spans of the nets are given. */
+export type SpansMethod = 'fixed' | 'tolerance';
+
+/** The ways the spans of the nets are given, as the page offers them. */
+const SPANS_METHODS: readonly ChoiceOption<SpansMethod>[] = [
+  { value: 'tolerance', label: 'freeform.spansTolerance' },
+  { value: 'fixed', label: 'freeform.spansFixed' },
+];
 
 /** The frames of an entry, as the page offers them. */
 const FRAMES: readonly ChoiceOption<FreeformFrame['type']>[] = [
@@ -186,8 +213,8 @@ function symmetricField(k: number): SelectionField<'freeform'> {
 }
 
 /**
- * The parameters of a new Freeform of `faces`: nets of `FREEFORM_DEFAULT_DEGREE` with `FREEFORM_DEFAULT_SPANS`, the
- * kernel's direction, every edge at its default, no entries.
+ * The parameters of a new Freeform of `faces`: nets of `FREEFORM_DEFAULT_DEGREE` within `FREEFORM_DEFAULT_TOLERANCE`,
+ * the kernel's direction, every edge at its default, no entries.
  *
  * # Preconditions
  * None.
@@ -197,7 +224,7 @@ export function newFreeform(faces: readonly NameId[]): FreeformSpec {
     type: 'freeform',
     faces: [...faces],
     degree: [FREEFORM_DEFAULT_DEGREE, FREEFORM_DEFAULT_DEGREE],
-    spans: [FREEFORM_DEFAULT_SPANS, FREEFORM_DEFAULT_SPANS],
+    spans: { tolerance: FREEFORM_DEFAULT_TOLERANCE },
     direction: null,
     edges: [],
     edits: [],
@@ -228,17 +255,53 @@ export function freeformReportOf(state: Pick<AppState, 'mode'>): FreeformReport 
   return answer?.status === 'shown' ? answer.freeform : null;
 }
 
+/** Whether spans are given as numbers along U and V. */
+function areFixed(spans: Revived<FreeformSpans>): spans is readonly [number, number] {
+  return Array.isArray(spans);
+}
+
 /**
- * The numbers of a Freeform: per entry the three components of its offset, then its falloff.
+ * The way the spans of the nets of `spec` are given.
+ *
+ * # Preconditions
+ * None.
+ */
+export function spansMethod(spec: FreeformSpec): SpansMethod {
+  return areFixed(spec.spans) ? 'fixed' : 'tolerance';
+}
+
+/**
+ * The parameters with the spans given by `method`: as they are if they are given so already; as numbers, those of the
+ * net `reported` that the kernel found for the tolerance (so that the net stays as it is), or one without a report;
+ * within a tolerance, `FREEFORM_DEFAULT_TOLERANCE`.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withSpansMethod(spec: FreeformSpec, method: SpansMethod, reported: NetSpace | null): FreeformSpec {
+  if (spansMethod(spec) === method) {
+    return spec;
+  }
+  const [u, v] = reported?.spans ?? ONE_SPAN;
+  return { ...spec, spans: method === 'fixed' ? [u, v] : { tolerance: FREEFORM_DEFAULT_TOLERANCE } };
+}
+
+/**
+ * The numbers of a Freeform: the tolerance of its nets where they have one, then per entry the three components of its
+ * offset and its falloff.
  *
  * # Preconditions
  * None.
  */
 export function freeformNumbers(spec: FreeformSpec): readonly Revived<FeatureParameter>[] {
-  return spec.edits.flatMap((_, entry): Revived<FeatureParameter>[] => [
-    ...COMPONENTS.map(({ axis }): Revived<FeatureParameter> => ({ type: 'moveOffset', entry, axis })),
-    { type: 'moveRadius', entry },
-  ]);
+  const tolerance: readonly Revived<FeatureParameter>[] = areFixed(spec.spans) ? [] : [{ type: 'tolerance' }];
+  return [
+    ...tolerance,
+    ...spec.edits.flatMap((_, entry): Revived<FeatureParameter>[] => [
+      ...COMPONENTS.map(({ axis }): Revived<FeatureParameter> => ({ type: 'moveOffset', entry, axis })),
+      { type: 'moveRadius', entry },
+    ]),
+  ];
 }
 
 /**
@@ -274,16 +337,16 @@ export function withComponent(entry: Entry, c: Component, value: number): Entry 
 }
 
 /**
- * A new entry of the control points `points` of the current net of `spec`: in the axes of the world, by no offset,
- * without falloff or mirror, enabled.
+ * A new entry of the control points `points` of the net `net` the kernel reported: in the axes of the world, by no
+ * offset, without falloff or mirror, enabled.
  *
  * # Preconditions
  * None.
  */
-export function newEntry(spec: FreeformSpec, points: readonly NetPoint[]): Entry {
+export function newEntry(net: NetSpace, points: readonly NetPoint[]): Entry {
   return {
-    degree: [spec.degree[0], spec.degree[1]],
-    spans: [spec.spans[0], spec.spans[1]],
+    degree: [net.degree[0], net.degree[1]],
+    spans: [net.spans[0], net.spans[1]],
     points: points.map(([i, j]) => [i, j]),
     frame: { type: 'world' },
     offset: [0, 0, 0],
@@ -305,21 +368,22 @@ function samePoints(a: readonly NetPoint[], b: readonly NetPoint[]): boolean {
 }
 
 /**
- * The index of the entry a drag of the control points `points` changes: the last enabled entry made on the current
- * net of `spec` that moves exactly these points; none if there is none, and a drag appends a new one.
+ * The index of the entry of `spec` a drag of the control points `points` of the net `net` the kernel reported changes:
+ * the last enabled entry made on a net of the same space that moves exactly these points; none if there is none, and a
+ * drag appends a new one.
  *
  * # Preconditions
  * None.
  */
-export function entryOf(spec: FreeformSpec, points: readonly NetPoint[]): number | null {
+export function entryOf(spec: FreeformSpec, net: NetSpace, points: readonly NetPoint[]): number | null {
   for (let k = spec.edits.length - 1; k >= 0; k -= 1) {
     const entry = spec.edits[k];
     const sameNet =
       entry !== undefined &&
-      entry.degree[0] === spec.degree[0] &&
-      entry.degree[1] === spec.degree[1] &&
-      entry.spans[0] === spec.spans[0] &&
-      entry.spans[1] === spec.spans[1];
+      entry.degree[0] === net.degree[0] &&
+      entry.degree[1] === net.degree[1] &&
+      entry.spans[0] === net.spans[0] &&
+      entry.spans[1] === net.spans[1];
     if (entry !== undefined && entry.enabled && sameNet && samePoints(entry.points, points)) {
       return k;
     }
@@ -576,14 +640,95 @@ interface SectionProps {
   readonly change: (spec: FreeformSpec) => void;
 }
 
-/** The section of the net: the degree and the spans along U and V, and the edge along which U runs. */
+/** Properties of the rows of the spans. */
+interface SpansRowsProps extends SectionProps {
+  /** The net of the one face the kernel reports; none before a report and with several faces. */
+  readonly net: Revived<FreeformFaceView> | null;
+}
+
+/**
+ * The rows of the spans: how they are given, then their numbers along U and V, or the tolerance with a note that the
+ * net keeps its spans once entries move its control points.
+ */
+function SpansRows({ spec, failure, change, net }: SpansRowsProps) {
+  const t = useTranslate();
+  const { spans } = spec;
+  const method = (
+    <ChoiceField
+      label="freeform.spansBy"
+      value={spansMethod(spec)}
+      options={SPANS_METHODS}
+      change={(chosen) => change(withSpansMethod(spec, chosen, net))}
+    />
+  );
+  if (!areFixed(spans)) {
+    return (
+      <>
+        {method}
+        <MeasureField
+          label="freeform.tolerance"
+          number={{ type: 'tolerance' }}
+          unit="length"
+          value={spans.tolerance}
+          change={(tolerance) => change({ ...spec, spans: { tolerance } })}
+          invalid={failure !== null && TOLERANCE_FAILURES.has(failure)}
+        />
+        {spec.edits.length > 0 && <div className="pm-note">{t('freeform.spansKept')}</div>}
+      </>
+    );
+  }
+  const [u, v] = spans;
+  const invalid = failure !== null && SPANS_FAILURES.has(failure);
+  return (
+    <>
+      {method}
+      <WholeNumberField
+        label="freeform.spansU"
+        value={u}
+        min={1}
+        max={spec.degree[0] <= FREEFORM_ONE_SPAN_DEGREE ? 1 : FREEFORM_MAX_SPANS}
+        change={(value) => change({ ...spec, spans: [value, v] })}
+        invalid={invalid}
+      />
+      <WholeNumberField
+        label="freeform.spansV"
+        value={v}
+        min={1}
+        max={spec.degree[1] <= FREEFORM_ONE_SPAN_DEGREE ? 1 : FREEFORM_MAX_SPANS}
+        change={(value) => change({ ...spec, spans: [u, value] })}
+        invalid={invalid}
+      />
+    </>
+  );
+}
+
+/** What the kernel reports of the net of a face: its spans, its control points and how far it lies from the face. */
+function NetNote({ net, named }: { readonly net: Revived<FreeformFaceView>; readonly named: boolean }) {
+  const t = useTranslate();
+  const nameLabel = useNameLabel();
+  const locale = useUi((state) => state.locale);
+  const text = t('freeform.netFound', {
+    n0: net.spans[0],
+    n1: net.spans[1],
+    n2: net.counts[0],
+    n3: net.counts[1],
+    n4: formatNumber(locale, net.deviation),
+  });
+  return <div className="pm-note">{named ? t('freeform.netOf', { o0: nameLabel(net.face), text }) : text}</div>;
+}
+
+/**
+ * The section of the net: the degree along U and V, the spans (see `SpansRows`), what the kernel reports of the net of
+ * every face, and the edge along which U runs.
+ */
 function NetRows({ spec, failure, change }: SectionProps) {
-  const set = (axis: 0 | 1, part: 'degree' | 'spans', value: number) => {
-    const next: [number, number] = [spec[part][0], spec[part][1]];
-    next[axis] = value;
-    change({ ...spec, [part]: next });
+  const report = useAppState(freeformReportOf);
+  const faces = report?.faces ?? [];
+  const setDegree = (axis: 0 | 1, value: number) => {
+    const degree: [number, number] = [spec.degree[0], spec.degree[1]];
+    degree[axis] = value;
+    change({ ...spec, degree });
   };
-  const spansInvalid = failure !== null && SPANS_FAILURES.has(failure);
   return (
     <Section title="freeform.net" icon="freeform">
       <WholeNumberField
@@ -591,7 +736,7 @@ function NetRows({ spec, failure, change }: SectionProps) {
         value={spec.degree[0]}
         min={FREEFORM_MIN_DEGREE}
         max={MAX_SPLINE_DEGREE}
-        change={(value) => set(0, 'degree', value)}
+        change={(value) => setDegree(0, value)}
         invalid={failure === DEGREE_FAILURE}
       />
       <WholeNumberField
@@ -599,25 +744,13 @@ function NetRows({ spec, failure, change }: SectionProps) {
         value={spec.degree[1]}
         min={FREEFORM_MIN_DEGREE}
         max={MAX_SPLINE_DEGREE}
-        change={(value) => set(1, 'degree', value)}
+        change={(value) => setDegree(1, value)}
         invalid={failure === DEGREE_FAILURE}
       />
-      <WholeNumberField
-        label="freeform.spansU"
-        value={spec.spans[0]}
-        min={1}
-        max={spec.degree[0] <= FREEFORM_ONE_SPAN_DEGREE ? 1 : FREEFORM_MAX_SPANS}
-        change={(value) => set(0, 'spans', value)}
-        invalid={spansInvalid}
-      />
-      <WholeNumberField
-        label="freeform.spansV"
-        value={spec.spans[1]}
-        min={1}
-        max={spec.degree[1] <= FREEFORM_ONE_SPAN_DEGREE ? 1 : FREEFORM_MAX_SPANS}
-        change={(value) => set(1, 'spans', value)}
-        invalid={spansInvalid}
-      />
+      <SpansRows spec={spec} failure={failure} change={change} net={faces.length === 1 ? (faces[0] ?? null) : null} />
+      {faces.map((net) => (
+        <NetNote key={net.face} net={net} named={faces.length > 1} />
+      ))}
       <SelectionBox field={DIRECTION} spec={spec} change={change} />
     </Section>
   );

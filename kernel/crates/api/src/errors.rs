@@ -30,11 +30,11 @@ use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_fwpart::{Cause, Stop, TranslationError};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
 use pm_naming::{Name, NameError};
-use pm_numerics::Vec3;
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
 use pm_operations::{
-    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, ImportError, KnitError,
-    LoftError, MeowError, NoChartReason, OffsetFacesError, PatchError, PipeCutError, PlanarError, ProfileError,
-    RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
+    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_MAX_SPANS, FreeformError, ImportError,
+    KnitError, LoftError, MeowError, NoChartReason, OffsetFacesError, PatchError, PipeCutError, PlanarError,
+    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -567,6 +567,11 @@ impl Coded for ParameterError {
             ParameterError::SpansOutOfRange { value } => {
                 data.segment("SpansOutOfRange").index(*value);
             }
+            ParameterError::NetToleranceTooFine { value } => {
+                data.segment("NetToleranceTooFine")
+                    .number(*value)
+                    .number(LINEAR_RESOLUTION);
+            }
             ParameterError::SpansBelowCubic { degree, spans } => {
                 data.segment("SpansBelowCubic").index(*degree).index(*spans);
             }
@@ -1064,10 +1069,14 @@ impl Coded for OperationFailure {
                         data.segment("NoTarget");
                     }
                     FreeformError::EdgeOff { gap, .. } => {
-                        data.segment("EdgeOff").number(gap);
+                        data.segment("EdgeOff").number(gap).number(MAX_LOCAL_TOL);
                     }
                     FreeformError::ContinuityMissed { order, measured, .. } => {
                         data.segment("ContinuityMissed").index(order.order()).number(measured);
+                    }
+                    FreeformError::CornerOffTangent { angle, .. } => {
+                        // In degrees, as the user reads angles.
+                        data.segment("CornerOffTangent").number(angle.to_degrees());
                     }
                     FreeformError::Folds { entry: None, .. } => {
                         data.segment("BaseFolds");
@@ -1080,6 +1089,22 @@ impl Coded for OperationFailure {
                     }
                     FreeformError::NotSymmetric { entry } => {
                         data.segment("NotSymmetric").index(entry + 1);
+                    }
+                    FreeformError::ToleranceNotReached { deviation, .. } => {
+                        data.segment("ToleranceNotReached")
+                            .number(deviation)
+                            .index(FREEFORM_MAX_SPANS);
+                    }
+                    FreeformError::NetNotOrdered {
+                        deviation: Some(deviation),
+                        ..
+                    } => {
+                        data.segment("NetNotOrdered")
+                            .number(deviation)
+                            .index(FREEFORM_MAX_SPANS);
+                    }
+                    FreeformError::NetNotOrdered { deviation: None, .. } => {
+                        data.segment("NetNeverOrdered").index(FREEFORM_MAX_SPANS);
                     }
                     FreeformError::NotConverged { .. } => {
                         data.segment("NotConverged");
@@ -1694,6 +1719,12 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             code: "Freeform.EditsBound".to_string(),
             objects: Vec::new(),
             numbers: vec![index_number(entry + 1)],
+            position: None,
+        },
+        FeatureWarning::NetBound { face } => ErrorView {
+            code: "Freeform.NetBound".to_string(),
+            objects: vec![names.id(face)],
+            numbers: Vec::new(),
             position: None,
         },
     }
@@ -3385,7 +3416,31 @@ mod tests {
             (
                 FreeformError::EdgeOff { edge, gap: 0.25 },
                 "Operation.Freeform.EdgeOff",
-                vec![0.25],
+                vec![0.25, MAX_LOCAL_TOL],
+            ),
+            (
+                FreeformError::ToleranceNotReached {
+                    face: face_id,
+                    deviation: 0.5,
+                },
+                "Operation.Freeform.ToleranceNotReached",
+                vec![0.5, 50.0],
+            ),
+            (
+                FreeformError::NetNotOrdered {
+                    face: face_id,
+                    deviation: Some(0.25),
+                },
+                "Operation.Freeform.NetNotOrdered",
+                vec![0.25, 50.0],
+            ),
+            (
+                FreeformError::NetNotOrdered {
+                    face: face_id,
+                    deviation: None,
+                },
+                "Operation.Freeform.NetNeverOrdered",
+                vec![50.0],
             ),
             (
                 FreeformError::ContinuityMissed {
@@ -3395,6 +3450,14 @@ mod tests {
                 },
                 "Operation.Freeform.ContinuityMissed",
                 vec![1.0, 0.5],
+            ),
+            (
+                FreeformError::CornerOffTangent {
+                    edge,
+                    angle: std::f64::consts::FRAC_PI_2,
+                },
+                "Operation.Freeform.CornerOffTangent",
+                vec![90.0],
             ),
             (
                 FreeformError::Folds {
@@ -3429,6 +3492,11 @@ mod tests {
                 vec![2.0, 3.0],
             ),
             (
+                ParameterError::NetToleranceTooFine { value: 1e-7 },
+                "Parameter.NetToleranceTooFine",
+                vec![1e-7, LINEAR_RESOLUTION],
+            ),
+            (
                 ParameterError::RadiusOutOfRange { entry: 1, value: -1.0 },
                 "Parameter.RadiusOutOfRange",
                 vec![2.0, -1.0],
@@ -3456,6 +3524,11 @@ mod tests {
         assert_eq!(
             (view.code.as_str(), view.objects),
             ("Freeform.ConditionUnused", vec![names.id(&face())])
+        );
+        let view = warning_view(&FeatureWarning::NetBound { face: face() }, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects),
+            ("Freeform.NetBound", vec![names.id(&face())])
         );
         for (warning, code) in [
             (FeatureWarning::EditsReplaced { entry: 0 }, "Freeform.EditsReplaced"),

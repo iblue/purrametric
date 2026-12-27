@@ -450,9 +450,9 @@ fn node_beside(
 }
 
 /// The place of `surface` at the parameters `uv`, the foot of a crossing, whose derivatives are those of the side to
-/// which the direction `way` leads from there ([`Surface::side_towards`]), where a line runs through it across which the
-/// second derivatives jump. It does where it passes within the linear resolution ([`Surface::on_joints_within`]), by
-/// the same rule as in [`sides_about`].
+/// which the direction `way` leads from there ([`Surface::side_towards`]), where a line runs through it across which
+/// the second derivatives jump. It does where it passes within the linear resolution
+/// ([`Surface::on_joints_within`]), by the same rule as in [`sides_about`].
 fn on_side(surface: &Surface, uv: Vec2, way: Vec3) -> Vec2 {
     let on = surface.on_joints_within(uv, C1_JOINT_ORDER, LINEAR_RESOLUTION);
     surface.side_towards(on, way, 0.0, C1_JOINT_ORDER)

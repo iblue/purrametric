@@ -10505,6 +10505,8 @@ struct Builder<'w> {
     /// wall runs on inside the support up to the contact point, where the search for a cap has found one
     /// ([`CapEnd::feet_beyond`]).
     foot_ways: BTreeMap<(EdgeId, usize, usize), f64>,
+    /// What the loops as built last hold of each contact curve; none where they failed.
+    held: Option<HeldContacts>,
     /// The ends of chains, by edge and end (0 at t0, 1 at t1), beyond whose vertex the band of another chain that ends
     /// there cuts this one ([`crossing_beyond`]): no end face stands at the vertex, in front of that band.
     cut_beyond: BTreeSet<(EdgeId, usize)>,
@@ -10536,6 +10538,10 @@ struct CapSection {
     side: usize,
     cross: usize,
 }
+
+/// Per piece and side the part of its contact curve that bounds the band, without what lies beyond a cap or a mitre
+/// ([`SheetCurveKind::Free`]). A side without any such part has no entry.
+type HeldContacts = BTreeMap<(usize, usize), Range>;
 
 /// The Loops of a sheet, the cross Curve at each section and the sections on continued walls.
 type Loops = (Vec<SheetPiece>, BTreeMap<(usize, usize), usize>, Vec<CapSection>);
@@ -10719,6 +10725,7 @@ impl<'w> Builder<'w> {
             ends_before: BTreeMap::new(),
             reaches: BTreeMap::new(),
             foot_ways: BTreeMap::new(),
+            held: None,
             cut_beyond: BTreeSet::new(),
             bounded: BTreeMap::new(),
             tangent: BTreeSet::new(),
@@ -10959,7 +10966,7 @@ impl<'w> Builder<'w> {
     /// The loops of the blends of the sheet (`traced`, with what lies at their ends, `ends`): per piece the corners
     /// and cross curves at its ends (shared at a joint, at the sphere of a corner, at the cross section of an end at
     /// `sections`) and the loop over its contact curves ([`Builder::loop_of`]), or the two rings of a ring piece. With
-    /// per piece and end its cross curve.
+    /// per piece and end its cross curve. What they hold of the contact curves is kept ([`Builder::held`]).
     ///
     /// # Errors
     /// Those of [`Builder::loop_of`] and [`Builder::ring_loops`]; [`BlendUnsupported::Support`] where the supports of
@@ -10978,6 +10985,8 @@ impl<'w> Builder<'w> {
     ) -> Result<Loops, BlendError> {
         // The mitres are curves of this build of the loops, which starts from the curves before it.
         self.mitres.clear();
+        self.held = None;
+        let mut held = HeldContacts::new();
         let mut cap_sections = Vec::new();
         let rim_joints = self.rim_joints(traced, ends)?;
         let mut joints: BTreeMap<(usize, usize), usize> = BTreeMap::new();
@@ -11255,9 +11264,10 @@ impl<'w> Builder<'w> {
                 (ends[i], folds),
                 [corners[0], corners[1]],
                 closings,
-                meets,
+                (meets, &mut held),
             )?);
         }
+        self.held = Some(held);
         Ok((pieces, joints, cap_sections))
     }
 
@@ -16408,7 +16418,8 @@ impl<'w> Builder<'w> {
     /// backwards; reversed for a concave blend, whose material lies on the side of the edge. `piece_ends` what lies at
     /// the ends of the piece, `corners` per end the corners of the left and the right contact curve, `closings` per end
     /// the cross curve from left to right (in two parts beside a trimmed piece, split at its apex), `folds` per end the
-    /// fold of a trimmed piece beyond a joint there ([`fold_at`]).
+    /// fold of a trimmed piece beyond a joint there ([`fold_at`]). Enters in `held` what the loop holds of both contact
+    /// curves.
     ///
     /// # Errors
     /// Those of [`Builder::segments`] and [`Builder::contact_use`]; [`BlendError::NoSection`] where neither contact curve
@@ -16420,7 +16431,7 @@ impl<'w> Builder<'w> {
         (piece_ends, folds): ([PieceEnd; 2], [Option<FoldAt>; 2]),
         corners: [[usize; 2]; 2],
         closings: [Vec<SheetUse>; 2],
-        meets: &Meets,
+        (meets, held): (&Meets, &mut HeldContacts),
     ) -> Result<SheetPiece, BlendError> {
         let mut segments: [Vec<Segment>; 2] = [Vec::new(), Vec::new()];
         for (side, out) in segments.iter_mut().enumerate() {
@@ -16476,6 +16487,11 @@ impl<'w> Builder<'w> {
                         Comparison::Greater => false,
                     })
             });
+            let mut parts = out.iter().filter(|s| !matches!(s.kind, SheetCurveKind::Free));
+            if let Some(first) = parts.next() {
+                let last = parts.next_back().unwrap_or(first);
+                held.insert((index, side), Range::spanning(first.t0, last.t1));
+            }
         }
         // The two contacts of a capped band can occupy disjoint intervals, both beyond the original Edge.
         // Each cap limits the test on each side at that contact's own end. An uncapped extension belongs to

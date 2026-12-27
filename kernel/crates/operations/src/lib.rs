@@ -79,7 +79,10 @@ pub use draft::DraftError;
 pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
-pub use freeform::{FreeformEdge, FreeformError, FreeformFace, FreeformReport, FreeformSpec, NoChartReason};
+pub use freeform::{
+    FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformEdge, FreeformError, FreeformFace, FreeformReport,
+    FreeformSpace, FreeformSpec, NoChartReason,
+};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use interference::{
@@ -3028,15 +3031,16 @@ pub trait OperationsWorld {
     /// changes, held Edges keep their curves, free Edges and their Vertices follow the new Surface.
     ///
     /// # Parameters
-    /// - `spec`: the Faces, the space, the direction, the conditions and the edits.
+    /// - `spec`: the Faces, the space or the tolerance that finds it, the direction, the conditions and the edits.
     ///
     /// # Returns
-    /// Per Face its base net, the control points bound, the new Surface, the conditions of its Edges and what each
+    /// Per Face its base net and how far it lies from the Face, the control points bound, the new Surface, the conditions of its Edges and what each
     /// entry moved; the Edges asked for that lie on no chosen Face.
     ///
     /// # Preconditions
     /// The Faces are distinct Faces of the World, at least one; edits only with one Face; the space and every entry
-    /// are valid (the feature checks them: knots the kernel takes, nodes inside their spaces).
+    /// are valid (the feature checks them: knots the kernel takes, nodes inside their spaces); a tolerance is above
+    /// the linear resolution.
     ///
     /// # Errors
     /// [`FreeformError`]; the World is changed in part after an error, which the feature discards.
@@ -3045,7 +3049,7 @@ pub trait OperationsWorld {
     /// Per Face the base fit (m_u · m_v evaluations of its Surface for m = spans · 4 (p + 1) places per direction, and
     /// per order a least squares of the free control points, O(N · b²) for N control points and the half bandwidth b =
     /// p_u · n_v + p_v), the edits, the gap and the continuity of every held Edge, and the crossings of the Face with
-    /// its Body.
+    /// its Body. With a tolerance a base fit per count tried, and per try of all Faces together a copy of the World.
     ///
     /// # Examples
     /// ```
@@ -3053,7 +3057,7 @@ pub trait OperationsWorld {
     ///
     /// use pm_geometric_algorithms::NetSpace;
     /// use pm_geometry::{CurveEval, SurfaceEval};
-    /// use pm_operations::FreeformSpec;
+    /// use pm_operations::{FreeformSpace, FreeformSpec};
     /// use pm_operations::prelude::*;
     /// # use pm_geometry::{Curve, Frame, Line, Plane};
     /// # use pm_naming::{Name, Token};
@@ -3086,7 +3090,7 @@ pub trait OperationsWorld {
     /// let top = world.body(solid).faces().find(on_top).map(|f| f.id()).expect("a top");
     /// let spec = FreeformSpec {
     ///     faces: vec![top],
-    ///     space: NetSpace { degree: [3, 3], spans: [1, 1] },
+    ///     space: FreeformSpace::Fixed(NetSpace { degree: [3, 3], spans: [1, 1] }),
     ///     direction: None,
     ///     conditions: BTreeMap::new(),
     ///     edits: Vec::new(),

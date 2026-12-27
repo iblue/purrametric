@@ -94,6 +94,7 @@ mod line2;
 mod loft_surface;
 mod measured_chain;
 mod metric;
+mod net_order;
 mod normal_cone;
 mod nurbs;
 mod nurbs_axis;
@@ -227,6 +228,7 @@ pub use metric::{
     ARC_UNKNOWNS, CurveJet, FlatMetric, MeasuredLength, MetricForm, MetricLength, PlaneMetric, SEGMENT_UNKNOWNS,
     SymmetricForm2,
 };
+pub use net_order::{NetOrder, ORDERED_EXCESS};
 pub use normal_cone::NormalCone;
 pub use nurbs::{EXTENSION_TRANSITION_SPANS, NotC2Quintics, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH};
 pub use nurbs_grid::SurfaceGrid;
