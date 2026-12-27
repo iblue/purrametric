@@ -506,13 +506,16 @@ The endpoint widths determine the space needed by neighbouring rolls. The strip 
 
 A contact can enter a Face at a tangent runout, stay inside and still touch the Edge being rounded over a short interval. Splitting there would leave the two sides of the strip indistinguishable. Read the ordered crossings from the tangent end, reversing entry and exit when reading from the upper end.
 
+A contact can also pass the guide beside such an end. In a blend that [closes there itself](fillet-radius.md#sections-beside-the-tangent-end) the place of the ball across the guide is modelled. An error of that place slides both contacts along two Faces that are almost one, and one of them can lie outside the guide up to the Vertex, by more than the tolerances of contact and guide. It lies on the Face beyond the guide all the while, so it has left neither support, and the strip runs on.
+
 | Evidence | Treatment |
 |---|---|
 | A hit at the terminal Point itself | Keep the hit with the end. |
 | Immediately after entry at the original tangent endpoint, a touching interval lies entirely on Lanes of the guide, its midpoint classifies inside, and the strip still fits in one Vertex at the far end of the interval | Keep that hit with the end too. Both hits remain available for the boundary walk. |
+| Next to the terminal hit at the original tangent endpoint of a blend that closes there itself, the contact passes out over Lanes of the guide towards that end, and halfway from the hit to the end it lies on the other support within its own tolerance | Keep that hit with the end too. |
 | A later hit, a different Edge, a resolved strip, or any other classification | Use the ordinary support transition rules. |
 
-The bound on strip width is the sum of the two contact distances to the guide at the same station. It uses the same Edge tolerance, minimum size and local tolerance limit as a terminal section. Checking the immediate neighbour needs at most one extra section sample and one Face classification per end and side, with constant extra storage.
+The bound on strip width is the sum of the two contact distances to the guide at the same station. It uses the same Edge tolerance, minimum size and local tolerance limit as a terminal section. Checking the immediate neighbour needs at most one extra section sample and one Face classification, or one projection onto the other support, per end and side, with constant extra storage.
 
 ## A cliff at a shared section
 
