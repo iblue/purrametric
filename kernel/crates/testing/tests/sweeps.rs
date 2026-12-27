@@ -974,7 +974,8 @@ fn the_round_crossing_the_cone_retains_the_original_material_up_to_the_circle() 
 }
 
 /// At these radii the cone has two visits separated by a single visit to the cylinder.
-/// The larger radii place the top of the boss in the continuation beyond the selected Edge.
+/// The larger radii place the top of the boss in the continuation beyond the selected Edge: at 23 the band cannot be
+/// continued as far as it needs there, and at 24 a face of the boss closes it around its end, which no cap joins.
 #[test]
 fn the_cut_through_the_cone_stays_on_the_cylinder_until_the_band_cannot_continue() {
     const RADII: [f64; 8] = [15.0, 18.0, 19.5, 20.0, 21.0, 22.0, 23.0, 24.0];
@@ -993,11 +994,14 @@ fn the_cut_through_the_cone_stays_on_the_cylinder_until_the_band_cannot_continue
         }
     }
     assert_fails_cleanly(beyond, 1, "Fillet 13");
-    for p in beyond {
+    for (p, reason) in beyond
+        .iter()
+        .zip(["Operation.Blend.CannotExtend", "Operation.Blend.WallBeyondEnd"])
+    {
         assert!(
-            matches!(&p.outcome, TestOutcome::FeatureFailed { error, .. }
-            if error == "Operation.Blend.CannotExtend"),
-            "{:?}",
+            matches!(&p.outcome, TestOutcome::FeatureFailed { error, .. } if error == reason),
+            "r = {}: {:?}",
+            p.value,
             p.outcome
         );
     }
