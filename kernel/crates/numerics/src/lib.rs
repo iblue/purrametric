@@ -140,7 +140,7 @@ pub use oriented_box::OrientedBox;
 pub use parts::{part_at, part_bound, part_bounds, part_middles, smoothstep};
 pub use places::with_places;
 pub use polynomial_places::PolynomialPlaces;
-pub use predicates::{crossing_share, in_circle, orient};
+pub use predicates::{convex_hull, crossing_share, in_circle, left_turns, orient};
 pub use quadrature::{
     BLOCK_NODES, COLUMN_EXACT_DEGREE, Integrand, KRONROD_EXACT_DEGREE, QUADRATURE_MAX_INTERVALS, Quadrature,
     QuadratureTarget, gauss_legendre,
