@@ -3489,7 +3489,7 @@ mod tests {
         let points = vec![corner, Vec3::new(20.0, -8.0, 0.0), Vec3::new(20.0, 8.0, 0.0), corner];
         let drop = NurbsCurve::bezier(points).expect("regular");
         let (length, moment) = drop.length_moment(0.0, 1.0).expect("converges");
-        assert_eq!(drop.length(0.0, 1.0), Ok(length));
+        assert!((drop.length(0.0, 1.0).expect("converges") - length).abs() < 1e-10);
         // The same curve in two spans, neither of which closes.
         let halves = [(0.0, 0.5), (0.5, 1.0)].map(|(a, b)| drop.length_moment(a, b).expect("converges"));
         assert!((length - halves[0].0 - halves[1].0).abs() < 1e-10, "{length}");

@@ -1758,9 +1758,9 @@ pub trait CurveEval {
     }
 
     /// The arc length over [t0, t1] and the first moment of the arc about the origin, ∫ C·|C′| dt: the centroid of the
-    /// arc by its length times that length, which sums over the curves of a chain. By the quadrature per span of |C′|,
-    /// then of (C − C(start of the span))·|C′| over the length of the span: lengths too, none larger than that of the
-    /// span, so that all have the target of [`CurveEval::quadrature_length`].
+    /// arc by its length times that length, which sums over the curves of a chain. By one quadrature per span of |C′|
+    /// and of (C − C(start of the span))·|C′| over an estimate of the length of the span ([`Quadrature::kronrod`]): a
+    /// length like the first, so that one target serves all four, that of [`CurveEval::quadrature_length`].
     ///
     /// # Returns
     /// The length and the moment; both 0 for a range whose spans are points.
@@ -1772,7 +1772,8 @@ pub trait CurveEval {
     /// [`SolveError::NotConverged`] if the quadrature does not reach its target on a span.
     ///
     /// # Cost
-    /// One allocation for the spans, two quadratures per span: of the derivative, and of the point and the derivative.
+    /// One allocation for the spans, 15 evaluations of the derivative per span for the estimate, and one of the point and
+    /// of the derivative per node of the quadrature.
     ///
     /// # Examples
     /// ```
@@ -1786,29 +1787,26 @@ pub trait CurveEval {
     /// assert!((moment * (1.0 / length) - Vec3::new(3.0, 0.0, 0.0)).length() < 1e-12);
     /// ```
     fn length_moment(&self, t0: f64, t1: f64) -> Result<(f64, Vec3), SolveError> {
+        let target = QuadratureTarget::relative_or_absolute(PARAMETER_RESOLUTION, MODEL_SPACING);
         let (mut length, mut moment) = (0.0, Vec3::ZERO);
         for span in self.speed_spans(t0, t1).windows(2) {
-            let arc = length_over_spans(span, |t| self.derivative(t).length())?;
+            let estimate = Quadrature::kronrod(|t| self.derivative(t).length(), span[0], span[1]);
             if equal_exact(
-                &arc,
+                &estimate,
                 &0.0,
-                "a length as computed: only a span along which the curve stands still has none",
+                "a sum of speeds as computed: only a span along which the curve stands still has none",
             ) {
                 continue;
             }
             let from = self.eval(span[0]);
             let weighted = |t: f64| {
-                let offset = (self.eval(t) - from) * (self.derivative(t).length() / arc);
-                [offset.x, offset.y, offset.z]
+                let speed = self.derivative(t).length();
+                let offset = (self.eval(t) - from) * (speed / estimate);
+                [speed, offset.x, offset.y, offset.z]
             };
-            let target = larger_exact(
-                PARAMETER_RESOLUTION * arc,
-                MODEL_SPACING,
-                "a target and its floor, the larger of which the quadrature meets; a tie changes nothing",
-            );
-            let [x, y, z] = Quadrature::integrate(weighted, span[0], span[1], target)?;
+            let [arc, x, y, z] = Quadrature::integrate(weighted, span[0], span[1], target)?;
             length += arc;
-            moment = moment + from * arc + Vec3::new(x, y, z) * arc;
+            moment = moment + from * arc + Vec3::new(x, y, z) * estimate;
         }
         Ok((length, moment))
     }
