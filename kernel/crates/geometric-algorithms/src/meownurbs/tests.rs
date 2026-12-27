@@ -3,7 +3,7 @@
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
-use pm_geometry::{Circle, Cylinder, Frame, KnotVector, Line, Line2, NurbsCurve, Plane};
+use pm_geometry::{Circle, Cylinder, ExtrusionSurface, Frame, KnotVector, Line, Line2, NurbsCurve, Plane};
 
 use super::border::Border;
 use super::spanned_tests::filled;
@@ -871,6 +871,90 @@ fn a_strip_is_refined_where_its_side_bends_and_only_there() {
             );
         }
     }
+}
+
+/// A side held with the curvature of the extrusion that ends there, whose profile is a cubic with a knot in its middle:
+/// the rate of its curvature jumps there, which no spline with its knots elsewhere follows. The two sides beside it
+/// leave it along the extrusion, so nothing at the corners contradicts; all three others are segments.
+fn beside_an_extrusion() -> (MeowSource, Vec<FillEdge>) {
+    const LENGTH: f64 = 24.0;
+    let knots = [vec![0.0; 4], vec![0.5], vec![1.0; 4]].concat();
+    let knots = Arc::new(KnotVector::new(3, knots, false).expect("knots"));
+    let points =
+        [(20.0, 0.0), (20.0, 8.0), (19.5, 18.0), (14.0, 26.0), (12.0, 32.0)].map(|(y, z)| Vec3::new(0.0, y, z));
+    let profile = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(knots, points.to_vec(), Vec::new()).expect("a profile"),
+    ));
+    let [from, .., to] = points;
+    let out = Vec3::X * LENGTH;
+    let held = MeowEdge {
+        curve: profile.clone(),
+        t0: 0.0,
+        t1: 1.0,
+        beside: Some(MeowBeside {
+            face: 0,
+            surface: Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, -Vec3::X))),
+            outward: true,
+            pcurve: PCurve::Line2(Line2::new(v2(0.0, 0.0), v2(1.0, 0.0))),
+            along: false,
+            tol: LINEAR_RESOLUTION,
+        }),
+    };
+    let src = MeowSource {
+        edges: vec![
+            held,
+            segment(to, to + out),
+            segment(to + out, from + out),
+            segment(from + out, from),
+        ],
+    };
+    let mut pieces = chain(4, Continuity::G0);
+    pieces[0].continuity = Continuity::G2;
+    (src, pieces)
+}
+
+#[test]
+fn narrow_intervals_at_a_corner_do_not_turn_the_fill_out_of_the_plane_of_its_sides() {
+    const HALVINGS: usize = 8;
+    let (src, pieces) = beside_an_extrusion();
+    let loops = [pieces];
+    let s = Setup::new(&src, &loops).expect("a rectangle");
+    assert!(matches!(s.over, Over::Rectangle(_)));
+    let (nu, nv) = s.dims(s.first_spans());
+    let base = s.base((nu, nv));
+    let first = || s.first_grid(nu, nv, &[], &[], None);
+    let mut spans = Spans::new(base, &first(), &s.joint_lines(base), s.ends(base), s.tol);
+    // at the start of the held side it and the side beside it span the plane across Y
+    let start = src.edges[0].curve.eval(0.0);
+    let mut turned = Vec::new();
+    for _ in 0..=HALVINGS {
+        let grid = spans.grid(first());
+        let out = s
+            .solve(&grid, &spans, &Guides::NONE, POSITION_ROUNDS, false)
+            .expect("a fill");
+        let [(u0, u1), (v0, v1)] = grid.rectangle();
+        let off = |q: &Vec2| (grid.point(&out.x, &grid.at(*q, 0), 0, 0) + s.dm.o - start).len();
+        let corner = [v2(u0, v0), v2(u1, v0), v2(u1, v1), v2(u0, v1)]
+            .into_iter()
+            .min_by(|a, b| off(a).total_cmp(&off(b)))
+            .expect("four corners");
+        let at = grid.at(corner, 1);
+        let normal = grid
+            .point(&out.x, &at, 1, 0)
+            .cross(grid.point(&out.x, &at, 0, 1))
+            .normalize();
+        turned.push(normal.cross(Vec3::Y).len().to_degrees());
+        let missed = [0, 1].map(|axis| Miss {
+            at: corner,
+            axis,
+            by: 2.0,
+        });
+        assert!(spans.halve(&missed, |_, _| true));
+    }
+    assert!(
+        turned.windows(2).all(|angles| angles[1] < angles[0]),
+        "degrees out of the plane, by halvings: {turned:?}"
+    );
 }
 
 #[test]

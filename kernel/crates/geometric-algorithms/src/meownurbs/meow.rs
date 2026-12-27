@@ -97,11 +97,12 @@
 //! tolerance, the derivatives' rows outrun what the splines can follow
 //! along an edge oblique to the grid and the fill goes wild. Edges along the
 //! grid's lines (a four-sided chain over its rectangle) carry every order as
-//! exactly as a patch's own rows, and all their samples have one weight, that
-//! of the shortest span: where the splines cannot follow an edge (its
-//! curvature jumps at a joint) the samples share the miss by their weights,
-//! and with a weight by its own span, which falls with the fifth power of it,
-//! each would push the miss into the wider span beside it. The ring between two rims that stands on
+//! exactly as a patch's own rows. Where the splines cannot follow one of them
+//! (its curvature jumps at a joint) the samples share the miss by the weights
+//! of their positions, which fall with the square of the span
+//! ([`SHARED_MISS`]); the ratio of a sample's orders is that of the span it
+//! lies in, so a narrow span elsewhere takes nothing from the derivatives.
+//! The ring between two rims that stands on
 //! the plane it could be filled over is filled that way: over a band, both
 //! rims lines of its grid and their continuity its rows (see `band`).
 
@@ -128,6 +129,19 @@ use super::*;
 /// Passes of the natural fill with its guides (their samples' nearest points
 /// found again after each).
 pub(super) const GUIDE_ROUNDS: usize = 3;
+
+/// The power of the span with which the weight of a sample's position falls where the edges are lines of the grid. A
+/// miss that the splines cannot take away is shared between two spans side by side by the inverse of their weights. By
+/// that estimate, for two spans alone:
+///
+/// - A wide span leaves (n / w)² of its miss to a narrow one, n and w wide. Over the narrow one a miss m is a curvature
+///   of about m / n², so what comes there curves it as m / w² curves the wide one, however narrow it is. With a lower
+///   power the curvature of the narrow span grows with every halving of it. (Through a row of spans, each narrower than
+///   the one before, it grows with this power too, but slowly.)
+/// - Beside a jump of the curvature the miss falls with the square of the span. The narrow span leaves (w / n)² of it to
+///   the wide one: the same amount however narrow it is. With a higher power every halving pushes more into the wide
+///   span, which then misses and is halved in its turn.
+const SHARED_MISS: usize = 2;
 
 /// The relief's profile: 1 at the vertex, 0 from 1 on; a ramp with rounded
 /// ends (the least steep that is still smooth: the fill's normal turns by
@@ -462,8 +476,8 @@ struct Meow<'a> {
     gradient: bool,
     w: Vec<f64>,
     vertex: Vec<bool>,
-    /// Per sample the orders' weights, by the span where it lies, or where the edges are lines of the grid by the
-    /// shortest one of all.
+    /// Per sample the orders' weights: their ratio by the span where it lies, that of the position by it too, or where
+    /// the edges are lines of the grid by the shortest one of all and [`SHARED_MISS`].
     mu: Vec<[f64; 4]>,
     /// Per piece the span at its first and at its last sample, and the shortest of its spans.
     spans: Vec<[f64; 3]>,
@@ -595,12 +609,15 @@ impl<'a> Meow<'a> {
         let shortest = hs.iter().copied().fold(f64::MAX, f64::min);
         let mu = hs
             .iter()
-            .map(|&own| {
-                // (one weight where the edges are lines of the grid, see the module)
-                let h = if f.aligned { shortest } else { own };
+            .map(|&h| {
+                let (stiffest, share) = if f.aligned {
+                    (shortest, powi(shortest / h, SHARED_MISS))
+                } else {
+                    (h, 1.0)
+                };
                 std::array::from_fn(|o| {
-                    // The boundary penalty is set by derivatives on a span of length h.
-                    energy.stiffness_ratio(1.0 / h) * Policy::DEFAULT.weight / powi(h, 5)
+                    // The boundary penalty is set by derivatives on a span of that length.
+                    share * energy.stiffness_ratio(1.0 / stiffest) * Policy::DEFAULT.weight / powi(stiffest, 5)
                         * Policy::DEFAULT.order_weight[o]
                         * powi(Policy::DEFAULT.order_span * h, 2 * o)
                 })
