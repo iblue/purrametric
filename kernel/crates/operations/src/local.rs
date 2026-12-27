@@ -773,8 +773,7 @@ fn blends_over(
         if work.edges().try_get(edge).is_none() {
             return [None, None];
         }
-        let edge = work.edge(edge);
-        [edge.start(), edge.end()].map(|end| end.map(|vertex| vertex.id()))
+        work.edge(edge).ends()
     };
     // The blends whose sharp edges end at one of `at`.
     let ending_at = |at: &[VertexId]| -> Vec<FaceId> {

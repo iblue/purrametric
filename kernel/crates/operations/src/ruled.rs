@@ -39,6 +39,10 @@ use pm_numerics::{
 };
 use pm_topology::{Facing, LaneRef};
 
+pub(crate) use face::{NoSideFace, Run, SideFace};
+
+mod face;
+
 /// The places along an edge and across the distances at which a side surface is measured against the ruled loft, and
 /// per span of an edge at which the curve of an image is measured against the places of the points of the edge: four
 /// parts, the ends, the middle and the quarters.

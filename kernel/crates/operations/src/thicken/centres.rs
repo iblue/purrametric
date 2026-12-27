@@ -22,9 +22,9 @@ use pm_topology::{
     BodyId, BodyKind, CheckScope, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World,
 };
 
-use super::{Link, Run, ThickenCell, ThickenError, Thickened, between, pieces_of, side_plan};
+use super::{Link, ThickenCell, ThickenError, Thickened, between, pieces_of};
 use crate::planar::PolygonEdges;
-use crate::ruled::{ImagePlaces, SideImage, on_side};
+use crate::ruled::{ImagePlaces, Run, SideFace, SideImage, on_side};
 use crate::{EdgePieces, OperationsWorld, SkinCell, SkinError};
 
 /// The sheet of the centres. Each rim Vertex maps to one Vertex. Each noncollapsed rim Edge maps
@@ -466,15 +466,9 @@ pub(super) fn through(
                     },
                 },
             ];
-            let side = side_plan(lane, images, |v, _| {
+            let side = SideFace::plan(lane, images, |v, _| {
                 let (low, high) = (work.vertex(centres.vertices[&v]).point(), work.vertex(v).point());
-                let (line, length) = Line::from_to(low, high).ok_or(ThickenError::SidesDoNotClose(v))?;
-                Ok(vec![Run {
-                    link: Link::Line(v, [0, 0]),
-                    direction: Direction::Along,
-                    curve: Curve::Line(line),
-                    range: (0.0, length),
-                }])
+                Some(vec![Run::straight(Link::Line(v, [0, 0]), low, high)?])
             })
             .ok()?;
             ruled.push((lane.start_vertex()?.id(), side));
