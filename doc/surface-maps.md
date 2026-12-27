@@ -42,23 +42,24 @@ A curvature map is asked for again when a fixed range is set, because a narrow r
 | Side between two triangles of a Face | both lay its points from the same corner and get the same numbers bit for bit |
 | Edge between two Faces | both take their values at the feet of the same points. Where the Faces join with equal curvature, the colours meet; a jump there is one of the model |
 | Kink or jump of the quantity inside a triangle | no level reproduces it; the triangle ends at level 16, where the kink is blurred over a sixteenth of the triangle |
-| More than 2²¹ values in one answer | the levels rise for all triangles together, and where there is no room for all, those with the largest error over their area rise first. The choice depends on the errors alone, not on the order of the Faces. Every triangle has at least level 1 |
+| More than 2²¹ values in one answer | the values go first where each takes away most: to the triangles with the largest mean miss times area, divided by the values their next level has more. They rise in rounds, a level at a time and whatever level they are at; in a round those rise that reach a quarter of the largest quotient, and what has risen is judged anew. The choice depends on the errors alone, not on the order of the Faces. Every triangle has at least level 1 |
 | Faces whose values do not fit the largest texture of the device, or belong to another mesh | grey under curvature; stripes and draft fall back to the normals of the mesh |
 | Surface of a SubD cage while it is edited, previews | no values: stripes and draft by the normals of the mesh, no curvature map |
 
 ## Where the limit is reached
 
-On a very large part the limit of 2²¹ values does not suffice for the tolerance on every triangle. The app does not say so. What holds then: the values at the nodes are those of the Surface, every triangle has at least the six of level 1, and what is laid between them misses by more than the tolerance on the triangles that stayed behind, which are those with the smallest error over their area.
+On a very large part the limit of 2²¹ values does not suffice for the tolerance on every triangle. The app does not say so. What holds then: the values at the nodes are those of the Surface, every triangle that needs more than one value has at least the six of level 1, and what is laid between them misses by more than the tolerance on the triangles that stayed behind. The values are spent so that the least is missed over the whole area.
 
-Measured on 25 bodies from cages (1,350 NURBS Faces, 175,836 triangles at a chord of 0.1 mm), at ten random places per triangle:
+Measured on 25 bodies from cages (1,350 NURBS Faces, 175,836 triangles at a chord of 0.1 mm), at six random places per triangle, each counted by the area it stands for:
 
-| | Tolerance | Median of the Faces: 95 % of the places | Worst place of all |
-|---|---|---|---|
-| Curvature, share of the range | 0.2 % | 0.05 % | 1.6 % |
-| Normal | 0.3 mrad | 0.13 mrad | 18 mrad |
-| Normal of the display mesh, for comparison | | 2.6 mrad | 94 mrad |
+| | Tolerance | Mean | 95 % of the area | 99 % of the area | Worst place | Area beyond the tolerance |
+|---|---|---|---|---|---|---|
+| Curvature, share of the range | 0.2 % | 0.03 % | 0.22 % | 0.42 % | 1.6 % | 6 % |
+| Normal | 0.3 mrad | 0.17 mrad | 1.0 mrad | 2.5 mrad | 3.5 mrad | 14 % |
 
-The normals miss by more than 1 mrad on 150 of the Faces, six alike per body, whose 72 triangles all stay at level 4. A map of a few Faces is not limited: asked for the selected Faces alone, the curvature map spends its values on them.
+A normal off by 3.5 mrad moves one of 16 stripes by a thirtieth of its width. Two other orders were measured on the same part and miss more: level by level for all triangles together, which leaves nothing for the few that need the high levels (normals 1.5 mrad in the mean, 18 mrad at worst), and by the error alone without the number of values it takes (0.21 mrad and 10 mrad).
+
+The curvature map can be asked for the selected Faces alone, and then spends all values on them.
 
 ## The automatic range
 

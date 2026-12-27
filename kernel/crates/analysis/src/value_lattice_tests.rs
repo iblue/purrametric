@@ -364,15 +364,94 @@ fn a_narrower_scale_makes_the_values_finer() {
 }
 
 #[test]
-fn the_triangles_with_the_largest_errors_rise_where_there_is_no_room_for_all() {
-    let missing = vec![(4, 2.0), (7, 9.0), (8, 5.0), (9, 5.0)];
-    assert_eq!(rising(missing.clone(), 4), [4, 7, 8, 9]);
-    assert_eq!(rising(missing.clone(), 3), [7, 8, 9]);
-    // There is room for one of the two with the same error: neither rises.
-    assert_eq!(rising(missing.clone(), 2), [7]);
-    assert_eq!(rising(missing, 0), Vec::<usize>::new());
+fn the_triangles_where_a_value_takes_away_most_rise_first() {
+    // Pairs of a triangle and its error per value; each takes `more` values.
+    let missing = |more: usize, of: &[(usize, f64)]| -> Vec<Missing> {
+        let of = of.iter();
+        of.map(|&(triangle, per_value)| Missing {
+            triangle,
+            error: per_value * more as f64,
+            more,
+        })
+        .collect()
+    };
+    let some = missing(8, &[(4, 3.0), (7, 9.0), (8, 5.0), (9, 5.0), (2, 2.0)]);
+    // What gains less than a quarter of the largest waits for a later round, whatever room there is.
+    assert_eq!(rising(&some, 1000), [4, 7, 8, 9]);
+    assert_eq!(rising(&some, 32), [4, 7, 8, 9]);
+    assert_eq!(rising(&some, 31), [7, 8, 9]);
+    // There is room for one of the two that gain the same: neither rises, nor does a smaller one in their place.
+    assert_eq!(rising(&some, 23), [7]);
+    assert_eq!(rising(&some, 7), Vec::<usize>::new());
+    assert_eq!(rising(&[], 1000), Vec::<usize>::new());
     // The order does not decide.
-    assert_eq!(rising(vec![(1, 5.0), (2, 9.0), (3, 2.0)], 2), [1, 2]);
+    let turned: Vec<Missing> = some.iter().rev().copied().collect();
+    assert_eq!(rising(&turned, 31), [7, 8, 9]);
+    // The larger error at a level that takes many values comes after the smaller one that is cheap to clear.
+    let mut both = missing(64, &[(1, 1.0)]);
+    both.extend(missing(8, &[(2, 2.0)]));
+    assert_eq!(rising(&both, 64), [2]);
+}
+
+/// Waves along u in tolerances: before u = [`Waves::AT`] so high that even the smallest triangle comes first at the
+/// largest level, which takes the most values, and beyond low ones, which still miss the tolerance.
+struct Waves;
+
+impl Waves {
+    const AT: f64 = 1.3;
+    const HIGH: f64 = 1e12;
+    const LOW: f64 = 30.0;
+}
+
+impl Quantity<1> for Waves {
+    const ORDER: usize = 1;
+
+    fn constant(&self, _face: FaceRef<'_>) -> Option<[f64; 1]> {
+        None
+    }
+
+    fn value(&self, _face: FaceRef<'_>, uv: Vec2, _at: &SurfaceDerivatives) -> [f64; 1] {
+        let height = if uv.x < Waves::AT { Waves::HIGH } else { Waves::LOW };
+        [height * sin(8.0 * uv.x)]
+    }
+
+    fn miss(&self, drawn: [f64; 1], exact: [f64; 1]) -> f64 {
+        (drawn[0] - exact[0]).abs()
+    }
+}
+
+#[test]
+fn small_errors_take_no_room_from_large_ones_at_a_higher_level() {
+    let (world, face) = wavy_face(3, 4);
+    let tessellation = Tessellation::new(&world, quality());
+    let mesh = &**tessellation.face(face).expect("a mesh");
+    let meshed = [(world.face(face), mesh)];
+    let whole = &lattices_of(&meshed, &Waves, LATTICE_MAX_VALUES)[0];
+    // The least u of each triangle. The feet of the points of a triangle lie a little beside it.
+    let from: Vec<f64> = (mesh.triangles.as_chunks::<3>().0.iter())
+        .map(|corners| {
+            corners
+                .map(|i| mesh.uvs[i as usize].x)
+                .into_iter()
+                .fold(f64::MAX, f64::min)
+        })
+        .collect();
+    // Room for the high waves and the jump at their border; the low ones have level 1 without asking.
+    let most = (from.iter().zip(&whole.levels))
+        .map(|(&u, &level)| lattice_nodes(if u < Waves::AT + 0.1 { level } else { level.min(1) }))
+        .sum();
+    let few = &lattices_of(&meshed, &Waves, most)[0];
+    assert!(few.values.len() <= most);
+    let (mut high, mut left) = (0, 0);
+    for ((&u, &few), &whole) in from.iter().zip(&few.levels).zip(&whole.levels) {
+        if u < Waves::AT {
+            assert_eq!((few, whole), (LARGEST_LEVEL, LARGEST_LEVEL), "at u = {u}");
+            high += 1;
+        } else {
+            left += usize::from(few < whole);
+        }
+    }
+    assert!(high > 0 && left > 0, "{high}, {left}");
 }
 
 #[test]

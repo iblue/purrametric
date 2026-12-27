@@ -12,8 +12,9 @@
 //! at a side, on one face or on two, take their values at the same places.
 //!
 //! The level of a triangle is the first at which the quadratics miss the quantity by no more than its tolerance, as
-//! judged at the nodes of the next level ([`Refinement`]). All triangles rise level by level together, and where the
-//! values of a level would be more than a display takes, those with the largest error over their area rise ([`rising`]).
+//! judged at the nodes of the next level ([`Refinement`]). The triangles rise in rounds, a level at a time, those first
+//! whose error is the largest for the values it takes to clear it, whatever level they are at ([`rising`]): where the
+//! values would be more than a display takes, the room is spent where it takes away most.
 
 use std::cmp::{Ordering, Reverse};
 
@@ -41,14 +42,20 @@ const LARGEST_LEVEL: u8 = LATTICE_LEVELS[LATTICE_LEVELS.len() - 1];
 /// 24 MiB for three.
 ///
 /// Where the limit stops triangles from rising, the tolerance does not hold on them. The values at their nodes are still
-/// those of the surface; only what is laid between these misses by more. They are the triangles with the smallest error
-/// over their area, so what is missed is spread over many small places instead of standing out on one. Nothing in the
-/// lattices tells such a triangle from one that meets the tolerance.
+/// those of the surface; only what is laid between these misses by more. The room is spent
+/// so that the least is missed over the whole area; at a place of a small triangle, or of one that takes many values, it
+/// may be many times the tolerance. Nothing in the lattices tells such a triangle from one that meets the tolerance.
 pub const LATTICE_MAX_VALUES: usize = 1 << 21;
 
 /// The triangles evaluated and judged as one item of a parallel phase: enough that the work of an item outweighs its
 /// bookkeeping, few enough that the triangles of one large face spread over the threads.
 const TRIANGLES_PER_ITEM: usize = 32;
+
+/// The least error per value that rises in the same round as the largest, as a share of it. A level takes the error of a
+/// smooth quantity to about an eighth, as the quadratics leave its cubic part, and the next one takes more values: a
+/// triangle that has risen then comes after all that were left behind, and none takes the room of one that gains more. A
+/// larger share only makes more rounds.
+const RISING_SHARE: f64 = 0.25;
 
 /// By how much the miss between the nodes may exceed the largest one at the places where it is judged, the nodes of the
 /// lattice twice as fine: the largest value anywhere in a triangle over that at those nodes, for the error of the
@@ -345,11 +352,11 @@ impl<'a, Q: Quantity<N>, const N: usize> Sampled<'a, Q, N> {
         let values = nodes(2 * usize::from(first))
             .map(|node| fine[node_index(parts, node.map(|n| n * step))])
             .collect();
-        let (worst, over_area) = self.judged(triangle, first, &fine, parts);
+        let (worst, error) = self.judged(triangle, first, &fine, parts);
         Refinement {
             level: first,
             values,
-            missing: (!is_met(worst)).then_some((over_area, fine)),
+            missing: (!is_met(worst)).then_some((error, fine)),
         }
     }
 
@@ -372,8 +379,8 @@ impl<'a, Q: Quantity<N>, const N: usize> Sampled<'a, Q, N> {
                 }
             })
             .collect();
-        let (worst, over_area) = self.judged(triangle, level, &fine, parts);
-        (!is_met(worst)).then_some((over_area, fine))
+        let (worst, error) = self.judged(triangle, level, &fine, parts);
+        (!is_met(worst)).then_some((error, fine))
     }
 }
 
@@ -462,43 +469,71 @@ struct Refinement<const N: usize> {
     level: u8,
     /// The values at the nodes of the level.
     values: Vec<[f64; N]>,
-    /// Where the values between them miss the tolerance and a higher level is left: the error over the area, and the
-    /// values at the nodes of the next level.
+    /// Where the values between them miss the tolerance and a higher level is left: the mean miss times the area, and
+    /// the values at the nodes of the next level.
     missing: Option<(f64, Vec<[f64; N]>)>,
 }
 
-/// Which triangles rise to the next level, of those that miss the tolerance, given as pairs of their number and their
-/// error over their area: all where at most `room` do, else those with the largest errors. It depends on the errors alone,
-/// not on the order of the triangles: those with the same error rise together or not at all.
+/// A triangle that misses the tolerance and has a higher level left.
+#[derive(Clone, Copy, Debug)]
+struct Missing {
+    /// The number of the triangle.
+    triangle: usize,
+    /// The mean miss over the triangle times its area.
+    error: f64,
+    /// The values its next level has more.
+    more: usize,
+}
+
+impl Missing {
+    /// The error per value that the next level has more: what a value takes away there.
+    fn per_value(&self) -> f64 {
+        self.error / self.more as f64
+    }
+}
+
+/// Which triangles rise by a level in the next round, in the order of their numbers: those whose error per value is at
+/// least [`RISING_SHARE`] of the largest, from the largest on as long as their values fit into `room`. It depends on the
+/// errors alone, not on the order of the triangles: those with the same error per value rise together or not at all. None
+/// where the largest has no room or nothing is missing.
 ///
-/// The error counts over the area, as it is seen, and as a mean over the triangle: a kink or a jump, whose narrow strip no
-/// level clears, so does not come before errors that a level takes away.
+/// The error counts times the area, as it is seen, and as a mean over the triangle: a kink or a jump, whose narrow strip
+/// no level clears, so does not come before errors that a level takes away.
 ///
 /// # Cost
-/// O(n log n) for n triangles, only where they are more than `room`.
-fn rising(missing: Vec<(usize, f64)>, room: usize) -> Vec<usize> {
-    let mut largest: Vec<Reverse<i64>> = Vec::new();
-    if missing.len() > room {
-        largest = missing
-            .iter()
-            .map(|&(_, error)| Reverse(total_order_key(error)))
-            .collect();
-        largest.sort_unstable();
+/// O(n + k log k) for n triangles, k of them with an error that large.
+fn rising(missing: &[Missing], room: usize) -> Vec<usize> {
+    let largest = missing.iter().fold(0.0, |largest, m| {
+        larger_exact(
+            largest,
+            m.per_value(),
+            "errors of the same measure, the largest of which leads; a tie changes nothing",
+        )
+    });
+    let least = total_order_key(RISING_SHARE * largest);
+    let mut order: Vec<(Reverse<i64>, usize, usize)> = missing
+        .iter()
+        .filter(|m| total_order_key(m.per_value()) >= least)
+        .map(|m| (Reverse(total_order_key(m.per_value())), m.triangle, m.more))
+        .collect();
+    order.sort_unstable();
+    let (mut risen, mut used) = (Vec::new(), 0);
+    for same in order.chunk_by(|a, b| a.0 == b.0) {
+        used += same.iter().map(|&(_, _, more)| more).sum::<usize>();
+        if used > room {
+            break;
+        }
+        risen.extend(same.iter().map(|&(_, triangle, _)| triangle));
     }
-    // The largest error there is no room for.
-    let left = largest.get(room).copied();
-    missing
-        .into_iter()
-        .filter(|&(_, error)| left.is_none_or(|left| Reverse(total_order_key(error)) < left))
-        .map(|(triangle, _)| triangle)
-        .collect()
+    risen.sort_unstable();
+    risen
 }
 
 /// The lattices of `quantity` over the meshes of `faces`, in their order: every triangle at the first of the
 /// [`LATTICE_LEVELS`] at which the values between its nodes miss the quantity by at most its tolerance, or at the largest.
-/// Where the triangles that would rise to a level bring the values to more than `most`, only those with the largest error
-/// over their area do ([`rising`]). A triangle that needs more than one value has at least those of level 1, also where
-/// that takes more than `most`.
+/// Where that takes more than `most` values, they go first where a value takes away most ([`rising`]), until the next
+/// triangle has no room. A triangle that needs more than one value has at least those of level 1, also where that takes more
+/// than `most`.
 ///
 /// # Preconditions
 /// Each mesh is one of its face.
@@ -507,7 +542,8 @@ fn rising(missing: Vec<(usize, f64)>, room: usize) -> Vec<usize> {
 /// Per triangle that ends at level m the nodes of level 2m (at least those of level 2, at most those of the largest
 /// level), each once; none on a face of a constant quantity. A node takes up to three evaluations of the derivatives of
 /// [`Quantity::ORDER`]. Spread over the threads. While they are made, the lattices hold for every triangle that may still
-/// rise the values of its next level besides, about four times those it has.
+/// rise the values of its next level besides, about four times those it has. The rounds, each O(n) for n triangles, are
+/// some tens: their number grows with the logarithm of the largest error over the smallest.
 pub(crate) fn lattices_of<Q: Quantity<N>, const N: usize>(
     faces: &[Meshed<'_>],
     quantity: &Q,
@@ -527,26 +563,31 @@ pub(crate) fn lattices_of<Q: Quantity<N>, const N: usize>(
     .into_iter()
     .flatten()
     .collect();
-    for pair in LATTICE_LEVELS[1..].windows(2) {
-        let (level, next) = (pair[0], pair[1]);
-        let held: usize = refined.iter().map(|r| r.values.len()).sum();
-        let missing: Vec<(usize, f64)> = refined
+    let mut held: usize = refined.iter().map(|r| r.values.len()).sum();
+    loop {
+        let missing: Vec<Missing> = refined
             .iter()
             .enumerate()
-            .filter_map(|(i, r)| r.missing.as_ref().map(|&(error, _)| (i, error)))
+            .filter_map(|(triangle, r)| {
+                r.missing.as_ref().map(|(error, finer)| Missing {
+                    triangle,
+                    error: *error,
+                    more: finer.len() - r.values.len(),
+                })
+            })
             .collect();
-        let room = most.saturating_sub(held) / (lattice_nodes(next) - lattice_nodes(level));
-        let risen = rising(missing, room);
+        let risen = rising(&missing, most.saturating_sub(held));
+        if risen.is_empty() {
+            break;
+        }
         for &i in &risen {
-            let (_, values) = refined[i]
+            let (_, finer) = refined[i]
                 .missing
                 .take()
                 .expect("a triangle that rises misses the tolerance");
-            (refined[i].level, refined[i].values) = (next, values);
-        }
-        // What does not rise now stays where it is: its level is behind the ones to come.
-        for stays in &mut refined {
-            stays.missing = None;
+            held += finer.len() - refined[i].values.len();
+            // Each level is twice the one before.
+            (refined[i].level, refined[i].values) = (2 * refined[i].level, finer);
         }
         let missing = map_slots(
             Module::Analysis,
@@ -556,7 +597,7 @@ pub(crate) fn lattices_of<Q: Quantity<N>, const N: usize>(
                     .iter()
                     .map(|&i| {
                         let (f, t) = triangles[i];
-                        sampled[f].missing(t, next, &refined[i].values)
+                        sampled[f].missing(t, refined[i].level, &refined[i].values)
                     })
                     .collect::<Vec<_>>()
             },
