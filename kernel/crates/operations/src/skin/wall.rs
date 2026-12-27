@@ -1025,7 +1025,8 @@ fn passes_with(source: &Source, height: f64, other: &Source, over: f64) -> Optio
 pub(super) mod tests {
     use pm_geometry::{BlendSection, Frame, Law};
     use pm_naming::Token;
-    use pm_numerics::sqrt;
+    use pm_numerics::{SplitMix64, Transform, sqrt};
+    use pm_oriented_geometry::faces_space_box;
     use pm_topology::LanePos;
     use std::f64::consts::{PI, TAU};
 
@@ -1061,7 +1062,8 @@ pub(super) mod tests {
     }
 
     /// Asserts of points whether what the wall of the thicknesses `thickness` beside the faces of `body`, outside it or
-    /// inside, makes of it holds them.
+    /// inside, makes of it holds them, and that the mirror image of the wall is the wall of the mirror image
+    /// ([`assert_mirrored`]).
     fn assert_holds(
         world: &World,
         body: BodyId,
@@ -1072,6 +1074,51 @@ pub(super) mod tests {
         let wall = wall_of(world, body, outward, thickness);
         for &([x, y, z], told) in points {
             assert_eq!(wall.holds(Vec3::new(x, y, z)), told, "at ({x}, {y}, {z})");
+        }
+        assert_mirrored(world, body, outward, thickness, &wall);
+    }
+
+    /// Asserts that the wall of the mirror image of `body` tells of the mirror images of points what `wall`, the one of
+    /// the body, tells of the points, at random over the body and as far beside it as a wall outside it goes.
+    ///
+    /// In the mirror image the edges around a face follow each other the other way round, so that a place at a corner
+    /// names the other one of the two edges there: what the wall tells does not hang on which one that is.
+    fn assert_mirrored(
+        world: &World,
+        body: BodyId,
+        outward: bool,
+        thickness: &dyn Fn(FaceRef<'_>) -> f64,
+        wall: &Wall<'_>,
+    ) {
+        /// Number of points asked. Where one of the two edges at a corner tells otherwise than the other, a few of a
+        /// thousand points show it.
+        const POINTS: usize = 5000;
+        let mirror = Transform::from_reflection(Vec3::ZERO, Vec3::X);
+        let mut mirrored = world.clone();
+        mirrored
+            .transform_body(body, &mirror)
+            .expect("every surface has a mirror image");
+        let image = wall_of(&mirrored, body, outward, &|face| thickness(world.face(face.id())));
+        let faces = || world.body(body).faces();
+        let space = faces_space_box(faces());
+        let room = if outward {
+            faces().map(thickness).fold(0.0, f64::max)
+        } else {
+            0.0
+        };
+        let mut random = SplitMix64::new(1);
+        let mut within = |low: f64, high: f64| random.between(low - room, high + room);
+        for _ in 0..POINTS {
+            let p = Vec3::new(
+                within(space.min.x, space.max.x),
+                within(space.min.y, space.max.y),
+                within(space.min.z, space.max.z),
+            );
+            assert_eq!(
+                wall.holds(p),
+                image.holds(mirror.apply_point(p)),
+                "at {p:?}, and mirrored"
+            );
         }
     }
 
