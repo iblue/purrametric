@@ -469,7 +469,11 @@ fn a_solid_fails_where_the_path_runs_along_the_plane_of_the_profile_or_turns_bac
     assert_eq!(failure(vec![up, to(0.0, 2.0)], false), SweepError::PathCorner(1));
     // A closed path comes back to the height it left.
     let round = arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU);
-    assert_eq!(failure(vec![round], true), SweepError::AlongProfile(0));
+    assert_eq!(failure(vec![round], true), SweepError::ClosedPath);
+    // Closed by straight pieces, none of which runs along the ground.
+    let corners = [Vec3::ZERO, Vec3::new(4.0, 0.0, 5.0), Vec3::new(1.0, 0.0, 8.0)];
+    let around = (0..3).map(|k| straight(corners[k], corners[(k + 1) % 3])).collect();
+    assert_eq!(failure(around, true), SweepError::ClosedPath);
     // Too short a way up.
     assert!(matches!(
         failure(

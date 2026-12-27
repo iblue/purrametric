@@ -75,14 +75,14 @@ pub use blend::{
 };
 pub use boolean::shared::{ContactCurve, Contacts, SharedRegion};
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
-pub use chains::{BoundaryChain, ChainBranch};
+pub use chains::{BesideEnd, BoundaryChain, ChainBranch, OpenEnd};
 pub use draft::DraftError;
 pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
 pub use freeform::{
-    FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCut, FreeformEdge, FreeformError,
-    FreeformFace, FreeformReport, FreeformSpace, FreeformSpec, NoChartReason,
+    FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCut, FreeformEdge, FreeformEdgeChoice,
+    FreeformError, FreeformFace, FreeformReport, FreeformSpace, FreeformSpec, NoChartReason,
 };
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
@@ -169,7 +169,7 @@ pub trait OperationsWorld {
     /// | closed chains inside each other | the outer one with those directly inside it as holes; a chain inside a hole bounds a further face |
     /// | closed chains beside each other | a face per chain, a sheet per face |
     /// | an end that joins no other curve | [`PlanarError::NotClosed`] |
-    /// | more than two curves at a point | [`PlanarError::NotAChain`] |
+    /// | more than two curves at a point | [`PlanarError::NotAChain`]; if one of them is closed by itself, a whole circle, [`PlanarError::NotClosed`] |
     /// | curves that cross, touch or lie on each other elsewhere than at a common end | [`PlanarError::Crosses`] |
     /// | a loop that encloses no area in the plane | [`PlanarError::NoArea`] |
     /// | curves that lie in no common plane, or on one line | [`PlanarError::NotPlanar`] |
@@ -645,7 +645,7 @@ pub trait OperationsWorld {
     /// wide; [`SweepError::TwistDoesNotClose`] for a closed path whose twist with the turn its frames gather around it
     /// is no whole number of turns; per segment those of [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`].
     /// For a profile that keeps its direction, [`SweepError::AlongProfile`] for a segment that runs along the plane of
-    /// the profile somewhere or turns back through it, and [`SweepError::PathCorner`] only where the path runs back.
+    /// the profile somewhere or turns back through it, [`SweepError::ClosedPath`] for a closed path, and [`SweepError::PathCorner`] only where the path runs back.
     ///
     /// # Cost
     /// O(objects of the profile × segments of the path), see the extrusion per segment.
@@ -3114,6 +3114,17 @@ pub trait OperationsWorld {
     /// ```
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError>;
 
+    /// The Edges of the Faces the Freeform `spec` rebuilds with their default conditions and those it asks for, each
+    /// Edge once, by Face in the order of the sides of its net from the first (in the order of its Loops where it has
+    /// no four sides). Read from the World before the rebuild, so that they are known also where the rebuild fails.
+    ///
+    /// # Preconditions
+    /// The Faces and Edges of `spec` are of the World.
+    ///
+    /// # Cost
+    /// The sides of the Faces and a tangency test per Edge.
+    fn freeform_edges(&self, spec: &FreeformSpec) -> Vec<FreeformEdgeChoice>;
+
     /// Splits the band of width `width` along the chains of `edges` off the faces `faces`: the faces are split along
     /// the curve at that distance from the chain, measured across their surface along the geodesics that leave the
     /// chain perpendicularly, and the pieces between the chain and that curve are the band (see the module `band`).
@@ -3813,6 +3824,10 @@ impl OperationsWorld for World {
 
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError> {
         freeform::freeform(self, spec)
+    }
+
+    fn freeform_edges(&self, spec: &FreeformSpec) -> Vec<FreeformEdgeChoice> {
+        freeform::freeform_edges(self, spec)
     }
 
     fn split_band(

@@ -217,7 +217,7 @@ In case B the path may run along the plane of the profile, turn back through it 
 | rises, with or without bends and corners | built | built |
 | runs along the plane of the profile somewhere, also in one point (the end of a quarter arc) | `AlongProfile` with the piece | built in case B, otherwise `AlongProfile` |
 | the next piece runs back through the plane of the profile | `Reverses` with that piece | the same |
-| closed | `AlongProfile` or `Reverses`: it must come back through the plane | the same; in case B a tube without ends |
+| closed | `ClosedPath`: it must come back through the plane | in case B a tube without ends, otherwise `AlongProfile` or `Reverses` |
 | in a plane and meets itself | does not arise in case A | `MeetsItself` with the two pieces |
 | one straight piece | the sweep of principle 1, to the last bit: a translation either way | the same, within its plane as in section 3a |
 
@@ -261,7 +261,7 @@ What sections 7 and 8 do for frames is not needed: there is no frame, and a path
 | B-spline with weights or without (a spline, a conic) turning about an axis in its plane | a NURBS Surface: along the curve exactly the curve with its weights, across it the spline of the turn ([sketch-spline.md](sketch-spline.md)); a pole at an end on the axis | `Unsupported` if regularity away from the pole fails |
 | ellipse off the axis (or another Edge without an analytic surface of revolution) turning about an axis in its plane | sweep surface along a circle about the axis | `Unsupported`, where an Edge of another kind reaches the axis (there the surface would not be regular) |
 | path of edges of a body | open | not translated in the translator |
-| `keepProfileOrientation` (the profile keeps its direction in space) | the sum of the profile and the path (section 9) | `AlongProfile`, `Reverses`, `PathCorner` where the path runs back; for sheets also `MeetsItself` |
+| `keepProfileOrientation` (the profile keeps its direction in space) | the sum of the profile and the path (section 9) | `AlongProfile`, `Reverses`, `ClosedPath` for a solid, `PathCorner` where the path runs back; for sheets also `MeetsItself` |
 
 ### Revolving a curve to the axis
 

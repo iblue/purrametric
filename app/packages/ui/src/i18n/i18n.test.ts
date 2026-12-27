@@ -216,17 +216,13 @@ describe('the codes of a meowNURBS fill', () => {
     const codes = [
       'Parameter.StrengthOutOfRange',
       'Parameter.GuideNotCurve',
-      ...[
-        'NotClosed',
-        'NotAChain',
-        'TooManyChains',
-        'NoDomain',
-        'Singular',
-        'ContinuityNotMet',
-        'Folds',
-        'Surface',
-        'Invalid',
-      ].map((code) => `Operation.Meow.${code}`),
+      ...['NotClosed', 'NotClosed.Apart', 'NotClosed.OnClosed', 'NotClosed.OnPiece'].flatMap((code) => [
+        `Operation.Meow.${code}`,
+        `Operation.Planar.${code}`,
+      ]),
+      ...['NotAChain', 'TooManyChains', 'NoDomain', 'Singular', 'ContinuityNotMet', 'Folds', 'Surface', 'Invalid'].map(
+        (code) => `Operation.Meow.${code}`,
+      ),
     ];
     for (const locale of LOCALES) {
       for (const code of codes) {
@@ -434,6 +430,7 @@ describe('the codes of an extrusion of curves in space', () => {
       'Parameter.EndTrimsSurface',
       'Operation.Sweep.CrossesItself',
       'Operation.Sweep.AlongProfile',
+      'Operation.Sweep.ClosedPath',
       'Operation.Sweep.TooShort',
     ];
     for (const locale of LOCALES) {

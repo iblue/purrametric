@@ -249,8 +249,9 @@ pub struct SketchDisplay {
     pub pieces: Vec<SketchPieceView>,
 }
 
-/// A piece of a curve of a solved sketch: the curve of an entity between two neighbouring points of the sketch on it,
-/// or such a point and an end of the entity, which a field that takes pieces picks in place of the entity.
+/// A piece of a curve of a solved sketch: the curve of an entity between two neighbouring places where it is cut, or
+/// such a place and an end of the entity, which a field that takes pieces picks in place of the entity. Points of its
+/// sketch on it cut it, and from outside points and ends of curves of other sketches and Vertices of Bodies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

@@ -12,7 +12,7 @@ use pm_sketch::SketchEdit;
 use pm_topology::BodyKind;
 
 use crate::surface_tests::{area, polyline, sheets};
-use crate::tests::{Collect, locations_at, rectangle};
+use crate::tests::{Collect, circle, locations_at, rectangle};
 use crate::tool_tests::{path, reference, region, sketch_on};
 use crate::{
     AxisChoice, BaseAxis, BasePlane, Feature, FeatureError, FeatureParameter, OperationError, Part, ProfileResult,
@@ -116,6 +116,25 @@ fn a_path_that_ends_along_the_plane_of_the_profile_takes_a_line_across_it_and_no
         "{failure:?}"
     );
     assert_eq!(failure.objects.len(), 1);
+}
+
+#[test]
+fn a_solid_and_a_wall_that_keep_their_direction_follow_no_closed_path() {
+    let round = circle(5.0, 0.0, 5.0);
+    let line = polyline(&[(-1.0, 0.0), (1.0, 0.0)]);
+    let wall = ProfileResult::Thin {
+        wall: ThinWall::Front(0.5),
+        operation: ToolOperation::NewBody,
+    };
+    let solid = ProfileResult::Solid(ToolOperation::NewBody);
+    for (profile, whole, result) in [(square(), true, solid), (line, false, wall)] {
+        let built = swept((&profile, whole), (&round, &[1]), result, SweepOrientation::Kept);
+        let Err(FeatureError::Operation(failure)) = built else {
+            panic!("a closed path comes back through the plane of the profile")
+        };
+        let closed = matches!(failure.error, OperationError::Sweep(SweepError::ClosedPath));
+        assert!(closed && failure.objects.is_empty(), "{failure:?}");
+    }
 }
 
 #[test]

@@ -12,13 +12,14 @@ use pm_protocol::feature::{
     ChamferSet, CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
     DeleteFaceOption, Draft, EndCondition, ExtendEnd, ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, Fairing,
     FeatureParameter, FeatureSpec, FilletControl, FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition,
-    FreeformEntrySpec, FreeformFrame, FreeformSpans, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape,
-    HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec,
-    ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, OutlinePointView, Overflow,
-    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick,
-    PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
-    RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, SweepOrientation, ThickenSide, ThinWallSpec,
-    Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    FreeformEdgeChoiceView, FreeformEntrySpec, FreeformFrame, FreeformSpans, GuideInfluence, HelixSize, HoleEnd,
+    HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind,
+    LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView,
+    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
+    PlaneMiddle, PlanePick, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild,
+    ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin,
+    SweepOrientation, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
@@ -8095,9 +8096,12 @@ fn a_planar_surface_is_bounded_by_edges_or_a_region_and_survives_the_file() {
     let FeatureStatus::Failed { error } = &failed.features[3].status else {
         panic!("{:?}", failed.features[3].status);
     };
-    assert_eq!(error.code, "Operation.Planar.NotClosed");
-    assert_eq!(error.objects.len(), 1);
-    assert!(rim[..3].contains(&error.objects[0]));
+    // The two edges with a loose end, how far these lie apart (the missing side is as long) and where the first is.
+    assert_eq!(error.code, "Operation.Planar.NotClosed.Apart");
+    assert_eq!(error.objects.len(), 2);
+    assert!(error.objects.iter().all(|edge| rim[..3].contains(edge)));
+    assert_eq!(error.numbers.len(), 1);
+    assert!(error.position.is_some());
     let refused = ui.refused(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: planar(Vec::new()),
@@ -11713,6 +11717,106 @@ fn the_mesh_of_a_thread_that_runs_out_across_the_rim_of_its_cylinder_encloses_th
         (enclosed - volume).abs() < area * chord,
         "the mesh encloses {enclosed}, the solid {volume}"
     );
+}
+
+#[test]
+fn a_fill_between_two_circles_names_the_gap_beside_one_and_takes_their_halves_where_the_splines_end_on_both() {
+    // The part test of two circles extruded as sheets, two splines between them extruded as well, and a fill over the
+    // edges of the splines and the whole rims. The upper circle leans and is shifted off the plane of the splines,
+    // which end at its projection: 0.0171 beside it (its distance at the place where it crosses the plane, computed
+    // from the numbers of the part).
+    let content = include_str!(
+        "../../../parts/bugs/a-fill-between-two-circles-one-of-which-lies-beside-the-spline-that-should-end-on-it.part.json"
+    );
+    const GAP: f64 = 0.0171;
+    let mut ui = Ui::new();
+    let (opened, views) = part(ui.send(RequestBody::OpenPart {
+        content: content.to_string(),
+        quality: None,
+    }));
+    let fill = opened.features.last().expect("the part has features").clone();
+    let FeatureStatus::Failed { error, .. } = &fill.status else {
+        panic!("the boundary does not close, got {:?}", fill.status)
+    };
+    assert_eq!(error.code, "Operation.Meow.NotClosed.Apart");
+    assert_eq!(error.objects.len(), 2, "the side that ends and the rim beside it");
+    assert!((error.numbers[0] - GAP).abs() < 1e-4, "{:?}", error.numbers);
+    let [x, y, z] = error.position.expect("a place");
+    // The upper end of the left spline, in the plane y = 0.
+    assert!(
+        (x + 7.9624).abs() < 1e-3 && y.abs() < 1e-9 && (z - 32.1388).abs() < 1e-3,
+        "{:?}",
+        error.position
+    );
+    // Only the rim both splines end on is cut, in halves.
+    let halves = |views: &[ModelView]| -> Vec<(NameId, NameId, [f64; 3])> {
+        views[0]
+            .edge_pieces
+            .iter()
+            .map(|p| (p.edge, p.name, p.middle))
+            .collect()
+    };
+    let cut = halves(&views);
+    assert_eq!(cut.len(), 2, "{cut:?}");
+    assert!(
+        cut.iter()
+            .all(|(edge, ..)| *edge == cut[0].0 && *edge != error.objects[1])
+    );
+
+    // The upper circle centred on the plane of the splines: both end on both circles.
+    let copy = opened
+        .features
+        .iter()
+        .find(|f| matches!(f.spec, FeatureSpec::TransformSketch { .. }))
+        .expect("the leaning circle")
+        .clone();
+    let mut spec = copy.spec.clone();
+    if let FeatureSpec::TransformSketch { motion, .. } = &mut spec {
+        motion.shift[0] = 0.0;
+    }
+    let (moved, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: copy.name,
+            spec,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error, .. } = &moved.features.last().expect("the fill").status else {
+        panic!("the whole rims close by themselves")
+    };
+    assert_eq!(error.code, "Operation.Meow.NotClosed.OnClosed");
+    let cut = halves(&views);
+    assert_eq!(cut.len(), 4, "{cut:?}");
+    // In place of each whole rim its half on the side y > 0.
+    let mut spec = fill.spec.clone();
+    if let FeatureSpec::MeowNurbs { boundary, .. } = &mut spec {
+        for piece in boundary {
+            if let Some((_, half, _)) = cut
+                .iter()
+                .find(|(edge, _, middle)| *edge == piece.piece && middle[1] > 0.0)
+            {
+                piece.piece = *half;
+            }
+        }
+    }
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: fill.name,
+            spec,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let built = built.features.last().expect("the fill");
+    assert_eq!(built.status, FeatureStatus::Ok, "{:?}", built.status);
+    assert_eq!(views.len(), 1);
+    let created = views[0]
+        .faces
+        .iter()
+        .filter(|f| ui.text(f.face).starts_with("MeowNurbs 1"))
+        .count();
+    assert_eq!(created, 1, "one face of the fill");
 }
 
 #[test]
@@ -15437,13 +15541,18 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
         edits,
         split: false,
     };
-    let ReplyBody::Previewed { freeform, .. } = ui.send(RequestBody::Preview {
+    let ReplyBody::Previewed {
+        freeform,
+        freeform_edges,
+        ..
+    } = ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: spec(vec![lift.clone()]),
             expressions: Vec::new(),
         },
         quality: None,
-    }) else {
+    })
+    else {
         panic!("a preview reply")
     };
     let view = freeform.expect("the nets of a Freeform");
@@ -15467,6 +15576,13 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
             .all(|e| e.default == Some(ContinuityLevel::G0) && e.used == Some(ContinuityLevel::G0))
     );
     assert!(face.edges.iter().any(|e| e.edge == face.direction));
+    // The edges without the nets are the same ones, in the same order.
+    let reported = face.edges.iter().map(|e| FreeformEdgeChoiceView {
+        edge: e.edge,
+        default: e.default,
+        used: e.used,
+    });
+    assert_eq!(freeform_edges, reported.collect::<Vec<_>>());
     let middle_node = 2 * 6 + 2;
     assert!((face.nodes[middle_node][2] - face.base[middle_node][2] - 1.0).abs() < 1e-12);
     assert!(
@@ -15493,6 +15609,22 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
         points: vec![[6, 0]],
         ..lift.clone()
     };
+    // The preview of a Freeform that fails has no nets, and still the edges with their conditions.
+    let ReplyBody::Previewed {
+        freeform: None,
+        freeform_edges: edges_without_nets,
+        ..
+    } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: spec(vec![outside.clone()]),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    })
+    else {
+        panic!("a preview without nets")
+    };
+    assert_eq!(edges_without_nets, freeform_edges);
     let (failed, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: spec(vec![outside]),

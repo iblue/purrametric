@@ -89,6 +89,7 @@ impl Segment {
 /// crosses the plane of the path instead [`Carry::Within`]: its front is the product of its contours with the motion.
 ///
 /// # Errors
+/// - [`SweepError::ClosedPath`] for a closed path and a profile with a face: no closed path runs one way.
 /// - [`SweepError::TooShort`] with the height of a segment over the plane of the profile, or with its length, that does
 ///   not reach the minimum size; for curves that cross the plane of the path with the height of an edge over that
 ///   plane.
@@ -104,6 +105,9 @@ impl Segment {
 pub(super) fn carry(world: &World, p: &Profile, course: &Course, tol: f64) -> Result<Option<Carry>, SweepError> {
     if course.orientation == SweepOrientation::FollowsPath || matches!(course.motions[..], [Motion::Translation(_)]) {
         return Ok(None);
+    }
+    if course.closed && p.cap.is_some() {
+        return Err(SweepError::ClosedPath);
     }
     let mut at = p.origin;
     let mut path = Vec::with_capacity(course.motions.len());

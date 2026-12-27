@@ -44,7 +44,7 @@ use pm_numerics::{
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
 use crate::align::aligned;
-use crate::chains::{Chained, Corners, PieceEnd};
+use crate::chains::{Chained, Corners, OpenEnd, PieceEnd};
 use crate::planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide, planar_faces};
 
 /// The strength of the guides where none is given: about half of the way to a guide that runs along the middle of
@@ -112,8 +112,8 @@ pub enum MeowCell<'a> {
 /// Why a meowNURBS fill is not built.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MeowError {
-    /// An end of the piece of this source joins no other piece: the boundary does not close.
-    NotClosed(Name),
+    /// An end of a piece joins no other piece: the boundary does not close.
+    NotClosed(Box<OpenEnd>),
     /// More than two pieces end at one point: their sources, sorted.
     NotAChain(Vec<Name>),
     /// The pieces form more than two closed chains.
@@ -178,9 +178,20 @@ impl End {
     }
 }
 
+/// The ends of `parts`, part by part.
+fn ends_of(parts: &[Part]) -> Vec<[PieceEnd; 2]> {
+    parts.iter().map(|p| p.ends.map(|e| e.piece_end())).collect()
+}
+
 /// The corners of the ends of `parts` ([`Corners::of`]).
 fn corners_of(parts: &[Part]) -> Corners {
-    Corners::of(&parts.iter().map(|p| p.ends.map(|e| e.piece_end())).collect::<Vec<_>>())
+    Corners::of(&ends_of(parts))
+}
+
+/// The failure of the boundary of `parts` that stays open, one of whose chains `chained` is open.
+fn not_closed(parts: &[Part], corners: &Corners, chained: &[Chained]) -> MeowError {
+    let curves: Vec<BoundaryCurve> = parts.iter().map(Part::as_curve).collect();
+    MeowError::NotClosed(Box::new(corners.open_end(chained, &ends_of(parts), &curves)))
 }
 
 /// A piece of the boundary as the fill takes it.
@@ -197,6 +208,19 @@ struct Part {
     /// The edge, where the piece is one, and its lane where it bounds exactly one face.
     edge: Option<EdgeId>,
     lane: Option<(FaceId, Direction, PCurve)>,
+}
+
+impl Part {
+    /// The part as a curve of a boundary.
+    fn as_curve(&self) -> BoundaryCurve {
+        BoundaryCurve {
+            curve: self.curve.clone(),
+            t0: self.t0,
+            t1: self.t1,
+            tol: self.tol,
+            source: self.source.clone(),
+        }
+    }
 }
 
 /// A chain: its parts in order, each with whether it runs along its curve.
@@ -522,9 +546,13 @@ fn trim_overhangs(parts: &mut [Part], chains: &[Chained], corners: &Corners) -> 
     !cuts.is_empty()
 }
 
-/// Join the current ends and report all pieces of a branch in stable name order.
+/// Join the current ends and report all pieces of a branch in stable name order, or the end of a piece that lies where
+/// a whole closed curve starts ([`Corners::end_on_closed`]).
 fn joined(parts: &[Part], corners: &Corners) -> Result<Vec<Chained>, MeowError> {
     corners.chains().map_err(|meeting| {
+        if let Some(open) = corners.end_on_closed(&meeting, &ends_of(parts), |i| parts[i].source.clone()) {
+            return MeowError::NotClosed(Box::new(open));
+        }
         let mut names: Vec<_> = meeting.into_iter().map(|i| parts[i].source.clone()).collect();
         names.sort();
         names.dedup();
@@ -603,7 +631,7 @@ fn chains_of(world: &World, parts: &mut Vec<Part>, reach: Option<f64>) -> Result
             let (p, q) = (parts[a].ends[usize::from(at_a)], parts[b].ends[usize::from(at_b)]);
             let len = p.point.dist(q.point);
             if len <= LINEAR_RESOLUTION || len.is_nan() {
-                return Err(MeowError::NotClosed(parts[a].source.clone()));
+                return Err(not_closed(parts, &corners, &chained));
             }
             let source = parts[a].source.clone();
             let mut closed = chain(open);
@@ -629,7 +657,7 @@ fn chains_of(world: &World, parts: &mut Vec<Part>, reach: Option<f64>) -> Result
             closed.push((parts.len() - 1, true));
             Ok(vec![closed])
         }
-        Some(c) => Err(MeowError::NotClosed(parts[chained[c].steps[0].0].source.clone())),
+        Some(_) => Err(not_closed(parts, &corners, &chained)),
     }
 }
 
@@ -741,19 +769,7 @@ fn planar(
     if !keeps {
         return Ok(None);
     }
-    let curves: Vec<BoundaryCurve> = chain
-        .iter()
-        .map(|&(part, _)| {
-            let p = &parts[part];
-            BoundaryCurve {
-                curve: p.curve.clone(),
-                t0: p.t0,
-                t1: p.t1,
-                tol: p.tol,
-                source: p.source.clone(),
-            }
-        })
-        .collect();
+    let curves: Vec<BoundaryCurve> = chain.iter().map(|&(part, _)| parts[part].as_curve()).collect();
     let against = chain.iter().enumerate().find_map(|(k, &(part, _))| {
         parts[part].lane.as_ref().map(|lane| AgainstCurve {
             curve: k,
@@ -770,7 +786,7 @@ fn planar(
         PlanarCell::Edge(source) => name(MeowCell::Edge(source)),
     })
     .map_err(|error| match error {
-        PlanarError::NotClosed(source) => MeowError::NotClosed(source),
+        PlanarError::NotClosed(open) => MeowError::NotClosed(open),
         PlanarError::NotAChain(sources) => MeowError::NotAChain(sources),
         PlanarError::Crosses(..) | PlanarError::NoArea(_) | PlanarError::NotPlanar(_) => {
             MeowError::Fill(MeowFailure::NoDomain)

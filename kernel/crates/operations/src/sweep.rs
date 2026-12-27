@@ -160,6 +160,10 @@ pub enum SweepError {
     /// somewhere, or turns back through it: what it sweeps there has no thickness, or lies on what it swept before. A
     /// sheet holds there all the same where the path lies in a plane that its contours cross one way.
     AlongProfile(u32),
+    /// The path is closed and the profile, which has a face, keeps its direction ([`SweepOrientation::Kept`]): the path
+    /// comes back through the plane of the profile, so that what it sweeps on the way back lies on what it swept on
+    /// the way out.
+    ClosedPath,
     /// A contour of a profile of curves runs through a vertex that lies on the axis of every segment, between these two
     /// edges off the axis: the sheets they sweep would touch in that point alone. A solid holds there, because its caps
     /// close it around the point.

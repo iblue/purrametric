@@ -1670,6 +1670,7 @@ pub(crate) fn sweep_failure(
         SweepError::TooShort(_)
         | SweepError::CrossesAxis(_)
         | SweepError::TwistDoesNotClose
+        | SweepError::ClosedPath
         | SweepError::UnsupportedPath(_)
         | SweepError::TangentAlongDirection(_)
         | SweepError::Reverses(_)
@@ -1710,7 +1711,10 @@ pub(crate) fn path_failure(operation: OperationKind, error: SweepError, path: &[
 fn path_objects(error: SweepError, path: Option<&[Name]>) -> Vec<Name> {
     let segment = |k: u32| path.map(|p| p[k as usize].clone());
     match error {
-        SweepError::TooShort(_) | SweepError::CrossesAxis(_) | SweepError::TwistDoesNotClose => Vec::new(),
+        SweepError::TooShort(_)
+        | SweepError::CrossesAxis(_)
+        | SweepError::TwistDoesNotClose
+        | SweepError::ClosedPath => Vec::new(),
         SweepError::UnsupportedPath(k)
         | SweepError::TangentAlongDirection(k)
         | SweepError::Reverses(k)

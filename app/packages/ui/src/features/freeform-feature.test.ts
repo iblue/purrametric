@@ -17,6 +17,7 @@ import { describe, expect, it } from 'vitest';
 import {
   conditionOf,
   conditionsOf,
+  type EdgeChoice,
   entryOf,
   FACES,
   FREEFORM_DEFAULT_DEGREE,
@@ -25,6 +26,7 @@ import {
   freeformComplete,
   freeformNumbers,
   type FreeformReport,
+  freeformEdgesOf,
   freeformReportOf,
   type FreeformSpec,
   type NetSpace,
@@ -32,7 +34,7 @@ import {
   missedNotes,
   newFreeform,
   nextCondition,
-  reportedEdges,
+  reportedEdge,
   selectedFreeform,
   splitFaces,
   spansMethod,
@@ -92,6 +94,12 @@ const REPORT: FreeformReport = {
   ],
 };
 
+/** The edges of the face with their conditions, which the kernel gives also where it cannot build the net. */
+const EDGE_CHOICES: readonly EdgeChoice[] = [
+  { edge: 11, default: 'G0', used: 'G0' },
+  { edge: 12, default: null, used: null },
+];
+
 /** The state of an app without a part. */
 const STATE = createApp({
   transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
@@ -104,7 +112,7 @@ const STATE = createApp({
   earlier: null,
 }).store.getState();
 
-/** The page of `spec` whose preview the kernel answered with the nets `freeform`. */
+/** The page of `spec` whose preview the kernel answered with the nets `freeform` and the edges of the face. */
 function previewing(spec: FreeformSpec, freeform: FreeformReport | null): { readonly mode: Mode } {
   return {
     mode: {
@@ -128,6 +136,7 @@ function previewing(spec: FreeformSpec, freeform: FreeformReport | null): { read
           fillet: null,
           curve: null,
           freeform,
+          freeformEdges: EDGE_CHOICES,
           manipulator: null,
           changedObjects: [],
         },
@@ -284,11 +293,15 @@ describe('the spans', () => {
 
 describe('the conditions of the edges', () => {
   const spec = newFreeform([7]);
-  const [sharp, open] = reportedEdges(REPORT);
+  const [sharp, open] = EDGE_CHOICES;
 
-  it('lists every edge once, in the order of the faces', () => {
-    const twice: FreeformReport = { ...REPORT, faces: [...REPORT.faces, ...REPORT.faces] };
-    expect(reportedEdges(twice).map((e) => e.edge)).toEqual([11, 12]);
+  it('come from the last answer of the kernel, also where it built no net, and what they miss only from a net', () => {
+    const failed = previewing(spec, null);
+    expect(freeformEdgesOf(failed)).toBe(EDGE_CHOICES);
+    expect(reportedEdge(freeformReportOf(failed), 12)).toBeNull();
+    expect(freeformEdgesOf({ mode: { kind: 'model' } })).toEqual([]);
+    expect(reportedEdge(REPORT, 12)).toBe(REPORT.faces[0]?.edges[1]);
+    expect(reportedEdge(REPORT, 99)).toBeNull();
   });
 
   it('shows the condition asked, else the one the kernel used', () => {

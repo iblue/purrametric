@@ -72,6 +72,7 @@ export const en = {
   'plane.Right': 'Right plane',
 
   'preview.label': 'Preview',
+  'preview.lost': 'The kernel stopped while it computed the preview of these values. Change a value to preview again.',
   'preview.none': 'None',
   'preview.ghost': 'Ghost',
   'preview.full': 'Full',
@@ -1843,6 +1844,7 @@ export const en = {
   'log.status.superseded': 'Superseded',
   'log.status.cancelled': 'Cancelled',
   'log.status.lost': 'Lost',
+  'log.status.withheld': 'Not sent',
   'log.status.unavailable': 'No kernel',
 
   'notice.stopped': 'Cancelled.',
@@ -2429,9 +2431,12 @@ export const en = {
   'error.Operation.Sweep.Reverses':
     'The path leads the profile back to the other side of its plane; the body would fold onto itself.',
   'error.Operation.Sweep.AlongProfile':
-    'The profile keeps its direction, but {o0} runs along the plane of the profile at a point or turns back through it, ' +
-    'where nothing would be swept. Let the path leave the plane to one side, or let the profile turn with the path. ' +
-    'Open curves can follow such a path if it lies in a plane that they cross one way.',
+    'The profile keeps its direction, but {o0} runs along the plane of the profile or turns back through it, where ' +
+    'the profile sweeps nothing. Change the path so that it leads away from that plane all along, or let the profile ' +
+    'turn with the path. Open curves can follow such a path if it lies in a plane that they cross one way.',
+  'error.Operation.Sweep.ClosedPath':
+    'The path is closed. A solid whose profile keeps its direction cannot follow a closed path: on the way back it ' +
+    'would run through what it swept on the way out. Open the path, or let the profile turn with the path.',
   'error.Operation.Sweep.TouchesAxis':
     'The profile touches the axis between {o0} and {o1}: the surface would meet itself in a single point there. ' +
     'Keep the profile off the axis, or end it there.',
@@ -2622,6 +2627,11 @@ export const en = {
   'error.Operation.PipeCut.IntersectionFailed.Unsupported':
     'The kernel cannot intersect the zone of the ball with the model here yet: it needs something it does not have.',
   'error.Operation.Planar.NotClosed': 'The boundary stays open: an end of {o0} joins no other curve.',
+  'error.Operation.Planar.NotClosed.Apart': 'The boundary stays open: an end of {o0} lies {n0} mm beside {o1}.',
+  'error.Operation.Planar.NotClosed.OnClosed':
+    '{o1} closes by itself, but an end of {o0} lies on it. Pick the piece of it that the boundary runs along instead of the whole.',
+  'error.Operation.Planar.NotClosed.OnPiece':
+    'The boundary stays open: {o1} goes on past the end of {o0}. Pick only the piece of it up to there.',
   'error.Operation.Planar.NotAChain': '{objects} meet at one point. A boundary cannot branch.',
   'error.Operation.Planar.Crosses':
     '{objects} cross, touch or lie on each other. The curves of a boundary meet only at their ends.',
@@ -2629,6 +2639,11 @@ export const en = {
   'error.Operation.Planar.NotPlanar': '{o0} does not lie in the plane of the boundary.',
   'error.Operation.Planar.NoPlane': 'The curves lie on one line: they span no plane.',
   'error.Operation.Meow.NotClosed': 'The boundary stays open: an end of {o0} joins no other piece.',
+  'error.Operation.Meow.NotClosed.Apart': 'The boundary stays open: an end of {o0} lies {n0} mm beside {o1}.',
+  'error.Operation.Meow.NotClosed.OnClosed':
+    '{o1} closes by itself, but an end of {o0} lies on it. Pick the piece of it that the boundary runs along instead of the whole.',
+  'error.Operation.Meow.NotClosed.OnPiece':
+    'The boundary stays open: {o1} goes on past the end of {o0}. Pick only the piece of it up to there.',
   'error.Operation.Meow.NotAChain': '{objects} meet at one point. A boundary cannot branch.',
   'error.Operation.Meow.TooManyChains':
     'The pieces form more than two closed loops. A fill closes one loop, or the ring between two.',
