@@ -903,6 +903,9 @@ export const en = {
     'helix, the profile stays upright to this direction. Without one the profile does not turn about such a curve. ' +
     'Curves in a plane and helices keep their own.',
   'sweep.twist': 'Twist',
+  'sweep.orientation': 'Orientation',
+  'sweep.orientation.followsPath': 'Turns with the path',
+  'sweep.orientation.kept': 'Keeps its direction',
   'loft.sections': 'Sections',
   'loft.sectionsHint': 'Pick planar faces or sketch regions in loft order. Each face or sketch makes one section.',
   'loft.contourSectionsHint':
@@ -2425,6 +2428,10 @@ export const en = {
     'number of turns: the profile would not meet itself at the start.',
   'error.Operation.Sweep.Reverses':
     'The path leads the profile back to the other side of its plane; the body would fold onto itself.',
+  'error.Operation.Sweep.AlongProfile':
+    'The profile keeps its direction, but {o0} runs along the plane of the profile at a point or turns back through it, ' +
+    'where nothing would be swept. Let the path leave the plane to one side, or let the profile turn with the path. ' +
+    'Open curves can follow such a path if it lies in a plane that they cross one way.',
   'error.Operation.Sweep.TouchesAxis':
     'The profile touches the axis between {o0} and {o1}: the surface would meet itself in a single point there. ' +
     'Keep the profile off the axis, or end it there.',

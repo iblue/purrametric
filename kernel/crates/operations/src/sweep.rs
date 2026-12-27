@@ -21,6 +21,14 @@
 //! those of the solid whose area lies left of the contours, so the front of a sheet lies right of its contour, seen
 //! from the normal of the plane of the profile.
 //!
+//! **A profile that keeps its direction** ([`SweepOrientation::Kept`]) is moved by the path and not turned: a point p
+//! of it runs along p + P(v) − P(0), so that every side edge is the path itself, moved, and every side face the
+//! translational surface of an edge and a segment, whose two curves may change places. The copy of the profile at a
+//! joint is a translate of it, whatever the path does there: a tangential joint of the path stays one of the side
+//! faces, one with equal curvatures keeps those of the side faces equal, and at a corner the side faces of both
+//! segments meet in that copy at an angle, without a mitre. Whether it sweeps a body is decided for the whole path at
+//! once ([`kept::carry`]).
+//!
 //! **A closed segment with a twist.** Whole turns of the frame over the path close it without a joint: side faces and
 //! side edges are rings. A twist that maps the profile onto itself after a part of a turn (a rectangle by half a turn)
 //! closes too, a band: the edges of the profile fall into orbits under that part, and one side face and one side edge
@@ -63,6 +71,7 @@ use crate::product::{
 use crate::profile::{CurveContour, CurveProfile, ProfilePlane};
 use crate::unnamed;
 
+mod kept;
 mod sections;
 
 /// An end of the path of a sweep.
@@ -147,6 +156,10 @@ pub enum SweepError {
     /// This segment sweeps the profile to the other side than the segments before it: the result would fold back on
     /// itself.
     Reverses(u32),
+    /// This segment carries a profile that keeps its direction ([`SweepOrientation::Kept`]) along its own plane
+    /// somewhere, or turns back through it: what it sweeps there has no thickness, or lies on what it swept before. A
+    /// sheet holds there all the same where the path lies in a plane that its contours cross one way.
+    AlongProfile(u32),
     /// A contour of a profile of curves runs through a vertex that lies on the axis of every segment, between these two
     /// edges off the axis: the sheets they sweep would touch in that point alone. A solid holds there, because its caps
     /// close it around the point.
@@ -158,10 +171,22 @@ pub enum SweepError {
     /// A drafted extrusion moves these two edges of the profile onto each other: at the end their moved copies meet
     /// elsewhere than at a corner between them.
     DraftCrosses(EdgeId, EdgeId),
-    /// An extrusion of a profile of curves would sweep a sheet through itself: a contour carried out of its plane
-    /// crosses or touches itself, or two points of a contour read over the plane across the direction lie on one line
-    /// along it within the length. The two edges of the contour there, the same one twice where an edge meets itself.
+    /// An extrusion of a profile of curves, or a sweep that keeps its direction, would sweep a sheet through itself: a
+    /// contour carried out of its plane crosses or touches itself, or two points of a contour read over the plane
+    /// across the direction lie on one line along it within the length. The two edges of the contour there, the same
+    /// one twice where an edge meets itself.
     CrossesItself(EdgeId, EdgeId),
+}
+
+/// How the profile moves along the path of a sweep.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SweepOrientation {
+    /// It turns with the path: its frame follows the tangent, about which the twist turns it.
+    #[default]
+    FollowsPath,
+    /// It keeps its direction in space: every point of it moves by the way the path has come, a translation. The
+    /// directions of the frames and the twist of the path mean nothing then.
+    Kept,
 }
 
 /// The path of a sweep: a chain of segments in the direction of travel ([`CurveChain`]), each beginning where the one
@@ -176,8 +201,8 @@ pub enum SweepError {
 /// on a surface without them) its fit in space with the point and the tangent of the curve at both ends. The sweep
 /// builds every Face, Edge and Vertex on the spines, so they agree with each other exactly, and lie within the
 /// deviation of a fit, below the linear resolution and so within the tolerance of every Edge and Vertex, of the curve
-/// given; a point of the profile at a distance from the path moves as well by that distance times the angle by which
-/// the frame of a fit turns away from that of the curve, a deviation of the shape alone.
+/// given; a point of a profile that turns with the path moves, at a distance from it, as well by that distance times
+/// the angle by which the frame of a fit turns away from that of the curve, a deviation of the shape alone.
 ///
 /// Invariant: every segment is its spine; consecutive segments meet within the linear resolution, and for a closed path
 /// the last ends where the first begins; a closed path of one segment is a curve periodic over its range;
@@ -198,6 +223,8 @@ pub struct SweepPath {
     /// The twist in radians per length of the path: the profile turns about the tangent by this much per unit of arc
     /// length, counterclockwise looking against the direction of travel for a positive twist.
     pub twist: f64,
+    /// Whether the profile turns with the path or keeps its direction.
+    pub orientation: SweepOrientation,
 }
 
 /// A piece of a [`SweepPath`], see [`SweepPath::pieces`].
@@ -258,6 +285,43 @@ impl SweepPath {
             chain: chain.spines().map_err(unsupported)?,
             directions,
             twist,
+            orientation: SweepOrientation::FollowsPath,
+        })
+    }
+
+    /// The path along `chain` that moves the profile without turning it ([`SweepOrientation::Kept`]), every segment its
+    /// spine as in [`SweepPath::new`]: a profile C and a path P sweep C + P, the translational surface. No segment
+    /// needs a direction, and a corner no mitre: the profile there is the same copy for the segments on both sides.
+    ///
+    /// # Preconditions
+    /// Those of [`SweepPath::new`] for `chain`.
+    ///
+    /// # Errors
+    /// Those of [`SweepPath::new`].
+    ///
+    /// # Cost
+    /// That of [`SweepPath::new`].
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, Frame};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::SweepPath;
+    ///
+    /// // A quarter of a circle carries every point by the same way, whatever lies at its start.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// let quarter = ChainPiece::new(Curve::Circle(Circle::new(frame, 2.0)), 0.0, FRAC_PI_2, false);
+    /// let path = SweepPath::kept(CurveChain::new(vec![quarter], false)).expect("an arc");
+    /// let moved = path.place_at(0, FRAC_PI_2).expect("an open path").apply_point(Vec3::new(7.0, 0.0, 1.0));
+    /// assert!(moved.dist(Vec3::new(5.0, 2.0, 1.0)) < 1e-12);
+    /// ```
+    pub fn kept(chain: CurveChain) -> Result<SweepPath, SweepError> {
+        let directions = vec![None; chain.pieces().len()];
+        Ok(SweepPath {
+            orientation: SweepOrientation::Kept,
+            ..SweepPath::new(chain, directions, 0.0)?
         })
     }
 
@@ -296,6 +360,7 @@ impl SweepPath {
             chain,
             directions: origin.iter().map(|&k| self.directions[k]).collect(),
             twist: self.twist,
+            orientation: self.orientation,
         };
         (path, origin)
     }
@@ -394,7 +459,7 @@ impl SweepPath {
     /// # Cost
     /// O(segments), one allocation for the corners.
     pub fn place_at(&self, segment: usize, t: f64) -> Result<Transform, SweepError> {
-        let motion = |k: usize, s: &ChainPiece| Motion::of(k, s, self.directions[k], Twist::Rate(self.twist));
+        let motion = |k: usize, s: &ChainPiece| self.motion(k, s, Twist::Rate(self.twist));
         let segments = self.chain.pieces();
         let mitres = self.mitres()?;
         let mut place = Transform::IDENTITY;
@@ -419,17 +484,30 @@ impl SweepPath {
         Ok(place.then(&motion(segment, &part)?.transform()))
     }
 
+    /// The motion of `s`, the segment `segment` of the path or a part of it, twisted by `twist` ([`Motion::of`]), or
+    /// without turning the profile ([`Motion::kept`]), as the orientation of the path has it.
+    ///
+    /// # Errors
+    /// Those of [`Motion::of`]; none for a profile that keeps its direction.
+    fn motion(&self, segment: usize, s: &ChainPiece, twist: Twist) -> Result<Motion, SweepError> {
+        match self.orientation {
+            SweepOrientation::FollowsPath => Motion::of(segment, s, self.directions[segment], twist),
+            SweepOrientation::Kept => Ok(Motion::kept(s)),
+        }
+    }
+
     /// Per joint of the path (one more than the segments for an open path, as many for a closed one) its corner, if
     /// the segments meet there at an angle ([`JointKind::Corner`] with the linear resolution as the tolerance of the
     /// chain, the rule for directions the kernel decides with everywhere): the frame turns about the axis t₁ × t₂
     /// through the corner by the angle between the tangent t₁ of the segment before at its end and the tangent t₂ of
     /// the segment after at its start, and both segments meet on the plane through the corner that halves that angle,
     /// with the normal t₁ + t₂, which the reflection in it maps the side lines of one segment onto those of the other.
-    /// None at a tangential joint and at the ends of an open path.
+    /// None at a tangential joint and at the ends of an open path, and at every joint for a profile that keeps its
+    /// direction, which does not turn at a corner.
     ///
     /// # Errors
     /// [`SweepError::PathCorner`] where the path runs back the way it came ([`JointKind::Reversal`]): no plane halves
-    /// the angle.
+    /// the angle, and what the segment after sweeps lies on what the one before swept.
     ///
     /// # Cost
     /// Per joint two derivatives and the lengths of two segments.
@@ -449,6 +527,7 @@ impl SweepPath {
             match self.chain.joint(j, LINEAR_RESOLUTION) {
                 JointKind::Tangent => mitres.push(None),
                 JointKind::Reversal => return Err(SweepError::PathCorner(index)),
+                JointKind::Corner if self.orientation == SweepOrientation::Kept => mitres.push(None),
                 JointKind::Corner => {
                     let (before, after) = (&segments[(j + n - 1) % n], &segments[j]);
                     let behind = before
@@ -479,7 +558,7 @@ impl SweepPath {
     /// path closes where its own twist makes whole turns. A turn within the angular resolution is none (a path in a
     /// plane, whose frames turn about its normal alone), and so is every turn of a path with a corner, which takes no
     /// twist at all: its mitres join straight pieces without twist only ([`SweepError::PathCorner`]). An open path is
-    /// returned as it is.
+    /// returned as it is, and so is one along which the profile keeps its direction.
     ///
     /// # Errors
     /// Those of [`SweepPath::holonomy`] for a closed path.
@@ -502,7 +581,8 @@ impl SweepPath {
     /// assert_eq!(path.frames_closed().expect("a circle").twist, 0.0);
     /// ```
     pub fn frames_closed(&self) -> Result<SweepPath, SweepError> {
-        if !self.chain.is_closed() || self.mitres()?.iter().any(Option::is_some) {
+        let turns = self.orientation == SweepOrientation::FollowsPath;
+        if !turns || !self.chain.is_closed() || self.mitres()?.iter().any(Option::is_some) {
             return Ok(self.clone());
         }
         let turned = self.holonomy()?;
@@ -563,13 +643,14 @@ impl SweepPath {
         Ok(across.angle_about(turned, tangent))
     }
 
-    /// The open path of `segments`, from the segments `origin` of this one, with their directions and the twist of this
-    /// one.
+    /// The open path of `segments`, from the segments `origin` of this one, with their directions, the twist and the
+    /// orientation of this one.
     fn open(&self, segments: Vec<ChainPiece>, origin: &[usize]) -> SweepPath {
         SweepPath {
             chain: CurveChain::new(segments, false),
             directions: origin.iter().map(|&k| self.directions[k]).collect(),
             twist: self.twist,
+            orientation: self.orientation,
         }
     }
 }
@@ -618,9 +699,10 @@ enum Motion {
     Translation(Vec3),
     /// Turned about the axis by the angle in (0, 2π] (counterclockwise looking against the direction of the axis).
     Turn(Line, f64),
-    /// Carried along a piece of a plane curve and twisted about it: the motion of a sweep from the parameter of the
-    /// curve where the segment starts (its `at`) to the parameter where it ends. Every segment that is no translation
-    /// or turn without twist: a line or an arc with twist, an ellipse or a NURBS curve with or without.
+    /// Carried along a piece of a curve and turned with it, or not ([`SweepMotion::follows`]): the motion of a sweep
+    /// from the parameter of the curve where the segment starts (its `at`) to the parameter where it ends. Every
+    /// segment that is no translation or turn without twist: a line or an arc with twist, an ellipse or a NURBS curve
+    /// with or without; for a profile that keeps its direction every segment that is no line.
     Along(Box<SweepMotion>, f64),
 }
 
@@ -967,6 +1049,16 @@ impl Motion {
         Ok(Motion::Along(Box::new(motion), to))
     }
 
+    /// The motion of the segment `s` that carries the profile without turning it: a translation along a line, along
+    /// every other curve [`Motion::Along`] with [`SweepMotion::translating`].
+    fn kept(s: &ChainPiece) -> Motion {
+        if let Curve::Line(_) = &s.curve {
+            return Motion::Translation(s.end() - s.start());
+        }
+        let motion = SweepMotion::translating(s.curve.clone(), s.start_parameter());
+        Motion::Along(Box::new(motion), s.end_parameter())
+    }
+
     /// The rigid motion that maps the profile at the start of the segment onto the profile at its end.
     fn transform(&self) -> Transform {
         match self {
@@ -1140,20 +1232,48 @@ impl Plan {
     }
 }
 
+/// The way of a profile: the motions of its segments, one after the other, and how they join.
+///
+/// Invariant: at least one motion; `mitres` has an entry per joint, as [`SweepPath::mitres`] numbers them, or is empty
+/// for a motion without joints between segments; a corner lies between two translations only; with
+/// [`SweepOrientation::Kept`] no motion turns the profile and there is no corner. Established by [`course_of`] and
+/// [`Course::of_one`].
+struct Course {
+    motions: Vec<Motion>,
+    /// Per joint its corner.
+    mitres: Vec<Option<Mitre>>,
+    /// The way returns to its start.
+    closed: bool,
+    /// Whether the profile turns with the path.
+    orientation: SweepOrientation,
+}
+
+impl Course {
+    /// The way of the one motion `motion`, `closed` for a full turn.
+    fn of_one(motion: Motion, closed: bool) -> Course {
+        Course {
+            motions: vec![motion],
+            mitres: Vec::new(),
+            closed,
+            orientation: SweepOrientation::FollowsPath,
+        }
+    }
+}
+
 /// The motions of a path twisted by `twist` ([`Motion::of`]): without twist a line moves the profile from the start of
 /// its range to its end in the direction of travel, a circle turns it about its axis (against the axis for `Against`)
-/// by the angle of its range; every other segment carries it along its curve. With them the corners of the path
-/// ([`SweepPath::mitres`]), per joint.
+/// by the angle of its range; every other segment carries it along its curve; without turning it where the path keeps
+/// its direction ([`Motion::kept`]). With them the corners of the path ([`SweepPath::mitres`]), per joint.
 ///
 /// # Errors
 /// [`SweepError::UnsupportedPath`] for a segment that is no motion; [`SweepError::PathCorner`] where the path runs
 /// back, and at a corner next to a segment that is no translation: the mitre is built only between segments whose
 /// side faces run on beyond their ends on the same surfaces, straight ones without twist.
-fn motions(path: &SweepPath, twist: Twist) -> Result<(Vec<Motion>, Vec<Option<Mitre>>), SweepError> {
+fn course_of(path: &SweepPath, twist: Twist) -> Result<Course, SweepError> {
     let segments = path.chain.pieces();
     let mut motions = Vec::with_capacity(segments.len());
     for (k, s) in segments.iter().enumerate() {
-        motions.push(Motion::of(k, s, path.directions[k], twist)?);
+        motions.push(path.motion(k, s, twist)?);
     }
     let mitres = path.mitres()?;
     let n = motions.len();
@@ -1164,7 +1284,12 @@ fn motions(path: &SweepPath, twist: Twist) -> Result<(Vec<Motion>, Vec<Option<Mi
             return Err(SweepError::PathCorner(joint));
         }
     }
-    Ok((motions, mitres))
+    Ok(Course {
+        motions,
+        mitres,
+        closed: path.chain.is_closed(),
+        orientation: path.orientation,
+    })
 }
 
 /// The shortest travel of a point of the profile `p` (moved by `place`) along the translation by `vector`: from the
@@ -1404,6 +1529,8 @@ fn crossing_side(
 /// ([`SweepError::TouchesAxis`]): no side edge leaves that vertex, so the side faces of the two edges would share the
 /// point and no edge.
 ///
+/// The segments of a path along which the profile keeps its direction are decided together instead ([`kept::carry`]).
+///
 /// A segment must stay clear of itself, and of the one after it where the path goes on tangentially
 /// ([`sections::meeting`], [`SweepError::MeetsItself`] otherwise).
 ///
@@ -1411,15 +1538,16 @@ fn crossing_side(
 /// ([`MitreCopy`]); an edge whose copy there has no exact form (a curve on a surface, a rational or periodic NURBS
 /// curve, whose curve on the side faces is none) fails as [`SweepError::Unsupported`] with the segment after the
 /// corner.
-fn plan(
-    world: &World,
-    p: &Profile,
-    motions: Vec<Motion>,
-    mitres: Vec<Option<Mitre>>,
-    closed: bool,
-) -> Result<Plan, SweepError> {
+fn plan(world: &World, p: &Profile, course: Course) -> Result<Plan, SweepError> {
     let tol = tolerance(world, p);
     let minimum = MIN_FEATURE_FACTOR * tol;
+    let kept = kept::carry(world, p, &course, tol)?;
+    let Course {
+        motions,
+        mitres,
+        closed,
+        ..
+    } = course;
     let n = motions.len();
     let mitre_at = |joint: usize| mitres.get(joint).and_then(Option::as_ref);
     let end_joint = |k: usize| if closed { (k + 1) % n } else { k + 1 };
@@ -1432,7 +1560,7 @@ fn plan(
             None => arrived,
         });
     }
-    let mut up = None;
+    let mut up = kept;
     let mut vertices_on_axis = Vec::with_capacity(motions.len());
     let mut edges_on_axis = Vec::with_capacity(motions.len());
     let mut swept = Vec::with_capacity(motions.len());
@@ -1443,6 +1571,12 @@ fn plan(
         let mut on_axis_v = Vec::new();
         let mut on_axis_e = Vec::new();
         let mut surfaces = BTreeMap::new();
+        if kept.is_some() {
+            vertices_on_axis.push(on_axis_v);
+            edges_on_axis.push(on_axis_e);
+            swept.push(kept::surfaces(world, p, place, motion));
+            continue;
+        }
         let carried = match *motion {
             Motion::Translation(v) => {
                 let Some(direction) = v.normalized() else {
@@ -1683,7 +1817,9 @@ fn plan(
             }
         }
     }
-    if let Some([segment, other]) = sections::meeting(world, p, &plan, tol) {
+    if kept.is_none()
+        && let Some([segment, other]) = sections::meeting(world, p, &plan, tol)
+    {
         return Err(SweepError::MeetsItself(segment, other));
     }
     Ok(plan)
@@ -1846,17 +1982,7 @@ fn sheet_arises_once(world: &World, curves: &CurveProfile, p: &Profile, vector: 
             Comparison::Less | Comparison::Within => return Ok(()),
             Comparison::Greater => {}
         }
-        for contour in &curves.contours {
-            let images: Vec<EdgeImage<'_>> = contour
-                .steps
-                .iter()
-                .map(|step| EdgeImage::itself(world, step.edge))
-                .collect();
-            if let Some((a, b)) = contour_meeting(world, contour, &images, p.normal, |p| p, &|_, _, _| true) {
-                return Err(SweepError::CrossesItself(images[a].edge, images[b].edge));
-            }
-        }
-        return Ok(());
+        return contours_are_simple(world, curves, p.normal);
     };
     moves_across_itself(world, p, vector, minimum, tol)?;
     let shifted = |a: &EdgeImage<'_>, by: f64| a.curve.transformed(&Transform::from_translation(d * by));
@@ -1906,6 +2032,29 @@ fn sheet_arises_once(world: &World, curves: &CurveProfile, p: &Profile, vector: 
             }
         };
         if let Some((a, b)) = contour_meeting(world, contour, &images, plane.frame().z(), onto, &counts) {
+            return Err(SweepError::CrossesItself(images[a].edge, images[b].edge));
+        }
+    }
+    Ok(())
+}
+
+/// Decides that no contour of `curves` crosses or touches itself in their plane with the unit normal `normal`: its
+/// edges meet only at the vertices where they follow each other ([`first_meeting`]). Contours apart may cross each
+/// other.
+///
+/// # Errors
+/// [`SweepError::CrossesItself`] with the two edges where a contour meets itself.
+///
+/// # Cost
+/// That of [`first_meeting`] per contour.
+fn contours_are_simple(world: &World, curves: &CurveProfile, normal: Vec3) -> Result<(), SweepError> {
+    for contour in &curves.contours {
+        let images: Vec<EdgeImage<'_>> = contour
+            .steps
+            .iter()
+            .map(|step| EdgeImage::itself(world, step.edge))
+            .collect();
+        if let Some((a, b)) = contour_meeting(world, contour, &images, normal, |p| p, &|_, _, _| true) {
             return Err(SweepError::CrossesItself(images[a].edge, images[b].edge));
         }
     }
@@ -2085,9 +2234,7 @@ fn translated(
     product(
         world,
         p,
-        vec![Motion::Translation(vector)],
-        Vec::new(),
-        false,
+        Course::of_one(Motion::Translation(vector), false),
         &Orbits::default(),
         body,
         name,
@@ -2151,9 +2298,7 @@ fn turned(
     product(
         world,
         p,
-        vec![Motion::Turn(*axis, angle)],
-        Vec::new(),
-        full,
+        Course::of_one(Motion::Turn(*axis, angle), full),
         &Orbits::default(),
         body,
         name,
@@ -2184,6 +2329,10 @@ pub(crate) fn sweep_curves(
 ) -> Result<Vec<BodyId>, SweepError> {
     Trace::span(Span::Sweep, Module::Operations, || {
         let p = curves_profile(world, curves);
+        // A profile that turns with the path sweeps a contour that crosses itself as it is given.
+        if path.orientation == SweepOrientation::Kept {
+            contours_are_simple(world, curves, p.normal)?;
+        }
         let sheet = carried(world, &p, path, body, name)?;
         Ok(sheet_bodies(world, sheet))
     })
@@ -2207,8 +2356,8 @@ fn carried(
         path.twist
     );
     let (path, twist, orbits) = twist_of(world, p, path)?;
-    let (motions, mitres) = motions(&path, twist)?;
-    if let [Motion::Turn(_, angle)] = motions[..] {
+    let course = course_of(&path, twist)?;
+    if let [Motion::Turn(_, angle)] = course.motions[..] {
         assert!(
             !path.chain.is_closed()
                 || compare_exact(angle, TAU, "an angle of a path as given: a full turn is given as 2π")
@@ -2216,10 +2365,11 @@ fn carried(
             "a closed path of one segment is a full circle, got the angle {angle}"
         );
     }
-    product(world, p, motions, mitres, path.chain.is_closed(), &orbits, body, name)
+    product(world, p, course, &orbits, body, name)
 }
 
 /// The path as it is swept and the twist of its motions, decided against the profile `p`:
+/// - **A profile that keeps its direction** takes no twist, and comes back unturned on every closed path.
 /// - **No twist** where the whole angle times the reach of the profile from the start of the path is within the
 ///   tolerance of the profile: the rate is exactly 0, so that lines and arcs move by the translations and turns of a
 ///   path without twist and the result is the same.
@@ -2241,6 +2391,13 @@ fn carried(
 /// [`SweepError::TwistDoesNotClose`] for a closed path whose twist with the turn of its frames is no whole number of
 /// turns and does not map the profile onto itself; those of [`SweepPath::place_at`] around a closed path.
 fn twist_of(world: &World, p: &Profile, path: &SweepPath) -> Result<(SweepPath, Twist, Orbits), SweepError> {
+    if path.orientation == SweepOrientation::Kept {
+        let path = SweepPath {
+            twist: 0.0,
+            ..path.clone()
+        };
+        return Ok((path, Twist::Rate(0.0), Orbits::default()));
+    }
     let tol = tolerance(world, p);
     let length: f64 = path
         .chain
@@ -2447,26 +2604,20 @@ fn merged_rail_names(
         .collect()
 }
 
-/// The product of the profile `p` with the path of `motions` and its corners `mitres` (per joint, empty for a motion
-/// without joints between segments): plans, asks the names of all faces, then creates the vertices, edges, side
-/// edges, caps and side faces, in one body of one shell: a solid for a profile with a face (its shells arranged where
-/// a closed path leaves several), a sheet for a profile of curves, without caps and without what no segment moves
-/// ([`Plan::holds_edge`], [`Plan::holds_vertex`]); the caller makes bodies of its pieces ([`sheet_bodies`]).
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the profile, the path as motions, corners and closedness, the orbits of its twist, and the names"
-)]
+/// The product of the profile `p` with the way `course`: plans, asks the names of all faces, then creates the vertices,
+/// edges, side edges, caps and side faces, in one body of one shell: a solid for a profile with a face (its shells
+/// arranged where a closed path leaves several), a sheet for a profile of curves, without caps and without what no
+/// segment moves ([`Plan::holds_edge`], [`Plan::holds_vertex`]); the caller makes bodies of its pieces
+/// ([`sheet_bodies`]).
 fn product(
     world: &mut World,
     p: &Profile,
-    motions: Vec<Motion>,
-    mitres: Vec<Option<Mitre>>,
-    closed: bool,
+    course: Course,
     orbits: &Orbits,
     body: Name,
     mut name: impl FnMut(&World, SweepCell) -> Option<Name>,
 ) -> Result<BodyId, SweepError> {
-    let plan = plan(world, p, motions, mitres, closed)?;
+    let plan = plan(world, p, course)?;
     let segments = plan.motions.len();
     let joints = plan.joints();
     let cell_index = |i: usize| u32::try_from(i).expect("a path has fewer than 2³² segments");

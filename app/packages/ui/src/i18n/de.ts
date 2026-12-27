@@ -941,6 +941,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'des Pfads im Raum, die keine Helix ist, bleibt das Profil zu dieser Richtung ausgerichtet. Ohne sie dreht sich ' +
     'das Profil nicht um eine solche Kurve. Kurven in einer Ebene und Helixen behalten ihre eigene.',
   'sweep.twist': 'Verdrehung',
+  'sweep.orientation': 'Ausrichtung',
+  'sweep.orientation.followsPath': 'Dreht sich mit dem Pfad',
+  'sweep.orientation.kept': 'Behält seine Richtung',
   'loft.sections': 'Querschnitte',
   'loft.sectionsHint':
     'Ebene Flächen oder Skizzenbereiche in der Reihenfolge der Ausformung wählen. Jede Fläche oder Skizze ' +
@@ -2528,6 +2531,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'keine ganze Zahl von Umdrehungen: Das Profil träfe am Anfang nicht auf sich selbst.',
   'error.Operation.Sweep.Reverses':
     'Der Pfad führt das Profil auf die andere Seite seiner Ebene zurück; der Körper würde sich selbst überlagern.',
+  'error.Operation.Sweep.AlongProfile':
+    'Das Profil behält seine Richtung, aber {o0} läuft an einer Stelle in der Ebene des Profils oder kehrt durch sie ' +
+    'zurück, wo nichts überstrichen würde. Den Pfad die Ebene zu einer Seite verlassen lassen oder das Profil mit dem ' +
+    'Pfad drehen. Offene Kurven können einem solchen Pfad folgen, wenn er in einer Ebene liegt, die sie in einer ' +
+    'Richtung durchqueren.',
   'error.Operation.Sweep.TouchesAxis':
     'Das Profil berührt die Achse zwischen {o0} und {o1}: Die Fläche träfe sich dort in einem einzigen Punkt. ' +
     'Halte das Profil von der Achse fern oder lass es dort enden.',

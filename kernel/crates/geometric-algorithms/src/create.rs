@@ -13,15 +13,15 @@ use std::sync::Arc;
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
-    AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse2, ExtrusionSurface, Frame, Frame2,
-    GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsCurve,
+    AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, CurvePlane, Cylinder, Ellipse2, ExtrusionSurface, Frame,
+    Frame2, GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsCurve,
     NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, PlaneHeight, SectionMap, SidesMap, Sinusoid2,
     Sphere, Surface, SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Torus, fit_breaks, greville_abscissae,
     periods_between, representative_from,
 };
 use pm_numerics::{
-    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Minimum, Placement, Range, SolveError, Vec2, Vec3, atan2,
-    classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, part_bound,
+    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Minimum, Placement, Range, SolveError, Transform, Vec2, Vec3,
+    atan2, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, part_bound,
     part_bounds, same_parameter, sin_cos, smaller_exact,
 };
 use pm_trace::{Module, Span, Trace};
@@ -254,7 +254,8 @@ impl Revolved {
 /// The surface plus two curves in the plane and the description of a side line, about 300 bytes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SweptAlong {
-    /// The swept surface: a cylinder, a torus or a sweep surface.
+    /// The swept surface: a plane, a cylinder, a cone or a torus, by a motion that does not turn the curve also an
+    /// extrusion or a NURBS surface, otherwise a sweep surface.
     pub surface: Surface,
     /// The curve itself in the parameter plane of `surface`, with its parameter.
     pub start: PCurve,
@@ -263,9 +264,17 @@ pub struct SweptAlong {
     /// The normal of `surface` is −(curve′ × w) instead of curve′ × w, with w the velocity of the point of the curve as
     /// it travels from `at` towards `to`.
     pub normal_reversed: bool,
-    /// The side line through the start at t is `side_origin(t)` + v · `side_direction`.
-    side_origin: SideOrigin,
-    side_direction: Vec2,
+    /// Where the side lines run.
+    sides: Sides,
+}
+
+/// How the side line of a [`SweptAlong`] at the parameter t of the curve runs in the parameter v of the spine.
+#[derive(Clone, Debug, PartialEq)]
+enum Sides {
+    /// Along a line: the place at v = 0 and the change per unit of v.
+    Lines(SideOrigin, Vec2),
+    /// On the plane that a line moved along a curve in it sweeps: the curve in the parameter plane, moved by t along x.
+    OnPlane(PCurve),
 }
 
 /// Where the side line of a [`SweptAlong`] at the parameter t of the curve lies at v = 0: (a · t + b, c · t + d) with
@@ -275,15 +284,20 @@ struct SideOrigin(f64, f64, f64, f64);
 
 impl SweptAlong {
     /// The path of the point curve(t) in the parameter plane, with the parameter of the spine: a line along v on a
-    /// sweep surface, an oblique line on a cylinder or a torus, where the twist runs along u, a line along u on the cone
-    /// or the cylinder of a line turned about the axis of a circle, a line along the motion on a plane.
+    /// sweep surface and a NURBS surface, an oblique line on a cylinder or a torus, where the twist runs along u, a
+    /// line along u on the cone or the cylinder of a line turned about the axis of a circle and on the extrusion of the
+    /// spine along a line; on a plane a line along a straight motion, the image of the spine along a curved one.
     pub fn side(&self, t: f64) -> PCurve {
-        PCurve::Line2(Line2::new(self.place(t, 0.0), self.side_direction))
+        match &self.sides {
+            Sides::Lines(_, direction) => PCurve::Line2(Line2::new(self.place(t, 0.0), *direction)),
+            Sides::OnPlane(path) => path.shifted(Vec2::X * t),
+        }
     }
 
     /// The place in the parameter plane of the point curve(t) carried to the parameter `v` of the spine: on its side
-    /// line ([`SweptAlong::side`]) at v. Affine in (t, v), so the map of the parameters of the curve and the spine to
-    /// those of the surface, e.g. for whoever takes points to the surface by them.
+    /// line ([`SweptAlong::side`]) at v. The map of the parameters of the curve and the spine to those of the surface,
+    /// e.g. for whoever takes points to the surface by them; affine in (t, v) but on the plane that a line sweeps along
+    /// a curve in it, which only a motion that does not turn the line gives.
     ///
     /// # Cost
     /// O(1).
@@ -302,8 +316,10 @@ impl SweptAlong {
     /// assert!(swept.surface.eval(uv.x, uv.y).dist(Vec3::new(1.5, 2.0, 0.0)) < 1e-12);
     /// ```
     pub fn place(&self, t: f64, v: f64) -> Vec2 {
-        let SideOrigin(a, b, c, d) = self.side_origin;
-        Vec2::new(a * t + b, c * t + d) + self.side_direction * v
+        match &self.sides {
+            Sides::Lines(SideOrigin(a, b, c, d), direction) => Vec2::new(a * t + b, c * t + d) + *direction * v,
+            Sides::OnPlane(path) => path.eval(v) + Vec2::X * t,
+        }
     }
 }
 
@@ -317,9 +333,10 @@ impl SweptAlong {
 /// A line without twist sweeps a plane along a straight spine ([`line_along_line`]), along a circle that lies
 /// across the direction what its turn about the axis of the circle gives where its side lines run along u, a cylinder
 /// or a cone ([`line_about_axis`]), and along a helix on a cylinder, carried by the screw about its axis, the cylinder
-/// about that axis where it runs along the axis ([`line_along_screw`]). Every other curve sweeps a [`SweepSurface`].
-/// Whether the normal is reversed is read in the middle of the range of the curve, from the derivatives of the sweep
-/// surface.
+/// about that axis where it runs along the axis ([`line_along_screw`]). By a motion that does not turn the curve,
+/// a line along any spine and any curve along a line sweep what an extrusion of the other gives, two NURBS curves a
+/// NURBS surface ([`translated_along`]). Every other curve sweeps a [`SweepSurface`]. Whether the normal is reversed is
+/// read in the middle of the range of the curve, from the derivatives of the sweep surface.
 pub(crate) fn sweep(curve: &Curve, t0: f64, t1: f64, motion: &SweepMotion, to: f64, tol: f64) -> SweptAlong {
     assert!(
         compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
@@ -329,6 +346,7 @@ pub(crate) fn sweep(curve: &Curve, t0: f64, t1: f64, motion: &SweepMotion, to: f
     let general = SweepSurface::along(curve.clone(), motion.clone());
     let rate = general.motion().rate();
     let folded = match (curve, spine) {
+        _ if !general.motion().follows() => translated_along(curve, (t0, t1), general.motion(), (at, to), tol),
         (Curve::Circle(c), Curve::Line(line)) if is_normal_ring(c, spine, at, tol) => {
             let d = line.direction();
             let f = c.frame();
@@ -339,8 +357,10 @@ pub(crate) fn sweep(curve: &Curve, t0: f64, t1: f64, motion: &SweepMotion, to: f
                 Surface::Cylinder(Cylinder::new(frame, c.radius())),
                 PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
                 PCurve::Line2(Line2::new(Vec2::new(eps * rate * (to - at), eps * (to - at)), Vec2::X)),
-                SideOrigin(1.0, -eps * rate * at, 0.0, -eps * at),
-                Vec2::new(eps * rate, eps),
+                Sides::Lines(
+                    SideOrigin(1.0, -eps * rate * at, 0.0, -eps * at),
+                    Vec2::new(eps * rate, eps),
+                ),
             ))
         }
         (Curve::Circle(c), Curve::Circle(s)) if general.motion().lies_across() && is_normal_ring(c, spine, at, tol) => {
@@ -364,8 +384,7 @@ pub(crate) fn sweep(curve: &Curve, t0: f64, t1: f64, motion: &SweepMotion, to: f
                     Vec2::new(to - at, beta - slope * (to - at)),
                     Vec2::new(0.0, sigma),
                 )),
-                SideOrigin(0.0, -at, sigma, beta + slope * at),
-                Vec2::new(1.0, -slope),
+                Sides::Lines(SideOrigin(0.0, -at, sigma, beta + slope * at), Vec2::new(1.0, -slope)),
             ))
         }
         (Curve::Line(line), Curve::Line(path)) if general.motion().untwisted() => {
@@ -381,14 +400,13 @@ pub(crate) fn sweep(curve: &Curve, t0: f64, t1: f64, motion: &SweepMotion, to: f
     let d = general.derivatives(middle, at, 1);
     let forward = signum_of_unit(to - at);
     let swept = d.at(1, 0).cross(d.at(0, 1) * forward);
-    let (surface, start, end, side_origin, side_direction) = match folded {
+    let (surface, start, end, sides) = match folded {
         Some(parts) => parts,
         None => (
             Surface::Sweep(Arc::new(general)),
             PCurve::Line2(Line2::new(Vec2::new(0.0, at), Vec2::X)),
             PCurve::Line2(Line2::new(Vec2::new(0.0, to), Vec2::X)),
-            SideOrigin(1.0, 0.0, 0.0, 0.0),
-            Vec2::Y,
+            Sides::Lines(SideOrigin(1.0, 0.0, 0.0, 0.0), Vec2::Y),
         ),
     };
     let uv = start.eval(middle);
@@ -398,14 +416,108 @@ pub(crate) fn sweep(curve: &Curve, t0: f64, t1: f64, motion: &SweepMotion, to: f
         start,
         end,
         normal_reversed,
-        side_origin,
-        side_direction,
+        sides,
     }
 }
 
 /// The parts of a [`SweptAlong`] where an analytic surface takes the sweep: the surface, its start and end curves, and
-/// the side line of the parameter t of the curve.
-type SweptParts = (Surface, PCurve, PCurve, SideOrigin, Vec2);
+/// the side lines.
+type SweptParts = (Surface, PCurve, PCurve, Sides);
+
+/// What a curve sweeps by a motion that moves it along the spine P without turning it
+/// ([`SweepMotion::translating`]), S(t, v) = C(t) + P(v) − P(at), where that is a simpler surface than a
+/// [`SweepSurface`]:
+///
+/// - A curve along a straight spine: its extrusion along the line ([`extrude`]).
+/// - A line along a spine in a plane that holds the line within `tol`: that plane, with x along the line.
+/// - A line along any other spine: the extrusion of the spine along the line, moved to the line, for the two curves of
+///   a
+///   translational surface may change places: the plane or the cylinder it gives, or an extrusion surface with the
+///   parameter of the spine along u and that of the line along v.
+/// - Two NURBS curves: their translational NURBS surface ([`NurbsSurface::translational`]), over the range of the curve
+///   and the piece of the spine.
+///
+/// None for every other pair (a conic with a curve that is no line, which in its own parameter, the angle, is no
+/// NURBS curve) and for a NURBS surface not proven regular.
+fn translated_along(
+    curve: &Curve,
+    (t0, t1): (f64, f64),
+    motion: &SweepMotion,
+    (at, to): (f64, f64),
+    tol: f64,
+) -> Option<SweptParts> {
+    let line_of = |rim: &PCurve| match rim {
+        PCurve::Line2(line) => (line.origin(), line.direction()),
+        _ => panic!("the rim of an extrusion at its start is a line in the parameter plane"),
+    };
+    match (curve, motion.spine()) {
+        (_, Curve::Line(path)) => {
+            let extruded = extrude(curve, path.direction() * (to - at), tol);
+            let (o, d) = line_of(&extruded.start);
+            // Per unit of the parameter of the spine, which the vector runs along or against.
+            let side = extruded.side_direction * signum_of_unit(to - at);
+            Some((
+                extruded.surface,
+                extruded.start,
+                extruded.end,
+                Sides::Lines(SideOrigin(d.x, o.x - at * side.x, d.y, o.y - at * side.y), side),
+            ))
+        }
+        (Curve::Line(line), spine) => {
+            let path = spine.transformed(&Transform::from_translation(line.origin() - spine.eval(at)));
+            if let Some(parts) = line_in_plane_of_path(line, (t0, t1), &path, (at, to), tol) {
+                return Some(parts);
+            }
+            let extruded = extrude(&path, line.direction() * (t1 - t0), tol);
+            let ((o, d), side) = (line_of(&extruded.start), extruded.side_direction);
+            let rim = |v: f64| PCurve::Line2(Line2::new(o + d * v, side));
+            Some((
+                extruded.surface,
+                rim(at),
+                rim(to),
+                Sides::Lines(SideOrigin(side.x, o.x, side.y, o.y), d),
+            ))
+        }
+        (Curve::Nurbs(profile), Curve::Nurbs(path)) => {
+            let along = Range::spanning(at, to);
+            let (v0, v1) = along.ends();
+            let region = Box2::new(Vec2::new(t0, v0), Vec2::new(t1, v1));
+            let surface = NurbsSurface::translational(profile, path, at, region)?;
+            let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::X));
+            Some((
+                Surface::Nurbs(Arc::new(surface)),
+                rim(at),
+                rim(to),
+                Sides::Lines(SideOrigin(1.0, 0.0, 0.0, 0.0), Vec2::Y),
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// The plane a line sweeps moved along the curve `path`, which starts at line(0) at the parameter `at`, where the curve
+/// lies in a plane that holds the line, within `tol` over the range [t0, t1] of the line; none where it lies in none
+/// or the line leaves it.
+fn line_in_plane_of_path(
+    line: &Line,
+    (t0, t1): (f64, f64),
+    path: &Curve,
+    (at, to): (f64, f64),
+    tol: f64,
+) -> Option<SweptParts> {
+    let CurvePlane::In(held) = path.plane(tol) else {
+        return None;
+    };
+    let normal = held.frame().z();
+    if !line.direction().is_perpendicular_within(normal, t1 - t0, tol) {
+        return None;
+    }
+    let plane = Plane::new(Frame::new(line.origin(), normal, line.direction())?);
+    let (v0, v1) = Range::spanning(at, to).ends();
+    let (side, _) = in_plane(path, &plane, v0, v1)?;
+    let rim = |v: f64| PCurve::Line2(Line2::new(side.eval(v), Vec2::X));
+    Some((Surface::Plane(plane), rim(at), rim(to), Sides::OnPlane(side)))
+}
 
 /// A line carried without twist along a straight spine sweeps the plane through it and the direction T of the spine:
 /// its frame has its origin at line(0), x along the line and y along T made perpendicular to it, so the point line(t)
@@ -430,8 +542,10 @@ fn line_along_line(
         Surface::Plane(Plane::new(frame)),
         rim(at),
         rim(to),
-        SideOrigin(1.0, -at * along, 0.0, -at * across),
-        Vec2::new(along, across),
+        Sides::Lines(
+            SideOrigin(1.0, -at * along, 0.0, -at * across),
+            Vec2::new(along, across),
+        ),
     ))
 }
 
@@ -466,8 +580,7 @@ fn line_about_axis(
             revolved.surface.clone(),
             revolved.start.clone(),
             revolved.start.shifted(Vec2::new(to - at, 0.0)),
-            SideOrigin(d.x, o.x - at, d.y, o.y),
-            Vec2::X,
+            Sides::Lines(SideOrigin(d.x, o.x - at, d.y, o.y), Vec2::X),
         )),
         Surface::Plane(_)
         | Surface::Sphere(_)
@@ -523,8 +636,10 @@ fn line_along_screw(
         Surface::Cylinder(Cylinder::new(frame, offset.length())),
         rim(at),
         rim(to),
-        SideOrigin(0.0, -rate * at, along, height - rise * at),
-        Vec2::new(rate, rise),
+        Sides::Lines(
+            SideOrigin(0.0, -rate * at, along, height - rise * at),
+            Vec2::new(rate, rise),
+        ),
     ))
 }
 
@@ -2580,7 +2695,6 @@ mod tests {
     use std::f64::consts::FRAC_PI_2;
 
     use pm_geometry::{ConicArc, CubicEnds, KnotVector, Twist};
-    use pm_numerics::Transform;
     use pm_trace::{Counter, TraceLevel, monotonic_clock};
 
     use super::*;
@@ -4938,5 +5052,111 @@ mod tests {
             panic!("a fit, got {:?}", fitted.0);
         };
         assert!(curve.points().iter().all(|p| p.y <= 1.0), "{:?}", curve.points());
+    }
+
+    /// Checks the surface `curve` sweeps over [0.1, 1.4] by the motion along `spine` that does not turn it, from 0.2 to
+    /// 1.3 and back, against the sum of the two curves: the rims, the side lines and the side of the normal.
+    fn translational(curve: &Curve, spine: &Curve) -> SweptAlong {
+        let (t0, t1) = (0.1, 1.4);
+        let mut last = None;
+        for (at, to) in [(1.3, 0.2), (0.2, 1.3)] {
+            let motion = SweepMotion::translating(spine.clone(), at);
+            let swept = sweep(curve, t0, t1, &motion, to, 1e-6);
+            let sum = |t: f64, v: f64| curve.eval(t) + spine.eval(v) - spine.eval(at);
+            let on = |uv: Vec2| swept.surface.eval(uv.x, uv.y);
+            for t in [t0, 0.8, t1] {
+                assert!(on(swept.start.eval(t)).dist(sum(t, at)) < 1e-12);
+                assert!(on(swept.end.eval(t)).dist(sum(t, to)) < 1e-12);
+                for v in [0.2, 0.6, 1.3] {
+                    assert!(on(swept.side(t).eval(v)).dist(sum(t, v)) < 1e-12);
+                    assert!(on(swept.place(t, v)).dist(sum(t, v)) < 1e-12);
+                    let ahead = spine.derivative(v) * signum_of_unit(to - at);
+                    let normal = curve.derivative(t).cross(ahead).normalized().expect("regular");
+                    let uv = swept.place(t, v);
+                    let facing = if swept.normal_reversed { -1.0 } else { 1.0 };
+                    assert!((swept.surface.normal(uv.x, uv.y) * facing).dist(normal) < 1e-11);
+                }
+            }
+            last = Some(swept);
+        }
+        last.expect("two ways")
+    }
+
+    #[test]
+    fn a_curve_that_is_not_turned_sweeps_the_simplest_surface_of_the_sum_of_two_curves() {
+        let line = |d: Vec3| Curve::Line(Line::new(Vec3::new(1.0, 2.0, 3.0), d.normalized().expect("not zero")));
+        let frame = Frame::new(Vec3::new(0.5, 0.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel");
+        let arc = Curve::Circle(Circle::new(frame, 3.0));
+        let oval = Curve::Ellipse(pm_geometry::Ellipse::new(frame, 3.0, 2.0));
+        let bezier = |points: &[Vec3]| Curve::Nurbs(Arc::new(NurbsCurve::bezier(points.to_vec()).expect("regular")));
+        // Splines continue beyond their knots, over which the check runs: C2.
+        let flat = bezier(&[Vec3::ZERO, Vec3::new(1.0, 0.0, 1.0), Vec3::new(1.5, 0.0, 3.0)]);
+        let ground = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::Y).expect("not parallel"),
+            2.0,
+        ));
+
+        // A line along a line, along an arc and a spline across their plane, and in their plane.
+        assert!(matches!(
+            translational(&line(Vec3::Y), &line(Vec3::Z)).surface,
+            Surface::Plane(_)
+        ));
+        assert!(matches!(
+            translational(&line(Vec3::Y), &arc).surface,
+            Surface::Cylinder(_)
+        ));
+        assert!(matches!(
+            translational(&line(-Vec3::Y), &arc).surface,
+            Surface::Cylinder(_)
+        ));
+        assert!(matches!(
+            translational(&line(Vec3::new(1.0, 2.0, 0.5)), &arc).surface,
+            Surface::Extrusion(_)
+        ));
+        assert!(matches!(
+            translational(&line(Vec3::Y), &oval).surface,
+            Surface::Extrusion(_)
+        ));
+        assert!(matches!(
+            translational(&line(Vec3::Y), &flat).surface,
+            Surface::Extrusion(_)
+        ));
+        let in_plane = Vec3::new(5.0, 0.0, 1.0);
+        assert!(matches!(
+            translational(&line(in_plane), &flat).surface,
+            Surface::Plane(_)
+        ));
+        // A curve along a line is its extrusion, a cylinder where the line runs along the axis of the circle.
+        assert!(matches!(
+            translational(&ground, &line(Vec3::Z)).surface,
+            Surface::Cylinder(_)
+        ));
+        assert!(matches!(
+            translational(&ground, &line(Vec3::new(0.0, 0.3, 1.0))).surface,
+            Surface::Extrusion(_)
+        ));
+        // Two conics have no form but the sum itself.
+        assert!(matches!(translational(&ground, &arc).surface, Surface::Sweep(_)));
+        assert!(matches!(translational(&ground, &oval).surface, Surface::Sweep(_)));
+    }
+
+    #[test]
+    fn a_spline_that_is_not_turned_sweeps_a_nurbs_surface_along_a_spline() {
+        let bezier = |points: &[Vec3]| Curve::Nurbs(Arc::new(NurbsCurve::bezier(points.to_vec()).expect("regular")));
+        let profile = bezier(&[Vec3::ZERO, Vec3::X, Vec3::new(2.0, 1.0, 0.0)]);
+        let spine = bezier(&[Vec3::ZERO, Vec3::Z, Vec3::new(0.0, 1.0, 2.0)]);
+        for (at, to) in [(0.0, 1.0), (1.0, 0.0)] {
+            let motion = SweepMotion::translating(spine.clone(), at);
+            let swept = sweep(&profile, 0.0, 1.0, &motion, to, 1e-6);
+            let Surface::Nurbs(surface) = &swept.surface else {
+                panic!("a NURBS surface, got {}", swept.surface);
+            };
+            assert_eq!(surface.points().len(), 9);
+            for (t, v) in [(0.0, 0.0), (0.3, 0.6), (1.0, 1.0)] {
+                let uv = swept.place(t, v);
+                let sum = profile.eval(t) + spine.eval(v) - spine.eval(at);
+                assert!(surface.eval(uv.x, uv.y).dist(sum) < 1e-14);
+            }
+        }
     }
 }

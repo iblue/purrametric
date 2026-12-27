@@ -433,6 +433,7 @@ describe('the codes of an extrusion of curves in space', () => {
       'Parameter.ProfileWithoutSide',
       'Parameter.EndTrimsSurface',
       'Operation.Sweep.CrossesItself',
+      'Operation.Sweep.AlongProfile',
       'Operation.Sweep.TooShort',
     ];
     for (const locale of LOCALES) {
