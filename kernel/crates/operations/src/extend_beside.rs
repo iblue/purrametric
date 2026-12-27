@@ -35,8 +35,7 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_geometry::{
-    Curve, CurveEval, DomainLimit, Line2, Nurbs, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Surface,
-    SurfaceEval,
+    Curve, CurveEval, DomainLimit, Line2, Nurbs, NurbsSurface, PCurve, ParameterAxis, Plane, Surface, SurfaceEval,
 };
 use pm_naming::Name;
 use pm_numerics::{
@@ -106,8 +105,7 @@ struct Frame {
 fn frame(lane: LaneRef<'_>, t: f64) -> Result<Frame, ExtendError> {
     let face = lane.face();
     let pole = ExtendError::SurfaceEnds(face.id(), DomainLimit::Pole);
-    let uv = lane.pcurve().eval(t);
-    let d = face.surface().derivatives(uv.x, uv.y, 2);
+    let d = lane.own_derivatives(t, 2);
     let forms = d.fundamental_forms().ok_or(pole)?;
     let out = (-lane.inward(t)).normalized().ok_or(pole)?;
     let across = d.parameters_of(out).ok_or(pole)?;
@@ -328,7 +326,7 @@ fn planned(world: &World, edge: EdgeId, shape: BesideShape, length: &SectionLeng
         Ok(Nurbs::bezier(points).map_err(|_| SolveError::Singular)?.eval(s))
     };
     let spans = e.curve().spans(range.0, range.1);
-    let fitted = NurbsSurface::fit_over_spans(spans, vec![0.0, 1.0], [closed, false], exact);
+    let fitted = NurbsSurface::fit_over_spans(spans, vec![0.0, 1.0], [closed, false], FIT_ACCURACY, exact);
     let (surface, deviation) = fitted.map_err(|_| {
         // A surface whose rows turn back between the edge and the far ends of the sections is not regular where they
         // turn: no fit of it converges.

@@ -1,13 +1,21 @@
-//! The Split Line feature: Faces split along curves that lie on them. The curves are those of a Surface Sketch, whose
-//! Faces, as they are when the feature regenerates, are split as the regions of the sketch split them; or a line of the
-//! Surface of one Face, along which u or v is constant.
+//! The Split Line feature: Faces split along curves that lie on them, those of a sketch or a line of a Surface; the new
+//! Edges are named after the entities lying on them, or after the Face.
+//!
+//! | What it splits along | The Faces it splits |
+//! |---|---|
+//! | a Surface Sketch, or a copy on Faces | its Faces, as they are when the feature regenerates, as its regions split them |
+//! | a sketch in a plane | every planar Face of the Bodies that lies in its plane, whichever way it faces, along the curves that separate two sides of it |
+//! | a spatial sketch | none: refused |
+//! | a line of the Surface of one Face, along which u or v is constant | that Face |
 
 use pm_expression::NumberKind;
-use pm_geometry::ParameterAxis;
+use pm_face_algorithms::prelude::*;
+use pm_geometry::{ParameterAxis, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_operations::ParameterCutError;
 use pm_operations::prelude::*;
-use pm_topology::EdgeId;
+use pm_sketch::SketchSpace;
+use pm_topology::{EdgeId, FaceId};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
@@ -16,7 +24,8 @@ use crate::parameter::{FeatureParameter, NumberSlot, check_share};
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
 use crate::sketch_feature::faces_in_input;
-use crate::surface_regions::PiecesUnderRegions;
+use crate::state::State;
+use crate::surface_regions::{PiecesUnderRegions, split_in_plane};
 
 /// A line of the Surface of a Face along which one of its parameters is constant.
 ///
@@ -36,7 +45,7 @@ pub struct SurfaceLine {
 /// What a Split Line splits along.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SplitAlong {
-    /// The curves of a Surface Sketch, on its Faces.
+    /// The curves of a sketch, on the Faces it lies on.
     Sketch(Reference),
     /// A line of the Surface of a Face.
     SurfaceLine(SurfaceLine),
@@ -67,8 +76,8 @@ impl SplitLineFeature {
     ///
     /// # Parameters
     /// - `name`: the name of the feature.
-    /// - `along`: the reference to the Surface Sketch whose curves split its Faces, or the line of the Surface of a Face
-    ///   that splits it.
+    /// - `along`: the reference to the sketch whose curves split the Faces it lies on, or the line of the Surface of a
+    ///   Face that splits it.
     ///
     /// # Returns
     /// The feature; nothing is resolved or checked before it regenerates.
@@ -92,8 +101,8 @@ impl SplitLineFeature {
         }
     }
 
-    /// What the feature splits along: the Surface Sketch, or the line of the Surface of a Face, whose reference is
-    /// resolved with [`Need::One`].
+    /// What the feature splits along: the sketch, or the line of the Surface of a Face, whose reference is resolved with
+    /// [`Need::One`].
     pub fn along(&self) -> &SplitAlong {
         &self.along
     }
@@ -109,15 +118,18 @@ impl SplitLineFeature {
         }
     }
 
-    /// Regenerates the feature. Along a Surface Sketch:
+    /// Regenerates the feature. Along a sketch:
     ///
-    /// 1. **Resolving** the sketch with [`Need::One`]; it is a Surface Sketch.
-    /// 2. **The Faces** as they are in the input of this feature ([`faces_in_input`]), with the images the sketch drew
-    ///    with its own flat; where nothing changed them since the sketch, the pieces under its regions are the regions.
-    /// 3. **Splitting** ([`PiecesUnderRegions::split`]): the images between pieces under two different regions of the
-    ///    sketch, or under a region and under none, are imprinted into the Faces, the boundary of the Faces of the
-    ///    sketch included where a Face extends beyond it; a curve with an end inside the Faces, one on an Edge of the
-    ///    Faces, and an Edge made since the sketch split nothing.
+    /// 1. **Resolving** the sketch with [`Need::One`]; it lies on Faces or in a plane.
+    /// 2. **The Faces.** Of a Surface Sketch its Faces as they are in the input of this feature ([`faces_in_input`]),
+    ///    with the images the sketch drew with its own flat; where nothing changed them since the sketch, the pieces
+    ///    under its regions are the regions. Of a sketch in a plane every Face of the Bodies of the input that lies in
+    ///    that plane ([`FaceAlgorithmsFaceRef::lies_in_plane`]).
+    /// 3. **Splitting.** On the Faces of a Surface Sketch ([`PiecesUnderRegions::split`]) the images between pieces
+    ///    under two different regions of the sketch, or under a region and under none, are imprinted into the Faces, the
+    ///    boundary of the Faces of the sketch included where a Face extends beyond it. In a plane ([`split_in_plane`])
+    ///    the curves that have two different pieces of a Face beside them are. A curve with an end inside the Faces, one
+    ///    on an Edge of the Faces, and an Edge made since the sketch split nothing.
     /// 4. **Naming:** every new Edge is named, in the role [`Token::SplitLine`], after the entities lying on it, or, on
     ///    the boundary of the Faces of the sketch along a join, which no entity lies on, after the Edge of that join.
     ///
@@ -130,14 +142,15 @@ impl SplitLineFeature {
     ///
     /// # Errors
     /// [`FeatureError::Reference`] with index 0 for a reference of another kind or one that does not resolve. For a
-    /// Surface Sketch, that for a sketch that is none ([`ReferenceError::WrongKind`]) and those of [`faces_in_input`];
-    /// those of [`PiecesUnderRegions::split`]; [`ParameterError::NothingSplit`] where no curve splits a Face, also where
-    /// no Face of the sketch is left with its Surface. For a line, [`ParameterError::ShareOutOfRange`],
-    /// [`ParameterError::LineCutsNothing`] where no stretch of it lies inside the Face, and
-    /// [`OperationError::ParameterCut`].
+    /// sketch, that for a spatial one ([`ReferenceError::WrongKind`]) and those of [`faces_in_input`]; those of
+    /// [`PiecesUnderRegions::split`] and [`split_in_plane`]; [`ParameterError::NothingSplit`] where no curve splits a
+    /// Face, also where no Face of the sketch is left with its Surface and where no Face lies in its plane. For a line,
+    /// [`ParameterError::ShareOutOfRange`], [`ParameterError::LineCutsNothing`] where no stretch of it lies inside the
+    /// Face, and [`OperationError::ParameterCut`].
     ///
     /// # Cost
-    /// The resolutions of the sketch and its Faces, and [`PiecesUnderRegions::split`]; or that of the Face, and
+    /// The resolutions of the sketch and its Faces, and [`PiecesUnderRegions::split`]; for a sketch in a plane O(Faces
+    /// of the Bodies) to find those in the plane, and [`split_in_plane`]. For a line the resolution of the Face, and
     /// [`OperationsWorld::cut_along_parameter`].
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         match &self.along {
@@ -147,7 +160,7 @@ impl SplitLineFeature {
     }
 }
 
-/// Splits the Faces of the Surface Sketch that reference 0 of the feature of `ctx` names along its curves
+/// Splits the Faces the sketch lies on that reference 0 of the feature of `ctx` names along its curves
 /// ([`SplitLineFeature::regenerate`]).
 fn split_along_sketch(ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
     let resolution = ctx.resolve(0, EntityKind::Sketch, Need::One)?;
@@ -156,13 +169,20 @@ fn split_along_sketch(ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
     };
     let input = ctx.input();
     let entry = input.sketch_at(index);
-    let (Some(placement), Some(regions)) = (entry.faces(), entry.regions_on_faces()) else {
-        return Err(FeatureError::Reference(0, ReferenceError::WrongKind));
+    let on_faces = entry.faces().zip(entry.regions_on_faces());
+    let faces = match (on_faces, entry.sketch.space()) {
+        (Some(_), _) => faces_in_input(ctx, entry, 0)?,
+        (None, SketchSpace::Planar) => faces_in_plane(input, &Plane::new(*entry.sketch.frame())),
+        (None, SketchSpace::Spatial) => return Err(FeatureError::Reference(0, ReferenceError::WrongKind)),
     };
-    let faces = faces_in_input(ctx, entry, 0)?;
     let creator = ctx.creator().clone();
     let split = ctx.operation(OperationKind::Imprint, |world| {
-        let edges = PiecesUnderRegions::split(world, input.world(), &faces, placement, &entry.sketch, regions)?;
+        let edges = match on_faces {
+            Some((placement, regions)) => {
+                PiecesUnderRegions::split(world, input.world(), &faces, placement, &entry.sketch, regions)?
+            }
+            None => split_in_plane(world, input.world(), &faces, &entry.sketch)?,
+        };
         for (edge, after) in &edges {
             world
                 .edge_mut(*edge)
@@ -211,4 +231,18 @@ fn split_along_line(ctx: &mut Regeneration<'_>, held: ParameterAxis, share: f64)
         world.edge_mut(edge).set_name(edge_name.clone());
     }
     Ok(())
+}
+
+/// The Faces of the Bodies of `state` that lie in `plane`, whichever way they face, in the order of the Bodies.
+///
+/// # Cost
+/// A decision per planar Face ([`FaceAlgorithmsFaceRef::lies_in_plane`]).
+fn faces_in_plane(state: &State, plane: &Plane) -> Vec<FaceId> {
+    state
+        .bodies()
+        .iter()
+        .flat_map(|&body| state.world().body(body).faces())
+        .filter(|face| face.lies_in_plane(plane).is_some())
+        .map(|face| face.id())
+        .collect()
 }

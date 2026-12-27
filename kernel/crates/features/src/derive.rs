@@ -1081,7 +1081,7 @@ impl State {
     /// [`FeatureError::Sketch`] with the error of an offset that degenerates; [`FeatureError::Parameter`] with
     /// [`ParameterError::ProjectionUnsupported`] (`Convert`, `Offset`) for the first curve, of a face among them, on a
     /// surface whose image cannot be fitted (the image of any other curve is an entity, a fixed curve where it is no
-    /// line or conic; an offset refuses a fixed curve with `NotOffsettable`),
+    /// line or conic),
     /// [`ParameterError::PierceFailed`] (`Intersection`) for the first curve whose crossings with the plane cannot be
     /// found, [`ParameterError::SilhouetteUnsupported`] for a face whose surface has no supported silhouette and
     /// [`ParameterError::SectionFailed`] where that or a cut with the plane cannot be found. In a

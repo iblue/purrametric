@@ -30,7 +30,7 @@ impl Sketch {
     /// entity keeps a size and its curve.
     ///
     /// # Preconditions
-    /// `solved` is a solution of `work`.
+    /// `solved` is a solution of `work`, in which an offset of entities of the sketch may consist of something else.
     ///
     /// # Cost
     /// That of [`collapse`] and of [`Sketch::lost_curve`], and the curve in both sketches of an entity without one.
@@ -42,13 +42,13 @@ impl Sketch {
         created: &[Vec<Name>],
     ) -> Option<SketchError> {
         let Some(Collapse { entity, held_by }) = collapse(work, self, &solved.sketch, &solved.system, |_| true) else {
-            let has_curve = |sketch: &Sketch, id: EntityId| sketch.entity_curve(id).is_ok();
+            let has_curve = |sketch: &Sketch, id: EntityId| sketch.has_entity(id) && sketch.entity_curve(id).is_ok();
             let is_bridge = |name: &Name| {
                 let mut made = edits.iter().zip(created);
                 made.any(|(edit, names)| matches!(edit, SketchEdit::Bridge { .. }) && names.first() == Some(name))
             };
             let lost = solved.sketch.lost_curve(|id| {
-                let name = &work.entity(id).name;
+                let name = &solved.sketch.entity(id).name;
                 let before = self.entity_id(&self.uncut(name.clone()));
                 has_curve(work, id) || before.is_ok_and(|id| has_curve(self, id)) || is_bridge(name)
             })?;

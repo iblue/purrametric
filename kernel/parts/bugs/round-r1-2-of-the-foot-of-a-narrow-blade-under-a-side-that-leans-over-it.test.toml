@@ -1,0 +1,16 @@
+description = "The Edge at the foot of the end Face of a blade is 2.5 mm long. One side of the blade meets that Face at 40 degrees and leans over the foot, carried on beyond it: it comes to the contact of a round of 1.2 mm after 1.2 / tan 40° = 1.43 mm, beyond the middle of the foot. The top Edge of the same side is rounded with it, so that this side is a support of the one blend and an end of the other. The search for that end looked no farther than the middle of the foot, and the round was closed by a flat Face at the corner, in front of the side."
+
+# By hand: the walls beside the foot are parallel, so its round adds its section over the whole length of the Edge,
+# (1 − π / 4) · 1.2² · 2.5, and the round of the top Edge takes the same section over 20 mm: 72321.393805 − 5.407966 =
+# 72315.985839. A flat Face at the blunt corner would leave 0.0987 more and would be a 14th Face.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 20
+genus = 0
+volume = 72315.98583856088
+area = 31638.411500823473
+centroid = [19.884594513222968, 19.884755591046098, 2.5323163956625185]

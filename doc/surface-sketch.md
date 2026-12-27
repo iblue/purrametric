@@ -559,7 +559,7 @@ For every point, the kernel sends its place on the Faces and its place in the fl
 | `OverlapsItself` | a curve that bounds a region lies over itself on the Faces, going around them more than once (section 7); names it; an edit that would make it so is refused | it runs around the Faces and on along its own start; make it shorter than once around |
 | `LeavesFaces` | per entity, naming it | as for errors of entities |
 | `NotOnFaces` | Convert of a source that does not lie on the Faces | the source does not lie on the Faces |
-| `NothingSplit` | Split Line: no curve splits a Face | no curve of the sketch splits a Face |
+| `NothingSplit` | Split Line: no curve splits a Face, or no Face lies in the plane of the sketch | no curve of the sketch splits a Face |
 | `SketchOnFaces` | a Transform Sketch, a mirror or a pattern would move the sketch off its Faces (section 12); names the sketch | the sketch lies on its Faces and does not move with a copy |
 | the errors of Thicken and of the Boolean | Extrude of a Surface Sketch | theirs |
 

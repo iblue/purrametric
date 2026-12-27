@@ -6,7 +6,7 @@ import type { AppState } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { FEATURES, SPEC_NAMES } from './registry';
-import { complete, hasFace, hasSurfaceSketch, newSplitLine, pickedSurfaceSketch } from './split-line-feature';
+import { complete, hasFace, hasSplitSketch, newSplitLine, pickedSplitSketch } from './split-line-feature';
 import {
   FACE,
   featureRow,
@@ -40,9 +40,9 @@ function stateWithFace(selection: readonly number[], surface = true): AppState {
 }
 
 describe('the split line feature', () => {
-  it('starts along the selected Surface Sketch, else awaits its sketch', () => {
+  it('starts along the selected sketch, on Faces or in a plane, else awaits its sketch', () => {
     expect(newSplitLine(stateWithSketches([SURFACE_SKETCH]))).toEqual(ALONG);
-    expect(newSplitLine(stateWithSketches([PLANAR_SKETCH]))).toEqual(AWAITING);
+    expect(newSplitLine(stateWithSketches([PLANAR_SKETCH]))).toEqual({ ...ALONG, sketch: PLANAR_SKETCH });
     expect(newSplitLine(stateWithSketches([]))).toEqual(AWAITING);
   });
 
@@ -54,16 +54,15 @@ describe('the split line feature', () => {
     expect(FEATURES.splitLine.defaultPreview(along)).toBe('full');
   });
 
-  it('takes a Surface Sketch from the tree, or by one of its curves or regions, and nothing else', () => {
+  it('takes a sketch on Faces or in a plane from the tree, or by one of its curves or regions, and nothing else', () => {
     const state = stateWithSketches([]);
-    expect(pickedSurfaceSketch({ kind: 'feature', name: SURFACE_SKETCH }, state)).toBe(SURFACE_SKETCH);
-    expect(pickedSurfaceSketch({ kind: 'sketchCurve', name: SURFACE_CURVE }, state)).toBe(SURFACE_SKETCH);
-    expect(pickedSurfaceSketch({ kind: 'region', name: SURFACE_REGION }, state)).toBe(SURFACE_SKETCH);
-    // A sketch in a plane has no Faces to split.
-    expect(pickedSurfaceSketch({ kind: 'feature', name: PLANAR_SKETCH }, state)).toBeNull();
-    expect(pickedSurfaceSketch({ kind: 'sketchCurve', name: PLANAR_CURVE }, state)).toBeNull();
-    expect(pickedSurfaceSketch({ kind: 'region', name: PLANAR_REGION }, state)).toBeNull();
-    expect(pickedSurfaceSketch({ kind: 'face', name: FACE }, state)).toBeNull();
+    expect(pickedSplitSketch({ kind: 'feature', name: SURFACE_SKETCH }, state)).toBe(SURFACE_SKETCH);
+    expect(pickedSplitSketch({ kind: 'sketchCurve', name: SURFACE_CURVE }, state)).toBe(SURFACE_SKETCH);
+    expect(pickedSplitSketch({ kind: 'region', name: SURFACE_REGION }, state)).toBe(SURFACE_SKETCH);
+    expect(pickedSplitSketch({ kind: 'feature', name: PLANAR_SKETCH }, state)).toBe(PLANAR_SKETCH);
+    expect(pickedSplitSketch({ kind: 'sketchCurve', name: PLANAR_CURVE }, state)).toBe(PLANAR_SKETCH);
+    expect(pickedSplitSketch({ kind: 'region', name: PLANAR_REGION }, state)).toBe(PLANAR_SKETCH);
+    expect(pickedSplitSketch({ kind: 'face', name: FACE }, state)).toBeNull();
   });
 
   it('replaces its sketch with the one picked, and clears it when the same one is picked again', () => {
@@ -73,7 +72,11 @@ describe('the split line feature', () => {
     const picked = field?.pick(awaiting, { kind: 'region', name: SURFACE_REGION }, state);
     expect(picked).toEqual(ALONG);
     expect(picked && field?.pick(picked, { kind: 'feature', name: SURFACE_SKETCH }, state)).toEqual(awaiting);
-    expect(field?.pick(awaiting, { kind: 'sketchCurve', name: PLANAR_CURVE }, state)).toBeNull();
+    expect(picked && field?.pick(picked, { kind: 'sketchCurve', name: PLANAR_CURVE }, state)).toEqual({
+      ...ALONG,
+      sketch: PLANAR_SKETCH,
+    });
+    expect(field?.pick(awaiting, { kind: 'face', name: FACE }, state)).toBeNull();
     expect(SPEC_NAMES.names(ALONG)).toEqual([SURFACE_SKETCH]);
     expect(SPEC_NAMES.renamed(ALONG, (name) => name + 100)).toEqual({
       ...ALONG,
@@ -81,34 +84,44 @@ describe('the split line feature', () => {
     });
   });
 
-  it('takes a copy and a linked copy on Faces, and no Transform Sketch that moves or lays one off them', () => {
+  it('takes a copy and a linked copy, on Faces or in a plane, no Transform Sketch that moves one and none in space', () => {
     const state = stateWithSketches([]);
     const { part } = state;
     if (part === null) throw new Error('the state has a part');
     const copy = newTransformSketch(state, SURFACE_SKETCH);
     const flat = { type: 'plane', placement: { type: 'base', plane: 'Top' }, flip: false } as const;
-    const [COPY, LINK, FLAT, MOVE] = [60, 61, 62, 63];
+    const [COPY, LINK, FLAT, MOVE, SPACE, SPACE_COPY] = [60, 61, 62, 63, 64, 65];
     const features = [
       ...part.features,
       featureRow(COPY, copy),
       featureRow(LINK, { ...copy, result: 'link' }),
       featureRow(FLAT, { ...copy, placement: flat }),
       featureRow(MOVE, { ...copy, result: 'move' }),
+      featureRow(SPACE, { type: 'spatialSketch' }),
+      featureRow(SPACE_COPY, { ...copy, source: SPACE, placement: { type: 'source' } }),
     ];
     const pick = (name: number) =>
-      pickedSurfaceSketch({ kind: 'feature', name }, { ...state, part: { ...part, features } });
-    expect([COPY, LINK, FLAT, MOVE].map(pick)).toEqual([COPY, LINK, null, null]);
+      pickedSplitSketch({ kind: 'feature', name }, { ...state, part: { ...part, features } });
+    expect([COPY, LINK, FLAT, MOVE, SPACE, SPACE_COPY].map(pick)).toEqual([COPY, LINK, FLAT, null, null, null]);
     expect(newSplitLine({ ...state, part: { ...part, features }, selection: [COPY] }).sketch).toBe(COPY);
   });
 
-  it('is offered where the part has a sketch on Faces', () => {
-    expect(hasSurfaceSketch(stateWithSketches([]))).toBe(true);
-    expect(hasSurfaceSketch(stateWithSketches([], false))).toBe(false);
+  it('is offered where the part has a sketch on Faces or in a plane', () => {
+    const state = stateWithSketches([]);
+    const { part } = state;
+    if (part === null) throw new Error('the state has a part');
+    const offered = (features: typeof part.features) => hasSplitSketch({ ...state, part: { ...part, features } });
+    expect(hasSplitSketch(state)).toBe(true);
+    expect(hasSplitSketch(stateWithSketches([], false))).toBe(true);
+    expect(offered([featureRow(60, { type: 'spatialSketch' })])).toBe(false);
+    expect(offered([])).toBe(false);
   });
 
-  it('starts across the selected face, and across one to pick where the part has no sketch on Faces', () => {
+  it('starts across the selected face, and across one to pick where the part has no sketch to split along', () => {
+    const bare = stateWithFace([]);
+    if (bare.part === null) throw new Error('the state has a part');
     expect(newSplitLine(stateWithFace([FACE]))).toEqual(ACROSS);
-    expect(newSplitLine(stateWithFace([], false))).toEqual(ACROSS_AWAITING);
+    expect(newSplitLine({ ...bare, part: { ...bare.part, features: [] } })).toEqual(ACROSS_AWAITING);
     expect(newSplitLine(stateWithFace([]))).toEqual(AWAITING);
     expect(hasFace(stateWithFace([], false))).toBe(true);
     expect(hasFace(stateWithSketches([], false))).toBe(false);

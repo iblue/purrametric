@@ -17,7 +17,7 @@
 //! |---|---|
 //! | on a side | the piece of the side at the share, exactly |
 //! | inside | the Coons blend of the four sides |
-//! | the sides close in the parameter plane, the corners span an area, the Jacobian keeps its sign at every place asked | regular: [`SidesMap::check`] passes |
+//! | the sides close in the parameter plane, the corners span an area, the Jacobian keeps its sign at every place asked | regular: [`SidesMap::grid`] gives its points |
 //! | a side meets the next one only across a period of the Surface | [`SquareMapError::Wraps`] |
 //! | a side of no length, corners of no area | [`SquareMapError::Degenerate`] |
 //! | a place where the Jacobian is zero or of the other sign than the area of the corners | [`SquareMapError::Folds`] |
@@ -26,9 +26,11 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Box2, Comparison, PARAMETER_RESOLUTION, SolveError, Vec2, VectorSpace, classify, compare_exact, compare_parameters,
+    ANGULAR_RESOLUTION, Box2, Comparison, PARAMETER_RESOLUTION, SolveError, Vec2, VectorSpace, classify, compare_exact,
+    compare_parameters, compare_with_tolerance,
 };
 
+use crate::curve_chain::WIDE_KINK;
 use crate::domain::DomainLimit;
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::line2::Line2;
@@ -37,6 +39,108 @@ use crate::surface::Surface;
 
 /// The number of sides of a Face that the sides map takes.
 pub const SQUARE_SIDES: usize = 4;
+
+/// The largest share of the turn of the least of four corners by which another joint may turn and still be a kink
+/// within a side: a quarter. Four right angles leave room for a bend of 22.5 degrees within a side, while a cut corner
+/// (two joints of 45 degrees beside three right angles) or a pentagon has five corners. A choice.
+pub const SIDE_KINK_SHARE: f64 = 0.25;
+
+/// True if the outline of a Face has a corner, not a kink, at a joint where it turns by `turn` radians: by more than
+/// [`WIDE_KINK`], the bound itself within the angular resolution counted as a kink. At a corner that turns by less, a
+/// square laid over the Face would be nearly flat: the sine of the angle is below 0.09.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::is_corner;
+///
+/// assert!(is_corner(90f64.to_radians()));
+/// assert!(!is_corner(1f64.to_radians()));
+/// ```
+pub fn is_corner(turn: f64) -> bool {
+    turns_beyond(turn, WIDE_KINK)
+}
+
+/// True if `turn` exceeds `bound` by more than the angular resolution.
+fn turns_beyond(turn: f64, bound: f64) -> bool {
+    match compare_with_tolerance(turn, bound, ANGULAR_RESOLUTION) {
+        Comparison::Greater => true,
+        Comparison::Less | Comparison::Within => false,
+    }
+}
+
+/// The four corners of the outline of a Face, told from the kinks within its sides by how far the outline turns at each
+/// of its joints. A joint is clear if it turns by more than [`WIDE_KINK`].
+///
+/// | Clear joints | Corners |
+/// |---|---|
+/// | four | these |
+/// | more than four, and beside the four that turn most each turns by at most [`SIDE_KINK_SHARE`] of the least of the four | the four that turn most |
+/// | fewer than four, and the outline turns at four joints in all | these four: it can be cut nowhere else |
+/// | otherwise | none: the outline has as many corners as clear joints |
+///
+/// The choice does not depend on where the outline starts: two joints that turn alike are both corners or both none.
+/// Nor does it change at the bound: the corners are always the four joints that turn most, so that a joint which comes
+/// to turn a little more than the bound decides at most whether there are corners, never which.
+///
+/// # Parameters
+/// - `turns`: how far the outline turns at each joint, in radians from 0 to π, in the order round it
+///   ([`ChainPiece::turn_to`](crate::ChainPiece::turn_to)); none where it goes on tangentially within the tolerance of
+///   the joint ([`ChainPiece::joint_with`](crate::ChainPiece::joint_with)).
+///
+/// # Returns
+/// The positions of the four corners in `turns`, ascending.
+///
+/// # Errors
+/// The number of clear joints of an outline that does not have four corners.
+///
+/// # Cost
+/// O(joints · log joints), one allocation.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::square_corners;
+///
+/// let degrees = |turns: &[f64]| turns.iter().map(|t| Some(t.to_radians())).collect::<Vec<_>>();
+/// // A square whose first side has a slight kink.
+/// assert_eq!(square_corners(&degrees(&[90.0, 1.0, 90.0, 90.0, 90.0])), Ok([0, 2, 3, 4]));
+/// // A triangle, and a square with one corner cut off.
+/// assert_eq!(square_corners(&degrees(&[120.0, 120.0, 120.0])), Err(3));
+/// assert_eq!(square_corners(&degrees(&[90.0, 45.0, 45.0, 90.0, 90.0])), Err(5));
+/// // An outline that turns at four joints only, at two of them slightly.
+/// assert_eq!(square_corners(&degrees(&[1.5, 2.0, 92.0, 92.0])), Ok([0, 1, 2, 3]));
+/// ```
+pub fn square_corners(turns: &[Option<f64>]) -> Result<[usize; SQUARE_SIDES], usize> {
+    // The joints at which the outline turns, those that turn most first.
+    let mut kinks: Vec<(usize, f64)> = turns
+        .iter()
+        .enumerate()
+        .filter_map(|(k, turn)| turn.map(|turn| (k, turn)))
+        .collect();
+    kinks.sort_by(|a, b| {
+        compare_exact(
+            b.1,
+            a.1,
+            "the order of the turns only: where two are alike, the share below takes both or none",
+        )
+    });
+    let clear = kinks.iter().filter(|(_, turn)| is_corner(*turn)).count();
+    let &[first, second, third, fourth, ref others @ ..] = &kinks[..] else {
+        return Err(clear);
+    };
+    let stand_out = match clear.cmp(&SQUARE_SIDES) {
+        Ordering::Less => others.is_empty(),
+        Ordering::Equal => true,
+        Ordering::Greater => others
+            .iter()
+            .all(|&(_, turn)| !turns_beyond(turn, SIDE_KINK_SHARE * fourth.1)),
+    };
+    if !stand_out {
+        return Err(clear);
+    }
+    let mut corners = [first, second, third, fourth].map(|(k, _)| k);
+    corners.sort_unstable();
+    Ok(corners)
+}
 
 /// A piece of a side of a Face: a range of a curve in the parameter plane of its Surface, run in a direction.
 ///
@@ -303,13 +407,20 @@ impl SidesMap {
     /// The four sides where the lines of (s, t) meet them, in square coordinates, with their derivatives by their
     /// square coordinate.
     fn side_points(&self, s: f64, t: f64) -> [(Vec2, Vec2); SQUARE_SIDES] {
-        let back = |(p, d): (Vec2, Vec2)| (p, d * -1.0);
-        [
-            self.sides[0].at(s),
-            self.sides[1].at(t),
-            back(self.sides[2].at(1.0 - s)),
-            back(self.sides[3].at(1.0 - t)),
-        ]
+        let ([bottom, top], [right, left]) = (self.along_s(s), self.along_t(t));
+        [bottom, right, top, left]
+    }
+
+    /// The sides t = 0 and t = 1 at s, with their derivatives by s.
+    fn along_s(&self, s: f64) -> [(Vec2, Vec2); 2] {
+        let (p, d) = self.sides[2].at(1.0 - s);
+        [self.sides[0].at(s), (p, d * -1.0)]
+    }
+
+    /// The sides s = 1 and s = 0 at t, with their derivatives by t.
+    fn along_t(&self, t: f64) -> [(Vec2, Vec2); 2] {
+        let (p, d) = self.sides[3].at(1.0 - t);
+        [self.sides[1].at(t), (p, d * -1.0)]
     }
 
     /// The corners at (0, 0), (1, 0), (1, 1), (0, 1), in the parameter plane of the Surface.
@@ -390,13 +501,18 @@ impl SidesMap {
         PCurve::Line2(Line2::new(origin, direction))
     }
 
-    /// Checks the map at the places of a grid of the square against the Surface: the Jacobian has the sign of the area
-    /// of the corners at every place (decided by [`classify`] at [`PARAMETER_RESOLUTION`] times the area of the box of
-    /// the sides), and the Surface is defined and regular over the box of the places.
+    /// The points of the parameter plane of the Surface at the places of a grid of the square, once the map is regular
+    /// there: the Jacobian has the sign of the area of the corners at every place (decided by [`classify`] at
+    /// [`PARAMETER_RESOLUTION`] times the area of the box of the sides), and the Surface is defined and regular over
+    /// the box of the places up to the resolution of the parameters ([`crate::Domain::covers`]).
     ///
     /// # Parameters
     /// - `surface`: the Surface of the Face.
     /// - `ss`, `ts`: the places of the grid along s and along t, in [0, 1].
+    ///
+    /// # Returns
+    /// The points row by row, those of one s together: that of (`ss[a]`, `ts[b]`) at a · `ts.len()` + b, the same as
+    /// [`SidesMap::point`] gives there.
     ///
     /// # Errors
     /// [`SquareMapError::Folds`] at the first place where the Jacobian is zero or of the other sign;
@@ -404,23 +520,48 @@ impl SidesMap {
     /// [`SquareMapError::OutsideSurface`] where it ends otherwise.
     ///
     /// # Cost
-    /// A point and the derivatives of the map per place, and the domain of the Surface once.
-    pub fn check(&self, surface: &Surface, ss: &[f64], ts: &[f64]) -> Result<(), SquareMapError> {
+    /// Two evaluations of curves in the parameter plane with their first derivatives per place along s and per place
+    /// along t, O(1) arithmetic per place of the grid, and the domain of the Surface once.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Line2, PCurve, Plane, SidePiece, SidesMap, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // The rectangle [0, 2] × [0, 1] of a plane.
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// let side = |from: Vec2, to: Vec2| {
+    ///     vec![SidePiece { curve: PCurve::Line2(Line2::new(from, to - from)), t0: 0.0, t1: 1.0, reversed: false }]
+    /// };
+    /// let c = [Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 1.0), Vec2::new(0.0, 1.0)];
+    /// let map = SidesMap::new(&plane, [side(c[0], c[1]), side(c[1], c[2]), side(c[2], c[3]), side(c[3], c[0])])
+    ///     .expect("four sides");
+    /// let grid = map.grid(&plane, &[0.0, 0.5], &[0.0, 0.5, 1.0]).expect("a regular map");
+    /// assert!((grid[4] - Vec2::new(1.0, 0.5)).length() < 1e-15);
+    /// ```
+    pub fn grid(&self, surface: &Surface, ss: &[f64], ts: &[f64]) -> Result<Vec<Vec2>, SquareMapError> {
         let scale = PARAMETER_RESOLUTION * self.box_area();
         let orientation = classify(Vec2::signed_area(self.corners), scale);
+        let across: Vec<_> = ts.iter().map(|&t| (t, self.along_t(t))).collect();
         let mut bounds = Box2::empty();
+        let mut points = Vec::with_capacity(ss.len() * ts.len());
         for &s in ss {
-            for &t in ts {
-                let [du, dv] = self.derivatives(s, t);
+            let [bottom, top] = self.along_s(s);
+            for &(t, [right, left]) in &across {
+                let at = [bottom, right, top, left];
+                let sides = at.map(|(p, _)| p);
+                let [du, dv] = coons_derivatives(s, t, sides, at.map(|(_, d)| d), self.corners);
                 if classify(du.cross(dv), scale) != orientation {
                     return Err(SquareMapError::Folds);
                 }
-                bounds = bounds.union(&Box2::from_point(self.point(s, t)));
+                let point = coons_point(s, t, sides, self.corners);
+                bounds = bounds.union(&Box2::from_point(point));
+                points.push(point);
             }
         }
         let domain = surface.domain(bounds);
-        if domain.is_whole(bounds) {
-            return Ok(());
+        if domain.covers(bounds) {
+            return Ok(points);
         }
         match domain.limits.iter().flatten().any(|&limit| limit == DomainLimit::Pole) {
             true => Err(SquareMapError::Pole),
@@ -468,9 +609,74 @@ fn square_side(surface: &Surface, pieces: Vec<SidePiece>) -> Result<SquareSide, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The corners of an outline that turns by `turns` degrees at its joints.
+    fn corners(turns: &[f64]) -> Result<[usize; SQUARE_SIDES], usize> {
+        square_corners(&turns.iter().map(|t| Some(t.to_radians())).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn the_four_joints_that_stand_out_are_the_corners_wherever_the_outline_starts() {
+        // Four corners alone, also a blunt one; kinks of the noise of a fit; a bend that is slight beside right angles.
+        assert_eq!(corners(&[90.0, 90.0, 90.0, 90.0]), Ok([0, 1, 2, 3]));
+        assert_eq!(corners(&[120.0, 10.0, 110.0, 120.0]), Ok([0, 1, 2, 3]));
+        let outline = [90.0, 1e-3, 88.0, 90.0, 0.4, 20.0, 180.0];
+        assert_eq!(corners(&outline), Ok([0, 2, 3, 6]));
+        for start in 1..outline.len() {
+            let turned: Vec<f64> = (0..outline.len())
+                .map(|k| outline[(k + start) % outline.len()])
+                .collect();
+            let mut expected = [0, 2, 3, 6].map(|k| (k + outline.len() - start) % outline.len());
+            expected.sort_unstable();
+            assert_eq!(corners(&turned), Ok(expected), "from joint {start}");
+        }
+    }
+
+    #[test]
+    fn an_outline_without_four_clear_corners_says_how_many_it_has() {
+        assert_eq!(corners(&[]), Err(0));
+        assert_eq!(corners(&[2.0, 0.1]), Err(0));
+        // A triangle with kinks: none of them makes up for the missing corner.
+        assert_eq!(corners(&[120.0, 2.0, 120.0, 1e-3, 120.0]), Err(3));
+        // A pentagon, a cut corner, and a bend of a third of the least corner.
+        assert_eq!(corners(&[72.0; 5]), Err(5));
+        assert_eq!(corners(&[90.0, 45.0, 45.0, 90.0, 90.0]), Err(5));
+        assert_eq!(corners(&[90.0, 90.0, 90.0, 90.0, 30.0]), Err(5));
+        assert_eq!(corners(&[90.0, 90.0, 90.0, 90.0, 22.5]), Ok([0, 1, 2, 3]));
+        // The bound itself is a kink.
+        assert_eq!(corners(&[120.0, 120.0, 120.0, 5.0, 0.1]), Err(3));
+    }
+
+    #[test]
+    fn the_corners_are_the_same_just_below_and_just_above_the_bound_of_a_kink() {
+        let bound = WIDE_KINK.to_degrees();
+        for (slight, corner) in [(bound - 0.1, false), (bound, false), (bound + 0.1, true)] {
+            assert_eq!(is_corner(slight.to_radians()), corner, "{slight}");
+            // A kink within a side of a rectangle, and the least of four corners.
+            assert_eq!(corners(&[90.0, slight, 90.0, 90.0, 90.0]), Ok([0, 2, 3, 4]), "{slight}");
+            assert_eq!(corners(&[slight, 120.0, 120.0, 115.0]), Ok([0, 1, 2, 3]), "{slight}");
+            // The least of four beside a further kink: at the bound it becomes clear that there are four, not which.
+            let beside = corners(&[slight, 120.0, 120.0, 115.0, 0.5]);
+            assert_eq!(beside, if corner { Ok([0, 1, 2, 3]) } else { Err(3) }, "{slight}");
+        }
+    }
+
+    #[test]
+    fn an_outline_that_turns_at_four_joints_only_is_cut_there_however_slightly_it_turns() {
+        assert_eq!(corners(&[1.4, 2.2, 92.0, 92.0]), Ok([0, 1, 2, 3]));
+        // Joints that are tangent within their tolerance do not count, and a fifth kink leaves the choice open.
+        let turns = [Some(1.4), None, Some(2.2), Some(92.0), None, Some(92.0)].map(|t| t.map(f64::to_radians));
+        assert_eq!(square_corners(&turns), Ok([0, 2, 3, 5]));
+        assert_eq!(corners(&[1.4, 0.1, 2.2, 92.0, 92.0]), Err(2));
+        assert_eq!(square_corners(&[None; 4]), Err(0));
+    }
+    use std::sync::Arc;
+
     use crate::circle2::Circle2;
     use crate::cylinder::Cylinder;
     use crate::frame::{Frame, Frame2};
+    use crate::knots::KnotVector;
+    use crate::nurbs_surface::NurbsSurface;
     use crate::plane::Plane;
     use pm_numerics::Vec3;
 
@@ -508,7 +714,37 @@ mod tests {
             let [ds, dt] = map.derivatives(s, t);
             assert!((ds - Vec2::new(3.0, 0.0)).length() < 1e-14 && (dt - Vec2::new(0.0, 5.0)).length() < 1e-14);
         }
-        assert_eq!(map.check(&plane(), &[0.0, 0.5, 1.0], &[0.0, 0.5, 1.0]), Ok(()));
+        // The grid has the points of the map, those of one s together.
+        let (ss, ts) = ([0.0, 0.5, 1.0], [0.0, 0.25, 0.5, 1.0]);
+        let grid = map.grid(&plane(), &ss, &ts).expect("a regular map");
+        let single: Vec<Vec2> = ss.iter().flat_map(|&s| ts.map(|t| map.point(s, t))).collect();
+        assert_eq!(grid, single);
+    }
+
+    #[test]
+    fn a_face_that_ends_with_its_surface_has_a_map_whatever_the_rounding_of_its_sides() {
+        // The unit square in a plane whose data end at v = 1.
+        let corners = [Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::X + Vec3::Y];
+        let knots = Arc::new(KnotVector::clamped_uniform(1, 1).expect("a line"));
+        let patch = NurbsSurface::new(knots.clone(), knots, corners.to_vec(), Vec::new()).expect("a bilinear patch");
+        let data = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let surface = Surface::Nurbs(Arc::new(patch.limited_to_data(data)));
+        let up_to = |v: f64| {
+            let c = [Vec2::ZERO, Vec2::X, Vec2::new(1.0, v), Vec2::new(0.0, v)];
+            // The plane goes on beyond the end, so the sides have their lengths there too.
+            let map = SidesMap::new(&plane(), quadrilateral(c)).expect("four sides");
+            map.grid(&surface, &[0.0, 0.5, 1.0], &[0.0, 0.5, 1.0]).map(|_| ())
+        };
+        assert_eq!(up_to(1.0), Ok(()));
+        assert_eq!(up_to(1.0 + 1e-14), Ok(()));
+        let rounded = [
+            Vec2::ZERO,
+            Vec2::X,
+            Vec2::new(1.0, 1.0 + 1e-14),
+            Vec2::new(0.0, 1.0 + 1e-14),
+        ];
+        assert!(SidesMap::new(&surface, quadrilateral(rounded)).is_ok());
+        assert_eq!(up_to(1.0 + 1e-6), Err(SquareMapError::OutsideSurface));
     }
 
     #[test]
@@ -612,7 +848,7 @@ mod tests {
         sides[0] = vec![line(c[0], Vec2::new(2.0, 3.0)), line(Vec2::new(2.0, 3.0), c[1])];
         let map = SidesMap::new(&plane(), sides).expect("four sides");
         let places: Vec<f64> = (0..=8).map(|k| f64::from(k) / 8.0).collect();
-        assert_eq!(map.check(&plane(), &places, &places), Err(SquareMapError::Folds));
+        assert_eq!(map.grid(&plane(), &places, &places), Err(SquareMapError::Folds));
     }
 
     #[test]

@@ -2794,7 +2794,7 @@ impl TracedBranch {
     /// corrector gave; with a zone of the plain length the foot and the corrector would differ by as much as the
     /// intersection is undefined across the branch (up to the tolerance over the angle of the surfaces), and the
     /// refinement could not converge across that jump.
-    fn zone_ranges(&self) -> [Option<(f64, f64)>; 2] {
+    pub(crate) fn zone_ranges(&self) -> [Option<(f64, f64)>; 2] {
         *self.zone_ranges.get_or_build(|| {
             [Direction::Behind, Direction::Ahead].map(|direction| {
                 let zone = self.zones[direction.index()]?;

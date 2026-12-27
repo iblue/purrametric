@@ -99,6 +99,7 @@ mod tool;
 mod transform;
 mod transform_sketch;
 mod trim_surface;
+mod unknit;
 
 pub use appearance::{Appearance, AppearanceTarget, BuildDirection, Look, LookAxis, LookError, MATERIAL_CODE_MAX};
 pub use axis_choice::{AxisChoice, BaseAxis, ChosenAxis};
@@ -127,9 +128,8 @@ pub use fillet::{
     Transition,
 };
 pub use freeform::{
-    FREEFORM_CORNERS, FREEFORM_DEFAULT_DEGREE, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCondition,
-    FreeformEntry, FreeformFeature, FreeformFeatureReport, FreeformFrame, FreeformLayer, FreeformParameters,
-    FreeformStroke, FreeformTarget,
+    FREEFORM_CORNERS, FREEFORM_DEFAULT_DEGREE, FreeformCondition, FreeformEntry, FreeformFeature,
+    FreeformFeatureReport, FreeformFrame, FreeformLayer, FreeformParameters, FreeformStroke, FreeformTarget,
 };
 pub use helix_feature::{HelixFeature, HelixSize};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
@@ -185,6 +185,7 @@ pub use transform_sketch::{
     MotionAxes, SketchMotion, SketchResult, TransformPlacement, TransformSketchFeature, copy_losses, copy_of,
 };
 pub use trim_surface::{TrimKeep, TrimSurfaceFeature, TrimTool};
+pub use unknit::UnknitFeature;
 
 /// The extensions of the features, to import with `use pm_features::prelude::*`.
 pub mod prelude {
@@ -245,6 +246,8 @@ mod import_tests;
 mod knit_tests;
 #[cfg(test)]
 mod lip_tests;
+#[cfg(test)]
+mod loft_chain_tests;
 #[cfg(test)]
 mod loft_edge_tests;
 #[cfg(test)]
@@ -321,5 +324,7 @@ mod transform_sketch_tests;
 mod transform_tests;
 #[cfg(test)]
 mod trim_tests;
+#[cfg(test)]
+mod unknit_tests;
 #[cfg(test)]
 mod variables_tests;

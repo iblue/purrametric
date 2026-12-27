@@ -7,7 +7,7 @@ use pm_geometric_algorithms::{EditLayer, Evening, NetSpace};
 use pm_geometry::{Continuity, Surface, SurfaceEval};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::Vec3;
-use pm_operations::{FreeformError, TargetPart};
+use pm_operations::{FreeformError, FreeformSpace, TargetPart};
 
 use crate::prelude::*;
 use crate::tests::{
@@ -42,7 +42,12 @@ fn entry(space: NetSpace, points: Vec<[usize; 2]>, offset: Vec3) -> FreeformEntr
 
 /// The block of the tests with a Freeform of `faces` (roles of the faces of the extrusion) in `net` with `edges` and
 /// `edits` inserted after it, not regenerated; returns the part and the index of the Freeform.
-fn freeform(faces: &[Token], net: NetSpace, edges: Vec<FreeformCondition>, edits: Vec<FreeformEntry>) -> (Part, usize) {
+fn freeform(
+    faces: &[Token],
+    net: impl Into<FreeformSpace>,
+    edges: Vec<FreeformCondition>,
+    edits: Vec<FreeformEntry>,
+) -> (Part, usize) {
     let mut part = block().part;
     let faces = faces.iter().map(|&role| face_reference(&part, 1, role)).collect();
     let name = part.new_feature_name(Token::Freeform);
@@ -204,6 +209,126 @@ fn conditions_on_edges_of_other_faces_are_unused_and_free_on_a_shared_edge_fails
         OperationError::Freeform(FreeformError::FreeOnSharedEdge { .. })
     ));
     assert_eq!(failure.objects.len(), 1);
+}
+
+/// A Freeform of the top of the block within `tolerance` at the degree 5 with `edits`, and the spans of its net.
+fn within(tolerance: f64, edits: Vec<FreeformEntry>) -> (Part, usize, [usize; 2]) {
+    let space = FreeformSpace::Tolerance {
+        degree: [5, 5],
+        tolerance,
+    };
+    let (mut part, at) = freeform(&[Token::End], space, Vec::new(), edits);
+    part.regenerate(at).expect("the top rebuilt");
+    let report = part.state_after(at).expect("computed").freeform().expect("a report");
+    let base = &report.report.faces[0].base;
+    let spans = [base.u_knots(), base.v_knots()].map(|knots| knots.intervals().count());
+    (part, at, spans)
+}
+
+#[test]
+fn a_net_within_a_tolerance_keeps_its_spans_from_the_first_entry_on() {
+    // The top is flat: a tolerance finds one span.
+    let (part, at, spans) = within(0.01, Vec::new());
+    assert_eq!(spans, [1, 1]);
+    assert!(part.warnings(at).is_empty());
+    // An entry made on a net of three spans and two keeps the net at these, disabled or not, and a later entry on
+    // another net does not change it.
+    let made_on = NetSpace {
+        degree: [5, 5],
+        spans: [3, 2],
+    };
+    let first = entry(made_on, vec![[3, 3]], Vec3::Z);
+    let disabled = FreeformEntry {
+        enabled: false,
+        ..first.clone()
+    };
+    let later = entry(space(5, 1), vec![[2, 2]], Vec3::Z);
+    assert_eq!(within(0.01, vec![first.clone()]).2, [3, 2]);
+    assert_eq!(within(0.01, vec![disabled]).2, [3, 2]);
+    assert_eq!(within(0.01, vec![first, later]).2, [3, 2]);
+}
+
+#[test]
+fn a_face_shaped_within_a_tolerance_keeps_its_spans_and_leaves_the_others_theirs() {
+    let made_on = NetSpace {
+        degree: [5, 5],
+        spans: [3, 2],
+    };
+    let within = FreeformSpace::Tolerance {
+        degree: [5, 5],
+        tolerance: 0.01,
+    };
+    // The top and the bottom are flat: a tolerance finds one span for each.
+    let spans = |layers: Vec<FreeformLayer>, strokes: Vec<FreeformStroke>| {
+        let (mut part, at) = freeform(&[Token::End, Token::Start], within, Vec::new(), Vec::new());
+        let shaped = FreeformParameters {
+            layers,
+            strokes,
+            ..parameters(&part, at)
+        };
+        set(&mut part, at, shaped);
+        part.regenerate(at).expect("both rebuilt");
+        let report = part.state_after(at).expect("computed").freeform().expect("a report");
+        let of =
+            |net: &pm_geometry::NurbsSurface| [net.u_knots(), net.v_knots()].map(|knots| knots.intervals().count());
+        let faces: Vec<[usize; 2]> = report.report.faces.iter().map(|face| of(&face.base)).collect();
+        faces
+    };
+    assert_eq!(spans(Vec::new(), Vec::new()), [[1, 1], [1, 1]]);
+    let [rows, columns] = made_on.counts();
+    let layer = FreeformLayer {
+        face: 1,
+        layer: EditLayer {
+            space: made_on,
+            displacements: vec![Vec3::ZERO; rows * columns],
+        },
+    };
+    assert_eq!(spans(vec![layer], Vec::new()), [[1, 1], [3, 2]]);
+    let stroke = FreeformStroke::Move(entry(made_on, vec![[3, 3]], Vec3::Z));
+    assert_eq!(spans(Vec::new(), vec![stroke]), [[3, 2], [1, 1]]);
+}
+
+#[test]
+fn a_tolerance_is_a_number_of_the_feature_and_lies_above_the_linear_resolution() {
+    let (part, at, _) = within(0.01, Vec::new());
+    let Feature::Freeform(rebuild) = part.features()[at].clone() else {
+        panic!("the Freeform of the test");
+    };
+    let feature = Feature::Freeform(rebuild);
+    assert_eq!(feature.parameters().len(), 1);
+    let cases = [
+        (0.0, ParameterError::LengthNotPositive { length: 0.0 }),
+        (1e-7, ParameterError::NetToleranceTooFine { value: 1e-7 }),
+    ];
+    for (tolerance, expected) in cases {
+        let degree = [5, 5];
+        let (mut part, at) = freeform(
+            &[Token::End],
+            FreeformSpace::Tolerance { degree, tolerance },
+            Vec::new(),
+            Vec::new(),
+        );
+        let (_, error) = failure(&mut part, at);
+        assert!(
+            matches!(&error, FeatureError::Parameter(e) if *e == expected),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_net_whose_control_points_are_all_bound_is_named() {
+    // Held in position on four sides, a net of degree 2 has one control point of nine left, one of degree 1 none.
+    let (mut part, at) = freeform(&[Token::End], space(2, 1), Vec::new(), Vec::new());
+    part.regenerate(at).expect("the top rebuilt");
+    assert!(part.warnings(at).is_empty());
+    let (mut part, at) = freeform(&[Token::End], space(1, 1), Vec::new(), Vec::new());
+    part.regenerate(at).expect("the top rebuilt");
+    assert!(
+        matches!(part.warnings(at), [FeatureWarning::NetBound { .. }]),
+        "{:?}",
+        part.warnings(at)
+    );
 }
 
 #[test]

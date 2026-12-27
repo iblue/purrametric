@@ -51,7 +51,7 @@ impl<'a> Hanging<'a> {
         };
         let mut on: BTreeMap<SketchPointId, Vec<EntityId>> = BTreeMap::new();
         for (id, entity) in sketch.entities() {
-            if !entity.is_taken() && !sketch.is_step(id) && !is_leg(entity) {
+            if !entity.is_derived() && !sketch.is_step(id) && !is_leg(entity) {
                 for point in entity.geometry.points() {
                     on.entry(point).or_default().push(id);
                 }

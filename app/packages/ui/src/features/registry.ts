@@ -2,7 +2,15 @@
 // `withFeature`, which pairs the parameters with the module of their kind, or through the lists and questions here,
 // which collect what the modules declare: their commands, where they are placed, how an existing one opens.
 import type { BasePlane, FeatureView, NameId, Revived } from '@purrametric/protocol';
-import type { App, AppState, FeatureDraft, Spec, SpecNames, SpecNumbers } from '@purrametric/store';
+import {
+  type App,
+  type AppState,
+  type FeatureDraft,
+  featureOfObject,
+  type Spec,
+  type SpecNames,
+  type SpecNumbers,
+} from '@purrametric/store';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { Command } from '../commands/command';
@@ -27,6 +35,7 @@ import {
   type FeatureKind,
   type FeatureModule,
   itemName,
+  lastReshaping,
   openPage,
   type PickedObject,
   type SpecOf,
@@ -62,6 +71,7 @@ import { SWEEP_FEATURE } from './sweep-feature';
 import { TRANSFORM_FEATURE } from './transform-feature';
 import { TRANSFORM_SKETCH_FEATURE } from './transform-sketch-feature';
 import { TRIM_SURFACE_FEATURE } from './trim-surface-feature';
+import { UNKNIT_FEATURE } from './unknit-feature';
 
 /**
  * The module of every kind: a kind missing here is a type error, so no feature drops out of the command toolbar and the
@@ -100,6 +110,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   mutualTrim: MUTUAL_TRIM_FEATURE,
   enclose: ENCLOSE_FEATURE,
   knit: KNIT_FEATURE,
+  unknit: UNKNIT_FEATURE,
   thicken: THICKEN_FEATURE,
   mirror: MIRROR_FEATURE,
   linearPattern: LINEAR_PATTERN_FEATURE,
@@ -201,6 +212,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.freeform, spec);
     case 'knit':
       return apply(FEATURES.knit, spec);
+    case 'unknit':
+      return apply(FEATURES.unknit, spec);
     case 'thicken':
       return apply(FEATURES.thicken, spec);
     case 'transform':
@@ -335,6 +348,47 @@ export function openFeature(app: App, ui: StoreApi<UiState>, feature: Revived<Fe
       module.open(app, ui, feature.name);
     }
   });
+}
+
+/**
+ * The last feature in effect that reshaped the face `name` as the modules say (see `FeatureModule.reshapes`), with the
+ * commands of its module for such a face; none if no feature did.
+ */
+function reshaping(state: AppState, name: NameId) {
+  const feature = lastReshaping(state, name, (spec) =>
+    withFeature(spec, (module, typed) => module.reshapes?.faces(typed) ?? []),
+  );
+  return feature === null
+    ? null
+    : { feature, menu: withFeature(feature.spec, (module) => module.reshapes?.menu ?? []) };
+}
+
+/**
+ * The feature a double click on the object `name` of the model opens: the one that reshaped the face last, else the one
+ * the object stands for (see `featureOfObject`); none if there is neither.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * As `lastReshaping`.
+ */
+export function shapingFeature(state: AppState, name: NameId): Revived<FeatureView> | null {
+  return reshaping(state, name)?.feature ?? featureOfObject(state, name)?.feature ?? null;
+}
+
+/**
+ * The commands for the features of the face `name` in its context menu: those of the feature that reshaped it last, then
+ * the one that opens the feature that made it; none if there is neither.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * As `lastReshaping`.
+ */
+export function faceMenu(state: AppState, name: NameId): readonly string[] {
+  return [...(reshaping(state, name)?.menu ?? []), ...(featureOfObject(state, name) === null ? [] : ['editFeature'])];
 }
 
 /**

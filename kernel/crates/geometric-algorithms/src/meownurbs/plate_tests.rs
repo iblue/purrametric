@@ -38,6 +38,7 @@ fn tube(radius: f64) -> MeowSource {
                 outward: true,
                 pcurve: PCurve::Line2(Line2::new(v2(0.0, height), v2(1.0, 0.0))),
                 along: false,
+                tol: LINEAR_RESOLUTION,
             }),
         }],
     }
@@ -60,6 +61,7 @@ fn cap(rho: f64, latitude: f64) -> MeowSource {
                 outward: true,
                 pcurve: PCurve::Line2(Line2::new(v2(0.0, latitude), v2(1.0, 0.0))),
                 along: false,
+                tol: LINEAR_RESOLUTION,
             }),
         }],
     }
@@ -85,6 +87,7 @@ fn wall_and_slope(radius: f64, latitude: f64) -> MeowSource {
             outward: true,
             pcurve: PCurve::Line2(Line2::new(v2(0.0, v), v2(1.0, 0.0))),
             along: false,
+            tol: LINEAR_RESOLUTION,
         }),
     };
     MeowSource {

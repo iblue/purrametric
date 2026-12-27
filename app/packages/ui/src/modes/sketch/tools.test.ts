@@ -47,6 +47,7 @@ import {
   SPATIAL_SKETCH,
   TEST_OUTSIDE,
   withFreeformOf,
+  withOwnOffset,
 } from './sketch.fixture';
 import { type WorkPlane, workPlaneAt } from './space';
 import type { SketchHit, Snap, SnapTarget } from './snap';
@@ -2205,6 +2206,21 @@ describe('dragging onto a snap', () => {
     const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), point(2))], { ...context(), lookup });
     const excluded = instance.excluded(lookup);
     expect([excluded(4, 0), excluded(4, 1), excluded(7, 0)]).toEqual([true, true, false]);
+  });
+
+  it('excludes the offset that goes along with its curve, and for a point of the offset what this is taken from', () => {
+    const own = withOwnOffset();
+    const points = own.points.map((p) => (p.name === 3 ? { ...p, derivation: 90 } : p));
+    const lookup = lookupSketch({ ...own, points });
+    const excludedAt = (pressed: number) => {
+      const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), point(pressed))], { ...context(), lookup });
+      const excluded = instance.excluded(lookup);
+      return [6, 7, 4, PARALLEL, 3, LINE_1].filter((object) => excluded(object, 0));
+    };
+    // The centre of the circle the offset is taken from, a point of the offset, and one of neither.
+    expect(excludedAt(7)).toEqual([6, 7, 4, PARALLEL, 3]);
+    expect(excludedAt(3)).toEqual([6, 7, 4, PARALLEL, 3]);
+    expect(excludedAt(2)).toEqual([LINE_1]);
   });
 
   it('keeps the alignments with the points the sketch holds level with it', () => {

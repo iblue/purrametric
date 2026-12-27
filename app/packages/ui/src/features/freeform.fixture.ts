@@ -19,7 +19,7 @@ export function nodeAt(i: number, j: number): number {
 
 /** An edge on side `side` with its default `used`, held with it. */
 export function edgeView(edge: number, side: number, used: ContinuityLevel | null): EdgeView {
-  return { edge, default: used, used, target: null, side, joint: null, missed: null };
+  return { edge, default: used, used, target: null, side, joint: null, missed: [] };
 }
 
 /** The frame of the surface everywhere: along U the world's y, across it against x, the normal up. */
@@ -41,6 +41,9 @@ export function netNodes(height: (i: number, j: number) => number = () => 0): Fa
 export const NET: FaceNet = {
   face: 7,
   direction: 11,
+  degree: [NET_SIDE - 1, NET_SIDE - 1],
+  spans: [1, 1],
+  baseDeviation: 0,
   counts: [NET_SIDE, NET_SIDE],
   nodes: netNodes(),
   base: netNodes(),

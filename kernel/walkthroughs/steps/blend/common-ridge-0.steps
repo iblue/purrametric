@@ -9,6 +9,8 @@ procedural.march | 52 cross sections through the spans of the edge, stopped None
 procedural.fit | 124 spans, deviation 9.460e-7, of the contact points 8.513e-7
 blend.B1 | blend along nurbs degree 5 with 201 points, periodic: normal_reversed false, radius 17, width 29.6925
 blend.B1 | blend along nurbs degree 5 with 210 points, periodic: normal_reversed false, radius 17, width 20.3517
+blend.B1 | blend along nurbs degree 5 with 201 points, periodic: normal_reversed false, radius 17, width 29.6925
+blend.B1 | blend along nurbs degree 5 with 210 points, periodic: normal_reversed false, radius 17, width 20.3517
 blend.B4 | edge over [106.958, 451.066], piece over [53.479, 504.545]; edge over [0.000, 330.941], piece over [-55.085, 386.025]
 blend.B2 | piece 0 side 0 on FaceId(1): [Entering, Leaving]; piece 0 side 1 on FaceId(17): []; piece 1 side 0 on FaceId(11): [Entering, Leaving]; piece 1 side 1 on FaceId(17): []
 blend.B6 | 2 pieces, 16 curves, 14 corners, supports [FaceId(1), FaceId(11), FaceId(17)]

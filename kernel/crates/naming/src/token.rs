@@ -253,14 +253,16 @@ pub enum Token {
     Conic = 113,
     /// Pattern of a sketch along a curve.
     CurvePattern = 114,
-    /// Feature: sheets that cut each other along their intersections, of whose pieces some stay.
-    MutualTrim = 115,
+    /// Feature: Faces taken off their Bodies as sheets of their own, or copies of them.
+    Unknit = 115,
     /// Feature: solids from the regions that sheets enclose together.
     Enclose = 116,
+    /// Feature: sheets that cut each other along their intersections, of whose pieces some stay.
+    MutualTrim = 117,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::Enclose as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::MutualTrim as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -379,8 +381,9 @@ impl Token {
         Token::TransformSketch,
         Token::Conic,
         Token::CurvePattern,
-        Token::MutualTrim,
+        Token::Unknit,
         Token::Enclose,
+        Token::MutualTrim,
     ];
 
     /// The stored value.
@@ -520,8 +523,9 @@ impl Token {
             Token::TransformSketch => "TransformSketch",
             Token::Conic => "Conic",
             Token::CurvePattern => "CurvePattern",
-            Token::MutualTrim => "MutualTrim",
+            Token::Unknit => "Unknit",
             Token::Enclose => "Enclose",
+            Token::MutualTrim => "MutualTrim",
         }
     }
 }
@@ -597,7 +601,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 116] = [
+    const STORED: [(Token, u16); 117] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -712,8 +716,9 @@ mod tests {
         (Token::TransformSketch, 112),
         (Token::Conic, 113),
         (Token::CurvePattern, 114),
-        (Token::MutualTrim, 115),
+        (Token::Unknit, 115),
         (Token::Enclose, 116),
+        (Token::MutualTrim, 117),
     ];
 
     #[test]

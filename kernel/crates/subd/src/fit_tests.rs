@@ -10,7 +10,7 @@ use crate::curve_test_support::{
     arc, circle, corner, distance_to, ellipse, line, line_piece, line_then_arc, radius_of, spline, spline_point,
 };
 use crate::error::{CageError, Parameter};
-use crate::fit::{Strand, apportion, fit_chain, fit_chain_as, is_cyclic, run_count};
+use crate::fit::{Strand, apportion, fit_chain, fit_chain_as, fit_run, is_cyclic, run_count};
 
 const WHICH: Parameter = Parameter::Profiles;
 
@@ -513,4 +513,42 @@ fn corner_legs(a: f64, b: f64) -> CurveChain {
         ],
         false,
     )
+}
+
+#[test]
+fn a_chain_fitted_as_one_run_keeps_its_kinks_out_of_the_strand() {
+    // Two lines at a right angle: two runs, or one with its samples at equal fractions of the whole length.
+    let bent = corner(2.0);
+    let run = fit_run(&bent, 4, Parameter::Sides).expect("a chain");
+    assert_eq!(run.run_faces, vec![4]);
+    assert_eq!(run.strand.runs(), vec![(0, 4)]);
+    let shares: Vec<f64> = run.samples.iter().map(|s| s.share).collect();
+    assert!(
+        shares
+            .iter()
+            .zip([0.0, 0.25, 0.5, 0.75, 1.0])
+            .all(|(a, b)| (a - b).abs() < 1e-12),
+        "{shares:?}"
+    );
+    // A chain without a kink is fitted as by the rule of the kinks.
+    let smooth = line_then_arc(3.0, 1.0);
+    let (a, b) = (
+        fit_run(&smooth, 5, Parameter::Sides).expect("a chain"),
+        fit_chain(&smooth, 5, Parameter::Sides).expect("a chain"),
+    );
+    assert_eq!((a.points, a.run_faces), (b.points, b.run_faces));
+    // A closed chain is a cycle, and the counts are those of every fit.
+    let ring = circle(Vec3::ZERO, Vec3::Z, 1.0);
+    assert!(
+        fit_run(&ring, 8, Parameter::Sides)
+            .expect("a circle")
+            .strand
+            .is_cyclic()
+    );
+    for (chain, faces) in [(&ring, 2), (&bent, 0)] {
+        assert_eq!(
+            fit_run(chain, faces, Parameter::Sides).err(),
+            Some(CageError::CountOutOfRange(Parameter::Sides))
+        );
+    }
 }

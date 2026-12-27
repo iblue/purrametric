@@ -22,9 +22,9 @@ use pm_protocol::feature::{
     DirectionMarkerView, EditCurveView, EndCondition, ExtendEnd, ExtrudeExtent, FeatureSpec, FilletPreviewView,
     FreeformEdgeView, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformJointView, FreeformStrokeSpec,
     FreeformView, InstanceIndex, InstanceMarkerView, LightestNetView, LoftConnectorView, LoftConnectorsView,
-    MoveTargetView, NetSpace as WireNetSpace, OutlinePointView, ParameterGeometryView, ParameterView, PlaneChoice,
-    PlaneDefinition, PlaneMiddle, PlanePick, PointChoice, SeedParameterView, SketchResult, SpringView, SurfaceOrigin,
-    TransformPlacement, TrimPieceView, Vary,
+    MissedLevelView, MoveTargetView, NetSpace as WireNetSpace, OutlinePointView, ParameterGeometryView, ParameterView,
+    PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick, PointChoice, SeedParameterView, SketchResult, SpringView,
+    SurfaceOrigin, TransformPlacement, TrimPieceView, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_protocol::sketch::FrameView;
@@ -126,6 +126,7 @@ fn definition_names(definition: &PlaneDefinition) -> Vec<NameId> {
             curve: line,
             point: through,
         } => line.iter().copied().chain(point(through)).collect(),
+        PlaneDefinition::OfCurves { curves } => curves.clone(),
         PlaneDefinition::Middle { of } => match of {
             PlaneMiddle::Planes { first, second, .. } => plane(first).into_iter().chain(plane(second)).collect(),
             PlaneMiddle::Line { line } => line.iter().copied().collect(),
@@ -178,6 +179,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::MeowNurbs { .. } => Token::MeowNurbs,
         FeatureSpec::Freeform { .. } => Token::Freeform,
         FeatureSpec::Knit { .. } => Token::Knit,
+        FeatureSpec::Unknit { .. } => Token::Unknit,
         FeatureSpec::Thicken { .. } => Token::Thicken,
         FeatureSpec::Transform { .. } => Token::Transform,
         FeatureSpec::Hollow { .. } => Token::Hollow,
@@ -768,7 +770,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             }
         }
         Some(FeatureSpec::Knit { bodies, .. }) | Some(FeatureSpec::Thicken { bodies, .. }) => found.extend(bodies),
-        Some(FeatureSpec::Hollow { faces, bodies, .. }) => {
+        Some(FeatureSpec::Hollow { faces, bodies, .. }) | Some(FeatureSpec::Unknit { faces, bodies, .. }) => {
             found.extend(faces);
             found.extend(bodies);
         }
@@ -1029,6 +1031,10 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
                 face: id(world.face_name(face.face), names),
                 direction: id(world.edge_name(face.direction), names),
                 counts: [face.surface.u_knots().count(), face.surface.v_knots().count()].map(wire_net),
+                degree: [face.surface.u_knots().degree(), face.surface.v_knots().degree()].map(wire_net),
+                spans: [face.surface.u_knots(), face.surface.v_knots()]
+                    .map(|knots| wire_net(knots.intervals().count())),
+                base_deviation: face.base_deviation,
                 nodes: points(&face.surface),
                 base: points(&face.base),
                 bound: face.bound.clone(),
@@ -1048,7 +1054,14 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
                             curvature: Some(joint.curvature).filter(|c| c.is_finite()),
                             rate: Some(joint.rate).filter(|r| r.is_finite()),
                         }),
-                        missed: level(e.missed.map(|(order, _)| order)),
+                        missed: e
+                            .missed
+                            .iter()
+                            .map(|missed| MissedLevelView {
+                                level: level_view(missed.order),
+                                value: missed.value,
+                            })
+                            .collect(),
                     })
                     .collect(),
                 entries: report

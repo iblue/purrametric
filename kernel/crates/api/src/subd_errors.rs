@@ -268,7 +268,10 @@ pub fn cage_error_code(error: &CageError) -> (&'static str, Option<&'static str>
         CageError::SweepFolds => ("SweepFolds", None),
         CageError::RailDegenerate => ("RailDegenerate", None),
         CageError::ZeroVolume => ("ZeroVolume", None),
-        CageError::NotFourSided { .. } => ("NotFourSided", None),
+        CageError::FaceNotClosed { .. } => ("FaceNotClosed", None),
+        CageError::SideCollapses { .. } => ("SideCollapses", None),
+        CageError::CornersInLine { .. } => ("CornersInLine", None),
+        CageError::RimsFold { .. } => ("RimsFold", None),
         CageError::NotARow { .. } => ("NotARow", None),
         CageError::TargetEmpty => ("TargetEmpty", None),
         CageError::NoTangentPlane { .. } => ("NoTangentPlane", None),
@@ -277,7 +280,9 @@ pub fn cage_error_code(error: &CageError) -> (&'static str, Option<&'static str>
     }
 }
 
-/// The wire form of an error of the cage: the failure of an operation or a violated invariant.
+/// The wire form of an error of the cage: the failure of an operation or a violated invariant. The position of what it
+/// is about in the list of the geometry the operation takes is a number counted from 1; the objects of the model there
+/// ([`SubdErrorView::names`]) are for whoever knows the operation to add.
 ///
 /// # Parameters
 /// - `error`: the error.
@@ -296,6 +301,9 @@ pub fn cage_error_view(error: &CageError, numbering: Numbering<'_>) -> SubdError
     }
     for number in error.numbers() {
         builder = builder.number(number);
+    }
+    if let Some(position) = error.position() {
+        builder = builder.count(position + 1);
     }
     builder.finish()
 }

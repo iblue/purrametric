@@ -105,6 +105,15 @@ impl Ellipse2 {
     pub fn minor(&self) -> f64 {
         self.minor
     }
+
+    /// The derivative of the order `k` at t, in closed form for every order: c^(k) = a·cos^(k) t·x + b·sin^(k) t·y.
+    ///
+    /// # Preconditions
+    /// `k` ≥ 1.
+    pub(crate) fn derivative_of_order(&self, t: f64, k: usize) -> Vec2 {
+        let (c, s) = cos_sin_derivative(t, k);
+        self.frame.x() * (self.major * c) + self.frame.y() * (self.minor * s)
+    }
 }
 
 impl PCurveEval for Ellipse2 {
@@ -113,13 +122,12 @@ impl PCurveEval for Ellipse2 {
         self.frame.origin() + self.frame.x() * (self.major * c) + self.frame.y() * (self.minor * s)
     }
 
-    /// c^(k) = a·cos^(k) t·x + b·sin^(k) t·y.
+    /// [`Ellipse2::derivative_of_order`] of every order.
     fn derivatives(&self, t: f64, order: usize) -> PCurveDerivatives {
         let mut d = PCurveDerivatives::new(order);
         d.set(0, self.eval(t));
         for k in 1..=order {
-            let (c, s) = cos_sin_derivative(t, k);
-            d.set(k, self.frame.x() * (self.major * c) + self.frame.y() * (self.minor * s));
+            d.set(k, self.derivative_of_order(t, k));
         }
         d
     }

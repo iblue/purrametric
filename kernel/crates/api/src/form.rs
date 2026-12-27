@@ -34,7 +34,7 @@ use pm_features::{
     ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     TransformPlacement as KernelTransformPlacement, TransformSketchFeature, Transition as KernelTransition,
-    TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
+    TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UnknitFeature, UpTo as KernelUpTo,
     UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary,
 };
 use pm_geometric_algorithms::{
@@ -43,7 +43,7 @@ use pm_geometric_algorithms::{
 use pm_geometry::ParameterAxis;
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::Vec3;
-use pm_operations::{GuideInfluence as KernelInfluence, Propagation, TargetPart};
+use pm_operations::{FreeformSpace, GuideInfluence as KernelInfluence, Propagation, TargetPart};
 use pm_protocol::assembly::ComponentPatternLayout;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferCorner,
@@ -52,10 +52,10 @@ use pm_protocol::feature::{
     ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, Fairing, FeatureParameter, FeatureSpec,
     FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection, FilletSet as WireFilletSet,
     FilletSizeKind, FilletTransition, FreeformEdgeSpec, FreeformEntrySpec, FreeformEvening, FreeformFrame,
-    FreeformLayerSpec, FreeformStrokeSpec, FreeformTargetPart, FreeformTargetSpec, GuideInfluence, HelixSize, HoleEnd,
-    HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind,
-    LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionAxes, MotionSpace, MoveFrame, OfTwo, Overflow,
-    ParameterValue, PiecePick, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
+    FreeformLayerSpec, FreeformSpans, FreeformStrokeSpec, FreeformTargetPart, FreeformTargetSpec, GuideInfluence,
+    HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection,
+    LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionAxes, MotionSpace, MoveFrame, OfTwo,
+    Overflow, ParameterValue, PiecePick, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
     ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
     Seed, SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceLine, SurfaceOrigin, SurfaceParameter,
     ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
@@ -627,8 +627,11 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
             let p = f.parameters();
             FeatureSpec::Freeform {
                 faces: p.faces.iter().map(|r| to.reference(r)).collect(),
-                degree: p.space.degree.map(wire_net),
-                spans: p.space.spans.map(wire_net),
+                degree: p.space.degree().map(wire_net),
+                spans: match p.space {
+                    FreeformSpace::Fixed(space) => FreeformSpans::Fixed(space.spans.map(wire_net)),
+                    FreeformSpace::Tolerance { tolerance, .. } => FreeformSpans::Tolerance { tolerance },
+                },
                 direction: p.direction.as_ref().map(|r| to.reference(r)),
                 corners: p.corners.iter().map(|r| to.reference(r)).collect(),
                 softness: p.softness,
@@ -662,12 +665,14 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
                         },
                         FreeformStroke::Even {
                             face,
-                            space: _,
+                            space,
                             points,
                             part,
                             share,
                         } => FreeformStrokeSpec::Even {
                             face: wire_net(*face),
+                            degree: space.degree.map(wire_net),
+                            spans: space.spans.map(wire_net),
                             points: points.iter().map(|p| p.map(wire_net)).collect(),
                             part: match part {
                                 Evening::Full => FreeformEvening::Full,
@@ -687,6 +692,12 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
                 KernelKnitResult::Solid => KnitResult::Solid,
             },
             tolerance: f.tolerance(),
+        },
+        Feature::Unknit(f) => FeatureSpec::Unknit {
+            faces: f.faces().iter().map(|r| to.reference(r)).collect(),
+            bodies: f.bodies().iter().map(|r| to.reference(r)).collect(),
+            together: f.together(),
+            keep: f.keep(),
         },
         Feature::Thicken(f) => FeatureSpec::Thicken {
             bodies: f.sheets().iter().map(|r| to.reference(r)).collect(),
@@ -888,6 +899,9 @@ pub(crate) fn definition_view<O: WriteObjects>(
         KernelDefinition::NormalToCurve { curve, point } => PlaneDefinition::NormalToCurve {
             curve: Some(to.reference(curve)),
             point: point_view(point, to),
+        },
+        KernelDefinition::OfCurves { curves } => PlaneDefinition::OfCurves {
+            curves: curves.iter().map(|curve| to.reference(curve)).collect(),
         },
         KernelDefinition::Middle { of } => PlaneDefinition::Middle {
             of: match of {
@@ -1318,6 +1332,12 @@ pub(crate) fn kernel_definition<O: ReadObjects>(
             curve: awaited(curve.as_ref(), CONSTRUCTION_REFERENCE, read)?,
             point: kernel_point(point, read)?,
         },
+        PlaneDefinition::OfCurves { curves } => KernelDefinition::OfCurves {
+            curves: curves
+                .iter()
+                .map(|curve| read.reference(curve))
+                .collect::<Result<_, _>>()?,
+        },
         PlaneDefinition::Middle { of } => KernelDefinition::Middle {
             of: match of {
                 PlaneMiddle::Planes {
@@ -1652,6 +1672,23 @@ pub(crate) fn references<O: ReadObjects>(
         return Err(Refusal::BadRequest(empty.to_string()));
     }
     ids.iter().map(|id| read.reference(id)).collect()
+}
+
+/// The references the names `faces` and `bodies` stand for, of a feature that takes either: at least one in both.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] with `empty` where both are empty; those of `read`.
+fn faces_or_bodies<O: ReadObjects>(
+    faces: &[O::Reference],
+    bodies: &[O::Reference],
+    empty: &str,
+    read: &mut O,
+) -> Result<(Vec<Reference>, Vec<Reference>), Refusal> {
+    if faces.is_empty() && bodies.is_empty() {
+        return Err(Refusal::BadRequest(empty.to_string()));
+    }
+    let mut each = |ids: &[O::Reference]| ids.iter().map(|id| read.reference(id)).collect::<Result<_, _>>();
+    Ok((each(faces)?, each(bodies)?))
 }
 
 /// The form of the index of a set of a fillet or a chamfer.
@@ -2725,7 +2762,13 @@ pub(crate) fn feature_of<O: ReadObjects>(
             strokes,
         } => {
             let faces = references(faces, "a Freeform rebuilds at least one face", read)?;
-            let space = kernel_space(degree, spans);
+            let space = match spans {
+                FreeformSpans::Fixed(spans) => kernel_space(degree, spans).into(),
+                FreeformSpans::Tolerance { tolerance } => FreeformSpace::Tolerance {
+                    degree: degree.map(kernel_net),
+                    tolerance: *tolerance,
+                },
+            };
             let corners = corners
                 .iter()
                 .map(|id| read.reference(id))
@@ -2775,12 +2818,14 @@ pub(crate) fn feature_of<O: ReadObjects>(
                     FreeformStrokeSpec::Move { entry } => Ok(FreeformStroke::Move(kernel_entry(entry, read)?)),
                     FreeformStrokeSpec::Even {
                         face,
+                        degree,
+                        spans,
                         points,
                         part,
                         share,
                     } => Ok(FreeformStroke::Even {
                         face: kernel_net(*face),
-                        space,
+                        space: kernel_space(degree, spans),
                         points: points.iter().map(|p| p.map(kernel_net)).collect(),
                         part: match part {
                             FreeformEvening::Full => Evening::Full,
@@ -2834,25 +2879,26 @@ pub(crate) fn feature_of<O: ReadObjects>(
             };
             Ok(Feature::Thicken(ThickenFeature::new(name, sheets, *thickness, side)))
         }
+        FeatureSpec::Unknit {
+            faces,
+            bodies,
+            together,
+            keep,
+        } => {
+            let rule = "an unknit feature takes at least one face off or one body apart";
+            let (faces, bodies) = faces_or_bodies(faces, bodies, rule, read)?;
+            Ok(Feature::Unknit(UnknitFeature::new(
+                name, faces, bodies, *together, *keep,
+            )))
+        }
         FeatureSpec::Hollow {
             faces,
             bodies,
             thickness,
             side,
         } => {
-            if faces.is_empty() && bodies.is_empty() {
-                return Err(Refusal::BadRequest(
-                    "a hollow feature opens at least one face or hollows at least one solid".to_string(),
-                ));
-            }
-            let faces = faces
-                .iter()
-                .map(|id| read.reference(id))
-                .collect::<Result<Vec<Reference>, Refusal>>()?;
-            let bodies = bodies
-                .iter()
-                .map(|id| read.reference(id))
-                .collect::<Result<Vec<Reference>, Refusal>>()?;
+            let rule = "a hollow feature opens at least one face or hollows at least one solid";
+            let (faces, bodies) = faces_or_bodies(faces, bodies, rule, read)?;
             let side = match side {
                 HollowSide::Inside => KernelHollowSide::Inside,
                 HollowSide::Outside => KernelHollowSide::Outside,

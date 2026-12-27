@@ -29,7 +29,7 @@ use crate::prelude::*;
 use crate::test_support::{ROUND_RANGE, on_top, top_and_round};
 use crate::{
     Containment, Containment3, Convexity, Cusp, EnclosedFace, FaceExtent, FaceIndex, FaceIntersection, LaneIndex,
-    LineCrossingError, Passage, RangeEnds, SelfContact, Transition, settle_uncertain,
+    LineCrossingError, NoSides, Passage, RangeEnds, SelfContact, Transition, settle_uncertain,
 };
 
 fn name(n: u32) -> Name {
@@ -257,16 +257,123 @@ fn holed_at(world: &mut World, body: BodyId, centre: Vec3, r: f64) -> (FaceId, F
     (top, disk)
 }
 
+/// The regular polygon of `corners` corners on the unit circle.
+fn regular(corners: usize) -> Vec<(f64, f64)> {
+    (0..corners)
+        .map(|k| {
+            let angle = TAU * k as f64 / corners as f64;
+            (cos(angle), sin(angle))
+        })
+        .collect()
+}
+
 #[test]
-fn the_two_trims_of_a_holed_face_are_returned_as_separate_chains() {
+fn the_two_trims_of_a_holed_face_are_separate_chains_unless_one_has_a_corner() {
+    // A polygon of 120 corners turns by 3 degrees at each: kinks, no corners.
+    let round = regular(120);
+    let small = |scale: f64, points: &[(f64, f64)]| -> Vec<(f64, f64)> {
+        points.iter().rev().map(|&(x, y)| (scale * x, scale * y)).collect()
+    };
+    let mut world = World::new();
+    let band = polygon_sheet(&mut world, &[&round, &small(0.5, &round)]);
+    let sides = world.face(band).sides().expect("two rims without a corner");
+    assert_eq!(sides.iter().map(Vec::len).collect::<Vec<_>>(), [120, 120]);
+    assert!(world.face(band).side_lanes().is_empty());
+    let holed = polygon_sheet(&mut world, &[&round, &small(0.5, &regular(4))]);
+    assert_eq!(world.face(holed).sides(), Err(NoSides::RimCorners(4)));
+    // Just below, at and just above the bound of 5 degrees: 73, 72 and 71 corners turn by 4.93, 5 and 5.07.
+    for (corners, expected) in [(73, Ok(73)), (72, Ok(72)), (71, Err(NoSides::RimCorners(71)))] {
+        let holed = polygon_sheet(&mut world, &[&round, &small(0.5, &regular(corners))]);
+        let hole = world.face(holed).sides().map(|sides| sides[1].len());
+        assert_eq!(hole, expected, "{corners} corners");
+    }
+}
+
+#[test]
+fn a_loop_is_cut_at_its_four_clear_corners_and_its_kinks_stay_within_the_sides() {
+    // A rectangle whose lower side has a kink of 1 degree in its middle and whose right one bends by 20, wherever the
+    // loop starts.
+    let kink = 0.5 * 1f64.to_radians();
+    let bend = 0.5 * 20f64.to_radians();
+    let outline = [
+        (0.0, 0.0),
+        (2.0, -2.0 * kink),
+        (4.0, 0.0),
+        (4.0 + bend, 1.0),
+        (4.0, 2.0),
+        (0.0, 2.0),
+    ];
+    for start in 0..outline.len() {
+        let mut world = World::new();
+        let mut turned = outline;
+        turned.rotate_left(start);
+        let face = polygon_sheet(&mut world, &[&turned]);
+        let sides = world.face(face).sides().expect("four corners");
+        let mut pieces: Vec<usize> = sides.iter().map(Vec::len).collect();
+        assert_eq!(pieces.len(), 4, "from {start}");
+        assert_eq!(
+            world.face(face).side_lanes().iter().map(Vec::len).collect::<Vec<_>>(),
+            pieces
+        );
+        pieces.sort_unstable();
+        assert_eq!(pieces, [1, 1, 2, 2], "from {start}");
+        // Every side begins at a corner of the rectangle.
+        for lanes in world.face(face).side_lanes() {
+            let point = world.lane(lanes[0]).start_vertex().expect("a vertex").point();
+            assert!(
+                [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)]
+                    .iter()
+                    .any(|&(x, y)| point.coincides(Vec3::new(x, y, 0.0), LINEAR_RESOLUTION)),
+                "from {start}: {point:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_loop_that_turns_at_four_vertices_only_is_cut_there_and_a_fifth_kink_leaves_it_open() {
+    // A triangle whose lower side has a kink of 2 degrees in its middle, then one with a second kink beside it.
+    let depth = 2.0 * 1f64.to_radians();
+    let mut world = World::new();
+    let four = polygon_sheet(&mut world, &[&[(0.0, 0.0), (2.0, -depth), (4.0, 0.0), (2.0, 3.0)]]);
+    let sides = world.face(four).sides().expect("four vertices at which it turns");
+    assert_eq!(sides.iter().map(Vec::len).collect::<Vec<_>>(), [1; 4]);
+    let five = polygon_sheet(
+        &mut world,
+        &[&[(0.0, 0.0), (1.0, -depth), (3.0, -depth), (4.0, 0.0), (2.0, 3.0)]],
+    );
+    assert_eq!(world.face(five).sides(), Err(NoSides::Corners(3)));
+}
+
+#[test]
+fn a_face_without_sides_says_how_many_corners_and_loops_it_has() {
+    let of = |loops: &[&[(f64, f64)]]| {
+        let mut world = World::new();
+        let face = polygon_sheet(&mut world, loops);
+        assert!(world.face(face).side_lanes().is_empty());
+        world.face(face).sides().expect_err("no four sides")
+    };
+    assert_eq!(of(&[&regular(3)]), NoSides::Corners(3));
+    assert_eq!(of(&[&regular(5)]), NoSides::Corners(5));
+    // A rectangle with a corner cut off.
+    assert_eq!(
+        of(&[&[(0.0, 0.0), (3.0, 0.0), (4.0, 1.0), (4.0, 4.0), (0.0, 4.0)]]),
+        NoSides::Corners(5)
+    );
+    let hole = |x: f64| [(x, 0.4), (x, 0.6), (x + 0.2, 0.6), (x + 0.2, 0.4)];
+    assert_eq!(
+        of(&[
+            &[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
+            &hole(0.2),
+            &hole(0.6)
+        ]),
+        NoSides::Loops(3)
+    );
+    // The disk cut out of a square: one closed Edge without a Vertex.
     let mut world = World::new();
     let body = unit(&mut world);
-    let (top, _) = holed(&mut world, body);
-    let sides = world.face(top).sides();
-    let mut pieces: Vec<_> = sides.iter().map(Vec::len).collect();
-    pieces.sort_unstable();
-    assert_eq!(pieces, [1, 4]);
-    assert!(world.face(top).side_lanes().is_empty());
+    let (_, disk) = holed(&mut world, body);
+    assert_eq!(world.face(disk).sides(), Err(NoSides::Corners(0)));
 }
 
 #[test]
@@ -322,6 +429,81 @@ fn a_hole_is_outside_and_the_disk_cut_out_is_inside_itself() {
     assert_eq!(world.face(top).classify(inner), Containment::Inside);
     let middle = world.face(disk).inner_point();
     assert!((world.face(disk).point(middle) - Vec3::new(0.5, 0.5, 1.0)).length() < 0.2);
+}
+
+/// The unit square in the plane z = 0 as a sheet of one face that looks to `facing`, run around with the face on the left
+/// seen from there. The side along y = 1 ends `past` beyond the corner (0, 1), before it if negative; the vertex there
+/// holds both ends.
+fn square_with_an_open_corner(world: &mut World, facing: Facing, past: f64) -> FaceId {
+    let plane = Surface::Plane(Plane::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+    ));
+    let body = world.add_body(BodyKind::Sheet, name(10));
+    let shell = world.add_shell(body);
+    let corners = [Vec2::ZERO, Vec2::X, Vec2::new(1.0, 1.0), Vec2::Y];
+    let place = |uv: Vec2| Vec3::new(uv.x, uv.y, 0.0);
+    let vertices = corners.map(|c| {
+        let tol = c.coincides(Vec2::Y, LINEAR_RESOLUTION).then(|| 2.0 * past.abs());
+        world.add_vertex(place(c), tol, None)
+    });
+    let direction = match facing {
+        Facing::Outward => Direction::Along,
+        Facing::Inward => Direction::Against,
+    };
+    let mut lanes: Vec<LaneSpec> = (0..corners.len())
+        .map(|i| {
+            let j = (i + 1) % corners.len();
+            let along = corners[j] - corners[i];
+            let length = if i == 2 { 1.0 + past } else { 1.0 };
+            let edge = world.add_edge(
+                Curve::Line(Line::new(place(corners[i]), place(along))),
+                0.0,
+                length,
+                Some(vertices[i]),
+                Some(vertices[j]),
+                None,
+                None,
+            );
+            LaneSpec {
+                edge,
+                direction,
+                pcurve: PCurve::Line2(Line2::new(corners[i], along)),
+            }
+        })
+        .collect();
+    if facing == Facing::Inward {
+        lanes.reverse();
+    }
+    world.add_face(shell, plane, facing, name(100), None, vec![LoopSpec { lanes }])
+}
+
+#[test]
+fn a_path_through_the_open_corner_of_a_face_counts_alike_on_both_sides_of_its_surface() {
+    // At the corner (0, 1) of the unit square the side along y = 1 ends 4·10⁻⁴ before the other side or runs as far
+    // past it, within the tolerance of the vertex: a path from the middle of a side to a place beside the corner passes
+    // between the ends of both, or crosses the end that runs past. The square divides the places around the corner,
+    // whichever way the face looks.
+    for facing in [Facing::Outward, Facing::Inward] {
+        for past in [-4e-4, 4e-4] {
+            let mut world = World::new();
+            let id = square_with_an_open_corner(&mut world, facing, past);
+            let face = world.face(id);
+            let (index, loops) = (LaneIndex::new(face), own_loops(face));
+            let offsets = [-6e-4, -3e-4, -1.5e-4, 1.5e-4, 3e-4, 6e-4];
+            for (dx, dy) in offsets.iter().flat_map(|&x| offsets.map(|y| (x, y))) {
+                let uv = Vec2::new(dx, 1.0 + dy);
+                let side = if dx > 0.0 && dy < 0.0 {
+                    Containment::Inside
+                } else {
+                    Containment::Outside
+                };
+                let case = format!("{facing:?}, {past} past the corner, at {uv:?}");
+                assert_eq!(face.classify(uv), side, "{case}");
+                assert_eq!(face.classify_with(uv, &index), side, "{case}, with the index");
+                assert_eq!(face.try_classify_against(&loops, uv), Some(side), "{case}, planned");
+            }
+        }
+    }
 }
 
 #[test]
@@ -393,6 +575,101 @@ fn classifying_with_the_index_of_the_lanes_gives_the_same_answers() {
         }
         let shifted = Vec2::new(3.0 + 2.0 * TAU, 1.0);
         assert_eq!(f.classify_with(shifted, &index), f.classify(shifted));
+    }
+}
+
+/// An L in the ground plane, [0, 4] × [0, 2] with [0, 2] × [2, 4], whose corner at (4, 0) is cut off by `cut` along
+/// both sides. Its sides all run `over` past their corners, or end as far short of them where that is negative; the
+/// vertices lie at the corners with the tolerance `tol`.
+fn loose_l(world: &mut World, facing: Facing, over: f64, tol: f64, cut: f64) -> FaceId {
+    let mut corners = [
+        (0.0, 0.0),
+        (4.0 - cut, 0.0),
+        (4.0, cut),
+        (4.0, 2.0),
+        (2.0, 2.0),
+        (2.0, 4.0),
+        (0.0, 4.0),
+    ]
+    .map(|(x, y)| Vec3::new(x, y, 0.0));
+    // Seen from the other side of the plane the same loop runs the other way.
+    if facing == Facing::Inward {
+        corners.reverse();
+    }
+    let body = world.add_body(BodyKind::Sheet, name(8));
+    let shell = world.add_shell(body);
+    let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    let vertices = corners.map(|p| world.add_vertex(p, Some(tol), None));
+    let lanes = (0..corners.len())
+        .map(|i| {
+            let next = (i + 1) % corners.len();
+            let along = (corners[next] - corners[i]).normalized().expect("not zero");
+            let line = Curve::Line(Line::new(corners[i], along));
+            let (t0, t1) = (-over, corners[i].dist(corners[next]) + over);
+            let ends = [vertices[i], vertices[next]].map(Some);
+            LaneSpec {
+                pcurve: line.on_plane(&plane, t0, t1).0,
+                edge: world.add_edge(line, t0, t1, ends[0], ends[1], None, None),
+                direction: Direction::Along,
+            }
+        })
+        .collect();
+    world.add_face(
+        shell,
+        Surface::Plane(plane),
+        facing,
+        name(80),
+        None,
+        vec![LoopSpec { lanes }],
+    )
+}
+
+#[test]
+fn a_point_near_a_vertex_is_told_though_the_lanes_run_past_each_other_there_or_end_apart() {
+    // Where the lanes end apart a path passes between them, and where they run past each other it crosses one of them
+    // beyond the other: the segment that closes the loop there counts for the side that is missing.
+    let (tol, cut) = (1e-3, 1.4e-3);
+    for (over, facing) in [6e-4, -6e-4]
+        .into_iter()
+        .flat_map(|over| [Facing::Outward, Facing::Inward].map(|f| (over, f)))
+    {
+        let mut world = World::new();
+        let sheet = loose_l(&mut world, facing, over, tol, cut);
+        let face = world.face(sheet);
+        let index = LaneIndex::new(face);
+        let assert_told = |uv: Vec2, is_inside: bool| {
+            let expected = if is_inside {
+                Containment::Inside
+            } else {
+                Containment::Outside
+            };
+            assert_eq!(
+                face.classify_with(uv, &index),
+                expected,
+                "{over}, {facing:?}: at {uv:?}"
+            );
+            assert_eq!(
+                face.classify(uv),
+                expected,
+                "{over}, {facing:?}: at {uv:?} without an index"
+            );
+        };
+        let offsets = [-4e-3, -9e-4, -5e-4, -2e-4, -3e-5, 3e-5, 2e-4, 5e-4, 9e-4, 4e-3];
+        for (dx, dy) in offsets.into_iter().flat_map(|dx| offsets.map(|dy| (dx, dy))) {
+            // Between the ends of the two sides and the segment that closes the loop there neither is told.
+            let beyond = -over.signum();
+            if dx * beyond > 0.0 && dy * beyond > 0.0 && (dx + dy).abs() < over.abs() {
+                continue;
+            }
+            let off = Vec2::new(dx, dy);
+            assert_told(off, dx > 0.0 && dy > 0.0);
+            assert_told(Vec2::new(2.0, 2.0) + off, dx < 0.0 || dy < 0.0);
+        }
+        let middle = Vec2::new(4.0 - cut / 2.0, cut / 2.0);
+        for off in [3e-5, 2e-4, 1e-3] {
+            assert_told(middle + Vec2::new(-off, off), true);
+            assert_told(middle + Vec2::new(off, -off), false);
+        }
     }
 }
 

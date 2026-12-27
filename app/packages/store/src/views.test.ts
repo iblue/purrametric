@@ -19,6 +19,7 @@ import {
   activeView,
   bodyNames,
   isReady,
+  featureOfObject,
   selectedFeature,
   shownAnswer,
   sketchHolds,
@@ -686,6 +687,14 @@ describe('selectedFeature', () => {
       feature: { ...sketch, name: 5 },
       index: 1,
     });
+  });
+
+  it('names the feature of any object, selected or not: its own, or the one that made the Face', () => {
+    const main = composeView(EMPTY_VIEW, change({ faces: [{ ...bounded(1, []), feature: 5 }] }));
+    const state = { ...initial(), part, views: { ...EMPTY_VIEWS, Main: main } };
+    const made = { feature: { ...sketch, name: 5 }, index: 1 };
+    expect([1, 5, 9].map((name) => featureOfObject(state, name))).toEqual([made, made, null]);
+    expect(featureOfObject({ ...state, part: null }, 1)).toBeNull();
   });
 
   it('uses the creator of a single Face only when requested and unambiguous', () => {

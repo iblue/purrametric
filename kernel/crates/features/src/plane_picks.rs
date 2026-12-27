@@ -143,11 +143,15 @@ impl PlaneDefinition {
     /// |---|---|
     /// | plane | parallel at `distance` |
     /// | straight line | at `angle` about it; perpendicular through its middle |
-    /// | circle, arc, face of revolution | at `angle` about its axis |
+    /// | circle, arc | the plane it lies in; at `angle` about its axis |
+    /// | face of revolution | at `angle` about its axis |
+    /// | other curve | the plane it lies in, or the one it comes nearest to where it is not quite flat |
     /// | two planes | in the middle: halfway between parallel ones, bisecting crossing ones |
     /// | plane, line | through the line at `angle` from the plane |
     /// | plane, point | parallel through the point |
     /// | two lines | through the first, parallel to the second; through both where they lie in one plane |
+    /// | two circles or arcs | through the axes of both; the plane they lie in |
+    /// | curves otherwise: another kind among them, or more than two | the plane they lie in together, or come nearest to |
     /// | line, point | perpendicular to the line through the point; through both |
     /// | circle or arc, point on it | perpendicular to the curve at the point; perpendicular to the axis; through axis and point |
     /// | circle or arc, point off it and off its axis | perpendicular to the axis; perpendicular to the curve; through axis and point |
@@ -213,7 +217,13 @@ impl PlaneDefinition {
                 about(line, None, angle),
                 middle(PlaneMiddle::Line { line: line.clone() }),
             ],
-            [Given::Circle(line) | Given::Axis(line)] => vec![about(line, None, angle)],
+            [Given::Circle(line)] => vec![
+                PlaneDefinition::OfCurves {
+                    curves: vec![line.clone()],
+                },
+                about(line, None, angle),
+            ],
+            [Given::Axis(line)] => vec![about(line, None, angle)],
             [Given::Plane(first), Given::Plane(second)] => vec![middle(PlaneMiddle::Planes {
                 first: first.clone(),
                 second: second.clone(),
@@ -227,6 +237,12 @@ impl PlaneDefinition {
                 base: base.clone(),
                 point: point.clone(),
             }],
+            [Given::Circle(first), Given::Circle(second)] => vec![
+                about(first, Some(AngleFrom::Line(second.clone())), 0.0),
+                PlaneDefinition::OfCurves {
+                    curves: vec![first.clone(), second.clone()],
+                },
+            ],
             [
                 Given::Line(first) | Given::Circle(first) | Given::Axis(first),
                 Given::Line(second) | Given::Circle(second) | Given::Axis(second),
@@ -255,7 +271,17 @@ impl PlaneDefinition {
             [Given::Point(a), Given::Point(b), Given::Point(c)] => vec![PlaneDefinition::ThreePoints {
                 points: [a.clone(), b.clone(), c.clone()],
             }],
-            _ => Vec::new(),
+            _ => {
+                let curve = |given: &Given| match given {
+                    Given::Line(curve) | Given::Circle(curve) | Given::Curve(curve) => Some(curve.clone()),
+                    Given::Plane(_) | Given::Axis(_) | Given::Point(_) => None,
+                };
+                let curves: Option<Vec<Reference>> = given.iter().map(curve).collect();
+                match curves {
+                    Some(curves) if !curves.is_empty() => vec![PlaneDefinition::OfCurves { curves }],
+                    _ => Vec::new(),
+                }
+            }
         }
     }
 

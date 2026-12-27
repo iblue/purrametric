@@ -85,7 +85,7 @@ The kernel answers the question (a query of the protocol, `tangentChain`, with t
 
 ## Open points
 
-- Whether the curves of surface profiles, sweep paths and loft sections take pieces as well.
+- Whether the curves of the profiles of Extrude, Revolve and Rib as surfaces, sweep paths and loft sections take pieces as well. meowNURBS and Planar Surface take them.
 - Whether a construction point entity cuts (here: every point entity cuts; construction curves do not).
 - Pieces of the curves of a spatial sketch, which need the intersection of its curves in space.
 - Tangent chains of pieces of sketch curves (from step 2) and of pieces of edges (from step 3).

@@ -2,7 +2,7 @@
 
 Status: signed off as a whole; what is built and what is not stands in the section [State of the implementation](#state-of-the-implementation).
 
-This document specifies how surfaces are shaped by their control points, aligned with each other, laid out as light four-sided patches and judged, and how that work appears in the feature tree. It builds on [freeform.md](freeform.md), which defines the net of a Face, its held Edges and the base fit, and changes three of its decisions (section [What changes in Freeform](#what-changes-in-freeform)).
+This document specifies how surfaces are shaped by their control points, aligned with each other, laid out as light four-sided patches and judged, and how that work appears in the feature tree. It builds on [freeform.md](freeform.md), which defines the net of a Face, its held Edges and the base fit, and changes two of its decisions (section [What changes in Freeform](#what-changes-in-freeform)).
 
 ## Goal
 
@@ -42,13 +42,13 @@ A designer brings an existing Face into form, makes it lighter and softer, lays 
 | Situation | What the command Freeform does |
 |---|---|
 | the Face was never shaped | inserts a Freeform |
-| a Freeform before the rollback bar names the Face | opens that Freeform; the page says so and offers a new step |
+| a Freeform before the rollback bar names the Face, or the Face it was cut from | opens that Freeform; the page says so and offers a new step |
 | several do | opens the last of them |
 | the Freeform is suppressed | inserts a Freeform |
-| several Faces are picked and one Freeform names them all | opens it |
+| several Faces are picked and the same Freeform is the last of each | opens it |
 | several Faces are picked otherwise | inserts one Freeform of all |
 
-A Freeform before a trim is opened before the trim: the untrimmed master is shaped, and the trim, the fillets and the sheets aligned with it follow.
+Edit Net opens the same Freeform, also where it is itself selected in the tree, and is offered only where there is one; a double click on the Face does the same. A Freeform before a trim is opened before the trim: the untrimmed master is shaped, and the trim, the fillets and the sheets aligned with it follow.
 
 ## The layer
 
@@ -77,7 +77,9 @@ A stroke is an entry that has not been folded into the layer yet. The kernel rep
 | Corners | four picked Vertices are the corners; the Edges between two of them are one side |
 | Even, flow only | the rows are evened out within the surface, the shape stays |
 
-**Lightest net.** For a tolerance the kernel searches the net with the fewest control points that stays within it and whose held Edges hold, and the UI writes its degree and spans into the feature as numbers. It is a tool and not a mode: a net that changed its size on a regeneration would take the layer out of its own space without anybody asking for it.
+**Spans by a tolerance or by numbers.** A new Freeform has degree 5 and the fewest spans that keep it within 0.01 mm of the Face ([freeform.md](freeform.md#spans-by-tolerance)), so that the first net lies on its Face with its joints within the limits of a class A surface. The spans follow the Face until it is shaped; from then on that Face keeps them, so that no regeneration takes the layer out of its own space. A user who wants a lighter net than the tolerance allows gives the spans by numbers, and reads at the Edges what they cost.
+
+**Lightest net.** The search above keeps the degree. The tool Lightest net searches the degrees too, for the net with the fewest control points within the tolerance whose held Edges hold, and the UI writes its degree and spans into the feature as numbers. It is a tool and not a mode, since it also chooses the direction. **Add rows** doubles the spans, of a tolerance those it found, and gives them by numbers.
 
 **Softness.** With a softness δ > 0 the base net is not the nearest to the Face but the fairest whose distance from it stays within δ. The distance is measured, not estimated.
 
@@ -183,8 +185,7 @@ The distance is the smallest of 1, 2 and 5 times a power of ten that lays about 
 ## What changes in Freeform
 
 1. Edits on several Faces are allowed: an entry names its Face.
-2. A miss of G1 to G3 is reported, not refused (its open point 2 keeps the kernel's tolerance as the judge).
-3. The target of a held Edge no longer always keeps the length of the derivative across: tension scales it.
+2. The target of a held Edge no longer always keeps the length of the derivative across: tension scales it.
 
 ## State of the implementation
 
@@ -198,7 +199,7 @@ The distance is the smallest of 1, 2 and 5 times a power of ten that lays about 
 | a Face cut along a line of its Surface | `parameter_cut.rs` in `pm-operations`, as a second way of Split Line ([surface-features.md](surface-features.md#split-line-along-a-line-of-the-surface)) |
 | sheets that cut each other, and the join of what stays | `mutual_trim.rs` there, Mutual Trim ([surface-features.md](surface-features.md#mutual-trim)) |
 | solids from the regions that sheets enclose | `enclosed.rs` there, Enclose ([surface-features.md](surface-features.md#enclose)) |
-| the page, the handles in the view, Align | `freeform-feature.tsx`, `freeform.ts`, `modes/freeform-nets.ts` in the UI |
+| the page, the handles in the view, Align, Edit Net | `freeform-feature.tsx`, `freeform.ts`, `modes/freeform-nets.ts` in the UI |
 | the handles of a net and of a cage | `modes/handles.ts` in the UI, with the values typed after a drag in `modes/handle-value.ts` |
 | Zebra, Contours, Sides | `render/face-analysis.ts` and `render/shaders/analysis.ts` in the viewer |
 | undo and redo of an open page | the store (`draftHistory`) and `modes/history.ts` |

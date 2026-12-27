@@ -3,6 +3,8 @@
 // them by identity.
 import type { RequestBody } from '@purrametric/protocol';
 
+import type { ExchangeTimes } from './exchange-times';
+
 /** Number of entries the log keeps; older ones are dropped. A session of editing rarely needs more to find a bug. */
 export const LOG_LIMIT = 200;
 
@@ -26,6 +28,8 @@ export interface RequestLogEntry {
   readonly queuedAt: number;
   readonly sentAt: number | null;
   readonly doneAt: number | null;
+  /** When its exchange happened on the network; none where the transport has no network, and until it is known. */
+  readonly network: ExchangeTimes | null;
   /** Size of the request's JSON in bytes, once sent. */
   readonly requestBytes: number | null;
   /** Size of the reply's envelope in bytes, once received. */
@@ -59,6 +63,23 @@ export class RequestLog {
   add(entry: RequestLogEntry): void {
     const entries = [...this.#entries, entry];
     this.#entries = entries.length > LOG_LIMIT ? entries.slice(entries.length - LOG_LIMIT) : entries;
+  }
+
+  /**
+   * Puts the times of an exchange into the entry it belongs to: the last one sent before it started. The client has one
+   * exchange at a time, so there is one; times of an entry already dropped are dropped.
+   *
+   * # Preconditions
+   * The times are of the clock of the entries.
+   *
+   * # Cost
+   * O(LOG_LIMIT).
+   */
+  time(times: ExchangeTimes): void {
+    const entry = this.#entries.findLast(({ sentAt }) => sentAt !== null && sentAt <= times.startedAt);
+    if (entry !== undefined) {
+      this.update(entry.id, { network: times });
+    }
   }
 
   /**

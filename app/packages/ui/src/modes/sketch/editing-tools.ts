@@ -29,6 +29,7 @@ import {
   isExtendable,
   isFixed,
   isFreeform,
+  isOfOwnEntities,
   isLeg,
   legsOf,
   linesOnLegs,
@@ -174,12 +175,52 @@ function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): readonl
 }
 
 /**
+ * Adds to `moving`, what moves with the dragged point `point`, what offsets of curves of the sketch move with it: where it
+ * is a point of such an offset the curves this is taken from, with their points, and those they are taken from in turn;
+ * then every offset taken from a curve that moves. No point comes to lie on the parallel of its own curve.
+ *
+ * # Cost
+ * O(offsets · (entities + points)).
+ */
+function addOffsetsAlong(point: NameId, moving: Set<NameId>, lookup: SketchLookup): void {
+  const { derivations, entities, points } = lookup.sketch;
+  // In the order they were made: each is taken from curves drawn before it.
+  const offsets = derivations.filter(isOfOwnEntities);
+  const above = new Set<NameId>();
+  const of = lookup.point(point)?.derivation ?? null;
+  if (of !== null) {
+    above.add(of);
+  }
+  for (const { name, ownSources = [] } of offsets.toReversed()) {
+    if (above.has(name)) {
+      for (const source of ownSources.flatMap((taken) => lookup.entity(taken) ?? [])) {
+        for (const moved of [source.name, ...entityPoints(source.geometry)]) {
+          moving.add(moved);
+        }
+        if (source.derivation !== null) {
+          above.add(source.derivation);
+        }
+      }
+    }
+  }
+  for (const { name, ownSources = [] } of offsets) {
+    if (ownSources.some((source) => moving.has(source))) {
+      for (const made of [...entities, ...points].filter(({ derivation }) => derivation === name)) {
+        moving.add(made.name);
+      }
+    }
+  }
+}
+
+/**
  * What a dragged point, as found on its turn, must not snap to: itself, the entities on it and the curves the sketch
  * holds it on, which move with it on every turn (a line that turns with the handle of a spline lies under the pointer
  * wherever it goes, and the handle would stick to it), and on its own turn the other points of the entities on it,
  * which it would collapse them onto, and the lines on the legs of a conic or a spline among them: with its shoulder on
  * one, or an end on the leg of the other, a conic is none, and the polygon of a spline folds onto itself. Their copies on
  * other turns lie elsewhere and stay targets: a point let go on the copy of the other end of its line closes a ring.
+ * Nor to the offsets that go along with these curves, and a point of an offset not to what this is taken from
+ * (see `addOffsetsAlong`).
  */
 function hangingOn({ name: point, turn: on }: Seen, lookup: SketchLookup): Excluded {
   const moving = new Set<NameId>([point, ...(lookup.point(point)?.heldOn ?? [])]);
@@ -196,6 +237,7 @@ function hangingOn({ name: point, turn: on }: Seen, lookup: SketchLookup): Exclu
       }
     }
   }
+  addOffsetsAlong(point, moving, lookup);
   return (name, turn) => moving.has(name) || (turn === on && collapsing.has(name));
 }
 

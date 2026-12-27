@@ -43,12 +43,21 @@ use crate::analytic_box::ranges3;
 use crate::approximation::composed_bounds;
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER};
+use crate::domain::{CurveDomain, DomainLimit};
 use crate::eval::CurveEval;
 use crate::periodic::{periods_up_to, representative_from};
 
 /// The length of the derivatives of the map of a piece: the value and the derivatives up to
 /// [`MAX_DERIVATIVE_ORDER`]. Follows from it.
 const JET: usize = MAX_DERIVATIVE_ORDER + 1;
+
+/// The largest kink of a chain of edges over which the chain reads as going on, in radians: 5 degrees between the
+/// tangents at the joint ([`ChainPiece::turn_to`]); beyond it the chain has a corner there. One bound for the whole
+/// kernel: a blend that reads the body as given goes on over such a kink, and the outline of a face has no corner at it.
+/// A choice. What is laid along the chain does not jump at it: a cubic spline through points at equal distances along
+/// the chain rounds a kink by an amount that grows in proportion to the angle, at this bound to at most 1.5 % of the
+/// distance between the points.
+pub const WIDE_KINK: f64 = PI / 36.0;
 
 /// How two pieces of a chain meet at a joint ([`CurveChain::joint`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +72,8 @@ pub enum JointKind {
 
 /// A piece of a chain: a range of a curve, run in a direction.
 ///
-/// Invariant: t0 < t1, both finite. Established by [`ChainPiece::new`].
+/// Invariant: t0 < t1, both finite. Established by [`ChainPiece::new`]. The curve is evaluated over [t0, t1], as that
+/// of an edge over its range is. Established by its caller.
 ///
 /// # Cost
 /// The curve (cheap to clone), two numbers and a flag.
@@ -83,7 +93,7 @@ impl ChainPiece {
     /// The piece of `curve` over [`t0`, `t1`], run against its parameter if `reversed`.
     ///
     /// # Preconditions
-    /// t0 < t1, both finite.
+    /// t0 < t1, both finite; the curve is evaluated over [t0, t1].
     pub fn new(curve: Curve, t0: f64, t1: f64, reversed: bool) -> ChainPiece {
         assert!(
             t0.is_finite()
@@ -207,9 +217,7 @@ impl ChainPiece {
     /// assert_eq!(line.joint_with(&up, LINEAR_RESOLUTION), JointKind::Corner);
     /// ```
     pub fn joint_with(&self, next: &ChainPiece, tol: f64) -> JointKind {
-        let angle = self
-            .tangent_at(self.end_parameter())
-            .angle(next.tangent_at(next.start_parameter()));
+        let angle = self.turn_to(next);
         let length = |p: &ChainPiece| p.length().unwrap_or(f64::INFINITY);
         let shorter = smaller_exact(
             length(self),
@@ -228,6 +236,30 @@ impl ChainPiece {
         } else {
             JointKind::Corner
         }
+    }
+
+    /// The angle in radians by which the direction of travel turns where `next` begins: 0 where the chain runs straight
+    /// on, π where it runs back.
+    ///
+    /// # Preconditions
+    /// `next` begins where this piece ends; both have a tangent there.
+    ///
+    /// # Cost
+    /// Two derivatives.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ChainPiece, Curve, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line along x, then one along y: a right angle.
+    /// let along = |from: Vec3, d: Vec3| ChainPiece::new(Curve::Line(Line::new(from, d)), 0.0, 1.0, false);
+    /// let turn = along(Vec3::ZERO, Vec3::X).turn_to(&along(Vec3::X, Vec3::Y));
+    /// assert!((turn - std::f64::consts::FRAC_PI_2).abs() < 1e-15);
+    /// ```
+    pub fn turn_to(&self, next: &ChainPiece) -> f64 {
+        self.tangent_at(self.end_parameter())
+            .angle(next.tangent_at(next.start_parameter()))
     }
 
     /// The same piece under the similarity `t`: the image of the curve ([`CurveEval::similar`]), the range times its
@@ -1279,34 +1311,132 @@ impl CurveChain {
     }
 
     /// The range of the parameter of the chain beyond which it is not evaluated: an open chain goes on beyond its ends
-    /// along its first and its last piece, as far as their curves are evaluated ([`CurveEval::held_range`]), mapped to
-    /// the parameter of the chain; a closed chain repeats itself. The pieces inside are evaluated over their ranges
-    /// only, which lie in the held ranges of their curves. Empty where the curve of the first or the last piece is held
-    /// nowhere ([`CurveEval::held_range`]): nothing of the chain is proven held then.
+    /// along its first and its last piece, as far as their curves are evaluated ([`Curve::held_about`] the range of the
+    /// piece) and up to a pole of their maps ([`CurveChain::regular_range`]), mapped to the parameter of the chain; a
+    /// closed chain repeats itself. It holds the range of the chain.
     ///
     /// # Cost
     /// O(1) where the held ranges of the curves of the end pieces are.
-    pub fn held_range(&self) -> Option<Range> {
+    pub fn held_range(&self) -> Range {
         if self.closed {
-            return Some(Range::new(f64::NEG_INFINITY, f64::INFINITY));
+            return Range::ALL;
         }
-        let last = self.pieces.len() - 1;
-        // The end of the curve of piece `i` on the side of its parameter the chain runs on into beyond its `start` or
-        // its end, mapped to the parameter of the chain; unbounded where the curve is evaluated there.
-        let beyond = |i: usize, start: bool, open: f64| {
+        let [first, last] = self.end_pieces();
+        let held = |i: usize| self.pieces[i].curve.held_about(self.pieces[i].t0, self.pieces[i].t1);
+        Range::new(
+            self.reached(first, ChainEnd::Start, held(first)),
+            self.reached(last, ChainEnd::End, held(last)),
+        )
+    }
+
+    /// The range of the parameter over which the chain is defined and regular, over its whole parameter line, with why
+    /// it ends on each side: an open chain goes on beyond its ends along its first and its last piece, as far as their
+    /// curves are defined ([`Curve::domain_about`] the range of the piece), with their reasons, and up to a pole of
+    /// their maps ([`CurveChain::regular_range`]), a [`DomainLimit::Singular`]; a closed chain repeats itself, without
+    /// end. It holds the range of the chain, so the range is never empty.
+    ///
+    /// # Cost
+    /// The domains of the curves of the end pieces over their whole parameter lines, which a curve on a surface keeps.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, DomainLimit, Line, NurbsCurve};
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// // A line along x, then data along x over [0, 5], of which the chain takes [0, 3].
+    /// let data = |from: Vec3| -> [Vec3; 6] { std::array::from_fn(|k| from + Vec3::X * k as f64) };
+    /// let data = NurbsCurve::from_c2_quintics(&[0.0, 5.0], &[data(Vec3::X * 2.0)], None)
+    ///     .expect("regular")
+    ///     .bounded([DomainLimit::EndOfData; 2]);
+    /// let line = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 2.0, false);
+    /// let chain = CurveChain::new(vec![line, ChainPiece::new(Curve::Nurbs(Arc::new(data)), 0.0, 3.0, false)], false);
+    /// let domain = chain.domain();
+    /// assert_eq!((domain.start, domain.end), (None, Some(DomainLimit::EndOfData)));
+    /// let end = domain.range.expect("it holds the chain").hi();
+    /// assert!(chain.eval(end).dist(Vec3::X * 7.0) < 1e-12);
+    /// ```
+    pub fn domain(&self) -> CurveDomain {
+        if self.closed {
+            return CurveDomain::unlimited(f64::NEG_INFINITY, f64::INFINITY);
+        }
+        let end = |i: usize, end: ChainEnd| {
             let piece = &self.pieces[i];
-            let held = piece.curve.held_range()?;
-            let t = if start != piece.reversed { held.lo() } else { held.hi() };
-            Some(if t.is_finite() {
-                self.chain_parameter(i, t)
+            let curve = piece.curve.domain_about(piece.t0, piece.t1);
+            let range = curve.range.expect("the domain about a range holds it");
+            let limit = if end.is_low(piece.reversed) {
+                curve.start
             } else {
-                open
-            })
+                curve.end
+            };
+            let at = self.reached(i, end, range);
+            // Where the curve goes on for ever, the chain ends at a pole of its map or not at all.
+            let limit = limit.or(at.is_finite().then_some(DomainLimit::Singular));
+            (at, limit.filter(|_| at.is_finite()))
         };
-        Some(Range::new(
-            beyond(0, true, f64::NEG_INFINITY)?,
-            beyond(last, false, f64::INFINITY)?,
-        ))
+        let [first, last] = self.end_pieces();
+        let ((lo, start), (hi, end)) = (end(first, ChainEnd::Start), end(last, ChainEnd::End));
+        CurveDomain {
+            range: Some(Range::new(lo, hi)),
+            start,
+            end,
+        }
+    }
+
+    /// The indices of the first and the last piece.
+    fn end_pieces(&self) -> [usize; 2] {
+        [0, self.pieces.len() - 1]
+    }
+
+    /// The parameter of the open chain at which its piece `i`, continued beyond the end `end` of the chain, comes to
+    /// the end of `range`, a range of the parameter of its curve that holds that of the piece. Where the curve goes on
+    /// for ever there, the pole of the map ([`CurveChain::regular_range`]) or ±∞; ±∞ also where the end lies at or
+    /// beyond the parameter the map tends to: the map of a piece alone with a pole on one side approaches one
+    /// parameter of the curve on the other and never reaches beyond it.
+    ///
+    /// # Preconditions
+    /// The chain is open; `i` is its first piece for its start, its last for its end.
+    fn reached(&self, i: usize, end: ChainEnd, range: Range) -> f64 {
+        let (p, m) = (&self.pieces[i], self.maps[i]);
+        let (lo, hi) = self.regular_range();
+        let t = if end.is_low(p.reversed) { range.lo() } else { range.hi() };
+        let (regular, open) = match end {
+            ChainEnd::Start => (lo, f64::NEG_INFINITY),
+            ChainEnd::End => (hi, f64::INFINITY),
+        };
+        if !t.is_finite() {
+            return regular;
+        }
+        let tau = (t - p.start_parameter()) / (p.end_parameter() - p.start_parameter());
+        let tends = !m.identity
+            && compare_exact(
+                (1.0 - m.ratio) * tau,
+                1.0,
+                "a place against the one the map tends to at infinity: a rounding before it the parameter is so far \
+                 out that either is the end",
+            ) != Ordering::Less;
+        if tends { open } else { self.chain_parameter(i, t) }
+    }
+}
+
+/// An end of an open chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChainEnd {
+    /// Where its first piece begins.
+    Start,
+    /// Where its last piece ends.
+    End,
+}
+
+impl ChainEnd {
+    /// Whether the chain runs on beyond this end towards falling parameters of the curve of the piece there, which runs
+    /// against its curve where `reversed`.
+    fn is_low(self, reversed: bool) -> bool {
+        match self {
+            ChainEnd::Start => !reversed,
+            ChainEnd::End => reversed,
+        }
     }
 }
 

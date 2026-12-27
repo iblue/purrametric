@@ -1,10 +1,13 @@
-// Tests of running tools: Finish commits what the cage shows, a closed cage is asked nothing more about its preview, what
-// Transform starts with, and the vertices of a selection.
+// Tests of running tools: what a tool starts with from the selection of the model, Finish commits what the cage shows
+// while a tool is chosen, a closed cage is asked nothing more about its preview, what Transform starts with, and the
+// vertices of a selection.
+import { change, mesh } from '@purrametric/protocol/testing';
 import { describe, expect, it } from 'vitest';
 
 import { centreOf, finishWithTool, followPreview, startTool, verticesOfSelection } from './tool-run';
 import { toolById } from './tool-registry';
 import { face, openCage, type OpenCage, vertex } from './subd.fixture';
+import { type SubdTool, type Values } from './tool';
 
 /** The cage open on the kernel double, its preview following the chosen tool as the mode's controller has it. */
 async function following(): Promise<OpenCage & { readonly stop: () => void }> {
@@ -24,6 +27,31 @@ function sentAfterOpen(context: OpenCage): string[] {
   const types = context.transport.requests.map((request) => request.body.type);
   return types.slice(types.lastIndexOf('openSubd') + 1).filter((type) => type !== 'savePart');
 }
+
+/** The values `tool` starts with where the faces 31 and 32 of one body and their edge 41 are there, some selected. */
+async function startedWith(tool: SubdTool, selection: readonly number[]): Promise<Values | undefined> {
+  const context = await openCage();
+  context.kernel.model = [
+    change({ bodies: [{ name: 9, solid: true, faces: [31, 32] }], faces: [mesh(31, 9, [41]), mesh(32, 9, [41])] }),
+  ];
+  await context.app.actions.cancelSubd();
+  context.app.actions.select(selection);
+  await startTool(context.app, context.ui, tool);
+  return context.app.store.getState().subd?.tool?.values;
+}
+
+describe('starting a tool from the model', () => {
+  it('takes the selected objects its first list takes, in the order they were selected', async () => {
+    const fromFaces = toolById('fromFaces');
+    expect((await startedWith(fromFaces, [32, 41, 31]))?.faces).toEqual([32, 31]);
+    expect((await startedWith(fromFaces, []))?.faces).toEqual([]);
+    expect((await startedWith(toolById('pipe'), [32, 41]))?.path).toEqual([41]);
+  });
+
+  it('leaves the sections of a loft empty, which the selection does not divide', async () => {
+    expect((await startedWith(toolById('loft'), [41]))?.sections).toEqual([[], []]);
+  });
+});
 
 describe('finishing the cage', () => {
   it('applies the tool whose preview is shown, so that a box clicked and finished is a box', async () => {

@@ -1,0 +1,161 @@
+{
+  "test": "planar/a-line-of-a-sketch-and-a-piece-of-an-edge-close-half-an-opening",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 11,
+      "edges": 30,
+      "vertices": 20,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 55481.964747674334,
+      "centroid": [
+        43.58856088560886,
+        -54.12822807846914,
+        27.0
+      ],
+      "min": [
+        -49.46955719557196,
+        -108.25645615693828,
+        0.0
+      ],
+      "max": [
+        136.64667896678966,
+        0.0,
+        54.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 8 Right, Sketch 1 / Line 12 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left, Sketch 1 / Line 9 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 9 Right, Sketch 1 / Line 10 Right, Sketch 1 / Line 11 Right, Sketch 1 / Line 12 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 11)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 8 Right, Sketch 1 / Line 12 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left, Sketch 1 / Line 9 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 9 Right, Sketch 1 / Line 10 Right, Sketch 1 / Line 11 Right, Sketch 1 / Line 12 Right)›)",
+        "Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 8 Right, Sketch 1 / Line 12 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left, Sketch 1 / Line 9 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Side(Sketch 1 / Line 11)))",
+        "Fillet 2 · Blend(Edge(Merged(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 1 / Line 12)), Merged(Extrude 2 · Side(Sketch 1 / Line 5), Extrude 2 · Side(Sketch 1 / Line 9))))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 7), Extrude 2 · Side(Sketch 1 / Line 1), Extrude 2 · Side(Sketch 1 / Line 7))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 2 · Side(Sketch 1 / Line 2))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · Side(Sketch 1 / Line 3))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 6), Extrude 1 · Side(Sketch 1 / Line 10), Extrude 2 · Side(Sketch 1 / Line 6))",
+        "Merged(Extrude 2 · Side(Sketch 1 / Line 5), Extrude 2 · Side(Sketch 1 / Line 9))"
+      ]
+    },
+    {
+      "name": "PlanarSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 5,
+      "vertices": 5,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 1443.852398523985,
+      "centroid": [
+        0.0,
+        -94.88745246690138,
+        27.0
+      ],
+      "min": [
+        0.0,
+        -108.25645615693828,
+        0.0
+      ],
+      "max": [
+        0.0,
+        -81.51844877686447,
+        54.0
+      ],
+      "faceNames": [
+        "PlanarSurface 1 · Face(Sketch 2 / Line 1, Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4)), Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 8 Right, Sketch 1 / Line 12 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left, Sketch 1 / Line 9 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 9 Right, Sketch 1 / Line 10 Right, Sketch 1 / Line 11 Right, Sketch 1 / Line 12 Right)›)), Edge(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Side(Sketch 1 / Line 11))), Merged(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 1 / Line 12))), Edge(Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 8 Right, Sketch 1 / Line 12 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left, Sketch 1 / Line 9 Left)›), Merged(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 1 / Line 12))) ‹Sketch 2: Piece, Around(Sketch 2 / SketchPoint 1, Vertex(Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 8 Right, Sketch 1 / Line 12 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left, Sketch 1 / Line 9 Left)›), Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · Side(Sketch 1 / Line 3)), Merged(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 1 / Line 12))))›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 381,
+        "Projections": 63
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 1123,
+        "CurveSurfaceIntersections": 50,
+        "Projections": 139,
+        "SurfaceEvaluations": 424
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 246,
+        "Classifications": 202,
+        "CurveEvaluations": 4635,
+        "CurveSurfaceIntersections": 139,
+        "FaceIntersections": 15,
+        "LeafCopies": 33,
+        "Projections": 1824,
+        "SurfaceEvaluations": 1052,
+        "SurfaceIntersections": 15
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 21,
+        "CurveEvaluations": 973,
+        "CurveSurfaceIntersections": 50,
+        "IsolationParts": 364,
+        "LeafCopies": 36,
+        "Projections": 115,
+        "RootSteps": 21,
+        "SurfaceEvaluations": 610,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "Classifications": 18,
+        "CurveEvaluations": 1079,
+        "CurveSurfaceIntersections": 72,
+        "IsolationParts": 364,
+        "LeafCopies": 45,
+        "Projections": 165,
+        "RootSteps": 15,
+        "SurfaceEvaluations": 584,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "DeleteFace 3",
+      "counters": {
+        "CurveEvaluations": 443,
+        "CurveSurfaceIntersections": 54,
+        "LeafCopies": 17,
+        "Projections": 49,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 78
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 124,
+        "Projections": 4,
+        "SurfaceEvaluations": 55
+      }
+    }
+  ]
+}

@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_naming::{EntityKind, Name};
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, largest_tolerance};
 use pm_subd::{FaceSource, GeometrySource};
 use pm_topology::{EdgeId, FaceId, Facing};
 
@@ -93,7 +93,8 @@ impl State {
             .collect()
     }
 
-    /// The Faces `hits` as the sources of the tool From Faces: the Surface, the facing and the four sides of each.
+    /// The Faces `hits` as the sources of the tool From Faces: the Surface, the facing, the tolerance of the boundary
+    /// and the four sides or two rims of each.
     ///
     /// # Parameters
     /// - `hits`: Faces of this state.
@@ -102,22 +103,36 @@ impl State {
     /// Every hit is a Face of this state.
     ///
     /// # Returns
-    /// A source per Face, in the order of `hits`. The tool checks the boundary chains before fitting a cage.
+    /// A source per Face, in the order of `hits`. The tool checks that the boundary chains close before fitting a cage.
+    ///
+    /// # Errors
+    /// [`SubdFailure::FaceWithoutSides`] with the first Face that has neither four sides nor two rims, and why.
     ///
     /// # Cost
-    /// At most one joint per Vertex and a clone of each PCurve in the boundary chains.
-    pub fn face_sources(&self, hits: &[Located]) -> Vec<FaceSource> {
+    /// Two derivatives per Vertex and a clone of each PCurve in the boundary chains.
+    pub fn face_sources(&self, hits: &[Located]) -> Result<Vec<FaceSource>, FeatureError> {
         hits.iter()
             .map(|&hit| {
                 let Located::Face(id) = hit else {
                     panic!("a reference to a Face resolves to Faces, got {hit:?}");
                 };
                 let face = self.world().face(id);
-                FaceSource {
+                let sides = face.sides().map_err(|reason| {
+                    FeatureError::Subd(SubdFailure::FaceWithoutSides {
+                        face: self.name_of(hit),
+                        reason,
+                    })
+                })?;
+                let boundary = face.lanes().flat_map(|lane| {
+                    let vertex = lane.end_vertex().map(|vertex| vertex.tolerance());
+                    std::iter::once(lane.edge().tolerance()).chain(vertex)
+                });
+                Ok(FaceSource {
                     surface: face.surface().clone(),
-                    sides: face.sides(),
+                    sides,
                     reversed: face.facing() == Facing::Inward,
-                }
+                    tolerance: largest_tolerance(boundary),
+                })
             })
             .collect()
     }

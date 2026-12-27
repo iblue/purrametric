@@ -13,23 +13,25 @@
 //! | 5 Turning | no curve carries more than two edges ([`crowded`]); sheets turned so that the lanes of every pair run against each other ([`to_reverse`]) |
 //! | 6 Joining | the pairs joined; a pair that would get more than two lanes fails |
 //! | 7 One body | all faces in the body of the first sheet, the others removed |
-//! | 8 A solid | where asked: no boundary edge is left, and the normals point outward |
+//! | 8 Smooth edges | a joined edge along which its faces join tangentially is stored as smooth |
+//! | 9 A solid | where asked: no boundary edge is left, and the normals point outward |
 //!
 //! Steps 1, 4 and 6 are the arrangement (module `arrangement`), which the boolean runs with its selection of pieces
 //! between stamping and joining. Knitting selects nothing: every face stays.
 //!
 //! **What is asked at step 2.** Two boundary edges that are the same edge (a copy: the same curve over the same range,
-//! the ends coinciding) are joined by identity, nothing intersected along them. Two faces that a join of boundary
-//! edges makes neighbours (the faces of the two edges and those at the ends of the join), leaving it on different
-//! sides, are not intersected with each other: near the join they lie within the tolerance of each other over a band as wide as the join is close to
-//! tangent, where an intersection decides nothing. They are asked by their boundaries, each edge and vertex of one
-//! against the other face; a curve along which they cross away from the join leaves through an edge of one of them.
+//! the ends coinciding) are joined by identity, nothing intersected along them. Two faces that joins of boundary edges
+//! make neighbours are not intersected with each other: the faces of the two edges, where they leave the join on
+//! different sides, and the faces that joins link around a place where they end, e.g. those across a corner where four
+//! sheets meet. Near the join, or the corner, they lie within the tolerance of each other over a band as wide as they
+//! are close to tangent there, where an intersection decides nothing. They are asked by their boundaries, each edge and
+//! vertex of one against the other face; a curve along which they cross elsewhere leaves through an edge of one of them.
 //! **Limit:** a ring along which two neighbours cross inside both is not seen. Every other pair of faces is
 //! intersected, also faces that leave a join on the same side, folded back onto each other.
 //!
 //! **A tolerance of its own** (the gap control, module `knit_gap`): before step 1 the boundary edges no longer than it
 //! collapse and every other boundary edge and vertex on one takes at least half of it, so that what lies within it
-//! meets; after step 8 every object so raised carries what it had or what its geometry needs.
+//! meets; after step 7 every object so raised carries what it had or what its geometry needs.
 //!
 //! Without a tolerance of its own the world is unchanged where steps 1 to 3 fail; from step 4 on, and with a tolerance
 //! of its own from the start, it is changed, and a failure leaves it to whoever asked to give it up.
@@ -45,6 +47,7 @@ use crate::arrangement::join::{Joined, join, seal_tolerances, separate_fans};
 use crate::arrangement::stamp::{Stamped, Stamping};
 use crate::arrangement::table::{Carrier, Neighbours, SectionPartner, Table};
 use crate::arrangement::{ArrangementError, CandidatePair, Imprint, ParticipantSpec, Participants};
+use crate::blend::flag_smooth_among;
 use crate::knit_gap::{loosened, tightened};
 
 /// Why sheets cannot be knit. All are failures, not bugs: they depend on the model.
@@ -430,6 +433,8 @@ fn assembled(
     if let Some(loose) = &loose {
         tightened(world, body, loose)?;
     }
+    // Joining knows two boundary edges on one curve, not how the faces beside them meet.
+    flag_smooth_among(world, &joined);
     if solid {
         let open: Vec<EdgeId> = world
             .body(body)

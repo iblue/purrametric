@@ -53,6 +53,7 @@
 mod analysis;
 mod arc_anew;
 mod before;
+mod behind;
 mod bridge;
 mod chamfer;
 mod conic_joint;
@@ -63,6 +64,7 @@ mod contours;
 mod copies;
 mod corner;
 mod curve;
+mod curve_change;
 mod curve_on_faces;
 mod cut;
 mod cut_corner;
@@ -90,6 +92,8 @@ mod mirror;
 mod offset;
 mod order;
 mod own_nodes;
+mod own_offset;
+mod parallel;
 mod path;
 mod pattern;
 mod pieces;
@@ -181,6 +185,8 @@ mod mirror_tests;
 #[cfg(test)]
 mod model_tangency_tests;
 #[cfg(test)]
+mod own_offset_tests;
+#[cfg(test)]
 mod pattern_tests;
 #[cfg(test)]
 mod perpendicular_tests;
@@ -247,6 +253,7 @@ pub use id::{ConstraintId, DerivationId, EntityId, PatternId, SketchObject, Sket
 pub use linked::Followed;
 pub use loops::{EntityPiece, SketchLoop, SketchSegment};
 pub use offset::AreaBeside;
+pub use own_offset::OffsetSource;
 pub use path::SketchPath;
 pub use pattern::{
     AngularDirection, AngularStep, CurveDirection, CurveSpacing, InstanceOf, LinearDirection, LinearStep,

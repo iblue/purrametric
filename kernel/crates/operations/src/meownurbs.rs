@@ -36,6 +36,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
+use pm_analysis::MissedOrder;
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
@@ -331,6 +332,7 @@ pub(crate) fn fill(
                         outward: f.facing() == Facing::Outward,
                         pcurve: pcurve.clone(),
                         along: *direction == Direction::Along,
+                        tol: part.tol,
                     }
                 }),
             })
@@ -433,6 +435,11 @@ fn as_net(world: &mut World, parts: &[Part], built: &Built, space: NetSpace) -> 
             FreeformError::Folds { .. } | FreeformError::LayerFolds { .. } | FreeformError::Crosses { .. } => {
                 NetFailure::Folds
             }
+            FreeformError::ContinuityMissed { .. }
+            | FreeformError::CornerOffTangent { .. }
+            | FreeformError::ToleranceNotReached { .. }
+            | FreeformError::NetNotOrdered { .. }
+            | FreeformError::SidesNotOrdered { .. } => unreachable!("the spans are given and not sought"),
             FreeformError::NoCommonTangentPlane { .. }
             | FreeformError::NoTarget { .. }
             | FreeformError::TargetRefused { .. }
@@ -442,12 +449,14 @@ fn as_net(world: &mut World, parts: &[Part], built: &Built, space: NetSpace) -> 
         })
     })?;
     let edges = report.faces.iter().flat_map(|face| &face.edges);
-    let missed: BTreeMap<EdgeId, (Continuity, f64)> = edges.filter_map(|e| Some((e.edge, e.missed?))).collect();
+    let missed: BTreeMap<EdgeId, MissedOrder> = edges
+        .filter_map(|e| e.missed.first().map(|&missed| (e.edge, missed)))
+        .collect();
     let of_part = |(part, edge): (&Part, &EdgeId)| {
-        missed.get(edge).map(|&(order, measured)| MissedPiece {
+        missed.get(edge).map(|missed| MissedPiece {
             source: part.source.clone(),
-            order,
-            measured,
+            order: missed.order,
+            measured: missed.mismatch,
         })
     };
     Ok(parts.iter().zip(&built.edges).filter_map(of_part).collect())

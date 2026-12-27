@@ -58,6 +58,7 @@ use crate::tool::{ProfileResult, ToolOperation};
 use crate::transform::TransformFeature;
 use crate::transform_sketch::TransformSketchFeature;
 use crate::trim_surface::TrimSurfaceFeature;
+use crate::unknit::UnknitFeature;
 
 /// What every feature has apart from its parameters: its name, whether it is suppressed, whether the views hide it, and
 /// the drivers of its numbers.
@@ -204,6 +205,8 @@ pub enum Feature {
     Freeform(FreeformFeature),
     /// Sheets knit along their common boundary edges into one sheet or a solid.
     Knit(KnitFeature),
+    /// Faces taken off their bodies as sheets of their own, or copied.
+    Unknit(UnknitFeature),
     /// Sheets thickened into solids.
     Thicken(ThickenFeature),
     /// Bodies moved by a rigid motion, in place or as copies.
@@ -263,6 +266,7 @@ macro_rules! of_every_kind {
             Feature::MeowNurbs($f) => $value,
             Feature::Freeform($f) => $value,
             Feature::Knit($f) => $value,
+            Feature::Unknit($f) => $value,
             Feature::Thicken($f) => $value,
             Feature::Transform($f) => $value,
             Feature::Hollow($f) => $value,
@@ -325,6 +329,7 @@ impl Feature {
             Feature::MeowNurbs(_) => Token::MeowNurbs,
             Feature::Freeform(_) => Token::Freeform,
             Feature::Knit(_) => Token::Knit,
+            Feature::Unknit(_) => Token::Unknit,
             Feature::Thicken(_) => Token::Thicken,
             Feature::Transform(_) => Token::Transform,
             Feature::Hollow(_) => Token::Hollow,
@@ -650,6 +655,7 @@ impl Feature {
             | Feature::TrimSurface(_)
             | Feature::CutWithSurface(_)
             | Feature::PlanarSurface(_)
+            | Feature::Unknit(_)
             | Feature::PipeCut(_)
             | Feature::MutualTrim(_)
             | Feature::Enclose(_)
@@ -694,6 +700,7 @@ impl Feature {
             | Feature::MeowNurbs(_)
             | Feature::Freeform(_)
             | Feature::Knit(_)
+            | Feature::Unknit(_)
             | Feature::Thicken(_)
             | Feature::Hollow(_)
             | Feature::MoveFace(_)
@@ -750,6 +757,7 @@ impl Feature {
             | Feature::MeowNurbs(_)
             | Feature::Freeform(_)
             | Feature::Knit(_)
+            | Feature::Unknit(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
@@ -809,6 +817,7 @@ impl Feature {
             | Feature::MeowNurbs(_)
             | Feature::Freeform(_)
             | Feature::Knit(_)
+            | Feature::Unknit(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
@@ -855,6 +864,7 @@ impl Feature {
             | Feature::MeowNurbs(_)
             | Feature::Freeform(_)
             | Feature::Knit(_)
+            | Feature::Unknit(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
@@ -984,7 +994,8 @@ impl Feature {
             | Feature::MutualTrim(_)
             | Feature::Enclose(_)
             | Feature::Draft(_)
-            | Feature::Knit(_) => Vec::new(),
+            | Feature::Knit(_)
+            | Feature::Unknit(_) => Vec::new(),
         };
         let mut inputs: Vec<Name> = objects
             .into_iter()
@@ -1118,7 +1129,8 @@ impl Feature {
             | Feature::SplitLine(_)
             | Feature::Subd(_)
             | Feature::Import(_)
-            | Feature::Knit(_) => Ok(Vec::new()),
+            | Feature::Knit(_)
+            | Feature::Unknit(_) => Ok(Vec::new()),
         }
     }
 

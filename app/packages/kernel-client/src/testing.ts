@@ -99,8 +99,17 @@ export class ScriptedTransport implements CancellableTransport {
    */
   stopsInPlace = false;
 
-  /** Ends the held exchange as `stopsInPlace` says. */
+  /**
+   * Whether a stop reaches the kernel while the reply is held. One that does not leaves the reply held until `release`,
+   * as where the kernel is done and the reply is slow to arrive.
+   */
+  stopArrives = true;
+
+  /** Ends the held exchange as `stopsInPlace` and `stopArrives` say. */
   cancel(): void {
+    if (!this.stopArrives) {
+      return;
+    }
     const held = this.#held;
     this.#held = null;
     if (!held) {

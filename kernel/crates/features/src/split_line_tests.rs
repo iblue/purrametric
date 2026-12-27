@@ -1,25 +1,31 @@
 //! Tests of the Split Line feature: the Faces of a Surface Sketch split along its curves, as its regions split them,
-//! with the new Edges named after their entities; the curves that split nothing, the sketches it refuses, and Faces
-//! changed between the sketch and the feature.
+//! and the Faces in the plane of a planar sketch, with the new Edges named after their entities; the curves that split
+//! nothing, the sketches it refuses, and Faces changed between the sketch and the feature.
 
+use std::f64::consts::PI;
+
+use pm_analysis::prelude::*;
 use pm_expression::{Expression, Number, NumberKind, Variable, VariableTable};
+use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::Turns;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, ParameterAxis};
+use pm_geometry::{Curve, CurveEval, Frame, ParameterAxis, Plane};
 use pm_naming::{EntityKind, Name, NameBody, Reference, Token};
 use pm_numerics::{Vec2, Vec3};
-use pm_sketch::{DerivationKind, Derived, SketchEdit, SurfacePlace};
+use pm_sketch::{CircleEntity, DerivationKind, Derived, EntityGeometry, SketchEdit, SurfacePlace};
 use pm_topology::BodyKind;
 
+use crate::piece_tests::lines;
 use crate::prelude::*;
 use crate::surface_sketch_tests::{
     CARRIED, HEIGHT, RADIUS, cylinder, line_edits, line_edits_after, middle_of, sketch_on_cylinder, slot,
     surface_sketch,
 };
-use crate::tests::{circle, created, face_reference, sketch_on};
+use crate::tests::{Block, block, circle, created, ellipse, face_reference, sketch_on, solved_sketch};
+use crate::tool_tests::spatial_sketch;
 use crate::{
-    BasePlane, Feature, FeatureError, FeatureParameter, ParameterError, Part, PlaneChoice, ReferenceError, SplitAlong,
-    SplitLineFeature, SurfaceLine, SurfacePlacement, resolve_faces,
+    BasePlane, Feature, FeatureError, FeatureParameter, ParameterError, Part, PlaneChoice, PlaneDefinition,
+    PlaneFeature, ReferenceError, SplitAlong, SplitLineFeature, SurfaceLine, SurfacePlacement, resolve_faces,
 };
 
 /// The height of a ring around the mantle of [`cylinder`] above the origin of a sketch in the middle of the mantle.
@@ -265,11 +271,182 @@ fn curves_across_a_join_split_both_faces_and_the_edge_between_them() {
     );
 }
 
+/// The width of the block of [`block`] along x, its depth along y and its height along z, from the origin.
+const BLOCK: [f64; 3] = [20.0, 10.0, 5.0];
+
+/// The areas of the Faces of the Bodies of the state after `at` that lie at the height `z`, ascending.
+fn areas_at(part: &Part, at: usize, z: f64) -> Vec<f64> {
+    let world = part.state_after(at).expect("computed").world();
+    let level = Plane::new(Frame::new(Vec3::Z * z, Vec3::Z, Vec3::X).expect("not parallel"));
+    let mut areas: Vec<f64> = world
+        .faces()
+        .iter()
+        .map(|(id, _)| world.face(id))
+        .filter(|face| face.lies_in_plane(&level).is_some())
+        .map(|face| face.area().expect("an area"))
+        .collect();
+    areas.sort_by(f64::total_cmp);
+    areas
+}
+
+/// Whether `areas` are `expected`, one by one.
+fn are(areas: &[f64], expected: &[f64]) -> bool {
+    areas.len() == expected.len() && areas.iter().zip(expected).all(|(a, e)| (a - e).abs() < 1e-9)
+}
+
+/// The block with a sketch on its top with the edits `edits`, in the coordinates of the block, and a Split Line of it:
+/// the part and the index of the Split Line, or its error, and the sketch.
+fn split_top(edits: &[SketchEdit]) -> (Part, usize, Result<usize, FeatureError>) {
+    let Block { mut part, .. } = block();
+    let top = face_reference(&part, 1, Token::End);
+    let sketch = sketch_on(&mut part, PlaneChoice::On(top), edits);
+    let split = split_line(&mut part, sketch);
+    (part, sketch, split)
+}
+
+/// The name of the entity number `n` of the sketch at `at`, in the order of its entities.
+fn entity(part: &Part, at: usize, n: usize) -> Name {
+    let sketch = solved_sketch(part, at);
+    let (_, entity) = sketch.entities().nth(n).expect("the entity");
+    entity.name.clone()
+}
+
 #[test]
-fn a_sketch_in_a_plane_is_refused() {
+fn a_line_from_edge_to_edge_splits_the_face_its_sketch_lies_on() {
+    // Across the top at x = 6; from the corner at the origin to the opposite Edge at x = 6; and beyond the Face on both
+    // sides. Each is one new Edge named after the line, and only the top is split.
+    let [width, depth, height] = BLOCK;
+    let cases = [
+        ([6.0, 0.0, 6.0, depth], [6.0 * depth, 14.0 * depth]),
+        ([0.0, 0.0, 6.0, depth], [3.0 * depth, 17.0 * depth]),
+        ([6.0, -4.0, 6.0, depth + 7.0], [6.0 * depth, 14.0 * depth]),
+    ];
+    for (line, expected) in cases {
+        let (part, sketch, split) = split_top(&lines(&[line]));
+        let split = split.expect("splits");
+        assert!(are(&areas_at(&part, split, height), &expected), "{line:?}");
+        assert!(are(&areas_at(&part, split, 0.0), &[width * depth]), "the bottom stays");
+        assert_eq!(faces_of_solid(&part, split), 7);
+        assert_eq!(split_edges(&part, split), vec![vec![entity(&part, sketch, 0)]]);
+        // The Split Line consumes its sketch, as a feature that takes its regions does.
+        assert_eq!(
+            part.features()[split].consumes(),
+            vec![part.features()[sketch].name().clone()]
+        );
+    }
+}
+
+#[test]
+fn a_face_that_faces_against_the_sketch_is_split_along_curves_of_every_kind() {
+    // The bottom of the block lies in Top and faces down, against a sketch there: a circle beside an ellipse.
+    let Block { mut part, .. } = block();
+    let mut edits = ellipse(13.0, 5.0, 3.0, 2.0);
+    let first = edits.len();
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(4.0, 5.0, 0.0),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Circle(CircleEntity {
+            center: created(first),
+            radius: 2.0,
+        }),
+        construction: false,
+    });
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let split = split_line(&mut part, sketch).expect("splits");
+    let (disc, oval) = (4.0 * PI, 6.0 * PI);
+    assert!(are(
+        &areas_at(&part, split, 0.0),
+        &[disc, oval, BLOCK[0] * BLOCK[1] - disc - oval]
+    ));
+    assert_eq!(split_edges(&part, split).len(), 2);
+}
+
+#[test]
+fn curves_that_separate_nothing_in_the_plane_split_nothing() {
+    let [width, depth, _] = BLOCK;
+    let mut unused = lines(&[[6.0, 0.0, 6.0, depth]]);
+    for edit in &mut unused {
+        if let SketchEdit::AddEntity { construction, .. } = edit {
+            *construction = true;
+        }
+    }
+    for (what, edits) in [
+        ("an end inside the Face", lines(&[[6.0, 0.0, 6.0, 7.0]])),
+        ("both ends inside the Face", lines(&[[6.0, 2.0, 6.0, 7.0]])),
+        ("along an Edge", lines(&[[0.0, 0.0, width, 0.0]])),
+        ("beyond the Face", lines(&[[-6.0, 0.0, -6.0, depth]])),
+        ("construction geometry", unused),
+        ("no curve", Vec::new()),
+    ] {
+        let (part, sketch, split) = split_top(&edits);
+        let expected = ParameterError::NothingSplit {
+            sketch: part.features()[sketch].name().clone(),
+        };
+        let error = split.expect_err(what);
+        assert!(
+            matches!(&error, FeatureError::Parameter(found) if *found == expected),
+            "{what}: {error:?}"
+        );
+    }
+    // A sketch in a plane no Face lies in.
     let (mut part, _) = cylinder();
     let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Front), &circle(0.0, 0.0, 1.0));
-    let error = split_line(&mut part, sketch).expect_err("a sketch in a plane");
+    let error = split_line(&mut part, sketch).expect_err("no Face");
+    assert!(
+        matches!(error, FeatureError::Parameter(ParameterError::NothingSplit { .. })),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn only_the_curves_with_two_pieces_of_the_face_beside_them_split_it() {
+    // A line across the top, and one from it that ends inside: the second splits nothing and leaves no slit.
+    let [_, depth, height] = BLOCK;
+    let (part, sketch, split) = split_top(&lines(&[[6.0, 0.0, 6.0, depth], [6.0, 4.0, 12.0, 4.0]]));
+    let split = split.expect("splits");
+    assert!(are(&areas_at(&part, split, height), &[6.0 * depth, 14.0 * depth]));
+    let across = entity(&part, sketch, 0);
+    assert!(split_edges(&part, split).iter().all(|names| *names == [across.clone()]));
+    // Carried on to the next Edge it parts the larger piece.
+    let (part, _, split) = split_top(&lines(&[[6.0, 0.0, 6.0, depth], [6.0, 4.0, 20.0, 4.0]]));
+    let areas = areas_at(&part, split.expect("splits"), height);
+    assert!(are(&areas, &[14.0 * 4.0, 6.0 * depth, 14.0 * 6.0]), "{areas:?}");
+}
+
+#[test]
+fn a_line_across_two_faces_in_its_plane_splits_both_and_their_common_edge() {
+    let [_, depth, height] = BLOCK;
+    let (mut part, _, split) = split_top(&lines(&[[6.0, 0.0, 6.0, depth]]));
+    split.expect("splits");
+    // The top lies in two Faces now; a sketch on one of them goes on across the other.
+    let level = Reference::restore(EntityKind::Plane, part.new_feature_name(Token::Plane));
+    let plane = part.insert(Feature::Plane(PlaneFeature::new(
+        level.name().clone(),
+        PlaneDefinition::Offset {
+            base: PlaneChoice::Base(BasePlane::Top),
+            distance: height,
+            reverse: false,
+        },
+        false,
+    )));
+    part.regenerate(plane).expect("a plane at the top");
+    let sketch = sketch_on(&mut part, PlaneChoice::On(level), &lines(&[[0.0, 4.0, 20.0, 4.0]]));
+    let at = split_line(&mut part, sketch).expect("splits both");
+    let areas = areas_at(&part, at, height);
+    assert!(
+        are(&areas, &[6.0 * 4.0, 6.0 * 6.0, 14.0 * 4.0, 14.0 * 6.0]),
+        "{areas:?}"
+    );
+    assert_eq!(split_edges(&part, at).len(), 2, "an Edge on each Face");
+}
+
+#[test]
+fn a_spatial_sketch_is_refused() {
+    let Block { mut part, .. } = block();
+    spatial_sketch(&mut part, &lines(&[[6.0, 0.0, 6.0, 10.0]]));
+    let sketch = part.features().len() - 1;
+    let error = split_line(&mut part, sketch).expect_err("a sketch in space");
     assert!(
         matches!(error, FeatureError::Reference(0, ReferenceError::WrongKind)),
         "{error:?}"

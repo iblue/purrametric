@@ -335,7 +335,7 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
       return null;
     }
     const points = picked.nodes.map((node) => netPoint(net, node));
-    const entry = newEntry(found.spec, face, points, { frame: axes, falloff });
+    const entry = newEntry(net, face, points, { frame: axes, falloff });
     return {
       kind: 'move',
       before: found.spec,

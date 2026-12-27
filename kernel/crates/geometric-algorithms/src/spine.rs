@@ -48,9 +48,9 @@ mod tests {
     use std::f64::consts::TAU;
     use std::sync::Arc;
 
+    use pm_geometry::test_support::offset_cylinder;
     use pm_geometry::{
-        Circle, CurveEval, Cylinder, ExtrusionSurface, Frame, JointKind, Line, Line2, NurbsCurve, OffsetSurface,
-        PCurve, Surface, SurfaceCurve,
+        Circle, CurveEval, Cylinder, Frame, JointKind, Line, Line2, NurbsCurve, PCurve, Surface, SurfaceCurve,
     };
     use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3};
 
@@ -60,18 +60,6 @@ mod tests {
     /// The frame at the origin with z up.
     fn ground() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
-    }
-
-    /// The offset by 0.5 of the circle of radius 2 about z extruded along z: a procedural surface, the cylinder of
-    /// radius 2.5, parametrized by the angle and the height.
-    fn offset_cylinder() -> Surface {
-        let base = Surface::Extrusion(Arc::new(ExtrusionSurface::new(
-            Curve::Circle(Circle::new(ground(), 2.0)),
-            Vec3::Z,
-        )));
-        Surface::Offset(Arc::new(
-            OffsetSurface::on(base, 0.5).expect("an extrusion of a circle carries an offset"),
-        ))
     }
 
     /// The curve on `surface` along the line from `from` in the direction `direction` of its parameter plane.

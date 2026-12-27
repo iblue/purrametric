@@ -3,19 +3,20 @@
 //! where the distance is measured along the surface, edges without a closed form, and the failures.
 
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
+use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::test_support::{ROUND_RANGE, on_top, top_and_round};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    Circle, Curve, CurveEval, Cylinder, DomainLimit, Frame, Line, Line2, NurbsCurve, PCurve, Sphere, SupportSide,
-    Surface,
+    Circle, Curve, CurveEval, Cylinder, DomainLimit, Frame, Line, Line2, NurbsCurve, PCurve, PCurveEval, Sphere,
+    SupportSide, Surface, SurfaceCurve,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, asin, atan2, cos, part_bounds, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, CheckScope, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, World};
 
 use crate::boolean_tests::{block, extruded_from, name_all, sheet_in, tube};
 use crate::prelude::*;
@@ -994,6 +995,92 @@ fn top_round_and_mantle(world: &mut World) -> (BodyId, EdgeId, FaceId) {
         .expect("the edge across the round at its end")
         .id();
     (body, across, round_id)
+}
+
+/// The round of [`top_and_round`] alone, cut across in its middle: two faces of one radian each around the axis on one
+/// blend surface, with a quarter of a circle of radius 1 between them. Returns the body, that edge, and the second face
+/// with its edge along the top, which that one follows in the loop of the face.
+fn round_in_halves(world: &mut World) -> (BodyId, EdgeId, FaceId, EdgeId) {
+    let mut whole = World::new();
+    let (_, low) = top_and_round(&mut whole);
+    let round = whole.edge(low).lanes().next().expect("the lane on the round").face();
+    let surface = round.surface().clone();
+    let Surface::Blend(blend) = &surface else {
+        panic!("the round is a blend surface");
+    };
+    let (u0, u1) = ROUND_RANGE;
+    let [at_top, at_mantle] =
+        [SupportSide::Right, SupportSide::Left].map(|side| blend.contact_pcurves(side, u0, u1).expect("fits").0);
+    let on_round = |pcurve: &PCurve| Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve.clone())));
+    let places = [u0, 0.5 * (u0 + u1), u1];
+    let [tops, lows] = [&at_top, &at_mantle].map(|rim| {
+        let curve = on_round(rim);
+        places.map(|u| world.add_vertex(curve.eval(u), None, None))
+    });
+    let [along_top, along_mantle] = [(&at_top, tops), (&at_mantle, lows)].map(|(rim, ends)| {
+        [0, 1].map(|k| {
+            let (from, to) = (Some(ends[k]), Some(ends[k + 1]));
+            world.add_edge(on_round(rim), places[k], places[k + 1], from, to, None, None)
+        })
+    });
+    // From the top to the mantle, in the length along the parameter plane.
+    let across = [0, 1, 2].map(|k| {
+        let way = at_mantle.eval(places[k]) - at_top.eval(places[k]);
+        let line = Line2::new(at_top.eval(places[k]), way.normalized().expect("a band of a width"));
+        let pcurve = PCurve::Line2(line);
+        let (from, to) = (Some(tops[k]), Some(lows[k]));
+        let edge = world.add_edge(on_round(&pcurve), 0.0, way.length(), from, to, None, None);
+        (edge, pcurve)
+    });
+    let body = world.add_body(BodyKind::Sheet, name(Token::Body, 1));
+    let shell = world.add_shell(body);
+    let faces = [0, 1].map(|k| {
+        let lane = |(edge, pcurve): (EdgeId, &PCurve), direction: Direction| LaneSpec {
+            edge,
+            direction,
+            pcurve: pcurve.clone(),
+        };
+        let [start, end] = [k, k + 1].map(|k| (across[k].0, &across[k].1));
+        let lanes = vec![
+            lane((along_top[k], &at_top), Direction::Against),
+            lane(start, Direction::Along),
+            lane((along_mantle[k], &at_mantle), Direction::Along),
+            lane(end, Direction::Against),
+        ];
+        let name = name(Token::Face, k as u32 + 1);
+        let loops = vec![LoopSpec { lanes }];
+        world.add_face(shell, surface.clone(), round.facing(), name, None, loops)
+    });
+    name_all(world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the round in two faces");
+    (body, across[1].0, faces[1], along_top[1])
+}
+
+#[test]
+fn an_edge_on_a_closed_curve_grows_by_less_than_the_rest_of_its_turn() {
+    // The edge along the top moves over the tube of the round, and the quarter of a circle between the two faces grows
+    // around the tube by the distance: after another 3π/2 = 4.71 it comes to its own other end.
+    let mut world = World::new();
+    let (body, between, face, top) = round_in_halves(&mut world);
+    assert!(near(world.edge(between).length(), FRAC_PI_2));
+    let failures = [
+        (4.72, ExtendError::CrossesItself(face)),
+        (1e6, ExtendError::CrossesItself(face)),
+        (1e9, ExtendError::EdgeEnds(between)),
+    ];
+    for (distance, failure) in failures {
+        let failed = world
+            .extend_edges(&[top], distance)
+            .expect_err("more than the rest of the turn");
+        assert_eq!(failed, failure, "by {distance}");
+    }
+    // By 1 the tube is covered over an angle of 1 from its top inwards, at the radius 4 − sin φ around the axis.
+    let before = area(&world, body);
+    world.extend_edges(&[top], 1.0).expect("less than the rest of the turn");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![]);
+    let grown = area(&world, body) - before;
+    assert!(near(grown, 3.0 + cos(1.0)), "{grown}");
 }
 
 /// The window of the data of the blend surface of a face.

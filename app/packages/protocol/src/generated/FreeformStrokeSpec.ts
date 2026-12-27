@@ -15,7 +15,15 @@ entry: FreeformEntrySpec, } | { "type": "even",
  */
 face: number, 
 /**
- * The control points (i, j), i along U, of the net of the degree and the spans of the feature.
+ * The degree along U and V of the net it was made on.
+ */
+degree: [number, number], 
+/**
+ * The spans along U and V of that net.
+ */
+spans: [number, number], 
+/**
+ * The control points (i, j) of that net, i along U.
  */
 points: Array<[number, number]>, 
 /**

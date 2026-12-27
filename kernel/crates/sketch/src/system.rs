@@ -61,6 +61,8 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{ArcEntity, Entity, EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, PatternId, SketchPointId};
 use crate::lengths::Lengths;
+use crate::own_offset::OffsetPlace;
+use crate::parallel::{CurveEnd, Parallel, ParallelEnd};
 use crate::pattern::{InstanceMotion, InstanceOf, PlacedPaths, Steps};
 use crate::quantity::{
     Across, Axis, Grad, RowRef, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space,
@@ -309,6 +311,10 @@ const SCALE_CHORDS: usize = 16;
 /// combinations of its neighbours at a rounding or two each, and its product and sum in the derivatives of the jet. Four
 /// spacings are eight such roundings.
 const COORDINATE_ROUNDING: f64 = 4.0;
+
+/// The residual of a point of an offset, in mm, where its source is no curve, e.g. a line whose ends lie on each other:
+/// a hundred metres, more than any step of a solve in a sketch leaves, so that no step ends there.
+const NO_PARALLEL: f64 = 1e5;
 
 /// A curve at one place as continuity there and a point held there take it: its first three derivatives by a parameter
 /// that runs from that place to the side its curve comes from (into the curve at an end, see [`Builder::sides`] inside
@@ -599,6 +605,24 @@ enum Equation {
         original: usize,
         motion: usize,
     },
+    /// A point of an offset on the parallel of one of its sources, run on beyond its end where that is a line or an arc
+    /// ([`Parallel::apart`]). `parallel` indexes the parallels of the system.
+    OnParallel {
+        point: usize,
+        parallel: usize,
+        near: Option<CurveEnd>,
+    },
+    /// A point of an offset at the end of the parallel of one of its sources ([`Parallel::end`]).
+    AtParallelEnd {
+        point: usize,
+        parallel: usize,
+        end: CurveEnd,
+    },
+    /// The middle of an arc whose ends are held on the circle about its centre by other equations: on that circle and
+    /// as far from the one end as from the other.
+    MiddleOfArc(ArcColumns),
+    /// The radius of a circle of an offset: that of its source and `by`.
+    RadiusApart { radius: usize, of: usize, by: f64 },
     /// Continuity of `order` (1, 2 or 3) of two curves at their common point, by their jets there (`a` and `b` index
     /// the jets of the system), both running to the sides their curves come from: the components across the tangent
     /// of the first of T_a × T_b (order 1), of κB_a + κB_b (order 2; κB changes its sign with the sense
@@ -630,7 +654,9 @@ impl Equation {
             | Equation::Fix { .. }
             | Equation::OnTurn { .. }
             | Equation::InInstance { .. }
+            | Equation::AtParallelEnd { .. }
             | Equation::AtJet { .. } => dimension,
+            Equation::MiddleOfArc(_) => 2,
             Equation::Coordinate { .. }
             | Equation::AxisDistance { .. }
             | Equation::HeldRadius { .. }
@@ -659,19 +685,24 @@ impl Equation {
             | Equation::AngleInSpace { .. }
             | Equation::Radius { .. }
             | Equation::ArcAngle { .. }
+            | Equation::OnParallel { .. }
+            | Equation::RadiusApart { .. }
             | Equation::DistanceRatio { .. } => 1,
         }
     }
 
     /// Stage 2: writes the residuals and the rows of the Jacobian at `at`, with `curves` the fixed curves, `jets` the
-    /// jets and `motions` the motions of instances of the system; `placed` keeps the curves these go along from one
-    /// equation to the next.
+    /// jets, `motions` the motions of instances and `parallels` the parallels of the system; `placed` keeps the curves
+    /// the motions go along from one equation to the next.
     fn evaluate(
         &self,
         at: At<'_>,
-        curves: &[Arc<Curve>],
-        jets: &[Jet],
-        motions: &[HeldMotion],
+        Shapes {
+            curves,
+            jets,
+            motions,
+            parallels,
+        }: Shapes<'_>,
         placed: &mut PlacedPaths,
         rows: &mut Rows<'_>,
     ) {
@@ -888,6 +919,46 @@ impl Equation {
                 for k in 0..at.dimension {
                     rows.set_residual(k, at.x[point + k] - moved.place[k]);
                 }
+            }
+            Equation::OnParallel { point, parallel, near } => {
+                let parallel = &parallels[parallel];
+                let p = at.point(point);
+                let Some(apart) = parallel.apart(p.value, near, |&c| at.point(c).value) else {
+                    rows.row(NO_PARALLEL);
+                    return;
+                };
+                let mut row = rows.row(apart.distance);
+                row.spatial(apart.by_point, &p);
+                for (&column, &by) in parallel.source.points().iter().zip(&apart.by_source) {
+                    row.spatial(by, &at.point(column));
+                }
+            }
+            Equation::AtParallelEnd { point, parallel, end } => {
+                let parallel = &parallels[parallel];
+                let there = parallel.end(end, |&c| at.point(c).value);
+                let mut rows = rows.vector(at.dimension);
+                rows.by_point(1.0, point, &Mat3::IDENTITY);
+                for k in 0..at.dimension {
+                    let off = |end: &ParallelEnd| at.x[point + k] - end.place[k];
+                    rows.set_residual(k, there.as_ref().map_or(NO_PARALLEL, off));
+                }
+                let by_source = there.iter().flat_map(|end| &end.by_source);
+                for (&column, by) in parallel.source.points().iter().zip(by_source) {
+                    rows.by_point(-1.0, column, by);
+                }
+            }
+            Equation::MiddleOfArc(arc) => {
+                let (c, m) = (at.point(arc.center), at.point(arc.mid));
+                let (s, e) = (at.point(arc.start), at.point(arc.end));
+                let (rs, rm) = (s.minus(&c).length(), m.minus(&c).length());
+                rows.row(rm.value - rs.value).scalar(1.0, &rm).scalar(-1.0, &rs);
+                let (ds, de) = (m.minus(&s).length(), m.minus(&e).length());
+                rows.row(ds.value - de.value).scalar(1.0, &ds).scalar(-1.0, &de);
+            }
+            Equation::RadiusApart { radius, of, by } => {
+                rows.row(at.x[radius] - at.x[of] - by)
+                    .grad(1.0, &Grad::unit(radius))
+                    .grad(-1.0, &Grad::unit(of));
             }
             Equation::SamePlace { a, b } => {
                 for k in 0..at.dimension {
@@ -1177,6 +1248,21 @@ pub(crate) struct System {
     /// The motions to the instances that something holds, by the index in their equations: one for all points of an
     /// instance.
     motions: Vec<HeldMotion>,
+    /// The parallels of sources of offsets of which something holds a point, by the index in their equations.
+    parallels: Vec<Parallel<usize>>,
+}
+
+/// What the equations of a system name by an index.
+#[derive(Clone, Copy)]
+struct Shapes<'a> {
+    /// The fixed curves.
+    curves: &'a [Arc<Curve>],
+    /// The jets of the conditions of continuity.
+    jets: &'a [Jet],
+    /// The motions to instances.
+    motions: &'a [HeldMotion],
+    /// The parallels of the sources of offsets.
+    parallels: &'a [Parallel<usize>],
 }
 
 /// The motion to an instance of which something holds a point.
@@ -1337,6 +1423,7 @@ impl System {
                 places[column + k] = position[k];
             }
         }
+        let of_steps = sketch.signs_since(before.solved);
         let mut builder = Builder {
             dimension,
             metric: metric.as_deref(),
@@ -1352,13 +1439,15 @@ impl System {
             curves: Vec::new(),
             jets: Vec::new(),
             motions: Vec::new(),
+            parallels: Vec::new(),
+            nodes_of: &of_steps,
         };
         // A rigid motion keeps an arc an arc: an entity of an instance needs no equation of its own. Nor does an edge
         // of the model that is held point by point; on a way that takes the model back it would contradict its points,
         // which go straight where the arc turns. One that was cut back has an end of the sketch, which its equation
         // keeps on it.
         let is_held = |e: &Entity| e.is_taken() && e.geometry.points().into_iter().all(|p| sketch.is_fixed(p));
-        let has_equations = |e: &Entity| e.instance.is_none() && !is_held(e);
+        let has_equations = |e: &Entity| e.instance.is_none() && !e.follows && !is_held(e);
         for (id, e) in sketch.own_entities().filter(|(_, e)| has_equations(e)) {
             match &e.geometry {
                 EntityGeometry::Arc(a) => {
@@ -1432,7 +1521,6 @@ impl System {
             }
         }
         // A point of an instance lies at its original moved to the instance, owned by no constraint either.
-        let of_steps = sketch.signs_since(before.solved);
         let mut motion_to: BTreeMap<(PatternId, Steps), usize> = BTreeMap::new();
         for &id in points.keys() {
             let Some(InstanceOf { pattern, of, steps }) = sketch.point(id).instance else {
@@ -1451,6 +1539,20 @@ impl System {
                     point: builder.column(id),
                     original: builder.column(of),
                     motion,
+                },
+            );
+        }
+        // A point of an offset of entities of the sketch that something holds goes with these, owned by no constraint.
+        for (&id, _) in points.iter().filter(|(id, _)| sketch.point(**id).follows) {
+            builder.offset_point(id);
+        }
+        for (circle, source, by) in sketch.offset_circles() {
+            builder.push(
+                None,
+                Equation::RadiusApart {
+                    radius: radii[&circle],
+                    of: radii[&source],
+                    by,
                 },
             );
         }
@@ -1490,7 +1592,8 @@ impl System {
             builder.constraint(id, &c.constraint);
         }
         let (equations, owners) = (builder.equations, builder.owners);
-        let (curves, jets, motions) = (builder.curves, builder.jets, builder.motions);
+        let (curves, jets) = (builder.curves, builder.jets);
+        let (motions, parallels) = (builder.motions, builder.parallels);
         System {
             dimension,
             metric,
@@ -1503,6 +1606,7 @@ impl System {
             curves,
             jets,
             motions,
+            parallels,
         }
     }
 
@@ -1546,6 +1650,32 @@ impl System {
                 unreachable!("only a circle has a radius among the unknowns");
             };
             state[column] = circle.radius;
+        }
+        state
+    }
+
+    /// The unknowns as they stand in `sketch`, those of points it does not have as they stand in `solution`: an offset
+    /// of entities of the sketch may have got them in a solve.
+    ///
+    /// # Preconditions
+    /// `solution` has the points and circles of the sketch of the system, `sketch` those of them that are no part of
+    /// an offset.
+    ///
+    /// # Cost
+    /// O(unknowns · log(points + entities)).
+    pub(crate) fn state_before(&self, sketch: &Sketch, solution: &Sketch) -> Vector {
+        let mut state = self.state_of(solution);
+        for (point, column) in self.point_columns() {
+            if let Some(point) = sketch.try_point(point) {
+                for k in 0..self.dimension {
+                    state[column + k] = point.position[k];
+                }
+            }
+        }
+        for (circle, column) in self.radius_columns() {
+            if let Some(EntityGeometry::Circle(circle)) = sketch.try_entity(circle).map(|e| &e.geometry) {
+                state[column] = circle.radius;
+            }
         }
         state
     }
@@ -1666,6 +1796,8 @@ impl System {
             curves: Vec::new(),
             jets: Vec::new(),
             motions: Vec::new(),
+            parallels: Vec::new(),
+            nodes_of: sketch,
         };
         builder.on_curve(None, point, curve);
         let (_, jacobian) = self.evaluated(&builder.equations, builder.owners.len(), &state);
@@ -1701,7 +1833,8 @@ impl System {
     /// The residuals and the Jacobian of `equations`, which have `count` rows, at `x`.
     ///
     /// # Preconditions
-    /// `x` has one entry per unknown, and the fixed curves and the jets the equations name are those of the system.
+    /// `x` has one entry per unknown, and the fixed curves, the jets, the motions and the parallels the equations name
+    /// are those of the system.
     fn evaluated(&self, equations: &[Equation], count: usize, x: &Vector) -> (Vector, Matrix) {
         assert_eq!(x.len(), self.unknowns(), "one value per unknown");
         let mut residuals = Vector::zeros(count);
@@ -1712,9 +1845,15 @@ impl System {
             dimension: self.dimension,
             metric: self.metric.as_deref(),
         };
+        let shapes = Shapes {
+            curves: &self.curves,
+            jets: &self.jets,
+            motions: &self.motions,
+            parallels: &self.parallels,
+        };
         let mut placed = PlacedPaths::default();
         for e in equations {
-            e.evaluate(at, &self.curves, &self.jets, &self.motions, &mut placed, &mut rows);
+            e.evaluate(at, shapes, &mut placed, &mut rows);
         }
         assert_eq!(rows.written(), count, "every equation writes its rows");
         (residuals, jacobian)
@@ -1746,6 +1885,10 @@ struct Builder<'a> {
     jets: Vec<Jet>,
     /// The motions to the instances of the equations so far.
     motions: Vec<HeldMotion>,
+    /// The parallels of the equations so far.
+    parallels: Vec<Parallel<usize>>,
+    /// The sketch the nodes of a spline belong to that has its own ([`Sketch::signs_since`]).
+    nodes_of: &'a Sketch,
 }
 
 impl Builder<'_> {
@@ -1762,6 +1905,45 @@ impl Builder<'_> {
 
     fn geometry(&self, e: EntityId) -> &EntityGeometry<SketchPointId> {
         &self.sketch.entity(e).geometry
+    }
+
+    /// Takes a parallel into those of the system; its index there.
+    fn beside(&mut self, of: Parallel<SketchPointId>) -> usize {
+        self.parallels.push(Parallel {
+            source: of.source.map(|p| self.points[p]),
+            laid: of.laid,
+            distance: of.distance,
+        });
+        self.parallels.len() - 1
+    }
+
+    /// The equations of a point of an offset of entities of the sketch ([`Sketch::place_in_offset`]).
+    fn offset_point(&mut self, id: SketchPointId) {
+        let point = self.column(id);
+        // One whose place nothing tells is free until the offset is settled anew.
+        let Some(place) = self.sketch.place_in_offset(id, self.nodes_of) else {
+            return;
+        };
+        match place {
+            OffsetPlace::Corner(sides) => {
+                let sides = sides.map(|(of, near)| (self.beside(of), near));
+                for (parallel, near) in sides {
+                    self.push(None, Equation::OnParallel { point, parallel, near });
+                }
+            }
+            OffsetPlace::End(of, end) => {
+                let parallel = self.beside(of);
+                self.push(None, Equation::AtParallelEnd { point, parallel, end });
+            }
+            OffsetPlace::On(other) => {
+                let b = self.column(other);
+                self.push(None, Equation::SamePlace { a: point, b });
+            }
+            OffsetPlace::MiddleOf(arc) => {
+                let arc = self.arc(arc);
+                self.push(None, Equation::MiddleOfArc(arc));
+            }
+        }
     }
 
     fn line(&self, e: EntityId) -> LineColumns {
@@ -2207,14 +2389,13 @@ impl Builder<'_> {
         let mut jacobian = Matrix::zeros(count, self.start.len());
         let mut rows = Rows::new(&mut residuals, &mut jacobian);
         let placed = &mut PlacedPaths::default();
-        unscaled.evaluate(
-            self.starts(),
-            &self.curves,
-            &self.jets,
-            &self.motions,
-            placed,
-            &mut rows,
-        );
+        let shapes = Shapes {
+            curves: &self.curves,
+            jets: &self.jets,
+            motions: &self.motions,
+            parallels: &self.parallels,
+        };
+        unscaled.evaluate(self.starts(), shapes, placed, &mut rows);
         let rounding = (0..count).map(|row| {
             let by_coordinates = (0..self.start.len()).map(|c| (jacobian[(row, c)] * self.start[c]).abs());
             by_coordinates.sum::<f64>() * COORDINATE_ROUNDING * f64::EPSILON
@@ -2524,8 +2705,15 @@ impl Builder<'_> {
                 conic: self.conic(curve),
             },
             EntityGeometry::FixedCurve(f) => {
-                let f = f.clone();
-                self.on_fixed_curve(self.column(point), &f)
+                let (f, point) = (f.clone(), self.column(point));
+                match self.sketch.parallel_along(curve, self.nodes_of) {
+                    Some(parallel) => Equation::OnParallel {
+                        point,
+                        parallel: self.beside(parallel),
+                        near: None,
+                    },
+                    None => self.on_fixed_curve(point, &f),
+                }
             }
             EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)

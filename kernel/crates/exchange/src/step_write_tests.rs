@@ -10,8 +10,8 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    BlendSection, ChainPiece, Circle, Coincidence, ConicArc, Curve, CurveChain, Ellipse, Frame, KnotVector, Law, Line,
-    NurbsCurve, NurbsSurface, Plane, Surface, SurfaceEval,
+    BlendSection, ChainPiece, Circle, Coincidence, ConicArc, Curve, CurveChain, Ellipse, FIT_BETWEEN_PLACES, Frame,
+    KnotVector, Law, Line, NurbsCurve, NurbsSurface, Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -19,10 +19,11 @@ use pm_numerics::{
 };
 use pm_operations::prelude::*;
 use pm_operations::{
-    BlendCell, BlendChainSpec, BlendOptions, BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, GuideInfluence,
-    LoftCell, LoftEnds, ProfileLoop, ProfileSegment, SectionCourses, SweepCell, SweepEnd, SweepPath,
+    BlendCell, BlendChainSpec, BlendOptions, BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, FaceImage,
+    GuideInfluence, LoftCell, LoftEnds, ProfileLoop, ProfileSegment, SectionCourses, SkinCell, SweepCell, SweepEnd,
+    SweepPath,
 };
-use pm_topology::{BlendKind, BodyId, Direction, Facing, World};
+use pm_topology::{BlendKind, BodyId, Direction, EdgeId, Facing, World};
 
 use crate::step_write::flag;
 use crate::{ExchangeBody, ImportCell, StepHeader, StepWriteError, WrittenStep, read_step, write_step};
@@ -631,7 +632,10 @@ fn an_extruded_spline_is_a_b_spline_exactly_and_its_fit_is_the_same_solid() {
         face.surface(),
         pm_oriented_geometry::prelude::OrientedFaceRef::uv_layout(face).range,
     );
-    let (fitted, deviation) = face.surface().fitted(region).expect("a smooth surface");
+    let (fitted, deviation) = face
+        .surface()
+        .fitted(region, pm_numerics::FIT_ACCURACY)
+        .expect("a smooth surface");
     assert!(deviation <= pm_numerics::FIT_ACCURACY);
     let Surface::Nurbs(exact) = read
         .body(back[0])
@@ -725,9 +729,74 @@ fn an_extruded_ellipse_is_fitted_within_the_accuracy() {
         (written.exact_faces, written.fitted_faces, written.fitted_edges),
         (2, 1, 0)
     );
-    assert!(written.deviation <= pm_numerics::FIT_ACCURACY);
+    assert!(written.deviation * FIT_BETWEEN_PLACES <= LINEAR_RESOLUTION);
     assert!(written.uncertainty < 2.0 * LINEAR_RESOLUTION);
     assert!(written.text.contains("ELLIPSE"));
+}
+
+#[test]
+fn the_offset_of_a_revolved_spline_is_fitted_within_the_linear_resolution() {
+    // A spindle about the y axis with a side of six cubic spans, half a turn of it, every face moved inwards by 2: the
+    // curvature of the offset of its side jumps at every knot of the side, in both directions.
+    let side = [
+        (23.0, 0.0),
+        (23.5, 10.0),
+        (24.7, 32.0),
+        (33.2, 65.0),
+        (41.4, 101.0),
+        (42.4, 138.0),
+        (41.3, 171.0),
+        (32.4, 188.0),
+        (29.0, 195.0),
+    ];
+    let (bottom, top) = (Vec3::ZERO, Vec3::new(0.0, 195.0, 0.0));
+    let side: Vec<Vec3> = side.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
+    let (first, last) = (side[0], side[side.len() - 1]);
+    let profile = ProfileLoop {
+        segments: vec![
+            segment(bottom, first, 0),
+            ProfileSegment {
+                t0: 0.0,
+                t1: (side.len() - 3) as f64,
+                curve: cubic(side),
+                direction: Direction::Along,
+                name: named(Token::Line, 1),
+            },
+            segment(last, top, 2),
+            segment(top, bottom, 3),
+        ],
+        corners: vec![bottom, first, last, top],
+    };
+    let (mut world, solid) = revolved(&[profile], PI);
+    let inner = world
+        .offset_solid(
+            solid,
+            |_| FaceImage::offset(-2.0),
+            |cell| match cell {
+                SkinCell::Body => named(Token::Body, 2),
+                SkinCell::Face(_, name) => name.clone(),
+                SkinCell::Step(..) => named(Token::Face, 9),
+            },
+        )
+        .expect("the solid is wider than twice the distance");
+    assert!(
+        world
+            .body(inner[0])
+            .faces()
+            .any(|f| matches!(f.surface(), Surface::Offset(_)))
+    );
+    let (written, _, _) = round_trip(&world, &inner);
+    assert_eq!(written.fitted_faces, 1);
+    assert!(
+        written.deviation > pm_numerics::FIT_ACCURACY,
+        "no finer than it has to be"
+    );
+    assert!(written.deviation * FIT_BETWEEN_PLACES <= LINEAR_RESOLUTION);
+    assert!(
+        written.uncertainty <= 2.0 * LINEAR_RESOLUTION,
+        "{}",
+        written.uncertainty
+    );
 }
 
 #[test]
@@ -900,6 +969,12 @@ fn a_loft_is_fitted_within_the_accuracy() {
 
 /// The unit cube with its top face on a bilinear NURBS patch over exactly that face, as a file would give it.
 pub(crate) fn cube_with_a_nurbs_top() -> BoundarySpec {
+    cube_with_a_nurbs_top_to(1.0)
+}
+
+/// [`cube_with_a_nurbs_top`] with a patch that ends at x = `end`, so that the face runs on over its extension from
+/// there to x = 1.
+fn cube_with_a_nurbs_top_to(end: f64) -> BoundarySpec {
     let corner = |i: usize| Vec3::new((i & 1) as f64, ((i >> 1) & 1) as f64, (i >> 2) as f64);
     let vertices: Vec<Vec3> = (0..8).map(corner).collect();
     let mut edges = Vec::new();
@@ -935,7 +1010,12 @@ pub(crate) fn cube_with_a_nurbs_top() -> BoundarySpec {
     let top = NurbsSurface::new(
         Arc::clone(&linear),
         linear,
-        vec![vertices[4], vertices[6], vertices[5], vertices[7]],
+        vec![
+            vertices[4],
+            vertices[6],
+            Vec3::new(end, 0.0, 1.0),
+            Vec3::new(end, 1.0, 1.0),
+        ],
         Vec::new(),
     )
     .expect("a flat patch");
@@ -1003,6 +1083,44 @@ fn a_nurbs_surface_within_its_knots_is_written_as_it_is() {
 }
 
 #[test]
+fn a_nurbs_surface_that_ends_before_its_face_by_less_than_the_tolerance_of_an_edge_is_written_as_it_is() {
+    // The patch of the top ends `short` before the edge at x = 1. Whether the edge may miss it by that is up to the
+    // tolerance of the edge; without one the face lies on a stretch the B-spline of the file does not have.
+    let short = 5.0 * LINEAR_RESOLUTION;
+    let written_with = |tolerance: f64| {
+        let mut world = World::new();
+        let solid = world
+            .import_bodies(&cube_with_a_nurbs_top_to(1.0 - short), import_name)
+            .expect("a cube")[0];
+        let edges: Vec<EdgeId> = world.body(solid).edges().map(|e| e.id()).collect();
+        for edge in edges {
+            world.edge_mut(edge).set_tol(tolerance);
+        }
+        let (written, read, back) = round_trip(&world, &[solid]);
+        let top = read
+            .body(back[0])
+            .faces()
+            .find_map(|f| match f.surface() {
+                Surface::Nurbs(top) => Some(top.u_knots().degree()),
+                _ => None,
+            })
+            .expect("the top is a B-spline");
+        (written, top)
+    };
+    let (written, degree) = written_with(2.0 * short);
+    assert_eq!((written.exact_faces, written.fitted_faces, degree), (6, 0, 1));
+    // The file states the gap between the edge and the end of the patch.
+    assert!(
+        written.uncertainty >= short - LINEAR_RESOLUTION && written.uncertainty <= 2.0 * short,
+        "{}",
+        written.uncertainty
+    );
+    let (written, degree) = written_with(LINEAR_RESOLUTION);
+    assert_eq!((written.exact_faces, written.fitted_faces, degree), (5, 1, 3));
+    assert!(written.uncertainty < short, "{}", written.uncertainty);
+}
+
+#[test]
 fn a_vertex_off_its_edges_within_the_local_bound_is_written_with_that_distance_as_its_uncertainty() {
     // The corner of the cube where three edges end is moved by 0.9 · MAX_LOCAL_TOL along the diagonal, so that it lies
     // √(2/3) of that from each of the three edges, and the import ends each edge at its foot. The distance is measured
@@ -1017,6 +1135,32 @@ fn a_vertex_off_its_edges_within_the_local_bound_is_written_with_that_distance_a
     let (written, _, _) = round_trip(&world, &[solid]);
     assert!(
         written.uncertainty > distance - LINEAR_RESOLUTION && !exceeds_local_tolerance(written.uncertainty),
+        "the file states {} for a distance of {distance}",
+        written.uncertainty
+    );
+}
+
+#[test]
+fn an_edge_off_its_surface_within_the_local_bound_is_written_with_that_distance_as_its_uncertainty() {
+    // The top of the cube lies 0.8 · MAX_LOCAL_TOL above the four edges that bound it: the kernel keeps that as their
+    // tolerance, which holds all along them. Every surface is written as it is, so the file adds nothing to the gap,
+    // and the margin for what lies between the places of the check, which would take it beyond the bound, has nothing
+    // to widen.
+    let distance = 0.8 * MAX_LOCAL_TOL;
+    let mut spec = cube_with_a_nurbs_top();
+    let top = spec.solids[0].shells[0]
+        .iter_mut()
+        .find(|face| matches!(face.surface, Surface::Nurbs(_)))
+        .expect("the top");
+    top.surface = top
+        .surface
+        .transformed(&Transform::from_translation(Vec3::Z * distance));
+    let mut world = World::new();
+    let solid = world.import_bodies(&spec, import_name).expect("a cube")[0];
+    let (written, _, _) = round_trip(&world, &[solid]);
+    assert_eq!((written.fitted_faces, written.fitted_edges), (0, 0));
+    assert!(
+        (written.uncertainty - distance).abs() < LINEAR_RESOLUTION,
         "the file states {} for a distance of {distance}",
         written.uncertainty
     );

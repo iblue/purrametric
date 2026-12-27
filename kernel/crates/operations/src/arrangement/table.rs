@@ -398,7 +398,7 @@ impl Table {
     /// [`ArrangementError::IntersectionFailed`] for a pair whose intersection fails, and for a cut piece against a
     /// third face ([`CandidatePair::CutFace`]); the errors of the groups.
     ///
-    /// Pairs of faces joined along sections of boundary edges are intersected or not as `neighbours` says.
+    /// Pairs of faces that joins of boundary edges make neighbours are intersected or not as `neighbours` says.
     ///
     /// # Cost
     /// Phase 1 O(N log N) for N objects; per pair one question; phase 2a a projection per stretch between two events and
@@ -452,8 +452,7 @@ impl Table {
             }
             table.index_events(world, participants.list.len());
             if neighbours == Neighbours::ByBoundaries {
-                let joined = table.joined_faces(world);
-                faces.retain(|&(a, b)| !joined.contains(&(a.min(b), a.max(b))));
+                table.leave_out_neighbours(world, &mut faces);
             }
             table.retain_possible_cuts(world, participants, &mut faces);
             let events_of_edges = table.events.len();
@@ -520,38 +519,94 @@ impl Table {
         }
     }
 
-    /// The pairs of faces, the smaller first, that a section of two boundary edges (each with one lane) joins: the
-    /// faces of the two edges, and at each end of the section the faces at its carriers there (a vertex: every face at
-    /// it). None of a section whose two faces leave it on the same side (their directions into the faces at its middle
-    /// the same, within the sum of the edges' tolerances over the larger face): they lie on each other there, folded
-    /// back, and are no neighbours that continue each other across the join.
+    /// Takes out of `faces` the pairs that joins of boundary edges (sections of two edges with one lane each) make
+    /// neighbours:
+    ///
+    /// | The two faces | Neighbours |
+    /// |---|---|
+    /// | at the two edges of a join | yes, if they leave it on different sides ([`folded_back`]) |
+    /// | at the two edges of joins that they all leave on the same side | no: they lie on each other there |
+    /// | linked by the joins that end at one place, e.g. across a corner where four sheets meet | yes |
     ///
     /// # Cost
-    /// O(sections · faces at their ends² · log pairs), and per section a projection onto the curve of its partner.
-    fn joined_faces(&self, world: &World) -> BTreeSet<(FaceId, FaceId)> {
-        let mut joined = BTreeSet::new();
-        let boundary = |e: EdgeId| world.edge(e).lanes().count() == 1;
+    /// O(events + sections · faces at their ends + pairs · ends of joins at a face), each times a logarithm, and per
+    /// section a projection onto the curve of its partner.
+    fn leave_out_neighbours(&self, world: &World, faces: &mut Vec<(FaceId, FaceId)>) {
+        let ordered = |a: FaceId, b: FaceId| (a.min(b), a.max(b));
+        let faces_of = |e: EdgeId| world.edge(e).faces().map(|f| f.id()).collect::<Vec<FaceId>>();
+        let mut places = self.places();
+        let (mut across, mut folded) = (BTreeSet::new(), BTreeSet::new());
+        // The faces that one join links at one place, and a number for every face at a place.
+        let mut links: Vec<Vec<usize>> = Vec::new();
+        let mut seats: BTreeMap<(usize, FaceId), usize> = BTreeMap::new();
         for section in &self.sections {
             let SectionPartner::OnEdge { edge: partner, .. } = &section.partner else {
                 continue;
             };
-            if !boundary(section.edge) || !boundary(*partner) || folded_back(world, section, *partner) {
+            if [section.edge, *partner]
+                .iter()
+                .any(|&e| world.edge(e).lanes().count() != 1)
+            {
                 continue;
             }
-            let faces_of = |e: EdgeId| world.edge(e).faces().map(|f| f.id()).collect::<Vec<FaceId>>();
-            let mut sides = [faces_of(section.edge), faces_of(*partner)];
-            for end in section.ends.iter().flat_map(|&(start, end)| [start, end]) {
-                for (k, carrier) in self.events[end].on.iter().enumerate() {
-                    sides[k].extend(carrier.faces(world));
-                }
+            let sides = [faces_of(section.edge), faces_of(*partner)];
+            let pairs = sides[0]
+                .iter()
+                .flat_map(|&a| sides[1].iter().map(move |&b| ordered(a, b)));
+            if folded_back(world, section, *partner) {
+                folded.extend(pairs);
+                continue;
             }
-            for &a in &sides[0] {
-                for &b in &sides[1] {
-                    joined.insert((a.min(b), a.max(b)));
+            across.extend(pairs);
+            for end in section.ends.iter().flat_map(|&(start, end)| [start, end]) {
+                let place = places.find(end);
+                let carried = self.events[end].on.iter().flat_map(|carrier| carrier.faces(world));
+                let met = sides.iter().flatten().copied().chain(carried);
+                links.push(
+                    met.map(|face| {
+                        let next = seats.len();
+                        *seats.entry((place, face)).or_insert(next)
+                    })
+                    .collect(),
+                );
+            }
+        }
+        let mut linked = DisjointSets::new(seats.len());
+        for link in &links {
+            for pair in link.windows(2) {
+                linked.union(pair[0], pair[1]);
+            }
+        }
+        let mut fans: BTreeMap<FaceId, BTreeSet<usize>> = BTreeMap::new();
+        for (&(_, face), &seat) in &seats {
+            fans.entry(face).or_default().insert(linked.find(seat));
+        }
+        let in_one_fan = |a: FaceId, b: FaceId| match (fans.get(&a), fans.get(&b)) {
+            (Some(at_a), Some(at_b)) => !at_a.is_disjoint(at_b),
+            _ => false,
+        };
+        faces.retain(|&(a, b)| {
+            let pair = ordered(a, b);
+            !across.contains(&pair) && (folded.contains(&pair) || !in_one_fan(a, b))
+        });
+    }
+
+    /// The events that lie at one place because the same vertices carry them, directly or through others: member k is
+    /// the event at position k.
+    ///
+    /// # Cost
+    /// O(events · log vertices).
+    fn places(&self) -> DisjointSets {
+        let mut sets = DisjointSets::new(self.events.len());
+        let mut first: BTreeMap<VertexId, usize> = BTreeMap::new();
+        for (k, event) in self.events.iter().enumerate() {
+            for carrier in event.on {
+                if let Carrier::OnVertex(vertex) = carrier {
+                    sets.union(*first.entry(vertex).or_insert(k), k);
                 }
             }
         }
-        joined
+        sets
     }
 
     /// The group of an event.
@@ -669,19 +724,24 @@ impl Table {
                 }
                 for o in &x.overlaps {
                     let whole = ea.is_ring() && eb.is_ring() && same_parameter(o.t1 - o.t0, ea.t1() - ea.t0());
+                    let (t0, t1) = if same || whole {
+                        (o.t0, o.t1)
+                    } else {
+                        up_to_the_partner(ea, eb, o)
+                    };
                     let ends = (!whole).then(|| {
                         let at = |t: f64, s: f64| {
                             let p = ea.curve().eval(t);
                             sided(pa, pb, on_edge(ea, t, p), on_edge(eb, s, p))
                         };
-                        let start = self.event(world, ea.curve().eval(o.t0), tol, at(o.t0, o.s0));
-                        let end = self.event(world, ea.curve().eval(o.t1), tol, at(o.t1, o.s1));
+                        let start = self.event(world, ea.curve().eval(t0), tol, at(t0, o.s0));
+                        let end = self.event(world, ea.curve().eval(t1), tol, at(t1, o.s1));
                         (start, end)
                     });
                     self.sections.push(Section {
                         edge: a,
-                        t0: o.t0,
-                        t1: o.t1,
+                        t0,
+                        t1,
                         partner: SectionPartner::OnEdge {
                             edge: b,
                             same_direction: o.same_direction,
@@ -2215,6 +2275,32 @@ fn sided(
     }
 }
 
+/// The range of the overlap `overlap` of `edge` with `partner` on `edge`, up to the places of the vertices at which
+/// `partner` ends. An overlap runs on beyond the end of the partner for as long as `edge` stays within the sum of their
+/// tolerances of it, over a stretch along which the partner and the faces at it have nothing: their surfaces may end
+/// with it. So at an end where the partner ends, the section ends at the point of `edge` nearest to its vertex, the
+/// place the question of that vertex and `edge` gives ([`FaceAlgorithmsVertexRef::on_edge`]). The end of the overlap
+/// stays where `edge` ends there as well, and both do where the vertices leave nothing between them.
+///
+/// # Cost
+/// A projection onto `edge` per end at which the partner ends.
+fn up_to_the_partner(edge: EdgeRef<'_>, partner: EdgeRef<'_>, overlap: &CurveOverlap) -> (f64, f64) {
+    let period = edge.curve().period();
+    let place = |s: f64| {
+        [(partner.start(), partner.t0()), (partner.end(), partner.t1())]
+            .into_iter()
+            .filter(|&(_, end)| same_parameter(s, end))
+            .find_map(|(vertex, _)| vertex?.on_edge(edge))
+            .and_then(|t| representative_in(t, overlap.t0, overlap.t1, period))
+    };
+    let t0 = place(overlap.s0).unwrap_or(overlap.t0);
+    let t1 = place(overlap.s1).unwrap_or(overlap.t1);
+    match compare_parameters(t0, t1) {
+        Comparison::Less => (t0, t1),
+        Comparison::Within | Comparison::Greater => (overlap.t0, overlap.t1),
+    }
+}
+
 /// The carrier of a point `p` of another object at t of an edge: its vertex if the point lies within the tolerance of
 /// one of its vertices or t is an end of the edge, otherwise the interior of the edge. An overlap of two edges runs on
 /// beyond the end of one of them for as long as the other stays within the sum of their tolerances of it, so its end
@@ -2505,6 +2591,7 @@ mod tests {
     use crate::arrangement::tests::imprinted;
     use crate::boolean::BoolOp;
     use crate::boolean_tests::{block, column, extruded, extruded_along};
+    use crate::knit_tests::{p, polygon};
     use crate::tests::segment;
     use crate::{ProfileLoop, ProfileSegment};
 
@@ -2813,6 +2900,49 @@ mod tests {
                 .iter()
                 .all(|p| !p.faces.contains(&top) || !p.faces.contains(&side))
         );
+    }
+
+    #[test]
+    fn a_section_on_an_edge_that_ends_first_ends_at_its_vertex() {
+        // Two blocks with an edge on one line within the resolution, the one of the second ending inside the other at
+        // both ends: where the stretch over which they lie on each other runs on beyond them by up to the sum of
+        // the tolerances, the section ends at the places of the vertices.
+        let mut world = World::new();
+        let coarse = 10.0 * LINEAR_RESOLUTION;
+        let large = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 1.0));
+        let small = block(&mut world, 2, Vec3::new(2.0, 0.0, 1.0), Vec3::new(8.0, 5.0, 3.0));
+        let [long, short] = [
+            edge_through(&world, large, Vec3::new(5.0, 0.0, 1.0)),
+            edge_through(&world, small, Vec3::new(5.0, 0.0, 1.0)),
+        ];
+        world.edge_mut(short).set_tol(coarse);
+        let (long, short) = (world.edge(long), world.edge(short));
+        let x = long.intersect_edge(short).expect("two lines");
+        let [found] = x.overlaps[..] else {
+            panic!("one stretch, not {:?}", x.overlaps)
+        };
+        let places = short.vertices().map(|v| long.project(v.point()).0);
+        let (first, last) = places.fold((f64::MAX, f64::MIN), |(lo, hi), t| (lo.min(t), hi.max(t)));
+        // As two curves that leave each other slowly are found.
+        let overlap = CurveOverlap {
+            t0: first - coarse / 2.0,
+            t1: last + coarse / 2.0,
+            ..found
+        };
+        assert_eq!(up_to_the_partner(long, short, &overlap), (first, last));
+        // From the short edge the other goes on at both ends: nothing changes.
+        let x = short.intersect_edge(long).expect("two lines");
+        assert_eq!(
+            up_to_the_partner(short, long, &x.overlaps[0]),
+            (x.overlaps[0].t0, x.overlaps[0].t1)
+        );
+        // Where only one end is that of the partner, only that one moves.
+        let cut = CurveOverlap {
+            t0: first + 1.0,
+            s0: (overlap.s0 + overlap.s1) / 2.0,
+            ..overlap
+        };
+        assert_eq!(up_to_the_partner(long, short, &cut), (first + 1.0, last));
     }
 
     #[test]
@@ -3421,5 +3551,63 @@ mod tests {
     fn a_pair_of_objects_of_one_kind_puts_the_one_of_the_smaller_participant_first() {
         assert_eq!(ordered(false, 1, 2), (1, 2));
         assert_eq!(ordered(true, 1, 2), (2, 1));
+    }
+
+    /// The pairs of the planar sheets with these corners, by their positions, that are intersected when they are knit:
+    /// those that no join makes neighbours.
+    fn intersected_pairs(corners: &[&[Vec3]]) -> Vec<(usize, usize)> {
+        let mut world = World::new();
+        let sheets: Vec<BodyId> = corners
+            .iter()
+            .zip(1..)
+            .map(|(c, n)| polygon(&mut world, c, n))
+            .collect();
+        let faces: Vec<FaceId> = sheets
+            .iter()
+            .map(|&sheet| world.body(sheet).faces().next().expect("a sheet has a face").id())
+            .collect();
+        let specs = faces.iter().map(|&face| crate::arrangement::ParticipantSpec {
+            faces: vec![face],
+            imprint: Imprint::Faces,
+            embedded: true,
+        });
+        let participants = Participants::new(&world, specs.collect());
+        let table = Table::build(&world, &participants, Neighbours::ByBoundaries).expect("planes");
+        let place = |face: FaceId| faces.iter().position(|&f| f == face).expect("a face of the sheets");
+        let mut pairs: Vec<(FaceId, FaceId)> = faces
+            .iter()
+            .enumerate()
+            .flat_map(|(k, &a)| faces[k + 1..].iter().map(move |&b| (a, b)))
+            .collect();
+        table.leave_out_neighbours(&world, &mut pairs);
+        pairs.iter().map(|&(a, b)| (place(a), place(b))).collect()
+    }
+
+    #[test]
+    fn faces_that_joins_link_around_a_corner_are_neighbours_and_faces_that_only_touch_or_fold_back_are_not() {
+        // The squares of side 10 in z = 0 around the origin, counterclockwise from x, y > 0.
+        let o = p(0.0, 0.0, 0.0);
+        let [e, n, w, s] = [
+            p(10.0, 0.0, 0.0),
+            p(0.0, 10.0, 0.0),
+            p(-10.0, 0.0, 0.0),
+            p(0.0, -10.0, 0.0),
+        ];
+        let squares = [[o, e, e + n, n], [o, n, n + w, w], [o, w, w + s, s], [o, s, s + e, e]];
+        // All four, or three: the ones across the corner are linked through the one between them.
+        assert_eq!(intersected_pairs(&squares.each_ref().map(|q| &q[..])), vec![]);
+        assert_eq!(intersected_pairs(&[&squares[0], &squares[1], &squares[2]]), vec![]);
+        // Two that touch in the origin, where no join ends, the second one joined to a third elsewhere.
+        let beyond = [w, w + w, w + w + s, w + s];
+        assert_eq!(
+            intersected_pairs(&[&squares[0], &squares[2], &beyond]),
+            vec![(0, 1), (0, 2)]
+        );
+        // A wall on the edge along x and a triangle on the first square, on that edge as well: they lie on each other,
+        // though the wall links them at both ends of the edge.
+        let up = p(0.0, 0.0, 10.0);
+        let wall = [o, e, e + up, up];
+        let on_the_first = [o, e, p(5.0, 5.0, 0.0)];
+        assert_eq!(intersected_pairs(&[&squares[0], &wall, &on_the_first]), vec![(0, 2)]);
     }
 }

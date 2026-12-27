@@ -1,16 +1,16 @@
 // The page of the feature settings while a feature is edited: the page of the feature's module under a head with its
-// name, the error of the preview, and the commands that apply or drop the draft.
+// name, the error or the warnings of the preview, and the commands that apply or drop the draft.
 import type { FeatureDraft, PreviewMode } from '@purrametric/store';
 import { shownAnswer } from '@purrametric/store';
 
-import { commandAction, ErrorBox, PageHeader } from '../components/PageHeader';
+import { commandAction, ErrorBox, PageHeader, WarningBox } from '../components/PageHeader';
 import { PageKeys } from '../components/PageKeys';
 import { useCommandContext } from '../components/use-commands';
 import { useAppState, useNameLabel, useNameText, useTranslate, useUi } from '../context';
 import { changeDraft } from '../features/pages';
 import { IconSelectField, type IconSelectOption } from '../features/fields';
 import { withFeature } from '../features/registry';
-import { errorMessage, requestErrorMessage } from '../i18n/errors';
+import { errorMessage, requestErrorMessage, warningMessage } from '../i18n/errors';
 import type { Message } from '../i18n/i18n';
 import type { ModeConfirmation, ModePageProps } from './mode';
 
@@ -46,6 +46,18 @@ function useDraftError(draft: FeatureDraft): Message | null {
   return null;
 }
 
+/**
+ * The warnings of the previewed feature, which built: what the user is to know before applying it. They stay while the
+ * next preview is pending, like the preview itself.
+ */
+function useDraftWarnings(draft: FeatureDraft): readonly Message[] {
+  const nameLabel = useNameLabel();
+  const locale = useUi((state) => state.locale);
+  const answer = shownAnswer(draft.preview);
+  const feature = answer?.status === 'shown' ? answer.feature : null;
+  return feature?.warnings.map((warning) => warningMessage(locale, warning, nameLabel)) ?? [];
+}
+
 /** The page of the feature being edited, under a head with the commands that end the mode. */
 export function FeaturePage({ confirmation }: ModePageProps) {
   const mode = useAppState((state) => state.mode);
@@ -61,6 +73,7 @@ function DraftPage({ draft, confirmation }: { readonly draft: FeatureDraft; read
   const context = useCommandContext();
   const { app } = context;
   const error = useDraftError(draft);
+  const warnings = useDraftWarnings(draft);
   const ok = commandAction(context, confirmation.ok);
   const cancel = commandAction(context, confirmation.cancel);
   return withFeature(draft.spec, (module, spec) => (
@@ -82,6 +95,9 @@ function DraftPage({ draft, confirmation }: { readonly draft: FeatureDraft; read
         </div>
       )}
       {error && <ErrorBox message={error} />}
+      {warnings.map((warning) => (
+        <WarningBox key={JSON.stringify(warning)} message={warning} />
+      ))}
       <module.Page
         spec={spec}
         awaiting={draft.awaiting}

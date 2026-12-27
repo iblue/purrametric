@@ -50,6 +50,7 @@ mod draft;
 mod draft_tests;
 mod enclosed_surface;
 mod fair_net;
+mod fewest_spans;
 mod flatten;
 mod flattening;
 mod freeform;
@@ -68,8 +69,10 @@ mod lying_tests;
 mod march;
 mod meeting;
 mod meownurbs;
+mod net_search;
 mod offset;
 mod overlay;
+mod passing_count;
 mod patch_tree;
 mod planar_loop;
 mod plane_crossing;
@@ -78,6 +81,7 @@ mod result;
 mod sample;
 mod smooth;
 mod spine;
+mod square_lattice;
 mod surface_axial;
 mod surface_crest;
 mod surface_distance;
@@ -115,6 +119,7 @@ pub use curve_distance::{CurveFoot, PreparedCurve};
 pub use departure::{GeometricAlgorithmsSurfaceGraph, SpringZone};
 pub use draft::{Draft, DraftRefusal};
 pub use enclosed_surface::EnclosedSurface;
+pub use fewest_spans::{LineFit, LineSpans, SpanWish, fewest_spans, line_fit};
 pub use flatten::Flattened;
 pub use flattening::{
     ANGLE_DISTANCE_RATIO, ANGLE_HALVINGS, Bending, BentFlat, CUT_TOLERANCE, FLATTENINGS_KEPT, FacesMetric,
@@ -124,7 +129,7 @@ pub use flattening::{
 };
 pub use freeform::{
     FREEFORM_MAX_ORDER, FreeformBase, FreeformFitError, FreeformInput, FreeformJoint, FreeformPiece, NetSpace,
-    OtherSide, freeform_base, freeform_bound, freeform_places,
+    OtherSide, freeform_base, freeform_bound, freeform_places, rectangle_place,
 };
 pub use freeform_deviation::{FreeformDeviation, FreeformDistance};
 pub use freeform_edits::{
@@ -138,8 +143,10 @@ pub use meownurbs::{
     Fairing, FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowFailure, MeowFill, MeowSource, meow_fill,
     thin_plate_fill,
 };
+pub use net_search::{NetSearch, NetSearchError, NetWish};
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};
 pub use overlay::{Overlay, OverlayBase, OverlayCorner};
+pub use passing_count::passing_count;
 pub use planar_loop::{CONTAINMENT_PROBE_DEPTH, PlanarLoop, PlanarPiece, RAY_OVERSHOOT_FACTOR};
 pub use pm_geometry::{UnverifiedContact, UnverifiedInterval};
 pub use rebuild::{REBUILD_MIN_DEGREE, Rebuild, RebuildError, RebuildMethod, Rebuilt, RebuiltCorner, RebuiltPlace};
@@ -149,6 +156,7 @@ pub use result::{
     IntersectionError, IntersectionPoint, Lying, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection,
     UncertainReason, UncertainRegion, Verify,
 };
+pub use square_lattice::SquareLattice;
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use swept_path::{PathEnd, RunSections, SweptPath, SweptRun};
@@ -2397,26 +2405,27 @@ pub trait GeometricAlgorithmsSurface {
     ) -> Result<Blended, BlendSurfaceError>;
 
     /// The surface over `region` as a bicubic NURBS surface with the same parameters, fitted until it lies within
-    /// [`pm_numerics::FIT_ACCURACY`] of the surface in space ([`NurbsSurface::fit`]), periodic in a direction in which
-    /// `region` is one period of the surface. With the largest deviation measured. For a surface that has no form
+    /// `accuracy` of the surface in space ([`NurbsSurface::fit_within`]), periodic in a direction in which `region` is one period of the surface. With the largest deviation measured. For a surface that has no form
     /// where it goes, e.g. a procedural surface written to a file. The fit starts at the spans of the surface, without
     /// a boundary within the parameter resolution of the one before or of the end.
     ///
     /// # Parameters
     /// - `region`: the region of the parameter plane fitted, the knot range of the result.
+    /// - `accuracy`: the largest deviation at the places of measurement, in mm; between them it is at most
+    ///   [`pm_geometry::FIT_BETWEEN_PLACES`] times that.
     ///
     /// # Returns
     /// The NURBS surface and the largest deviation measured.
     ///
     /// # Preconditions
-    /// `region` is bounded, lies in the domain of the surface and has a width in both directions.
+    /// `region` is bounded, lies in the domain of the surface and has a width in both directions; `accuracy` is positive.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] at the middle of `region` if the fit does not reach its accuracy, e.g. at a
     /// pole the fit can only come close to.
     ///
     /// # Cost
-    /// That of [`NurbsSurface::fit`], with the surface as the exact points.
+    /// That of [`NurbsSurface::fit_within`], with the surface as the exact points.
     ///
     /// # Examples
     /// ```
@@ -2427,12 +2436,12 @@ pub trait GeometricAlgorithmsSurface {
     /// // A zone of a sphere, all the way around: periodic in u, fitted to the accuracy.
     /// let sphere = Surface::Sphere(Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"), 10.0));
     /// let zone = Box2::new(Vec2::new(0.0, -0.5), Vec2::new(std::f64::consts::TAU, 0.5));
-    /// let (fitted, error) = sphere.fitted(zone).expect("a smooth surface");
+    /// let (fitted, error) = sphere.fitted(zone, FIT_ACCURACY).expect("a smooth surface");
     /// assert!(error <= FIT_ACCURACY);
     /// assert!(fitted.u_knots().is_periodic());
     /// assert!(fitted.eval(1.0, 0.2).dist(sphere.eval(1.0, 0.2)) < 2.0 * FIT_ACCURACY);
     /// ```
-    fn fitted(&self, region: Box2) -> Result<(NurbsSurface, f64), IntersectionError>;
+    fn fitted(&self, region: Box2, accuracy: f64) -> Result<(NurbsSurface, f64), IntersectionError>;
 
     /// The same surface with data over a larger window, where its data end before its definition does
     /// ([`DomainLimit::EndOfData`]): a blend surface with the next chunk of its fit beyond each such end
@@ -3474,8 +3483,8 @@ impl GeometricAlgorithmsSurface for Surface {
         )
     }
 
-    fn fitted(&self, region: Box2) -> Result<(NurbsSurface, f64), IntersectionError> {
-        create::fitted_surface(self, region)
+    fn fitted(&self, region: Box2, accuracy: f64) -> Result<(NurbsSurface, f64), IntersectionError> {
+        create::fitted_surface(self, region, accuracy)
     }
 
     fn with_data_over(&self, region: Box2) -> Option<Surface> {

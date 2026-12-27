@@ -31,6 +31,8 @@ interface Session {
  * cancelled is terminated and dropped at once.
  */
 export class WorkerTransport implements CancellableTransport {
+  /** Only the end of the worker stops a request, and the session lives in it. */
+  readonly stopsInPlace = false;
   readonly #createWorker: CreateWorker;
   readonly #wasmUrl: string;
   #session: Session | null = null;

@@ -283,7 +283,7 @@ fn a_face_moved_beside_a_reading_takes_it_out_and_builds_it_again_as_beside_a_bl
 }
 
 #[test]
-fn an_operation_reads_a_reading_it_cannot_take_out_as_a_face_and_refuses_at_a_blend_built_for_an_edge() {
+fn a_blend_that_cannot_be_taken_out_stays_a_face_at_a_moved_cap_and_only_a_reading_does_beside_a_moved_support() {
     // The bottom of the cube moved down by 1 caps the vertical round, whose other end lies at the corner face. Without
     // the record of the corner face no operation takes that round out.
     let mut built = World::new();
@@ -300,20 +300,34 @@ fn an_operation_reads_a_reading_it_cannot_take_out_as_a_face_and_refuses_at_a_bl
     let mut plain = built.clone();
     erase(&mut plain, body);
     let volume = offset_faces(&mut plain, body, &[bottom], 1.0).expect("the solid without records has an image");
-    // The rounds as the blend built them, each with the faces of its edge: the operation refuses.
-    let refused = offset_faces(&mut built.clone(), body, &[bottom], 1.0);
+    // The rounds as the blend built them, each with the faces of its edge. No support of the round in the way moves, and
+    // it could not be read as the blend of its edge before either: it is the face it was, up to the moved bottom.
+    let of_edges = offset_faces(&mut built.clone(), body, &[bottom], 1.0).expect("the round stays a face");
+    assert!((of_edges - volume).abs() < 1e-6, "{of_edges} against {volume}");
+    // A wall it touches moved by 1: the ball would have to roll elsewhere, and the operation refuses. The same round as
+    // a reading is the face it is there, as in the solid without records.
+    let wall = facing(&built, body, -Vec3::X);
+    let refused = offset_faces(&mut built.clone(), body, &[wall], 1.0);
     assert!(
         matches!(refused, Err(LocalOperationError::Rebuild(RebuildError::InTheWay(_)))),
         "{refused:?}"
     );
-    // The rounds as readings: the operation reads the one in its way as a face and gives the solid of the general
-    // case; the two it did not meet keep their records.
+    let mut plain = built.clone();
+    erase(&mut plain, body);
+    let general = offset_faces(&mut plain, body, &[wall], 1.0).expect("the solid without records has an image");
+    let mut read = built.clone();
+    erase(&mut read, body);
+    recognize_blends(&mut read, body);
+    let again = offset_faces(&mut read, body, &[wall], 1.0).expect("the reading in the way is read as a face");
+    assert!((again - general).abs() < 1e-6, "{again} against {general}");
+    // The rounds as readings, at the moved bottom: the solid of the general case, and all three stay the rounds they
+    // are, as no support of theirs moved.
     let mut read = built.clone();
     erase(&mut read, body);
     recognize_blends(&mut read, body);
     assert_eq!(records(&read, body).len(), 3);
     let before: Vec<BodyId> = read.bodies().iter().map(|(b, _)| b).collect();
-    let again = offset_faces(&mut read, body, &[bottom], 1.0).expect("the reading in the way is read as a face");
+    let again = offset_faces(&mut read, body, &[bottom], 1.0).expect("the round stays a face");
     assert!((again - volume).abs() < 1e-6, "{again} against {volume}");
     let made: Vec<BodyId> = read
         .bodies()
@@ -324,7 +338,7 @@ fn an_operation_reads_a_reading_it_cannot_take_out_as_a_face_and_refuses_at_a_bl
     let [made] = made[..] else {
         panic!("one solid, got {made:?}")
     };
-    assert_eq!(records(&read, made).len(), 2);
+    assert_eq!(records(&read, made).len(), 3);
     // The solid given keeps what it recorded.
     assert_eq!(records(&read, body).len(), 3);
 }

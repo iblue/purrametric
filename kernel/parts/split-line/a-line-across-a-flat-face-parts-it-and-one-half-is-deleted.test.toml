@@ -1,0 +1,15 @@
+description = "The line of a sketch on the flat side of an L-shaped solid, from the corner of the step up to the top edge, splits the side in two; the half above the step is deleted and the solid becomes a sheet with that opening."
+
+# Checked by hand: the line stands on the side from the corner of the step at (y, z) = (−81.518, 20) up to the top edge at
+# z = 54. The half above the step is 29.906 wide and 34 high, 1016.801, the other one 26.738 wide and 54 high, 1443.852:
+# together the side of 2460.653 it was. The 12 faces of the solid become 13; without the half above the step 12 stay, of
+# 57942.618 − 1016.801 in area, and one opening: 21 − 32 + 12 = 1.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 32
+vertices = 21
+genus = 0
+area = 56925.81714619832

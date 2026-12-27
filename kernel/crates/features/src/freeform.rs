@@ -26,10 +26,11 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{Continuity, Frame, MAX_NURBS_DEGREE};
 use pm_naming::{EntityKind, Name, Reference};
-use pm_numerics::{Vec3, compare_exact};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact};
 use pm_operations::prelude::*;
 use pm_operations::{
-    EdgeJoint, FreeformError, FreeformFaceEdits, FreeformReport, FreeformSpec, JointTarget, LightestNet, TargetPart,
+    EdgeJoint, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformEdge, FreeformError, FreeformFaceEdits,
+    FreeformReport, FreeformSpace, FreeformSpec, JointTarget, LightestNet, TargetPart,
 };
 use pm_topology::{EdgeId, FaceId, VertexId};
 
@@ -41,19 +42,11 @@ use crate::plane_choice::PlaneChoice;
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 
-/// The most spans of a net per direction: a net of up to 61 × 61 control points at the highest degree, the size whose
-/// base fit stays within a second and at which a user still picks control points by hand.
-pub const FREEFORM_MAX_SPANS: usize = 50;
-
 /// The number of corners of a net, and of the Vertices picked as such.
 pub const FREEFORM_CORNERS: usize = 4;
 
 /// The degree of a new net per direction, as the earlier application offered it.
 pub const FREEFORM_DEFAULT_DEGREE: usize = 5;
-
-/// The highest degree a net or an entry has more than one span at: the kernel's NURBS are C2 at their inner knots,
-/// which a degree below 3 cannot be.
-pub const FREEFORM_ONE_SPAN_DEGREE: usize = 2;
 
 /// The axes in which the offset of an entry is given.
 #[derive(Clone, Debug, PartialEq)]
@@ -125,7 +118,7 @@ pub enum FreeformStroke {
     Even {
         /// The Face, as [`FreeformEntry::face`].
         face: usize,
-        /// The space of the net it was made on, which has to be the one of the feature.
+        /// The space of the net it was made on, which has to be the one the net of the Face has.
         space: NetSpace,
         /// The control points (i, j).
         points: Vec<[usize; 2]>,
@@ -147,6 +140,14 @@ impl FreeformStroke {
         match self {
             FreeformStroke::Move(entry) => entry.face,
             FreeformStroke::Even { face, .. } => *face,
+        }
+    }
+
+    /// The space of the net it was made on.
+    fn space(&self) -> NetSpace {
+        match self {
+            FreeformStroke::Move(entry) => entry.space,
+            FreeformStroke::Even { space, .. } => *space,
         }
     }
 }
@@ -204,8 +205,8 @@ impl FreeformCondition {
 pub struct FreeformParameters {
     /// References to the Faces rebuilt, each on its own; each resolved with [`Need::Many`].
     pub faces: Vec<Reference>,
-    /// The degree and the spans of the nets per direction.
-    pub space: NetSpace,
+    /// The degree of the nets per direction and their spans, or the tolerance that finds them.
+    pub space: FreeformSpace,
     /// The Edge along which the first direction runs, resolved with [`Need::One`]; none for the side along which the
     /// parameter u of the Surface changes most.
     pub direction: Option<Reference>,
@@ -239,10 +240,10 @@ holds_references!(FreeformParameters {
 
 impl FreeformParameters {
     /// The rebuild of `faces` as nets of `space`, nearest to the Faces and without edits.
-    pub fn new(faces: Vec<Reference>, space: NetSpace) -> FreeformParameters {
+    pub fn new(faces: Vec<Reference>, space: impl Into<FreeformSpace>) -> FreeformParameters {
         FreeformParameters {
             faces,
-            space,
+            space: space.into(),
             direction: None,
             corners: Vec::new(),
             softness: 0.0,
@@ -251,6 +252,21 @@ impl FreeformParameters {
             symmetric: None,
             layers: Vec::new(),
             strokes: Vec::new(),
+        }
+    }
+
+    /// The space of the net of the Face number `face`: that asked, or, where a tolerance finds the spans, the one its
+    /// first edit was made on, enabled or not ([`FreeformSpace::kept_by`]); none where a tolerance finds them and the
+    /// Face has no edit. Entries come before layers, and layers before strokes.
+    fn net_space(&self, face: usize) -> Option<NetSpace> {
+        let entries = self.edits.iter().map(|entry| (entry.face, entry.space));
+        let layers = self.layers.iter().map(|layer| (layer.face, layer.layer.space));
+        let strokes = self.strokes.iter().map(|stroke| (stroke.face(), stroke.space()));
+        let made_on = entries.chain(layers).chain(strokes).find(|&(of, _)| of == face);
+        let space = made_on.map_or(self.space, |(_, space)| self.space.kept_by(space));
+        match space {
+            FreeformSpace::Fixed(space) => Some(space),
+            FreeformSpace::Tolerance { .. } => None,
         }
     }
 }
@@ -296,13 +312,35 @@ struct Resolved {
     entries: BTreeMap<FaceId, Vec<usize>>,
 }
 
-/// Checks the space of a net or of an entry: degrees from 1 to [`MAX_NURBS_DEGREE`], spans from 1 to
-/// [`FREEFORM_MAX_SPANS`], one span at a degree up to [`FREEFORM_ONE_SPAN_DEGREE`].
+/// Checks the degree of a net or of an entry in both directions: from 1 to [`MAX_NURBS_DEGREE`].
+fn check_degree(degree: [usize; 2]) -> Result<(), ParameterError> {
+    match degree
+        .into_iter()
+        .find(|degree| !(1..=MAX_NURBS_DEGREE).contains(degree))
+    {
+        Some(value) => Err(ParameterError::DegreeOutOfRange { value }),
+        None => Ok(()),
+    }
+}
+
+/// Checks the tolerance of a net: finite and above the linear resolution, finer than which no distance is measured.
+fn check_net_tolerance(tolerance: f64) -> Result<(), ParameterError> {
+    ParameterError::check_length(tolerance)?;
+    match compare_exact(
+        tolerance,
+        LINEAR_RESOLUTION,
+        "a tolerance as given, checked against its range",
+    ) {
+        Ordering::Greater => Ok(()),
+        Ordering::Less | Ordering::Equal => Err(ParameterError::NetToleranceTooFine { value: tolerance }),
+    }
+}
+
+/// Checks the space of a net or of an entry: its degree ([`check_degree`]), spans from 1 to [`FREEFORM_MAX_SPANS`], one
+/// span at a degree up to [`FREEFORM_ONE_SPAN_DEGREE`].
 pub(crate) fn check_space(space: NetSpace) -> Result<(), ParameterError> {
+    check_degree(space.degree)?;
     for (degree, spans) in space.degree.into_iter().zip(space.spans) {
-        if !(1..=MAX_NURBS_DEGREE).contains(&degree) {
-            return Err(ParameterError::DegreeOutOfRange { value: degree });
-        }
         if !(1..=FREEFORM_MAX_SPANS).contains(&spans) {
             return Err(ParameterError::SpansOutOfRange { value: spans });
         }
@@ -355,7 +393,7 @@ impl FreeformFeature {
     /// let space = NetSpace { degree: [FREEFORM_DEFAULT_DEGREE; 2], spans: [1, 1] };
     /// let rebuild = FreeformFeature::new(name.clone(), FreeformParameters::new(vec![face.clone()], space));
     /// assert_eq!(rebuild.header().name(), &name);
-    /// assert_eq!((&rebuild.parameters().faces, rebuild.parameters().space), (&vec![face], space));
+    /// assert_eq!((&rebuild.parameters().faces, rebuild.parameters().space), (&vec![face], space.into()));
     /// ```
     pub fn new(name: Name, parameters: FreeformParameters) -> FreeformFeature {
         assert!(!parameters.faces.is_empty(), "a Freeform rebuilds at least one face");
@@ -370,11 +408,14 @@ impl FreeformFeature {
         &self.parameters
     }
 
-    /// The numbers of the feature, to read or write: the softness, per condition its tension and its fullness, per entry
+    /// The numbers of the feature, to read or write: the tolerance of the nets where they have one, the softness, per condition its tension and its fullness, per entry
     /// the three coordinates of its offset and its falloff.
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
         let parameters = &mut self.parameters;
-        let mut numbers = Vec::with_capacity(1 + parameters.edges.len() * 2 + parameters.edits.len() * 4);
+        let mut numbers = Vec::with_capacity(2 + parameters.edges.len() * 2 + parameters.edits.len() * 4);
+        if let FreeformSpace::Tolerance { tolerance, .. } = &mut parameters.space {
+            numbers.push((FeatureParameter::Tolerance, NumberSlot::length(tolerance)));
+        }
         numbers.push((FeatureParameter::Softness, NumberSlot::length(&mut parameters.softness)));
         for (k, condition) in parameters.edges.iter_mut().enumerate() {
             numbers.push((
@@ -411,7 +452,8 @@ impl FreeformFeature {
     /// Regenerates the feature:
     ///
     /// 1. **Checking** the space of the net and of every edit ([`ParameterError::DegreeOutOfRange`],
-    ///    [`ParameterError::SpansOutOfRange`], [`ParameterError::SpansBelowCubic`]), the points of every entry (at
+    ///    [`ParameterError::SpansOutOfRange`], [`ParameterError::SpansBelowCubic`]) or the tolerance of the net
+    ///    ([`ParameterError::LengthNotPositive`], [`ParameterError::NetToleranceTooFine`]), the points of every entry (at
     ///    least one, [`ParameterError::EntryWithoutPoints`]; inside its space, [`ParameterError::EntryPointOutside`])
     ///    and its falloff (finite and not negative, [`ParameterError::RadiusOutOfRange`]), and the same of every stroke
     ///    ([`ParameterError::InvalidStroke`]); the layers ([`ParameterError::InvalidLayer`]), the softness
@@ -423,11 +465,14 @@ impl FreeformFeature {
     ///    Edge replacing an earlier one, their targets with [`Need::One`]; the planes of the entries as [`PlaneChoice`]
     ///    resolves them.
     /// 3. **Rebuilding** ([`OperationsWorld::freeform`]) with the enabled entries in their order, the layers and the
-    ///    strokes.
+    ///    strokes. With a tolerance a net takes the fewest spans that meet it, until its Face has an edit: from then on it
+    ///    keeps the spans of the net the first one was made on, enabled or not ([`FreeformSpace::kept_by`]).
     /// 4. **Warning** for a condition on an Edge of no chosen Face ([`FeatureWarning::ConditionUnused`]), an Edge that
     ///    misses its condition ([`FeatureWarning::ContinuityMissed`]), an entry expressed by least squares
-    ///    ([`FeatureWarning::EditsReplaced`]) and an entry all of whose control points the held Edges bind
-    ///    ([`FeatureWarning::EditsBound`]).
+    ///    ([`FeatureWarning::EditsReplaced`]), an entry all of whose control points the held Edges bind
+    ///    ([`FeatureWarning::EditsBound`]) and a net without a control point that they leave free
+    ///    ([`FeatureWarning::NetBound`]). An Edge whose tangency the sides beside it contradict is told as that instead
+    ///    ([`FeatureWarning::CornerOffTangent`]).
     /// 5. **Reporting** into the state it makes ([`crate::State::freeform`], [`FreeformFeatureReport`]): per Face the
     ///    base net, the bound control points, the new net, the conditions of its Edges, what each entry moved, the
     ///    layer and the strokes as one layer, and the frames of the base net at its control points; per entry where it is
@@ -517,17 +562,31 @@ impl FreeformFeature {
         let world = ctx.state().world();
         let unused = report.unused.iter().filter_map(|&edge| world.edge_name(edge));
         warnings.extend(unused.map(|edge| FeatureWarning::ConditionUnused { edge }));
-        let mut missed: BTreeMap<EdgeId, (Continuity, f64)> = BTreeMap::new();
-        for face in &report.faces {
-            missed.extend(face.edges.iter().filter_map(|edge| Some((edge.edge, edge.missed?))));
+        // An Edge between two rebuilt Faces stands in the reports of both, alike.
+        let conditions: BTreeMap<EdgeId, &FreeformEdge> = report
+            .faces
+            .iter()
+            .flat_map(|face| face.edges.iter().map(|edge| (edge.edge, edge)))
+            .collect();
+        for (&id, condition) in &conditions {
+            let (Some(missed), Some(edge)) = (condition.missed.first(), world.edge_name(id)) else {
+                continue;
+            };
+            warnings.push(match condition.corner {
+                Some(angle) if missed.order == Continuity::G1 => FeatureWarning::CornerOffTangent { edge, angle },
+                _ => FeatureWarning::ContinuityMissed {
+                    edge,
+                    order: missed.order,
+                    measured: missed.value,
+                },
+            });
         }
-        for (edge, (order, measured)) in missed {
-            warnings.extend(world.edge_name(edge).map(|edge| FeatureWarning::ContinuityMissed {
-                edge,
-                order,
-                measured,
-            }));
-        }
+        let bound = report.faces.iter().filter(|face| face.bound.iter().all(|&bound| bound));
+        warnings.extend(bound.filter_map(|face| {
+            Some(FeatureWarning::NetBound {
+                face: world.face_name(face.face)?,
+            })
+        }));
         for face in &report.faces {
             let entries = resolved.entries.get(&face.face).into_iter().flatten();
             for (&index, entry) in entries.zip(&face.entries) {
@@ -548,7 +607,13 @@ impl FreeformFeature {
     /// The checks of the parameters (step 1 of [`FreeformFeature::regenerate`]).
     fn check(&self) -> Result<(), ParameterError> {
         let parameters = &self.parameters;
-        check_space(parameters.space)?;
+        match parameters.space {
+            FreeformSpace::Fixed(space) => check_space(space)?,
+            FreeformSpace::Tolerance { degree, tolerance } => {
+                check_degree(degree)?;
+                check_net_tolerance(tolerance)?;
+            }
+        }
         if !in_range(parameters.softness, Some(0.0)) {
             return Err(ParameterError::SoftnessOutOfRange {
                 value: parameters.softness,
@@ -594,7 +659,7 @@ impl FreeformFeature {
                 } => {
                     let to_one = compare_exact(*share, 1.0, "a share as given, checked against its range");
                     *face < parameters.faces.len()
-                        && *space == parameters.space
+                        && parameters.net_space(*face) == Some(*space)
                         && outside(*space, points).is_none()
                         && in_range(*share, Some(0.0))
                         && to_one != Ordering::Greater
@@ -739,6 +804,12 @@ impl FreeformFeature {
                 .strokes
                 .push(made);
         }
+        let mut kept = BTreeMap::new();
+        for (index, own) in of_references.iter().enumerate() {
+            if let (Some(space), [face]) = (parameters.net_space(index), &own[..]) {
+                kept.insert(*face, space);
+            }
+        }
         Ok(Resolved {
             spec: FreeformSpec {
                 faces,
@@ -749,6 +820,7 @@ impl FreeformFeature {
                 joints,
                 softness: parameters.softness,
                 edits,
+                kept,
             },
             entries,
         })
@@ -770,6 +842,9 @@ impl FreeformFeature {
             FreeformError::NotConverged { face }
             | FreeformError::CornersNotOnFace { face }
             | FreeformError::LayerFolds { face }
+            | FreeformError::ToleranceNotReached { face, .. }
+            | FreeformError::NetNotOrdered { face, .. }
+            | FreeformError::SidesNotOrdered { face }
             | FreeformError::Crosses { face, .. } => (error, world.face_name(face)),
             FreeformError::Folds { face, entry } => (
                 FreeformError::Folds {
@@ -790,6 +865,8 @@ impl FreeformFeature {
             | FreeformError::NoCommonTangentPlane { edge }
             | FreeformError::NoTarget { edge }
             | FreeformError::EdgeOff { edge, .. }
+            | FreeformError::ContinuityMissed { edge, .. }
+            | FreeformError::CornerOffTangent { edge, .. }
             | FreeformError::TargetRefused { edge, .. } => (error, world.edge_name(edge)),
         };
         let other = match error {

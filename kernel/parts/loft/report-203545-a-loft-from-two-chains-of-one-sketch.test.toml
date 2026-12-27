@@ -1,0 +1,10 @@
+description = 'Bug report 2026-12-26-203545 ("Loft 1 does not get created. With or without guides"): the sections of the loft are two separate chains of curves of one sketch.'
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 1624.1813938725381

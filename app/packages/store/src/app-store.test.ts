@@ -1,4 +1,4 @@
-import type { AutosaveStorage, KeptPart } from '@purrametric/kernel-client';
+import type { AutosaveStorage, ExchangeTimes, KeptPart } from '@purrametric/kernel-client';
 import { type ScriptedAnswer, ScriptedTransport, settle } from '@purrametric/kernel-client/testing';
 import {
   EMPTY_VIEWS,
@@ -1159,6 +1159,28 @@ describe('createApp', () => {
     ).toBe(true);
   });
 
+  it('takes the times the browser records of an exchange into the log of the requests', async () => {
+    const reports: ((times: ExchangeTimes) => void)[] = [];
+    let clock = 0;
+    const app = createApp({
+      transport: new ScriptedTransport(new FakeKernel().answer),
+      observeExchanges: (report) => reports.push(report),
+      storage: null,
+      library: memoryLibrary(() => 0),
+      fonts: memoryFonts(),
+      now: () => clock++,
+      specNames: REGION_NAMES,
+      specNumbers: () => [],
+      earlier: null,
+    });
+    await app.actions.start();
+    const last = app.store.getState().requestLog.at(-1);
+    expect(last?.network).toBeNull();
+    const times = { startedAt: last?.sentAt ?? 0, requestedAt: 100, answeredAt: 200, receivedAt: 300 };
+    reports[0]?.(times);
+    expect(app.store.getState().requestLog.at(-1)).toEqual({ ...last, network: times });
+  });
+
   it('keeps the previous preview in view while the next one is pending', async () => {
     const { app, transport } = await started();
     app.actions.beginFeature(extrusion(1), null, true);
@@ -1201,6 +1223,54 @@ describe('createApp', () => {
     });
     expect(notices.map((notice) => notice.message)).toEqual([{ kind: 'stopped' }]);
     expect(transport.renewals).toBe(0);
+  });
+
+  it('returns to the previous preview at once when the reply of the cancelled one is slow to arrive', async () => {
+    const { app, transport } = await started();
+    transport.stopsInPlace = true;
+    transport.stopArrives = false;
+    app.actions.beginFeature(extrusion(1), null, true);
+    await settle();
+    transport.setScript((request) => {
+      const answer = new FakeKernel().answer(request);
+      return request.body.type === 'preview' ? { kind: 'hold', answer } : answer;
+    });
+    app.actions.tryDraft(extrusion(2), true);
+    await settle();
+    app.actions.cancel();
+    await settle();
+    expect(transport.holding).toBe(true);
+    const { mode, notices, busy } = app.store.getState();
+    expect(busy).toBeNull();
+    expect(mode.kind === 'editFeature' && mode.draft).toMatchObject({
+      spec: extrusion(1),
+      preview: { status: 'shown', feature: { status: { type: 'failed' } } },
+    });
+    expect(notices.map((notice) => notice.message)).toEqual([{ kind: 'stopped' }]);
+    // What arrives later is not shown any more.
+    transport.release();
+    await settle();
+    const later = app.store.getState().mode;
+    expect(later.kind === 'editFeature' && later.draft.spec).toEqual(extrusion(1));
+  });
+
+  it('stops the preview the kernel still works on when its page is cancelled, without a notice', async () => {
+    const { app, transport } = await started();
+    transport.stopsInPlace = true;
+    transport.setScript((request) => {
+      const answer = new FakeKernel().answer(request);
+      return request.body.type === 'preview' ? { kind: 'hold', answer } : answer;
+    });
+    app.actions.beginFeature(extrusion(1), null, true);
+    await settle();
+    expect(transport.holding).toBe(true);
+    await app.actions.cancelFeature();
+    expect(transport.holding).toBe(false);
+    const { mode, notices, busy } = app.store.getState();
+    expect(mode.kind).toBe('model');
+    expect(busy).toBeNull();
+    expect(notices).toEqual([]);
+    expect(transport.requestsOf('endPreview')).toHaveLength(1);
   });
 
   it('keeps the typed parameters of an undecided preview the kernel stopped', async () => {

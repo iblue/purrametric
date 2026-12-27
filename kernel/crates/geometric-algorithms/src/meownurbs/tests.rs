@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use pm_geometry::{Circle, Cylinder, Frame, KnotVector, Line, Line2, NurbsCurve, Plane};
 
+use pm_numerics::swings;
+
 use super::spline_ls::Grid;
 use super::support::Loops2;
 use super::*;
@@ -114,6 +116,7 @@ fn the_height_of_a_notched_fill_takes_both_slopes_from_the_held_plane() {
         outward: true,
         pcurve: PCurve::Line2(Line2::new(v2(0., 0.), v2(1., 0.))),
         along: false,
+        tol: LINEAR_RESOLUTION,
     });
     for order in [Continuity::G1, Continuity::G2, Continuity::G3] {
         rim[0].continuity = order;
@@ -215,6 +218,7 @@ fn the_tangent_cap_of_a_tube_is_a_dome() {
                 outward: true,
                 pcurve: PCurve::Line2(Line2::new(v2(0.0, height), v2(1.0, 0.0))),
                 along: false,
+                tol: LINEAR_RESOLUTION,
             }),
         }],
     };
@@ -239,6 +243,7 @@ fn segment_on_the_ground(a: Vec3, b: Vec3) -> MeowEdge {
             outward: true,
             pcurve: PCurve::Line2(Line2::new(v2(a.x, a.y), v2(d.x, d.y))),
             along: true,
+            tol: LINEAR_RESOLUTION,
         }),
         ..segment(a, b)
     }
@@ -791,5 +796,100 @@ fn a_band_keeps_its_spans_round_the_ring_no_shorter_than_its_finest_and_does_not
                 "{q:?}"
             );
         }
+    }
+}
+
+/// The height z = y³/500 + y²/100 of a sheet along x: at y = 0 the slope is 0, the curvature 1/50 and its rate 3/250.
+/// As the control points of a cubic over y in [a, b] at x: the polar form of the height at the ends.
+fn cubic_sheet_points(x: f64, a: f64, b: f64) -> Vec<Vec3> {
+    let polar = |p: f64, q: f64, r: f64| {
+        let z = p * q * r / 500.0 + (p * q + q * r + r * p) / 300.0;
+        Vec3::new(x, (p + q + r) / 3.0, z)
+    };
+    vec![polar(a, a, a), polar(a, a, b), polar(a, b, b), polar(b, b, b)]
+}
+
+/// The clamped knots of one span of a degree over [a, b].
+fn one_span(degree: usize, a: f64, b: f64) -> Arc<KnotVector> {
+    let knots = [vec![a; degree + 1], vec![b; degree + 1]].concat();
+    Arc::new(KnotVector::new(degree, knots, false).expect("knots"))
+}
+
+/// A face that ends on the end of the knots of its surface: the sheet of [`cubic_sheet_points`] over x in [0, 20] and
+/// y in [−10, 0], met at y = 0 with G3 by a fill of the 12 mm beyond, whose other three edges lie on the same sheet
+/// continued. The curve of the edge in the parameter plane wanders forty times to and fro across that end, within the
+/// tolerance of the edge. The fill does not ring: its curvature across rises and falls once along the edge.
+#[test]
+fn a_g3_fill_does_not_ring_beside_a_curve_that_wanders_across_the_end_of_a_surface() {
+    const WIDTH: f64 = 20.0;
+    const DEPTH: f64 = 12.0;
+    const WANDER: f64 = 1e-4;
+    let points = [
+        cubic_sheet_points(0.0, -10.0, 0.0),
+        cubic_sheet_points(WIDTH, -10.0, 0.0),
+    ]
+    .concat();
+    let sheet = NurbsSurface::new(one_span(1, 0.0, WIDTH), one_span(3, -10.0, 0.0), points, Vec::new());
+    let spans = 80;
+    // Of controls to either side in turn a cubic keeps a third at its knots, at its ends the whole.
+    let height = |k: usize| if (2..=spans).contains(&k) { 2.0 } else { 0.5 } * WANDER;
+    let breaks: Vec<f64> = (0..=spans).map(|k| WIDTH * k as f64 / spans as f64).collect();
+    let knots = [vec![0.0; 3], breaks, vec![WIDTH; 3]].concat();
+    let feet = (0..spans + 3)
+        .map(|k| {
+            let x = (knots[k + 1] + knots[k + 2] + knots[k + 3]) / 3.0;
+            Vec2::new(x, if k % 2 == 0 { height(k) } else { -height(k) })
+        })
+        .collect();
+    let knots = Arc::new(KnotVector::new(3, knots, false).expect("knots"));
+    let wandering = pm_geometry::Nurbs::new(knots, feet, Vec::new()).expect("a curve");
+    let side = |x: f64| MeowEdge {
+        curve: Curve::Nurbs(Arc::new(
+            NurbsCurve::new(one_span(3, 0.0, DEPTH), cubic_sheet_points(x, 0.0, DEPTH), Vec::new()).expect("a curve"),
+        )),
+        t0: 0.0,
+        t1: DEPTH,
+        beside: None,
+    };
+    let top = cubic_sheet_points(0.0, 0.0, DEPTH)[3];
+    let mut held = segment(Vec3::ZERO, Vec3::X * WIDTH);
+    held.beside = Some(MeowBeside {
+        face: 0,
+        surface: Surface::Nurbs(Arc::new(sheet.expect("a sheet"))),
+        outward: true,
+        pcurve: PCurve::Nurbs2(Arc::new(wandering)),
+        along: false,
+        tol: WANDER,
+    });
+    let src = MeowSource {
+        edges: vec![held, side(WIDTH), segment(top, top + Vec3::X * WIDTH), side(0.0)],
+    };
+    let mut rim = chain(4, Continuity::G0);
+    rim[0].continuity = Continuity::G3;
+    rim[2].forward = false;
+    rim[3].forward = false;
+    let fill = meow_fill(&src, &[rim], &Guides::NONE).expect("a fill");
+    assert!(fill.deviation <= fill.tolerance, "off its edges by {}", fill.deviation);
+    let surface = Surface::Nurbs(Arc::new(fill.surface.clone()));
+    // From the sheet's curvature at one side edge it rises to the middle, where position alone holds the far edge, and
+    // falls to that of the other: one swing, all else below a thousandth of it.
+    for y in [0.5, 1.0, 3.0] {
+        let slope = 3.0 * y * y / 500.0 + 2.0 * y / 100.0;
+        let bends: Vec<f64> = (0..=200)
+            .map(|k| {
+                let p = Vec3::new(WIDTH * k as f64 / 200.0, y, y * y * y / 500.0 + y * y / 100.0);
+                let (near, _) = crate::surface_distance::project(&surface, p, fill.surface.knot_range());
+                let d = fill.surface.derivatives(near.x, near.y, 2);
+                let across = d
+                    .parameters_of(Vec3::new(0.0, 1.0, slope).normalize())
+                    .expect("regular");
+                d.fundamental_forms().expect("regular").normal_curvature(across)
+            })
+            .collect();
+        let found = swings(&bends);
+        assert!(
+            found.len() == 1 || found[1] <= found[0] * 1e-3,
+            "at y = {y} it swings by {found:?}"
+        );
     }
 }

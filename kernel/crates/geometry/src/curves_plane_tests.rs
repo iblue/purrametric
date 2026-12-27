@@ -345,3 +345,72 @@ fn the_bound_of_a_nurbs_piece_whose_hull_reaches_into_the_tolerance_is_its_exten
     };
     assert!((tol / 2.0..=tol / 2.0 + tol / TENTH).contains(&bound), "{bound}");
 }
+
+/// The curve (10 t, 4 t (1 − t), h · (2 t − 1)·t (1 − t)) over [0, 1] as a cubic Bézier curve: an arch in z = 0 that
+/// leaves the plane by h · x, as far to one side as to the other.
+fn twisted_arch(h: f64) -> Curve {
+    // t (1 − t) (2 t − 1) has the Bernstein coefficients 0, −⅓, ⅓, 0, and 4 t (1 − t) has 0, 4/3, 4/3, 0.
+    let points = [(0.0, 0.0, 0.0), (1.0, 4.0, -1.0), (2.0, 4.0, 1.0), (3.0, 0.0, 0.0)]
+        .map(|(x, y, z)| Vec3::new(10.0 * x, y, h * z) * (1.0 / 3.0));
+    let knots = Arc::new(KnotVector::new(3, [[0.0; 4], [1.0; 4]].concat(), false).expect("knots"));
+    Curve::Nurbs(Arc::new(
+        NurbsCurve::new(knots, points.to_vec(), vec![]).expect("a curve"),
+    ))
+}
+
+#[test]
+fn the_nearest_plane_of_flat_curves_holds_them_whatever_their_parameters() {
+    let frame = Frame::new(
+        Vec3::new(1.0, 2.0, 3.0),
+        Vec3::new(1.0, 2.0, 2.0) * (1.0 / 3.0),
+        Vec3::X,
+    )
+    .expect("a frame");
+    let arc = Curve::Circle(Circle::new(frame, 5.0));
+    let nearest = Plane::nearest_to_curves(&[part(&arc, 0.3, 2.0)]);
+    assert!(nearest.deviation < 1e-12, "{nearest:?}");
+    assert!(
+        nearest.plane.frame().z().cross(frame.z()).length() < 1e-12,
+        "{nearest:?}"
+    );
+    // The width is the height of the arc over its chord, r (1 − cos of half the angle), to a hundredth: it is measured
+    // on samples, which stand unevenly about the middle of the arc.
+    let height = 5.0 * (1.0 - pm_numerics::cos(0.85));
+    assert!((nearest.width - height).abs() < 0.01 * height, "{nearest:?}");
+}
+
+#[test]
+fn a_curve_that_leaves_its_plane_equally_to_both_sides_has_it_between_them() {
+    let (flat, twisted) = (twisted_arch(0.0), twisted_arch(0.03));
+    let whole = |curve| Plane::nearest_to_curves(&[part(curve, 0.0, 1.0)]);
+    assert!(whole(&flat).deviation < 1e-12);
+    let nearest = whole(&twisted);
+    // Along z the curve reaches ±h/(6√3); the nearest plane turns a little about its long direction and comes nearer.
+    let of_z = 0.03 / (6.0 * pm_numerics::sqrt(3.0));
+    assert!(
+        nearest.deviation > of_z / 10.0 && nearest.deviation <= of_z,
+        "{nearest:?}"
+    );
+    assert!((nearest.width - 1.0).abs() < 1e-2, "{nearest:?}");
+    // No point of the curve lies farther than the samples but for a hundredth.
+    assert!(matches!(
+        twisted.height_against(&nearest.plane, (0.0, 1.0), nearest.deviation * 1.2),
+        PlaneHeight::In(_)
+    ));
+    assert_eq!(
+        twisted.height_against(&nearest.plane, (0.0, 1.0), nearest.deviation * 0.8),
+        PlaneHeight::Off
+    );
+}
+
+#[test]
+fn a_long_curve_counts_by_its_length_and_not_by_its_samples() {
+    // Two long lines in z = 0 and a short one of the same number of samples beside them, 0.3 higher: it tilts the plane
+    // little.
+    let (long, l) = segment(Vec3::ZERO, Vec3::new(100.0, 0.0, 0.0));
+    let (across, a) = segment(Vec3::ZERO, Vec3::new(0.0, 100.0, 0.0));
+    let (short, s) = segment(Vec3::new(50.0, 50.0, 0.3), Vec3::new(50.1, 50.0, 0.3));
+    let nearest = Plane::nearest_to_curves(&[part(&long, 0.0, l), part(&across, 0.0, a), part(&short, 0.0, s)]);
+    assert!(nearest.plane.frame().z().cross(Vec3::Z).length() < 1e-4, "{nearest:?}");
+    assert!((nearest.deviation - 0.15).abs() < 1e-2, "{nearest:?}");
+}

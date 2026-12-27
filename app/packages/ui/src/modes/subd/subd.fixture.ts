@@ -5,6 +5,7 @@ import {
   type BasePlaneView,
   type FeatureView,
   type FrameView,
+  type ModelView,
   type NameNode,
   type PartView,
   PROTOCOL_VERSION,
@@ -81,6 +82,8 @@ export class CageKernel {
   ]);
   /** The matches the feature keeps with the cage: every view lists them, as the kernel's does. */
   matches: Revived<SubdMatchView>[] = [];
+  /** The views of the model a closed cage leaves, as changes. */
+  model: Revived<ModelView>[] = [];
   /** The largest deviation the next answer to an edit or a preview reports, or none. */
   deviation: number | null = null;
 
@@ -224,7 +227,8 @@ export class CageKernel {
     if (body.type === 'finishSubd' || body.type === 'cancelSubd') {
       this.open = false;
       this.features = body.type === 'cancelSubd' ? [] : this.features;
-      return { kind: 'ok', body: { type: 'subdClosed', part: this.part(), views: [], around: null } };
+      const closed = encodedReply({ type: 'subdClosed', part: this.part(), views: this.model, around: null });
+      return { kind: 'ok', body: closed.body, buffers: closed.buffers };
     }
     return { kind: 'failed', error: { type: 'unsupported', code: body.type } };
   };

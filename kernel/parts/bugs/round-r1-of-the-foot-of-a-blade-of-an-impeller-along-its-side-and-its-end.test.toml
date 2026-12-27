@@ -1,0 +1,17 @@
+description = "A disc (radius 67 mm) with a hub and nine blades of a circular pattern. Two Edges at the foot of one blade are rounded with 1 mm: that along its hollow side (an arc of the radius 32.68 mm) and that of its end Face, 2.5 mm long. Both bands meet in a mitre at the sharp corner of the end Face. At the blunt one the other side of the blade, carried on, ends the round of the end Face beyond the middle of its Edge. It was refused with Unclosed, and at 0.7 and 0.8 mm the round was closed by flat Faces at both corners."
+
+# By hand: at every height the outline of the blade is offset outwards by the width of the round there, mitred at the
+# sharp corner of the end Face, and cut by the hub, by the rim of the disc and by the other side of the blade, carried
+# on. Its area, integrated over the height, is 14.141277: 100620.619263 + 14.141277 = 100634.760540, 2e-6 less than the
+# kernel. The Body has 40 Faces before the Fillet, and each of the two Edges adds one.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 42
+edges = 117
+vertices = 77
+genus = 0
+volume = 100634.76054224283
+area = 51770.68579113047
+centroid = [0.0042096784437483485, -0.004018622496119882, 5.940914068539046]

@@ -11,11 +11,13 @@ Where concave and convex chains end at a common Vertex, one set of bands changes
 | Chains at the start | First attempt | If it fails |
 |---|---|---|
 | A common Vertex and an explicit order | Apply the specified order | Keep the failure |
-| A common Vertex and automatic order | Use the votes above | Try the opposite order once if a section remains unresolved, a cap is missing or sewing cannot make a closed manifold. Keep other failures, including a consumed Edge or a proven size limit |
+| A common Vertex and automatic order | Use the votes above | Try the opposite order once if a section remains unresolved, a cap is missing or sewing cannot make a closed manifold. Keep other failures, including a consumed chain or a proven size limit |
 | Mixed chains without a common Vertex | Build together, separating overlapping strips | If sewing cannot close the result or gives a nonmanifold result, try separate rounds in the preferred order and then the other order |
 | All chains of one convexity | One round | No change of order |
 
 A call made again by a local operation starts with the order it was built in, which its blends record, and takes this table where that order fails ([The calls built again](local-face-operations.md#the-calls-built-again)). Every new attempt starts with the same sharp Edges after subdivision. A successful first order takes precedence. If neither closes, report the original failure. The alternative at a Vertex costs at most one more pair of rounds and restores the saved World before building. No geometry from a failed attempt is reused.
+
+The second round blends what the first left of each chain. Where Vertices divide a run into Edges is no part of its shape, so an Edge that the first round takes whole is missing without an error as long as another Edge of its chain is left, like the part taken from a longer Edge. A chain is consumed, and the operation fails with its first named Edge, only where nothing of any of its Edges is left.
 
 The Edges of the second round are as sharp as any while the first is built. Where such an Edge goes on straight past the common Vertex, the convex rim of an overhang turning into the concave foot of the same wall, the support beside both has no Edge at the Vertex that ends the contact of the first round. The Face beyond the other support does: it caps the first round and grows along its cut with that support from the Vertex, as beside an Edge that no chain rounds. The second round ends at the Edge that grew. An Edge rounded in the same round has a band that meets the other one there and gives no such cap.
 
@@ -322,6 +324,30 @@ The initial search for cuts with a nearby Face extends a little beyond its bound
 
 At a cap Point each incident Curve contributes the distance from its end to the Point plus its own tolerance. The Vertex takes the largest of the two radii and the Point's tolerance. A displacement of a contact end can be larger than that of the cap Curve while the cap Curve has the larger tolerance. Combining these maxima independently would charge the displacement twice when the cap already encloses that contact.
 
+The joints within a cap and the end of a mitre follow the same rule. The tolerance of a cap Curve is its distance from the Surfaces it lies on. Where its end lies beside the corner, that distance belongs to the corner alone. The contact of a round of 6 mm that crosses a hollow crease 9.4 × 10⁻⁵ mm off the neighbouring round meets that round only 4.1 × 10⁻⁴ mm beyond the crossing. A corner on the crease holds the end of the mitre there with 4.8 × 10⁻⁴ mm. Charging both distances to the mitre and again to the corner asks for 1.02 × 10⁻³ mm, more than a Vertex may have.
+
+From such a corner the neighbouring round goes on along the crease to its own contact. That stretch is an Edge only while it is longer than ten times the tolerance of the corner (`MIN_FEATURE_FACTOR`). It is about the radius times the slant of the crease times the sine of the angle between both rounds, and the end of the mitre lies half the slant times this length beyond the crossing. On a crease that leans by a fifth or more a corner that holds the end of the mitre therefore leaves too short an Edge, whatever the radius.
+
+A contact crosses the crease at a large angle. The crossing is therefore known as well as the contact, although the place where the contact pierces the other round can be known a thousand times worse. The two crossings of both rounds tell how many corners stand on the crease:
+
+| The two crossings on the crease | Corners |
+|---|---|
+| Within the largest local tolerance of each other | One for both. It lies on the crossing where the two are not told apart, otherwise in the middle between them, where it needs the least tolerance |
+| Farther apart, and the Edge between them is longer than ten times the tolerance the first corner needs | One on each. The larger round goes on from the first along the crease to the second |
+| Farther apart, and too near for that Edge by the tolerance of the crease | One for both, in the middle |
+
+Where no corner within the largest local tolerance holds the crossings one way, the other way is taken. Where neither holds them, there is no corner on the crease, and the sewing ends both rounds where they meet.
+
+One corner for near crossings is right because of what it leaves to the next operation. Between two corners stands an Edge as long as their distance d, and a later operation may widen them to a tenth of d before that Edge is too short. One corner in the middle takes d / 2 and what the crossings are known to, and leaves the rest of the largest local tolerance. For crossings 3 × 10⁻⁴ mm apart that is 3 × 10⁻⁵ mm against 8.4 × 10⁻⁴ mm. A round that grows also changes its topology only once this way.
+
+The middle matters most on a crease between two fitted Faces. Two rounds of 1 mm cross one that is known to 1.55 × 10⁻⁴ mm at places 8.7 × 10⁻⁴ mm apart. A corner on either crossing would need 1.02 × 10⁻³ mm to hold the other. The one between them needs 5.9 × 10⁻⁴ mm, and it lies within 10⁻⁷ mm of both rounds.
+
+| The corner on the crease | The mitre |
+|---|---|
+| Holds the end of the cut and leaves the stretch long enough | The cut of both rounds, its end held by the corner |
+| Cannot hold how well that end is known | The plane section through the corner and the centre of the ball, which ends in the corner |
+| Knows that end but cannot hold its distance | No corner there. The next row of the table above decides |
+
 | Boundary in the end plane | Construction |
 |---|---|
 | The entire prescribed Curve lies in the plane | Keep it with its PCurve. This includes a chamfer chord and a circular section whose centre lies in the plane. |
@@ -353,6 +379,25 @@ The section needs a PCurve on the opposite Surface. Its fit and measured deviati
 A crease can be locally smooth for the ball where one contact reaches it. The support walk checks whether that crossing is an exit of a section before changing Face. Both contacts must cross their incident rims once in the direction out of the piece, each in the interior of a Lane. A single round keeps those exits for the end plane. For two selected rounds the pair must supply a section or meet on both creases. Two staggered bands still need the support walk. This decision removes only the matching plain changes. The crossing data stay available for the cut and all cap checks. Testing a candidate costs a pass over the contact events plus, for a paired end, a scan for its partner and the crossings of the two bands on the creases.
 
 A unique meeting and the whole cut have to fit on the participating pieces. An unresolved crossing or a cut spanning a change of support cannot close a piece by itself. Only after every cap passes validation can the [tracer](../kernel/crates/operations/src/blend/trace.rs) discard the parts beyond a mitre. Otherwise the complete extensions remain available for the sheet intersection.
+
+### A mitre that begins beyond the Vertex
+
+Where the outline of the common Face turns back at the Vertex (the tip of a notch, the neck between two columns that run into each other), both contact Curves go on past the Vertex inside that Face and cross there. The result is what the two runs take together, so the mitre begins at that crossing however far away it lies, and an end Face at the Vertex would leave material that the other run takes.
+
+For straight Edges whose outline opens by φ and strips of the widths a and b, the crossing lies (b + a · cos φ) / sin φ beyond the Vertex on the Edge of a, for equal widths a / tan(φ / 2): one width at a square notch, 2 at 53°, 5.7 at 20°. On Edges that bend towards the inside of the Face it lies farther. The contact circles on the top of two columns of the radius 10, whose axes stand 16 apart, cross 1.5 widths beyond the corners for a round of 1, measured along them, 2.1 widths for one of 1.9, and at a round of 2 they only touch, 2.6 widths beyond: the neck between the corners closes.
+
+No tangent plane at the Vertex tells this place on a bent Edge, so the [search](../kernel/crates/operations/src/blend/trace/mitre_reach.rs) follows both contact Curves. The sheets are built first, as at any end, and their own contact Curves are intersected: that finds the crossing where it lies on both, for the intersection of two Curves. Only where it does not, the contact Curves are followed beyond the sheets, over twice the length each time, at most to the farthest corner of the supports. A sheet that ends less than a quarter of a width past the crossing is then built again, as far as the table says: the intersection of both sheets has to be followed through that place, and the crease runs from it back towards the Vertex. So the usual corners, whose outline turns by up to 120°, keep the sheets they have.
+
+| The contact Curves on the common Face | The sheets reach | The end |
+|---|---|---|
+| Cross before the Vertex on both Edges, or the runs continue each other there | As at an end of a run on its own | The cap search, else an end Face |
+| Cross beyond the Vertex | As at an end of a run on its own where that holds the crossing with a quarter of a width beyond it, otherwise one width of the wider strip past it | The mitre from the crossing, also where the contact Curves have left the Face before it and the bands cut each other only below its far rim |
+| Run past each other as far as the Face goes: the strips take the whole neck between them | As at an end of a run on its own | A run of one Edge closes around as a ring where the rest of the rim of its support lies in its strip or carries the other run. Otherwise `NoCap` at the Vertex |
+| Cannot be followed as far as they would cross: a blend has no cross section any more | As far as the blend goes | `NoCap` or `CannotExtend` at the Vertex |
+
+The third row builds the rounds of two columns whose neck has closed: two rings that cut each other in one crease from corner to corner. It refuses a ring beside two straight runs (a column at the side of a block, once the contact circle no longer reaches the contact line of the side) and runs of several Edges whose first and last band meet across the neck: there bands of runs that share no Vertex would have to meet behind the ring.
+
+Three closed forms check the volume in the [tests](../kernel/crates/operations/src/blend_tests.rs). With A(d) the area of the top whose rim has moved inwards by d, a round of radius r along the whole rim takes the integral of (A(0) − A(r − r · sin t)) · r · sin t over a quarter turn, a chamfer that of A(0) − A(d). A(d) is the union of two discs for the columns, the plate less a wider notch for a notch, and the block with a smaller disc before it for the column at its side.
 
 ## Closing a round at a tangent end
 
@@ -405,7 +450,7 @@ When both sections pass these checks, the builder closes them together at their 
 
 ## A mitre ending on the common rim
 
-When the two bands meet at the rim of both supports, each contact walk locates its own end. The [mitre construction](../kernel/crates/operations/src/blend/cap.rs) uses one Edge crossing for the shared Curve. When both walks end on that same Edge, the two uses of the Curve take the crossing as their common centre and parameter. Its tolerance must contain the crossing and the two walk results, each with its own uncertainty. The join to the shared Curve then measures the displacement from that same centre on both sides. A difference between walks enters the bound only once.
+When the two bands meet at the rim of both supports, each contact walk locates its own end. When both walks end on one Edge, the [mitre construction](../kernel/crates/operations/src/blend/cap.rs) gives the two uses of the shared Curve one common centre and parameter there: the Edge crossing where the two results are not told apart, otherwise the middle between them. Its tolerance must contain the crossing and the two walk results, each with its own uncertainty. The join to the shared Curve then measures the displacement from that same centre on both sides. A difference between walks enters the bound only once.
 
 This requires two distance evaluations and constant storage per such corner. A Vertex, a continuation beyond the rim or a cap walking over another Face keeps its own location. The usual local tolerance limit applies to every resulting corner.
 
@@ -478,7 +523,16 @@ Identifying a single constrained contact takes constant time and one optional Ed
 
 ## A cliff beside a notch
 
-Where a support is narrower than the reach of the ball, the ball never stands on it. The table of overflows then prefers its far Edge: the ball rolls along it where the blend can be built with it, and the blend notches over it otherwise. Decided for each blended Edge alone, two blends that meet at a corner of that support could end differently: the ball on the far Edge has its centre nearer to the support than the one that notches, so the two bands meet in a step, although both have the same radius. Blends of one convexity that meet at a Vertex over one support, and all lie beyond it, therefore keep its far Edges together or notch over it together.
+Where a support is narrower than the reach of the ball, the ball never stands on it. What becomes of its far Edge is asked in this order:
+
+| The far Edge of the support | The blend |
+|---|---|
+| Meets a Vertex at which the chain ends: the Face behind that Edge closes the blend there. | Is carried on along both supports and cut off by that Face all along, as at any [end](blend-end-faces.md#what-ends-a-band). Where the Edge runs from the one end of the chain to the other, the two cuts are one. The ball rolls along the Edge only if the caller names it. |
+| Lies in the middle of the chain. | The ball rolls along the Edge where the blend can be built with it, and the blend notches over it otherwise. |
+
+The end comes first so that the result goes on smoothly with the size. A flat milled into a shaft of radius 13 ends at a wall 2.5 mm high, and the arc over that wall runs from the one end of its foot to the other. The shaft cuts a round of that foot off at both ends up to the size of 2.5 mm, and all along from there on: the round adds 18.142 mm³ at 2.4999 mm and 18.145 mm³ at 2.5001 mm. A ball that rolled along the arc from 2.5 mm on would add about 15.4 mm³ there. A [unit test](../kernel/crates/operations/src/blend_tests.rs) holds the volumes at 2.4, 2.6 and 7 mm against the integral over the height of the wall.
+
+In the middle of a chain the choice is not made for each blended Edge alone. Two blends that meet at a corner of that support could then end differently: the ball on the far Edge has its centre nearer to the support than the one that notches, so the two bands meet in a step, although both have the same radius. Blends of one convexity that meet at a Vertex over one support, and all lie beyond it, therefore keep its far Edges together or notch over it together.
 
 | The blend beside a kept far Edge, over the same support | The kept Edge |
 |---|---|

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BallCurve, BlendBuild, BlendDefinition, BlendGuide, BlendRunOuts, BlendSection, BlendStart, BlendSupport,
-    BlendSurface, BlendSurfaceError, Blended, ContactCurve, Continuation, Curve, CurveEval, RunOutStart, SectionStop,
-    SupportSide, Surface, SurfaceCurve, SurfaceEval, Touch,
+    BlendSurface, BlendSurfaceError, Blended, ContactCurve, Continuation, Curve, RunOutStart, SectionStop, SupportSide,
+    Surface, SurfaceCurve, SurfaceEval, Touch,
 };
 use pm_numerics::{ANGULAR_RESOLUTION, Comparison, SolveError, Vec2, Vec3, classify, same_parameter};
 
@@ -41,7 +41,7 @@ pub(crate) fn blend_opening(
         curve: BallCurve::Curvature { shape, g3: false },
     } = section.as_ref()
     {
-        if matches!(start, BlendStart::RunOuts(_))
+        if matches!(start, BlendStart::RunOuts(r) if r.touches().iter().any(Option::is_some))
             || !matches!((left, right), (BlendSupport::Surface(..), BlendSupport::Surface(..)))
         {
             return Err(BlendSurfaceError::Unsupported);
@@ -419,7 +419,7 @@ impl GeometricAlgorithmsBlended for Blended {
         continuation: Option<Arc<dyn Continuation>>,
     ) -> Result<Blended, BlendSurfaceError> {
         let piece = self.procedural().and_then(|b| match b.definition().guide() {
-            BlendGuide::Spine(spine) => Some((b, spine.transformed(b.placement()))),
+            BlendGuide::Spine(spine) => Some((b, spine.clone())),
             BlendGuide::Edge => None,
         });
         let Some((piece, spine)) = piece else {

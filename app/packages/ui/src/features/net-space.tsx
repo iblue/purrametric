@@ -4,10 +4,10 @@ import { MAX_SPLINE_DEGREE } from '../modes/sketch/tools';
 import { WholeNumberField } from './fields';
 import {
   FREEFORM_DEFAULT_DEGREE,
-  FREEFORM_DEFAULT_SPANS,
   FREEFORM_MAX_SPANS,
   FREEFORM_MIN_DEGREE,
   FREEFORM_ONE_SPAN_DEGREE,
+  ONE_SPAN,
 } from './freeform';
 
 /** The degree and the spans of a net along U and V. */
@@ -19,7 +19,7 @@ export interface NetSize {
 /** The net a page starts from: a single patch of `FREEFORM_DEFAULT_DEGREE`. */
 export const DEFAULT_NET_SIZE: NetSize = {
   degree: [FREEFORM_DEFAULT_DEGREE, FREEFORM_DEFAULT_DEGREE],
-  spans: [FREEFORM_DEFAULT_SPANS, FREEFORM_DEFAULT_SPANS],
+  spans: ONE_SPAN,
 };
 
 /** The code of the error of a degree out of range. */
@@ -51,6 +51,30 @@ export function withSpans(size: NetSize, axis: 0 | 1, spans: number): NetSize {
   return { degree: size.degree, spans: axis === 0 ? [spans, size.spans[1]] : [size.spans[0], spans] };
 }
 
+/** Properties of the fields of the degree. */
+export interface DegreeFieldsProps {
+  readonly degree: NetSize['degree'];
+  /** The code of the error of the preview, which marks the fields it concerns. */
+  readonly failure: string | null;
+  /** Sets the degree along U (`axis` 0) or V (1). */
+  readonly change: (axis: 0 | 1, degree: number) => void;
+}
+
+/** The degree along U and V. */
+export function DegreeFields({ degree, failure, change }: DegreeFieldsProps) {
+  return ([0, 1] as const).map((axis) => (
+    <WholeNumberField
+      key={axis}
+      label={axis === 0 ? 'freeform.degreeU' : 'freeform.degreeV'}
+      value={degree[axis]}
+      min={FREEFORM_MIN_DEGREE}
+      max={MAX_SPLINE_DEGREE}
+      change={(next) => change(axis, next)}
+      invalid={failure === DEGREE_FAILURE}
+    />
+  ));
+}
+
 /** Properties of the fields of a net. */
 export interface NetSizeFieldsProps {
   readonly size: NetSize;
@@ -59,32 +83,31 @@ export interface NetSizeFieldsProps {
   readonly change: (size: NetSize) => void;
 }
 
+/** The spans along U and V. */
+export function SpansFields({ size, failure, change }: NetSizeFieldsProps) {
+  return ([0, 1] as const).map((axis) => (
+    <WholeNumberField
+      key={axis}
+      label={axis === 0 ? 'freeform.spansU' : 'freeform.spansV'}
+      value={size.spans[axis]}
+      min={1}
+      max={size.degree[axis] <= FREEFORM_ONE_SPAN_DEGREE ? 1 : FREEFORM_MAX_SPANS}
+      change={(spans) => change(withSpans(size, axis, spans))}
+      invalid={failure !== null && SPANS_FAILURES.has(failure)}
+    />
+  ));
+}
+
 /** The degree along U and V, then the spans along U and V. */
 export function NetSizeFields({ size, failure, change }: NetSizeFieldsProps) {
   return (
     <>
-      {([0, 1] as const).map((axis) => (
-        <WholeNumberField
-          key={`degree${axis}`}
-          label={axis === 0 ? 'freeform.degreeU' : 'freeform.degreeV'}
-          value={size.degree[axis]}
-          min={FREEFORM_MIN_DEGREE}
-          max={MAX_SPLINE_DEGREE}
-          change={(degree) => change(withDegree(size, axis, degree))}
-          invalid={failure === DEGREE_FAILURE}
-        />
-      ))}
-      {([0, 1] as const).map((axis) => (
-        <WholeNumberField
-          key={`spans${axis}`}
-          label={axis === 0 ? 'freeform.spansU' : 'freeform.spansV'}
-          value={size.spans[axis]}
-          min={1}
-          max={size.degree[axis] <= FREEFORM_ONE_SPAN_DEGREE ? 1 : FREEFORM_MAX_SPANS}
-          change={(spans) => change(withSpans(size, axis, spans))}
-          invalid={failure !== null && SPANS_FAILURES.has(failure)}
-        />
-      ))}
+      <DegreeFields
+        degree={size.degree}
+        failure={failure}
+        change={(axis, degree) => change(withDegree(size, axis, degree))}
+      />
+      <SpansFields size={size} failure={failure} change={change} />
     </>
   );
 }

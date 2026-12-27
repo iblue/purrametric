@@ -16,9 +16,15 @@ name: NameId,
  */
 kind: DerivationKindSpec, 
 /**
- * The objects it takes geometry from; none for the boundary of a Surface Sketch and a held derivation.
+ * The objects outside the sketch it takes geometry from; none for the boundary of a Surface Sketch, a held
+ * derivation and an offset of entities of the sketch.
  */
 sources: Array<NameId>, 
+/**
+ * The entities of the sketch itself an offset is taken from ([`SketchOp::OffsetEntities`]), which it follows; none
+ * for every other derivation.
+ */
+ownSources?: Array<NameId>, 
 /**
  * Whether its entities are construction geometry.
  */

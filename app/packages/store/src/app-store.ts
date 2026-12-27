@@ -11,6 +11,7 @@ import {
   type ClientEvent,
   documentKind,
   type EarlierFiles,
+  type ExchangeTimes,
   isUnlocated,
   KernelClient,
   replacedDocument,
@@ -976,6 +977,8 @@ export interface App {
 /** What the store needs from its environment. */
 export interface AppDependencies {
   readonly transport: Transport;
+  /** Tells the times of the exchanges of `transport` on the network, on the clock `now`; left out where it has none. */
+  readonly observeExchanges?: (report: (times: ExchangeTimes) => void) => void;
   readonly storage: AutosaveStorage | null;
   /** Where the user's parts are stored by name. */
   readonly library: PartLibrary;
@@ -1330,6 +1333,9 @@ export function createApp(dependencies: AppDependencies): App {
     viewQuality,
     () => store.getState().fonts,
   );
+  dependencies.observeExchanges?.((times) => {
+    client.timed(times);
+  });
   store.setState({ canCancel: client.canCancel, document: labelledDocument(client.label) });
 
   /** Gives the part another document, kept with it in the autosave. */
@@ -1708,7 +1714,8 @@ export function createApp(dependencies: AppDependencies): App {
 
   /**
    * Sends a request on the open cage and takes the cage of its reply. A refusal of the cage (an operation that fails, an
-   * element it does not have) is kept as the refusal of the cage for its page; any other failure is told as a notice.
+   * element it does not have) or of the geometry of the model a tool takes is kept as the refusal of the cage for its
+   * page; any other failure is told as a notice.
    */
   const subdRequest = async (
     body: Revived<RequestBody>,
@@ -1720,13 +1727,13 @@ export function createApp(dependencies: AppDependencies): App {
       return { kind: 'superseded' };
     }
     if (outcome.kind === 'failed') {
-      if (outcome.error.type === 'subd') {
-        const { error } = outcome.error;
+      const { error } = outcome;
+      if (error.type === 'subd' || error.type === 'refused') {
         changeCage(() => ({ refusal: error }));
       } else {
-        notify('error', refusalNotice(outcome.error));
+        notify('error', refusalNotice(error));
       }
-      return { kind: 'refused', error: outcome.error };
+      return { kind: 'refused', error };
     }
     if (outcome.kind !== 'ok' || outcome.body.type !== 'subd') {
       return { kind: 'failed' };
@@ -1902,6 +1909,7 @@ export function createApp(dependencies: AppDependencies): App {
     const number = ++draftNumber;
     if (draft.previewMode === 'none') {
       client.discardPending(PREVIEW_TAG);
+      client.giveUp(PREVIEW_TAG);
       if (draft.preview.status !== 'none') {
         setDraft({ ...draft, preview: { status: 'none' } });
       }
@@ -1911,6 +1919,7 @@ export function createApp(dependencies: AppDependencies): App {
       if (draft.preview.status !== 'none') {
         setDraft({ ...draft, preview: { status: 'none' } });
       }
+      client.giveUp(PREVIEW_TAG);
       await endPreview(draft);
       return;
     }
@@ -2583,6 +2592,7 @@ export function createApp(dependencies: AppDependencies): App {
       }
       draftNumber++;
       toModel();
+      client.giveUp(PREVIEW_TAG);
       await endPreview(draft);
     },
 

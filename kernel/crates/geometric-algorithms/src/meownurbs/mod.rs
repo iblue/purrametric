@@ -47,8 +47,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    ChainPiece, Continuity, Curve, CurveEval, JointKind, KnotVector, NurbsSurface, PCurve, PCurveEval, Surface,
-    SurfaceEval,
+    ChainPiece, Continuity, Curve, CurveEval, JointKind, KnotVector, NurbsSurface, PCurve, Surface, SurfaceEval,
 };
 use pm_numerics::{
     Box2, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, asin, compare_exact, exceeds_local_tolerance,
@@ -94,9 +93,24 @@ pub struct MeowBeside {
     pub pcurve: PCurve,
     /// Whether the face's loop runs along the edge's curve (the face to its left, seen from its normal).
     pub along: bool,
+    /// The tolerance of the edge: how far `pcurve` may lie from the line of the surface the face ends on.
+    pub tol: f64,
 }
 
 impl MeowBeside {
+    /// The place on the surface beside the edge at its parameter t whose derivatives up to `order` are those the face
+    /// has on its own side of the edge ([`Surface::beside_curve`]): what a fill takes from the face it takes there.
+    ///
+    /// # Preconditions
+    /// t lies in the range of the edge; `order` ≥ 1.
+    ///
+    /// # Cost
+    /// That of [`Surface::beside_curve`].
+    pub fn place(&self, t: f64, order: usize) -> Vec2 {
+        self.surface
+            .beside_curve(&self.pcurve, t, self.along == self.outward, self.tol, order)
+    }
+
     /// The face's unit normal at the parameters uv (zero where the surface is singular).
     pub fn normal(&self, uv: Vec2) -> Vec3 {
         let d = self.surface.derivatives(uv.x, uv.y, 1);
@@ -173,7 +187,7 @@ impl MeowSource {
     /// face (zero without a face).
     fn toward_face(&self, e: usize, t: f64) -> Vec3 {
         let Some(b) = self.beside(e) else { return Vec3::ZERO };
-        let n = b.normal(b.pcurve.eval(t));
+        let n = b.normal(b.place(t, 1));
         let tangent = self.tangent(e, t) * if b.along { 1.0 } else { -1.0 };
         n.cross(tangent).normalize()
     }
@@ -1136,7 +1150,7 @@ fn samples_of(
             let tg = tg * (1.0 / tg.len().max(1e-300));
             let d = v2(-tg.y, tg.x);
             let nbx = nb.map(|bs| {
-                let suv = bs.pcurve.eval(t);
+                let suv = bs.place(t, fe.continuity.order());
                 (fe.edge, suv, bs.normal(suv))
             });
             let sigma = match nb {

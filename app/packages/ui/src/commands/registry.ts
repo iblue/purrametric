@@ -32,11 +32,12 @@ import {
 } from '../modes/sketch/constraints';
 import { MODE_HISTORY } from '../modes/history';
 import { SPATIAL_TOOLS } from '../modes/sketch/tool-registry';
-import { OFFSET_PAGE, offsetDraft } from '../modes/sketch/dimensions';
+import { OFFSET_PAGE, offsetDraft, type OffsetSources } from '../modes/sketch/dimensions';
 import {
   convertSplineOps,
   derivationOps,
   derivationSources,
+  offsetCurves,
   deletionOps,
   handleOps,
   raiseDegreeOps,
@@ -422,10 +423,21 @@ function derivation(kind: DerivationKindSpec, { state, uiState }: CommandContext
   return lookup ? derivationOps(state.selection, lookup, kind, uiState.construction, componentOf) : [];
 }
 
-/** The objects outside the sketch among the open sketch's selection that an offset takes. */
-function offsetSources({ state }: CommandContext): readonly number[] {
+/** What an offset takes among the open sketch's selection: curves of the sketch and objects outside it. */
+function offsetSources({ state }: CommandContext): OffsetSources {
   const lookup = openLookup(state);
-  return lookup ? derivationSources(state.selection, lookup, 'offset') : [];
+  return lookup
+    ? {
+        entities: offsetCurves(state.selection, lookup),
+        sources: derivationSources(state.selection, lookup, 'offset'),
+      }
+    : { entities: [], sources: [] };
+}
+
+/** Whether the open sketch's selection holds anything an offset takes. */
+function canOffset(context: CommandContext): boolean {
+  const { entities, sources } = offsetSources(context);
+  return entities.length + sources.length > 0;
 }
 
 const SKETCH_COMMANDS: readonly Command[] = [
@@ -625,7 +637,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
     icon: 'offset',
     label: 'command.offsetEntities',
     tip: 'tip.offsetEntities',
-    enabled: (context) => inPlanarSketch(context) && offsetSources(context).length > 0,
+    enabled: (context) => inPlanarSketch(context) && canOffset(context),
     run: (context) =>
       context.ui.setState({
         dimension: {
@@ -1412,9 +1424,6 @@ export const PLANE_MENU: readonly string[] = ['lookAtPlane'];
 
 /** The commands for selected Bodies in the feature tree. */
 export const BODY_MENU: readonly string[] = ['hideBody', 'showBody', 'deleteBody'];
-
-/** The command for the feature that created a picked Face. */
-export const FACE_MENU: readonly string[] = ['editFeature'];
 
 /** The commands that act on an edge or a curve of a sketch in a context menu. */
 export const CURVE_MENU: readonly string[] = ['selectTangentChain'];

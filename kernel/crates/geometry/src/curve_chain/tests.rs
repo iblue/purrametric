@@ -338,6 +338,58 @@ fn a_piece_alone_with_a_rational_map_is_regular_up_to_its_pole() {
     assert!(towards(1e-3) > 10.0 * towards(1.0), "the speed grows towards the pole");
 }
 
+/// Data along x from `x` over [0, 5], which end there at both ends.
+fn data_along_x(x: f64) -> Curve {
+    let points: [Vec3; 6] = std::array::from_fn(|k| Vec3::X * (x + k as f64));
+    let data = crate::NurbsCurve::from_c2_quintics(&[0.0, 5.0], &[points], None).expect("regular");
+    Curve::Nurbs(std::sync::Arc::new(data.bounded([DomainLimit::EndOfData; 2])))
+}
+
+#[test]
+fn a_chain_ends_where_the_data_of_its_end_pieces_do() {
+    let unlimited = CurveDomain::unlimited(f64::NEG_INFINITY, f64::INFINITY);
+    assert_eq!(line_ellipse_line().domain(), unlimited);
+    assert_eq!(square().domain(), unlimited, "a closed chain repeats itself");
+    // Data over [1, 4] of [0, 5] alone, along the curve and against it: one more unit at each end.
+    let ends = |chain: &CurveChain| {
+        let d = chain.domain();
+        assert_eq!(d.range, Some(chain.held_range()), "the domain is what is held");
+        (d.range.expect("never empty"), [d.start, d.end])
+    };
+    for reversed in [false, true] {
+        let chain = CurveChain::new(vec![ChainPiece::new(data_along_x(0.0), 1.0, 4.0, reversed)], false);
+        let (range, limits) = ends(&chain);
+        let (lo, hi) = chain.range();
+        assert!((range.lo() - (lo - 1.0)).abs() < ROUNDING && (range.hi() - (hi + 1.0)).abs() < ROUNDING);
+        assert_eq!(limits, [Some(DomainLimit::EndOfData); 2]);
+        let x = if reversed { [5.0, 0.0] } else { [0.0, 5.0] };
+        assert!(chain.eval(range.lo()).dist(Vec3::X * x[0]) < LINEAR_RESOLUTION);
+        assert!(chain.eval(range.hi()).dist(Vec3::X * x[1]) < LINEAR_RESOLUTION);
+    }
+    // Before a line only the start ends; data the chain runs up to the end of end with the chain.
+    let before = CurveChain::new(
+        vec![
+            ChainPiece::new(data_along_x(-5.0), 0.0, 5.0, false),
+            line(Vec3::ZERO, Vec3::X, 2.0),
+        ],
+        false,
+    );
+    let (range, limits) = ends(&before);
+    assert!((range.lo() - before.range().0).abs() < ROUNDING);
+    assert_eq!(range.hi(), f64::INFINITY);
+    assert_eq!(limits, [Some(DomainLimit::EndOfData), None]);
+}
+
+#[test]
+fn a_piece_alone_ends_at_the_pole_of_its_map() {
+    let alone = line_ellipse_line().piece_alone(1);
+    let (lo, hi) = alone.regular_range();
+    let d = alone.domain();
+    assert_eq!(d.range, Some(Range::new(lo, hi)));
+    let limit = |end: f64| end.is_finite().then_some(DomainLimit::Singular);
+    assert_eq!((d.start, d.end), (limit(lo), limit(hi)));
+}
+
 /// +1 where the regular range is bounded below (the pole lies before the piece), −1 where above.
 fn pole_side(lo: f64) -> f64 {
     if lo.is_finite() { 1.0 } else { -1.0 }

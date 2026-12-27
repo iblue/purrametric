@@ -32,6 +32,7 @@ import {
 
 import type { AutosaveStorage } from './autosave';
 import { type Deferred, deferred } from './deferred';
+import type { ExchangeTimes } from './exchange-times';
 import { RequestLog, type RequestLogEntry, type RequestPurpose, type RequestStatus } from './request-log';
 import { isCancellable, type Transport, TransportError } from './transport';
 
@@ -47,8 +48,9 @@ export type RequestOutcome =
   /** A newer request with the same replace tag took its place before it was sent. */
   | { readonly kind: 'superseded' }
   /**
-   * It was cancelled: stopped while it ran (by the kernel in place, or with the session), or dropped while it waited
-   * because the session ended with the running one.
+   * It was cancelled: stopped while it ran (by the kernel in place, or with the session), given up while it ran
+   * because it only computes what is shown (`cancel`, `giveUp`), or dropped while it waited because the session ended
+   * with the running one.
    */
   | { readonly kind: 'cancelled' }
   /** The kernel's session died before it was answered; the client restores the part in a new session. */
@@ -56,10 +58,10 @@ export type RequestOutcome =
   /** No kernel can answer: none reachable, an incompatible one, or a reply that broke the protocol. */
   | { readonly kind: 'unavailable' };
 
-/** What runs while the client is busy. */
+/** What the client is busy with: the request that runs, or the first that waits behind one given up (`cancel`). */
 export interface BusyState {
   readonly type: RequestBody['type'];
-  /** When it was sent, in milliseconds of the client's clock. */
+  /** When it was sent, or queued behind the one given up, in milliseconds of the client's clock. */
   readonly since: number;
   /** Whether `cancel` can stop it: the transport can, and it is a request of the user. */
   readonly cancellable: boolean;
@@ -80,7 +82,7 @@ export type SessionLossCause =
 export type ClientEvent =
   /** Name nodes the session has not sent before; every reply's nodes, before the reply is delivered. */
   | { readonly type: 'names'; readonly nodes: readonly Revived<NameNode>[] }
-  /** A request started, or the queue ran empty (`busy` null). */
+  /** A request started or waits behind one given up, or nothing is waited for any more (`busy` null). */
   | { readonly type: 'busy'; readonly busy: BusyState | null }
   /** A session answered the handshake. */
   | { readonly type: 'connected'; readonly build: string; readonly basePlanes: readonly Revived<BasePlaneView>[] }
@@ -91,8 +93,8 @@ export type ClientEvent =
   /** The session died; every `NameId` and view of it is invalid. The client restores the part next. */
   | { readonly type: 'sessionLost'; readonly cause: SessionLossCause }
   /**
-   * The kernel stopped the running request on `cancel`, which resolved `cancelled`; the session lives on, unchanged by
-   * it, and the waiting requests run on.
+   * `cancel` ended the running request, which resolved `cancelled`: the kernel stopped it, or the client gave it up
+   * because it only computes what is shown. The session lives on, unchanged by it, and the waiting requests run on.
    */
   | { readonly type: 'stopped' }
   /**
@@ -438,7 +440,8 @@ export interface RequestOptions {
  * The client of one kernel.
  *
  * Invariants: at most one job runs (`#running`); `#queue` holds the jobs in the order they are sent; a request is
- * numbered once, when it is queued, and the reply must carry its number.
+ * numbered once, when it is queued, and the reply must carry its number. A job that was given up is settled and still
+ * runs until its reply arrives, as the kernel takes the requests of a session one after the other.
  */
 export class KernelClient {
   readonly #transport: Transport;
@@ -633,10 +636,16 @@ export class KernelClient {
   /**
    * Ends what the user waits for: stops the running request of the user, which resolves `cancelled`, and drops the
    * waiting requests that only compute what is shown (`REQUEST_ROLES`), which resolve `cancelled` without being sent;
-   * the client sends none of those on its own. Where stopping ends the kernel's session (the worker), every other waiting request belonged to it and
-   * resolves `cancelled` as well, and the client restores the part. Where the kernel stops the request in place (the
-   * native kernel), the session lives on, the waiting commands run on and the listener gets `stopped`; a request that
-   * ends before the stop arrives resolves as it ends.
+   * the client sends none of those on its own. Where stopping ends the kernel's session (the worker), every other
+   * waiting request belonged to it and resolves `cancelled` as well, and the client restores the part. Where the kernel
+   * stops the request in place (the native kernel), the session lives on, the waiting commands run on and the listener
+   * gets `stopped`:
+   *
+   * - at once for a running request that only computes what is shown: it is given up, however long its reply takes. A
+   *   preview that ended before the stop arrived is the one the session then holds, until the next `preview` or
+   *   `endPreview`; the sender keeps showing what it showed.
+   * - with the kernel's reply for a command, which decides whether the session changed; one that ends before the stop
+   *   arrives resolves as it ends.
    *
    * The client's own requests (the handshake, restoring the part, the autosave) are neither stopped nor dropped: a
    * stopped one would leave the session without the part or the kept part stale.
@@ -648,7 +657,8 @@ export class KernelClient {
    * O(waiting requests).
    */
   cancel(): boolean {
-    if (this.#running?.purpose !== 'user' || !isCancellable(this.#transport)) {
+    const running = this.#running;
+    if (running?.purpose !== 'user' || !isCancellable(this.#transport)) {
       return false;
     }
     const kept: Job[] = [];
@@ -660,8 +670,73 @@ export class KernelClient {
     for (const job of dropped) {
       this.#settle(job, { kind: 'cancelled' }, 'cancelled', 'dropped by cancel');
     }
-    this.#transport.cancel();
+    if (this.#giveUp(running)) {
+      this.#listener({ type: 'stopped' });
+    } else {
+      this.#transport.cancel();
+    }
     return true;
+  }
+
+  /**
+   * Gives up the running request with `tag`, whose answer nobody waits for any more, e.g. the preview of a page that
+   * closes: it resolves `cancelled` at once, and the kernel is asked to stop it, so that the next request does not wait
+   * for its end. Other than `cancel` it tells the listener no `stopped`, and the waiting requests stay. Returns whether
+   * it did: not where another request runs, where the request is a command, or where stopping would end the session.
+   *
+   * # Cost
+   * O(1).
+   */
+  giveUp(tag: string): boolean {
+    const running = this.#running;
+    return running?.tag === tag && this.#giveUp(running);
+  }
+
+  /**
+   * Settles the running job as cancelled before its reply arrives and asks the kernel to stop it, if it is a request of
+   * the user that only computes what is shown and the kernel stops it in place. Returns whether the job is given up,
+   * also if it was before.
+   */
+  #giveUp(running: Job): boolean {
+    if (
+      running.purpose !== 'user' ||
+      REQUEST_ROLES[running.body.type] !== 'display' ||
+      !isCancellable(this.#transport) ||
+      !this.#transport.stopsInPlace
+    ) {
+      return false;
+    }
+    if (!running.settled) {
+      this.#settle(running, { kind: 'cancelled' }, 'cancelled', 'given up');
+      this.#transport.cancel();
+    }
+    this.#reportWaiting();
+    return true;
+  }
+
+  /** Tells the listener what is waited for behind a job that was given up: the first waiting one, or nothing. */
+  #reportWaiting(): void {
+    const first = this.#queue[0];
+    this.#listener({ type: 'busy', busy: first === undefined ? null : this.#busyWith(first) });
+  }
+
+  /** The state of the client from now on, busy with `job`. */
+  #busyWith(job: Job): BusyState {
+    return { type: job.body.type, since: this.#now(), cancellable: this.canCancel && job.purpose === 'user' };
+  }
+
+  /**
+   * Takes the times an exchange had on the network into the log (`observeExchanges`).
+   *
+   * # Preconditions
+   * They are of the clock the client was made with.
+   *
+   * # Cost
+   * O(LOG_LIMIT).
+   */
+  timed(times: ExchangeTimes): void {
+    this.#log.time(times);
+    this.#emitLog();
   }
 
   /**
@@ -680,6 +755,9 @@ export class KernelClient {
     this.#queue.splice(index, 1);
     this.#settle(job, { kind: 'superseded' }, 'superseded', null);
     this.#emitLog();
+    if (index === 0 && this.#running?.settled === true) {
+      this.#reportWaiting();
+    }
     return true;
   }
 
@@ -722,6 +800,7 @@ export class KernelClient {
       queuedAt: this.#now(),
       sentAt: null,
       doneAt: null,
+      network: null,
       requestBytes: null,
       replyBytes: null,
       detail: null,
@@ -737,6 +816,9 @@ export class KernelClient {
       this.#queue.push(job);
     }
     this.#emitLog();
+    if (this.#queue[0] === job && this.#running?.settled === true) {
+      this.#reportWaiting();
+    }
     return job.done.promise;
   }
 
@@ -747,13 +829,10 @@ export class KernelClient {
       return;
     }
     this.#running = job;
-    const since = this.#now();
-    this.#listener({
-      type: 'busy',
-      busy: { type: job.body.type, since, cancellable: this.canCancel && job.purpose === 'user' },
-    });
+    const busy = this.#busyWith(job);
+    this.#listener({ type: 'busy', busy });
     const bytes = new TextEncoder().encode(JSON.stringify({ id: job.id, body: job.body }));
-    this.#log.update(job.id, { status: 'running', sentAt: since, requestBytes: bytes.length });
+    this.#log.update(job.id, { status: 'running', sentAt: busy.since, requestBytes: bytes.length });
     this.#emitLog();
     // Only the exchange and the decoding are guarded: a transport that brings no reply and a reply that breaks the
     // protocol are outcomes of the request. An exception thrown while the reply is handled (by the listener, which
@@ -810,8 +889,10 @@ export class KernelClient {
       if (job.purpose !== 'user') {
         throw new Error(`the client stops only requests of the user, not its ${job.purpose} request`);
       }
-      this.#settle(job, { kind: 'cancelled' }, 'cancelled', 'stopped by the kernel');
-      this.#listener({ type: 'stopped' });
+      if (!job.settled) {
+        this.#settle(job, { kind: 'cancelled' }, 'cancelled', 'stopped by the kernel');
+        this.#listener({ type: 'stopped' });
+      }
       return;
     }
     if (reply.result.type === 'failed' && reply.result.error.type === 'sessionLost') {
@@ -1002,8 +1083,11 @@ export class KernelClient {
     }
   }
 
-  /** Resolves a job and records how it ended. */
+  /** Resolves a job and records how it ended; one that was given up keeps that end, whatever its reply brings. */
   #settle(job: Job, outcome: RequestOutcome, status: RequestStatus, detail: string | null): void {
+    if (job.settled) {
+      return;
+    }
     this.#log.update(job.id, { status, doneAt: this.#now(), detail });
     this.#emitLog();
     job.settled = true;

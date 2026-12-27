@@ -488,7 +488,7 @@ impl<'a> Meow<'a> {
         }
         let b = src.beside(fe.edge)?;
         let (t0, t1) = range(src, fe);
-        let suv = b.pcurve.eval(if end { t1 } else { t0 });
+        let suv = b.place(if end { t1 } else { t0 }, fe.continuity.order());
         Some((fe.edge, suv, b.normal(suv)))
     }
 

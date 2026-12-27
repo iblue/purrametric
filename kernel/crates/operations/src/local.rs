@@ -60,7 +60,9 @@
 //! | a blend no support of which is chosen, the solid with it has an image | stays a face, grown or cut by its skin |
 //! | such blends, the solid with them has no image | those at chosen faces taken out, then all, and built again |
 //! | such a blend, a face of another name beside it in the result | that result dropped, more blends taken out |
-//! | such a blend that met a moved face or lost a face beside it, no blend of an edge in the result | the same |
+//! | such a blend that met a moved face or lost a face beside it, no blend of an edge in the result but one before | the same |
+//! | such a blend, no blend of an edge before either (a rib notches it), within the data of its surface | stays a face, cut by its skin |
+//! | such a blend, no blend of an edge before either, beyond the data of its surface | that result dropped, more blends taken out |
 //! | the supports of a band share no edge in the result | the blend is gone |
 //! | a band of all its supports share, its edge opened, closed, split or in two solids | built on every edge of them |
 //! | a chain with a band told apart by its path, with one path in the result | built on that path |
@@ -92,8 +94,9 @@ mod cavity;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_geometry::BlendSection;
+use pm_geometry::{BlendSection, SurfaceEval};
 use pm_naming::Name;
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, BlendSide, BodyId, BodyKind, EdgeId, FaceId, FaceRef, LaneRef, VertexId, World};
 
 use crate::blend::{
@@ -556,7 +559,7 @@ impl BlendsLeft {
         name: &impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<bool, (Stage, LocalOperationError)> {
         let Some(own) = self.cut(world, result) else {
-            return Ok(self.read(world, result));
+            return Ok(self.read(world, result) || self.keeps_its_faces((world, result), (original, body), name));
         };
         let reading = original
             .body(body)
@@ -583,6 +586,59 @@ impl BlendsLeft {
     /// Nothing where no blend left met a moved face or lost a name. Otherwise one working copy for
     /// the check through the band ends. If that is inconclusive, another copy for complete removal.
     fn read(&self, world: &World, result: &[BodyId]) -> bool {
+        let changed = self.changed(world, result);
+        result
+            .iter()
+            .all(|&body| are_blends_of_edges(world, body, &blends_named(world, body, |name| changed.contains(&name))))
+    }
+
+    /// Whether each blend left in the solid whose bounds the operation changed ([`BlendsLeft::changed`]) is, in the
+    /// `result` of `world`, the blend of an edge ([`are_blends_of_edges`]), or was none in the solid given either,
+    /// `body` of `original`, and lies within the data its Surface had there. E.g. a round that a rib notches: with
+    /// the rib across one of its contact curves it has no sharp edge that could be read, and is an ordinary Face that
+    /// the flank of the rib cuts elsewhere as the rib leans. A blend that the operation makes unreadable is none of
+    /// these, and neither is one that grew beyond its data.
+    ///
+    /// # Cost
+    /// Per changed blend that of [`are_blends_of_edges`] on every solid of the result and, where it is none, on the
+    /// solid given.
+    fn keeps_its_faces(
+        &self,
+        (world, result): (&World, &[BodyId]),
+        (original, body): (&World, BodyId),
+        name: &impl Fn(SkinCell<'_>) -> Name,
+    ) -> bool {
+        self.changed(world, result).into_iter().all(|own| {
+            let now: Vec<(BodyId, Vec<FaceId>)> = result
+                .iter()
+                .map(|&body| (body, blends_named(world, body, |name| name == own)))
+                .collect();
+            if now.iter().all(|(body, faces)| are_blends_of_edges(world, *body, faces)) {
+                return true;
+            }
+            let given: Vec<FaceId> = original
+                .body(body)
+                .faces()
+                .filter(|face| face.blend().is_some() && name(SkinCell::Face(face.id(), face.name())) == *own)
+                .map(|face| face.id())
+                .collect();
+            let within = |face: FaceId| {
+                let window = world.face(face).uv_box();
+                given.iter().any(|&g| {
+                    let limits = original.face(g).surface().domain(window).limits;
+                    limits.iter().all(|limit| limit.is_none())
+                })
+            };
+            !are_blends_of_edges(original, body, &given) && now.iter().flat_map(|(_, faces)| faces).all(|&f| within(f))
+        })
+    }
+
+    /// The names of the blends left in the solid whose bounds the operation changed, in its `result`: those that met a
+    /// Face it moved, and those that have lost a name that was beside them.
+    ///
+    /// # Cost
+    /// Per blend the names beside its Faces in the result.
+    fn changed(&self, world: &World, result: &[BodyId]) -> Vec<&Name> {
         let blends = |body: BodyId| world.body(body).faces().filter(|face| face.blend().is_some());
         // A name beside the blend of a name is lost where no face of that name in the result has it beside it.
         let lost = |own: &Name, before: &[Descent]| {
@@ -599,41 +655,54 @@ impl BlendsLeft {
                 .collect();
             before.iter().any(|source| !now.iter().any(|name| source.held_by(name)))
         };
-        let changed: Vec<&Name> = self
-            .beside
+        self.beside
             .iter()
             .filter(|(own, before)| self.met.contains(own) || lost(own, before))
             .map(|(own, _)| own)
-            .collect();
-        if changed.is_empty() {
-            return true;
-        }
-        result.iter().all(|&body| {
-            let asked: BTreeSet<FaceId> = blends(body)
-                .filter(|face| changed.contains(&face.name()))
-                .map(|face| face.id())
-                .collect();
-            if asked.is_empty() {
-                return true;
-            }
-            let taken = taken_out(world, body, &|f| asked.contains(&f), Touched::Standing);
-            if taken.iter().any(|&f| !can_be_taken_out(world.face(f))) {
-                return false;
-            }
-            let Ok(layers) = layers(world, &taken) else {
-                return false;
-            };
-            if crate::blend::readable_at_ends(world, &layers) {
-                return true;
-            }
-            let mut copy = world.clone();
-            let mut place = Place::of(body);
-            layers
-                .iter()
-                .rev()
-                .all(|layer| take_out(&mut copy, &mut place, layer).is_ok())
-        })
+            .collect()
     }
+}
+
+/// The blend Faces of `body` whose names `chosen` holds.
+///
+/// # Cost
+/// One pass over the Faces.
+fn blends_named(world: &World, body: BodyId, chosen: impl Fn(&Name) -> bool) -> Vec<FaceId> {
+    world
+        .body(body)
+        .faces()
+        .filter(|face| face.blend().is_some() && chosen(face.name()))
+        .map(|face| face.id())
+        .collect()
+}
+
+/// Whether the blend Faces `faces` of `body` are the blends of edges: they are read as blends are to be taken out, with
+/// the blends they share an edge with and those that stand on them ([`taken_out`], [`layers`], [`take_out`] on a copy
+/// of the world). No Faces are.
+///
+/// # Cost
+/// Nothing without Faces. Otherwise one working copy for the check through the band ends, and where that is
+/// inconclusive another one for the complete removal.
+fn are_blends_of_edges(world: &World, body: BodyId, faces: &[FaceId]) -> bool {
+    if faces.is_empty() {
+        return true;
+    }
+    let taken = taken_out(world, body, &|f| faces.contains(&f), Touched::Standing);
+    if taken.iter().any(|&f| !can_be_taken_out(world.face(f))) {
+        return false;
+    }
+    let Ok(layers) = layers(world, &taken) else {
+        return false;
+    };
+    if crate::blend::readable_at_ends(world, &layers) {
+        return true;
+    }
+    let mut copy = world.clone();
+    let mut place = Place::of(body);
+    layers
+        .iter()
+        .rev()
+        .all(|layer| take_out(&mut copy, &mut place, layer).is_ok())
 }
 
 /// How far a local operation got with one set of blends taken out ([`without_blends`]), in the order of its steps.
@@ -946,7 +1015,11 @@ fn on_sharp(
         return Ok(None);
     }
     built_again(world, &mut work, &offset, &out, name).map_err(|error| (Stage::BuiltAgain, error))?;
-    if !left.hold(&work, &offset) || (left.beside_removed && !left.read(&work, &offset)) {
+    if !left.hold(&work, &offset)
+        || (left.beside_removed
+            && !left.read(&work, &offset)
+            && !left.keeps_its_faces((&work, &offset), (world, body), name))
+    {
         return Ok(None);
     }
     Ok(Some(
@@ -1943,7 +2016,6 @@ pub(crate) mod tests {
     use pm_geometry::{Curve, CurveEval, Law};
     use pm_naming::Token;
     use pm_numerics::{Vec3, asin, cos, sin, sqrt};
-    use pm_oriented_geometry::prelude::*;
     use pm_topology::BlendCall;
 
     use super::*;
@@ -4302,7 +4374,6 @@ mod chain_tests {
     use pm_face_algorithms::prelude::*;
     use pm_geometry::{BlendSection, Frame, Law, Surface};
     use pm_numerics::Vec3;
-    use pm_oriented_geometry::prelude::*;
     use pm_topology::{VertexId, World};
 
     use super::tests::blended;

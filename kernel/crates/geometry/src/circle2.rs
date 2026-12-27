@@ -51,6 +51,14 @@ impl Circle2 {
     pub fn radius(&self) -> f64 {
         self.radius
     }
+
+    /// The derivative of the order `k` at t, in closed form for every order: c^(k) = ρ·(cos^(k) t·x + sin^(k) t·y).
+    ///
+    /// # Preconditions
+    /// `k` ≥ 1.
+    pub(crate) fn derivative_of_order(&self, t: f64, k: usize) -> Vec2 {
+        self.frame.radial_derivative(t, k) * self.radius
+    }
 }
 
 impl PCurveEval for Circle2 {
@@ -58,12 +66,12 @@ impl PCurveEval for Circle2 {
         self.frame.origin() + self.frame.radial(t) * self.radius
     }
 
-    /// c^(k) = ρ·(cos^(k) t·x + sin^(k) t·y).
+    /// [`Circle2::derivative_of_order`] of every order.
     fn derivatives(&self, t: f64, order: usize) -> PCurveDerivatives {
         let mut d = PCurveDerivatives::new(order);
         d.set(0, self.eval(t));
         for k in 1..=order {
-            d.set(k, self.frame.radial_derivative(t, k) * self.radius);
+            d.set(k, self.derivative_of_order(t, k));
         }
         d
     }

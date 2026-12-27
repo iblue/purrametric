@@ -230,6 +230,7 @@ export const en = {
   'command.selectAllEntities': 'Select all',
   'tip.selectAllEntities': 'Select every entity of the sketch.',
   'command.editFeature': 'Edit feature',
+  'command.editNet': 'Edit Net',
   'command.editSketch': 'Edit sketch',
   'command.copySketch': 'Copy sketch',
   'command.pasteSketch': 'Paste sketch',
@@ -315,17 +316,125 @@ export const en = {
   'tip.circularPattern': 'Copy bodies about an axis, each copy a body of its own.',
   'search.construction': 'Construction geometry',
   'search.transform': 'Transform (Move and Copy)',
+  // What a command is called in other software, by the id of the command: the search finds it by these names as well.
+  'find.extrude': 'Pad, Boss, Pull, Push, Pocket, Protrusion, Extruded cut',
+  'find.revolve': 'Rotate, Turn, Lathe, Spin, Shaft, Groove, Revolved cut',
+  'find.sweep': 'Pipe, Follow path, Swept boss, Swept cut',
+  'find.loft': 'Blend, Skin, Multi-section, Transition between profiles',
+  'find.hole': 'Drill, Bore, Counterbore, Countersink, Screw hole, Tapped hole',
+  'find.rib': 'Stiffener, Web, Gusset',
+  'find.fillet': 'Round, Rounding, Radius, Edge blend',
+  'find.chamfer': 'Bevel, Break edge',
+  'find.hollow': 'Hollow out, Thin wall, Core out',
+  'find.moveFace': 'Move face, Push pull, Press pull, Offset face, Rotate face, Tweak face, Direct modeling',
+  'find.draft': 'Taper, Mold angle, Mould angle, Face angle',
+  'find.lip': 'Rabbet, Rebate, Tongue and groove, Seal groove',
+  'find.pipeCut': 'Tube cut, Cut along edges, Remove strip, Gap along edges',
+  'find.plane': 'Datum plane, Work plane, Reference plane, Offset plane',
+  'find.constructionPoint': 'Datum point, Work point, Reference point',
+  'find.helix': 'Spiral, Coil, Spring, Thread curve',
+  'find.projectCurve': 'Project onto face, Imprint curve, Drape curve',
+  'find.editCurve': 'Rebuild curve, Join curves, Composite curve, Curve from edges, Move control points',
+  'find.mirror': 'Reflect, Symmetry, Flip',
+  'find.linearPattern': 'Array, Rectangular pattern, Repeat, Row, Grid of copies',
+  'find.circularPattern': 'Polar array, Radial pattern, Ring of copies, Bolt circle',
+  'find.transform': 'Translate, Shift, Rotate, Scale, Duplicate, Position body',
+  'find.boolean': 'Combine, Union, Unite, Join, Merge, Fuse, Add, Subtract, Difference, Cut, Intersect, Common',
+  'find.cutWithSurface': 'Split body, Trim body, Slice, Divide body',
+  'find.deleteFace': 'Remove face, Heal, Patch hole, Defeature, Simplify',
+  'find.deleteBody': 'Remove body, Erase body',
+  'find.splitLine': 'Split face, Divide face, Imprint, Scribe',
+  'find.trimSurface': 'Cut surface, Split surface, Clip surface',
+  'find.extendSurface': 'Lengthen surface, Enlarge surface, Grow surface',
+  'find.offsetSurface': 'Parallel surface, Equidistant surface, Copy face, Copy surface',
+  'find.planarSurface': 'Fill, Cap, Patch, Flat face, Bounded plane, Close opening',
+  'find.meowNurbs': 'Fill, Patch, Boundary surface, N-sided surface, Cover opening, Blend surface',
+  'find.freeform': 'Sculpt, Deform, Control points, Edit net, Morph',
+  'find.rebuildFace': 'Refit surface, Convert to NURBS, Resurface',
+  'find.thicken': 'Solidify, Thickness, Make solid, Offset to solid',
+  'find.knit': 'Stitch, Sew, Join surfaces, Merge surfaces, Combine surfaces, Quilt, Make solid',
+  'find.sketch': '2D sketch, Profile, Draw',
+  'find.spatialSketch': 'Space curve, 3D curve, 3D line, Route',
+  'find.surfaceSketch': 'Sketch on face, Sketch on curved face, Draw on face',
+  'find.transformSketch': 'Move sketch, Rotate sketch, Derived sketch, Duplicate sketch',
+  'find.equations': 'Parameters, Variables, Expressions, Formula',
+  'find.measure': 'Distance, Length, Ruler, Inspect',
+  'find.massProperties': 'Volume, Weight, Centre of gravity, Center of mass, Surface area, Inertia',
+  'find.interference': 'Clash detection, Collision, Overlap',
+  'find.section': 'Cross section, Clipping plane, Cutaway',
+  'find.zebra': 'Reflection lines, Surface analysis',
+  'find.draftAnalysis': 'Taper analysis, Mold analysis, Undercut',
+  'find.insertComponent': 'Add part, Place part, Insert part',
+  'find.mate': 'Constraint, Joint, Align, Assemble, Connect',
+  'find.moveComponent': 'Drag part, Rotate component, Position part',
+  'find.mirrorComponents': 'Reflect parts, Opposite hand',
+  'find.componentLinearPattern': 'Array, Rectangular pattern, Repeat parts',
+  'find.componentCircularPattern': 'Polar array, Radial pattern, Repeat parts',
+  'find.explodedView': 'Explode, Disassemble',
+  'find.bom': 'BOM, Parts list',
+  'find.assemblyInterference': 'Clash detection, Collision, Overlap',
+  'find.tool.rect': 'Box, Square',
+  'find.tool.centerRect': 'Center rectangle, Box from centre',
+  'find.tool.slot': 'Oblong hole, Long hole, Obround',
+  'find.tool.polygon': 'Hexagon, Triangle, Octagon',
+  'find.tool.spline': 'Curve through points, Interpolated curve',
+  'find.tool.controlPointSpline': 'Bezier, NURBS curve, Style curve',
+  'find.tool.conic': 'Parabola, Hyperbola, Rho curve',
+  'find.tool.text': 'Letters, Font, Engraving, Lettering',
+  'find.tool.dimension': 'Size, Measure, Length constraint',
+  'find.tool.trim': 'Cut curve, Shorten',
+  'find.tool.split': 'Break, Divide curve',
+  'find.tool.extend': 'Lengthen',
+  'find.tool.fillet': 'Round corner',
+  'find.tool.chamfer': 'Bevel corner',
+  'find.tool.bridge': 'Blend curve, Connect curves',
+  'find.tool.mirror': 'Reflect, Symmetry',
+  'find.tool.linearPattern': 'Array, Rectangular pattern, Repeat',
+  'find.tool.circularPattern': 'Polar array, Radial pattern',
+  'find.tool.curvePattern': 'Pattern on path, Array along curve',
+  'find.construction': 'Reference line, Centre line, Centerline, Guide line, Helper line',
+  'find.convertEntities': 'Project, Use edge, Include geometry, Project edges',
+  'find.offsetEntities': 'Offset curve, Parallel curve, Equidistant',
+  'find.silhouetteEntities': 'Outline, Contour, Project outline',
+  'find.intersectionPoints': 'Pierce points, Section points',
+  'find.subd.box': 'Cube, Block',
+  'find.subd.quadball': 'Quad sphere, Rounded cube',
+  'find.subd.torus': 'Ring, Donut',
+  'find.subd.insertLoop': 'Loop cut, Edge loop, Ring cut, Insert edge',
+  'find.subd.inset': 'Inner face, Offset face',
+  'find.subd.slice': 'Knife, Cut, Split',
+  'find.subd.subdivide': 'Refine, Split faces, Tessellate',
+  'find.subd.bevel': 'Chamfer, Round edge',
+  'find.subd.fillHole': 'Cap, Close hole, Patch',
+  'find.subd.weld': 'Merge vertices, Join vertices',
+  'find.subd.stitch': 'Join edges, Sew, Zip',
+  'find.subd.unweld': 'Split vertices, Rip, Disconnect',
+  'find.subd.dissolve': 'Remove edge, Merge faces',
+  'find.subd.collapse': 'Merge to centre, Merge to center',
+  'find.subd.spinEdge': 'Rotate edge, Turn edge, Flip edge',
+  'find.subd.detach': 'Separate, Extract faces, Split off',
+  'find.subd.flip': 'Reverse normals, Invert faces',
+  'find.subd.smooth': 'Relax, Average',
+  'find.subd.circularize': 'Make circle, To circle',
+  'find.subd.crease': 'Sharp edge, Hard edge',
+  'find.subd.mirrorSymmetry': 'Live mirror, Reflect',
+  'find.subd.fromFaces': 'Convert to SubD, Quad mesh from faces, Cage from faces',
+  'find.subd.importMesh': 'Open OBJ, Load mesh',
+  'find.unknit':
+    'Unstitch, Unsew, Unjoin, Explode, Disassemble, Separate faces, Extract face, Extract surface, Detach face, Copy face, Copy surface',
   'tip.transform': 'Move, turn or copy bodies; a copy is a body of its own.',
   'tip.deleteFace':
     'Remove faces from their bodies. What remains of a body is a surface, or the faces around close the hole.',
   'tip.deleteBody': 'Remove bodies from the part, solids or surfaces.',
   'tip.splitLine':
-    'Split the faces of a surface sketch along its curves, or one face along a line of its surface (constant U or V).',
+    'Split faces along the curves of a sketch drawn on them, or one face along a line of its surface (constant U or V).',
   'tip.extendSurface':
     'Extend surface bodies at boundary edges: along their surfaces, or by new faces beside the edges, linear or soft.',
   'tip.offsetSurface': 'Copy faces at a distance along their normals as a new surface body.',
   'tip.knit':
     'Join surface bodies along the boundary edges they share into one surface body, or into a solid where they close.',
+  'tip.unknit':
+    'Take faces off their bodies as surface bodies of their own, or copy them; take a body apart into its faces.',
   'tip.thicken': 'Make a solid of a surface body by giving it a thickness in front, behind or on both sides.',
   'tip.hollow': 'Turn a solid into walls of a thickness, open at the faces picked or closed around a cavity.',
   'tip.moveFace':
@@ -337,13 +446,15 @@ export const en = {
   'tip.draft':
     'Tilt faces of a solid to a draft angle against a pull direction, about where they cross a neutral plane.',
   'tip.planarSurface':
-    'Make planar surfaces from curves that close in one plane: regions and curves of sketches and edges of bodies.',
+    'Make planar surfaces from curves that close in one plane: regions and curves of sketches, edges of bodies and the pieces sketches cut them into.',
   'tip.meowNurbs':
     'Fill a closed boundary of edges and curves of sketches with the fairest NURBS surface, tangent or curvature continuous to the faces beside it.',
   'tip.freeform':
     'Shape a face at its control points, soften it or give it a lighter net; its edges keep their continuity to the faces beside them.',
   'tip.rebuildFace':
-    'Rebuild faces as NURBS surfaces of a chosen degree and number of spans, keeping their edges and their continuity.',
+    'Rebuild faces as NURBS surfaces with an even net of control points, within a tolerance or with a chosen number of spans; their edges keep their continuity.',
+  'tip.editNet':
+    'Open the net of a face rebuilt by Freeform or Rebuild Face again and move its control points. A double click on the face does the same.',
   'tip.alignSurface': 'Bring the open edge of a surface to an edge of another sheet, with a chosen continuity.',
   'tip.mutualTrim':
     'Let surface bodies cut each other where they cross, drop the pieces that hang over, and join the rest into one surface body.',
@@ -360,9 +471,9 @@ export const en = {
     'Take the points where the selected edges, the edges of the selected faces and the selected curves of earlier ' +
     'sketches cross the plane of the sketch into it.',
   'tip.offsetEntities':
-    'Take the selected faces and edges of the model into the sketch moved sideways by a distance: outward of a ' +
-    'closed chain, to the left of an open one; a negative distance moves the other way. A curve of it follows the ' +
-    'model until you trim, extend or reshape it.',
+    'Draw the selected curves of the sketch, and faces and edges of the model, moved sideways by a distance: outward ' +
+    'of a closed chain, to the left of an open one, or reversed to the other side. A curve of it follows the one it is ' +
+    'taken from until you trim, extend or reshape it.',
   'tip.silhouetteEntities':
     'Take the outline of the selected curved faces, seen along the normal of the sketch, into it, e.g. the sides of ' +
     'a shaft to dimension to.',
@@ -801,8 +912,8 @@ export const en = {
   'loft.sections': 'Sections',
   'loft.sectionsHint': 'Pick planar faces or sketch regions in loft order. Each face or sketch makes one section.',
   'loft.contourSectionsHint':
-    'Pick planar faces, sketch regions, sketch curves or edges in loft order. Each face, sketch or chain of ' +
-    'edges makes one section. All sections must be open or all closed.',
+    'Pick planar faces, sketch regions, sketch curves or edges in loft order. Each face, the regions of a sketch ' +
+    'and each chain of joined curves or edges make one section. All sections must be open or all closed.',
   'loft.start': 'Start',
   'loft.startHint':
     'Optional: pick a corner point or a vertex at a corner of a section where the matching of the sections begins.',
@@ -978,6 +1089,7 @@ export const en = {
   'plane.kind.threePoints': 'Through three points',
   'plane.kind.normalToLine': 'Perpendicular to a line',
   'plane.kind.normalToCurve': 'Perpendicular to a curve',
+  'plane.kind.ofCurves': 'In the plane of curves',
   'plane.kind.middle': 'In the middle',
   'plane.kind.atAngle': 'Through a line at an angle',
   'plane.kind.fixed': 'Fixed, taken in context',
@@ -998,6 +1110,8 @@ export const en = {
   'plane.lineHint': 'Pick a straight edge or a line of a sketch, or a circle, an arc or a round face for its axis.',
   'plane.curve': 'Curve',
   'plane.curveHint': 'Pick an edge, a curve of a sketch or a construction curve.',
+  'plane.curves': 'Curves',
+  'plane.curvesHint': 'Pick one or more edges, curves of sketches or construction curves that lie in one plane.',
   'plane.firstPlane': 'First plane',
   'plane.secondPlane': 'Second plane',
   'plane.from': 'Measured from',
@@ -1117,10 +1231,11 @@ export const en = {
   'import.chooseFileHint': 'Choose another STEP file: the import reads its bodies from it.',
   'splitLine.section': 'What to split along',
   'splitLine.along': 'Split along',
-  'splitLine.along.sketch': 'A surface sketch',
+  'splitLine.along.sketch': 'A sketch',
   'splitLine.along.line': 'A surface line',
-  'splitLine.sketch': 'Surface sketch',
-  'splitLine.sketchHint': 'Pick a surface sketch in the tree, or one of its curves or regions.',
+  'splitLine.sketch': 'Sketch',
+  'splitLine.sketchHint':
+    'Pick a sketch in the tree, or one of its curves or regions. A flat sketch splits every face in its plane, a surface sketch its own faces.',
   'splitLine.face': 'Face',
   'splitLine.faceHint': 'Pick the face to split.',
   'splitLine.held': 'Position along',
@@ -1178,6 +1293,13 @@ export const en = {
   'knit.result.sheet': 'Surface body',
   'knit.gapControl': 'Gap control',
   'knit.tolerance': 'Knitting tolerance',
+  'unknit.section': 'Unknit',
+  'unknit.faces': 'Faces to take off',
+  'unknit.facesHint': 'Pick faces. What is left of their body stays as a surface body.',
+  'unknit.together': 'Keep neighbouring faces together',
+  'unknit.bodies': 'Bodies to take apart',
+  'unknit.bodiesHint': 'Pick a face of each body. Every face of it becomes a surface body.',
+  'unknit.keep': 'Keep the original',
   'thicken.section': 'Thicken',
   'thicken.bodies': 'Surfaces to thicken',
   'thicken.bodiesHint': 'Pick a face of each surface body. It becomes a solid under its name.',
@@ -1288,7 +1410,7 @@ export const en = {
   'planarSurface.section': 'Planar surface',
   'planarSurface.boundary': 'Boundary',
   'planarSurface.boundaryHint':
-    'Pick regions or curves of sketches, construction curves and edges of bodies that close in one plane. Curves of a sketch and edges may close a loop together.',
+    'Pick regions or curves of sketches, construction curves and edges of bodies that close in one plane. Curves of a sketch and edges may close a loop together. Where points of a sketch lie on an edge or a curve, the piece between them is picked.',
   'meowNurbs.section': 'meowNURBS',
   'meowNurbs.boundary': 'Boundary',
   'meowNurbs.boundaryHint':
@@ -1329,6 +1451,13 @@ export const en = {
   'freeform.net': 'Net',
   'freeform.degreeU': 'Degree U',
   'freeform.degreeV': 'Degree V',
+  'freeform.spansBy': 'Spans by',
+  'freeform.spansTolerance': 'Tolerance',
+  'freeform.spansFixed': 'Number',
+  'freeform.tolerance': 'Tolerance',
+  'freeform.spansKept': 'A face shaped by hand keeps the spans its net had when it was first shaped.',
+  'freeform.netFound': '{n0} × {n1} spans, {n2} × {n3} control points, at most {n4} mm from the face.',
+  'freeform.netOf': '{o0}: {text}',
   'freeform.spansU': 'Spans U',
   'freeform.spansV': 'Spans V',
   'freeform.direction': 'Direction',
@@ -1388,7 +1517,6 @@ export const en = {
   'freeform.cornersHint':
     'Optional: pick the four vertices between which the sides of the net run, for a face without four clear corners.',
   'freeform.softness': 'Softness',
-  'freeform.tolerance': 'Tolerance',
   'freeform.lightest': 'Lightest net',
   'freeform.lightestTip': 'Find the net with the fewest control points that stays within the tolerance of the face',
   'freeform.lightestFound': 'Found: at most {n0} mm from the face.',
@@ -1417,8 +1545,8 @@ export const en = {
   'freeform.tagMissed': '{n0} · {condition} missed',
   'freeform.missG0': 'Gap of up to {value} mm',
   'freeform.missG1': 'Misses G1 by up to {value}°',
-  'freeform.missG2': 'Misses G2 by up to {value} 1/mm',
-  'freeform.missG3': 'Misses G3 by up to {value} 1/mm²',
+  'freeform.missG2': 'Misses G2: the curvature differs by up to {value} %',
+  'freeform.missG3': 'Misses G3: the rate of curvature differs by up to {value} %',
   'mutualTrim.section': 'Mutual trim',
   'mutualTrim.sheets': 'Surfaces',
   'mutualTrim.sheetsHint': 'Pick a face of each surface body that cuts the others and is cut by them.',
@@ -1599,7 +1727,8 @@ export const en = {
   'unit.deg': '°',
   'parameterMark.length': '{value} mm',
 
-  'hint.model': 'Pick faces, edges or regions; choose a command. Middle mouse button: rotate, right: pan, wheel: zoom.',
+  'hint.model':
+    'Pick faces, edges or regions, then a command. Double click on a face: edit its feature. Middle mouse button: rotate, right: pan, wheel: zoom.',
   'hint.feature': 'Pick objects for the active field of the page; OK applies the feature.',
   'hint.tool.select': 'Click to select (Ctrl for more), drag points, double-click a dimension to change it.',
   'hint.tool.line':
@@ -1765,6 +1894,7 @@ export const en = {
   'log.purpose': 'Purpose',
   'log.status': 'Status',
   'log.waited': 'Waited',
+  'log.arrived': 'Arrived',
   'log.ran': 'Ran',
   'log.up': 'Sent (B)',
   'log.down': 'Received (B)',
@@ -1935,6 +2065,7 @@ export const en = {
   'token.DeleteFace': 'Delete face',
   'token.PipeCut': 'Pipe Cut',
   'token.Knit': 'Knit',
+  'token.Unknit': 'Unknit',
   'token.MergeFaces': 'Merge faces',
   'token.Import': 'Import',
   'token.Point': 'Point',
@@ -2026,17 +2157,25 @@ export const en = {
   'error.unknownCode': 'The kernel reported an error without a text here ({code}).',
   'warning.unknownCode': 'The kernel reported a warning without a text here ({code}).',
   'warning.Pattern.InstanceWithoutEffect': 'Instance ({n0}, {n1}) is not made: there {o0} reaches no body.',
+  'warning.Plane.CurvesNotFlat':
+    'The picked curves are not quite flat. This is the plane nearest to them; they leave it by up to {n0} mm.',
   'warning.Mirror.ImageWithoutEffect': 'The mirror image is not made: there {o0} reaches no body.',
   'warning.Freeform.ConditionUnused': 'The condition on {o0} is not used: no chosen face has this edge.',
   'warning.Freeform.EditsBound':
     'Entry {n0} moves nothing: the held edges bind all its control points. Use more spans.',
+  'warning.Freeform.NetBound':
+    'The held edges bind every control point of the net of {o0}: none is left to move. Use more spans, or hold the edges with a lower continuity.',
   'warning.Freeform.EditsReplaced': 'Entry {n0} was made on another net and is applied approximately.',
+  'warning.Freeform.ContinuityMissed.G0':
+    'The net does not reach {o0}: a gap of up to {n0} mm is left. More spans or a higher degree can help.',
   'warning.Freeform.ContinuityMissed.G1':
-    'The net misses G1 at {o0} by up to {a0}°. More spans or a higher degree can help.',
+    'The net misses G1 at {o0}: it is up to {n0}° off the face beside it. More spans or a higher degree can help.',
   'warning.Freeform.ContinuityMissed.G2':
-    'The net misses G2 at {o0} by up to {n0} 1/mm. More spans or a higher degree can help.',
+    'The net misses G2 at {o0}: the curvature differs by up to {n0} %. More spans or a higher degree can help.',
   'warning.Freeform.ContinuityMissed.G3':
-    'The net misses G3 at {o0} by up to {n0} 1/mm². More spans or a higher degree can help.',
+    'The net misses G3 at {o0}: the rate of curvature differs by up to {n0} %. More spans or a higher degree can help.',
+  'warning.Freeform.CornerOffTangent':
+    'The net cannot be tangent at {o0}: at the end of this edge, the edges that hold the net are {n0}° off the face beside it. More spans do not change that. Set this edge to G0 to hold it in position only.',
   'warning.Rib.PartlyOpen':
     'Beside the curves {objects}, the bodies do not close off every part of the rib: the open parts are left out.',
   'warning.Sweep.SelfIntersecting':
@@ -2094,6 +2233,8 @@ export const en = {
   'error.Parameter.ToleranceAboveBound':
     'The tolerance of {n0} mm is larger than an edge can hold ({n1} mm). Close wider gaps in the model itself.',
   'error.Parameter.DistanceNegative': 'The distance must not be negative (it is {n0} mm).',
+  'error.Parameter.CurvesInNoPlane':
+    'The picked curves are not flat: they leave the nearest plane by up to {n0} mm. Pick a point as well for a plane perpendicular to a curve.',
   'error.Parameter.PlaneUndetermined':
     'These references determine no plane, e.g. points on one line, or a line along the normal of the plane the angle is measured from.',
   'error.Parameter.NoAxis': '{o0} has no axis. Choose a straight edge or a line of a sketch, or a circle or an arc.',
@@ -2110,6 +2251,8 @@ export const en = {
     'A fill by the thin plate takes no guide curves. Remove the guide curves or choose the fairing meowNURBS.',
   'error.Parameter.DegreeOutOfRange': 'The degree of a net must lie between 1 and 11 (it is {n0}).',
   'error.Parameter.SpansOutOfRange': 'The number of spans of a net must lie between 1 and 50 (it is {n0}).',
+  'error.Parameter.NetToleranceTooFine':
+    'The tolerance of the net must be at least {n1} mm (it is {n0} mm): points closer than that count as the same.',
   'error.Parameter.SpansBelowCubic':
     'A net of degree {n0} has a single span in that direction ({n1} asked). Raise the degree to 3 for more spans.',
   'error.Parameter.RadiusOutOfRange': 'The falloff of entry {n0} must not be negative (it is {n1}).',
@@ -2154,13 +2297,13 @@ export const en = {
   'error.Parameter.AngleNotPositive': 'The angle must be greater than 0.',
   'error.Parameter.AngleAboveFullTurn': 'The angle must be at most a full turn (360°).',
   'error.Parameter.TooFewSections':
-    'A loft needs at least two sections: regions or curves of two sketches or chains of edges, one section per ' +
-    'sketch or chain.',
+    'A loft needs at least two sections: the regions of two sketches, or chains of curves or edges. Each face, the ' +
+    'regions of each sketch and each chain make one section.',
   'error.Parameter.SectionBranches':
     '{objects} meet at one vertex. The edges of a section form one chain, which cannot branch.',
   'error.Parameter.SectionNotConnected':
-    'What is chosen in {o0} forms more than one profile or chain, or holds both regions and curves. A section is ' +
-    'one connected profile or one chain of curves.',
+    'The regions chosen in {o0} form more than one profile, or curves are chosen beside them. The regions of a ' +
+    'sketch make one connected section.',
   'error.Parameter.SectionsOpenAndClosed':
     'Some sections are open chains of curves and others are closed. A loft runs through closed sections or through ' +
     'open ones, not both.',
@@ -2202,7 +2345,7 @@ export const en = {
   'error.Parameter.LineCutsNothing':
     'The line does not cross {o0} there: it runs along its edges or beside it. Move it into the face.',
   'error.Parameter.NothingSplit':
-    'No curve of {o0} splits a face. Draw a closed loop or connect two edges. Even a small gap matters. Use Point on curve to attach an endpoint to the boundary.',
+    'No curve of {o0} splits a face. The faces must lie in the plane of the sketch, or be those of the surface sketch. Draw a closed loop or connect two edges. Even a small gap matters. Use Point on curve to attach an endpoint to the boundary.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
   'error.Parameter.NoEdges': 'Choose at least one edge.',
   'error.Parameter.NoRimFaces': 'Choose the rim faces the band lies on.',
@@ -2226,6 +2369,8 @@ export const en = {
   'error.Parameter.TooFewBodies': 'Too few bodies ({n0}).',
   'error.Parameter.BodyInBothRoles': '{o0} is both target and tool.',
   'error.Parameter.NotSheet': '{o0} is a solid; this feature works on surface bodies only.',
+  'error.Parameter.NothingToUnknit':
+    '{objects}: already a surface body of its own, so nothing comes off. Pick a face beside others, or keep the original to copy it.',
   'error.Parameter.NothingTrimmed': 'The tool does not cut {o0}: it would stay whole or go whole.',
   'error.Parameter.NothingDivided':
     'The surfaces do not divide each other: no cut runs through one of them from edge to edge.',
@@ -2357,6 +2502,14 @@ export const en = {
     'The chosen curves make none or several chains (they start at {objects}), and the tool takes one. Choose the curves of one chain.',
   'error.Subd.NoFaceBeside':
     'The surface beside {o0} is unknown: only an edge on the boundary of a sheet has one face beside it. Match with position only, or choose such an edge.',
+  'error.Subd.FaceCorners':
+    'From faces needs a face with four corners, and the number of corners of {o0} is {n0}. Cut the face with Split Line into parts with four corners. A bend of up to 5° in the boundary is no corner.',
+  'error.Subd.FaceRimCorners':
+    'Between two boundaries From faces makes a ring of faces, which needs boundaries without corners. The number of corners on those of {o0} is {n0}. Cut the face with Split Line into parts with four corners.',
+  'error.Subd.FaceLoops':
+    '{o0} has {n0} boundaries. From faces takes a face with one boundary and four corners, or with two boundaries without corners. Cut the face with Split Line into parts of that kind.',
+  'error.Subd.FaceRings':
+    '{o0} runs round and closes on itself. From faces takes such a face only if each of its two ends is one single edge. Cut the face with Split Line into parts with four corners.',
   'error.Subd.MatchChainGone':
     'The vertices {objects} of the chain of the stored match {n0} are no longer in the cage. Remove the match or restore the vertices.',
   'error.Subd.Match': 'The stored match {n0} cannot be applied to the cage: {reason}',
@@ -2422,9 +2575,13 @@ export const en = {
     'The open chain of {o0} fits the section before either way round: its ends lie as far from those of that ' +
     'section both ways. Add a guide through the ends of the sections.',
   'error.Operation.Loft.Reverses.Start':
-    'The loft leaves the first section to both sides; the body would fold onto itself.',
+    'The solid cannot be closed with a flat face at {o0}: the sides of the loft leave it partly forwards and partly ' +
+    'backwards, or run along its plane, from the marked place on. Turn the section or change the guides so that they ' +
+    'all leave it to the same side, or choose “Surface” under “Builds”, which needs no end face.',
   'error.Operation.Loft.Reverses.End':
-    'The loft leaves the last section to both sides; the body would fold onto itself.',
+    'The solid cannot be closed with a flat face at {o0}: the sides of the loft arrive at it partly from one side ' +
+    'and partly from the other, or run along its plane, from the marked place on. Turn the section or change the ' +
+    'guides so that they all arrive from the same side, or choose “Surface” under “Builds”, which needs no end face.',
   'error.Operation.Loft.PointTooNear.Start':
     'The first point lies too close to the plane of {o0}. Move it away from the plane of the section.',
   'error.Operation.Loft.PointTooNear.End':
@@ -2434,7 +2591,8 @@ export const en = {
   'error.Operation.Loft.HolesToPoint.End':
     'The loft ends in a point, but {o0} has holes, which cannot close in one point. Remove the holes or the point.',
   'error.Operation.Loft.Folds':
-    'A side face of the loft folds over itself (piece {n0}). Change the sections or the start of the matching.',
+    'A side face of the loft folds over itself at the marked place (piece {n0}). Change the sections or the guides ' +
+    'there, or the start of the matching.',
   'error.Operation.Loft.NotConverged': 'A side face of the loft could not be computed (piece {n0}).',
   'error.Operation.Loft.CrossesItself': 'The loft runs through itself.',
   'error.Operation.Loft.ConnectionsCross':
@@ -2446,8 +2604,11 @@ export const en = {
   'error.Operation.Loft.GuideMeetsSectionTwice':
     'The guide {rest} meets the outer boundary of the section in {o0} more than once, or runs along it.',
   'error.Operation.Loft.GuideReverses':
-    'The guide {objects} does not run through the sections in their order: it meets them in another order, or turns ' +
-    'back between them.',
+    'The guide {rest} meets the sections in another order than the loft goes through them: it does not meet {o0} ' +
+    '(marked) after the section before it in the list. Put the sections in the order in which the guide meets them.',
+  'error.Operation.Loft.GuideTurnsBack':
+    'The loft would run back along the guide {objects} at the marked place: along the guide, some sections lie much ' +
+    'further apart than others. Add a section where they are far apart, or remove one where they are close.',
   'error.Operation.Loft.GuideCorner':
     'The guide has a corner where {o0} meets {o1}. The curves of a guide must meet tangentially.',
   'error.Operation.Blend.LaminarEdge': '{o0} is an open edge and cannot be rounded or chamfered.',
@@ -2460,7 +2621,7 @@ export const en = {
   'error.Operation.Blend.CourseWithoutLength':
     'The length of {o0} cannot be measured, so the radius cannot vary along it.',
   'error.Operation.Blend.CannotRunOut':
-    'The chamfer cannot run out along {o0}: the faces become tangent there and it would have no depth.',
+    'A chamfer or a round of a fixed chord width cannot run out along {o0}: the faces become tangent there and it would have no depth.',
   'error.Operation.Blend.AngleMisses':
     'At its angle, the cut of the chamfer along {o0} does not reach the second face. Choose a smaller angle.',
   'error.Operation.Blend.TooSmall': 'The round or chamfer along {o0} becomes smaller than the minimum size.',
@@ -2545,8 +2706,7 @@ export const en = {
     'The edges of {o0} would pass each other: the thickness is too large for the face.',
   'error.Operation.Thicken.Unclosed': 'The faces around {o0} do not close the gap it leaves.',
   'error.Operation.Thicken.SidesDoNotClose': 'The side faces do not close with a straight edge at {o0}.',
-  'error.Operation.Image.Surface':
-    'The surface of {o0} cannot be scaled: scaling is not available for fillets and chamfers yet.',
+  'error.Operation.Image.Surface': 'The surface of {o0} cannot be scaled.',
   'error.Operation.Image.Curve': 'The curve of {o0} cannot be scaled.',
   'error.Operation.Image.Tolerance': 'Scaled, the tolerance of {o0} grows beyond the bound of the model.',
   'error.Operation.Thicken.SideFails': 'The side face along {o0} could not be built.',
@@ -2644,7 +2804,15 @@ export const en = {
     'The faces at {o0} have no common tangent plane to keep. Choose G0 for this edge.',
   'error.Operation.Freeform.NoTarget': 'The face beside {o0} cannot be measured along the edge to keep its continuity.',
   'error.Operation.Freeform.EdgeOff':
-    'The net cannot reach {o0}: it lies up to {n0} mm from the edge. More spans or a higher degree can help.',
+    'The net cannot reach {o0}: it stays up to {n0} mm away from the edge, and at most {n1} mm is allowed. More spans or a higher degree can help. An open edge can also be set to Free: the net then need not follow it.',
+  'error.Operation.Freeform.ContinuityMissed.G1':
+    'The net is not tangent at {o0}: it is {n0}° off the face beside it, and at most {n1}° is allowed. More spans or a higher degree can help, or set this edge to G0 to hold it in position only.',
+  'error.Operation.Freeform.ContinuityMissed.G2':
+    'The curvature jumps at {o0}: it is {n0} % off that of the face beside it, and at most {n1} % is allowed. More spans or a higher degree can help, or set this edge to G1.',
+  'error.Operation.Freeform.ContinuityMissed.G3':
+    'The rate of curvature jumps at {o0}: it is {n0} % off that of the face beside it, and at most {n1} % is allowed. More spans or a higher degree can help, or set this edge to G2.',
+  'error.Operation.Freeform.CornerOffTangent':
+    'The net cannot be tangent at {o0}: at the end of this edge, the edges that hold the net are {n0}° off the face beside it. More spans do not change that. Set this edge to G0 to hold it in position only.',
   'error.Operation.Freeform.BaseFolds':
     'The rebuilt net of {o0} folds over itself. More spans or another direction can help.',
   'error.Operation.Freeform.Folds':
@@ -2652,6 +2820,14 @@ export const en = {
   'error.Operation.Freeform.Crosses': 'The rebuilt {o0} crosses {o1}.',
   'error.Operation.Freeform.NotSymmetric':
     'Entry {n0} is mirrored, but the net of {o0} is not symmetric about its plane.',
+  'error.Operation.Freeform.ToleranceNotReached':
+    'The net of {o0} comes no closer to the face than {n0} mm with up to {n1} spans in each direction. Choose a coarser tolerance or a higher degree.',
+  'error.Operation.Freeform.NetNotOrdered':
+    'No net of {o0} within this tolerance has its control points in order with up to {n1} spans in each direction. In order, a net comes to {n0} mm from the face: choose that tolerance or a coarser one, or give the number of spans yourself.',
+  'error.Operation.Freeform.SidesNotOrdered':
+    'No net of {o0} that follows its edges has its control points in order with up to {n0} spans in each direction. Set an open edge to Free where the net need not follow it, or give the number of spans yourself.',
+  'error.Operation.Freeform.NetNeverOrdered':
+    'No net of {o0} has its control points in order with up to {n0} spans in each direction, whatever the tolerance: the face itself is uneven. Give the number of spans yourself, or smooth the face first.',
   'error.Operation.Freeform.NotConverged': 'The net of {o0} did not settle to keep its edges.',
   'error.Operation.Freeform.TargetRefused.Shared':
     'An edge can only be brought to {o0} if it is open; this one belongs to two faces.',
@@ -2805,6 +2981,10 @@ export const en = {
   'error.Sketch.SkipSeed': 'What a pattern repeats cannot be skipped, only its instances.',
   'error.Sketch.PatternOfItself':
     '{o0} belongs to the pattern itself or depends on it, so the pattern cannot follow it. Choose something else.',
+  'error.Sketch.OffsetOfItself':
+    '{o0} would follow from itself: what it is offset from depends on it. Choose something else.',
+  'error.Sketch.FollowsSource':
+    '{o0} follows the curve it is offset from, so it cannot be used for this. Break the link of the offset first.',
   'error.Sketch.FollowsSeed': '{o0} is an instance of a pattern and follows its original. Change the original.',
   'error.Sketch.StepOfPattern': '{o0} sets the spacing of a pattern and cannot be cut.',
   'error.Sketch.NotOnFaces': '{o0} does not lie on the faces of the sketch. Convert only what lies on them.',
@@ -3291,9 +3471,9 @@ export const en = {
     'The length of the {parameter} could not be determined, so it cannot be divided into equal parts.',
   'subd.error.Cage.CurveTooShort': 'The {parameter} is too short for its number of faces.',
   'subd.error.Cage.SectionMismatch':
-    'The section {n0} does not match the others: it is open where another is closed, or has another number of corners.',
+    'The section {n0} ({objects}) does not match the others: it is open where another is closed, or has another number of corners.',
   'subd.error.Cage.SectionsTouch':
-    'The section {n0} and the next pass through the same point, so no curve runs through them.',
+    'The section {n0} ({objects}) and the next pass through the same point, so no curve runs through them.',
   'subd.error.Cage.CrossesAxis': 'A profile crosses the axis or touches it away from its ends.',
   'subd.error.Cage.PathUnsupported': 'The {parameter} has no frame that carries a profile along it.',
   'subd.error.Cage.SweepFolds':
@@ -3301,8 +3481,14 @@ export const en = {
   'subd.error.Cage.RailDegenerate':
     'The marked point lies on the path or the rail passes through the path, so the profile cannot follow the rail.',
   'subd.error.Cage.ZeroVolume': 'The closed result encloses no volume.',
-  'subd.error.Cage.NotFourSided':
-    'Face {n0} needs four connected sides or two smooth closed boundaries that form a band.',
+  'subd.error.Cage.FaceNotClosed':
+    'The boundary of {o0} does not close: one of its edges does not begin where the one before it ends. Make the face anew before you take a cage from it.',
+  'subd.error.Cage.SideCollapses':
+    'One side of {o0} shrinks to a point, so no row of faces fits along it. Cut the face off before that point.',
+  'subd.error.Cage.CornersInLine':
+    'The four corners of {o0} lie on one line, so no grid of faces spans it. Cut the face with Split Line into parts whose corners enclose an area.',
+  'subd.error.Cage.RimsFold':
+    'No ring of faces fits between the two boundaries of {o0} without folding over itself. More faces along the boundary can help; otherwise cut the face with Split Line into parts with four corners.',
   'subd.error.Cage.NotARow': 'The vertex {i0} has no row of quads beside the boundary.',
   'subd.error.Cage.TargetEmpty': 'The target has no extent between the points nearest to the two ends of the chain.',
   'subd.error.Cage.NoTangentPlane': 'The surface beside the target has no tangent plane near the vertex {i0}.',

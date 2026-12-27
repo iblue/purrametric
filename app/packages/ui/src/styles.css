@@ -453,6 +453,10 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.cm-hit-called {
+  margin-left: 8px;
+  color: var(--text-2);
+}
 .cm-hit-tab {
   color: var(--text-2);
   font-size: 11px;
@@ -737,7 +741,8 @@ button {
   color: #1d5fd1;
   font-weight: 600;
 }
-.pm-error {
+.pm-error,
+.pm-warning {
   display: flex;
   gap: 6px;
   align-items: flex-start;
@@ -748,7 +753,12 @@ button {
   color: #8e1b24;
   line-height: 1.4;
 }
-.pm-error svg {
+.pm-warning {
+  background: #fff6db;
+  color: #6b4a00;
+}
+.pm-error svg,
+.pm-warning svg {
   width: 17px;
   height: 17px;
   flex-shrink: 0;

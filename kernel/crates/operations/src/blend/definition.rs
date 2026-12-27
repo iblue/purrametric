@@ -1459,9 +1459,13 @@ pub(super) fn chains_of_whole_edges(
 /// runs out, at the first place inside the range where the blend would run out, or else at the middle of the range. It
 /// keeps the distance of its contact points and would lie on the supports there.
 ///
+/// A section that shrinks but is not the arc of its ball ([`BlendSection::is_ball_arc`]) runs out where one contact
+/// curve meets the edge. In a point where the supports are tangent ([`RunOut::Tangent`]) its band would close in a pole,
+/// which is built for the arc alone.
+///
 /// # Errors
-/// Those of [`check`]; [`BlendError::CourseWithoutLength`] where the ball did not find its radius at a place
-/// ([`Ball::at`]).
+/// Those of [`check`]; [`BlendUnsupported::RunOut`] for an end in a pole of a section that is no arc;
+/// [`BlendError::CourseWithoutLength`] where the ball did not find its radius at a place ([`Ball::at`]).
 fn check_for(
     section: &BlendSection,
     world: &World,
@@ -1475,7 +1479,14 @@ fn check_for(
         return Err(BlendError::CourseWithoutLength(edge));
     }
     if section.shrinks_where_tangent() {
-        return result;
+        return match result {
+            Ok(Checked::Opens(Opening { run_outs, .. }))
+                if !section.is_ball_arc() && run_outs.contains(&Some(RunOut::Tangent)) =>
+            {
+                Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge)))
+            }
+            other => other,
+        };
     }
     match result {
         Ok(Checked::Opens(Opening {
@@ -4141,5 +4152,45 @@ mod tests {
                 .any(|&piece| world.edge(piece).vertices().any(|v| v.point().dist(place.point) < 1e-9)),
             "a piece ends at the place"
         );
+    }
+
+    #[test]
+    fn a_tangent_end_within_the_tolerance_only_refuses_neither_a_round_nor_a_curvature_section() {
+        // Both contact points come together at the end within the tolerance of the edge, and a little before it one of
+        // them crosses the edge. A round is built either way, closed in the end or at the crossing. The conic and the
+        // curvature-continuous section would close in a pole at the end: they stop at the crossing.
+        let mut world = World::new();
+        let (_, edge, top, next) = crossed_cylinders(&mut world, 0.35 * CROSSED_GAP);
+        let e = world.edge(edge);
+        let point = |t: f64| e.curve().eval(t);
+        let before = top + (next - top) * SHORT_OF_TANGENT / point(top).dist(point(next));
+        let middle = (e.t0() + e.t1()) / 2.0;
+        let range = (before.min(middle), before.max(middle));
+        let curves = [
+            BallCurve::Arc,
+            BallCurve::Conic {
+                rho: Law::Constant(0.5),
+            },
+            BallCurve::Curvature { shape: 0.5, g3: false },
+        ];
+        for curve in curves {
+            let section = BlendSection::Ball {
+                size: BallSize::Radius(Law::Constant(CROSSED_ROUND)),
+                curve,
+            };
+            let ball = Ball::of(&section, e);
+            match check_for(&section, &world, edge, range, &ball, Some(CROSSED_ROUND)) {
+                Ok(Checked::RunsOutAt { places, .. }) => {
+                    assert_eq!(places.len(), 1, "{section:?}: {places:?}");
+                    let clearance = clearances(e, places[0].t, CROSSED_ROUND, false).expect("a ball at the place");
+                    let on_the_edge = |&c: &f64| classify(c, e.tolerance()) == Comparison::Within;
+                    assert!(clearance.iter().any(on_the_edge), "{section:?}: {clearance:?}");
+                }
+                Ok(Checked::Opens(opens)) if section.is_ball_arc() => {
+                    assert!(opens.run_outs.contains(&Some(RunOut::Tangent)), "{opens:?}");
+                }
+                other => panic!("{section:?} is refused: {other:?}"),
+            }
+        }
     }
 }

@@ -25,7 +25,7 @@ Full run on `a94e1202e`: 8210 correct (one regression, 00247639, at the IMPRINT 
 | sweep (PathCorner, TooShort, UnsupportedPath) | ~50 | kernel | open ([sweep.md](sweep.md)) |
 | `SWEPT_EDGE` with entities the program does not have | 47 | not translatable without guessing | – |
 | projection of a spline into a sketch (`ProjectionUnsupported`) | 17 | kernel: entity with a fixed curve in the sketch | open |
-| uniform scaling (`transform SCALE_UNIFORMLY`) | 23 | kernel: similarity for topology and PCurves ([transform.md](transform.md), section 6) | branch scaling: built except for blends, 16 of the 20 parts correct; blend open |
+| uniform scaling (`transform SCALE_UNIFORMLY`) | 23 | kernel: similarity for topology and PCurves ([transform.md](transform.md), section 6) | built, 16 of the 20 parts correct before blends could be scaled |
 | `cPoint`, loft to a point, pattern of faces, `loft startCondition` | ~75 | kernel features; principle and cases of the ends of the loft in [loft-ends.md](loft-ends.md) | branch loft: loft to a point (`loft point section` 20 of 23 correct); conditions at the ends open; branch construction point: `cPoint` built ([construction-point.md](construction-point.md)), 11 of the 21 parts correct; rest open |
 | offset of an end at an object (`hasOffset` 11, `hasSecondDirectionOffset` 1), extrude oblique to the plane (6) | 18 | kernel feature: offset at the end, direction of the extrude ([extrude-start-draft.md](extrude-start-draft.md), sections 7 and 8) | branch extrude (result see there) |
 | queries that name nothing (`CAP_FACE`, `COPY`, `CAP_EDGE`, `SWEPT_FACE`, `MERGE`, …) | ~100 | translator, per case | open |

@@ -11,6 +11,7 @@ use pm_geometry::*;
 use super::Build;
 use crate::prelude::*;
 
+mod thin;
 mod transverse;
 
 /// The radius of the ball of the blend.

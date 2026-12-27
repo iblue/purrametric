@@ -88,7 +88,7 @@ function open(report: FreeformReport = REPORT, spec: FreeformSpec = newFreeform(
 
 /** The move by `offset` of the control points `points` in the axes of the world. */
 function moveBy(offset: readonly [number, number, number], points: readonly (readonly [number, number])[]) {
-  const entry = newEntry(newFreeform([7]), 0, points, { frame: 'world', falloff: 0 });
+  const entry = newEntry(NET, 0, points, { frame: 'world', falloff: 0 });
   return { type: 'move', entry: { ...entry, offset } };
 }
 
@@ -236,7 +236,7 @@ describe('a slide', () => {
 describe('the open page', () => {
   it('sums up the strokes of its tools as well, and takes one back that fails', async () => {
     const page = open();
-    const evened = withStroke(page.now(), evening(0, [[2, 3]], 'full', 0.5));
+    const evened = withStroke(page.now(), evening(NET, 0, [[2, 3]], 'full', 0.5));
     page.app.actions.updateDraft(evened, false);
     await page.answer({ code: 'Operation.Freeform.BaseFolds', objects: [7], numbers: [], position: null });
     expect(page.now()).toEqual(newFreeform([7]));

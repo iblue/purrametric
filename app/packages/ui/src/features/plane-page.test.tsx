@@ -143,6 +143,38 @@ describe('the page of a new plane', () => {
   });
 });
 
+describe('the warnings of a preview', () => {
+  /** How far the picked curves leave the plane in this test, in mm. */
+  const DEVIATION = 0.0125;
+
+  /** The answers of the test kernel, whose preview has built the draft as the feature `name` with a warning. */
+  const warned =
+    (name: number) =>
+    (request: Request): ScriptedAnswer => {
+      const plain = answered(request);
+      if (request.body.type !== 'preview' || plain.kind !== 'ok' || plain.body.type !== 'previewed') {
+        return plain;
+      }
+      const warning = { code: 'Plane.CurvesNotFlat', objects: [], numbers: [DEVIATION], position: null };
+      const features = plain.body.part.features.map((feature) =>
+        feature.name === name ? { ...feature, warnings: [warning] } : feature,
+      );
+      return { ...plain, body: { ...plain.body, part: { ...plain.body.part, features } } };
+    };
+
+  it('stand on the page before the feature is applied, and leave it confirmable', async () => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ viewer, answer: warned(PLANE), languages: ['en'] });
+    fireEvent.doubleClick(await screen.findByText('Plane 1'));
+    const text = translate('en', 'warning.Plane.CurvesNotFlat', { n0: DEVIATION });
+    act(() => app.actions.updateDraft(draftOf(app).spec, true));
+    const box = await screen.findByText(text);
+    expect(box.closest('[role="status"]')).not.toBeNull();
+    expect(document.querySelector('.pm-error')).toBeNull();
+    expect(isConfirmable()).toBe(true);
+  });
+});
+
 describe('the page of an existing plane', () => {
   it('opens with the way it was made and its objects as its own', async () => {
     const { app } = await shown();

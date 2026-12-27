@@ -56,7 +56,8 @@ The construction, as the earlier application built it:
 Consequences:
 
 - **The rim is a ball's.** The band's rim is the contact curves of the spring ball, so the walk, the wall, the caps and the mitres take the band as they take any band. The sewing does not know the kind of the section, as for the conic.
-- **No cliff, no runout, no sphere.** The curve has no tangent at an Edge, so where the ball would roll along a cliff edge there is no section: a notch instead, as for the conic. At a runout the layout degenerates (all lengths go to 0): `CannotRunOut`, as for the conic. A corner of three blends is no sphere: `Unsupported.Vertex` until the corner patch (the rule of a blend at a Vertex, a draft) is built. The old application built a G1 corner there (open point 2).
+- **No cliff, no sphere.** The curve has no tangent at an Edge, so where the ball would roll along a cliff edge there is no section: a notch instead, as for the conic. A corner of three blends is no sphere: `Unsupported.Vertex` until the corner patch (the rule of a blend at a Vertex, a draft) is built. The old application built a G1 corner there (open point 2).
+- **It runs out.** Where the supports become tangent, the contacts of the spring ball come together and the section closes with them ([Principle 6](#6-the-section-where-the-blend-runs-out)).
 - **It folds where the circle folds.** A straight Edge between planes gives an extrusion of the section's B-spline; rotation about an axis gives a sweep about it. This is exact: under the motion the springs, θ and the curvatures of the traces stay, so the section does.
 - **Varying sections need the procedural surface.** Otherwise the section varies along the Edge, and the procedural surface must know the curvature-continuous section: as a net of its control points ("Stage 4: the procedural surface of every section"), designed and not built. Until then: `Unsupported.Surface`.
 - **The band is wider than the circle's.** The springs lie farther out than the contacts of the circle of radius r, by the factor q, so `TooBig` comes at a smaller r than for the circle.
@@ -82,13 +83,13 @@ Today the operation asks three questions in three places: `BlendSection::rolls_a
 | Section | `is_ball_arc`: the section is the arc of its ball (cliff edge, sphere corner) | `shrinks_where_tangent`: it closes in a point where the supports become tangent (runout) | `is_chord` | `contacts_tangential` |
 |---|---|---|---|---|
 | circle | yes | yes | no | yes |
-| conic | no | no | no | yes |
-| curvature continuous | no | no | no | yes |
+| conic | no | yes | no | yes |
+| curvature continuous | no | yes | no | yes |
 | chord width | yes | no | no | yes |
 | full round ([fillet-full-round.md](fillet-full-round.md)) | yes | yes | no | yes |
 | chamfer | no | no | yes | no |
 
-Every place that asks `rolls_a_ball` today asks the one of the two that it means: the cliff edge and the sphere ask `is_ball_arc`, the runout asks `shrinks_where_tangent`. Each answer follows from the two choices of Principle 1: `is_ball_arc` from the curve, `shrinks_where_tangent` from the curve and from what fixes the ball.
+Every place that asks `rolls_a_ball` today asks the one of the two that it means: the cliff edge and the sphere ask `is_ball_arc`, the runout asks `shrinks_where_tangent`. Each answer follows from one of the two choices of Principle 1: `is_ball_arc` from the curve, `shrinks_where_tangent` from what fixes the ball ([Principle 6](#6-the-section-where-the-blend-runs-out)).
 
 ### 5. The section as a type
 
@@ -104,6 +105,34 @@ A chamfer of two lengths, or of a length and an angle, is a third kind beside th
 
 This refactor comes before any of the three is built. It changes every `match` on `BlendSection` in pm-geometry, pm-geometric-algorithms and pm-operations (`definition.rs`, `trace.rs`, `cap.rs`, `reblend.rs`). No result changes, and every part test keeps its counters.
 
+### 6. The section where the blend runs out
+
+**The section of a ball of a given radius closes where the supports become tangent, whatever its curve. The section of a given width does not.**
+
+Let θ be the turn of the section, R the radius of its ball and w the distance of its two contacts. Towards a place where the supports become tangent θ goes to 0, and with a given radius w goes to 0 as R·θ.
+
+| Section | Its size there | Its curve in the limit |
+|---|---|---|
+| circle | w → R·θ | the curvature 1/R |
+| conic with the weight q = rho/(1 − rho) | w → R·θ, the shoulder at rho·R·θ²/4 over the chord | the same conic in the frame of its triangle: the curvature 1/(q²·R) at both contacts and q/R in the middle |
+| curvature continuous | its three lengths tend to finite shares of R·θ | the layout in those shares, with a finite middle curvature κ: at the shape 0.5 between walls of one normal curvature k towards the ball 1/(κ + k) + 1/(2κ) = R |
+| chord width | w stays, R → ∞ | none |
+
+**Before the end nothing changes.** Every section is solved as anywhere. A conic is tangent to both walls there, and a curvature-continuous section has their normal curvatures as well, however thin it is.
+
+**At the point itself** the band, the Edge and both walls share one tangent plane. There is no single curvature: the walls have two different curvature forms at that point, or they would stay tangent, and the band takes each of them along its own contact Curve. The normal curvatures of the band stay bounded up to the point.
+
+**The rule of the ends:**
+
+| At the end | Circle | Conic, curvature continuous | Chord width, chamfer |
+|---|---|---|---|
+| One contact Curve meets the Edge while the Faces still open | The section solved there closes the band: in its Vertex, or in an Edge on the Face of the other contact where it is surely longer than the minimum size | the same. A conic is solved only down to a chord of 10⁻⁴ mm (`MIN_CHORD_WIDTH`); an end with a shorter one is refused with `Unsupported.RunOut` | `CannotRunOut` |
+| Both contact Curves meet the Edge in a point where the Faces are tangent | The band closes in the limit of its section | `Unsupported.RunOut`: the band would close in a pole, which the fit does not build yet | `CannotRunOut` |
+
+The first row is the common one beside a fitted Face. A fill holds the tangent plane of its neighbour within a tolerance and not exactly. The Edge between them keeps a small opening, and one contact Curve crosses the Edge a little before the point where both should meet it. The band ends there with a section of about a micrometre, and the short rest of the Edge stays as it is, with every section alike.
+
+**No proof is left out for a thin section.** An error in the direction of a Face moves a point by that angle times the distance over which it acts. The [contact budget](fillet-curvature.md#contacts-between-stations) takes the shorter of the two lengths of a row of the fit for this distance ℓ, along the Edge and across it, and allows an angle of 3.3·10⁻⁶ mm / ℓ and a curvature of 6.7·10⁻⁶ mm / ℓ². The same bound holds for a thin section as for a wide one. What the other proofs of the fit ask beside such an end is described in [Beside a run-out](fillet-curvature.md#beside-a-run-out).
+
 ## How the signed-off rules take the profiles
 
 | Rule | Curvature continuous | Chord width |
@@ -111,7 +140,7 @@ This refactor comes before any of the three is built. It changes every `match` o
 | The band is closed before it is sewn (the rules of Vertex, Edge and Face) | unchanged: the rim is the spring ball's contact curves | unchanged |
 | Chain end, cap points P (the rule of the end of a chain) | unchanged with the spring ball (R) | unchanged with the ball of the place (r solved there) |
 | Joint and Proposal G (the rule of the joints of a blend) | unchanged; the gap is measured with R | unchanged with r at the Vertex |
-| Runout (the rule of the run-out of a blend) | `CannotRunOut` (row 13), as the conic | `CannotRunOut`: row 13 names "a cross section without a ball", and has to name "a cross section that does not shrink where the supports become tangent" instead |
+| Runout (the rule of the run-out of a blend) | [Principle 6](#6-the-section-where-the-blend-runs-out), as the conic | `CannotRunOut`: row 13 names "a cross section without a ball", and has to name "a cross section that does not shrink where the supports become tangent" instead |
 | Overflow | notch, no cliff (as the conic) | the table, cliff included |
 | Sphere corner | none: `Unsupported.Vertex` | where the pieces at the Vertex are constant with one radius |
 | Folding | extrusion or sweep of the section | cylinder or torus |
@@ -126,7 +155,7 @@ This refactor comes before any of the three is built. It changes every `match` o
 | 4 | Edge and supports without symmetry | procedural; `Unsupported.Surface` until the procedural surface knows the section | procedural, r solved per station |
 | 5 | a curved support (cylinder) | the spring's jet takes the cylinder's normal curvature: G2 to it | as the circle |
 | 6 | no layout (a support that curves toward the band about as tightly as the middle) | `TooBig` at the place | – |
-| 7 | the supports become tangent along the Edge | `CannotRunOut` | `CannotRunOut` |
+| 7 | the supports become tangent along the Edge | the band ends where one contact Curve meets the Edge; `Unsupported.RunOut` where both do ([Principle 6](#6-the-section-where-the-blend-runs-out)) | `CannotRunOut` |
 | 8 | the contact runs off a Face toward a sharp Edge (cliff) | notch | cliff, the ball rolls along the Edge with the contacts w apart |
 | 9 | two blends meet at a Vertex | mitre or cap, as for any section | as for the circle |
 | 10 | three or more blends at a Vertex | `Unsupported.Vertex` | sphere where the pieces are constant with one radius, else `Unsupported.Vertex` |
@@ -232,7 +261,7 @@ Fit the controls and support parameters along u with their rates. Verify the con
 | 3 | a circle or a conic of a varying radius | the profile surface |
 | 4 | a width, circle or conic | the ball solved per place, the profile surface of its circle or conic |
 | 5 | the apex of a conic is not decided at a place (its tangents almost parallel, as `ConicArc::of_ball` decides) | no cross section there: the cross sections end, `TooBig` at the place, as for the fold |
-| 6 | a conic or a width where the supports become tangent | `CannotRunOut` (phase A, `shrinks_where_tangent`), as for the fold |
+| 6 | a conic or a width where the supports become tangent | a conic by [Principle 6](#6-the-section-where-the-blend-runs-out); a width `CannotRunOut` (phase A, `shrinks_where_tangent`), as for the fold |
 | 7 | the fold of a conic or of a width (extrusion, sweep, cylinder, torus) | the special case: equal to the profile surface within the accuracy of the fit, tested against it |
 | 8 | G2 on regular Surface supports without symmetry | [bounded net](fillet-curvature.md), currently `Unsupported.Surface` until built |
 | 9 | G3 without a fold | `Unsupported.Surface` |
@@ -262,7 +291,7 @@ Nothing new is needed in pm-numerics: the quadrature of a transition is `gauss_l
 | shape against its range | a given number | `compare_exact` ("the shape as given against the range of the feature") | – |
 | the layout's residual: turns, and gaps times κ | dimensionless | Newton to `CORRECTOR_TARGET` over R, the size of the section | – (converged) |
 | L₀, L₁ and κ positive | lengths and a curvature, measured | `classify(Lᵢ, LINEAR_RESOLUTION)`, `classify(κ·R, PARAMETER_RESOLUTION)`; at shape 1 the middle has the length 0 by construction and is not asked | no layout: `TooBig` at the place, a clean failure |
-| the turn θ against 0 (runout) | angle times lever | as the opening of every blend: `classify(θ · R, tol)` with the tolerance of the Edge | `CannotRunOut` |
+| the turn θ against 0 (runout) | angle times lever | as the opening of every blend: `classify(θ · R, tol)` with the tolerance of the Edge | the band closes in a point: `Unsupported.RunOut` |
 | \|A − B\| against w | length | Newton to `CORRECTOR_TARGET` | – (converged) |
 | the chord width's r against the largest size that fits | length | as `TooBig` for the circle | as for the circle |
 
@@ -420,5 +449,5 @@ None. Decided at the sign-off:
 
 - [README.md](../README.md): the fillet in the feature list, curvature continuous and chord width, with a link here.
 - [conic-fillet.md](conic-fillet.md), "Open": the procedural surface for non-circular sections is shared with the curvature section, and `rolls_a_ball` splits (Principle 4).
-- the rule of the run-out of a blend, row 13: the chord width and the curvature section; the row names the sections that do not shrink where the supports become tangent.
+- the rule of the run-out of a blend, row 13: the chord width; the row names the sections that do not shrink where the supports become tangent.
 - the rules of Vertex, Edge and Face, the sphere corner: `is_ball_arc`.

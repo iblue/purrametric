@@ -1,0 +1,15 @@
+description = "A Loft from two overlapping circles to a rectangle, its six creases rounded by 22, hollowed by 12 with both ends open. Four of the rounds run out on a circle, where the two sides beside them are tangent: there the images of the sides touch, two branches of their cut cross, and the one the wall follows has a corner of 0.003 rad."
+# Computed apart from the kernel, from balls of 22 that roll between the sides and their images: the solid has
+# 670,648.1732 mm³, the cavity 403,737.4075 and the wall 266,910.7657. The cavity adds the images of six sides and six
+# rounds; below the ends of the four rounds that run out the images of their sides meet in one Edge.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 26
+edges = 66
+vertices = 42
+genus = 1
+volume = 266910.7651454302
+area = 54179.11362482656
+centroid = [-0.9727623359820529, -0.004952269754042075, 28.584703414870585]

@@ -18,7 +18,7 @@ const FULL: usize = LAYOUT + 2 * 2;
 /// A regular Surface with the normal oriented towards the ball.
 /// The two levers convert the correction box to chart parameters.
 trait Support {
-    fn levers(&self) -> [f64; 2];
+    fn levers(&self, uv: Vec2) -> [f64; 2];
     fn at<const N: usize>(&self, uv: [Jet<Range, N>; 2]) -> Option<(Jet3<Range, N>, Form<N>)>;
 }
 
@@ -26,9 +26,10 @@ trait Support {
 struct Pair<S>([S; 2]);
 
 impl<S: Support> Supports<FULL> for Pair<S> {
-    fn contact_levers(&self, out: &mut [f64]) {
-        for (pair, chart) in out.as_chunks_mut::<2>().0.iter_mut().zip(&self.0) {
-            pair.copy_from_slice(&chart.levers());
+    fn contact_levers(&self, contacts: &[f64], out: &mut [f64]) {
+        let places = contacts.as_chunks::<2>().0;
+        for ((pair, &[u, v]), chart) in out.as_chunks_mut::<2>().0.iter_mut().zip(places).zip(&self.0) {
+            pair.copy_from_slice(&chart.levers(Vec2::new(u, v)));
         }
     }
 

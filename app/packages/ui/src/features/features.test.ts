@@ -56,6 +56,7 @@ import { newDeleteFace } from './delete-face-feature';
 import { DEFAULT_EXTEND_DISTANCE, newExtendSurface } from './extend-surface-feature';
 import { DEFAULT_OFFSET_DISTANCE, newOffsetSurface } from './offset-surface-feature';
 import { DEFAULT_KNIT_RESULT, DEFAULT_KNIT_TOLERANCE, newKnit } from './knit-feature';
+import { newUnknit } from './unknit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
 import { DEFAULT_LIP_HEIGHT, DEFAULT_LIP_WIDTH, newLip } from './lip-feature';
@@ -586,7 +587,7 @@ describe('dimensionBatch', () => {
     expect(dimensionExpressionOps(existing, 'r*2')).toEqual([
       { type: 'setExpression', constraint: named(7), expression: 'r*2' },
     ]);
-    expect(dimensionExpressionOps(offsetDraft([20, 21], true), 'w')).toBeNull();
+    expect(dimensionExpressionOps(offsetDraft({ entities: [], sources: [20, 21] }, true), 'w')).toBeNull();
   });
 
   it('refuses what is no number in the range of the dimension', () => {
@@ -599,12 +600,21 @@ describe('dimensionBatch', () => {
   });
 
   it('offsets by a positive distance, to the other side if reversed, and not by zero or less', () => {
-    const offset = offsetDraft([20, 21], true);
+    const offset = offsetDraft({ entities: [], sources: [20, 21] }, true);
     expect(offset.value).toBe(DEFAULT_OFFSET);
     expect(dimensionBatch(offset, '2')).toEqual(offsetBatch(2));
     expect(dimensionBatch(offset, '2', true)).toEqual(offsetBatch(-2));
     expect(dimensionBatch(offset, '0')).toBeNull();
     expect(dimensionBatch(offset, '-2')).toBeNull();
+  });
+
+  it('offsets the curves of the sketch by one operation and the objects of the model by another', () => {
+    const own = { type: 'offsetEntities', entities: [named(4), named(6)], distance: 2, construction: true };
+    expect(dimensionBatch(offsetDraft({ entities: [4, 6], sources: [] }, true), '2')).toEqual([own]);
+    expect(dimensionBatch(offsetDraft({ entities: [4, 6], sources: [20, 21] }, true), '2')).toEqual([
+      own,
+      ...offsetBatch(2),
+    ]);
   });
 
   it('changes the distance of an existing offset, which keeps its name, as a new offset by it would be', () => {
@@ -630,7 +640,7 @@ describe('dimensionBatch', () => {
     expect(dimensionBatch(existing, '4', true)).toEqual([
       { type: 'setDerivationKind', derivation: named(30), kind: { type: 'offset', distance: -4 } },
     ]);
-    const fresh = dimensionBatch(offsetDraft([20], false), '4', true);
+    const fresh = dimensionBatch(offsetDraft({ entities: [], sources: [20] }, false), '4', true);
     expect(fresh?.[0]?.type === 'derive' && fresh[0].kind).toEqual({ type: 'offset', distance: -4 });
     expect(
       existingOffsetDraft({
@@ -1393,11 +1403,13 @@ describe('the registry of features', () => {
           'extendSurface',
           'freeform',
           'rebuildFace',
+          'editNet',
           'alignSurface',
           'trimSurface',
           'mutualTrim',
           'enclose',
           'knit',
+          'unknit',
           'thicken',
         ],
       ],
@@ -2809,12 +2821,52 @@ describe('the knit feature', () => {
   });
 });
 
+describe('the unknit feature', () => {
+  // 1 and 2 are faces of the solid 9, 3 the face of the surface body 11, 5 an edge of face 1.
+  const unknit = { type: 'unknit' as const, faces: [1], bodies: [] as number[], together: true, keep: false };
+
+  it('takes the selected faces off, those side by side together, without a copy', () => {
+    expect(newUnknit(stateWithFaces([1, 3, 7], true))).toEqual({ ...unknit, faces: [1, 3] });
+    expect(newUnknit(stateWithFaces([], true))).toEqual({ ...unknit, faces: [] });
+  });
+
+  it('takes the bodies selected as such apart, unless a face of them is selected', () => {
+    expect(newUnknit(stateWithFaces([9, 11], true))).toEqual({ ...unknit, faces: [], bodies: [9, 11] });
+    expect(newUnknit(stateWithFaces([9, 1], true))).toEqual(unknit);
+  });
+
+  it('is complete with a face or a body, stands on the Surfaces tab alone and shows the result', () => {
+    expect(FEATURES.unknit.complete(unknit)).toBe(true);
+    expect(FEATURES.unknit.complete({ ...unknit, faces: [], bodies: [9] })).toBe(true);
+    expect(FEATURES.unknit.complete({ ...unknit, faces: [] })).toBe(false);
+    expect(FEATURES.unknit.defaultPreview(unknit)).toBe('full');
+    expect(FEATURES.unknit.tabs).toEqual(['surfaces']);
+    expect(commandsOnTab('features')).not.toContain('unknit');
+  });
+
+  it('takes a body of either kind by a face of it, and no other object', () => {
+    const state = stateWithFaces([], true);
+    const bodies = FEATURES.unknit.fields(unknit).find((field) => field.id === 'bodies');
+    expect(bodies?.pick(unknit, { kind: 'face', name: 2 }, state)).toEqual({ ...unknit, bodies: [9] });
+    expect(bodies?.pick(unknit, { kind: 'face', name: 3 }, state)).toEqual({ ...unknit, bodies: [11] });
+    expect(bodies?.pick(unknit, { kind: 'edge', name: 5 }, state)).toBeNull();
+  });
+
+  it('holds its names in its fields and has no number', () => {
+    const both = { ...unknit, bodies: [9] };
+    expect(SPEC_NAMES.names(both)).toEqual([1, 9]);
+    expect(SPEC_NAMES.renamed(both, (name) => name + 100)).toEqual({ ...both, faces: [101], bodies: [109] });
+    expect(FEATURES.unknit.numbers(both)).toEqual([]);
+  });
+});
+
 describe('the planar surface feature', () => {
   // 6 is a region, 7 and 8 are curves of a sketch, 5 is an edge, 1 a face.
   const planar = { type: 'planarSurface' as const, boundary: [7, 5] };
 
-  it('starts from the selected regions, curves of sketches and edges, in the order selected', () => {
+  it('starts from the selected regions, curves of sketches, edges and pieces of either, in the order selected', () => {
     expect(newPlanarSurface(stateWithFaces([5, 1, 6, 8]))).toEqual({ type: 'planarSurface', boundary: [5, 6, 8] });
+    expect(newPlanarSurface(stateWithFaces([EDGE_PIECE, 6, LINE_PIECE])).boundary).toEqual([EDGE_PIECE, 6, LINE_PIECE]);
     expect(newPlanarSurface(stateWithFaces([1])).boundary).toEqual([]);
   });
 
@@ -2827,16 +2879,18 @@ describe('the planar surface feature', () => {
     expect(commandsOnTab('features')).not.toContain('planarSurface');
   });
 
-  it('picks regions, curves of sketches, edges and construction curves into one boundary, each toggled by a pick, and no face', () => {
+  it('picks regions, curves of sketches, edges, pieces of either and construction curves into one boundary, each toggled by a pick, and no face', () => {
     const state = stateWithFaces([]);
     const empty = { ...planar, boundary: [] };
     const [boundary] = FEATURES.planarSurface.fields(empty);
-    expect(boundary?.kinds).toEqual(['region', 'sketchCurve', 'edge', 'curve']);
+    // The pieces come before the curve and the edge they are cut from: the piece under the pointer is picked.
+    expect(boundary?.kinds).toEqual(['region', 'sketchPiece', 'sketchCurve', 'edgePiece', 'edge', 'curve']);
     const line = boundary?.pick(empty, { kind: 'sketchCurve', name: 7 }, state);
     const both = line && boundary?.pick(line, { kind: 'edge', name: 5 }, state);
     expect(both).toEqual(planar);
     expect(both && boundary?.pick(both, { kind: 'region', name: 6 }, state)?.boundary).toEqual([7, 5, 6]);
     expect(both && boundary?.pick(both, { kind: 'sketchCurve', name: 7 }, state)?.boundary).toEqual([5]);
+    expect(boundary?.pick(empty, { kind: 'edgePiece', name: EDGE_PIECE }, state)?.boundary).toEqual([EDGE_PIECE]);
     expect(boundary?.pick(empty, { kind: 'face', name: 1 }, state)).toBeNull();
   });
 
