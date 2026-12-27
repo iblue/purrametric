@@ -6,8 +6,8 @@ use std::cmp::Ordering;
 
 use pm_geometry::{CurveEval, PCurveEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, Extremum, NORMAL_ROUNDING, Vec3, classify, compare_exact, compare_with_tolerance,
-    floored_tolerance, larger_exact, part_bounds,
+    ANGULAR_RESOLUTION, Comparison, Extremum, MAX_LOCAL_TOL, NORMAL_ROUNDING, Vec3, classify, compare_exact,
+    compare_with_tolerance, floored_tolerance, larger_exact, part_bounds,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, LaneRef, VertexId};
@@ -20,8 +20,8 @@ use crate::{Convexity, Cusp};
 const LEAST_TURN_SHARE: f64 = 1e-6;
 
 /// See [`crate::FaceAlgorithmsEdgeRef::joins_smoothly_at`].
-pub(crate) fn joins_smoothly_at(edge: EdgeRef<'_>, t: f64) -> bool {
-    edge.is_smooth() || (edge.lanes().count() == 2 && !edge.is_slit() && convexity(edge, t) == Convexity::Smooth)
+pub(crate) fn joins_smoothly_at(edge: EdgeRef<'_>, t: f64, size: f64) -> bool {
+    edge.is_smooth() || (edge.lanes().count() == 2 && !edge.is_slit() && convexity(edge, t, size) == Convexity::Smooth)
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::joins_smoothly_along`].
@@ -63,11 +63,30 @@ pub(crate) fn joins_smoothly_along(edge: EdgeRef<'_>, samples: usize) -> bool {
     part_bounds(edge.t0(), edge.t1(), samples - 1).all(|t| joins_over(t, size))
 }
 
-/// See [`crate::FaceAlgorithmsEdgeRef::convexity`]. Smoothness along the whole edge is stored, not measured: a smooth
+/// See [`crate::FaceAlgorithmsEdgeRef::convexity`].
+pub(crate) fn convexity(edge: EdgeRef<'_>, t: f64, size: f64) -> Convexity {
+    assert!(
+        size.is_finite() && compare_exact(size, 0.0, "a length against none") != Ordering::Less,
+        "the size an edge is seen over is finite and not negative, got {size}"
+    );
+    let opening = opening(edge, t);
+    match classify(opening * size, MAX_LOCAL_TOL) {
+        Comparison::Less => Convexity::Concave(-opening),
+        Comparison::Within => Convexity::Smooth,
+        Comparison::Greater => Convexity::Convex(opening),
+    }
+}
+
+/// See [`crate::FaceAlgorithmsEdgeRef::middle_convexity`].
+pub(crate) fn middle_convexity(edge: EdgeRef<'_>) -> Convexity {
+    convexity(edge, (edge.t0() + edge.t1()) / 2.0, edge.space_box().diagonal())
+}
+
+/// See [`crate::FaceAlgorithmsEdgeRef::opening`]. Smoothness along the whole edge is stored, not measured: a smooth
 /// edge answers without evaluating geometry.
-pub(crate) fn convexity(edge: EdgeRef<'_>, t: f64) -> Convexity {
+pub(crate) fn opening(edge: EdgeRef<'_>, t: f64) -> f64 {
     if edge.is_smooth() {
-        return Convexity::Smooth;
+        return 0.0;
     }
     let mut lanes = edge.lanes();
     let (Some(a), Some(b)) = (lanes.next(), lanes.next()) else {
@@ -84,7 +103,7 @@ pub(crate) fn convexity(edge: EdgeRef<'_>, t: f64) -> Convexity {
     let angle = na.angle(nb);
     // An angle is not negative: within the angular resolution the normals agree.
     if classify(angle, ANGULAR_RESOLUTION) == Comparison::Within {
-        return Convexity::Smooth;
+        return 0.0;
     }
     // The normal of b lies in the plane of the normal of a and its inward direction (both are perpendicular to the
     // edge), so the dot product is the sine of the angle between the normals times the length of the inward
@@ -93,16 +112,16 @@ pub(crate) fn convexity(edge: EdgeRef<'_>, t: f64) -> Convexity {
     // angle against the same resolution, so `Within` cannot meet that case here.
     let inward = a.inward(t);
     match classify(inward.dot(nb), ANGULAR_RESOLUTION * inward.length()) {
-        Comparison::Less => Convexity::Convex(angle),
+        Comparison::Less => angle,
         // The normals are opposite within the angular resolution: the faces fold onto each other. The edge is the
         // limit of a convex wedge as its angle goes to 0 or of a concave one as the empty space closes, and only the
         // curvatures tell which. Where they do not either, the faces lie on each other: a wedge of no thickness,
         // which the check of the body finds, not the convexity of its edge.
         Comparison::Within => match cusp_at(edge, t, edge.tolerance()) {
-            Some(Cusp::Crack) => Convexity::Concave(angle),
-            Some(Cusp::Knife) | None => Convexity::Convex(angle),
+            Some(Cusp::Crack) => -angle,
+            Some(Cusp::Knife) | None => angle,
         },
-        Comparison::Greater => Convexity::Concave(angle),
+        Comparison::Greater => -angle,
     }
 }
 
@@ -112,7 +131,7 @@ pub(crate) fn least_turn(edge: EdgeRef<'_>, samples: usize) -> (f64, f64) {
         samples >= 2,
         "the places along an edge include its two ends, got {samples}"
     );
-    let turn = |t: f64| convexity(edge, t).signed_angle().abs();
+    let turn = |t: f64| opening(edge, t).abs();
     let less = |a: f64, b: f64| {
         compare_exact(
             a,

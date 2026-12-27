@@ -79,7 +79,8 @@ export function pageNets(state: Pick<AppState, 'mode'>): PageNets | null {
 }
 
 /**
- * The net whose control points entries move: that of the one face of a draft with one face; none with several.
+ * The net whose control points entries move: that of the one face of a draft with one face; none with several, and none
+ * where that face is split and has several nets.
  *
  * # Preconditions
  * None.

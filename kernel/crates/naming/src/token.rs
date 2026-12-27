@@ -193,7 +193,8 @@ pub enum Token {
     /// role: the boundary of the disc in the plane of a sketch within which a rib grows from its chain.
     Boundary = 88,
     /// Feature: the Faces of a Surface Sketch split along its curves; role: an Edge of the split, named after the
-    /// entities lying on it.
+    /// entities lying on it, or one along which a rebuilt Face is cut, named after the Face and the Vertices it runs
+    /// from.
     SplitLine = 89,
     /// Role: a curve in which the surface of a face cuts the plane of a sketch, within the face, ranked among the cuts
     /// of the face.

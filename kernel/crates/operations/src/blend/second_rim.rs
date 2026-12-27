@@ -24,6 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval};
 use pm_numerics::{
@@ -225,10 +226,16 @@ impl<'a> Corners<'a> {
                 continue;
             };
             let edge = lane.edge();
-            let convex = edge.convexity((edge.t0() + edge.t1()) / 2.0).is_convex();
+            let middle = (edge.t0() + edge.t1()) / 2.0;
+            // An edge without a side for the size of the blend is no rim: the ball rolls over it.
+            let opens_like = |chain: &Chain| match edge.convexity(middle, chain.radius) {
+                Convexity::Convex(_) => chain.convex,
+                Convexity::Concave(_) => !chain.convex,
+                Convexity::Smooth => false,
+            };
             let right = self.sides_at(partner);
             for (chain, side) in self.sides_at(lane) {
-                if side == 0 && right.contains(&(chain, 1)) && self.chains[chain].convex == convex {
+                if side == 0 && right.contains(&(chain, 1)) && opens_like(&self.chains[chain]) {
                     out.push((chain, edge.id()));
                 }
             }

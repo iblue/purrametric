@@ -20,7 +20,6 @@
 
 use std::cmp::Ordering;
 
-use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{Continuity, CurveEval, MAX_DERIVATIVE_ORDER, PCurveEval, SurfaceEval};
 use pm_numerics::{
@@ -562,9 +561,6 @@ pub(crate) fn joins_near_smoothly(edge: EdgeRef<'_>) -> bool {
     let (t0, t1) = (edge.t0(), edge.t1());
     (0..CONTINUITY_NEAR_SMOOTH_PROBES).any(|k| {
         let t = t0 + (t1 - t0) * k as f64 / (CONTINUITY_NEAR_SMOOTH_PROBES - 1) as f64;
-        match edge.convexity(t) {
-            Convexity::Smooth => true,
-            Convexity::Convex(angle) | Convexity::Concave(angle) => !exceeds(angle, CONTINUITY_NEAR_SMOOTH_ANGLE),
-        }
+        !exceeds(edge.opening(t).abs(), CONTINUITY_NEAR_SMOOTH_ANGLE)
     })
 }

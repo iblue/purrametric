@@ -16,7 +16,7 @@ The side costs what its construction costs: the surface and the curves of its fo
 | the line at the end of share s ∈ {0, 1}, from image i to image 1 − i, over [0, L] | the line u = s, v from i to 1 − i in proportion to τ / L | the larger distance of its two ends from the ends of the ruling at s: the difference of two segments is affine along them |
 | any other curve that closes the side at an end: a new edge of an offset in the plane across an edge, the section with the Face across at the end of a step | its curve on the surface, found as on any surface | measured |
 
-A closing curve that lies farther than the tolerance from the side does not close it: a clean failure (`SidesDoNotClose`, `Steps`).
+A closing curve that lies farther from the side than the tolerance of the Edge and that of the images of the Vertex it joins does not close it: a clean failure (`SidesDoNotClose`, `Steps`).
 
 **Special cases are analytic surfaces that are the loft within the tolerance,** taken for the closed forms of intersections and projections downstream. A candidate is proposed from the edge and taken where both images lie on it and the loft meets it at 5 × 5 places across and along, within the tolerance: the test of the special case against the general one, at run time.
 

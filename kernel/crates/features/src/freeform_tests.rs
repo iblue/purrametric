@@ -1,17 +1,24 @@
 //! Tests of the Freeform feature over the part: the top of a block rebuilt with the names that stay, its entries and
 //! their warnings, and the failures a user can cause.
 
+use std::collections::BTreeSet;
+use std::f64::consts::FRAC_PI_3;
+use std::sync::Arc;
+
 use pm_geometric_algorithms::NetSpace;
 use pm_geometry::{Continuity, Surface, SurfaceEval};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::Vec3;
-use pm_operations::{FreeformError, FreeformSpace};
+use pm_numerics::{Vec2, Vec3, cos, sin};
+use pm_operations::{FREEFORM_JOINT_LIMITS, FreeformError, FreeformSpace};
+use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, SketchEdit};
 
 use crate::prelude::*;
-use crate::tests::{block, face_reference, failure, top};
+use crate::split_line_tests::{faces_of_solid, split_line};
+use crate::surface_sketch_tests::{line_edits, middle_of, surface_sketch};
+use crate::tests::{Collect, block, created, extrude, face_reference, failure, region_reference, sketch_on, top};
 use crate::{
-    Feature, FeatureError, FeatureWarning, FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame,
-    OperationError, ParameterError, Part, State,
+    BasePlane, Feature, FeatureError, FeatureWarning, FilletFeature, FilletSet, FreeformCondition, FreeformEntry,
+    FreeformFeature, FreeformFrame, Located, Need, OperationError, ParameterError, Part, PlaneChoice, State,
 };
 
 /// A space of `degree` and `spans` in both directions.
@@ -420,4 +427,195 @@ fn the_references_are_the_faces_the_direction_the_edges_and_the_planes_of_the_en
     assert_eq!(feature.edits()[1].symmetric, Some(plane(12)));
     let feature = Feature::Freeform(feature);
     assert_eq!(feature.parameters().len(), 8);
+}
+
+/// The edits of a profile of four sides, one of which runs 120 along y = 0 and then through the angle `turn` of an arc of
+/// `radius` tangent to it, above the line y = −20: the lines at the bottom (its entity 0), at the end and at the start,
+/// the line along y = 0 and the arc.
+fn line_into_arc(radius: f64, turn: f64) -> Vec<SketchEdit> {
+    let start = 120.0;
+    let on_arc = |angle: f64| (start + radius * sin(angle), radius * (1.0 - cos(angle)));
+    let corners = [(0.0, -20.0), (180.0, -20.0), on_arc(turn), (start, 0.0), (0.0, 0.0)];
+    let points = corners.into_iter().chain([(start, radius), on_arc(turn / 2.0)]);
+    let mut edits: Vec<SketchEdit> = points
+        .map(|(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    for (a, b) in [(0, 1), (1, 2), (4, 0), (3, 4)] {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(a),
+                end: created(b),
+            }),
+            construction: false,
+        });
+    }
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(5),
+            start: created(3),
+            mid: created(6),
+            end: created(2),
+        }),
+        construction: false,
+    });
+    edits
+}
+
+/// The profile of [`line_into_arc`] extruded by 10 and its upper end, rebuilt within 0.01 with the choice to cut it: the
+/// part and the index of the rebuild.
+fn rebuilt_prism(radius: f64, turn: f64) -> (Part, usize) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let profile = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &line_into_arc(radius, turn),
+    );
+    let region = region_reference(&part, profile, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    let prism = part.insert(extrude(name, vec![region], 10.0));
+    part.regenerate(prism).expect("extrudes");
+    let upper = face_reference(&part, prism, Token::End);
+    let name = part.new_feature_name(Token::Freeform);
+    let space = FreeformSpace::Tolerance {
+        degree: [5, 5],
+        tolerance: 0.01,
+    };
+    let rebuild = FreeformFeature::new(name, vec![upper], space, None, Vec::new(), Vec::new());
+    let at = part.insert(Feature::Freeform(rebuild.with_split(true)));
+    part.regenerate(at).expect("the upper end rebuilt");
+    (part, at)
+}
+
+/// The Edge between the upper end of the prism of [`rebuilt_prism`] and its side at y = −20, chosen before the rebuild.
+fn lower_edge(part: &Part, prism: usize) -> Reference {
+    let state = part.state_after(prism).expect("computed");
+    let world = state.world();
+    let is_lower = |id: pm_topology::EdgeId| {
+        let ends = world.edge(id).vertices().map(|v| v.point());
+        ends.map(|p| p - Vec3::new(0.0, -20.0, 10.0))
+            .all(|p| p.y.abs() < 1e-9 && p.z.abs() < 1e-9)
+    };
+    let edge = world.edges().iter().map(|(id, _)| id).find(|&id| is_lower(id));
+    let name = world.edge_name(edge.expect("the Edge")).expect("named");
+    Reference::new(state, name).expect("the Edge exists")
+}
+
+#[test]
+fn a_face_cut_in_two_keeps_its_name_and_so_do_the_parts_of_a_divided_edge() {
+    let (part, at) = rebuilt_prism(22.0, FRAC_PI_3);
+    let [before, after] = [at - 1, at].map(|k| part.state_after(k).expect("computed").world());
+    let report = &part
+        .state_after(at)
+        .expect("computed")
+        .freeform()
+        .expect("a report")
+        .report;
+    let [cut] = &report.cuts[..] else {
+        panic!("one cut: {:?}", report.cuts);
+    };
+    assert_eq!(report.faces.len(), 2);
+    assert!(
+        cut.missed.is_none_or(|missed| missed.is_within(&FREEFORM_JOINT_LIMITS)),
+        "{cut:?}"
+    );
+    // References to the upper end and to its lower Edge from before find both parts of each.
+    let upper = before.face_name(cut.face).expect("named");
+    let state = part.state_after(at).expect("computed");
+    let hits = |reference: &Reference| reference.resolve(state, Need::Many).expect("found").hits;
+    let pieces: BTreeSet<_> = report.faces.iter().map(|face| face.face).collect();
+    let found = hits(&Reference::restore(EntityKind::Face, upper.clone()));
+    assert_eq!(found.len(), 2);
+    assert!(
+        found
+            .iter()
+            .all(|hit| matches!(hit, Located::Face(face) if pieces.contains(face)))
+    );
+    let edge = lower_edge(&part, at - 1);
+    assert_eq!(hits(&edge).len(), 2);
+    let divided = report
+        .faces
+        .iter()
+        .flat_map(|face| &face.edges)
+        .filter(|edge| edge.edge != edge.whole);
+    assert_eq!(divided.count(), 1, "the first part keeps the ID");
+    // The new Edge is named after the Face and the Vertex where the line meets the arc.
+    let joint = before.vertex_name(cut.jumps[0]).expect("named");
+    let owner = part.features()[at].name().clone();
+    let named = Name::created(owner, Token::SplitLine, vec![upper.clone(), joint]);
+    assert_eq!(after.edge_name(cut.edge), Some(named));
+    // The Face beside the divided Edge is the one it was, with its Surface.
+    for (id, face) in before.faces().iter().filter(|(id, _)| *id != cut.face) {
+        assert!(*after.face(id).surface() == *face.surface());
+        assert_eq!(after.face_name(id), before.face_name(id));
+    }
+    assert!(part.warnings(at).is_empty());
+}
+
+#[test]
+fn a_fillet_and_a_split_line_follow_a_face_that_is_cut_by_a_change_upstream_and_whole_again() {
+    // The arc of 60° at a radius of 22 jumps too far for one net, that of 1° at a radius of 2000 does not.
+    let shapes = [(22.0, FRAC_PI_3), (2000.0, FRAC_PI_3 / 60.0)];
+    let (mut part, at) = rebuilt_prism(shapes[0].0, shapes[0].1);
+    let edge = lower_edge(&part, at - 1);
+    let name = part.new_feature_name(Token::Fillet);
+    let set = FilletSet {
+        targets: vec![edge],
+        size: 2.0,
+        controls: Vec::new(),
+    };
+    let fillet = part.insert(Feature::Fillet(FilletFeature::new(name, vec![set], true)));
+    part.regenerate(fillet).expect("both parts of the Edge are rounded");
+    // A sketch on the rebuilt upper end, chosen by its name from before, holds a line along its middle.
+    let upper = face_reference(&part, at - 1, Token::End);
+    let state = part.state_after(fillet).expect("computed");
+    let Located::Face(piece) = upper.resolve(state, Need::Many).expect("found").hits[0] else {
+        panic!("a Face")
+    };
+    let piece = Reference::new(state, state.world().face_name(piece).expect("named")).expect("the piece exists");
+    let origin = middle_of(&part, fillet, &piece, 0);
+    let across = line_edits(Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0));
+    let (sketch, _) = surface_sketch(&mut part, vec![upper], origin, &across).expect("flat");
+    let split = split_line(&mut part, sketch).expect("both pieces are split");
+    let counts = |part: &Part| [at, fillet, split].map(|k| faces_of_solid(part, k));
+    // The prism has seven Faces. Cut: a piece more; the round in three parts, as the cut leans and is smooth: the ball
+    // leaves the first piece where its contact crosses the cut, before it reaches the Vertex between the two parts of
+    // the Edge; a part more per piece.
+    assert_eq!(counts(&part), [8, 11, 13]);
+    let profile = |radius: f64, turn: f64| {
+        let mut other = Part::new(Arc::new(Collect::default()));
+        sketch_on(
+            &mut other,
+            PlaneChoice::Base(BasePlane::Top),
+            &line_into_arc(radius, turn),
+        );
+        other.features()[0].clone()
+    };
+    for (shape, expected) in [(shapes[1], [7, 8, 9]), (shapes[0], [8, 11, 13])] {
+        part.replace(0, profile(shape.0, shape.1));
+        part.regenerate(0).expect("everything follows");
+        assert_eq!(counts(&part), expected, "{shape:?}");
+    }
+}
+
+#[test]
+fn an_entry_on_a_face_that_is_cut_is_refused() {
+    let (mut part, at) = rebuilt_prism(22.0, FRAC_PI_3);
+    let Feature::Freeform(rebuild) = part.features()[at].clone() else {
+        panic!("the Freeform of the test");
+    };
+    let edits = vec![entry(space(5, 1), vec![[2, 2]], Vec3::Z)];
+    let (name, faces) = (rebuild.header().name().clone(), rebuild.faces().to_vec());
+    let edited = FreeformFeature::new(name, faces, rebuild.space(), None, Vec::new(), edits);
+    part.replace(at, Feature::Freeform(edited.with_split(true)));
+    let (_, error) = failure(&mut part, at);
+    let FeatureError::Operation(failure) = error else {
+        panic!("the operation fails, got {error:?}");
+    };
+    assert!(matches!(
+        failure.error,
+        OperationError::Freeform(FreeformError::EditsOnPieces { .. })
+    ));
+    assert_eq!(failure.objects.len(), 1);
 }
