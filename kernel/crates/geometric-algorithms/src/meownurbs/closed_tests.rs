@@ -6,6 +6,7 @@ use pm_numerics::sqrt;
 use std::f64::consts::FRAC_PI_2;
 
 use super::closed::Closed;
+use super::domain::length_table;
 use super::spanned_tests::{edge, filled, in_position, segment};
 use super::*;
 
@@ -18,10 +19,10 @@ const HEIGHT: f64 = 60.0;
 const ROUND: f64 = 0.5;
 
 /// A step between two curves: half of what the vertex that joins them may have as a tolerance.
-const STEP: f64 = 5e-4;
+pub(super) const STEP: f64 = 5e-4;
 
 /// A flat rectangle with round corners, its side at the height y = 0 raised by `step` out of the plane.
-fn rounded(step: f64) -> (MeowSource, Vec<FillEdge>) {
+pub(super) fn rounded(step: f64) -> (MeowSource, Vec<FillEdge>) {
     let corners = [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)];
     let mut edges = Vec::new();
     for (i, (x, y)) in corners.into_iter().enumerate() {
@@ -88,6 +89,23 @@ fn a_closed_chain_has_no_steps_and_moves_its_points_by_half_of_them_at_most() {
     let (src, chain) = rounded(0.0);
     let point = closing(&src, &chain);
     assert!(point(1, 0.3).dist3(src.curve(1).eval(0.3)) < 1e-12);
+}
+
+#[test]
+fn a_chain_is_bent_by_its_closing_by_no_more_than_the_bound_of_its_length() {
+    // (the raised side is straight, so all its bend is that of the closing; it has a step at each end)
+    let (src, chain) = rounded(STEP);
+    let point = closing(&src, &chain);
+    let length: f64 = chain.iter().map(|fe| length_table(&src, fe).1).sum();
+    let (a, b) = range(&src, &chain[0]);
+    let h = (b - a) / 200.0;
+    let bend = |i: i32| {
+        let t = a + h * f64::from(i);
+        (point(0, t - h) + point(0, t + h) - point(0, t) * 2.0).length() / (h * h)
+    };
+    let most = (1..200).map(bend).fold(0.0, f64::max);
+    let bound = 2.0 * 32.0 * STEP / (length * length);
+    assert!(most <= bound && most > 0.1 * bound, "{most:e} of {bound:e}");
 }
 
 #[test]

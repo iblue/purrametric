@@ -10,16 +10,21 @@
 //! What the step g at the place s₀ of a chain of the length L moves the point at s by is −g · G(s − s₀) with
 //! G(x) = sinh((L/2 − x)/ℓ) / (2 sinh(L/2ℓ)) for x from 0 to L, ℓ the length it fades over. Of all moves that take the
 //! step away it is the one with the least ∫ |δ′|² + |δ|²/ℓ²: it has no kink anywhere.
+//!
+//! It bends the chain by |δ″| ≤ g / 2ℓ² = 32 g / L² at most, right beside the step, whatever the length of the sides
+//! there; the bends of several steps add up. A closed chain is bent by 2π / L on average at least, so that is at most
+//! the share 5 g / L of its own bend: a hundredth of it on a chain 500 steps long, half a millimetre for a step of
+//! 0.001, and less on every longer one.
 
 use pm_geometry::CurveEval;
-use pm_numerics::{Vec3, equal_exact, exp};
+use pm_numerics::{Vec3, clamp_exact, equal_exact, exp};
 
 use super::domain::{length_table, table_at};
 use super::{FillEdge, MeowSource, range};
 
-/// The part of a chain's length over which what a step moves its points by fades by the factor e, an eighth: half a side
-/// of a square. Over a shorter part the fill bends more to follow it, over a longer one steps far away from each other
-/// add up.
+/// The part of a chain's length over which what a step moves its points by fades by the factor e: an eighth, which is
+/// half a side of a square. Over a shorter part the fill bends more to follow it, over a longer one steps far away from
+/// each other add up.
 const REACH: f64 = 0.125;
 
 /// A step of a chain.
@@ -125,7 +130,8 @@ impl Closed {
             } else {
                 1.0 - step.at + start + along
             };
-            p - step.by * faded(after.clamp(0.0, 1.0))
+            let after = clamp_exact(after, 0.0, 1.0, "a share of the whole length, up to rounding");
+            p - step.by * faded(after)
         })
     }
 }

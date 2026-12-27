@@ -1531,3 +1531,7 @@ fn meow_energy(grid: &Grid, poly: &Loops2, energy: FairingEnergy) -> Banded {
         Sum::PerCell,
     )
 }
+
+#[cfg(test)]
+#[path = "energy_tests.rs"]
+mod energy_tests;

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use pm_geometry::{Circle, Cylinder, Frame, KnotVector, Line, Line2, NurbsCurve, Plane};
 
 use super::border::Border;
+use super::spanned_tests::filled;
 use super::spline_ls::Grid;
 use super::support::Loops2;
 use super::*;
@@ -199,11 +200,11 @@ fn a_circle_held_in_position_is_filled_flat() {
     }
 }
 
-#[test]
-fn the_tangent_cap_of_a_tube_is_a_dome() {
-    // The tube: a cylinder of radius 10 about z from z = −20 to its rim at z = 0, facing outward. Its loop runs along
-    // the rim against the circle (the face lies below the rim, to the left seen from outside).
-    let (radius, height) = (10.0, 20.0);
+/// The open end of a tube, held to its wall in slope: a cylinder of `radius` about z from z = −2 `radius` to its rim at
+/// z = 0, facing outward. Its loop runs along the rim against the circle (the face lies below the rim, to the left seen
+/// from outside).
+pub(super) fn tube_rim(radius: f64) -> (MeowSource, Vec<FillEdge>) {
+    let height = 2.0 * radius;
     let frame = Frame::new(Vec3::new(0.0, 0.0, -height), Vec3::Z, Vec3::X).expect("not parallel");
     let rim = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     let src = MeowSource {
@@ -221,7 +222,13 @@ fn the_tangent_cap_of_a_tube_is_a_dome() {
             }),
         }],
     };
-    let fill = meow_fill(&src, &[chain(1, Continuity::G1)], &Guides::NONE).expect("a fill");
+    (src, chain(1, Continuity::G1))
+}
+
+#[test]
+fn the_tangent_cap_of_a_tube_is_a_dome() {
+    let radius = 10.0;
+    let fill = filled(&tube_rim(radius));
     assert!(fill.deviation < 1e-2, "off its edge by {}", fill.deviation);
     let top = net(&fill.surface, 16)
         .into_iter()
@@ -662,7 +669,11 @@ fn the_interval_at_an_end_is_as_narrow_as_that_end_asks_for() {
 /// A strip `length` long and 2 wide between the plane z = 0 and one that stands at 8° to it, held to both beyond
 /// position along its long sides and closed by straight ends, which contradict the second plane at both corners. Each
 /// end is divided into two Edges `parted` before the second plane.
-fn strip_between_planes(length: f64, continuity: Continuity, parted: Option<f64>) -> MeowFill {
+pub(super) fn strip_between_planes(
+    length: f64,
+    continuity: Continuity,
+    parted: Option<f64>,
+) -> (MeowSource, Vec<FillEdge>) {
     let tilt = 8.0_f64.to_radians();
     let beside = |face: usize, origin: Vec3, normal: Vec3, along: bool| {
         let frame = Frame::new(origin, normal, Vec3::X).expect("not parallel");
@@ -703,8 +714,7 @@ fn strip_between_planes(length: f64, continuity: Continuity, parted: Option<f64>
         edges.push(segment(Vec3::new(0.0, w[0], 0.0), Vec3::new(0.0, w[1], 0.0)));
         chain.push(piece(edges.len() - 1, false, Continuity::G0));
     }
-    let src = MeowSource { edges };
-    meow_fill(&src, &[chain], &Guides::NONE).expect("a strip")
+    (MeowSource { edges }, chain)
 }
 
 #[test]
@@ -713,7 +723,7 @@ fn a_strip_has_few_points_and_does_not_swing_beside_its_ends() {
         .into_iter()
         .flat_map(|length| [(length, Continuity::G1), (length, Continuity::G2)])
     {
-        let fill = strip_between_planes(length, continuity, None);
+        let fill = filled(&strip_between_planes(length, continuity, None));
         let s = &fill.surface;
         let along = s.points().len() / 11;
         assert!((21..=29).contains(&along), "{length} long: {along} points along it");
@@ -769,10 +779,10 @@ fn a_strip_has_few_points_and_does_not_swing_beside_its_ends() {
 #[test]
 fn a_strip_gives_way_alike_where_a_vertex_divides_its_short_sides() {
     for continuity in [Continuity::G1, Continuity::G2] {
-        let whole = strip_between_planes(50.0, continuity, None).surface;
+        let whole = filled(&strip_between_planes(50.0, continuity, None)).surface;
         let r = whole.knot_range();
         for gap in [1.0, 0.5, 0.2, 0.017] {
-            let parted = strip_between_planes(50.0, continuity, Some(gap)).surface;
+            let parted = filled(&strip_between_planes(50.0, continuity, Some(gap))).surface;
             for i in 0..=100 {
                 let x = r.min.x + 0.1 * f64::from(i);
                 let [a, b] = [&whole, &parted].map(|s| {
@@ -999,7 +1009,7 @@ fn knot_lines_and_halvings_of_a_band_keep_its_knots_periodic() {
 
 /// The edges of a ring between a circle of `ra` at the height 0 and one of `rb` at `height`, both about z, and its
 /// two chains, each with the fill on its left about the outward side of the ring's wall.
-fn ring_of_circles(ra: f64, rb: f64, height: f64) -> (MeowSource, Vec<Vec<FillEdge>>) {
+pub(super) fn ring_of_circles(ra: f64, rb: f64, height: f64) -> (MeowSource, Vec<Vec<FillEdge>>) {
     let circle = |r: f64, z: f64| MeowEdge {
         curve: Curve::Circle(Circle::new(
             Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel"),
