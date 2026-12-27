@@ -3593,12 +3593,16 @@ fn signed_scan(
 /// s, `evaluate` the same where they are known already (for the values themselves), and `foot` the foot of B(s) on the
 /// line: every extremum of g within the tolerance between neighbouring values where g′ changes its side beyond its
 /// tolerance, every root of g where it changes its side over a monotone piece between neighbouring values (the interval
-/// between two, split at such an extremum), every value where g lies on the line within the target of its root search
-/// ([`PROJECTION_TARGET`]), and every value within the tolerance that is a nearest approach of g to the line by its
-/// slope ([`nearest_approaches`]: |g′| · gap ≤ the target over the shorter of its gaps, between a slope towards the
-/// line and one away from it). Each decision is three-valued by the rule of [`Lipschitz::isolate`]: a value within its
-/// target has no side. Split at the extremum, a root on a value does not hide a second root in the interval beside it,
-/// as where a line runs through the vertex of a sinusoid and crosses it again.
+/// between two, split at such an extremum), every value where g lies on the line within the target of the searches, and
+/// every value within the tolerance that is a nearest approach of g to the line by its slope ([`nearest_approaches`]:
+/// |g′| · gap ≤ the target over the shorter of its gaps, between a slope towards the line and one away from it). Each
+/// decision is three-valued by the rule of [`Lipschitz::isolate`]: a value within its target has no side. Split at the
+/// extremum, a root on a value does not hide a second root in the interval beside it, as where a line runs through the
+/// vertex of a sinusoid and crosses it again.
+///
+/// The target is that of the projections ([`PROJECTION_TARGET`]), or `tol` where that is finer: a value farther than
+/// `tol` from the line is no meeting, and taken for the root beside it, it would lose that one. g is known to the
+/// rounding of its numbers, so that a finer target holds.
 ///
 /// # Errors
 /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
@@ -3621,10 +3625,15 @@ fn line_values(
     let gs: Vec<[f64; 3]> = values.iter().map(|&s| evaluate(s)).collect();
     // Where g lies within the tolerance of the line (a signed distance), an extremum of it is a candidate.
     let near = |g: f64| classify(g, tol) == Comparison::Within;
-    // g on the line within the target of its root search, and g′ by the change it makes over a gap: within the target,
-    // g runs flat across it (see [`Separation::slope_side`]).
-    let side = |g: f64| classify(g, PROJECTION_TARGET);
-    let slope_side = |slope: f64, lever: f64| classify(slope * lever, PROJECTION_TARGET);
+    let target = smaller_exact(
+        PROJECTION_TARGET,
+        tol,
+        "two targets as given, the finer of which serves both; a tie changes nothing",
+    );
+    // g on the line within the target, and g′ by the change it makes over a gap: within the target, g runs flat across
+    // it (see [`Separation::slope_side`]).
+    let side = |g: f64| classify(g, target);
+    let slope_side = |slope: f64, lever: f64| classify(slope * lever, target);
     let n = values.len();
     let gap = |i: usize, j: usize| values[j] - values[i];
     let sides: Vec<Comparison> = gs.iter().map(|g| side(g[0])).collect();
@@ -5472,6 +5481,49 @@ mod tests {
                 p.position.dist(a.eval(CROSSING)) < PROJECTION_TARGET,
                 "the crossing, not the start: {p:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_crossing_right_beside_a_value_of_the_scan_is_found_at_every_tolerance() {
+        // A curve that comes down across the x axis at about half a right angle, some 10⁻⁹ after its start or after the
+        // fourth of its start values: that value lies nearer to the axis than a projection is accurate, and farther
+        // from it than a fine tolerance.
+        let axis = line(Vec3::ZERO, Vec3::X);
+        for start_value in [0.0, 3.0 / DISTANCE_SAMPLES as f64] {
+            for beyond in [2e-9, 8e-9] {
+                let falling = |height: f64| {
+                    let points = [0.0, 0.3, 0.7, 1.0].map(|x| Vec3::new(x, height - x * (0.9 + 0.1 * x), 0.0));
+                    Curve::Nurbs(Arc::new(NurbsCurve::bezier(points.to_vec()).expect("regular")))
+                };
+                let b = falling(-falling(0.0).eval(start_value + beyond).y);
+                for tol in [1e-12, 1e-11, 1e-9, PROJECTION_TARGET, TOL] {
+                    let x = Pair {
+                        a: &axis,
+                        b: &b,
+                        t0: -1.0,
+                        t1: 2.0,
+                        s0: 0.0,
+                        s1: 1.0,
+                        tol,
+                        plane: Some(Vec3::Z),
+                        beyond: [&nothing_beyond; 2],
+                        zones: &[],
+                    }
+                    .general()
+                    .expect("converges");
+                    let context = format!("{beyond} after {start_value} at {tol}: {x:?}");
+                    assert!(x.overlaps.is_empty(), "{context}");
+                    let [p] = x.points[..] else {
+                        panic!("one crossing {context}");
+                    };
+                    assert!(
+                        p.contact == Contact::Transversal && b.eval(p.s).y.abs() <= tol,
+                        "{context}"
+                    );
+                    assert!((p.t - b.eval(p.s).x).abs() <= tol, "{context}");
+                }
+            }
         }
     }
 

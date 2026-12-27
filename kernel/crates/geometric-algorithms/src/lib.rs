@@ -2506,6 +2506,9 @@ pub trait GeometricAlgorithmsPCurve {
     /// without a closed form is intersected over the hull of the spans of each curve that the other reaches within the
     /// tolerance (a line by its segment), which finds the same within the tolerance as the whole ranges.
     ///
+    /// A line and a circle meet any curve at a `tol` as fine as the numbers hold. Two other curves are measured by
+    /// projections, which are accurate to [`PROJECTION_TARGET`]: at a finer `tol` a crossing of them can go unreported.
+    ///
     /// # Preconditions
     /// As for [`GeometricAlgorithmsPCurve::on`] (a line has a direction of length 1) and for
     /// [`GeometricAlgorithmsCurve::intersect_curve`].
