@@ -551,6 +551,10 @@ pub enum BlendError {
     /// The contact curve does not reach the rim of its support near the vertex, where the face that caps the blend
     /// would cut it.
     NoCap(VertexId),
+    /// The chain ends at the vertex, which lies on the open boundary of a sheet, this free edge on it, and a contact
+    /// curve does not leave the sheet over that boundary: it goes on beside it. The band could end only in a step
+    /// that it leaves in the opening.
+    SheetOpen(VertexId, EdgeId),
     /// The blend would end in a flat face at the vertex, but faces of the body close it around that end, this one among
     /// them: both contact curves come to them, at these two points, and they cut the band everywhere between. A flat face
     /// there would stand in front of them or behind them, and no construction leads the blend exactly as far as they are.
@@ -641,7 +645,10 @@ impl BlendError {
         self.is_unsewn()
             || matches!(
                 self,
-                Self::NoCap(_) | Self::WallBeyondEnd(..) | Self::NoSection(_, SectionStop { rejection: Some(_), .. })
+                Self::NoCap(_)
+                    | Self::SheetOpen(..)
+                    | Self::WallBeyondEnd(..)
+                    | Self::NoSection(_, SectionStop { rejection: Some(_), .. })
             )
     }
 
@@ -682,6 +689,7 @@ impl BlendError {
                 BlendError::Breakthrough(_)
                     | BlendError::NoSection(..)
                     | BlendError::NoCap(_)
+                    | BlendError::SheetOpen(..)
                     | BlendError::WallBeyondEnd(..)
                     | BlendError::CornerFailed(_)
                     | BlendError::Overflow(..)
@@ -715,6 +723,10 @@ fn step_failed(world: &World, step: &'static str, e: &BlendError) {
                 points.extend(e.place_on_edge(world));
             }
             BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => vertices.push(*v),
+            BlendError::SheetOpen(v, x) => {
+                vertices.push(*v);
+                edges.push(*x);
+            }
             BlendError::WallBeyondEnd(v, f, contacts) => {
                 vertices.push(*v);
                 faces.push(*f);
@@ -2330,6 +2342,7 @@ impl Lineage {
             BlendError::CannotRunOut(x, t) => BlendError::CannotRunOut(e(x), t),
             BlendError::AngleMisses(x, t) => BlendError::AngleMisses(e(x), t),
             BlendError::NoCap(x) => BlendError::NoCap(v(x)),
+            BlendError::SheetOpen(x, free) => BlendError::SheetOpen(v(x), e(free)),
             BlendError::WallBeyondEnd(x, f, contacts) => BlendError::WallBeyondEnd(v(x), f, contacts),
             BlendError::CornerFailed(x) => BlendError::CornerFailed(v(x)),
             BlendError::Overflow(x, y) => BlendError::Overflow(e(x), e(y)),

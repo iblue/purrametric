@@ -66,19 +66,19 @@ A sheet has no inside that would have to be closed. Where a chain ends at a Vert
 | The one contact | The other contact | The end of the band | Built |
 |---|---|---|---|
 | Leaves | Leaves | A free Edge on the band from the one place to the other. Between them it advances along the band in proportion to the turn of the section. Where the boundary lies in the section plane, that is the cross section. | Yes |
-| Leaves, on one side or on both only after it has crossed a smooth Edge at the Vertex | Leaves | The same: how a support is divided into Faces changes nothing. | No, `NoCap` |
-| Leaves | Stays | The chain ends by the choice of its Edges, as in a solid: at the cross section through the Vertex. The free Edge runs from the place where the one contact leaves to the place of the other in that section, and from there on the support back to the Vertex, along the foot of the section or along an Edge that lies in it. | No, `NoCap` |
-| Stays | Stays | The same section. Its foot runs back to the Vertex on both supports. | No, `NoCap` |
-| A wall | A wall | The walls end the band as in a solid, where together they reach from the one contact to the other. | Yes |
-| A wall | Leaves or stays | The wall ends the band as far as it reaches. What follows beyond its own free Edge has no single answer: the band could end at the section there, or the wall could grow. | No, refused |
+| Leaves, on one side or on both only after it has crossed a smooth Edge at the Vertex | Leaves | The same: how a support is divided into Faces changes nothing. | Yes |
+| Leaves | Stays | The chain ends by the choice of its Edges, as in a solid: at the cross section through the Vertex. The free Edge runs from the place where the one contact leaves to the place of the other in that section, and from there on the support back to the Vertex, along the foot of the section or along an Edge that lies in it. | No, `SheetOpen` with the Vertex and the free Edge beside the contact |
+| Stays | Stays | The same section. Its foot runs back to the Vertex on both supports. | No, `SheetOpen` |
+| A wall | A wall | Between the walls the boundary runs, as a gap that begins at the Vertex. A gap that goes on beyond the band leaves the band without an end there. One that closes before the band would lose its boundary, and the walls could end the band as in a solid. | No: `Unclosed` where the gap goes on, `NotManifold` where it closes before |
+| A wall | Leaves or stays | The wall ends the band as far as it reaches. What follows beyond its own free Edge has no single answer: the band could end at the section there, or the wall could grow. | No, `NoCap` |
 
-**A boundary along the band.** Where a free Edge of a support runs beside the rounded Edge at less than the reach of the contact, the contact has left the support all along and not at an end. No rule for ends applies, and the round is refused.
+**A boundary along the band.** Where a free Edge of a support runs beside the rounded Edge at less than the reach of the contact, the contact has left the support all along and not at an end. No rule for ends applies: the support is too narrow for the size, and the round is refused as too big (`NoSection`).
 
-**The boundary meets the Edge at a slant.** This is no case of its own. Each contact leaves at another place along the Edge, before the Vertex on the one side and beyond it on the other, and the first row holds. The flatter the angle φ between the boundary and the Edge, the farther beyond the Vertex a contact at the distance a from the Edge leaves: a / tan φ. At φ = 0 it stays. A contact counts as staying only where it does not leave before its support ends.
+**The boundary meets the Edge at a slant.** This is no case of its own. Each contact leaves at another place along the Edge, before the Vertex on the one side and beyond it on the other, and the first row holds. The flatter the angle φ between the boundary and the Edge, the farther beyond the Vertex a contact at the distance a from the Edge leaves: a / tan φ. At φ = 0 it stays. A contact counts as staying where it lies on its support in the section through the Vertex and does not leave within the length to which the band is laid beyond the Vertex, twice the radius between two planes at a right angle.
 
-**What stays open after a section.** Where one contact stays, the support keeps its boundary beyond the Vertex, and the band leaves a step of the size of the round in it. A Face that filled the opening before the round no longer fits along that step. Whoever wants the round to go on over the opening closes it first, with Knit.
+**Why a contact that stays is refused.** The section would leave a step of the size of the round in the opening, which nobody who picks the Edge expects and beside which a Face that filled the opening before no longer fits: not building is better there than a surprise. The message names the Vertex and the free Edge and says what helps: closing the opening first with Knit, or rounding the Edge before the opening is made.
 
-One [place](../kernel/crates/operations/src/blend/trace/rim.rs) decides all rows that end in a free Edge.
+One [place](../kernel/crates/operations/src/blend/trace/rim.rs) decides all rows that end in a free Edge. Its [unit tests](../kernel/crates/operations/src/blend/trace/rim_tests.rs) go through the rows on two planes, where the ends and the area are known by hand.
 
 ## Limits
 
