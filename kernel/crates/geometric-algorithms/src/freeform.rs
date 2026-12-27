@@ -956,11 +956,12 @@ fn blend_rows(
 /// ```
 /// use pm_geometric_algorithms::rectangle_place;
 /// use pm_geometry::Frame2;
-/// use pm_numerics::{Box2, Vec2};
+/// use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2};
 ///
 /// let frame = Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y);
 /// let bounds = Box2::new(Vec2::new(1.0, 2.0), Vec2::new(5.0, 4.0));
-/// assert!(rectangle_place(frame, bounds, 0.5, 1.0).dist(Vec2::new(3.0, 4.0)) < 1e-12);
+/// let place = rectangle_place(frame, bounds, 0.5, 1.0);
+/// assert!(place.coincides(Vec2::new(3.0, 4.0), LINEAR_RESOLUTION));
 /// ```
 pub fn rectangle_place(frame: Frame2, bounds: Box2, s: f64, t: f64) -> Vec2 {
     let size = bounds.max - bounds.min;
