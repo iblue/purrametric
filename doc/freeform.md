@@ -147,7 +147,7 @@ So a Freeform always gives the net the user asked for: in the Body where the Bod
 **Cut or taken off.** Where the option `split` is on, a Face can also be split at the jumps of its sides ([section](#held-sides-whose-curvature-jumps)). The split comes before taking off, because it keeps the Face in its Body and every Edge joined. Taking off is the last step, for what neither a net nor a cut holds. The first step that answers decides:
 
 1. the net of the space asked, with a tolerance after its spans have grown;
-2. with the option on, and only where no number of spans up to `FREEFORM_MAX_SPANS` meets the held sides: the cuts, with a net for every piece;
+2. with the option on, and only where no number of spans up to `FREEFORM_MAX_SPANS` meets the held sides by a fit along them: the cuts, with a net for every piece;
 3. the whole Face, without cuts, comes off with one net.
 
 Step 2 holds for a Face as a whole: its pieces hold every Edge they share, those of the Face and the cuts, and never come off. Where one of them cannot, the Rebuild begins again with this Face whole, the other Faces cut as before.
@@ -155,6 +155,7 @@ Step 2 holds for a Face as a whole: its pieces hold every Edge they share, those
 | Case | What happens |
 |---|---|
 | the option is off | step 3 follows step 1 |
+| no number of spans meets the sides by the fit along them, but the net at the nearest number holds them, measured on the finished Face | with the option on the Face is cut, without it the net stays. This is a narrow border, as the fit compares points at the same share and the Face is measured by its distance; the nets there have nearly the most spans (on a fill over lines and arcs 324 control points in one net against 48 + 72 in two pieces), which is what the option is to spare |
 | numbers of spans that miss an Edge which more spans would meet | no cut: the sides can be followed, only not by the net asked for. The Face comes off with that net |
 | sides that jump in both directions, so that cuts would cross | the Face comes off. The warning gives that as the reason (`TakenOff { jumps_both_ways }`), as the user can still split the Face by hand |
 | an Edge of the Face is brought to a target, or a condition frees it | a Face with a target is not cut: the side to follow is that of the target, not its own, and it goes with the net. A free side is not held and asks for no cut |
