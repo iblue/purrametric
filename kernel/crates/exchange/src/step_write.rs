@@ -48,7 +48,9 @@
 //! - **Approximated:** every other surface (blend, sweep, loft, guided loft, the extrusion of a conic or of a curve on
 //!   a surface, a NURBS surface used beyond its knots) by the bicubic fit of the geometric algorithms over the region
 //!   of its face ([`GeometricAlgorithmsSurface::fitted`]), and every other curve (a curve on a surface, a NURBS curve
-//!   used beyond its knots) by the cubic fit ([`GeometricAlgorithmsCurve::fitted`]). A surface lies within the linear
+//!   used beyond its knots) by the cubic fit ([`GeometricAlgorithmsCurve::fitted`]). Where the surface is not regular
+//!   over the whole rectangle around the face in its parameter plane (a round folds beyond a slanted end of its face),
+//!   a face of four sides gets the fit between them ([`GeometricAlgorithmsSurface::fitted_between`]). A surface lies within the linear
 //!   resolution of the kernel's everywhere ([`SURFACE_ACCURACY`] at its places of measurement), as a face and its edge
 //!   do; a curve within [`FIT_TRUE_ACCURACY`](pm_geometry::FIT_TRUE_ACCURACY), about a tenth of it.
 //! - **Units and accuracy:** millimetres, radians and steradians; the uncertainty of the context is the largest gap the
@@ -62,13 +64,14 @@
 //! back to the same number ([`Part21::to_text`]).
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    Curve, CurveEval, FIT_BETWEEN_PLACES, FIT_SAMPLES_PER_SPAN, Frame, KnotVector, NurbsCurve, NurbsSurface,
-    PCurveEval, ParameterAxis, Surface, SurfaceEval,
+    Curve, CurveEval, FIT_BETWEEN_PLACES, FIT_SAMPLES_PER_SPAN, Frame, KnotVector, NurbsCurve, NurbsSurface, PCurve,
+    PCurveEval, ParameterAxis, SQUARE_SIDES, SidePiece, SidesMap, Surface, SurfaceEval,
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, clamp_exact, compare_exact, compare_parameters,
@@ -78,8 +81,8 @@ use pm_numerics::{
 use pm_oriented_geometry::UvLayout;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LoopRef, ShellRef, VertexId, VertexRef,
-    World,
+    BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, LoopRef, ShellRef,
+    VertexId, VertexRef, World,
 };
 
 use crate::part21::{Instance, Parameter, Part21};
@@ -727,6 +730,68 @@ fn end_speed(nurbs: &NurbsCurve) -> f64 {
     )
 }
 
+/// The surface planned for a face ([`Writer::planned_surface`]).
+///
+/// Invariant: `surface` is a plane, a cylinder, a cone, a sphere, a torus or a B-spline; `lanes`, where given, has a
+/// curve for every lane of the face, and no edge has two of them. Established by [`Writer::planned_surface`].
+struct PlannedSurface {
+    /// The surface as written.
+    surface: Surface,
+    /// Whether its normal is that of the surface of the face.
+    agrees: bool,
+    /// Where it has other parameters than the surface of the face, the curve of every lane in them, at the parameters
+    /// of its edge; none where a lane runs along its own curve, moved as the layout of the face moves its loop.
+    lanes: Option<BTreeMap<LaneId, PCurve>>,
+}
+
+impl PlannedSurface {
+    /// A surface with the parameters of the surface of the face.
+    fn of_face(surface: Surface, agrees: bool) -> PlannedSurface {
+        PlannedSurface {
+            surface,
+            agrees,
+            lanes: None,
+        }
+    }
+
+    /// The surface of a face fitted between its four sides over the unit square
+    /// ([`GeometricAlgorithmsSurface::fitted_between`]), with the largest deviation measured. None for a face without
+    /// four sides of lanes, one that runs through an edge twice, and where that fit does not converge either.
+    ///
+    /// # Cost
+    /// That of the fit.
+    fn between_sides(face: FaceRef<'_>) -> Option<(PlannedSurface, f64)> {
+        let lanes = face.side_lanes();
+        let edges: BTreeSet<EdgeId> = face.lanes().map(|lane| lane.edge().id()).collect();
+        if edges.len() != lanes.iter().map(Vec::len).sum::<usize>() {
+            return None;
+        }
+        let sides: [Vec<SidePiece>; SQUARE_SIDES] = face.sides().ok()?.try_into().ok()?;
+        let map = SidesMap::new(face.surface(), sides).ok()?;
+        let (fitted, deviation) = face.surface().fitted_between(&map, SURFACE_ACCURACY).ok()?;
+        let carried = lanes.iter().enumerate().flat_map(|(side, lanes)| {
+            let map = &map;
+            let along = lanes.iter().enumerate();
+            along.map(move |(piece, &lane)| (lane, map.carried(side, piece)))
+        });
+        let planned = PlannedSurface {
+            surface: Surface::Nurbs(Arc::new(fitted)),
+            agrees: map.keeps_orientation(),
+            lanes: Some(carried.collect()),
+        };
+        Some((planned, deviation))
+    }
+
+    /// The point in the parameters of the written surface of `lane`, whose loop the layout of its face moves by
+    /// `shift`, at the parameter `t` of its edge.
+    fn place(&self, lane: LaneRef<'_>, shift: Vec2, t: f64) -> Vec2 {
+        match &self.lanes {
+            Some(lanes) => lanes[&lane.id()].eval(t),
+            None => lane.pcurve().eval(t) + shift,
+        }
+    }
+}
+
 /// The writer of the instances of one file.
 struct Writer {
     file: Part21,
@@ -845,17 +910,18 @@ impl Writer {
             bounds.push(self.bound(oriented, void));
         }
         let layout = face.uv_layout();
-        let (written, agrees) = self.planned_surface(face, layout.range)?;
-        let cut = seam_cut(face, &layout, &written)?;
+        let planned = self.planned_surface(face, layout.range)?;
+        let written = &planned.surface;
+        let cut = seam_cut(face, &layout, written)?;
         let piece_of: Vec<usize> = match &cut {
             None => vec![0; bounds.len()],
             Some(cut) => cut.piece_of.clone(),
         };
-        self.check(face, &layout, &written, &piece_of)?;
+        self.check(face, &layout, &planned, &piece_of)?;
         // The bounds and the surface of every piece: the face itself, or its two halves.
         let pieces: Vec<(Vec<u64>, u64)> = match cut {
             None => {
-                let surface = self.surface_instance(&written);
+                let surface = self.surface_instance(written);
                 if bounds.is_empty() {
                     // A face that is a whole closed surface: a vertex loop at each of its singular points, which bound
                     // nothing and close it there; without one, at a point of it.
@@ -873,8 +939,8 @@ impl Writer {
             }
             Some(cut) => {
                 self.cut_faces.push(face.id());
-                let halves = cut.halves(face, &layout, &written)?;
-                let edge = self.ring_edge(face, &written, &cut)?;
+                let halves = cut.halves(face, &layout, written)?;
+                let edge = self.ring_edge(face, written, &cut)?;
                 let mut pieces = Vec::with_capacity(2);
                 for (side, half) in halves.iter().enumerate() {
                     let mut piece: Vec<u64> = bounds
@@ -890,7 +956,7 @@ impl Writer {
                 pieces
             }
         };
-        let same_sense = ((face.facing() == Facing::Outward) == agrees) != void;
+        let same_sense = ((face.facing() == Facing::Outward) == planned.agrees) != void;
         Ok(pieces
             .into_iter()
             .map(|(bounds, surface)| {
@@ -989,7 +1055,7 @@ impl Writer {
     /// # Parameters
     /// - `face`: the face.
     /// - `layout`: its layout in the parameter plane.
-    /// - `written`: the surface written for it.
+    /// - `planned`: the surface written for it.
     /// - `piece_of`: the piece of every loop of the face, in its order (0 for all of them where the face is written
     ///   whole): the seams of one piece only are checked.
     ///
@@ -1004,9 +1070,10 @@ impl Writer {
         &mut self,
         face: FaceRef<'_>,
         layout: &UvLayout,
-        written: &Surface,
+        planned: &PlannedSurface,
         piece_of: &[usize],
     ) -> Result<(), StepWriteError> {
+        let written = &planned.surface;
         if !seams_close(face, layout, written, piece_of) {
             return Err(StepWriteError::Seam(face.id()));
         }
@@ -1040,7 +1107,7 @@ impl Writer {
                 for span in spans.windows(2) {
                     for t in part_bounds(span[0], span[1], CHECK_PLACES_PER_SPAN) {
                         let own = lane.pcurve().eval(t);
-                        let Some(uv) = on_patch(own + shift) else {
+                        let Some(uv) = on_patch(planned.place(lane, shift, t)) else {
                             return Err(StepWriteError::Region(face.id()));
                         };
                         let off = curve.eval(t) - written.eval(uv.x, uv.y);
@@ -1210,13 +1277,13 @@ impl Writer {
     /// exact or fitted, have the kernel's parameters and so its normal S_u × S_v.
     ///
     /// # Returns
-    /// The surface as written, with the kernel's parameters: the kernel's own where it is written exactly, the
-    /// B-spline otherwise (a plane, a cylinder, a cone, a sphere, a torus or a B-spline), and whether its normal is the
-    /// kernel's.
+    /// The surface as written: the kernel's own where it is written exactly, a B-spline otherwise. It has the kernel's
+    /// parameters, except where only the fit between the four sides of the face converges
+    /// ([`PlannedSurface::between_sides`]).
     ///
     /// # Errors
-    /// [`StepWriteError::Surface`] where the fit of the surface does not converge.
-    fn planned_surface(&mut self, face: FaceRef<'_>, region: Box2) -> Result<(Surface, bool), StepWriteError> {
+    /// [`StepWriteError::Surface`] where no fit of the surface converges.
+    fn planned_surface(&mut self, face: FaceRef<'_>, region: Box2) -> Result<PlannedSurface, StepWriteError> {
         let outward = |frame: &Frame| compare_exact(frame.sigma(), 0.0, "σ is ±1") == Ordering::Greater;
         let same = face.surface().clone();
         let exact = match face.surface() {
@@ -1257,17 +1324,23 @@ impl Writer {
                 None
             }
         };
-        if let Some(written) = exact {
+        if let Some((surface, agrees)) = exact {
             self.exact_faces += 1;
-            return Ok(written);
+            return Ok(PlannedSurface::of_face(surface, agrees));
         }
-        let (fitted, deviation) = face
+        let over_region = face
             .surface()
-            .fitted(fit_region(face.surface(), region), SURFACE_ACCURACY)
-            .map_err(|_| StepWriteError::Surface(face.id()))?;
+            .fitted(fit_region(face.surface(), region), SURFACE_ACCURACY);
+        let (planned, deviation) = match over_region {
+            Ok((fitted, deviation)) => {
+                let fitted = Surface::Nurbs(Arc::new(fitted));
+                (PlannedSurface::of_face(fitted, true), deviation)
+            }
+            Err(_) => PlannedSurface::between_sides(face).ok_or(StepWriteError::Surface(face.id()))?,
+        };
         self.fitted_faces += 1;
         self.fitted(deviation);
-        Ok((Surface::Nurbs(Arc::new(fitted)), true))
+        Ok(planned)
     }
 
     /// The instance of a surface to write ([`Writer::planned_surface`]).

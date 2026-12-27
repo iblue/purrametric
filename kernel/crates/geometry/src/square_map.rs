@@ -423,6 +423,38 @@ impl SidesMap {
         [self.sides[1].at(t), (p, d * -1.0)]
     }
 
+    /// Whether the map keeps the orientation of the parameter plane, as it does where the sides run round a positive
+    /// area: the normal S_s × S_t of the Surface over the square then points along its normal S_u × S_v, else against
+    /// it.
+    ///
+    /// # Cost
+    /// The box of the corners and the joints of the sides.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Line2, PCurve, Plane, SidePiece, SidesMap, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// let around = |c: [Vec2; 4]| {
+    ///     let sides = [0, 1, 2, 3].map(|k| {
+    ///         let curve = PCurve::Line2(Line2::new(c[k], c[(k + 1) % 4] - c[k]));
+    ///         vec![SidePiece { curve, t0: 0.0, t1: 1.0, reversed: false }]
+    ///     });
+    ///     SidesMap::new(&plane, sides).expect("four sides")
+    /// };
+    /// let c = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, 1.0)];
+    /// assert!(around(c).keeps_orientation());
+    /// assert!(!around([c[0], c[3], c[2], c[1]]).keeps_orientation());
+    /// ```
+    pub fn keeps_orientation(&self) -> bool {
+        match classify(Vec2::signed_area(self.corners), PARAMETER_RESOLUTION * self.box_area()) {
+            Comparison::Greater => true,
+            Comparison::Less => false,
+            Comparison::Within => unreachable!("the corners of a map span an area"),
+        }
+    }
+
     /// The corners at (0, 0), (1, 0), (1, 1), (0, 1), in the parameter plane of the Surface.
     pub fn corners(&self) -> [Vec2; SQUARE_SIDES] {
         self.corners
@@ -471,6 +503,46 @@ impl SidesMap {
     /// `side` < 4.
     pub fn shares(&self, side: usize) -> &[f64] {
         &self.sides[side].shares
+    }
+
+    /// The places along the direction `direction` of the square (0 for s, 1 for t) at which one of the two sides along it
+    /// goes from one piece to the next, where the map may bend: side by side, those of a side as it runs; without 0
+    /// and 1.
+    ///
+    /// # Preconditions
+    /// `direction` < 2.
+    ///
+    /// # Cost
+    /// O(pieces), one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Line2, PCurve, Plane, SidePiece, SidesMap, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // The rectangle [0, 4] × [0, 1] of a plane, its side at t = 1 in two pieces that meet at (3, 1).
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// let piece = |from: Vec2, to: Vec2| {
+    ///     let length = (to - from).length();
+    ///     let curve = PCurve::Line2(Line2::new(from, (to - from) * (1.0 / length)));
+    ///     SidePiece { curve, t0: 0.0, t1: length, reversed: false }
+    /// };
+    /// let c = [Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(4.0, 1.0), Vec2::new(0.0, 1.0)];
+    /// let joint = Vec2::new(3.0, 1.0);
+    /// let top = vec![piece(c[2], joint), piece(joint, c[3])];
+    /// let sides = [vec![piece(c[0], c[1])], vec![piece(c[1], c[2])], top, vec![piece(c[3], c[0])]];
+    /// let map = SidesMap::new(&plane, sides).expect("four sides");
+    /// assert!((map.bends(0)[0] - 0.75).abs() < 1e-15);
+    /// assert!(map.bends(1).is_empty());
+    /// ```
+    pub fn bends(&self, direction: usize) -> Vec<f64> {
+        // The sides 0 and 1 run with their direction, 2 and 3 against it.
+        let inner = |side: usize| {
+            let shares = &self.sides[side].shares;
+            shares[1..shares.len() - 1].iter()
+        };
+        let with = inner(direction).copied();
+        with.chain(inner(direction + 2).map(|share| 1.0 - share)).collect()
     }
 
     /// The curve in the parameter plane of the net of piece `piece` of side `side`: a segment of a line of the grid at
