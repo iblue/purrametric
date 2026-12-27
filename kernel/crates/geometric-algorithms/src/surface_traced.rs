@@ -208,8 +208,10 @@
 //!   rims found in it are the same touch seen again. A pair of the general way is dropped where its piece of the other
 //!   surface lies under that part, about the feet of the crest ([`Search::in_crest_of_pair`]): the gap at the feet
 //!   says nothing of another part of that surface that may come near the ribbon too. A stretch between two borders of
-//!   the band that holds a point of the hints `touching` is that point. Not covered: a crest that runs along a rim of a
-//!   range, or whose feet run along a rim of the other surface.
+//!   the band that holds a point of the hints `touching` is that point. Where the least gap crosses zero, the branch
+//!   beside the crest turns round on it: in the point of the hints on the crest there, if there is one
+//!   ([`Search::turn_at`]). Not covered: a crest that runs along a rim of a range, or whose feet run along a rim of the
+//!   other surface.
 //! - **Touches along a rim both ranges share.** Where two pieces that both lie against a rim of their range are
 //!   nearly flat and no crest runs through them (the feet of the points of one lie beyond the range of the other),
 //!   the general way looks for the touches along the rims at once ([`Search::search_known_touches`], which otherwise
@@ -3155,7 +3157,7 @@ impl<'s> Search<'s> {
     ///
     /// # Cost
     /// Per touch along a crest the fit of its curve on the other surface; per stretch below the band two root
-    /// searches across.
+    /// searches across; per turn [`Search::turn_at`].
     fn crest_results(
         &self,
         hints: &Hints,
@@ -3313,7 +3315,7 @@ impl<'s> Search<'s> {
                     }
                     // One branch turns round there: traced from the stretch below the band beside it, or, where that
                     // has no start within the ranges, from where it leaves them (below).
-                    CrestPart::Turn { s, zone } => turns.push((s, zone)),
+                    CrestPart::Turn { s, zone } => turns.push((self.turn_at(found, s, zone), zone)),
                 }
             }
             let borders = |(s0, s1): (f64, f64), border: f64| same_parameter(s0, border) || same_parameter(s1, border);
@@ -3466,6 +3468,41 @@ impl<'s> Search<'s> {
             }
         }
         Ok(points)
+    }
+
+    /// Where along the crest `found` the branch turns round whose turn was found at `s` with the zone `zone`
+    /// ([`CrestPart::Turn`]): at the point of the hints `through` that lies on the crest within that zone, the nearest
+    /// to `s`, or at `s` where none does. A point of both surfaces on the crest is a zero of the least gap, and the
+    /// zone holds one: the caller knows its place better than the gap tells it. The root search ends where the gap is
+    /// zero to its accuracy, and a gap that leaves zero to the third order is that over some thousandths of a
+    /// millimetre: along the contact curve of a circular blend beyond the one of a curvature-continuous blend it
+    /// crosses on their common support, where their cut ends in the crossing.
+    ///
+    /// # Cost
+    /// Per point of the hints its place against the crest; an evaluation and a projection for one within the zone.
+    fn turn_at(&self, found: &FoundCrest<'_>, s: f64, zone: (f64, f64)) -> f64 {
+        let along = found.crest.across().other().index();
+        let period = found.crest.periods()[along];
+        self.through
+            .iter()
+            .filter_map(|p| {
+                let (at, _) = found.crest.locate(p.uv(found.side))?;
+                let within = crest_holds(period, at, zone);
+                let on_crest = || {
+                    let there = self.beside(found, found.crest.at(at)).position;
+                    there.coincides(p.position, self.tol)
+                };
+                (within && on_crest()).then_some(at)
+            })
+            .min_by(|x, y| {
+                compare_exact(
+                    (x - s).abs(),
+                    (y - s).abs(),
+                    "distances of hints along a crest from the zero found, the nearest of which is taken; on a tie the \
+                     first",
+                )
+            })
+            .unwrap_or(s)
     }
 
     /// The stop of the branches beside the crest `found` at its place `at`, for branches that come to it over the border
@@ -9983,6 +10020,61 @@ mod tests {
                 .sum();
             x.points[j].kind == PointKind::Junction && ends == 4
         })
+    }
+
+    #[test]
+    fn a_cut_whose_gap_leaves_zero_to_the_third_order_turns_round_in_the_point_of_the_hints() {
+        // A cylinder of radius 1 lies on the ground along the y axis, and the graph z = c · y³ leaves the ground along
+        // it: they cut over y > 0 in the two arms of a cusp, 1 − √(1 − x²) = c · y³, whose point is the origin. The
+        // least gap across the axis is c · y³, zero to 10⁻⁸ over 5 thousandths on either side of it.
+        let c = 0.05;
+        let breaks = vec![-2.0, 0.0, 2.0];
+        let (rising, _) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| {
+            Ok(Vec3::new(x, y, c * y * y * y))
+        })
+        .expect("a smooth graph");
+        let rising = Surface::Nurbs(Arc::new(rising));
+        let axis = Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Y, -Vec3::Z).expect("not parallel");
+        let round = Surface::Cylinder(Cylinder::new(axis, 1.0));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-2.0, -2.0), Vec2::new(2.0, 2.0)),
+            uv_b: Box2::new(Vec2::new(-1.2, -2.0), Vec2::new(1.2, 2.0)),
+            space: Box3::new(Vec3::new(-2.0, -2.0, -1.0), Vec3::new(2.0, 2.0, 1.0)),
+        };
+        let hints = Hints {
+            through: vec![Vec3::ZERO],
+            ..Hints::default()
+        };
+        for x in [
+            rising.intersect(&round, &region, &hints, TOL).expect("resolved"),
+            rising
+                .intersect_through(&round, &region, &hints, TOL)
+                .expect("resolved"),
+        ] {
+            on_both(&rising, &round, &x);
+            assert_eq!(x.branches.len(), 2, "the two arms: {:?}", x.points);
+            for arm in &x.branches {
+                let BranchEnds::Open(s, e) = arm.ends else {
+                    panic!("an arm ends in the point of the cusp");
+                };
+                let ends = [(s, arm.t0), (e, arm.t1)];
+                let Some(&(_, t)) = ends.iter().find(|(k, _)| x.points[*k].hint == Some(0)) else {
+                    panic!("an arm ends in the point of the hints: {:?}", x.points);
+                };
+                assert!(arm.curve.eval(t).coincides(Vec3::ZERO, TOL), "{:?}", arm.curve.eval(t));
+                // The other end lies on the rim y = 2, where the arm has x² = 1 − (1 − 8c)².
+                let far = ends.iter().find(|(k, _)| x.points[*k].hint.is_none()).expect("an end");
+                let p = arm.curve.eval(far.1);
+                let height = 8.0 * c;
+                assert!(
+                    (p.y - 2.0).abs() < TOL && (p.x * p.x - height * (2.0 - height)).abs() < TOL,
+                    "{p:?}"
+                );
+            }
+            // The point of the cusp is one: no other beside it.
+            let beside = x.points.iter().filter(|p| p.position.length() < 0.1).count();
+            assert_eq!(beside, 1, "{:?}", x.points);
+        }
     }
 
     #[test]
