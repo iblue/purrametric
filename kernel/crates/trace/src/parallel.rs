@@ -1,7 +1,7 @@
 //! The pattern of every parallel phase: a list of fixed length, each item computed on whatever thread into its own
 //! slot, the results and the trace of the slots joined in the order of the list. The result is therefore a function
-//! of the input, whichever thread computes which slot when. A tree refined in generations ([`refine_slots`]) is a
-//! sequence of such phases, one per generation.
+//! of the input, whichever thread computes which slot when. A tree refined from its first leaf on ([`refine_slots`])
+//! is a sequence of such phases.
 //!
 //! The threads are those of the pool of the process ([`crate::pool`]), which every phase at every level shares. A phase
 //! of the kernel ([`map_slots`], [`map_slots_until`], [`refine_slots`]) takes as many of them as its work is worth
@@ -173,33 +173,40 @@ pub enum Refined<T, R, E> {
     Fails(E),
 }
 
-/// A node of a tree refined in generations: its item and its path, the indices of the children from the root to it.
+/// A node of a refined tree: its item and its path, the indices of the children from the root to it.
 /// The depth-first order of the nodes is the order of their paths, a parent before its children.
 struct Node<T> {
     item: T,
     path: Vec<u32>,
 }
 
+/// The most nodes of a tree that [`refine_slots`] refines side by side. A tree that fails wastes at most so many nodes
+/// per level of the way to its first failure, a tree that succeeds lets at most so many threads work at a time. The
+/// trees of the kernel stand side by side themselves (one per row of a fitted band), so that a machine with more
+/// threads finds work in several of them. A constant, so that the phases in the trace do not depend on the machine.
+const REFINED_TOGETHER: usize = 8;
+
 /// The results of the nodes that are done in the tree grown from `root` by `refine`, in depth-first order, or the
 /// failure of the first node that fails in that order: what refining the nodes one after the other gives, the children
 /// of a node before its later siblings, up to the first failure. The result of a node depends only on its item, so the
-/// tree is the same in any order of refinement; the nodes of one generation are refined side by side on the threads of
-/// the pool, each generation a parallel phase recorded under `module`, so that the time goes with the depth of the
-/// tree rather than with its size. As [`map_slots`], a generation takes as many threads as its work is worth.
+/// tree is the same in any order of refinement. The nodes are refined side by side on the threads of the pool, always
+/// the first [`REFINED_TOGETHER`] of those that wait in depth-first order, each such group a parallel phase recorded
+/// under `module`. So the way to the first leaf goes on in every phase, and a tree whose first leaf fails is given up
+/// after as many phases as it is deep, however many nodes it has. As [`map_slots`], a phase takes as many threads as
+/// its work is worth.
 ///
 /// A node that a refinement one after the other would not reach, one behind the first failure known in depth-first
-/// order, is not started in a later generation, and is not started in its own generation once the failure is done
-/// ([`map_parallel_until`]). Nodes behind a failure that ran before it was known are dropped: their slots are empty
-/// in the trace, which therefore records and counts exactly the nodes refined one after the other would. The slots
-/// are joined generation by generation when the tree is done.
+/// order, is not started any more ([`map_parallel_until`] within a phase). Nodes behind a failure that ran before it
+/// was known are dropped: their slots are empty in the trace, which therefore records and counts exactly the nodes
+/// refined one after the other would. The slots are joined phase by phase when the tree is done.
 ///
 /// # Preconditions
 /// The tree is finite: `refine` splits no path without end. As for [`map_parallel`].
 ///
 /// # Cost
-/// The work of the nodes up to the first failure, plus that of the nodes behind it that ran before it was known (at
-/// most those of the generations before it and its own). Per generation one parallel phase; per node its path,
-/// O(depth), and its trace buffer until the end.
+/// The work of the nodes up to the first failure, plus that of the nodes behind it that ran before it was known, fewer
+/// than [`REFINED_TOGETHER`] per phase. Per phase the cost of [`map_parallel`]; per node its path, O(depth), and its
+/// trace buffer until the end.
 #[track_caller]
 pub fn refine_slots<T: Send + Sync, R: Send, E: Send>(
     module: Module,
@@ -207,26 +214,29 @@ pub fn refine_slots<T: Send + Sync, R: Send, E: Send>(
     refine: impl Fn(&T) -> Refined<T, R, E> + Sync,
 ) -> Result<Vec<R>, E> {
     let place = Location::caller();
-    let mut generation = vec![Node {
+    // The nodes that wait, the first in depth-first order at the end.
+    let mut waiting = vec![Node {
         item: root,
         path: Vec::new(),
     }];
     let mut done: Vec<(Vec<u32>, R)> = Vec::new();
     let mut failure: Option<(Vec<u32>, E)> = None;
-    // Per generation its phase, the buffers of its slots and the paths of its nodes, joined at the end.
+    // The phases with the buffers of their slots and the paths of their nodes, joined at the end.
     let mut phases: Vec<(TraceFork, Vec<TraceBuffer>, Vec<Vec<u32>>)> = Vec::new();
-    while !generation.is_empty() {
-        let fork = Trace::fork(module, generation.len());
+    while !waiting.is_empty() {
+        let mut group = waiting.split_off(waiting.len().saturating_sub(REFINED_TOGETHER));
+        group.reverse();
+        let fork = Trace::fork(module, group.len());
         let slots = results_until(
-            &generation,
+            &group,
             |i, node| fork.run_slot(i, || refine(&node.item)),
             |(refined, _)| matches!(refined, Refined::Fails(_)),
-            |step| pool::as_worth(place, generation.len(), step),
+            |step| pool::as_worth(place, group.len(), step),
         );
-        let paths: Vec<Vec<u32>> = generation.iter().map(|node| node.path.clone()).collect();
-        let mut buffers = Vec::with_capacity(generation.len());
+        let paths: Vec<Vec<u32>> = group.iter().map(|node| node.path.clone()).collect();
+        let mut buffers = Vec::with_capacity(group.len());
         let mut next = Vec::new();
-        for ((refined, buffer), node) in slots.into_iter().zip(generation) {
+        for ((refined, buffer), node) in slots.into_iter().zip(group) {
             buffers.push(buffer);
             match refined {
                 Refined::Done(result) => done.push((node.path, result)),
@@ -235,16 +245,16 @@ pub fn refine_slots<T: Send + Sync, R: Send, E: Send>(
                     path.push(u32::try_from(k).expect("a node has at most u32::MAX children"));
                     Node { item, path }
                 })),
-                // The generation holds only nodes before every failure known, so this one comes first.
-                Refined::Fails(error) => failure = Some((node.path, error)),
+                // Every node that waits lies before every failure known, and those of the group before the others.
+                Refined::Fails(error) => {
+                    failure = Some((node.path, error));
+                    waiting.clear();
+                }
             }
         }
         buffers.resize_with(paths.len(), TraceBuffer::default);
         phases.push((fork, buffers, paths));
-        if let Some((at, _)) = &failure {
-            next.retain(|node| node.path < *at);
-        }
-        generation = next;
+        waiting.extend(next.into_iter().rev());
     }
     let behind = |path: &Vec<u32>| failure.as_ref().is_some_and(|(at, _)| path > at);
     for (fork, mut buffers, paths) in phases {
@@ -331,9 +341,9 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_refined_in_generations_is_the_tree_refined_depth_first_one_node_after_the_other() {
+    fn a_tree_refined_side_by_side_is_the_tree_refined_depth_first_one_node_after_the_other() {
         // The special case against the general one, on trees that end without a failure and trees that fail, among
-        // them failures in a later generation before one known earlier: the results, the failure and the work
+        // them failures in a later phase before one known earlier: the results, the failure and the work
         // counted are those of the depth-first refinement.
         const SEEDS: u64 = 200;
         const FAILS_IN: [u64; 3] = [0, 3, 12];
@@ -368,7 +378,25 @@ mod tests {
         let (expected, refined) = depth_first((0, 0), refine);
         assert_eq!(outcome, expected);
         assert_eq!(counted, refined);
-        assert_eq!(refined, 5, "the root, and one node per generation down to the failure");
+        assert_eq!(refined, 5, "the root, and one node per level down to the failure");
+    }
+
+    #[test]
+    fn a_tree_that_fails_everywhere_is_given_up_on_the_way_to_its_first_leaf() {
+        const DEEPEST: u32 = 12;
+        let ran = AtomicUsize::new(0);
+        let outcome: Result<Vec<()>, u64> = refine_slots(Module::Analysis, (1u64, 0), |&(id, depth)| {
+            ran.fetch_add(1, Ordering::Relaxed);
+            if depth == DEEPEST {
+                Refined::Fails(id)
+            } else {
+                Refined::Split(vec![(2 * id, depth + 1), (2 * id + 1, depth + 1)])
+            }
+        });
+        assert_eq!(outcome, Err(1 << DEEPEST), "the first leaf");
+        let ran = ran.into_inner();
+        assert!(ran > DEEPEST as usize, "every node of the way: {ran}");
+        assert!(ran <= (DEEPEST as usize + 1) * REFINED_TOGETHER, "of 8191 nodes {ran}");
     }
 
     #[test]

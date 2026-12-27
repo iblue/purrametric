@@ -677,8 +677,9 @@ impl Build<'_> {
     /// The first failed march or a remaining unverified interval in the order of the row.
     ///
     /// # Cost
-    /// One march and one enclosure per interval of the bisection, those of one depth side by side on the threads of
-    /// the pool ([`pm_trace::refine_slots`]).
+    /// One march and one enclosure per interval of the bisection, a few of those that wait side by side on the threads
+    /// of the pool ([`pm_trace::refine_slots`]); a row with a place that finds no proof is given up after as many
+    /// steps as it may be halved.
     pub(super) fn verify_row(
         &self,
         row: &[Patch],
