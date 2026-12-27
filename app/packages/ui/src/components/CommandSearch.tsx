@@ -1,11 +1,12 @@
 // The search of commands at the right end of the bar of the command toolbar: a button that opens a field, in which the
-// user types what a command is called or does, and a list of the matching commands of every tab. Enter or a click runs
-// the one in focus; a command that is not enabled shows greyed, with its tab, and does not run.
+// user types what a command is called, here or elsewhere, or does, and a list of the matching commands of every tab. One
+// found by what it is called elsewhere shows that name beside its own. Enter or a click runs the one in focus; a command
+// that is not enabled shows greyed, with its tab, and does not run.
 import { useState } from 'react';
 
 import { shortcutText } from '../commands/command';
 import { commandById, tabCommands } from '../commands/registry';
-import { searchCommands } from '../commands/search';
+import { foundAs, furtherNamesKey, searchCommands } from '../commands/search';
 import { useUi } from '../context';
 import { Icon } from '../icons';
 import type { CommandTab } from '../ui-store';
@@ -38,11 +39,13 @@ function SearchField({ tabs }: CommandSearchProps) {
   const [moved, setMoved] = useState<number | null>(null);
   const entries = tabCommands(tabs, uiState.commandTab).map(({ id, tab }) => {
     const command = commandById(id);
+    const called = furtherNamesKey(id);
     return {
       id,
       tab,
       command,
       name: t(command.searchLabel ?? command.label),
+      alsoCalled: called === null ? '' : t(called),
       tip: t(command.tip),
       enabled: command.enabled(context),
     };
@@ -104,29 +107,35 @@ function SearchField({ tabs }: CommandSearchProps) {
             </div>
           ) : (
             <div id={RESULTS_ID} role="listbox" aria-label={t('search.results')}>
-              {matches.map((match, at) => (
-                <div
-                  key={match.id}
-                  id={optionId(at)}
-                  role="option"
-                  aria-selected={at === chosen}
-                  aria-disabled={!match.enabled}
-                  className={`cm-hit${at === chosen ? ' chosen' : ''}${match.enabled ? '' : ' disabled'}`}
-                  onMouseEnter={() => setMoved(at)}
-                  onClick={() => run(at)}
-                >
-                  <span className="ctx-icon">
-                    <Icon name={match.command.icon} />
-                  </span>
-                  <span className="cm-hit-name">{match.name}</span>
-                  <span className="cm-hit-tab">{t(`tab.${match.tab}`)}</span>
-                  {match.command.shortcut && (
-                    <span className="ctx-short" aria-hidden="true">
-                      {shortcutText(match.command.shortcut, t)}
+              {matches.map((match, at) => {
+                const called = foundAs(query, match);
+                return (
+                  <div
+                    key={match.id}
+                    id={optionId(at)}
+                    role="option"
+                    aria-selected={at === chosen}
+                    aria-disabled={!match.enabled}
+                    className={`cm-hit${at === chosen ? ' chosen' : ''}${match.enabled ? '' : ' disabled'}`}
+                    onMouseEnter={() => setMoved(at)}
+                    onClick={() => run(at)}
+                  >
+                    <span className="ctx-icon">
+                      <Icon name={match.command.icon} />
                     </span>
-                  )}
-                </div>
-              ))}
+                    <span className="cm-hit-name">
+                      {match.name}
+                      {called !== null && <span className="cm-hit-called">{called}</span>}
+                    </span>
+                    <span className="cm-hit-tab">{t(`tab.${match.tab}`)}</span>
+                    {match.command.shortcut && (
+                      <span className="ctx-short" aria-hidden="true">
+                        {shortcutText(match.command.shortcut, t)}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

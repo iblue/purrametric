@@ -25,7 +25,7 @@ The terms of the rule:
 | Open          | a click on the name, or Enter or Space with the focus on it; the first enabled item takes the focus                                                                                                            |
 | Move          | Down and Up go through the enabled items in reading order and wrap around; Home and End go to the first and the last; Right and Left go to the enabled item of the neighbouring column nearest to the same row |
 | Run           | click, or Enter or Space on the item in focus; the menu closes                                                                                                                                                 |
-| Close         | Escape (wherever the focus is) or Tab (the focus returns to the name), or a press beside the menu                                                                                                                                   |
+| Close         | Escape (wherever the focus is) or Tab (the focus returns to the name), or a press beside the menu                                                                                                              |
 | Keys          | while a menu is open its keys belong to it: no shortcut of a command runs                                                                                                                                      |
 
 The context menus of the 3D view and the feature tree use the same menu component with their sections stacked instead of side by side.
@@ -38,19 +38,22 @@ The command is kept per tab and panel in the state of the UI (`recentCommands`) 
 
 ## The search
 
-A button at the right end of the tabs ("Search commands", with its key) opens a field; the key S opens it too, wherever no text field has the focus. As the user types, the field lists the commands of every tab whose name or tooltip hold every word typed, case-insensitively, best match first:
+A button at the right end of the tabs ("Search commands", with its key) opens a field; the key S opens it too, wherever no text field has the focus. As the user types, the field lists the commands of every tab whose name, further names and tooltip hold every word typed, case-insensitively, best match first:
 
-| Rank | The word typed …             |
-| ---- | ---------------------------- |
-| 0    | starts the name              |
-| 1    | starts a word of the name    |
-| 2    | is inside the name           |
-| 3    | starts a word of the tooltip |
-| 4    | is inside the tooltip        |
+| Rank | The word typed …                |
+| ---- | ------------------------------- |
+| 0    | starts the name                 |
+| 1    | starts a word of the name       |
+| 2    | is inside the name              |
+| 3    | starts a word of a further name |
+| 4    | starts a word of the tooltip    |
+| 5    | is inside the tooltip           |
 
 A command's match is the sum of the ranks of the words. Equal matches list the enabled commands first, then in the order of the tabs. A command that is on several tabs is listed once, under the open tab if it is on it. Each match shows its icon, its name, its tab and its shortcut; one that is not enabled is greyed and does not run.
 
 A command can supply a longer localized name for search. The field matches and displays that name while the toolbar keeps the short label. For example, “Transform (Move and Copy)” ranks Move and Copy as words of the name.
+
+**Further names.** A command can say what it is called in other software (one text of the dictionary per command and language under the key `find.<id of the command>`, the names separated by commas; the German text holds the English names too, since many know those). They only help to find it: the toolbar and the tooltip never show them. A match whose own name does not hold every word typed shows the further name that holds most of the others beside its name, so that it is clear why it is in the list: "extract" lists "Unknit Extract face".
 
 The first match that can run is chosen to begin with; Down and Up choose another (and wrap around), Enter or a click runs the chosen one and closes the field, Escape or leaving the field closes it without running anything. The Debug tab is searched only where it is shown.
 

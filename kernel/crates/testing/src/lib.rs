@@ -18,6 +18,8 @@
 //! - [`FeatureScriptTranslator`]: a FeatureScript program of the library as a part ([`read_program`] reads it).
 //! - [`Library`] with its [`LibraryManifest`]: the archives of the library; [`build`] builds and judges one part.
 //! - [`step_round_trip`]: the solids of a part test written as STEP and read back, compared with what they were.
+//! - [`unknit_round_trip`]: the Bodies of a part test taken apart into their Faces and knit again, compared with what
+//!   they were.
 //! - [`stl_export`]: the solids of a part test written as STL and judged as a reader sees the file.
 //! - [`in_parallel`]: the tests of a run spread over threads, each test on one of them.
 //! - The binary `pm-testing` runs and approves from the command line and writes the report as JSON for the debug
@@ -49,6 +51,7 @@ mod subd_interop;
 mod subd_parts;
 mod test;
 mod translator;
+mod unknit_round_trip;
 
 use std::path::PathBuf;
 
@@ -89,6 +92,9 @@ pub use test::{
     unmatched_filters,
 };
 pub use translator::{FeatureScriptTranslator, Translation, TranslationError};
+pub use unknit_round_trip::{
+    BodyUnknit, TestUnknit, unknit_round_trip, unknit_round_trip_report, unknit_round_trips, unknit_round_trips_agree,
+};
 
 /// The allocator of every program of this crate, the command line, its tools and the integration tests: the kernel
 /// allocates many small blocks, on every thread of the pool, and one heap per thread without locks serves that faster

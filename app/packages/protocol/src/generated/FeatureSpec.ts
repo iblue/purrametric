@@ -596,7 +596,24 @@ result: KnitResult,
  * The tolerance of its own in mm, the gap control: boundaries within it of each other are joined; above 0 and
  * at most the bound of a stored tolerance. None: within the tolerances of the surface bodies.
  */
-tolerance: number | null, } | { "type": "thicken", 
+tolerance: number | null, } | { "type": "unknit", 
+/**
+ * The faces to take off, of solids or surface bodies; what is left of a body is a surface body with its name.
+ * May be empty if `bodies` is not.
+ */
+faces: Array<NameId>, 
+/**
+ * Bodies taken apart into a surface body per face. May be empty if `faces` is not.
+ */
+bodies: Array<NameId>, 
+/**
+ * Whether faces of `faces` that share an edge stay one surface body; otherwise each is one of its own.
+ */
+together: boolean, 
+/**
+ * Whether the bodies stay as they are and the surface bodies are copies.
+ */
+keep: boolean, } | { "type": "thicken", 
 /**
  * The surface bodies to thicken; at least one.
  */

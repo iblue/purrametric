@@ -63,6 +63,7 @@ mod solid_offset;
 mod subd;
 mod sweep;
 mod thicken;
+mod unknit;
 
 pub use arrangement::CandidatePair;
 pub use band::{Band, BandEdge, BandError};
@@ -1954,6 +1955,85 @@ pub trait OperationsWorld {
     /// ```
     fn knit(&mut self, sheets: &[BodyId], solid: bool, tolerance: Option<f64>) -> Result<Knitted, KnitError>;
 
+    /// Takes `faces` off their Bodies, as sheets of their own: the inverse of [`OperationsWorld::knit`], which gives the
+    /// Body back. Every Face keeps its Surface, its Loops and its name. An Edge between two Faces that come apart
+    /// becomes two boundary Edges on the same Curve with the same ends, one for each Face, both with its name, and a
+    /// Vertex between Faces that no longer hang together becomes one for each of them.
+    ///
+    /// | The Faces of one Body chosen | What becomes of them, and of the Body |
+    /// |---|---|
+    /// | some | a sheet per connected piece of them; the Body is a sheet of the others, further pieces of those are sheets of its name |
+    /// | all of a solid, `together` | a sheet per Shell; the Body is gone |
+    /// | all, not `together` | a sheet per Face; the Body is gone |
+    /// | all of a sheet, `together`, or the only Face of a sheet | nothing comes apart: the Body stays as it is, with its name |
+    ///
+    /// # Parameters
+    /// - `faces`: the Faces to take off, of solids or sheets.
+    /// - `together`: whether chosen Faces that share an Edge stay one sheet; otherwise each is a sheet of its own.
+    /// - `name`: the name of the sheets taken off a Body, from the name of the Body. All those of one Body get the same.
+    ///
+    /// # Returns
+    /// The new sheets, by Body in the order of their IDs; empty where nothing comes apart, and the World is unchanged
+    /// then.
+    ///
+    /// # Preconditions
+    /// The Faces live in this World, each named once.
+    ///
+    /// # Cost
+    /// For L Lanes of the Faces O(L log L), a new Edge per Edge that parts, and per Body
+    /// O(Faces of the World + Lanes of the Body) to find the connected pieces.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+    /// use pm_topology::{BodyId, BodyKind, Direction, FaceId, World};
+    ///
+    /// # let named = |token, n| Name::numbered(None, token, n);
+    /// # let corners = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    /// # let segments = (0..4)
+    /// #     .map(|i| {
+    /// #         let (a, b) = (corners[i], corners[(i + 1) % 4]);
+    /// #         ProfileSegment {
+    /// #             curve: Curve::Line(Line::new(a, (b - a) * 0.5)),
+    /// #             t0: 0.0,
+    /// #             t1: 2.0,
+    /// #             direction: Direction::Along,
+    /// #             name: named(Token::Line, i as u32 + 1),
+    /// #         }
+    /// #     })
+    /// #     .collect();
+    /// # let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// # let square = [ProfileLoop { segments, corners: corners.to_vec() }];
+    /// let mut world = World::new();
+    /// // A cube of edge 2 from a square and an extrusion, its setup hidden here.
+    /// # let sheet = world
+    /// #     .planar_sheet(plane, &square, named(Token::Region, 1), named(Token::Body, 1))
+    /// #     .expect("a valid profile");
+    /// # let cube = world
+    /// #     .extrude(sheet, Vec3::new(0.0, 0.0, 2.0), named(Token::Body, 2), |_, cell| match cell {
+    /// #         SweepCell::Side(..) => Some(named(Token::Side, 1)),
+    /// #         SweepCell::Cap(_, SweepEnd::Start) => Some(named(Token::Start, 1)),
+    /// #         SweepCell::Cap(_, SweepEnd::End) => Some(named(Token::End, 1)),
+    /// #         _ => None,
+    /// #     })
+    /// #     .expect("a height of 2");
+    /// # world.remove_body(sheet);
+    /// let faces: Vec<FaceId> = world.body(cube).faces().map(|f| f.id()).collect();
+    ///
+    /// // Every Face of the cube a sheet of its own, and knit again the cube.
+    /// let sheets: Vec<BodyId> = world.unknit(&faces, false, Name::clone);
+    /// assert_eq!(sheets.len(), 6);
+    /// assert!(sheets.iter().all(|&s| world.body(s).faces().count() == 1));
+    /// let again = world.knit(&sheets, true, None).expect("the Faces close").body;
+    /// let again = world.body(again);
+    /// assert_eq!((again.kind(), again.faces().count(), again.edges().count()), (BodyKind::Solid, 6, 12));
+    /// ```
+    fn unknit(&mut self, faces: &[FaceId], together: bool, name: impl Fn(&Name) -> Name) -> Vec<BodyId>;
+
     /// What [`OperationsWorld::knit`] of `sheets` with `tolerance` would meet in its first steps, without changing the
     /// world: the groups of the sheets that hang together through the boundary edges they share, directly or through
     /// others (the sheets it would join into one body, where it does not refuse them for lying apart), and the pairs
@@ -3692,6 +3772,10 @@ impl OperationsWorld for World {
         knit::knit(self, sheets, solid, tolerance)
     }
 
+    fn unknit(&mut self, faces: &[FaceId], together: bool, name: impl Fn(&Name) -> Name) -> Vec<BodyId> {
+        unknit::unknit(self, faces, together, name)
+    }
+
     fn knit_survey(&self, sheets: &[BodyId], tolerance: Option<f64>) -> Result<KnitSurvey, KnitError> {
         knit::knit_survey(self, sheets, tolerance)
     }
@@ -3879,3 +3963,5 @@ mod sweep_tests;
 mod tests;
 #[cfg(test)]
 mod thicken_tests;
+#[cfg(test)]
+mod unknit_tests;

@@ -1,6 +1,7 @@
 //! Tests of knitting: sheets that share whole edges and parts of edges, sheets that face different ways, a closed
 //! result as a sheet and as a solid, the groups of sheets that hang together, and the failures: a sheet apart, sheets
-//! that cross, more than two on an edge, a band that cannot be oriented, an open shell asked to be a solid.
+//! that cross, also across a corner, more than two on an edge, a band that cannot be oriented, an open shell asked to
+//! be a solid.
 
 use std::f64::consts::TAU;
 
@@ -329,6 +330,26 @@ fn a_sheet_apart_and_sheets_that_cross_fail_and_change_nothing() {
     let on = [p(0.0, 0.0, 0.0), p(5.0, 0.0, 0.0), p(5.0, 10.0, 0.0), p(0.0, 10.0, 0.0)];
     let sheets = [polygon(&mut world, &floor, 1), polygon(&mut world, &on, 2)];
     assert!(matches!(world.knit(&sheets, false, None), Err(KnitError::Crosses(..))));
+}
+
+#[test]
+fn a_sheet_that_crosses_one_across_a_corner_is_refused_though_joins_link_them() {
+    // The floor, a wall on its front edge, and a sheet on the slanted edge of the wall that dips through the floor
+    // from their common corner on: they cross along a line from that corner to an edge of the dipping sheet.
+    let mut world = World::new();
+    let (corner, right, up) = (p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(10.0, 0.0, 10.0));
+    let floor = polygon(&mut world, &[corner, right, p(10.0, 10.0, 0.0), p(0.0, 10.0, 0.0)], 1);
+    let wall = polygon(&mut world, &[corner, right, up], 2);
+    let dipping = polygon(&mut world, &[corner, up, p(5.0, 8.0, -5.0)], 3);
+    let face = |world: &World, body: BodyId| world.body(body).faces().next().expect("one Face").id();
+    let (on_floor, on_dipping) = (face(&world, floor), face(&world, dipping));
+    let refused = world
+        .knit(&[floor, wall, dipping], false, None)
+        .map(|knitted| knitted.body);
+    assert!(
+        matches!(refused, Err(KnitError::Crosses(a, b)) if [a, b] == [on_floor, on_dipping]),
+        "{refused:?}"
+    );
 }
 
 #[test]

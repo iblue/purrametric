@@ -30,6 +30,21 @@ pub(crate) fn delete_faces(world: &mut World, faces: &[FaceId]) -> Vec<BodyId> {
     for edge in kept {
         world.edge_mut(edge).set_smooth(false);
     }
+    remaining_sheets(world, bodies)
+}
+
+/// What the Bodies `bodies` are after Faces of them went: sheets, one per connected piece of the Faces left, the first
+/// of them the Body itself and the others new Bodies of its name. A Body without a Face left is removed.
+///
+/// # Returns
+/// The sheets, by Body in the order given.
+///
+/// # Preconditions
+/// The Bodies are alive, each named once, and no Edge joins a Face of one of them to a Face of another Body.
+///
+/// # Cost
+/// Per Body O(Faces of the World + Lanes of the Body) to find the connected pieces.
+pub(crate) fn remaining_sheets(world: &mut World, bodies: Vec<BodyId>) -> Vec<BodyId> {
     let mut remaining = Vec::new();
     for body in bodies {
         if world.body(body).faces().next().is_none() {

@@ -56,6 +56,7 @@ import { newDeleteFace } from './delete-face-feature';
 import { DEFAULT_EXTEND_DISTANCE, newExtendSurface } from './extend-surface-feature';
 import { DEFAULT_OFFSET_DISTANCE, newOffsetSurface } from './offset-surface-feature';
 import { DEFAULT_KNIT_RESULT, DEFAULT_KNIT_TOLERANCE, newKnit } from './knit-feature';
+import { newUnknit } from './unknit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
 import { DEFAULT_LIP_HEIGHT, DEFAULT_LIP_WIDTH, newLip } from './lip-feature';
@@ -1395,6 +1396,7 @@ describe('the registry of features', () => {
           'editNet',
           'trimSurface',
           'knit',
+          'unknit',
           'thicken',
         ],
       ],
@@ -2803,6 +2805,45 @@ describe('the knit feature', () => {
   it('has the tolerance of the gap control as its number where it has one', () => {
     expect(FEATURES.knit.numbers(knit)).toEqual([]);
     expect(FEATURES.knit.numbers({ ...knit, tolerance: DEFAULT_KNIT_TOLERANCE })).toEqual([{ type: 'tolerance' }]);
+  });
+});
+
+describe('the unknit feature', () => {
+  // 1 and 2 are faces of the solid 9, 3 the face of the surface body 11, 5 an edge of face 1.
+  const unknit = { type: 'unknit' as const, faces: [1], bodies: [] as number[], together: true, keep: false };
+
+  it('takes the selected faces off, those side by side together, without a copy', () => {
+    expect(newUnknit(stateWithFaces([1, 3, 7], true))).toEqual({ ...unknit, faces: [1, 3] });
+    expect(newUnknit(stateWithFaces([], true))).toEqual({ ...unknit, faces: [] });
+  });
+
+  it('takes the bodies selected as such apart, unless a face of them is selected', () => {
+    expect(newUnknit(stateWithFaces([9, 11], true))).toEqual({ ...unknit, faces: [], bodies: [9, 11] });
+    expect(newUnknit(stateWithFaces([9, 1], true))).toEqual(unknit);
+  });
+
+  it('is complete with a face or a body, stands on the Surfaces tab alone and shows the result', () => {
+    expect(FEATURES.unknit.complete(unknit)).toBe(true);
+    expect(FEATURES.unknit.complete({ ...unknit, faces: [], bodies: [9] })).toBe(true);
+    expect(FEATURES.unknit.complete({ ...unknit, faces: [] })).toBe(false);
+    expect(FEATURES.unknit.defaultPreview(unknit)).toBe('full');
+    expect(FEATURES.unknit.tabs).toEqual(['surfaces']);
+    expect(commandsOnTab('features')).not.toContain('unknit');
+  });
+
+  it('takes a body of either kind by a face of it, and no other object', () => {
+    const state = stateWithFaces([], true);
+    const bodies = FEATURES.unknit.fields(unknit).find((field) => field.id === 'bodies');
+    expect(bodies?.pick(unknit, { kind: 'face', name: 2 }, state)).toEqual({ ...unknit, bodies: [9] });
+    expect(bodies?.pick(unknit, { kind: 'face', name: 3 }, state)).toEqual({ ...unknit, bodies: [11] });
+    expect(bodies?.pick(unknit, { kind: 'edge', name: 5 }, state)).toBeNull();
+  });
+
+  it('holds its names in its fields and has no number', () => {
+    const both = { ...unknit, bodies: [9] };
+    expect(SPEC_NAMES.names(both)).toEqual([1, 9]);
+    expect(SPEC_NAMES.renamed(both, (name) => name + 100)).toEqual({ ...both, faces: [101], bodies: [109] });
+    expect(FEATURES.unknit.numbers(both)).toEqual([]);
   });
 });
 

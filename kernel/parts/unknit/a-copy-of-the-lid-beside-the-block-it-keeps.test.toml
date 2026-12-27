@@ -1,0 +1,24 @@
+description = "The lid of a block of 20 by 10 by 10 taken off with Unknit as a copy: a sheet of one face lies on the block, which stays the solid it was."
+
+# Checked by hand: the block keeps its six faces, its volume 20 · 10 · 10 and its surface 1000; the sheet is the lid, 20
+# · 10 with four edges, a body of the Unknit.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 2000.0000000000005
+area = 1000.0000000000002
+centroid = [10.0, 5.0, 5.0]
+
+[[bodies]]
+name = "Unknit 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 200.0

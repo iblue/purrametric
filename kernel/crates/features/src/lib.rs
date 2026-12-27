@@ -95,6 +95,7 @@ mod tool;
 mod transform;
 mod transform_sketch;
 mod trim_surface;
+mod unknit;
 
 pub use appearance::{Appearance, AppearanceTarget, BuildDirection, Look, LookAxis, LookError, MATERIAL_CODE_MAX};
 pub use axis_choice::{AxisChoice, BaseAxis, ChosenAxis};
@@ -177,6 +178,7 @@ pub use transform_sketch::{
     MotionAxes, SketchMotion, SketchResult, TransformPlacement, TransformSketchFeature, copy_losses, copy_of,
 };
 pub use trim_surface::{TrimKeep, TrimSurfaceFeature, TrimTool};
+pub use unknit::UnknitFeature;
 
 /// The extensions of the features, to import with `use pm_features::prelude::*`.
 pub mod prelude {
@@ -309,5 +311,7 @@ mod transform_sketch_tests;
 mod transform_tests;
 #[cfg(test)]
 mod trim_tests;
+#[cfg(test)]
+mod unknit_tests;
 #[cfg(test)]
 mod variables_tests;

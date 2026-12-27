@@ -21,11 +21,10 @@ use pm_geometry::CurveEval;
 use pm_numerics::{Comparison, Transform, Vec3, compare_with_tolerance, larger_exact};
 use pm_topology::{BodyId, BodyKind, BodyRef, EdgeRef, FaceId, FaceRef, World};
 
+use crate::TestRunner;
 use crate::library::{panic_text, reference_name};
-use crate::parallel::in_parallel;
 use crate::runner::{AREA_TOLERANCE, MASS_TARGET};
 use crate::test::PartTest;
-use crate::{TestRunner, unmatched_filters};
 
 /// The header of the files of the round trip: the time stamp is fixed, so that the files are the same in every run.
 const HEADER: StepHeader<'static> = StepHeader {
@@ -94,7 +93,7 @@ impl BodyRoundTrip {
 }
 
 /// Whether the measured figures `a` and `b` agree within `allowed`.
-fn within(a: f64, b: f64, allowed: f64) -> bool {
+pub(crate) fn within(a: f64, b: f64, allowed: f64) -> bool {
     match compare_with_tolerance(a, b, allowed) {
         Comparison::Within => true,
         Comparison::Less | Comparison::Greater => false,
@@ -320,11 +319,10 @@ fn compared(world: &World, solids: &[BodyId], out: Option<&Path>) -> Result<Vec<
 /// # Cost
 /// One regeneration of the part, a write, a read and two measurements per solid.
 pub fn step_round_trip(runner: &TestRunner, test: &PartTest, out: Option<&Path>) -> TestRoundTrip {
-    let part = match catch_unwind(AssertUnwindSafe(|| runner.regenerated(test))) {
-        Ok(Ok(part)) if part.first_uncomputed().is_none() => part,
-        Ok(Ok(_)) => return TestRoundTrip::NotBuilt,
-        Ok(Err(reason)) => return TestRoundTrip::Failed(reason, BTreeMap::new()),
-        Err(panic) => return TestRoundTrip::Failed(format!("not built: {}", panic_text(&*panic)), BTreeMap::new()),
+    let part = match runner.built(test) {
+        Ok(Some(part)) => part,
+        Ok(None) => return TestRoundTrip::NotBuilt,
+        Err(reason) => return TestRoundTrip::Failed(reason, BTreeMap::new()),
     };
     let state = part.current();
     let world = state.world();
@@ -357,15 +355,7 @@ pub fn step_round_trips(
     filters: &[String],
     out: Option<&Path>,
 ) -> Result<Vec<(String, TestRoundTrip)>, String> {
-    let tests = PartTest::discover(runner.parts()).map_err(|e| format!("the tests cannot be read: {e:?}"))?;
-    let unmatched = unmatched_filters(filters, tests.iter().map(|t| t.name.as_str()));
-    if !unmatched.is_empty() {
-        return Err(format!("no test matches {unmatched:?}"));
-    }
-    let matching: Vec<&PartTest> = tests.iter().filter(|t| t.matches(filters)).collect();
-    Ok(in_parallel(&matching, runner.jobs(), |test| {
-        (test.name.clone(), step_round_trip(runner, test, out))
-    }))
+    runner.over_part_tests(filters, |test| step_round_trip(runner, test, out))
 }
 
 /// The text of a run: a summary (tests, solids written, solids that came back, the largest deviation of a fit and

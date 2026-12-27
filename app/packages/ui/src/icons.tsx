@@ -1130,6 +1130,11 @@ const BODIES = {
     `<path d="M12 7L20.66 12L20.66 22L12 17Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M12 5.5L12 18.5" stroke="${A}" stroke-width="${OUTLINE}" stroke-dasharray="1.6 1.4"/>` +
     `<path d="M9.4 9.2L14.6 10.8M9.4 13.2L14.6 14.8" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  unknit:
+    `<path d="M1.5 12L8.8 7.8L8.8 17.8L1.5 22Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M15.2 7.8L22.5 12L22.5 22L15.2 17.8Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M10.6 4.5L6.4 4.5M8 2.9L6.4 4.5L8 6.1M13.4 4.5L17.6 4.5M16 2.9L17.6 4.5L16 6.1" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>`,
   planarSurface:
     `<path d="M12 6.5L21 11.7L12 16.9L3 11.7Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
     `<path d="M12 9.6L15.6 11.7L12 13.8L8.4 11.7Z" fill="${GREY_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
