@@ -921,9 +921,9 @@ What can be selected:
 |---|---|
 | region of a sketch | its loops (outer contour and holes), as in the profile of a surface |
 | curve of a sketch (entity) | the whole entity |
-| piece of a curve of a sketch, between two neighbouring points where other curves or point entities of the sketch cut it | the curve over the range of the piece |
+| piece of a curve of a sketch, between two neighbouring points where other curves or point entities of the sketch, ends of curves of other sketches or Vertices cut it | the curve over the range of the piece |
 | edge of a body (solid or sheet) | the curve of the edge between its vertices |
-| piece of an edge, between two neighbouring points that sketches put on it, or such a point and a vertex | the curve of the edge over the range of the piece |
+| piece of an edge, between two neighbouring points that sketches put on it or Vertices of other Bodies on it, or such a point and a vertex | the curve of the edge over the range of the piece |
 
 What the pieces are is decided as for meowNURBS ([boundary-pieces.md](boundary-pieces.md)): where the curve or the edge under the pointer is cut, the piece is picked, elsewhere the whole. A reference to a whole curve or edge stays one, also where it is cut later.
 
@@ -934,7 +934,7 @@ Curves from sketch and body may be mixed: a chain may consist of edges of a body
 | one closed chain in a plane | one face, one sheet |
 | closed chains inside each other | the outer one with those directly inside it as holes; a chain in a hole is a further face |
 | closed chains next to each other | one face per chain, one sheet of the same name per face |
-| a chain stays open (an end without connection) | error `NotClosed` with the curve at the open end |
+| a chain stays open (an end without connection) | error `NotClosed` with the open end, the piece nearest to it and the distance, as for meowNURBS ([meownurbs.md](meownurbs.md)) |
 | three curves at one point | error `NotAChain`, as for `Sketch::paths` |
 | two curves cross or touch or lie on each other, elsewhere than at a common end | error `Crosses` with both; whoever wants the pieces up to the intersection points selects the pieces, or the regions of the sketch |
 | a chain encloses no area | error `NoArea` |

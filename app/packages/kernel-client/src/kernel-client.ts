@@ -947,6 +947,7 @@ export class KernelClient {
       queuedAt: this.#now(),
       sentAt: null,
       doneAt: null,
+      network: null,
       requestBytes: null,
       replyBytes: null,
       detail: null,

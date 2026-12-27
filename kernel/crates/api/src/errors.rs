@@ -33,10 +33,10 @@ use pm_geometry::Continuity;
 use pm_naming::{Name, NameError};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
 use pm_operations::{
-    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS,
-    FreeformError, GroupError, ImportError, KnitError, LoftError, MeowError, NetFailure, NoChartReason,
-    OffsetFacesError, ParameterCutError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError,
-    SweepEnd, SweepError, TargetReason, ThickenError, Undecided,
+    BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_JOINT_LIMITS,
+    FREEFORM_MAX_SPANS, FreeformError, GroupError, ImportError, KnitError, LoftError, MeowError, NetFailure,
+    NoChartReason, OffsetFacesError, OpenEnd, ParameterCutError, PatchError, PipeCutError, PlanarError, ProfileError,
+    RebuildError, SkinError, SweepEnd, SweepError, TargetReason, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -1072,14 +1072,25 @@ impl Coded for OperationFailure {
                 }
             }
             OperationError::Planar(error) => {
-                data.segment("Planar").segment(match error {
-                    PlanarError::NotClosed(_) => "NotClosed",
-                    PlanarError::NotAChain(_) => "NotAChain",
-                    PlanarError::Crosses(..) => "Crosses",
-                    PlanarError::NoArea(_) => "NoArea",
-                    PlanarError::NotPlanar(Some(_)) => "NotPlanar",
-                    PlanarError::NotPlanar(None) => "NoPlane",
-                });
+                data.segment("Planar");
+                match error {
+                    PlanarError::NotClosed(open) => open.describe(data),
+                    PlanarError::NotAChain(_) => {
+                        data.segment("NotAChain");
+                    }
+                    PlanarError::Crosses(..) => {
+                        data.segment("Crosses");
+                    }
+                    PlanarError::NoArea(_) => {
+                        data.segment("NoArea");
+                    }
+                    PlanarError::NotPlanar(Some(_)) => {
+                        data.segment("NotPlanar");
+                    }
+                    PlanarError::NotPlanar(None) => {
+                        data.segment("NoPlane");
+                    }
+                }
             }
             OperationError::PipeCut(error) => {
                 data.segment("PipeCut");
@@ -1214,19 +1225,28 @@ impl Coded for OperationFailure {
                 }
             }
             OperationError::Meow(error) => {
-                data.segment("Meow").segment(match error {
+                data.segment("Meow");
+                match error {
                     MeowError::Net(_) => unreachable!("the arm before takes the nets"),
-                    MeowError::NotClosed(_) => "NotClosed",
-                    MeowError::NotAChain(_) => "NotAChain",
-                    MeowError::TooManyChains => "TooManyChains",
-                    MeowError::Fill(MeowFailure::NoDomain) => "NoDomain",
-                    MeowError::Fill(MeowFailure::Singular) => "Singular",
-                    MeowError::Fill(MeowFailure::ContinuityNotMet) => "ContinuityNotMet",
-                    MeowError::Fill(MeowFailure::Folds) => "Folds",
-                    MeowError::Fill(MeowFailure::Surface) => "Surface",
-                    MeowError::Fill(MeowFailure::Invalid) => "Invalid",
-                    MeowError::Fill(MeowFailure::OffEdges) => "OffEdges",
-                });
+                    MeowError::NotClosed(open) => open.describe(data),
+                    MeowError::NotAChain(_) => {
+                        data.segment("NotAChain");
+                    }
+                    MeowError::TooManyChains => {
+                        data.segment("TooManyChains");
+                    }
+                    MeowError::Fill(failure) => {
+                        data.segment(match failure {
+                            MeowFailure::NoDomain => "NoDomain",
+                            MeowFailure::Singular => "Singular",
+                            MeowFailure::ContinuityNotMet => "ContinuityNotMet",
+                            MeowFailure::Folds => "Folds",
+                            MeowFailure::Surface => "Surface",
+                            MeowFailure::Invalid => "Invalid",
+                            MeowFailure::OffEdges => "OffEdges",
+                        });
+                    }
+                }
             }
             OperationError::LineCrossings(error) => {
                 data.segment("LineCrossings");
@@ -1242,6 +1262,25 @@ impl Coded for OperationFailure {
         }
         data.objects(&self.objects);
         data.position = self.position;
+    }
+}
+
+/// The piece whose end is loose and what lies next to it come as the objects of the failure, the end as its position.
+impl Coded for OpenEnd {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("NotClosed");
+        match &self.beside {
+            BesideEnd::Nothing => {}
+            BesideEnd::Apart { distance, .. } => {
+                data.segment("Apart").number(*distance);
+            }
+            BesideEnd::On { closes: true, .. } => {
+                data.segment("OnClosed");
+            }
+            BesideEnd::On { closes: false, .. } => {
+                data.segment("OnPiece");
+            }
+        }
     }
 }
 
