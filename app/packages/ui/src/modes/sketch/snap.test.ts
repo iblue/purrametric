@@ -446,6 +446,22 @@ describe('snap to what the kernel offers', () => {
     expect(snap({ x: 100, y: 1 }, atPoint, toSketch, null)?.target).toEqual({ kind: 'point', point: 2, turn: 0 });
   });
 
+  it('takes the place where a circle pierces the plane before the top it is seen with, where the hand cannot aim apart', () => {
+    const pierce = { type: 'pierce', curve: 21 } as const;
+    const top = { type: 'outermost', curve: 21, end: 'end' } as const;
+    const target = (apart: number, x: number) =>
+      snap(
+        { x, y: 1 },
+        { ...EMPTY_INDEX, snapPoints: [offeredAt(top, 30), offeredAt(pierce, 30 - apart)] },
+        toSketch,
+        null,
+      )?.target;
+    // The pointer is on the top, and the piercing within what counts as one aim; farther apart each is taken at its place.
+    expect(target(SAME_AIM_PX / 2, 30)).toEqual({ kind: 'offered', offered: pierce, turn: 0 });
+    expect(target(3 * SAME_AIM_PX, 30)).toEqual({ kind: 'offered', offered: top, turn: 0 });
+    expect(target(3 * SAME_AIM_PX, 30 - 3 * SAME_AIM_PX)).toEqual({ kind: 'offered', offered: pierce, turn: 0 });
+  });
+
   it('takes of the points at one place that in front, and none whose curve the view does not show there', () => {
     // The middles of three edges one behind the other, listed from the back, and one a hidden body has beside them.
     const depths = new Map([
@@ -1196,7 +1212,7 @@ describe('constraintOps with the model before the sketch', () => {
         [curve, 3],
       ]) {
         expect(withModel('pierce', selection)).toEqual([
-          { type: 'mergePoints', keep: { type: 'pierce', curve, near: 3 }, remove: ref(3) },
+          { type: 'mergePoints', keep: { type: 'pierce', curve, near: { type: 'point', name: 3 } }, remove: ref(3) },
         ]);
       }
     }
@@ -1286,7 +1302,10 @@ describe('constraintOps with a circle of the model in space, which a 3D sketch t
       'pierce',
     ]);
     expect(CONSTRAINT_KINDS.filter((kind) => inSpace(kind, [LINE_1, MODEL.circle]).length > 0)).toEqual([]);
-    expect(CONSTRAINT_KINDS.filter((kind) => inSpace(kind, [LINE_1, MODEL.arc]).length > 0)).toEqual(['tangent']);
+    expect(CONSTRAINT_KINDS.filter((kind) => inSpace(kind, [LINE_1, MODEL.arc]).length > 0)).toEqual([
+      'perpendicular',
+      'tangent',
+    ]);
   });
 });
 

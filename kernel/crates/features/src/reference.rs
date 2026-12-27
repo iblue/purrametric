@@ -193,9 +193,7 @@ impl FeaturesReference for Reference {
         // The object that carries exactly the name and is the same without matching is the object itself; every other
         // candidate would be dropped below. Found by one lookup, it spares relating the name to all of them (the
         // regions of a sketch with thousands of holes all share one root).
-        if let Some(object) = state.locate(self.name())
-            && object.kind() == self.kind()
-        {
+        if let Some(object) = state.locate_of_kind(self.name(), self.kind()) {
             let related = self.name().relate(&state.name_of(object), state);
             if related.relation == Relation::Same && !related.matched {
                 return Ok(Resolution {
@@ -208,7 +206,16 @@ impl FeaturesReference for Reference {
         let mut hits: Vec<(Name, Located, Relation)> = Vec::new();
         let mut unclear: Vec<Name> = Vec::new();
         let mut matched = false;
-        for candidate in state.candidates(self.name(), self.kind()) {
+        // A name says which features cut the piece it names; where others cut the curve as well by now, the pieces in
+        // the range of that piece are what is left of it, whatever their names have in common with its name.
+        let candidates = match state.pieces_within(self.name(), self.kind()) {
+            Some(pieces) => {
+                hits.extend(pieces.into_iter().map(|p| (state.name_of(p), p, Relation::Inside)));
+                Vec::new()
+            }
+            None => state.candidates(self.name(), self.kind()),
+        };
+        for candidate in candidates {
             let name = state.name_of(candidate);
             let related = self.name().relate(&name, state);
             match related.relation {

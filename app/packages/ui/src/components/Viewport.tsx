@@ -67,7 +67,7 @@ import { Toasts } from './Toasts';
 import { useCommandValue } from './use-commands';
 import { useViewSelector, ViewSelectorTag } from './ViewSelector';
 import { forgetCamera, restoredSketchOpened } from '../view-memory';
-import { useEvaluateDisplay } from '../evaluate/use-evaluate-display';
+import { useEvaluateDisplay, useViewsOfMap } from '../evaluate/use-evaluate-display';
 
 /** Whether a key event belongs to a text field, where keys are typed and are no commands. */
 function typing(target: EventTarget | null): boolean {
@@ -163,7 +163,7 @@ function useViewerState(viewer: Viewer | null) {
   );
   const hover = useAppState((state) => state.hover);
   const hoverReference = useAppState((state) => state.hoverReference);
-  const complete = useAppState((state) => state.views);
+  const complete = useViewsOfMap();
   const hiddenBodies = useAppState((state) => state.hiddenBodies);
   const views = useMemo(() => visibleViews(complete, hiddenBodies), [complete, hiddenBodies]);
   const flat = useAppState((state) => state.flat);

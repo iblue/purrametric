@@ -11,6 +11,7 @@ import type { ContinuityView } from "./ContinuityView";
 import type { CopyLossView } from "./CopyLossView";
 import type { CurvatureAtView } from "./CurvatureAtView";
 import type { CurvatureMapView } from "./CurvatureMapView";
+import type { CurveImageView } from "./CurveImageView";
 import type { CurvePreviewView } from "./CurvePreviewView";
 import type { DebugInspection } from "./DebugInspection";
 import type { DefinitionMeshes } from "./DefinitionMeshes";
@@ -30,6 +31,7 @@ import type { MateView } from "./MateView";
 import type { MeasureView } from "./MeasureView";
 import type { ModelView } from "./ModelView";
 import type { NameId } from "./NameId";
+import type { NormalMapView } from "./NormalMapView";
 import type { OccurrenceView } from "./OccurrenceView";
 import type { ParameterView } from "./ParameterView";
 import type { PartView } from "./PartView";
@@ -269,7 +271,13 @@ stage: UnwrapStageView, } | { "type": "snapPoints",
 /**
  * The points, in the order the kernel offers them.
  */
-points: Array<SnapPointView>, } | { "type": "sketchSurroundings", 
+points: Array<SnapPointView>, 
+/**
+ * What the curves outside the sketch that were asked about become in it, first those of the model before it,
+ * then those around it; without a curve the sketch takes none of or sees as a point. None for a Surface
+ * Sketch, which has what it takes of the model as its boundary.
+ */
+images: Array<CurveImageView>, } | { "type": "sketchSurroundings", 
 /**
  * The faces, the edges and the vertices of the component.
  */
@@ -336,7 +344,11 @@ combs: Array<CombView>, } | { "type": "curvatureMap",
 /**
  * The curvatures and their ranges.
  */
-map: CurvatureMapView, } | { "type": "curvatureAt", 
+map: CurvatureMapView, } | { "type": "normalMap", 
+/**
+ * The normals.
+ */
+map: NormalMapView, } | { "type": "curvatureAt", 
 /**
  * The curvature at the point.
  */

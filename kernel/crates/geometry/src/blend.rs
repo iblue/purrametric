@@ -1683,6 +1683,25 @@ impl BlendSupport {
         }
     }
 
+    /// The boundaries of the spans of the support over `region` in its two parameters, ascending, with the edges of
+    /// `region`: those of the surface ([`SurfaceEval::spans`]); on a curve those of the curve along it
+    /// ([`CurveSupport::spans`]) and none in the angle about it, in which the support turns evenly.
+    ///
+    /// # Preconditions
+    /// `region` is bounded, and lies where the support is evaluated.
+    ///
+    /// # Cost
+    /// Those of the surface or the curve; two allocations.
+    pub fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
+        match self {
+            BlendSupport::Surface(surface, _) => surface.spans(region),
+            BlendSupport::Curve(curve) => (
+                curve.spans(region.min.x, region.max.x),
+                vec![region.min.y, region.max.y],
+            ),
+        }
+    }
+
     /// The distance of `p` from the support, measured towards the side of the centre, with its foot: in closed form on
     /// a surface whose signed distance is a distance ([`Surface::implicit`]), otherwise from the foot by Newton
     /// ([`Surface::foot`]) from `near` within `region`, to [`CORRECTOR_TARGET`].
@@ -5912,6 +5931,23 @@ mod tests {
             "the bound"
         );
         assert_eq!(contact_with_deviation(3e-4).tolerance(), 3e-4, "a fit");
+    }
+
+    #[test]
+    fn the_spans_of_a_support_are_those_of_its_surface_or_of_its_curve_along_it() {
+        let region = Box2::new(Vec2::new(-1.0, 0.25), Vec2::new(4.0, 2.0));
+        let (_, mantle, _) = rod(5.0);
+        assert_eq!(
+            support(&mantle, NormalSide::Positive).spans(region),
+            mantle.spans(region)
+        );
+        // On a curve those along it; in the angle about it the support turns evenly, and has no boundary there.
+        let rim = rim_of_a_bore();
+        let along = rim.curve().spans(-1.0, 4.0);
+        assert_eq!(
+            BlendSupport::Curve(Arc::new(rim)).spans(region),
+            (along, vec![0.25, 2.0])
+        );
     }
 
     #[test]

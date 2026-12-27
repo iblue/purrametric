@@ -125,6 +125,7 @@ describe('the frame of a cage', () => {
       stripes: 8,
       width: 0.5,
       turned: false,
+      normals: new Map(),
     };
     const fake = fakeGl({ parallel: true, complete: () => true });
     const renderer = new Renderer(fake.gl, 'full');

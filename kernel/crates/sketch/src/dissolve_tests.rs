@@ -195,8 +195,8 @@ fn a_turned_rectangle_stays_one_and_a_quarter_turn_makes_horizontal_vertical() {
     let after = dissolved(&tilted, id);
     let expected = [
         G::Perpendicular {
-            line_a: second[0],
-            line_b: second[1],
+            curve_a: second[0],
+            curve_b: second[1],
         },
         G::Parallel {
             line_a: second[0],
@@ -547,8 +547,8 @@ fn a_ring_in_space_keeps_what_runs_along_its_axis_and_holds_the_rest_to_it() {
         G::DepthLine { line: second[1] },
         G::DepthLine { line: second[3] },
         G::Perpendicular {
-            line_a: second[1],
-            line_b: second[0],
+            curve_a: second[1],
+            curve_b: second[0],
         },
         G::Parallel {
             line_a: second[0],

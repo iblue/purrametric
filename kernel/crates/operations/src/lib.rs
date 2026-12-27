@@ -71,18 +71,19 @@ pub use band::{Band, BandEdge, BandError};
 pub use blend::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendFailure, BlendOptions, BlendResult,
     BlendUnsupported, CONVEXITY_SAMPLES, Control, ControlPlace, ControlRef, CornerStyle, CourseKind, CourseMarker,
-    ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy, Propagation, SectionCourses, SewPartner, Transition,
+    ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy, Propagation, SectionCourses, SewPartner, TangentEnds,
+    Transition,
 };
 pub use boolean::shared::{ContactCurve, Contacts, SharedRegion};
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
-pub use chains::{BoundaryChain, ChainBranch};
+pub use chains::{BesideEnd, BoundaryChain, ChainBranch, OpenEnd};
 pub use draft::DraftError;
 pub use extend::{ExtendError, Extended};
 pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
 pub use freeform::{
-    FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCut, FreeformEdge, FreeformError,
-    FreeformFace, FreeformReport, FreeformSpace, FreeformSpec, NoChartReason,
+    FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCut, FreeformEdge, FreeformError, FreeformFace,
+    FreeformReport, FreeformSpace, FreeformSpec, NoChartReason,
 };
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
@@ -169,7 +170,7 @@ pub trait OperationsWorld {
     /// | closed chains inside each other | the outer one with those directly inside it as holes; a chain inside a hole bounds a further face |
     /// | closed chains beside each other | a face per chain, a sheet per face |
     /// | an end that joins no other curve | [`PlanarError::NotClosed`] |
-    /// | more than two curves at a point | [`PlanarError::NotAChain`] |
+    /// | more than two curves at a point | [`PlanarError::NotAChain`]; if one of them is closed by itself, a whole circle, [`PlanarError::NotClosed`] |
     /// | curves that cross, touch or lie on each other elsewhere than at a common end | [`PlanarError::Crosses`] |
     /// | a loop that encloses no area in the plane | [`PlanarError::NoArea`] |
     /// | curves that lie in no common plane, or on one line | [`PlanarError::NotPlanar`] |
@@ -864,8 +865,8 @@ pub trait OperationsWorld {
 
     /// The projection of the open or closed contour `contour` on `plane` along the normal d of the plane onto the
     /// Faces `faces`, over the heights `heights` = (h0, h1) above the plane: the points of the Faces whose image along
-    /// d lies on the contour and whose height lies in [h0, h1], as one chain of pieces on the Faces in the order of the
-    /// source parameter and the height (the module `projection` says how: the arrangement of the extrusion of the
+    /// d lies on the contour and whose height lies in [h0, h1], as chains of pieces on the Faces, each in the order of
+    /// the source parameter and the height (the module `projection` says how: the arrangement of the extrusion of the
     /// contour over the heights with the Faces, phases 1 to 4, in a clone of this World).
     ///
     /// # Parameters
@@ -875,11 +876,12 @@ pub trait OperationsWorld {
     /// - `faces`: the Faces projected onto, of solids and sheets.
     ///
     /// # Returns
-    /// The chain ([`Projection`]); this World is unchanged.
+    /// The chains ([`Projection`]), at least one, in the order of their starts: one per connected part of the set, e.g.
+    /// one over the front and one over the back of a body. This World is unchanged.
     ///
     /// # Errors
     /// [`ProjectionError::Profile`] if the contour does not join at a corner; [`ProjectionError::Misses`] for no piece;
-    /// [`ProjectionError::Branches`], [`ProjectionError::Several`] where the pieces make no one chain;
+    /// [`ProjectionError::Branches`] where more than two pieces meet at a point;
     /// [`ProjectionError::FaceOnSheet`] for a Face on the extrusion over a region; [`ProjectionError::SourceOverlaps`]
     /// where the contour lies on itself; [`ProjectionError::Intersection`] where the arrangement fails.
     ///
@@ -890,14 +892,14 @@ pub trait OperationsWorld {
     /// # Cost
     /// A clone of the World in O(1), a sheet of one Face per segment, and the table of the arrangement of the sheet
     /// with the Faces ([`crate::OperationsWorld::boolean`] pays the same for the same participants), nothing stamped;
-    /// O(pieces log pieces) for the chain.
+    /// O(pieces log pieces + pieces · chains) for the chains.
     fn projection(
         &self,
         plane: &Plane,
         contour: &ProfileContour,
         heights: (f64, f64),
         faces: &[FaceId],
-    ) -> Result<Projection, ProjectionError>;
+    ) -> Result<Vec<Projection>, ProjectionError>;
 
     /// New sheets in the same world, each named `body`: the curves of `profile` turned about `axis` by `angle`
     /// (counterclockwise looking against the direction of the axis); a full turn for an angle of exactly 2π, or one
@@ -3351,6 +3353,10 @@ pub trait OperationsWorld {
     /// with the notch there ([`BlendOptions::notch_beyond`]). If both fail, the notch failure is reported
     /// with the original rejection in [`BlendFailure::before_notch`]. The same retry applies to rebuilt rounds.
     ///
+    /// At an end where its two Faces become tangent the blend closes as they tell. Where it fails so and met such an
+    /// end that they do not tell, it runs once more from the start and is closed there
+    /// ([`BlendOptions::tangent_ends`]). The new Faces record which of both ways built them.
+    ///
     /// `name` gives the name of every new face from what it arises from ([`BlendCell`]), an object of the body
     /// before the operation also in the second round; the world before the operation is passed to read the names of
     /// the objects of the body. The edges and vertices of the rim stay unnamed; the feature names them
@@ -3380,8 +3386,9 @@ pub trait OperationsWorld {
     /// Per edge its blend surface (folded O(1), otherwise a fit), its contact curves traced against the loops of their
     /// supports and [`CONVEXITY_SAMPLES`] evaluations of its opening; per corner a Newton of three unknowns; per piece
     /// of the sheet an intersection with every face and piece near it; per support an imprint, O(lanes of the face).
-    /// One further pair of rounds if the automatic order of a mixed corner fails. Up to twice that for a blend
-    /// that fails after keeping the edge of such a narrow support.
+    /// One further pair of rounds if the automatic order of a mixed corner fails. Up to twice that for a blend that
+    /// fails after keeping the edge of such a narrow support, and up to twice for one that fails at a tangent end as
+    /// its Faces tell.
     ///
     /// # Examples
     /// ```
@@ -3631,7 +3638,7 @@ impl OperationsWorld for World {
         contour: &ProfileContour,
         heights: (f64, f64),
         faces: &[FaceId],
-    ) -> Result<Projection, ProjectionError> {
+    ) -> Result<Vec<Projection>, ProjectionError> {
         projection::projection(self, plane, contour, heights, faces)
     }
 

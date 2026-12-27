@@ -16,7 +16,7 @@ use pm_topology::{BodyId, Direction, EdgeId, FaceId, World};
 use crate::boolean_tests::{block, name_all};
 use crate::prelude::*;
 use crate::tests::{circle, rectangle};
-use crate::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
+use crate::{AgainstCurve, BesideEnd, BoundaryCurve, OpenEnd, PlanarCell, PlanarError, PlanarSide};
 
 fn named(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -379,9 +379,18 @@ fn an_open_chain_more_than_two_curves_at_a_point_and_crossing_curves_fail() {
         assert_eq!(world.bodies().live(), 0, "nothing is built after an error");
         result.expect_err("the curves bound no faces")
     };
-    // Three sides of a rectangle: the first of them has a loose end.
+    // Three sides of a rectangle: the first of them has a loose end, as far from the third as the missing side is long.
     let open = &polygon(&RECTANGLE, 0.0, 1)[..3];
-    assert_eq!(fails(open), PlanarError::NotClosed(named(Token::Line, 1)));
+    let (start, end) = (open[0].curve.eval(open[0].t0), open[2].curve.eval(open[2].t1));
+    let missing = OpenEnd {
+        source: named(Token::Line, 1),
+        at: start,
+        beside: BesideEnd::Apart {
+            source: named(Token::Line, 3),
+            distance: start.dist(end),
+        },
+    };
+    assert_eq!(fails(open), PlanarError::NotClosed(Box::new(missing)));
     // A rectangle and its diagonal: three curves at a corner.
     let mut branched = polygon(&RECTANGLE, 0.0, 1);
     branched.push(line(Vec3::ZERO, Vec3::new(40.0, 20.0, 0.0), 5));

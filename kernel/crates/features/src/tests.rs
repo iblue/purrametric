@@ -2746,7 +2746,7 @@ fn a_circle_offers_its_centre_however_it_is_seen() {
     sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(10.0, 20.0, 5.0));
     let state = part.current();
     let centre = Vec3::new(10.0, 20.0, 0.0);
-    // From above a circle, from the front a line, whose middle is offered as well, and at an angle an ellipse.
+    // From above a circle, from the front a line, whose middle and ends are offered as well, and at an angle an ellipse.
     let tilted =
         pm_geometry::Frame::new(Vec3::new(0.0, 0.0, 40.0), Vec3::new(0.6, 0.0, 0.8), Vec3::Y).expect("a frame");
     for (frame, is_line) in [
@@ -2759,8 +2759,10 @@ fn a_circle_offers_its_centre_however_it_is_seen() {
         let points = points.expect("one projected circle");
         let offered: Vec<_> = points
             .iter()
-            .filter(|p| !matches!(p.kind, SnapKind::Quadrant { .. }))
+            .filter(|p| !matches!(p.kind, SnapKind::Quadrant { .. } | SnapKind::Outermost { .. }))
             .collect();
+        let ends = points.iter().filter(|p| matches!(p.kind, SnapKind::Outermost { .. }));
+        assert_eq!(ends.count(), if is_line { 2 } else { 0 });
         let image = frame.local(centre).xy().with_z(0.0);
         assert!(offered.iter().all(|p| p.position.dist(image) <= LINEAR_RESOLUTION));
         let is_middle = |p: &&&pm_sketch::SnapPoint| matches!(p.kind, SnapKind::Midpoint { .. });
@@ -2774,6 +2776,166 @@ fn a_circle_offers_its_centre_however_it_is_seen() {
             "seen where the circle has it"
         );
     }
+}
+
+#[test]
+fn a_curve_seen_edge_on_offers_the_ends_of_the_line_it_covers_where_it_has_them() {
+    use pm_sketch::{SegmentEnd, SnapKind};
+    // On Top a circle about (10, 20) and an arc of 240° about (−30, 0) of radius 6, from the direction of −60° over that
+    // of 60° to that of 180°; seen from the front the arc reaches from its end to its place in the direction of x.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let mut edits = circle(10.0, 20.0, 5.0);
+    let first = edits.len();
+    let rim = |degrees: f64| {
+        let angle = degrees.to_radians();
+        Vec3::new(
+            -30.0 + 6.0 * pm_numerics::cos(angle),
+            6.0 * pm_numerics::sin(angle),
+            0.0,
+        )
+    };
+    let places = [Vec3::new(-30.0, 0.0, 0.0), rim(-60.0), rim(60.0), rim(180.0)];
+    edits.extend(places.map(|position| SketchEdit::AddPoint { position }));
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(pm_sketch::ArcEntity {
+            center: created(first),
+            start: created(first + 1),
+            mid: created(first + 2),
+            end: created(first + 3),
+        }),
+        construction: false,
+    });
+    sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let state = part.current();
+    // The front, and a frame that is turned about the axis both see the curves edge-on along.
+    let turned =
+        pm_geometry::Frame::new(Vec3::new(3.0, 0.0, 7.0), -Vec3::Y, Vec3::new(0.8, 0.0, 0.6)).expect("a frame");
+    for frame in [BasePlane::Front.frame(false), turned] {
+        let curves = state.snap_curves(&frame, SketchSpace::Planar, &[]);
+        let expected = [
+            [Vec3::new(5.0, 20.0, 0.0), Vec3::new(15.0, 20.0, 0.0)],
+            [Vec3::new(-36.0, 0.0, 0.0), Vec3::new(-24.0, 0.0, 0.0)],
+        ];
+        assert_eq!(curves.len(), expected.len());
+        for (curve, places) in curves.iter().zip(expected) {
+            let ends: Vec<_> = curve
+                .points
+                .iter()
+                .filter(|p| matches!(p.kind, SnapKind::Outermost { .. }))
+                .collect();
+            assert_eq!(ends.len(), 2, "{ends:?}");
+            for place in places {
+                let seen = frame.local(place);
+                let end = ends.iter().find(|p| p.seen.dist(seen) <= LINEAR_RESOLUTION);
+                let end = end.unwrap_or_else(|| panic!("offered where the curve has it, {seen:?}: {ends:?}"));
+                assert!(end.position.dist(seen.xy().with_z(0.0)) <= LINEAR_RESOLUTION);
+                // It is the point `Convert` of the curve yields in that role.
+                let SnapKind::Outermost {
+                    curve: name,
+                    end: which,
+                } = &end.kind
+                else {
+                    unreachable!("filtered")
+                };
+                let role = match which {
+                    SegmentEnd::Start => Token::Start,
+                    SegmentEnd::End => Token::End,
+                };
+                let object = state.locate(name).expect("a curve of the sketch");
+                let derived = state
+                    .derived(DerivationKind::Convert, &[object], &frame, SketchSpace::Planar, None)
+                    .expect("a line");
+                let taken = state.point_in_role(object, role, None, &derived).expect("an end");
+                assert_eq!(derived.points[taken].position, end.position);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_curve_offers_the_places_where_it_pierces_the_plane_of_the_sketch() {
+    use pm_sketch::SnapKind;
+    // On Top circles of radius 5 about (10, y): seen from the front at y = 0 through the centre, 3 beside it, touching
+    // the plane, and beyond it; and one line across the plane and one along it.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let mut edits: Vec<SketchEdit> = Vec::new();
+    for y in [0.0, 3.0, 5.0, 8.0] {
+        let first = edits.len();
+        edits.extend([
+            SketchEdit::AddPoint {
+                position: Vec3::new(10.0, y, 0.0),
+            },
+            SketchEdit::AddEntity {
+                geometry: EntityGeometry::Circle(pm_sketch::CircleEntity {
+                    center: created(first),
+                    radius: 5.0,
+                }),
+                construction: false,
+            },
+        ]);
+    }
+    for [a, b] in [[(-7.0, -4.0), (-5.0, 4.0)], [(-9.0, 1.0), (-3.0, 1.0)]] {
+        let first = edits.len();
+        edits.extend([a, b].map(|(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        }));
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(pm_sketch::LineEntity {
+                start: created(first),
+                end: created(first + 1),
+            }),
+            construction: false,
+        });
+    }
+    sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let state = part.current();
+    let pierced = |frame: &pm_geometry::Frame, space: SketchSpace| -> Vec<Vec<f64>> {
+        state
+            .snap_curves(frame, space, &[])
+            .iter()
+            .map(|curve| {
+                let mut at: Vec<f64> = curve
+                    .points
+                    .iter()
+                    .filter(|p| {
+                        p.kind
+                            == SnapKind::Pierce {
+                                curve: curve.name.clone(),
+                            }
+                    })
+                    .map(|p| {
+                        assert!(p.position == p.seen && p.position.y.abs() < 1e-9 && p.position.z.abs() < 1e-9);
+                        p.position.x
+                    })
+                    .collect();
+                at.sort_by(f64::total_cmp);
+                at
+            })
+            .collect()
+    };
+    let front = pierced(&BasePlane::Front.frame(false), SketchSpace::Planar);
+    let expected: [&[f64]; 6] = [&[5.0, 15.0], &[6.0, 14.0], &[10.0], &[], &[-6.0], &[]];
+    assert_eq!(front.len(), expected.len());
+    for (found, expected) in front.iter().zip(expected) {
+        assert_eq!(found.len(), expected.len(), "{front:?}");
+        // A touch lies within the linear resolution of the plane, so its place within the width of the zone of a touch.
+        let zone = pm_numerics::second_order_reach(1.0 / 5.0, LINEAR_RESOLUTION);
+        assert!(
+            found.iter().zip(expected).all(|(a, b)| (a - b).abs() <= zone),
+            "{front:?}"
+        );
+    }
+    // A curve in the plane pierces it nowhere, and a 3D sketch has no plane.
+    assert!(
+        pierced(&BasePlane::Top.frame(false), SketchSpace::Planar)
+            .iter()
+            .all(Vec::is_empty)
+    );
+    assert!(
+        pierced(&BasePlane::Front.frame(false), SketchSpace::Spatial)
+            .iter()
+            .all(Vec::is_empty)
+    );
 }
 
 #[test]

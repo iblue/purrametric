@@ -11,7 +11,14 @@ import type {
   SnapPointView,
   UnwrapStageView,
 } from '@purrametric/protocol';
-import { neighbourAt, type Op, outsideObjects, outsidePolylines, type SketchPosition } from '@purrametric/store';
+import {
+  type AppState,
+  neighbourAt,
+  type Op,
+  outsideObjects,
+  outsidePolylines,
+  type SketchPosition,
+} from '@purrametric/store';
 import {
   type CurvePlace,
   type OverlayContext,
@@ -35,14 +42,14 @@ import type { PlaneBounds } from './grid';
 import { dimensionPlane } from './dimension-geometry';
 import { axisOfWay, type DragWay, wayAt } from './drag-way';
 import { nearestTurn, onTurn, turnsShown } from './flat';
-import { directionsAt, directionsOf, directionsOn, nearestLines, type OutsideCurves, pathsOf } from './guides';
+import { directionsAt, directionsOf, directionsOn, nearestLines, pathsOf } from './guides';
 import { sketchLabels } from './labels';
 import { paintSketch } from './painter';
 import { instanceMarks, patternPicks, revisedPattern } from './pattern-draft';
 import { isPatternTool, openingPattern, patternOnPage, seedsThere } from './pattern-tool';
 import { type SketchDrawing, wrappedProjection } from './projection';
 import { EMPTY_INDEX, nearest, type ScreenIndex } from './screen-index';
-import { drawnPoints, framePlaneOf, lookupSketch, outsideKind, type Seen, type SketchLookup } from './sketch-model';
+import { drawnPoints, framePlaneOf, lookupSketch, type Seen, type SketchLookup } from './sketch-model';
 import {
   heldBy,
   hitName,
@@ -77,7 +84,7 @@ import {
   worldToSketchVector,
 } from './space';
 import { EMPTY_MEMORY, remember, type SnapMemory, type Touched } from './snap-memory';
-import { norm, onPlane, sub, unit, X_DIRECTION } from './planar';
+import { onPlane, X_DIRECTION } from './planar';
 import { createTool } from './tool-registry';
 import {
   samePosition,
@@ -271,15 +278,18 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
 
   const sketch = (): Revived<SketchView> | null => app.store.getState().sketch;
 
-  /** The objects outside the sketch the lookup was built with. */
+  /** The objects outside the sketch and what the curves among them become in it, as the lookup was built with them. */
   let lookupOutside: ReturnType<typeof outsideObjects> | null = null;
+  let lookupImages: AppState['curveImages'] | null = null;
 
   /** The lookup of the open sketch, built again only when the sketch or what lies outside it changed. */
   const lookupOf = (open: Revived<SketchView>): SketchLookup => {
-    const outside = outsideObjects(app.store.getState());
-    if (lookup?.sketch !== open || lookupOutside !== outside) {
-      lookup = lookupSketch(open, outside);
+    const state = app.store.getState();
+    const outside = outsideObjects(state);
+    if (lookup?.sketch !== open || lookupOutside !== outside || lookupImages !== state.curveImages) {
+      lookup = lookupSketch(open, outside, state.curveImages);
       lookupOutside = outside;
+      lookupImages = state.curveImages;
     }
     return lookup;
   };
@@ -560,7 +570,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
 
   /**
    * What the pointer is over, as something to remember on the turn it is found on: a point, or a line of the sketch or
-   * of the model.
+   * what a curve of the model becomes in it.
    */
   const touched = (hit: SketchHit | null, open: Revived<SketchView>): Touched | null => {
     const known = lookupOf(open);
@@ -576,35 +586,11 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       // The direction of a line of the sketch is read again when it is used.
       return { kind: 'line', name: hit.name, turn: hit.turn, direction: X_DIRECTION };
     }
-    const direction = outsideDirection(hit.name, known, open);
-    return direction && { kind: 'line', name: hit.name, turn: hit.turn, direction };
+    const image = known.image(hit.name);
+    return image?.type === 'line'
+      ? { kind: 'line', name: hit.name, turn: hit.turn, direction: onPlane(image.direction) }
+      : null;
   };
-
-  /**
-   * The unit direction of the image of a line outside the sketch, or none for another object and for a line whose image is
-   * a point, which the view shows no longer than one place.
-   */
-  const outsideDirection = (name: NameId, known: SketchLookup, open: Revived<SketchView>) => {
-    const outside = known.outside(name);
-    if (outside === null || outsideKind(outside, open.space) !== 'line') {
-      return null;
-    }
-    const points = modelPoints(name);
-    const [first, last] = [points[0], points.at(-1)];
-    const start = first && imageOf(open, first);
-    const end = last && imageOf(open, last);
-    if (!start || !end) {
-      return null;
-    }
-    const run = sub(onPlane(end), onPlane(start));
-    return norm(run) > SAME_PLACE_PX * pixel ? unit(run, X_DIRECTION) : null;
-  };
-
-  /** What the sketch does not hold of the curves outside it: their centres from the kernel, their directions as drawn. */
-  const outsideCurves = (known: SketchLookup, open: Revived<SketchView>): OutsideCurves => ({
-    center: (name) => snapPoints.find(({ kind }) => kind.type === 'center' && kind.curve === name)?.position ?? null,
-    direction: (name) => outsideDirection(name, known, open),
-  });
 
   /**
    * How deep the view shows the curves a point the kernel offers lies on (see `SnapOptions.depthOf`): of the model each
@@ -639,7 +625,6 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     const known = lookupOf(open);
     const lineFrom = of.lineFrom();
     const anchor = of.anchor();
-    const outside = outsideCurves(known, open);
     const remembered = memory.points.flatMap((point) => {
       const now = known.seenPosition(point) ?? (known.outside(point.name) ? point.position : null);
       return now ? [{ name: point.name, turn: point.turn, position: now }] : [];
@@ -653,8 +638,8 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       directions:
         lineFrom && anchor
           ? [
-              ...(lineFrom.point === null ? [] : directionsAt(lineFrom.point, known, outside)),
-              ...lineFrom.curves.flatMap((curve) => directionsOn(curve, anchor, known, outside)),
+              ...(lineFrom.point === null ? [] : directionsAt(lineFrom.point, known)),
+              ...lineFrom.curves.flatMap((curve) => directionsOn(curve, anchor, known)),
               ...directionsOf(memory.lines, known),
               ...directionsOf(nearestLines(index.curves, pointer.screen, known), known),
             ]
@@ -714,7 +699,6 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     activeField: ui.getState().activeField,
     plane: open.space === 'spatial' ? workPlaneAt(workPlaneOf(open), [0, 0, 0]) : FLAT,
     lookup: lookupOf(open),
-    outside: outsideCurves(lookupOf(open), open),
     sameClick: (a, b) => {
       const toScreen = toScreenOf(open);
       const [p, q] = [toScreen(a), toScreen(b)];

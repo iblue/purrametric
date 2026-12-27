@@ -873,6 +873,8 @@ function traceSnapMark(context: CanvasRenderingContext2D, target: SnapTarget, { 
   const kind = target.kind === 'offered' ? target.offered.type : target.kind;
   switch (kind) {
     case 'point':
+    case 'outermost':
+    case 'pierce':
     case 'placed':
       polygon([
         [-r, -r],

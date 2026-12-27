@@ -155,9 +155,9 @@ export function derivationSources(
       case 'convert':
         return derivable;
       case 'intersection':
-        return derivable && outsideKind(object, lookup.sketch.space) !== 'point';
+        return derivable && outsideKind(name, lookup) !== 'point';
       case 'offset':
-        return derivable && object.kind !== 'curve' && outsideKind(object, lookup.sketch.space) !== 'point';
+        return derivable && object.kind !== 'curve' && outsideKind(name, lookup) !== 'point';
       case 'silhouette':
         return object?.kind === 'face';
       case 'plane':

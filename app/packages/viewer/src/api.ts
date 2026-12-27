@@ -342,6 +342,25 @@ export interface Section {
 }
 
 /**
+ * Values of a quantity of a face over the triangles of its mesh, dense enough that what lies between them shows the face
+ * and not its triangles.
+ *
+ * A triangle of level m > 0 has its sides divided into m parts, which cut it into m² small triangles, and the values at
+ * their corners and at the middles of their sides: the (2m + 1)(m + 1) nodes of a lattice with 2m steps along each side.
+ * The value at a place of a small triangle is that of the quadratic through its six nodes. A triangle of level 0 has one
+ * value. A face whose values do not match its mesh (sent for an earlier mesh) counts as one without values.
+ */
+export interface FaceValues {
+  /** The level of each triangle, in the order of the triangles of the mesh the viewer shows. */
+  readonly levels: Uint8Array;
+  /**
+   * The numbers of the nodes, one triangle after the other; the node a steps towards corner 1 and b towards corner 2 is
+   * the one at b(2m + 1) − b(b − 1)/2 + a of its triangle.
+   */
+  readonly values: Float32Array;
+}
+
+/**
  * Zebra stripes: the reflection of a room of parallel stripes (`reflection`, fixed to the view, so that the stripes
  * flow over the faces as the view turns) or isophotes (`isophote`, fixed to the model: lines of equal angle between the
  * normal and a light direction). A kink of the faces breaks the stripes, a jump of curvature bends them sharply.
@@ -357,6 +376,11 @@ export interface ZebraAnalysis {
   readonly width: number;
   /** Turns the reflected stripes a quarter, from across the view to along it. */
   readonly turned: boolean;
+  /**
+   * The unit normals of the faces out of the material, three numbers per node, by face name. A face without them is
+   * shown by the normals of its mesh.
+   */
+  readonly normals: ReadonlyMap<NameId, FaceValues>;
 }
 
 /**
@@ -370,6 +394,8 @@ export interface DraftAnalysis {
   readonly pull: Vec3;
   /** The least draft angle, in radians, in [0, π/2). */
   readonly angle: number;
+  /** The unit normals of the faces, as those of zebra stripes (see `ZebraAnalysis.normals`). */
+  readonly normals: ReadonlyMap<NameId, FaceValues>;
 }
 
 /**
@@ -386,7 +412,7 @@ export interface ValueRange {
 
 /**
  * Curvature map: the faces coloured by a quantity of their principal curvatures on the ramp of `CURVATURE_RAMP_CSS`
- * over `range` (see `curvaturePosition`), the curvatures interpolated over the triangles. Faces without values are
+ * over `range` (see `curvaturePosition`). Faces without values are
  * grey (`CURVATURE_NONE_CSS`); flat regions of the radius white (`CURVATURE_FLAT_CSS`).
  */
 export interface CurvatureAnalysis {
@@ -396,11 +422,10 @@ export interface CurvatureAnalysis {
   /** The number of bands the ramp is cut into, 0 for a continuous ramp. */
   readonly bands: number;
   /**
-   * The principal curvatures k1 ≥ k2 at the points of each face's mesh, by face name: two floats per point, in the
-   * order of the points of the mesh the viewer shows, signed positive where the face bulges out. A face whose values
-   * do not match its mesh (sent for an earlier mesh) is shown without values.
+   * The principal curvatures k1 ≥ k2 of the faces, two numbers per node, by face name, positive where the face bulges
+   * out.
    */
-  readonly values: ReadonlyMap<NameId, Float32Array>;
+  readonly values: ReadonlyMap<NameId, FaceValues>;
 }
 
 /** What the strain tint shows: the relative change of a length, or the change of an angle (radians). */

@@ -4,7 +4,7 @@
 
 use pm_numerics::Vec3;
 use pm_protocol::assembly::{AssemblyRequest, AssemblyView, ComponentMotion, ComponentSource, OccurrenceReferenceView};
-use pm_protocol::sketch::{DimensionPick, SketchDerivationView, SurroundingObjectView};
+use pm_protocol::sketch::{DimensionPick, PierceNear, SketchDerivationView, SurroundingObjectView};
 
 use super::*;
 
@@ -264,8 +264,8 @@ fn an_edge_and_a_corner_of_another_component_are_taken_by_every_operation_as_tho
         },
         SketchOp::AddConstraint {
             constraint: ConstraintSpec::Perpendicular {
-                line_a: created(1),
-                line_b: name(edge),
+                curve_a: created(1),
+                curve_b: name(edge),
             },
         },
     ]);
@@ -338,7 +338,7 @@ fn an_edge_and_a_corner_of_another_component_are_taken_by_every_operation_as_tho
                 start: name(origin),
                 end: SketchRef::Pierce {
                     curve: upright,
-                    near: origin,
+                    near: PierceNear::Point { name: origin },
                 },
             },
             construction: false,
@@ -353,7 +353,7 @@ fn an_edge_and_a_corner_of_another_component_are_taken_by_every_operation_as_tho
 
 fn snap_points_around(context: &mut Context, around: Vec<Vec<NameId>>) -> Vec<SnapPointView> {
     match context.ui.send(RequestBody::SnapPoints { anchor: None, around }) {
-        ReplyBody::SnapPoints { points } => points,
+        ReplyBody::SnapPoints { points, .. } => points,
         other => panic!("no points: {other:?}"),
     }
 }

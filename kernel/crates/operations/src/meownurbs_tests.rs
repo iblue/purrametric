@@ -6,9 +6,11 @@
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use pm_analysis::ContinuityTolerances;
 use pm_analysis::prelude::*;
-use pm_geometry::{Circle, Continuity, Curve, CurveEval, Frame, KnotVector, Line, NurbsCurve, Surface, SurfaceEval};
+use pm_geometry::{
+    Circle, Continuity, ContinuityTolerances, Curve, CurveEval, Frame, KnotVector, Line, NurbsCurve, Surface,
+    SurfaceEval,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, cos, sin};
 use pm_oriented_geometry::prelude::*;
@@ -16,7 +18,7 @@ use pm_topology::{BodyId, BodyKind, CheckScope, EdgeId, World};
 
 use crate::boolean_tests::tube;
 use crate::prelude::*;
-use crate::{BoundaryCurve, MeowCell, MeowError, MeowPiece, MeowSource};
+use crate::{BesideEnd, BoundaryCurve, MeowCell, MeowError, MeowPiece, MeowSource};
 
 /// Names the cells of a fill after their kind.
 pub(crate) fn named(cell: MeowCell<'_>) -> Name {
@@ -344,10 +346,61 @@ fn two_open_chains_do_not_close() {
         line(Vec3::ZERO, Vec3::X, 1),
         line(Vec3::new(0.0, 5.0, 0.0), Vec3::new(1.0, 5.0, 0.0), 2),
     ];
-    assert!(matches!(
-        world.meow_fill(&pieces, &[], 0.0, named),
-        Err(MeowError::NotClosed(_))
-    ));
+    let filled = world.meow_fill(&pieces, &[], 0.0, named);
+    let Err(MeowError::NotClosed(open)) = &filled else {
+        panic!("a boundary that stays open, not {filled:?}")
+    };
+    // The first loose end, and how far the other line lies from it; the thin plate says the same.
+    assert_eq!(open.at, Vec3::ZERO);
+    assert!(
+        matches!(&open.beside, BesideEnd::Apart { distance, .. } if (distance - 5.0).abs() < 1e-12),
+        "{open:?}"
+    );
+    assert_eq!(world.thin_plate_fill(&pieces, named), filled);
+}
+
+#[test]
+fn a_whole_ring_chosen_beside_a_curve_that_ends_on_it_closes_by_itself() {
+    // Two circles above each other and two lines between them: the fill could run along halves of the circles, not
+    // along the whole of them. The circles start away from the lines, or where one of them ends: there the line and
+    // both ends of the circle meet, and yet nothing branches.
+    let mut world = World::new();
+    let radius = 5.0;
+    let circle = |z: f64, start: Vec3, id: u32| {
+        let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, start).expect("not parallel");
+        MeowPiece {
+            source: MeowSource::Curve(BoundaryCurve {
+                curve: Curve::Circle(Circle::new(frame, radius)),
+                t0: 0.0,
+                t1: TAU,
+                tol: LINEAR_RESOLUTION,
+                source: Name::numbered(None, Token::Circle, id),
+            }),
+            continuity: Continuity::G0,
+        }
+    };
+    let between = |x: f64, id: u32| line(Vec3::new(x, 0.0, 0.0), Vec3::new(x, 0.0, 8.0), id);
+    for (start, first) in [(Vec3::Y, -radius), (Vec3::X, radius)] {
+        let pieces = [
+            circle(0.0, start, 1),
+            circle(8.0, start, 2),
+            between(-radius, 1),
+            between(radius, 2),
+        ];
+        let filled = world.meow_fill(&pieces, &[], 0.0, named);
+        let Err(MeowError::NotClosed(open)) = &filled else {
+            panic!("a boundary that stays open, not {filled:?}")
+        };
+        assert!(open.at.coincides(Vec3::new(first, 0.0, 0.0), 1e-12), "{open:?}");
+        assert_eq!(
+            open.beside,
+            BesideEnd::On {
+                source: Name::numbered(None, Token::Circle, 1),
+                closes: true
+            }
+        );
+        assert_eq!(world.thin_plate_fill(&pieces, named), filled);
+    }
 }
 
 /// The rim of a saddle as one closed cubic B-spline without a period: clamped at one point of the rim, which it

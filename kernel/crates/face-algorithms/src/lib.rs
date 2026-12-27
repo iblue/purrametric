@@ -163,9 +163,9 @@ pub enum Containment3 {
 /// ([`FaceAlgorithmsEdgeRef::convexity`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Convexity {
-    /// The faces bend outwards; the angle between their normals, 0 < angle ≤ π.
+    /// The faces bend outwards; the angle by which they turn across the edge, 0 < angle ≤ π.
     Convex(f64),
-    /// The faces bend inwards (a hollow edge); the angle between their normals.
+    /// The faces bend inwards (a hollow edge); the angle by which they turn across the edge.
     Concave(f64),
     /// The edge is stored as smooth, or its faces part over the size by no more than an edge may be off: it has no
     /// side.
@@ -1204,21 +1204,32 @@ pub trait FaceAlgorithmsEdgeRef {
     /// That of [`FaceAlgorithmsEdgeRef::opening`].
     fn convexity(self, t: f64, size: f64) -> Convexity;
 
-    /// The angle between the normals of the faces of the edge at t, with a sign: positive where the direction into the
-    /// first face points against the normal of the second (the faces bend outwards), negative where it points with it
-    /// (inwards), 0 where the edge is stored as smooth or the normals agree within the angular resolution. Where the
-    /// normals are opposite, a crack is negative and a knife positive ([`FaceAlgorithmsEdgeRef::cusp_at`]), and faces
-    /// that do not part from each other at all are taken as a knife.
+    /// The opening of the edge at t: the angle by which its faces turn against each other about the edge, seen along
+    /// its tangent, with a sign. It is positive where the direction into the first face points against the normal of
+    /// the second (the faces bend outwards), negative where it points with it (inwards), and 0 where the edge is stored
+    /// as smooth or the faces do not turn across it within the angular resolution. Where the normals are opposite, a
+    /// crack is negative and a knife positive ([`FaceAlgorithmsEdgeRef::cusp_at`]), and faces that do not part from
+    /// each other at all are taken as a knife. Where the curve of the edge stands still it has no direction to turn
+    /// about: the whole angle between the normals is taken there, as positive.
     ///
-    /// Along an edge whose faces cross each other's tangent plane it changes its sign where they are tangent, and a
-    /// root search finds that place on it. It is a measured value: whoever asks for the side of the edge asks
-    /// [`FaceAlgorithmsEdgeRef::convexity`], which knows from which angle on the sign means something.
+    /// Where the edge lies on the intersection of its faces, both normals are perpendicular to it, and the opening is
+    /// the whole angle between them. An edge that both faces hold within its tolerance only can lie beside that
+    /// intersection. There the faces also part along it: the gap between them grows from one place of the edge to the
+    /// next, and their normals lean against each other along the edge by the slope of that gap. That lean opens no
+    /// wedge about the edge, and a ball that rolls along it finds its contact points no farther apart across it. So it
+    /// counts neither for the size of the opening nor for its sign: near a place where the faces become tangent it can
+    /// be the larger part of the angle between the normals, which does not go through 0 there.
+    ///
+    /// Along an edge whose faces cross each other's tangent plane the opening changes its sign where they are tangent
+    /// across it, and a root search finds that place on it. It is a measured value: whoever asks for the side of the
+    /// edge asks [`FaceAlgorithmsEdgeRef::convexity`], which knows from which angle on the sign means something.
     ///
     /// # Preconditions
     /// The edge has two lanes in different faces.
     ///
     /// # Cost
-    /// The normals of both faces; where they are opposite, also their second derivatives.
+    /// The normals of both faces and the tangent of the edge; where the normals are opposite, also the second
+    /// derivatives of the faces.
     fn opening(self, t: f64) -> f64;
 
     /// The side to which the edge opens in the middle of its range, by parameter, over its own extent, the diagonal of
@@ -1233,8 +1244,8 @@ pub trait FaceAlgorithmsEdgeRef {
     /// That of [`FaceAlgorithmsEdgeRef::convexity`].
     fn middle_convexity(self) -> Convexity;
 
-    /// Where along the edge its faces turn least against each other, and by how much there: the angle between their
-    /// normals, whichever way the edge opens ([`FaceAlgorithmsEdgeRef::convexity`]).
+    /// Where along the edge its faces turn least against each other, and by how much there: the angle by which they
+    /// turn across it, whichever way the edge opens ([`FaceAlgorithmsEdgeRef::convexity`]).
     ///
     /// The angle is asked at `samples` places at equal steps of the parameter, the two ends of the edge among them.
     /// Beside every place that is no higher than its neighbours, on a ring also across the place where it closes, the

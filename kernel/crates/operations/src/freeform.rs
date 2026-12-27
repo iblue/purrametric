@@ -25,7 +25,7 @@
 //! that makes it smooth ([`settle_tangency`]); that of a Vertex at a held Edge covers the ends there.
 //!
 //! **Accepted** is a result whose held Edges and their Vertices stay within [`MAX_LOCAL_TOL`], whose shared held Edges
-//! meet their orders within [`FREEFORM_JOINT_LIMITS`], and in which no rebuilt Face cuts a Face of its Body
+//! meet their orders within [`JOINT_LIMITS`], and in which no rebuilt Face cuts a Face of its Body
 //! ([`FaceAlgorithmsBodyRef::crossing_faces_of`], which leaves out the Faces that share an Edge or a Vertex with it).
 //!
 //! **Smooth** in the World is an accepted Edge only by the tangency rule of the kernel, which is stricter: over two
@@ -60,8 +60,8 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pm_analysis::MissedOrder;
 use pm_analysis::prelude::*;
-use pm_analysis::{ContinuityTolerances, MissedOrder};
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     CornerTurn, EditEntry, EntryReport, FreeformBase, FreeformEditError, FreeformFitError, FreeformInput,
@@ -69,8 +69,8 @@ use pm_geometric_algorithms::{
     freeform_edited, freeform_places, passing_count,
 };
 use pm_geometry::{
-    Continuity, Curve, Frame2, JointKind, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidePiece, SidesMap,
-    SquareMapError, Surface, SurfaceCurve, SurfaceEval,
+    Continuity, Curve, Frame2, JOINT_LIMITS, JointKind, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES,
+    SidePiece, SidesMap, SquareMapError, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, agrees_to_order_within,
@@ -98,19 +98,6 @@ fn most_spans(degree: usize) -> usize {
         FREEFORM_MAX_SPANS
     }
 }
-
-/// How far the two Faces of a held Edge may miss its order for the result to be accepted: a tenth of the tolerances at
-/// which a check of continuity usually starts (0.1° between the normals, a twentieth of the curvature, a tenth of its
-/// rate), so that a joint accepted here shows in no reflection and passes also a much sharper check. The kernel's own
-/// rule ([`AnalysisEdgeRef::missed_continuity`]) is no use as this limit: it asks that the two Surfaces, extended over
-/// the whole Faces, part by no more than the tolerance of an Edge, and a net pays for that with many times the control
-/// points. The gap is that of every Edge.
-pub const FREEFORM_JOINT_LIMITS: ContinuityTolerances = ContinuityTolerances {
-    gap: MAX_LOCAL_TOL,
-    angle: std::f64::consts::PI / 18_000.0,
-    curvature: 0.005,
-    rate: 0.01,
-};
 
 /// The most control points of the nets that make an accepted Edge smooth by the kernel's rule, in percent of those of
 /// the nets with the fewest: half as many again. Later Features treat a smooth Edge better, but a user picks and reads
@@ -281,7 +268,7 @@ pub enum FreeformError {
         /// Its gap, in mm.
         gap: f64,
     },
-    /// A shared held Edge misses an order of its condition by more than [`FREEFORM_JOINT_LIMITS`].
+    /// A shared held Edge misses an order of its condition by more than [`JOINT_LIMITS`].
     ContinuityMissed {
         /// The Edge that misses the lowest order, and that order by the most.
         edge: EdgeId,
@@ -292,7 +279,7 @@ pub enum FreeformError {
         measured: f64,
     },
     /// At an end of a shared Edge that is held to be tangent or more, the held sides of the net that meet there span
-    /// another tangent plane than the one the Edge asks for, farther from it than [`FREEFORM_JOINT_LIMITS`] allow. The
+    /// another tangent plane than the one the Edge asks for, farther from it than [`JOINT_LIMITS`] allow. The
     /// net follows its sides, so it misses the tangency there with any number of spans; the Edge can be held in
     /// position.
     CornerOffTangent {
@@ -358,7 +345,7 @@ pub struct FreeformCut {
     /// The Vertices at which the curvature of a side of the Face jumps and from which the cut runs: one or two.
     pub jumps: Vec<VertexId>,
     /// The tangency of the two nets along it where they miss it by the kernel's rule: a sharp Edge where it is beyond
-    /// [`FREEFORM_JOINT_LIMITS`]. None where the Edge is smooth.
+    /// [`JOINT_LIMITS`]. None where the Edge is smooth.
     pub missed: Option<MissedOrder>,
 }
 
@@ -374,7 +361,7 @@ pub struct FreeformEdge {
     /// The condition used (none: free).
     pub used: Option<Continuity>,
     /// The orders of the condition that the Edge misses by the kernel's rule of continuity though it is accepted, the
-    /// lowest first, each within [`FREEFORM_JOINT_LIMITS`]; none where it meets them all and is smooth.
+    /// lowest first, each within [`JOINT_LIMITS`]; none where it meets them all and is smooth.
     pub missed: Vec<MissedOrder>,
 }
 
@@ -1363,7 +1350,7 @@ fn accept_continuity(world: &mut World, plans: &mut [Plan], sharp: &BTreeSet<Edg
         let may_miss = |order: Continuity| order == Continuity::G1 && sharp.contains(&edge);
         let refused = missed
             .iter()
-            .filter(|missed| !may_miss(missed.order) && !missed.is_within(&FREEFORM_JOINT_LIMITS));
+            .filter(|missed| !may_miss(missed.order) && !missed.is_within(&JOINT_LIMITS));
         worst_missed(refused.map(|&missed| (edge, missed)))
     };
     let beyond: Vec<(EdgeId, MissedOrder)> = found.iter().filter_map(beyond).collect();
@@ -1739,7 +1726,7 @@ fn rebuilt(
         .iter()
         .map(|(&edge, &angle)| (edge, angle))
         .filter(|&(_, angle)| {
-            let limit = FREEFORM_JOINT_LIMITS.angle;
+            let limit = JOINT_LIMITS.angle;
             compare_with_tolerance(angle, limit, ANGULAR_RESOLUTION) == Comparison::Greater
         })
         .collect();

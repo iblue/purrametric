@@ -30,7 +30,7 @@ use serde::Deserialize;
 use crate::debug::{inspection, inspection_fields};
 use crate::errors::{Refusal, error_view, request_error};
 use crate::evaluate::{
-    comb_views, continuity_view, curvature_at_view, curvature_map_view, direction_view, measure_view,
+    comb_views, continuity_view, curvature_at_view, curvature_map_view, direction_view, measure_view, normal_map_view,
     open_tangent_chain_view, smooth_neighbours_view, tangent_chain_view,
 };
 use crate::export::{step_file, stl_file};
@@ -44,8 +44,8 @@ use crate::interference::{body_interference_view, body_region_view};
 use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
-    SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, dimension_candidates, known, pointer, sketch_edits,
-    sketch_view, snap_point_views, unwrap_stage_view,
+    SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, curve_image_views, dimension_candidates, known,
+    pointer, sketch_edits, sketch_view, snap_point_views, unwrap_stage_view,
 };
 use crate::translation::{TranslationReport, translated_part, translation_view};
 use crate::views::{ViewCache, mesh_quality};
@@ -834,11 +834,17 @@ impl SessionState {
                 )?;
                 Ok(ReplyBody::Comb { combs })
             }
-            RequestBody::CurvatureMap { view, faces } => {
+            RequestBody::CurvatureMap { view, faces, scale } => {
                 let (state, cache) = self.shown(*view)?;
                 let held = cache.held(state.world());
-                let map = curvature_map_view(&state, held, faces, &mut self.names, writer)?;
+                let map = curvature_map_view(&state, held, faces, *scale, &mut self.names, writer)?;
                 Ok(ReplyBody::CurvatureMap { map })
+            }
+            RequestBody::NormalMap { view, faces } => {
+                let (state, cache) = self.shown(*view)?;
+                let held = cache.held(state.world());
+                let map = normal_map_view(&state, held, faces, &mut self.names, writer)?;
+                Ok(ReplyBody::NormalMap { map })
             }
             RequestBody::CurvatureAt { view, face, point } => {
                 let (state, _) = self.shown(*view)?;
@@ -879,7 +885,8 @@ impl SessionState {
                 let outside = open.curves_outside(&step.part.hidden(), &around)?;
                 let (sketch, turns) = (open.history.current(), open.turns_shown.clone());
                 let points = snap_point_views(sketch, &outside, *anchor, turns, &mut self.names)?;
-                Ok(ReplyBody::SnapPoints { points })
+                let images = curve_image_views(&outside, &mut self.names);
+                Ok(ReplyBody::SnapPoints { points, images })
             }
             RequestBody::SketchSurroundings { path } => {
                 let path = occurrence_path(path, &self.names)?;

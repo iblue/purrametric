@@ -51,6 +51,7 @@ use pm_topology::{Direction, EdgeId, FaceId, LaneRef, LoopId, VertexId};
 use super::beside::Beside;
 use super::corner::CornerPoint;
 use super::drawn::drawn_region;
+use super::edge::held_on;
 use super::gap::{Gaps, Node};
 use super::kind::EdgeKind;
 use super::lanes::{Corner, Inner, corners_at, end_of, inner_loops_at, lane_end, lanes_of_new_edge, place_of};
@@ -72,6 +73,10 @@ type Kept = BTreeMap<(usize, usize), ([usize; 2], (f64, f64))>;
 /// that at one vertex come from no operation on a part; the number of triangulations grows by a factor of about four
 /// per face.
 const SPLIT_FACES_MAX: usize = 8;
+
+/// The range of a straight new edge ([`Closure::straight`]): its curve runs from the one point at 0 to the other at 1,
+/// by the length of the line between their feet in the parameter plane.
+const STRAIGHT_RANGE: (f64, f64) = (0.0, 1.0);
 
 /// The fewest faces of a closed fan that is split: four. Three faces have one common point, and fewer meet in no point.
 const SPLIT_FAN_MIN: usize = 4;
@@ -1345,13 +1350,15 @@ impl Closure<'_> {
     /// the intersection of their offsets, followed from the one where they cut more steeply and straight through the
     /// one where they are tangent. The offsets are tangent at an end where their normals there are parallel within
     /// the tolerance of the edge over its length, the distance between its ends: over that extent a smaller angle
-    /// moves no point of it by more than its tolerance. Between two faces that are one face of the image
+    /// moves no point of it by more than its tolerance. Where they are tangent at both ends no branch tells the edge:
+    /// the two lie on each other between its points, beside a touch, and it runs straight from the one to the other
+    /// ([`Closure::straight`]). Between two faces that are one face of the image
     /// ([`Closure::is_one`]), the curve on their offset straight in its parameter plane from the one point to the
     /// other, taken in the turn of a periodic surface nearest the first (the short way between them, where the two were
     /// found from either side of the gap): the two faces become one along it, and it goes; of one face that lies around
     /// the node twice, in one loop,
     /// it is a slit of that face, which splits that loop in two. None where a point lies beyond the region of an
-    /// offset, or the offsets are tangent at both or do not meet so; and for one face that lies around the node in two
+    /// offset, or the offsets do not meet so; and for one face that lies around the node in two
     /// of its loops, which the face joined to itself would make one loop, and the build does not join. Around an
     /// annulus (`along`: a face of the pair with a corner, and the two points in the order of its walk) a closed branch
     /// has two arcs between the points, and the new edge is the one along the ring of that face ([`Closure::arc`]).
@@ -1367,26 +1374,12 @@ impl Closure<'_> {
         }
         let (a, b) = (self.plans[i], self.plans[j]);
         if self.is_one(i, j) {
-            let tol = floored_tolerance(self.tolerance);
-            let on = |k: usize| {
-                // The second end in the turn nearest the first: the straight line runs the short way between them,
-                // through the gap, where one face lies around it twice and its two points were found from either side.
-                let from = self.uv_on(k, ends[0])?;
-                let to = self.plans[k].surface.unrolled(self.uv_on(k, ends[1])?, from);
-                if !self.holds(k, from) || !self.holds(k, to) {
-                    return None;
-                }
-                let along = to - from;
-                along.normalized()?;
-                Some(PCurve::Line2(Line2::new(from, along)))
-            };
-            let (first, second) = (on(i)?, on(j)?);
-            let curve = Curve::Surface(Arc::new(SurfaceCurve::new(a.surface.clone(), first.clone())));
+            let [first, second] = self.straight(pair, ends)?;
             return Some(Diagonal {
-                curve,
+                curve: Curve::Surface(Arc::new(SurfaceCurve::new(a.surface.clone(), first.clone()))),
                 on: [first, second],
-                range: (0.0, 1.0),
-                tol,
+                range: STRAIGHT_RANGE,
+                tol: floored_tolerance(self.tolerance),
             });
         }
         let tol = floored_tolerance(larger_tolerance(
@@ -1396,6 +1389,8 @@ impl Closure<'_> {
         let length = ends[0].position.dist(ends[1].position);
         let mut start: Option<(BranchGuess, f64)> = None;
         let mut through = Vec::new();
+        // Whether the offsets are tangent at both ends and face one side there.
+        let mut touches = true;
         for end in ends {
             let (uv_a, uv_b) = (self.uv_on(i, end)?, self.uv_on(j, end)?);
             if !self.holds(i, uv_a) || !self.holds(j, uv_b) {
@@ -1404,8 +1399,10 @@ impl Closure<'_> {
             let (na, nb) = (self.normal(i, uv_a), self.normal(j, uv_b));
             if na.is_parallel_within(nb, length, tol) {
                 through.push(end.position);
+                touches &= na.is_same_direction_within(nb, length, tol);
                 continue;
             }
+            touches = false;
             let across = na.cross(nb);
             let Some(along) = across.normalized() else {
                 continue;
@@ -1427,6 +1424,20 @@ impl Closure<'_> {
             if steeper {
                 start = Some((guess, across.length()));
             }
+        }
+        if touches {
+            let [first, beside] = self.straight(pair, ends)?;
+            let curve = Curve::Surface(Arc::new(SurfaceCurve::new(a.surface.clone(), first.clone())));
+            let (second, off) = held_on(&curve, STRAIGHT_RANGE, false, b, beside)?;
+            return match classify(off, tol) {
+                Comparison::Less | Comparison::Within => Some(Diagonal {
+                    curve,
+                    on: [first, second],
+                    range: STRAIGHT_RANGE,
+                    tol: floored_tolerance(larger_tolerance(off, larger_tolerance(a.deviation, b.deviation))),
+                }),
+                Comparison::Greater => None,
+            };
         }
         let (guess, _) = start?;
         // A new edge of an annulus runs along the rings, far from its points: as for a face of two edges.
@@ -1459,6 +1470,28 @@ impl Closure<'_> {
             tol: floored_tolerance(larger_tolerance(tol, branch.tolerance())),
             curve: branch.curve,
         })
+    }
+
+    /// The straight lines in the parameter planes of the offsets of the two faces `pair` from the foot of the point
+    /// `ends[0]` to that of `ends[1]`, over [`STRAIGHT_RANGE`]. The second foot is taken in the turn of a periodic
+    /// surface nearest the first: the line runs the short way between them, through the gap, where one face lies around
+    /// it twice and its two points were found from either side. None where a foot lies beyond the region of its offset
+    /// or both are one.
+    ///
+    /// # Cost
+    /// O(1).
+    fn straight(&self, (i, j): (usize, usize), ends: [&TriplePoint; 2]) -> Option<[PCurve; 2]> {
+        let on = |k: usize| {
+            let from = self.uv_on(k, ends[0])?;
+            let to = self.plans[k].surface.unrolled(self.uv_on(k, ends[1])?, from);
+            if !self.holds(k, from) || !self.holds(k, to) {
+                return None;
+            }
+            let along = to - from;
+            along.normalized()?;
+            Some(PCurve::Line2(Line2::new(from, along)))
+        };
+        Some([on(i)?, on(j)?])
     }
 
     /// The arc of the closed branch `curve`, over `range` one turn of it, from the point `ends[0]` to the point

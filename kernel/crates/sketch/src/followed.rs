@@ -1806,7 +1806,13 @@ mod tests {
         for (a, b, value) in [(a, b, 10.0), (c, d, 20.0)] {
             constrain(&mut s, Constraint::Value(V::PointPointDistance { a, b, value }));
         }
-        constrain(&mut s, Constraint::Geometric(G::Perpendicular { line_a, line_b }));
+        constrain(
+            &mut s,
+            Constraint::Geometric(G::Perpendicular {
+                curve_a: line_a,
+                curve_b: line_b,
+            }),
+        );
         let system = System::new(&s);
         let start = system.start();
         let (residuals, at_start) = system.evaluate(&start);

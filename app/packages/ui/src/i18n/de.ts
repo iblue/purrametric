@@ -74,6 +74,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'plane.Right': 'Ebene rechts',
 
   'preview.label': 'Vorschau',
+  'preview.lost':
+    'Der Kernel ist bei der Vorschau dieser Werte abgebrochen. Eine geänderte Eingabe fordert die Vorschau neu an.',
   'preview.none': 'Keine',
   'preview.ghost': 'Transparent',
   'preview.full': 'Vollständig',
@@ -178,6 +180,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.continuity': 'Stetigkeit prüfen',
   'log.request.comb': 'Krümmungskämme',
   'log.request.curvatureMap': 'Krümmungskarte',
+  'log.request.normalMap': 'Normalen der Flächen',
   'log.request.curvatureAt': 'Krümmung an einem Punkt',
   'log.request.interference': 'Kollisionsprüfung',
   'log.request.interferenceRegion': 'Bereich eines Paars von Volumenkörpern',
@@ -573,7 +576,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.constraint.depth': 'Linien entlang z legen oder Punkte entlang z hintereinander bringen (3D-Skizze).',
   'tip.constraint.parallel': 'Linien parallel machen.',
   'tip.constraint.perpendicular':
-    'Zwei Linien rechtwinklig zueinander machen, oder das Ende eines Splines rechtwinklig zu der Linie, auf der es liegt.',
+    'Eine Linie rechtwinklig zu einer Linie, einem Kreis oder einem Bogen machen, oder das Ende eines Splines rechtwinklig zu der Kurve, auf der es liegt.',
   'tip.constraint.collinear': 'Linien auf eine gemeinsame Gerade legen.',
   'tip.constraint.tangent':
     'Zwei Kurven tangential machen, einen Spline oder Kegelschnitt an dem Ende, an dem er die andere Kurve trifft.',
@@ -1903,6 +1906,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.status.superseded': 'Ersetzt',
   'log.status.cancelled': 'Abgebrochen',
   'log.status.lost': 'Verloren',
+  'log.status.withheld': 'Nicht gesendet',
   'log.status.unavailable': 'Kein Kernel',
 
   'notice.stopped': 'Abgebrochen.',
@@ -2399,7 +2403,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Entlang der Richtung gesehen liegen {o0} und {o1} aufeinander. Eine andere Ebene wählen.',
   'error.Curve.ProjectionMisses': 'Die Projektion trifft keine Fläche: andere Flächen oder einen anderen Sinn wählen.',
   'error.Curve.ProjectionSeveral':
-    'Die Projektion zerfällt in {n0} Kurven (auf {objects}), sie muss eine sein. Weniger Flächen oder einen Sinn wählen; der markierte Punkt ist das erste lose Ende.',
+    'Die Projektion trifft die Flächen in {n0} getrennten Kurven (auf {objects}), sie muss eine sein. Liegen sie beiderseits der Quelle, einen Sinn wählen; liegen sie nebeneinander, weniger Flächen wählen. Der markierte Punkt ist das erste lose Ende.',
   'error.Curve.ProjectionBranches':
     'Am markierten Punkt treffen sich mehr als zwei Stücke der Projektion (auf {objects}). Weniger Flächen wählen.',
   'error.Curve.FaceOnProjection':
@@ -2743,6 +2747,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.PipeCut.IntersectionFailed.Unsupported':
     'Den Schnitt der Zone der Kugel mit dem Modell kann der Kernel hier noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht hat.',
   'error.Operation.Planar.NotClosed': 'Die Grenze bleibt offen: Ein Ende von {o0} schließt an keine andere Kurve an.',
+  'error.Operation.Planar.NotClosed.Apart': 'Die Grenze bleibt offen: Ein Ende von {o0} liegt {n0} mm neben {o1}.',
+  'error.Operation.Planar.NotClosed.OnClosed':
+    '{o1} schließt sich selbst, aber ein Ende von {o0} liegt darauf. Statt des Ganzen das Stück wählen, an dem die Grenze entlangläuft.',
+  'error.Operation.Planar.NotClosed.OnPiece':
+    'Die Grenze bleibt offen: {o1} läuft über das Ende von {o0} hinaus. Nur das Stück bis dorthin wählen.',
   'error.Operation.Planar.NotAChain': '{objects} treffen sich in einem Punkt. Eine Grenze kann sich nicht verzweigen.',
   'error.Operation.Planar.Crosses':
     '{objects} kreuzen oder berühren sich oder liegen aufeinander. Die Kurven einer Grenze treffen sich nur an ihren Enden.',
@@ -2750,6 +2759,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Planar.NotPlanar': '{o0} liegt nicht in der Ebene der Grenze.',
   'error.Operation.Planar.NoPlane': 'Die Kurven liegen auf einer Geraden: Sie legen keine Ebene fest.',
   'error.Operation.Meow.NotClosed': 'Die Grenze bleibt offen: Ein Ende von {o0} schließt an kein anderes Stück an.',
+  'error.Operation.Meow.NotClosed.Apart': 'Die Grenze bleibt offen: Ein Ende von {o0} liegt {n0} mm neben {o1}.',
+  'error.Operation.Meow.NotClosed.OnClosed':
+    '{o1} schließt sich selbst, aber ein Ende von {o0} liegt darauf. Statt des Ganzen das Stück wählen, an dem die Grenze entlangläuft.',
+  'error.Operation.Meow.NotClosed.OnPiece':
+    'Die Grenze bleibt offen: {o1} läuft über das Ende von {o0} hinaus. Nur das Stück bis dorthin wählen.',
   'error.Operation.Meow.NotAChain': '{objects} treffen sich in einem Punkt. Eine Grenze kann sich nicht verzweigen.',
   'error.Operation.Meow.TooManyChains':
     'Die Stücke bilden mehr als zwei geschlossene Schleifen. Eine Füllung schließt eine Schleife oder den Ring zwischen zweien.',
@@ -2899,7 +2913,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.NotAChain': '{objects} bilden keine Kette. Linien und Bögen wählen, die aufeinander folgen.',
   'error.Sketch.NotOnEntity': '{o0} liegt nicht auf {o1}.',
   'error.Sketch.NoSharedEnd':
-    '{o0} und {o1} haben kein gemeinsames Ende. In einer 3D-Skizze wird ein Bogen nur zu einer Kurve tangential, die an einem seiner Enden beginnt oder endet.',
+    '{o0} und {o1} haben kein gemeinsames Ende. In einer 3D-Skizze wird ein Bogen nur zu einer Kurve tangential oder rechtwinklig, die an einem seiner Enden beginnt oder endet.',
   'error.Sketch.NoIntersection': '{o0} trifft dort auf nichts, woran getrimmt oder bis wohin verlängert werden könnte.',
   'error.Sketch.IntersectionFailed':
     'Der Schnitt von {o0} und {o1} ist gescheitert. Wo sie dicht nebeneinander her laufen, eines auf das andere legen oder sie auseinanderschieben.',

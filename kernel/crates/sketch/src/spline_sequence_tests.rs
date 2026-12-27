@@ -180,8 +180,8 @@ impl Hand {
                 line: name(self.entity(s, is_line)?),
             },
             1 => G::Perpendicular {
-                line_a: name(self.entity(s, is_line)?),
-                line_b: name(self.entity(s, is_line)?),
+                curve_a: name(self.entity(s, is_line)?),
+                curve_b: name(self.entity(s, is_line)?),
             },
             2 => G::EqualLength {
                 line_a: name(self.entity(s, is_line)?),
@@ -208,10 +208,7 @@ impl Hand {
                 let (curve_a, curve_b) = (name(a), name(b));
                 match self.below(6) {
                     0..3 => G::Tangent { curve_a, curve_b },
-                    3 => G::Perpendicular {
-                        line_a: curve_a,
-                        line_b: curve_b,
-                    },
+                    3 => G::Perpendicular { curve_a, curve_b },
                     4 => G::CurvatureContinuous { curve_a, curve_b },
                     _ => G::G3 { curve_a, curve_b },
                 }
@@ -447,7 +444,10 @@ fn assert_sound(s: &Sketch, case: &str) {
                 | G::CurvatureContinuous { curve_a, curve_b }
                 | G::G3 { curve_a, curve_b },
             ) => (c.name.to_text(), true, curve_a, curve_b),
-            Constraint::Geometric(G::Perpendicular { line_a, line_b }) => (c.name.to_text(), false, line_a, line_b),
+            Constraint::Geometric(G::Perpendicular {
+                curve_a: line_a,
+                curve_b: line_b,
+            }) => (c.name.to_text(), false, line_a, line_b),
             _ => continue,
         };
         let [ca, cb] = [a, b].map(|e| curve_of(s, e, case).expect("a curve"));

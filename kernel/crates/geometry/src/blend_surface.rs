@@ -53,13 +53,16 @@
 //! A support by a curve (a cliff edge) has the parameters (s, φ) of [`CurveSupport`] in the system, and its contact
 //! curve lies on the surface of the face whose edge the curve is.
 //!
-//! **Run-out.** Where the supports become tangent at an end of [t0, t1] ([`BlendRunOuts`], [`RunOutEnd::Tangent`]),
-//! the contact points fall together in the common point of the supports; the data hold the limit cross section there
-//! ([`RunOutSection`]), the full circle about its centre with both contact points at the shoulder, so the surface stays
-//! regular and only the band between the contact curves closes in a point. The surface has no cross section beyond
-//! that end ([`DomainLimit::NoSection`]). Where a contact curve meets the edge at an end while the supports still open
-//! ([`RunOutEnd::Meets`]), that contact point lies at the shoulder there, and the cross section is solved as anywhere
-//! else.
+//! **Run-out.** Where the supports become tangent at an end of [t0, t1] ([`BlendRunOuts`], [`RunOutEnd::Tangent`],
+//! [`RunOutEnd::Modelled`]), the contact points fall together in the common point of the supports; the data hold the
+//! limit cross section there, the full circle about its centre with both contact points at the shoulder, so the surface
+//! stays regular and only the band between the contact curves closes in a point. Beside that end the supports are so
+//! nearly one that they tell less and less of how a cross section moves along the edge, and then of where across the
+//! edge it lies: with the limit the data hold ([`RunOutSection`]) what gives the motion where the solve of a cross
+//! section does not resolve it, and at a [`RunOutEnd::Modelled`] end the ball of the cross sections themselves
+//! ([`BesideRunOut`]). The surface has no cross section beyond that end ([`DomainLimit::NoSection`]). Where a contact
+//! curve meets the edge at an end while the supports still open ([`RunOutEnd::Meets`]), that contact point lies at the
+//! shoulder there, and the cross section is solved as anywhere else.
 //!
 //! **Chord.** A chamfer has the same system with one offset per side: the centre C lies at `left` from the left and at
 //! `right` from the right support. Its cross section is the straight line through both contact points L and R, which
@@ -698,16 +701,48 @@ impl Coordinates<SHAPE_COORDINATES> for SectionShape {
     }
 }
 
+/// How well the contact points with one support that a fit of the cross sections carries
+/// ([`BlendDefinition::carried_contact`]) stand for the contact curve, in mm. Each has two images, the point of the
+/// support at the place the fit carries and the point of the fitted circle nearest to it, and the contact curve is one
+/// curve in both.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContactError {
+    /// The largest distance of an image from the exact contact point, on the support from the place of the exact one
+    /// there: what the fit adds to the exact cross sections. More accurate contact points come from the solver alone.
+    pub off: f64,
+    /// What the tolerance of a contact curve has to hold besides its own deviation because the two images are not of
+    /// one point: the largest distance of them from each other, over the places at which the support has a point, where
+    /// cross sections are modelled beside an end of the blend ([`RunOutEnd::Modelled`]), which touch their supports
+    /// only within a tolerance; 0 where every exact cross section touches its supports, so that `off` holds both
+    /// images.
+    pub apart: f64,
+}
+
+impl ContactError {
+    /// The errors of a fit whose contact points lie `off` the exact ones at most, where the exact ones lie on the
+    /// support: both images of a contact point lie within `off` of one point.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::ContactError;
+    ///
+    /// assert_eq!(ContactError::on_support(1e-6), ContactError { off: 1e-6, apart: 0.0 });
+    /// ```
+    pub fn on_support(off: f64) -> ContactError {
+        ContactError { off, apart: 0.0 }
+    }
+}
+
 /// A chunk of the fit of a blend surface over [lo, hi] of u: the core over [t0, t1], or the k-th chunk beyond one of
 /// its ends (`BlendSurface::extended`).
 ///
 /// Invariant: `spline` is defined over [lo, hi] (for a closed edge one period, which repeats moved by `winding`, zero
 /// otherwise) and deviates from the exact cross sections by `error` ≤ [`pm_numerics::FIT_ACCURACY`], measured as |ΔM| +
 /// √(|ΔX|² + |ΔY|²), a bound over all v, at the middle of every span; the contact points it carries
-/// ([`BlendDefinition::carried_contact`]) lie off the exact ones by at most [`pm_numerics::FIT_ACCURACY`] there, and by
-/// `contact_error`, per side, at the places of all its exact cross sections. A chunk beyond the core joins the chunk
-/// before it C2. Never changes after its build. Established by the build of the data, which fits the chunk and gives it
-/// to [`SectionFit::new`]; this crate checks what is cheap to check there and reads the chunk only.
+/// ([`BlendDefinition::carried_contact`]) lie off the exact ones by at most [`pm_numerics::FIT_ACCURACY`] there, and as
+/// `contact_error` says, per side, at the places of all its exact cross sections. A chunk beyond the core joins the
+/// chunk before it C2. Never changes after its build. Established by the build of the data, which fits the chunk and
+/// gives it to [`SectionFit::new`]; this crate checks what is cheap to check there and reads the chunk only.
 #[derive(Debug)]
 pub struct SectionFit {
     lo: f64,
@@ -719,8 +754,8 @@ pub struct SectionFit {
     /// The winding of the parameters on periodic supports per period of a closed edge; zero otherwise.
     winding: SectionPoint,
     error: f64,
-    /// Per side (left, right) the largest distance of the contact point the fit carries from the exact one.
-    contact_error: [f64; 2],
+    /// Per side (left, right) how well the contact points the fit carries stand for the contact curve.
+    contact_error: [ContactError; 2],
     /// Why the cross sections end at the outer side of this chunk before the end the definition fixes for it; empty
     /// where it reaches that end.
     limit: Option<DomainLimit>,
@@ -805,7 +840,7 @@ impl SectionFit {
         spline: Pieces<SectionPoint>,
         winding: SectionPoint,
         error: f64,
-        contact_error: [f64; 2],
+        contact_error: [ContactError; 2],
         limit: Option<DomainLimit>,
     ) -> SectionFit {
         let (a, b) = spline.range();
@@ -1286,26 +1321,82 @@ struct PlacedValues {
     pieces: PieceMemo,
 }
 
-/// The limit of the cross section at a run-out, where the system of the cross section is singular.
+/// The limit of the cross section at a run-out, where the system of the cross section is singular, with what the cross
+/// sections beside it take from there: over the last stretch that system tells their motion no longer.
 ///
 /// A record of values without an invariant of its own: whoever computes it (the build of the data) fills it with the
-/// limit at an end of [t0, t1] of one definition, and [`BlendBuild::set_run_out`] keeps it with the data of that
-/// definition.
+/// limit at an end of [t0, t1] of one definition, `beside` for the kind of that end, and [`BlendBuild::set_run_out`]
+/// keeps it with the data of that definition.
 ///
 /// # Cost
-/// 608 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), `Copy`.
+/// 616 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), `Copy`.
 #[derive(Clone, Copy, Debug)]
 pub struct RunOutSection {
-    /// The solution with the closed form of its centre and contact points; its rates come from the cross sections
-    /// beside.
+    /// The cross section at the run-out: both contact points in the point where the supports touch, as far as the
+    /// supports meet in one.
     pub solution: SectionSolution,
-    /// The derivative of the point of the fit by u, from the cross sections beside.
-    pub rate: SectionPoint,
-    /// A cross section next to the part of the way to the run-out where the cross sections are not conditioned (by the
-    /// least opening the build asks for there), at most as far again from it as that part is long, with the second
-    /// derivative of its ball by u: where the motion of the ball is resolved, the start of the stretch over which the
-    /// rates of the cross sections beside the run-out model it.
-    pub anchor: (SectionSolution, Vec3),
+    /// The cross sections beside it.
+    pub beside: BesideRunOut,
+}
+
+/// Where the cross sections beside a run-out come from ([`RunOutSection`]), by the kind of the end.
+///
+/// # Cost
+/// 376 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), `Copy`.
+#[derive(Clone, Copy, Debug)]
+pub enum BesideRunOut {
+    /// At a [`RunOutEnd::Tangent`] end from both supports: each is solved, however near to the run-out, and only its
+    /// motion is modelled where a solve does not resolve it.
+    Solved {
+        /// The derivative of the point of the fit by u at the run-out, from the cross sections beside.
+        rate: SectionPoint,
+        /// A cross section next to the part of the way to the run-out where the cross sections are not conditioned (by
+        /// the least opening the build asks for there), at most as far again from it as that part is long, with the
+        /// second derivative of its ball by u: where the motion of the ball is resolved, the start of the stretch over
+        /// which the rates of the cross sections beside the run-out model it.
+        anchor: (SectionSolution, Vec3),
+    },
+    /// At a [`RunOutEnd::Modelled`] end from the ball modelled up to it.
+    Modelled(ModelledBall),
+}
+
+/// The ball of a blend on the way to a run-out where the supports do not tell the cross sections
+/// ([`RunOutEnd::Modelled`]): its place across the edge as a function of u, from the last cross section that the system
+/// tells with its motion up to the limit, and what the contact points lack to meet there.
+///
+/// A record of values without an invariant of its own, filled by the build of the data.
+///
+/// # Cost
+/// 208 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), `Copy`.
+#[derive(Clone, Copy, Debug)]
+pub struct ModelledBall {
+    /// The parameters at the ends of the way: that of the anchor, the last cross section towards the run-out whose
+    /// system tells its motion, and that of the run-out.
+    pub way: [f64; 2],
+    /// The centre of the ball seen from the point of the guide, over the way: the coefficients of a cubic in the part
+    /// of it ([`Self::part`]), that of the lowest power first.
+    pub centre: [Vec3; 4],
+    /// The unit normal both supports have nearly in common, towards the centre of the ball, at the anchor and at the
+    /// run-out.
+    pub normals: [Vec3; 2],
+    /// By how much the contact points with the left and the right support move up to the run-out, so that both come to
+    /// lie across the edge where the supports touch: nothing where these are exactly tangent there. On a support by a
+    /// curve that of the centre of the ball that touches it alone, whose place across the edge its contact point tells
+    /// nothing of.
+    pub slip: [Vec3; 2],
+}
+
+impl ModelledBall {
+    /// The part of the way that lies before u, with its first two derivatives by u: 0 at the anchor, 1 at the run-out,
+    /// negative before the anchor.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn part(&self, u: f64) -> Jet<f64, 3> {
+        let [anchor, end] = self.way;
+        let length = end - anchor;
+        Jet::new([(u - anchor) / length, 1.0 / length, 0.0])
+    }
 }
 
 /// The ends of a blend surface where it runs out, with the place where its first cross section is found.
@@ -1354,22 +1445,28 @@ impl RunOutStart {
 pub enum RunOutEnd {
     /// The supports become tangent there: the parameters on the left and the right support of the point they share.
     /// Both contact curves meet the edge in it, and the system of the cross section is singular there; the data hold
-    /// the limit of the cross section ([`RunOutSection`]), and the surface has no cross section beyond that end.
+    /// the limit of the cross section ([`RunOutSection`]), and the surface has no cross section beyond that end. Every
+    /// cross section up to that end is solved from both supports, and the build succeeds only where they run into the
+    /// limit.
     Tangent([Vec2; 2]),
+    /// As [`RunOutEnd::Tangent`], for supports that do not tell the cross sections up to there: they are tangent only
+    /// within the tolerance of the edge, or what they leave each other by beside that end decides where the cross
+    /// sections lie. Those beside the end are modelled ([`ModelledBall`]) and close in the point.
+    Modelled([Vec2; 2]),
     /// A contact curve meets the edge there while the supports still open: the cross section there is solved as
     /// anywhere else, with that contact point at the shoulder.
     Meets,
 }
 
 impl RunOutEnd {
-    /// The parameters of the point where the supports touch at a [`RunOutEnd::Tangent`] end; none at an end where they
-    /// still open.
+    /// The parameters of the point where the supports touch at a [`RunOutEnd::Tangent`] or [`RunOutEnd::Modelled`] end;
+    /// none at an end where they still open.
     ///
     /// # Cost
     /// O(1).
     pub fn touch(self) -> Option<[Vec2; 2]> {
         match self {
-            RunOutEnd::Tangent(seeds) => Some(seeds),
+            RunOutEnd::Tangent(seeds) | RunOutEnd::Modelled(seeds) => Some(seeds),
             RunOutEnd::Meets => None,
         }
     }
@@ -2661,10 +2758,12 @@ impl BlendSurface {
         })
     }
 
-    /// The contact curve with a support in the parameter plane of the blend over [u0, u1]: (u, v_side(u)) as a
-    /// fitted `Nurbs2` with the parameter u, its deviation measured in space; and the curve on the support, (u, v) of
-    /// the contact point on it, fitted the same way, with the largest deviation of both from the exact contact points.
-    /// The range is a parameter because the continuation of a fit is no longer the contact curve.
+    /// The contact curve with a support in the parameter plane of the blend over [u0, u1]: (u, v_side(u)) as a fitted
+    /// `Nurbs2` with the parameter u; and the curve on the support, (u, v) of the contact point on it, fitted the same
+    /// way; with their deviation, measured in space: a bound of the distance of both from the exact contact points and
+    /// from each other, of which the images of the contact points on both surfaces have a part of their own
+    /// ([`ContactError::apart`]). The range is a parameter because the continuation of a fit is no longer the contact
+    /// curve.
     ///
     /// On a closed edge over one period (u1 − u0 the period within the parameter resolution) both fits are periodic
     /// over [u0, u0 + period], so that the contact curve is closed and runs on around the edge without a seam, as the
@@ -2681,8 +2780,8 @@ impl BlendSurface {
     /// alone: over a longer range the curves have the same pieces and more of them. On a support that is a curve, or
     /// where a quintic misses, both are fits through the carried points. Neither solves an exact cross section.
     /// Accurate enough means that the deviation of these curves, that of their pieces or fits plus the largest
-    /// `contact_error` of the chunks over [u0, u1], is at most [`CARRIED_CONTACT_ACCURACY`]; the contact errors are
-    /// checked before the fits, the sum after them. Otherwise, or where a fit through the carried points does not
+    /// [`ContactError::off`] of the chunks over [u0, u1], is at most [`CARRIED_CONTACT_ACCURACY`]; the contact errors
+    /// are checked before the fits, the sum after them. Otherwise, or where a fit through the carried points does not
     /// converge, both are fitted through the exact contact points, solved once per place from the fitted contact point
     /// there (`BlendSurface::section_at` of the build), and serving both fits and the deviation on the blend, which all
     /// ask at the same places.
@@ -2714,25 +2813,39 @@ impl BlendSurface {
                 "an error against the accuracy it is to meet: an error at it has met it",
             ) != Ordering::Greater
         };
-        if met(carried_error)
+        let (on_blend, on_support, deviation) = if met(carried_error)
             && let Ok((on_blend, on_support, deviation)) = self.carried_contact_pcurves(side, u0, u1, carried_error)
             && met(deviation)
         {
-            return Ok((
-                on_blend,
-                on_support,
-                larger_exact(
-                    deviation,
-                    self.fit_error(u0, u1),
-                    "deviations, the largest of which bounds all; a tie changes nothing",
-                ),
-            ));
-        }
-        self.exact_contact_pcurves(side, u0, u1, contact)
+            let deviation = larger_exact(
+                deviation,
+                self.fit_error(u0, u1),
+                "deviations, the largest of which bounds all; a tie changes nothing",
+            );
+            (on_blend, on_support, deviation)
+        } else {
+            self.exact_contact_pcurves(side, u0, u1, contact)?
+        };
+        Ok((on_blend, on_support, deviation + self.images_apart(side, u0, u1)))
+    }
+
+    /// The largest distance in the world of the two images of a contact point with the support `side` that the chunks
+    /// of the fit over [u0, u1] carry ([`ContactError::apart`]).
+    ///
+    /// # Cost
+    /// A pass over the chunks.
+    fn images_apart(&self, side: SupportSide, u0: f64, u1: f64) -> f64 {
+        self.length_in_world(largest_exact(
+            self.chunks_over(u0, u1)
+                .iter()
+                .map(|(c, _)| c.contact_error[side.index()].apart),
+            0.0,
+            "stored errors, the largest of which bounds all; a tie changes nothing",
+        ))
     }
 
     /// The largest distance in the world of the contact points with the support `side` that the chunks of the fit over
-    /// [u0, u1] carry from the exact ones ([`SectionFit`]): the deviation the special case of the contact curves
+    /// [u0, u1] carry from the exact ones ([`ContactError::off`]): the deviation the special case of the contact curves
     /// ([`Self::carried_contact_pcurves`]) starts from.
     ///
     /// One of a group of three with [`Self::carried_contact_pcurves`] and [`Self::exact_contact_pcurves`]:
@@ -2746,7 +2859,7 @@ impl BlendSurface {
         self.length_in_world(largest_exact(
             self.chunks_over(u0, u1)
                 .iter()
-                .map(|(c, _)| c.contact_error[side.index()]),
+                .map(|(c, _)| c.contact_error[side.index()].off),
             0.0,
             "stored errors, the largest of which bounds all; a tie changes nothing",
         ))
@@ -3307,8 +3420,8 @@ impl BlendSurface {
     ///
     /// # Examples
     /// ```
-    /// # use pm_geometry::{BlendBuild, BlendDefinition, BlendSection, BlendStart, BlendSupport, Curve, Frame};
-    /// # use pm_geometry::{Law, Line, NormalSide, Pieces, Plane, SectionFit, SectionPoint, Surface};
+    /// # use pm_geometry::{BlendBuild, BlendDefinition, BlendSection, BlendStart, BlendSupport, ContactError, Curve};
+    /// # use pm_geometry::{Frame, Law, Line, NormalSide, Pieces, Plane, SectionFit, SectionPoint, Surface};
     /// # use pm_numerics::{Box2, Vec2, Vec3};
     /// # use std::sync::Arc;
     /// # let wall = |n| {
@@ -3325,7 +3438,7 @@ impl BlendSurface {
     /// # let zero = start * 0.0;
     /// # let velocity = SectionPoint { centre: Vec3::Z, left: Vec2::X, right: Vec2::X, ..zero };
     /// # let fit = Pieces::from_power(vec![0.0, 1.0], vec![[start, velocity, zero, zero, zero, zero]]);
-    /// # let core = SectionFit::new(0.0, 1.0, fit, zero, 0.0, [0.0; 2], None);
+    /// # let core = SectionFit::new(0.0, 1.0, fit, zero, 0.0, [ContactError::on_support(0.0); 2], None);
     /// # let band = BlendBuild::new(definition, None).expect("constant size").finished(core);
     /// let frame = Frame::new(Vec3::Z * -2.0, Vec3::Z, Vec3::X).expect("perpendicular axes");
     /// let floor = Surface::Plane(Plane::new(frame));
@@ -4662,6 +4775,56 @@ mod tests {
     }
 
     #[test]
+    fn the_deviation_of_a_contact_curve_holds_what_the_images_of_its_points_lie_apart() {
+        // The same fit, told that its images lie farther apart: the same curves with a deviation larger by as much,
+        // over the whole range and over a part of it.
+        const FARTHER: f64 = 3e-6;
+        let b = fixtures::closed_rim();
+        let told = {
+            let mut told = b.clone();
+            let chunks = b.data.fits.chunks.iter().map(|c| {
+                let contact_error = c.contact_error.map(|error| ContactError {
+                    apart: error.apart + FARTHER,
+                    ..error
+                });
+                Arc::new(SectionFit::new(
+                    c.lo,
+                    c.hi,
+                    c.spline.clone(),
+                    c.winding,
+                    c.error,
+                    contact_error,
+                    c.limit,
+                ))
+            });
+            told.data.fits = Arc::new(BlendFits {
+                chunks: chunks.collect(),
+                core: b.data.fits.core,
+                ends: b.data.fits.ends,
+            });
+            told
+        };
+        let (t0, t1) = b.range();
+        for (u0, u1) in [(t0, t1), (t0 + 0.2 * (t1 - t0), t0 + 0.7 * (t1 - t0))] {
+            for side in [SupportSide::Left, SupportSide::Right] {
+                let curves = |b: &BlendSurface| {
+                    b.contact_pcurves_with(side, u0, u1, |u| {
+                        panic!("the fit carries its contact points accurately enough, none is solved at {u}")
+                    })
+                    .expect("contact curves")
+                };
+                let ((on_blend, on_support, deviation), farther) = (curves(&b), curves(&told));
+                assert_eq!((&on_blend, &on_support), (&farther.0, &farther.1));
+                assert!(
+                    (farther.2 - deviation - FARTHER).abs() < 1e-15,
+                    "{deviation:e} and {:e}",
+                    farther.2
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_contact_curve_on_the_blend_around_a_closed_edge_is_closed_and_winds_along_u() {
         let b = fixtures::closed_rim();
         let (t0, t1) = b.range();
@@ -4717,9 +4880,11 @@ mod tests {
             (
                 size_of::<BlendBuild>(),
                 size_of::<RunOutSection>(),
+                size_of::<BesideRunOut>(),
+                size_of::<ModelledBall>(),
                 size_of::<SectionSolution>()
             ),
-            (1872, 608, 240)
+            (1872, 616, 376, 208, 240)
         );
         assert_eq!((size_of::<SectionPoint>(), size_of::<SectionShape>()), (104, 72));
     }
@@ -5488,6 +5653,7 @@ mod tests {
                         scaled.carried_error(side, t0, t1),
                         s * blend.carried_error(side, t0, t1)
                     );
+                    assert_eq!(scaled.images_apart(side, t0, t1), s * blend.images_apart(side, t0, t1));
                 }
                 let region = Box2::new(Vec2::new(t0, -1.0), Vec2::new(t1, 1.5));
                 let (a, b) = (

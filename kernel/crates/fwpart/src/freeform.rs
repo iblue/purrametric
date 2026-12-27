@@ -43,7 +43,7 @@
 use std::cmp::Ordering;
 
 use pm_analysis::prelude::*;
-use pm_analysis::{ContinuityStatus, ContinuityTolerances, EdgeKind};
+use pm_analysis::{ContinuityStatus, EdgeKind};
 use pm_expression::{Expression, NumberKind};
 use pm_face_algorithms::FaceAlgorithmsFaceRef;
 use pm_features::{
@@ -51,7 +51,7 @@ use pm_features::{
     PlaneChoice,
 };
 use pm_geometric_algorithms::NetSpace;
-use pm_geometry::Continuity;
+use pm_geometry::{Continuity, ContinuityTolerances};
 use pm_naming::Token;
 use pm_numerics::{ANGULAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, compare_exact};
 use pm_topology::{EdgeId, FaceId};

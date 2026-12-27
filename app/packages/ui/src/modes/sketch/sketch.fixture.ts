@@ -10,7 +10,6 @@ import type { LaidFacesView, NameId, Revived, SketchPatternView, SketchView } fr
 import type { ViewObject } from '@purrametric/store';
 
 import { DEFAULT_CHAMFER } from './chamfer-tool';
-import { NO_OUTSIDE_CURVES } from './guides';
 import { lookupSketch, type SketchLookup } from './sketch-model';
 import {
   DEFAULT_BRIDGE_END,
@@ -388,7 +387,6 @@ export const TOOL_CONTEXT: ToolContext = {
   activeField: null,
   plane: FLAT,
   lookup: TEST_LOOKUP,
-  outside: NO_OUTSIDE_CURVES,
   sameClick: samePosition,
 };
 

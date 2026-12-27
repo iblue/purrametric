@@ -12,11 +12,13 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame,
-    KnotVector, Law, Line, Line2, NormalSide, NurbsCurve, NurbsSurface, OffsetSurface, PCurve, PCurveEval, Plane,
-    Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist,
+    KnotVector, Law, Line, Line2, NormalSide, NurbsCurve, NurbsCurve2, NurbsSurface, OffsetSurface, PCurve, PCurveEval,
+    Plane, Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, atan, cos, part_bound, sin, sqrt};
+use pm_numerics::{
+    Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec2, Vec3, atan, cos, part_bound, sin, sqrt,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LanePos, LaneSpec, LoopSpec, ShellId, VertexId, World,
@@ -1498,7 +1500,13 @@ fn two_faces_along_the_y_axis(world: &mut World, other: &Surface, width: f64) ->
 /// The plane through the y axis that leaves it along (cos φ, 0, −sin φ), at the angle φ to the ground: u along that
 /// direction, v along y.
 fn plane_at(phi: f64) -> Surface {
-    let normal = Vec3::new(sin(phi), 0.0, cos(phi));
+    plane_leaning_at(phi, 0.0)
+}
+
+/// The plane of [`plane_at`] turned about its line u by the angle `lean`: it leaves the origin alike across the y axis
+/// and rises from it along the axis, by `lean` to first order after the length 1.
+fn plane_leaning_at(phi: f64, lean: f64) -> Surface {
+    let normal = Vec3::new(sin(phi), 0.0, cos(phi)) * cos(lean) - Vec3::Y * sin(lean);
     let across = Vec3::new(cos(phi), 0.0, -sin(phi));
     Surface::Plane(Plane::new(
         Frame::new(Vec3::ZERO, normal, across).expect("perpendicular"),
@@ -1555,6 +1563,49 @@ fn the_opening_in_the_middle_of_an_edge_speaks_for_the_whole_only_where_the_edge
             assert!(edge.middle_convexity().is_convex());
         }
     }
+}
+
+#[test]
+fn the_opening_of_an_edge_is_what_its_faces_turn_across_it_and_not_what_they_part_along_it() {
+    // The faces part along the edge, which the edge holds by its tolerance, by six times what they turn across it.
+    let (across, lean) = (6e-5, 3.6e-4);
+    for phi in [across, 0.0, -across, 0.7, -0.7] {
+        let mut world = World::new();
+        let edge = two_faces_along_the_y_axis(&mut world, &plane_leaning_at(phi, lean), 1.0);
+        world.edge_mut(edge).set_tol(lean);
+        let edge = world.edge(edge);
+        let turned = edge.opening(0.5);
+        assert!(
+            (turned - phi).abs() < 1e-15,
+            "{turned:e} where the plane falls by {phi:e}"
+        );
+        // Over a size at which the lean alone would part the faces by more than an edge may be off, only what they
+        // turn across it gives it a side.
+        let side = edge.convexity(0.5, 2.0 * MAX_LOCAL_TOL / lean);
+        assert_eq!(side.is_smooth(), phi.abs() < lean, "{side:?}");
+        let normals: Vec<Vec3> = edge.lanes().map(|lane| OrientedLaneRef::normal(lane, 0.5)).collect();
+        assert!(
+            normals[0].angle(normals[1]) > 0.99 * lean,
+            "the normals lean against each other"
+        );
+    }
+}
+
+#[test]
+fn an_edge_whose_curve_stands_still_opens_there_by_the_angle_between_the_normals() {
+    let mut world = World::new();
+    let edge = two_faces_along_the_y_axis(&mut world, &plane_at(0.3), 1.0);
+    // The curve of the points t² · (t, 1, 0): on a patch u · (v, 1, 0), which runs together in the origin, along
+    // u = t², v = t. Its derivative is zero at the start.
+    let knots = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+    let corners = vec![Vec3::ZERO, Vec3::ZERO, Vec3::Y, Vec3::X + Vec3::Y];
+    let patch = NurbsSurface::new(knots.clone(), knots, corners, Vec::new()).expect("a patch with a pole");
+    let along = NurbsCurve2::bezier(vec![Vec2::ZERO, Vec2::new(0.0, 0.5), Vec2::new(1.0, 1.0)]).expect("regular");
+    let curve = SurfaceCurve::new(Surface::Nurbs(Arc::new(patch)), PCurve::Nurbs2(Arc::new(along)));
+    assert_eq!(curve.derivatives(0.0, 1).at(1), Vec3::ZERO);
+    world.edge_mut(edge).set_curve(Curve::Surface(Arc::new(curve)));
+    let opening = world.edge(edge).opening(0.0);
+    assert!((opening - 0.3).abs() < 1e-15, "{opening}");
 }
 
 #[test]

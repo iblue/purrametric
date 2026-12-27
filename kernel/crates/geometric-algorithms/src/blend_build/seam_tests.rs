@@ -131,7 +131,7 @@ fn the_closures_of_the_build_are_asked_where_the_evaluation_needs_an_exact_cross
         core.spline().clone(),
         core.winding(),
         core.error(),
-        [2.0 * pm_geometry::CARRIED_CONTACT_ACCURACY; 2],
+        [pm_geometry::ContactError::on_support(2.0 * pm_geometry::CARRIED_CONTACT_ACCURACY); 2],
         core.limit(),
     );
     let lifted = BlendBuild::new(b.definition().clone(), None)

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use pm_geometry::{
-    Continuity, Curve, Frame, KnotVector, Line, Line2, Nurbs, NurbsSurface, PCurve, PCurveEval, Plane, Surface,
-    SurfaceEval,
+    Continuity, ContinuityTolerances, Curve, Frame, KnotVector, Line, Line2, Nurbs, NurbsSurface, PCurve, PCurveEval,
+    Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec2, Vec3, cos, sin};
@@ -13,7 +13,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, World};
 
 use crate::prelude::*;
-use crate::{ContinuityStatus, ContinuityTolerances, EdgeKind, MissedOrder};
+use crate::{ContinuityStatus, EdgeKind, MissedOrder};
 
 fn name(n: u32) -> Name {
     Name::numbered(None, Token::Extrude, n)
