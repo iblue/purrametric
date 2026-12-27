@@ -135,6 +135,17 @@ impl LaneIndex {
         &self.edges[self.position(lane)]
     }
 
+    /// The box of the edge of `lane` in space, grown by its tolerance.
+    ///
+    /// # Preconditions
+    /// `lane` is a lane of the face the index is built over.
+    ///
+    /// # Cost
+    /// O(log lanes).
+    pub(crate) fn edge_box(&self, lane: LanePos) -> &Box3 {
+        self.space.bounds_of(self.position(lane))
+    }
+
     /// The position of `lane` in the arrays of the index.
     fn position(&self, lane: LanePos) -> usize {
         self.lanes

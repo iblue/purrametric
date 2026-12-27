@@ -28,8 +28,8 @@ use crate::lower::{crossing_at_end, touch_at_end, touch_at_end_on_face};
 use crate::prelude::*;
 use crate::test_support::{ROUND_RANGE, on_top, top_and_round};
 use crate::{
-    Containment, Containment3, Convexity, Cusp, EnclosedFace, FaceExtent, FaceIndex, FaceIntersection, LaneIndex,
-    LineCrossingError, NoSides, Passage, SelfContact, Transition, settle_uncertain,
+    Containment, Containment3, Convexity, Cusp, EnclosedFace, FaceExtent, FaceIndex, FaceIntersection, FacePlace,
+    LaneIndex, LineCrossingError, NearestFaces, NoSides, Passage, SelfContact, Transition, settle_uncertain,
 };
 
 fn name(n: u32) -> Name {
@@ -2123,6 +2123,69 @@ fn the_distance_to_a_face_is_that_to_its_foot_inside_and_to_its_boundary_outside
 }
 
 #[test]
+fn the_nearest_place_of_a_face_lies_inside_it_or_on_the_lane_it_is_nearest_to() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = world.face(box_face(&world, body, 1));
+    let nearest = |p: Vec3| top.nearest_below(p, f64::INFINITY).expect("below infinity");
+    // Over the middle the foot, whatever the height.
+    let above = nearest(Vec3::new(0.5, 0.25, 3.0));
+    assert!((above.distance - 2.0).abs() < 1e-12);
+    let FacePlace::Inside(uv) = above.at else {
+        panic!("over the interior: {above:?}")
+    };
+    assert!(top.point(uv).dist(Vec3::new(0.5, 0.25, 1.0)) < 1e-12);
+    // Beyond an edge the foot on that edge, beyond a corner the corner, on the first of the two lanes that end there.
+    let point = |place: FacePlace| match place {
+        FacePlace::Boundary(lane, t) => (lane, top.lane_at(lane).edge().curve().eval(t)),
+        FacePlace::Inside(uv) => panic!("beyond the face: {uv:?}"),
+    };
+    let beside = nearest(Vec3::new(2.0, 0.25, 1.5));
+    assert!((beside.distance - sqrt(1.25)).abs() < 1e-12);
+    assert!(point(beside.at).1.dist(Vec3::new(1.0, 0.25, 1.0)) < 1e-12);
+    let corner = nearest(Vec3::new(2.0, 2.0, 1.0));
+    let (lane, at) = point(corner.at);
+    assert!(at.dist(Vec3::new(1.0, 1.0, 1.0)) < 1e-12);
+    let first = (0..4)
+        .find(|&index| {
+            let edge = top.lane_at(LanePos { r#loop: 0, index }).edge();
+            edge.vertices().any(|v| v.point().dist(at) < 1e-12)
+        })
+        .expect("a corner of the face");
+    assert_eq!((lane.r#loop, lane.index), (0, first));
+    // On an edge the lane of that edge, and the distance is that of `distance_below`, with the same bound.
+    let on = nearest(Vec3::new(1.0, 0.25, 1.0));
+    assert!(on.distance < 1e-12 && point(on.at).1.dist(Vec3::new(1.0, 0.25, 1.0)) < 1e-12);
+    for p in [
+        Vec3::new(0.5, 0.25, 3.0),
+        Vec3::new(2.0, 0.25, 1.5),
+        Vec3::new(2.0, 2.0, 1.0),
+    ] {
+        assert_eq!(Some(nearest(p).distance), top.distance_below(p, f64::INFINITY));
+        assert_eq!(top.nearest_below(p, nearest(p).distance), None);
+    }
+}
+
+#[test]
+fn the_nearest_place_of_a_face_without_edges_lies_inside_it() {
+    let mut world = World::new();
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let body = world.add_body(BodyKind::Solid, name(7));
+    let shell = world.add_shell(body);
+    let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+    let ball = world.add_face(shell, sphere, Facing::Outward, name(54), None, vec![]);
+    let nearest = world
+        .face(ball)
+        .nearest_below(Vec3::new(0.0, 3.0, 0.0), f64::INFINITY)
+        .expect("below infinity");
+    assert!((nearest.distance - 1.0).abs() < 1e-12);
+    let FacePlace::Inside(uv) = nearest.at else {
+        panic!("a sphere has no boundary: {nearest:?}")
+    };
+    assert!(world.face(ball).point(uv).dist(Vec3::new(0.0, 2.0, 0.0)) < 1e-12);
+}
+
+#[test]
 fn the_depth_of_a_foot_is_its_distance_to_the_nearest_edge_inside_the_face_and_nothing_beside_it() {
     let mut world = World::new();
     let body = unit(&mut world);
@@ -2224,6 +2287,79 @@ fn the_distance_to_a_body_is_the_least_over_its_faces_with_the_nearest_face() {
     // Far from the body, what is enough is no reason to report a face that is not the nearest within it.
     let (coarse, _) = index.distance(&world, Vec3::new(0.5, 0.5, 3.0), 10.0);
     assert!((2.0 - 1e-12..=10.0).contains(&coarse));
+}
+
+#[test]
+fn the_nearest_place_of_a_body_lies_inside_a_face_or_on_an_edge_of_it() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let index = FaceIndex::new(world.body(body));
+    let (above, top) = index.nearest(&world, Vec3::new(0.5, 0.25, 3.0), 0.0);
+    let FacePlace::Inside(uv) = above.at else {
+        panic!("over the middle of the top: {above:?}");
+    };
+    assert_eq!(top, box_face(&world, body, 1));
+    assert!((above.distance - 2.0).abs() < 1e-12);
+    assert!(world.face(top).point(uv).dist(Vec3::new(0.5, 0.25, 1.0)) < 1e-12);
+    let (beside, face) = index.nearest(&world, Vec3::new(2.0, 0.5, 2.0), 0.0);
+    let FacePlace::Boundary(lane, t) = beside.at else {
+        panic!("beyond an edge: {beside:?}");
+    };
+    assert!((beside.distance - sqrt(2.0)).abs() < 1e-12);
+    let on_edge = world.face(face).lane_at(lane).edge().curve().eval(t);
+    assert!(on_edge.dist(Vec3::new(1.0, 0.5, 1.0)) < 1e-12);
+}
+
+#[test]
+fn faces_prepared_for_many_questions_answer_to_the_bit_as_the_index_and_the_faces() {
+    let mut world = World::new();
+    // A box, a rod, and a sheet with a face that twists: the strip z = 2xy.
+    let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([0.0, 1.0, 2.0]), 1.0);
+    let twisted = world.edge(edge).lanes().next().expect("two faces").face().body().id();
+    let bodies = [unit(&mut world), cylinder(&mut world), twisted];
+    // Over a face, beside one, near an edge and a corner, on the boundary, inside and far away.
+    let probes = [
+        Vec3::new(0.5, 0.25, 3.0),
+        Vec3::new(0.4, 0.6, 0.5),
+        Vec3::new(2.0, 0.5, 1.5),
+        Vec3::new(-0.5, -0.5, -0.5),
+        Vec3::new(1.0, 1.0, 1.0),
+        Vec3::new(0.3, 0.7, 0.42),
+        Vec3::new(20.0, -30.0, 10.0),
+    ];
+    for body in bodies {
+        let index = FaceIndex::new(world.body(body));
+        let faces = NearestFaces::new(&world, index.clone());
+        for p in probes {
+            assert_eq!(faces.nearest(p, 0.0), index.nearest(&world, p, 0.0), "at {p:?}");
+            let least = faces.nearest(p, 0.0).0.distance;
+            assert!(
+                !faces.come_near(p, least) && faces.come_near(p, 1.001 * least + 1e-9),
+                "at {p:?}"
+            );
+            for face in world.body(body).faces() {
+                let whole = face.nearest_below(p, f64::INFINITY).expect("below infinity");
+                for bound in [whole.distance, 2.0 * whole.distance, f64::INFINITY] {
+                    let on = faces.nearest_on(face.id(), p, bound);
+                    assert_eq!(on, face.nearest_below(p, bound), "at {p:?} below {bound}");
+                    assert_eq!(on, (whole.distance < bound).then_some(whole), "at {p:?} below {bound}");
+                }
+            }
+        }
+        assert_eq!(faces.index().faces(), index.faces());
+    }
+    let none = NearestFaces::new(&world, FaceIndex::of_faces(&world, Vec::new()));
+    assert!(!none.come_near(Vec3::ZERO, f64::INFINITY));
+}
+
+#[test]
+#[should_panic(expected = "a face of the index is asked")]
+fn the_nearest_place_of_a_face_that_the_index_does_not_hold_is_a_bug() {
+    let mut world = World::new();
+    let (body, other) = (unit(&mut world), cylinder(&mut world));
+    let faces = NearestFaces::new(&world, FaceIndex::new(world.body(body)));
+    let beside = world.body(other).faces().next().expect("a face").id();
+    faces.nearest_on(beside, Vec3::ZERO, f64::INFINITY);
 }
 
 #[test]
@@ -3545,6 +3681,81 @@ fn the_inner_points_begin_with_the_inner_point_and_all_lie_inside() {
         at(0.25, 0.75).expect("the short piece"),
     );
     assert_eq!(short, long + 1, "{points:?}");
+}
+
+#[test]
+fn spread_points_lie_all_over_the_face_also_in_its_corners() {
+    let mut world = World::new();
+    // A rectangle of 4 by 2: four lines, on each of them four points.
+    let rectangle = polygon_sheet(&mut world, &[&[(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)]]);
+    let points: Vec<Vec2> = world.face(rectangle).spread_points(4).collect();
+    assert_eq!(points.len(), 16);
+    for (k, p) in points.iter().enumerate() {
+        let at = Vec2::new((k % 4) as f64 + 0.5, (k / 4) as f64 * 0.5 + 0.25);
+        assert!((*p - at).length() < 1e-9, "point {k}: {p:?} instead of {at:?}");
+    }
+    // One line: the middle.
+    let alone: Vec<Vec2> = world.face(rectangle).spread_points(1).collect();
+    assert_eq!(alone.len(), 1);
+    assert!((alone[0] - Vec2::new(2.0, 1.0)).length() < 1e-9);
+    // With a notch and a hole: none in either, one at least on every piece of a line, all of them inside.
+    let outer = [
+        (0.0, 0.0),
+        (4.0, 0.0),
+        (4.0, 2.0),
+        (2.5, 2.0),
+        (2.5, 1.0),
+        (1.5, 1.0),
+        (1.5, 2.0),
+        (0.0, 2.0),
+    ];
+    let hole = [(0.5, 0.5), (0.5, 1.5), (1.0, 1.5), (1.0, 0.5)];
+    let face = polygon_sheet(&mut world, &[&outer, &hole]);
+    let face = world.face(face);
+    let points: Vec<Vec2> = face.spread_points(6).collect();
+    for &p in &points {
+        assert_eq!(face.classify(p), Containment::Inside, "{p:?}");
+    }
+    let on = |v: f64, from: f64, to: f64| {
+        let is_on = |p: &&Vec2| (p.y - v).abs() < 1e-9 && p.x > from && p.x < to;
+        points.iter().filter(is_on).count()
+    };
+    // The line at 7/6 meets three pieces, of half a unit, of half a unit and of one and a half.
+    let v = 7.0 / 6.0;
+    assert_eq!(
+        [on(v, 0.0, 0.5), on(v, 1.0, 1.5), on(v, 2.5, 4.0)],
+        [1, 1, 2],
+        "{points:?}"
+    );
+}
+
+#[test]
+fn spread_points_of_a_face_without_loops_lie_all_over_its_range() {
+    let mut world = World::new();
+    let body = world.add_body(pm_topology::BodyKind::Solid, Name::numbered(None, Token::Body, 1));
+    let shell = world.add_shell(body);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let sphere = Surface::Sphere(pm_geometry::Sphere::new(frame, 2.0));
+    let facing = pm_topology::Facing::Outward;
+    let face = world.add_face(
+        shell,
+        sphere,
+        facing,
+        Name::numbered(None, Token::Side, 1),
+        None,
+        vec![],
+    );
+    let points: Vec<Vec3> = world
+        .face(face)
+        .spread_points(4)
+        .map(|uv| world.face(face).point(uv))
+        .collect();
+    assert_eq!(points.len(), 16);
+    // Two of the lines run above the equator and two below, and on each the points look to all four sides.
+    assert_eq!(points.iter().filter(|p| p.z > 0.0).count(), 8);
+    for side in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y] {
+        assert_eq!(points.iter().filter(|p| p.dot(side) > 0.0).count(), 8);
+    }
 }
 
 #[test]

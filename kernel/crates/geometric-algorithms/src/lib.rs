@@ -152,6 +152,7 @@ pub use result::{
     IntersectionError, IntersectionPoint, Lying, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection,
     UncertainReason, UncertainRegion, Verify,
 };
+pub use surface_distance::PreparedSurface;
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use swept_path::{PathEnd, RunSections, SweptPath, SweptRun};

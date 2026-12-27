@@ -43,7 +43,7 @@ mod lying_tests;
 #[cfg(test)]
 mod tests;
 
-pub use body::FaceIndex;
+pub use body::{FaceIndex, NearestFaces};
 pub use enclosed_body::EnclosedBody;
 pub use enclosed_face::EnclosedFace;
 pub use face_face::{pair_tolerance, settle_uncertain};
@@ -128,6 +128,24 @@ pub enum Containment {
     Outside,
     /// On the boundary within the tolerance of the edge: the place of the lane and the parameter there.
     Boundary(LanePos, f64),
+}
+
+/// A place of a face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FacePlace {
+    /// In the interior, at these parameters.
+    Inside(Vec2),
+    /// On the boundary: the place of the lane and the parameter there.
+    Boundary(LanePos, f64),
+}
+
+/// Where a face comes nearest to a point ([`FaceAlgorithmsFaceRef::nearest_below`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NearestPlace {
+    /// The distance between the two, in mm.
+    pub distance: f64,
+    /// The place of the face.
+    pub at: FacePlace,
 }
 
 /// Where a point lies relative to a solid.
@@ -666,6 +684,55 @@ pub trait FaceAlgorithmsFaceRef {
     /// per lane.
     fn distance_below(self, p: Vec3, bound: f64) -> Option<f64>;
 
+    /// The place at which the trimmed face comes nearest to `p`, with its distance, if that is below `bound`: what
+    /// [`FaceAlgorithmsFaceRef::distance_below`] measures to. Of places of the boundary equally near, e.g. the end of
+    /// one lane and the start of the next, the first in the order of the loops and their lanes.
+    ///
+    /// # Preconditions
+    /// `bound` > 0.
+    ///
+    /// # Errors
+    /// None. A foot whose classification is undecided counts as outside.
+    ///
+    /// # Cost
+    /// That of [`FaceAlgorithmsFaceRef::distance_below`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_face_algorithms::FacePlace;
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometry::{Curve, Frame, Line, Line2, PCurve, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+    ///
+    /// // The square from (0, 0) to (1, 1) in the plane z = 0.
+    /// let name = |k: u32| Name::numbered(None, Token::Extrude, k);
+    /// let mut world = World::new();
+    /// let sheet = world.add_body(BodyKind::Sheet, name(1));
+    /// let shell = world.add_shell(sheet);
+    /// let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| Vec2::new(x, y));
+    /// let vertices = corners.map(|c| world.add_vertex(Vec3::new(c.x, c.y, 0.0), None, None));
+    /// let lanes = (0..4)
+    ///     .map(|k| {
+    ///         let (from, to) = (corners[k], corners[(k + 1) % 4]);
+    ///         let along = Vec3::new(to.x - from.x, to.y - from.y, 0.0);
+    ///         let curve = Curve::Line(Line::new(Vec3::new(from.x, from.y, 0.0), along));
+    ///         let edge = world.add_edge(curve, 0.0, 1.0, Some(vertices[k]), Some(vertices[(k + 1) % 4]), None, None);
+    ///         LaneSpec { edge, direction: Direction::Along, pcurve: PCurve::Line2(Line2::new(from, to - from)) }
+    ///     })
+    ///     .collect();
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let square = world.add_face(shell, plane, Facing::Outward, name(2), None, vec![LoopSpec { lanes }]);
+    ///
+    /// // Above its middle the place lies inside, beside it on the side that is nearest.
+    /// let above = world.face(square).nearest_below(Vec3::new(0.5, 0.5, 2.0), f64::INFINITY).expect("any distance");
+    /// assert_eq!((above.distance, above.at), (2.0, FacePlace::Inside(Vec2::new(0.5, 0.5))));
+    /// let beside = world.face(square).nearest_below(Vec3::new(3.0, 0.25, 0.0), f64::INFINITY).expect("any distance");
+    /// assert!(matches!(beside.at, FacePlace::Boundary(lane, t) if lane.index == 1 && t == 0.25));
+    /// ```
+    fn nearest_below(self, p: Vec3, bound: f64) -> Option<NearestPlace>;
+
     /// How deep the foot of `p` lies inside the face: the distance in space from the foot on the surface to the nearest
     /// edge of the face; 0 where the foot lies outside the face or on its boundary, infinite for a face without edges
     /// (a closed surface). With the distance of [`FaceAlgorithmsFaceRef::distance_below`] it tells a point over the
@@ -705,6 +772,40 @@ pub trait FaceAlgorithmsFaceRef {
     /// Lazy: per line its intersections with the lanes when its first point is asked, a classification per piece
     /// when it is its turn.
     fn inner_points(self) -> impl Iterator<Item = Vec2>;
+
+    /// Points (u, v) all over the interior of the face, deterministic: on `lines` lines of constant v, evenly over the
+    /// range of v, and on every piece of a line inside the face so many, evenly over it, that a line across the whole
+    /// range of u has `lines` of them, at least one. For a statement about all of a face that is asked at places of it:
+    /// the [`FaceAlgorithmsFaceRef::inner_points`] all lie in the middle of the face, and none near its corners. Empty
+    /// for a face that no such line meets inside.
+    ///
+    /// # Preconditions
+    /// `lines` > 0.
+    ///
+    /// # Cost
+    /// An index of the lanes ([`LaneIndex::new`]). Then lazy: per line its intersections with the lanes and a
+    /// classification per point of it when its first point is asked.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometry::{Frame, Sphere, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::{BodyKind, Facing, World};
+    ///
+    /// // A whole sphere about the origin: on two lines, one on either side of the equator, two points each.
+    /// let mut world = World::new();
+    /// let body = world.add_body(BodyKind::Solid, Name::numbered(None, Token::Body, 1));
+    /// let shell = world.add_shell(body);
+    /// let ball = Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 2.0);
+    /// let name = Name::numbered(None, Token::Face, 1);
+    /// let face = world.add_face(shell, Surface::Sphere(ball), Facing::Outward, name, None, vec![]);
+    /// let heights: Vec<f64> = world.face(face).spread_points(2).map(|uv| world.face(face).point(uv).z).collect();
+    /// assert_eq!(heights.len(), 4);
+    /// assert_eq!(heights.iter().filter(|&&z| z > 1.0).count(), 2);
+    /// ```
+    fn spread_points(self, lines: usize) -> impl Iterator<Item = Vec2>;
 
     /// The places in [t0, t1] where `curve`, whose curve on the surface of the face is `pcurve`, meets the boundary
     /// of the face or lies on it for a while, ascending, with the transition: curve × curve in space against every
@@ -1719,7 +1820,11 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
     }
 
     fn distance_below(self, p: Vec3, bound: f64) -> Option<f64> {
-        body::distance_below(self, p, bound)
+        self.nearest_below(p, bound).map(|nearest| nearest.distance)
+    }
+
+    fn nearest_below(self, p: Vec3, bound: f64) -> Option<NearestPlace> {
+        body::nearest_below(self, p, bound)
     }
 
     fn depth_of_foot(self, p: Vec3) -> f64 {
@@ -1732,6 +1837,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn inner_points(self) -> impl Iterator<Item = Vec2> {
         classify::inner_points(self)
+    }
+
+    fn spread_points(self, lines: usize) -> impl Iterator<Item = Vec2> {
+        classify::spread_points(self, lines)
     }
 
     fn crossings(

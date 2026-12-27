@@ -8,10 +8,11 @@
 //! body only the nearest hit, the crossings of a line every hit on its own, each entering, leaving or undecided.
 
 use pm_errors::{Bug, BugKind};
-use pm_geometric_algorithms::Hints;
 use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{Hints, PreparedSurface};
 use pm_geometry::{Curve, CurveEval, Line, SurfaceEval};
 use pm_naming::Name;
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
@@ -20,13 +21,14 @@ use pm_numerics::{
     classify as classify_value, compare_exact, compare_with_tolerance, smallest_exact,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyKind, BodyRef, EdgeId, FaceId, FaceRef, ShellRef, VertexId, World};
+use pm_topology::{BodyKind, BodyRef, EdgeId, FaceId, FaceRef, LanePos, ShellRef, VertexId, World};
 use pm_trace::{Counter, Module, Trace};
 
-use crate::classify::{classify as classify_in_face, inner_points};
+use crate::classify::{attempt_in, classify as classify_in_face, inner_points};
 use crate::enclosed_face::EnclosedFace;
 use crate::{
-    Containment, Containment3, FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef, LineCrossing, LineCrossingError, Passage,
+    Containment, Containment3, FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef, FacePlace, LaneIndex, LineCrossing,
+    LineCrossingError, NearestPlace, Passage,
 };
 
 /// A spatial index over the faces of a body: for many points against the same body, built once.
@@ -91,11 +93,26 @@ impl FaceIndex {
         self.tree.query(region)
     }
 
-    /// The distance from `p` to the nearest of the faces, and the face. Faces are taken nearest box first; the search
-    /// ends at the first box farther than the best distance so far, or as soon as a distance is at most `enough`: for
-    /// many points of which most lie on a face, whose neighbours need no asking. So with `enough` = 0 the least
-    /// distance, on equal distances of the nearest box; otherwise a distance within `enough` is any one of them.
-    /// Each distance as [`crate::FaceAlgorithmsFaceRef::distance_below`], so an upper bound at worst.
+    /// The distance from `p` to the nearest of the faces, and the face: [`FaceIndex::nearest`] without the place on it.
+    ///
+    /// # Preconditions
+    /// As [`FaceIndex::nearest`].
+    ///
+    /// # Errors
+    /// None.
+    ///
+    /// # Cost
+    /// As [`FaceIndex::nearest`].
+    pub fn distance(&self, world: &World, p: Vec3, enough: f64) -> (f64, FaceId) {
+        let (place, face) = self.nearest(world, p, enough);
+        (place.distance, face)
+    }
+
+    /// The place of the faces nearest to `p`, and its face. Faces are taken nearest box first; the search ends at the
+    /// first box farther than the best distance so far, or as soon as a distance is at most `enough`: for many points
+    /// of which most lie on a face, whose neighbours need no asking. So with `enough` = 0 the least distance, on equal
+    /// distances of the nearest box; otherwise a distance within `enough` is any one of them. Each place as
+    /// [`crate::FaceAlgorithmsFaceRef::nearest_below`], so its distance is an upper bound at worst.
     ///
     /// # Preconditions
     /// `world` holds the faces of the index, and the index has faces; `enough` ≥ 0.
@@ -106,22 +123,71 @@ impl FaceIndex {
     /// # Cost
     /// O(log faces) per face taken from the tree, per face a projection onto its surface, and a classification of the
     /// foot only for a face whose surface comes nearer than the best distance so far: usually one or a few per point.
-    pub fn distance(&self, world: &World, p: Vec3, enough: f64) -> (f64, FaceId) {
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_face_algorithms::{FaceIndex, FacePlace};
+    /// use pm_geometry::{Frame, Sphere, Surface, SurfaceEval};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::{BodyKind, Facing, World};
+    ///
+    /// # let name = |n: u32| Name::numbered(None, Token::Face, n);
+    /// # let mut world = World::new();
+    /// # let body = world.add_body(BodyKind::Solid, name(1));
+    /// // Two spheres of radius 1 about points of the x axis, and a point between them that is nearer to the first.
+    /// let [first, second] = [(0.0, 2), (10.0, 3)].map(|(x, n)| {
+    ///     let shell = world.add_shell(body);
+    ///     let ball = Sphere::new(Frame::new(Vec3::X * x, Vec3::Z, Vec3::X).expect("not parallel"), 1.0);
+    ///     world.add_face(shell, Surface::Sphere(ball), Facing::Outward, name(n), None, vec![])
+    /// });
+    /// let index = FaceIndex::of_faces(&world, vec![first, second]);
+    /// let (place, face) = index.nearest(&world, Vec3::X * 4.0, 0.0);
+    /// assert_eq!((place.distance, face), (3.0, first));
+    /// let FacePlace::Inside(uv) = place.at else { panic!("a sphere without edges has no boundary") };
+    /// assert!(world.face(face).surface().eval(uv.x, uv.y).dist(Vec3::X) < 1e-12);
+    /// ```
+    pub fn nearest(&self, world: &World, p: Vec3, enough: f64) -> (NearestPlace, FaceId) {
+        self.nearest_by(p, enough, |i, bound| world.face(self.faces[i]).nearest_below(p, bound))
+    }
+
+    /// [`FaceIndex::nearest`], where `nearest_below` gives the place of the face at a place of the index nearest to `p`
+    /// and nearer than a bound.
+    fn nearest_by(
+        &self,
+        p: Vec3,
+        enough: f64,
+        nearest_below: impl Fn(usize, f64) -> Option<NearestPlace>,
+    ) -> (NearestPlace, FaceId) {
         assert!(!self.faces.is_empty(), "a distance needs a face to measure to");
-        let mut best = (f64::INFINITY, self.faces[0]);
+        self.below(p, f64::INFINITY, enough, nearest_below)
+            .expect("every face has a place nearest to a point: its distance to the first one is finite")
+    }
+
+    /// The place of the faces nearest to `p` among those nearer than `most`, and its face; the first one found within
+    /// `enough`. `nearest_below` as in [`FaceIndex::nearest_by`].
+    fn below(
+        &self,
+        p: Vec3,
+        most: f64,
+        enough: f64,
+        nearest_below: impl Fn(usize, f64) -> Option<NearestPlace>,
+    ) -> Option<(NearestPlace, FaceId)> {
+        let mut best: Option<(NearestPlace, FaceId)> = None;
         for i in self.tree.nearest_first(p) {
+            let bound = best.map_or(most, |(place, _)| place.distance);
             match compare_exact(
                 self.tree.bounds_of(i).distance_to(p),
-                best.0,
+                bound,
                 "a lower bound against the best distance so far: a box exactly as far cannot improve on it",
             ) {
                 Ordering::Less => {}
                 Ordering::Equal | Ordering::Greater => break,
             }
-            if let Some(d) = world.face(self.faces[i]).distance_below(p, best.0) {
-                best = (d, self.faces[i]);
+            if let Some(place) = nearest_below(i, bound) {
+                best = Some((place, self.faces[i]));
                 if compare_exact(
-                    d,
+                    place.distance,
                     enough,
                     "a measured distance against what the caller asks: at it, it is enough",
                 ) != Ordering::Greater
@@ -134,30 +200,308 @@ impl FaceIndex {
     }
 }
 
-/// See [`crate::FaceAlgorithmsFaceRef::distance_below`].
-pub(crate) fn distance_below(face: FaceRef<'_>, p: Vec3, bound: f64) -> Option<f64> {
-    let is_below = |d: f64| {
+/// The faces of an index for many questions for the place nearest to a point: the surface of each and its lanes are
+/// prepared for them ([`PreparedSurface`], [`LaneIndex`]) and share what they have in common. Every answer is that of
+/// the index and of the face themselves, to the bit.
+///
+/// Invariant: `prepared` holds every face, in the order of the index. Established by [`NearestFaces::new`].
+///
+/// # Cost
+/// The index, and per face what [`PreparedSurface`] and [`LaneIndex`] keep once a point came near it.
+///
+/// # Examples
+/// ```
+/// use pm_face_algorithms::{FaceIndex, NearestFaces};
+/// use pm_geometry::{Frame, Sphere, Surface};
+/// # use pm_naming::{Name, Token};
+/// use pm_numerics::Vec3;
+/// use pm_topology::{BodyKind, Facing, World};
+///
+/// // Two spheres of radius 1 about points of the x axis 10 apart.
+/// # let name = |n: u32| Name::numbered(None, Token::Face, n);
+/// # let mut world = World::new();
+/// # let body = world.add_body(BodyKind::Solid, name(1));
+/// # let shell = world.add_shell(body);
+/// let [near, far] = [(0.0, 2), (10.0, 3)].map(|(x, n)| {
+///     let ball = Sphere::new(Frame::new(Vec3::X * x, Vec3::Z, Vec3::X).expect("not parallel"), 1.0);
+///     world.add_face(shell, Surface::Sphere(ball), Facing::Outward, name(n), None, vec![])
+/// });
+/// let faces = NearestFaces::new(&world, FaceIndex::of_faces(&world, vec![near, far]));
+/// for (x, face, distance) in [(3.0, near, 2.0), (6.0, far, 3.0)] {
+///     let (place, of) = faces.nearest(Vec3::X * x, 0.0);
+///     assert_eq!(of, face);
+///     assert!((place.distance - distance).abs() < 1e-12);
+/// }
+/// ```
+pub struct NearestFaces<'w> {
+    index: FaceIndex,
+    prepared: Vec<PreparedFace<'w>>,
+}
+
+/// A face of [`NearestFaces`] with what the questions for its place nearest to a point share.
+struct PreparedFace<'w> {
+    face: FaceRef<'w>,
+    surface: PreparedSurface<'w>,
+    /// Its lanes with their curves prepared, from the first point on whose foot on the surface lies near enough.
+    lanes: OnceCell<LaneIndex>,
+}
+
+impl<'w> PreparedFace<'w> {
+    /// `face` with nothing computed yet but its parameter box.
+    fn new(face: FaceRef<'w>) -> PreparedFace<'w> {
+        PreparedFace {
+            face,
+            surface: PreparedSurface::new(face.surface(), face.uv_box()),
+            lanes: OnceCell::new(),
+        }
+    }
+
+    /// [`nearest_below`] of the face.
+    fn nearest_below(&self, p: Vec3, bound: f64) -> Option<NearestPlace> {
+        nearest_from_foot(self.face, p, bound, self.surface.project_within(p, bound), || {
+            Some(self.lanes.get_or_init(|| LaneIndex::new(self.face)))
+        })
+    }
+}
+
+impl<'w> NearestFaces<'w> {
+    /// The faces of `index`, which `world` holds, for many questions for the place nearest to a point.
+    ///
+    /// # Parameters
+    /// - `world`: the world of the faces.
+    /// - `index`: the index over them.
+    ///
+    /// # Returns
+    /// The faces with nothing of their surfaces and lanes computed yet.
+    ///
+    /// # Preconditions
+    /// `world` holds the faces of the index as they were when it was built.
+    ///
+    /// # Cost
+    /// The parameter box of every face.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_face_algorithms::{FaceIndex, NearestFaces};
+    /// use pm_geometry::{Frame, Sphere, Surface};
+    /// # use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::{BodyKind, Facing, World};
+    ///
+    /// // Two spheres of radius 1 about points of the x axis 10 apart.
+    /// # let name = |n: u32| Name::numbered(None, Token::Face, n);
+    /// # let mut world = World::new();
+    /// # let body = world.add_body(BodyKind::Solid, name(1));
+    /// # let shell = world.add_shell(body);
+    /// let [near, far] = [(0.0, 2), (10.0, 3)].map(|(x, n)| {
+    ///     let ball = Sphere::new(Frame::new(Vec3::X * x, Vec3::Z, Vec3::X).expect("not parallel"), 1.0);
+    ///     world.add_face(shell, Surface::Sphere(ball), Facing::Outward, name(n), None, vec![])
+    /// });
+    /// let index = FaceIndex::of_faces(&world, vec![near]);
+    /// // The other sphere is no face of the index.
+    /// assert_eq!(NearestFaces::new(&world, index).nearest(Vec3::X * 9.0, 0.0).1, near);
+    /// # assert_ne!(near, far);
+    /// ```
+    pub fn new(world: &'w World, index: FaceIndex) -> NearestFaces<'w> {
+        let prepared = |&face: &FaceId| PreparedFace::new(world.face(face));
+        NearestFaces {
+            prepared: index.faces.iter().map(prepared).collect(),
+            index,
+        }
+    }
+
+    /// The index over the faces, for the questions that go by it alone ([`FaceIndex`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn index(&self) -> &FaceIndex {
+        &self.index
+    }
+
+    /// The place of the faces nearest to `p`, and its face, as [`FaceIndex::nearest`] gives it.
+    ///
+    /// # Parameters
+    /// - `p`: the point, in the coordinates of the world.
+    /// - `enough`: the distance from which on a place is near enough: of two that lie within it the first one found
+    ///   counts. 0 for the nearest one.
+    ///
+    /// # Returns
+    /// The place on its face, with its distance, and the face.
+    ///
+    /// # Preconditions
+    /// The index has faces; `enough` ≥ 0.
+    ///
+    /// # Cost
+    /// That of [`FaceIndex::nearest`], less what the projections onto a surface and its edges share.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_face_algorithms::{FaceIndex, NearestFaces};
+    /// use pm_geometry::{Frame, Sphere, Surface};
+    /// # use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::{BodyKind, Facing, World};
+    ///
+    /// // Two spheres of radius 1 about points of the x axis 10 apart.
+    /// # let name = |n: u32| Name::numbered(None, Token::Face, n);
+    /// # let mut world = World::new();
+    /// # let body = world.add_body(BodyKind::Solid, name(1));
+    /// # let shell = world.add_shell(body);
+    /// let [near, far] = [(0.0, 2), (10.0, 3)].map(|(x, n)| {
+    ///     let ball = Sphere::new(Frame::new(Vec3::X * x, Vec3::Z, Vec3::X).expect("not parallel"), 1.0);
+    ///     world.add_face(shell, Surface::Sphere(ball), Facing::Outward, name(n), None, vec![])
+    /// });
+    /// let faces = NearestFaces::new(&world, FaceIndex::of_faces(&world, vec![near, far]));
+    /// let (place, face) = faces.nearest(Vec3::X * 6.0, 0.0);
+    /// assert_eq!(face, far);
+    /// assert!((place.distance - 3.0).abs() < 1e-12);
+    /// ```
+    pub fn nearest(&self, p: Vec3, enough: f64) -> (NearestPlace, FaceId) {
+        self.index
+            .nearest_by(p, enough, |i, bound| self.prepared[i].nearest_below(p, bound))
+    }
+
+    /// Whether a place of the faces lies nearer to `p` than `reach`: for many points of which most lie far from every
+    /// face, against the distance itself ([`NearestFaces::nearest`]).
+    ///
+    /// # Parameters
+    /// - `p`: the point, in the coordinates of the world.
+    /// - `reach`: the distance from the point; a place exactly that far off does not count.
+    ///
+    /// # Returns
+    /// True if a face comes nearer; false for an index without faces.
+    ///
+    /// # Cost
+    /// That of [`NearestFaces::nearest`] over the faces whose box comes nearer than `reach`, up to the first that does.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_face_algorithms::{FaceIndex, NearestFaces};
+    /// use pm_geometry::{Frame, Sphere, Surface};
+    /// # use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::{BodyKind, Facing, World};
+    ///
+    /// // A sphere of radius 1 about the origin.
+    /// # let name = |n: u32| Name::numbered(None, Token::Face, n);
+    /// # let mut world = World::new();
+    /// # let body = world.add_body(BodyKind::Solid, name(1));
+    /// # let shell = world.add_shell(body);
+    /// let ball = Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 1.0);
+    /// let ball = world.add_face(shell, Surface::Sphere(ball), Facing::Outward, name(2), None, vec![]);
+    /// let faces = NearestFaces::new(&world, FaceIndex::of_faces(&world, vec![ball]));
+    /// assert!(faces.come_near(Vec3::X * 1.5, 0.6));
+    /// assert!(!faces.come_near(Vec3::X * 1.5, 0.4));
+    /// ```
+    pub fn come_near(&self, p: Vec3, reach: f64) -> bool {
+        self.index
+            .below(p, reach, reach, |i, bound| self.prepared[i].nearest_below(p, bound))
+            .is_some()
+    }
+
+    /// The place of `face` nearest to `p`, where it lies nearer than `bound`, as
+    /// [`crate::FaceAlgorithmsFaceRef::nearest_below`] gives it.
+    ///
+    /// # Parameters
+    /// - `face`: the face.
+    /// - `p`: the point, in the coordinates of the world.
+    /// - `bound`: the distance below which a place counts; infinite for every place.
+    ///
+    /// # Returns
+    /// The place on the face with its distance, none where it lies no nearer than `bound`.
+    ///
+    /// # Preconditions
+    /// `face` is one of the index.
+    ///
+    /// # Cost
+    /// O(log faces) to find the face, and that of [`crate::FaceAlgorithmsFaceRef::nearest_below`], less what the
+    /// projections onto its surface and its edges share.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_face_algorithms::{FaceIndex, NearestFaces};
+    /// use pm_geometry::{Frame, Sphere, Surface};
+    /// # use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::{BodyKind, Facing, World};
+    ///
+    /// // Two spheres of radius 1 about points of the x axis 10 apart.
+    /// # let name = |n: u32| Name::numbered(None, Token::Face, n);
+    /// # let mut world = World::new();
+    /// # let body = world.add_body(BodyKind::Solid, name(1));
+    /// # let shell = world.add_shell(body);
+    /// let [near, far] = [(0.0, 2), (10.0, 3)].map(|(x, n)| {
+    ///     let ball = Sphere::new(Frame::new(Vec3::X * x, Vec3::Z, Vec3::X).expect("not parallel"), 1.0);
+    ///     world.add_face(shell, Surface::Sphere(ball), Facing::Outward, name(n), None, vec![])
+    /// });
+    /// let faces = NearestFaces::new(&world, FaceIndex::of_faces(&world, vec![near, far]));
+    /// let place = faces.nearest_on(far, Vec3::X * 3.0, f64::INFINITY).expect("a place at any distance");
+    /// assert!((place.distance - 6.0).abs() < 1e-12);
+    /// assert!(faces.nearest_on(far, Vec3::X * 3.0, 5.0).is_none());
+    /// ```
+    pub fn nearest_on(&self, face: FaceId, p: Vec3, bound: f64) -> Option<NearestPlace> {
+        let i = self.index.faces.binary_search(&face);
+        self.prepared[i.expect("a face of the index is asked")].nearest_below(p, bound)
+    }
+}
+
+/// See [`crate::FaceAlgorithmsFaceRef::nearest_below`].
+pub(crate) fn nearest_below(face: FaceRef<'_>, p: Vec3, bound: f64) -> Option<NearestPlace> {
+    let foot = face.surface().project_within(p, face.uv_box(), bound);
+    nearest_from_foot(face, p, bound, foot, || None)
+}
+
+/// [`nearest_below`] from the `foot` of `p` on the surface of `face` over its parameter box with its distance, none
+/// where that is larger than `bound`; by the lanes of the face that `index` gives, where it does, prepared for many
+/// points. It is asked only where the foot counts.
+fn nearest_from_foot<'a>(
+    face: FaceRef<'_>,
+    p: Vec3,
+    bound: f64,
+    foot: Option<(Vec2, f64)>,
+    index: impl FnOnce() -> Option<&'a LaneIndex>,
+) -> Option<NearestPlace> {
+    let is_below = |d: f64, best: f64| {
         compare_exact(
             d,
-            bound,
+            best,
             "a measured distance against the best so far: equal ones change nothing, so a tie keeps that one",
         ) == Ordering::Less
     };
-    let (uv, on_surface) = face.surface().project(p, face.uv_box());
-    if !is_below(on_surface) {
-        return None;
+    let (uv, on_surface) = foot.filter(|&(_, distance)| is_below(distance, bound))?;
+    let lanes = index();
+    let at = match attempt_in(face, uv, lanes) {
+        Some(Containment::Inside) => Some(FacePlace::Inside(uv)),
+        Some(Containment::Boundary(lane, t)) => Some(FacePlace::Boundary(lane, t)),
+        Some(Containment::Outside) | None => None,
+    };
+    if let Some(at) = at {
+        return Some(NearestPlace {
+            distance: on_surface,
+            at,
+        });
     }
-    match face.try_classify(uv) {
-        Some(Containment::Inside | Containment::Boundary(..)) => return Some(on_surface),
-        Some(Containment::Outside) | None => {}
+    let mut nearest = None;
+    let mut best = bound;
+    for (r#loop, rim) in face.loops().enumerate() {
+        for (index, lane) in rim.lanes().enumerate() {
+            let at = LanePos { r#loop, index };
+            let (t, distance) = match lanes {
+                // No place of an edge lies nearer than its box.
+                Some(lanes) if !is_below(lanes.edge_box(at).distance_to(p), best) => continue,
+                Some(lanes) => lanes.edge_curve(at).project(p),
+                None => lane.edge().project(p),
+            };
+            if is_below(distance, best) {
+                best = distance;
+                nearest = Some(NearestPlace {
+                    distance,
+                    at: FacePlace::Boundary(at, t),
+                });
+            }
+        }
     }
-    let edges = face.edges().map(|edge| edge.project(p).1);
-    let on_boundary = smallest_exact(
-        edges,
-        f64::INFINITY,
-        "distances to the edges of a face, the smallest of which is the answer; a tie changes nothing",
-    );
-    is_below(on_boundary).then_some(on_boundary)
+    nearest
 }
 
 /// See [`crate::FaceAlgorithmsFaceRef::depth_of_foot`].
