@@ -475,7 +475,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.freeform':
     'Kontrollpunkte einer als NURBS-Fläche neu aufgebauten Fläche verschieben; ihre Kanten behalten ihre Stetigkeit zu den Nachbarflächen.',
   'tip.rebuildFace':
-    'Flächen als NURBS-Flächen mit gewähltem Grad und gewählter Zahl von Abschnitten neu aufbauen; Kanten und Stetigkeit bleiben.',
+    'Flächen als NURBS-Flächen mit einem gleichmäßigen Netz von Kontrollpunkten neu aufbauen, nach einer Toleranz oder mit gewählter Zahl von Abschnitten; ihre Kanten behalten ihre Stetigkeit.',
   'tip.editNet':
     'Das Netz einer Fläche aus Freiform oder Fläche neu aufbauen wieder öffnen und seine Kontrollpunkte verschieben. Ein Doppelklick auf die Fläche macht dasselbe.',
   'tip.trimSurface': 'Flächenkörper an einem Körper oder einer Ebene trimmen und die Stücke auf einer Seite behalten.',
@@ -1461,6 +1461,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.net': 'Netz',
   'freeform.degreeU': 'Grad U',
   'freeform.degreeV': 'Grad V',
+  'freeform.spansBy': 'Abschnitte nach',
+  'freeform.spansTolerance': 'Toleranz',
+  'freeform.spansFixed': 'Anzahl',
+  'freeform.tolerance': 'Toleranz',
+  'freeform.spansKept': 'Das Netz behält die Abschnitte, die es beim ersten verschobenen Kontrollpunkt hatte.',
+  'freeform.netFound': '{n0} × {n1} Abschnitte, {n2} × {n3} Kontrollpunkte, höchstens {n4} mm von der Fläche entfernt.',
+  'freeform.netOf': '{o0}: {text}',
   'freeform.spansU': 'Abschnitte U',
   'freeform.spansV': 'Abschnitte V',
   'freeform.direction': 'Richtung',
@@ -2107,6 +2114,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Bedingung an {o0} wird nicht verwendet: Keine gewählte Fläche hat diese Kante.',
   'warning.Freeform.EditsBound':
     'Eintrag {n0} verschiebt nichts: Die gehaltenen Kanten binden alle seine Kontrollpunkte. Mehr Abschnitte verwenden.',
+  'warning.Freeform.NetBound':
+    'Die gehaltenen Kanten binden jeden Kontrollpunkt des Netzes von {o0}: Keiner bleibt zum Verschieben. Mehr Abschnitte verwenden oder die Kanten mit einer niedrigeren Stetigkeit halten.',
   'warning.Freeform.EditsReplaced': 'Eintrag {n0} wurde an einem anderen Netz gemacht und wird angenähert angewendet.',
   'warning.Rib.PartlyOpen':
     'Neben den Kurven {objects} schließen die Körper nicht jeden Teil der Rippe ab: Die offenen Teile werden ausgelassen.',
@@ -2188,6 +2197,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.DegreeOutOfRange': 'Der Grad eines Netzes muss zwischen 1 und 11 liegen (er ist {n0}).',
   'error.Parameter.SpansOutOfRange':
     'Die Zahl der Abschnitte eines Netzes muss zwischen 1 und 50 liegen (sie ist {n0}).',
+  'error.Parameter.NetToleranceTooFine':
+    'Die Toleranz des Netzes muss mindestens {n1} mm betragen (sie ist {n0} mm): Näher beieinander liegende Punkte gelten als derselbe.',
   'error.Parameter.SpansBelowCubic':
     'Ein Netz vom Grad {n0} hat in dieser Richtung nur einen Abschnitt ({n1} verlangt). Für mehr Abschnitte den Grad auf 3 erhöhen.',
   'error.Parameter.RadiusOutOfRange': 'Das Abklingen von Eintrag {n0} darf nicht negativ sein (es ist {n1}).',
@@ -2755,9 +2766,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Freeform.NoTarget':
     'Die Fläche neben {o0} lässt sich entlang der Kante nicht vermessen, um ihre Stetigkeit zu halten.',
   'error.Operation.Freeform.EdgeOff':
-    'Das Netz erreicht {o0} nicht: Es liegt bis zu {n0} mm von der Kante entfernt. Mehr Abschnitte oder ein höherer Grad können helfen.',
+    'Das Netz erreicht {o0} nicht: Es bleibt bis zu {n0} mm von der Kante entfernt, erlaubt sind höchstens {n1} mm. Mehr Abschnitte oder ein höherer Grad können helfen. Eine offene Kante lässt sich auch auf „Frei“ stellen: Dann muss das Netz ihr nicht folgen.',
   'error.Operation.Freeform.ContinuityMissed':
     'Das Netz verfehlt G{n0} an {o0} (gemessen {n1}). Mehr Abschnitte oder ein höherer Grad können helfen.',
+  'error.Operation.Freeform.CornerOffTangent':
+    'Das Netz kann an {o0} nicht tangential sein: Am Ende dieser Kante weichen die Kanten, die das Netz halten, um {n0}° von der Fläche daneben ab. Mehr Abschnitte ändern daran nichts. Diese Kante auf G0 stellen, dann wird nur ihre Lage gehalten.',
   'error.Operation.Freeform.BaseFolds':
     'Das neu aufgebaute Netz von {o0} faltet sich über sich selbst. Mehr Abschnitte oder eine andere Richtung können helfen.',
   'error.Operation.Freeform.Folds':
@@ -2765,6 +2778,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Freeform.Crosses': 'Die neu aufgebaute {o0} schneidet {o1}.',
   'error.Operation.Freeform.NotSymmetric':
     'Eintrag {n0} ist gespiegelt, aber das Netz von {o0} ist zu seiner Ebene nicht symmetrisch.',
+  'error.Operation.Freeform.ToleranceNotReached':
+    'Das Netz von {o0} kommt mit bis zu {n1} Abschnitten je Richtung nicht näher als {n0} mm an die Fläche heran. Eine gröbere Toleranz oder einen höheren Grad wählen.',
+  'error.Operation.Freeform.NetNotOrdered':
+    'Kein Netz von {o0} innerhalb dieser Toleranz hat mit bis zu {n1} Abschnitten je Richtung geordnete Kontrollpunkte. Geordnet kommt ein Netz auf {n0} mm an die Fläche heran: diese oder eine gröbere Toleranz wählen oder die Zahl der Abschnitte selbst angeben.',
+  'error.Operation.Freeform.NetNeverOrdered':
+    'Kein Netz von {o0} hat mit bis zu {n0} Abschnitten je Richtung geordnete Kontrollpunkte, gleich bei welcher Toleranz: Die Fläche selbst ist uneben. Die Zahl der Abschnitte selbst angeben oder zuerst die Fläche glätten.',
   'error.Operation.Freeform.NotConverged':
     'Das Netz von {o0} hat sich nicht so eingestellt, dass es seine Kanten hält.',
   'error.Operation.Offset.NothingLeft':

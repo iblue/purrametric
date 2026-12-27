@@ -1,7 +1,7 @@
 //! Tests of the operation Freeform: the rows of the table of cases of the feature that the operation decides.
 
 use std::collections::BTreeMap;
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_3};
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
@@ -9,14 +9,16 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{EditEntry, EditFrame, NetSpace};
 use pm_geometry::{Circle, Continuity, Curve, CurveEval, Frame, NurbsSurface, Plane, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
-use pm_numerics::{MAX_LOCAL_TOL, Vec2, Vec3};
+use pm_numerics::{MAX_LOCAL_TOL, Vec2, Vec3, cos, sin};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, CheckScope, Direction, EdgeId, FaceId, Facing, World};
 
 use crate::boolean_tests::{block, extruded_from, name_all, tube};
 use crate::prelude::*;
 use crate::tests::segment;
-use crate::{FreeformError, FreeformSpec, NoChartReason, ProfileLoop, ProfileSegment};
+use crate::{
+    FREEFORM_MAX_SPANS, FreeformError, FreeformSpace, FreeformSpec, NoChartReason, ProfileLoop, ProfileSegment,
+};
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -26,11 +28,24 @@ fn name(token: Token, n: u32) -> Name {
 fn spec(faces: Vec<FaceId>, degree: [usize; 2], spans: [usize; 2]) -> FreeformSpec {
     FreeformSpec {
         faces,
-        space: NetSpace { degree, spans },
+        space: FreeformSpace::Fixed(NetSpace { degree, spans }),
         direction: None,
         conditions: BTreeMap::new(),
         edits: Vec::new(),
     }
+}
+
+/// A Freeform of `faces` into nets of `degree` within `tolerance`, without direction, conditions or edits.
+fn spec_within(faces: Vec<FaceId>, degree: [usize; 2], tolerance: f64) -> FreeformSpec {
+    FreeformSpec {
+        space: FreeformSpace::Tolerance { degree, tolerance },
+        ..spec(faces, degree, [1, 1])
+    }
+}
+
+/// The spans of a net per direction.
+fn spans_of(net: &NurbsSurface) -> [usize; 2] {
+    [net.u_knots(), net.v_knots()].map(|knots| knots.intervals().count())
 }
 
 /// An entry in `space` that moves `nodes` by `offset` in the axes of the World, without falloff.
@@ -347,6 +362,190 @@ fn an_order_the_net_cannot_carry_misses_the_continuity_and_one_it_can_holds() {
         assert_eq!(condition.used, None);
         assert!(matches!(world.edge(condition.edge).curve(), Curve::Surface(_)));
         assert_eq!(world.edge(condition.edge).tol(), None);
+    }
+}
+
+#[test]
+fn a_tangency_the_held_sides_contradict_at_a_corner_is_refused_with_the_angle_there() {
+    // The upper end of a block asked to be tangent to one wall: its other sides stay in the plane of the end, square to
+    // that wall, whatever the spans.
+    let by_tolerance = |face| spec_within(vec![face], [5, 5], 0.01);
+    let by_numbers = |face| spec(vec![face], [5, 5], [2, 2]);
+    for asked in [&by_tolerance as &dyn Fn(FaceId) -> FreeformSpec, &by_numbers] {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 5.0));
+        let (upper, wall) = (facing(&world, body, Vec3::Z), facing(&world, body, -Vec3::Y));
+        let edge = world
+            .face(upper)
+            .lanes()
+            .map(|lane| lane.edge())
+            .find(|edge| edge.lanes().any(|lane| lane.face().id() == wall))
+            .expect("the Edge between them")
+            .id();
+        let mut asked = asked(upper);
+        asked.conditions.insert(edge, Some(Continuity::G1));
+        match world.freeform(&asked) {
+            Err(FreeformError::CornerOffTangent { edge: named, angle }) => {
+                assert_eq!(named, edge);
+                assert!((angle - FRAC_PI_2).abs() < 1e-9, "{angle}");
+            }
+            other => panic!("the corner refused, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn within_a_tolerance_a_held_round_takes_the_fewest_spans_that_are_accepted() {
+    // The round is held in position at its arcs and tangent at its lines. Its shape needs a span along the arcs, the
+    // tangent at the ends of the lines needs more (three miss it), and nothing asks for a second one along the lines.
+    let rebuilt = |space: FreeformSpace| {
+        let mut world = World::new();
+        let body = rounded_block(&mut world);
+        let round = round_of(&world, body);
+        let mut asked = spec(vec![round], [5, 5], [1, 1]);
+        asked.direction = Some(arcs_of(&world, round)[0]);
+        asked.space = space;
+        let result = world.freeform(&asked);
+        (world, body, result)
+    };
+    let degree = [5, 5];
+    let (mut world, body, report) = rebuilt(FreeformSpace::Tolerance {
+        degree,
+        tolerance: 0.01,
+    });
+    let face = report.expect("a round rebuilt").faces.remove(0);
+    checked(&mut world, body);
+    let [u, v] = spans_of(&face.base);
+    assert!(u > 3 && u <= 12 && v == 1, "{u} x {v}");
+    assert!(face.deviation < 0.01, "{}", face.deviation);
+    let spans = [u - 1, v];
+    let (_, _, fewer) = rebuilt(FreeformSpace::Fixed(NetSpace { degree, spans }));
+    assert!(
+        matches!(fewer, Err(FreeformError::ContinuityMissed { .. })),
+        "{fewer:?}"
+    );
+    // The same space typed as numbers is the same net.
+    let spans = [u, v];
+    let (_, _, typed) = rebuilt(FreeformSpace::Fixed(NetSpace { degree, spans }));
+    let typed = typed.expect("the space found is accepted").faces.remove(0);
+    assert_eq!(typed.base.points(), face.base.points());
+    assert_eq!(typed.deviation, face.deviation);
+}
+
+#[test]
+fn a_tolerance_the_most_spans_miss_is_refused_with_the_distance_they_reach() {
+    // At degree 1 a net has one span: it cuts the round by its sagitta, 4 (1 - cos 45°) = 1.17, at most.
+    let mut world = World::new();
+    let (_, plane, round, shared) = plane_and_round(&mut world);
+    let mut asked = spec_within(vec![round], [1, 1], 0.01);
+    asked.conditions.insert(shared, Some(Continuity::G0));
+    asked.direction = Some(arcs_of(&world, round)[0]);
+    match world.freeform(&asked) {
+        Err(FreeformError::ToleranceNotReached { face, deviation }) => {
+            assert_eq!(face, round);
+            assert!(deviation > 0.3 && deviation < 1.5, "{deviation}");
+        }
+        other => panic!("a tolerance missed, got {other:?}"),
+    }
+    // A plane has nothing to miss.
+    let report = world
+        .freeform(&spec_within(vec![plane], [5, 5], 0.01))
+        .expect("a plane rebuilt");
+    assert_eq!(spans_of(&report.faces[0].base), [1, 1]);
+    assert!(report.faces[0].deviation < 1e-9);
+}
+
+/// A prism of height 10 on a profile of four sides, one of which runs 120 along y = 0 and then through 60° of an arc
+/// of radius 22 tangent to it: a side whose curvature jumps in its middle. With it the Edges of that line and that arc
+/// at the upper end.
+fn line_into_arc(world: &mut World) -> (BodyId, FaceId, [EdgeId; 2]) {
+    let (radius, turn) = (22.0, FRAC_PI_3);
+    let start = 120.0;
+    let end = (start + radius * sin(turn), radius * (1.0 - cos(turn)));
+    let p = [(0.0, -20.0), (155.0, -20.0), end, (start, 0.0), (0.0, 0.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let arc = ProfileSegment {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(start, radius, 0.0), Vec3::Z, Vec3::X).expect("not parallel"),
+            radius,
+        )),
+        t0: -FRAC_PI_2,
+        t1: turn - FRAC_PI_2,
+        direction: Direction::Against,
+        name: name(Token::Arc, 3),
+    };
+    let segments = vec![
+        segment(p[0], p[1], 1),
+        segment(p[1], p[2], 2),
+        arc,
+        segment(p[3], p[4], 4),
+        segment(p[4], p[0], 5),
+    ];
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let corners = p.to_vec();
+    let body = extruded_from(world, 1, frame, &[ProfileLoop { segments, corners }], 10.0);
+    let upper = facing(world, body, Vec3::Z);
+    let of = |along: &dyn Fn(&Curve, f64) -> bool| {
+        let edges = world.face(upper).lanes().map(|l| l.edge());
+        let mut found = edges.filter(|e| along(e.curve(), (e.t0() + e.t1()) / 2.0));
+        let edge = found.next().expect("the Edge").id();
+        assert!(found.next().is_none(), "one such Edge");
+        edge
+    };
+    let line = of(&|curve, t| matches!(curve, Curve::Line(_)) && curve.eval(t).y.abs() < MAX_LOCAL_TOL);
+    let arc = of(&|curve, _| matches!(curve, Curve::Circle(_)));
+    (body, upper, [line, arc])
+}
+
+#[test]
+fn a_held_side_that_runs_from_a_line_into_an_arc_is_refused_with_the_edge_and_its_gap() {
+    // The net has a continuous curvature, the side has not: with the most spans it still misses it by more than the
+    // largest tolerance of an Edge, by a tolerance and by numbers alike.
+    let by_tolerance = |face| spec_within(vec![face], [5, 5], 0.01);
+    let by_numbers = |face| spec(vec![face], [5, 5], [FREEFORM_MAX_SPANS; 2]);
+    for asked in [&by_tolerance as &dyn Fn(FaceId) -> FreeformSpec, &by_numbers] {
+        let mut world = World::new();
+        let (_, upper, side) = line_into_arc(&mut world);
+        match world.freeform(&asked(upper)) {
+            Err(FreeformError::EdgeOff { edge, gap }) => {
+                assert!(side.contains(&edge), "{edge:?} of {side:?}");
+                assert!(gap > MAX_LOCAL_TOL && gap < 10.0 * MAX_LOCAL_TOL, "{gap}");
+            }
+            other => panic!("the side missed, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn between_held_sides_a_row_stays_free() {
+    // An order of k on two opposite sides binds k + 1 rows at each; a quintic net of n spans has n + 5 rows.
+    let rebuilt = |level: Continuity| {
+        let mut world = World::new();
+        let (_, face) = flat(&mut world, &[(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)]);
+        let mut asked = spec_within(vec![face], [5, 5], 0.01);
+        let edges: Vec<EdgeId> = world.face(face).lanes().map(|l| l.edge().id()).collect();
+        asked.direction = Some(edges[0]);
+        asked.conditions = [edges[0], edges[2]].map(|edge| (edge, Some(level))).into();
+        let report = world.freeform(&asked).expect("an open sheet held to itself");
+        let face = &report.faces[0];
+        (spans_of(&face.base), face.bound.iter().filter(|&&bound| !bound).count())
+    };
+    assert_eq!(rebuilt(Continuity::G0), ([1, 1], 24));
+    assert_eq!(rebuilt(Continuity::G1), ([1, 1], 12));
+    assert_eq!(rebuilt(Continuity::G2), ([1, 2], 6));
+    assert_eq!(rebuilt(Continuity::G3), ([1, 4], 6));
+}
+
+#[test]
+fn two_faces_rebuilt_within_a_tolerance_are_accepted_together() {
+    let mut world = World::new();
+    let (body, plane, round, shared) = plane_and_round(&mut world);
+    let mut asked = spec_within(vec![plane, round], [5, 5], 0.001);
+    asked.conditions.insert(shared, Some(Continuity::G1));
+    let report = world.freeform(&asked).expect("both rebuilt");
+    checked(&mut world, body);
+    assert!(world.edge(shared).is_smooth());
+    for face in &report.faces {
+        assert!(face.deviation < 0.001 + 1e-6, "{}", face.deviation);
     }
 }
 

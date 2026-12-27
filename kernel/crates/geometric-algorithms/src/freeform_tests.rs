@@ -8,7 +8,7 @@ use pm_geometry::{
     Circle, Curve, Cylinder, Frame, KnotVector, Line, Line2, PCurve, Plane, SQUARE_SIDES, SidePiece, SidesMap, Surface,
     SurfaceEval,
 };
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Vec2, Vec3, cos, sin};
 
 use crate::freeform::{
     FreeformBase, FreeformFitError, FreeformInput, FreeformPiece, NetSpace, OtherSide, freeform_base, freeform_bound,
@@ -163,6 +163,36 @@ fn a_box_fit_maps_the_unit_square_in_the_selected_frame_without_binding_its_rows
         FreeformBase::in_box(&limited, frame, bounds, space),
         Err(FreeformFitError::Map(_))
     ));
+}
+
+#[test]
+fn the_deviation_is_the_largest_distance_also_between_the_places_of_the_fit() {
+    let face = Face::quarter_cylinder();
+    let map = face.map();
+    for (degree, spans) in [([3, 1], [1, 1]), ([5, 3], [2, 1]), ([4, 4], [3, 2])] {
+        let input = FreeformInput {
+            surface: &face.surface,
+            map: &map,
+            space: NetSpace { degree, spans },
+            pieces: face.pieces([None; 4]),
+            lever: 30.0,
+        };
+        let base = freeform_base(&input).expect("a net");
+        // The cylinder is straight along t: a dense row is a dense net.
+        let dense = (0..=20_000)
+            .map(|k| f64::from(k) / 20_000.0)
+            .map(|s| {
+                let uv = map.point(s, 0.5);
+                base.surface.eval(s, 0.5).dist(face.surface.eval(uv.x, uv.y))
+            })
+            .fold(0.0, f64::max);
+        assert!(dense > 1e-6, "{dense}");
+        assert!(
+            (base.deviation - dense).abs() < 1e-3 * dense,
+            "{} for {dense}",
+            base.deviation
+        );
+    }
 }
 
 #[test]
@@ -371,6 +401,53 @@ fn two_other_sides_that_fold_back_have_no_common_tangent_plane() {
         freeform_base(&input).err(),
         Some(FreeformFitError::NoCommonTangentPlane { side: 0, piece: 0 })
     );
+}
+
+#[test]
+fn a_corner_tells_how_far_its_held_sides_leave_the_plane_a_piece_asks_for() {
+    // The rectangle in the plane z = 1, its first side held tangent to a plane through that side tilted by an angle:
+    // the held side it meets in the corner stays in z = 1, so the two planes part by that angle.
+    let face = Face::rectangle();
+    let map = face.map();
+    let tilt = 0.25_f64;
+    let normal = Vec3::new(0.0, -sin(tilt), cos(tilt));
+    let beside = Surface::Plane(Plane::new(Frame::new(Vec3::Z, normal, Vec3::X).expect("a frame")));
+    let along = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)));
+    let mismatch = |orders: [Option<usize>; SQUARE_SIDES], is_tilted: bool| {
+        let mut pieces = face.pieces(orders);
+        if is_tilted {
+            pieces[0][0].as_mut().expect("held").others = vec![OtherSide {
+                surface: &beside,
+                pcurve: &along,
+                facing: 1.0,
+                left: true,
+            }];
+        }
+        let input = FreeformInput {
+            surface: &face.surface,
+            map: &map,
+            space: NetSpace {
+                degree: [3, 3],
+                spans: [1, 1],
+            },
+            pieces,
+            lever: 5.0,
+        };
+        input.corner_mismatch(0, 0)
+    };
+    let near = |found: Option<f64>, angle: f64| found.is_some_and(|found| (found - angle).abs() < 1e-12);
+    // Either neighbour alone makes a corner, the one before it and the one after it.
+    for orders in [[Some(1), Some(0), None, None], [Some(1), None, None, Some(0)]] {
+        assert!(near(mismatch(orders, false), 0.0), "{orders:?}");
+        assert!(
+            near(mismatch(orders, true), tilt),
+            "{orders:?}: {:?}",
+            mismatch(orders, true)
+        );
+    }
+    // Without a held neighbour, or held in position only, nothing contradicts the piece.
+    assert_eq!(mismatch([Some(1), None, Some(0), None], true), None);
+    assert_eq!(mismatch([Some(0), Some(0), None, Some(0)], true), None);
 }
 
 #[test]

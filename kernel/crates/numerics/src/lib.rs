@@ -160,6 +160,6 @@ pub use swings::swings;
 pub use traced::{TracedPoints, TracedPolyline, TracedSegments, TracedVector};
 pub use transform::Transform;
 pub use trig::TrigPolynomial;
-pub use turning::turning;
+pub use turning::{polyline_turning, turning};
 pub use twist2::{TWIST_SERIES_BELOW, Twist2, Twisted};
 pub use vector::{NearestPlace, Vec2, Vec3};

@@ -2,8 +2,9 @@
 //! beside it, a net nobody can work with and the mark of a surface that ripples.
 
 use std::cmp::Ordering;
+use std::f64::consts::PI;
 
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact, larger_exact, part_bound, turning};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact, larger_exact, part_bound, polyline_turning, turning};
 
 use crate::domain::ParameterAxis;
 use crate::eval::SurfaceEval;
@@ -14,6 +15,12 @@ use crate::spline_data::greville_abscissae;
 /// them the line may turn to and fro unseen; within one span of a spline of the degrees in use it bends the other way
 /// a few times at most, so that eight parts see it.
 const PLACES_PER_SPAN: usize = 8;
+
+/// How much more the rows of an ordered net may turn than the lines of its surface beside them, in rad: 15°. With an
+/// excess of 11° to 12° the rows still follow the surface to the eye, at 19° one of them shows a kink, and from 35° on
+/// the points swing beside it; the bound lies between the first two. Judged on the nets of fills of degree 5,
+/// independent of their size.
+pub const ORDERED_EXCESS: f64 = PI / 12.0;
 
 /// How the rows of control points along one direction of a net lie, the worst of all rows ([`NurbsSurface::net_order`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,6 +34,26 @@ pub struct NetOrder {
     /// The largest ratio between two neighbouring legs of a row, each over the distance of the parameters its points
     /// stand for ([`greville_abscissae`]); 1 for even rows.
     pub ratio: f64,
+}
+
+impl NetOrder {
+    /// Whether the rows follow the surface: they turn by at most [`ORDERED_EXCESS`] more than it does.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{NetOrder, ORDERED_EXCESS};
+    ///
+    /// let rows = NetOrder { excess: 0.02, bend: 0.3, ratio: 1.4 };
+    /// assert!(rows.is_ordered());
+    /// assert!(!NetOrder { excess: 2.0 * ORDERED_EXCESS, ..rows }.is_ordered());
+    /// ```
+    pub fn is_ordered(&self) -> bool {
+        let turned = "how much the rows turn against the bound of ordered ones; a tie counts as ordered";
+        compare_exact(self.excess, ORDERED_EXCESS, turned) != Ordering::Greater
+    }
 }
 
 impl NurbsSurface {
@@ -117,7 +144,10 @@ impl NurbsSurface {
                 })
                 .map(|(leg, step)| (leg[1] - leg[0]) * (1.0 / step))
                 .collect();
-            order.excess = largest(order.excess, turning(legs.iter().copied()) - turning(tangents));
+            order.excess = largest(
+                order.excess,
+                polyline_turning(&row, LINEAR_RESOLUTION) - turning(tangents),
+            );
             for pair in legs.windows(2) {
                 let ratio = pair[0].length() / pair[1].length();
                 order.bend = largest(order.bend, turning(pair.iter().copied()));
@@ -170,7 +200,7 @@ mod tests {
         let mut row = quarter(4);
         row[4] = row[4] * 1.3;
         let order = strip(4, &row).net_order(ParameterAxis::U);
-        assert!(order.excess > 1.0, "{order:?}");
+        assert!(order.excess > 1.0 && !order.is_ordered(), "{order:?}");
         assert!(order.bend > 0.7 && order.ratio > 1.2, "{order:?}");
     }
 

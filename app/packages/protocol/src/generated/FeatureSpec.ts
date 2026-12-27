@@ -21,6 +21,7 @@ import type { FilletSizeKind } from "./FilletSizeKind";
 import type { FilletTransition } from "./FilletTransition";
 import type { FreeformEdgeSpec } from "./FreeformEdgeSpec";
 import type { FreeformEntrySpec } from "./FreeformEntrySpec";
+import type { FreeformSpans } from "./FreeformSpans";
 import type { GuideInfluence } from "./GuideInfluence";
 import type { HelixSize } from "./HelixSize";
 import type { HoleEnd } from "./HoleEnd";
@@ -567,9 +568,9 @@ faces: Array<NameId>,
  */
 degree: [number, number], 
 /**
- * The number of uniform spans along U and along V, from 1; one at a degree below 3.
+ * The number of uniform spans along U and along V, or the tolerance that finds it.
  */
-spans: [number, number], 
+spans: FreeformSpans, 
 /**
  * The edge along which U runs; none for the side along which the face's surface changes most in its first
  * parameter.

@@ -1,6 +1,9 @@
 //! How much a run of directions turns: the measure by which a row of control points that runs to and fro is told from
 //! one that follows a bend.
 
+use std::cmp::Ordering;
+
+use crate::compare::compare_exact;
 use crate::vector::Vec3;
 
 /// The whole turning of `directions`, in rad: the sum of the angles between neighbours.
@@ -44,6 +47,36 @@ pub fn turning(directions: impl IntoIterator<Item = Vec3>) -> f64 {
     sum
 }
 
+/// The whole turning of the polyline through `points`, in rad: that of its legs ([`turning`]). A leg not longer than
+/// `resolution` has no direction that means anything and is passed over.
+///
+/// # Parameters
+/// - `points`: the points in their order, of any number.
+/// - `resolution`: the length up to which two neighbouring points count as one, at least 0.
+///
+/// # Returns
+/// The sum, at least 0; 0 for fewer than three points.
+///
+/// # Cost
+/// One angle per point, no allocation.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{Vec3, polyline_turning};
+///
+/// let corner = [Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y];
+/// assert!((polyline_turning(&corner, 1e-6) - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+/// ```
+pub fn polyline_turning(points: &[Vec3], resolution: f64) -> f64 {
+    let long = "the length of a leg against the least one that counts; a tie counts for nothing";
+    turning(
+        points
+            .windows(2)
+            .map(|leg| leg[1] - leg[0])
+            .filter(|leg| compare_exact(leg.length(), resolution, long) == Ordering::Greater),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
@@ -72,5 +105,17 @@ mod tests {
     fn to_and_fro_adds_up_and_a_zero_vector_is_passed_over() {
         let back = turning([Vec3::X, Vec3::ZERO, -Vec3::X, Vec3::ZERO, Vec3::X]);
         assert!((back - 2.0 * PI).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_polyline_turns_by_its_legs_and_a_leg_too_short_to_count_by_nothing() {
+        // A quarter turn, with a point moved by a nanometre beside a corner: its short legs point anywhere.
+        let bend = [Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y * 1e-9, Vec3::X + Vec3::Y];
+        let square = polyline_turning(&bend, 1e-6);
+        assert!((square - FRAC_PI_2).abs() < 1e-8, "{square}");
+        let astray = [Vec3::ZERO, Vec3::X, Vec3::X - Vec3::X * 1e-9, Vec3::X * 2.0];
+        assert!(polyline_turning(&astray, 1e-6) < 1e-8);
+        assert!(polyline_turning(&astray, 0.0) > PI);
+        assert_eq!(polyline_turning(&bend[..2], 1e-6), 0.0);
     }
 }

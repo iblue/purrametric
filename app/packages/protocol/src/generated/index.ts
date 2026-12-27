@@ -138,6 +138,7 @@ export * from './FreeformEntrySpec';
 export * from './FreeformEntryView';
 export * from './FreeformFaceView';
 export * from './FreeformFrame';
+export * from './FreeformSpans';
 export * from './FreeformView';
 export * from './GuideInfluence';
 export * from './HelixSize';

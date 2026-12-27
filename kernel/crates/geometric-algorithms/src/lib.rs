@@ -49,6 +49,7 @@ mod draft;
 #[cfg(test)]
 mod draft_tests;
 mod enclosed_surface;
+mod fewest_spans;
 mod flatten;
 mod flattening;
 mod freeform;
@@ -66,8 +67,10 @@ mod lying_tests;
 mod march;
 mod meeting;
 mod meownurbs;
+mod net_search;
 mod offset;
 mod overlay;
+mod passing_count;
 mod patch_tree;
 mod planar_loop;
 mod plane_crossing;
@@ -113,6 +116,7 @@ pub use curve_distance::{CurveFoot, PreparedCurve};
 pub use departure::{GeometricAlgorithmsSurfaceGraph, SpringZone};
 pub use draft::{Draft, DraftRefusal};
 pub use enclosed_surface::EnclosedSurface;
+pub use fewest_spans::{LineFit, LineSpans, SpanWish, fewest_spans, line_fit};
 pub use flatten::Flattened;
 pub use flattening::{
     ANGLE_DISTANCE_RATIO, ANGLE_HALVINGS, Bending, BentFlat, CUT_TOLERANCE, FLATTENINGS_KEPT, FacesMetric,
@@ -135,8 +139,10 @@ pub use meownurbs::{
     Fairing, FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowFailure, MeowFill, MeowSource, meow_fill,
     thin_plate_fill,
 };
+pub use net_search::{NetSearch, NetSearchError, NetWish};
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};
 pub use overlay::{Overlay, OverlayBase, OverlayCorner};
+pub use passing_count::passing_count;
 pub use planar_loop::{CONTAINMENT_PROBE_DEPTH, PlanarLoop, PlanarPiece, RAY_OVERSHOOT_FACTOR};
 pub use pm_geometry::{UnverifiedContact, UnverifiedInterval};
 pub use rebuild::{REBUILD_MIN_DEGREE, Rebuild, RebuildError, RebuildMethod, Rebuilt, RebuiltCorner, RebuiltPlace};

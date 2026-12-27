@@ -52,6 +52,7 @@ use pm_trace::{Counter, Trace};
 
 use crate::DistanceCheck;
 use crate::curve_distance::{PreparedChain, foot_near, max_distance_between_chains};
+use crate::passing_count::passing_count;
 
 /// The lowest degree of a rebuild: a quadratic is the lowest degree that bends.
 pub const REBUILD_MIN_DEGREE: u32 = 2;
@@ -673,26 +674,21 @@ impl<'c> Rebuilding<'c> {
         })
     }
 
-    /// A count from `fewest` to `most` whose fit lies within `tolerance` of the chain and whose predecessor's does not
-    /// (or `fewest`): from the fewest, the spans doubled until a fit lies within it, then the interval between the
-    /// last count above it and the first within halved. With whether one was found: where even `most` misses, the fit
-    /// with the smallest deviation.
+    /// The fit with a count from `fewest` to `most` that lies within `tolerance` of the chain and whose predecessor's
+    /// does not (or that of `fewest`), found by doubling the spans and halving ([`passing_count`]). With whether one
+    /// was found: where even `most` misses, the fit with the smallest deviation.
     ///
     /// # Errors
     /// Those of [`Rebuilding::fit`].
     fn search(&self, tolerance: f64, fewest: usize, most: usize) -> Result<(Fit, bool), RebuildError> {
-        // The deviation against the tolerance: within the linear resolution of it the measurement cannot tell.
-        let within =
-            |fit: &Fit| compare_with_tolerance(fit.deviation, tolerance, LINEAR_RESOLUTION) != Comparison::Greater;
         let mut closest: Option<Fit> = None;
-        let mut above: Option<usize> = None;
-        let mut count = fewest;
-        let (mut first_within, mut found) = loop {
+        let grown = |count: usize| count + self.spans(count);
+        let found = passing_count(fewest, most, grown, |count| {
             let fit = self.fit(count)?;
-            if within(&fit) {
-                break (count, fit);
+            // Within the linear resolution of the tolerance the measurement cannot tell.
+            if compare_with_tolerance(fit.deviation, tolerance, LINEAR_RESOLUTION) != Comparison::Greater {
+                return Ok(Some(fit));
             }
-            above = Some(count);
             let closer = closest.as_ref().is_none_or(|c| {
                 compare_exact(
                     fit.deviation,
@@ -703,23 +699,12 @@ impl<'c> Rebuilding<'c> {
             if closer {
                 closest = Some(fit);
             }
-            if count == most {
-                return Ok((closest.expect("a fit was made"), false));
-            }
-            count = (count + self.spans(count)).min(most);
-        };
-        if let Some(mut last_above) = above {
-            while first_within - last_above > 1 {
-                let middle = last_above + (first_within - last_above) / 2;
-                let fit = self.fit(middle)?;
-                if within(&fit) {
-                    (first_within, found) = (middle, fit);
-                } else {
-                    last_above = middle;
-                }
-            }
-        }
-        Ok((found, true))
+            Ok(None)
+        })?;
+        Ok(match found {
+            Some(fit) => (fit, true),
+            None => (closest.expect("a fit was made"), false),
+        })
     }
 
     /// The foot of `point` on the pieces `base` of the fit from the parameter `start`, within the stretch that holds

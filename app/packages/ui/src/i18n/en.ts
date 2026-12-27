@@ -450,7 +450,7 @@ export const en = {
   'tip.freeform':
     'Move control points of a face rebuilt as a NURBS surface; its edges keep their continuity to the faces beside them.',
   'tip.rebuildFace':
-    'Rebuild faces as NURBS surfaces of a chosen degree and number of spans, keeping their edges and their continuity.',
+    'Rebuild faces as NURBS surfaces with an even net of control points, within a tolerance or with a chosen number of spans; their edges keep their continuity.',
   'tip.editNet':
     'Open the net of a face rebuilt by Freeform or Rebuild Face again and move its control points. A double click on the face does the same.',
   'tip.trimSurface': 'Trim surface bodies at a body or a plane and keep the pieces on one side of it.',
@@ -1426,6 +1426,13 @@ export const en = {
   'freeform.net': 'Net',
   'freeform.degreeU': 'Degree U',
   'freeform.degreeV': 'Degree V',
+  'freeform.spansBy': 'Spans by',
+  'freeform.spansTolerance': 'Tolerance',
+  'freeform.spansFixed': 'Number',
+  'freeform.tolerance': 'Tolerance',
+  'freeform.spansKept': 'The net keeps the spans it had when its first control point was moved.',
+  'freeform.netFound': '{n0} × {n1} spans, {n2} × {n3} control points, at most {n4} mm from the face.',
+  'freeform.netOf': '{o0}: {text}',
   'freeform.spansU': 'Spans U',
   'freeform.spansV': 'Spans V',
   'freeform.direction': 'Direction',
@@ -2034,6 +2041,8 @@ export const en = {
   'warning.Freeform.ConditionUnused': 'The condition on {o0} is not used: no chosen face has this edge.',
   'warning.Freeform.EditsBound':
     'Entry {n0} moves nothing: the held edges bind all its control points. Use more spans.',
+  'warning.Freeform.NetBound':
+    'The held edges bind every control point of the net of {o0}: none is left to move. Use more spans, or hold the edges with a lower continuity.',
   'warning.Freeform.EditsReplaced': 'Entry {n0} was made on another net and is applied approximately.',
   'warning.Rib.PartlyOpen':
     'Beside the curves {objects}, the bodies do not close off every part of the rib: the open parts are left out.',
@@ -2110,6 +2119,8 @@ export const en = {
     'A fill by the thin plate takes no guide curves. Remove the guide curves or choose the fairing meowNURBS.',
   'error.Parameter.DegreeOutOfRange': 'The degree of a net must lie between 1 and 11 (it is {n0}).',
   'error.Parameter.SpansOutOfRange': 'The number of spans of a net must lie between 1 and 50 (it is {n0}).',
+  'error.Parameter.NetToleranceTooFine':
+    'The tolerance of the net must be at least {n1} mm (it is {n0} mm): points closer than that count as the same.',
   'error.Parameter.SpansBelowCubic':
     'A net of degree {n0} has a single span in that direction ({n1} asked). Raise the degree to 3 for more spans.',
   'error.Parameter.RadiusOutOfRange': 'The falloff of entry {n0} must not be negative (it is {n1}).',
@@ -2623,9 +2634,11 @@ export const en = {
     'The faces at {o0} have no common tangent plane to keep. Choose G0 for this edge.',
   'error.Operation.Freeform.NoTarget': 'The face beside {o0} cannot be measured along the edge to keep its continuity.',
   'error.Operation.Freeform.EdgeOff':
-    'The net cannot reach {o0}: it lies up to {n0} mm from the edge. More spans or a higher degree can help.',
+    'The net cannot reach {o0}: it stays up to {n0} mm away from the edge, and at most {n1} mm is allowed. More spans or a higher degree can help. An open edge can also be set to Free: the net then need not follow it.',
   'error.Operation.Freeform.ContinuityMissed':
     'The net misses G{n0} at {o0} (measured {n1}). More spans or a higher degree can help.',
+  'error.Operation.Freeform.CornerOffTangent':
+    'The net cannot be tangent at {o0}: at the end of this edge, the edges that hold the net are {n0}° off the face beside it. More spans do not change that. Set this edge to G0 to hold it in position only.',
   'error.Operation.Freeform.BaseFolds':
     'The rebuilt net of {o0} folds over itself. More spans or another direction can help.',
   'error.Operation.Freeform.Folds':
@@ -2633,6 +2646,12 @@ export const en = {
   'error.Operation.Freeform.Crosses': 'The rebuilt {o0} crosses {o1}.',
   'error.Operation.Freeform.NotSymmetric':
     'Entry {n0} is mirrored, but the net of {o0} is not symmetric about its plane.',
+  'error.Operation.Freeform.ToleranceNotReached':
+    'The net of {o0} comes no closer to the face than {n0} mm with up to {n1} spans in each direction. Choose a coarser tolerance or a higher degree.',
+  'error.Operation.Freeform.NetNotOrdered':
+    'No net of {o0} within this tolerance has its control points in order with up to {n1} spans in each direction. In order, a net comes to {n0} mm from the face: choose that tolerance or a coarser one, or give the number of spans yourself.',
+  'error.Operation.Freeform.NetNeverOrdered':
+    'No net of {o0} has its control points in order with up to {n0} spans in each direction, whatever the tolerance: the face itself is uneven. Give the number of spans yourself, or smooth the face first.',
   'error.Operation.Freeform.NotConverged': 'The net of {o0} did not settle to keep its edges.',
   'error.Operation.Offset.NothingLeft':
     'Nothing is left of the offset: the distance reaches the centre of curvature of every face. It has to be less than {n0} mm, the radius of {o0}, or go to the other side.',
