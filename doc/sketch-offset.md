@@ -62,6 +62,7 @@ The radius of an offset circle is that of the source and the distance.
 | its distance is changed | it moves; the source stays |
 | a relation or a dimension on it | holds; the source moves where it has to; on the parallel of a freeform curve only a point (principle 5) |
 | dragging a curve or a point of it | the source moves; a dragged circle or arc grows with its source |
+| dropping a dragged point on it | the point snaps to it like to any curve, but not to the offset of its own curve, which goes along; nor does a point of the offset snap to what this is taken from |
 | Trim, Extend, Split, a corner tool, an edit of a spline | the curve is the user's, the rest follows |
 | the link is broken | all of it is the user's |
 | an offset, a mirror image or a pattern of it | follows it, but for a mirror image and a pattern of a freeform parallel (principle 5) |
