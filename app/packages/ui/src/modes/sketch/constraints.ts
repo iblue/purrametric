@@ -409,7 +409,13 @@ function piercing(selection: readonly NameId[], lookup: SketchLookup): readonly 
     return object?.kind === 'curve' || (object !== null && 'curve' in object && object.curve !== null);
   });
   return selection.length === 2 && point !== undefined && curve !== undefined
-    ? [{ type: 'mergePoints', keep: { type: 'pierce', curve, near: point }, remove: named(point) }]
+    ? [
+        {
+          type: 'mergePoints',
+          keep: { type: 'pierce', curve, near: { type: 'point', name: point } },
+          remove: named(point),
+        },
+      ]
     : [];
 }
 

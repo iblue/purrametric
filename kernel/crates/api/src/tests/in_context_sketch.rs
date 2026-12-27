@@ -4,7 +4,7 @@
 
 use pm_numerics::Vec3;
 use pm_protocol::assembly::{AssemblyRequest, AssemblyView, ComponentMotion, ComponentSource, OccurrenceReferenceView};
-use pm_protocol::sketch::{DimensionPick, SketchDerivationView, SurroundingObjectView};
+use pm_protocol::sketch::{DimensionPick, PierceNear, SketchDerivationView, SurroundingObjectView};
 
 use super::*;
 
@@ -338,7 +338,7 @@ fn an_edge_and_a_corner_of_another_component_are_taken_by_every_operation_as_tho
                 start: name(origin),
                 end: SketchRef::Pierce {
                     curve: upright,
-                    near: origin,
+                    near: PierceNear::Point { name: origin },
                 },
             },
             construction: false,

@@ -59,4 +59,8 @@ curve: NameId,
 /**
  * Which end, by which an operation names it ([`CurvePoint::Start`], [`CurvePoint::End`]).
  */
-end: SegmentEndView, };
+end: SegmentEndView, } | { "type": "pierce", 
+/**
+ * The curve.
+ */
+curve: NameId, };

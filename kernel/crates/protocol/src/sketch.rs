@@ -370,7 +370,7 @@ pub enum DerivationKindSpec {
 
 /// A reference to an object of the open sketch in an operation: an existing name, or an object an earlier operation
 /// of the same batch creates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum SketchRef {
@@ -397,14 +397,14 @@ pub enum SketchRef {
         /// Which of its points.
         role: CurvePoint,
     },
-    /// The point where a curve outside the sketch pierces its plane, where there are several the one nearest to a point
-    /// of the sketch: a point of the reference geometry the sketch takes from the curve (see the module). Merging the
-    /// point of the sketch into it puts the point on the curve in space.
+    /// The point where a curve outside the sketch pierces its plane, where there are several the one nearest to a place:
+    /// a point of the reference geometry the sketch takes from the curve (see the module). Merging a point of the sketch
+    /// into it puts the point on the curve in space.
     Pierce {
         /// The curve: an edge of the model, or an entity of an earlier sketch.
         curve: NameId,
-        /// The point of the sketch as it lies before the batch.
-        near: NameId,
+        /// The place that tells which of its points is meant.
+        near: PierceNear,
     },
     /// A point or an entity on another turn of a Surface Sketch whose Faces go around: its copy `turn` turns on, as
     /// the sketch shows it in its shadows, made where it does not exist yet. The copy follows the original.
@@ -413,6 +413,23 @@ pub enum SketchRef {
         of: TurnedRef,
         /// The turn, counted from the object: negative against the direction of the turns, 0 the object itself.
         turn: i32,
+    },
+}
+
+/// The place that tells which of the points where a curve pierces the plane [`SketchRef::Pierce`] refers to.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum PierceNear {
+    /// A point of the sketch as it lies before the batch.
+    Point {
+        /// Its name.
+        name: NameId,
+    },
+    /// A place in the coordinates of the sketch, as that of a point to snap to ([`SnapKindView::Pierce`]).
+    Place {
+        /// The place, in mm.
+        at: [f64; 3],
     },
 }
 
@@ -536,6 +553,13 @@ pub enum SnapKindView {
         curve: NameId,
         /// Which end, by which an operation names it ([`CurvePoint::Start`], [`CurvePoint::End`]).
         end: SegmentEndView,
+    },
+    /// Where a curve outside the sketch pierces its plane or touches it: a point of the curve in space, unlike the other
+    /// points of its image. An operation names it by the curve and the place ([`SketchRef::Pierce`],
+    /// [`PierceNear::Place`]).
+    Pierce {
+        /// The curve.
+        curve: NameId,
     },
 }
 

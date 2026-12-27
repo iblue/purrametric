@@ -451,9 +451,10 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
 
 /**
  * The existing point a snap stands for, if it stands for one, as found on its turn: a point it snapped to, or the
- * centre, the middle or an outermost point of an edge outside the sketch, which is a point of its reference geometry.
+ * centre, the middle or an outermost point of an edge outside the sketch or the place where one pierces its plane, which
+ * is a point of its reference geometry.
  */
-function existingPoint({ target }: Snap): Ref | null {
+function existingPoint({ target, position }: Snap): Ref | null {
   if (target.kind === 'point') {
     return turned(named(target.point), target.turn);
   }
@@ -467,6 +468,9 @@ function existingPoint({ target }: Snap): Ref | null {
       return turned({ type: 'pointOf', curve: target.offered.curve, role: 'mid' }, target.turn);
     case 'outermost':
       return turned({ type: 'pointOf', curve: target.offered.curve, role: target.offered.end }, target.turn);
+    case 'pierce':
+      // Only a planar sketch is offered one, which has no other turns.
+      return { type: 'pierce', curve: target.offered.curve, near: { type: 'place', at: position } };
     case 'intersection':
     case 'quadrant':
     case 'tangent':
@@ -529,6 +533,7 @@ export function relate(point: Ref, snapped: Snap, batch: SketchBatch, without: N
       case 'center':
       case 'arcMiddle':
       case 'outermost':
+      case 'pierce':
         break;
     }
   }

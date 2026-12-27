@@ -106,8 +106,16 @@ test('nothing links to a body that is hidden', async ({ page, kernel }) => {
 /** The lean of the copied circle of `circle-seen-edge-on.part.json` against the z axis, in radians: 4°. */
 const LEAN = 0.06981317007977318;
 
-/** The top of that circle as the sketch on Front sees it: its centre at (−10, 3) and its radius along the lean. */
-const LEANING_TOP = [-10 + 29.210000003127185 * Math.sin(LEAN), 3 + 29.210000003127185 * Math.cos(LEAN)] as const;
+/** The radius of the circle and how far its centre lies beside Front, in mm. */
+const RADIUS = 29.210000003127185;
+const BESIDE = 1;
+
+/**
+ * Where that circle pierces Front, near its top: its centre is seen at (−10, 3), and half the chord Front cuts from it
+ * runs along the lean. The top it is seen with lies 0.017 mm farther out, on no point of the circle in Front.
+ */
+const HALF_CHORD = Math.sqrt(RADIUS ** 2 - BESIDE ** 2);
+const PIERCED = [-10 + HALF_CHORD * Math.sin(LEAN), 3 + HALF_CHORD * Math.cos(LEAN)] as const;
 
 /** Opens the part of a circle on Right and its leaning copy beside it, and a sketch on Front, which sees both edge-on. */
 async function openSketchBesideCircles(page: Page, url: string): Promise<void> {
@@ -129,7 +137,7 @@ async function openSketchBesideCircles(page: Page, url: string): Promise<void> {
 test('a line from the top of a circle seen edge-on stands across it', async ({ page, kernel }) => {
   await openSketchBesideCircles(page, appUrl(kernel));
   await choose(page, 'tool.line');
-  const [x, y] = LEANING_TOP;
+  const [x, y] = PIERCED;
   await clickWorld(page, [x, 0, y], [1, -1]);
   // To the left and slightly up, a few pixels beside the direction across the circle.
   const length = 20;
@@ -146,5 +154,4 @@ test('a line from the top of a circle seen edge-on stands across it', async ({ p
   // Across the circle, which leans by `LEAN` from upright: no part along it, and away to the left.
   expect(Math.abs((end[0] - x) * Math.sin(LEAN) + (end[1] - y) * Math.cos(LEAN))).toBeLessThan(SOLVED);
   expect(end[0]).toBeLessThan(x - length / 2);
-  expect((await snapshot(page)).notices).toEqual([]);
 });

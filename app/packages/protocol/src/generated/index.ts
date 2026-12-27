@@ -220,6 +220,7 @@ export * from './PartView';
 export * from './PieceContact';
 export * from './PieceEnds';
 export * from './PieceSnapshot';
+export * from './PierceNear';
 export * from './PlaneChoice';
 export * from './PlaneDefinition';
 export * from './PlaneDisplay';

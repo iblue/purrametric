@@ -524,7 +524,7 @@ describe('seenOf', () => {
     expect(seenOf({ type: 'created', op: 0, index: 1 })).toBeNull();
     expect(seenOf(turned({ type: 'created', op: 0, index: 1 }, 1))).toBeNull();
     expect(seenOf({ type: 'pointOf', curve: 6, role: 'center' })).toBeNull();
-    expect(seenOf({ type: 'pierce', curve: 6, near: 7 })).toBeNull();
+    expect(seenOf({ type: 'pierce', curve: 6, near: { type: 'point', name: 7 } })).toBeNull();
   });
 });
 
