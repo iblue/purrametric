@@ -355,8 +355,9 @@ impl<'a> Plate<'a> {
     /// Refined where the fill misses, as meowNURBS refines: from a grid of [`SPANS_START`] spans along the longer side,
     /// every knot interval that holds a point of an edge farther from the fill than the tolerance, or a sample where
     /// the fill is not tangent as asked, is halved along the axis the edge mainly runs along there (and one much wider
-    /// than the one beside it with it, [`Spans`]), until it misses nowhere, the next grid would take more work to solve than the largest square grid of [`SPANS_MAX`] spans, or
-    /// its system is singular: the best grid's fill, checked and built.
+    /// than the one beside it with it, [`Spans`]), until it misses nowhere, the next grid would take more work to solve
+    /// than the largest square grid of [`SPANS_MAX`] spans, or its system is singular: the best grid's fill, checked
+    /// and built.
     fn refine(&self) -> Result<MeowFill, MeowFailure> {
         let (nu, nv) = self.dims(SPANS_START);
         let first = || Grid::new(self.p, (self.lo.x, self.hi.x), (self.lo.y, self.hi.y), nu, nv);

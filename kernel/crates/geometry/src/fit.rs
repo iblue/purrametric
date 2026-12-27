@@ -181,10 +181,10 @@ impl<P: FitPoint> Affine<P> {
 /// the last two, so a refinement that narrows towards a steep place by one halving per span is not held up.
 const SPILL_RATIO: f64 = 3.0;
 
-/// How many times as wide as the span beside it a graded span is at most ([`Place::graded`]). More than the 2 one halving
-/// makes, so that a refinement may narrow by one halving per span, and so that halving a span never makes it narrower than
-/// the one it is graded to; less than the 3 a break makes that stands in the place of the nearest of evenly spread ones,
-/// halfway between two of them, so that rounding decides neither.
+/// How many times as wide as the span beside it a graded span is at most ([`Place::graded`]). More than the 2 one
+/// halving makes, so that a refinement may narrow by one halving per span, and so that halving a span never makes it
+/// narrower than the one it is graded to; less than the 3 a break makes that stands in the place of the nearest of
+/// evenly spread ones, halfway between two of them, so that rounding decides neither.
 pub const GRADED_RATIO: f64 = 2.5;
 
 /// A place in the range of a fit: the fraction `fraction` of the way through the interval `interval` between two of
@@ -341,11 +341,11 @@ impl Place {
     ///
     /// For a spline whose own shape between what it is held to counts, as a surface of least energy does, and whose
     /// control points are to lie evenly: there a wide span beside a narrow one is a fault though it meets the accuracy.
-    /// A fit to given points takes [`Place::halved_where_missing`], which leaves a wide span that meets the accuracy as it
-    /// is and so needs fewer points. Graded spans never wait there, so [`Place::halved`] halves them.
+    /// A fit to given points takes [`Place::halved_where_missing`], which leaves a wide span that meets the accuracy as
+    /// it is and so needs fewer points. Graded spans never wait there, so [`Place::halved`] halves them.
     ///
-    /// Only a span wider than [`GRADED_RATIO`] times another is halved, so the narrowest one stays the narrowest, and the
-    /// result does not depend on an order.
+    /// Only a span wider than [`GRADED_RATIO`] times another is halved, so the narrowest one stays the narrowest, and
+    /// the result does not depend on an order.
     ///
     /// # Parameters
     /// - `spans`: the places that bound the spans, over the `breaks` the refinement started with.
@@ -406,11 +406,12 @@ impl Place {
         ) == Ordering::Equal
     }
 
-    /// The share of its interval that the span from this place to `to` takes: 1 for the whole interval, half of it after
-    /// every halving.
+    /// The share of its interval that the span from this place to `to` takes: 1 for the whole interval, half of it
+    /// after every halving.
     ///
     /// # Preconditions
-    /// `to` is the next place of a refinement that started with a span per interval, so that no break lies between them.
+    /// `to` is the next place of a refinement that started with a span per interval, so that no break lies between
+    /// them.
     ///
     /// # Cost
     /// O(1).

@@ -479,8 +479,9 @@ fn a_spanned_surface_follows_its_sides_without_a_jump() {
             Vec3::new(from_axis * cos(turn), from_axis * sin(turn), height)
         })
     };
-    // bowed rails that pass each other between two places at which their chord is taken, the one moving round the other by a
-    // whole turn at a hundredth: the chord turns back in a step, about an axis that turns with it, and so does the section
+    // bowed rails that pass each other between two places at which their chord is taken, the one moving round the other
+    // by a whole turn at a hundredth: the chord turns back in a step, about an axis that turns with it, and so does the
+    // section
     let passing = |s: f64| -> Patch {
         const PASS: f64 = 0.5 + 1.0 / 96.0;
         Box::new(move |a, b| {
@@ -706,9 +707,9 @@ fn a_guide_on_the_spanned_surface_leaves_it_there() {
     assert!(off < near(length), "{off} off the cylinder");
 }
 
-/// A fill 82 wide and 127.6 long whose four sides arch up by 14.3, with a guide across it halfway between the short sides,
-/// from the top of one long side to that of the other, its middle at the height `middle`. The surface its sides span has
-/// its middle at 28.6.
+/// A fill 82 wide and 127.6 long whose four sides arch up by 14.3, with a guide across it halfway between the short
+/// sides, from the top of one long side to that of the other, its middle at the height `middle`. The surface its sides
+/// span has its middle at 28.6.
 fn arched_over_a_guide(middle: f64, strength: f64) -> MeowFill {
     let arch = 14.3;
     // (the middle of the cubic lies three quarters of the way to its inner control points)
@@ -1054,8 +1055,8 @@ fn a_side_that_meets_the_next_at_a_shallow_corner_needs_no_knot_line_there() {
     assert!(worst(&fill, |p| p.z.abs()) < near(30.0));
 }
 
-/// The side of a rectangle in the plane of y and z at `x`: a line of the length `first` along y, an arc of `radius` that
-/// turns by `turn` toward z, and a line of the length `last`; and its end.
+/// The side of a rectangle in the plane of y and z at `x`: a line of the length `first` along y, an arc of `radius`
+/// that turns by `turn` toward z, and a line of the length `last`; and its end.
 fn line_arc_line(x: f64, first: f64, (radius, turn): (f64, f64), last: f64) -> (Vec<MeowEdge>, Vec3) {
     let corner = Vec3::new(x, first, 0.0);
     let round = arc(corner + Vec3::Z * radius, radius, -FRAC_PI_2, turn - FRAC_PI_2);
@@ -1065,8 +1066,8 @@ fn line_arc_line(x: f64, first: f64, (radius, turn): (f64, f64), last: f64) -> (
     (vec![segment(start, corner), round, segment(from, end)], end)
 }
 
-/// The fill between two sides that run from y = 0 to their ends, and the two lines between these; the first side lies at
-/// x = 0.
+/// The fill between two sides that run from y = 0 to their ends, and the two lines between these; the first side lies
+/// at x = 0.
 fn between_sides(one: (Vec<MeowEdge>, Vec3), two: (Vec<MeowEdge>, Vec3), x: f64) -> MeowFill {
     let mut edges: Vec<(MeowEdge, bool)> = one.0.into_iter().map(|edge| (edge, true)).collect();
     edges.push((segment(one.1, two.1), true));
@@ -1077,8 +1078,8 @@ fn between_sides(one: (Vec<MeowEdge>, Vec3), two: (Vec<MeowEdge>, Vec3), x: f64)
 
 #[test]
 fn a_fill_follows_two_sides_whose_joints_drift_apart_without_a_jump() {
-    // two equal sides at first; at the end the joints of the second lie 0.7 along it, and of the detail the two have 0.8
-    // in common
+    // two equal sides at first; at the end the joints of the second lie 0.7 along it, and of the detail the two have
+    // 0.8 in common
     const ACROSS: f64 = 40.0;
     let largest_step = |steps: usize| {
         let fill = |i: usize| {
@@ -1238,8 +1239,8 @@ fn a_joint_is_met_by_narrow_intervals_beside_it_alone() {
     assert!(fill.deviation < fill.tolerance, "{} off its sides", fill.deviation);
 }
 
-/// A circle of radius 6.6 in two pieces and, 14 above it, so that a band is laid between them, a rim: a circle of radius
-/// 14 in two pieces, or its longer arc and the chord of that, which turns sharply at both ends.
+/// A circle of radius 6.6 in two pieces and, 14 above it, so that a band is laid between them, a rim: a circle of
+/// radius 14 in two pieces, or its longer arc and the chord of that, which turns sharply at both ends.
 fn ring(with_corners: bool) -> (MeowSource, Vec<Vec<FillEdge>>) {
     const HALF: f64 = 0.85;
     let circle = |radius: f64, z: f64, (t0, t1): (f64, f64)| {

@@ -285,8 +285,9 @@ impl Banded {
     ///
     /// # Errors
     /// [`SolveError::Singular`] where it is not positive definite: a pivot not above [`SINGULAR_PIVOT`] times the
-    /// diagonal entry it was made from. That entry bounds the rounding error of the pivot, however large the others are:
-    /// beside narrow knot intervals the entries are many orders larger than between wide ones, and both are determined.
+    /// diagonal entry it was made from. That entry bounds the rounding error of the pivot, however large the others
+    /// are: beside narrow knot intervals the entries are many orders larger than between wide ones, and both are
+    /// determined.
     pub(super) fn factor(&mut self) -> Result<(), SolveError> {
         assert!(!self.factored, "a matrix is factored once");
         let (n, b) = (self.n, self.b);

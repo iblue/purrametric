@@ -1,10 +1,11 @@
 //! Tests of the meowNURBS solver.
 
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use pm_geometry::{Circle, Cylinder, Frame, KnotVector, Line, Line2, NurbsCurve, Plane};
 
+use super::border::Border;
 use super::spline_ls::Grid;
 use super::support::Loops2;
 use super::*;
@@ -658,9 +659,9 @@ fn the_interval_at_an_end_is_as_narrow_as_that_end_asks_for() {
     assert_eq!(both[both.len() - 5..], [8.0, 4.0, 2.0, 1.0, 1.0]);
 }
 
-/// A strip `length` long and 2 wide between the plane z = 0 and one that stands at 8° to it, held to both beyond position
-/// along its long sides and closed by straight ends, which contradict the second plane at both corners. Each end is
-/// divided into two Edges `parted` before the second plane.
+/// A strip `length` long and 2 wide between the plane z = 0 and one that stands at 8° to it, held to both beyond
+/// position along its long sides and closed by straight ends, which contradict the second plane at both corners. Each
+/// end is divided into two Edges `parted` before the second plane.
 fn strip_between_planes(length: f64, continuity: Continuity, parted: Option<f64>) -> MeowFill {
     let tilt = 8.0_f64.to_radians();
     let beside = |face: usize, origin: Vec3, normal: Vec3, along: bool| {
@@ -1017,6 +1018,62 @@ fn ring_of_circles(ra: f64, rb: f64, height: f64) -> (MeowSource, Vec<Vec<FillEd
         joint_tolerance: LINEAR_RESOLUTION,
     };
     (src, vec![vec![piece(0, true)], vec![piece(1, false)]])
+}
+
+#[test]
+fn a_place_on_a_side_of_the_domain_is_the_point_of_the_boundary_there() {
+    // four corners, one side of two pieces and one of an arc; and a ring, whose sides close over a period. The sides of
+    // the rectangle and of the ring each piece lies on: the axis, and at which end of the other one
+    let corners = [(0.0, 0.0), (30.0, 0.0), (30.0, 20.0), (0.0, 20.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let half = Vec3::new(12.0, 0.0, 0.0);
+    let (mut src, chain) = segments(&[
+        (corners[0], half),
+        (half, corners[1]),
+        (corners[1], corners[2]),
+        (corners[2], corners[3]),
+        (corners[3], corners[0]),
+    ]);
+    src.edges[2] = MeowEdge {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(30.0, 10.0, 0.0), Vec3::X, -Vec3::Y).expect("not parallel"),
+            10.0,
+        )),
+        t0: 0.0,
+        t1: PI,
+        beside: None,
+    };
+    let (ring, loops) = ring_of_circles(10.0, 7.0, 20.0);
+    for (name, src, loops, pieces) in [
+        (
+            "a rectangle",
+            &src,
+            vec![chain],
+            [(0, 0), (0, 0), (1, 1), (0, 1), (1, 0)].to_vec(),
+        ),
+        ("a band", &ring, loops, vec![(0, 0), (0, 1)]),
+    ] {
+        let setup = Setup::new(src, &loops).expect("a domain");
+        let border = Border::new(&setup).expect("sides");
+        let period = match &setup.over {
+            Over::Band(band) => band.l,
+            Over::Rectangle(_) | Over::Plane => 0.0,
+        };
+        for (piece, (axis, end)) in pieces.into_iter().enumerate() {
+            let edge = setup.chain[piece].edge;
+            let (t0, t1) = (src.edges[edge].t0, src.edges[edge].t1);
+            for k in 1..20 {
+                let t = t0 + (t1 - t0) * f64::from(k) / 20.0;
+                let q = setup.uv_at(piece, t);
+                let at = if axis == 0 { q.x } else { q.y };
+                let point = src.edges[edge].curve.eval(t);
+                // (round a ring also a period before)
+                for at in [at, at - period] {
+                    let off = border.point(axis, end, at).dist(point);
+                    assert!(off < 1e-9, "{name}, piece {piece} at {t}, the place {at}: {off}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

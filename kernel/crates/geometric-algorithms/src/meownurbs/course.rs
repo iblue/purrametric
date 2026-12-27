@@ -4,27 +4,27 @@
 //! A side may have detail that is short against the width of the fill: the jump of the curvature where a line runs into
 //! an arc, the change of curvature at a knot of a profile, a small round. The spanned surface runs along both sides at
 //! every place between them, so it would show such detail across the whole fill. Detail of the length l belongs to the
-//! fill only down to a depth of about l below its side, and that is how the energy of the fill lets it fade when what the
-//! energy counts from is without it. So the rule has one length, the width of the fill at a place, the way to the
+//! fill only down to a depth of about l below its side, and that is how the energy of the fill lets it fade when what
+//! the energy counts from is without it. So the rule has one length, the width of the fill at a place, the way to the
 //! opposite side:
 //!
 //! 1. The *course* of a side is the curve between its ends whose second derivative is that of the side, smoothed
-//!    [`PASSES`] times: each pass takes f to the solution g of g − (a² g')' = f with g' = 0 at the ends, where the length
-//!    a is a fixed part of the width ([`SMOOTHED`]). Such a pass weighs f with a kernel that is positive and falls off to
-//!    both sides, exp(−|x| / a) / 2a where a is constant, so that g never has more turning points than f and stays
-//!    between its extremes: **the curvature of the course has no wave that the side does not have**. Of a wave on the
-//!    side the course keeps nearly all where it is long against the width, half where it is as long, so that each of its
-//!    two bumps is as long as the fill is deep, and less with the sixth power where it is shorter. A side that is a
-//!    parabola is its own course.
-//! 2. The *detail*, what the side has beyond its course, stays out of the spanned surface, except where the opposite side
-//!    has the same: then it belongs to the shape (an extruded profile, the edges of a prism), and the surface keeps it.
-//!    Two details are the same as far as their second derivatives are proportional ([`SAME`]) and of comparable size
-//!    against the length of their sides ([`AGREEMENT`]), so that a section that tapers is the same, over the width of the
-//!    fill about a place, in space or once one is turned as the sides turn along the two others.
+//!    [`PASSES`] times: each pass takes f to the solution g of g − (a² g')' = f with g' = 0 at the ends, where the
+//!    length a is a fixed part of the width ([`SMOOTHED`]). Such a pass weighs f with a kernel that is positive and
+//!    falls off to both sides, exp(−|x| / a) / 2a where a is constant, so that g never has more turning points than f
+//!    and stays between its extremes: **the curvature of the course has no wave that the side does not have**. Of a
+//!    wave on the side the course keeps nearly all where it is long against the width, half where it is as long, so
+//!    that each of its two bumps is as long as the fill is deep, and less with the sixth power where it is shorter. A
+//!    side that is a parabola is its own course.
+//! 2. The *detail*, what the side has beyond its course, stays out of the spanned surface, except where the opposite
+//!    side has the same: then it belongs to the shape (an extruded profile, the edges of a prism), and the surface
+//!    keeps it. Two details are the same as far as their second derivatives are proportional ([`SAME`]) and of
+//!    comparable size against the length of their sides ([`AGREEMENT`]), so that a section that tapers is the same,
+//!    over the width of the fill about a place, in space or once one is turned as the sides turn along the two others.
 //!
-//! Whether two details are the same is judged by the points of the boundary itself at the same places of both sides, not
-//! by the splines of the grid that follow it, which miss each side in their own way. The width, the course and the agreement follow the sides
-//! without a jump, so the spanned surface does, too.
+//! Whether two details are the same is judged by the points of the boundary itself at the same places of both sides,
+//! not by the splines of the grid that follow it, which miss each side in their own way. The width, the course and the
+//! agreement follow the sides without a jump, so the spanned surface does, too.
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
@@ -45,16 +45,16 @@ const PASSES: usize = 3;
 /// half of a wave as long as the fill is wide.
 const SMOOTHED: f64 = 0.259_921_049_894_873_2;
 
-/// The proportion of the details of two opposite sides from which on they are the same, not at all below the first value
-/// and in full from the second: the sum of the products of their second derivatives over the root of the product of the
-/// sums of their squares, 1 where one is a multiple of the other. The first value is what two equal jumps of the
-/// curvature a hundredth of the width of the fill apart have in common, once their courses are taken off (1 − 11.6 m for
-/// jumps m of the width apart). Carried, two jumps farther apart would lie across the whole fill as two lines beside each
-/// other; two nearer ones are one line, a little less sharp than on its side.
+/// The proportion of the details of two opposite sides from which on they are the same, not at all below the first
+/// value and in full from the second: the sum of the products of their second derivatives over the root of the product
+/// of the sums of their squares, 1 where one is a multiple of the other. The first value is what two equal jumps of the
+/// curvature a hundredth of the width of the fill apart have in common, once their courses are taken off (1 − 11.6 m
+/// for jumps m of the width apart). Carried, two jumps farther apart would lie across the whole fill as two lines
+/// beside each other; two nearer ones are one line, a little less sharp than on its side.
 const SAME: (f64, f64) = (0.89, 1.0);
 
-/// Of the second derivatives of two details at a place, times what the place weighs: the squares of the first and of the
-/// second, their product, and their product with the first one turned to the second.
+/// Of the second derivatives of two details at a place, times what the place weighs: the squares of the first and of
+/// the second, their product, and their product with the first one turned to the second.
 type Products = [f64; 4];
 
 /// A place along the sides: a point of a rule for the integrals along them.
@@ -186,12 +186,12 @@ impl<'a> Sides<'a> {
         })
     }
 
-    /// The second derivative of the detail of each of the two splines with the control points `sides` at the places: that of
-    /// the spline less that of its course (step 1 of the module).
+    /// The second derivative of the detail of each of the two splines with the control points `sides` at the places:
+    /// that of the spline less that of its course (step 1 of the module).
     ///
-    /// A pass is laid between the places as finite volumes: what a place stands for exchanges with that of its neighbours
-    /// by a² over their distance. The matrix has no positive entry beside its diagonal and its rows sum up to what the
-    /// places stand for, so that the smoothed values are means of those before with positive weights.
+    /// A pass is laid between the places as finite volumes: what a place stands for exchanges with that of its
+    /// neighbours by a² over their distance. The matrix has no positive entry beside its diagonal and its rows sum up
+    /// to what the places stand for, so that the smoothed values are means of those before with positive weights.
     fn details(&self, sides: &[Vec<Vec3>; 2]) -> Result<[Vec<Vec3>; 2], SolveError> {
         let (n, closed) = (self.places.len(), self.closed());
         let index = |q: usize| if closed { folded(q, n) } else { q };
@@ -235,8 +235,8 @@ impl<'a> Sides<'a> {
         }))
     }
 
-    /// How far the two sides have the same detail about a place, over the width of the fill there (step 2 of the module),
-    /// from 0 to 1: the nearer another place, the more it counts, by a bump that is smooth where it ends.
+    /// How far the two sides have the same detail about a place, over the width of the fill there (step 2 of the
+    /// module), from 0 to 1: the nearer another place, the more it counts, by a bump that is smooth where it ends.
     fn agreement(&self, about: &Place, products: &[Products], turned: f64) -> f64 {
         // sides that meet have no detail over the width there
         if equal_exact(&about.width, &0.0, "the distance of two points that are the same") {
@@ -271,9 +271,9 @@ impl<'a> Sides<'a> {
         same * from_to(2.0 * both / squares, AGREEMENT)
     }
 
-    /// The splines whose derivative of the order `order`, 0 or 2, comes nearest to `values` at the places, by least squares
-    /// over the axis, and that are 0 at its ends. Round a closed axis it has none, and where the derivative leaves a
-    /// constant open the mean is 0. As control points, by [`Sides::index`].
+    /// The splines whose derivative of the order `order`, 0 or 2, comes nearest to `values` at the places, by least
+    /// squares over the axis, and that are 0 at its ends. Round a closed axis it has none, and where the derivative
+    /// leaves a constant open the mean is 0. As control points, by [`Sides::index`].
     fn nearest(&self, order: usize, values: &[Vec<Vec3>; 2]) -> Result<[Vec<Vec3>; 2], SolveError> {
         let (p, count, closed) = (self.grid.p, self.count(), self.closed());
         let open = closed && order > 0;
@@ -331,8 +331,8 @@ impl<'a> Sides<'a> {
         }))
     }
 
-    /// The detail each of the two splines `sides`, which follow the two sides, has and the opposite side has not; none where
-    /// both are carried as they are, within the linear resolution. Both as control points by [`Sides::index`].
+    /// The detail each of the two splines `sides`, which follow the two sides, has and the opposite side has not; none
+    /// where both are carried as they are, within the linear resolution. Both as control points by [`Sides::index`].
     fn left_out(&self, sides: &[Vec<Vec3>; 2], turn: &(Mat3, f64)) -> Result<Option<[Vec<Vec3>; 2]>, SolveError> {
         let details = self.details(&self.nearest(0, &self.departures)?)?;
         let products: Vec<Products> = (self.places.iter().enumerate())
@@ -360,22 +360,22 @@ impl<'a> Sides<'a> {
     }
 }
 
-/// The net `x`, whose border follows the boundary of a fill, with the sides on it as far as the surface they span carries
-/// them (see the module); none where it carries them whole. The corners stay. Round a closed u only the sides along u
-/// exist.
+/// The net `x`, whose border follows the boundary of a fill, with the sides on it as far as the surface they span
+/// carries them (see the module); none where it carries them whole. The corners stay. Round a closed u only the sides
+/// along u exist.
 ///
 /// # Parameters
-/// - `border`: the point of the boundary on a side along an axis, 0 for u and 1 for v, at the start of the other axis (0)
-///   or at its end (1), at a parameter of the axis.
-/// - `turns`: how the sides along u and those along v turn from the one at the start of the other axis to the one at its
-///   end.
+/// - `border`: the point of the boundary on a side along an axis, 0 for u and 1 for v, at the start of the other axis
+///   (0) or at its end (1), at a parameter of the axis.
+/// - `turns`: how the sides along u and those along v turn from the one at the start of the other axis to the one at
+///   its end.
 ///
 /// # Errors
-/// [`SolveError::Singular`] where knot intervals of a side are so short against the others that `f64` does not determine
-/// a spline by its second derivatives.
+/// [`SolveError::Singular`] where knot intervals of a side are so short against the others that `f64` does not
+/// determine a spline by its second derivatives.
 ///
 /// # Cost
-/// Per axis of n control points O(n) points of the boundary, three banded systems of the size n and, for the agreement,
+/// Per axis of n control points O(n) points of the boundary, four banded systems of the size n and, for the agreement,
 /// O(n²) products.
 pub(super) fn carried(
     grid: &Grid,

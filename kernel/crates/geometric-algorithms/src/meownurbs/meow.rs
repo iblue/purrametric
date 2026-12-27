@@ -351,8 +351,8 @@ struct Spanned {
 }
 
 impl Spanned {
-    /// Lets the surface count by `share`: the fill then lies this share of the way from the one whose energy counts from
-    /// nothing to the one whose energy counts from the whole surface. The whole of it is left as it is.
+    /// Lets the surface count by `share`: the fill then lies this share of the way from the one whose energy counts
+    /// from nothing to the one whose energy counts from the whole surface. The whole of it is left as it is.
     fn count_by(&mut self, share: f64) {
         if share < 1.0 {
             self.net.iter_mut().for_each(|v| *v *= share);
@@ -361,9 +361,9 @@ impl Spanned {
     }
 }
 
-/// A guide tells whether a fill is the surface its sides span ([`Pull::share_asked`]) where the fill with that surface and
-/// the one without it lie farther apart than this part of their mean distance over the fill, a tenth: nearer than that
-/// they pass the guide at nearly the same distance, and the surface of the sides keeps its whole share.
+/// A guide tells whether a fill is the surface its sides span ([`Pull::share_asked`]) where the fill with that surface
+/// and the one without it lie farther apart than this part of their mean distance over the fill, a tenth: nearer than
+/// that they pass the guide at nearly the same distance, and the surface of the sides keeps its whole share.
 const GUIDE_TELLS: f64 = 0.1;
 
 /// A fill counted from the surface its sides span is regular enough from this [`regularity`] on: a quarter of its mean
@@ -371,9 +371,10 @@ const GUIDE_TELLS: f64 = 0.1;
 /// span, with a curvature many times that of its sides.
 const REGULAR: f64 = 0.25;
 
-/// ... and where the best share does not lie above [`REGULAR`] by a quarter, from this part of the best on: the boundary
-/// itself makes the parameters crowd (a corner of nearly no angle), and the largest share is wanted that does so little
-/// more. Below 1, so that the share does not hang on which of two equally good fills is better by the last digits.
+/// ... and where the best share does not lie above [`REGULAR`] by a quarter, from this part of the best on: the
+/// boundary itself makes the parameters crowd (a corner of nearly no angle), and the largest share is wanted that does
+/// so little more. Below 1, so that the share does not hang on which of two equally good fills is better by the last
+/// digits.
 const REGULAR_OF_BEST: f64 = 0.8;
 
 /// Shares of the spanned surface, evenly from 0 to 1, among which the largest regular one is sought first.
@@ -447,7 +448,8 @@ struct Meow<'a> {
     gradient: bool,
     w: Vec<f64>,
     vertex: Vec<bool>,
-    /// Per sample the orders' weights, by the span where it lies, or where the edges are lines of the grid by the shortest one of all.
+    /// Per sample the orders' weights, by the span where it lies, or where the edges are lines of the grid by the
+    /// shortest one of all.
     mu: Vec<[f64; 4]>,
     /// Per piece the span at its first and at its last sample, and the shortest of its spans.
     spans: Vec<[f64; 3]>,
@@ -665,8 +667,9 @@ impl<'a> Meow<'a> {
     /// enough ([`REGULAR`]), from the largest share λ of it at which the fill is.
     ///
     /// With the rows and targets of a pass given, the fill depends linearly on what its energy counts from: from λ ·
-    /// `spanned` it is (1 − λ) F(0) + λ F(1), which meets the rows as both do. A spanned surface that holds the positions
-    /// of the sides meets them at no energy: without guides it is F(1) itself where only positions are asked for.
+    /// `spanned` it is (1 − λ) F(0) + λ F(1), which meets the rows as both do. A spanned surface that holds the
+    /// positions of the sides meets them at no energy: without guides it is F(1) itself where only positions are asked
+    /// for.
     ///
     /// # Errors
     /// [`MeowFailure::Singular`] as for [`Meow::pass`].
@@ -1254,13 +1257,14 @@ impl Pull {
     }
 
     /// The share, from 0 to 1, of the surface its sides span that the guides ask for: of the way from the fill `free`,
-    /// whose energy counts from nothing, to the fill `whole`, whose energy counts from that surface, both without guides.
+    /// whose energy counts from nothing, to the fill `whole`, whose energy counts from that surface, both without
+    /// guides.
     ///
-    /// It is the share at which the fill between the two lies nearest to the guides, in least squares over their length:
-    /// 1 for a guide on `whole`, 0 for one on `free` or on the far side of it, which says that the fill is another surface
-    /// than the one its sides span. The guides decide by their strength; the rest of the decision is for the whole surface.
-    /// They decide nothing where the two fills pass them at one distance ([`GUIDE_TELLS`]). So the share follows the
-    /// guides, their strength and the boundary without a jump.
+    /// It is the share at which the fill between the two lies nearest to the guides, in least squares over their
+    /// length: 1 for a guide on `whole`, 0 for one on `free` or on the far side of it, which says that the fill is
+    /// another surface than the one its sides span. The guides decide by their strength; the rest of the decision is
+    /// for the whole surface. They decide nothing where the two fills pass them at one distance ([`GUIDE_TELLS`]). So
+    /// the share follows the guides, their strength and the boundary without a jump.
     ///
     /// # Cost
     /// Two points of a net per sample of the guides and per place of [`Pull::places`].
@@ -1335,14 +1339,14 @@ pub(super) fn guide_samples(guides: &Guides<'_>, o: Vec3, spacing: f64) -> Vec<(
     pts
 }
 
-/// The width of the interval, in steps from one sample of a guide to the next, at which the search of the widest place of
-/// the fill along the guide ([`widest_along`]) stops: a millionth of a step changes the pull of the guide, which goes with
-/// the fourth power of the width, by a few millionths.
+/// The width of the interval, in steps from one sample of a guide to the next, at which the search of the widest place
+/// of the fill along the guide ([`widest_along`]) stops: a millionth of a step changes the pull of the guide, which
+/// goes with the fourth power of the width, by a few millionths.
 const WIDEST_RESOLUTION: f64 = 1e-6;
 
-/// How far the way over the points `feet` gets from the edges of the fill `poly`: the largest distance of its points in the
-/// fill from their nearest edge, between the points of `feet` too. So it does not depend on where the points lie on the
-/// way, and changes with the way without a jump. 0 where none of them lies in the fill.
+/// How far the way over the points `feet` gets from the edges of the fill `poly`: the largest distance of its points in
+/// the fill from their nearest edge, between the points of `feet` too. So it does not depend on where the points lie on
+/// the way, and changes with the way without a jump. 0 where none of them lies in the fill.
 ///
 /// # Cost
 /// The distance from the edges per point, and some forty more for each that is further from them than its neighbours.

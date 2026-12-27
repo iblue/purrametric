@@ -66,8 +66,8 @@ const CHORD_STEP: (f64, f64) = (0.25, 0.85);
 /// arc that turns by 300 degrees is 1.9 times as high as its chord is long.
 const LEVER: (f64, f64) = (0.1, 0.5);
 
-/// How the sides along u and those along v turn from the one at the start of the other axis to the one at its end, and how
-/// far they show that they do, from 0 to 1.
+/// How the sides along u and those along v turn from the one at the start of the other axis to the one at its end, and
+/// how far they show that they do, from 0 to 1.
 pub(super) type Turns = [(Mat3, f64); 2];
 
 /// The turns of sides that show none.
@@ -174,10 +174,10 @@ struct Turn {
     twist: f64,
     /// The turn of the chord and that about it, from the start to the end.
     whole: Mat3,
-    /// How far the sections show that they turn, from 0 (the blend stands) to 1. The product of five parts, each 0 where
-    /// what it judges by is lost: the agreement of the sections ([`AGREEMENT`]), the difference of their twist from the
-    /// turn of the rails ([`TWIST_APART`]), the turn of the chord in a step ([`CHORD_STEP`]) and its length ([`LEVER`]).
-    /// The turn of the rails itself counts as far as it is steady ([`STEADY`]).
+    /// How far the sections show that they turn, from 0 (the blend stands) to 1. The product of five parts, each 0
+    /// where what it judges by is lost: the agreement of the sections ([`AGREEMENT`]), the difference of their twist
+    /// from the turn of the rails ([`TWIST_APART`]), the turn of the chord in a step ([`CHORD_STEP`]) and its length
+    /// ([`LEVER`]). The turn of the rails itself counts as far as it is steady ([`STEADY`]).
     weight: f64,
 }
 
@@ -368,8 +368,8 @@ fn lay_through(knots: &[f64], p: usize, places: &[f64], columns: &mut [Vec<f64>]
     }
 }
 
-/// How the sides along u (0) and v (1) turn from the one at the start of the other axis to the one at its end, and how far
-/// the two show that they do, from 0 to 1.
+/// How the sides along u (0) and v (1) turn from the one at the start of the other axis to the one at its end, and how
+/// far the two show that they do, from 0 to 1.
 ///
 /// # Preconditions
 /// The grid is clamped both ways.
@@ -391,8 +391,8 @@ pub(super) fn turns(grid: &Grid, x: &[f64]) -> Turns {
 /// It depends on the control points on the border of `x` only and is its own spanned surface.
 ///
 /// # Cost
-/// The blend ([`Grid::blended`]). For n × m control points and sections that turn besides O([`TURN_STEPS`] n m) turns of
-/// a vector and two banded systems of the sizes n and m.
+/// The blend ([`Grid::blended`]). For n × m control points and sections that turn besides O([`TURN_STEPS`] n m) turns
+/// of a vector and two banded systems of the sizes n and m.
 pub(super) fn spanned(grid: &Grid, x: &[f64]) -> Vec<f64> {
     let mut net = grid.blended(x);
     if grid.period.is_some() {

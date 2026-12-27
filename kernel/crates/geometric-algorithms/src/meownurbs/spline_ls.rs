@@ -75,8 +75,8 @@ fn unrolled(base: &[f64], p: usize) -> Vec<f64> {
     out
 }
 
-/// The place of the i-th of n things in a ring, i taken modulo n, in an order that takes them from both ends of 0 … n − 1
-/// in turn: things k apart round the ring lie at most 2k apart in it.
+/// The place of the i-th of n things in a ring, i taken modulo n, in an order that takes them from both ends of 0 … n −
+/// 1 in turn: things k apart round the ring lie at most 2k apart in it.
 #[inline]
 pub fn folded(i: usize, n: usize) -> usize {
     let i = i % n;
@@ -314,8 +314,8 @@ impl Grid {
     pub fn idx(&self, iu: usize, iv: usize, c: usize) -> usize {
         self.at_scalar(iu, iv) * 3 + c
     }
-    /// The place of function iu along u in the unknowns' order: closed round u the [`folded`] one, so that functions with
-    /// a common cell lie at most 2p apart; iu itself otherwise.
+    /// The place of function iu along u in the unknowns' order: closed round u the [`folded`] one, so that functions
+    /// with a common cell lie at most 2p apart; iu itself otherwise.
     #[inline]
     pub fn folded(&self, iu: usize) -> usize {
         if self.period.is_some() {
@@ -392,17 +392,17 @@ impl Grid {
         s
     }
 
-    /// The blend of the sides of the net `x`: straight from side to side as far as the sides let it, and `x` along them.
-    /// It takes the positions of the sides only.
+    /// The blend of the sides of the net `x`: straight from side to side as far as the sides let it, and `x` along
+    /// them. It takes the positions of the sides only.
     ///
-    /// Over a grid clamped both ways it is the bilinearly blended patch P + Q − PQ, with P ruled between the sides
-    /// u = start and u = end and Q between v = start and v = end. Round a closed u only the sides of v exist, and it
-    /// is ruled between them.
+    /// Over a grid clamped both ways it is the bilinearly blended patch P + Q − PQ, with P ruled between the sides u =
+    /// start and u = end and Q between v = start and v = end. Round a closed u only the sides of v exist, and it is
+    /// ruled between them.
     ///
     /// The result is a net of the same grid: a line lies in its spline space, with the mean of the knots inside the
     /// support of a function as its control value. It depends linearly on the control points on the border of `x` and
-    /// on no others, it is its own blend, and it is the same whichever side is named first and whichever way
-    /// the parameters run.
+    /// on no others, it is its own blend, and it is the same whichever side is named first and whichever way the
+    /// parameters run.
     ///
     /// # Cost
     /// Eight control points read per control point written at most, and a net of storage.

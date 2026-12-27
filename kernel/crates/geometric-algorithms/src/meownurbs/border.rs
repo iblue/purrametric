@@ -37,19 +37,25 @@ impl<'a> Border<'a> {
     /// # Cost
     /// O(n log n) for the n steps of the pieces' tables.
     pub(super) fn new(setup: &'a Setup<'a>) -> Option<Border<'a>> {
-        let (tables, period) = match &setup.over {
+        // per piece its table, its axis and the end of the other axis at which it lies
+        type Piece<'t> = (&'t [(f64, f64)], usize, usize);
+        let (pieces, period): (Vec<Piece<'_>>, Option<f64>) = match &setup.over {
             Over::Plane => return None,
-            Over::Rectangle(sides) => (&sides.table[..], None),
-            Over::Band(band) => (band.tables(), Some(band.l)),
+            // (the sides of a rectangle run on from the first one, along u at v = 0, counter-clockwise)
+            Over::Rectangle(sides) => {
+                let of = |(table, &side): (&'a Vec<(f64, f64)>, &usize)| {
+                    let (axis, end) = [(0, 0), (1, 1), (0, 1), (1, 0)][side];
+                    (&table[..], axis, end)
+                };
+                (sides.table.iter().zip(&sides.side).map(of).collect(), None)
+            }
+            Over::Band(band) => {
+                let of = |(piece, table): (usize, &'a Vec<(f64, f64)>)| (&table[..], 0, usize::from(band.of_b(piece)));
+                (band.tables().iter().enumerate().map(of).collect(), Some(band.l))
+            }
         };
         let mut sides = [0, 1].map(|_| [0, 1].map(|_| Vec::new()));
-        for (piece, table) in tables.iter().enumerate() {
-            // (the sides of a rectangle run on from the first one, along u at v = 0, counter-clockwise)
-            let (axis, end) = match &setup.over {
-                Over::Rectangle(sides) => [(0, 0), (1, 1), (0, 1), (1, 0)][sides.side[piece]],
-                Over::Band(band) => (0, usize::from(band.of_b(piece))),
-                Over::Plane => unreachable!("a plane has no sides"),
-            };
+        for (piece, (table, axis, end)) in pieces.into_iter().enumerate() {
             let place = |t: f64| {
                 let q = setup.uv_at(piece, t);
                 if axis == 0 { q.x } else { q.y }

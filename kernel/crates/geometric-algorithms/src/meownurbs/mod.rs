@@ -445,8 +445,8 @@ fn axis_of(tangent: Vec2) -> usize {
 }
 
 /// The knot intervals of a fill's grid as its refinement divides them: those of the first grid, halved where the fill
-/// misses and where one is much wider than the one beside it, so that the control points lie evenly towards a narrow one
-/// ([`Place::graded`]).
+/// misses and where one is much wider than the one beside it, so that the control points lie evenly towards a narrow
+/// one ([`Place::graded`]).
 ///
 /// Beside a joint line they are as narrow as the jump of the curvature there asks for from the start
 /// ([`JointLine::widest`]), and beside the short sides of a strip as narrow as its width asks for ([`Setup::ends`]).
@@ -475,14 +475,14 @@ struct JointLine {
     jump: f64,
 }
 
-/// How far a quintic spline whose curvature is continuous stays from a curve whose second derivative jumps by 1 at a knot,
-/// between two intervals of length 1 on either side of it and longer ones beyond: by least squares, rounded up. Between
-/// intervals of the length h it is h² times that; a spline of a higher degree comes closer.
+/// How far a quintic spline whose curvature is continuous stays from a curve whose second derivative jumps by 1 at a
+/// knot, between two intervals of length 1 on either side of it and longer ones beyond: by least squares, rounded up.
+/// Between intervals of the length h it is h² times that; a spline of a higher degree comes closer.
 const JOINT_MISS: f64 = 0.0052;
 
-/// How many widths of a strip long the interval beside its short side is at most. Longer ones spread what the long sides
-/// give way there over a length that grows with that of the strip. With one width the fill has to give way within less
-/// than its width and swings beside the end.
+/// How many widths of a strip long the interval beside its short side is at most. Longer ones spread what the long
+/// sides give way there over a length that grows with that of the strip. With one width the fill has to give way within
+/// less than its width and swings beside the end.
 const END_WIDTHS: f64 = 2.0;
 
 /// For the start and the end of an axis the widest interval there, where there is one ([`Setup::ends`]).
@@ -499,8 +499,8 @@ impl JointLine {
 
 impl Spans {
     /// The intervals of the grid `first`, those beside each of its joint `lines` (per axis) narrow enough to meet the
-    /// boundary there within `tol`, those at the start and at the end of an axis no wider than `ends` says, where it does,
-    /// and graded. `base`: per axis the span of the grid.
+    /// boundary there within `tol`, those at the start and at the end of an axis no wider than `ends` says, where it
+    /// does, and graded. `base`: per axis the span of the grid.
     ///
     /// # Preconditions
     /// Every line is a knot of the grid inside its range.
@@ -567,8 +567,8 @@ impl Spans {
         }
     }
 
-    /// The interval of the axis that holds x, by its index: the last one for x at the end of the range, x of a closed axis
-    /// taken in its period.
+    /// The interval of the axis that holds x, by its index: the last one for x at the end of the range, x of a closed
+    /// axis taken in its period.
     fn holding(&self, axis: usize, x: f64) -> usize {
         let ends = &self.ends[axis];
         let last = ends.len() - 1;
@@ -601,13 +601,13 @@ impl Spans {
         self.base[0].min(self.base[1])
     }
 
-    /// Halve the intervals that hold one of the points of the domain where the fill `missed`, each along its axis, where
-    /// one may be (`may`, asked with the axis and the interval) and the miss is its own, and grade the rest towards them.
-    /// Whether any was halved.
+    /// Halve the intervals that hold one of the points of the domain where the fill `missed`, each along its axis,
+    /// where one may be (`may`, asked with the axis and the interval) and the miss is its own, and grade the rest
+    /// towards them. Whether any was halved.
     ///
-    /// The miss of an interval is not its own where it is no more than what a worse one spreads there ([`MISS_SPREADS`]):
-    /// it waits until that one is halved. The worst of those that may be halved never waits, so every call halves one as
-    /// long as one of them misses.
+    /// The miss of an interval is not its own where it is no more than what a worse one spreads there
+    /// ([`MISS_SPREADS`]): it waits until that one is halved. The worst of those that may be halved never waits, so
+    /// every call halves one as long as one of them misses.
     fn halve(&mut self, missed: &[Miss], may: impl Fn(usize, (f64, f64)) -> bool) -> bool {
         let mut worst = [0, 1].map(|axis| vec![0.0; self.places[axis].len() - 1]);
         for miss in missed {
@@ -642,8 +642,8 @@ impl Spans {
 }
 
 /// The most of an interval's miss that reaches the one beside it. In a quintic spline through given values over even
-/// intervals a disturbance fades by 0.43 from one interval to the next; over the graded intervals of a fill, whose energy
-/// takes part, it fades unevenly, on average by up to 0.59 per interval.
+/// intervals a disturbance fades by 0.43 from one interval to the next; over the graded intervals of a fill, whose
+/// energy takes part, it fades unevenly, on average by up to 0.59 per interval.
 const MISS_SPREADS: f64 = 0.6;
 
 /// A point of the domain where the fill misses what it is held to.
@@ -655,9 +655,9 @@ struct Miss {
     by: f64,
 }
 
-/// Which of the intervals in a row miss by themselves, given the worst miss of each (0 where it meets what it is held to):
-/// those whose miss is more than what any other one spreads to it, [`MISS_SPREADS`] of its miss per interval between them.
-/// `closed`: the last one lies beside the first.
+/// Which of the intervals in a row miss by themselves, given the worst miss of each (0 where it meets what it is held
+/// to): those whose miss is more than what any other one spreads to it, [`MISS_SPREADS`] of its miss per interval
+/// between them. `closed`: the last one lies beside the first.
 fn own_misses(worst: &[f64], closed: bool) -> Vec<bool> {
     let n = worst.len();
     let mut spread = vec![0.0; n];
@@ -879,15 +879,16 @@ impl<'a> Setup<'a> {
         Some((tg, (d2 - tg * d2.dot(tg)) * (1.0 / d1.len2().max(1e-300))))
     }
 
-    /// The knot lines through the joints of the chain for a grid of spans `base` along each axis: the u lines (u = x) and the v lines
-    /// (v = y), each ascending. A joint is a vertex where the chain runs on (it turns by at most
+    /// The knot lines through the joints of the chain for a grid of spans `base` along each axis: the u lines (u = x)
+    /// and the v lines (v = y), each ascending. A joint is a vertex where the chain runs on (it turns by at most
     /// `Policy::joint_turn`) while its curvature jumps by more than the grid shows within the tolerance (|Δκ| times the
-    /// square of the span along the chain above it). No smooth surface tangent to the faces beside such a chain holds it there (its curvature along a
-    /// direction cannot jump at a point): held to both, the fill needs freedom about the joint that the uniform grid
-    /// gives it only at its finest. A joint's line runs across the chain: the u line where the chain runs more along u
-    /// over the domain, else the v line. Lines of an axis within `Policy::joint_merge` spans of each other are one, at
-    /// their middle, with the larger jump. The jump of the second derivative by the coordinate is that of the curvature
-    /// times the square of the length along the chain per coordinate.
+    /// square of the span along the chain above it). No smooth surface tangent to the faces beside such a chain holds
+    /// it there (its curvature along a direction cannot jump at a point): held to both, the fill needs freedom about
+    /// the joint that the uniform grid gives it only at its finest. A joint's line runs across the chain: the u line
+    /// where the chain runs more along u over the domain, else the v line. Lines of an axis within
+    /// `Policy::joint_merge` spans of each other are one, at their middle, with the larger jump. The jump of the second
+    /// derivative by the coordinate is that of the curvature times the square of the length along the chain per
+    /// coordinate.
     ///
     /// # Cost
     /// Per piece two second derivatives of its curve, two points of it and two over the domain; sorting the lines.
@@ -950,12 +951,12 @@ impl<'a> Setup<'a> {
 
     /// Per axis how wide the intervals at its two ends may be, for a grid of spans `base` along each.
     ///
-    /// The spans along a strip do not know how narrow it is ([`side_dims`]), but what happens at its short sides fades over
-    /// its width. So the first interval beside a short side is no longer than [`END_WIDTHS`] times the width: there the
-    /// long sides give way where an edge they meet at the corner does not agree with the faces beside them. Beside a
-    /// short side that is held to a face itself it is no more than [`GRADED_RATIO`] times as long as the spans across, as
-    /// no interval is beside its neighbour. Over a plane the spans are square, and round a band the first axis has no
-    /// ends.
+    /// The spans along a strip do not know how narrow it is ([`side_dims`]), but what happens at its short sides fades
+    /// over its width. So the first interval beside a short side is no longer than [`END_WIDTHS`] times the width:
+    /// there the long sides give way where an edge they meet at the corner does not agree with the faces beside them.
+    /// Beside a short side that is held to a face itself it is no more than [`GRADED_RATIO`] times as long as the spans
+    /// across, as no interval is beside its neighbour. Over a plane the spans are square, and round a band the first
+    /// axis has no ends.
     ///
     /// # Cost
     /// O(pieces).
@@ -1007,7 +1008,8 @@ impl<'a> Setup<'a> {
         }
     }
 
-    /// Per axis the span of the grid of nu × nv spans: over a plane both the longer one, since an edge takes them oblique.
+    /// Per axis the span of the grid of nu × nv spans: over a plane both the longer one, since an edge takes them
+    /// oblique.
     fn base(&self, (nu, nv): (usize, usize)) -> [f64; 2] {
         let (u, v) = ((self.hi.x - self.lo.x) / nu as f64, (self.hi.y - self.lo.y) / nv as f64);
         match self.over {
@@ -1152,12 +1154,12 @@ fn grid_dims(w: f64, h: f64, spans: usize) -> (usize, usize) {
     (((w / hs).ceil() as usize).max(2), ((h / hs).ceil() as usize).max(2))
 }
 
-/// The spans along u and along v of a grid over a rectangle w × h whose sides are lines of the grid, for a span count along
-/// its longer side: `spans` along that, and across the shorter side as many as spans of the same length take, a share
-/// of `spans` at the least (`Policy::spans_across`), at least two.
+/// The spans along u and along v of a grid over a rectangle w × h whose sides are lines of the grid, for a span count
+/// along its longer side: `spans` along that, and across the shorter side as many as spans of the same length take, a
+/// share of `spans` at the least (`Policy::spans_across`), at least two.
 ///
-/// So the number of spans along a strip does not grow with how narrow it is: where its sides ask for more, the refinement
-/// adds them.
+/// So the number of spans along a strip does not grow with how narrow it is: where its sides ask for more, the
+/// refinement adds them.
 fn side_dims(w: f64, h: f64, spans: usize) -> (usize, usize) {
     let least = Policy::DEFAULT.spans_across * spans as f64 / SPANS_START as f64;
     let count = |side: f64| ((spans as f64 * side / w.max(h)).max(least).ceil() as usize).max(2);
@@ -1177,15 +1179,15 @@ fn diagonal(pts: &[Vec3]) -> f64 {
     if pts.is_empty() { 0.0 } else { (hi - lo).len() }
 }
 
-/// Refined where the fill misses until it misses nowhere, the next grid would take more work to solve than the
-/// largest square grid of [`SPANS_MAX`] spans, or its system is singular: the best grid's fill, checked and built.
+/// Refined where the fill misses until it misses nowhere, the next grid would take more work to solve than the largest
+/// square grid of [`SPANS_MAX`] spans, or its system is singular: the best grid's fill, checked and built.
 ///
-/// The first grid has even spans, the knot lines of the joints ([`Setup::joint_lines`]) and beside these spans as narrow as
-/// the jumps there ask for ([`JointLine::widest`]). After each solve, every
-/// knot interval that holds a point of an edge farther from the fill than the tolerance, or a sample where the fill is
-/// not tangent as asked ([`finish`]), is halved along the axis the edge mainly runs along there ([`axis_of`]), where
-/// it may be ([`Setup::halves`]). An interval much wider than the one beside it is halved with it ([`Spans`]), on the first
-/// grid too, where a joint line lies close to an end of the range or to another one.
+/// The first grid has even spans, the knot lines of the joints ([`Setup::joint_lines`]) and beside these spans as
+/// narrow as the jumps there ask for ([`JointLine::widest`]). After each solve, every knot interval that holds a point
+/// of an edge farther from the fill than the tolerance, or a sample where the fill is not tangent as asked
+/// ([`finish`]), is halved along the axis the edge mainly runs along there ([`axis_of`]), where it may be
+/// ([`Setup::halves`]). An interval much wider than the one beside it is halved with it ([`Spans`]), on the first grid
+/// too, where a joint line lies close to an end of the range or to another one.
 fn refine(s: &Setup, guides: &Guides, position_rounds: usize, height: bool) -> Result<MeowFill, MeowFailure> {
     let (nu, nv) = s.dims(s.first_spans());
     let base = s.base((nu, nv));
@@ -1323,8 +1325,8 @@ struct Fit<'a> {
     aligned: bool,
 }
 
-/// What a fill that folds over itself is refused as, by the highest continuity asked for along its boundary: held beyond
-/// position it is the continuity that its boundary does not bear.
+/// What a fill that folds over itself is refused as, by the highest continuity asked for along its boundary: held
+/// beyond position it is the continuity that its boundary does not bear.
 fn folded(top: Continuity) -> MeowFailure {
     if top > Continuity::G0 {
         MeowFailure::ContinuityNotMet
@@ -1338,9 +1340,9 @@ fn folds(grid: &Grid, x: &[f64], poly: &Loops2) -> bool {
     regularity(grid, x, poly) < 0.0
 }
 
-/// How far the fill is from folding over itself inside the domain: over neighbouring points of a grid
-/// ([`FOLD_SAMPLES`] to a span; closed round u, the last row beside the first) the least of N · N' / √(|N| |N'|), with N
-/// = S_u × S_v, as a share of the mean |N|.
+/// How far the fill is from folding over itself inside the domain: over neighbouring points of a grid ([`FOLD_SAMPLES`]
+/// to a span; closed round u, the last row beside the first) the least of N · N' / √(|N| |N'|), with N = S_u × S_v, as
+/// a share of the mean |N|.
 ///
 /// About 1 where the parameters run evenly over a flat fill. It falls where the parameters crowd and where the normal
 /// turns, reaches 0 where they collapse or the normal turns by a quarter within a step, and is negative across a fold:
@@ -1406,9 +1408,9 @@ fn range(src: &MeowSource, fe: &FillEdge) -> (f64, f64) {
 }
 
 /// The boundary samples along the chain (per span length), each with its edge parameter, the span where it lies and the
-/// share it takes of an even stretch between two samples of the first grid.
-/// Even in each piece's parameter on the first grid, at the start of a stretch each; a stretch is halved until it is halved as
-/// often as the intervals at the middles of its two halves.
+/// share it takes of an even stretch between two samples of the first grid. Even in each piece's parameter on the first
+/// grid, at the start of a stretch each; a stretch is halved until it is halved as often as the intervals at the
+/// middles of its two halves.
 fn samples_of(
     src: &MeowSource,
     chain: &[FillEdge],
