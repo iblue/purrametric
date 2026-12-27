@@ -2604,11 +2604,12 @@ mod tests {
 
     use super::*;
     use crate::OperationsWorld;
-    use crate::arrangement::NearFaces;
     use crate::arrangement::stamp::Stamping;
     use crate::arrangement::tests::imprinted;
+    use crate::arrangement::{NearFaces, ParticipantSpec};
     use crate::boolean::BoolOp;
     use crate::boolean_tests::{block, column, extruded, extruded_along, prism_at};
+    use crate::imprint::PointGroup;
     use crate::knit_tests::{p, polygon};
     use crate::tests::segment;
     use crate::{ProfileLoop, ProfileSegment};
@@ -3352,6 +3353,63 @@ mod tests {
             );
         }
         assert_bounds_the_union(&world, &bodies, &table);
+    }
+
+    #[test]
+    fn a_cut_of_two_others_found_beside_their_cuts_with_a_face_leaves_no_vertex_without_edges_in_it() {
+        // The blocks B and C as one participant whose faces may cross and are not imprinted, as the zone of a pipe cut.
+        // The cut between them passes through the face x = 2 of A where their cuts with that face meet. Its event is
+        // put a tenth of a thousandth beside theirs into a group of its own, as a cut is found that meets the face at a
+        // shallow angle.
+        let mut world = World::new();
+        let [a, b, c] = three_crossing_blocks(&mut world);
+        let [target, first, second] = world.faces_of_bodies(&[a, b, c])[..]
+            .to_vec()
+            .try_into()
+            .expect("three bodies");
+        let participants = Participants::new(
+            &world,
+            vec![
+                ParticipantSpec {
+                    faces: target,
+                    imprint: Imprint::Faces,
+                    embedded: true,
+                },
+                ParticipantSpec {
+                    faces: [first, second].concat(),
+                    imprint: Imprint::EdgesOnly,
+                    embedded: false,
+                },
+            ],
+        );
+        let mut table = Table::build(&world, &participants, Neighbours::Intersected).expect("in general position");
+        let corner = Vec3::new(2.0, 1.0, 1.5);
+        let through_the_face = |e: &Event| {
+            e.position.coincides(corner, e.tol) && matches!(e.on, [Carrier::OnFace(..), Carrier::OnCut(..)])
+        };
+        let event = table.events.iter().position(through_the_face).expect("an event");
+        let place = table.group_of_event(event);
+        let position = corner + Vec3::Z * 1e-4;
+        table.events[event].position = position;
+        table.groups.groups[place].members.retain(|&member| member != event);
+        table.groups.group_of[event] = table.groups.groups.len();
+        table.groups.groups.push(PointGroup {
+            members: vec![event],
+            position,
+            tol: LINEAR_RESOLUTION,
+            vertex: None,
+        });
+        table.used.push(true);
+        let stamped = Stamping::plan(&mut world, &participants, &table)
+            .expect("every edge has its curves")
+            .imprint(&mut world)
+            .expect("the cuts of the face close its net");
+        assert!(stamped.group_vertex[0].contains_key(&place));
+        assert!(!stamped.group_vertex[0].contains_key(&table.group_of_event(event)));
+        for (v, _) in world.vertices().iter() {
+            let vertex = world.vertex(v);
+            assert!(vertex.edges().next().is_some(), "nothing around {:?}", vertex.point());
+        }
     }
 
     #[test]

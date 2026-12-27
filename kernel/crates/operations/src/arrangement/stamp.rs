@@ -27,7 +27,7 @@ use pm_topology::{EdgeId, FaceId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
 use crate::OperationsWorld;
-use crate::arrangement::table::{Carrier, SectionPartner, Table};
+use crate::arrangement::table::{Carrier, Event, SectionPartner, Table};
 use crate::arrangement::{ArrangementError, Imprint, ParticipantId, Participants, face_names, inconsistent, names_at};
 use crate::imprint::{EdgeSplit, FreeNet, ImprintEdge, NoRing, try_imprint_face};
 use crate::ruled::on_side;
@@ -146,12 +146,13 @@ impl Stamping {
     ) -> Result<Stamping, ArrangementError> {
         Trace::span(Span::ArrangementPlan, Module::Operations, || {
             let faces: Vec<bool> = participants.list.iter().map(|p| p.imprint == Imprint::Faces).collect();
+            let cut_ends = cut_ends(table);
             let mut group_vertex = Vec::with_capacity(participants.list.len());
             for (k, &imprinted) in faces.iter().enumerate() {
                 group_vertex.push(if imprinted {
                     // Where it takes part: with more than two participants a group is not one of each of them, and a
                     // vertex of a participant that has nothing there would be left without edges.
-                    group_vertices(world, table, k, |g| takes_part(table, g, k))
+                    group_vertices(world, table, k, |g| takes_part(table, &cut_ends, g, k))
                 } else {
                     // Not imprinted, the participant gets vertices only where its edges are split, so that none is left
                     // without edges.
@@ -573,13 +574,43 @@ fn counterparts(
     Ok(pair)
 }
 
-/// Whether the participant of the index `side` takes part in the group `g`: one of the events of the group lies on
-/// an object of it. The members of a group below the number of the events are those events.
-fn takes_part(table: &Table, g: usize, side: usize) -> bool {
-    table.groups.groups[g]
-        .members
-        .iter()
-        .any(|&member| member < table.events.len() && table.events[member].of.iter().any(|of| of.0 == side))
+/// The groups at which the imprinted pieces of the cuts end, each with the index of either participant of the cut.
+///
+/// # Cost
+/// O(pieces · log pieces).
+fn cut_ends(table: &Table) -> BTreeSet<(usize, usize)> {
+    let imprinted = table.pieces.iter().filter(|piece| piece.imprinted);
+    imprinted
+        .filter_map(|piece| piece.ends.map(|(start, end)| (piece.of, [start, end])))
+        .flat_map(|(of, ends)| of.map(|of| ends.map(|end| (of.0, table.group_of_event(end)))))
+        .flatten()
+        .collect()
+}
+
+/// Whether the participant of the index `side` takes part in the group `g`: a cut of one of its faces ends there
+/// (`cut_ends`, [`cut_ends`]), or an event of the group lies on an edge or a vertex of it, or on a face of it that an
+/// edge or a vertex of another participant meets there. The members of a group below the number of the events are those
+/// events.
+///
+/// A cut between two other faces that passes through the interior of a face of it is not enough. The cuts of that face
+/// with the two end at the place as well, in the same group; but where the cut meets the face at a shallow angle, its
+/// place is found beside theirs, farther than the tolerances reach, and is a group in which nothing of the face ends.
+fn takes_part(table: &Table, cut_ends: &BTreeSet<(usize, usize)>, g: usize, side: usize) -> bool {
+    let meets = |event: &Event| {
+        (0..2).any(|j| {
+            event.of[j].0 == side
+                && match event.on[j] {
+                    Carrier::OnEdge(..) | Carrier::OnVertex(..) => true,
+                    Carrier::OnFace(..) => !matches!(event.on[1 - j], Carrier::OnCut(..)),
+                    Carrier::OnCut(..) => false,
+                }
+        })
+    };
+    cut_ends.contains(&(side, g))
+        || table.groups.groups[g]
+            .members
+            .iter()
+            .any(|&member| table.events.get(member).is_some_and(meets))
 }
 
 /// The vertex of every used group for the participant of the index `side`: its vertex in the group, its tolerance
