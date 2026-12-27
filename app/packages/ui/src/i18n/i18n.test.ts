@@ -853,6 +853,15 @@ describe('warningMessage', () => {
     expect(messageText(warningMessage('en', warning, nameOf))).toContain('#4');
   });
 
+  it('says of a face that came off its body which edge its net misses, by how much and what is allowed', () => {
+    const warning = { code: 'Freeform.TakenOff', objects: [4, 9], numbers: [0.25, 0.001], position: null };
+    const english = messageText(warningMessage('en', warning, nameOf));
+    expect(english).toContain('#4 came off its body');
+    expect(english).toMatch(/does not reach #9\. A gap of up to 0\.25 mm .* at most 0\.001 mm/);
+    const german = messageText(warningMessage('de', warning, nameOf));
+    expect(german).toMatch(/^#4 .* erreicht #9 nicht\. .* 0,25 mm, .* 0,001 mm/);
+  });
+
   it('shows the code of a warning without a text', () => {
     const warning = { code: 'Sweep.Future', objects: [], numbers: [], position: null };
     expect(messageText(warningMessage('en', warning, nameOf))).toContain('Sweep.Future');

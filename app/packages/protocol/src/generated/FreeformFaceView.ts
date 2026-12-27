@@ -42,7 +42,7 @@ nodes: Array<[number, number, number]>,
  */
 base: Array<[number, number, number]>, 
 /**
- * Per control point whether a held edge binds it: it does not move.
+ * Per control point whether a held edge binds it: it does not move. None is bound where the face came off its body.
  */
 bound: Array<boolean>, 
 /**

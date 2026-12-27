@@ -24,7 +24,7 @@ A designer brings an existing Face into form, makes it lighter and softer, lays 
 
 **3. A target is part of an Edge, not a feature.** To align a sheet with another means that an open Edge gets a target Edge. The condition is evaluated on every regeneration, so a sheet follows the one it is aligned with. The command Align opens a Freeform with the target set.
 
-**4. Measured and shown, not refused.** Position is a matter of validity: a shared Edge that leaves its Faces by more than `MAX_LOCAL_TOL` fails the feature. Tangency and curvature are a matter of quality: a miss is measured, reported per Edge and shown at the Edge, and the feature succeeds.
+**4. Measured and shown, not refused.** Position is a matter of validity, but of the Body and not of the net: a Face whose net leaves a shared Edge by more than `MAX_LOCAL_TOL` cannot stay in its Body, so it comes off as a sheet of its own, with the net that was asked for and a warning, and goes back when its net holds again ([freeform.md](freeform.md#6a-a-face-whose-net-does-not-reach-an-edge)). Its gap is shown at the Edge like every other miss. Tangency and curvature are a matter of quality: a miss is measured, reported per Edge and shown at the Edge, and the feature succeeds.
 
 **5. The kernel decides, the view shows.** The UI computes the pull of the pointer along an axis on the screen and nothing else. What a stroke does to the control points, what the layer becomes, what an Edge misses and how far the Face has moved come from the kernel with every preview.
 
@@ -186,6 +186,7 @@ The distance is the smallest of 1, 2 and 5 times a power of ten that lays about 
 
 1. Edits on several Faces are allowed: an entry names its Face.
 2. The target of a held Edge no longer always keeps the length of the derivative across: tension scales it.
+3. A net that does not reach a shared Edge no longer fails the feature: the Face comes off its Body (principle 4).
 
 ## State of the implementation
 

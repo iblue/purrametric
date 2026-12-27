@@ -1,5 +1,6 @@
 //! Tests of the operation Freeform: the rows of the table of cases of the feature that the operation decides.
 
+use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_3};
 use std::sync::Arc;
 
@@ -11,14 +12,14 @@ use pm_geometry::{Circle, Continuity, Curve, CurveEval, Cylinder, Frame, NurbsSu
 use pm_naming::{Name, Token};
 use pm_numerics::{MAX_LOCAL_TOL, Vec2, Vec3, cos, sin};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, CheckScope, Direction, EdgeId, FaceId, Facing, VertexId, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, Direction, EdgeId, FaceId, Facing, VertexId, World};
 
 use crate::boolean_tests::{block, extruded_from, name_all, tube};
 use crate::prelude::*;
 use crate::tests::segment;
 use crate::{
-    EdgeJoint, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FreeformError, FreeformFace, FreeformReport, FreeformSpace,
-    FreeformSpec, JointTarget, NoChartReason, ProfileLoop, ProfileSegment, TargetPart, TargetReason,
+    EdgeJoint, EdgeMiss, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FreeformError, FreeformFace, FreeformReport,
+    FreeformSpace, FreeformSpec, JointTarget, NoChartReason, ProfileLoop, ProfileSegment, TargetPart, TargetReason,
 };
 
 fn name(token: Token, n: u32) -> Name {
@@ -306,19 +307,115 @@ fn a_round_is_held_tangent_to_its_planes_and_to_its_ends_in_position() {
         assert!(value > 1e-5 && value < 1e-4 && gap > MAX_LOCAL_TOL, "{value}, {gap}");
         assert!(world.edge(condition.edge).tolerance() < 1e-4);
     }
-    // A bilinear net cuts the arcs by their sagitta.
-    let (world, _, round, result) = rebuilt([1, 1], [1, 1]);
-    match result {
-        Err(FreeformError::EdgeOff { edge, gap }) => {
-            assert_eq!(edge, arcs_of(&world, round)[0]);
-            assert!(gap > MAX_LOCAL_TOL);
-        }
-        other => panic!("an arc off its face, got {other:?}"),
+}
+
+/// The Faces, Edges and Vertices of `body`.
+fn counts(world: &World, body: BodyId) -> [usize; 3] {
+    let body = world.body(body);
+    [body.faces().count(), body.edges().count(), body.vertices().count()]
+}
+
+/// Asserts that `face` of the report came off as the only Face of its Body: every Edge goes with the net and no control
+/// point is bound. Returns the Edge the net leaves the farthest and its gap.
+fn came_off(world: &World, face: &FreeformFace) -> EdgeMiss {
+    let miss = face.off.expect("the Face came off");
+    assert!(miss.gap > MAX_LOCAL_TOL);
+    let body = world.face(face.face).body();
+    assert_eq!((body.kind(), body.faces().count()), (BodyKind::Sheet, 1));
+    assert!(face.edges.iter().all(|edge| edge.follows));
+    assert!(face.bound.iter().all(|bound| !bound));
+    assert!(body.edges().all(|edge| edge.lanes().count() == 1));
+    miss
+}
+
+/// The order and the value of the first order an Edge of the report misses.
+fn first_missed(face: &FreeformFace, edge: EdgeId) -> Option<(Continuity, f64)> {
+    let condition = face.edges.iter().find(|e| e.edge == edge).expect("an Edge of the Face");
+    condition.missed.first().map(|missed| (missed.order, missed.value))
+}
+
+#[test]
+fn a_face_of_a_solid_whose_net_misses_a_shared_edge_comes_off_as_an_unknit_takes_it_off() {
+    // A straight row lies at least half the sagitta of an arc, 4 (1 − cos 45°), off it somewhere. The nearest one lies
+    // between the arc and its chord, so its ends leave the Vertices, and with them the rows between the ends the lines.
+    let mut world = World::new();
+    let body = rounded_block(&mut world);
+    let round = round_of(&world, body);
+    let arcs = arcs_of(&world, round);
+    name_all(&mut world);
+    let mut parted = world.clone();
+    let taken = parted.unknit(&[round], false, Name::clone);
+    let report = world.freeform(&spec(vec![round], [1, 1], [1, 1])).expect("a sheet");
+    let face = &report.faces[0];
+    let miss = came_off(&world, face);
+    assert!(arcs.contains(&miss.edge));
+    let sagitta = 4.0 * (1.0 - cos(FRAC_PI_2 / 2.0));
+    for condition in &face.edges {
+        let (order, gap) = first_missed(face, condition.edge).expect("the net leaves every Edge");
+        assert_eq!(order, Continuity::G0);
+        let least = if arcs.contains(&condition.edge) {
+            sagitta / 2.0
+        } else {
+            MAX_LOCAL_TOL
+        };
+        assert!(gap > least && gap < sagitta, "{gap} against {sagitta}");
+    }
+    // The topology and the names are those of an unknit.
+    let sheet = world.face(round).body().id();
+    assert_eq!(report.sheets, [sheet]);
+    assert_eq!(world.body(body).kind(), BodyKind::Sheet);
+    assert_eq!(counts(&world, body), counts(&parted, body));
+    assert_eq!(counts(&world, sheet), counts(&parted, taken[0]));
+    let names = |world: &World, body: BodyId| {
+        let mut names: Vec<_> = world.body(body).edges().map(|e| e.name().cloned()).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&world, sheet), names(&parted, taken[0]));
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    for body in [body, sheet] {
+        assert_eq!(world.deep_check(Some(body)), vec![]);
     }
 }
 
-/// A block 20 wide whose sides y = 0 and y = 10 bulge outwards as arcs of the radii `below` and `above`.
-fn barrel(world: &mut World, below: f64, above: f64) -> BodyId {
+#[test]
+fn an_open_edge_the_net_misses_goes_with_it_and_the_face_stays() {
+    // The end of a barrel with the flat side opposite its arc: the arc is open, the line to the side shared and met.
+    let mut world = World::new();
+    let body = barrel(&mut world, 20.0, None);
+    let (end, side) = (facing(&world, body, Vec3::Z), facing(&world, body, Vec3::Y));
+    let others = world.body(body).faces().map(|f| f.id());
+    let others: Vec<FaceId> = others.filter(|&f| f != end && f != side).collect();
+    assert_eq!(world.delete_faces(&others), vec![body]);
+    let edges: Vec<EdgeId> = world.face(end).lanes().map(|lane| lane.edge().id()).collect();
+    let find = |is: &dyn Fn(EdgeId) -> bool| edges.iter().copied().find(|&edge| is(edge)).expect("one Edge");
+    let arc = find(&|edge| matches!(world.edge(edge).curve(), Curve::Circle(_)));
+    let shared = find(&|edge| world.edge(edge).lanes().count() == 2);
+    let mut asked = spec(vec![end], [1, 1], [1, 1]);
+    asked.conditions = [(arc, Some(Continuity::G0))].into();
+    let mut alone = world.clone();
+    let report = world.freeform(&asked).expect("the arc goes with the net");
+    checked(&mut world, body);
+    let face = &report.faces[0];
+    assert!(face.off.is_none() && report.sheets.is_empty());
+    assert_eq!(counts(&world, body)[0], 2);
+    let of_edge = |edge: EdgeId| face.edges.iter().find(|e| e.edge == edge).expect("an Edge of the Face");
+    assert!(of_edge(arc).follows && of_edge(arc).left.is_some_and(|gap| gap > 1.0));
+    assert_eq!(first_missed(face, arc).map(|missed| missed.0), Some(Continuity::G0));
+    assert!(!of_edge(shared).follows && of_edge(shared).left.is_none());
+    // Its rows stay bound: the condition still says what the net aims at.
+    assert!(face.bound.iter().all(|&bound| bound));
+    // The only Face of its Body has nothing to come off from either.
+    alone.delete_faces(&[side]);
+    let report = alone.freeform(&asked).expect("the arc goes with the net");
+    checked(&mut alone, body);
+    assert!(report.faces[0].off.is_none() && report.sheets.is_empty());
+    assert_eq!(alone.face(end).body().id(), body);
+}
+
+/// A block 20 wide whose sides y = 0 and y = 10 bulge outwards as arcs of the radii `below` and `above`; without
+/// `above` that side is flat.
+fn barrel(world: &mut World, below: f64, above: Option<f64>) -> BodyId {
     let half = 10.0;
     let p = [(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
     let arc = |radius: f64, chord: f64, side: f64, n: u32| {
@@ -342,7 +439,7 @@ fn barrel(world: &mut World, below: f64, above: f64) -> BodyId {
     let segments = vec![
         arc(below, 0.0, -1.0, 1),
         segment(p[1], p[2], 2),
-        arc(above, 10.0, 1.0, 3),
+        above.map_or_else(|| segment(p[2], p[3], 3), |above| arc(above, 10.0, 1.0, 3)),
         segment(p[3], p[0], 4),
     ];
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
@@ -351,22 +448,132 @@ fn barrel(world: &mut World, below: f64, above: f64) -> BodyId {
 }
 
 #[test]
-fn of_several_edges_the_net_cannot_reach_the_one_farthest_off_is_named() {
+fn of_several_edges_the_net_misses_the_one_farthest_off_is_named() {
     // A bilinear net cuts both arcs of the end by about their sagitta: 2.68 at the radius 20, 1.27 at 40.
     for (below, above) in [(20.0, 40.0), (40.0, 20.0)] {
         let mut world = World::new();
-        let body = barrel(&mut world, below, above);
+        let body = barrel(&mut world, below, Some(above));
         let end = facing(&world, body, Vec3::Z);
-        match world.freeform(&spec(vec![end], [1, 1], [1, 1])) {
-            Err(FreeformError::EdgeOff { edge, gap }) => {
-                let Curve::Circle(circle) = world.edge(edge).curve() else {
-                    panic!("an arc, got {:?}", world.edge(edge).curve());
-                };
-                assert_eq!(circle.radius(), 20.0, "radii {below} and {above}");
-                assert!(gap > 1.3 && gap < 2.7, "{gap}");
-            }
-            other => panic!("the arcs missed, got {other:?}"),
+        let report = world.freeform(&spec(vec![end], [1, 1], [1, 1])).expect("a sheet");
+        let EdgeMiss { edge, gap } = came_off(&world, &report.faces[0]);
+        // The Body that is left keeps the Edge and its arc.
+        let Curve::Circle(circle) = world.edge(edge).curve() else {
+            panic!("an arc, got {:?}", world.edge(edge).curve());
+        };
+        assert_eq!(circle.radius(), 20.0, "radii {below} and {above}");
+        assert!(gap > 1.3 && gap < 2.7, "{gap}");
+    }
+}
+
+/// The Face of `body` at z = 5 of [`barrel`], its flat side x = 20 and its round side at y = 0.
+fn end_and_sides(world: &World, body: BodyId) -> [FaceId; 3] {
+    let end = facing(world, body, Vec3::Z);
+    let flat = facing(world, body, Vec3::X);
+    let round = world
+        .body(body)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Cylinder(_)) && f.space_box().min.y < -1.0);
+    [end, flat, round.expect("the side that bulges below y = 0").id()]
+}
+
+#[test]
+fn of_several_faces_those_come_off_whose_own_nets_miss_an_edge() {
+    let of = |chosen: &dyn Fn([FaceId; 3]) -> Vec<FaceId>| {
+        let mut world = World::new();
+        let body = barrel(&mut world, 20.0, Some(40.0));
+        let faces = end_and_sides(&world, body);
+        let report = world.freeform(&spec(chosen(faces), [1, 1], [1, 1])).expect("rebuilt");
+        name_all(&mut world);
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+        assert_eq!(world.deep_check(None), vec![]);
+        (world, body, faces, report)
+    };
+    // The flat side meets all its Edges, also the one to the end, which comes off beside it.
+    for order in [[0, 1], [1, 0]] {
+        let (world, body, [end, flat, _], report) = of(&|faces| order.map(|k| faces[k]).to_vec());
+        let [of_end, of_flat] = [end, flat].map(|face| report.faces.iter().find(|f| f.face == face).expect("rebuilt"));
+        came_off(&world, of_end);
+        assert_eq!((of_flat.off, report.sheets.len()), (None, 1));
+        assert_eq!(world.face(flat).body().id(), body);
+        assert_eq!(counts(&world, body)[0], 5);
+        assert!(of_flat.edges.iter().all(|edge| !edge.follows));
+        // Only along the Edge that parted it misses anything: how far the end now lies from it.
+        let missed = of_flat.edges.iter().filter(|edge| !edge.missed.is_empty());
+        let missed: Vec<EdgeId> = missed.map(|edge| edge.edge).collect();
+        assert_eq!(missed.len(), 1);
+        assert!(of_end.edges.iter().any(|edge| edge.edge == missed[0]));
+        assert!(of_flat.bound.iter().all(|&bound| bound));
+    }
+    // The end and the round side both miss the arc between them, and each is a sheet of its own.
+    let (world, body, [end, _, round], report) = of(&|[end, _, round]| vec![end, round]);
+    let bodies: BTreeSet<BodyId> = [end, round].map(|face| world.face(face).body().id()).into();
+    assert_eq!((bodies.len(), report.sheets.len()), (2, 2));
+    assert!(!bodies.contains(&body));
+    assert_eq!(counts(&world, body)[0], 4);
+    let arc = |face: &FreeformFace| face.edges.iter().map(|e| e.edge).collect::<BTreeSet<_>>();
+    let shared = arc(&report.faces[0])
+        .intersection(&arc(&report.faces[1]))
+        .copied()
+        .collect::<Vec<_>>();
+    let [shared] = shared[..] else {
+        panic!("one Edge between the two, got {shared:?}");
+    };
+    for face in &report.faces {
+        came_off(&world, face);
+        assert!(face.edges.iter().any(|e| e.edge == shared && e.joint.is_some()));
+    }
+}
+
+#[test]
+fn whether_a_face_comes_off_does_not_depend_on_its_edits_and_all_control_points_are_free_then() {
+    let space = NetSpace {
+        degree: [3, 3],
+        spans: [1, 1],
+    };
+    let rebuilt = |radius: f64, moved: Vec<([usize; 2], Vec3)>| {
+        let mut world = World::new();
+        let body = barrel(&mut world, radius, Some(radius));
+        let end = facing(&world, body, Vec3::Z);
+        let mut asked = spec(vec![end], space.degree, space.spans);
+        for (node, offset) in moved {
+            edit(&mut asked, end, entry(space, vec![node], offset));
         }
+        let report = world.freeform(&asked);
+        (world, body, end, report)
+    };
+    // One cubic span misses the arcs of the radius 20.
+    let (world, _, _, report) = rebuilt(20.0, Vec::new());
+    let plain = came_off(&world, &report.expect("a sheet").faces[0]);
+    for (node, offset) in [
+        ([1, 1], Vec3::Z * 1e-6),
+        ([1, 1], Vec3::Z * 2.0),
+        ([0, 0], Vec3::Z * 2.0),
+        ([0, 0], -Vec3::Z * 0.5),
+    ] {
+        let (mut world, body, end, report) = rebuilt(20.0, vec![(node, offset)]);
+        let report = report.expect("a sheet");
+        let face = &report.faces[0];
+        assert_eq!(came_off(&world, face), plain);
+        assert_eq!(face.entries[0].kept, Some(1.0));
+        let at = node[0] * 4 + node[1];
+        assert!(net(&world, end).points()[at].coincides(face.base.points()[at] + offset, 1e-12));
+        name_all(&mut world);
+        for body in [body, report.sheets[0]] {
+            assert_eq!(world.deep_check(Some(body)), vec![]);
+        }
+    }
+    // The arcs of the radius 2000 are met within the tolerance: the Face stays whatever moves, and its rim is bound.
+    for offset in [Vec3::ZERO, Vec3::Z * 2.0] {
+        let (mut world, body, _, report) = rebuilt(2000.0, vec![([0, 0], offset), ([1, 1], offset)]);
+        let face = &report.expect("held").faces[0];
+        assert!(face.off.is_none() && face.bound[0] && !face.bound[5]);
+        checked(&mut world, body);
+    }
+    // A Face that came off is still held against the Body it came off.
+    let through = [[1, 1], [1, 2], [2, 1], [2, 2]].map(|node| (node, -Vec3::Z * 20.0));
+    match rebuilt(20.0, through.to_vec()).3 {
+        Err(FreeformError::Crosses { .. }) => {}
+        other => panic!("the end through the opposite one, got {other:?}"),
     }
 }
 
@@ -677,22 +884,40 @@ fn line_into_arc(world: &mut World) -> (BodyId, FaceId, [EdgeId; 2]) {
 }
 
 #[test]
-fn a_held_side_that_runs_from_a_line_into_an_arc_is_refused_with_the_edge_and_its_gap() {
+fn a_held_side_that_runs_from_a_line_into_an_arc_takes_the_face_off_at_any_number_of_spans() {
     // The net has a continuous curvature, the side has not: with the most spans it still misses it by more than the
     // largest tolerance of an Edge, by a tolerance and by numbers alike.
     let by_tolerance = |face| spec_within(vec![face], [5, 5], 0.01);
     let by_numbers = |face| spec(vec![face], [5, 5], [FREEFORM_MAX_SPANS; 2]);
     for asked in [&by_tolerance as &dyn Fn(FaceId) -> FreeformSpec, &by_numbers] {
         let mut world = World::new();
-        let (_, upper, side) = line_into_arc(&mut world);
-        match world.freeform(&asked(upper)) {
-            Err(FreeformError::EdgeOff { edge, gap }) => {
-                assert!(side.contains(&edge), "{edge:?} of {side:?}");
-                assert!(gap > MAX_LOCAL_TOL && gap < 10.0 * MAX_LOCAL_TOL, "{gap}");
-            }
-            other => panic!("the side missed, got {other:?}"),
+        let (body, upper, side) = line_into_arc(&mut world);
+        let report = world.freeform(&asked(upper)).expect("a sheet");
+        let EdgeMiss { edge, gap } = came_off(&world, &report.faces[0]);
+        assert!(side.contains(&edge), "{edge:?} of {side:?}");
+        assert!(gap < 20.0 * MAX_LOCAL_TOL, "{gap}");
+        name_all(&mut world);
+        for body in [body, report.sheets[0]] {
+            assert_eq!(world.deep_check(Some(body)), vec![]);
         }
     }
+    // By a tolerance the Face that came off takes the spans it needs by itself, not the most that were tried for its
+    // side; and the first edit, which keeps them, leaves it off.
+    let mut world = World::new();
+    let (_, upper, _) = line_into_arc(&mut world);
+    let whole = world.clone();
+    let mut asked = by_tolerance(upper);
+    let report = world.freeform(&asked).expect("a sheet");
+    let face = &report.faces[0];
+    let spans = spans_of(&face.base);
+    assert!(spans[0] * spans[1] < 100, "{spans:?}");
+    assert!(face.base_deviation < 0.01 + 1e-6, "{}", face.base_deviation);
+    let space = NetSpace { degree: [5, 5], spans };
+    asked.kept.insert(upper, space);
+    edit(&mut asked, upper, entry(space, vec![[0, 0]], Vec3::Z));
+    let mut world = whole;
+    let edited = world.freeform(&asked).expect("a sheet");
+    assert_eq!(came_off(&world, &edited.faces[0]), face.off.expect("off"));
 }
 
 #[test]

@@ -2249,7 +2249,7 @@ pub struct FreeformFaceView {
     pub nodes: Vec<[f64; 3]>,
     /// The control points of the base net, before the entries, in the same order.
     pub base: Vec<[f64; 3]>,
-    /// Per control point whether a held edge binds it: it does not move.
+    /// Per control point whether a held edge binds it: it does not move. None is bound where the face came off its body.
     pub bound: Vec<bool>,
     /// Per control point the frame of the base net there: along U, across it, the outward normal, unit vectors.
     pub frames: Vec<[[f64; 3]; 3]>,
@@ -2315,7 +2315,7 @@ pub struct LightestNetView {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct FreeformEdgeView {
-    /// The edge.
+    /// The edge, by its name before the feature.
     pub edge: NameId,
     /// The condition it has by default; none for free.
     pub default: Option<ContinuityLevel>,
@@ -2326,10 +2326,12 @@ pub struct FreeformEdgeView {
     /// The side of the net it lies along, from which the held rows count inward: 0 is the column 0 of V, 1 the last row
     /// along U, 2 the last column, 3 the row 0. None for a free edge that lies on no side.
     pub side: Option<u32>,
-    /// How far the faces are from continuing each other there; none for a free edge and one held to the face before.
+    /// How far the faces are from continuing each other there, also where they came apart; none for a free edge and one
+    /// held to the face before.
     pub joint: Option<FreeformJointView>,
     /// The levels of the condition that the edge misses by the kernel's rule although the net is accepted, the lowest
-    /// first; none where the edge meets them all. At a target farther than the kernel closes that is G0 alone.
+    /// first; none where the edge meets them all. Where the gap is more than a body may bridge (at a target, where the
+    /// face came off its body, at an open edge the net does not reach) that is G0 alone.
     pub missed: Vec<MissedLevelView>,
 }
 

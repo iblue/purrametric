@@ -8,10 +8,12 @@ use pm_geometry::{Continuity, Surface, SurfaceEval};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::Vec3;
 use pm_operations::{FreeformError, FreeformSpace, TargetPart};
+use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, SketchEdit};
+use pm_topology::BodyKind;
 
-use crate::prelude::*;
+use crate::reference::{FeaturesReference, Need};
 use crate::tests::{
-    Collect, block, extrude, face_reference, failure, rectangle, region_reference, sketch_feature, top,
+    Collect, block, created, extrude, face_reference, failure, rectangle, region_reference, sketch_feature, top,
 };
 use crate::{
     Feature, FeatureError, FeatureParameter, FeatureWarning, FreeformCondition, FreeformEntry, FreeformFeature,
@@ -658,4 +660,160 @@ fn the_lightest_net_of_a_plane_is_a_single_bilinear_span() {
         matches!(&refused, Some(FeatureError::Parameter(e)) if *e == expected),
         "{refused:?}"
     );
+}
+
+/// A block of 20 × 10 × 5 whose side at y = 0 bulges out to y = −4 as an arc, with a Freeform of its top in a net of
+/// `net`, regenerated, and the index of the Freeform.
+fn bulged(net: NetSpace) -> (Part, usize) {
+    let mut edits: Vec<SketchEdit> = [
+        (0.0, 0.0),
+        (20.0, 0.0),
+        (20.0, 10.0),
+        (0.0, 10.0),
+        (10.0, 10.5),
+        (10.0, -4.0),
+    ]
+    .iter()
+    .map(|&(x, y)| SketchEdit::AddPoint {
+        position: Vec3::new(x, y, 0.0),
+    })
+    .collect();
+    let line = |start: usize, end: usize| {
+        EntityGeometry::Line(LineEntity {
+            start: created(start),
+            end: created(end),
+        })
+    };
+    let arc = EntityGeometry::Arc(ArcEntity {
+        center: created(4),
+        start: created(0),
+        mid: created(5),
+        end: created(1),
+    });
+    edits.extend(
+        [arc, line(1, 2), line(2, 3), line(3, 0)].map(|geometry| SketchEdit::AddEntity {
+            geometry,
+            construction: false,
+        }),
+    );
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (feature, ..) = sketch_feature(&mut part, &edits);
+    part.insert(feature);
+    part.regenerate(0).expect("the sketch regenerates");
+    let region = region_reference(&part, 0, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    part.insert(extrude(name, vec![region], 5.0));
+    part.regenerate(1).expect("the extrusion regenerates");
+    let parameters = FreeformParameters::new(vec![face_reference(&part, 1, Token::End)], net);
+    let name = part.new_feature_name(Token::Freeform);
+    let at = part.insert(Feature::Freeform(FreeformFeature::new(name, parameters)));
+    part.regenerate(at).expect("the top rebuilt");
+    (part, at)
+}
+
+/// Per Body of the state its name, its kind and the number of its Faces, in the order of the state.
+fn bodies(state: &State) -> Vec<(Name, BodyKind, usize)> {
+    let bodies = state.bodies().iter().map(|&body| state.world().body(body));
+    bodies
+        .map(|body| (body.name().clone(), body.kind(), body.faces().count()))
+        .collect()
+}
+
+#[test]
+fn a_face_whose_net_misses_an_edge_comes_off_with_its_names_and_goes_back_when_its_net_holds() {
+    // A straight row lies at least half the sagitta of the arc of the top, 4, off it somewhere, and the nearest one less
+    // than all of it.
+    let (mut part, at) = bulged(space(1, 1));
+    // A later feature names the top as it was in the block.
+    let top = face_reference(&part, 1, Token::End);
+    let name = part.new_feature_name(Token::Freeform);
+    let later = FreeformParameters::new(vec![top.clone()], space(3, 1));
+    let later = part.insert(Feature::Freeform(FreeformFeature::new(name, later)));
+    part.regenerate(later).expect("the sheet rebuilt again");
+    let before = part.state_after(1).expect("computed").clone();
+    let [(block, BodyKind::Solid, 6)] = &bodies(&before)[..] else {
+        panic!("one block, got {:?}", bodies(&before));
+    };
+    let off = part.state_after(at).expect("computed").clone();
+    let [
+        FeatureWarning::TakenOff {
+            face,
+            edge: missed,
+            gap,
+        },
+    ] = part.warnings(at)
+    else {
+        panic!("one warning, got {:?}", part.warnings(at));
+    };
+    assert_eq!(face, top.name());
+    assert!(*gap > 2.0 && *gap < 4.0, "{gap}");
+    let sheet = Name::created(part.features()[at].name().clone(), Token::Body, Vec::new());
+    let parted = [(block.clone(), BodyKind::Sheet, 5), (sheet, BodyKind::Sheet, 1)];
+    assert_eq!(bodies(&off), parted);
+    // References of the block find the Face, and at the rim the Edges of both Bodies.
+    assert_eq!(top.resolve(&off, Need::One).expect("the top").hits.len(), 1);
+    let rim = Reference::new(&before, missed.clone()).expect("an Edge of the block");
+    assert_eq!(rim.resolve(&off, Need::Many).expect("the rim").hits.len(), 2);
+    // With degree and spans enough the net holds: the names are those of the block, and the warning goes.
+    let set_space = |part: &mut Part, net: NetSpace| {
+        let changed = FreeformParameters {
+            space: net.into(),
+            ..parameters(part, at)
+        };
+        set(part, at, changed);
+        part.regenerate(at).expect("the top rebuilt");
+    };
+    set_space(&mut part, space(5, 12));
+    let held = part.state_after(at).expect("computed").clone();
+    assert_eq!((names(&held), bodies(&held)), (names(&before), bodies(&before)));
+    assert!(
+        !part
+            .warnings(at)
+            .iter()
+            .any(|w| matches!(w, FeatureWarning::TakenOff { .. }))
+    );
+    // And off again as before.
+    set_space(&mut part, space(1, 1));
+    let again = part.state_after(at).expect("computed");
+    assert_eq!((names(again), bodies(again)), (names(&off), bodies(&off)));
+}
+
+#[test]
+fn every_control_point_of_a_face_that_came_off_is_shaped_and_its_layer_waits_while_it_is_held() {
+    let net = space(1, 1);
+    let (mut part, at) = bulged(net);
+    let lift = FreeformEntry {
+        frame: FreeformFrame::Surface,
+        ..entry(net, vec![[0, 0]], Vec3::Z)
+    };
+    let shaped = FreeformParameters {
+        strokes: vec![FreeformStroke::Move(lift)],
+        ..parameters(&part, at)
+    };
+    set(&mut part, at, shaped.clone());
+    part.regenerate(at).expect("a corner lifted");
+    let highest = |part: &Part| {
+        let vertices = part.state_after(at).expect("computed").world().vertices().clone();
+        let heights = vertices.iter().map(|(_, v)| v.point().z).collect::<Vec<_>>();
+        heights.into_iter().fold(0.0, f64::max)
+    };
+    assert!((highest(&part) - 6.0).abs() < 1e-9);
+    assert!(matches!(part.warnings(at), [FeatureWarning::TakenOff { .. }]));
+    let report = part.state_after(at).expect("computed").freeform().expect("a report");
+    let layer = report.report.faces[0].layer.clone().expect("the stroke as a layer");
+    // The layer stands where the net holds its Edges and binds the corner; there it moves nothing.
+    let layered = |space: NetSpace| FreeformParameters {
+        space: space.into(),
+        layers: vec![FreeformLayer {
+            face: 0,
+            layer: layer.clone(),
+        }],
+        strokes: Vec::new(),
+        ..shaped.clone()
+    };
+    for (net, height) in [(space(5, 12), 5.0), (net, 6.0)] {
+        set(&mut part, at, layered(net));
+        part.regenerate(at).expect("the top rebuilt");
+        assert!((highest(&part) - height).abs() < 1e-6, "{}", highest(&part));
+    }
 }

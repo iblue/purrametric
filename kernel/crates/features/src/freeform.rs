@@ -1,7 +1,11 @@
 //! The Freeform feature, also Rebuild Face: chosen Faces rebuilt as B-spline nets of a chosen degree and number of
 //! spans over their square maps, nearest to the Faces while every held Edge keeps its continuity, and the control
-//! points of their nets moved ([`OperationsWorld::freeform`]). No object is created: every Face, Edge and Vertex keeps
-//! its name. The same feature without edits is what the command Rebuild Face makes.
+//! points of their nets moved ([`OperationsWorld::freeform`]). Every Face, Edge and Vertex keeps its name. The same
+//! feature without edits is what the command Rebuild Face makes.
+//!
+//! A Face whose net does not reach an Edge that it shares with another Face comes off its Body, as the feature Unknit
+//! takes it off ([`crate::UnknitFeature`]): a sheet `Body()` of this feature, with the same names. The feature succeeds
+//! with a warning ([`FeatureWarning::TakenOff`]).
 //!
 //! What moves the control points of a Face comes in three lists that apply one after the other. The entries are moves
 //! with numbers of their own, which variables can drive. The layer is one displacement per control point, the sum of
@@ -25,11 +29,11 @@ use pm_geometric_algorithms::{
     EditEntry, EditFrame, EditLayer, EditStroke, Evening, Mirror, NetSpace, freeform_frames,
 };
 use pm_geometry::{Continuity, Frame, MAX_NURBS_DEGREE};
-use pm_naming::{EntityKind, Name, Reference};
+use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact};
 use pm_operations::prelude::*;
 use pm_operations::{
-    EdgeJoint, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformEdge, FreeformError, FreeformFaceEdits,
+    EdgeJoint, EdgeMiss, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformEdge, FreeformError, FreeformFaceEdits,
     FreeformReport, FreeformSpace, FreeformSpec, JointTarget, LightestNet, TargetPart,
 };
 use pm_topology::{EdgeId, FaceId, VertexId};
@@ -467,13 +471,16 @@ impl FreeformFeature {
     /// 3. **Rebuilding** ([`OperationsWorld::freeform`]) with the enabled entries in their order, the layers and the
     ///    strokes. With a tolerance a net takes the fewest spans that meet it, until its Face has an edit: from then on it
     ///    keeps the spans of the net the first one was made on, enabled or not ([`FreeformSpace::kept_by`]).
-    /// 4. **Warning** for a condition on an Edge of no chosen Face ([`FeatureWarning::ConditionUnused`]), an Edge that
-    ///    misses its condition ([`FeatureWarning::ContinuityMissed`]), an entry expressed by least squares
+    /// 4. **Warning** for a condition on an Edge of no chosen Face ([`FeatureWarning::ConditionUnused`]), a Face that came
+    ///    off its Body ([`FeatureWarning::TakenOff`]), an Edge of the others that misses its condition
+    ///    ([`FeatureWarning::ContinuityMissed`]), an entry expressed by least squares
     ///    ([`FeatureWarning::EditsReplaced`]), an entry all of whose control points the held Edges bind
     ///    ([`FeatureWarning::EditsBound`]) and a net without a control point that they leave free
     ///    ([`FeatureWarning::NetBound`]). An Edge whose tangency the sides beside it contradict is told as that instead
-    ///    ([`FeatureWarning::CornerOffTangent`]).
-    /// 5. **Reporting** into the state it makes ([`crate::State::freeform`], [`FreeformFeatureReport`]): per Face the
+    ///    ([`FeatureWarning::CornerOffTangent`]). What the Edges of a Face that came off miss is told by the report alone.
+    /// 5. **Naming** as for an unknit: the sheets of the Faces that came off are `Body()` of the feature, and the two Edges
+    ///    an Edge became, their Vertices and the sheets are told apart by the Faces they lie at.
+    /// 6. **Reporting** into the state it makes ([`crate::State::freeform`], [`FreeformFeatureReport`]): per Face the
     ///    base net, the bound control points, the new net, the conditions of its Edges, what each entry moved, the
     ///    layer and the strokes as one layer, and the frames of the base net at its control points; per entry where it is
     ///    among those in use and the axes of its frame where they are the same at every control point.
@@ -555,19 +562,39 @@ impl FreeformFeature {
         self.check().map_err(FeatureError::Parameter)?;
         let resolved = self.resolved(ctx)?;
         let spec = &resolved.spec;
+        let creator = ctx.creator().clone();
         let report = ctx
-            .operation(OperationKind::Freeform, |world| world.freeform(spec))
+            .operation(OperationKind::Freeform, |world| {
+                let report = world.freeform(spec)?;
+                for &sheet in &report.sheets {
+                    world.body_mut(sheet).set_name(creator.created(Token::Body, Vec::new()));
+                }
+                Ok(report)
+            })
             .map_err(|error| self.failure(ctx, &resolved, error))?;
         let mut warnings = Vec::new();
         let world = ctx.state().world();
         let unused = report.unused.iter().filter_map(|&edge| world.edge_name(edge));
         warnings.extend(unused.map(|edge| FeatureWarning::ConditionUnused { edge }));
-        // An Edge between two rebuilt Faces stands in the reports of both, alike.
-        let conditions: BTreeMap<EdgeId, &FreeformEdge> = report
+        warnings.extend(report.faces.iter().filter_map(|face| {
+            let EdgeMiss { edge, gap } = face.off?;
+            Some(FeatureWarning::TakenOff {
+                face: world.face_name(face.face)?,
+                edge: world.edge_name(edge)?,
+                gap,
+            })
+        }));
+        // An Edge between two rebuilt Faces stands in the reports of both, alike. One along which a Face came off is told
+        // with that Face.
+        let mut conditions: BTreeMap<EdgeId, &FreeformEdge> = report
             .faces
             .iter()
             .flat_map(|face| face.edges.iter().map(|edge| (edge.edge, edge)))
             .collect();
+        let off = report.faces.iter().filter(|face| face.off.is_some());
+        for edge in off.flat_map(|face| &face.edges) {
+            conditions.remove(&edge.edge);
+        }
         for (&id, condition) in &conditions {
             let (Some(missed), Some(edge)) = (condition.missed.first(), world.edge_name(id)) else {
                 continue;

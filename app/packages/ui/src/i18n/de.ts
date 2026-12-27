@@ -2250,6 +2250,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.Freeform.NetBound':
     'Die gehaltenen Kanten binden jeden Kontrollpunkt des Netzes von {o0}: Keiner bleibt zum Verschieben. Mehr Abschnitte verwenden oder die Kanten mit einer niedrigeren Stetigkeit halten.',
   'warning.Freeform.EditsReplaced': 'Eintrag {n0} wurde an einem anderen Netz gemacht und wird angenähert angewendet.',
+  'warning.Freeform.TakenOff':
+    '{o0} ist aus ihrem Körper gelöst und jetzt ein eigener Flächenkörper: Ihr Netz erreicht {o1} nicht. Dort bleibt eine Lücke von bis zu {n0} mm, erlaubt sind innerhalb eines Körpers höchstens {n1} mm. Mit mehr Abschnitten oder einem höheren Grad kann sie im Körper bleiben.',
   'warning.Freeform.ContinuityMissed.G0':
     'Das Netz erreicht {o0} nicht: Eine Lücke von bis zu {n0} mm bleibt. Mehr Abschnitte oder ein höherer Grad können helfen.',
   'warning.Freeform.ContinuityMissed.G1':
@@ -2958,7 +2960,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Freeform.NoTarget':
     'Die Fläche neben {o0} lässt sich entlang der Kante nicht vermessen, um ihre Stetigkeit zu halten.',
   'error.Operation.Freeform.EdgeOff':
-    'Das Netz erreicht {o0} nicht: Es bleibt bis zu {n0} mm von der Kante entfernt, erlaubt sind höchstens {n1} mm. Mehr Abschnitte oder ein höherer Grad können helfen. Eine offene Kante lässt sich auch auf „Frei“ stellen: Dann muss das Netz ihr nicht folgen.',
+    'Das Netz erreicht {o0} nicht: Es bleibt bis zu {n0} mm von der Kante entfernt, erlaubt sind höchstens {n1} mm. Die Fläche schließt dort an sich selbst an, darum kann sie sich an dieser Kante nicht aus ihrem Körper lösen. Mehr Abschnitte oder ein höherer Grad können helfen.',
   'error.Operation.Freeform.ContinuityMissed.G1':
     'Das Netz ist an {o0} nicht tangential: Es weicht um {n0}° von der Fläche daneben ab, erlaubt sind höchstens {n1}°. Mehr Abschnitte oder ein höherer Grad können helfen; oder diese Kante auf G0 stellen, dann wird nur ihre Lage gehalten.',
   'error.Operation.Freeform.ContinuityMissed.G2':

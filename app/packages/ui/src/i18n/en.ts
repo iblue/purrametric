@@ -2168,6 +2168,8 @@ export const en = {
   'warning.Freeform.NetBound':
     'The held edges bind every control point of the net of {o0}: none is left to move. Use more spans, or hold the edges with a lower continuity.',
   'warning.Freeform.EditsReplaced': 'Entry {n0} was made on another net and is applied approximately.',
+  'warning.Freeform.TakenOff':
+    '{o0} came off its body and is a surface body of its own now: its net does not reach {o1}. A gap of up to {n0} mm is left there, and at most {n1} mm is allowed within a body. With more spans or a higher degree it can stay in the body.',
   'warning.Freeform.ContinuityMissed.G0':
     'The net does not reach {o0}: a gap of up to {n0} mm is left. More spans or a higher degree can help.',
   'warning.Freeform.ContinuityMissed.G1':
@@ -2816,7 +2818,7 @@ export const en = {
     'The faces at {o0} have no common tangent plane to keep. Choose G0 for this edge.',
   'error.Operation.Freeform.NoTarget': 'The face beside {o0} cannot be measured along the edge to keep its continuity.',
   'error.Operation.Freeform.EdgeOff':
-    'The net cannot reach {o0}: it stays up to {n0} mm away from the edge, and at most {n1} mm is allowed. More spans or a higher degree can help. An open edge can also be set to Free: the net then need not follow it.',
+    'The net cannot reach {o0}: it stays up to {n0} mm away from the edge, and at most {n1} mm is allowed. The face joins itself there, so it cannot come off its body along this edge. More spans or a higher degree can help.',
   'error.Operation.Freeform.ContinuityMissed.G1':
     'The net is not tangent at {o0}: it is {n0}° off the face beside it, and at most {n1}° is allowed. More spans or a higher degree can help, or set this edge to G0 to hold it in position only.',
   'error.Operation.Freeform.ContinuityMissed.G2':

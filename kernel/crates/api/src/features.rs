@@ -1004,16 +1004,16 @@ pub fn curve_preview_view(part: &Part, edit: &FeatureEdit, names: &NameTable) ->
 
 /// The nets of the Freeform that `edit` inserts or replaces in `part` (the part with the edit applied), from the report
 /// its regeneration put into the state after it ([`pm_features::State::freeform`]); none for other edits and other
-/// features, and where the Freeform fails. The Faces and Edges it names keep their IDs and names through the feature.
+/// features, and where the Freeform fails. The Faces and Edges are named as they are before the feature, as its
+/// definition names them: along a Face that came off its Body an Edge is two after it, neither of its old name.
 ///
 /// # Cost
 /// O(control points) and the measure of the distance from the Face before ([`pm_operations::FreeformFace::deviation`])
 /// per Face: no rebuild.
 pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTable) -> Option<FreeformView> {
     let at = edited_at(part, edit, names)?;
-    let state = part.state_after(at)?;
-    let report = state.freeform()?;
-    let world = state.world();
+    let report = part.state_after(at)?.freeform()?;
+    let world = part.state_before(at)?.world();
     let id = |name: Option<pm_naming::Name>, names: &mut NameTable| {
         names.id(&name.expect("the faces and edges of a regenerated state are named"))
     };

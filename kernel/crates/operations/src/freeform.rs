@@ -1,7 +1,7 @@
 //! Rebuilding Faces as B-spline nets and editing their control points ([`crate::OperationsWorld::freeform`]): every
 //! chosen Face gets the net S = B + Π_V(D) of a chosen space over its square map, B the net nearest to the Face that
 //! meets the conditions of its held Edges ([`freeform_base`]) and D the edits ([`freeform_edited`]). The topology does
-//! not change: every Face, Edge and Vertex keeps its ID and name.
+//! not change, every Face, Edge and Vertex keeps its ID and name, unless a Face comes off its Body (below).
 //!
 //! **The sides map** uses the four sides of the Face ([`SidesMap`]): its four sides ([`FaceAlgorithmsFaceRef::sides`])
 //! in the sense of its Loop, the first along the `direction` Edge, or along the pair of opposite sides over which the
@@ -30,9 +30,25 @@
 //! far the angle between its Faces parts them over their size where that makes it smooth ([`settle_tangency`]); that of
 //! a Vertex at one covers the ends there.
 //!
+//! **A Face comes off** its Body, as a sheet of its own ([`unknit`]), where its base net leaves an Edge that it shares
+//! with another Face, or a Vertex there, by more than [`MAX_LOCAL_TOL`]:
+//!
+//! | The Edge the base net leaves | What happens |
+//! |---|---|
+//! | shared with a Face that stays, or with a rebuilt one whose net meets it | the Face comes off along all its Edges, the other Face keeps the Edge |
+//! | shared by two rebuilt Faces, both of whose nets leave it | both come off, each as a sheet of its own |
+//! | open and held | only this Edge goes with the net; the Face stays |
+//! | a seam of the Face | fails ([`FreeformError::EdgeOff`]): it cannot come off itself |
+//! | none | every Edge is held as above |
+//!
+//! Of a Face that came off every Edge and Vertex goes with the new Surface. Its net is the one it would have in the
+//! Body: the conditions say what it aims at, and what it misses, the gap included, is measured against the Faces it came
+//! off ([`FreeformEdge::missed`]). No control point of it is bound. The base net alone decides, before the edits: they
+//! leave a held Edge where it is, so no edit takes a Face off or brings it back.
+//!
 //! **Accepted** is a result whose held Edges and their Vertices stay within [`MAX_LOCAL_TOL`] and in which no rebuilt
 //! Face cuts a Face of its Body ([`FaceAlgorithmsBodyRef::crossing_faces_of`], which leaves out the Faces that share an
-//! Edge or a Vertex with it). How far the Faces at a shared held Edge or at a target are from continuing each other is
+//! Edge or a Vertex with it); one that came off is held against the Body it came off. How far the Faces at a shared held Edge or at a target are from continuing each other is
 //! measured and reported ([`FreeformEdge::joint`]), with the orders missed by the kernel's rule
 //! ([`FreeformEdge::missed`]): in a net of given spans that is not judged, so that a user sees a net that misses an
 //! order and works on it. A net whose spans are sought is accepted only with its shared held Edges within
@@ -44,7 +60,9 @@
 //! **Spans within a tolerance** ([`FreeformSpace::Tolerance`]): of the nets with equal spans that lie within the
 //! tolerance and whose rows are ordered, a Face gets the one with the fewest control points ([`NetSearch`]), from the
 //! counts on that leave a row free between held sides. Where the finished Faces show an Edge too far off or a missed
-//! continuity, the spans that decide it grow until the Edge is accepted. An accepted Edge that is not smooth by the
+//! continuity, the spans that decide it grow until the Edge is accepted. An Edge that no number of spans brings near
+//! enough takes its Face off, and so do held sides that only nets with unordered rows follow; the search then begins
+//! anew, that Face held nowhere. An accepted Edge that is not smooth by the
 //! kernel's rule gets more spans where that makes it so with at most [`SMOOTH_POINTS_PERCENT`] of the control points;
 //! otherwise the net with fewer stays. The nets sought are those the Faces alone give: the joints, the softness and the
 //! edits then apply to the net found.
@@ -81,15 +99,17 @@ use pm_geometry::{
     Continuity, Curve, CurveEval, Frame2, JointKind, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidePiece,
     SidesMap, SquareMapError, Surface, SurfaceCurve, SurfaceEval,
 };
+use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, agrees_to_order_within,
     compare_parameters, compare_with_tolerance, equal_exact, exceeds_local_tolerance, largest_exact, part_bounds,
     same_parameter, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{Direction, EdgeId, FaceId, Facing, LaneId, LaneRef, VertexId, World};
+use pm_topology::{BodyId, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneId, LaneRef, VertexId, World};
 
 use crate::CONVEXITY_SAMPLES;
+use crate::unknit::unknit;
 
 /// The most spans of a net per direction: a net of up to 61 × 61 control points at the highest degree, the size whose
 /// base fit stays within a second and at which a user still picks control points by hand.
@@ -405,7 +425,8 @@ pub enum FreeformError {
         /// The Edge.
         edge: EdgeId,
     },
-    /// A held Edge, or a Vertex at one, lies farther than [`MAX_LOCAL_TOL`] from the new Face.
+    /// A held seam, both Lanes of which lie in the rebuilt Face, or a Vertex at one, lies farther than [`MAX_LOCAL_TOL`]
+    /// from the new Face: along every other held Edge the Face comes off instead.
     EdgeOff {
         /// The Edge farthest off.
         edge: EdgeId,
@@ -489,7 +510,8 @@ pub enum FreeformError {
         deviation: Option<f64>,
     },
     /// Nets with ordered rows lie within the tolerance asked, but have too few spans to follow the held Edges, and
-    /// none with more spans, up to the most ([`FREEFORM_MAX_SPANS`]), has its rows in order.
+    /// none with more spans, up to the most ([`FREEFORM_MAX_SPANS`]), has its rows in order; and the held Edges are
+    /// seams, along which the Face cannot come off.
     SidesNotOrdered {
         /// The Face.
         face: FaceId,
@@ -504,7 +526,8 @@ pub enum FreeformError {
 /// The condition of an Edge of a rebuilt Face and how it is met.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FreeformEdge {
-    /// The Edge.
+    /// The Edge, as it was before the rebuild. Where the Face came off its Body, its own half of the Edge is another one
+    /// ([`FreeformFace::off`]).
     pub edge: EdgeId,
     /// Its default condition (none: free).
     pub default: Option<Continuity>,
@@ -512,20 +535,34 @@ pub struct FreeformEdge {
     pub used: Option<Continuity>,
     /// The Edge it is brought to or lies on.
     pub target: Option<EdgeId>,
-    /// Whether it goes with the new Surface instead of staying where it is: a free one, and one brought to a target.
+    /// Whether it goes with the new Surface instead of staying where it is: a free one, one brought to a target, an open
+    /// one that the net does not reach, and every one of a Face that came off its Body.
     pub follows: bool,
+    /// How far the base net leaves it, in mm, where it is open, was to stay and goes with the net because of that.
+    pub left: Option<f64>,
     /// The side of the net it lies along, 0 to 3 as in [`SidesMap`]: from it the held rows count inward. None for a free
     /// trim of a rectangular net.
     pub side: Option<usize>,
-    /// How far the Faces are from continuing each other there: at a held Edge between two Faces and at a target.
+    /// How far the Faces are from continuing each other there: at a held Edge between two Faces, also where they came
+    /// apart there, and at a target.
     pub joint: Option<JointMismatch>,
     /// The orders of the condition missed by the kernel's rule of continuity though the Edge is accepted, the lowest first;
-    /// none where it meets them all and is smooth. At a target farther than [`MAX_LOCAL_TOL`] that is G0 alone.
+    /// none where it meets them all and is smooth. Where the gap is more than [`MAX_LOCAL_TOL`] (at a target, at an Edge
+    /// where two Faces came apart, at an open Edge that does not stay where it was) that is G0 alone.
     pub missed: Vec<MissedOrder>,
     /// The angle in radians by which the held sides that meet at an end of the Edge span another tangent plane than the
     /// one the condition asks for, where it is beyond [`FREEFORM_JOINT_LIMITS`]: with any number of spans the net misses
     /// the tangency there.
     pub corner: Option<f64>,
+}
+
+/// An Edge that a net does not reach.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdgeMiss {
+    /// The Edge, as it was before the rebuild.
+    pub edge: EdgeId,
+    /// How far the base net leaves it, or a Vertex at its ends, in mm.
+    pub gap: f64,
 }
 
 /// What a Freeform did to one Face.
@@ -540,7 +577,7 @@ pub struct FreeformFace {
     /// The largest distance of a point of the base net from the point of the Face it stands for, in mm
     /// ([`FreeformBase`]). How far the Face with its edits lies off is [`FreeformFace::deviation`].
     pub base_deviation: f64,
-    /// Per control point of the net whether a held Edge binds it.
+    /// Per control point of the net whether a held Edge binds it; none is bound where the Face came off its Body.
     pub bound: Vec<bool>,
     /// The new Surface S.
     pub surface: Arc<NurbsSurface>,
@@ -550,6 +587,8 @@ pub struct FreeformFace {
     pub entries: Vec<EntryReport>,
     /// The layer and the strokes of the Face as one layer in the space of the net; none where it has neither.
     pub layer: Option<EditLayer>,
+    /// Why the Face came off its Body, as a sheet of its own; none where it stayed.
+    pub off: Option<EdgeMiss>,
     /// The degree and spans of the net the Face had; none where it had another Surface.
     pub own: Option<NetSpace>,
     /// The Surface the Face had and where the places of the net stand on it: what [`FreeformFace::deviation`] measures
@@ -623,6 +662,8 @@ pub struct FreeformReport {
     pub faces: Vec<FreeformFace>,
     /// The Edges a condition was asked for that lie on no rebuilt Face.
     pub unused: Vec<EdgeId>,
+    /// The sheets of the Faces that came off their Bodies, one per Face, each with the name of the Body it came off.
+    pub sheets: Vec<BodyId>,
 }
 
 /// The planned rebuild of one Face, made from the unchanged World.
@@ -646,6 +687,64 @@ struct PlannedLane {
     lane: LaneId,
     /// The Lane of the target its Edge is brought to.
     target: Option<LaneId>,
+    /// The Lane across its Edge that it came apart from, because the Face of either came off its Body.
+    beside: Option<LaneId>,
+}
+
+/// What the nets do not hold although it is asked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Released {
+    /// The Faces that come off their Bodies, with all their Edges.
+    faces: BTreeSet<FaceId>,
+    /// Open Edges of other Faces, which go with the new Surface: nothing comes off there.
+    edges: BTreeSet<EdgeId>,
+}
+
+/// What lies across an Edge from a Lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Across {
+    /// Nothing: the Edge is open.
+    Open,
+    /// The same Face again: a seam, along which no Face comes off.
+    Itself,
+    /// Another Face.
+    Other,
+}
+
+/// What lies across the Edge of `lane`.
+fn across(lane: LaneRef<'_>) -> Across {
+    match lane.partner() {
+        None => Across::Open,
+        Some(partner) if partner.face().id() == lane.face().id() => Across::Itself,
+        Some(_) => Across::Other,
+    }
+}
+
+/// How far the trim `carried` on `surface` lies from the curve of `edge` and, at its ends, from the Vertices there: what
+/// the tolerances of these would have to cover.
+///
+/// # Cost
+/// A few evaluations per span of the Edge.
+fn gap_on(edge: EdgeRef<'_>, carried: &PCurve, surface: &Surface) -> f64 {
+    let (t0, t1) = (edge.t0(), edge.t1());
+    let along = edge.curve().deviation_on_surface(surface, carried, t0, t1);
+    let ends = [(edge.start(), t0), (edge.end(), t1)];
+    let at_ends = ends
+        .into_iter()
+        .filter_map(|(vertex, t)| Some(carried.eval_on(surface, t).dist(vertex?.point())));
+    largest_exact(
+        at_ends,
+        along,
+        "distances of one trim from its Edge, the largest decides",
+    )
+}
+
+/// Whether an Edge or a Vertex cannot have the gap `gap` as its tolerance.
+fn is_too_far(gap: f64) -> bool {
+    match compare_with_tolerance(gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
+        Comparison::Less => false,
+        Comparison::Within | Comparison::Greater => true,
+    }
 }
 
 /// The reason of a sides map that cannot be made.
@@ -937,18 +1036,41 @@ impl<'a> Chart<'a> {
         }
     }
 
-    /// Per side of the square the highest order one of its pieces is held to; none for a free side.
-    fn orders(&self) -> [Option<usize>; SQUARE_SIDES] {
+    /// Per side of the square the highest order one of its pieces is held to; none for a free side and one whose pieces
+    /// are all `released`.
+    fn orders(&self, released: &Released) -> [Option<usize>; SQUARE_SIDES] {
         match &self.square {
-            Square::Rectangle { .. } => [None; SQUARE_SIDES],
-            Square::Sides { pieces, .. } => [0, 1, 2, 3].map(|k| pieces[k].iter().flatten().map(|p| p.order).max()),
+            Square::Sides { pieces, edges, .. } if !released.faces.contains(&self.face) => [0, 1, 2, 3].map(|k| {
+                let held = pieces[k].iter().zip(&edges[k]).filter_map(|(piece, edge)| {
+                    let is_released = edge.is_some_and(|edge| released.edges.contains(&edge));
+                    piece.as_ref().filter(|_| !is_released)
+                });
+                held.map(|piece| piece.order).max()
+            }),
+            _ => [None; SQUARE_SIDES],
         }
     }
 
+    /// Its Edges that are to stay where they are, each with its index and how far the base net `net` leaves it.
+    fn gaps(&self, world: &World, net: &NurbsSurface) -> impl Iterator<Item = (EdgeId, usize, f64)> {
+        let surface = Surface::Nurbs(Arc::new(net.clone()));
+        let staying = self.edges.iter().enumerate().filter(|(_, edge)| !edge.follows);
+        staying.map(move |(k, edge)| {
+            let gap = gap_on(world.edge(edge.edge), &self.lanes[k].carried, &surface);
+            (edge.edge, k, gap)
+        })
+    }
+
     /// The search for the spans of its net at `degree` within `tolerance`: from the counts on that leave a row free
-    /// between held sides.
-    fn search(&self, degree: [usize; 2], tolerance: f64, points: Points) -> Result<NetSearch, FreeformError> {
-        let orders = self.orders();
+    /// between held sides, without those of `released`.
+    fn search(
+        &self,
+        degree: [usize; 2],
+        tolerance: f64,
+        points: Points,
+        released: &Released,
+    ) -> Result<NetSearch, FreeformError> {
+        let orders = self.orders(released);
         let rows = |side: usize| orders[side].map_or(0, |order| order + 1);
         let least = [rows(3) + rows(1), rows(0) + rows(2)];
         let most = degree.map(most_spans);
@@ -992,14 +1114,34 @@ impl<'a> Chart<'a> {
         self.edges.iter().position(held).map(|k| self.lanes[k].axis)
     }
 
-    /// The edits applied to the base net `base` of `space`, and the Face and its boundary that follow.
+    /// The edits applied to the base net `base` of `space`, and the Face and its boundary that follow, all of it where
+    /// `released` takes the Face off its Body: then no control point is bound.
     fn plan(
         &self,
+        world: &World,
         edits: Option<&FreeformFaceEdits>,
         space: NetSpace,
-        base: FreeformBase,
+        mut base: FreeformBase,
+        released: &Released,
     ) -> Result<Plan, FreeformError> {
         let face = self.face;
+        let mut edges = self.edges.clone();
+        for (edge, planned, gap) in self.gaps(world, &base.surface) {
+            if released.edges.contains(&edge) {
+                edges[planned].left = Some(gap);
+                edges[planned].follows = true;
+            }
+        }
+        let mut off = None;
+        if released.faces.contains(&face) {
+            let gaps = self.gaps(world, &base.surface);
+            let shared = gaps.filter(|&(_, k, _)| across(world.lane(self.lanes[k].lane)) == Across::Other);
+            let (edge, gap) = farthest_off(shared.map(|(edge, _, gap)| (edge, gap)))
+                .expect("a Face comes off its Body at an Edge to another Face");
+            off = Some(EdgeMiss { edge, gap });
+            base.bound.fill(false);
+            edges.iter_mut().for_each(|condition| condition.follows = true);
+        }
         let edited = match edits {
             None => None,
             Some(edits) => {
@@ -1038,9 +1180,10 @@ impl<'a> Chart<'a> {
                 base_deviation: base.deviation,
                 bound: base.bound,
                 surface: Arc::new(surface),
-                edges: self.edges.clone(),
+                edges,
                 entries,
                 layer,
+                off,
                 own: NetSpace::of(self.surface),
                 before: FaceBefore {
                     surface: self.surface.clone(),
@@ -1093,6 +1236,7 @@ fn boundary_piece<'a>(
         used,
         target: brought.map(|target| target.edge),
         follows: used.is_none() || brought.is_some_and(|target| target.part.is_some()),
+        left: None,
         side: None,
         joint: None,
         missed: Vec::new(),
@@ -1288,6 +1432,7 @@ fn sides_chart<'a>(
                 carried: map.carried(side, piece),
                 lane: id,
                 target: boundary.target,
+                beside: None,
             });
         }
     }
@@ -1385,6 +1530,7 @@ fn box_chart<'a>(
             axis: 0,
             carried,
             target,
+            beside: None,
         });
     }
     let square = if held.is_empty() {
@@ -1501,23 +1647,50 @@ fn box_chart<'a>(
     })
 }
 
-/// The Face of a plan given its new Surface, its Lanes their curves on it and the Edges that follow it the curves of
-/// those.
-fn apply(world: &mut World, plan: &Plan) {
-    let surface = Surface::Nurbs(Arc::clone(&plan.report.surface));
+/// The Face of a plan given its new Surface and its Lanes their curves on it.
+fn lay(world: &mut World, plan: &Plan) {
     let face = plan.report.face;
-    world.face_mut(face).set_surface(surface.clone());
+    let surface = Surface::Nurbs(Arc::clone(&plan.report.surface));
+    world.face_mut(face).set_surface(surface);
     world.face_mut(face).set_facing(Facing::Outward);
-    for (planned, condition) in plan.lanes.iter().zip(&plan.report.edges) {
-        let carried = planned.carried.clone();
-        world.lane_mut(planned.lane).set_pcurve(carried.clone());
-        if condition.follows {
-            let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), carried)));
-            let mut edge = world.edge_mut(condition.edge);
-            edge.set_curve(curve);
-            edge.set_tol(0.0);
-        }
+    for planned in &plan.lanes {
+        world.lane_mut(planned.lane).set_pcurve(planned.carried.clone());
     }
+}
+
+/// The Edges that follow the Face of a plan given the curves of its Lanes ([`lay`]).
+fn follow(world: &mut World, plan: &Plan) {
+    let surface = Surface::Nurbs(Arc::clone(&plan.report.surface));
+    let following = plan.lanes.iter().zip(&plan.report.edges);
+    for (planned, _) in following.filter(|(_, condition)| condition.follows) {
+        let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), planned.carried.clone())));
+        let edge = world.lane(planned.lane).edge().id();
+        let mut edge = world.edge_mut(edge);
+        edge.set_curve(curve);
+        edge.set_tol(0.0);
+    }
+}
+
+/// Takes the Faces of the plans that come off their Bodies off them ([`unknit`]), each as a sheet of its own, and notes
+/// what the Lanes of the plans came apart from.
+///
+/// # Returns
+/// The sheets.
+fn take_off(world: &mut World, plans: &mut [Plan]) -> Vec<BodyId> {
+    let off: BTreeSet<FaceId> = plans
+        .iter()
+        .filter(|plan| plan.report.off.is_some())
+        .map(|plan| plan.report.face)
+        .collect();
+    for planned in plans.iter_mut().flat_map(|plan| &mut plan.lanes) {
+        let lane = world.lane(planned.lane);
+        let parts = |partner: &LaneRef<'_>| {
+            let faces = [lane.face().id(), partner.face().id()];
+            faces[0] != faces[1] && faces.iter().any(|face| off.contains(face))
+        };
+        planned.beside = lane.partner().filter(parts).map(|partner| partner.id());
+    }
+    unknit(world, &off.into_iter().collect::<Vec<_>>(), false, Name::clone)
 }
 
 /// Moves the Vertices of the rebuilt Faces where only Edges meet that follow them onto the new Surfaces, and returns
@@ -1525,7 +1698,9 @@ fn apply(world: &mut World, plan: &Plan) {
 fn move_free_vertices(world: &mut World, plans: &[Plan]) -> BTreeSet<VertexId> {
     let free: BTreeSet<EdgeId> = plans
         .iter()
-        .flat_map(|plan| plan.report.edges.iter().filter(|e| e.follows).map(|e| e.edge))
+        .flat_map(|plan| plan.lanes.iter().zip(&plan.report.edges))
+        .filter(|(_, condition)| condition.follows)
+        .map(|(planned, _)| world.lane(planned.lane).edge().id())
         .collect();
     let mut moved: BTreeMap<VertexId, Vec3> = BTreeMap::new();
     let mut held: BTreeSet<VertexId> = BTreeSet::new();
@@ -1551,7 +1726,7 @@ fn move_free_vertices(world: &mut World, plans: &[Plan]) -> BTreeSet<VertexId> {
 }
 
 /// The Edge with the largest of the gaps `gaps`, whatever their order; of equal ones the Edge with the lowest ID.
-fn farthest_off(gaps: impl IntoIterator<Item = (EdgeId, f64)>) -> Option<(EdgeId, f64)> {
+pub(crate) fn farthest_off(gaps: impl IntoIterator<Item = (EdgeId, f64)>) -> Option<(EdgeId, f64)> {
     gaps.into_iter()
         .max_by_key(|&(edge, gap)| (total_order_key(gap), Reverse(edge)))
 }
@@ -1567,6 +1742,8 @@ struct Refusal {
     /// Every held Edge at fault with its own failure, which more spans may cure; empty where the failure is none of an
     /// Edge.
     edges: BTreeMap<EdgeId, FreeformError>,
+    /// Per Edge too far off the rebuilt Faces that leave it; empty for every other fault.
+    leaving: BTreeMap<EdgeId, BTreeSet<FaceId>>,
 }
 
 impl From<FreeformError> for Refusal {
@@ -1574,7 +1751,27 @@ impl From<FreeformError> for Refusal {
         Refusal {
             error,
             edges: BTreeMap::new(),
+            leaving: BTreeMap::new(),
         }
+    }
+}
+
+/// The Faces of the plans applied to the World whose own trim lies too far from the held Edge `edge`; all that have the
+/// Edge where only a Vertex tells that it is off.
+fn faces_leaving(world: &World, plans: &[Plan], edge: EdgeId) -> BTreeSet<FaceId> {
+    let at_edge = plans.iter().flat_map(|plan| {
+        let lanes = plan.lanes.iter().zip(&plan.report.edges);
+        lanes
+            .filter(|(_, condition)| condition.edge == edge && !condition.follows)
+            .map(|(planned, _)| world.lane(planned.lane))
+    });
+    let at_edge: Vec<LaneRef<'_>> = at_edge.collect();
+    let of = |lanes: &mut dyn Iterator<Item = &LaneRef<'_>>| lanes.map(|lane| lane.face().id()).collect();
+    let is_leaving = |lane: &&LaneRef<'_>| is_too_far(gap_on(lane.edge(), lane.pcurve(), lane.face().surface()));
+    let leaving: BTreeSet<FaceId> = of(&mut at_edge.iter().filter(is_leaving));
+    match leaving.is_empty() {
+        true => of(&mut at_edge.iter()),
+        false => leaving,
     }
 }
 
@@ -1596,18 +1793,18 @@ fn take_gaps(world: &mut World, plans: &[Plan], held: &BTreeSet<VertexId>) -> Re
         let (edge, _) = farthest_off(around.filter_map(|edge| edges.get(&edge).map(|&own| (edge, own))))?;
         Some((edge, gap))
     });
-    let is_off = |&(_, gap): &(EdgeId, f64)| match compare_with_tolerance(gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
-        Comparison::Less => false,
-        Comparison::Within | Comparison::Greater => true,
-    };
     let mut off: Vec<(EdgeId, f64)> = edges.iter().map(|(&edge, &gap)| (edge, gap)).collect();
     off.extend(at_vertices);
-    off.retain(is_off);
+    off.retain(|&(_, gap)| is_too_far(gap));
     if let Some((edge, gap)) = farthest_off(off.iter().copied()) {
         // An Edge that is off itself and at a Vertex takes the larger gap: the later of two entries counts.
         off.sort_by_key(|&(_, gap)| total_order_key(gap));
         return Err(Refusal {
             error: FreeformError::EdgeOff { edge, gap },
+            leaving: off
+                .iter()
+                .map(|&(edge, _)| (edge, faces_leaving(world, plans, edge)))
+                .collect(),
             edges: off
                 .into_iter()
                 .map(|(edge, gap)| (edge, FreeformError::EdgeOff { edge, gap }))
@@ -1684,6 +1881,7 @@ fn accept_continuity(
             let (Some(order), edge) = (condition.used, condition.edge) else {
                 continue;
             };
+            // An Edge along which the Face came off is the one its neighbour kept, with one Lane.
             if found.contains_key(&edge) || world.edge(edge).lanes().count() < 2 {
                 continue;
             }
@@ -1711,48 +1909,67 @@ fn accept_continuity(
         Some(worst) => Err(Refusal {
             error: fault(worst),
             edges: beyond.into_iter().map(|missed| (missed.0, fault(missed))).collect(),
+            leaving: BTreeMap::new(),
         }),
         None => Ok(()),
     }
 }
 
-/// Applies the plans to the World and accepts what their Edges show: their gaps, and their continuity, which goes into
-/// the reports of the plans and is held to `limits` where there are some.
-fn accept(world: &mut World, plans: &mut [Plan], limits: Option<&ContinuityTolerances>) -> Result<(), Refusal> {
+/// Applies the plans to the World, the Faces that come off taken off their Bodies first, and accepts what the held Edges
+/// show: their gaps, and their continuity, which goes into the reports of the plans and is held to `limits` where there
+/// are some.
+///
+/// # Returns
+/// The sheets of the Faces that came off.
+fn accept(
+    world: &mut World,
+    plans: &mut [Plan],
+    limits: Option<&ContinuityTolerances>,
+) -> Result<Vec<BodyId>, Refusal> {
+    let sheets = take_off(world, plans);
     for plan in plans.iter() {
-        apply(world, plan);
+        lay(world, plan);
+        follow(world, plan);
     }
     let held = move_free_vertices(world, plans);
     take_gaps(world, plans, &held)?;
-    accept_continuity(world, plans, limits)
+    accept_continuity(world, plans, limits)?;
+    Ok(sheets)
 }
 
-/// Measures how far the Faces at the shared held Edges and at the targets are from continuing each other, into the
-/// reports of the plans applied to the World. What a target misses is known only by that and goes into the reports
-/// with it.
-fn measure_joints(world: &World, plans: &mut [Plan]) {
+/// Measures how far the Faces at the shared held Edges, at those along which they came apart and at the targets are from
+/// continuing each other, into the reports of the plans applied to the World. What is missed at the last two is known
+/// only by that and goes into the reports with it, as does how far an open Edge that was to stay went from its curve in
+/// `before`, the World before the rebuild.
+fn measure_joints(before: &World, world: &World, plans: &mut [Plan]) {
+    let position = |gap: f64| MissedOrder {
+        order: Continuity::G0,
+        mismatch: gap,
+        gap,
+        value: gap,
+    };
     let mut shared: BTreeMap<EdgeId, Option<JointMismatch>> = BTreeMap::new();
     for plan in plans {
         for (planned, condition) in plan.lanes.iter().zip(&mut plan.report.edges) {
-            let (Some(order), edge) = (condition.used, world.edge(condition.edge)) else {
+            let Some(order) = condition.used else {
                 continue;
             };
+            let lane = world.lane(planned.lane);
             let segments = plan.segments[planned.axis];
-            let Some(target) = planned.target else {
-                condition.joint = *shared
-                    .entry(condition.edge)
-                    .or_insert_with(|| edge.joint_mismatch(joint_segments(segments)));
+            let Some(other) = planned.target.or(planned.beside) else {
+                if condition.follows {
+                    let gap = gap_on(before.edge(condition.edge), lane.pcurve(), lane.face().surface());
+                    condition.missed = is_too_far(gap).then(|| position(gap)).into_iter().collect();
+                } else {
+                    let measured = || lane.edge().joint_mismatch(joint_segments(segments));
+                    condition.joint = *shared.entry(condition.edge).or_insert_with(measured);
+                }
                 continue;
             };
-            let joint = world.lane(planned.lane).joint_mismatch_to(world.lane(target), segments);
+            let joint = lane.joint_mismatch_to(world.lane(other), segments);
             condition.missed = match compare_with_tolerance(joint.gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
-                Comparison::Less | Comparison::Within => joint.missed(order, edge.tolerance()),
-                Comparison::Greater => vec![MissedOrder {
-                    order: Continuity::G0,
-                    mismatch: joint.gap,
-                    gap: joint.gap,
-                    value: joint.gap,
-                }],
+                Comparison::Less | Comparison::Within => joint.missed(order, lane.edge().tolerance()),
+                Comparison::Greater => vec![position(joint.gap)],
             };
             condition.joint = Some(joint);
         }
@@ -1780,11 +1997,16 @@ fn contradicted(world: &World, charts: &[Chart<'_>]) -> BTreeMap<EdgeId, f64> {
 struct JointSearch<'a> {
     world: &'a World,
     charts: &'a [Chart<'a>],
+    degree: [usize; 2],
+    tolerance: f64,
     points: Points,
+    /// What no count holds.
+    released: Released,
     /// The outcome of every try by the spans of the nets it began with, and by those it settled at.
     ///
     /// Invariant: the searches of all tries differ in nothing but their spans, so the spans decide the outcome.
-    /// Established by [`JointSearch::attempt`], whose searches all come from one start.
+    /// Established by [`JointSearch::attempt`], whose searches all come from one start, and [`JointSearch::accepted`],
+    /// which forgets the tries with every new start.
     tried: BTreeMap<Vec<[usize; 2]>, Tried>,
 }
 
@@ -1839,7 +2061,7 @@ impl JointSearch<'_> {
             .zip(&mut searches)
             .map(|(chart, search)| {
                 let base = chart.settled(search, self.points)?;
-                chart.plan(None, search.space(), base)
+                chart.plan(self.world, None, search.space(), base, &self.released)
             })
             .collect::<Result<Vec<_>, FreeformError>>()
             .map_err(Refusal::from);
@@ -1967,21 +2189,31 @@ impl JointSearch<'_> {
     /// before every Edge is near enough.
     ///
     /// # Errors
-    /// The fault of `edge` at the most spans tried where none cures it, and every failure that says nothing of a count.
-    fn cured(&mut self, searches: &[NetSearch], fault: FreeformError, edge: EdgeId) -> Result<Tried, FreeformError> {
+    /// The fault of `edge` at the most spans tried where none cures it, alone and with the Faces that leave the Edge
+    /// there, and every failure that says nothing of a count.
+    fn cured(&mut self, searches: &[NetSearch], refusal: &Refusal, edge: EdgeId) -> Result<Tried, Refusal> {
         let is_gap = |fault: &FreeformError| matches!(fault, FreeformError::EdgeOff { .. });
+        let fault = refusal.error;
         let is_far = is_gap(&fault);
         let along = self.directions(edge, 0);
+        let of_edge = |error: FreeformError, faces: BTreeSet<FaceId>| Refusal {
+            error,
+            edges: BTreeMap::from([(edge, error)]),
+            leaving: BTreeMap::from([(edge, faces)]),
+        };
         // Where no count meets the sides by themselves, more spans do not bring the Edge nearer.
-        if is_far && along.iter().any(|&(k, _)| !searches[k].sides_met()) {
-            return Err(fault);
+        let unmet = along.iter().filter(|&&(k, _)| !searches[k].sides_met());
+        let unmet: BTreeSet<FaceId> = unmet.map(|&(k, _)| self.charts[k].face).collect();
+        if is_far && !unmet.is_empty() {
+            return Err(of_edge(fault, unmet));
         }
         let groups = if is_far {
             vec![along]
         } else {
             self.deciding_continuity(edge).to_vec()
         };
-        let mut last = fault;
+        let leaving = |refusal: &Refusal| refusal.leaving.get(&edge).cloned().unwrap_or_default();
+        let mut last = of_edge(fault, leaving(refusal));
         let found = self.grown(searches, &groups, None, |(searches, result)| {
             let refusal = match result {
                 Ok(accepted) => return Ok(Some((searches, Ok(accepted)))),
@@ -1990,7 +2222,7 @@ impl JointSearch<'_> {
             if let Some(own) = refusal.edges.get(&edge)
                 && (!is_far || is_gap(own))
             {
-                last = *own;
+                last = of_edge(*own, leaving(&refusal));
                 return Ok(None);
             }
             match &refusal.error {
@@ -2007,23 +2239,76 @@ impl JointSearch<'_> {
         found.ok_or(last)
     }
 
+    /// The first accepted try from the counts on that the Faces alone need. What no count holds is released, and the
+    /// search begins anew, so that what was tried for its sake leaves no trace in the nets.
+    ///
+    /// # Errors
+    /// What neither more spans nor a release cures: a missed continuity at the most spans tried, or the fault of a net.
+    ///
+    /// # Cost
+    /// That of the tries, once per release.
+    fn accepted(&mut self) -> Result<Accepted, FreeformError> {
+        loop {
+            self.tried.clear();
+            let searches = self
+                .charts
+                .iter()
+                .map(|chart| chart.search(self.degree, self.tolerance, self.points, &self.released))
+                .collect::<Result<Vec<_>, _>>()?;
+            let refusal = match self.held(searches) {
+                Ok(accepted) => return Ok(accepted),
+                Err(refusal) => refusal,
+            };
+            if !self.release(&refusal) {
+                return Err(refusal.error);
+            }
+        }
+    }
+
     /// The first accepted try from the counts of `searches` on. The counts never fall from one Edge at fault to the
     /// next, so the search ends.
     ///
     /// # Errors
     /// What more spans do not cure: the fault of an Edge at the most spans tried, or that of a net.
-    fn accepted(&mut self, searches: Vec<NetSearch>) -> Result<Accepted, FreeformError> {
+    fn held(&mut self, searches: Vec<NetSearch>) -> Result<Accepted, Refusal> {
         let (mut searches, mut result) = self.attempt(searches);
         loop {
-            let fault = match result {
+            let refusal = match result {
                 Ok(plans) => return Ok((searches, plans)),
-                Err(refusal) => refusal.error,
+                Err(refusal) => refusal,
             };
-            let (FreeformError::EdgeOff { edge, .. } | FreeformError::ContinuityMissed { edge, .. }) = fault else {
-                return Err(fault);
+            let (FreeformError::EdgeOff { edge, .. } | FreeformError::ContinuityMissed { edge, .. }) = refusal.error
+            else {
+                return Err(refusal);
             };
-            (searches, result) = self.cured(&searches, fault, edge)?;
+            (searches, result) = self.cured(&searches, &refusal, edge)?;
         }
+    }
+
+    /// Releases what `refusal` says no count holds: at an Edge too far off the Faces that leave it, or the Edge itself
+    /// where it is open; where the rows are ordered only with too few spans for the held sides, the Face, or its open
+    /// Edges where it has no other. False where that releases nothing new.
+    fn release(&mut self, refusal: &Refusal) -> bool {
+        let before = self.released.clone();
+        for chart in self.charts {
+            let is_asked = |edge: EdgeId| match refusal.error {
+                FreeformError::EdgeOff { edge: off, .. } => {
+                    edge == off
+                        && refusal
+                            .leaving
+                            .get(&off)
+                            .is_some_and(|faces| faces.contains(&chart.face))
+                }
+                FreeformError::SidesNotOrdered { face } => face == chart.face,
+                _ => false,
+            };
+            let staying = chart.edges.iter().zip(&chart.lanes);
+            let asked = staying
+                .filter(|(condition, _)| !condition.follows && is_asked(condition.edge))
+                .map(|(condition, planned)| (condition.edge, across(self.world.lane(planned.lane))));
+            self.released.add(chart.face, asked);
+        }
+        self.released != before
     }
 
     /// The accepted try `best`, or one with at most [`SMOOTH_POINTS_PERCENT`] of its control points in which fewer Edges
@@ -2053,26 +2338,75 @@ impl JointSearch<'_> {
     }
 }
 
-/// The World after a rebuild, with the plans applied to it.
-type Made = (World, Vec<Plan>);
+impl Released {
+    /// Releases the Edges `edges` of `face`, which it does not hold, each with what lies across it: at another Face the
+    /// whole Face comes off, otherwise the open ones go with the net. A seam stays: nothing comes off there.
+    fn add(&mut self, face: FaceId, edges: impl Iterator<Item = (EdgeId, Across)>) {
+        let edges: Vec<(EdgeId, Across)> = edges.collect();
+        if edges.iter().any(|&(_, across)| across == Across::Other) {
+            self.faces.insert(face);
+            return;
+        }
+        let open = edges.into_iter().filter(|&(_, across)| across == Across::Open);
+        self.edges.extend(open.map(|(edge, _)| edge));
+    }
+
+    /// What the base nets `bases` of `charts` do not hold: the Edges they leave by more than a tolerance may bridge. The
+    /// edits do not count: they move no control point that a held Edge binds, so where the base net holds an Edge every
+    /// edited one does, and shaping a Face never changes whether it comes off.
+    fn of(world: &World, charts: &[Chart<'_>], bases: &[FreeformBase]) -> Released {
+        let mut released = Released::default();
+        for (chart, base) in charts.iter().zip(bases) {
+            let missed = chart
+                .gaps(world, &base.surface)
+                .filter(|&(_, _, gap)| is_too_far(gap))
+                .map(|(edge, k, _)| (edge, across(world.lane(chart.lanes[k].lane))));
+            released.add(chart.face, missed);
+        }
+        released
+    }
+
+    /// What of it is also in `other`.
+    fn within(&self, other: &Released) -> Released {
+        Released {
+            faces: self.faces.intersection(&other.faces).copied().collect(),
+            edges: self.edges.intersection(&other.edges).copied().collect(),
+        }
+    }
+}
+
+/// The World after a rebuild, with the plans applied to it, and the sheets of the Faces that came off.
+type Made = (World, Vec<Plan>, Vec<BodyId>);
 
 /// The nets of `spaces` on `charts` fitted to the Surfaces themselves, with the edits `edits`, accepted within `limits`
-/// ([`accept`]) in a copy of the World.
+/// ([`accept`]) in a copy of the World. What the base nets miss is not held; where `released` is given only as far as it
+/// says so, and the rest of what they miss is refused.
 fn made(
     world: &World,
     charts: &[Chart<'_>],
     edits: &BTreeMap<FaceId, FreeformFaceEdits>,
     spaces: &[NetSpace],
     limits: Option<&ContinuityTolerances>,
+    released: Option<&Released>,
 ) -> Result<Made, FreeformError> {
+    let fitted = charts.iter().zip(spaces);
+    let bases = fitted
+        .map(|(chart, &space)| chart.fit(space, Points::Surface))
+        .collect::<Result<Vec<_>, _>>()?;
+    let missed = Released::of(world, charts, &bases);
+    let released = match released {
+        Some(released) => missed.within(released),
+        None => missed,
+    };
     let mut plans = charts
         .iter()
         .zip(spaces)
-        .map(|(chart, &space)| chart.plan(edits.get(&chart.face), space, chart.fit(space, Points::Surface)?))
+        .zip(bases)
+        .map(|((chart, &space), base)| chart.plan(world, edits.get(&chart.face), space, base, &released))
         .collect::<Result<Vec<_>, _>>()?;
     let mut work = world.clone();
-    accept(&mut work, &mut plans, limits).map_err(|refusal| refusal.error)?;
-    Ok((work, plans))
+    let sheets = accept(&mut work, &mut plans, limits).map_err(|refusal| refusal.error)?;
+    Ok((work, plans, sheets))
 }
 
 /// The nets of `degree` that the Faces of the plain `charts` get within `tolerance` (see the module), with their spaces.
@@ -2092,20 +2426,20 @@ fn sought(
         return Err(FreeformError::CornerOffTangent { edge, angle });
     }
     let found = |points: Points| {
-        let searches = charts
-            .iter()
-            .map(|chart| chart.search(degree, tolerance, points))
-            .collect::<Result<Vec<_>, _>>()?;
         let mut joint = JointSearch {
             world,
             charts,
+            degree,
+            tolerance,
             points,
+            released: Released::default(),
             tried: BTreeMap::new(),
         };
-        let accepted = joint.accepted(searches)?;
+        let accepted = joint.accepted()?;
         let (searches, _) = joint.smoothed(accepted, &corners);
         let spaces: Vec<NetSpace> = searches.iter().map(NetSearch::space).collect();
-        let made = made(world, charts, &BTreeMap::new(), &spaces, Some(&FREEFORM_JOINT_LIMITS));
+        let limits = Some(&FREEFORM_JOINT_LIMITS);
+        let made = made(world, charts, &BTreeMap::new(), &spaces, limits, Some(&joint.released));
         Ok((spaces, made))
     };
     match found(Points::Lattice)? {
@@ -2146,8 +2480,8 @@ pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<Freefor
         charts.collect::<Result<Vec<_>, _>>()
     };
     let charts = charts_of(spec)?;
-    let (work, mut plans) = match spec.space {
-        FreeformSpace::Fixed(space) => made(world, &charts, &spec.edits, &vec![space; charts.len()], None)?,
+    let (work, mut plans, sheets) = match spec.space {
+        FreeformSpace::Fixed(space) => made(world, &charts, &spec.edits, &vec![space; charts.len()], None, None)?,
         FreeformSpace::Tolerance { degree, tolerance } if spec.is_plain() => {
             sought(world, &charts, degree, tolerance)?.1
         }
@@ -2161,7 +2495,7 @@ pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<Freefor
                     own.map(|(face, found)| kept(face).unwrap_or(found)).collect()
                 }
             };
-            made(world, &charts, &spec.edits, &spaces, None)?
+            made(world, &charts, &spec.edits, &spaces, None, None)?
         }
     };
     let corners = contradicted(world, &charts);
@@ -2171,23 +2505,31 @@ pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<Freefor
             .copied()
             .filter(|&angle| is_beyond_limit(angle));
     }
-    *world = work;
-    measure_joints(world, &mut plans);
+    let before = std::mem::replace(world, work);
+    measure_joints(&before, world, &mut plans);
     let on_faces: BTreeSet<EdgeId> = plans
         .iter()
         .flat_map(|plan| plan.report.edges.iter().map(|e| e.edge))
         .collect();
     let asked: BTreeSet<EdgeId> = spec.conditions.keys().chain(spec.joints.keys()).copied().collect();
     let unused = asked.difference(&on_faces).copied().collect();
-    let bodies: BTreeSet<_> = spec.faces.iter().map(|&face| world.face(face).body().id()).collect();
+    // A Face that came off is held against the Faces of the Body it came off, whose neighbours it touches.
+    let whole = (!sheets.is_empty()).then(|| {
+        let mut whole = before;
+        plans.iter().for_each(|plan| lay(&mut whole, plan));
+        whole
+    });
+    let whole = whole.as_ref().unwrap_or(world);
+    let bodies: BTreeSet<_> = spec.faces.iter().map(|&face| whole.face(face).body().id()).collect();
     for body in bodies {
-        if let Some((face, other)) = world.body(body).crossing_faces_of(&spec.faces) {
+        if let Some((face, other)) = whole.body(body).crossing_faces_of(&spec.faces) {
             return Err(FreeformError::Crosses { face, other });
         }
     }
     Ok(FreeformReport {
         faces: plans.into_iter().map(|plan| plan.report).collect(),
         unused,
+        sheets,
     })
 }
 
@@ -2216,7 +2558,8 @@ pub(crate) fn lightest_net(
     // The net of a space, where it and its held Edges stay within the tolerance.
     let fitted = |space: NetSpace| -> Result<Option<LightestNet>, FreeformError> {
         let near = |distance| compare_with_tolerance(distance, tolerance, LINEAR_RESOLUTION) != Comparison::Greater;
-        let plan = chart.plan(None, space, chart.fit(space, Points::Lattice)?)?;
+        let base = chart.fit(space, Points::Lattice)?;
+        let plan = chart.plan(world, None, space, base, &Released::default())?;
         if !near(largest_gap(world, &plan)) {
             return Ok(None);
         }
