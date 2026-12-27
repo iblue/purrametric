@@ -779,7 +779,7 @@ impl FreeformBase {
             "a Freeform rectangle has finite positive extents"
         );
         let domain = Box2::from_points(bounds.corners().map(|p| frame.global(p)));
-        if !surface.domain(domain).is_whole(domain) {
+        if !surface.domain(domain).covers(domain) {
             return Err(SquareMapError::OutsideSurface);
         }
         Ok(move |s: f64, t: f64| {

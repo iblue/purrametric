@@ -496,7 +496,8 @@ impl SidesMap {
 
     /// Checks the map at the places of a grid of the square against the Surface: the Jacobian has the sign of the area
     /// of the corners at every place (decided by [`classify`] at [`PARAMETER_RESOLUTION`] times the area of the box of
-    /// the sides), and the Surface is defined and regular over the box of the places.
+    /// the sides), and the Surface is defined and regular over the box of the places up to the resolution of the
+    /// parameters ([`crate::Domain::covers`]).
     ///
     /// # Parameters
     /// - `surface`: the Surface of the Face.
@@ -523,7 +524,7 @@ impl SidesMap {
             }
         }
         let domain = surface.domain(bounds);
-        if domain.is_whole(bounds) {
+        if domain.covers(bounds) {
             return Ok(());
         }
         match domain.limits.iter().flatten().any(|&limit| limit == DomainLimit::Pole) {
@@ -633,9 +634,13 @@ mod tests {
         assert_eq!(corners(&[1.4, 0.1, 2.2, 92.0, 92.0]), Err(2));
         assert_eq!(square_corners(&[None; 4]), Err(0));
     }
+    use std::sync::Arc;
+
     use crate::circle2::Circle2;
     use crate::cylinder::Cylinder;
     use crate::frame::{Frame, Frame2};
+    use crate::knots::KnotVector;
+    use crate::nurbs_surface::NurbsSurface;
     use crate::plane::Plane;
     use pm_numerics::Vec3;
 
@@ -674,6 +679,32 @@ mod tests {
             assert!((ds - Vec2::new(3.0, 0.0)).length() < 1e-14 && (dt - Vec2::new(0.0, 5.0)).length() < 1e-14);
         }
         assert_eq!(map.check(&plane(), &[0.0, 0.5, 1.0], &[0.0, 0.5, 1.0]), Ok(()));
+    }
+
+    #[test]
+    fn a_face_that_ends_with_its_surface_has_a_map_whatever_the_rounding_of_its_sides() {
+        // The unit square in a plane whose data end at v = 1.
+        let corners = [Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::X + Vec3::Y];
+        let knots = Arc::new(KnotVector::clamped_uniform(1, 1).expect("a line"));
+        let patch = NurbsSurface::new(knots.clone(), knots, corners.to_vec(), Vec::new()).expect("a bilinear patch");
+        let data = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let surface = Surface::Nurbs(Arc::new(patch.limited_to_data(data)));
+        let up_to = |v: f64| {
+            let c = [Vec2::ZERO, Vec2::X, Vec2::new(1.0, v), Vec2::new(0.0, v)];
+            // The plane goes on beyond the end, so the sides have their lengths there too.
+            let map = SidesMap::new(&plane(), quadrilateral(c)).expect("four sides");
+            map.check(&surface, &[0.0, 0.5, 1.0], &[0.0, 0.5, 1.0])
+        };
+        assert_eq!(up_to(1.0), Ok(()));
+        assert_eq!(up_to(1.0 + 1e-14), Ok(()));
+        let rounded = [
+            Vec2::ZERO,
+            Vec2::X,
+            Vec2::new(1.0, 1.0 + 1e-14),
+            Vec2::new(0.0, 1.0 + 1e-14),
+        ];
+        assert!(SidesMap::new(&surface, quadrilateral(rounded)).is_ok());
+        assert_eq!(up_to(1.0 + 1e-6), Err(SquareMapError::OutsideSurface));
     }
 
     #[test]
