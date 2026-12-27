@@ -1,0 +1,15 @@
+description = "A fillet of 2 mm on the edge between a fill and the flat face below it, which are tangent at one end of the edge within its tolerance only. No section can be solved from both faces up to that end; the round closes in the point there."
+
+# By hand: the integral of r²·(tan(θ/2) − θ/2) along both edges, θ their opening before the fillet, is 10.510 + 1.279 =
+# 11.788 mm³. The body loses 11.782 of its 793161.672: the bend of the edge under the fill, which the formula leaves out,
+# takes the rest.
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 15
+edges = 36
+vertices = 23
+genus = 0
+volume = 793149.8904151056
+area = 59411.15060444103
+centroid = [19.95376408339628, -0.5139237855045096, 28.795128421684918]

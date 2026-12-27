@@ -1,10 +1,14 @@
 //! Which way a round closes where its Faces become tangent ([`TangentEnds`]) follows from the part alone: the same
-//! Fillet gives the same Faces, Edges and Vertices in a part just read and after an edit there and back.
+//! Fillet gives the same Faces, Edges and Vertices in a part just read and after an edit there and back. And a round
+//! beside a fill that its Edge does not follow exactly builds at every radius.
 
 use std::sync::Arc;
 
+use pm_analysis::AnalysisWorld as _;
 use pm_features::{Feature, Part};
 use pm_geometry::CurveEval;
+use pm_numerics::MIN_FEATURE_FACTOR;
+use pm_oriented_geometry::OrientedEdgeRef as _;
 use pm_testing::{BugFiles, repository_parts};
 use pm_topology::{BlendKind, TangentEnds};
 
@@ -14,9 +18,9 @@ const PART: &str = "bugs/round-r6-of-the-foot-of-a-fill-that-starts-tangent-to-i
 /// Two radii of that Fillet and the way its rounds close: at the larger one the two Faces do not tell the tangent end.
 const SIZES: [(f64, TangentEnds); 2] = [(6.0, TangentEnds::Closed), (1.0, TangentEnds::Told)];
 
-/// The part as read from its file, with the radius `size` for its last feature, computed.
-fn read(size: f64) -> Part {
-    let file = repository_parts().join(format!("{PART}.part.json"));
+/// The part `name`, below `parts/`, as read from its file, with the radius `size` for its last feature, computed.
+fn read(name: &str, size: f64) -> Part {
+    let file = repository_parts().join(format!("{name}.part.json"));
     let content = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
     let sink = Arc::new(BugFiles::new(
         std::env::temp_dir().join("pm-tangent-ends-test"),
@@ -39,12 +43,12 @@ fn read(size: f64) -> Part {
 fn resize(part: &mut Part, size: f64) {
     let last = part.features().len() - 1;
     let Feature::Fillet(fillet) = &part.features()[last] else {
-        panic!("the last feature of {PART} is a Fillet");
+        panic!("the last feature is a Fillet");
     };
     let changed = Feature::Fillet(fillet.with_size(size));
     part.replace(last, changed);
     part.update()
-        .unwrap_or_else(|failure| panic!("{PART} builds with the radius {size}: {failure:?}"));
+        .unwrap_or_else(|failure| panic!("the radius {size}: {failure:?}"));
 }
 
 /// The Faces, Edges and Vertices of `part` by their names, the Edges with their middles and the Vertices with their
@@ -88,7 +92,7 @@ fn ways(part: &Part) -> Vec<TangentEnds> {
 
 #[test]
 fn a_round_closes_the_same_way_in_a_part_just_read_and_after_an_edit_there_and_back() {
-    let fresh = SIZES.map(|(size, _)| read(size));
+    let fresh = SIZES.map(|(size, _)| read(PART, size));
     for (part, (size, way)) in fresh.iter().zip(SIZES) {
         assert_eq!(ways(part), [way], "the radius {size}");
     }
@@ -103,6 +107,50 @@ fn a_round_closes_the_same_way_in_a_part_just_read_and_after_an_edit_there_and_b
                 SIZES[size].0,
                 SIZES[1 - size].0
             );
+        }
+    }
+}
+
+/// Parts, below `parts/`, whose last feature is a Fillet of Edges below a fill, with the number of Edges it leaves. One
+/// of these Edges ends where its Faces become tangent, and leaves their intersection before that within its tolerance.
+const PARTS_BELOW_A_FILL: [(&str, usize); 2] = [
+    (
+        "bugs/round-r1-between-a-fill-and-a-flat-face-it-leaves-with-its-curvature",
+        37,
+    ),
+    (
+        "bugs/round-r2-between-a-fill-and-a-flat-face-it-leaves-tangentially",
+        36,
+    ),
+];
+
+/// Radii of those Fillets. How wide the band is where a contact Curve crosses the Edge depends on them: a Vertex holds
+/// it at some, and at others it is too wide for a Vertex and too short for an Edge.
+const SIZES_BELOW_A_FILL: [f64; 13] = [0.2, 0.5, 0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2, 1.5, 2.0, 2.5, 3.0];
+
+#[test]
+fn a_round_below_a_fill_builds_at_every_radius_without_a_short_edge() {
+    for (name, edges) in PARTS_BELOW_A_FILL {
+        let mut part = read(name, SIZES_BELOW_A_FILL[0]);
+        for size in SIZES_BELOW_A_FILL {
+            resize(&mut part, size);
+            let state = part.current();
+            let world = state.world();
+            let &[body] = state.bodies() else {
+                panic!("{name}, the radius {size}: {} bodies", state.bodies().len());
+            };
+            assert_eq!(world.deep_check(Some(body)), vec![], "{name}, the radius {size}");
+            let body = world.body(body);
+            for e in body.edges() {
+                let least = MIN_FEATURE_FACTOR * e.largest_tolerance();
+                assert!(
+                    e.length() > least,
+                    "{name}, the radius {size}: {} of {least}",
+                    e.length()
+                );
+            }
+            let cells = (body.faces().count(), body.edges().count());
+            assert_eq!(cells, (15, edges), "{name}, the radius {size}");
         }
     }
 }
