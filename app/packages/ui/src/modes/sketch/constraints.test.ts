@@ -233,6 +233,72 @@ describe('constraintOps of tangency at a common end', () => {
   });
 });
 
+/** The constraint that holds two curves at a right angle. */
+const across = (a: NameId, b: NameId) => ({ type: 'perpendicular', curveA: ref(a), curveB: ref(b) });
+
+describe('constraintOps of a line across a curve', () => {
+  it('relates a line to a circle or an arc, of the sketch or outside it, wherever it lies', () => {
+    for (const round of [6, 8, SMOOTH.arc, MODEL.circle]) {
+      expect(smooth('perpendicular', [LINE_1, round])).toEqual([across(LINE_1, round)]);
+      expect(smooth('perpendicular', [round, LINE_1])).toEqual([across(LINE_1, round)]);
+    }
+    // An edge that cannot move, and a circle of the sketch that can.
+    expect(smooth('perpendicular', [MODEL.line, 6])).toEqual([across(MODEL.line, 6)]);
+  });
+
+  it('relates a line to each of several round curves, and to those alone', () => {
+    expect(smooth('perpendicular', [6, LINE_1, MODEL.circle])).toEqual([
+      across(LINE_1, 6),
+      across(LINE_1, MODEL.circle),
+    ]);
+    // Of an edge and a circle of the model neither gives way.
+    expect(smooth('perpendicular', [MODEL.line, MODEL.circle, 6])).toEqual([across(MODEL.line, 6)]);
+    for (const selection of [
+      [6, 8],
+      [LINE_1, 4, 6],
+      [LINE_1, 6, 3],
+      [LINE_1, 6, SMOOTH.splineA],
+      [LINE_1, MODEL.ellipse],
+    ]) {
+      expect([selection, smooth('perpendicular', selection)]).toEqual([selection, []]);
+    }
+  });
+
+  it('is offered once', () => {
+    const constraint = { type: 'perpendicular', curveA: 6, curveB: LINE_1 } as const;
+    const constraints = [...SMOOTH_SKETCH.constraints, { name: 501, constraint, dimension: null }];
+    const related = lookupSketch({ ...SMOOTH_SKETCH, constraints }, TEST_OUTSIDE);
+    expect(constraintOps('perpendicular', [LINE_1, 6], related)).toEqual([]);
+    expect(constraintOps('perpendicular', [LINE_1, 6, 8], related)).toHaveLength(1);
+  });
+
+  it('relates a line to a curve that has a direction only where the two meet', () => {
+    const { constraints } = SMOOTH_SKETCH;
+    const constraint = { type: 'pointOnCurve', point: 2, curve: SMOOTH.fixedB } as const;
+    const held = lookupSketch(
+      { ...SMOOTH_SKETCH, constraints: [...constraints, { name: 501, constraint, dimension: null }] },
+      TEST_OUTSIDE,
+    );
+    for (const [line, curve] of [
+      [LINE_1, SMOOTH.splineA],
+      [SMOOTH.line, SMOOTH.fixedA],
+      [LINE_1, SMOOTH.fixedB],
+    ] as const) {
+      const made = [{ type: 'addConstraint', constraint: across(line, curve) }];
+      expect(constraintOps('perpendicular', [line, curve], held)).toEqual(made);
+      expect(constraintOps('perpendicular', [curve, line], held)).toEqual(made);
+    }
+    // At no common point there is no direction to stand across.
+    for (const selection of [
+      [4, SMOOTH.splineA],
+      [LINE_1, SMOOTH.loop],
+      [LINE_1, SMOOTH.fixedB],
+    ]) {
+      expect([selection, smooth('perpendicular', selection)]).toEqual([selection, []]);
+    }
+  });
+});
+
 describe('constraintOps at an end of a spline through points', () => {
   it('does not offer the same direction twice through the handle leg of a spline', () => {
     const leg = 501;
@@ -281,7 +347,7 @@ describe('constraintOps at an end of a spline through points', () => {
     expect(constraintOps('tangent', [SMOOTH.through, LINE_1], lookup)).toHaveLength(1);
   });
 
-  it('makes it tangent to the curve it ends on, a line, a round curve or a spline, as selected', () => {
+  it('makes it tangent or perpendicular to the curve it ends on, a line, a round curve or a spline, as selected', () => {
     for (const [a, b] of [
       // A line and round curves, wherever they lie: the kernel finds the end that lies on them.
       [SMOOTH.through, LINE_1],
@@ -301,35 +367,14 @@ describe('constraintOps at an end of a spline through points', () => {
       [SMOOTH.through, MODEL.spline],
       [SMOOTH.through, MODEL.helix],
     ] as const) {
-      expect(smooth('tangent', [a, b])).toEqual([{ type: 'tangent', curveA: ref(a), curveB: ref(b) }]);
-      expect(smooth('tangent', [b, a])).toEqual([{ type: 'tangent', curveA: ref(b), curveB: ref(a) }]);
+      for (const type of ['tangent', 'perpendicular'] as const) {
+        expect(smooth(type, [a, b])).toEqual([{ type, curveA: ref(a), curveB: ref(b) }]);
+        expect(smooth(type, [b, a])).toEqual([{ type, curveA: ref(b), curveB: ref(a) }]);
+      }
     }
   });
 
-  it('makes it perpendicular to a line or a spline through points alone, as selected', () => {
-    for (const [a, b] of [
-      [SMOOTH.through, LINE_1],
-      [SMOOTH.through, SMOOTH.throughB],
-      [SMOOTH.through, MODEL.line],
-    ] as const) {
-      expect(smooth('perpendicular', [a, b])).toEqual([{ type: 'perpendicular', lineA: ref(a), lineB: ref(b) }]);
-      expect(smooth('perpendicular', [b, a])).toEqual([{ type: 'perpendicular', lineA: ref(b), lineB: ref(a) }]);
-    }
-    for (const selection of [
-      // Perpendicular relates straight directions.
-      [SMOOTH.through, 6],
-      [SMOOTH.through, 8],
-      [SMOOTH.through, SMOOTH.splineA],
-      [SMOOTH.through, SMOOTH.fixedA],
-      [SMOOTH.through, MODEL.circle],
-      [SMOOTH.through, MODEL.spline],
-      [SMOOTH.through, MODEL.helix],
-    ]) {
-      expect([selection, smooth('perpendicular', selection)]).toEqual([selection, []]);
-    }
-  });
-
-  it('makes an arc of a 3D sketch tangent to a curve that shares an end with it alone', () => {
+  it('relates an arc of a 3D sketch to a curve that shares an end with it alone', () => {
     const spatial = lookupSketch({ ...SMOOTH_SKETCH, space: 'spatial' }, TEST_OUTSIDE);
     const ends = (name: NameId): readonly NameId[] => {
       const geometry = spatial.entity(name)?.geometry;
@@ -347,6 +392,10 @@ describe('constraintOps at an end of a spline through points', () => {
         other,
         meeting.includes(other) ? 1 : 0,
       ]);
+      const rightAngles = constraintOps('perpendicular', selection, spatial).length;
+      // Two arcs are no line and a curve.
+      const hasLine = spatial.entity(other)?.geometry.type !== 'arc';
+      expect([other, rightAngles]).toEqual([other, meeting.includes(other) && hasLine ? 1 : 0]);
     }
   });
 
@@ -485,7 +534,7 @@ const offeredOnCircle = (image: CurveImageKind) => {
 
 describe('constraintOps with a curve outside the sketch', () => {
   it('offers what the image takes: of a circle seen edge-on the relations of a line, and no tangency', () => {
-    expect(offeredOnCircle({ type: 'round', center: [0, 0, 0] })).toEqual(['tangent', 'pointOnCurve']);
+    expect(offeredOnCircle({ type: 'round', center: [0, 0, 0] })).toEqual(['perpendicular', 'tangent', 'pointOnCurve']);
     expect(offeredOnCircle({ type: 'line', direction: [0, 1, 0] })).toEqual([
       'parallel',
       'perpendicular',

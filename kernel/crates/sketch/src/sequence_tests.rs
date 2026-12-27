@@ -255,6 +255,12 @@ impl Hand {
         let is_line = |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(_));
         let is_line_or_conic =
             |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(_) | EntityGeometry::Conic(_));
+        let is_line_or_round = |g: &EntityGeometry<SketchPointId>| {
+            matches!(
+                g,
+                EntityGeometry::Line(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_)
+            )
+        };
         let relation = match self.below(12) {
             0 => G::HorizontalLine {
                 line: self.entity(s, is_line)?,
@@ -263,8 +269,8 @@ impl Hand {
                 line: self.entity(s, is_line)?,
             },
             2 => G::Perpendicular {
-                line_a: self.entity(s, is_line)?,
-                line_b: self.entity(s, is_line)?,
+                curve_a: self.entity(s, is_line)?,
+                curve_b: self.entity(s, is_line_or_round)?,
             },
             3 => G::EqualLength {
                 line_a: self.entity(s, is_line)?,
@@ -667,10 +673,14 @@ fn off(s: &Sketch, constraint: &Constraint<SketchPointId, EntityId>) -> Option<f
     Some(match *constraint {
         Constraint::Geometric(G::HorizontalLine { line }) => along(line)?.y.abs(),
         Constraint::Geometric(G::VerticalLine { line }) => along(line)?.x.abs(),
-        Constraint::Geometric(G::Perpendicular { line_a, line_b }) => {
-            let (a, b) = (along(line_a)?, along(line_b)?);
-            a.dot(b).abs() / a.length().max(b.length())
-        }
+        Constraint::Geometric(G::Perpendicular { curve_a, curve_b }) => match round(s, curve_b) {
+            // The straight line runs through the centre.
+            Some((center, _)) => from_line(center, line(s, curve_a)?),
+            None => {
+                let (a, b) = (along(curve_a)?, along(curve_b)?);
+                a.dot(b).abs() / a.length().max(b.length())
+            }
+        },
         Constraint::Geometric(G::EqualLength { line_a, line_b }) => {
             (along(line_a)?.length() - along(line_b)?.length()).abs()
         }

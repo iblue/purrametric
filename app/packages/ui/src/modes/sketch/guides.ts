@@ -49,17 +49,27 @@ function directionsOnTurn(directions: readonly Direction[], turn: Revived<TurnVi
   }));
 }
 
-/** The direction of the tangent at a point of a circle of the main turn around a centre, as a guide runs both ways. */
-function tangentDirection(curve: NameId, at: SketchPosition, center: SketchPosition): Direction {
+/**
+ * The directions at a point of a circle of the main turn around a centre, along its tangent and across the circle, along
+ * its radius, with the relations that follow them; as a guide runs both ways, so does each.
+ */
+function tangentAndRadius(
+  curve: NameId,
+  at: SketchPosition,
+  center: SketchPosition,
+): readonly [tangent: Direction, radius: Direction] {
   const radial = unit(sub(onPlane(at), onPlane(center)), X_DIRECTION);
-  return { inference: { kind: 'tangent', curve, turn: 0 }, direction: [-radial[1], radial[0]] };
+  return [
+    { inference: { kind: 'tangent', curve, turn: 0 }, direction: [-radial[1], radial[0]] },
+    { inference: { kind: 'perpendicular', curve, turn: 0 }, direction: radial },
+  ];
 }
 
 /**
- * The directions a line can leave a position on a curve in, as found on its turn: the tangent of a circle or an arc
- * there, along and across a line; of the sketch, or what a curve outside it becomes in it, so that a circle seen edge-on
- * offers those of a line. An ellipse offers none, as it takes no such relation, and neither does a turn that is not
- * shown.
+ * The directions a line can leave a position on a curve in, as found on its turn: along the tangent of a circle or an
+ * arc there and along its radius, along and across a line; of the sketch, or what a curve outside it becomes in it, so
+ * that a circle seen edge-on offers those of a line. An ellipse offers none, as it takes no such relation, and neither
+ * does a turn that is not shown.
  *
  * # Preconditions
  * `at` lies on the curve as it lies on its turn.
@@ -81,20 +91,20 @@ function directionsOnMain(curve: NameId, at: SketchPosition, lookup: SketchLooku
   }
   if (geometry?.type === 'circle' || geometry?.type === 'arc') {
     const center = lookup.position(geometry.center);
-    return center ? [tangentDirection(curve, at, center)] : [];
+    return center ? tangentAndRadius(curve, at, center) : [];
   }
   const image = geometry ? null : lookup.image(curve);
   if (image?.type === 'round') {
-    return [tangentDirection(curve, at, image.center)];
+    return tangentAndRadius(curve, at, image.center);
   }
   return image?.type === 'line' ? alongAndAcross(curve, onPlane(image.direction)) : [];
 }
 
 /**
  * The directions a line can leave an existing point in, as found on its turn: along and across the lines at the point
- * (the previous segment of a chain among them), along the tangent of the arcs that end there, and those of the curves a
- * `PointOnCurve` keeps the point on. None on a turn that is not shown, and none of what a preview adds to the sketch:
- * a relation to it would name what the sketch does not hold.
+ * (the previous segment of a chain among them), along the tangent and the radius of the arcs that end there, and those
+ * of the curves a `PointOnCurve` keeps the point on. None on a turn that is not shown, and none of what a preview adds
+ * to the sketch: a relation to it would name what the sketch does not hold.
  *
  * # Preconditions
  * `point` names a point of the sketch `lookup` holds.
@@ -173,7 +183,7 @@ function pathsOfMain(lookup: SketchLookup): readonly PathRay[] {
       for (const end of [geometry.start, geometry.end]) {
         const origin = lookup.position(end);
         if (center && mid && origin) {
-          const { direction } = tangentDirection(name, origin, center);
+          const [{ direction }] = tangentAndRadius(name, origin, center);
           // The arc itself lies on the side of its middle.
           const away = dot(direction, sub(onPlane(mid), onPlane(origin))) > 0;
           paths.push({

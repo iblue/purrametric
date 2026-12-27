@@ -145,8 +145,11 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  * - horizontal, vertical: one or more lines that can move (each), or two or more points, all level with one of them
  *   (e.g. a point and the origin: the point on an axis);
  * - parallel, collinear, equal length: two or more lines, each related to one of them;
- * - perpendicular: two lines; or an open spline through points with the line or the spline through points it ends on
- *   (see `atSplineEnd`);
+ * - perpendicular: two lines; or a line and one or more circles or arcs, through the centre of each of which it then
+ *   runs, in a 3D sketch across the tangent of each arc that shares an end with it (see `isArcApart`); or a line and a
+ *   curve of the sketch that has a direction where the two meet (see `acrossAtEnd`): a fixed curve at a point the
+ *   sketch puts on both, a conic at an end of it on the line, a spline by control points at an end they share; or an
+ *   open spline through points with the curve it ends on (see `atSplineEnd`);
  * - tangent: two curves, at least one of them round, in a 3D sketch an arc only with a curve that shares an end with it
  *   (see `isArcApart`); or two curves of the sketch that are tangent at a point of both
  *   (see `smoothAtEnd`): a spline by control points with a curve that continues it at an end they share, a fixed curve
@@ -189,21 +192,24 @@ export function constraintOps(kind: ConstraintKind, selection: readonly NameId[]
   if (kind === 'curvatureContinuous' || kind === 'g3') {
     return added(smoothAtEnd(kind, selection, lookup), lookup);
   }
-  if (kind === 'tangent' && isArcApart(selection, lookup)) {
+  const general = conditions(kind, selection, lookup);
+  if (kind !== 'tangent' && kind !== 'perpendicular') {
+    return added(general, lookup);
+  }
+  if (isArcApart(selection, lookup)) {
     return [];
   }
-  const general = conditions(kind, selection, lookup);
-  // Tangency of round curves is general, tangency at an end applies to the curves that have their tangent only there,
-  // and a spline through points takes a relation of direction at its end: no two of them hold for one selection.
-  const atCommonEnd = kind === 'tangent' ? smoothAtEnd(kind, selection, lookup) : [];
-  const atEndOfSpline = kind === 'tangent' || kind === 'perpendicular' ? atSplineEnd(kind, selection, lookup) : [];
-  return added([...general, ...atCommonEnd, ...atEndOfSpline], lookup);
+  // A relation of direction with round curves is general, one at an end applies to the curves that have their tangent
+  // only there, and a spline through points takes one at its end: no two of them hold for one selection.
+  const atCommonEnd = kind === 'tangent' ? smoothAtEnd(kind, selection, lookup) : acrossAtEnd(selection, lookup);
+  return added([...general, ...atCommonEnd, ...atSplineEnd(kind, selection, lookup)], lookup);
 }
 
 /**
  * Whether a selection is an arc of a 3D sketch and another curve of it that shares no end with it. In space curves that
- * do not meet have no plane in common in which one could touch the other, so the kernel takes the tangency of an arc
- * only at an end of both. A fixed curve is none of these: its tangent is taken at any point the sketch puts on both.
+ * do not meet have no plane in common in which one could touch the other, so the kernel takes the tangency of an arc,
+ * and a line across one, only at an end of both. A fixed curve is none of these: its tangent is taken at any point the
+ * sketch puts on both.
  */
 function isArcApart(selection: readonly NameId[], lookup: SketchLookup): boolean {
   const [a, b] = selection.map((name) => lookup.entity(name)?.geometry);
@@ -285,6 +291,29 @@ function smoothAtEnd(kind: Smoothness, selection: readonly NameId[], lookup: Ske
   return takes ? [{ type: kind, curveA: named(curveA), curveB: named(curveB) }] : [];
 }
 
+/**
+ * A line across a curve of the sketch that has a direction only at a point of it, where the two meet, or none if the
+ * selection is not two such curves: a fixed curve at a point the sketch puts on both (see `commonPoint`), a conic where
+ * an end of it lies on the line, a spline by control points at an end the two share.
+ *
+ * # Cost
+ * O(points of the curves + constraints).
+ */
+function acrossAtEnd(selection: readonly NameId[], lookup: SketchLookup): readonly OpConstraint[] {
+  const typeOf = (name: NameId) => lookup.entity(name)?.geometry.type;
+  const line = selection.find((name) => typeOf(name) === 'line');
+  const curve = selection.find((name) => name !== line);
+  if (selection.length !== 2 || line === undefined || curve === undefined) {
+    return [];
+  }
+  const [a, b] = [lookup.entity(line)?.geometry, lookup.entity(curve)?.geometry];
+  const meets =
+    b?.type === 'controlPointSpline'
+      ? a !== undefined && sharedEnd(a, b) !== null
+      : (b?.type === 'fixedCurve' || b?.type === 'conic') && commonPoint(line, curve, lookup) !== null;
+  return meets ? [{ type: 'perpendicular', curveA: named(line), curveB: named(curve) }] : [];
+}
+
 /** The relations of direction a spline through points takes at an end: along the other curve there, or across it. */
 type Direction = Extract<ConstraintKind, 'tangent' | 'perpendicular'>;
 
@@ -294,30 +323,27 @@ function endsThroughPoints(geometry: ViewGeometry | undefined): boolean {
 }
 
 /**
- * Whether a curve is one that an open spline through points `spline` of the sketch relates its end to by `kind`: the
- * kernel relates the leg of that end, a line, so the curve is one a line takes the relation with. Tangent: a line, a
- * circle, an arc or a curve the sketch takes as it is (a fixed curve), of the sketch or outside it, wherever the end
- * of the spline lies on it; another open spline through points; a spline by control points or a conic of the sketch at
- * an end it shares with the spline, where alone it has a tangent to relate. Perpendicular: a line of the sketch or
- * outside it, or another open spline through points.
+ * Whether a curve is one that an open spline through points `spline` of the sketch relates the direction of its end to:
+ * the kernel relates the leg of that end, a line, so the curve is one a line takes the relation with. A line, a circle,
+ * an arc or a curve the sketch takes as it is (a fixed curve), of the sketch or outside it, wherever the end of the
+ * spline lies on it; another open spline through points; a spline by control points or a conic of the sketch at an end
+ * it shares with the spline, where alone it has a tangent to relate.
  */
-function takesSplineEnd(kind: Direction, curve: NameId, spline: ViewGeometry, lookup: SketchLookup): boolean {
+function takesSplineEnd(curve: NameId, spline: ViewGeometry, lookup: SketchLookup): boolean {
   if (lookup.outside(curve) !== null) {
     const outside = outsideKind(curve, lookup);
-    return outside === 'line' || (kind === 'tangent' && (outside === 'round' || outside === 'fixedCurve'));
+    return outside === 'line' || outside === 'round' || outside === 'fixedCurve';
   }
   const geometry = lookup.entity(curve)?.geometry;
   if (geometry === undefined) {
     return false;
   }
-  if (geometry.type === 'line' || endsThroughPoints(geometry)) {
-    return true;
-  }
   return (
-    kind === 'tangent' &&
-    (isRound(geometry) ||
-      geometry.type === 'fixedCurve' ||
-      ((geometry.type === 'controlPointSpline' || geometry.type === 'conic') && sharedEnd(spline, geometry) !== null))
+    geometry.type === 'line' ||
+    endsThroughPoints(geometry) ||
+    isRound(geometry) ||
+    geometry.type === 'fixedCurve' ||
+    ((geometry.type === 'controlPointSpline' || geometry.type === 'conic') && sharedEnd(spline, geometry) !== null)
   );
 }
 
@@ -339,8 +365,8 @@ function atSplineEnd(kind: Direction, selection: readonly NameId[], lookup: Sket
   const geometryA = lookup.entity(a)?.geometry;
   const geometryB = lookup.entity(b)?.geometry;
   const takes =
-    (geometryA !== undefined && endsThroughPoints(geometryA) && takesSplineEnd(kind, b, geometryA, lookup)) ||
-    (geometryB !== undefined && endsThroughPoints(geometryB) && takesSplineEnd(kind, a, geometryB, lookup));
+    (geometryA !== undefined && endsThroughPoints(geometryA) && takesSplineEnd(b, geometryA, lookup)) ||
+    (geometryB !== undefined && endsThroughPoints(geometryB) && takesSplineEnd(a, geometryB, lookup));
   if (!takes) {
     return [];
   }
@@ -353,13 +379,10 @@ function atSplineEnd(kind: Direction, selection: readonly NameId[], lookup: Sket
   const samePair = (x: NameId, y: NameId) => represents(x, a, geometryA) && represents(y, b, geometryB);
   for (const { constraint } of lookup.sketch.constraints) {
     if (constraint.type !== kind) continue;
-    const [x, y] =
-      constraint.type === 'tangent' ? [constraint.curveA, constraint.curveB] : [constraint.lineA, constraint.lineB];
-    if (samePair(x, y) || samePair(y, x)) return [];
+    const { curveA, curveB } = constraint;
+    if (samePair(curveA, curveB) || samePair(curveB, curveA)) return [];
   }
-  return kind === 'tangent'
-    ? [{ type: 'tangent', curveA: named(a), curveB: named(b) }]
-    : [{ type: 'perpendicular', lineA: named(a), lineB: named(b) }];
+  return [{ type: kind, curveA: named(a), curveB: named(b) }];
 }
 
 /**
@@ -489,10 +512,16 @@ function conditions(
     case 'collinear':
     case 'equalLength':
       return pairsOf(lines).map(([a, b]) => ({ type: kind, lineA: named(a), lineB: named(b) }));
-    case 'perpendicular':
-      return lines.length === 2 && selection.length === 2 && lineA !== undefined && lineB !== undefined
-        ? [{ type: kind, lineA: named(lineA), lineB: named(lineB) }]
-        : [];
+    case 'perpendicular': {
+      if (lineA === undefined || curves.length !== selection.length) {
+        return [];
+      }
+      const across = lineB === undefined ? rounds : lines.length === 2 && rounds.length === 0 ? [lineB] : [];
+      // Of a line and a curve that cannot move neither can give way.
+      return across
+        .filter((curve) => !(fixed.has(lineA) && fixed.has(curve)) && !isArcApart([lineA, curve], lookup))
+        .map((curve) => ({ type: kind, curveA: named(lineA), curveB: named(curve) }));
+    }
     case 'tangent': {
       const [curveA, curveB] = curves;
       return curves.length === 2 &&

@@ -38,8 +38,8 @@ describe('directionsAt', () => {
   it('offers nothing of a line or of a point on a curve that a preview adds', () => {
     // The line 1000 at point 1 as what a preview adds: a relation to it would name what the sketch does not hold.
     expect(directionsAt(main(1), lookupSketch({ ...TEST_SKETCH, previewed: [LINE_1] }))).toEqual([]);
-    // Point 3 held on the circle 6 by a constraint 15: its tangent there, unless the preview adds the constraint. The
-    // line 4, which ends at the point, offers its own directions either way.
+    // Point 3 held on the circle 6 by a constraint 15: its tangent and its radius there, unless the preview adds the
+    // constraint. The line 4, which ends at the point, offers its own directions either way.
     const held = {
       ...TEST_SKETCH,
       constraints: [
@@ -49,11 +49,11 @@ describe('directionsAt', () => {
     };
     const kinds = (previewed: readonly number[]) =>
       directionsAt(main(3), lookupSketch({ ...held, previewed })).map(({ inference }) => inference.kind);
-    expect(kinds([])).toEqual(['parallel', 'perpendicular', 'tangent']);
+    expect(kinds([])).toEqual(['parallel', 'perpendicular', 'tangent', 'perpendicular']);
     expect(kinds([15])).toEqual(['parallel', 'perpendicular']);
   });
 
-  it('offers the tangent of an arc that ends at the point, and nothing at its middle', () => {
+  it('offers the tangent and the radius of an arc that ends at the point, and nothing at its middle', () => {
     const sketch = {
       ...TEST_SKETCH,
       points: [
@@ -76,10 +76,13 @@ describe('directionsAt', () => {
       ],
     };
     const lookup = lookupSketch(sketch);
-    const [tangent] = directionsAt(main(21), lookup);
+    const [tangent, radius] = directionsAt(main(21), lookup);
     expect(tangent?.inference).toEqual({ kind: 'tangent', curve: 30, turn: 0 });
     expect(tangent?.direction[0]).toBeCloseTo(0);
     expect(tangent?.direction[1]).toBeCloseTo(1);
+    expect(radius?.inference).toEqual({ kind: 'perpendicular', curve: 30, turn: 0 });
+    expect(radius?.direction[0]).toBeCloseTo(1);
+    expect(radius?.direction[1]).toBeCloseTo(0);
     expect(directionsAt(main(22), lookup)).toEqual([]);
   });
 
@@ -135,13 +138,16 @@ const ARC_AND_LINE = lookupSketch({
 });
 
 describe('directionsOn', () => {
-  it('offers the tangent at any place of a circle or an arc', () => {
+  it('offers the tangent and the radius at any place of a circle or an arc', () => {
     for (const curve of [30, 32]) {
-      const [tangent, ...others] = directionsOn(main(curve), [3, 4, 0], ARC_AND_LINE);
+      const [tangent, radius, ...others] = directionsOn(main(curve), [3, 4, 0], ARC_AND_LINE);
       expect(others).toEqual([]);
       expect(tangent?.inference).toEqual({ kind: 'tangent', curve, turn: 0 });
       expect(tangent?.direction[0]).toBeCloseTo(-0.8);
       expect(tangent?.direction[1]).toBeCloseTo(0.6);
+      expect(radius?.inference).toEqual({ kind: 'perpendicular', curve, turn: 0 });
+      expect(radius?.direction[0]).toBeCloseTo(0.6);
+      expect(radius?.direction[1]).toBeCloseTo(0.8);
     }
   });
 
@@ -157,6 +163,7 @@ describe('directionsOn', () => {
       directionsOn(main(curve), [5, 0, 0], lookupSketch(TEST_SKETCH, TEST_OUTSIDE, new Map([[curve, image]])));
     expect(seen(MODEL.circle, { type: 'round', center: [0, 0, 0] })).toEqual([
       { inference: { kind: 'tangent', curve: MODEL.circle, turn: 0 }, direction: [-0, 1] },
+      { inference: { kind: 'perpendicular', curve: MODEL.circle, turn: 0 }, direction: [1, 0] },
     ]);
     // A line, and a circle seen edge-on, which is one: along it and across it, and no tangent.
     for (const curve of [MODEL.line, MODEL.circle]) {
@@ -176,6 +183,7 @@ describe('directionsAt on a point kept on a curve', () => {
   it('offers the directions of the curve the point is kept on', () => {
     const kinds = directionsAt(main(25), ARC_AND_LINE).map((d) => d.inference);
     expect(kinds).toContainEqual({ kind: 'tangent', curve: 32, turn: 0 });
+    expect(kinds).toContainEqual({ kind: 'perpendicular', curve: 32, turn: 0 });
     expect(kinds).toContainEqual({ kind: 'parallel', curve: 31, turn: 0 });
   });
 });

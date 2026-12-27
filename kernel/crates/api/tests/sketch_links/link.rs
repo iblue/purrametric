@@ -459,7 +459,10 @@ pub const LINKS: &[Link] = &[
         make: |t| {
             by_line(
                 t,
-                |line_a, line_b| C::Perpendicular { line_a, line_b },
+                |line_a, line_b| C::Perpendicular {
+                    curve_a: line_a,
+                    curve_b: line_b,
+                },
                 |v, ends| near("the cosine", along(ends)?.dot(v.image.direction()), 0.0),
             )
         },
@@ -651,6 +654,34 @@ pub const LINKS: &[Link] = &[
         },
     },
     Link {
+        name: "line perpendicular to a circle",
+        // Seen edge on the circle is a line, which the line then stands on.
+        fits: |i| is_round(i) || i.kind() == Kind::EdgeOn,
+        on_end: false,
+        make: |t| {
+            if t.image.kind() == Kind::EdgeOn {
+                return None;
+            }
+            let (curve_b, center, r) = (t.src(), t.image.center()?, t.image.radius());
+            let ops = [
+                pt(center + Vec2::new(r + 1.0, -4.0)),
+                pt(center + Vec2::new(r + 6.0, 3.0)),
+                line(created(0), created(1)),
+                con(C::Perpendicular {
+                    curve_a: created(2),
+                    curve_b,
+                }),
+            ];
+            by(t, &ops, |v, n| {
+                let ends = v.ends(&n[2]);
+                match v.image.kind() {
+                    Kind::EdgeOn => near("the cosine", along(ends)?.dot(v.image.direction()), 0.0),
+                    _ => near("the centre", along(ends)?.cross(v.center() - ends[0]), 0.0),
+                }
+            })
+        },
+    },
+    Link {
         name: "circle touching a circle",
         fits: |i| is_round(i) || i.kind() == Kind::EdgeOn,
         on_end: false,
@@ -697,6 +728,29 @@ pub const LINKS: &[Link] = &[
                 at_place("the end", ends[0], v.start())?;
                 let tangent = v.image.tangent(v.image.range().0);
                 near("the sine at the end", along(ends)?.cross(tangent), 0.0)
+            })
+        },
+    },
+    Link {
+        name: "line perpendicular where the curve starts",
+        fits: has_tangent_end,
+        on_end: true,
+        make: |t| {
+            let (end, curve_b, a) = (t.end.clone()?, t.src(), t.image.range().0);
+            let (end, p, d) = (t.bench.n(&end), t.image.at(a), t.image.tangent(a));
+            let ops = [
+                pt(p - d * 1.5 + d.perpendicular() * 6.0),
+                line(end, created(0)),
+                con(C::Perpendicular {
+                    curve_a: created(1),
+                    curve_b,
+                }),
+            ];
+            by(t, &ops, |v, n| {
+                let ends = v.ends(&n[1]);
+                at_place("the end", ends[0], v.start())?;
+                let tangent = v.image.tangent(v.image.range().0);
+                near("the cosine at the end", along(ends)?.dot(tangent), 0.0)
             })
         },
     },

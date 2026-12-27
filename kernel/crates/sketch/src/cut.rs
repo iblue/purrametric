@@ -22,6 +22,8 @@
 //!   original that no cut falls on: the point stays on the carrier with the constraint that holds it. The middle of an
 //!   arc has none, as the arc is built on it, and no piece is: where the condition has no form without its point
 //!   ([`Sketch::has_contact`]), as the tangency with a conic that starts there, the point is held on the first piece.
+//! - **A right angle** goes to the piece that ends at the common point as well, else to the first piece: on a line, a
+//!   circle and an arc it holds wherever the piece lies, and with any other curve it goes with its contact.
 //! - **A point on the curve that becomes an end of a piece** holds by construction; the constraint goes.
 //! - **A point of the original that no piece has** goes with its relations, unless something else ends on it or it
 //!   holds the carrier: the piece then keeps the freedom the original had ([`crate::cut_off`]).
@@ -1282,6 +1284,12 @@ impl Sketch {
                     None if view.geometry.ends_at(&p) && self.is_on_curve(p, other) => None,
                     None => Some(first),
                 }
+            }
+            // A curve that turns has another direction at every place: the piece that ends where the two meet.
+            Constraint::Geometric(GeometricConstraint::Perpendicular { curve_a, curve_b }) => {
+                let meeting = self.common_point(*curve_a, *curve_b);
+                let there = meeting.and_then(|p| view.pieces.iter().find(|(_, g)| g.ends_at(&p)));
+                Some(there.map_or(first, |&(piece, _)| piece))
             }
             Constraint::Geometric(_) | Constraint::Value(_) => Some(first),
         }

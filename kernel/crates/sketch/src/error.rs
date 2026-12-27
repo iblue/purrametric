@@ -61,7 +61,7 @@ pub enum SketchError {
         entity: Name,
     },
     /// The constraint relates the two curves at an end of both, and they share none: the tangency of an arc in a spatial
-    /// sketch, where curves that do not meet have no plane in common to touch in.
+    /// sketch, where curves that do not meet have no plane in common to touch in, and a line across one.
     NoSharedEnd {
         /// The first curve.
         a: Name,
