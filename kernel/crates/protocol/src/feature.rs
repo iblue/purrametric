@@ -2051,6 +2051,20 @@ pub struct FreeformFaceView {
     pub entries: Vec<Option<FreeformEntryView>>,
 }
 
+/// An edge of a face that a Freeform rebuilds and the condition it is asked for, known whether or not the net can be
+/// built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FreeformEdgeChoiceView {
+    /// The edge.
+    pub edge: NameId,
+    /// The condition it has by default; none for free.
+    pub default: Option<ContinuityLevel>,
+    /// The condition asked, the default where the feature asks for none; none for free.
+    pub used: Option<ContinuityLevel>,
+}
+
 /// An edge of a face a Freeform rebuilt, its condition and how it is met.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
