@@ -277,6 +277,7 @@ pub(crate) fn fill(
                         outward: f.facing() == Facing::Outward,
                         pcurve: pcurve.clone(),
                         along: *direction == Direction::Along,
+                        tol: part.tol,
                     }
                 }),
             })

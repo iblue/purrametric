@@ -22,7 +22,7 @@ pub(super) fn ribbon(src: &MeowSource, fe: &FillEdge, t: f64, nrm: Vec3) -> Opti
     let b = src.beside(fe.edge)?;
     let r = -src.toward_face(fe.edge, t);
     let r = if !fe.joins && r.dot(nrm) < 0.0 { -r } else { r };
-    let n = b.normal(b.pcurve.eval(t));
+    let n = b.normal(b.place(t, 1));
     (r.len2() > 0.5).then_some((r, n))
 }
 

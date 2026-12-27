@@ -206,7 +206,7 @@ pub(super) fn fill_plane(
     for fe in chain {
         if let Some(b) = src.beside(fe.edge) {
             let ed = &src.edges[fe.edge];
-            avg = avg + b.normal(b.pcurve.eval(0.5 * (ed.t0 + ed.t1)));
+            avg = avg + b.normal(b.place(0.5 * (ed.t0 + ed.t1), 1));
         }
     }
     dirs.extend(avg.try_normalize());
@@ -377,7 +377,7 @@ pub(super) fn corners_of(
     let normal_at = |fe: &FillEdge, start: bool| -> Option<Vec3> {
         let b = src.beside(fe.edge)?;
         let (t0, t1) = range(src, fe);
-        Some(b.normal(b.pcurve.eval(if start { t0 } else { t1 })))
+        Some(b.normal(b.place(if start { t0 } else { t1 }, 1)))
     };
     (0..chain.len())
         .filter(|&i| {

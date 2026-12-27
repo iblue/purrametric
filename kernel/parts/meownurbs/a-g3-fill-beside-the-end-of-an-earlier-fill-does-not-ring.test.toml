@@ -1,0 +1,19 @@
+description = "A fill held with G3 to an earlier fill, whose edge wanders to both sides of the end of that fill's surface, builds; its fairness is measured by the test of the fills."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 37
+vertices = 25
+genus = 0
+area = 54897.63799304393
+
+[[bodies]]
+name = "MeowNurbs 16 · Body()"
+shells = 1
+faces = 1
+edges = 10
+vertices = 10
+genus = 0
+area = 1331.5458057223736

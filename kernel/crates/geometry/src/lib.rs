@@ -118,6 +118,7 @@ mod pieces;
 mod plane;
 mod revolution;
 mod ribbon;
+mod rim;
 mod row_fit;
 mod run_course;
 mod set_image;
