@@ -5,6 +5,7 @@
 
 use crate::bernstein::{SEGMENT_CAPACITY, blossom_on, derivative_coefficient_ranges};
 use crate::derivatives::slot;
+use crate::sweep_surface::{SteadyMotion, SteadyPath};
 use crate::{Curve, LoftSurface, Nurbs, PCurve, Patch, SectionMap, Surface, SurfaceEval, Wave};
 use pm_numerics::{Box2, Jet, Jet3, JetScalar, Range, Vec2, Vec3, equal_exact, sin_cos};
 
@@ -334,8 +335,19 @@ impl SectionForm {
 pub(crate) enum SurfaceMap {
     Plane(crate::Frame),
     Polynomial(Box<PatchMap>),
-    Round { frame: crate::Frame, meridian: Meridian },
-    Extruded { profile: CurveMap, direction: Vec3 },
+    Round {
+        frame: crate::Frame,
+        meridian: Meridian,
+    },
+    Extruded {
+        profile: CurveMap,
+        direction: Vec3,
+    },
+    /// The profile in the axes of the frame that `motion` carries.
+    Swept {
+        profile: CurveMap,
+        motion: Box<SteadyMotion>,
+    },
     Lofted(Vec<(FunctionMap, SectionForm)>),
 }
 
@@ -365,6 +377,79 @@ impl Meridian {
                 [[constant(major).plus(c), s], [back(s), c], [back(c), back(s)]]
             }
         }
+    }
+}
+
+/// The coordinates of a vector along the axes N, B and T of a moving frame.
+type Coordinates<const N: usize> = [Jet<Range, N>; 3];
+
+impl SteadyMotion {
+    /// The point and the partials S_u, S_v, S_uu, S_uv and S_vv of the surface that the motion sweeps, where the
+    /// profile in the axes of its frame has the point, the tangent and the second derivative `local` and the spine
+    /// stands at `v`.
+    ///
+    /// By v the axes move a vector a·N + b·B + t·T that stands in them by A (a, b, t) = (α·t, 0, −α·a), and the twist
+    /// turns the coordinates themselves by W (a, b, t) = (−ω·b, ω·a, 0), with ω its rate. So the vector c that both
+    /// carry has the derivative (A + W) c, and that one, whose coordinates change by (A + W) W c, the derivative A (A +
+    /// W) c + (A + W) W c. Around a circle A and W do not commute: it is not (A + W)² c. The spine is a vector from the
+    /// centre of its circle, without the twist, or runs along T.
+    fn carried<const N: usize>(
+        &self,
+        local: [Jet3<Range, N>; CURVE_PARTIALS],
+        v: Jet<Range, N>,
+    ) -> (Jet3<Range, N>, [Jet3<Range, N>; 5]) {
+        let [zero, one] = [0.0, 1.0].map(constant::<N>);
+        // The origin, the axes, α, and the spine from the origin with its first two derivatives.
+        let (origin, axes, sense, spine) = match &self.path {
+            SteadyPath::Line { origin, axes } => {
+                let spine = [[zero, zero, v], [zero, zero, one], [zero; 3]];
+                (origin, axes.map(vector::<N>), 0.0, spine)
+            }
+            SteadyPath::Circle {
+                centre,
+                directions,
+                radius,
+                binormal,
+                sense,
+            } => {
+                let [c, s] = radial(v);
+                let [x, y] = directions.map(vector);
+                let normal = x.times(c).plus(y.times(s)).times(constant(-sense));
+                let tangent = y.times(c).minus(x.times(s));
+                let (r, across) = (constant(*radius), constant(sense * radius));
+                let spine = [[across.scaled(-1.0), zero, zero], [zero, zero, r], [across, zero, zero]];
+                (centre, [normal, vector(*binormal), tangent], *sense, spine)
+            }
+        };
+        let rate = constant(self.twist);
+        let [cos, sin] = radial(v.minus(constant(self.at)).times(rate));
+        let turned = |q: Jet3<Range, N>| -> Coordinates<N> {
+            let [x, y, z] = [0, 1, 2].map(|k| q.coordinate(k));
+            [x.times(cos).minus(y.times(sin)), x.times(sin).plus(y.times(cos)), z]
+        };
+        let with =
+            |a: Coordinates<N>, b: Coordinates<N>| -> Coordinates<N> { std::array::from_fn(|k| a[k].plus(b[k])) };
+        let led = |[a, _, t]: Coordinates<N>| -> Coordinates<N> { [t.scaled(sense), zero, a.scaled(-sense)] };
+        let twisted =
+            |[a, b, _]: Coordinates<N>| -> Coordinates<N> { [b.times(rate).scaled(-1.0), a.times(rate), zero] };
+        let moved = |c: Coordinates<N>| with(led(c), twisted(c));
+        let placed = |along: Coordinates<N>| {
+            let [n, b, t] = std::array::from_fn(|k| axes[k].times(along[k]));
+            n.plus(b).plus(t)
+        };
+        let [q, tangent, bend] = local.map(turned);
+        let first = moved(q);
+        let second = with(led(first), moved(twisted(q)));
+        (
+            vector(*origin).plus(placed(with(q, spine[0]))),
+            [
+                placed(tangent),
+                placed(with(first, spine[1])),
+                placed(bend),
+                placed(moved(tangent)),
+                placed(with(second, spine[2])),
+            ],
+        )
     }
 }
 
@@ -445,8 +530,9 @@ impl SurfaceMap {
         forms.collect::<Option<Vec<_>>>().map(Self::Lofted)
     }
 
-    /// The closed form of the type of `surface` over `region`; none for a type without one, a spline among them, and
-    /// for a loft over a part where it has none ([`SurfaceMap::lofted`]).
+    /// The closed form of the type of `surface` over `region`; none for a type without one, a spline among them, for a
+    /// loft over a part where it has none ([`SurfaceMap::lofted`]), and for a sweep whose motion has none
+    /// ([`crate::SweepMotion::steady`]) or whose profile has none over that part.
     ///
     /// # Preconditions
     /// As for [`SurfaceSource::of`].
@@ -493,9 +579,11 @@ impl SurfaceMap {
             },
             Surface::Plane(p) => Self::Plane(*p.frame()),
             Surface::Loft(loft) => return Self::lofted(loft, region),
-            Surface::Nurbs(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
-                return None;
-            }
+            Surface::Sweep(sweep) => Self::Swept {
+                motion: Box::new(sweep.motion().steady()?),
+                profile: CurveMap::over(sweep.local(), Range::new(region.min.x, region.max.x))?,
+            },
+            Surface::Nurbs(_) | Surface::Blend(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => return None,
         })
     }
 
@@ -527,6 +615,7 @@ impl SurfaceMap {
                 let zero = vector(Vec3::ZERO);
                 (p.plus(d.times(v)), [tangent, d, second, zero, zero])
             }
+            Self::Swept { profile, motion } => motion.carried(profile.at(u), v),
             Self::Plane(frame) => {
                 let [o, x, y] = [frame.origin(), frame.x(), frame.y()].map(vector);
                 let zero = vector(Vec3::ZERO);
@@ -711,7 +800,8 @@ mod tests {
     use super::*;
     use crate::{
         Circle, Circle2, Cone, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame, Frame2, KnotVector, Line, Line2,
-        LoftBlend, LoftSection, NurbsCurve, NurbsCurve2, NurbsSurface, Plane, Sinusoid2, Sphere, Torus,
+        LoftBlend, LoftSection, NurbsCurve, NurbsCurve2, NurbsSurface, Plane, Sinusoid2, Sphere, SweepSurface, Torus,
+        Twist,
     };
     use crate::{CurveEval, PCurveEval, SurfaceEval};
     use pm_numerics::{Box2, Vec2};
@@ -924,6 +1014,52 @@ mod tests {
                 holds(at[1].ranges(0), d.at(1));
                 holds(at[2].ranges(0), d.at(2));
             }
+        }
+    }
+
+    /// A profile swept along a line and around a circle, in either sense, with a twist and without one, has the
+    /// partials of the sweep; along any other spine, around a circle that leans on the direction, and over a knot of
+    /// the profile there is no closed form.
+    #[test]
+    fn a_steady_sweep_has_the_partials_of_its_profile_in_the_moving_frame() {
+        /// The third derivatives reach some hundred millimetres: rounding counts by them.
+        const ROUNDING: f64 = 1e-11;
+        const AT: f64 = 0.5;
+        let axes = frame();
+        let circle = Curve::Circle(Circle::new(axes, 9.0));
+        let line = Curve::Line(Line::new(axes.origin(), axes.y()));
+        let inside = Box2::new(Vec2::new(0.25, 0.75), Vec2::new(0.75, 2.0));
+        let twists = [
+            Twist::Rate(0.0),
+            Twist::Rate(-0.125),
+            Twist::Turns { turns: 1, runs: 2 },
+        ];
+        let leaning = (axes.z() + axes.x() * 1e-3).normalized().unwrap();
+        for (spine, direction, twists) in [
+            (&circle, axes.z(), &twists[..]),
+            (&circle, axes.z() * -1.0, &twists[..]),
+            (&line, axes.z(), &twists[..2]),
+            // Along a line the direction may lean on the spine.
+            (&line, (axes.z() + axes.y()).normalized().unwrap(), &twists[..2]),
+        ] {
+            for &twist in twists {
+                let round = Curve::Circle(Circle::new(Frame::new(axes.origin(), axes.y(), axes.z()).unwrap(), 2.0));
+                for profile in [spline(), round] {
+                    let sweep = SweepSurface::new(profile, spine.clone(), direction, AT, twist);
+                    let sweep = Surface::Sweep(Arc::new(sweep));
+                    has_the_partials_of(&sweep, inside, ROUNDING);
+                }
+            }
+        }
+        let across = Box2::new(Vec2::new(0.75, 0.75), Vec2::new(1.25, 2.0));
+        let ellipse = Curve::Ellipse(Ellipse::new(axes, 9.0, 7.0));
+        for (spine, direction, region) in [
+            (&circle, axes.z(), across),
+            (&circle, leaning, inside),
+            (&ellipse, axes.z(), inside),
+        ] {
+            let sweep = SweepSurface::new(spline(), spine.clone(), direction, AT, twists[1]);
+            assert!(SurfaceMap::over(&Surface::Sweep(Arc::new(sweep)), region).is_none());
         }
     }
 

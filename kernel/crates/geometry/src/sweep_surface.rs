@@ -840,6 +840,44 @@ impl PartialEq for SweepMotion {
     }
 }
 
+/// A motion that turns at constant rates in the axes N, B and T of its frame ([`SweepMotion::steady`]): along its spine
+/// T′ = α·N and N′ = −α·T, B stays, and the twist turns what is carried about T by `twist` · (v − `at`).
+///
+/// # Cost
+/// 136 bytes, no heap.
+pub(crate) struct SteadyMotion {
+    /// The spine and the axes along it.
+    pub path: SteadyPath,
+    /// The rate of the twist per unit of the parameter of the spine.
+    pub twist: f64,
+    /// The parameter of the spine at which the profile lies as given.
+    pub at: f64,
+}
+
+/// The spine of a [`SteadyMotion`] with the axes of the frame along it.
+pub(crate) enum SteadyPath {
+    /// Along `origin` + v·T with the constant axes N, B and T (α = 0).
+    Line {
+        /// The point at v = 0.
+        origin: Vec3,
+        /// N, B and T, of which T is the unit direction of the line.
+        axes: [Vec3; 3],
+    },
+    /// Around `centre` + `radius` · (cos v · x + sin v · y) with T = cos v · y − sin v · x, B constant and N = B × T.
+    Circle {
+        /// The centre.
+        centre: Vec3,
+        /// The directions x and y of the circle at v = 0 and a quarter turn later.
+        directions: [Vec3; 2],
+        /// The radius.
+        radius: f64,
+        /// B, the direction of the motion.
+        binormal: Vec3,
+        /// α: 1 where the circle runs counterclockwise about B, −1 where it runs clockwise.
+        sense: f64,
+    },
+}
+
 /// The frame of the motion at one v, with the derivatives the surface needs: the spine and its derivatives, the turned
 /// axes c1 = cos θ·N + sin θ·B, c2 = −sin θ·N + cos θ·B and T, and the angular velocity ω of the frame with the twist
 /// ([`angular_velocity`]) with its derivatives, by which every vector fixed in the frame changes: r′ = ω × r.
@@ -1265,6 +1303,11 @@ impl SweepSurface {
             local,
             memo: PieceMemo::default(),
         }
+    }
+
+    /// The profile in the axes of the frame at its start: x along N, y along B, z along T.
+    pub(crate) fn local(&self) -> &Curve {
+        &self.local
     }
 
     /// The profile, where it lies at v = `at`.
@@ -2346,6 +2389,55 @@ impl SweepMotion {
         self.untwisted()
             && (matches!(self.spine, Curve::Line(_))
                 || (matches!(self.spine, Curve::Circle(_)) && self.binormal == Binormal::Fixed))
+    }
+
+    /// The motion where its frame turns at constant rates in its own axes: along a line, whatever its direction, and
+    /// around a circle whose plane lies across the direction. None along any other spine, and around a circle whose
+    /// axis leans on the direction by more than rounding: the frame turns with that lean then.
+    ///
+    /// # Cost
+    /// That of [`SweepMotion::start`] and [`SweepMotion::rate`].
+    pub(crate) fn steady(&self) -> Option<SteadyMotion> {
+        let (path, speed) = match &self.spine {
+            Curve::Line(line) => {
+                let frame = self.start();
+                let axes = [frame.x(), frame.y(), frame.z()];
+                (
+                    SteadyPath::Line {
+                        origin: line.origin(),
+                        axes,
+                    },
+                    1.0,
+                )
+            }
+            Curve::Circle(circle) if self.binormal == Binormal::Fixed => {
+                let (frame, binormal) = (circle.frame(), self.direction());
+                let sense = match frame.z().side_within(binormal, 1.0, ANGULAR_RESOLUTION) {
+                    Comparison::Greater => 1.0,
+                    Comparison::Less => -1.0,
+                    Comparison::Within => return None,
+                };
+                let lean = (binormal - frame.z() * sense).length();
+                if compare_with_tolerance(lean, 0.0, residual_rounding_at(1.0)) == Comparison::Greater {
+                    return None;
+                }
+                let path = SteadyPath::Circle {
+                    centre: frame.origin(),
+                    directions: [frame.x(), frame.y()],
+                    radius: circle.radius(),
+                    binormal,
+                    sense,
+                };
+                (path, circle.radius())
+            }
+            Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => return None,
+        };
+        let twist = if self.untwisted() { 0.0 } else { self.rate() * speed };
+        Some(SteadyMotion {
+            path,
+            twist,
+            at: self.at,
+        })
     }
 
     /// True if the twist is none at all: a rate of exactly 0, or no whole turn of a frame that comes back as it left

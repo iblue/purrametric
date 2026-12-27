@@ -2683,10 +2683,7 @@ mod tests {
             stalls,
             idle: false,
         };
-        assert_eq!(
-            progress.spans,
-            [Halved::AFRESH, of(2.0, 0), of(2.0, 0), Halved::AFRESH]
-        );
+        assert_eq!(progress.spans, [Halved::AFRESH, of(2.0, 0), of(2.0, 0), Halved::AFRESH]);
         // The halves compare with the error of their span, the other spans with nothing.
         assert!(!progress.stalled(0, 5.0));
         progress.stalled(1, 2.0);
