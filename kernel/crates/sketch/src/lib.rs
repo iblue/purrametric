@@ -31,10 +31,10 @@
 //! coordinate, a condition across a direction one row per component across it (one in the plane, two in space), and
 //! distances from lines and angles have no side or sense in space. Ellipses, splines and texts take fewer constraints
 //! and edits than lines and arcs: an ellipse and a text are not extended, a text is not split or trimmed and takes no
-//! constraint of its own, an ellipse takes a point on it, a spline by control points continuity at its ends, and a
-//! spline through points tangency and perpendicularity at its ends, by the legs of its handles
-//! ([`Sketch::relate_spline_ends`]). A text is one entity with many curves, the strokes of its outline, which the
-//! sketch names after the text.
+//! constraint of its own, an ellipse takes a point on it, a spline by control points a point on it and continuity at
+//! its ends, and a spline through points a point on it and tangency and perpendicularity at its ends, by the legs of
+//! its handles ([`Sketch::relate_spline_ends`]). A text is one entity with many curves, the strokes of its outline,
+//! which the sketch names after the text.
 //!
 //! # Interface
 //!
@@ -89,6 +89,7 @@ mod lengths;
 mod linked;
 mod loops;
 mod mirror;
+mod moving_curve;
 mod offset;
 mod order;
 mod own_nodes;
@@ -192,6 +193,8 @@ mod pattern_tests;
 mod perpendicular_tests;
 #[cfg(test)]
 mod place_tests;
+#[cfg(test)]
+mod point_on_spline_tests;
 #[cfg(test)]
 mod refusal_tests;
 #[cfg(test)]

@@ -812,14 +812,10 @@ impl Sketch {
                 distance: of.distance + apart,
                 ..of
             },
-            None => {
-                let (geometry, laid) = self.path_with_nodes(source.entity, signs);
-                Parallel {
-                    source: geometry,
-                    laid: laid.map(Arc::new),
-                    distance: apart,
-                }
-            }
+            None => Parallel {
+                source: self.moving_curve(source.entity, signs),
+                distance: apart,
+            },
         }
     }
 
@@ -942,7 +938,7 @@ impl Sketch {
         for (_, c) in self.constraints() {
             for of in c.constraint.entities() {
                 let parallel = self.parallel_along(of, self);
-                for point in parallel.map_or(Vec::new(), |parallel| parallel.source.points()) {
+                for point in parallel.map_or(Vec::new(), |parallel| parallel.source.geometry.points()) {
                     if followers.remove(&point) && self.point(point).follows {
                         held.push(point);
                     }
@@ -994,8 +990,8 @@ impl OffsetPlace {
     /// O(points).
     pub(crate) fn points(&self, sketch: &Sketch) -> Vec<SketchPointId> {
         match self {
-            OffsetPlace::Corner(sides) => sides.iter().flat_map(|(of, _)| of.source.points()).collect(),
-            OffsetPlace::End(of, _) => of.source.points(),
+            OffsetPlace::Corner(sides) => sides.iter().flat_map(|(of, _)| of.source.geometry.points()).collect(),
+            OffsetPlace::End(of, _) => of.source.geometry.points(),
             OffsetPlace::On(other) => vec![*other],
             OffsetPlace::MiddleOf(arc) => {
                 let arc = sketch.entity(*arc).geometry.arc();

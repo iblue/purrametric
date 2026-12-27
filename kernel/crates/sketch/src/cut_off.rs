@@ -31,19 +31,20 @@
 //! ([`crate::cut`]).
 //!
 //! An end that only another entity ends on is let go: there the user cuts the corner open. A relation of a point
-//! another entity ends on stays with it. A spline takes no point on it, so nothing holds it through a point that was
-//! cut off, and only a point that something else uses stays. So it is with a point that did not lie on the curve, the
-//! apex of a conic or a control point of a spline: it has no place along the carrier, and what held the curve through
-//! it goes with it.
+//! another entity ends on stays with it. A spline has no carrier beyond its ends, so nothing holds it through a point
+//! that was cut off, and only a point that something else uses stays. So it is with a point that did not lie on
+//! the curve, the apex of a conic or a control point of a spline: it has no place along the carrier, and what held the
+//! curve through it goes with it.
 //!
 //! Nor does a point stay on the carrier of a piece of a conic that is so short that its points do not say any more
 //! where the conic runs at the point.
 //!
 //! The relations of the copies of a point on other turns of a Surface Sketch count as its own.
 
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::CurveEval;
 use pm_naming::Name;
-use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, Vec3, classify};
+use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, classify};
 
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
@@ -182,14 +183,25 @@ impl Sketch {
 
     /// Whether `piece`, a piece of an entity on whose curve `point` lies, still says that its carrier runs there. The
     /// four points of a conic give all of it, but where they lie much closer to each other than to the point, what they
-    /// are rounded by puts it elsewhere. Every other piece shares its carrier or lies on a straight line.
+    /// are rounded by puts it elsewhere. A piece of a spline has no carrier beyond its ends: it says so of the points
+    /// it runs through. Every other piece shares its carrier or lies on a straight line.
+    ///
+    /// # Cost
+    /// O(1); for a spline that of its curve and a projection onto it.
     pub(crate) fn tells_carrier_at(&self, piece: EntityId, point: SketchPointId) -> bool {
-        let EntityGeometry::Conic(conic) = &self.entity(piece).geometry else {
-            return true;
+        let place = self.point(point).position;
+        let (away, tolerance) = match &self.entity(piece).geometry {
+            EntityGeometry::Conic(conic) => {
+                let conic = conic.map(|&p| self.point(p).position);
+                (conic.distance_from_whole(place), CONSTRAINT_RESOLUTION)
+            }
+            geometry if geometry.is_spline() => match self.entity_curve(piece) {
+                Ok(Some(curve)) => (curve.curve.project(place, curve.t0, curve.t1).1, LINEAR_RESOLUTION),
+                Ok(None) | Err(_) => return false,
+            },
+            _ => return true,
         };
-        let conic = conic.map(|&p| self.point(p).position);
-        let away = conic.distance_from_whole(self.point(point).position);
-        match classify(away, CONSTRAINT_RESOLUTION) {
+        match classify(away, tolerance) {
             Comparison::Greater => false,
             Comparison::Less | Comparison::Within => true,
         }
