@@ -1,10 +1,12 @@
 // Snapping of the pointer in the sketch, in pixels on the screen: to a point within reach, else to a curve within reach,
 // else to the free position. Of several points the nearest is meant, and of those the hand cannot aim apart
-// (`SAME_AIM_PX`) the first in this order: a point the tool placed already, an existing point, the middle of a line, a point of the model (a vertex, a
-// point of an earlier sketch), a point the kernel offers (an intersection, a quadrant, a tangent point, a foot, the
-// middle or centre of an edge, an outermost point of a circle seen edge-on); of curves likewise one of the sketch, then one of the model (an edge, a curve of an
-// earlier sketch). Nothing is found that the view does not show: what the kernel offers on a curve of the model counts
-// where the curve is seen, and of several at the same place of the screen the one in front.
+// (`SAME_AIM_PX`) the first in this order: a point the tool placed already, an existing point, the middle of a line, a
+// point of the model (a vertex, a point of an earlier sketch), the place where a curve of the model pierces the plane of
+// the sketch, which lies on the curve in space, another point the kernel offers (an intersection, a quadrant, a tangent
+// point, a foot, the middle or centre of an edge, an outermost point of a circle seen edge-on), which its image alone
+// may have; of curves likewise one of the sketch, then one of the model (an edge, a curve of an earlier sketch). Nothing
+// is found that the view does not show: what the kernel offers on a curve of the model counts where the curve is seen,
+// and of several at the same place of the screen the one in front.
 //
 // An object of the model stands for its image in the plane of the sketch, which is what a relation to it means: the
 // pointer finds it where it is seen, and the position is that of the image, apart from it unless the view looks straight
@@ -565,11 +567,15 @@ function modelPoint(picked: ModelTarget | null): FoundSnap | null {
 }
 
 /**
- * Of the points the kernel offers the one nearest the pointer whose curves the view shows, and of those at the same
+ * Of the points `points` the kernel offers the one nearest the pointer whose curves the view shows, and of those at the same
  * place of the screen, as the middles of the edges at the top and the bottom of a block, the one in front; none within
  * reach.
  */
-function offeredPoint(at: ScreenPoint, index: ScreenIndex, depthOf: SnapOptions['depthOf']): FoundSnap | null {
+function offeredPoint(
+  at: ScreenPoint,
+  points: readonly ScreenSnapPoint[],
+  depthOf: SnapOptions['depthOf'],
+): FoundSnap | null {
   const depths = new Map<ScreenSnapPoint, number | null>();
   const depth = (point: ScreenSnapPoint): number | null => {
     const known = depths.get(point);
@@ -580,13 +586,18 @@ function offeredPoint(at: ScreenPoint, index: ScreenIndex, depthOf: SnapOptions[
   const shown = (point: ScreenSnapPoint) => depth(point) !== null;
   const covers = (front: ScreenSnapPoint, behind: ScreenSnapPoint) =>
     (depth(behind) ?? Infinity) - (depth(front) ?? Infinity) > IN_FRONT_DEPTH;
-  const found = nearestOnScreen(index.snapPoints, at, POINT_PICK_RADIUS, ({ screen }) => screen, shown, covers)?.item;
+  const found = nearestOnScreen(points, at, POINT_PICK_RADIUS, ({ screen }) => screen, shown, covers)?.item;
   return found
     ? {
         at: found.screen,
         snap: imaged(found.position, found.seen, { kind: 'offered', offered: found.offered, turn: found.turn }),
       }
     : null;
+}
+
+/** Whether an offered point is the place where a curve pierces the plane of the sketch, a point of the curve in space. */
+function isPierced({ offered }: ScreenSnapPoint): boolean {
+  return offered.type === 'pierce';
 }
 
 /** The snap to the point near the pointer that is meant, of every kind (see the order above); none within reach. */
@@ -596,7 +607,12 @@ function onPoint(at: ScreenPoint, index: ScreenIndex, picked: ModelTarget | null
     sketchPoint(at, index),
     lineMiddle(at, index),
     modelPoint(picked),
-    offeredPoint(at, index, options.depthOf),
+    offeredPoint(at, index.snapPoints.filter(isPierced), options.depthOf),
+    offeredPoint(
+      at,
+      index.snapPoints.filter((point) => !isPierced(point)),
+      options.depthOf,
+    ),
   ];
   return meant(at, kinds)?.snap ?? null;
 }

@@ -2029,6 +2029,13 @@ describe('what a snap means', () => {
     }
   });
 
+  it('starts a line where a curve of the model pierces the plane, named by the place', () => {
+    const ops = lineTo(snapped(5, 0, offered({ type: 'pierce', curve: 7 })));
+    const end = { type: 'pierce', curve: 7, near: { type: 'place', at: [5, 0, 0] } };
+    expect(ops.find((op) => op.type === 'addEntity')).toMatchObject({ geometry: { end } });
+    expect(constraintsOf(ops)).toEqual([]);
+  });
+
   it('makes the relations of how a line lies from its start', () => {
     for (const [inference, expected] of [
       [

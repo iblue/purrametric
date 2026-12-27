@@ -79,6 +79,7 @@ impl SnapCurve {
                 | SnapKind::ArcMiddle { curve }
                 | SnapKind::Center { curve }
                 | SnapKind::Outermost { curve, .. }
+                | SnapKind::Pierce { curve }
                 | SnapKind::Quadrant { curve, .. }
                 | SnapKind::Tangent { curve }
                 | SnapKind::Foot { curve, .. } => curve.clone_from(name),
@@ -165,6 +166,12 @@ pub enum SnapKind {
         curve: Name,
         /// Which end.
         end: SegmentEnd,
+    },
+    /// Where a curve outside the sketch pierces the plane of the sketch, or touches it: a point of the curve in space,
+    /// which the other points of its image are only seen on.
+    Pierce {
+        /// The curve.
+        curve: Name,
     },
 }
 

@@ -29,7 +29,7 @@ use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDispla
 use pm_protocol::sketch::{
     BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CopyLossView, CurveImageKind, CurveImageView, CurvePoint,
     DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionPick, DimensionView, EntitySpec, FrameView,
-    LaidFaceView, LaidFacesView, LaidRegionView, RegionView, SegmentEndView, ShapeSpec, SketchChamferSpec,
+    LaidFaceView, LaidFacesView, LaidRegionView, PierceNear, RegionView, SegmentEndView, ShapeSpec, SketchChamferSpec,
     SketchConstraintView, SketchDerivationView, SketchEntityView, SketchLinkView, SketchOp, SketchPointView,
     SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec,
     SplitPlaceSpec, StagedFaceView, SurfaceSketchView, TurnCopyView, TurnView, TurnedRef, UnwrapStageView,
@@ -89,7 +89,7 @@ pub struct SketchScope<'a> {
 /// # Errors
 /// [`Refusal::BadRequest`] for a name the session did not give or of no object of the sketch or the input, a
 /// reference to an object of a later operation or of an operation that creates nothing, a reference to a second
-/// object of an operation that creates one, and a pierce of a curve of the sketch or near to no point of it;
+/// object of an operation that creates one, and a pierce of a curve of the sketch or near to no point or place of it;
 /// [`Refusal::Reference`] if an object outside the sketch cannot be referred to (it could not be found again) or a
 /// derivation does not take its kind; [`Refusal::Parameter`] if it cannot be projected, or gives no one place where it
 /// pierces the plane nearest to the point ([`ParameterError::NotPierced`], [`ParameterError::PierceTied`],
@@ -116,12 +116,12 @@ enum Outside {
     /// An object, which stands for its reference geometry of a kind: its projection (`Convert`), or where the operation
     /// takes a plane, the plane of a construction plane or a planar face (`Plane`).
     Object(Name, DerivationKind),
-    /// The point where a curve pierces the plane of the sketch, the one nearest to a point of the sketch.
+    /// The point where a curve pierces the plane of the sketch, the one nearest to a place in it.
     Pierce {
         /// The curve.
         curve: Name,
-        /// The point of the sketch.
-        near: Name,
+        /// The place, in the coordinates of the sketch: given, or that of a point of the sketch before the batch.
+        near: Vec2,
     },
 }
 
@@ -235,7 +235,7 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             }
             WireRef::Pierce { curve, near } => Some(Outside::Pierce {
                 curve: known(curve, names)?,
-                near: known(near, names)?,
+                near: place_near(near, names, sketch)?,
             }),
             WireRef::Created { .. }
             | WireRef::OnTurn {
@@ -246,6 +246,35 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
         found.extend(used.filter(|used| !found.contains(used)));
     }
     Ok(found)
+}
+
+/// The place in `sketch` that tells which point where a curve pierces its plane is meant.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a name the session did not give or of no point of the sketch, and for a place that is
+/// not finite.
+fn place_near(near: PierceNear, names: &NameTable, sketch: &Sketch) -> Result<Vec2, Refusal> {
+    match near {
+        PierceNear::Point { name } => {
+            let name = known(name, names)?;
+            match sketch.object(&name) {
+                Ok(SketchObject::Point(point)) => Ok(sketch.point(point).position.xy()),
+                _ => Err(Refusal::BadRequest(format!(
+                    "{} is no point of the sketch",
+                    name.to_text()
+                ))),
+            }
+        }
+        PierceNear::Place { at } => {
+            let at = Vec3::from(at).xy();
+            if !(at.x.is_finite() && at.y.is_finite()) {
+                return Err(Refusal::BadRequest(format!(
+                    "the place {at:?} of a pierce is not finite"
+                )));
+            }
+            Ok(at)
+        }
+    }
 }
 
 /// An implicit derivation at the front of a batch.
@@ -299,7 +328,7 @@ impl<'a> Translation<'a> {
                     None => translation.take(*kind, name)?,
                 },
                 Outside::Pierce { curve, near } => {
-                    let point = translation.pierce(curve, near)?;
+                    let point = translation.pierce(curve, *near)?;
                     translation.pierces.push((used, point));
                 }
             }
@@ -335,20 +364,14 @@ impl<'a> Translation<'a> {
     }
 
     /// The reference of the point where the curve named `curve`, outside the sketch, pierces its plane nearest to the
-    /// point named `near` of the sketch: of an implicit `Intersection` of the curve, which the sketch or the batch has
-    /// or which is added to the batch.
+    /// place `near`: of an implicit `Intersection` of the curve, which the sketch or the batch has or which is added to
+    /// the batch.
     ///
     /// # Errors
-    /// [`Refusal::BadRequest`] if `near` names no point of the sketch; those of [`derivation_edit`];
-    /// [`Refusal::Parameter`] with [`ParameterError::NotPierced`] or [`ParameterError::PierceTied`].
-    fn pierce(&mut self, curve: &Name, near: &Name) -> Result<SketchRef, Refusal> {
+    /// Those of [`derivation_edit`]; [`Refusal::Parameter`] with [`ParameterError::NotPierced`] or
+    /// [`ParameterError::PierceTied`].
+    fn pierce(&mut self, curve: &Name, near: Vec2) -> Result<SketchRef, Refusal> {
         let sketch = self.scope.sketch;
-        let Ok(SketchObject::Point(point)) = sketch.object(near) else {
-            return Err(Refusal::BadRequest(format!(
-                "{} is no point of the sketch",
-                near.to_text()
-            )));
-        };
         let kind = DerivationKind::Intersection;
         // The points where the curve pierces the plane, with the reference of each: those the sketch has, else those
         // the batch adds.
@@ -383,7 +406,7 @@ impl<'a> Translation<'a> {
         let places: Vec<Vec2> = points.iter().map(|(at, _)| *at).collect();
         // The sum of the tolerances of two places.
         let tol = LINEAR_RESOLUTION + LINEAR_RESOLUTION;
-        let at = match sketch.point(point).position.xy().nearest_of(&places, tol) {
+        let at = match near.nearest_of(&places, tol) {
             None => return Err(Refusal::Parameter(ParameterError::NotPierced { curve: curve.clone() })),
             Some(NearestPlace::Tied(..)) => {
                 return Err(Refusal::Parameter(ParameterError::PierceTied { curve: curve.clone() }));
@@ -651,7 +674,7 @@ impl<'a> Translation<'a> {
             WireRef::Pierce { curve, near } => {
                 let used = Outside::Pierce {
                     curve: known(curve, self.names)?,
-                    near: known(near, self.names)?,
+                    near: place_near(near, self.names, self.scope.sketch)?,
                 };
                 let (_, point) = self
                     .pierces
@@ -1181,6 +1204,9 @@ pub fn snap_point_views(
                         SegmentEnd::Start => SegmentEndView::Start,
                         SegmentEnd::End => SegmentEndView::End,
                     },
+                },
+                SnapKind::Pierce { curve } => SnapKindView::Pierce {
+                    curve: names.id(&curve),
                 },
             },
             turn: point.turn,

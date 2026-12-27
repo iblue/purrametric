@@ -7,7 +7,8 @@ use std::f64::consts::FRAC_PI_2;
 use pm_naming::Name;
 use pm_numerics::{Vec2, sin};
 use pm_protocol::sketch::{
-    ConstraintSpec as C, CurvePoint, DerivationKindSpec, EntitySpec, SketchOp, SketchRef as R, SplineEndsSpec,
+    ConstraintSpec as C, CurvePoint, DerivationKindSpec, EntitySpec, PierceNear, SketchOp, SketchRef as R,
+    SplineEndsSpec,
 };
 use pm_protocol::sketch_pattern::{SketchDirectionSpec, SketchLinearStepSpec, SketchPatternSpec, SketchSpacing};
 use pm_sketch::{EntityGeometry, Sketch, SketchObject};
@@ -826,7 +827,10 @@ pub const LINKS: &[Link] = &[
             let (near_point, drawn) = (made[0][0].clone(), made[2][0].clone());
             let (curve, near) = (t.bench.id(&t.source.clone()), t.bench.id(&near_point));
             let ops = [SketchOp::MergePoints {
-                keep: R::Pierce { curve, near },
+                keep: R::Pierce {
+                    curve,
+                    near: PierceNear::Point { name: near },
+                },
                 remove: R::Name { name: near },
             }];
             // The crossing in the direction of the one it was put on, or the only place where the curve touches.

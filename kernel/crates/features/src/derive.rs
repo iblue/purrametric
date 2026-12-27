@@ -1410,8 +1410,8 @@ impl State {
     /// `Convert` takes it into the sketch, projected into the plane z = 0 of `frame` for a planar one and as it is for
     /// a spatial one, named by the edge or the entity, with the points of it an operation names by that object: the
     /// middle of a straight image, in space also that of a fixed curve with two ends, and the centre and the middle of
-    /// the curve where `Convert` yields them ([`State::point_in_role`]). So what is offered is what an operation that
-    /// names it gets. An object that cannot be taken, or is seen as a point, offers nothing.
+    /// the curve where `Convert` yields them ([`State::point_in_role`]), and in a plane the places where the curve
+    /// pierces it, as `Intersection` yields them. So what is offered is what an operation that names it gets. An object that cannot be taken, or is seen as a point, offers nothing.
     ///
     /// An operation takes the first curve for an object whose image is in several pieces, so that one is offered.
     ///
@@ -1427,7 +1427,9 @@ impl State {
     /// of their features, each ascending by the ID of the entity.
     ///
     /// # Cost
-    /// One projection per edge of the world and per curve of a shown sketch, in space instead a few lengths of each
+    /// One projection and the crossings with the plane
+    /// ([`pm_geometric_algorithms::GeometricAlgorithmsCurve::plane_crossings`]) per edge of the world and per curve of a
+    /// shown sketch, in space instead a few lengths of each
     /// that is a fixed curve; O(sketches · hidden) to leave out the hidden sketches; the list is allocated.
     pub fn snap_curves(&self, frame: &Frame, space: SketchSpace, hidden: &[&Name]) -> Vec<SnapCurve> {
         let edges = self.world().edges().iter().map(|(id, _)| Located::Edge(id));
@@ -1459,6 +1461,11 @@ impl State {
         let source = curve.source_points(frame);
         let is_straight = matches!(curve.curve, Curve::Line(_));
         let (in_world, range) = (curve.curve.clone(), (curve.t0, curve.t1));
+        // A curve whose crossings cannot be found offers none, as an operation that takes one is refused.
+        let pierced = match space {
+            SketchSpace::Planar => crossings(&sources, frame).unwrap_or_default(),
+            SketchSpace::Spatial => Derived::default(),
+        };
         let taken = match space {
             SketchSpace::Planar => projection,
             SketchSpace::Spatial => in_space,
@@ -1508,6 +1515,10 @@ impl State {
             let kind = SnapKind::Center { curve: name.clone() };
             points.push(offered(position, source.center.unwrap_or(position), kind));
         }
+        points.extend(pierced.points.iter().map(|p| {
+            let kind = SnapKind::Pierce { curve: name.clone() };
+            offered(p.position, p.position, kind)
+        }));
         Some(SnapCurve { name, geometry, points })
     }
 

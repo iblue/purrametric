@@ -34,8 +34,8 @@ use pm_protocol::part::{
 };
 use pm_protocol::sketch::{
     ConstraintSpec, CurveImageKind, CurveImageView, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec,
-    SegmentEndView, ShapeSpec, SketchChamferSpec, SketchOp, SketchPointView, SketchRef, SketchView, SnapKindView,
-    SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
+    PierceNear, SegmentEndView, ShapeSpec, SketchChamferSpec, SketchOp, SketchPointView, SketchRef, SketchView,
+    SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
 };
 use pm_protocol::variables::{DriverView, NumberKindView};
 use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
@@ -12196,10 +12196,101 @@ fn a_point_pierced_by_a_spline_at_its_end_is_where_merging_it_with_the_end_puts_
 fn pierce(curve: NameId, point: NameId) -> RequestBody {
     RequestBody::EditSketch {
         ops: vec![SketchOp::MergePoints {
-            keep: SketchRef::Pierce { curve, near: point },
+            keep: SketchRef::Pierce {
+                curve,
+                near: PierceNear::Point { name: point },
+            },
             remove: SketchRef::Name { name: point },
         }],
     }
+}
+
+/// Draws a circle of radius `radius` on Right about (`beside`, 3), which Front sees edge-on, `beside` off its centre, and
+/// closes the sketch: the circle.
+fn circle_beside_front(ui: &mut Ui, beside: f64, radius: f64) -> NameId {
+    let right = PlaneChoice::Base {
+        plane: BasePlane::Right,
+    };
+    opened_on(ui, right);
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [beside, 3.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Circle {
+                    center: created(0),
+                    radius,
+                },
+                construction: false,
+            },
+        ],
+    }));
+    ui.send(RequestBody::FinishSketch { quality: None });
+    drawn.created[1][0]
+}
+
+#[test]
+fn a_line_starts_where_a_circle_beside_the_plane_pierces_it_and_stays_on_the_circle() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    // The centre 1 mm beside Front: what it sees as the top lies 0.017 mm above the place where the circle pierces it.
+    let (beside, radius) = (1.0, 29.21);
+    let circle = circle_beside_front(&mut ui, beside, radius);
+    let front = PlaneChoice::Base {
+        plane: BasePlane::Front,
+    };
+    opened_on(&mut ui, front);
+    let half = pm_numerics::sqrt(radius * radius - beside * beside);
+    let mut pierced: Vec<[f64; 3]> = snap_points_of(&mut ui, None)
+        .iter()
+        .filter(|p| p.kind == SnapKindView::Pierce { curve: circle })
+        .map(|p| p.position)
+        .collect();
+    pierced.sort_by(|a, b| a[1].total_cmp(&b[1]));
+    assert_eq!(pierced.len(), 2);
+    assert!(
+        close(pierced[0], [0.0, 3.0 - half, 0.0]) && close(pierced[1], [0.0, 3.0 + half, 0.0]),
+        "{pierced:?}"
+    );
+    let line = |at: [f64; 3]| RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [-20.0, 35.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: SketchRef::Pierce {
+                        curve: circle,
+                        near: PierceNear::Place { at },
+                    },
+                    end: created(0),
+                },
+                construction: false,
+            },
+        ],
+    };
+    let (view, _) = sketch(ui.send(line(pierced[1])));
+    let drawn = view.created[1][0];
+    let drawn = view.entities.iter().find(|e| e.name == drawn).expect("the line");
+    let EntitySpec::Line { start, .. } = drawn.geometry else {
+        panic!("a line")
+    };
+    let start = view.points.iter().find(|p| p.name == start).expect("its start");
+    assert!(
+        close(start.position, pierced[1]) && start.derivation.is_some(),
+        "{start:?}"
+    );
+    // The same place again takes the point the sketch has.
+    let points = view.points.len();
+    let (view, _) = sketch(ui.send(line(pierced[1])));
+    assert_eq!(view.points.len(), points + 1, "only the free end is new");
+    // Halfway between the two neither is meant.
+    let tied = ui.refused(line([0.0, 3.0, 0.0]));
+    assert!(matches!(tied, RequestError::Refused { .. }), "{tied:?}");
 }
 
 #[test]
@@ -12306,7 +12397,7 @@ fn two_points_put_where_a_curve_pierces_the_plane_in_one_batch_share_one_interse
                 .map(|point| SketchOp::MergePoints {
                     keep: SketchRef::Pierce {
                         curve: spline,
-                        near: point,
+                        near: PierceNear::Point { name: point },
                     },
                     remove: SketchRef::Name { name: point },
                 })

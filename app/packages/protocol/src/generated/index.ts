@@ -228,6 +228,7 @@ export * from './PieceContact';
 export * from './PieceEnds';
 export * from './PiecePick';
 export * from './PieceSnapshot';
+export * from './PierceNear';
 export * from './PlaneChoice';
 export * from './PlaneDefinition';
 export * from './PlaneDisplay';

@@ -2853,6 +2853,92 @@ fn a_curve_seen_edge_on_offers_the_ends_of_the_line_it_covers_where_it_has_them(
 }
 
 #[test]
+fn a_curve_offers_the_places_where_it_pierces_the_plane_of_the_sketch() {
+    use pm_sketch::SnapKind;
+    // On Top circles of radius 5 about (10, y): seen from the front at y = 0 through the centre, 3 beside it, touching
+    // the plane, and beyond it; and one line across the plane and one along it.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let mut edits: Vec<SketchEdit> = Vec::new();
+    for y in [0.0, 3.0, 5.0, 8.0] {
+        let first = edits.len();
+        edits.extend([
+            SketchEdit::AddPoint {
+                position: Vec3::new(10.0, y, 0.0),
+            },
+            SketchEdit::AddEntity {
+                geometry: EntityGeometry::Circle(pm_sketch::CircleEntity {
+                    center: created(first),
+                    radius: 5.0,
+                }),
+                construction: false,
+            },
+        ]);
+    }
+    for [a, b] in [[(-7.0, -4.0), (-5.0, 4.0)], [(-9.0, 1.0), (-3.0, 1.0)]] {
+        let first = edits.len();
+        edits.extend([a, b].map(|(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        }));
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(pm_sketch::LineEntity {
+                start: created(first),
+                end: created(first + 1),
+            }),
+            construction: false,
+        });
+    }
+    sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let state = part.current();
+    let pierced = |frame: &pm_geometry::Frame, space: SketchSpace| -> Vec<Vec<f64>> {
+        state
+            .snap_curves(frame, space, &[])
+            .iter()
+            .map(|curve| {
+                let mut at: Vec<f64> = curve
+                    .points
+                    .iter()
+                    .filter(|p| {
+                        p.kind
+                            == SnapKind::Pierce {
+                                curve: curve.name.clone(),
+                            }
+                    })
+                    .map(|p| {
+                        assert!(p.position == p.seen && p.position.y.abs() < 1e-9 && p.position.z.abs() < 1e-9);
+                        p.position.x
+                    })
+                    .collect();
+                at.sort_by(f64::total_cmp);
+                at
+            })
+            .collect()
+    };
+    let front = pierced(&BasePlane::Front.frame(false), SketchSpace::Planar);
+    let expected: [&[f64]; 6] = [&[5.0, 15.0], &[6.0, 14.0], &[10.0], &[], &[-6.0], &[]];
+    assert_eq!(front.len(), expected.len());
+    for (found, expected) in front.iter().zip(expected) {
+        assert_eq!(found.len(), expected.len(), "{front:?}");
+        // A touch lies within the linear resolution of the plane, so its place within the width of the zone of a touch.
+        let zone = pm_numerics::second_order_reach(1.0 / 5.0, LINEAR_RESOLUTION);
+        assert!(
+            found.iter().zip(expected).all(|(a, b)| (a - b).abs() <= zone),
+            "{front:?}"
+        );
+    }
+    // A curve in the plane pierces it nowhere, and a 3D sketch has no plane.
+    assert!(
+        pierced(&BasePlane::Top.frame(false), SketchSpace::Planar)
+            .iter()
+            .all(Vec::is_empty)
+    );
+    assert!(
+        pierced(&BasePlane::Front.frame(false), SketchSpace::Spatial)
+            .iter()
+            .all(Vec::is_empty)
+    );
+}
+
+#[test]
 fn a_3d_sketch_is_offered_the_curves_where_they_are_with_the_points_it_takes_of_them() {
     use pm_sketch::{EllipseEntity, SnapKind};
     let mut part = lines_on_right();

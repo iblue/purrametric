@@ -26,7 +26,7 @@ A point of the sketch lies where a curve outside the sketch starts or ends, e.g.
 
 **The kernel says what an object becomes.** The kind of the source does not tell it: a circle is a circle, an ellipse or a segment by how it lies to the plane. The answer to the question for the points to snap to therefore also says, per curve outside, what its image is: a line with its direction, a circle or an arc with its centre, an ellipse or a fixed curve (`CurveImageView`). The directions a line can leave the curve in, the relations a selection offers and what can be picked as a line or a path go by that image, and by the source only where the kernel has said nothing yet: from a circle seen edge-on a line runs along or across it, as from any line, and from one seen as an ellipse no direction is offered, as an ellipse takes none. A tangency of a line with a circle seen edge-on would put the line on the segment.
 
-**The ends of a segment a curve covers are points.** A curve seen edge-on, a circle, an ellipse or an arc of one, or a planar B-spline, has outermost points in the image that no vertex marks, e.g. the top and the bottom of a circle seen from its side. They are the points the derivation yields as the ends of the segment, offered to snap to (`Outermost`) and named by the curve and the end (`PointOf` with `start` or `end`), like its centre. A pointer finds them where a circle or an ellipse has them, off the plane; for a B-spline, whose places over them are not computed, at the image itself.
+**The ends of a segment a curve covers are points.** A curve seen edge-on, a circle, an ellipse or an arc of one, or a planar B-spline, has outermost points in the image that no vertex marks, e.g. the top and the bottom of a circle seen from its side. They are the points the derivation yields as the ends of the segment, offered to snap to (`Outermost`, after the place where the curve pierces the plane, see [Pierce](#the-relation-pierce)) and named by the curve and the end (`PointOf` with `start` or `end`), like its centre. A pointer finds them where a circle or an ellipse has them, off the plane; for a B-spline, whose places over them are not computed, at the image itself.
 
 A pointer finds the midpoint of a projected line at the midpoint of its source line, even with the sketch plane tilted in the view. When a curved source projects to a segment, its midpoint belongs to the segment between projected extrema. Offer it at that location in the sketch plane. Halfway around a circle seen edge-on can project onto the rim, where drawing should snap to the Curve itself.
 
@@ -294,13 +294,14 @@ Which pierce point is meant is decided by one rule: **the place that is now near
 
 ### Where it is built and what it costs
 
-- **Protocol** (version 36): the reference `SketchRef::Pierce { curve, near }` next to `PointOf`; `near` is the point of the sketch as it lies before the batch. It is resolved in `sketch_edits` like a name outside, with `Intersection` instead of `Convert`. The UI cannot name the pierce point itself: it does not know their number.
+- **Protocol** (version 36): the reference `SketchRef::Pierce { curve, near }` next to `PointOf`; `near` is a point of the sketch as it lies before the batch, or (version 115) a place in the sketch, as that of a point to snap to. It is resolved in `sketch_edits` like a name outside, with `Intersection` instead of `Convert`. The UI cannot name the pierce point itself: it does not know their number.
 - **UI:** the kind `pierce` in `constraints.ts`; it creates `mergePoints`. It is offered next to "Point on curve", also for lines, circles and edges.
 - **Kernel:** no new constraint, no equation, no change to the solver or the file. Per curve one derivation with one source (about 60 bytes and n points) and on every regeneration one `plane_crossings`: O(1) for line, circle and ellipse, the general path for NURBS and intersection curves.
 
 ## Open points
 
-- **Snapping while drawing:** Pierce points are not snapped to. As a kind of the kernel's points (`SnapKind`) this would cost one `plane_crossings` per curve of the view.
+- **Snapping while drawing:** Pierce points are snapped to (`SnapKind::Pierce`), one `plane_crossings` per curve of the view, computed once per open sketch with the other points of the curves. A snap to one becomes the point of the derivation, named by its place (`PierceNear::Place`), so that what is drawn from it starts on the curve in space.
+- **The piercing comes before what only the image has.** A circle whose centre lies beside the plane is pierced beside the top it is seen with: 1 mm beside the plane, a circle of radius 29 has the two 0.017 mm apart, less than a pixel. A curve drawn from the top would miss the circle, and no edge, no cut and no boundary made of both would close. Where the hand cannot aim the two apart, the piercing is therefore meant (the order in `snap.ts`); zoomed in, each is found at its place.
 
 ## History
 
