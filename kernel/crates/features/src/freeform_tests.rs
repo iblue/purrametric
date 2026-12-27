@@ -14,8 +14,9 @@ use crate::tests::{
     Collect, block, extrude, face_reference, failure, rectangle, region_reference, sketch_feature, top,
 };
 use crate::{
-    Feature, FeatureError, FeatureWarning, FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame,
-    FreeformLayer, FreeformParameters, FreeformStroke, FreeformTarget, OperationError, ParameterError, Part, State,
+    Feature, FeatureError, FeatureParameter, FeatureWarning, FreeformCondition, FreeformEntry, FreeformFeature,
+    FreeformFrame, FreeformLayer, FreeformParameters, FreeformStroke, FreeformTarget, OperationError, ParameterError,
+    Part, State,
 };
 
 /// A space of `degree` and `spans` in both directions.
@@ -295,7 +296,8 @@ fn a_tolerance_is_a_number_of_the_feature_and_lies_above_the_linear_resolution()
         panic!("the Freeform of the test");
     };
     let feature = Feature::Freeform(rebuild);
-    assert_eq!(feature.parameters().len(), 1);
+    let numbers: Vec<FeatureParameter> = feature.parameters().into_iter().map(|(which, ..)| which).collect();
+    assert_eq!(numbers, [FeatureParameter::Tolerance, FeatureParameter::Softness]);
     let cases = [
         (0.0, ParameterError::LengthNotPositive { length: 0.0 }),
         (1e-7, ParameterError::NetToleranceTooFine { value: 1e-7 }),

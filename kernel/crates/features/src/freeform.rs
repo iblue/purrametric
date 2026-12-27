@@ -408,8 +408,8 @@ impl FreeformFeature {
         &self.parameters
     }
 
-    /// The numbers of the feature, to read or write: the tolerance of the nets where they have one, the softness, per condition its tension and its fullness, per entry
-    /// the three coordinates of its offset and its falloff.
+    /// The numbers of the feature, to read or write: the tolerance of the nets where they have one, the softness, per
+    /// condition its tension and its fullness, per entry the three coordinates of its offset and its falloff.
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
         let parameters = &mut self.parameters;
         let mut numbers = Vec::with_capacity(2 + parameters.edges.len() * 2 + parameters.edits.len() * 4);
