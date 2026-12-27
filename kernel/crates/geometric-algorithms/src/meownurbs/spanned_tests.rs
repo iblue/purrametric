@@ -1075,6 +1075,32 @@ fn between_sides(one: (Vec<MeowEdge>, Vec3), two: (Vec<MeowEdge>, Vec3), x: f64)
     filled(&in_position(edges))
 }
 
+#[test]
+fn a_fill_follows_two_sides_whose_joints_drift_apart_without_a_jump() {
+    // two equal sides at first; at the end the joints of the second lie 0.7 along it, and of the detail the two have 0.8
+    // in common
+    const ACROSS: f64 = 40.0;
+    let largest_step = |steps: usize| {
+        let fill = |i: usize| {
+            let apart = 0.7 * i as f64 / steps as f64;
+            let two = line_arc_line(ACROSS, 12.0 + apart, (20.0, 0.6), 16.0 - apart);
+            between_sides(line_arc_line(0.0, 12.0, (20.0, 0.6), 16.0), two, ACROSS).surface
+        };
+        let fills: Vec<NurbsSurface> = (0..=steps).map(fill).collect();
+        let moved = |pair: &[NurbsSurface]| {
+            net()
+                .map(|(u, v)| at_shares(&pair[0], u, v).dist(at_shares(&pair[1], u, v)))
+                .fold(0.0, f64::max)
+        };
+        fills.windows(2).map(moved).fold(0.0, f64::max)
+    };
+    let (five, twenty) = (largest_step(5), largest_step(20));
+    assert!(
+        twenty < five / 2.5,
+        "a jump would stay as large: {five} in five steps, {twenty} in twenty"
+    );
+}
+
 /// The normal curvature of the surface at the shares `q` of its ranges along u (`way` 0) or v (1), by differences.
 fn bent(s: &NurbsSurface, q: [f64; 2], way: usize) -> f64 {
     const H: f64 = 1.5e-3;

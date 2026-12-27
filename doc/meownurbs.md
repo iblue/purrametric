@@ -94,32 +94,39 @@ At a strength s below 1 the share is 1 − s (1 − share), so that a guide with
 
 The largest curvature of the whole fill, at the ends of the guide, is 2 to 7 % higher with the share for the last three. The guides look for their nearest points on the fill at the share they ask for.
 
-**Corners and jumps of curvature along a side.** Where a line runs into an arc the second derivative of the side jumps, and where a rim of a band turns sharply the first one does. R carries both along a line of the grid to the opposite side: a line of curvature or a crease across the whole fill, where the energy of the fill itself lets them fade beside their side. **Rule: a jump belongs to the surface where both opposite sides have it, and only to its side where one of them has it.** R is therefore made of sides without their lone jumps. A jump J at the place t₀ of a side is taken off by a bump b that has the jump of its first or of its second derivative at t₀, no other jump up to the third derivative, and is 0 from a quarter of the side on. Where a jump lies nearer to an end than that, the line between the values the bump has at the two ends is added back, so that the corners stay; a line has no curvature. The sides without them are laid through the same samples and by the same system as the sides themselves. What was taken off is then a condition of the boundary that Δ meets, and it fades into the fill as it does without R.
+**What only one side does.** R carries whatever a side does along a line of the grid to the opposite side: the bump of a side that wanders, the line of curvature where a line runs into an arc, the crease where a rim of a band turns sharply. The curvature of the fill then has waves in its middle that no side asks for there, and the reflections show them. The energy of the fill itself lets them fade beside their side, but it also sinks a section that both sides share. **Rule: what a side does over lengths comparable to the width of the fill belongs to the surface; what it does over shorter ones belongs to the surface where the opposite side does the same, and otherwise to its side only.** There is no list of features (corner, jump, bump), and one length: the width of the fill at the place.
 
-| The opposite side | R has the jump |
-|---|---|
-| a jump of the same derivative and direction and at least about half the size (agreement 2 J·J′ / (J² + J′²) from 0.75 on), at most a hundredth of the side away | in full: the profile of an extrusion, the edges of a prism |
-| the same, between one and three hundredths away; or an agreement between 0.25 and 0.75 | by a share that falls smoothly to 0 |
-| a jump farther away, of the opposite direction or of less than an eighth of the size; none | not at all |
-| any, for a jump within a hundredth of an end of its side | in full, as a jump of the corner; from there to three hundredths by a share that falls to 0 |
+1. The *course* of a side is the curve between its ends whose second derivative is that of the side, smoothed three times by g − (a² g′)′ = f with g′ = 0 at the ends. The length a follows from the width w: a² = (∛2 − 1) (w / 2π)², so that half of a wave as long as the fill is wide is kept, nearly all of a longer one, and of a shorter one less with the sixth power of its length. Each pass weighs f with a kernel that is positive everywhere, so that the course never has more turning points of its second derivative than its side, nor larger or smaller values. A parabola is its own course.
+2. The *detail*, the side less its course, stays in R as far as both opposite sides have the same: by the share the second derivatives of the two details have in common (the sum of their products over the root of the product of their squares; not at all at 0.89, in full at 1) times the agreement of their sizes, each against the length of its side (2 A B / (A² + B²), not at all at 0.25, in full at 0.75). Both are measured in a window as wide as the fill about each place, on the points of the boundary itself, in space or once turned as the sides turn along the two others, whichever agrees better.
+3. R is spanned between the sides without the detail they do not share. The boundary itself is held as it is: the detail left out is a condition Δ meets, and it fades into the fill as it does without R.
 
-Where the sides turn along the two others, the jumps are compared in space and once turned with their sides, by the weight of that turn, and the better agreement counts: a profile of lines and arcs carried round an axis keeps its jumps. The weights follow the boundary continuously, so the fill does not jump where one place slides past the other or into a corner. The price is the middle row: two jumps that belong together but lie between one and three hundredths apart, as those of an extruded profile whose copies are parametrised a little differently, are both kept in part, and the fill has two lines side by side, each weaker than the jump. Between two sides of a line, an arc of radius 20 and a line, 40 apart, the curvature changes inside the fill within a hundredth of the way by this share of the arc's curvature:
+So a section carried along rails, an extruded profile, the edges of a prism and a section that tapers are in R in full (the fill between a side and its copy, moved or scaled down to a tenth, is the ruled surface within 10⁻⁶ mm), and a joint, a corner or a wobble of one side is not.
 
-| Places apart, share of the side | 0 | 0.01 | 0.015 | 0.02 | 0.025 | 0.03 | 0.08 | the opposite side straight |
-|---|---|---|---|---|---|---|---|---|
-| lone jumps taken off | 100 % | 79 % | 79 % | 48 % | 13 % | 6 % | 5 % | 4 % |
-| every jump kept | 100 % | 79 % | | | | 84 % | 78 % | 79 % |
+**Where two details stop being the same.** Two equal jumps of the curvature that lie the share m of the width apart have 1 − 11.6 m in common. The first value, 0.89, is that of a hundredth of the width: carried across a fill, two jumps farther apart than that are two lines beside each other, nearer ones are one line that is a little softer than on its sides. The hundredth is a choice of what the eye takes for one line, not derived. The fill follows the boundary across it without a jump: where the joints of one of two equal sides drift until the details have 0.8 in common, the fill moves by at most 0.236 mm per step in five steps and by at most 0.041 mm in forty.
 
-A jump 3.5 hundredths from a corner fades to the same 4 % (35 % with a bump that ends at the corner).
+Between two sides of a line, an arc of radius 20 and a line, 40 long, the mean curvature half way changes within a hundredth of the way by this share of that of the arc:
 
-Between a circle of radius 6.6 and, 14 above it, a rim of an arc of radius 14 and its chord, the normal turns half way between the rims by at most 0.081 rad within a hundredth of the way round, with every corner kept by 0.578 rad (the energy of the fill itself: 0.076 rad).
+| Joints apart, share of the width | 0 | 0.0025 | 0.005 | 0.0075 | 0.01 | 0.015 | 0.025 | 0.1 | the opposite side straight |
+|---|---|---|---|---|---|---|---|---|---|
+| 40 wide | 102 % | 99 % | 74 % | 28 % | 5 % | 2 % | 2 % | 2 % | 1 % |
+| 12 wide | 102 % | 102 % | 99 % | 86 % | 56 % | 9 % | 8 % | 8 % | 4 % |
 
-That the two sides have the same shape on the whole does not decide it: a line, an arc and a line against the same three with other lengths agree as shapes (0.82, 0.77 and 0.87 on three fills whose jumps lie 0.08 and more apart, or on one side only), and R would show the lines of both sides.
+From a hundredth on, and against the straight side, the curvature along the fill has one turning point, that of the arc.
+
+**The price.** Between two sides whose details differ the fill is only nearly ruled, the nearer the narrower it is, for the detail left out fades over about the width. A side that rises 8 over a length of 20, against another one; the largest distance from the ruled surface between them, in brackets with the energy of the fill itself:
+
+| The opposite side | 5 wide | 10 wide | 20 wide | 40 wide | 80 wide |
+|---|---|---|---|---|---|
+| a wave, 8 up and 8 down | 0.01 (0.04) | 0.05 (0.24) | 0.22 (1.02) | 0.76 (2.33) | 1.47 (3.40) |
+| straight | 0.00 (0.02) | 0.02 (0.12) | 0.13 (0.72) | 0.53 (2.06) | 0.92 (3.31) |
+| the same, half as high | 0.00 (0.02) | 0.02 (0.15) | 0.14 (0.98) | 0.50 (2.87) | 0.64 (4.27) |
+
+Three other ways to take the detail off were measured and dropped: levels of splines, each with spans half as long (the curvature turned back beside corners by up to 0.07); weights per function of the grid (up to 29 turning points on a line); a smoothing spline of the sixth order (it swings over, by 8 to 10 % in a strip). Half the width as the length comes about twice as near to the ruled surface and dips by 5 % beside the side of a narrow strip.
 
 | Domain and sides | The energy counts from |
 |---|---|
-| four corners: a rectangle | the bilinear blend of the four sides and what carrying them with their turn adds, without the corners and jumps of curvature only one of two opposite sides has; held in position only, without such a jump and without guides the fill is that surface |
-| a ring over its band (section 8) | ruled from rim to rim, without the corners and jumps only one rim has; round the ring nothing is spanned |
+| four corners: a rectangle | the bilinear blend of the four sides and what carrying them with their turn adds, without the detail only one of two opposite sides has; held in position only, with no such detail and without guides the fill is that surface |
+| a ring over its band (section 8) | ruled from rim to rim, without the detail only one rim has; round the ring nothing is spanned |
 | three corners, five and more, a chain without corners, a ring over its plane | 0: the chain runs across the grid and no line of the grid is a side, so nothing is spanned between opposite sides. The energy counts from the plane, whose own is 0 |
 | sides held in G1 or more | from the same surface: what they ask for beyond it is what the fill adds |
 | guides | from the share of the same surface that the guides ask for (below); they draw the fill by their strength (section 6) |
@@ -403,7 +410,8 @@ Every solver's energy is integrated inside the chain's outline at 16 points per 
 | the open end of a sheet whose walls stand around the gap (a tube) | G1, G2 | a dome; it must not run back between the walls behind its rim |
 | four boundary edges of sheets meeting at four corners | G0 to G3 per edge | an untrimmed patch over the rectangle |
 | a section and the same section moved along two rails (four sides, any number of pieces) | G0 | the sweep of the section along the rails |
-| two opposite sides of any shape, the two others straight | G0 | the ruled surface between them |
+| a side and its copy, moved or scaled, the two others straight | G0 | the ruled surface between them |
+| two opposite sides of any other shape, the two others straight | G0 | nearly the ruled surface between them, the nearer the narrower the fill (section 1) |
 | four sides whose spanned surface folds, a fill of them not | any | the fill counted from the largest regular share of that surface |
 | a hole Delete Face leaves in a sheet, its rim of lines and arcs | G2 | trimmed; at the joints of lines and arcs G1 holds up to the joint, G2 gives way there |
 | a hole whose rim has corners where the faces beside do not agree | G1 | trimmed; G1 gives way at those corners over a relief, holds between them |
@@ -454,7 +462,7 @@ Freeform ([freeform.md](freeform.md), section 8) rebuilds Faces on the same piec
 
 For a grid of n_u × n_v spans of degree p the unknowns are (n_u + p)(n_v + p) control points per coordinate; the system is banded with half bandwidth about p (n_v + p) + p in the order of the shorter direction. The three coordinates share the matrix. Over a band (section 8) the half bandwidth is 2 p (n_v + p) + p in the order round the ring, twice that of a plane's grid of the same spans: neighbours round the ring lie up to twice as far apart there. A decomposition costs O(N b²) for N unknowns and band b, the memory N b values. At the largest grid of the earlier implementation (72 spans, degree 7): N ≈ 6200, b ≈ 560, about 2 · 10⁹ operations and 28 MB per decomposition. A pass decomposes at most once; a fill takes one pass per order plus one per round of the guides, on each grid it refines through. Over a rectangle or a band a pass is solved once more where the spanned surface is not regular (section 1); the spanned surface itself costs eight control points read per one written. The energy is assembled once per grid (Gauss points per cell, the basis values cached per direction).
 
-A pass takes one decomposition per set of rows. What the energy counts from and the targets change the right-hand side only, so the passes from nothing, with the lone jumps taken off the sides and from the surface they span share one; each further order of continuity, and each time the guides find their nearest points again, needs its own.
+A pass takes one decomposition per set of rows. What the energy counts from and the targets change the right-hand side only, so the passes from nothing and from the surface the sides span share one; each further order of continuity, and each time the guides find their nearest points again, needs its own.
 
 ## Stages
 
@@ -479,7 +487,7 @@ A pass takes one decomposition per set of rows. What the energy counts from and 
 8. **The share of the plate.** c is the one constant that shapes the fill. The earlier implementation took c = 60 (on a square of 60 mm: the variation of curvature measured on the surface lowest about there, its peaks less than half of those of the third derivatives alone). Proposal: keep it as a named constant of the energy with this meaning, not a setting of the feature.
 9. **Refinement (section 7), to be measured:** whether halving by the direction of the piece converges for edges oblique to the grid, and how long a fill that cannot meet its tolerance takes to reach the cost limit.
 10. **The thin plate's thresholds (section 9).** The thin plate keeps the earlier fill's case split and thresholds: the height field where the faces lean on the plane at more than a cosine of 0.2, the dome where the walls stand within 0.7 rad of its normal, the dome's derivative across twice the wall's direction, the soft rows of the height field, the band's speed of a quarter of the chord and its easings at vertices. They are what the translation of the old parts needs; their rule, together with those of meowNURBS, is the target of the cleanup. The earlier fill's minimum curvature and minimum variation (the height field of another energy) are not built.
-11. **What the energy counts from (section 1), to be confirmed by the user.** Its limits: over a plane nothing is spanned, so a boundary of three, five or more corners keeps the flattening the rule removes over a rectangle, and so does a rectangle whose side has a small extra corner. Round a band the rims are ruled to each other and keep their jumps of curvature. A section whose two copies agree by less than a quarter is not turned. The thin plate (section 9) counts its energy from the plane by its definition and flattens such a section as before.
+11. **What the energy counts from (section 1), to be confirmed by the user.** Its limits: over a plane nothing is spanned, so a boundary of three, five or more corners keeps the flattening the rule removes over a rectangle, and so does a rectangle whose side has a small extra corner. Between two sides that differ over lengths shorter than the width the fill is not the ruled surface (the price, in section 1). A section whose two copies agree by less than a quarter is not turned. The thin plate (section 9) counts its energy from the plane by its definition and flattens such a section as before.
 
 ## What the earlier implementation decided case by case
 
