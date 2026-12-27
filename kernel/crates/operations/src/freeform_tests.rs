@@ -17,8 +17,8 @@ use crate::boolean_tests::{block, extruded_from, name_all, tube};
 use crate::prelude::*;
 use crate::tests::segment;
 use crate::{
-    EdgeJoint, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FreeformEdge, FreeformError, FreeformFace, FreeformReport,
-    FreeformSpace, FreeformSpec, JointTarget, NoChartReason, ProfileLoop, ProfileSegment, TargetPart, TargetReason,
+    EdgeJoint, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS, FreeformError, FreeformFace, FreeformReport, FreeformSpace,
+    FreeformSpec, JointTarget, NoChartReason, ProfileLoop, ProfileSegment, TargetPart, TargetReason,
 };
 
 fn name(token: Token, n: u32) -> Name {
@@ -476,6 +476,14 @@ fn missed_edges(face: &FreeformFace) -> usize {
     face.edges.iter().filter(|edge| !edge.missed.is_empty()).count()
 }
 
+/// Whether an Edge of the Face misses its condition by more than a net found by a tolerance may.
+fn misses_beyond_the_limits(face: &FreeformFace) -> bool {
+    let missed = face.edges.iter().flat_map(|edge| &edge.missed);
+    missed
+        .into_iter()
+        .any(|missed| !missed.is_within(&FREEFORM_JOINT_LIMITS))
+}
+
 #[test]
 fn within_a_tolerance_a_held_round_takes_the_fewest_spans_that_are_accepted() {
     // The kernel's rule for smooth is the finer the longer the lines are: over a height of 100 it asks for 0.0006°. At
@@ -511,8 +519,7 @@ fn within_a_tolerance_a_held_round_takes_the_fewest_spans_that_are_accepted() {
     };
     // A net of fewer spans asked for by its numbers is built, and says that it misses more than the limits allow.
     let fewer = fixed(spans - 1).expect("reported").faces.remove(0);
-    let beyond = |edge: &FreeformEdge| edge.missed.iter().any(|m| !m.is_within(&FREEFORM_JOINT_LIMITS));
-    assert!(fewer.edges.iter().any(beyond), "{:?}", fewer.edges);
+    assert!(misses_beyond_the_limits(&fewer), "{:?}", fewer.edges);
     // The same space typed as numbers is the same net.
     let typed = fixed(spans).expect("the space found is accepted").faces.remove(0);
     assert_eq!(typed.base.points(), face.base.points());
@@ -587,13 +594,11 @@ fn within_a_tolerance_a_smooth_joint_is_worth_half_as_many_control_points_again(
             };
             round_in(FreeformSpace::Fixed(space)).2
         };
-        let refused = fixed(beyond);
-        assert!(
-            matches!(refused, Err(FreeformError::ContinuityMissed { .. })),
-            "{refused:?}"
-        );
+        let missing = fixed(beyond).expect("reported").faces.remove(0);
+        assert!(misses_beyond_the_limits(&missing), "{:?}", missing.edges);
         for spans in [beyond + 1, not_smooth] {
             let coarse = fixed(spans).expect("a net within the limits").faces.remove(0);
+            assert!(!misses_beyond_the_limits(&coarse), "{:?}", coarse.edges);
             assert!(missed_edges(&coarse) > 0, "{degree:?}, {spans}: {:?}", coarse.edges);
         }
         let (mut world, body, report) = round_in(FreeformSpace::Tolerance {
