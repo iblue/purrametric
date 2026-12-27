@@ -12,13 +12,14 @@ use pm_protocol::feature::{
     ChamferSet, CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
     DeleteFaceOption, Draft, EndCondition, ExtendEnd, ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, Fairing,
     FeatureParameter, FeatureSpec, FilletControl, FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition,
-    FreeformEntrySpec, FreeformFrame, FreeformSpans, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape,
-    HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec,
-    ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, OutlinePointView, Overflow,
-    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick,
-    PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
-    RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
-    ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    FreeformEdgeChoiceView, FreeformEntrySpec, FreeformFrame, FreeformSpans, GuideInfluence, HelixSize, HoleEnd,
+    HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind,
+    LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView,
+    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
+    PlaneMiddle, PlanePick, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild,
+    ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide,
+    ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
+    Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
@@ -29,8 +30,9 @@ use pm_protocol::part::{
     StlAccuracyView, StlDeviationView, StlFormatView,
 };
 use pm_protocol::sketch::{
-    ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchChamferSpec, SketchOp,
-    SketchPointView, SketchRef, SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
+    ConstraintSpec, CurveImageKind, CurveImageView, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec,
+    PierceNear, SegmentEndView, ShapeSpec, SketchChamferSpec, SketchOp, SketchPointView, SketchRef, SketchView,
+    SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
 };
 use pm_protocol::variables::{DriverView, NumberKindView};
 use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
@@ -48,6 +50,7 @@ mod sketch_conic;
 mod sketch_history;
 mod sketch_offset;
 mod sketch_pattern;
+mod sketch_perpendicular;
 mod sketch_tools;
 mod subd;
 mod subd_codes;
@@ -3583,8 +3586,8 @@ fn a_spline_from_a_vertex_of_the_model_is_made_tangent_and_perpendicular_to_the_
                 }
             } else {
                 ConstraintSpec::Perpendicular {
-                    line_a: edge,
-                    line_b: spline,
+                    curve_a: edge,
+                    curve_b: spline,
                 }
             },
         }]
@@ -3705,8 +3708,8 @@ fn a_spline_from_a_vertex_of_the_model_is_made_tangent_and_perpendicular_to_the_
     assert_eq!(
         constraint(&both, both.created[0][0]),
         ConstraintSpec::Perpendicular {
-            line_a: other_line,
-            line_b: leg
+            curve_a: other_line,
+            curve_b: leg
         }
     );
     let (leaving, other_direction) = (direction(&both, leg), direction(&both, other_line));
@@ -4102,6 +4105,118 @@ fn the_centre_of_a_circular_edge_is_offered_and_accepted_in_a_sketch_at_an_angle
         found.len() == 2 && found[0].abs() < 1e-6 && (found[1] - 10.0).abs() < 1e-6,
         "{found:?}"
     );
+}
+
+/// What the kernel says the curves outside the open sketch become in it.
+fn images_of(ui: &mut Ui) -> Vec<CurveImageView> {
+    let ReplyBody::SnapPoints { images, .. } = ui.send(RequestBody::SnapPoints {
+        anchor: None,
+        around: Vec::new(),
+    }) else {
+        panic!("snap points")
+    };
+    images
+}
+
+#[test]
+fn a_line_stands_across_a_circle_seen_edge_on_from_its_outermost_point() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    opened_on(
+        &mut ui,
+        PlaneChoice::Base {
+            plane: BasePlane::Right,
+        },
+    );
+    let point = |x: f64, y: f64| SketchOp::AddPoint { position: [x, y, 0.0] };
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            point(4.0, 3.0),
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Circle {
+                    center: created(0),
+                    radius: 8.0,
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let circle = drawn.created[1][0];
+    ui.send(RequestBody::FinishSketch { quality: None });
+
+    // Along x the circle is a circle, about the axis its plane contains a line, and at an angle to both an ellipse.
+    opened_on(
+        &mut ui,
+        PlaneChoice::Base {
+            plane: BasePlane::Right,
+        },
+    );
+    let [round] = images_of(&mut ui)[..] else {
+        panic!("one curve")
+    };
+    let CurveImageKind::Round { center } = round.image else {
+        panic!("a circle: {round:?}")
+    };
+    assert!(round.curve == circle && close(center, [4.0, 3.0, 0.0]));
+    ui.send(RequestBody::CancelSketch);
+    opened_on(
+        &mut ui,
+        PlaneChoice::Base {
+            plane: BasePlane::Front,
+        },
+    );
+    let [line] = images_of(&mut ui)[..] else {
+        panic!("one curve")
+    };
+    let CurveImageKind::Line { direction: [x, y, _] } = line.image else {
+        panic!("a line: {line:?}")
+    };
+    assert!(line.curve == circle && x.abs() < 1e-9 && (y.abs() - 1.0).abs() < 1e-9);
+
+    // The line of the report: from the top of the circle away from it, across it.
+    let offered = snap_points_of(&mut ui, None);
+    let tops = offered.iter().filter_map(|p| match p.kind {
+        SnapKindView::Outermost { curve, end } => Some((curve, end, p.position)),
+        _ => None,
+    });
+    let (curve, end, at) = tops.max_by(|a, b| a.2[1].total_cmp(&b.2[1])).expect("the top");
+    assert!(close(at, [0.0, 11.0, 0.0]), "{at:?}");
+    let role = match end {
+        SegmentEndView::Start => CurvePoint::Start,
+        SegmentEndView::End => CurvePoint::End,
+    };
+    let (view, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            point(-20.0, 11.5),
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: SketchRef::PointOf { curve, role },
+                    end: created(0),
+                },
+                construction: false,
+            },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::Perpendicular {
+                    curve_a: created(1),
+                    curve_b: SketchRef::Name { name: circle },
+                },
+            },
+        ],
+    }));
+    let drawn = view.entities.iter().find(|e| e.name == view.created[1][0]);
+    let EntitySpec::Line { start, end } = drawn.expect("the line").geometry else {
+        panic!("a line")
+    };
+    assert!(close(position(&view, start), at), "it starts at the top");
+    let [x, y, _] = position(&view, end);
+    assert!(
+        (y - at[1]).abs() < 1e-6 && x < -10.0,
+        "it runs away from the circle: {x}, {y}"
+    );
+    assert_eq!(view.derivations.len(), 1, "the point and the line are of one image");
 }
 
 #[test]
@@ -7981,9 +8096,12 @@ fn a_planar_surface_is_bounded_by_edges_or_a_region_and_survives_the_file() {
     let FeatureStatus::Failed { error } = &failed.features[3].status else {
         panic!("{:?}", failed.features[3].status);
     };
-    assert_eq!(error.code, "Operation.Planar.NotClosed");
-    assert_eq!(error.objects.len(), 1);
-    assert!(rim[..3].contains(&error.objects[0]));
+    // The two edges with a loose end, how far these lie apart (the missing side is as long) and where the first is.
+    assert_eq!(error.code, "Operation.Planar.NotClosed.Apart");
+    assert_eq!(error.objects.len(), 2);
+    assert!(error.objects.iter().all(|edge| rim[..3].contains(edge)));
+    assert_eq!(error.numbers.len(), 1);
+    assert!(error.position.is_some());
     let refused = ui.refused(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: planar(Vec::new()),
@@ -8278,7 +8396,11 @@ fn an_interpolating_spline_is_tangent_to_a_converted_surface_sketch_boundary() {
         .find(|f| matches!(f.spec, FeatureSpec::SurfaceSketch { .. }))
         .expect("the last Surface Sketch")
         .name;
-    let (boundary, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let (opened, header, envelope) = ui.send_raw(RequestBody::OpenSketch { feature, quality: None });
+    let ReplyResult::Ok { body } = opened.result else {
+        panic!("the Surface Sketch opens");
+    };
+    let (boundary, _) = sketch(body);
     let position = |view: &SketchView, name| {
         Vec3::from(
             view.points
@@ -8288,23 +8410,27 @@ fn an_interpolating_spline_is_tangent_to_a_converted_surface_sketch_boundary() {
                 .position,
         )
     };
-    // The first two controls of the saved clamped cubic define its tangent line. The Surface
-    // Sketch rebuilds its flat chart on opening, so compare to the saved positions within the
-    // local tolerance of a boundary Curve.
-    let first = Vec3::new(2.242044956589967, -1.6439382600431667, 0.0);
-    let next = Vec3::new(2.5439079740911685, -1.4735846530940175, 0.0);
+    // The boundary Curve that starts nearest to this place of the flat, which follows the Surface of the fill.
+    let place = Vec3::new(2.24, -1.64, 0.0);
     let (curve, start) = boundary
         .entities
         .iter()
-        .find_map(|e| {
-            let EntitySpec::FixedCurve { ends: Some([a, _]) } = e.geometry else {
-                return None;
-            };
-            position(&boundary, a)
-                .coincides(first, pm_numerics::MAX_LOCAL_TOL)
-                .then_some((e.name, a))
+        .filter_map(|e| match e.geometry {
+            EntitySpec::FixedCurve { ends: Some([a, _]) } => Some((e.name, a)),
+            _ => None,
         })
-        .expect("the boundary Curve");
+        .min_by(|a, b| {
+            let away = |start| (position(&boundary, start) - place).length();
+            away(a.1).total_cmp(&away(b.1))
+        })
+        .expect("a boundary Curve");
+    // Its tangent there: that of the parabola through its first three points, which lie on it.
+    let line = sketch_polyline(&envelope, &header, curve);
+    assert!(line[0].coincides(position(&boundary, start), pm_numerics::MAX_LOCAL_TOL));
+    let (first, second) = (line[1] - line[0], line[2] - line[1]);
+    let (h, k) = (first.length(), second.length());
+    let (toward, onward) = (first * (1.0 / h), second * (1.0 / k));
+    let tangent = toward - (onward - toward) * (h / (h + k));
     let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
         ops: vec![
             SketchOp::AddPoint {
@@ -8345,14 +8471,11 @@ fn an_interpolating_spline_is_tangent_to_a_converted_surface_sketch_boundary() {
     let direction = (position(&related, handle) - position(&related, start))
         .normalized()
         .expect("a nonzero handle");
-    let origin = position(&related, start);
-    for control in [first, next] {
-        let off = direction.cross(control - origin).length();
-        assert!(
-            off <= pm_numerics::MAX_LOCAL_TOL,
-            "{control:?} misses the tangent by {off}"
-        );
-    }
+    let off = direction.cross(tangent).length() * (h + k);
+    assert!(
+        off <= pm_numerics::MAX_LOCAL_TOL,
+        "the handle misses the tangent by {off}"
+    );
 }
 
 #[test]
@@ -11572,6 +11695,106 @@ fn the_mesh_of_a_thread_that_runs_out_across_the_rim_of_its_cylinder_encloses_th
 }
 
 #[test]
+fn a_fill_between_two_circles_names_the_gap_beside_one_and_takes_their_halves_where_the_splines_end_on_both() {
+    // The part test of two circles extruded as sheets, two splines between them extruded as well, and a fill over the
+    // edges of the splines and the whole rims. The upper circle leans and is shifted off the plane of the splines,
+    // which end at its projection: 0.0171 beside it (its distance at the place where it crosses the plane, computed
+    // from the numbers of the part).
+    let content = include_str!(
+        "../../../parts/bugs/a-fill-between-two-circles-one-of-which-lies-beside-the-spline-that-should-end-on-it.part.json"
+    );
+    const GAP: f64 = 0.0171;
+    let mut ui = Ui::new();
+    let (opened, views) = part(ui.send(RequestBody::OpenPart {
+        content: content.to_string(),
+        quality: None,
+    }));
+    let fill = opened.features.last().expect("the part has features").clone();
+    let FeatureStatus::Failed { error, .. } = &fill.status else {
+        panic!("the boundary does not close, got {:?}", fill.status)
+    };
+    assert_eq!(error.code, "Operation.Meow.NotClosed.Apart");
+    assert_eq!(error.objects.len(), 2, "the side that ends and the rim beside it");
+    assert!((error.numbers[0] - GAP).abs() < 1e-4, "{:?}", error.numbers);
+    let [x, y, z] = error.position.expect("a place");
+    // The upper end of the left spline, in the plane y = 0.
+    assert!(
+        (x + 7.9624).abs() < 1e-3 && y.abs() < 1e-9 && (z - 32.1388).abs() < 1e-3,
+        "{:?}",
+        error.position
+    );
+    // Only the rim both splines end on is cut, in halves.
+    let halves = |views: &[ModelView]| -> Vec<(NameId, NameId, [f64; 3])> {
+        views[0]
+            .edge_pieces
+            .iter()
+            .map(|p| (p.edge, p.name, p.middle))
+            .collect()
+    };
+    let cut = halves(&views);
+    assert_eq!(cut.len(), 2, "{cut:?}");
+    assert!(
+        cut.iter()
+            .all(|(edge, ..)| *edge == cut[0].0 && *edge != error.objects[1])
+    );
+
+    // The upper circle centred on the plane of the splines: both end on both circles.
+    let copy = opened
+        .features
+        .iter()
+        .find(|f| matches!(f.spec, FeatureSpec::TransformSketch { .. }))
+        .expect("the leaning circle")
+        .clone();
+    let mut spec = copy.spec.clone();
+    if let FeatureSpec::TransformSketch { motion, .. } = &mut spec {
+        motion.shift[0] = 0.0;
+    }
+    let (moved, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: copy.name,
+            spec,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error, .. } = &moved.features.last().expect("the fill").status else {
+        panic!("the whole rims close by themselves")
+    };
+    assert_eq!(error.code, "Operation.Meow.NotClosed.OnClosed");
+    let cut = halves(&views);
+    assert_eq!(cut.len(), 4, "{cut:?}");
+    // In place of each whole rim its half on the side y > 0.
+    let mut spec = fill.spec.clone();
+    if let FeatureSpec::MeowNurbs { boundary, .. } = &mut spec {
+        for piece in boundary {
+            if let Some((_, half, _)) = cut
+                .iter()
+                .find(|(edge, _, middle)| *edge == piece.piece && middle[1] > 0.0)
+            {
+                piece.piece = *half;
+            }
+        }
+    }
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: fill.name,
+            spec,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let built = built.features.last().expect("the fill");
+    assert_eq!(built.status, FeatureStatus::Ok, "{:?}", built.status);
+    assert_eq!(views.len(), 1);
+    let created = views[0]
+        .faces
+        .iter()
+        .filter(|f| ui.text(f.face).starts_with("MeowNurbs 1"))
+        .count();
+    assert_eq!(created, 1, "one face of the fill");
+}
+
+#[test]
 fn the_radius_of_a_fillet_on_a_blade_lies_out_of_the_blade() {
     // The part test of a ring whose top is a blade: the wall of a hole meets the round of the foot of the boss the
     // hole took, tangentially with opposite normals, on the circle of radius 40.39 at z = 54. The last feature rounds
@@ -11665,7 +11888,7 @@ fn sketch_beside_a_cylinder(ui: &mut Ui) -> SketchView {
 
 /// The points the kernel offers the pointer of the open sketch.
 fn snap_points_of(ui: &mut Ui, anchor: Option<[f64; 3]>) -> Vec<SnapPointView> {
-    let ReplyBody::SnapPoints { points } = ui.send(RequestBody::SnapPoints {
+    let ReplyBody::SnapPoints { points, .. } = ui.send(RequestBody::SnapPoints {
         anchor,
         around: Vec::new(),
     }) else {
@@ -12057,10 +12280,101 @@ fn a_point_pierced_by_a_spline_at_its_end_is_where_merging_it_with_the_end_puts_
 fn pierce(curve: NameId, point: NameId) -> RequestBody {
     RequestBody::EditSketch {
         ops: vec![SketchOp::MergePoints {
-            keep: SketchRef::Pierce { curve, near: point },
+            keep: SketchRef::Pierce {
+                curve,
+                near: PierceNear::Point { name: point },
+            },
             remove: SketchRef::Name { name: point },
         }],
     }
+}
+
+/// Draws a circle of radius `radius` on Right about (`beside`, 3), which Front sees edge-on, `beside` off its centre, and
+/// closes the sketch: the circle.
+fn circle_beside_front(ui: &mut Ui, beside: f64, radius: f64) -> NameId {
+    let right = PlaneChoice::Base {
+        plane: BasePlane::Right,
+    };
+    opened_on(ui, right);
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [beside, 3.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Circle {
+                    center: created(0),
+                    radius,
+                },
+                construction: false,
+            },
+        ],
+    }));
+    ui.send(RequestBody::FinishSketch { quality: None });
+    drawn.created[1][0]
+}
+
+#[test]
+fn a_line_starts_where_a_circle_beside_the_plane_pierces_it_and_stays_on_the_circle() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    // The centre 1 mm beside Front: what it sees as the top lies 0.017 mm above the place where the circle pierces it.
+    let (beside, radius) = (1.0, 29.21);
+    let circle = circle_beside_front(&mut ui, beside, radius);
+    let front = PlaneChoice::Base {
+        plane: BasePlane::Front,
+    };
+    opened_on(&mut ui, front);
+    let half = pm_numerics::sqrt(radius * radius - beside * beside);
+    let mut pierced: Vec<[f64; 3]> = snap_points_of(&mut ui, None)
+        .iter()
+        .filter(|p| p.kind == SnapKindView::Pierce { curve: circle })
+        .map(|p| p.position)
+        .collect();
+    pierced.sort_by(|a, b| a[1].total_cmp(&b[1]));
+    assert_eq!(pierced.len(), 2);
+    assert!(
+        close(pierced[0], [0.0, 3.0 - half, 0.0]) && close(pierced[1], [0.0, 3.0 + half, 0.0]),
+        "{pierced:?}"
+    );
+    let line = |at: [f64; 3]| RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [-20.0, 35.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: SketchRef::Pierce {
+                        curve: circle,
+                        near: PierceNear::Place { at },
+                    },
+                    end: created(0),
+                },
+                construction: false,
+            },
+        ],
+    };
+    let (view, _) = sketch(ui.send(line(pierced[1])));
+    let drawn = view.created[1][0];
+    let drawn = view.entities.iter().find(|e| e.name == drawn).expect("the line");
+    let EntitySpec::Line { start, .. } = drawn.geometry else {
+        panic!("a line")
+    };
+    let start = view.points.iter().find(|p| p.name == start).expect("its start");
+    assert!(
+        close(start.position, pierced[1]) && start.derivation.is_some(),
+        "{start:?}"
+    );
+    // The same place again takes the point the sketch has.
+    let points = view.points.len();
+    let (view, _) = sketch(ui.send(line(pierced[1])));
+    assert_eq!(view.points.len(), points + 1, "only the free end is new");
+    // Halfway between the two neither is meant.
+    let tied = ui.refused(line([0.0, 3.0, 0.0]));
+    assert!(matches!(tied, RequestError::Refused { .. }), "{tied:?}");
 }
 
 #[test]
@@ -12167,7 +12481,7 @@ fn two_points_put_where_a_curve_pierces_the_plane_in_one_batch_share_one_interse
                 .map(|point| SketchOp::MergePoints {
                     keep: SketchRef::Pierce {
                         curve: spline,
-                        near: point,
+                        near: PierceNear::Point { name: point },
                     },
                     remove: SketchRef::Name { name: point },
                 })
@@ -15031,6 +15345,38 @@ fn a_projected_curve_reports_its_curve_takes_a_plane_at_its_point_hides_and_surv
 }
 
 #[test]
+fn a_line_just_above_a_leaning_tube_projects_onto_the_side_it_lies_over() {
+    // The part test of a line 0.017 mm above the top of an open tube of radius 29.21 that leans by 4°. Its projection
+    // along the vertical meets the one Face of the tube on its near and on its far side, 58 mm below the line, and the
+    // two do not join: the near side is meant.
+    use pm_numerics::Vec3;
+
+    let content =
+        include_str!("../../../parts/bugs/project-a-line-just-above-a-leaning-tube-onto-its-near-side.part.json");
+    let opened = crate::file::read_part(content, &pm_font::NoFonts).expect("reads");
+    let mut part = pm_features::Part::restore(
+        Arc::new(Count::default()),
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables apply");
+    part.regenerate(0).expect("the part builds");
+    let name = part.features().last().expect("the projection").name();
+    let curve = part
+        .current()
+        .curves()
+        .find(|curve| curve.name() == name)
+        .expect("the feature made its curve");
+    assert_eq!((curve.chain().pieces().len(), curve.chain().is_closed()), (1, false));
+    // From the rim of the tube, under the start of the line, to the place under its end.
+    let (start, end) = (curve.point(0), curve.point(1));
+    assert!(start.dist(Vec3::new(-7.9636, 0.0, 32.1218)) < 1e-4, "{start:?}");
+    assert!(end.dist(Vec3::new(-13.338, 0.0, 32.498)) < 1e-2, "{end:?}");
+}
+
+#[test]
 fn an_edit_curve_reports_its_control_points_refuses_a_bad_move_and_survives_the_file_with_its_drivers() {
     let mut ui = Ui::new();
     // The first line of the sketch a block stands on, rebuilt with five control points, the middle one lifted.
@@ -15170,13 +15516,18 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
         edits,
         split: false,
     };
-    let ReplyBody::Previewed { freeform, .. } = ui.send(RequestBody::Preview {
+    let ReplyBody::Previewed {
+        freeform,
+        freeform_edges,
+        ..
+    } = ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: spec(vec![lift.clone()]),
             expressions: Vec::new(),
         },
         quality: None,
-    }) else {
+    })
+    else {
         panic!("a preview reply")
     };
     let view = freeform.expect("the nets of a Freeform");
@@ -15200,6 +15551,13 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
             .all(|e| e.default == Some(ContinuityLevel::G0) && e.used == Some(ContinuityLevel::G0))
     );
     assert!(face.edges.iter().any(|e| e.edge == face.direction));
+    // The edges without the nets are the same ones, in the same order.
+    let reported = face.edges.iter().map(|e| FreeformEdgeChoiceView {
+        edge: e.edge,
+        default: e.default,
+        used: e.used,
+    });
+    assert_eq!(freeform_edges, reported.collect::<Vec<_>>());
     let middle_node = 2 * 6 + 2;
     assert!((face.nodes[middle_node][2] - face.base[middle_node][2] - 1.0).abs() < 1e-12);
     assert!(
@@ -15226,6 +15584,22 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
         points: vec![[6, 0]],
         ..lift.clone()
     };
+    // The preview of a Freeform that fails has no nets, and still the edges with their conditions.
+    let ReplyBody::Previewed {
+        freeform: None,
+        freeform_edges: edges_without_nets,
+        ..
+    } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: spec(vec![outside.clone()]),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    })
+    else {
+        panic!("a preview without nets")
+    };
+    assert_eq!(edges_without_nets, freeform_edges);
     let (failed, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: spec(vec![outside]),

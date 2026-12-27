@@ -11,6 +11,7 @@ import type { ContinuityView } from "./ContinuityView";
 import type { CopyLossView } from "./CopyLossView";
 import type { CurvatureAtView } from "./CurvatureAtView";
 import type { CurvatureMapView } from "./CurvatureMapView";
+import type { CurveImageView } from "./CurveImageView";
 import type { CurvePreviewView } from "./CurvePreviewView";
 import type { DebugInspection } from "./DebugInspection";
 import type { DefinitionMeshes } from "./DefinitionMeshes";
@@ -19,6 +20,7 @@ import type { DirectionView } from "./DirectionView";
 import type { EvaluationView } from "./EvaluationView";
 import type { FilletPreviewView } from "./FilletPreviewView";
 import type { FrameView } from "./FrameView";
+import type { FreeformEdgeChoiceView } from "./FreeformEdgeChoiceView";
 import type { FreeformView } from "./FreeformView";
 import type { InContextAround } from "./InContextAround";
 import type { InstanceMarkerView } from "./InstanceMarkerView";
@@ -30,6 +32,7 @@ import type { MateView } from "./MateView";
 import type { MeasureView } from "./MeasureView";
 import type { ModelView } from "./ModelView";
 import type { NameId } from "./NameId";
+import type { NormalMapView } from "./NormalMapView";
 import type { OccurrenceView } from "./OccurrenceView";
 import type { ParameterView } from "./ParameterView";
 import type { PartView } from "./PartView";
@@ -159,7 +162,7 @@ manipulator: FrameView | null,
 /**
  * The connectors of a changed or inserted loft in the state before it, also if the loft fails after its
  * matching; none for other changes and other features, and where the state before the loft is not computed or
- * its sections cannot be matched.
+ * its sections cannot be matched. Boxed, because almost no reply has them.
  */
 connectors: LoftConnectorsView | null, 
 /**
@@ -192,7 +195,13 @@ curve: CurvePreviewView | null,
  * features, and where the state before it is not computed or it fails. Boxed, because it is larger than the
  * rest of a reply needs to be for the many replies without it.
  */
-freeform: FreeformView | null, } | { "type": "sketch", 
+freeform: FreeformView | null, 
+/**
+ * The edges of the faces a changed or inserted Freeform rebuilds with their conditions, each once, also where
+ * it fails, so that the user can change what it asks for; empty for other changes and other features, and
+ * where the state before it is not computed.
+ */
+freeformEdges: Array<FreeformEdgeChoiceView>, } | { "type": "sketch", 
 /**
  * The sketch. Boxed, because it is far larger than the other variants.
  */
@@ -269,7 +278,13 @@ stage: UnwrapStageView, } | { "type": "snapPoints",
 /**
  * The points, in the order the kernel offers them.
  */
-points: Array<SnapPointView>, } | { "type": "sketchSurroundings", 
+points: Array<SnapPointView>, 
+/**
+ * What the curves outside the sketch that were asked about become in it, first those of the model before it,
+ * then those around it; without a curve the sketch takes none of or sees as a point. None for a Surface
+ * Sketch, which has what it takes of the model as its boundary.
+ */
+images: Array<CurveImageView>, } | { "type": "sketchSurroundings", 
 /**
  * The faces, the edges and the vertices of the component.
  */
@@ -336,7 +351,11 @@ combs: Array<CombView>, } | { "type": "curvatureMap",
 /**
  * The curvatures and their ranges.
  */
-map: CurvatureMapView, } | { "type": "curvatureAt", 
+map: CurvatureMapView, } | { "type": "normalMap", 
+/**
+ * The normals.
+ */
+map: NormalMapView, } | { "type": "curvatureAt", 
 /**
  * The curvature at the point.
  */

@@ -1,0 +1,24 @@
+# Checked by hand: the fill has one Edge and one Vertex per piece of its boundary, ten. The body beside it is not
+# checked by hand. The limits of the swings are what the fill has: the two long sides are held to the Faces beside them,
+# whose own curvature turns along them, and the short ones are lines.
+description = "A strip held in G3 to a lofted and to an extruded Face, ten pieces in all, follows the two Faces without ringing beside them."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 37
+vertices = 25
+genus = 0
+
+[[bodies]]
+name = "MeowNurbs 16 · Body()"
+shells = 1
+faces = 1
+edges = 10
+vertices = 10
+genus = 0
+
+[bodies.curvature_swings]
+along_u = 2
+along_v = 3

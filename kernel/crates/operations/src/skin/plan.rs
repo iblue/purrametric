@@ -324,7 +324,7 @@ impl VertexPlan {
 
 /// A new edge between two points of a vertex: the end of a step face, shared with a face whose corner it splits, with
 /// another step face or with a mitre; the edge between two faces that become neighbours; an edge of a face beside a
-/// mitre; or a free edge of a face at the boundary.
+/// mitre; or a free edge of a face or of a step face at the boundary.
 ///
 /// Invariant: `ends` are two different points of the vertex; the curve runs from the first to the second over `range`.
 /// It has two faces in `faces` and `steps` together, or one, with a mitre beside it or as a free edge. Established by

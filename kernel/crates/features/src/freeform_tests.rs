@@ -6,10 +6,10 @@ use std::f64::consts::FRAC_PI_3;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::NetSpace;
-use pm_geometry::{Continuity, Surface, SurfaceEval};
+use pm_geometry::{Continuity, JOINT_LIMITS, Surface, SurfaceEval};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Vec2, Vec3, cos, sin};
-use pm_operations::{FREEFORM_JOINT_LIMITS, FreeformError, FreeformSpace};
+use pm_operations::{FreeformError, FreeformSpace};
 use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, SketchEdit};
 
 use crate::prelude::*;
@@ -517,7 +517,7 @@ fn a_face_cut_in_two_keeps_its_name_and_so_do_the_parts_of_a_divided_edge() {
     };
     assert_eq!(report.faces.len(), 2);
     assert!(
-        cut.missed.is_none_or(|missed| missed.is_within(&FREEFORM_JOINT_LIMITS)),
+        cut.missed.is_none_or(|missed| missed.is_within(&JOINT_LIMITS)),
         "{cut:?}"
     );
     // References to the upper end and to its lower Edge from before find both parts of each.

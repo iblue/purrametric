@@ -1,0 +1,15 @@
+description = "A disc of radius 40 and 30 high whose side leans out by 4 degrees from its open end, with a round of 2 around the opening and a wall of 2. The round shrinks to its centres and drops out, and the image of the side goes on up to the open end."
+
+# Checked by hand: the disc has 158,843.238, of which the round takes 181.235, and the cavity is the frustum of a cone,
+# 28 high, with the radius 40 − 2 / cos 4° = 37.995 at the open end, 133,644.545. 25,017.459 are left.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 5
+vertices = 0
+genus = 0
+volume = 25017.458771494534
+area = 25518.853963945134
+centroid = [0.00000000000002869518518331669, 0.00000000000002173113775987094, 20.817642343154574]

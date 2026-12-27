@@ -16,6 +16,7 @@
 //! holds it (two nets and three directions per control point) as long as the part holds the state.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use pm_expression::NumberKind;
 use pm_geometric_algorithms::{EditEntry, EditFrame, Mirror, NetSpace, freeform_frames};
@@ -24,7 +25,8 @@ use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact};
 use pm_operations::prelude::*;
 use pm_operations::{
-    FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformError, FreeformReport, FreeformSpace, FreeformSpec,
+    FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformEdgeChoice, FreeformError, FreeformReport, FreeformSpace,
+    FreeformSpec,
 };
 use pm_topology::EdgeId;
 
@@ -423,6 +425,48 @@ impl FreeformFeature {
         Ok((report, resolved))
     }
 
+    /// The Edges of the Faces of the feature with their conditions ([`OperationsWorld::freeform_edges`]) and names,
+    /// before anything is rebuilt: also where the rebuild fails. What does not resolve is left out: an Edge has no
+    /// condition of a reference that is lost, and the net no direction.
+    ///
+    /// # Cost
+    /// That of [`OperationsWorld::freeform_edges`].
+    pub(crate) fn edge_choices(&self, ctx: &mut Regeneration<'_>) -> Vec<(FreeformEdgeChoice, Option<Name>)> {
+        let mut faces = Vec::new();
+        for index in 0..self.faces.len() {
+            for face in ctx.resolve_faces(index..index + 1).unwrap_or_default() {
+                if !faces.contains(&face) {
+                    faces.push(face);
+                }
+            }
+        }
+        let first = self.faces.len();
+        let direction = self.direction.as_ref().and_then(|_| {
+            let hits = ctx.resolve(first, EntityKind::Edge, Need::One).ok()?.hits;
+            hits.into_iter().find_map(|hit| match hit {
+                Located::Edge(edge) => Some(edge),
+                _ => None,
+            })
+        });
+        let first = first + usize::from(self.direction.is_some());
+        let mut conditions = BTreeMap::new();
+        for (k, condition) in self.edges.iter().enumerate() {
+            let edges = ctx.resolve_edges(first + k..first + k + 1).unwrap_or_default();
+            conditions.extend(edges.into_iter().map(|edge| (edge, condition.condition)));
+        }
+        let spec = FreeformSpec {
+            faces,
+            space: self.space,
+            direction,
+            conditions,
+            edits: Vec::new(),
+            split: self.split,
+        };
+        let world = ctx.state().world();
+        let choices = world.freeform_edges(&spec).into_iter();
+        choices.map(|choice| (choice, world.edge_name(choice.edge))).collect()
+    }
+
     /// The checks of the parameters (step 1 of [`FreeformFeature::regenerate`]).
     fn check(&self) -> Result<(), ParameterError> {
         match self.space {
@@ -479,7 +523,7 @@ impl FreeformFeature {
             }
             None => None,
         };
-        let mut conditions = std::collections::BTreeMap::new();
+        let mut conditions = BTreeMap::new();
         for condition in &self.edges {
             for edge in edge_of(ctx, index, Need::Many)? {
                 conditions.insert(edge, condition.condition);

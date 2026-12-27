@@ -328,7 +328,9 @@ describe('the labels of constraints', () => {
       [5, 0],
       [5, 5],
     ]);
-    expect(placesOf({ type: 'perpendicular', lineA: LINE_1, lineB: 4 }, joined)).toEqual([[10, 0]]);
+    expect(placesOf({ type: 'perpendicular', curveA: LINE_1, curveB: 4 }, joined)).toEqual([[10, 0]]);
+    // A line and a circle share no end; the circle of the test sketch is not drawn and has no middle.
+    expect(placesOf({ type: 'perpendicular', curveA: LINE_1, curveB: 6 })).toEqual([[5, 0]]);
     expect(placesOf({ type: 'equalLength', lineA: LINE_1, lineB: 4 }, joined)).toHaveLength(2);
   });
 

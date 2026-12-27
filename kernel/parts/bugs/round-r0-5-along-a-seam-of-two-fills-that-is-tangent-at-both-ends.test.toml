@@ -1,0 +1,19 @@
+description = "The part of bug report 2026-12-01-225757 with a radius of 0.5. At the foot of the seam a contact curve leaves it 1.5 mm before the Vertex, where the round is wide enough for an Edge of its own, and the round ends there in an Edge 3 µm wide. At the other end it closes in the Vertex, where the fills are tangent."
+
+# By hand the round takes 0.2543523 of 48116.6202508, which leaves 48116.3658985: a ball rolled along the seam on the
+# exact surfaces, apart from the kernel, the amount summed over the planes across the path of its centre. The kernel
+# takes 3.0e-4 more, as much as at the radii 1 and 3: the Faces before the round end up to 1.8e-4 beside the line in
+# which they meet.
+# The round adds a Face to 7. The seam keeps a piece at the foot, and two contact curves and an end Edge come:
+# 15 + 2 + 1 = 18 Edges, 10 + 2 = 12 Vertices.
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 48116.36560344709
+area = 9837.606479573695
+centroid = [-32.59120415340888, 44.861992225983755, 40.19078067314529]

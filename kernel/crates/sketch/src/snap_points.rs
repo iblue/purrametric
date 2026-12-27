@@ -1,6 +1,6 @@
 //! The points a pointer snaps to that are no points of a sketch: where curves cross, the quadrants of circles, where a
 //! line from an anchor touches a circle or stands perpendicular on a curve, the middles and centres of curves outside
-//! the sketch. A user interface fans out in pixels between them; what they are is geometry, and it belongs here.
+//! the sketch and the outermost points of those it sees edge-on. A user interface fans out in pixels between them; what they are is geometry, and it belongs here.
 //!
 //! Each kind of point says what it is by the curves it lies on, and the application makes the relations of a snap from
 //! that. The points are decisions about what is offered, not about the model: the solver then satisfies the relations.
@@ -41,8 +41,9 @@ pub struct SnapCurve {
     /// Its kind at its positions.
     pub geometry: EntityGeometry<Vec3>,
     /// The points of an object outside the sketch that an operation names by the object: its middle
-    /// ([`SnapKind::Midpoint`], [`SnapKind::ArcMiddle`]) and its centre ([`SnapKind::Center`]), on the main turn. None
-    /// for a curve of the sketch, whose centre and middle are points of the sketch or half the sum of two.
+    /// ([`SnapKind::Midpoint`], [`SnapKind::ArcMiddle`]), its centre ([`SnapKind::Center`]) and, seen edge-on, its
+    /// outermost points ([`SnapKind::Outermost`]), on the main turn. None for a curve of the sketch, whose centre and
+    /// middle are points of the sketch or half the sum of two.
     pub points: Vec<SnapPoint>,
 }
 
@@ -77,6 +78,8 @@ impl SnapCurve {
                 SnapKind::Midpoint { curve }
                 | SnapKind::ArcMiddle { curve }
                 | SnapKind::Center { curve }
+                | SnapKind::Outermost { curve, .. }
+                | SnapKind::Pierce { curve }
                 | SnapKind::Quadrant { curve, .. }
                 | SnapKind::Tangent { curve }
                 | SnapKind::Foot { curve, .. } => curve.clone_from(name),
@@ -95,6 +98,15 @@ pub enum SnapAxis {
     Horizontal,
     /// The y axis of the sketch: the quadrant has the x of the centre.
     Vertical,
+}
+
+/// An end of the segment a curve covers seen edge-on: which of the two outermost points of its image it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SegmentEnd {
+    /// The end nearer to the image of the start of the curve.
+    Start,
+    /// The other end.
+    End,
 }
 
 /// What a point to snap to is.
@@ -146,13 +158,28 @@ pub enum SnapKind {
         /// The curve, as it lies in space: its image may be another kind.
         curve: Name,
     },
+    /// An outermost point of a curve outside the sketch that is no line and that the sketch sees edge-on, as the top of
+    /// a circle seen from its side: an end of the segment the curve covers, a point of its reference geometry. The ends
+    /// of a line are points of the model or of another sketch.
+    Outermost {
+        /// The curve, as it lies in space.
+        curve: Name,
+        /// Which end.
+        end: SegmentEnd,
+    },
+    /// Where a curve outside the sketch pierces the plane of the sketch, or touches it: a point of the curve in space,
+    /// which the other points of its image are only seen on.
+    Pierce {
+        /// The curve.
+        curve: Name,
+    },
 }
 
 /// A point to snap to.
 ///
-/// Invariant: in a planar sketch `position` lies in the plane z = 0; `seen` is `position` but for the middle and the
-/// centre of a curve outside that plane, which a pointer finds where the curve is drawn: off the plane by the height of
-/// the curve above it.
+/// Invariant: in a planar sketch `position` lies in the plane z = 0; `seen` is `position` but for the middle, the centre
+/// and the outermost points of a curve outside that plane, which a pointer finds where the curve is drawn: off the plane
+/// by the height of the curve above it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SnapPoint {
     /// Where, in the coordinates of the sketch.

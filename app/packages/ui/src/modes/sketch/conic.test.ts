@@ -314,11 +314,15 @@ describe('a conic in the model of the sketch', () => {
 });
 
 describe('the relations of a conic', () => {
-  it('is tangent at its ends to a line, a spline of either kind and, where its end lies on it, a circle', () => {
+  it('stands on a line at an end, and is tangent to a line, a spline of either kind and, where its end lies on it, a circle', () => {
     for (const curve of [LINE_1, BESIDE.spline, BESIDE.through]) {
       expect(relations('tangent', [CONIC.conic, curve])).toEqual(tangent(CONIC.conic, curve));
       expect(relations('tangent', [curve, CONIC.conic])).toEqual(tangent(curve, CONIC.conic));
     }
+    expect(relations('perpendicular', [CONIC.conic, LINE_1])).toEqual([
+      { type: 'perpendicular', curveA: named(LINE_1), curveB: named(CONIC.conic) },
+    ]);
+    expect(relations('perpendicular', [CONIC.conic, 4])).toEqual([]);
     expect(relations('tangent', [CONIC.conic, 6])).toEqual([]);
     const held = withConstraints({ type: 'pointOnCurve', point: CONIC.end, curve: 6 });
     expect(relations('tangent', [CONIC.conic, 6], held)).toEqual(tangent(CONIC.conic, 6));
@@ -366,7 +370,6 @@ describe('the relations of a conic', () => {
       ['concentric', [6, CONIC.conic]],
       ['equalRadius', [6, CONIC.conic]],
       ['equalLength', [LINE_1, CONIC.conic]],
-      ['perpendicular', [LINE_1, CONIC.conic]],
       ['parallel', [LINE_1, CONIC.conic]],
       ['horizontal', [CONIC.conic]],
       ['fix', [CONIC.conic]],

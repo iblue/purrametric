@@ -250,7 +250,8 @@ pub(super) fn section_between(
 /// different points, the corner between them is an edge of that face and of a step face; corners with the same ends are
 /// one edge, which every step face at the vertex closes and which has exactly two faces. It lies on both: on the
 /// section of the surface of the step face ([`step_side`]) with the offset of the face, between its two points
-/// ([`section_between`]); of two step faces it is the ruling that ends both.
+/// ([`section_between`]); of two step faces it is the ruling that ends both. At a vertex on the rim of the skin a step
+/// face ends at the rim, in its ruling there, a free edge.
 ///
 /// | Corners of the faces of an edge | Its end |
 /// |---|---|
@@ -262,7 +263,8 @@ pub(super) fn section_between(
 /// [`SkinError::VertexSplits`] where a corner with a step has no point, a new edge does not run through the point of
 /// a corner of its face, two points of an edge have one parameter on its new curve, or an end of a new edge has no
 /// point; [`SkinError::Steps`] with the step whose face does not close: its images end at one point, or its end at the
-/// vertex is no edge of exactly two faces, or such an edge has no curve on the offset of its face.
+/// vertex is neither an edge of exactly two faces nor one at the rim, or such an edge has no curve on the offset of its
+/// face.
 ///
 /// # Cost
 /// Per corner of a face at the vertex the parameters of its point on its two new edges, per new edge at most its curve
@@ -409,6 +411,10 @@ pub(super) fn step_vertex_plan(
         }
         add([p, q], None, Some(step));
     }
+    let is_at_rim = corners
+        .iter()
+        .flat_map(|corner| [corner.into, corner.out])
+        .any(|lane| lanes_in(lane.edge(), index).len() == 1);
     let mut planned = Vec::with_capacity(lines.len());
     for Joined {
         ends,
@@ -418,7 +424,8 @@ pub(super) fn step_vertex_plan(
     {
         // A corner of a face split where no step face closes it would leave a hole.
         let failed = on_steps.first().map_or(splits, |&step| SkinError::Steps(step));
-        if on_faces.len() + on_steps.len() != 2 || on_steps.is_empty() {
+        let is_rim = is_at_rim && on_faces.is_empty() && on_steps.len() == 1;
+        if on_steps.is_empty() || on_faces.len() + on_steps.len() != 2 && !is_rim {
             return Err(failed);
         }
         let (from, to) = (points[ends[0]].0, points[ends[1]].0);
@@ -447,7 +454,7 @@ pub(super) fn step_vertex_plan(
                     tol: section.tol,
                 }
             }
-            // Between two steps, which end in one ruling.
+            // Between two steps, which end in one ruling, or at the rim.
             None => {
                 let (line, length) = Line::from_to(from, to).ok_or(failed)?;
                 CornerPlan {

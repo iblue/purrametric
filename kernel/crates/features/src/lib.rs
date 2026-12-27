@@ -35,6 +35,7 @@ mod chamfer;
 mod copies;
 mod curves;
 mod cut_with_surface;
+mod cutting;
 mod delete_body;
 mod delete_face;
 mod derive;
@@ -45,6 +46,7 @@ mod edit_curve;
 mod error;
 mod extend_surface;
 mod extrude;
+mod facing;
 mod feature;
 mod fillet;
 mod freeform;
@@ -81,6 +83,7 @@ mod rib;
 mod seed;
 mod seed_at_once;
 mod sketch_feature;
+mod sketch_piece;
 mod split_line;
 mod state;
 mod subd;
@@ -191,6 +194,8 @@ pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
 #[cfg(test)]
 mod appearance_tests;
 #[cfg(test)]
+mod between_circles_tests;
+#[cfg(test)]
 mod chamfer_tests;
 #[cfg(test)]
 mod conic_sketch_tests;
@@ -218,6 +223,8 @@ mod extrude_start_tests;
 mod extrude_tests;
 #[cfg(test)]
 mod extrude_up_to_tests;
+#[cfg(test)]
+mod facing_tests;
 #[cfg(test)]
 mod fillet_tests;
 #[cfg(test)]

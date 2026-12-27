@@ -93,10 +93,11 @@ impl LaneIndex {
         self.plane.query(&lifted).into_iter().map(|i| self.lanes[i])
     }
 
-    /// The lanes whose edge has a box, grown by its tolerance, that contains `x`, in the order of the face.
-    pub(crate) fn near_in_space(&self, x: Vec3) -> impl Iterator<Item = LanePos> + '_ {
+    /// The lanes whose edge has a box, grown by its tolerance, that comes within `reach` of `x`, in the order of the
+    /// face; for a reach of 0 those whose box contains it.
+    pub(crate) fn near_in_space(&self, x: Vec3, reach: f64) -> impl Iterator<Item = LanePos> + '_ {
         self.space
-            .query(&Box3::from_point(x))
+            .query(&Box3::from_point(x).expanded(reach))
             .into_iter()
             .map(|i| self.lanes[i])
     }
@@ -132,6 +133,17 @@ impl LaneIndex {
     /// O(log lanes).
     pub(crate) fn edge_curve(&self, lane: LanePos) -> &PreparedCurve {
         &self.edges[self.position(lane)]
+    }
+
+    /// The box of the edge of `lane` in space, grown by its tolerance.
+    ///
+    /// # Preconditions
+    /// `lane` is a lane of the face the index is built over.
+    ///
+    /// # Cost
+    /// O(log lanes).
+    pub(crate) fn edge_box(&self, lane: LanePos) -> &Box3 {
+        self.space.bounds_of(self.position(lane))
     }
 
     /// The position of `lane` in the arrays of the index.

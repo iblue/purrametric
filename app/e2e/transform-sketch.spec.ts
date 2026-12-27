@@ -4,7 +4,7 @@
 // checked against what the kernel reported.
 import type { Locator, Page } from '@playwright/test';
 
-import { appUrl, choose, expect, settled, snapshot, test } from './fixtures';
+import { appUrl, awaited, choose, expect, settled, snapshot, test } from './fixtures';
 import { addCircle, openSketch, openSketchView, SOLVED } from './sketch';
 import { dragArrowAlong, finishSketch, type Point } from './subd';
 
@@ -70,9 +70,10 @@ async function circleOnTop(page: Page, url: string): Promise<void> {
 
 /** Drags the arrow along x of the handles of the open page once the kernel says where they stand: the shift. */
 async function dragAlongX(page: Page): Promise<number> {
-  await expect.poll(async () => (await editing(page)).manipulator).not.toBeNull();
-  const { manipulator, shift } = await editing(page);
-  if (manipulator === null) throw new Error('the frame of the handles');
+  const { manipulator, shift } = await awaited(async () => {
+    const now = await editing(page);
+    return now.manipulator === null ? null : { manipulator: now.manipulator, shift: now.shift };
+  });
   await dragArrowAlong(page, manipulator.origin, manipulator.x);
   await expect.poll(async () => (await editing(page)).shift[0]).toBeGreaterThan(shift[0]);
   await expect.poll(async () => (await editing(page)).status).toBe('ok');
@@ -99,7 +100,8 @@ test('a sketch is moved by a handle, and removing the feature takes the move bac
   expect((await editing(page)).result).toBe('move');
   const shift = await dragAlongX(page);
   // The preview draws the sketch where it will lie.
-  expect((await editing(page)).changed).toEqual((await sketches(page)).map(({ feature }) => feature));
+  const drawn = (await sketches(page)).map(({ feature }) => feature);
+  await expect.poll(async () => (await editing(page)).changed).toEqual(drawn);
   await accept(page);
 
   expect((await snapshot(page)).features.at(-1)).toMatchObject({ type: 'transformSketch', status: 'ok' });

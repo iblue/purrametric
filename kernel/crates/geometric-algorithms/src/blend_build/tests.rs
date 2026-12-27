@@ -11,6 +11,7 @@ use pm_geometry::*;
 use pm_numerics::*;
 use pm_trace::{Counter, CounterSet, Trace, TraceLevel, monotonic_clock};
 
+use super::run_out::in_order;
 use super::{BLEND_MARCH_HALVINGS, Build, Room, SupportPoint, nearest_solution};
 use crate::march::{MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE};
 use crate::prelude::*;
@@ -401,6 +402,7 @@ fn a_surface_whose_contact_curve_meets_the_edge_at_an_end_has_its_contact_point_
 fn the_ends_where_a_blend_runs_out_name_where_its_supports_touch() {
     let point = [Vec2::new(1.0, 2.0), Vec2::new(3.0, 4.0)];
     assert_eq!(RunOutEnd::Tangent(point).touch(), Some(point));
+    assert_eq!(RunOutEnd::Modelled(point).touch(), Some(point));
     assert_eq!(RunOutEnd::Meets.touch(), None);
     let ends = BlendRunOuts {
         start: RunOutStart::Grown(0.5, point),
@@ -475,6 +477,46 @@ fn tubes_in_a_t_along(tube: f64, edge: Curve, r: f64) -> BlendSurface {
     along_the_edge(tubes_in_a_t_definition(tube, edge, r))
 }
 
+/// The surface of `definition` built by the rule of the build, along its edge or over its spine.
+fn by_the_rule(d: &BlendDefinition) -> Result<BlendSurface, BlendSurfaceError> {
+    BlendSurface::new_continued(
+        d.left().clone(),
+        d.right().clone(),
+        d.section().clone(),
+        d.edge().clone(),
+        (d.t0(), d.t1()),
+        *d.start(),
+        None,
+    )
+}
+
+/// The definition `d` with the cross sections beside its tangent ends modelled ([`RunOutEnd::Modelled`]).
+fn with_modelled_ends(d: &BlendDefinition) -> BlendDefinition {
+    let BlendStart::RunOuts(run_outs) = *d.start() else {
+        panic!("a blend that runs out");
+    };
+    let modelled = |end: RunOutEnd| end.touch().map_or(end, RunOutEnd::Modelled);
+    BlendDefinition::new(
+        d.left().clone(),
+        d.right().clone(),
+        d.section().clone(),
+        d.edge().clone(),
+        (d.t0(), d.t1()),
+        BlendStart::RunOuts(BlendRunOuts {
+            ends: run_outs.ends.map(|end| end.map(modelled)),
+            ..run_outs
+        }),
+    )
+    .expect("a circle between two surfaces")
+}
+
+/// The blend of r = `r` between two tubes of 7.25 in a T ([`tubes_in_a_t_along`]) with the cross sections beside its
+/// end 1 modelled.
+fn modelled_tubes_in_a_t(r: f64) -> BlendSurface {
+    let edge = quarter_ellipse_with_knots(7.25, &[]);
+    along_the_edge(with_modelled_ends(&tubes_in_a_t_definition(7.25, edge, r)))
+}
+
 #[test]
 fn a_fit_through_an_edge_with_many_knots_merges_the_spans_it_does_not_need() {
     // The same quarter of an ellipse with 63 more knots, which leave its geometry as it is: the fit starts at every
@@ -535,13 +577,30 @@ fn a_fit_that_runs_out_keeps_its_circles_where_the_breaks_of_the_edge_crowd_at_t
     }
 }
 
+/// The build of the definition of `b` before a limit at a run-out is known: every cross section it solves is one of
+/// the general system, also where the surface has the limit or a modelled one.
+fn without_limits(b: &BlendSurface) -> BlendBuild {
+    BlendBuild::new(b.definition().clone(), None).expect("a build")
+}
+
 /// The anchor of the run-out at the end 1 of `b`, from its data.
 fn anchor_at_one(b: &BlendSurface) -> SectionSolution {
-    b.data().run_outs()[1]
-        .as_ref()
-        .expect("the surface runs out at 1")
-        .anchor
-        .0
+    let limit = b.data().run_outs()[1].as_ref().expect("the surface runs out at 1");
+    match limit.beside {
+        BesideRunOut::Solved {
+            anchor: (anchor, _), ..
+        } => anchor,
+        BesideRunOut::Modelled(_) => panic!("the cross sections beside the end are solved"),
+    }
+}
+
+/// The ball by which the cross sections beside the run-out at the end `k` of `b` are modelled, from its data.
+fn modelled_ball(b: &BlendSurface, k: usize) -> ModelledBall {
+    let limit = b.data().run_outs()[k].as_ref().expect("the surface runs out there");
+    match limit.beside {
+        BesideRunOut::Modelled(ball) => ball,
+        BesideRunOut::Solved { .. } => panic!("the cross sections beside the end are modelled"),
+    }
 }
 
 /// Checks the contract of the anchor of a run-out at `end` of `b`: the anchor is conditioned, and the cross section
@@ -641,16 +700,27 @@ fn the_anchor_of_a_run_out_takes_the_cross_sections_known_on_the_way_as_places_o
     assert_eq!(close.x, bisected.x);
 }
 
-/// The plane z = 0 and the patch z = −a·x²·y over x in [0, 1], y in [−1, 1] (degree 2 in u = x, 1 in v = (y + 1) / 2),
-/// with the line along x where both meet: the normals of the two differ by the angle a·x² along the line, so the
-/// supports touch to the second order at x = 0, as the two Faces of the spoke of a dart of a Subd body do at the
-/// dart. Seen from above, the patch bends down beyond y = 0.
-fn second_order_touch_parts(a: f64) -> (Surface, Surface, Curve) {
-    let u = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("clamped"));
+/// The plane z = 0 and the patch z = −(a·x² + `lacking`)·y over x in [0, `length`], y in [−`width`, `width`] (degree 2
+/// in u = x / length, 1 in v = (y / width + 1) / 2), with the line along x where both meet: the normals of the two
+/// differ by the angle a·x² + `lacking` along the line. Seen from above, the patch bends down beyond y = 0.
+fn hardly_opening_parts(a: f64, lacking: f64, (length, width): (f64, f64)) -> (Surface, Surface, Curve) {
+    opening_parts(&[lacking, lacking, a * length * length + lacking], (length, width))
+}
+
+/// The parts of [`hardly_opening_parts`] with the patch z = −s(x)·y, whose slope s is the polynomial of the Bernstein
+/// coefficients `slopes` over [0, `length`], in u of the degree of that polynomial.
+fn opening_parts(slopes: &[f64], (length, width): (f64, f64)) -> (Surface, Surface, Curve) {
+    let degree = slopes.len() - 1;
+    let ends = [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat();
+    let u = Arc::new(KnotVector::new(degree, ends, false).expect("clamped"));
     let v = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("clamped"));
-    let (xs, cs, ys) = ([0.0, 0.5, 1.0], [0.0, 0.0, 1.0], [-1.0, 1.0]);
-    let points: Vec<Vec3> = (0..3)
-        .flat_map(|i| ys.map(|y| Vec3::new(xs[i], y, -a * cs[i] * y)))
+    let points: Vec<Vec3> = slopes
+        .iter()
+        .enumerate()
+        .flat_map(|(i, slope)| {
+            let x = length * i as f64 / degree as f64;
+            [-width, width].map(|y| Vec3::new(x, y, -slope * y))
+        })
         .collect();
     let weights = vec![1.0; points.len()];
     let patch = Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, points, weights).expect("regular")));
@@ -661,45 +731,61 @@ fn second_order_touch_parts(a: f64) -> (Surface, Surface, Curve) {
     )
 }
 
-/// The definition of the round of r = `r` above the line of [`second_order_touch_parts`] over [0, 1], which runs out
-/// at 0, where the supports touch to the second order, grown from its middle.
-fn second_order_touch_definition(a: f64, r: f64) -> BlendDefinition {
-    let (flat, patch, edge) = second_order_touch_parts(a);
-    // On the patch u is x and v = 1/2 the line y = 0; on the plane the place of the point of the line.
+/// The definition of the round of the law `radius` above the line of [`hardly_opening_parts`] over the length of the
+/// patch, which runs out at 0, grown from its middle.
+fn hardly_opening_definition(a: f64, lacking: f64, (length, width): (f64, f64), radius: Law) -> BlendDefinition {
+    running_out_at_the_start(hardly_opening_parts(a, lacking, (length, width)), length, radius)
+}
+
+/// The definition of the round of the law `radius` above the line of `parts`, parts as those of
+/// [`hardly_opening_parts`] over [0, `length`] (the first of them may be such a patch as well), which runs out at 0,
+/// grown from its middle.
+fn running_out_at_the_start(
+    (flat, patch, edge): (Surface, Surface, Curve),
+    length: f64,
+    radius: Law,
+) -> BlendDefinition {
+    // On a patch v = 1/2 is the line y = 0; on the plane the place of the point of the line.
     let seeds = |t: f64| {
-        [
-            flat.uv_of(edge.eval(t), Vec2::ZERO).expect("a plane"),
-            Vec2::new(t, 0.5),
-        ]
+        let on_patch = Vec2::new(t / length, 0.5);
+        [flat.uv_of(edge.eval(t), Vec2::ZERO).unwrap_or(on_patch), on_patch]
     };
-    let (middle, end) = (seeds(0.5), seeds(0.0));
+    let (middle, end) = (seeds(length / 2.0), seeds(0.0));
     BlendDefinition::new(
         BlendSupport::Surface(flat.clone(), NormalSide::Positive),
         BlendSupport::Surface(patch, NormalSide::Positive),
-        circular(Law::Constant(r)),
+        circular(radius),
         edge.clone(),
-        (0.0, 1.0),
+        (0.0, length),
         BlendStart::RunOuts(BlendRunOuts {
-            start: RunOutStart::Grown(0.5, middle),
+            start: RunOutStart::Grown(length / 2.0, middle),
             ends: [Some(RunOutEnd::Tangent(end)), None],
         }),
     )
     .expect("a circle between two surfaces")
 }
 
+/// The parts of [`hardly_opening_parts`] over x in [0, 1], y in [−1, 1] whose supports touch to the second order at
+/// x = 0, as the two Faces of the spoke of a dart of a Subd body do at the dart.
+fn second_order_touch_parts(a: f64) -> (Surface, Surface, Curve) {
+    hardly_opening_parts(a, 0.0, (1.0, 1.0))
+}
+
+/// The definition of the round of r = `r` above the line of [`second_order_touch_parts`] over [0, 1], which runs out
+/// at 0, where the supports touch to the second order, grown from its middle.
+fn second_order_touch_definition(a: f64, r: f64) -> BlendDefinition {
+    hardly_opening_definition(a, 0.0, (1.0, 1.0), Law::Constant(r))
+}
+
 /// The round of [`second_order_touch_definition`], built by the rule of the build: over its spine.
 fn second_order_touch_round(a: f64, r: f64) -> BlendSurface {
-    let d = second_order_touch_definition(a, r);
-    BlendSurface::new_continued(
-        d.left().clone(),
-        d.right().clone(),
-        d.section().clone(),
-        d.edge().clone(),
-        (d.t0(), d.t1()),
-        *d.start(),
-        None,
-    )
-    .expect("a ball fits along the whole edge and runs out at 0")
+    by_the_rule(&second_order_touch_definition(a, r)).expect("a ball fits along the whole edge and runs out at 0")
+}
+
+/// The round of [`second_order_touch_round`] with the cross sections beside its end 0 modelled.
+fn modelled_second_order_touch_round(a: f64, r: f64) -> BlendSurface {
+    by_the_rule(&with_modelled_ends(&second_order_touch_definition(a, r)))
+        .expect("a ball fits along the whole edge and runs out at 0")
 }
 
 /// The opening of the supports at the contact points of the exact cross section of `b` at u.
@@ -714,29 +800,452 @@ fn opening_at(b: &BlendSurface, u: f64) -> f64 {
 #[test]
 fn a_round_runs_out_where_its_supports_touch_to_the_second_order() {
     // The opening closes like the square of the distance from the end, x² here: the stretch whose cross sections are
-    // not conditioned is long (the opening of a conditioned one, 3.2e-3, is reached at u = 0.057), and its nodes take
-    // the motion their own cross sections resolve, from the opening at which the rounding at the ball over the accuracy
-    // allows it on (6e-5, at u = 0.008). The fit meets the exact cross sections all over that stretch.
-    let b = second_order_touch_round(1.0, 0.1);
-    assert!(matches!(b.definition().guide(), BlendGuide::Spine(_)));
-    let ratio = opening_at(&b, 0.02) / opening_at(&b, 0.01);
-    assert!(
-        (ratio - 4.0).abs() < 0.1,
-        "the supports touch to the second order: {ratio}"
-    );
-    let build = Build::of_surface(&b);
-    for u in [0.004, 0.01, 0.02, 0.03, 0.045] {
-        let s = solution_at(&b, u);
-        // Every place lies where the model of the motion was taken before.
-        assert!(!build.is_conditioned(&s), "the cross section at {u} is not conditioned");
-        assert!(u < 0.008 || build.resolves_its_motion(&s), "the motion at {u}");
-        // The general case: the fit against the exact cross section there.
-        let [left, right] = build.contact_deviation(&b.fitted_point(u), &s);
+    // not conditioned is long (the opening of a conditioned one, 3.2e-3, is reached at u = 0.057). The system, solved
+    // below its target, tells where they lie down to an opening of 1.6e-5 at u = 0.004, and resolves their motion from
+    // the opening on at which the rounding at the ball over the accuracy allows it (6e-5, at u = 0.008). The fit meets
+    // the exact cross sections all over that stretch, whether the surface solves them there or models them.
+    for (b, modelled) in [
+        (second_order_touch_round(1.0, 0.1), false),
+        (modelled_second_order_touch_round(1.0, 0.1), true),
+    ] {
+        assert!(matches!(b.definition().guide(), BlendGuide::Spine(_)));
+        let ratio = opening_at(&b, 0.02) / opening_at(&b, 0.01);
         assert!(
-            left <= 2.0 * FIT_ACCURACY && right <= 2.0 * FIT_ACCURACY,
-            "the fit carries the contact points at {u}: {left:e}, {right:e}"
+            (ratio - 4.0).abs() < 0.1,
+            "the supports touch to the second order: {ratio}"
+        );
+        let free = without_limits(&b);
+        let build = Build::of(&free);
+        let first = build.first().expect("a cross section at the start");
+        for u in [0.004, 0.01, 0.02, 0.03, 0.045] {
+            assert_eq!(Build::of_surface(&b).beside_run_out(u).is_some(), modelled, "at {u}");
+            let s = build.march(&first, u).expect("a cross section of the general system");
+            assert!(!build.is_conditioned(&s), "the cross section at {u} is not conditioned");
+            assert!(u < 0.008 || build.resolves_its_motion(&s), "the motion at {u}");
+            // The general case: the fit against the exact cross section there.
+            let [left, right] = build.contact_deviation(&b.fitted_point(u), &s);
+            assert!(
+                left <= 2.0 * FIT_ACCURACY && right <= 2.0 * FIT_ACCURACY,
+                "the fit carries the contact points at {u}: {left:e}, {right:e}"
+            );
+        }
+    }
+}
+
+/// The places of [0, 1] halfway and nearer to a run-out at which the modelled cross sections are asked, as parts of the
+/// way from the anchor to it.
+const PARTS_OF_THE_WAY: [f64; 5] = [0.1, 0.3, 0.5, 0.8, 0.95];
+
+#[test]
+fn a_modelled_cross_section_beside_a_run_out_holds_the_ball_between_two_tubes() {
+    // The ball outside two tubes in a T touches both with its centre at R + r from either axis, in the plane x = y:
+    // C = ρ·(sin ψ, sin ψ, −cos ψ) with ρ = R + r. At the point R·(sin φ, sin φ, −cos φ) of the edge it lies in the
+    // normal plane of the edge: 2ρ·sin ψ·cos φ − ρ·cos ψ·sin φ = R·sin φ·cos φ. The model takes the place across the
+    // edge from the anchor and the limit, the centre from each tube, and meets that ball.
+    let tube = 7.25;
+    for r in [2.0, 10.0, 40.0] {
+        let b = modelled_tubes_in_a_t(r);
+        let build = Build::of_surface(&b);
+        let [anchor, _] = modelled_ball(&b, 1).way;
+        let rho = tube + r;
+        for part in PARTS_OF_THE_WAY {
+            let u = anchor + part * (1.0 - anchor);
+            assert!(build.beside_run_out(u).is_some());
+            let e = b.edge().eval(u);
+            let (phi_sin, phi_cos) = (e.x / tube, -e.z / tube);
+            let (a, c) = (2.0 * rho * phi_cos, rho * phi_sin);
+            let psi = atan2(c, a) + asin(tube * phi_sin * phi_cos / sqrt(a * a + c * c));
+            let ball = Vec3::new(sin(psi), sin(psi), -cos(psi)) * rho;
+            let s = solution_at(&b, u);
+            assert!(
+                s.ball.dist(ball) < 10.0 * CORRECTOR_TARGET,
+                "r = {r} at {u}: {:e}",
+                s.ball.dist(ball)
+            );
+            // Both contact points lie on their tubes, a radius from the ball.
+            for (contact, along) in s.contacts.iter().zip([Vec3::Y, Vec3::X]) {
+                let off = contact.cross(along).length() - tube;
+                assert!(
+                    off.abs() < 10.0 * CORRECTOR_TARGET,
+                    "r = {r} at {u}: {off:e} off its tube"
+                );
+                assert!((contact.dist(s.ball) - r).abs() < CORRECTOR_TARGET);
+            }
+        }
+    }
+}
+
+#[test]
+fn modelled_cross_sections_go_on_with_two_derivatives_from_the_anchor() {
+    // The ball with its first two derivatives and the unknowns with their first beside the anchor are those at the
+    // anchor itself, solved from both supports.
+    for (b, k) in [
+        (modelled_tubes_in_a_t(10.0), 1),
+        (modelled_second_order_touch_round(1.0, 0.1), 0),
+    ] {
+        let build = Build::of_surface(&b);
+        let [anchor, end] = modelled_ball(&b, k).way;
+        let at = solution_at(&b, anchor);
+        assert!(build.beside_run_out(at.u).is_none(), "the anchor itself is solved");
+        let accel = build.ball_acceleration(&at).expect("its second order");
+        let way = end - anchor;
+        let step = 1e-6 * way;
+        let beside = solution_at(&b, anchor + step);
+        assert!(build.beside_run_out(beside.u).is_some(), "beside it is modelled");
+        let beside_accel = build.ball_acceleration(&beside).expect("its second order");
+        // Over the way each derivative counts with its power; the step moves them by its part of the way.
+        let moved = |from: Vec3, to: Vec3, by: f64| from.dist(to) * by;
+        assert!(moved(at.ball, beside.ball, 1.0) < 1e-5 * at.ball_rate.length() * way.abs() + 10.0 * CORRECTOR_TARGET);
+        assert!(moved(at.ball_rate, beside.ball_rate, way.abs()) < 100.0 * CORRECTOR_TARGET);
+        assert!(moved(accel, beside_accel, way * way) < 100.0 * CORRECTOR_TARGET);
+        for i in 0..4 {
+            assert!(
+                (at.x[i] - beside.x[i]).abs() < 1e-5 * (at.rate[i] * way).abs() + 10.0 * CORRECTOR_TARGET,
+                "x{i}"
+            );
+            assert!(
+                (at.rate[i] - beside.rate[i]).abs() * way.abs() < 100.0 * CORRECTOR_TARGET,
+                "the rate of x{i}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_derivatives_of_a_modelled_cross_section_are_those_of_the_cross_sections_beside_it() {
+    // Against central differences of the modelled cross sections, the step a hundredth of the way: of a round of
+    // constant radius along the edge and over its spine, and of one whose radius varies.
+    let growing = Law::linear(Sample { at: 0.0, value: 0.08 }, Sample { at: 1.0, value: 0.16 });
+    let varying = hardly_opening_definition(1.0, 0.0, (1.0, 1.0), growing);
+    let surfaces = [
+        (modelled_tubes_in_a_t(10.0), 1),
+        (modelled_second_order_touch_round(1.0, 0.1), 0),
+        (along_the_edge(with_modelled_ends(&varying)), 0),
+    ];
+    for (n, (b, k)) in surfaces.iter().enumerate() {
+        let build = Build::of_surface(b);
+        let [anchor, end] = modelled_ball(b, *k).way;
+        let way = end - anchor;
+        let h = 1e-2 * way.abs();
+        for part in PARTS_OF_THE_WAY {
+            let u = anchor + part * way;
+            let (s, before, after) = (solution_at(b, u), solution_at(b, u - h), solution_at(b, u + h));
+            let ball_accel = build.ball_acceleration(&s).expect("its second order");
+            // In units of the way: the first derivative times it, the second one times its square.
+            let by_way = |v: f64, power: i32| v * (0..power).fold(1.0, |p, _| p * way.abs());
+            let rate = (after.ball - before.ball) * (0.5 / h);
+            assert!(
+                by_way(rate.dist(s.ball_rate), 1) < 1e-4 * by_way(s.ball_rate.length(), 1) + 1e-7,
+                "{n} at {u}"
+            );
+            let accel = (after.ball_rate - before.ball_rate) * (0.5 / h);
+            assert!(
+                by_way(accel.dist(ball_accel), 2) < 1e-4 * by_way(s.ball_rate.length(), 1) + 1e-7,
+                "{n} at {u}"
+            );
+            // A contact point is solved to the target of a Newton; the step passes that on a hundred times.
+            for (i, &own) in s.rate.iter().enumerate() {
+                let rate = (after.x[i] - before.x[i]) * (0.5 / h);
+                assert!(
+                    by_way((rate - own).abs(), 1) < 1e-4 * by_way(own.abs(), 1) + 100.0 * CORRECTOR_TARGET,
+                    "{n}: x{i}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_contact_points_beside_a_tangent_end_lie_in_the_plane_of_the_cross_section() {
+    // The supports lean along the edge beside the end, so that a ball touches either by itself beside the plane its
+    // cross section lies in. The contact points the model carries lie in it all the same, for a constant radius and for
+    // one that varies, up to the end; so the contact curve and its place on the support are one point at one parameter.
+    let growing = Law::linear(Sample { at: 0.0, value: 0.08 }, Sample { at: 1.0, value: 0.16 });
+    let varying = hardly_opening_definition(1.0, 0.0, (1.0, 1.0), growing);
+    let surfaces = [
+        (modelled_tubes_in_a_t(10.0), 1),
+        (modelled_second_order_touch_round(1.0, 0.1), 0),
+        (along_the_edge(with_modelled_ends(&varying)), 0),
+    ];
+    for (n, (b, k)) in surfaces.iter().enumerate() {
+        let build = Build::of_surface(b);
+        let [anchor, end] = modelled_ball(b, *k).way;
+        let way = end - anchor;
+        for part in PARTS_OF_THE_WAY.into_iter().chain([1.0]) {
+            let s = solution_at(b, anchor + part * way);
+            assert!(build.beside_run_out(s.u).is_some());
+            for side in 0..2 {
+                let on = build.contact_on_support(&s, side);
+                let level = (on - s.ball).dot(s.ball_rate) + s.radius * s.radius_rate;
+                assert!(
+                    level.abs() < 10.0 * CORRECTOR_TARGET * s.ball_rate.length(),
+                    "{n}: {level:e} out of the plane at {part} of the way, side {side}"
+                );
+            }
+        }
+        let (t0, t1) = b.range();
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let (on_blend, on_support, deviation) =
+                b.contact_pcurves(side, t0, t1).expect("contact curves up to the end");
+            assert!(deviation < pm_numerics::LINEAR_RESOLUTION, "{n}: {deviation:e}");
+            let support = b.support(side).surface();
+            for i in 0..=100 {
+                let u = anchor + way * f64::from(i) / 100.0;
+                let (p, q) = (on_blend.eval(u), on_support.eval(u));
+                let apart = b.eval(p.x, p.y).dist(support.eval(q.x, q.y));
+                assert!(apart <= deviation, "{n}: {apart:e} apart at {u}, {deviation:e} said");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_round_closes_where_its_supports_lack_a_little_to_be_tangent_at_the_end_of_a_long_touch() {
+    // The supports open by 6.4e-3·x² + 1e-5, as a fitted Face beside the wall it was made tangent to: within 0.15 of
+    // the end they open by less than the waviness of such a Face, and what they lack at the end moves the contact
+    // points of a ball of 6 by 6e-5 there. The cross sections solved from both do not run into the point, and the
+    // build of a round whose supports are taken at their word fails; with those beside the end modelled it closes.
+    let (lacking, r) = (1e-5, 6.0);
+    let solved = hardly_opening_definition(6.4e-3, lacking, (8.0, 4.0), Law::Constant(r));
+    assert!(super::built(BlendBuild::new(solved.clone(), None).expect("a build"), None).is_err());
+    assert!(by_the_rule(&solved).is_err());
+    let d = with_modelled_ends(&solved);
+    for b in [
+        along_the_edge(d.clone()),
+        by_the_rule(&d).expect("a ball fits along the whole edge"),
+    ] {
+        let build = Build::of_surface(&b);
+        let limit = b.data().run_outs()[0].as_ref().expect("a run-out at 0");
+        let [left, right] = limit.solution.contacts;
+        assert!(left.dist(right) < CORRECTOR_TARGET, "closed: {:e}", left.dist(right));
+        assert!(
+            left.length() < r * lacking,
+            "in the point where the line ends: {left:?}"
+        );
+        for u in [0.0, 0.01, 0.05, 0.1, 0.5, 1.0, 4.0] {
+            let s = solution_at(&b, u);
+            let c = b.fitted_point(u);
+            // The ball lies a radius above the plane and above the patch, within what they lack.
+            assert!((s.ball.z - r).abs() < r * lacking, "{u}: {:e}", s.ball.z - r);
+            for (side, contact) in [(0, c.left), (1, c.right)] {
+                let on = b.definition().support_position(side, contact);
+                let off = on.dist(s.ball) - r;
+                assert!(off.abs() < r * lacking, "{u}: {off:e} on the support {side}");
+            }
+        }
+        // The band is as wide as the opening turns the ball, its contact point on the patch a little farther along.
+        for u in [0.01, 0.1, 1.0] {
+            let s = solution_at(&b, u);
+            let width = (s.contacts[0] - s.contacts[1]).dot(Vec3::Y);
+            let turned = r * (6.4e-3 * u * u + lacking);
+            assert!(
+                (width - turned).abs() < 0.01 * turned + r * lacking,
+                "{u}: {width:e} against {turned:e}"
+            );
+        }
+        assert!(build.beside_run_out(limit.solution.u).is_some());
+    }
+}
+
+#[test]
+fn a_round_has_no_width_where_its_supports_turn_the_other_way_beside_the_end() {
+    // The supports open by 3.4e-3·x²·(x − 0.3): 2.4e-3 at 1 from the end, and to the other side by up to 1.4e-5 within
+    // 0.3 of it, as a fitted Face does beside the wall it was made tangent to. A ball of 6 on each of them by itself
+    // has its right contact point up to 8e-5 left of the left one there. The round takes both at one place, on both
+    // supports, and is as wide as the supports turn the ball from where they open to its side.
+    let (steep, turn, r) = (3.4e-3, 0.3, 6.0);
+    let (length, width) = (2.4, 4.0);
+    let slope = |x: f64| steep * x * x * (x - turn);
+    let most = steep * 4.0 / 27.0 * turn * turn * turn;
+    let slopes = [0.0, 0.0, -steep * turn * length * length / 3.0, slope(length)];
+    let d = with_modelled_ends(&running_out_at_the_start(
+        opening_parts(&slopes, (length, width)),
+        length,
+        Law::Constant(r),
+    ));
+    for b in [
+        along_the_edge(d.clone()),
+        by_the_rule(&d).expect("a ball fits along the whole edge"),
+    ] {
+        for x in [0.02, 0.1, 0.2, 0.28] {
+            let s = solution_at(&b, x);
+            assert!(Build::of_surface(&b).beside_run_out(x).is_some());
+            let apart = s.contacts[0].dist(s.contacts[1]);
+            assert!(apart < 10.0 * CORRECTOR_TARGET, "{x}: {apart:e} apart");
+        }
+        for x in [0.32, 0.4, 0.6, 0.8, 1.0] {
+            let s = solution_at(&b, x);
+            let (band, turned) = ((s.contacts[0] - s.contacts[1]).dot(Vec3::Y), r * slope(x));
+            assert!(
+                (band - turned).abs() < 0.01 * turned + r * most,
+                "{x}: {band:e} against {turned:e}"
+            );
+        }
+        for i in 0..=40 {
+            let x = length * f64::from(i) / 40.0;
+            let (s, c) = (solution_at(&b, x), b.fitted_point(x));
+            assert!((s.ball.z - r).abs() < r * most, "{x}: {:e}", s.ball.z - r);
+            for (side, contact) in [(0, c.left), (1, c.right)] {
+                let off = b.definition().support_position(side, contact).dist(s.ball) - r;
+                assert!(off.abs() < 2.0 * FIT_ACCURACY, "{x}: {off:e} on the support {side}");
+            }
+        }
+    }
+}
+
+#[test]
+fn two_contact_points_the_wrong_way_round_take_the_place_halfway_between() {
+    let at = |value: f64, rate: f64| Jet::new([value, rate]);
+    // In their order, and at one place, each keeps its own with its motion.
+    for told in [[at(-2.0, 1.0), at(3.0, 5.0)], [at(0.5, 1.0), at(0.5, 5.0)]] {
+        assert_eq!(in_order(told), Ok(told));
+    }
+    // The wrong way round both take the middle, and its motion.
+    let half = MAX_LOCAL_TOL / 2.0;
+    let middle = at(0.25, 3.0);
+    let told = [at(0.25 + 0.9 * half, 1.0), at(0.25 - 0.9 * half, 5.0)];
+    let [left, right] = in_order(told).expect("within the largest local tolerance");
+    for place in [left, right] {
+        assert!((place.value() - middle.value()).abs() < 1e-15);
+        assert_eq!(place.derivative(1), middle.derivative(1));
+    }
+    // By more than a tolerance can hold the supports tell another side.
+    let told = [at(0.25 + 1.1 * half, 1.0), at(0.25 - 1.1 * half, 5.0)];
+    assert_eq!(in_order(told), Err(SolveError::NotConverged));
+}
+
+/// The knots of degree 3 over [0, `length`], each end four times, with the knots `inner` between.
+fn cubic_knots(length: f64, inner: &[f64]) -> Vec<f64> {
+    let ends = |at: f64| [at; 4];
+    ends(0.0)
+        .into_iter()
+        .chain(inner.iter().copied())
+        .chain(ends(length))
+        .collect()
+}
+
+#[test]
+fn a_fit_beside_a_tangent_end_gets_no_breaks_at_the_knots_of_its_supports() {
+    // A round of 6 whose supports lack 4e-6 to be tangent at its end, both cubics with knots close to the end. Between
+    // them they part by up to about 8e-6, one up and one down, as Faces within the tolerance of their edge. The model
+    // lays the ball halfway between both: the images of a contact point lie farther apart than a fit within its budget
+    // leaves them, by half of what the supports part. The exact cross sections say so themselves and the fit meets
+    // them, so no finer fit could bring the images together: the round gets no break at the knots, and says how far
+    // the images lie apart.
+    let (a, lacking, length, width) = (6.4e-3, 4e-6, 8.0, 4.0);
+    let inner = [0.09, 0.23, 0.37, 0.52, 0.66, 0.93];
+    let knots = cubic_knots(length, &inner);
+    // The support z = −(a·x² + lacking)·y over the width, or the plane z = 0, moved by up to 2/3 of `apart` over the
+    // span [0.09, 0.66] of the function of the fifth control point.
+    let support = |[a, lacking]: [f64; 2], apart: f64| {
+        let points: Vec<Vec3> = (0..knots.len() - 4)
+            .flat_map(|i| {
+                // The blossom of the point at the three knots of the control point.
+                let [p, q, r] = [knots[i + 1], knots[i + 2], knots[i + 3]];
+                let slope = a * (p * q + q * r + r * p) / 3.0 + lacking;
+                let z = if i == 4 { apart } else { 0.0 };
+                [-width, width].map(|y| Vec3::new((p + q + r) / 3.0, y, z - slope * y))
+            })
+            .collect();
+        let weights = vec![1.0; points.len()];
+        let of_length_one = knots.iter().map(|x| x / length).collect();
+        let u = Arc::new(KnotVector::new(3, of_length_one, false).expect("simple knots"));
+        let v = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("clamped"));
+        Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, points, weights).expect("regular")))
+    };
+    let (flat, patch) = (support([0.0; 2], 6e-6), support([a, lacking], -6e-6));
+    let (_, _, edge) = hardly_opening_parts(a, lacking, (length, width));
+    let definition = running_out_at_the_start((flat, patch, edge), length, Law::Constant(6.0));
+    let round = along_the_edge(with_modelled_ends(&definition));
+    let apart = round.data().chunks()[0].contact_error().map(|error| error.apart);
+    assert!(
+        apart
+            .iter()
+            .all(|&apart| apart > CARRIED_CONTACT_ACCURACY && apart < 6e-6),
+        "{apart:?}"
+    );
+    for u in round.breaks(0.0, length) {
+        assert!(inner.iter().all(|knot| (u - knot).abs() > 1e-4), "a break at {u}");
+    }
+}
+
+#[test]
+fn a_fit_beside_a_modelled_end_gets_breaks_at_the_knots_between_which_its_support_is_unevenly_parametrized() {
+    // A round of 1 between a floor and a patch that opens towards it along a line of 8, with modelled cross sections
+    // beside its end 0. The floor is a plane whose parameter along the line runs back by up to `by` within a piece of
+    // 0.0056 far from that end, as a Surface fitted along a Curve with a node that lies a little beside its place. The
+    // cross sections at the ends and in the middle of the line know nothing of it, and the contact point on the floor
+    // would lie `by` beside the ball there.
+    let (length, width, at, piece) = (8.0, 4.0, 5.3, 0.0056);
+    let inner: Vec<f64> = (0..=4).map(|k| at + piece * f64::from(k) / 4.0).collect();
+    let floor = |by: f64| {
+        let knots = cubic_knots(length, &inner);
+        let points: Vec<Vec3> = (0..knots.len() - 4)
+            .flat_map(|i| {
+                // x = u · length from the means of the knots. The function of the fifth control point spans the piece
+                // alone and has the height 2/3 at its middle.
+                let even = (knots[i + 1] + knots[i + 2] + knots[i + 3]) / 3.0;
+                let x = if i == 4 { even + 1.5 * by } else { even };
+                [-width, width].map(|y| Vec3::new(x, y, 0.0))
+            })
+            .collect();
+        let weights = vec![1.0; points.len()];
+        let of_length_one = knots.iter().map(|x| x / length).collect();
+        let u = Arc::new(KnotVector::new(3, of_length_one, false).expect("simple knots"));
+        let v = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("clamped"));
+        Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, points, weights).expect("regular")))
+    };
+    let (_, patch, edge) = hardly_opening_parts(6.4e-3, 0.0, (length, width));
+    let definition = |by: f64| {
+        let parts = (floor(by), patch.clone(), edge.clone());
+        running_out_at_the_start(parts, length, Law::Constant(1.0))
+    };
+    let round = |by: f64| along_the_edge(with_modelled_ends(&definition(by)));
+    let (even, uneven) = (round(0.0), round(1.4e-5));
+    let breaks = uneven.breaks(0.0, length);
+    for knot in &inner[1..4] {
+        assert!(
+            breaks.iter().any(|&u| same_parameter(u, *knot)),
+            "{knot} is none of {breaks:?}"
         );
     }
+    let floor = uneven.support(SupportSide::Left).surface().clone();
+    for i in 0..=400 {
+        let u = at + piece * (f64::from(i) / 200.0 - 0.5);
+        let p = uneven.fitted_point(u);
+        let off = floor
+            .eval(p.left.x, p.left.y)
+            .dist(Vec3::new(p.centre.x, p.centre.y, 0.0));
+        assert!(off < CARRIED_CONTACT_ACCURACY, "{off:e} beside the ball at {u}");
+    }
+    // Where it runs back by less than a fit may miss a contact point, the fit needs no more breaks than without.
+    assert_eq!(round(1e-6).breaks(0.0, length), even.breaks(0.0, length));
+    let has_none_there = |b: &BlendSurface| b.breaks(0.0, length).iter().all(|u| (u - at).abs() > piece);
+    assert!(has_none_there(&even), "none at an even parameter");
+    // Where every cross section is solved from both supports, nobody asks between the knots.
+    let solved = along_the_edge(definition(1.4e-5));
+    assert!(has_none_there(&solved));
+    assert_eq!(
+        solved.data().chunks()[0].contact_error().map(|error| error.apart),
+        [0.0; 2]
+    );
+}
+
+#[test]
+fn a_model_beside_a_run_out_that_places_the_ball_where_no_ball_fits_is_refused() {
+    // The ball of the limit moved far across the edge: the centres over both supports part by the opening times the
+    // way, more than a tolerance could hold.
+    let b = modelled_tubes_in_a_t(10.0);
+    let build = Build::of_surface(&b);
+    let ball = modelled_ball(&b, 1);
+    let [anchor, end] = ball.way;
+    let u = anchor + 0.1 * (end - anchor);
+    let x = solution_at(&b, u).x;
+    assert!(build.modelled(&ball, u, x).is_ok());
+    let across = Vec3::new(1.0, -1.0, 0.0);
+    let mut moved = ball;
+    moved.centre[0] = moved.centre[0] + across;
+    assert_eq!(build.modelled(&moved, u, x).err(), Some(SolveError::NotConverged));
 }
 
 /// The definition `d` with its right support moved by `by`, and with it the places of the right one.
@@ -761,10 +1270,12 @@ fn a_round_closes_at_a_tangent_end_where_its_supports_miss_each_other() {
     // the cross sections lie gap / opening from those of the tubes that touch; with the gap closed they are the same up
     // to a few gaps, and at the other end the right contact point lies on the moved tube itself.
     let (tube, r) = (7.25, 10.0);
-    let touching = tubes_in_a_t_definition(tube, quarter_ellipse_with_knots(tube, &[]), r);
-    let exact = along_the_edge(touching.clone());
-    for gap in [-LINEAR_RESOLUTION, -1e-6, -4e-8, 4e-8, 1e-6, LINEAR_RESOLUTION] {
-        let missing = with_right_moved(&touching, Vec3::new(0.0, 0.0, gap));
+    let solved = tubes_in_a_t_definition(tube, quarter_ellipse_with_knots(tube, &[]), r);
+    let exact = along_the_edge(solved.clone());
+    let gaps = [-LINEAR_RESOLUTION, -1e-6, -4e-8, 4e-8, 1e-6, LINEAR_RESOLUTION];
+    let both = [&solved, &with_modelled_ends(&solved)];
+    for (touching, gap) in both.into_iter().flat_map(|d| gaps.map(|gap| (d, gap))) {
+        let missing = with_right_moved(touching, Vec3::new(0.0, 0.0, gap));
         let b = along_the_edge(missing.clone());
         let limit = b.data().run_outs()[1].as_ref().expect("a run-out at 1").solution;
         assert!(
@@ -1293,9 +1804,9 @@ fn a_blend_marched_towards_the_pole_of_a_support_keeps_its_parameters_on_one_she
         );
         let behind = b.data().chunks().first().expect("the chunk behind the core");
         assert!(
-            behind.contact_error()[0] <= pm_numerics::MAX_LOCAL_TOL,
+            behind.contact_error()[0].off <= pm_numerics::MAX_LOCAL_TOL,
             "r = {r}: the contact points on the torus lie {} off",
-            behind.contact_error()[0]
+            behind.contact_error()[0].off
         );
         let near_core = b.definition().t0() - (b.definition().t0() - behind.lo()) / 16.0;
         let exact = b.section_at(near_core).expect("a cross section near the core");

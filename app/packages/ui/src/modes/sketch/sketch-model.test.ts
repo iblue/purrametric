@@ -1,5 +1,5 @@
-import type { NameId, SplineEndsSpec } from '@purrametric/protocol';
-import { named, turned } from '@purrametric/store';
+import type { CurveImageKind, NameId, SketchView, SplineEndsSpec } from '@purrametric/protocol';
+import { named, turned, type ViewObject } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -366,39 +366,54 @@ describe('sharedEnd', () => {
   });
 });
 
+/** What an object outside a sketch that spans `space` becomes in it, of which the kernel said `image`, or nothing. */
+const kindOf = (object: ViewObject, space: SketchView['space'], image?: CurveImageKind) => {
+  const name = MODEL.line;
+  const images = new Map(image && [[name, image]]);
+  return outsideKind(name, lookupSketch({ ...TEST_SKETCH, space }, new Map([[name, object]]), images));
+};
+
 describe('outsideKind', () => {
   const BODIES = new Set([1]);
-
   it('takes vertices and points of earlier sketches and of construction curves as points', () => {
-    expect(outsideKind({ kind: 'vertex', bodies: BODIES }, 'planar')).toBe('point');
-    expect(outsideKind({ kind: 'sketchPoint' }, 'planar')).toBe('point');
-    expect(outsideKind({ kind: 'curvePoint', curve: 1 }, 'spatial')).toBe('point');
+    expect(kindOf({ kind: 'vertex', bodies: BODIES }, 'planar')).toBe('point');
+    expect(kindOf({ kind: 'sketchPoint' }, 'planar')).toBe('point');
+    expect(kindOf({ kind: 'curvePoint', curve: 1 }, 'spatial')).toBe('point');
   });
 
-  it('takes a face, a construction plane and the pieces of curves and edges as nothing', () => {
-    expect(outsideKind({ kind: 'face', planar: true, bodies: BODIES }, 'planar')).toBeNull();
-    expect(outsideKind({ kind: 'plane' }, 'spatial')).toBeNull();
-    expect(outsideKind({ kind: 'sketchPiece', entity: 1 }, 'planar')).toBeNull();
-    expect(outsideKind({ kind: 'edgePiece', edge: 1 }, 'planar')).toBeNull();
+  it('takes a face, a construction plane, the pieces of curves and edges and an unknown name as nothing', () => {
+    expect(kindOf({ kind: 'face', planar: true, bodies: BODIES }, 'planar')).toBeNull();
+    expect(kindOf({ kind: 'plane' }, 'spatial')).toBeNull();
+    expect(kindOf({ kind: 'sketchPiece', entity: 1 }, 'planar')).toBeNull();
+    expect(kindOf({ kind: 'edgePiece', edge: 1 }, 'planar')).toBeNull();
+    expect(outsideKind(9999, TEST_LOOKUP)).toBeNull();
   });
 
-  it('takes an edge or a curve of an earlier sketch by its curve, one without an entity of its own as it is', () => {
+  it('takes an edge or a curve of an earlier sketch as what the kernel says it becomes', () => {
+    const circle = { kind: 'edge', curve: 'circle', closed: true, bodies: BODIES } as const;
+    expect(kindOf(circle, 'planar', { type: 'round', center: [0, 0, 0] })).toBe('round');
+    expect(kindOf(circle, 'planar', { type: 'line', direction: [0, 1, 0] })).toBe('line');
+    expect(kindOf(circle, 'planar', { type: 'ellipse' })).toBe('ellipse');
+    expect(kindOf(circle, 'spatial', { type: 'fixedCurve' })).toBe('fixedCurve');
+  });
+
+  it('takes a curve the kernel said nothing about as its own curve, one without an entity of its own as it is', () => {
     const edge = { kind: 'edge', closed: false, bodies: BODIES } as const;
-    expect(outsideKind({ ...edge, curve: 'line' }, 'planar')).toBe('line');
-    expect(outsideKind({ ...edge, curve: 'circle' }, 'planar')).toBe('round');
-    expect(outsideKind({ kind: 'sketchCurve', curve: 'ellipse', closed: true }, 'planar')).toBe('ellipse');
-    expect(outsideKind({ ...edge, curve: 'nurbs' }, 'planar')).toBe('fixedCurve');
-    expect(outsideKind({ ...edge, curve: 'onSurface' }, 'planar')).toBe('fixedCurve');
-    expect(outsideKind({ kind: 'curve', closed: false }, 'planar')).toBe('fixedCurve');
-    expect(outsideKind({ kind: 'sketchCurve', curve: null, closed: false }, 'planar')).toBeNull();
+    expect(kindOf({ ...edge, curve: 'line' }, 'planar')).toBe('line');
+    expect(kindOf({ ...edge, curve: 'circle' }, 'planar')).toBe('round');
+    expect(kindOf({ kind: 'sketchCurve', curve: 'ellipse', closed: true }, 'planar')).toBe('ellipse');
+    expect(kindOf({ ...edge, curve: 'nurbs' }, 'planar')).toBe('fixedCurve');
+    expect(kindOf({ ...edge, curve: 'onSurface' }, 'planar')).toBe('fixedCurve');
+    expect(kindOf({ kind: 'curve', closed: false }, 'planar')).toBe('fixedCurve');
+    expect(kindOf({ kind: 'sketchCurve', curve: null, closed: false }, 'planar')).toBeNull();
   });
 
   it('takes a closed circle and an ellipse as they are into a 3D sketch, an arc as an arc', () => {
     const edge = { kind: 'edge', bodies: BODIES } as const;
-    expect(outsideKind({ ...edge, curve: 'circle', closed: true }, 'planar')).toBe('round');
-    expect(outsideKind({ ...edge, curve: 'circle', closed: true }, 'spatial')).toBe('fixedCurve');
-    expect(outsideKind({ ...edge, curve: 'circle', closed: false }, 'spatial')).toBe('round');
-    expect(outsideKind({ ...edge, curve: 'ellipse', closed: true }, 'spatial')).toBe('fixedCurve');
+    expect(kindOf({ ...edge, curve: 'circle', closed: true }, 'planar')).toBe('round');
+    expect(kindOf({ ...edge, curve: 'circle', closed: true }, 'spatial')).toBe('fixedCurve');
+    expect(kindOf({ ...edge, curve: 'circle', closed: false }, 'spatial')).toBe('round');
+    expect(kindOf({ ...edge, curve: 'ellipse', closed: true }, 'spatial')).toBe('fixedCurve');
   });
 });
 
@@ -509,7 +524,7 @@ describe('seenOf', () => {
     expect(seenOf({ type: 'created', op: 0, index: 1 })).toBeNull();
     expect(seenOf(turned({ type: 'created', op: 0, index: 1 }, 1))).toBeNull();
     expect(seenOf({ type: 'pointOf', curve: 6, role: 'center' })).toBeNull();
-    expect(seenOf({ type: 'pierce', curve: 6, near: 7 })).toBeNull();
+    expect(seenOf({ type: 'pierce', curve: 6, near: { type: 'point', name: 7 } })).toBeNull();
   });
 });
 

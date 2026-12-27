@@ -157,6 +157,7 @@ pub use result::{
     UncertainReason, UncertainRegion, Verify,
 };
 pub use square_lattice::SquareLattice;
+pub use surface_distance::PreparedSurface;
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use swept_path::{PathEnd, RunSections, SweptPath, SweptRun};
@@ -2005,7 +2006,7 @@ pub trait GeometricAlgorithmsSurface {
     /// | any, by the distance 0 | the surface itself | (u, v) |
     /// | plane | the plane moved along its normal | (u, v) |
     /// | cylinder, sphere | the same about the same axis or centre, the radius changed by the distance | (u, v) |
-    /// | torus | the same with the minor radius changed by the distance | (u, v) |
+    /// | torus | the same with the minor radius changed by the distance | (u, v), whole turns along v where the offset meets its axis |
     /// | cone | the cone of the same axis and half angle through the moved points | (u, v) moved along v |
     /// | an offset surface | the offset of its base by both distances | (u, v) |
     /// | a surface that carries one ([`Surface::carries_offset`]) | the offset surface on it | (u, v) |
@@ -2061,15 +2062,19 @@ pub trait GeometricAlgorithmsSurface {
     /// ```
     fn offset(&self, distance: f64, region: Box2) -> Result<SurfaceOffset, SurfaceOffsetError>;
 
-    /// The signed distance from the surface along its normal to its centres of curvature, where it is curved the same
-    /// everywhere towards one side: of a cylinder to its axis, of a sphere to its centre, of a torus to the middle
-    /// circle of its tube, and of a round (a blend surface with a circle of one radius) to the centres of its balls.
+    /// How far the surface over `region` can be offset to the side `side` before nothing of it is left: the largest
+    /// distance from a place of the region along the normal to the first centre of curvature there. From it on the
+    /// offset over the region is turned inside out at every place.
     ///
     /// # Returns
-    /// The radius of that curvature, positive where the centres lie on the side the normal points to, negative where
-    /// they lie on the other. None for every other surface, also for one that has such a curvature in a part only (a
-    /// cone, a free-form surface) and for an offset surface, which lies on none of those named
-    /// ([`Surface::carries_offset`]), and for a round that has no cross section where it is asked for one.
+    /// The distance, exact for a cylinder, a sphere, a cone and a torus; for a round (a blend surface with a circle of
+    /// one radius) the radius of its balls, a bound: where the edge it runs along bends more tightly nothing may be
+    /// left before. None where a place of the region has no centre on that side, or where that is not known: for every
+    /// other surface, and for a round that has no cross section where it is asked for one.
+    ///
+    /// # Parameters
+    /// - `region`: the box of (u, v), not empty, in which every place is asked. The centres of these surfaces lie the
+    ///   same all along u, so that the box of a face of one piece gives the reach of the face.
     ///
     /// # Cost
     /// O(1); for a round one cross section.
@@ -2077,46 +2082,54 @@ pub trait GeometricAlgorithmsSurface {
     /// # Examples
     /// ```
     /// use pm_geometric_algorithms::prelude::*;
-    /// use pm_geometry::{Cylinder, Frame, Plane, Surface};
-    /// use pm_numerics::Vec3;
+    /// use pm_geometry::{Cylinder, Frame, NormalSide, Surface, Torus};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
     ///
-    /// // The normal of a cylinder points away from its axis.
+    /// // The normals of a cylinder and of a torus point away from the axis and from the middle circle.
     /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
-    /// assert_eq!(Surface::Cylinder(Cylinder::new(frame, 3.0)).distance_to_centres(), Some(-3.0));
-    /// assert_eq!(Surface::Plane(Plane::new(frame)).distance_to_centres(), None);
+    /// let region = Box2::new(Vec2::new(0.0, 3.0), Vec2::new(1.0, 3.2));
+    /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 3.0));
+    /// assert_eq!(cylinder.offset_reach(NormalSide::Negative, region), Some(3.0));
+    /// assert_eq!(cylinder.offset_reach(NormalSide::Positive, region), None);
+    /// // The inside of a ring lies about its axis: 20 from it, less the 5 of the tube.
+    /// let ring = Surface::Torus(Torus::new(frame, 20.0, 5.0));
+    /// let reach = ring.offset_reach(NormalSide::Positive, region).expect("about its axis");
+    /// assert!((15.0..15.3).contains(&reach));
     /// ```
-    fn distance_to_centres(&self) -> Option<f64>;
+    fn offset_reach(&self, side: NormalSide, region: Box2) -> Option<f64>;
 
-    /// Whether the offset of the surface by `distance` is turned inside out at every point of it: the distance
-    /// reaches a centre of curvature of the surface everywhere, or passes it. That holds for the surfaces curved the
-    /// same everywhere towards one side, moved to that side by their radius or more, or to within the least size of a
-    /// feature of it ([`GeometricAlgorithmsSurface::distance_to_centres`]). Such a surface has no offset anywhere
-    /// ([`GeometricAlgorithmsSurface::offset`] fails with [`SurfaceOffsetError::Focal`] over every region); a face
-    /// on it keeps no region where its body is offset. False for every other surface, also where its offset is
-    /// turned inside out in a part (a cone beyond its apex, a free-form surface beside a tight bend).
+    /// Whether the offset of the surface by `distance` is turned inside out at every place of `region`: the distance
+    /// reaches a centre of curvature everywhere, or passes it, or comes to within the least size of a feature of it
+    /// ([`GeometricAlgorithmsSurface::offset_reach`]). Such a surface has no offset anywhere in the region
+    /// ([`GeometricAlgorithmsSurface::offset`]), and a face on it keeps no region where its body is offset. False where
+    /// something is left, and where that is not known.
     ///
     /// # Parameters
     /// - `distance`: the signed distance along the normal of the surface, in mm.
+    /// - `region`: as for [`GeometricAlgorithmsSurface::offset_reach`].
     ///
     /// # Preconditions
     /// `distance` is finite.
     ///
     /// # Cost
-    /// O(1); for a round one cross section.
+    /// That of [`GeometricAlgorithmsSurface::offset_reach`].
     ///
     /// # Examples
     /// ```
     /// use pm_geometric_algorithms::prelude::*;
-    /// use pm_geometry::{Cylinder, Frame, Surface};
-    /// use pm_numerics::Vec3;
+    /// use pm_geometry::{Cone, Cylinder, Frame, Surface};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
     ///
     /// // A cylinder of radius 3 whose normal points away from its axis: towards the axis by 4 nothing is left of it.
     /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 2.0));
     /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 3.0));
-    /// assert!(cylinder.inverted_by(-4.0));
-    /// assert!(!cylinder.inverted_by(-2.0) && !cylinder.inverted_by(4.0));
+    /// assert!(cylinder.inverted_over(-4.0, region));
+    /// assert!(!cylinder.inverted_over(-2.0, region) && !cylinder.inverted_over(4.0, region));
+    /// // Of a cone of that radius that opens, the wider end is left.
+    /// assert!(!Surface::Cone(Cone::new(frame, 3.0, 0.5)).inverted_over(-4.0, region));
     /// ```
-    fn inverted_by(&self, distance: f64) -> bool;
+    fn inverted_over(&self, distance: f64, region: Box2) -> bool;
 
     /// The offset of the surface by `distance` over the parts `held` ([`GeometricAlgorithmsSurface::offset`]), with
     /// room around each: over as much of the parts `around` as the offset is a surface over. For what is followed
@@ -2559,6 +2572,9 @@ pub trait GeometricAlgorithmsPCurve {
     /// intersected by the signed distance of the curve from the line, without projections onto the curve. A pair
     /// without a closed form is intersected over the hull of the spans of each curve that the other reaches within the
     /// tolerance (a line by its segment), which finds the same within the tolerance as the whole ranges.
+    ///
+    /// A line and a circle meet any curve at a `tol` as fine as the numbers hold. Two other curves are measured by
+    /// projections, which are accurate to [`PROJECTION_TARGET`]: at a finer `tol` a crossing of them can go unreported.
     ///
     /// # Preconditions
     /// As for [`GeometricAlgorithmsPCurve::on`] (a line has a direction of length 1) and for
@@ -3460,16 +3476,16 @@ impl GeometricAlgorithmsSurface for Surface {
         surface_offset::offset(self, distance, region)
     }
 
-    fn distance_to_centres(&self) -> Option<f64> {
-        surface_offset::distance_to_centres(self)
+    fn offset_reach(&self, side: NormalSide, region: Box2) -> Option<f64> {
+        surface_offset::offset_reach(self, side, region)
     }
 
-    fn inverted_by(&self, distance: f64) -> bool {
+    fn inverted_over(&self, distance: f64, region: Box2) -> bool {
         assert!(
             distance.is_finite(),
             "a surface is offset by a finite distance, got {distance}"
         );
-        surface_offset::inverted_by(self, distance)
+        surface_offset::inverted_over(self, distance, region)
     }
 
     fn offset_with_room(

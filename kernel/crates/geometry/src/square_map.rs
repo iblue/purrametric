@@ -489,6 +489,38 @@ impl SidesMap {
         (k, square.parameter_at(k, share).0)
     }
 
+    /// The point of side `side` itself at the share `share` along it, in the direction in which it runs, in the
+    /// parameter plane of the Surface. The sides of a Face meet at a Vertex within its tolerance only, and by a share of
+    /// that gap [`SidesMap::point`] parts from a side on the boundary of the square: what is to lie on the side takes
+    /// this point.
+    ///
+    /// # Preconditions
+    /// `side` < 4; `share` lies in [0, 1].
+    ///
+    /// # Cost
+    /// One evaluation of a curve in the parameter plane.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Line2, PCurve, Plane, SidePiece, SidesMap, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // A unit square whose last side ends a hundredth beside the start of the first one.
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// let side = |from: Vec2, to: Vec2| {
+    ///     vec![SidePiece { curve: PCurve::Line2(Line2::new(from, to - from)), t0: 0.0, t1: 1.0, reversed: false }]
+    /// };
+    /// let c = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, 1.0)];
+    /// let beside = Vec2::new(0.0, 0.01);
+    /// let sides = [side(c[0], c[1]), side(c[1], c[2]), side(c[2], c[3]), side(c[3], beside)];
+    /// let map = SidesMap::new(&plane, sides).expect("four sides");
+    /// assert_eq!(map.side_point(0, 0.5), Vec2::new(0.5, 0.0));
+    /// assert!((map.point(0.5, 0.0) - Vec2::new(0.5, 0.005)).length() < 1e-15);
+    /// ```
+    pub fn side_point(&self, side: usize, share: f64) -> Vec2 {
+        self.sides[side].at(share).0
+    }
+
     /// The pieces of side `side` in the order they run.
     ///
     /// # Preconditions
@@ -904,6 +936,38 @@ mod tests {
         }
         // Where two pieces meet, the later one.
         assert_eq!(map.on_side(0, 0.25).0, 1);
+    }
+
+    #[test]
+    fn the_point_of_a_side_lies_on_it_also_where_the_sides_leave_a_gap_at_a_corner() {
+        let c = [
+            Vec2::ZERO,
+            Vec2::new(4.0, 0.0),
+            Vec2::new(4.0, 3.0),
+            Vec2::new(0.0, 3.0),
+        ];
+        let closed = SidesMap::new(&plane(), quadrilateral(c)).expect("four sides");
+        // The last side ends beside the start of the first one, and the second consists of two pieces.
+        let gap = Vec2::new(0.0, 0.01);
+        let mut sides = quadrilateral(c);
+        let joint = Vec2::new(4.0, 1.0);
+        sides[1] = vec![line(c[1], joint), line(joint, c[2])];
+        sides[3] = vec![line(c[3], c[0] + gap)];
+        let open = SidesMap::new(&plane(), sides).expect("four sides");
+        let square =
+            |side: usize, share: f64| [(share, 0.0), (1.0, share), (1.0 - share, 1.0), (0.0, 1.0 - share)][side];
+        for share in [0.0, 0.25, 0.5, 1.0] {
+            for side in 0..SQUARE_SIDES {
+                let (s, t) = square(side, share);
+                assert!((closed.side_point(side, share) - closed.point(s, t)).length() < 1e-14);
+            }
+            // The first two sides are where they were; the map parts from the first by its share of the gap.
+            for side in [0, 1] {
+                assert!((open.side_point(side, share) - closed.side_point(side, share)).length() < 1e-14);
+            }
+            let off = open.point(share, 0.0) - open.side_point(0, share);
+            assert!((off - gap * (1.0 - share)).length() < 1e-14, "{off:?} at {share}");
+        }
     }
 
     #[test]

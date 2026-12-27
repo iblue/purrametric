@@ -4,9 +4,10 @@
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{AtDistance, LiftedCurve};
 use pm_geometry::{Carrier, Curve, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval};
-use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
+use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, larger_exact};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceId, FaceRef, Facing, LaneRef};
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -47,6 +48,13 @@ pub(super) struct Moving {
     pub(super) identity: bool,
     /// The image as given.
     pub(super) image: FaceImage,
+}
+
+/// The largest distance one of the images `moving` goes; 0 without any.
+pub(super) fn largest_distance(moving: &[Moving]) -> f64 {
+    moving.iter().fold(0.0, |most, moving| {
+        larger_exact(most, moving.distance.abs(), "distances as given; a tie changes nothing")
+    })
 }
 
 impl Moving {
@@ -121,6 +129,18 @@ impl Moving {
         self.on_own && other.on_own && self.image.is_same_as(&other.image)
     }
 
+    /// Whether both images are offsets of the faces on their own surfaces and this one goes less far than `other`, to
+    /// whichever side. Not told of other images: false.
+    pub(super) fn goes_less_far_than(&self, other: &Moving) -> bool {
+        self.on_own
+            && other.on_own
+            && compare_exact(
+                self.distance.abs(),
+                other.distance.abs(),
+                "distances as given: equal ones are the same number",
+            ) == Ordering::Less
+    }
+
     /// Whether this face and `other` are one face of the image where they meet: both on one surface, facing one side,
     /// under one image ([`FaceImage::is_same_as`]).
     pub(super) fn is_one_with(&self, other: &Moving) -> bool {
@@ -151,7 +171,8 @@ impl Moving {
         }
     }
 
-    /// The offset of a cone trimmed at its narrow end by a planar disc. The sharp ring is the
+    /// The offset of a cone that runs up to its apex, or is trimmed at its narrow end by a planar disc: the image runs
+    /// up to its own apex, whichever side of the old one that lies on. At a disc the sharp ring is the
     /// intersection of the images. Its old feet may lie beyond the new apex. Only the wide end
     /// has to survive for the cone to carry the new ring or close over the disc.
     ///
@@ -159,8 +180,7 @@ impl Moving {
     /// apex vanishes and its ring closes on the cone through the ordinary gap construction.
     ///
     /// # Cost
-    /// For an offset cone, the disc test of its Loops, one closed-form offset and the
-    /// parameter reach of the planned region. Other images take constant time.
+    /// For a cone the disc test of its Loops and [`Moving::up_to_apex`]. Other images take constant time.
     pub(super) fn capped_cone(
         &self,
         face: FaceRef<'_>,
@@ -169,8 +189,12 @@ impl Moving {
         moving: &[Moving],
         gaps: &Gaps,
     ) -> Result<Option<FacePlan>, Stop> {
-        if !self.on_own || !matches!(self.surface, Surface::Cone(_)) {
+        if !matches!(self.surface, Surface::Cone(_)) {
             return Ok(None);
+        }
+        // Along v a cone widens.
+        if self.surface.is_pole(self.own.min, LINEAR_RESOLUTION) {
+            return Ok(self.up_to_apex(needed));
         }
         let discs = face.disc_loops();
         let Some(lane) = face
@@ -187,10 +211,10 @@ impl Moving {
         if !lane.edge().is_ring() || cap.lanes().count() != 1 || !matches!(cap.surface(), Surface::Plane(_)) {
             return Ok(None);
         }
-        let Ok(found) = self.surface.offset(self.signed, Box2::from_point(self.own.max)) else {
+        let Some(plan) = self.up_to_apex(needed) else {
             return Ok(None);
         };
-        let Surface::Cone(cone) = &found.surface else {
+        let Surface::Cone(cone) = &plan.surface else {
             return Ok(None);
         };
         if !gaps.closes(lane.edge().id()) {
@@ -222,9 +246,25 @@ impl Moving {
                 }
             }
         }
+        Ok(Some(plan))
+    }
+
+    /// The image of a cone over what is needed of it, with the room, as far as the image has it: up to its own apex,
+    /// beyond which the image of the cone is turned inside out. None for a face on any other surface or moved to
+    /// another one, and where the apex lies beyond the wide end of what is needed.
+    ///
+    /// # Cost
+    /// One closed-form offset and the parameter reach of the planned region.
+    pub(super) fn up_to_apex(&self, needed: &Needed) -> Option<FacePlan> {
+        if !self.on_own || !matches!(self.surface, Surface::Cone(_)) {
+            return None;
+        }
+        // Along v a cone widens.
+        let widest = Box2::from_point(needed.region.max);
+        let found = self.surface.offset(self.signed, widest).ok()?;
         let room = needed.widened(&self.surface, needed.room).translated(found.shift);
         let region = found.surface.domain(room).range;
-        Ok(Some(FacePlan::over(self, found, region)))
+        Some(FacePlan::over(self, found, region))
     }
 
     /// The image of the face as the points at its distance from its base surface, for one whose foot lies near `near`,

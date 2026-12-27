@@ -414,10 +414,7 @@ fn build(world: &mut World, patch: &BodyPatch<'_>) -> Result<Patched, PatchError
     // A copy has the vertices of its edges in their order.
     if patch.skin.is_none() {
         for &(old, new) in &edges {
-            let ends = |world: &World, edge: EdgeId| {
-                [world.edge(edge).start(), world.edge(edge).end()].map(|v| v.map(|v| v.id()))
-            };
-            for (from, to) in ends(world, old).into_iter().zip(ends(world, new)) {
+            for (from, to) in world.edge(old).ends().into_iter().zip(world.edge(new).ends()) {
                 if let (Some(from), Some(to)) = (from, to) {
                     vertex_sources.insert(to, from);
                 }

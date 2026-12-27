@@ -19,18 +19,18 @@ pub use pm_geometry::CurvatureBounds;
 /// Where a band runs out in a point, its cross sections shrink with the way to that point, and the intervals on which
 /// they can be proven with them. A level more costs a few proofs ([`pm_trace::refine_slots`]), a fit with shorter rows
 /// those of all rows.
-const ROW_PROOF_HALVINGS: usize = 20;
+pub(super) const ROW_PROOF_HALVINGS: usize = 20;
 
 /// A fitted strip and the checks on its accepted polynomial rows.
 /// [`GeometricAlgorithmsBlendBuild::fitted_curvature_strips`] obtains
 /// both from one trial. Only [`CurvatureBounds::transverse_range`]
 /// has verified reach, even where the polynomial net continues farther.
 pub struct FittedCurvatureStrip {
-    /// Prescribed section at the lower end approached from inside.
+    /// Prescribed section at the lower end of [`CurvatureStrip::prescribed`], approached from inside.
     pub reference: pm_geometry::CurvatureArc,
     /// The polynomial Surface and PCurves on the two solver supports.
     pub strip: CurvatureStrip,
-    /// Position and reach over the entire longitudinal interval.
+    /// Position and reach over all rows with prescribed sections.
     pub bounds: CurvatureBounds,
 }
 
@@ -64,7 +64,8 @@ impl FittedCurvatureStrip {
     /// ```
     pub fn into_data(self) -> CurvatureStrip {
         let whole = longitudinal_range(&self.strip);
-        self.strip.with_proof(whole, self.bounds).confined_to(whole)
+        let prescribed = self.strip.prescribed();
+        self.strip.with_proof(prescribed, self.bounds).confined_to(whole)
     }
 }
 
@@ -109,7 +110,11 @@ pub trait GeometricAlgorithmsBlendBuild {
     /// sections and on the material retained after trimming.
     ///
     /// # Preconditions
-    /// As for [`Self::verified_curvature_strip`] with a regular ball.
+    /// As for [`Self::verified_curvature_strip`] with a regular ball. An
+    /// end may run out where the supports become tangent, with its limit in
+    /// the data of the build ([`BlendBuild::set_run_out`]): there the
+    /// prescribed sections end short of it, and one row closes the strip in
+    /// the point of the touch ([`CurvatureStrip::closed_at`]).
     /// The interior joints are strictly increasing and resolved. At
     /// each joint the ball solution is C1 and the supports are C2 with
     /// smooth incident cells. A periodic selection has no interior
@@ -194,10 +199,15 @@ impl GeometricAlgorithmsBlendBuild for BlendBuild {
     ) -> Result<Vec<FittedCurvatureStrip>, SectionRejection> {
         let build = Build::of(self);
         let definition = self.definition();
+        let mut closings = [None; 2];
+        for (closing, limit) in closings.iter_mut().zip(self.data().run_outs()) {
+            *closing = limit.as_ref().map(|limit| build.closing(shape, limit)).transpose()?;
+        }
+        let last_section = |end: usize, given: f64| closings[end].map_or(given, |(at, _)| at);
         let mut ends = Vec::with_capacity(joints.len() + 2);
-        ends.push(definition.t0());
+        ends.push(last_section(0, definition.t0()));
         ends.extend_from_slice(joints);
-        ends.push(definition.t1());
+        ends.push(last_section(1, definition.t1()));
         assert!(
             ends.windows(2)
                 .all(|p| match pm_numerics::compare_parameters(p[0], p[1]) {
@@ -213,22 +223,30 @@ impl GeometricAlgorithmsBlendBuild for BlendBuild {
             patches: [first, second],
         })?;
         let mut rows = checks.into_iter();
+        let last = nets.len() - 1;
         let strips = nets
             .into_iter()
-            .map(|net| {
+            .enumerate()
+            .map(|(i, net)| {
                 let count = net.stations.len() - 1;
                 let bounds = rows
                     .by_ref()
                     .take(count)
                     .reduce(CurvatureBounds::combined)
                     .expect("each accepted strip covers at least one checked row");
-                FittedCurvatureStrip {
-                    reference: net.reference,
-                    strip: net.strip,
-                    bounds,
+                let mut strip = net.strip;
+                for (end, outer) in [0, last].into_iter().enumerate() {
+                    if let Some((_, touch)) = closings[end].filter(|_| i == outer) {
+                        strip = build.closed_strip(&strip, end, &touch)?;
+                    }
                 }
+                Ok(FittedCurvatureStrip {
+                    reference: net.reference,
+                    strip,
+                    bounds,
+                })
             })
-            .collect();
+            .collect::<Result<_, SectionRejection>>()?;
         assert_eq!(rows.len(), 0, "every verified row belongs to one strip");
         Ok(strips)
     }
@@ -608,11 +626,11 @@ impl Build<'_> {
         self.delivered(proven, rows)
     }
 
-    /// `strip` cut to `rows`, both its springs proven there on the controls as they are: the contacts of a row whose
-    /// motion was proven on another basis are asked again.
+    /// `strip` cut to `rows` and the rows that close it in a point, which stay its ends, both its springs proven there
+    /// on the controls as they are: the contacts of a row whose motion was proven on another basis are asked again.
     ///
     /// # Preconditions
-    /// `rows` lie in the strip and their motion is proven.
+    /// `rows` lie in the strip, their motion is proven, and they adjoin its closing rows.
     ///
     /// # Errors
     /// As for [`super::GeometricAlgorithmsCurvatureStrip::verified_spring`].
@@ -621,6 +639,8 @@ impl Build<'_> {
     /// The contact proofs of the rows that the strip does not keep.
     fn delivered(&self, strip: CurvatureStrip, rows: Range) -> Result<CurvatureStrip, BlendSurfaceError> {
         use super::GeometricAlgorithmsCurvatureStrip;
+        let closing = [0, 1].into_iter().filter_map(|end| strip.closing_row(end));
+        let rows = closing.fold(rows, Range::union);
         for side in [SupportSide::Left, SupportSide::Right] {
             strip.verified_spring(self.definition, side, rows)?;
         }

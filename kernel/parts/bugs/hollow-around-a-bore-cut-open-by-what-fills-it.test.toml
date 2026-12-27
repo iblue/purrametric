@@ -1,0 +1,17 @@
+description = "A block of 40 × 20 × 40 with a bore of radius 2 through it, which a box fills from 30 to 90 degrees over half its length, and a round of 1 along an edge, open at its bottom, with a wall of 1.5. The mantle of the bore is one face that goes around the box. Beyond both its ends its image goes on up to those of the two sides of the box, and between these the cavity reaches in."
+
+# Checked by hand: the block has 32,000 − π · 2² · 20 + 1.228370 · 10 − (1 − π / 4) · 20 = 31,756.664 with 1.228370 the
+# area that the box takes from the bore. The cavity has 37 · 17 · 38.5 − π · 3.5² · 17 + 0.351659 · 7, with 0.351659 the
+# area within the radius 3.5 and beyond the images of both sides of the box, at 1.5 from them, over its length of 7.
+# 8,191.939 are left.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 20
+edges = 47
+vertices = 30
+genus = 2
+volume = 8191.939306176203
+area = 11084.739968574644
+centroid = [-0.009895623036634701, 9.994005030604965, 22.43475609596916]

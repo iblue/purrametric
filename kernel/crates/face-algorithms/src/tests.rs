@@ -12,14 +12,16 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame,
-    KnotVector, Law, Line, Line2, NormalSide, NurbsCurve, NurbsSurface, OffsetSurface, PCurve, PCurveEval, Plane,
-    Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist,
+    KnotVector, Law, Line, Line2, NormalSide, NurbsCurve, NurbsCurve2, NurbsSurface, OffsetSurface, PCurve, PCurveEval,
+    Plane, Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, atan, cos, part_bound, sin, sqrt};
+use pm_numerics::{
+    Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec2, Vec3, atan, cos, part_bound, sin, sqrt,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LanePos, LaneSpec, LoopSpec, VertexId, World,
+    BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LanePos, LaneSpec, LoopSpec, ShellId, VertexId, World,
 };
 
 use crate::classify::{Way, classify, first_crossing};
@@ -28,8 +30,8 @@ use crate::lower::{crossing_at_end, touch_at_end, touch_at_end_on_face};
 use crate::prelude::*;
 use crate::test_support::{ROUND_RANGE, on_top, top_and_round};
 use crate::{
-    Containment, Containment3, Convexity, Cusp, EnclosedFace, FaceExtent, FaceIndex, FaceIntersection, LaneIndex,
-    LineCrossingError, NoSides, Passage, SelfContact, Transition, settle_uncertain,
+    Containment, Containment3, Convexity, Cusp, EnclosedFace, FaceExtent, FaceIndex, FaceIntersection, FacePlace,
+    LaneIndex, LineCrossingError, NearestFaces, NoSides, Passage, SelfContact, Transition, settle_uncertain,
 };
 
 fn name(n: u32) -> Name {
@@ -193,6 +195,17 @@ fn uv_of(world: &World, face: FaceId, p: Vec3) -> Vec2 {
     };
     let l = plane.frame().local(p);
     Vec2::new(l.x, l.y)
+}
+
+/// Where `uv` lies relative to `face`, asked of every lane and of those an index finds, which tell the same.
+fn classified(face: FaceRef<'_>, uv: Vec2) -> Containment {
+    let found = face.classify(uv);
+    assert_eq!(
+        face.classify_with(uv, &LaneIndex::new(face)),
+        found,
+        "with an index at {uv:?}"
+    );
+    found
 }
 
 #[test]
@@ -383,23 +396,23 @@ fn a_hole_is_outside_and_the_disk_cut_out_is_inside_itself() {
     let (top, disk) = holed(&mut world, body);
     let at = |p: Vec3| uv_of(&world, top, p);
     assert_eq!(
-        world.face(top).classify(at(Vec3::new(0.5, 0.5, 1.0))),
+        classified(world.face(top), at(Vec3::new(0.5, 0.5, 1.0))),
         Containment::Outside
     );
     assert_eq!(
-        world.face(top).classify(at(Vec3::new(0.1, 0.5, 1.0))),
+        classified(world.face(top), at(Vec3::new(0.1, 0.5, 1.0))),
         Containment::Inside
     );
     assert_eq!(
-        world.face(disk).classify(at(Vec3::new(0.5, 0.55, 1.0))),
+        classified(world.face(disk), at(Vec3::new(0.5, 0.55, 1.0))),
         Containment::Inside
     );
     assert_eq!(
-        world.face(disk).classify(at(Vec3::new(0.9, 0.5, 1.0))),
+        classified(world.face(disk), at(Vec3::new(0.9, 0.5, 1.0))),
         Containment::Outside
     );
     let inner = world.face(top).inner_point();
-    assert_eq!(world.face(top).classify(inner), Containment::Inside);
+    assert_eq!(classified(world.face(top), inner), Containment::Inside);
     let middle = world.face(disk).inner_point();
     assert!((world.face(disk).point(middle) - Vec3::new(0.5, 0.5, 1.0)).length() < 0.2);
 }
@@ -511,9 +524,9 @@ fn a_path_leaving_a_sharp_tip_almost_along_it_is_retried() {
     // Far below the sliver, the path from the tip leaves it at 3 · 10⁻⁴ rad from its tangent, towards the inside: by
     // that angle alone it would enter, while the tip bends away within a few 10⁻⁸.
     let below = Vec3::new(0.1 + 1e-4, 0.2, 1.0);
-    assert_eq!(face.classify(uv_of(&world, sliver, below)), Containment::Outside);
+    assert_eq!(classified(face, uv_of(&world, sliver, below)), Containment::Outside);
     assert_eq!(
-        face.classify(uv_of(&world, sliver, Vec3::new(0.3, 0.5, 1.0))),
+        classified(face, uv_of(&world, sliver, Vec3::new(0.3, 0.5, 1.0))),
         Containment::Inside
     );
 }
@@ -551,20 +564,82 @@ fn classifying_with_the_index_of_the_lanes_gives_the_same_answers() {
     }
 }
 
-/// An L in the ground plane, [0, 4] × [0, 2] with [0, 2] × [2, 4], whose corner at (4, 0) is cut off by `cut` along
-/// both sides. Its sides all run `over` past their corners, or end as far short of them where that is negative; the
-/// vertices lie at the corners with the tolerance `tol`.
-fn loose_l(world: &mut World, facing: Facing, over: f64, tol: f64, cut: f64) -> FaceId {
-    let mut corners = [
-        (0.0, 0.0),
-        (4.0 - cut, 0.0),
-        (4.0, cut),
-        (4.0, 2.0),
-        (2.0, 2.0),
-        (2.0, 4.0),
-        (0.0, 4.0),
-    ]
-    .map(|(x, y)| Vec3::new(x, y, 0.0));
+/// A curve from `a` to `b` over [0, |b − a|] in `spans` pieces that rises and falls by `height` along y in each.
+fn ripple(a: Vec3, b: Vec3, spans: usize, height: f64) -> Curve {
+    let length = a.dist(b);
+    let breaks: Vec<f64> = (0..=spans).map(|k| length * k as f64 / spans as f64).collect();
+    let pieces: Vec<[Vec3; 6]> = (0..spans)
+        .map(|k| {
+            std::array::from_fn(|i| {
+                let along = k as f64 + i as f64 / 5.0;
+                a + (b - a) * (along / spans as f64) + Vec3::Y * (height * sin(TAU * along))
+            })
+        })
+        .collect();
+    let curve = NurbsCurve::from_c2_quintics(&breaks, &pieces, None).expect("regular");
+    Curve::Nurbs(Arc::new(curve))
+}
+
+#[test]
+fn a_point_just_beside_a_long_lane_is_classified_by_a_short_path_across_it() {
+    // A side of forty pieces that ripples by a fifth of the resolution, and points 10⁻⁴ to both sides of it: a path
+    // from its middle to one a quarter of its length away stays within the tolerance of the lane over a tenth of that
+    // way. With an index the path starts beside the point, and nothing is searched for how near it runs to the lane: at
+    // most the point is projected onto the edges beside it, to tell that it lies off them.
+    use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
+    let mut world = World::new();
+    let (sheet, _) = sheet_with_a_side(&mut world, |a, b| ripple(a, b, 40, 0.2 * LINEAR_RESOLUTION));
+    let face = world.face(sheet);
+    let index = LaneIndex::new(face);
+    let counted = |uv: Vec2, index: Option<&LaneIndex>| {
+        let (answer, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || match index {
+            Some(index) => face.classify_with(uv, index),
+            None => face.classify(uv),
+        });
+        (answer, record.expect("recorded").counters.get(Counter::Projections))
+    };
+    for x in [0.05, 1.0, 2.0, 3.03, 3.95] {
+        // The nearer pair lies past the tolerance of the edge, but its paths are too short for the coarse one.
+        for off in [1e-4, 1.5 * LINEAR_RESOLUTION] {
+            for (y, expected) in [(off, Containment::Inside), (-off, Containment::Outside)] {
+                let (nearby, few) = counted(Vec2::new(x, y), Some(&index));
+                let (general, many) = counted(Vec2::new(x, y), None);
+                assert_eq!((nearby, general), (expected, expected), "at ({x}, {y})");
+                assert!(few <= 3, "at ({x}, {y}): {few}");
+                assert!(
+                    x == 2.0 || many > 50,
+                    "at ({x}, {y}): {many} from the middle of the lane"
+                );
+            }
+        }
+    }
+    // Beyond its corner at the origin every lane is nearest with an end, from which no path starts: the paths from the
+    // middles of the lanes tell these points.
+    for (x, y) in [
+        (-1e-3, -1e-3),
+        (-1e-3, 1e-4),
+        (1e-4, -1e-3),
+        (-4e-5, -4e-5),
+        (-1e-5, -1e-5),
+    ] {
+        let uv = Vec2::new(x, y);
+        assert_eq!(face.classify_with(uv, &index), Containment::Outside, "at {uv:?}");
+        assert_eq!(face.classify(uv), Containment::Outside, "at {uv:?} without an index");
+    }
+}
+
+/// A sheet in the ground plane whose one loop runs along straight sides through `corners`. The side from each to the
+/// next is moved by what `moved` gives for its index and runs `over` past both corners, or ends as far short of them
+/// where that is negative; the vertices lie at the corners with the tolerance `tol`. On an inward face the loop runs
+/// the other way.
+fn sheet_of_sides(
+    world: &mut World,
+    facing: Facing,
+    corners: &[(f64, f64)],
+    moved: impl Fn(usize) -> Vec3,
+    (over, tol): (f64, f64),
+) -> FaceId {
+    let mut corners: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
     // Seen from the other side of the plane the same loop runs the other way.
     if facing == Facing::Inward {
         corners.reverse();
@@ -572,12 +647,12 @@ fn loose_l(world: &mut World, facing: Facing, over: f64, tol: f64, cut: f64) -> 
     let body = world.add_body(BodyKind::Sheet, name(8));
     let shell = world.add_shell(body);
     let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
-    let vertices = corners.map(|p| world.add_vertex(p, Some(tol), None));
+    let vertices: Vec<_> = corners.iter().map(|&p| world.add_vertex(p, Some(tol), None)).collect();
     let lanes = (0..corners.len())
         .map(|i| {
             let next = (i + 1) % corners.len();
             let along = (corners[next] - corners[i]).normalized().expect("not zero");
-            let line = Curve::Line(Line::new(corners[i], along));
+            let line = Curve::Line(Line::new(corners[i] + moved(i), along));
             let (t0, t1) = (-over, corners[i].dist(corners[next]) + over);
             let ends = [vertices[i], vertices[next]].map(Some);
             LaneSpec {
@@ -598,9 +673,150 @@ fn loose_l(world: &mut World, facing: Facing, over: f64, tol: f64, cut: f64) -> 
 }
 
 #[test]
+fn a_ring_whose_ends_lie_farther_apart_than_the_finest_tolerance_does_not_wind() {
+    // A disk of radius 2 in a flat patch 4000 wide over [-1/2, 1/2]². Its one edge ends 2·10⁻⁸ farther out than it
+    // starts: a ring closed far within the linear resolution, but in the parameters of the patch not within the finest
+    // tolerance of a path, about 10⁻¹². A short path that starts less than that before its end meets it there; it goes
+    // around no period, and there is no next copy that would report that. The last piece of the edge is short, so that
+    // the place beside a point is found that near to the end, and the ends lie at the origin of the parameter plane,
+    // where the numbers tell such places apart.
+    const WIDE: f64 = 4000.0;
+    const GAP: f64 = 2e-8;
+    const PIECES: usize = 40;
+    const LAST: f64 = 1.0 / 2000.0;
+    let length = 2.0 * TAU;
+    let breaks: Vec<f64> = (0..PIECES)
+        .map(|k| length * k as f64 / PIECES as f64)
+        .chain([length * (1.0 - LAST), length])
+        .collect();
+    let around = |size: f64| {
+        // The place at t, and what it moves by per unit of t and per square of it.
+        let at = |t: f64| {
+            let (along, across) = (
+                Vec3::new(cos(t / 2.0), sin(t / 2.0), 0.0),
+                Vec3::new(-sin(t / 2.0), cos(t / 2.0), 0.0),
+            );
+            let (radius, growth) = (2.0 + GAP * t / length, GAP / length);
+            let place = along * radius - Vec3::X * 2.0;
+            let (speed, turn) = (
+                along * growth + across * (radius / 2.0),
+                across * growth - along * (radius / 4.0),
+            );
+            [place * size, speed * size, turn * size]
+        };
+        let piece = |ends: &[f64]| {
+            let ([p, dp, ddp], [q, dq, ddq]) = (at(ends[0]), at(ends[1]));
+            let h = ends[1] - ends[0];
+            let (from, to) = (p + dp * (h / 5.0), q - dq * (h / 5.0));
+            let beside = |near: Vec3, end: Vec3, bend: Vec3| near * 2.0 - end + bend * (h * h / 20.0);
+            [p, from, beside(from, p, ddp), beside(to, q, ddq), to, q]
+        };
+        let pieces: Vec<[Vec3; 6]> = breaks.windows(2).map(piece).collect();
+        Curve::Nurbs(Arc::new(
+            NurbsCurve::from_c2_quintics(&breaks, &pieces, None).expect("regular"),
+        ))
+    };
+    let rim = around(1.0);
+    assert!(rim.eval(0.0).coincides(rim.eval(length), LINEAR_RESOLUTION));
+    let knots = || Arc::new(KnotVector::new(1, vec![-0.5, -0.5, 0.5, 0.5], false).expect("knots"));
+    let corners = [(-0.5, -0.5), (-0.5, 0.5), (0.5, -0.5), (0.5, 0.5)];
+    let corners = corners.map(|(x, y)| Vec3::new(x, y, 0.0) * WIDE).to_vec();
+    let patch = NurbsSurface::new(knots(), knots(), corners, Vec::new()).expect("regular");
+    let mut world = World::new();
+    let body = world.add_body(BodyKind::Sheet, name(8));
+    let shell = world.add_shell(body);
+    let lane = LaneSpec {
+        pcurve: around(1.0 / WIDE).on_plane(&Plane::new(Frame::WORLD), 0.0, length).0,
+        edge: world.add_edge(rim.clone(), 0.0, length, None, None, None, None),
+        direction: Direction::Along,
+    };
+    let loops = vec![LoopSpec { lanes: vec![lane] }];
+    let patch = Surface::Nurbs(Arc::new(patch));
+    let disk = world.add_face(shell, patch, Facing::Outward, name(80), None, loops);
+    let face = world.face(disk);
+    let index = LaneIndex::new(face);
+    for from_end in [0.0, 1e-9, 1e-3] {
+        for at in [rim.eval(from_end), rim.eval(length - from_end)] {
+            for off in [2e-5, 1e-3, 1e-2] {
+                let place = |by: f64| (Vec2::new(at.x, at.y) + Vec2::new(at.x + 2.0, at.y) * (by / 2.0)) * (1.0 / WIDE);
+                for (uv, expected) in [(place(off), Containment::Outside), (place(-off), Containment::Inside)] {
+                    let context = format!("{off} beside the ring {from_end} from an end, at {uv:?}");
+                    assert_eq!(face.classify_with(uv, &index), expected, "{context}");
+                    assert_eq!(face.classify(uv), expected, "{context} without an index");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_point_beside_two_lanes_that_lie_on_each_other_is_told_by_another_lane() {
+    // A slit from the lower side and one that sticks out of the right side as a spike: their two sides lie on each
+    // other within the tolerance, the second beside the first or past it. A path that started on either would take the
+    // noise between them for the slit.
+    let slit = [
+        (0.0, 0.0),
+        (2.0, 0.0),
+        (2.0, 2.0),
+        (2.0, 0.0),
+        (4.0, 0.0),
+        (4.0, 4.0),
+        (0.0, 4.0),
+    ];
+    let spike = [
+        (0.0, 0.0),
+        (4.0, 0.0),
+        (4.0, 2.0),
+        (6.0, 2.0),
+        (4.0, 2.0),
+        (4.0, 4.0),
+        (0.0, 4.0),
+    ];
+    for (corners, second, way, expected) in [
+        (slit, 2, Vec3::X, Containment::Inside),
+        (spike, 3, Vec3::Y, Containment::Outside),
+    ] {
+        for beside in [-2e-8, 0.0, 2e-8] {
+            let mut world = World::new();
+            let moved = |side: usize| if side == second { way * beside } else { Vec3::ZERO };
+            let sheet = sheet_of_sides(&mut world, Facing::Outward, &corners, moved, (0.0, LINEAR_RESOLUTION));
+            let face = world.face(sheet);
+            let index = LaneIndex::new(face);
+            // Along the two sides and to both sides of them.
+            let from = Vec2::new(corners[second].0, corners[second].1);
+            let to = Vec2::new(corners[second + 1].0, corners[second + 1].1);
+            for (share, off) in [0.1, 0.5, 0.9].into_iter().flat_map(|k| [-3e-5, 3e-5].map(|d| (k, d))) {
+                let uv = from + (to - from) * share + Vec2::new(way.x, way.y) * off;
+                let context = format!("{beside} beside the first, at {uv:?}");
+                assert_eq!(face.classify_with(uv, &index), expected, "{context}");
+                assert_eq!(face.classify(uv), expected, "{context} without an index");
+            }
+        }
+    }
+}
+
+/// An L in the ground plane, [0, 4] × [0, 2] with [0, 2] × [2, 4], whose corner at (4, 0) is cut off by `cut` along
+/// both sides. Its sides all run `over` past their corners, or end as far short of them where that is negative; the
+/// vertices lie at the corners with the tolerance `tol`.
+fn loose_l(world: &mut World, facing: Facing, over: f64, tol: f64, cut: f64) -> FaceId {
+    let corners = [
+        (0.0, 0.0),
+        (4.0 - cut, 0.0),
+        (4.0, cut),
+        (4.0, 2.0),
+        (2.0, 2.0),
+        (2.0, 4.0),
+        (0.0, 4.0),
+    ];
+    sheet_of_sides(world, facing, &corners, |_| Vec3::ZERO, (over, tol))
+}
+
+#[test]
 fn a_point_near_a_vertex_is_told_though_the_lanes_run_past_each_other_there_or_end_apart() {
-    // Where the lanes end apart a path passes between them, and where they run past each other it crosses one of them
-    // beyond the other: the segment that closes the loop there counts for the side that is missing.
+    // Beyond the corner that looks outwards the left of what runs past lies outside, and at the one that looks inwards
+    // the two sides cover the face twice: a path that started there would tell a side wrong or count to neither. Where
+    // the lanes end apart, a path passes between them. The side that cuts the corner off is too short to have a place
+    // clear of both its vertices.
     let (tol, cut) = (1e-3, 1.4e-3);
     for (over, facing) in [6e-4, -6e-4]
         .into_iter()
@@ -917,10 +1133,10 @@ fn a_point_a_period_away_from_a_thin_face_is_classified_as_its_copy_beside_the_f
         (Vec2::new(0.501, 0.0), Containment::Outside),
         (Vec2::new(0.25, 0.002), Containment::Inside),
     ] {
-        assert_eq!(face.classify(uv), side, "at {uv:?}");
+        assert_eq!(classified(face, uv), side, "at {uv:?}");
         for k in [-1.0, 1.0, 2.0] {
             let copy = uv + Vec2::new(k * TAU, 0.0);
-            assert_eq!(face.classify(copy), side, "at {copy:?}");
+            assert_eq!(classified(face, copy), side, "at {copy:?}");
         }
     }
 }
@@ -1284,7 +1500,13 @@ fn two_faces_along_the_y_axis(world: &mut World, other: &Surface, width: f64) ->
 /// The plane through the y axis that leaves it along (cos φ, 0, −sin φ), at the angle φ to the ground: u along that
 /// direction, v along y.
 fn plane_at(phi: f64) -> Surface {
-    let normal = Vec3::new(sin(phi), 0.0, cos(phi));
+    plane_leaning_at(phi, 0.0)
+}
+
+/// The plane of [`plane_at`] turned about its line u by the angle `lean`: it leaves the origin alike across the y axis
+/// and rises from it along the axis, by `lean` to first order after the length 1.
+fn plane_leaning_at(phi: f64, lean: f64) -> Surface {
+    let normal = Vec3::new(sin(phi), 0.0, cos(phi)) * cos(lean) - Vec3::Y * sin(lean);
     let across = Vec3::new(cos(phi), 0.0, -sin(phi));
     Surface::Plane(Plane::new(
         Frame::new(Vec3::ZERO, normal, across).expect("perpendicular"),
@@ -1341,6 +1563,49 @@ fn the_opening_in_the_middle_of_an_edge_speaks_for_the_whole_only_where_the_edge
             assert!(edge.middle_convexity().is_convex());
         }
     }
+}
+
+#[test]
+fn the_opening_of_an_edge_is_what_its_faces_turn_across_it_and_not_what_they_part_along_it() {
+    // The faces part along the edge, which the edge holds by its tolerance, by six times what they turn across it.
+    let (across, lean) = (6e-5, 3.6e-4);
+    for phi in [across, 0.0, -across, 0.7, -0.7] {
+        let mut world = World::new();
+        let edge = two_faces_along_the_y_axis(&mut world, &plane_leaning_at(phi, lean), 1.0);
+        world.edge_mut(edge).set_tol(lean);
+        let edge = world.edge(edge);
+        let turned = edge.opening(0.5);
+        assert!(
+            (turned - phi).abs() < 1e-15,
+            "{turned:e} where the plane falls by {phi:e}"
+        );
+        // Over a size at which the lean alone would part the faces by more than an edge may be off, only what they
+        // turn across it gives it a side.
+        let side = edge.convexity(0.5, 2.0 * MAX_LOCAL_TOL / lean);
+        assert_eq!(side.is_smooth(), phi.abs() < lean, "{side:?}");
+        let normals: Vec<Vec3> = edge.lanes().map(|lane| OrientedLaneRef::normal(lane, 0.5)).collect();
+        assert!(
+            normals[0].angle(normals[1]) > 0.99 * lean,
+            "the normals lean against each other"
+        );
+    }
+}
+
+#[test]
+fn an_edge_whose_curve_stands_still_opens_there_by_the_angle_between_the_normals() {
+    let mut world = World::new();
+    let edge = two_faces_along_the_y_axis(&mut world, &plane_at(0.3), 1.0);
+    // The curve of the points t² · (t, 1, 0): on a patch u · (v, 1, 0), which runs together in the origin, along
+    // u = t², v = t. Its derivative is zero at the start.
+    let knots = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+    let corners = vec![Vec3::ZERO, Vec3::ZERO, Vec3::Y, Vec3::X + Vec3::Y];
+    let patch = NurbsSurface::new(knots.clone(), knots, corners, Vec::new()).expect("a patch with a pole");
+    let along = NurbsCurve2::bezier(vec![Vec2::ZERO, Vec2::new(0.0, 0.5), Vec2::new(1.0, 1.0)]).expect("regular");
+    let curve = SurfaceCurve::new(Surface::Nurbs(Arc::new(patch)), PCurve::Nurbs2(Arc::new(along)));
+    assert_eq!(curve.derivatives(0.0, 1).at(1), Vec3::ZERO);
+    world.edge_mut(edge).set_curve(Curve::Surface(Arc::new(curve)));
+    let opening = world.edge(edge).opening(0.0);
+    assert!((opening - 0.3).abs() < 1e-15, "{opening}");
 }
 
 #[test]
@@ -1573,6 +1838,12 @@ fn data_line(a: Vec3, b: Vec3) -> Curve {
 /// The square sheet [0, 4]² in the ground plane whose side from the origin along x is the data of an intersection
 /// ([`data_line`]), the other sides lines; with that side, an edge of the rim of the sheet with one lane.
 fn sheet_with_a_side_of_data(world: &mut World) -> (FaceId, EdgeId) {
+    sheet_with_a_side(world, data_line)
+}
+
+/// The square sheet [0, 4]² in the ground plane whose side from the origin along x is the curve `side` gives between
+/// its two corners, over [0, 4], the other sides lines; with that side, an edge of the rim of the sheet with one lane.
+fn sheet_with_a_side(world: &mut World, side: impl Fn(Vec3, Vec3) -> Curve) -> (FaceId, EdgeId) {
     let body = world.add_body(BodyKind::Sheet, name(8));
     let shell = world.add_shell(body);
     let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
@@ -1582,7 +1853,7 @@ fn sheet_with_a_side_of_data(world: &mut World) -> (FaceId, EdgeId) {
         .map(|i| {
             let (a, b) = (corners[i], corners[(i + 1) % 4]);
             let curve = if i == 0 {
-                data_line(a, b)
+                side(a, b)
             } else {
                 Curve::Line(Line::new(a, (b - a).normalized().expect("not zero")))
             };
@@ -1933,6 +2204,69 @@ fn the_distance_to_a_face_is_that_to_its_foot_inside_and_to_its_boundary_outside
 }
 
 #[test]
+fn the_nearest_place_of_a_face_lies_inside_it_or_on_the_lane_it_is_nearest_to() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = world.face(box_face(&world, body, 1));
+    let nearest = |p: Vec3| top.nearest_below(p, f64::INFINITY).expect("below infinity");
+    // Over the middle the foot, whatever the height.
+    let above = nearest(Vec3::new(0.5, 0.25, 3.0));
+    assert!((above.distance - 2.0).abs() < 1e-12);
+    let FacePlace::Inside(uv) = above.at else {
+        panic!("over the interior: {above:?}")
+    };
+    assert!(top.point(uv).dist(Vec3::new(0.5, 0.25, 1.0)) < 1e-12);
+    // Beyond an edge the foot on that edge, beyond a corner the corner, on the first of the two lanes that end there.
+    let point = |place: FacePlace| match place {
+        FacePlace::Boundary(lane, t) => (lane, top.lane_at(lane).edge().curve().eval(t)),
+        FacePlace::Inside(uv) => panic!("beyond the face: {uv:?}"),
+    };
+    let beside = nearest(Vec3::new(2.0, 0.25, 1.5));
+    assert!((beside.distance - sqrt(1.25)).abs() < 1e-12);
+    assert!(point(beside.at).1.dist(Vec3::new(1.0, 0.25, 1.0)) < 1e-12);
+    let corner = nearest(Vec3::new(2.0, 2.0, 1.0));
+    let (lane, at) = point(corner.at);
+    assert!(at.dist(Vec3::new(1.0, 1.0, 1.0)) < 1e-12);
+    let first = (0..4)
+        .find(|&index| {
+            let edge = top.lane_at(LanePos { r#loop: 0, index }).edge();
+            edge.vertices().any(|v| v.point().dist(at) < 1e-12)
+        })
+        .expect("a corner of the face");
+    assert_eq!((lane.r#loop, lane.index), (0, first));
+    // On an edge the lane of that edge, and the distance is that of `distance_below`, with the same bound.
+    let on = nearest(Vec3::new(1.0, 0.25, 1.0));
+    assert!(on.distance < 1e-12 && point(on.at).1.dist(Vec3::new(1.0, 0.25, 1.0)) < 1e-12);
+    for p in [
+        Vec3::new(0.5, 0.25, 3.0),
+        Vec3::new(2.0, 0.25, 1.5),
+        Vec3::new(2.0, 2.0, 1.0),
+    ] {
+        assert_eq!(Some(nearest(p).distance), top.distance_below(p, f64::INFINITY));
+        assert_eq!(top.nearest_below(p, nearest(p).distance), None);
+    }
+}
+
+#[test]
+fn the_nearest_place_of_a_face_without_edges_lies_inside_it() {
+    let mut world = World::new();
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let body = world.add_body(BodyKind::Solid, name(7));
+    let shell = world.add_shell(body);
+    let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+    let ball = world.add_face(shell, sphere, Facing::Outward, name(54), None, vec![]);
+    let nearest = world
+        .face(ball)
+        .nearest_below(Vec3::new(0.0, 3.0, 0.0), f64::INFINITY)
+        .expect("below infinity");
+    assert!((nearest.distance - 1.0).abs() < 1e-12);
+    let FacePlace::Inside(uv) = nearest.at else {
+        panic!("a sphere has no boundary: {nearest:?}")
+    };
+    assert!(world.face(ball).point(uv).dist(Vec3::new(0.0, 2.0, 0.0)) < 1e-12);
+}
+
+#[test]
 fn the_depth_of_a_foot_is_its_distance_to_the_nearest_edge_inside_the_face_and_nothing_beside_it() {
     let mut world = World::new();
     let body = unit(&mut world);
@@ -2034,6 +2368,79 @@ fn the_distance_to_a_body_is_the_least_over_its_faces_with_the_nearest_face() {
     // Far from the body, what is enough is no reason to report a face that is not the nearest within it.
     let (coarse, _) = index.distance(&world, Vec3::new(0.5, 0.5, 3.0), 10.0);
     assert!((2.0 - 1e-12..=10.0).contains(&coarse));
+}
+
+#[test]
+fn the_nearest_place_of_a_body_lies_inside_a_face_or_on_an_edge_of_it() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let index = FaceIndex::new(world.body(body));
+    let (above, top) = index.nearest(&world, Vec3::new(0.5, 0.25, 3.0), 0.0);
+    let FacePlace::Inside(uv) = above.at else {
+        panic!("over the middle of the top: {above:?}");
+    };
+    assert_eq!(top, box_face(&world, body, 1));
+    assert!((above.distance - 2.0).abs() < 1e-12);
+    assert!(world.face(top).point(uv).dist(Vec3::new(0.5, 0.25, 1.0)) < 1e-12);
+    let (beside, face) = index.nearest(&world, Vec3::new(2.0, 0.5, 2.0), 0.0);
+    let FacePlace::Boundary(lane, t) = beside.at else {
+        panic!("beyond an edge: {beside:?}");
+    };
+    assert!((beside.distance - sqrt(2.0)).abs() < 1e-12);
+    let on_edge = world.face(face).lane_at(lane).edge().curve().eval(t);
+    assert!(on_edge.dist(Vec3::new(1.0, 0.5, 1.0)) < 1e-12);
+}
+
+#[test]
+fn faces_prepared_for_many_questions_answer_to_the_bit_as_the_index_and_the_faces() {
+    let mut world = World::new();
+    // A box, a rod, and a sheet with a face that twists: the strip z = 2xy.
+    let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([0.0, 1.0, 2.0]), 1.0);
+    let twisted = world.edge(edge).lanes().next().expect("two faces").face().body().id();
+    let bodies = [unit(&mut world), cylinder(&mut world), twisted];
+    // Over a face, beside one, near an edge and a corner, on the boundary, inside and far away.
+    let probes = [
+        Vec3::new(0.5, 0.25, 3.0),
+        Vec3::new(0.4, 0.6, 0.5),
+        Vec3::new(2.0, 0.5, 1.5),
+        Vec3::new(-0.5, -0.5, -0.5),
+        Vec3::new(1.0, 1.0, 1.0),
+        Vec3::new(0.3, 0.7, 0.42),
+        Vec3::new(20.0, -30.0, 10.0),
+    ];
+    for body in bodies {
+        let index = FaceIndex::new(world.body(body));
+        let faces = NearestFaces::new(&world, index.clone());
+        for p in probes {
+            assert_eq!(faces.nearest(p, 0.0), index.nearest(&world, p, 0.0), "at {p:?}");
+            let least = faces.nearest(p, 0.0).0.distance;
+            assert!(
+                !faces.come_near(p, least) && faces.come_near(p, 1.001 * least + 1e-9),
+                "at {p:?}"
+            );
+            for face in world.body(body).faces() {
+                let whole = face.nearest_below(p, f64::INFINITY).expect("below infinity");
+                for bound in [whole.distance, 2.0 * whole.distance, f64::INFINITY] {
+                    let on = faces.nearest_on(face.id(), p, bound);
+                    assert_eq!(on, face.nearest_below(p, bound), "at {p:?} below {bound}");
+                    assert_eq!(on, (whole.distance < bound).then_some(whole), "at {p:?} below {bound}");
+                }
+            }
+        }
+        assert_eq!(faces.index().faces(), index.faces());
+    }
+    let none = NearestFaces::new(&world, FaceIndex::of_faces(&world, Vec::new()));
+    assert!(!none.come_near(Vec3::ZERO, f64::INFINITY));
+}
+
+#[test]
+#[should_panic(expected = "a face of the index is asked")]
+fn the_nearest_place_of_a_face_that_the_index_does_not_hold_is_a_bug() {
+    let mut world = World::new();
+    let (body, other) = (unit(&mut world), cylinder(&mut world));
+    let faces = NearestFaces::new(&world, FaceIndex::new(world.body(body)));
+    let beside = world.body(other).faces().next().expect("a face").id();
+    faces.nearest_on(beside, Vec3::ZERO, f64::INFINITY);
 }
 
 #[test]
@@ -3016,14 +3423,14 @@ fn a_point_near_a_lane_in_the_parameter_plane_but_off_its_edge_in_space_is_class
     let id = mantle_strip(&mut world, 2.0, FRAC_PI_2, (0.0, 10.0), false);
     let face = world.face(id);
     let off = 1.3e-5 / 2.0;
-    assert_eq!(face.classify(Vec2::new(FRAC_PI_2 - off, 7.9)), Containment::Inside);
-    assert_eq!(face.classify(Vec2::new(FRAC_PI_2 + off, 7.9)), Containment::Outside);
+    assert_eq!(classified(face, Vec2::new(FRAC_PI_2 - off, 7.9)), Containment::Inside);
+    assert_eq!(classified(face, Vec2::new(FRAC_PI_2 + off, 7.9)), Containment::Outside);
     // The general case: farther from the lane, the same answers.
-    assert_eq!(face.classify(Vec2::new(FRAC_PI_2 - 0.1, 7.9)), Containment::Inside);
-    assert_eq!(face.classify(Vec2::new(FRAC_PI_2 + 0.1, 7.9)), Containment::Outside);
+    assert_eq!(classified(face, Vec2::new(FRAC_PI_2 - 0.1, 7.9)), Containment::Inside);
+    assert_eq!(classified(face, Vec2::new(FRAC_PI_2 + 0.1, 7.9)), Containment::Outside);
     // Within the tolerance in space it lies on the boundary.
     assert!(matches!(
-        face.classify(Vec2::new(FRAC_PI_2 - 0.4 * LINEAR_RESOLUTION, 7.9)),
+        classified(face, Vec2::new(FRAC_PI_2 - 0.4 * LINEAR_RESOLUTION, 7.9)),
         Containment::Boundary(..)
     ));
 }
@@ -3039,12 +3446,12 @@ fn a_point_beyond_a_face_narrower_in_the_parameter_plane_than_its_tolerance_is_o
     let wide = mantle_strip(&mut world, 82.0, 0.1, (0.0, 0.26), true);
     for far in [Vec2::new(-0.5, 0.13), Vec2::new(-0.5, 0.1), Vec2::new(0.5, 0.13)] {
         assert_eq!(
-            world.face(narrow).classify(far),
+            classified(world.face(narrow), far),
             Containment::Outside,
             "beyond the strip at {far:?}"
         );
         assert_eq!(
-            world.face(wide).classify(far),
+            classified(world.face(wide), far),
             Containment::Outside,
             "beyond the wide strip at {far:?}"
         );
@@ -3355,6 +3762,81 @@ fn the_inner_points_begin_with_the_inner_point_and_all_lie_inside() {
         at(0.25, 0.75).expect("the short piece"),
     );
     assert_eq!(short, long + 1, "{points:?}");
+}
+
+#[test]
+fn spread_points_lie_all_over_the_face_also_in_its_corners() {
+    let mut world = World::new();
+    // A rectangle of 4 by 2: four lines, on each of them four points.
+    let rectangle = polygon_sheet(&mut world, &[&[(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)]]);
+    let points: Vec<Vec2> = world.face(rectangle).spread_points(4).collect();
+    assert_eq!(points.len(), 16);
+    for (k, p) in points.iter().enumerate() {
+        let at = Vec2::new((k % 4) as f64 + 0.5, (k / 4) as f64 * 0.5 + 0.25);
+        assert!((*p - at).length() < 1e-9, "point {k}: {p:?} instead of {at:?}");
+    }
+    // One line: the middle.
+    let alone: Vec<Vec2> = world.face(rectangle).spread_points(1).collect();
+    assert_eq!(alone.len(), 1);
+    assert!((alone[0] - Vec2::new(2.0, 1.0)).length() < 1e-9);
+    // With a notch and a hole: none in either, one at least on every piece of a line, all of them inside.
+    let outer = [
+        (0.0, 0.0),
+        (4.0, 0.0),
+        (4.0, 2.0),
+        (2.5, 2.0),
+        (2.5, 1.0),
+        (1.5, 1.0),
+        (1.5, 2.0),
+        (0.0, 2.0),
+    ];
+    let hole = [(0.5, 0.5), (0.5, 1.5), (1.0, 1.5), (1.0, 0.5)];
+    let face = polygon_sheet(&mut world, &[&outer, &hole]);
+    let face = world.face(face);
+    let points: Vec<Vec2> = face.spread_points(6).collect();
+    for &p in &points {
+        assert_eq!(face.classify(p), Containment::Inside, "{p:?}");
+    }
+    let on = |v: f64, from: f64, to: f64| {
+        let is_on = |p: &&Vec2| (p.y - v).abs() < 1e-9 && p.x > from && p.x < to;
+        points.iter().filter(is_on).count()
+    };
+    // The line at 7/6 meets three pieces, of half a unit, of half a unit and of one and a half.
+    let v = 7.0 / 6.0;
+    assert_eq!(
+        [on(v, 0.0, 0.5), on(v, 1.0, 1.5), on(v, 2.5, 4.0)],
+        [1, 1, 2],
+        "{points:?}"
+    );
+}
+
+#[test]
+fn spread_points_of_a_face_without_loops_lie_all_over_its_range() {
+    let mut world = World::new();
+    let body = world.add_body(pm_topology::BodyKind::Solid, Name::numbered(None, Token::Body, 1));
+    let shell = world.add_shell(body);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let sphere = Surface::Sphere(pm_geometry::Sphere::new(frame, 2.0));
+    let facing = pm_topology::Facing::Outward;
+    let face = world.add_face(
+        shell,
+        sphere,
+        facing,
+        Name::numbered(None, Token::Side, 1),
+        None,
+        vec![],
+    );
+    let points: Vec<Vec3> = world
+        .face(face)
+        .spread_points(4)
+        .map(|uv| world.face(face).point(uv))
+        .collect();
+    assert_eq!(points.len(), 16);
+    // Two of the lines run above the equator and two below, and on each the points look to all four sides.
+    assert_eq!(points.iter().filter(|p| p.z > 0.0).count(), 8);
+    for side in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y] {
+        assert_eq!(points.iter().filter(|p| p.dot(side) > 0.0).count(), 8);
+    }
 }
 
 #[test]
@@ -4260,6 +4742,66 @@ fn a_shell_that_encloses_nothing_has_no_orientation() {
         );
     }
     assert_eq!(world.shell(shell).try_points_outward(None), None);
+    // So it bounds no solid.
+    let first = world.shell(shell).faces().next().expect("two discs").id();
+    assert_eq!(world.body(flat).shells_by_solid(), Err(first));
+}
+
+/// A new shell of `body` that is a sphere about `centre` of radius `r`, facing `facing`.
+fn round_shell(world: &mut World, body: BodyId, centre: Vec3, r: f64, facing: Facing) -> ShellId {
+    let shell = world.add_shell(body);
+    let frame = Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel");
+    let sphere = Surface::Sphere(Sphere::new(frame, r));
+    world.add_face(shell, sphere, facing, name(91), None, Vec::new());
+    shell
+}
+
+#[test]
+fn a_cavity_belongs_to_the_innermost_outer_shell_around_it() {
+    // A ball of 10 with a cavity of 8, in which a ball of 6 stands that has a cavity of 2, whatever their order in the
+    // body.
+    for turned in [false, true] {
+        let mut world = World::new();
+        let body = world.add_body(BodyKind::Solid, name(9));
+        let mut radii = [10.0, 8.0, 6.0, 2.0];
+        if turned {
+            radii.reverse();
+        }
+        let shells = radii.map(|r| {
+            let facing = if r == 10.0 || r == 6.0 {
+                Facing::Outward
+            } else {
+                Facing::Inward
+            };
+            round_shell(&mut world, body, Vec3::ZERO, r, facing)
+        });
+        let of = |r: f64| shells[radii.iter().position(|&other| other == r).expect("one of the four")];
+        let mut solids = vec![(of(10.0), vec![of(8.0)]), (of(6.0), vec![of(2.0)])];
+        if turned {
+            solids.reverse();
+        }
+        assert_eq!(world.body(body).shells_by_solid(), Ok(solids), "turned {turned}");
+    }
+}
+
+#[test]
+fn a_cavity_that_touches_its_outer_shell_lies_in_it() {
+    // A ball as wide and as high as the cylinder around it: along its equator, where the first point inside its face
+    // lies, it touches the mantle.
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let outer = world.body(body).outer_shell().expect("a shell").id();
+    let cavity = round_shell(&mut world, body, Vec3::new(0.0, 0.0, 1.0), 1.0, Facing::Inward);
+    assert_eq!(world.body(body).shells_by_solid(), Ok(vec![(outer, vec![cavity])]));
+}
+
+#[test]
+fn a_cavity_in_no_outer_shell_bounds_no_solid() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let beside = round_shell(&mut world, body, Vec3::new(5.0, 0.0, 0.0), 1.0, Facing::Inward);
+    let face = world.shell(beside).faces().next().expect("a sphere").id();
+    assert_eq!(world.body(body).shells_by_solid(), Err(face));
 }
 
 #[test]

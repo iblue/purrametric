@@ -11,6 +11,7 @@ import type {
   ContinuityLevel,
   FeatureParameter,
   FreeformCutView,
+  FreeformEdgeChoiceView,
   FreeformEdgeView,
   FreeformEntrySpec,
   FreeformFaceView,
@@ -259,6 +260,25 @@ export function freeformReportOf(state: Pick<AppState, 'mode'>): FreeformReport 
   return answer?.status === 'shown' ? answer.freeform : null;
 }
 
+/** An edge of a chosen face with its conditions, which the kernel gives whether or not it can build the net. */
+export type EdgeChoice = Revived<FreeformEdgeChoiceView>;
+
+/** No edges: one list for every state without them, so that what reads them does not see a change. */
+const NO_EDGES: readonly EdgeChoice[] = [];
+
+/**
+ * The edges of the faces of the open Freeform with their conditions, each once, in the order of the faces and their
+ * sides: as the kernel gave them with its last answer, also where it could not build the nets. None before the first
+ * answer and without a preview.
+ *
+ * # Preconditions
+ * None.
+ */
+export function freeformEdgesOf(state: Pick<AppState, 'mode'>): readonly EdgeChoice[] {
+  const { mode } = state;
+  return (mode.kind === 'editFeature' ? shownAnswer(mode.draft.preview)?.freeformEdges : null) ?? NO_EDGES;
+}
+
 /** Whether spans are given as numbers along U and V. */
 function areFixed(spans: Revived<FreeformSpans>): spans is readonly [number, number] {
   return Array.isArray(spans);
@@ -406,20 +426,13 @@ function pageCondition(condition: ContinuityLevel | null): Condition {
 }
 
 /**
- * The edges of the rebuilt faces as the kernel reports them, each once, in the order of the faces and their sides.
+ * What the kernel reports of the edge `edge` on the nets it built; none where it built none.
  *
  * # Preconditions
  * None.
  */
-export function reportedEdges(report: FreeformReport): readonly Revived<FreeformEdgeView>[] {
-  const seen = new Set<NameId>();
-  return report.faces.flatMap((face) =>
-    face.edges.filter((edge) => {
-      const first = !seen.has(edge.edge);
-      seen.add(edge.edge);
-      return first;
-    }),
-  );
+export function reportedEdge(report: FreeformReport | null, edge: NameId): Revived<FreeformEdgeView> | null {
+  return report?.faces.flatMap((face) => face.edges).find((reported) => reported.edge === edge) ?? null;
 }
 
 /** A face that is split, with its cuts in their order. */
@@ -440,13 +453,13 @@ export function splitFaces(cuts: readonly Revived<FreeformCutView>[]): readonly 
 }
 
 /**
- * The condition of edge `edge` of the report: the one the parameters ask for it, else the one the kernel used, its
+ * The condition of edge `edge`: the one the parameters ask for it, else the one the kernel used, its
  * default.
  *
  * # Preconditions
  * None.
  */
-export function conditionOf(spec: FreeformSpec, edge: Revived<FreeformEdgeView>): Condition {
+export function conditionOf(spec: FreeformSpec, edge: EdgeChoice): Condition {
   const asked = spec.edges.find((e) => e.edge === edge.edge);
   return pageCondition(asked === undefined ? edge.used : asked.condition);
 }
@@ -470,7 +483,7 @@ export function withCondition(spec: FreeformSpec, edge: NameId, condition: Condi
  * # Preconditions
  * None.
  */
-export function conditionsOf(edge: Revived<FreeformEdgeView>): readonly Condition[] {
+export function conditionsOf(edge: EdgeChoice): readonly Condition[] {
   return edge.default === null ? CONDITIONS : CONTINUITY_LEVELS;
 }
 
@@ -481,15 +494,15 @@ export function conditionsOf(edge: Revived<FreeformEdgeView>): readonly Conditio
  * # Preconditions
  * None.
  */
-export function nextCondition(edge: Revived<FreeformEdgeView>, condition: Condition): Condition {
+export function nextCondition(edge: EdgeChoice, condition: Condition): Condition {
   const options = conditionsOf(edge);
   return options[(options.indexOf(condition) + 1) % options.length] ?? condition;
 }
 
 /**
- * The tags of the edges of the rebuilt faces in the 3D view: each with its condition, at the middle of the edge in
- * the input of the page as the kernel reports it, standing for the edge; a click on one steps its condition (see
- * `nextCondition`). An edge the input does not show has no tag; none before the kernel reports the nets.
+ * The tags of the edges of the chosen faces in the 3D view: each with its condition, at the middle of the edge in the
+ * input of the page, standing for the edge; a click on one steps its condition (see `nextCondition`), also where the
+ * kernel could not build the net. An edge the input does not show has no tag; none before the kernel gives the edges.
  *
  * # Preconditions
  * None.
@@ -501,12 +514,12 @@ export function edgeTags(
   state: Pick<AppState, 'mode' | 'views'>,
   spec: FreeformSpec,
 ): readonly FeatureMarker<FreeformSpec>[] {
-  const report = freeformReportOf(state);
-  if (report === null) {
+  const edges = freeformEdgesOf(state);
+  if (edges.length === 0) {
     return [];
   }
   const view = inputView(state);
-  return reportedEdges(report).flatMap((edge) => {
+  return edges.flatMap((edge) => {
     const middle = viewMiddle(view, edge.edge);
     const condition = conditionOf(spec, edge);
     return middle === null
@@ -526,12 +539,12 @@ export function edgeTags(
 /** Properties of the row of an edge. */
 interface EdgeRowProps {
   readonly spec: FreeformSpec;
-  readonly edge: Revived<FreeformEdgeView>;
+  readonly edge: EdgeChoice;
   readonly change: (spec: FreeformSpec) => void;
 }
 
 /**
- * An edge of a rebuilt face by its label, with the choice of its condition among those it may take (see
+ * An edge of a chosen face by its label, with the choice of its condition among those it may take (see
  * `conditionsOf`). Hovering the row emphasizes the edge, and with it its tag in the 3D view; the row is emphasized
  * while the edge is hovered, e.g. by its tag.
  */
@@ -861,21 +874,24 @@ function MissedNotes({ edge }: { readonly edge: Revived<FreeformEdgeView> }) {
 }
 
 /**
- * The section of the edges: a row per edge of the rebuilt faces with its condition, once the kernel reports them, and
- * below them how far those edges are off that the net does not meet to the kernel's own measure.
+ * The section of the edges: a row per edge of the chosen faces with its condition, once the kernel gives them, and
+ * below them how far those edges are off that the net does not meet to the kernel's own measure. The rows stay where
+ * the kernel cannot build the nets, so that the user can take back what it fails at; what an edge misses is only shown
+ * of nets it built.
  */
 function EdgeRows({ spec, change }: Omit<SectionProps, 'failure'>) {
   const t = useTranslate();
   const report = useAppState(freeformReportOf);
-  const edges = report === null ? [] : reportedEdges(report);
+  const edges = useAppState(freeformEdgesOf);
   return (
     <Section title="freeform.edges" icon="freeform">
       {edges.map((edge) => (
         <EdgeRow key={edge.edge} spec={spec} edge={edge} change={change} />
       ))}
-      {edges.map((edge) => (
-        <MissedNotes key={edge.edge} edge={edge} />
-      ))}
+      {edges.map(({ edge }) => {
+        const reported = reportedEdge(report, edge);
+        return reported !== null && <MissedNotes key={edge} edge={reported} />;
+      })}
       <div className="pm-note">{t('freeform.edgesHint')}</div>
     </Section>
   );

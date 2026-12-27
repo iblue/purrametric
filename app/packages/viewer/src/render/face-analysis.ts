@@ -1,6 +1,8 @@
-// The face analyses (zebra stripes, draft analysis, curvature maps, strain tint): the drawing of the faces in an analysis with the
-// variant of its kind, compiled when the analysis is first shown.
-import type { FaceAnalysis, Vec3 } from '../api';
+// The face analyses (zebra stripes, draft analysis, curvature maps, strain tint): the drawing of the faces in an analysis
+// with the variant of its kind, compiled when the analysis is first shown.
+import type { NameId } from '@purrametric/protocol';
+
+import type { FaceAnalysis, FaceValues, Vec3 } from '../api';
 import { check } from '../bug';
 import { rotationBlock } from '../math/mat4';
 import { length, scale } from '../math/vec3';
@@ -11,12 +13,12 @@ import { FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS } from './shaders/surface';
 import type { Program, ProgramCache } from './gl/program';
 import { ProgramVariants } from './gl/program';
 import { bindTexture } from './gl/resources';
-import type { CornerValueBuffer } from './gpu-buffers';
+import { type CornerValueBuffer, LatticeTextures } from './gpu-buffers';
 import { ANALYSIS_TINT_WEIGHT, CAP_COLOR, DRAFT_NEEDED, DRAFT_NEGATIVE, DRAFT_POSITIVE, FACE_TINT } from './palette';
 import { CURVATURE_QUANTITIES } from './curvature';
 import { analysisFragment, analysisVertex, hasCornerValues } from './shaders/analysis';
 import { STRAIN_QUANTITIES } from './strain';
-import { UNIT_SLOT_STATES, unbindTextures } from './texture-units';
+import { UNIT_LATTICE_NODES, UNIT_LATTICE_TRIANGLES, UNIT_SLOT_STATES, unbindTextures } from './texture-units';
 
 /** A direction of an analysis as a unit vector. */
 function unit(direction: Vec3): Vec3 {
@@ -46,34 +48,58 @@ export function normalizedAnalysis(analysis: FaceAnalysis): FaceAnalysis {
   }
 }
 
+/** The table `next`, or `previous` where both hold the same values by face. */
+function keptTable<T>(previous: ReadonlyMap<NameId, T>, next: ReadonlyMap<NameId, T>): ReadonlyMap<NameId, T> {
+  const same = previous.size === next.size && [...next].every(([face, values]) => previous.get(face) === values);
+  return same ? previous : next;
+}
+
 /**
- * The analysis `next`, with the values of `previous` where both are analyses of the same kind with values (curvature map
- * or strain tint) whose values are the same arrays by face: so that an analysis the UI builds anew around the same
- * values (e.g. on every change of the hover) keeps the values the viewer expanded and uploaded for it, which it
- * compares by identity. Any other analysis is `next` itself.
+ * The analysis `next`, with the values of `previous` where both have values of the same quantity (curvatures, normals,
+ * strains) and these are the same objects by face: so that an analysis the UI builds anew around the same values (e.g. on
+ * every change of the hover) keeps the values the viewer laid out and uploaded for it, which it compares by identity.
+ * Any other analysis is `next` itself.
  *
  * # Cost
  * O(f) for the f faces with values.
  */
 export function keepingValues(previous: FaceAnalysis | null, next: FaceAnalysis): FaceAnalysis {
-  if (
-    (previous?.kind !== 'curvature' && previous?.kind !== 'strain') ||
-    previous.kind !== next.kind ||
-    !('values' in next) ||
-    previous.values === next.values
-  ) {
-    return next;
-  }
-  const before = previous.values;
-  if (before.size !== next.values.size) {
-    return next;
-  }
-  for (const [face, values] of next.values) {
-    if (before.get(face) !== values) {
-      return next;
+  switch (next.kind) {
+    case 'zebra':
+    case 'draft': {
+      if (previous?.kind !== 'zebra' && previous?.kind !== 'draft') {
+        return next;
+      }
+      const normals = keptTable(previous.normals, next.normals);
+      return normals === next.normals ? next : { ...next, normals };
+    }
+    case 'curvature': {
+      const values = previous?.kind === 'curvature' ? keptTable(previous.values, next.values) : next.values;
+      return values === next.values ? next : { ...next, values };
+    }
+    case 'strain': {
+      const values = previous?.kind === 'strain' ? keptTable(previous.values, next.values) : next.values;
+      return values === next.values ? next : { ...next, values };
     }
   }
-  return { ...next, values: before };
+}
+
+/**
+ * The values of an analysis over the triangles of the faces and the numbers per node: the principal curvatures of a
+ * curvature map, the normals of zebra stripes and a draft analysis; none for a strain tint, whose values are per point.
+ */
+export function latticesOf(
+  analysis: FaceAnalysis,
+): { readonly values: ReadonlyMap<NameId, FaceValues>; readonly components: 2 | 3 } | null {
+  switch (analysis.kind) {
+    case 'zebra':
+    case 'draft':
+      return { values: analysis.normals, components: 3 };
+    case 'curvature':
+      return { values: analysis.values, components: 2 };
+    case 'strain':
+      return null;
+  }
 }
 
 export type AnalysisUniforms =
@@ -99,6 +125,8 @@ export type AnalysisUniforms =
   | 'uRange'
   | 'uBands'
   | 'uLargest'
+  | 'uLatticeTriangles'
+  | 'uLatticeNodes'
   | OverlapUniforms;
 
 const ANALYSIS_UNIFORMS: readonly AnalysisUniforms[] = [
@@ -124,27 +152,33 @@ const ANALYSIS_UNIFORMS: readonly AnalysisUniforms[] = [
   'uRange',
   'uBands',
   'uLargest',
+  'uLatticeTriangles',
+  'uLatticeNodes',
   ...OVERLAP_UNIFORMS,
 ];
 
 /**
- * The faces drawn in an analysis: their buffers and, for a curvature map or a strain tint, their values per corner;
- * none for faces without them, which an analysis that needs them cannot draw.
+ * The faces drawn in an analysis: their buffers, their values per corner for a strain tint, and their values over the
+ * triangles for every other analysis; none for faces that have none. A strain tint cannot draw faces without values.
  */
 export interface AnalysedFaces {
   readonly buffers: FaceBuffers;
   readonly values: CornerValueBuffer | null;
+  readonly lattices: LatticeTextures | null;
 }
 
 /** The shading of the faces in analyses: a variant per kind, requested when an analysis of the kind is first shown. */
 export class FaceAnalysisShading {
   private readonly variants: ProgramVariants<AnalysisUniforms>;
   private readonly tints = new Float32Array(FACE_TINT.flat());
+  /** The values of faces that have none. */
+  private readonly noLattices: LatticeTextures;
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
     programs: ProgramCache,
   ) {
+    this.noLattices = new LatticeTextures(gl);
     this.variants = new ProgramVariants(programs, (kind) => {
       check(kind === 'zebra' || kind === 'draft' || kind === 'curvature' || kind === 'strain', `no analysis ${kind}`);
       return { vertex: analysisVertex(kind), fragment: analysisFragment(kind), uniforms: ANALYSIS_UNIFORMS };
@@ -156,14 +190,19 @@ export class FaceAnalysisShading {
     return this.variants.variant(analysis.kind);
   }
 
+  /** Releases the values of faces without any; the variants belong to the program cache. */
+  dispose(): void {
+    this.noLattices.dispose();
+  }
+
   /**
    * Draws faces in an analysis with its variant `p` (see [`FaceAnalysisShading.program`]) at an opacity, pushed back
    * as the shaded faces are, so that their edges stay on top. With `overlap` (see `FaceShading.findOverlap`), faces of
    * different bodies that lie on each other are shown in stripes of both; with none, as the depth test leaves them.
    *
    * # Preconditions
-   * The analysis is normalized (see [`normalizedAnalysis`]); for a curvature map, `faces.values` holds the values of
-   * the corners of `faces.buffers`.
+   * The analysis is normalized (see [`normalizedAnalysis`]); its values in `faces` are those of `faces.buffers`: for a
+   * strain tint those of the corners, for every other analysis those over the triangles, if any.
    *
    * # Cost
    * One draw of the faces.
@@ -220,10 +259,19 @@ export class FaceAnalysisShading {
       check(faces.values !== null, 'the values of an analysis that needs them');
       faces.values.draw();
     } else {
+      const lattices = faces.lattices ?? this.noLattices;
+      bindTexture(gl, UNIT_LATTICE_TRIANGLES, gl.TEXTURE_2D, lattices.triangles);
+      gl.uniform1i(u.uLatticeTriangles, UNIT_LATTICE_TRIANGLES);
+      bindTexture(gl, UNIT_LATTICE_NODES, gl.TEXTURE_2D, lattices.nodes);
+      gl.uniform1i(u.uLatticeNodes, UNIT_LATTICE_NODES);
       faces.buffers.faces.draw(gl.TRIANGLES);
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
     unbindOverlap(gl);
-    unbindTextures(gl, [[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
+    unbindTextures(gl, [
+      [UNIT_LATTICE_TRIANGLES, gl.TEXTURE_2D],
+      [UNIT_LATTICE_NODES, gl.TEXTURE_2D],
+      [UNIT_SLOT_STATES, gl.TEXTURE_2D],
+    ]);
   }
 }

@@ -216,17 +216,13 @@ describe('the codes of a meowNURBS fill', () => {
     const codes = [
       'Parameter.StrengthOutOfRange',
       'Parameter.GuideNotCurve',
-      ...[
-        'NotClosed',
-        'NotAChain',
-        'TooManyChains',
-        'NoDomain',
-        'Singular',
-        'ContinuityNotMet',
-        'Folds',
-        'Surface',
-        'Invalid',
-      ].map((code) => `Operation.Meow.${code}`),
+      ...['NotClosed', 'NotClosed.Apart', 'NotClosed.OnClosed', 'NotClosed.OnPiece'].flatMap((code) => [
+        `Operation.Meow.${code}`,
+        `Operation.Planar.${code}`,
+      ]),
+      ...['NotAChain', 'TooManyChains', 'NoDomain', 'Singular', 'ContinuityNotMet', 'Folds', 'Surface', 'Invalid'].map(
+        (code) => `Operation.Meow.${code}`,
+      ),
     ];
     for (const locale of LOCALES) {
       for (const code of codes) {
@@ -374,6 +370,15 @@ describe('the codes of an Offset Surface', () => {
     for (const locale of LOCALES) {
       const text = DICTIONARIES[locale]['error.Operation.Offset.NothingLeft'];
       expect([locale, text.includes('{o0}'), text.includes('{n0}')]).toEqual([locale, true, true]);
+    }
+  });
+});
+
+describe('the codes of a Hollow', () => {
+  it('have a text in both languages that names where the walls are uneven', () => {
+    for (const locale of LOCALES) {
+      const text = DICTIONARIES[locale]['error.Operation.Offset.UnevenWall'];
+      expect([locale, text.includes('{o0}')]).toEqual([locale, true]);
     }
   });
 });

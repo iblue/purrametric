@@ -8,9 +8,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
-use pm_analysis::{ContinuityStatus, ContinuityTolerances, EdgeKind, MeshQuality, Tessellation};
+use pm_analysis::{ContinuityStatus, EdgeKind, MeshQuality, Tessellation};
 use pm_features::{Part, State};
-use pm_geometry::{Continuity, CurveEval, PCurveEval, SurfaceEval};
+use pm_geometry::{Continuity, ContinuityTolerances, CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_subd::{FaceKind, SubdFaces};

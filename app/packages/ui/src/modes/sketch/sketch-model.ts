@@ -3,6 +3,7 @@
 // reference geometry the sketch takes from them (the kernel adds it).
 import type {
   BasePlane,
+  CurveImageKind,
   NameId,
   Revived,
   SketchConstraintView,
@@ -13,7 +14,7 @@ import type {
   SketchView,
   TurnView,
 } from '@purrametric/protocol';
-import type { Op, Ref, SketchPosition, ViewObject } from '@purrametric/store';
+import { NO_CURVE_IMAGES, type Op, type Ref, type SketchPosition, type ViewObject } from '@purrametric/store';
 import { frameToWorld, type Vec3 } from '@purrametric/viewer/api';
 
 import { offTurn, onTurn, turnsShown } from './flat';
@@ -76,6 +77,11 @@ export interface SketchLookup {
    */
   outside(name: NameId): ViewObject | null;
   /**
+   * What a curve outside the sketch becomes in it, as the kernel says: e.g. a line for a circle seen edge-on. None for
+   * an object that is no such curve or whose image is a point, and before the kernel has answered.
+   */
+  image(name: NameId): Revived<CurveImageKind> | null;
+  /**
    * The turns of the flat of a Surface Sketch that are shown, with their motions, the main turn first; the main turn
    * alone in every other sketch.
    */
@@ -101,15 +107,42 @@ export const NO_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map();
 export type OutsideKind = 'point' | 'line' | 'round' | 'ellipse' | 'fixedCurve';
 
 /**
- * What an object outside a sketch that spans `space` becomes in it: a vertex or a point of an earlier sketch or a
- * construction curve a point; a line a line; a circle or an arc of one a curve with a radius; an ellipse an ellipse; any
- * other curve, e.g. a construction curve, a fixed curve, the curve as it is. A 3D sketch has no entity for a closed circle
- * and for an ellipse and takes them as fixed curves. None for a face or a construction plane, which the sketch takes only
- * as a whole (see `isPlane`), for a piece of a curve of an earlier sketch or of an edge, which it takes only as its whole
- * curve or edge, and for a curve of no known kind. The kernel decides the details, e.g. a circle seen edge-on becomes a
- * line, and refuses what does not fit.
+ * What the object `name` outside the sketch becomes in it, which decides the relations it takes: a vertex or a point of
+ * an earlier sketch or a construction curve a point; an edge or a curve of an earlier sketch what the kernel says (see
+ * `SketchLookup.image`), e.g. a line for a circle seen edge-on, a curve with a radius for a circle or an arc, a fixed
+ * curve for the curve as it is; a construction curve a fixed curve. A curve the kernel has said nothing about counts as
+ * what it is itself (see `kindOfItself`). None for a name of no object outside the sketch, for a face or a construction
+ * plane, which the sketch takes only as a whole (see `isPlane`), and for a piece of a curve of an earlier sketch or of an
+ * edge, which it takes only as its whole curve or edge.
+ *
+ * # Cost
+ * O(1).
  */
-export function outsideKind(object: ViewObject, space: SketchView['space']): OutsideKind | null {
+export function outsideKind(name: NameId, lookup: SketchLookup): OutsideKind | null {
+  const object = lookup.outside(name);
+  return object && (lookup.image(name)?.type ?? kindOfItself(object, lookup.sketch.space));
+}
+
+/**
+ * Whether the object `name` outside the sketch is a curve with a centre the sketch can take: a circle, an ellipse or an
+ * arc of either, which keeps its centre whatever it is seen as. One the sketch takes as it is, as a 3D sketch does a
+ * closed circle, brings none. Its centre has no name before the sketch takes it (`pointOf` names it).
+ *
+ * # Cost
+ * O(1).
+ */
+export function hasCenterOutside(name: NameId, lookup: SketchLookup): boolean {
+  const object = lookup.outside(name);
+  const isConic = object !== null && 'curve' in object && (object.curve === 'circle' || object.curve === 'ellipse');
+  return isConic && outsideKind(name, lookup) !== 'fixedCurve';
+}
+
+/**
+ * What an object outside a sketch that spans `space` is itself: a line a line; a circle or an arc of one a curve with a
+ * radius; an ellipse an ellipse; any other curve a fixed curve. A 3D sketch has no entity for a closed circle and for an
+ * ellipse and takes them as fixed curves. The other objects as `outsideKind` says; none for a curve of no known kind.
+ */
+function kindOfItself(object: ViewObject, space: SketchView['space']): OutsideKind | null {
   switch (object.kind) {
     case 'vertex':
     case 'sketchPoint':
@@ -247,7 +280,7 @@ export function framePlanesAsBase(sketch: Revived<SketchView> | null, names: rea
 
 /**
  * Indexes a sketch by name, with the objects outside it (see `viewObjects` of the store on the view of the model
- * before the sketch).
+ * before the sketch) and what the curves among them become in it (see `AppState.curveImages`).
  *
  * # Cost
  * O(points + entities + constraints) once; every lookup O(1).
@@ -255,6 +288,7 @@ export function framePlanesAsBase(sketch: Revived<SketchView> | null, names: rea
 export function lookupSketch(
   sketch: Revived<SketchView>,
   outside: ReadonlyMap<NameId, ViewObject> = NO_OUTSIDE,
+  images: ReadonlyMap<NameId, Revived<CurveImageKind>> = NO_CURVE_IMAGES,
 ): SketchLookup {
   const points = new Map(sketch.points.map((point) => [point.name, point]));
   const entities = new Map(sketch.entities.map((entity) => [entity.name, entity]));
@@ -271,6 +305,7 @@ export function lookupSketch(
     position: (name) => points.get(name)?.position ?? null,
     origin: sketch.origin,
     outside: (name) => (points.has(name) || entities.has(name) ? null : (outside.get(name) ?? null)),
+    image: (name) => images.get(name) ?? null,
     turns,
     turn: (k) => byTurn.get(k) ?? null,
     seenPosition: ({ name, turn }) => {
@@ -825,12 +860,12 @@ export function constrainedNames(constraint: ViewConstraint): readonly NameId[] 
     case 'depthDistance':
       return [constraint.a, constraint.b];
     case 'parallel':
-    case 'perpendicular':
     case 'collinear':
     case 'equalLength':
     case 'lineLineDistance':
     case 'angle':
       return [constraint.lineA, constraint.lineB];
+    case 'perpendicular':
     case 'tangent':
     case 'curvatureContinuous':
     case 'g3':

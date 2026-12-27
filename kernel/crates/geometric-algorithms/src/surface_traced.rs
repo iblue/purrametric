@@ -11716,6 +11716,61 @@ mod tests {
         Surface::Nurbs(std::sync::Arc::new(patch))
     }
 
+    /// The side of a pocket sunk 0.5 into a cone along its normals: the ruled surface between a cubic on the cone 0.5
+    /// inside and the same cubic, in the parameter plane, on the cone itself, with a knot of both at the middle of u. A
+    /// cone inside crosses the offset of that side in one curve from its first ruling to its last. The leaves of the
+    /// offset beside the rulings at the knot and at the end have no patch there, so the rulings are searched along the
+    /// exact line: over a line of constant u the sections, curves on cones, are asked for the bounds of their
+    /// derivatives at a single parameter. Without them the rulings stayed undecided.
+    #[test]
+    fn a_cone_cuts_the_offset_of_a_wall_between_curves_on_cones_with_no_ruling_left_undecided() {
+        use pm_geometry::{
+            Cone, LoftBlend, LoftSection, LoftSurface, NurbsCurve2, OffsetSurface, SectionMap, SurfaceCurve,
+        };
+        let half_angle = 0.1;
+        let cone = |depth: f64| {
+            let radius = 10.0 - depth / sin_cos(half_angle).1;
+            Surface::Cone(Cone::new(Frame::WORLD, radius, half_angle))
+        };
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+        let points = [(0.0, 0.0), (0.0, -0.3), (0.05, -0.8), (0.1, -1.0), (0.13, -1.0)];
+        let points = points.map(|(u, v)| Vec2::new(u, v - 24.0)).to_vec();
+        let along = PCurve::Nurbs2(Arc::new(
+            NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+        ));
+        let section = |depth: f64| {
+            let map = SectionMap::Affine {
+                t_start: 0.0,
+                t_end: 1.0,
+            };
+            let curve = SurfaceCurve::new(cone(depth), along.clone());
+            LoftSection::new(Curve::Surface(Arc::new(curve)), map)
+        };
+        let side = LoftSurface::new(vec![section(0.5), section(0.0)], LoftBlend::new(&[0.0, 1.0]));
+        let wall = OffsetSurface::on(Surface::Loft(Arc::new(side)), -0.5).expect("a side carries an offset");
+        let (inside, wall) = (cone(0.25), Surface::Offset(Arc::new(wall)));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-PI, -36.0), Vec2::new(PI, 0.0)),
+            uv_b: Box2::new(Vec2::new(0.0, -1.0), Vec2::new(1.0, 1.0)),
+            space: Box3::new(Vec3::new(-10.0, -10.0, -36.0), Vec3::new(10.0, 10.0, 0.0)),
+        };
+        let x = inside
+            .intersect(&wall, &region, &Hints::default(), 2.0 * TOL)
+            .expect("one crossing");
+        assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+        on_both(&inside, &wall, &x);
+        assert_eq!(x.branches.len(), 1, "{:?}", x.points);
+        let BranchEnds::Open(start, end) = x.branches[0].ends else {
+            panic!("a branch across the wall, got {:?}", x.branches[0].ends);
+        };
+        let mut rulings = [start, end].map(|i| x.points[i].uv_b.x);
+        rulings.sort_by(f64::total_cmp);
+        assert!(
+            same_parameter(rulings[0], 0.0) && same_parameter(rulings[1], 1.0),
+            "from the first ruling to the last, got {rulings:?}"
+        );
+    }
+
     /// A cylinder of radius 2 whose top line is the axis of a cone (half angle 55.8°, its apex 4.75 above its base of
     /// radius 7) passes through the apex: it cuts the nappe below the apex in one loop that leaves the apex along one
     /// line of the cone and comes back to it along another. The apex is a pole of the cone, and the branch ends on it

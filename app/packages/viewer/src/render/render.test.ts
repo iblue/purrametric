@@ -842,6 +842,7 @@ describe('faces of different bodies that lie on each other', () => {
     stripes: 8,
     width: 0.5,
     turned: false,
+    normals: new Map(),
   };
 
   it('are not looked for among the faces of one body', () => {
@@ -942,6 +943,7 @@ describe('the caps of a section', () => {
       stripes: 8,
       width: 0.5,
       turned: false,
+      normals: new Map(),
     };
     drawFrame(renderer, { ...frame, section, analysis: zebra });
     fake.used.length = 0;

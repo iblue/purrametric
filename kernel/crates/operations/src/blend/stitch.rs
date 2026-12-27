@@ -811,6 +811,7 @@ pub(super) fn boundary<'a>(
             })
             .flat_map(|(face, c)| [c.start, c.end].into_iter().flatten().map(move |k| (face, k)))
             .collect();
+        let points_of_band = pointed_corners(traced, i, &own_corners);
         // The faces that touch the piece tangentially where it joins its neighbours in the chain: their supports,
         // which continue its own across the smooth edge at the joint. Not cut, like its own supports.
         let touching: BTreeSet<FaceId> = joined_supports(world, traced, i);
@@ -1047,8 +1048,15 @@ pub(super) fn boundary<'a>(
                     space: space.union(&face_box.expanded(reach)),
                 };
                 // A cut runs through an event of the piece and the face, and is traced from there: a pair without an
-                // event has no cut.
-                let events = through.len() + touches.len();
+                // event has no cut. A corner in which the band comes to a point is none, nor is a touch at it.
+                let at_a_point = |x: Vec3| {
+                    points_of_band.iter().any(|&k| {
+                        let corner = &sheet.corners[k];
+                        x.coincides(corner.position, corner.tol + tol)
+                    })
+                };
+                let events = through.iter().filter(|&(_, q)| !points_of_band.contains(q)).count()
+                    + touches.iter().filter(|&&x| !at_a_point(x)).count();
                 // The face continues no support across a joint, the faces the piece touches by its construction; it
                 // touches the piece only beside a smooth edge of a support that the contact curve passes without
                 // crossing it, at the points after those of `through`, and along the contact curves of the piece on
@@ -2776,6 +2784,40 @@ fn touches_beyond(world: &World, piece: &TracedPiece, f: FaceId, tol: f64) -> Re
         }
     }
     Ok(touches)
+}
+
+/// The corners among `own`, those of the piece `i`, in which its band comes to a point: at the vertex of an end where
+/// both contact curves meet the edge ([`PieceEnd::RunOut`] without a side), from which both run on their supports.
+/// Beside the point the band lies between them, over its supports alone, and no other face of the body lies there: such
+/// a corner is a place where the band meets the faces at the vertex, but no cut of it begins there. A face tangent to
+/// the supports at the vertex (the wall two rounds run out on) touches the band in the point, and the intersection of
+/// their surfaces about it is made of the tolerances of both.
+///
+/// # Cost
+/// O(uses of the piece) per end that runs out so.
+fn pointed_corners(traced: &Traced, i: usize, own: &BTreeSet<usize>) -> BTreeSet<usize> {
+    let sheet = &traced.sheet;
+    let on_supports = |k: usize| {
+        let mut meeting = sheet.pieces[i]
+            .loops
+            .iter()
+            .flatten()
+            .map(|u| &sheet.curves[u.curve])
+            .filter(|c| [c.start, c.end].contains(&Some(k)));
+        meeting.all(|c| matches!(c.kind, SheetCurveKind::Contact(..)))
+    };
+    let vertices = traced.ends[i].iter().filter_map(|end| match end {
+        PieceEnd::RunOut(v, None) => Some(*v),
+        _ => None,
+    });
+    vertices
+        .flat_map(|v| {
+            own.iter()
+                .copied()
+                .filter(move |&k| sheet.corners[k].on == CornerOn::Vertex(v))
+        })
+        .filter(|&k| on_supports(k))
+        .collect()
 }
 
 /// The supports of the pieces joined to piece `i` at a cross curve, without its own; and where a cross curve of the

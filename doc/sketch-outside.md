@@ -17,12 +17,16 @@ A point of the sketch lies where a curve outside the sketch starts or ends, e.g.
 | vertex, point of an earlier sketch (end, center, fit point, origin) | point | like a point of the sketch that does not move |
 | Edge or Curve on a line with distinct projected ends | line | like a line |
 | Curve whose projection is one point | point entity with the name of the projected Curve, retaining the two endpoint references of an open Curve | both point on Curve and midpoint hold all coordinates at the projected point |
-| on a circle | circle, arc, ellipse or segment, depending on position | like a circle or arc |
+| on a circle | circle, arc, ellipse or segment, depending on position | like a circle or arc, an ellipse or a line, as the image is one |
 | on an ellipse | ellipse or segment | point on curve |
-| B-spline (an edge) | a point or a line where its image lies within the tolerance of one (a curve seen edge-on, as a conic), else a fixed curve of its image, or one per arc where its image folds (below) | like a point or a line, or, of the fixed curve, point on curve, a point in its middle (where it halves its length) and tangency of a line, an arc or the end of a spline at a point held on it (see [space-curves.md](space-curves.md), principles 12 and 13); their points count according to the first row |
+| B-spline (an edge) | a point or a line where its image lies within the tolerance of one (a curve seen edge-on, as a conic), else a fixed curve of its image, or one per arc where its image folds (below) | like a point or a line, or, of the fixed curve, point on curve, a point in its middle (where it halves its length), tangency of a line, an arc or the end of a spline and a right angle with a line or the end of a spline at a point held on it (see [space-curves.md](space-curves.md), principles 12 to 14); their points count according to the first row |
 | intersection curve (a curve on a surface) | that of the B-spline fitted to it in space (the row above); none (`ProjectionUnsupported`) where the fit fails | like that image; their points count according to the first row |
 | text | none (`ProjectionUnsupported`) | none on the projection; its points count according to the first row |
 | face | its edges | none, derivable only as a whole |
+
+**The kernel says what an object becomes.** The kind of the source does not tell it: a circle is a circle, an ellipse or a segment by how it lies to the plane. The answer to the question for the points to snap to therefore also says, per curve outside, what its image is: a line with its direction, a circle or an arc with its centre, an ellipse or a fixed curve (`CurveImageView`). The directions a line can leave the curve in, the relations a selection offers and what can be picked as a line or a path go by that image, and by the source only where the kernel has said nothing yet: from a circle or an arc a line runs along its tangent or its radius, from a circle seen edge-on along or across it, as from any line, and from one seen as an ellipse no direction is offered, as an ellipse takes none. A tangency of a line with a circle seen edge-on would put the line on the segment.
+
+**The ends of a segment a curve covers are points.** A curve seen edge-on, a circle, an ellipse or an arc of one, or a planar B-spline, has outermost points in the image that no vertex marks, e.g. the top and the bottom of a circle seen from its side. They are the points the derivation yields as the ends of the segment, offered to snap to (`Outermost`, after the place where the curve pierces the plane, see [Pierce](#the-relation-pierce)) and named by the curve and the end (`PointOf` with `start` or `end`), like its centre. A pointer finds them where a circle or an ellipse has them, off the plane; for a B-spline, whose places over them are not computed, at the image itself.
 
 A pointer finds the midpoint of a projected line at the midpoint of its source line, even with the sketch plane tilted in the view. When a curved source projects to a segment, its midpoint belongs to the segment between projected extrema. Offer it at that location in the sketch plane. Halfway around a circle seen edge-on can project onto the rim, where drawing should snap to the Curve itself.
 
@@ -48,7 +52,7 @@ If an end lies in the plane of the sketch (the plane is perpendicular to the cur
 - **A relation is there once.** What a drop on a target means and what a selection offers leave out a relation of the same kind on the same objects that the sketch has already, also where it names an object of the model that the sketch took in before. So a point slides along its edge any number of times with one relation, and removing it frees the point.
 - **A badge stands where its relation holds:** at every point the relation names; for one that names curves alone, at the end two of them share where it says how they meet there (tangent, perpendicular, collinear, G2, G3), else in the middle of each curve. What cannot move bears no badge beside what can. Badges make way for dimensions and for each other. Each badge selects its relation, and Delete removes it.
 - **A link can be broken.** The list of the derivations on the page of the sketch breaks the link of one (`HoldDerivation`): what it made stays where it is, with every relation on it, and follows nothing from then on. The boundary of the Faces of a Surface Sketch cannot be broken off, as the sketch lies on it.
-- **A selection offers what the kernel can take.** What an object outside becomes in the sketch decides (`outsideKind`): e.g. a point joins the centre of a circular edge, but a full circle has no middle, and a 3D sketch takes it as a fixed curve, without a centre.
+- **A selection offers what the kernel can take.** What an object outside becomes in the sketch decides (`outsideKind`, which goes by the image the kernel names): e.g. a point joins the centre of a circular edge, but a full circle has no middle unless it is seen edge-on, and a 3D sketch takes it as a fixed curve, without a centre.
 
 ### Images that fold
 
@@ -290,13 +294,14 @@ Which pierce point is meant is decided by one rule: **the place that is now near
 
 ### Where it is built and what it costs
 
-- **Protocol** (version 36): the reference `SketchRef::Pierce { curve, near }` next to `PointOf`; `near` is the point of the sketch as it lies before the batch. It is resolved in `sketch_edits` like a name outside, with `Intersection` instead of `Convert`. The UI cannot name the pierce point itself: it does not know their number.
+- **Protocol** (version 36): the reference `SketchRef::Pierce { curve, near }` next to `PointOf`; `near` is a point of the sketch as it lies before the batch, or (version 116) a place in the sketch, as that of a point to snap to. It is resolved in `sketch_edits` like a name outside, with `Intersection` instead of `Convert`. The UI cannot name the pierce point itself: it does not know their number.
 - **UI:** the kind `pierce` in `constraints.ts`; it creates `mergePoints`. It is offered next to "Point on curve", also for lines, circles and edges.
 - **Kernel:** no new constraint, no equation, no change to the solver or the file. Per curve one derivation with one source (about 60 bytes and n points) and on every regeneration one `plane_crossings`: O(1) for line, circle and ellipse, the general path for NURBS and intersection curves.
 
 ## Open points
 
-- **Snapping while drawing:** Pierce points are not snapped to. As a kind of the kernel's points (`SnapKind`) this would cost one `plane_crossings` per curve of the view.
+- **Snapping while drawing:** Pierce points are snapped to (`SnapKind::Pierce`), one `plane_crossings` per curve of the view, computed once per open sketch with the other points of the curves. A snap to one becomes the point of the derivation, named by its place (`PierceNear::Place`), so that what is drawn from it starts on the curve in space.
+- **The piercing comes before what only the image has.** A circle whose centre lies beside the plane is pierced beside the top it is seen with: 1 mm beside the plane, a circle of radius 29 has the two 0.017 mm apart, less than a pixel. A curve drawn from the top would miss the circle, and no edge, no cut and no boundary made of both would close. Where the hand cannot aim the two apart, the piercing is therefore meant (the order in `snap.ts`); zoomed in, each is found at its place.
 
 ## History
 

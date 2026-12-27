@@ -88,21 +88,21 @@
       "vertices": 4,
       "genus": 0,
       "volume": 0.0,
-      "area": 2.464185552988235,
+      "area": 2.464185698859559,
       "centroid": [
-        -2.3052343627091276,
-        3.612083356322212,
-        -0.5285920134901644
+        -2.3052343686746166,
+        3.6120833543919426,
+        -0.5285920181770117
       ],
       "min": [
-        -3.083343332644596,
-        2.734573310462604,
-        -0.8231002888815402
+        -3.083343334651699,
+        2.73457330707122,
+        -0.823100292260159
       ],
       "max": [
-        -1.5271253927736594,
-        4.48959340218182,
-        -0.23408373809878863
+        -1.5271254026975347,
+        4.489593401712665,
+        -0.2340837440938645
       ],
       "faceNames": [
         "MeowNurbs 1 · Face(Edge(Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 10), Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 14)), Edge(Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 13), Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 14)), Edge(Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 14), Subd 1 · Patch(Subd 1 / CageVertex 22, Subd 1 / CageFace 14)), Edge(Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 14), Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 14)))"
@@ -128,14 +128,14 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 2868,
+        "CurveEvaluations": 4996,
         "Fits": 4,
         "MatrixRounds": 38,
-        "NewtonSolves": 165,
-        "NewtonSteps": 205,
+        "NewtonSolves": 176,
+        "NewtonSteps": 179,
         "Projections": 20,
         "QuadratureIntervals": 16,
-        "SurfaceEvaluations": 2290
+        "SurfaceEvaluations": 2879
       }
     }
   ]

@@ -18,8 +18,8 @@ use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveContinuation, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    Box2, Comparison, DisjointSets, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance,
-    larger_tolerance, same_parameter,
+    Box2, Comparison, DisjointSets, MAX_LOCAL_TOL, Vec3, classify, compare_exact, compare_parameters,
+    compare_with_tolerance, exceeds_stored_tolerance, larger_tolerance, largest_exact, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
@@ -181,32 +181,17 @@ impl Closing {
             Some((fitted, deviation))
         })?;
         let tol = larger_tolerance(held, deviation);
-        let (start, end) = (e.start()?, e.end()?);
-        let needs = |v: VertexRef<'_>, t: f64| {
-            (
-                v.id(),
-                larger_tolerance(v.tolerance(), pcurve.eval_on(surface, t).dist(v.point())),
-            )
-        };
-        let ends = [needs(start, t0), needs(end, t1)];
-        let within = |needed: f64, has: f64| {
-            compare_exact(
-                needed,
-                larger_tolerance(limit, has),
-                "a tolerance against the limit it may grow to: the limit is the contract, a tolerance at it is kept",
-            ) != Ordering::Greater
-        };
-        (within(tol, held) && within(ends[0].1, start.tolerance()) && within(ends[1].1, end.tolerance())).then(|| {
-            Closing {
-                face: f,
-                keep,
-                remove,
-                opposite,
-                across: across.id(),
-                pcurve,
-                tol,
-                ends,
-            }
+        let end = |v: VertexRef<'_>, t: f64| holding(v, [pcurve.eval_on(surface, t)], limit);
+        let ends = [end(e.start()?, t0)?, end(e.end()?, t1)?];
+        may_grow_to(tol, limit).then(|| Closing {
+            face: f,
+            keep,
+            remove,
+            opposite,
+            across: across.id(),
+            pcurve,
+            tol,
+            ends,
         })
     }
 
@@ -224,15 +209,51 @@ impl Closing {
         world.raise_tolerance_bound(self.tol);
         world.remove_face(self.face);
         world.merge_edges(self.keep, self.remove, self.opposite, vec![self.pcurve], self.tol);
-        for (vertex, tol) in self.ends {
-            world.raise_tolerance_bound(tol);
-            world.vertex_mut(vertex).raise_tol(tol);
-        }
+        hold(world, self.ends);
         world.edge_mut(self.keep).set_smooth(false);
         let smooth = world.edge(self.keep).joins_smoothly_along(CONVEXITY_SAMPLES);
         world.edge_mut(self.keep).set_smooth(smooth);
         align_loops(world, self.across);
         self.keep
+    }
+}
+
+/// `vertex` with the tolerance with which it holds `ends`, the points where what ends at it ends: its own if they lie
+/// within that as the full check judges it ([`exceeds_stored_tolerance`]), otherwise the distance of the farthest. None
+/// where that is more than `limit`.
+///
+/// # Cost
+/// O(points).
+fn holding(vertex: VertexRef<'_>, ends: impl IntoIterator<Item = Vec3>, limit: f64) -> Option<(VertexId, f64)> {
+    let off = largest_exact(
+        ends.into_iter().map(|end| end.dist(vertex.point())),
+        0.0,
+        "distances of one vertex, the largest of which its tolerance covers; a tie changes nothing",
+    );
+    if !exceeds_stored_tolerance(off, vertex.tolerance()) {
+        return Some((vertex.id(), vertex.tolerance()));
+    }
+    may_grow_to(off, limit).then_some((vertex.id(), off))
+}
+
+/// Whether a tolerance may grow to `tol`, bounded by `limit`.
+fn may_grow_to(tol: f64, limit: f64) -> bool {
+    compare_exact(
+        tol,
+        limit,
+        "a tolerance against the limit it may grow to: the limit is the contract, a tolerance at it is kept",
+    ) != Ordering::Greater
+}
+
+/// Gives the vertices `ends` the tolerances [`holding`] found for them, which the world admits
+/// ([`World::raise_tolerance_bound`]).
+///
+/// # Cost
+/// O(1).
+fn hold(world: &mut World, ends: [(VertexId, f64); 2]) {
+    for (vertex, tol) in ends {
+        world.raise_tolerance_bound(tol);
+        world.vertex_mut(vertex).raise_tol(tol);
     }
 }
 
@@ -445,6 +466,11 @@ fn covers(s: &pm_geometric_algorithms::CurveSurfaceSection, (t0, t1): (f64, f64)
 /// apart. On a periodic surface the loops are aligned again. A kept edge that closes over one period of its curve
 /// becomes a ring edge ([`ring`]), as does a closed edge found alone at `vertex`.
 ///
+/// The vertices at the ends of the grown edge hold it ([`holding`]). The pieces of one curve end where they did. Where
+/// the kept edge runs on to the far vertex with other curves than the second edge had there, it ends beside that vertex
+/// by up to the tolerance of an edge, which may be more than that of the vertex. The vertex then takes the distance as
+/// its tolerance, at most [`pm_numerics::MAX_LOCAL_TOL`], what an operation leaves. Farther off, the edges stay apart.
+///
 /// # Cost
 /// O(1) closed forms and a projection, plus the loops of the lanes of the edges.
 pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
@@ -470,10 +496,12 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
     };
     let t = closing_end(world, vertex, keep, other, t);
     let (k, o) = (world.edge(keep), world.edge(other));
-    let range = if k.end().map(|v| v.id()) == Some(vertex) {
-        (k.t0(), t)
+    let at_end = k.end().map(|v| v.id()) == Some(vertex);
+    let far = o.vertices().find(|v| v.id() != vertex);
+    let (range, ends) = if at_end {
+        ((k.t0(), t), [k.start(), far])
     } else {
-        (t, k.t1())
+        ((t, k.t1()), [far, k.end()])
     };
     let tol = larger_tolerance(k.tolerance(), o.tolerance());
     // The lanes of the edge they become run through the vertex in the domains of their surfaces: a vertex where the
@@ -483,25 +511,34 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
             .zip(pcurves)
             .all(|(lane, pcurve)| lane.face().surface().holds_pcurve(pcurve, range, tol))
     };
+    // The vertices at its ends with the tolerances with which they hold `curve` and `pcurves` there.
+    let held_at_ends = |curve: &Curve, pcurves: &[PCurve]| {
+        let end = |v: Option<VertexRef<'_>>, t: f64| {
+            let lanes = k.lanes().zip(pcurves);
+            let on_faces = lanes.map(|(lane, pcurve)| pcurve.eval_on(lane.face().surface(), t));
+            holding(v?, on_faces.chain([curve.eval(t)]), MAX_LOCAL_TOL)
+        };
+        Some([end(ends[0], range.0)?, end(ends[1], range.1)?])
+    };
     // The data of an intersection continued by those of another trace of the same branch: the edge takes the curve
     // joined over both, and its lanes the curves joined in their parameter planes.
     if let Some(joined) = joined {
         if !held(&joined.pcurves) {
             return;
         }
+        let Some(ends) = held_at_ends(&joined.curve, &joined.pcurves) else {
+            return;
+        };
         let touched: Vec<FaceId> = faces(keep);
         world.merge_edges_at_along(vertex, keep, t, joined.curve, joined.pcurves.to_vec(), tol);
+        hold(world, ends);
         for f in touched {
             align_loops(world, f);
         }
         ring(world, keep);
         return;
     }
-    let at = if k.end().map(|v| v.id()) == Some(vertex) {
-        k.t1()
-    } else {
-        k.t0()
-    };
+    let at = if at_end { k.t1() } else { k.t0() };
     let (mut changed, mut moved) = (false, false);
     let mut pcurves = Vec::with_capacity(2);
     for lane in k.lanes() {
@@ -525,8 +562,20 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
     if !held(&pcurves) {
         return;
     }
+    // The pieces of one curve whose lanes share their curves end where they did, and so does the edge they become.
+    let ends = if shared && !changed {
+        None
+    } else {
+        let Some(ends) = held_at_ends(k.curve(), &pcurves) else {
+            return;
+        };
+        Some(ends)
+    };
     let touched: Vec<FaceId> = faces(keep);
     world.merge_edges_at(vertex, keep, t, if changed { pcurves } else { Vec::new() }, tol);
+    if let Some(ends) = ends {
+        hold(world, ends);
+    }
     if changed || moved {
         for f in touched {
             align_loops(world, f);
@@ -785,10 +834,17 @@ fn traces_of_one_branch(k: EdgeRef<'_>, o: EdgeRef<'_>, at_end: bool, starts_her
 
 #[cfg(test)]
 mod tests {
-    use pm_geometry::Surface;
-    use pm_numerics::Vec3;
+    use std::sync::Arc;
+
+    use pm_analysis::prelude::*;
+    use pm_geometry::{KnotVector, Line, Line2, NurbsSurface, Surface};
+    use pm_naming::{Name, Token};
+    use pm_numerics::{LINEAR_RESOLUTION, MAX_IMPORT_TOL, Vec2, Vec3};
+    use pm_topology::{BodyId, Facing};
 
     use super::*;
+    use crate::OperationsWorld;
+    use crate::boolean_tests::name_all;
     use crate::sweep_tests::square_ring_cut_by;
 
     /// The twisted square ring less a block across its path, and the edges where a face of the block meets a side
@@ -1096,6 +1152,138 @@ mod tests {
                 (0.0, 1.0),
                 "from {from}"
             );
+        }
+    }
+
+    /// Where the first of the two edges of [`side_of_two_edges`] lies off the side.
+    #[derive(Clone, Copy, Debug)]
+    enum Off {
+        /// Its curve leaves the ground; its lane stays on the side.
+        Curve,
+        /// Its lane leaves the side on the ground; its curve stays on it.
+        Lane,
+    }
+
+    /// A sheet of 40 by 20 on the ground plane with a side along the x axis of two edges on lines, which meet at
+    /// x = 10. The first of them, which a merge keeps, lies from x = 0 to there if `before`, otherwise from there to
+    /// x = 40. It has the tolerance `tol` and leaves the side from its other end on, by `by` at the far end of the
+    /// second edge, and its vertices hold it. The surface is one of data: a line on it has no section in closed form,
+    /// and the lane of the first edge, run on, is the section. The body, the vertex between the two edges and that far
+    /// end.
+    fn side_of_two_edges(world: &mut World, before: bool, off: Off, by: f64, tol: f64) -> (BodyId, [VertexId; 2]) {
+        let knots = |lo: f64, hi: f64| Arc::new(KnotVector::new(1, vec![lo, lo, hi, hi], false).expect("a span"));
+        let corners = [(-20.0, -20.0), (-20.0, 40.0), (60.0, -20.0), (60.0, 40.0)];
+        let points = corners.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec();
+        let ground = NurbsSurface::new(knots(-20.0, 60.0), knots(-20.0, 40.0), points, Vec::new());
+        let ground = Surface::Nurbs(Arc::new(ground.expect("regular")));
+        // The edges are made in the order of the corners.
+        let mut corners =
+            [(0.0, 0.0), (10.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)].map(|(x, y)| Vec2::new(x, y));
+        corners.rotate_left(if before { 0 } else { 1 });
+        let named = [Token::Face, Token::Body].map(|token| Name::numbered(None, token, 1));
+        let [face, body] = named;
+        let body = world
+            .surface_sheet(ground, &[corners.to_vec()], Facing::Outward, face, body)
+            .expect("corners apart");
+        let at = |world: &World, x: f64| {
+            let mut vertices = world.body(body).vertices();
+            let found = vertices.find(|v| v.point().coincides(Vec3::X * x, LINEAR_RESOLUTION));
+            found.expect("a vertex on the side").id()
+        };
+        let (own, far) = if before { (0.0, 40.0) } else { (40.0, 0.0) };
+        let (middle, end) = (at(world, 10.0), at(world, far));
+        let mut two: Vec<EdgeId> = world.vertex(middle).edges().map(|e| e.id()).collect();
+        two.sort_unstable();
+        let first = two[0];
+        assert!(world.vertex(at(world, own)).edges().any(|e| e.id() == first));
+        for &edge in &two {
+            let side = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+            for (v, t) in world
+                .edge(edge)
+                .vertices()
+                .zip([world.edge(edge).t0(), world.edge(edge).t1()])
+            {
+                assert!(
+                    side.eval(t).coincides(v.point(), LINEAR_RESOLUTION),
+                    "the parameter is x"
+                );
+            }
+            world.edge_mut(edge).set_curve(side);
+        }
+        // The line with the parameter x through the own end and the point `by` beside the far end.
+        let through = |beside: Vec3| {
+            let run = (Vec3::X * (far - own) + beside * by) * (1.0 / (far - own));
+            let direction = run.normalized().expect("not zero");
+            (Vec3::X * own - direction * own, direction)
+        };
+        match off {
+            Off::Curve => {
+                let (origin, direction) = through(Vec3::Z);
+                let line = Curve::Line(Line::new(origin, direction));
+                world.edge_mut(first).set_curve(line);
+            }
+            Off::Lane => {
+                let (origin, direction) = through(Vec3::Y);
+                let flat = |v: Vec3| Vec2::new(v.x, v.y);
+                let line = PCurve::Line2(Line2::new(flat(origin), flat(direction)));
+                let lane = world.edge(first).lanes().next().expect("a lane").id();
+                world.lane_mut(lane).set_pcurve(line);
+            }
+        }
+        world.edge_mut(first).set_tol(tol);
+        let ends: Vec<VertexId> = world.edge(first).vertices().map(|v| v.id()).collect();
+        for v in ends {
+            let deviation = world.vertex(v).deviation();
+            world.vertex_mut(v).raise_tol(deviation);
+        }
+        name_all(world);
+        assert_eq!(world.deep_check(Some(body)), vec![], "each edge within its tolerance");
+        (body, [middle, end])
+    }
+
+    #[test]
+    fn the_vertices_at_the_ends_of_a_merged_edge_hold_its_curve_and_its_lanes() {
+        // The first edge holds the line of both within its tolerance, and the vertex where the second ends lies on that
+        // edge alone: it held the second exactly, and the first run on ends twice the linear resolution beside it.
+        let by = 2.0 * LINEAR_RESOLUTION;
+        for (before, off) in [
+            (true, Off::Curve),
+            (true, Off::Lane),
+            (false, Off::Curve),
+            (false, Off::Lane),
+        ] {
+            let mut world = World::new();
+            let (body, [middle, far]) = side_of_two_edges(&mut world, before, off, by, 2.0 * by);
+            assert_eq!(world.vertex(far).tolerance(), LINEAR_RESOLUTION);
+            merge_edges_at(&mut world, middle);
+            assert!(world.vertices().try_get(middle).is_none(), "{before} {off:?}: one edge");
+            let tol = world.vertex(far).tolerance();
+            assert!((tol - by).abs() < 1e-9, "{before} {off:?}: {tol}");
+            assert_eq!(world.deep_check(Some(body)), vec![], "{before} {off:?}");
+        }
+    }
+
+    #[test]
+    fn two_edges_stay_apart_where_a_vertex_would_need_more_than_an_operation_leaves() {
+        // A sheet of a file whose first edge, run on, ends twice the largest local tolerance beside the far vertex. At
+        // the linear resolution that vertex does not hold it, and an operation gives it no more than the largest local
+        // tolerance: two edges. With a tolerance of the file that holds it: one edge, and the vertex keeps what it has.
+        let by = 2.0 * MAX_LOCAL_TOL;
+        for (given, one) in [(LINEAR_RESOLUTION, false), (MAX_IMPORT_TOL, true)] {
+            let mut world = World::new();
+            world.raise_tolerance_bound(MAX_IMPORT_TOL);
+            let (body, [middle, far]) = side_of_two_edges(&mut world, true, Off::Lane, by, MAX_IMPORT_TOL);
+            world.vertex_mut(far).raise_tol(given);
+            let before = world.clone();
+            merge_edges_at(&mut world, middle);
+            assert_eq!(world.vertices().try_get(middle).is_none(), one, "{given}");
+            assert_eq!(
+                world.same_version(&before),
+                !one,
+                "{given}: what stays apart is not written"
+            );
+            assert_eq!(world.vertex(far).tolerance(), given);
+            assert_eq!(world.deep_check(Some(body)), vec![], "{given}");
         }
     }
 

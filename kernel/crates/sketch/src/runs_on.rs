@@ -204,8 +204,8 @@ impl Sketch {
                     line_b: curve_b,
                 },
             ) => Some(([curve_a, curve_b], false)),
-            Constraint::Geometric(G::Perpendicular { line_a, line_b }) if self.space() == SketchSpace::Planar => {
-                Some(([line_a, line_b], true))
+            Constraint::Geometric(G::Perpendicular { curve_a, curve_b }) if self.space() == SketchSpace::Planar => {
+                Some(([curve_a, curve_b], true))
             }
             _ => None,
         }

@@ -17,18 +17,19 @@ use crate::debug::{DebugField, DebugInspection};
 use crate::envelope::U8Buffer;
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{
-    BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, FreeformView, InstanceMarkerView, LoftConnectorsView,
-    ParameterView, PlaneDefinition, PlanePick, SeedParameterView,
+    BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, FreeformEdgeChoiceView, FreeformView,
+    InstanceMarkerView, LoftConnectorsView, ParameterView, PlaneDefinition, PlanePick, SeedParameterView,
 };
 use crate::interference::{AssemblyInterferenceView, BodyInterferenceView, InterferenceRegionView};
 use crate::measure::{
     CombView, ContinuityLevel, ContinuityScope, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
-    CurvatureMapView, DirectionTarget, DirectionView, IsolineDirections, MassPropertiesView, MeasureView,
+    CurvatureMapView, CurvatureScaleView, DirectionTarget, DirectionView, IsolineDirections, MassPropertiesView,
+    MeasureView, NormalMapView,
 };
 use crate::model::{MeshQualityView, ModelView, ViewKind};
 use crate::name::{NameId, NameNode};
 use crate::sketch::{
-    CopyLossView, DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView,
+    CopyLossView, CurveImageView, DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView,
     SurroundingObjectView, UnwrapStageView,
 };
 use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdView};
@@ -306,7 +307,8 @@ pub enum RequestBody {
     },
     /// The points of the open sketch's curves and of the edges of the model before it that the pointer snaps to, as
     /// the current state of the sketch's history has them: not a preview or a drag, whose own objects are no targets.
-    /// In a 3D sketch only the middles and the centres of the curves outside it.
+    /// In a 3D sketch only the middles and the centres of the curves outside it. The reply is [`ReplyBody::SnapPoints`],
+    /// which also says what those curves become in the sketch.
     SnapPoints {
         /// Where a line being drawn starts, in the sketch's coordinates, if one is: it adds the tangent points and the
         /// feet from there. Without effect in a 3D sketch.
@@ -450,9 +452,21 @@ pub enum RequestBody {
         /// Which parameter lines of a face.
         directions: IsolineDirections,
     },
-    /// The principal curvatures at every point of the meshes the UI holds of the view `view`, with automatic ranges
-    /// of the quantities a map colours by. Changes nothing. The reply is [`ReplyBody::CurvatureMap`].
+    /// The principal curvatures over the meshes the UI holds of the view `view`, dense enough for a map of colours of
+    /// every quantity over its automatic range, with these ranges. Changes nothing. The reply is
+    /// [`ReplyBody::CurvatureMap`].
     CurvatureMap {
+        /// The view whose meshes are mapped: `main` or `preview`.
+        view: ViewKind,
+        /// The faces; empty for every face of the view.
+        faces: Vec<NameId>,
+        /// The colours shown where they are not those over an automatic range: the values are dense enough for them as
+        /// well.
+        scale: Option<CurvatureScaleView>,
+    },
+    /// The unit normals over the meshes the UI holds of the view `view`, dense enough for stripes, isophotes and the
+    /// draft against a direction. Changes nothing. The reply is [`ReplyBody::NormalMap`].
+    NormalMap {
         /// The view whose meshes are mapped: `main` or `preview`.
         view: ViewKind,
         /// The faces; empty for every face of the view.
@@ -806,8 +820,8 @@ pub enum ReplyBody {
         manipulator: Option<Box<FrameView>>,
         /// The connectors of a changed or inserted loft in the state before it, also if the loft fails after its
         /// matching; none for other changes and other features, and where the state before the loft is not computed or
-        /// its sections cannot be matched.
-        connectors: Option<LoftConnectorsView>,
+        /// its sections cannot be matched. Boxed, because almost no reply has them.
+        connectors: Option<Box<LoftConnectorsView>>,
         /// The markers of the instances of a changed or inserted pattern in the state before it, in the order of their
         /// indices, also if the pattern fails after placing them (e.g. for coinciding instances); empty for other
         /// changes and other features, and where the state before the pattern is not computed or its instances cannot
@@ -829,6 +843,10 @@ pub enum ReplyBody {
         /// features, and where the state before it is not computed or it fails. Boxed, because it is larger than the
         /// rest of a reply needs to be for the many replies without it.
         freeform: Option<Box<FreeformView>>,
+        /// The edges of the faces a changed or inserted Freeform rebuilds with their conditions, each once, also where
+        /// it fails, so that the user can change what it asks for; empty for other changes and other features, and
+        /// where the state before it is not computed.
+        freeform_edges: Vec<FreeformEdgeChoiceView>,
     },
     /// The open sketch changed.
     Sketch {
@@ -904,6 +922,10 @@ pub enum ReplyBody {
     SnapPoints {
         /// The points, in the order the kernel offers them.
         points: Vec<SnapPointView>,
+        /// What the curves outside the sketch that were asked about become in it, first those of the model before it,
+        /// then those around it; without a curve the sketch takes none of or sees as a point. None for a Surface
+        /// Sketch, which has what it takes of the model as its boundary.
+        images: Vec<CurveImageView>,
     },
     /// The answer to [`RequestBody::SketchSurroundings`].
     SketchSurroundings {
@@ -985,6 +1007,11 @@ pub enum ReplyBody {
     CurvatureMap {
         /// The curvatures and their ranges.
         map: CurvatureMapView,
+    },
+    /// The answer to [`RequestBody::NormalMap`].
+    NormalMap {
+        /// The normals.
+        map: NormalMapView,
     },
     /// The answer to [`RequestBody::CurvatureAt`].
     CurvatureAt {

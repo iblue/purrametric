@@ -40,7 +40,8 @@ Written naively in three components, the planar equations would not survive: a c
 | horizontal / vertical line | 1 (the coordinate across) | 2: along x / along y / along z of the frame, the two coordinates across |
 | horizontal / vertical points | 1 | 2, as for the line |
 | parallel | 1 | 2 |
-| perpendicular | 1 | 1 |
+| perpendicular, two lines, or a line and the direction of a curve at a point of both | 1 | 1 |
+| perpendicular, a line and a circle or an arc | 1 (the centre on the line) | an arc, at an end they share: 1 (the line across the tangent of the arc there) |
 | collinear | 2 (both points of b on the line of a) | 4 |
 | tangent, line and arc at a common point | 1 (radius ⊥ line) | 2: radius ⊥ line, and the line in the plane of the arc |
 | tangent, two arcs at a common point | 1 (centres and point on a line) | 2: the tangents at the point parallel |
@@ -331,10 +332,11 @@ What a line can do, the spline can do at its end, and nothing else: the pairs, t
 | The other curve at the end | `Tangent` | `Perpendicular` |
 |---|---|---|
 | line | the leg parallel to it (two lines tangent at their common point) | the leg perpendicular to it |
-| circle, arc | the radius to the end perpendicular to the leg | refused (`WrongEntityKind`): perpendicular relates straight directions |
-| fixed curve, wherever the end lies on it | the leg parallel to its tangent at the foot of the end, which the edit holds on it (principle 12) | refused |
-| spline by control points, the end one of its own ends or held at a fraction of it | by its jets (principle 10), started on the smooth branch | refused |
-| conic, at the end they share | both by their legs: parallel | refused |
+| circle, arc | the radius to the end perpendicular to the leg | the centre on the line of the leg (principle 14) |
+| fixed curve, wherever the end lies on it | the leg parallel to its tangent at the foot of the end, which the edit holds on it (principle 12) | the leg perpendicular to that tangent |
+| spline by control points, the end one of its own ends | by its jets (principle 10), started on the smooth branch | both by their legs: perpendicular |
+| spline by control points, the end held at a fraction of it | the same | refused (`WrongEntityKind`): the solver has its direction as a line only at its ends |
+| conic, at the end they share | both by their legs: parallel | both by their legs: perpendicular |
 | conic, the end inside it | refused (`WrongEntityKind`): it has a tangent to relate only at its ends | refused |
 | spline through points that ends there too | both by their legs: parallel | both by their legs: perpendicular |
 | spline through points, the end inside it | refused (`WrongEntityKind`): it has a direction to relate only at its ends | refused |
@@ -352,8 +354,8 @@ What a line can do, the spline can do at its end, and nothing else: the pairs, t
 - **A bridge** touches a spline through points at its ends, with G0 or G1: the tangency of its end is one with the leg there, whose handle it shows. The bridge begins on the tangent, so the spline does not move. G2 and G3 are refused with the spline (`OnlyTangent`), as every G2 and G3 with it. A click on the spline beside its ends takes the nearer end, as on a conic: it holds no point at a fraction.
 - **What it leaves in the sketch:** per end the relation on the leg, and where the edit made them the `PointOnCurve` of the end, the handle and the leg. They are objects like any other: the magnitude of the tangent stays free (the handle moves along its direction) until a dimension of the leg holds it, deleting the handle takes the leg and the relation with it, and the end is natural again.
 - **An end and a curve both taken from the model** (the case of the report: the end on a vertex, the curve an edge through it): a sketch takes a vertex once ([sketch-outside.md](sketch-outside.md), Linked to the model), so the end is a point of the converted edge and the tangency is formulated there. In a part saved before that rule the two derivations have two points at the place of the vertex: there the end is no point of the converted edge by structure, and its `PointOnCurve` is a row between two held objects, redundant and without residual, which lets the tangency be formulated at the end. Measured on the part of the report: without it the leg and the arc are tangent "anywhere", a double root, and the solve stops with the direction open by 1.5 · 10⁻⁴ rad (the handle 7 · 10⁻⁴ mm off); with it the radius is perpendicular to the leg to rounding. Neither of the two can move to meet the other: a vertex that lies off its edge within the linear resolution but beyond what a solved sketch leaves (measured: fine at 2 · 10⁻⁶ mm, refused at 5 · 10⁻⁶ mm) contradicts its `PointOnCurve` (`Overconstrained`), and one beyond the linear resolution is no contact (`NotOnEntity`).
-- **UI:** Tangent and Perpendicular are offered for a selection of one open spline through points of the sketch and one curve of a kind the table takes: for Tangent a line, a circle, an arc, a fixed curve or a spline through points of the sketch, a spline by control points of the sketch that shares an end with the spline, or a curve outside it that the sketch takes as one of these (an edge or a curve of an earlier sketch on a line, a circle, a NURBS curve or a curve on a surface, a construction curve, and in a 3D sketch an ellipse); for Perpendicular a line or a spline through points of the sketch, or a straight edge or curve outside it. Which end it is, the kernel decides; the UI computes no geometry.
-- **Not included:** tangency of a spline through points away from its ends, and G2 and G3 with it (its curve would need rows of its own in the solver, principle 9); perpendicular to a circle, an arc, a fixed curve or a spline by control points, which is a new relation for a line as well.
+- **UI:** Tangent and Perpendicular are offered for a selection of one open spline through points of the sketch and one curve of a kind the table takes: a line, a circle, an arc, a fixed curve or a spline through points of the sketch, a spline by control points of the sketch that shares an end with the spline, or a curve outside it that the sketch takes as one of these (an edge or a curve of an earlier sketch on a line, a circle, a NURBS curve or a curve on a surface, a construction curve, and in a 3D sketch an ellipse). Which end it is, the kernel decides; the UI computes no geometry.
+- **Not included:** tangency of a spline through points away from its ends, and G2 and G3 with it (its curve would need rows of its own in the solver, principle 9).
 - **Cost:** an edit of O(points on the other curve + constraints) per end and one projection of each end onto the other curve; no row, no unknown and no version of the file or the protocol.
 
 ### 12. A line or an arc is tangent to a fixed curve at any point the sketch puts on both (extension of principle 7; signed off by the model on 2026-12-07 under the user's instruction to handle bug report 2026-12-07-003101, to be checked by the user)
@@ -379,7 +381,7 @@ What a line can do, the spline can do at its end, and nothing else: the pairs, t
 - **UI:** Tangent is offered for a fixed curve with a line or an arc where the sketch puts a point on both, and for an open spline through points with every fixed curve of the sketch and every curve outside it that the sketch takes as it is.
 - **A relation at a point goes with its point.** The tangency rests on what puts the point on both curves: with a shared end nothing can take that away, but a point held by a constraint is lost when that constraint or the point is removed, and tangency somewhere along a fixed curve has no formulation to fall back on. So the rule of the edits is the one of an entity and its constraints: a batch of edits that leaves a relation without the point it is formulated at removes the relation with it (`Sketch::release_relations`, by `Sketch::has_contact`), decided once at the end of the batch, so that a batch may replace what holds the point (`PointOnCurve` by `CurveFraction`). The same holds for the continuity of a bridge at a contact that a `CurveFraction` holds inside a curve (principle 10), which had the same gap. A split or a trim hands a relation at a common point to the piece that ends at the point, by the common point of the solver instead of a shared end only (a trim at a point that only the model puts on both leaves it to the piece that is left, on whose straight line or circle the point stays); and a sketch read from its content checks its constraints against the whole sketch, since a relation may stand before the constraint it rests on.
 - **Measured on the part of the report:** both ends of the spline take the relation in one step each; the solve turns the legs along the edges and lets the ends slide on them by about 8 mm, as the nearest solution: the spline left the edges nearly across them.
-- **Not included:** G2 and G3 with a fixed curve at a point held on it (the jets of a spline by control points there would follow the foot); perpendicular to a fixed curve.
+- **Not included:** G2 and G3 with a fixed curve at a point held on it (the jets of a spline by control points there would follow the foot).
 
 ### 13. The middle of a curve is the point that halves its length (signed off by the model on 2026-12-07 under the user's instruction to handle bug report 2026-12-07-003224, to be checked by the user)
 
@@ -404,6 +406,31 @@ The line and the arc are special cases of the rule: on both the length runs with
 - **Wire and file:** the field `line` of the constraint becomes `curve` (protocol 70); a part file written before reads its `line` as the curve.
 - **Cost:** per midpoint on a fixed curve one search of the share of the length per build of the system (a few lengths of the curve; measured 0.1 ms on a curve of 37 spans, the size of the edge of the report), and once more per check of the constraint. Line and arc as before, O(1).
 - **Not included:** the middle of an arc of an ellipse and of a spline; continuity (the jets of a bridge) at a point held by `Midpoint`, which `CurveFraction` has.
+
+### 14. A line is perpendicular to a curve where it runs across its tangent
+
+**Goal.** A line is made perpendicular to a circle or an arc as it is made tangent to one: by a selection of both, and while it is drawn from a point on the curve, where the direction across the curve is offered beside the tangent. The case of the report 2026-12-27-113856: a line from the end of an arc, to run along its radius.
+
+**Rule: `Perpendicular { curve_a, curve_b }` holds two curves at a right angle, at least one of them a line.** It is one relation with one meaning, whatever the other curve is; where that has a direction of its own everywhere (a line, a circle, an arc in the plane) the two need no common point, else the relation is one at a point of both, as tangency is (principles 7, 10 and 12).
+
+| The other curve | Where | Rows of the solver |
+|---|---|---|
+| line | anywhere | the product of the directions, as before |
+| circle or arc in a plane | anywhere: a line that meets a circle at a right angle meets it so at both places, and runs through its centre | the centre on the straight line, 1 row |
+| arc in space | at an end they share, else `NoSharedEnd` | the line across the tangent of the arc there, 1 row; that it also runs through the centre would be a second condition |
+| fixed curve (in space also a circle and an ellipse of the model) | at a common point (principle 12) | the line across the tangent at its foot |
+| conic | at an end of it that lies on the line | the line across its leg |
+| spline by control points | at an end they share | the line across its leg |
+| spline through points | at its end on the line (principle 11) | the leg across the line |
+| ellipse, arc of an ellipse | – | refused (`WrongEntityKind`), as for tangency: the solver has no direction of it at a point |
+| circle in space, text | – | refused (`WrongEntityKind`) |
+| two curves without a line, e.g. two arcs | – | refused (`WrongEntityKind`) |
+
+- **A line that ends at the centre** is perpendicular wherever it runs. The row vanishes identically, takes no freedom, and is neither redundant nor in conflict.
+- **The foot of a line on a circle**, offered while a line is drawn to it, is held by this relation too. Files written before hold it by `PointOnCurve` of the centre on the line, which is the same condition and stays as it is.
+- **A cut** leaves the relation with the piece that ends at the common point as well, else with the first piece ([`cut.rs`](../kernel/crates/sketch/src/cut.rs)).
+- **UI:** Perpendicular is offered for a line and one or more circles or arcs, of the sketch or outside it by what they become in it (in a 3D sketch only an arc that shares an end with the line), and for a line and a fixed curve, a conic or a spline by control points of the sketch where they meet. A line drawn from a point on a circle or an arc is offered the tangent and the radius.
+- **Wire and file:** the fields `lineA` and `lineB` of the constraint become `curveA` and `curveB`; a part file written before reads its fields as these.
 
 ## Order of the work
 

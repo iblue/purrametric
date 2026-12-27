@@ -72,6 +72,7 @@ export const en = {
   'plane.Right': 'Right plane',
 
   'preview.label': 'Preview',
+  'preview.lost': 'The kernel stopped while it computed the preview of these values. Change a value to preview again.',
   'preview.none': 'None',
   'preview.ghost': 'Ghost',
   'preview.full': 'Full',
@@ -176,6 +177,7 @@ export const en = {
   'log.request.continuity': 'Check continuity',
   'log.request.comb': 'Curvature combs',
   'log.request.curvatureMap': 'Curvature map',
+  'log.request.normalMap': 'Normals of the faces',
   'log.request.curvatureAt': 'Curvature at a point',
   'log.request.interference': 'Interference detection',
   'log.request.interferenceRegion': 'Region of a pair of solids',
@@ -546,7 +548,7 @@ export const en = {
   'tip.constraint.depth': 'Make lines run along z, or points one behind the other along z (3D sketch).',
   'tip.constraint.parallel': 'Make lines parallel.',
   'tip.constraint.perpendicular':
-    'Make two lines perpendicular, or the end of a spline perpendicular to the line it ends on.',
+    'Make a line perpendicular to a line, a circle or an arc, or the end of a spline perpendicular to the curve it ends on.',
   'tip.constraint.collinear': 'Put lines on one straight line.',
   'tip.constraint.tangent': 'Make two curves tangent, a spline or a conic at the end where it meets the other curve.',
   'tip.constraint.curvatureContinuous':
@@ -1840,6 +1842,7 @@ export const en = {
   'log.status.superseded': 'Superseded',
   'log.status.cancelled': 'Cancelled',
   'log.status.lost': 'Lost',
+  'log.status.withheld': 'Not sent',
   'log.status.unavailable': 'No kernel',
 
   'notice.stopped': 'Cancelled.',
@@ -2301,7 +2304,7 @@ export const en = {
   'error.Curve.SourceImageOverlaps': 'Seen along the direction, {o0} and {o1} lie on each other. Choose another plane.',
   'error.Curve.ProjectionMisses': 'The projection meets no face: choose other faces or another sense.',
   'error.Curve.ProjectionSeveral':
-    'The projection falls apart into {n0} curves (on {objects}), and it must be one. Choose fewer faces or one sense; the marked point is the first loose end.',
+    'The projection meets the faces in {n0} separate curves (on {objects}), and it must be one. If they lie on both sides of the source, choose one sense; if they lie side by side, choose fewer faces. The marked point is the first loose end.',
   'error.Curve.ProjectionBranches':
     'More than two pieces of the projection meet at the marked point (on {objects}). Choose fewer faces.',
   'error.Curve.FaceOnProjection':
@@ -2615,6 +2618,11 @@ export const en = {
   'error.Operation.PipeCut.IntersectionFailed.Unsupported':
     'The kernel cannot intersect the zone of the ball with the model here yet: it needs something it does not have.',
   'error.Operation.Planar.NotClosed': 'The boundary stays open: an end of {o0} joins no other curve.',
+  'error.Operation.Planar.NotClosed.Apart': 'The boundary stays open: an end of {o0} lies {n0} mm beside {o1}.',
+  'error.Operation.Planar.NotClosed.OnClosed':
+    '{o1} closes by itself, but an end of {o0} lies on it. Pick the piece of it that the boundary runs along instead of the whole.',
+  'error.Operation.Planar.NotClosed.OnPiece':
+    'The boundary stays open: {o1} goes on past the end of {o0}. Pick only the piece of it up to there.',
   'error.Operation.Planar.NotAChain': '{objects} meet at one point. A boundary cannot branch.',
   'error.Operation.Planar.Crosses':
     '{objects} cross, touch or lie on each other. The curves of a boundary meet only at their ends.',
@@ -2622,6 +2630,11 @@ export const en = {
   'error.Operation.Planar.NotPlanar': '{o0} does not lie in the plane of the boundary.',
   'error.Operation.Planar.NoPlane': 'The curves lie on one line: they span no plane.',
   'error.Operation.Meow.NotClosed': 'The boundary stays open: an end of {o0} joins no other piece.',
+  'error.Operation.Meow.NotClosed.Apart': 'The boundary stays open: an end of {o0} lies {n0} mm beside {o1}.',
+  'error.Operation.Meow.NotClosed.OnClosed':
+    '{o1} closes by itself, but an end of {o0} lies on it. Pick the piece of it that the boundary runs along instead of the whole.',
+  'error.Operation.Meow.NotClosed.OnPiece':
+    'The boundary stays open: {o1} goes on past the end of {o0}. Pick only the piece of it up to there.',
   'error.Operation.Meow.NotAChain': '{objects} meet at one point. A boundary cannot branch.',
   'error.Operation.Meow.TooManyChains':
     'The pieces form more than two closed loops. A fill closes one loop, or the ring between two.',
@@ -2695,6 +2708,8 @@ export const en = {
     'The moved faces at {o0} and {o1} cut each other: the result would run through itself.',
   'error.Operation.Offset.LoopsPass': 'The edges of {o0} would pass each other: the face is moved too far.',
   'error.Operation.Offset.Unclosed': 'The faces around {o0} do not close the gap it leaves.',
+  'error.Operation.Offset.UnevenWall':
+    'At {o0} the walls would not have their thickness everywhere. The faces that would be needed there cannot be built yet.',
   'error.Operation.Offset.BlendInTheWay':
     '{o0} cannot yet be taken out and built again on the changed faces, so they are not changed.',
   'error.Operation.Offset.Blend': '{objects} cannot be built again on the changed faces: they no longer fit there.',
@@ -2756,7 +2771,7 @@ export const en = {
   'error.Sketch.NotAChain': '{objects} do not form one chain. Choose lines and arcs that follow each other.',
   'error.Sketch.NotOnEntity': '{o0} does not lie on {o1}.',
   'error.Sketch.NoSharedEnd':
-    '{o0} and {o1} share no end. In a 3D sketch an arc is made tangent only to a curve that begins or ends where it does.',
+    '{o0} and {o1} share no end. In a 3D sketch an arc is made tangent or perpendicular only to a curve that begins or ends where it does.',
   'error.Sketch.NoIntersection': '{o0} meets nothing there to be trimmed at or extended to.',
   'error.Sketch.IntersectionFailed':
     'The intersection of {o0} and {o1} failed. Where they run closely along each other, put one onto the other or move them apart.',
