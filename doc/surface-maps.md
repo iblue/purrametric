@@ -79,10 +79,10 @@ The automatic range of a quantity goes from the 5th to the 95th percentile of th
 - **Size of the answer:** a byte per triangle and 8 bytes (curvature) or 12 bytes (normal) per node.
 - **Largest answer:** 2²¹ nodes, 16 MiB or 24 MiB.
 
-Measured with an optimized build on a machine of 32 threads under full load of other work; the CPU time is the sum over the threads.
+Measured with an optimized build on a machine that did other work beside it; the CPU time is the sum over the threads.
 
 | Part | Faces | Triangles | Curvature | Normals |
 |---|---|---|---|---|
-| a loft closed by two filled Surfaces | 14 | 942 | 0.26 s CPU, 345 kB | 0.10 s CPU, 253 kB |
-| 25 bodies from cages, all NURBS | 1,350 | 175,836 | 2.4 s, 13.7 s CPU, 16.6 MB (limit reached) | 2.1 s, 9.2 s CPU, 24.7 MB (limit reached) |
+| a loft closed by two filled Surfaces | 14 | 942 | 0.11 s, 0.23 s CPU, 345 kB | 0.05 s, 0.10 s CPU, 253 kB |
+| 25 bodies from cages, all NURBS | 1,350 | 175,836 | 1.5 s, 15.1 s CPU, 16.6 MB (limit reached) | 0.9 s, 7.3 s CPU, 24.7 MB (limit reached) |
 
