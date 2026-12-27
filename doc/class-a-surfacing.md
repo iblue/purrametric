@@ -199,6 +199,8 @@ The distance is the smallest of 1, 2 and 5 times a power of ten that lays about 
 | sheets that cut each other, and the join of what stays | `mutual_trim.rs` there, Mutual Trim ([surface-features.md](surface-features.md#mutual-trim)) |
 | solids from the regions that sheets enclose | `enclosed.rs` there, Enclose ([surface-features.md](surface-features.md#enclose)) |
 | the page, the handles in the view, Align | `freeform-feature.tsx`, `freeform.ts`, `modes/freeform-nets.ts` in the UI |
+| the handles of a net and of a cage | `modes/handles.ts` in the UI, with the values typed after a drag in `modes/handle-value.ts` |
+| Zebra, Contours, Sides | `render/face-analysis.ts` and `render/shaders/analysis.ts` in the viewer |
 | undo and redo of an open page | the store (`draftHistory`) and `modes/history.ts` |
 
 Limits, each a point of its own:
