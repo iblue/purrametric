@@ -37,10 +37,10 @@ use pm_numerics::{
     exceeds_local_tolerance, larger_tolerance, largest_tolerance,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{Direction, EdgeId, FaceId, LaneId, LaneRef, VertexId, World};
+use pm_topology::{Direction, EdgeId, FaceId, LaneId, LaneRef, LoopId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
-use crate::align::align_loops;
+use crate::align::{align_loop, align_loops};
 use crate::arrangement::stamp::{EdgePair, Stamped};
 use crate::arrangement::{ArrangementError, inconsistent};
 
@@ -411,19 +411,37 @@ pub(crate) fn remove_slits(world: &mut World, stamped: &Stamped) {
 /// removing one leaves the other with its lanes in two loops, a winding ring that is no slit and stays. The fixed
 /// order keeps that deterministic. An edge of `edges` that is gone is passed over.
 ///
+/// The loops left form chains ([`pm_topology::LoopRef::is_aligned`]) as those before did: a loop around a periodic
+/// surface closes a whole period away from where it begins, and what is left of it begins behind the slit, with that
+/// place among its lanes.
+///
 /// # Cost
-/// O(edges · length of their loops); a loop per bridge.
+/// O(edges · length of their loops); a loop per bridge. On a periodic surface two evaluations per lane of the faces
+/// the slits lay in.
 pub(crate) fn remove_slits_among(world: &mut World, edges: impl IntoIterator<Item = EdgeId>) -> Vec<VertexId> {
     let mut left: Vec<VertexId> = Vec::new();
+    let mut faces: BTreeSet<FaceId> = BTreeSet::new();
     for edge in edges {
         if world.edges().try_get(edge).is_some() && world.edge(edge).is_slit() {
             let ends: Vec<VertexId> = world.edge(edge).vertices().map(|v| v.id()).collect();
+            faces.extend(world.edge(edge).faces().map(|face| face.id()));
             world.remove_slit(edge);
             for v in ends {
                 if world.vertices().try_get(v).is_some() && !left.contains(&v) {
                     left.push(v);
                 }
             }
+        }
+    }
+    for face in faces {
+        let parted: Vec<LoopId> = world
+            .face(face)
+            .loops()
+            .filter(|l| !l.is_aligned())
+            .map(|l| l.id())
+            .collect();
+        for l in parted {
+            align_loop(world, l, true);
         }
     }
     left
@@ -511,9 +529,9 @@ mod tests {
     use std::f64::consts::PI;
 
     use pm_face_algorithms::Containment3;
-    use pm_geometry::{Curve, Frame, Surface};
-    use pm_numerics::Transform;
-    use pm_topology::{BodyId, BodyKind, CheckScope, ShellId};
+    use pm_geometry::{Curve, Frame, Line, Line2, Surface, SurfaceEval};
+    use pm_numerics::{Transform, Vec2};
+    use pm_topology::{BodyId, BodyKind, CheckScope, FaceRef, LaneSpec, ShellId};
 
     use super::*;
     use crate::arrangement::Participants;
@@ -1036,6 +1054,82 @@ mod tests {
         assert!(world.edges().try_get(bridge).is_none());
         assert_eq!(world.edge(wall).data().lane_count(), 2);
         assert_eq!(remove_slits_among(&mut world, [wall]), vec![]);
+    }
+
+    #[test]
+    fn a_loop_around_its_surface_stays_a_chain_when_a_slit_leaves_it() {
+        // The mantle of a column of radius 2, whose lower ring is divided at the angles 1 and 3. A slit goes up from
+        // each of the two vertices, and the one put in last comes last in the loop, which begins where that one stands:
+        // the other lies between the two pieces of the ring.
+        let mut world = World::new();
+        let body = column(&mut world, 1, 0.0, 0.0, 2.0, 0.0, 10.0);
+        let is_mantle = |face: &FaceRef<'_>| matches!(face.surface(), Surface::Cylinder(_));
+        let mantle = world.body(body).faces().find(is_mantle).expect("a mantle").id();
+        let ring = world
+            .face(mantle)
+            .edges()
+            .find(|edge| edge.curve().eval(0.0).z.abs() < 1e-9)
+            .expect("a lower ring")
+            .id();
+        let at = |world: &World, angle: f64, z: f64| {
+            let Surface::Cylinder(cylinder) = world.face(mantle).surface() else {
+                panic!("a mantle");
+            };
+            cylinder.eval(angle, z)
+        };
+        let mut feet = Vec::new();
+        for angle in [1.0, 3.0] {
+            let foot = at(&world, angle, 0.0);
+            let vertex = world.add_vertex(foot, None, None);
+            let edges: Vec<EdgeId> = world.face(mantle).edges().map(|edge| edge.id()).collect();
+            let through = |&edge: &EdgeId| {
+                let edge = world.edge(edge);
+                edge.curve().eval(edge.project(foot).0).dist(foot) < 1e-9
+            };
+            let edge = edges.into_iter().find(through).expect("a piece of the ring");
+            let t = world.edge(edge).project(foot).0;
+            world.split_edge(edge, t, vertex);
+            feet.push((angle, vertex));
+        }
+        assert!(world.edges().try_get(ring).is_some());
+        let mut slits = Vec::new();
+        for &(angle, foot) in &feet {
+            let line = Line::new(at(&world, angle, 0.0), Vec3::Z);
+            let tip = world.add_vertex(at(&world, angle, 4.0), None, None);
+            let slit = world.add_edge(Curve::Line(line), 0.0, 4.0, Some(foot), Some(tip), None, None);
+            let from = world
+                .face(mantle)
+                .lanes()
+                .find(|lane| lane.start_vertex().map(|v| v.id()) == Some(foot));
+            let from = from.expect("a lane from each foot").id();
+            let up = LaneSpec {
+                edge: slit,
+                direction: Direction::Along,
+                pcurve: PCurve::Line2(Line2::new(Vec2::new(angle, 0.0), Vec2::new(0.0, 1.0))),
+            };
+            world.insert_slit(mantle, from, vec![up]);
+            slits.push(slit);
+        }
+        align_loops(&mut world, mantle);
+        let lower = world.edge(slits[0]).lanes().next().expect("a slit").r#loop();
+        assert_eq!(lower.lanes().count(), 6);
+        assert!(world.face(mantle).loops().all(|l| l.is_aligned()));
+        let (lower, winding) = (lower.id(), lower.winding());
+
+        // Without the alignment the loop begins where the slit taken out last stood, with the end of a turn among its
+        // lanes.
+        let order = [slits[1], slits[0]];
+        let mut parted = world.clone();
+        for slit in order {
+            parted.remove_slit(slit);
+        }
+        assert!(!parted.r#loop(lower).is_aligned());
+
+        assert_eq!(remove_slits_among(&mut world, order).len(), 2);
+        assert_eq!(world.r#loop(lower).lanes().count(), 2);
+        assert!(world.face(mantle).loops().all(|l| l.is_aligned()), "a chain once round");
+        assert_eq!(world.r#loop(lower).winding(), winding);
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     }
 
     #[test]
