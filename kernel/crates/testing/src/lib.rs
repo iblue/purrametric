@@ -61,7 +61,7 @@ pub use budget::{Budget, PERF_MIN_TIME, PERF_RUNS, PERF_TOLERANCE, RELEASE, Timi
 pub use build::{BuildReport, Built, build_parts, build_report};
 pub use calls::{CURVE_SURFACE_TARGET, CallKind, CallSummary, DEFAULT_WORST, IntersectionCall, SURFACE_SURFACE_TARGET};
 pub use certify::{CERTIFY_PLACES, Certification, CertificationVerdict, MEASUREMENT_ULPS};
-pub use fairness::{CURVATURE_PLACES, VISIBLE_SWING, curvature_swings};
+pub use fairness::{COUNTED_SWING, CURVATURE_LINES, CURVATURE_PLACES, curvature_swings, most_curvature_swings};
 pub use featurescript::{Call, Expr, ProgramError, read_program};
 pub use intersection::{INTERSECT, INTERSECTION_EXTENSION, IntersectionTest, PIECE_SAMPLES};
 pub use library::{

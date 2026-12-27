@@ -66,7 +66,7 @@ use crate::budget::{Budget, RELEASE, Timing, median_times};
 use crate::calls::IntersectionCall;
 use crate::certify::Certification;
 use crate::directions::turned_edges;
-use crate::fairness::curvature_swings;
+use crate::fairness::most_curvature_swings;
 use crate::intersection::IntersectionTest;
 use crate::library::panic_text;
 use crate::parallel::in_parallel;
@@ -1301,11 +1301,11 @@ fn expectations(expectations: &[Expectation], outcome: &TestOutcome, bodies: &[B
 }
 
 /// The failures of the expected fairness: the faces of the bodies of `state` whose mean curvature swings more often
-/// along a line of their parameters than [`Expectation::CurvatureSwings`] allows. A body that does not exist fails
-/// among the other expectations.
+/// along one of the lines of their parameters than [`Expectation::CurvatureSwings`] allows. A body that does not exist
+/// fails among the other expectations.
 ///
 /// # Cost
-/// That of [`curvature_swings`] per line and face.
+/// That of [`most_curvature_swings`] per expectation and face.
 fn swinging(expectations: &[Expectation], state: &State) -> Vec<TestFailure> {
     let bodies = || state.bodies().iter().map(|&b| state.world().body(b));
     let mut failures = Vec::new();
@@ -1313,7 +1313,6 @@ fn swinging(expectations: &[Expectation], state: &State) -> Vec<TestFailure> {
         let Expectation::CurvatureSwings {
             body: name,
             along,
-            share,
             most,
         } = expectation
         else {
@@ -1323,7 +1322,7 @@ fn swinging(expectations: &[Expectation], state: &State) -> Vec<TestFailure> {
             .filter(|b| &b.name().to_text() == name)
             .flat_map(BodyRef::faces)
         {
-            let swings = curvature_swings(face, *along, *share);
+            let (swings, share) = most_curvature_swings(face, *along);
             if swings > *most {
                 failures.push(failure(format!(
                     "{name}: the curvature of {} swings {swings} times along {along:?} at {share} of the other \

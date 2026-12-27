@@ -9,20 +9,43 @@ use pm_numerics::{Vec2, compare_exact, larger_exact, largest_exact, part_bound, 
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
 
-/// The share of the range of the curvature along a line below which a swing shows in no reflection; likewise the share
-/// of the curvature itself below which its whole range along the line does not.
-pub const VISIBLE_SWING: f64 = 0.02;
+/// The share of the range of the curvature along a line below which a swing does not count, half of what shows in a
+/// reflection; likewise the share of the curvature itself below which its whole range along the line does not.
+pub const COUNTED_SWING: f64 = 0.01;
+
+/// The lines each way on which the curvature of a Face is looked at: two or more to every interval of the net of a fill
+/// of the usual size, so that no ripple beside a side or between two knots lies between two lines.
+pub const CURVATURE_LINES: usize = 50;
 
 /// The intervals into which a line of a Face is divided to look at its curvature: some thirty per interval of a surface
 /// with as many knots as a fill has, so that no swing between two knots is missed.
 pub const CURVATURE_PLACES: usize = 600;
 
-/// How often the mean curvature of `face` swings visibly ([`VISIBLE_SWING`]) along the line on which the parameter
+/// The line on which the mean curvature of `face` swings most often ([`curvature_swings`]), of [`CURVATURE_LINES`] on
+/// which the parameter `along` runs: the number of its swings, and where it lies as a share of the range of the other
+/// parameter. The lines lie at the middles of that many equal parts of the range; of several with as many swings it is
+/// the first one.
+///
+/// # Cost
+/// [`CURVATURE_LINES`] times that of [`curvature_swings`].
+pub fn most_curvature_swings(face: FaceRef<'_>, along: ParameterAxis) -> (usize, f64) {
+    let middle_of_part = |k: usize| (k as f64 + 0.5) / CURVATURE_LINES as f64;
+    let mut most = (0, middle_of_part(0));
+    for share in (0..CURVATURE_LINES).map(middle_of_part) {
+        let swings = curvature_swings(face, along, share);
+        if swings > most.0 {
+            most = (swings, share);
+        }
+    }
+    most
+}
+
+/// How often the mean curvature of `face` swings by more than [`COUNTED_SWING`] along the line on which the parameter
 /// `along` runs over the whole range of the Face and the other one is fixed.
 ///
 /// A line on which the curvature rises to one place and falls again has one swing, one on which it only rises has none,
 /// and each dip or ripple on the way adds one ([`pm_numerics::swings`]). The facing of the Face does not matter. A line
-/// whose curvature ranges over less than [`VISIBLE_SWING`] of its largest value has none, so that the rounding
+/// whose curvature ranges over less than [`COUNTED_SWING`] of its largest value has none, so that the rounding
 /// on a cylinder does not count.
 ///
 /// # Parameters
@@ -62,13 +85,13 @@ pub fn curvature_swings(face: FaceRef<'_>, along: ParameterAxis, share: f64) -> 
     let reason = "curvatures along one line, the ends of their range";
     let highest = largest_exact(along_line.iter().copied(), f64::NEG_INFINITY, reason);
     let lowest = smallest_exact(along_line.iter().copied(), f64::INFINITY, reason);
-    let seen = VISIBLE_SWING * larger_exact(highest, -lowest, "the largest size of a curvature along the line");
+    let seen = COUNTED_SWING * larger_exact(highest, -lowest, "the largest size of a curvature along the line");
     match compare_exact(
         highest - lowest,
         seen,
         "a range against the share that decides whether it is seen",
     ) {
-        Ordering::Greater => swings_above(&along_line, VISIBLE_SWING).len(),
+        Ordering::Greater => swings_above(&along_line, COUNTED_SWING).len(),
         Ordering::Less | Ordering::Equal => 0,
     }
 }
@@ -78,7 +101,7 @@ mod tests {
     use std::f64::consts::TAU;
     use std::sync::Arc;
 
-    use pm_geometry::{Curve, Cylinder, Ellipse, ExtrusionSurface, Frame, Surface};
+    use pm_geometry::{Curve, Cylinder, Ellipse, ExtrusionSurface, Frame, KnotVector, NurbsSurface, Surface};
     use pm_naming::{Name, Token};
     use pm_numerics::Vec3;
     use pm_operations::prelude::*;
@@ -116,6 +139,43 @@ mod tests {
             let most = swings_on(tube(), Vec2::new(0.0, 0.0), Vec2::new(0.75 * TAU, 5.0), facing);
             assert_eq!(most, [2, 0], "{facing:?}");
         }
+    }
+
+    #[test]
+    fn the_line_with_the_most_swings_is_found_wherever_it_lies() {
+        // even along u but for one hump over the last sixth of v, which no line at a quarter of the range passes
+        let (degree, columns, rows, hump) = (3, 9, 12, 0.3);
+        let knots = |poles: usize| {
+            let inner = poles - degree;
+            let ends = |at: f64| std::iter::repeat_n(at, degree);
+            let within = (0..=inner).map(|k| k as f64 / inner as f64);
+            Arc::new(KnotVector::new(degree, ends(0.0).chain(within).chain(ends(1.0)).collect(), false).expect("knots"))
+        };
+        let pole = |i: usize, j: usize| {
+            let up = if (i, j) == (columns / 2, rows - 2) { hump } else { 0.0 };
+            Vec3::new(i as f64, j as f64, up)
+        };
+        let poles = (0..columns).flat_map(|i| (0..rows).map(move |j| pole(i, j))).collect();
+        let net = NurbsSurface::new(knots(columns), knots(rows), poles, Vec::new()).expect("a net");
+        let mut world = World::new();
+        let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(u, v)| Vec2::new(u, v));
+        let name = |token| Name::numbered(None, token, 1);
+        let body = world
+            .surface_sheet(
+                Surface::Nurbs(Arc::new(net)),
+                &[corners.to_vec()],
+                Facing::Outward,
+                name(Token::Face),
+                name(Token::Body),
+            )
+            .expect("corners apart");
+        let face = world.body(body).faces().next().expect("a face");
+        for share in [0.25, 0.5] {
+            assert_eq!(curvature_swings(face, ParameterAxis::U, share), 0, "at {share}");
+        }
+        let (swings, share) = most_curvature_swings(face, ParameterAxis::U);
+        assert!(swings >= 1 && share > 0.6, "{swings} swings at {share}");
+        assert_eq!(swings, curvature_swings(face, ParameterAxis::U, share));
     }
 
     #[test]

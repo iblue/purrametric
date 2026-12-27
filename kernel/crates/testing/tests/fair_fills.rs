@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pm_api::file::open_part;
 use pm_geometry::{Surface, SurfaceEval};
 use pm_numerics::{part_bound, swings_above};
-use pm_testing::{BugFiles, CURVATURE_PLACES, VISIBLE_SWING, repository_parts};
+use pm_testing::{BugFiles, COUNTED_SWING, CURVATURE_PLACES, repository_parts};
 
 /// The part, below `parts/`.
 const FILL: &str = "meownurbs/a-g3-fill-beside-the-end-of-an-earlier-fill-does-not-ring";
@@ -50,7 +50,7 @@ fn a_fill_held_to_the_rate_of_curvature_of_an_earlier_fill_does_not_ring() {
                 forms.normal_curvature(d.parameters_of(way).expect("regular"))
             })
             .collect();
-        let seen = swings_above(&across, VISIBLE_SWING);
+        let seen = swings_above(&across, COUNTED_SWING);
         assert!(
             seen.len() <= ASKED,
             "at {share} of the width the curvature across swings by {seen:?}"
