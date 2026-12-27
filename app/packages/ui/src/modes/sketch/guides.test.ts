@@ -1,3 +1,4 @@
+import type { CurveImageKind } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -9,11 +10,19 @@ import {
   leavingPoint,
   NEAREST_LINES,
   nearestLines,
-  NO_OUTSIDE_CURVES,
   pathsOf,
 } from './guides';
 import { lookupSketch } from './sketch-model';
-import { LINE_1, MODEL, MODEL_LOOKUP, ROUND_LOOKUP, SURFACE_LOOKUP, TEST_LOOKUP, TEST_SKETCH } from './sketch.fixture';
+import {
+  LINE_1,
+  MODEL,
+  MODEL_LOOKUP,
+  ROUND_LOOKUP,
+  SURFACE_LOOKUP,
+  TEST_LOOKUP,
+  TEST_OUTSIDE,
+  TEST_SKETCH,
+} from './sketch.fixture';
 
 /** An object of the sketch on the main turn. */
 const main = (name: number) => ({ name, turn: 0 });
@@ -143,15 +152,23 @@ describe('directionsOn', () => {
     ]);
   });
 
-  it('asks about a curve outside the sketch, and offers nothing it does not know', () => {
-    const centre = { center: () => [0, 0, 0] as const, direction: () => null };
-    expect(directionsOn(main(MODEL.circle), [5, 0, 0], MODEL_LOOKUP, centre)[0]?.inference.kind).toBe('tangent');
-    const line = { center: () => null, direction: () => [0, 1] as const };
-    expect(directionsOn(main(MODEL.line), [5, 0, 0], MODEL_LOOKUP, line).map((d) => d.direction)).toEqual([
-      [0, 1],
-      [-1, 0],
+  it('follows what a curve outside the sketch becomes in it, and offers nothing it does not know', () => {
+    const seen = (curve: number, image: CurveImageKind) =>
+      directionsOn(main(curve), [5, 0, 0], lookupSketch(TEST_SKETCH, TEST_OUTSIDE, new Map([[curve, image]])));
+    expect(seen(MODEL.circle, { type: 'round', center: [0, 0, 0] })).toEqual([
+      { inference: { kind: 'tangent', curve: MODEL.circle, turn: 0 }, direction: [-0, 1] },
     ]);
+    // A line, and a circle seen edge-on, which is one: along it and across it, and no tangent.
+    for (const curve of [MODEL.line, MODEL.circle]) {
+      expect(seen(curve, { type: 'line', direction: [0, 1, 0] })).toEqual([
+        { inference: { kind: 'parallel', curve, turn: 0 }, direction: [0, 1] },
+        { inference: { kind: 'perpendicular', curve, turn: 0 }, direction: [-1, 0] },
+      ]);
+    }
+    // A circle in a tilted plane is an ellipse, whose tangent is not across its radius and which takes no such relation.
+    expect(seen(MODEL.circle, { type: 'ellipse' })).toEqual([]);
     expect(directionsOn(main(MODEL.ellipse), [5, 0, 0], MODEL_LOOKUP)).toEqual([]);
+    expect(directionsOn(main(MODEL.circle), [5, 0, 0], MODEL_LOOKUP)).toEqual([]);
   });
 });
 
@@ -175,21 +192,21 @@ const row = (name: number, y: number) => ({
 
 describe('leavingPoint', () => {
   it('runs on from the end of a line or an arc, away from it', () => {
-    expect(leavingPoint(main(24), ARC_AND_LINE, NO_OUTSIDE_CURVES)).toEqual({
+    expect(leavingPoint(main(24), ARC_AND_LINE)).toEqual({
       curve: 31,
       turn: 0,
       direction: [-1, -0],
       fixed: true,
     });
-    const atArc = leavingPoint(main(21), ARC_AND_LINE, NO_OUTSIDE_CURVES);
+    const atArc = leavingPoint(main(21), ARC_AND_LINE);
     expect(atArc?.curve).toBe(30);
     expect(atArc?.fixed).toBe(true);
     expect(atArc?.direction[1]).toBeCloseTo(-1);
   });
 
   it('offers nothing for a point on no curve', () => {
-    expect(leavingPoint(main(20), ARC_AND_LINE, NO_OUTSIDE_CURVES)).toBeNull();
-    expect(leavingPoint(main(9999), ARC_AND_LINE, NO_OUTSIDE_CURVES)).toBeNull();
+    expect(leavingPoint(main(20), ARC_AND_LINE)).toBeNull();
+    expect(leavingPoint(main(9999), ARC_AND_LINE)).toBeNull();
   });
 });
 
@@ -246,15 +263,15 @@ describe('leavingInSpace', () => {
 
 describe('leavingCurves', () => {
   it('runs along the curve either way', () => {
-    const leaving = leavingCurves([main(32)], [3, 4, 0], ARC_AND_LINE, NO_OUTSIDE_CURVES);
+    const leaving = leavingCurves([main(32)], [3, 4, 0], ARC_AND_LINE);
     expect(leaving?.curve).toBe(32);
     expect(leaving?.fixed).toBe(false);
     expect(leaving?.direction[0]).toBeCloseTo(-0.8);
   });
 
   it('takes the first curve that has a tangent, and none without', () => {
-    expect(leavingCurves([main(9999), main(31)], [15, 10, 0], ARC_AND_LINE, NO_OUTSIDE_CURVES)?.curve).toBe(31);
-    expect(leavingCurves([main(9999)], [15, 10, 0], ARC_AND_LINE, NO_OUTSIDE_CURVES)).toBeNull();
+    expect(leavingCurves([main(9999), main(31)], [15, 10, 0], ARC_AND_LINE)?.curve).toBe(31);
+    expect(leavingCurves([main(9999)], [15, 10, 0], ARC_AND_LINE)).toBeNull();
   });
 });
 
@@ -388,13 +405,13 @@ describe('the guides on the turns of a Surface Sketch', () => {
   });
 
   it('leaves the end of a line on its turn along the turned path, and a circle on its turn along its tangent', () => {
-    const fromEnd = leavingPoint({ name: 2, turn: 1 }, ROUND_LOOKUP, NO_OUTSIDE_CURVES);
+    const fromEnd = leavingPoint({ name: 2, turn: 1 }, ROUND_LOOKUP);
     expect([fromEnd?.curve, fromEnd?.turn, fromEnd?.fixed]).toEqual([LINE_1, 1, true]);
     expect(whole(fromEnd?.direction ?? [0, 0])).toEqual([0, 1]);
-    const onCircle = leavingCurves([{ name: 6, turn: 1 }], [0, 23, 0], ROUND_LOOKUP, NO_OUTSIDE_CURVES);
+    const onCircle = leavingCurves([{ name: 6, turn: 1 }], [0, 23, 0], ROUND_LOOKUP);
     expect([onCircle?.curve, onCircle?.turn, onCircle?.fixed]).toEqual([6, 1, false]);
     expect(whole(onCircle?.direction ?? [0, 0])).toEqual([-1, 0]);
-    expect(leavingPoint({ name: 2, turn: 4 }, ROUND_LOOKUP, NO_OUTSIDE_CURVES)).toBeNull();
+    expect(leavingPoint({ name: 2, turn: 4 }, ROUND_LOOKUP)).toBeNull();
   });
 
   it('takes the nearest lines with the turns they are drawn on', () => {

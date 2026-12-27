@@ -29,8 +29,9 @@ use pm_protocol::part::{
     StlAccuracyView, StlDeviationView, StlFormatView,
 };
 use pm_protocol::sketch::{
-    ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchChamferSpec, SketchOp,
-    SketchPointView, SketchRef, SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
+    ConstraintSpec, CurveImageKind, CurveImageView, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec,
+    SegmentEndView, ShapeSpec, SketchChamferSpec, SketchOp, SketchPointView, SketchRef, SketchView, SnapKindView,
+    SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
 };
 use pm_protocol::variables::{DriverView, NumberKindView};
 use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
@@ -4102,6 +4103,118 @@ fn the_centre_of_a_circular_edge_is_offered_and_accepted_in_a_sketch_at_an_angle
         found.len() == 2 && found[0].abs() < 1e-6 && (found[1] - 10.0).abs() < 1e-6,
         "{found:?}"
     );
+}
+
+/// What the kernel says the curves outside the open sketch become in it.
+fn images_of(ui: &mut Ui) -> Vec<CurveImageView> {
+    let ReplyBody::SnapPoints { images, .. } = ui.send(RequestBody::SnapPoints {
+        anchor: None,
+        around: Vec::new(),
+    }) else {
+        panic!("snap points")
+    };
+    images
+}
+
+#[test]
+fn a_line_stands_across_a_circle_seen_edge_on_from_its_outermost_point() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    opened_on(
+        &mut ui,
+        PlaneChoice::Base {
+            plane: BasePlane::Right,
+        },
+    );
+    let point = |x: f64, y: f64| SketchOp::AddPoint { position: [x, y, 0.0] };
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            point(4.0, 3.0),
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Circle {
+                    center: created(0),
+                    radius: 8.0,
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let circle = drawn.created[1][0];
+    ui.send(RequestBody::FinishSketch { quality: None });
+
+    // Along x the circle is a circle, about the axis its plane contains a line, and at an angle to both an ellipse.
+    opened_on(
+        &mut ui,
+        PlaneChoice::Base {
+            plane: BasePlane::Right,
+        },
+    );
+    let [round] = images_of(&mut ui)[..] else {
+        panic!("one curve")
+    };
+    let CurveImageKind::Round { center } = round.image else {
+        panic!("a circle: {round:?}")
+    };
+    assert!(round.curve == circle && close(center, [4.0, 3.0, 0.0]));
+    ui.send(RequestBody::CancelSketch);
+    opened_on(
+        &mut ui,
+        PlaneChoice::Base {
+            plane: BasePlane::Front,
+        },
+    );
+    let [line] = images_of(&mut ui)[..] else {
+        panic!("one curve")
+    };
+    let CurveImageKind::Line { direction: [x, y, _] } = line.image else {
+        panic!("a line: {line:?}")
+    };
+    assert!(line.curve == circle && x.abs() < 1e-9 && (y.abs() - 1.0).abs() < 1e-9);
+
+    // The line of the report: from the top of the circle away from it, across it.
+    let offered = snap_points_of(&mut ui, None);
+    let tops = offered.iter().filter_map(|p| match p.kind {
+        SnapKindView::Outermost { curve, end } => Some((curve, end, p.position)),
+        _ => None,
+    });
+    let (curve, end, at) = tops.max_by(|a, b| a.2[1].total_cmp(&b.2[1])).expect("the top");
+    assert!(close(at, [0.0, 11.0, 0.0]), "{at:?}");
+    let role = match end {
+        SegmentEndView::Start => CurvePoint::Start,
+        SegmentEndView::End => CurvePoint::End,
+    };
+    let (view, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            point(-20.0, 11.5),
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: SketchRef::PointOf { curve, role },
+                    end: created(0),
+                },
+                construction: false,
+            },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::Perpendicular {
+                    line_a: created(1),
+                    line_b: SketchRef::Name { name: circle },
+                },
+            },
+        ],
+    }));
+    let drawn = view.entities.iter().find(|e| e.name == view.created[1][0]);
+    let EntitySpec::Line { start, end } = drawn.expect("the line").geometry else {
+        panic!("a line")
+    };
+    assert!(close(position(&view, start), at), "it starts at the top");
+    let [x, y, _] = position(&view, end);
+    assert!(
+        (y - at[1]).abs() < 1e-6 && x < -10.0,
+        "it runs away from the circle: {x}, {y}"
+    );
+    assert_eq!(view.derivations.len(), 1, "the point and the line are of one image");
 }
 
 #[test]
@@ -11665,7 +11778,7 @@ fn sketch_beside_a_cylinder(ui: &mut Ui) -> SketchView {
 
 /// The points the kernel offers the pointer of the open sketch.
 fn snap_points_of(ui: &mut Ui, anchor: Option<[f64; 3]>) -> Vec<SnapPointView> {
-    let ReplyBody::SnapPoints { points } = ui.send(RequestBody::SnapPoints {
+    let ReplyBody::SnapPoints { points, .. } = ui.send(RequestBody::SnapPoints {
         anchor,
         around: Vec::new(),
     }) else {

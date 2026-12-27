@@ -86,7 +86,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CUT_TOLERANCE, FlatImage, FlatPiece, Flattened, Flattening, Turns};
 use pm_geometry::{
     Circle, Curve, CurveEval, FIT_SAMPLES_PER_SPAN, Frame, Line, Line2, Nurbs, NurbsCurve, PCurve, PCurveEval, Plane,
-    Surface, SurfaceEval, representative_from,
+    Surface, SurfaceEval, Wave, representative_from,
 };
 use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
 use pm_numerics::{
@@ -97,8 +97,8 @@ use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
     ArcEntity, AreaBeside, CircleEntity, CurveOnFaces, DerivationId, DerivationKind, Derived, DerivedAlias, DerivedKey,
     EllipseEntity, EllipticalArcEntity, EntityGeometry, EntityId, FixedCurveEntity, FixedPlaneEntity, LineEntity,
-    OffsetSides, PointEntity, Region, Sketch, SketchError, SketchPointId, SketchSegment, SketchSpace, SnapCurve,
-    SnapKind, SnapPoint, SourceInUse, Wholes,
+    OffsetSides, PointEntity, Region, SegmentEnd, Sketch, SketchError, SketchPointId, SketchSegment, SketchSpace,
+    SnapCurve, SnapKind, SnapPoint, SourceInUse, Wholes,
 };
 use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexId, VertexRef};
 
@@ -292,6 +292,30 @@ struct SourcePoints {
     middle: Vec3,
     /// The centre of a circle, an ellipse or an arc of either.
     center: Option<Vec3>,
+}
+
+/// Where the part [t0, t1] of a curve that is seen edge-on along the normal of `frame` has the outermost points of its
+/// image, `start` and `end` in the coordinates of `frame`: of a circle or an ellipse its places over them, off the
+/// plane by their height above it; the images themselves for another curve, whose places over them are not computed.
+///
+/// # Preconditions
+/// `start` and `end` are the ends of the segment the part covers.
+///
+/// # Cost
+/// O(1).
+fn outermost_places(curve: &Curve, (t0, t1): (f64, f64), frame: &Frame, [start, end]: [Vec3; 2]) -> [Vec3; 2] {
+    let (axes, major, minor) = match curve {
+        Curve::Circle(circle) => (circle.frame(), circle.radius(), circle.radius()),
+        Curve::Ellipse(ellipse) => (ellipse.frame(), ellipse.major(), ellipse.minor()),
+        Curve::Line(_) | Curve::Nurbs(_) | Curve::Surface(_) => return [start, end],
+    };
+    let Some(along) = (end - start).normalized() else {
+        return [start, end];
+    };
+    // How far the image of the conic o + a·cos t·x + b·sin t·y lies from that of o along the segment.
+    let reach = |semi_axis: Vec3| frame.local_vector(semi_axis).dot(along);
+    let wave = Wave::new(0.0, reach(axes.x() * major), reach(axes.y() * minor));
+    wave.outermost(t0, t1).map(|t| frame.local(curve.eval(t)))
 }
 
 /// What a derivation yields while it is built: points without duplicate keys, entities in the order of their sources.
@@ -1012,15 +1036,16 @@ impl Flat<'_> {
     }
 }
 
-/// The key of the centre or the middle (`role`) of an entity of a sketch: the image of the point the entity is built
-/// on, else that role of the entity. Into a flat a point of a sketch could lie at another place for every turn its
-/// curves are laid on, so there its curve tells it apart.
+/// The key of the centre, the middle or an end of the image (`role`) of an entity of a sketch: the image of the centre
+/// or the middle the entity is built on, else that role of the entity. Into a flat a point of a sketch could lie at
+/// another place for every turn its curves are laid on, so there its curve tells it apart.
 fn entity_point_key(sketch: &Sketch, e: EntityId, role: Token, target: Target<'_>) -> DerivedKey {
     let entity = sketch.entity(e);
     let built_on = match role {
         Token::Center => entity.geometry.center(),
         Token::Mid => entity.geometry.mid(),
-        _ => panic!("a curve is built on its centre and its middle, not on a point in the role {role:?}"),
+        Token::Start | Token::End => None,
+        _ => panic!("a curve has a centre, a middle and ends, no point in the role {role:?}"),
     };
     match (target, built_on) {
         (Target::Space, Some(&point)) => projected(&sketch.point(point).name),
@@ -1433,6 +1458,7 @@ impl State {
         };
         let source = curve.source_points(frame);
         let is_straight = matches!(curve.curve, Curve::Line(_));
+        let (in_world, range) = (curve.curve.clone(), (curve.t0, curve.t1));
         let taken = match space {
             SketchSpace::Planar => projection,
             SketchSpace::Spatial => in_space,
@@ -1455,6 +1481,14 @@ impl State {
                 let position = (line.start + line.end) * 0.5;
                 let seen = if is_straight { source.middle } else { position };
                 points.push(offered(position, seen, SnapKind::Midpoint { curve: name.clone() }));
+                if !is_straight {
+                    let ends = [(line.start, SegmentEnd::Start), (line.end, SegmentEnd::End)];
+                    let places = outermost_places(&in_world, range, frame, [line.start, line.end]);
+                    points.extend(ends.into_iter().zip(places).map(|((position, end), seen)| {
+                        let curve = name.clone();
+                        offered(position, seen, SnapKind::Outermost { curve, end })
+                    }));
+                }
             }
             // In a plane the middle of the image is that of no place of the curve a pointer could look for.
             EntityGeometry::FixedCurve(fixed) if space == SketchSpace::Spatial && fixed.ends.is_some() => {
@@ -1986,13 +2020,14 @@ impl State {
         }
     }
 
-    /// The key of the centre or the middle of the curve of `object` as every derivation of a sketch takes it: that of
-    /// the image of the point of a sketch where the curve is an entity built on one, else the role of the point by its
-    /// curve.
+    /// The key of the centre, the middle or an end of the image of the curve of `object` as every derivation of a sketch
+    /// takes it: of the centre and the middle that of the image of the point of a sketch where the curve is an entity
+    /// built on one, else the role of the point by its curve. An end has a key of its curve only where it is no point of
+    /// the source, e.g. where a circle is seen edge-on; else no object has the key.
     ///
     /// # Parameters
     /// - `object`: an object of this state with a curve.
-    /// - `role`: [`Token::Center`] or [`Token::Mid`].
+    /// - `role`: [`Token::Center`], [`Token::Mid`], [`Token::Start`] or [`Token::End`].
     /// - `faces`: the Faces of the Surface Sketch that takes the curve, if one does.
     ///
     /// # Cost
@@ -2017,17 +2052,18 @@ impl State {
         }
     }
 
-    /// The centre or the middle of the curve of `object` among what a derivation of it alone yields, by its position:
-    /// the point its first entity is built on in that role, or, where the image is a curve without it (a circle seen
-    /// edge on is a line), the one yielded beside it under [`State::point_key_in_role`]. This is the one rule for the
-    /// points of a curve outside a sketch: what is offered of it, and what an operation takes that names it.
+    /// The centre, the middle or an end of the image of the curve of `object` among what a derivation of it alone yields,
+    /// by its position: the centre or the middle its first entity is built on, or, where the image is a curve without it
+    /// (a circle seen edge on is a line), and for an end, the point yielded under [`State::point_key_in_role`]. This is
+    /// the one rule for the points of a curve outside a sketch: what is offered of it, and what an operation takes that
+    /// names it.
     ///
     /// # Parameters
     /// - `object`, `role`, `faces`: as for [`State::point_key_in_role`].
     /// - `derived`: what the derivation of `object` yields.
     ///
     /// # Returns
-    /// None for a curve that has no such point.
+    /// None for a curve that has no such point, and for an end that is a point of the source.
     ///
     /// # Cost
     /// O(points) of `derived`.
@@ -2058,7 +2094,8 @@ impl State {
         let built_on = match role {
             Token::Center => first.center(),
             Token::Mid => first.mid(),
-            _ => panic!("a curve is built on its centre and its middle, not on a point in the role {role:?}"),
+            Token::Start | Token::End => None,
+            _ => panic!("a curve has a centre, a middle and ends, no point in the role {role:?}"),
         };
         built_on.copied().or_else(|| {
             let key = self.point_key_in_role(object, role, faces);

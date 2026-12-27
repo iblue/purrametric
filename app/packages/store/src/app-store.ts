@@ -29,6 +29,7 @@ import {
   type CapturedName,
   type CapturedObject,
   type CopyLossView,
+  type CurveImageKind,
   type DebugInspection,
   type DimensionCandidate,
   type DimensionPick,
@@ -268,6 +269,12 @@ export interface AppState {
    * them (see `AppActions.meetNeighbour`); empty without an open sketch and outside an edit in context.
    */
   readonly neighbours: readonly Neighbour[];
+  /**
+   * What the curves outside the open sketch become in it, by their names, as the kernel said with the points to snap to
+   * (see `AppActions.snapPoints`); without a curve the sketch cannot take or sees as a point. Empty without an open
+   * sketch, before the first answer and in a Surface Sketch.
+   */
+  readonly curveImages: ReadonlyMap<NameId, Revived<CurveImageKind>>;
   /** Messages for the user, oldest first. */
   readonly notices: readonly Notice[];
   readonly requestLog: readonly RequestLogEntry[];
@@ -773,8 +780,9 @@ export interface AppActions {
   /**
    * The points of the open sketch, of the model before it and of the edges of the components around it knows (see
    * `AppState.neighbours`) that the pointer snaps to, as the sketch's history has them now, with the tangent points and
-   * feet from where a line starts. None if the kernel did not answer; a refusal is not
-   * reported, as the pointer then only snaps to less.
+   * feet from where a line starts. The answer also says what the curves outside the sketch become in it, which
+   * `AppState.curveImages` keeps. None if the kernel did not answer; a refusal is not reported, as the pointer then only
+   * snaps to less.
    */
   snapPoints(anchor: SketchPosition | null): Promise<readonly Revived<SnapPointView>[] | null>;
   /**
@@ -927,6 +935,9 @@ export interface AppDependencies {
   readonly earlier: EarlierFiles | null;
 }
 
+/** Nothing known about what the curves outside the open sketch become in it. */
+export const NO_CURVE_IMAGES: AppState['curveImages'] = new Map();
+
 const INITIAL_STATE: AppState = {
   connection: { status: 'connecting' },
   canCancel: false,
@@ -942,6 +953,7 @@ const INITIAL_STATE: AppState = {
   mode: MODEL_MODE,
   sketch: null,
   neighbours: [],
+  curveImages: NO_CURVE_IMAGES,
   sketchChanges: 0,
   subd: null,
   flat: null,
@@ -1112,6 +1124,7 @@ export function createApp(dependencies: AppDependencies): App {
       mode: MODEL_MODE,
       sketch: null,
       neighbours: [],
+      curveImages: NO_CURVE_IMAGES,
       subd: null,
       flat: null,
       part: null,
@@ -1498,6 +1511,7 @@ export function createApp(dependencies: AppDependencies): App {
       mode: MODEL_MODE,
       sketch: null,
       neighbours: [],
+      curveImages: NO_CURVE_IMAGES,
       subd: null,
       flat: null,
       selection: [],
@@ -1579,6 +1593,7 @@ export function createApp(dependencies: AppDependencies): App {
       mode: { kind: 'sketch', feature },
       sketch: outcome.body.sketch,
       neighbours: [],
+      curveImages: NO_CURVE_IMAGES,
       flat: keptFlat(outcome.body.sketch),
       selection: [],
       hover: null,
@@ -2657,6 +2672,7 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     async snapPoints(anchor) {
+      const feature = store.getState().sketch?.feature;
       const outcome = await send(
         {
           type: 'snapPoints',
@@ -2666,7 +2682,15 @@ export function createApp(dependencies: AppDependencies): App {
         { replace: SNAP_POINTS_TAG },
         false,
       );
-      return outcome.kind === 'ok' && outcome.body.type === 'snapPoints' ? outcome.body.points : null;
+      if (outcome.kind !== 'ok' || outcome.body.type !== 'snapPoints') {
+        return null;
+      }
+      const { points, images } = outcome.body;
+      // An answer that comes after the sketch closed, or for another one, tells nothing about the open one.
+      if (store.getState().sketch?.feature === feature) {
+        store.setState({ curveImages: new Map(images.map(({ curve, image }) => [curve, image])) });
+      }
+      return points;
     },
 
     dragPoint(point, target, sight) {

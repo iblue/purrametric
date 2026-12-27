@@ -1,4 +1,4 @@
-import type { NameId, Revived, SketchView } from '@purrametric/protocol';
+import type { CurveImageKind, NameId, Revived, SketchView } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { type ConstraintKind, constraintOps } from './constraints';
@@ -487,5 +487,45 @@ describe('the relations of an offset of curves of the sketch', () => {
     expect(types('midpoint', [1, PARALLEL])).toEqual([]);
     expect(types('tangent', [PARALLEL, 4])).toEqual([]);
     expect(types('curvatureContinuous', [PARALLEL, 4])).toEqual([]);
+  });
+});
+
+/** The kinds offered on the first line of the sketch and a circle of the model that becomes `image` in the sketch. */
+const offeredOnCircle = (image: CurveImageKind) => {
+  const lookup = lookupSketch(TEST_SKETCH, TEST_OUTSIDE, new Map([[MODEL.circle, image]]));
+  const kinds = ['parallel', 'perpendicular', 'collinear', 'tangent', 'pointOnCurve', 'midpoint'] as const;
+  return kinds.filter(
+    (kind) =>
+      constraintOps(kind, [kind === 'pointOnCurve' || kind === 'midpoint' ? 1 : LINE_1, MODEL.circle], lookup).length >
+      0,
+  );
+};
+
+describe('constraintOps with a curve outside the sketch', () => {
+  it('offers what the image takes: of a circle seen edge-on the relations of a line, and no tangency', () => {
+    expect(offeredOnCircle({ type: 'round', center: [0, 0, 0] })).toEqual(['tangent', 'pointOnCurve']);
+    expect(offeredOnCircle({ type: 'line', direction: [0, 1, 0] })).toEqual([
+      'parallel',
+      'perpendicular',
+      'collinear',
+      'pointOnCurve',
+      'midpoint',
+    ]);
+    expect(offeredOnCircle({ type: 'ellipse' })).toEqual(['pointOnCurve']);
+  });
+
+  it('joins a point with the centre of a circle however the sketch sees it', () => {
+    const images = [
+      { type: 'round', center: [0, 0, 0] },
+      { type: 'line', direction: [0, 1, 0] },
+      { type: 'ellipse' },
+    ] as const;
+    for (const image of images) {
+      const lookup = lookupSketch(TEST_SKETCH, TEST_OUTSIDE, new Map([[MODEL.circle, image]]));
+      const center = { type: 'pointOf', curve: MODEL.circle, role: 'center' };
+      expect(constraintOps('coincident', [1, MODEL.circle], lookup)).toEqual([
+        { type: 'mergePoints', keep: center, remove: ref(1) },
+      ]);
+    }
   });
 });

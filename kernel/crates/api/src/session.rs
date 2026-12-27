@@ -44,8 +44,8 @@ use crate::interference::{body_interference_view, body_region_view};
 use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
-    SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, dimension_candidates, known, pointer, sketch_edits,
-    sketch_view, snap_point_views, unwrap_stage_view,
+    SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, curve_image_views, dimension_candidates, known,
+    pointer, sketch_edits, sketch_view, snap_point_views, unwrap_stage_view,
 };
 use crate::translation::{TranslationReport, translated_part, translation_view};
 use crate::views::{ViewCache, mesh_quality};
@@ -879,7 +879,8 @@ impl SessionState {
                 let outside = open.curves_outside(&step.part.hidden(), &around)?;
                 let (sketch, turns) = (open.history.current(), open.turns_shown.clone());
                 let points = snap_point_views(sketch, &outside, *anchor, turns, &mut self.names)?;
-                Ok(ReplyBody::SnapPoints { points })
+                let images = curve_image_views(&outside, &mut self.names);
+                Ok(ReplyBody::SnapPoints { points, images })
             }
             RequestBody::SketchSurroundings { path } => {
                 let path = occurrence_path(path, &self.names)?;

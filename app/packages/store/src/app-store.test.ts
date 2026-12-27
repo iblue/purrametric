@@ -3,6 +3,7 @@ import { type ScriptedAnswer, ScriptedTransport, settle } from '@purrametric/ker
 import {
   EMPTY_VIEWS,
   type CopyLossView,
+  type CurveImageView,
   type FaceMesh,
   type FeatureView,
   type ModelView,
@@ -111,6 +112,8 @@ class FakeKernel {
   /** The points to snap to. */
   /** The names the open sketch knows the objects of every component by. */
   readonly surroundings: SurroundingObjectView[] = [];
+  /** What the curves outside the sketch become in it: the first edge seen from its side. */
+  readonly curveImages: CurveImageView[] = [{ curve: 10, image: { type: 'line', direction: [0, 1, 0] } }];
   readonly snapPoints: SnapPointView[] = [
     { position: [1, 2, 0], seen: [1, 2, 0], kind: { type: 'tangent', curve: 3 }, turn: 0 },
   ];
@@ -455,7 +458,7 @@ class FakeKernel {
       case 'snapPoints':
         return this.failSnapPoints
           ? { kind: 'failed', error: { type: 'badRequest', detail: 'no snap points' } }
-          : { kind: 'ok', body: { type: 'snapPoints', points: this.snapPoints } };
+          : { kind: 'ok', body: { type: 'snapPoints', points: this.snapPoints, images: this.curveImages } };
       case 'sketchSurroundings':
         return { kind: 'ok', body: { type: 'sketchSurroundings', objects: this.surroundings } };
       case 'unwrapStage':
@@ -1554,6 +1557,25 @@ describe('createApp', () => {
     kernel.failSnapPoints = true;
     await expect(app.actions.snapPoints(null)).resolves.toBeNull();
     expect(app.store.getState().notices).toEqual([]);
+  });
+
+  it('keeps what the curves outside the sketch become in it with the points to snap to, until the sketch closes', async () => {
+    const kernel = new FakeKernel();
+    const { app } = await started(kernel);
+    await openNewSketch(app);
+    expect(app.store.getState().curveImages.size).toBe(0);
+    await app.actions.snapPoints(null);
+    const images = new Map([[10, { type: 'line', direction: [0, 1, 0] }]]);
+    expect(app.store.getState().curveImages).toEqual(images);
+    // A question the kernel refuses leaves what it said before.
+    kernel.failSnapPoints = true;
+    await app.actions.snapPoints(null);
+    expect(app.store.getState().curveImages).toEqual(images);
+    kernel.failSnapPoints = false;
+    const late = app.actions.snapPoints(null);
+    await app.actions.finishSketch();
+    await late;
+    expect(app.store.getState().curveImages.size).toBe(0);
   });
 
   it('closes the sketch and takes the part', async () => {

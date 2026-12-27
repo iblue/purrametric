@@ -11,7 +11,6 @@ import type { ChamferOptions } from './chamfer-tool';
 import type { DimensionGeometry } from './dimension-geometry';
 import type { Candidate, DimensionDraft, ValuePlace } from './dimensions';
 import type { DragWay } from './drag-way';
-import type { OutsideCurves } from './guides';
 import type { MirrorPicks } from './mirror-tool';
 import type { PatternDraft } from './pattern-draft';
 import { type OpConstraint, type Seen, type SketchLookup, SPANNING_DEGREE } from './sketch-model';
@@ -237,8 +236,6 @@ export interface ToolContext {
    */
   readonly plane: PlaneAxes;
   readonly lookup: SketchLookup;
-  /** What the lookup does not hold of the curves outside the sketch. */
-  readonly outside: OutsideCurves;
   /**
    * Whether two positions lie so close on the screen that the second click repeats the first, as the two of a double
    * click by a hand that shakes do (see `staysClick`): nothing is drawn between them.
@@ -454,7 +451,7 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
 
 /**
  * The existing point a snap stands for, if it stands for one, as found on its turn: a point it snapped to, or the
- * centre or middle of an edge outside the sketch, which is a point of its reference geometry.
+ * centre, the middle or an outermost point of an edge outside the sketch, which is a point of its reference geometry.
  */
 function existingPoint({ target }: Snap): Ref | null {
   if (target.kind === 'point') {
@@ -468,6 +465,8 @@ function existingPoint({ target }: Snap): Ref | null {
       return turned({ type: 'pointOf', curve: target.offered.curve, role: 'center' }, target.turn);
     case 'arcMiddle':
       return turned({ type: 'pointOf', curve: target.offered.curve, role: 'mid' }, target.turn);
+    case 'outermost':
+      return turned({ type: 'pointOf', curve: target.offered.curve, role: target.offered.end }, target.turn);
     case 'intersection':
     case 'quadrant':
     case 'tangent':
@@ -529,6 +528,7 @@ export function relate(point: Ref, snapped: Snap, batch: SketchBatch, without: N
         break;
       case 'center':
       case 'arcMiddle':
+      case 'outermost':
         break;
     }
   }

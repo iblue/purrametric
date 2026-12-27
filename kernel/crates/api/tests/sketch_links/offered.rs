@@ -7,7 +7,7 @@ use pm_naming::Name;
 use pm_numerics::{Vec2, Vec3};
 use pm_protocol::NameId;
 use pm_protocol::sketch::{
-    ConstraintSpec as C, CurvePoint, SketchOp, SketchRef as R, SnapAxisView, SnapKindView, TurnedRef,
+    ConstraintSpec as C, CurvePoint, SegmentEndView, SketchOp, SketchRef as R, SnapAxisView, SnapKindView, TurnedRef,
 };
 use pm_sketch::{Sketch, SketchContent, SketchError, SketchSpace};
 
@@ -81,6 +81,13 @@ fn placed(kind: &SnapKindView, turn: i32, at: Vec2, start: R) -> Vec<SketchOp> {
                 }),
             ]
         }
+        SnapKindView::Outermost { curve, end } => {
+            let role = match end {
+                SegmentEndView::Start => CurvePoint::Start,
+                SegmentEndView::End => CurvePoint::End,
+            };
+            vec![pt(at + Vec2::new(3.0, 2.0)), line(point_of(curve, role), created(0))]
+        }
         // The turn of the second curve is counted from that of the first.
         SnapKindView::Intersection {
             curve_a,
@@ -140,7 +147,10 @@ pub fn snaps(bench: &mut Bench, sketch: &Name, drawn: &Drawn) -> (usize, Vec<Str
     for point in &offered {
         let (at, start) = (Vec3::from(point.position), bench.n(&drawn.start));
         let mut bench = bench.clone();
-        let is_named = matches!(point.kind, SnapKindView::Center { .. } | SnapKindView::ArcMiddle { .. });
+        let is_named = matches!(
+            point.kind,
+            SnapKindView::Center { .. } | SnapKindView::ArcMiddle { .. } | SnapKindView::Outermost { .. }
+        );
         let found = match bench.edit(sketch, &placed(&point.kind, point.turn, at.xy(), start)) {
             // A line to another turn may run around more than once.
             Err(refusal) if point.turn != 0 && matches!(*refusal, Refusal::Sketch(SketchError::OverlapsItself(_))) => {

@@ -31,6 +31,7 @@ export {
   type EvaluationQuery,
   type Evaluations,
   EVALUATION_KINDS,
+  NO_CURVE_IMAGES,
   NO_EVALUATIONS,
   PREVIEW_TAG,
   REFRESH_DELAY_MS,
