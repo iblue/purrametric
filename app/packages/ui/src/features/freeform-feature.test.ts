@@ -22,6 +22,7 @@ import {
   type FreeformSpec,
   type NetSpace,
   newEntry,
+  missedNotes,
   newFreeform,
   nextCondition,
   reportedEdges,
@@ -37,7 +38,7 @@ import { faceMenu, FEATURES, shapingFeature, SPEC_NAMES, SPEC_NUMBERS } from './
 
 /** An edge of a report with its default and the condition the kernel used. */
 function edge(name: number, used: Revived<FreeformEdgeView>['used']): Revived<FreeformEdgeView> {
-  return { edge: name, default: used, used };
+  return { edge: name, default: used, used, missed: [] };
 }
 
 /** The space of a net as the kernel reports it. */
@@ -269,6 +270,21 @@ describe('the conditions of the edges', () => {
     expect(asked.edges).toEqual([{ edge: 11, condition: 'G2' }]);
     expect(conditionOf(asked, sharp)).toBe('G2');
     expect(withCondition(asked, 11, 'free').edges).toEqual([{ edge: 11, condition: null }]);
+  });
+
+  it('says of an accepted edge how far it is off, the angle in degrees and the curvature in percent', () => {
+    const off: Revived<FreeformEdgeView> = {
+      ...edge(11, 'G2'),
+      missed: [
+        { level: 'G1', value: Math.PI / 18_000 },
+        { level: 'G2', value: 0.004 },
+      ],
+    };
+    const notes = missedNotes(off);
+    expect(notes.map(({ text }) => text)).toEqual(['freeform.missed.G1', 'freeform.missed.G2']);
+    expect(notes[0]?.value).toBeCloseTo(0.01, 12);
+    expect(notes[1]?.value).toBeCloseTo(0.4, 12);
+    expect(missedNotes(edge(11, 'G1'))).toEqual([]);
   });
 
   it('offers free on an open edge only, and a tag steps through the conditions an edge may take', () => {

@@ -328,7 +328,7 @@ fn the_two_springs_of_a_varying_curvature_band_reach_both_caps() {
     let springs = band.edges().filter(|e| e.is_smooth()).collect::<Vec<_>>();
     assert_eq!(springs.len(), 2);
     for spring in springs {
-        assert_eq!(spring.missed_continuity(Continuity::G2, 16).unwrap(), None);
+        assert_eq!(spring.missed_continuity(Continuity::G2, 16), Vec::new());
     }
     name_all(&mut world);
     assert_eq!(world.deep_check(Some(body)), vec![]);
