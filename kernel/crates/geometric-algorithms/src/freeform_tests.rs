@@ -17,8 +17,8 @@ use crate::freeform::{
 };
 use crate::freeform_deviation::FreeformDeviation;
 use crate::freeform_edits::{
-    EditEntry, EditFrame, EditLayer, EditStroke, EntryReport, Evening, FoldingEdit, FreeformEditError, FreeformEdited,
-    FreeformEdits, Mirror, freeform_edited,
+    EditEntry, EditFrame, EditLayer, EditStroke, EditTransform, EntryReport, Evening, FoldingEdit, FreeformEditError,
+    FreeformEdited, FreeformEdits, Mirror, NetMotion, freeform_edited, freeform_rows,
 };
 
 /// How far a net fitted to the points of a lattice may lie from the one fitted to the Surface, in mm: a hundred times the
@@ -644,7 +644,8 @@ fn an_entry_of_a_contained_space_is_refined_exactly_and_of_another_fitted() {
         };
         let edited = with_entries(&base, std::slice::from_ref(&coarse)).expect("regular");
         assert_eq!(edited.entries[0].replaced, replaced);
-        let own = crate::freeform_edits::entry_displacements(&coarse, 0, &base.surface).expect("in its space");
+        let own = crate::freeform_edits::entry_displacements(&coarse, 0, &base.surface, base.surface.points())
+            .expect("in its space");
         let knots = space.knots().expect("knots");
         let worst = (0..=10)
             .flat_map(|i| (0..=10).map(move |j| (i as f64 / 10.0, j as f64 / 10.0)))
@@ -1021,4 +1022,313 @@ fn a_layer_of_a_coarser_space_is_refined_and_one_that_folds_is_named() {
             edit: FoldingEdit::Layer
         })
     );
+}
+
+/// A stroke that does `motion` to `nodes` of the rectangle's base in the axes of `frame`, about their middle, without
+/// falloff or mirror.
+fn transform(nodes: &[[usize; 2]], frame: EditFrame, motion: NetMotion) -> EditTransform {
+    EditTransform {
+        space: RECTANGLE_SPACE,
+        nodes: nodes.to_vec(),
+        frame,
+        at: nodes[0],
+        centre: None,
+        motion,
+        radius: 0.0,
+        mirror: None,
+    }
+}
+
+/// The base of [`rectangle_base`] changed by `strokes` alone.
+fn with_strokes(base: &FreeformBase, strokes: &[EditStroke]) -> Result<FreeformEdited, FreeformEditError> {
+    let edits = FreeformEdits {
+        strokes,
+        ..FreeformEdits::default()
+    };
+    freeform_edited(&base.surface, RECTANGLE_SPACE, &base.bound, &edits)
+}
+
+/// The scaling along the axis `axis` by `factor`.
+fn along(axis: usize, factor: f64) -> NetMotion {
+    NetMotion::Scale {
+        axis: Some(axis),
+        factor,
+    }
+}
+
+/// The row of control points i = 2 of the rectangle's base.
+const ROW: [[usize; 2]; 5] = [[2, 0], [2, 1], [2, 2], [2, 3], [2, 4]];
+
+/// The middle of the points of [`ROW`] in the net `points`.
+fn middle_of_row(points: &[Vec3]) -> Vec3 {
+    points[10..15].iter().fold(Vec3::ZERO, |sum, p| sum + *p) * 0.2
+}
+
+#[test]
+fn a_turn_and_a_scaling_move_the_picked_points_by_one_map_about_their_middle() {
+    let (_, base) = rectangle_base([None; 4]);
+    let points = base.surface.points().to_vec();
+    let centre = middle_of_row(&points);
+    let angle = 0.3;
+    let turn = NetMotion::Turn { axis: 2, angle };
+    let both = NetMotion::Scale {
+        axis: None,
+        factor: 1.2,
+    };
+    // Against the maps written out for a net in the plane z = 0.
+    type Map = Box<dyn Fn(Vec3) -> Vec3>;
+    let cases: [(NetMotion, Map); 3] = [
+        (
+            turn,
+            Box::new(move |d: Vec3| {
+                Vec3::new(
+                    d.x * cos(angle) - d.y * sin(angle),
+                    d.x * sin(angle) + d.y * cos(angle),
+                    d.z,
+                )
+            }),
+        ),
+        (along(1, 0.6), Box::new(|d: Vec3| Vec3::new(d.x, d.y * 0.6, d.z))),
+        (both, Box::new(|d: Vec3| d * 1.2)),
+    ];
+    for (motion, map) in cases {
+        let stroke = EditStroke::Transform(transform(&ROW, EditFrame::World, motion));
+        let edited = with_strokes(&base, &[stroke]).expect("regular");
+        for (k, (p, q)) in points.iter().zip(edited.surface.points()).enumerate() {
+            let expected = match (10..15).contains(&k) {
+                true => centre + map(*p - centre),
+                false => *p,
+            };
+            assert!(q.dist(expected) < 1e-12, "{motion:?}, control point {k}");
+        }
+        assert_eq!(edited.stroke_kept, Some(1.0));
+        // The layer it is summed into makes the same net alone.
+        let layer = edited.layer.as_ref().expect("a layer");
+        let alone = FreeformEdits {
+            layer: Some(layer),
+            ..FreeformEdits::default()
+        };
+        let again = freeform_edited(&base.surface, RECTANGLE_SPACE, &base.bound, &alone).expect("regular");
+        for (a, b) in again.surface.points().iter().zip(edited.surface.points()) {
+            assert!(a.dist(*b) < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn a_control_point_can_be_the_centre_and_the_net_before_the_stroke_counts() {
+    let (_, base) = rectangle_base([None; 4]);
+    // The end of the row stays, the row fans about it, on the net a move before it made.
+    let lift = EditStroke::Move(entry(&[[2, 0]], Vec3::Z, 0.0));
+    let fan = EditTransform {
+        centre: Some([2, 0]),
+        ..transform(&ROW, EditFrame::World, along(1, 0.5))
+    };
+    let edited = with_strokes(&base, &[lift, EditStroke::Transform(fan.clone())]).expect("regular");
+    let (before, after) = (base.surface.points(), edited.surface.points());
+    let centre = before[10] + Vec3::Z;
+    assert!(after[10].dist(centre) < 1e-12);
+    for k in 11..15 {
+        let expected = Vec3::new(before[k].x, centre.y + (before[k].y - centre.y) * 0.5, before[k].z);
+        assert!(after[k].dist(expected) < 1e-12, "control point {k}");
+    }
+    // The centre need not be picked.
+    let beside = EditTransform {
+        centre: Some([0, 0]),
+        ..fan
+    };
+    let edited = with_strokes(&base, &[EditStroke::Transform(beside)]).expect("regular");
+    let expected = before[0].y + (before[14].y - before[0].y) * 0.5;
+    assert!((edited.surface.points()[14].y - expected).abs() < 1e-12);
+}
+
+#[test]
+fn a_factor_of_zero_flattens_the_picked_points_into_a_plane() {
+    let (_, base) = rectangle_base([None; 4]);
+    let bump = EditStroke::Move(entry(&[[2, 2], [1, 1]], Vec3::new(0.1, 0.0, 0.8), 1.0));
+    let all: Vec<[usize; 2]> = (0..25).map(|k| [k / 5, k % 5]).collect();
+    // In the axes of the Surface at a control point, and in ones that lean.
+    let lean = Frame::new(Vec3::ZERO, Vec3::new(0.2, 0.1, 1.0), Vec3::X).expect("a frame");
+    let leaning = EditFrame::Plane {
+        x: lean.x(),
+        y: lean.y(),
+        normal: lean.z(),
+    };
+    for (frame, normal) in [(EditFrame::Surface, Vec3::Z), (leaning, lean.z())] {
+        let flat = EditStroke::Transform(transform(&all, frame, along(2, 0.0)));
+        let edited = with_strokes(&base, &[bump.clone(), flat]).expect("a flat net is regular");
+        let points = edited.surface.points();
+        let height = points[0].dot(normal);
+        assert!(points.iter().all(|p| (p.dot(normal) - height).abs() < 1e-12));
+    }
+    // One row inside brought together into one point leaves a regular net, all of it does not.
+    let onto_a_point = NetMotion::Scale {
+        axis: None,
+        factor: 0.0,
+    };
+    let gathered = |nodes: &[[usize; 2]]| {
+        let stroke = transform(nodes, EditFrame::World, onto_a_point);
+        with_strokes(&base, &[EditStroke::Transform(stroke)])
+    };
+    let points = gathered(&ROW).expect("regular").surface.points().to_vec();
+    assert!((10..15).all(|k| points[k].dist(points[12]) < 1e-12));
+    assert_eq!(
+        gathered(&all).err(),
+        Some(FreeformEditError::Folds {
+            edit: FoldingEdit::Layer
+        })
+    );
+}
+
+#[test]
+fn the_points_around_follow_a_motion_by_its_weighted_share_and_one_point_alone_stays() {
+    let (_, base) = rectangle_base([None; 4]);
+    let points = base.surface.points().to_vec();
+    let turn = NetMotion::Turn { axis: 2, angle: 0.4 };
+    let stroke = |nodes: &[[usize; 2]], motion, radius| {
+        let stroke = EditTransform {
+            radius,
+            ..transform(nodes, EditFrame::World, motion)
+        };
+        with_strokes(&base, &[EditStroke::Transform(stroke)]).expect("regular")
+    };
+    let centre = middle_of_row(&points);
+    // One row beside the picked one: the weight at the distance 1 of the radius 1 is (1 − 1/4)².
+    let share = 0.75 * 0.75;
+    let turned = stroke(&ROW, turn, 1.0);
+    let scaled = stroke(&ROW, along(1, 0.5), 1.0);
+    for (k, &point) in points.iter().enumerate().skip(15).take(5) {
+        let d = point - centre;
+        let (c, s) = (cos(0.4 * share), sin(0.4 * share));
+        let expected = centre + Vec3::new(d.x * c - d.y * s, d.x * s + d.y * c, d.z);
+        assert!(turned.surface.points()[k].dist(expected) < 1e-12, "turned {k}");
+        let expected = centre + Vec3::new(d.x, d.y * (1.0 - 0.5 * share), d.z);
+        assert!(scaled.surface.points()[k].dist(expected) < 1e-12, "scaled {k}");
+    }
+    assert!(moves(&base, &turned)[20..].iter().all(|d| *d == Vec3::ZERO));
+    // A single point is its own middle: it stays, and with a falloff those around it turn about it.
+    let alone = stroke(&[[2, 2]], turn, 0.0);
+    assert!(moves(&base, &alone).iter().all(|d| d.length() < 1e-15));
+    assert_eq!(alone.layer.as_ref().expect("a layer").displacements.len(), 25);
+    let around = stroke(&[[2, 2]], turn, 1.0);
+    let moved = moves(&base, &around);
+    assert!(moved[12].length() < 1e-15 && moved[11].length() > 0.01 && moved[7].length() > 0.01);
+}
+
+#[test]
+fn the_rows_run_along_the_control_polygon_inside_at_the_ends_and_at_a_corner() {
+    // A net of 3 × 3 control points in the plane, one drawn aside.
+    let mut points: Vec<Vec3> = (0..9).map(|k| Vec3::new((k / 3) as f64, (k % 3) as f64, 0.0)).collect();
+    points[5] = Vec3::new(1.5, 2.5, 0.0);
+    let frames = [[Vec3::X, Vec3::Y, Vec3::Z]; 9];
+    let rows = freeform_rows([3, 3], &points, &frames);
+    let unit = |x: f64, y: f64| Vec3::new(x, y, 0.0).normalized().expect("a direction");
+    // Inside from the neighbour before to the one after, whatever the control point itself does.
+    assert!(rows[4][0].dist(Vec3::X) < 1e-15);
+    assert!(rows[4][1].dist(unit(0.5, 2.5)) < 1e-15);
+    // At the end of a row from its neighbour, along the side as inside of it.
+    assert!(rows[5][1].dist(unit(0.5, 1.5)) < 1e-15);
+    assert!(rows[5][0].dist(Vec3::X) < 1e-15);
+    // At a corner along both sides.
+    assert!(rows[8][0].dist(unit(0.5, -0.5)) < 1e-15);
+    assert!(rows[8][1].dist(Vec3::Y) < 1e-15);
+    assert!(rows.iter().all(|axes| axes[2] == Vec3::Z));
+    // Control points at one place: the axis of the Surface.
+    points[0] = points[1];
+    assert_eq!(freeform_rows([3, 3], &points, &frames)[0][1], Vec3::Y);
+}
+
+#[test]
+fn a_move_along_the_rows_goes_with_the_net_as_it_is_also_from_another_space() {
+    let (_, base) = rectangle_base([None; 4]);
+    // The neighbour of a control point is drawn aside; the point slides along the row as it runs then.
+    let aside = EditStroke::Move(entry(&[[3, 2]], Vec3::new(0.0, 0.4, 0.0), 0.0));
+    let slide = EditEntry {
+        frame: EditFrame::Rows,
+        ..entry(&[[2, 2]], Vec3::new(0.25, 0.0, 0.0), 0.0)
+    };
+    let edited = with_strokes(&base, &[aside, EditStroke::Move(slide.clone())]).expect("regular");
+    let points = base.surface.points();
+    let row = (points[17] + Vec3::Y * 0.4 - points[7]).normalized().expect("a row");
+    assert!((edited.surface.points()[12] - points[12]).dist(row * 0.25) < 1e-12);
+    // An entry of a coarser space: the rows of a plane net run along x and y there as well.
+    let coarse = EditEntry {
+        space: NetSpace {
+            degree: [3, 3],
+            spans: [1, 1],
+        },
+        nodes: vec![[1, 1]],
+        ..slide
+    };
+    let in_the_world = EditEntry {
+        frame: EditFrame::World,
+        ..coarse.clone()
+    };
+    let [a, b] = [coarse, in_the_world].map(|entry| moves(&base, &with_entries(&base, &[entry]).expect("regular")));
+    assert!(a.iter().zip(&b).all(|(a, b)| a.dist(*b) < 1e-9));
+    assert!(a.iter().any(|d| d.x > 0.01));
+}
+
+#[test]
+fn a_mirrored_stroke_moves_a_picked_point_as_far_whether_its_image_is_picked_or_not() {
+    let (_, base) = rectangle_base([None; 4]);
+    // The rectangle [0, 4] × [0, 3] is symmetric to the plane y = 1.5: the flip of j.
+    let mirror = Some(Mirror {
+        origin: Vec3::new(0.0, 1.5, 0.0),
+        normal: Vec3::Y,
+    });
+    let lifted = |nodes: &[[usize; 2]]| {
+        let entry = EditEntry {
+            mirror,
+            ..entry(nodes, Vec3::new(0.0, 0.0, 0.5), 0.0)
+        };
+        moves(
+            &base,
+            &with_strokes(&base, &[EditStroke::Move(entry)]).expect("regular"),
+        )
+    };
+    // One side, both sides and the point on the plane go as far as the hand.
+    for nodes in [&[[2, 0]][..], &[[2, 0], [2, 4]], &[[2, 0], [2, 2]]] {
+        let moved = lifted(nodes);
+        assert!(moved[10].dist(Vec3::Z * 0.5) < 1e-15 && moved[14].dist(Vec3::Z * 0.5) < 1e-15);
+    }
+    // Two points beside the plane drawn together: their images do the same mirrored.
+    let half = EditTransform {
+        mirror,
+        ..transform(&[[2, 0], [2, 1]], EditFrame::World, along(1, 0.5))
+    };
+    let moved = moves(
+        &base,
+        &with_strokes(&base, &[EditStroke::Transform(half)]).expect("regular"),
+    );
+    assert!(moved[10].y > 0.01 && moved[11].y < -0.01);
+    assert!((moved[14].y + moved[10].y).abs() < 1e-12 && (moved[13].y + moved[11].y).abs() < 1e-12);
+    // The whole row lies evenly about the plane: drawn together it does what it does without a mirror; turned in the
+    // plane of the net it cannot be symmetric but by staying.
+    let row = |motion, mirror| {
+        let stroke = EditTransform {
+            mirror,
+            ..transform(&ROW, EditFrame::World, motion)
+        };
+        moves(
+            &base,
+            &with_strokes(&base, &[EditStroke::Transform(stroke)]).expect("regular"),
+        )
+    };
+    let [with, without] = [mirror, None].map(|mirror| row(along(1, 0.7), mirror));
+    assert!(with.iter().zip(&without).all(|(a, b)| a.dist(*b) < 1e-12));
+    let small = row(NetMotion::Turn { axis: 2, angle: 1e-3 }, mirror);
+    assert!(small.iter().all(|d| d.x.abs() < 1e-12), "{small:?}");
+}
+
+#[test]
+fn the_control_points_a_held_side_binds_stay_in_a_turn_and_the_share_kept_is_told() {
+    let (_, base) = rectangle_base([Some(1), None, None, None]);
+    let stroke = transform(&ROW, EditFrame::World, along(1, 0.5));
+    let edited = with_strokes(&base, &[EditStroke::Transform(stroke)]).expect("regular");
+    for (d, bound) in moves(&base, &edited).iter().zip(&base.bound) {
+        assert!(!bound || *d == Vec3::ZERO);
+    }
+    let kept = edited.stroke_kept.expect("a stroke that moves");
+    assert!(kept > 0.0 && kept < 1.0, "{kept}");
 }

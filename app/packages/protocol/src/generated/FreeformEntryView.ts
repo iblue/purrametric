@@ -17,8 +17,8 @@ kept: number | null,
  */
 replaced: boolean, 
 /**
- * The axes of its frame where they are the same at every control point: x, y and z of the world, or the x axis,
- * the y axis and the normal of its plane; none for the frame of the surface, which `frames` gives per control
- * point.
+ * The axes of its frame where they are the same at every control point: x, y and z of the world, the x axis, the
+ * y axis and the normal of its plane, or the axes given; none for the frame of the surface and that of the rows,
+ * which differ per control point.
  */
 axes: [[number, number, number], [number, number, number], [number, number, number]] | null, };

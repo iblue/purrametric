@@ -16,10 +16,11 @@ use pm_features::{
     ExtrudeExtent as KernelExtent, ExtrudeFeature, ExtrudeStart as KernelStart, FaceMotion as KernelFaceMotion,
     FaceScope, Fairing as KernelFairing, Feature, FeatureParameter as KernelParameter, FilletControl,
     FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry, FreeformFeature,
-    FreeformFrame as KernelFreeformFrame, FreeformLayer, FreeformParameters, FreeformStroke, FreeformTarget,
-    HelixFeature, HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
-    HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
-    KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LipFeature, LipKind as KernelLipKind,
+    FreeformFrame as KernelFreeformFrame, FreeformLayer, FreeformMotion as KernelFreeformMotion, FreeformParameters,
+    FreeformStroke, FreeformTarget, FreeformTransform, HelixFeature, HelixSize as KernelHelixSize,
+    HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape,
+    HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide, KnitFeature,
+    KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LipFeature, LipKind as KernelLipKind,
     LoftConnection, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature,
     ModifiedInstance as KernelModified, Motion as KernelMotion, MotionAxes as KernelMotionAxes,
     MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame, MutualTrimFeature,
@@ -40,7 +41,7 @@ use pm_features::{
 use pm_geometric_algorithms::{
     EditLayer, Evening, NetSpace, Rebuild as KernelRebuild, RebuildMethod as KernelRebuildMethod,
 };
-use pm_geometry::ParameterAxis;
+use pm_geometry::{Frame, ParameterAxis};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::Vec3;
 use pm_operations::{FreeformSpace, GuideInfluence as KernelInfluence, Propagation, TargetPart};
@@ -52,14 +53,15 @@ use pm_protocol::feature::{
     ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, Fairing, FeatureParameter, FeatureSpec,
     FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection, FilletSet as WireFilletSet,
     FilletSizeKind, FilletTransition, FreeformEdgeSpec, FreeformEntrySpec, FreeformEvening, FreeformFrame,
-    FreeformLayerSpec, FreeformSpans, FreeformStrokeSpec, FreeformTargetPart, FreeformTargetSpec, GuideInfluence,
-    HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection,
-    LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionAxes, MotionSpace, MoveFrame, OfTwo,
-    Overflow, ParameterValue, PiecePick, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
-    ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
-    Seed, SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceLine, SurfaceOrigin, SurfaceParameter,
-    ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
-    TransformPlacement, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    FreeformLayerSpec, FreeformMotion, FreeformSpans, FreeformStrokeSpec, FreeformTargetPart, FreeformTargetSpec,
+    GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult,
+    LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionAxes, MotionSpace,
+    MoveFrame, OfTwo, Overflow, ParameterValue, PiecePick, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
+    PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
+    RebuildMethod, RevolveExtent, Seed, SketchMotion, SketchResult, SubdFaces as WireSubdFaces, SurfaceLine,
+    SurfaceOrigin, SurfaceParameter, ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation, TransformPlacement, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
+    Vary,
 };
 use pm_sketch::SurfacePlace;
 use pm_subd::SubdFaces;
@@ -662,6 +664,26 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
                     .map(|stroke| match stroke {
                         FreeformStroke::Move(entry) => FreeformStrokeSpec::Move {
                             entry: entry_spec(entry, to),
+                        },
+                        FreeformStroke::Transform(t) => FreeformStrokeSpec::Transform {
+                            face: wire_net(t.face),
+                            degree: t.space.degree.map(wire_net),
+                            spans: t.space.spans.map(wire_net),
+                            points: t.points.iter().map(|p| p.map(wire_net)).collect(),
+                            frame: net_frame_view(&t.frame, to),
+                            at: t.at.map(wire_net),
+                            centre: t.centre.map(|p| p.map(wire_net)),
+                            radius: t.radius,
+                            motion: match t.motion {
+                                KernelFreeformMotion::Turn { axis, angle } => FreeformMotion::Turn {
+                                    axis: wire_coordinate(axis),
+                                    angle,
+                                },
+                                KernelFreeformMotion::Scale { axis, factor } => FreeformMotion::Scale {
+                                    axis: axis.map(wire_coordinate),
+                                    factor,
+                                },
+                            },
                         },
                         FreeformStroke::Even {
                             face,
@@ -1913,13 +1935,7 @@ fn entry_spec<O: WriteObjects>(e: &FreeformEntry, to: &mut O) -> FreeformEntrySp
         degree: e.space.degree.map(wire_net),
         spans: e.space.spans.map(wire_net),
         points: e.points.iter().map(|p| p.map(wire_net)).collect(),
-        frame: match &e.frame {
-            KernelFreeformFrame::World => FreeformFrame::World,
-            KernelFreeformFrame::Surface => FreeformFrame::Surface,
-            KernelFreeformFrame::Plane(plane) => FreeformFrame::Plane {
-                plane: choice_view(plane, to),
-            },
-        },
+        frame: net_frame_view(&e.frame, to),
         offset: e.offset.into(),
         radius: e.radius,
         symmetric: e.symmetric.as_ref().map(|plane| choice_view(plane, to)),
@@ -1927,20 +1943,60 @@ fn entry_spec<O: WriteObjects>(e: &FreeformEntry, to: &mut O) -> FreeformEntrySp
     }
 }
 
+/// The form of the axes of a move, a turn or a scaling of a Freeform.
+fn net_frame_view<O: WriteObjects>(frame: &KernelFreeformFrame, to: &mut O) -> FreeformFrame<O::Reference> {
+    match frame {
+        KernelFreeformFrame::World => FreeformFrame::World,
+        KernelFreeformFrame::Surface => FreeformFrame::Surface,
+        KernelFreeformFrame::Rows => FreeformFrame::Rows,
+        KernelFreeformFrame::Axes { x, y } => FreeformFrame::Axes {
+            x: (*x).into(),
+            y: (*y).into(),
+        },
+        KernelFreeformFrame::Plane(plane) => FreeformFrame::Plane {
+            plane: choice_view(plane, to),
+        },
+    }
+}
+
+/// The kernel's axes of a move, a turn or a scaling of a Freeform.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for directions that span no plane, and those of its plane.
+fn kernel_net_frame<O: ReadObjects>(
+    frame: &FreeformFrame<O::Reference>,
+    read: &mut O,
+) -> Result<KernelFreeformFrame, Refusal> {
+    Ok(match frame {
+        FreeformFrame::World => KernelFreeformFrame::World,
+        FreeformFrame::Surface => KernelFreeformFrame::Surface,
+        FreeformFrame::Rows => KernelFreeformFrame::Rows,
+        FreeformFrame::Axes { x, y } => {
+            let (x, y) = (Vec3::from(*x), Vec3::from(*y));
+            let normal = x.cross(y);
+            let spans = x.is_finite()
+                && y.is_finite()
+                && normal.normalized().is_some()
+                && Frame::new(Vec3::ZERO, normal, x).is_some();
+            if !spans {
+                return Err(Refusal::BadRequest(format!("the axes {x:?} and {y:?} of a Freeform")));
+            }
+            KernelFreeformFrame::Axes { x, y }
+        }
+        FreeformFrame::Plane { plane } => KernelFreeformFrame::Plane(kernel_choice(plane, read)?),
+    })
+}
+
 /// The kernel's move of a Freeform.
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] for an offset that is not finite, and those of its planes.
+/// [`Refusal::BadRequest`] for an offset that is not finite, and those of its axes and its plane.
 fn kernel_entry<O: ReadObjects>(e: &FreeformEntrySpec<O::Reference>, read: &mut O) -> Result<FreeformEntry, Refusal> {
     let offset = Vec3::from(e.offset);
     if !offset.is_finite() {
         return Err(Refusal::BadRequest(format!("the entry {:?} of a Freeform", e.points)));
     }
-    let frame = match &e.frame {
-        FreeformFrame::World => KernelFreeformFrame::World,
-        FreeformFrame::Surface => KernelFreeformFrame::Surface,
-        FreeformFrame::Plane { plane } => KernelFreeformFrame::Plane(kernel_choice(plane, read)?),
-    };
+    let frame = kernel_net_frame(&e.frame, read)?;
     Ok(FreeformEntry {
         face: kernel_net(e.face),
         space: kernel_space(&e.degree, &e.spans),
@@ -2816,6 +2872,35 @@ pub(crate) fn feature_of<O: ReadObjects>(
                 .iter()
                 .map(|stroke| match stroke {
                     FreeformStrokeSpec::Move { entry } => Ok(FreeformStroke::Move(kernel_entry(entry, read)?)),
+                    FreeformStrokeSpec::Transform {
+                        face,
+                        degree,
+                        spans,
+                        points,
+                        frame,
+                        at,
+                        centre,
+                        radius,
+                        motion,
+                    } => Ok(FreeformStroke::Transform(FreeformTransform {
+                        face: kernel_net(*face),
+                        space: kernel_space(degree, spans),
+                        points: points.iter().map(|p| p.map(kernel_net)).collect(),
+                        frame: kernel_net_frame(frame, read)?,
+                        at: at.map(kernel_net),
+                        centre: centre.map(|p| p.map(kernel_net)),
+                        radius: *radius,
+                        motion: match *motion {
+                            FreeformMotion::Turn { axis, angle } => KernelFreeformMotion::Turn {
+                                axis: kernel_coordinate(axis),
+                                angle,
+                            },
+                            FreeformMotion::Scale { axis, factor } => KernelFreeformMotion::Scale {
+                                axis: axis.map(kernel_coordinate),
+                                factor,
+                            },
+                        },
+                    })),
                     FreeformStrokeSpec::Even {
                         face,
                         degree,

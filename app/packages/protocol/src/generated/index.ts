@@ -143,6 +143,7 @@ export * from './FreeformFaceView';
 export * from './FreeformFrame';
 export * from './FreeformJointView';
 export * from './FreeformLayerSpec';
+export * from './FreeformMotion';
 export * from './FreeformSpans';
 export * from './FreeformStrokeSpec';
 export * from './FreeformTargetPart';

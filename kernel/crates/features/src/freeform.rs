@@ -22,7 +22,8 @@ use std::collections::BTreeMap;
 
 use pm_expression::NumberKind;
 use pm_geometric_algorithms::{
-    EditEntry, EditFrame, EditLayer, EditStroke, Evening, Mirror, NetSpace, freeform_frames,
+    EditEntry, EditFrame, EditLayer, EditStroke, EditTransform, Evening, Mirror, NetMotion, NetSpace, freeform_frames,
+    freeform_rows,
 };
 use pm_geometry::{Continuity, Frame, MAX_NURBS_DEGREE};
 use pm_naming::{EntityKind, Name, Reference};
@@ -48,7 +49,7 @@ pub const FREEFORM_CORNERS: usize = 4;
 /// The degree of a new net per direction, as the earlier application offered it.
 pub const FREEFORM_DEFAULT_DEGREE: usize = 5;
 
-/// The axes in which the offset of an entry is given.
+/// The axes in which the offset of an entry, or a turn or a scaling, is given.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FreeformFrame {
     /// The axes of the world.
@@ -56,12 +57,26 @@ pub enum FreeformFrame {
     /// At every control point the unit derivative of the base net along its first direction, the normal × it and
     /// the outward normal.
     Surface,
+    /// At every control point the directions of the two rows of the net through it, as the net is before the edit, and
+    /// the outward normal of the base net ([`freeform_rows`]).
+    Rows,
+    /// Axes given as directions, e.g. those of the view a drag was made in: the first along `x`, the second at right
+    /// angles to it in the plane of both, on the side of `y`, the third x × y.
+    ///
+    /// Invariant: `x` and `y` are finite, not zero and not parallel ([`Frame::new`] finds a frame). Established by
+    /// whoever makes them.
+    Axes {
+        /// The first direction.
+        x: Vec3,
+        /// The direction that gives the plane of the first two axes.
+        y: Vec3,
+    },
     /// The x axis, the y axis and the normal of a plane.
     Plane(PlaneChoice),
 }
 
 holds_references!(FreeformFrame:
-    FreeformFrame::World | FreeformFrame::Surface => [],
+    FreeformFrame::World | FreeformFrame::Surface | FreeformFrame::Rows | FreeformFrame::Axes { .. } => [],
     FreeformFrame::Plane(plane) => [plane],
 );
 
@@ -109,11 +124,78 @@ pub struct FreeformLayer {
     pub layer: EditLayer,
 }
 
+/// What a stroke does to control points about a centre, in the axes of its frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FreeformMotion {
+    /// They turn about an axis through the centre.
+    Turn {
+        /// The axis.
+        axis: Coordinate,
+        /// The angle in radians, counter-clockwise looking against the axis.
+        angle: f64,
+    },
+    /// They are stretched away from the centre.
+    Scale {
+        /// The axis along which alone they are; none for all directions alike.
+        axis: Option<Coordinate>,
+        /// The factor, not negative: 0 flattens them into the plane through the centre at right angles to the axis.
+        factor: f64,
+    },
+}
+
+impl FreeformMotion {
+    /// The motion as the operation takes it.
+    fn of_net(self) -> NetMotion {
+        let index = |axis: Coordinate| match axis {
+            Coordinate::X => 0,
+            Coordinate::Y => 1,
+            Coordinate::Z => 2,
+        };
+        match self {
+            FreeformMotion::Turn { axis, angle } => NetMotion::Turn {
+                axis: index(axis),
+                angle,
+            },
+            FreeformMotion::Scale { axis, factor } => NetMotion::Scale {
+                axis: axis.map(index),
+                factor,
+            },
+        }
+    }
+}
+
+/// Control points of the net of a Face turned or stretched together about a centre ([`EditTransform`]).
+///
+/// Invariant: none beyond its fields; they are checked when the feature regenerates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FreeformTransform {
+    /// The Face, as [`FreeformEntry::face`].
+    pub face: usize,
+    /// The space of the net it was made on, which has to be the one the net of the Face has.
+    pub space: NetSpace,
+    /// The picked control points (i, j), at least one.
+    pub points: Vec<[usize; 2]>,
+    /// The axes of the motion.
+    pub frame: FreeformFrame,
+    /// The control point whose axes count where they differ from one to the next.
+    pub at: [usize; 2],
+    /// The control point that is the centre; none for the middle of the picked ones.
+    pub centre: Option<[usize; 2]>,
+    /// The falloff, as [`FreeformEntry::radius`].
+    pub radius: f64,
+    /// The motion.
+    pub motion: FreeformMotion,
+}
+
+holds_references!(FreeformTransform { frame });
+
 /// A change of the net of a Face not yet summed into its layer.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FreeformStroke {
     /// Control points moved.
     Move(FreeformEntry),
+    /// Control points turned or stretched.
+    Transform(FreeformTransform),
     /// Control points brought to where the net runs evenly between the others.
     Even {
         /// The Face, as [`FreeformEntry::face`].
@@ -131,6 +213,7 @@ pub enum FreeformStroke {
 
 holds_references!(FreeformStroke:
     FreeformStroke::Move(entry) => [entry],
+    FreeformStroke::Transform(transform) => [transform],
     FreeformStroke::Even { .. } => [],
 );
 
@@ -139,6 +222,7 @@ impl FreeformStroke {
     fn face(&self) -> usize {
         match self {
             FreeformStroke::Move(entry) => entry.face,
+            FreeformStroke::Transform(transform) => transform.face,
             FreeformStroke::Even { face, .. } => *face,
         }
     }
@@ -147,6 +231,7 @@ impl FreeformStroke {
     fn space(&self) -> NetSpace {
         match self {
             FreeformStroke::Move(entry) => entry.space,
+            FreeformStroke::Transform(transform) => transform.space,
             FreeformStroke::Even { space, .. } => *space,
         }
     }
@@ -220,7 +305,8 @@ pub struct FreeformParameters {
     pub edges: Vec<FreeformCondition>,
     /// The entries, in the order they apply.
     pub edits: Vec<FreeformEntry>,
-    /// The plane about which the moves of `strokes` without a plane of their own are mirrored; none for no mirror.
+    /// The plane about which the strokes that move, turn or stretch are mirrored, but for moves with a plane of their
+    /// own; none for no mirror.
     pub symmetric: Option<PlaneChoice>,
     /// The layers, at most one per Face, after the entries.
     pub layers: Vec<FreeformLayer>,
@@ -287,8 +373,8 @@ pub struct FreeformFeature {
 /// What a regenerated Freeform reports for its page and its view: the report of the operation and, per Face, the
 /// frame of its base net at every control point.
 ///
-/// Invariant: one entry of `frames` per Face of `report`, one frame per control point of its net. Established by
-/// [`FreeformFeature::regenerate`], which puts it into the state it makes ([`crate::State::freeform`]).
+/// Invariant: one entry of `frames` and of `rows` per Face of `report`, one frame per control point of its net.
+/// Established by [`FreeformFeature::regenerate`], which puts it into the state it makes ([`crate::State::freeform`]).
 #[derive(Clone, Debug)]
 pub struct FreeformFeatureReport {
     /// What the operation did.
@@ -296,12 +382,15 @@ pub struct FreeformFeatureReport {
     /// Per Face, row by row, the unit derivative of its base net along s, the outward normal × it and the outward
     /// normal.
     pub frames: Vec<Vec<[Vec3; 3]>>,
+    /// Per Face, row by row, the directions of the two rows of the new net through the control point and the outward
+    /// normal of the base net ([`freeform_rows`]).
+    pub rows: Vec<Vec<[Vec3; 3]>>,
     /// Per entry of the feature the Face it moves, as its index in `report`, and its index among the entries of that Face;
     /// none for a disabled entry.
     pub entries: Vec<Option<(usize, usize)>>,
-    /// Per entry of the feature the axes of its frame where they are the same at every control point: x, y and z of
-    /// the world, or the x axis, the y axis and the normal of its plane; none for the frame of the surface, which
-    /// `frames` gives per control point, and for a disabled entry.
+    /// Per entry of the feature the axes of its frame where they are the same at every control point: x, y and z of the
+    /// world, or the x axis, the y axis and the normal of its plane, or the axes given; none for the frame of the
+    /// surface and that of the rows, which differ per control point, and for a disabled entry.
     pub axes: Vec<Option<[Vec3; 3]>>,
 }
 
@@ -365,7 +454,7 @@ fn outside(space: NetSpace, points: &[[usize; 2]]) -> Option<[usize; 2]> {
 
 feature_accessors!(
     /// The references, in the order of the fields: the Faces, the direction (where there is one), the corners, per
-    /// condition its Edges and its target (where there is one), then per entry and per stroke that moves control points
+    /// condition its Edges and its target (where there is one), then per entry and per stroke
     /// the plane of its frame and the plane of its mirror (where they are references).
     FreeformFeature { parameters }
 );
@@ -475,7 +564,8 @@ impl FreeformFeature {
     ///    ([`FeatureWarning::CornerOffTangent`]).
     /// 5. **Reporting** into the state it makes ([`crate::State::freeform`], [`FreeformFeatureReport`]): per Face the
     ///    base net, the bound control points, the new net, the conditions of its Edges, what each entry moved, the
-    ///    layer and the strokes as one layer, and the frames of the base net at its control points; per entry where it is
+    ///    layer and the strokes as one layer, and the frames of the base net and the directions of the rows of the new
+    ///    one at its control points; per entry where it is
     ///    among those in use and the axes of its frame where they are the same at every control point.
     ///
     /// # Errors
@@ -487,10 +577,19 @@ impl FreeformFeature {
     /// See the module.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         let (report, resolved) = self.rebuilt(ctx)?;
-        let frames = report
+        let frames: Vec<Vec<[Vec3; 3]>> = report
             .faces
             .iter()
             .map(|face| freeform_frames(&face.base, &[face.base.u_knots().clone(), face.base.v_knots().clone()]))
+            .collect();
+        let rows = report
+            .faces
+            .iter()
+            .zip(&frames)
+            .map(|(face, frames)| {
+                let counts = [face.surface.u_knots().count(), face.surface.v_knots().count()];
+                freeform_rows(counts, face.surface.points(), frames)
+            })
             .collect();
         let mut entries = vec![None; self.parameters.edits.len()];
         let mut axes = vec![None; self.parameters.edits.len()];
@@ -500,13 +599,14 @@ impl FreeformFeature {
                 axes[entry] = match resolved.spec.edits[&face.face].entries[k].frame {
                     EditFrame::World => Some([Vec3::X, Vec3::Y, Vec3::Z]),
                     EditFrame::Plane { x, y, normal } => Some([x, y, normal]),
-                    EditFrame::Surface => None,
+                    EditFrame::Surface | EditFrame::Rows => None,
                 };
             }
         }
         ctx.state_mut().set_freeform(FreeformFeatureReport {
             report,
             frames,
+            rows,
             entries,
             axes,
         });
@@ -650,6 +750,7 @@ impl FreeformFeature {
         for (stroke, s) in parameters.strokes.iter().enumerate() {
             let valid = match s {
                 FreeformStroke::Move(entry) => self.check_move(stroke, entry).is_ok(),
+                FreeformStroke::Transform(transform) => self.can_transform(transform),
                 FreeformStroke::Even {
                     face,
                     space,
@@ -670,6 +771,21 @@ impl FreeformFeature {
             }
         }
         Ok(())
+    }
+
+    /// Whether the turn or scaling `t` names a Face and control points of its net, and its numbers are in their ranges.
+    fn can_transform(&self, t: &FreeformTransform) -> bool {
+        let named = [t.at].into_iter().chain(t.centre);
+        t.face < self.parameters.faces.len()
+            && self.parameters.net_space(t.face) == Some(t.space)
+            && !t.points.is_empty()
+            && outside(t.space, &t.points).is_none()
+            && named.into_iter().all(|point| outside(t.space, &[point]).is_none())
+            && in_range(t.radius, Some(0.0))
+            && match t.motion {
+                FreeformMotion::Turn { angle, .. } => in_range(angle, None),
+                FreeformMotion::Scale { factor, .. } => in_range(factor, Some(0.0)),
+            }
     }
 
     /// The checks of the move `e`, the entry or stroke `entry`.
@@ -785,6 +901,16 @@ impl FreeformFeature {
                         ..moved
                     })
                 }
+                FreeformStroke::Transform(transform) => EditStroke::Transform(EditTransform {
+                    space: transform.space,
+                    nodes: transform.points.clone(),
+                    frame: resolved_frame(ctx, &mut next, &transform.frame)?,
+                    at: transform.at,
+                    centre: transform.centre,
+                    motion: transform.motion.of_net(),
+                    radius: transform.radius,
+                    mirror,
+                }),
                 FreeformStroke::Even {
                     space,
                     points,
@@ -916,24 +1042,35 @@ fn mirror_about(
     })
 }
 
+/// The axes of the operation for `frame`, its plane resolved at the index `next` gives.
+fn resolved_frame(
+    ctx: &mut Regeneration<'_>,
+    next: &mut impl FnMut() -> usize,
+    frame: &FreeformFrame,
+) -> Result<EditFrame, FeatureError> {
+    let plane = match frame {
+        FreeformFrame::World => return Ok(EditFrame::World),
+        FreeformFrame::Surface => return Ok(EditFrame::Surface),
+        FreeformFrame::Rows => return Ok(EditFrame::Rows),
+        FreeformFrame::Axes { x, y } => {
+            Frame::new(Vec3::ZERO, x.cross(*y), *x).expect("the directions of a frame are not parallel")
+        }
+        FreeformFrame::Plane(choice) => frame_of(ctx, next, choice)?,
+    };
+    Ok(EditFrame::Plane {
+        x: plane.x(),
+        y: plane.y(),
+        normal: plane.z(),
+    })
+}
+
 /// The input of the operation for the move `entry`, its planes resolved at the indices `next` gives.
 fn resolved_move(
     ctx: &mut Regeneration<'_>,
     next: &mut impl FnMut() -> usize,
     entry: &FreeformEntry,
 ) -> Result<EditEntry, FeatureError> {
-    let frame = match &entry.frame {
-        FreeformFrame::World => EditFrame::World,
-        FreeformFrame::Surface => EditFrame::Surface,
-        FreeformFrame::Plane(choice) => {
-            let frame = frame_of(ctx, next, choice)?;
-            EditFrame::Plane {
-                x: frame.x(),
-                y: frame.y(),
-                normal: frame.z(),
-            }
-        }
-    };
+    let frame = resolved_frame(ctx, next, &entry.frame)?;
     let mirror = match &entry.symmetric {
         Some(choice) => Some(mirror_about(ctx, next, choice)?),
         None => None,

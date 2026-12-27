@@ -14,9 +14,9 @@ use crate::tests::{
     Collect, block, extrude, face_reference, failure, rectangle, region_reference, sketch_feature, top,
 };
 use crate::{
-    Feature, FeatureError, FeatureParameter, FeatureWarning, FreeformCondition, FreeformEntry, FreeformFeature,
-    FreeformFrame, FreeformLayer, FreeformParameters, FreeformStroke, FreeformTarget, OperationError, ParameterError,
-    Part, State,
+    Coordinate, Feature, FeatureError, FeatureParameter, FeatureWarning, FreeformCondition, FreeformEntry,
+    FreeformFeature, FreeformFrame, FreeformLayer, FreeformMotion, FreeformParameters, FreeformStroke, FreeformTarget,
+    FreeformTransform, OperationError, ParameterError, Part, State,
 };
 
 /// A space of `degree` and `spans` in both directions.
@@ -38,6 +38,23 @@ fn entry(space: NetSpace, points: Vec<[usize; 2]>, offset: Vec3) -> FreeformEntr
         radius: 0.0,
         symmetric: None,
         enabled: true,
+    }
+}
+
+/// A turn of `points` of the first Face by `angle` about the third axis of the world through their middle.
+fn turn(space: NetSpace, points: Vec<[usize; 2]>, angle: f64) -> FreeformTransform {
+    FreeformTransform {
+        face: 0,
+        space,
+        at: points.first().copied().unwrap_or([0, 0]),
+        points,
+        frame: FreeformFrame::World,
+        centre: None,
+        radius: 0.0,
+        motion: FreeformMotion::Turn {
+            axis: Coordinate::Z,
+            angle,
+        },
     }
 }
 
@@ -424,6 +441,10 @@ fn the_references_are_the_faces_the_direction_the_edges_and_the_planes_of_the_en
         symmetric: Some(plane(11)),
         ..entry(net, vec![[1, 1]], Vec3::Z)
     };
+    let turned = FreeformTransform {
+        frame: FreeformFrame::Plane(plane(14)),
+        ..turn(net, vec![[1, 1]], 0.1)
+    };
     let vertex = |n| Reference::restore(EntityKind::Vertex, Name::numbered(None, Token::Line, n));
     let brought = FreeformCondition {
         target: Some(FreeformTarget {
@@ -440,7 +461,7 @@ fn the_references_are_the_faces_the_direction_the_edges_and_the_planes_of_the_en
             edges: vec![brought, FreeformCondition::new(edge(4), None)],
             edits: vec![framed],
             symmetric: Some(plane(13)),
-            strokes: vec![FreeformStroke::Move(mirrored)],
+            strokes: vec![FreeformStroke::Move(mirrored), FreeformStroke::Transform(turned)],
             ..FreeformParameters::new(vec![face(1)], net)
         },
     );
@@ -457,6 +478,7 @@ fn the_references_are_the_faces_the_direction_the_edges_and_the_planes_of_the_en
         face(10),
         face(13),
         face(11),
+        face(14),
     ];
     assert_eq!(feature.references(), expected.iter().collect::<Vec<_>>());
     feature.set_reference(11, face(12));
@@ -658,4 +680,113 @@ fn the_lightest_net_of_a_plane_is_a_single_bilinear_span() {
         matches!(&refused, Some(FeatureError::Parameter(e)) if *e == expected),
         "{refused:?}"
     );
+}
+
+#[test]
+fn a_turn_and_a_scaling_keep_the_held_edges_and_are_told_with_the_share_kept_and_the_rows() {
+    let net = space(3, 3);
+    let middle: Vec<[usize; 2]> = (1..5).flat_map(|i| (1..5).map(move |j| [i, j])).collect();
+    let (mut part, at) = freeform(&[Token::End], net, Vec::new(), Vec::new());
+    let plain = parameters(&part, at);
+    let up = FreeformStroke::Move(entry(net, vec![[2, 2]], Vec3::Z));
+    // A view that looks along x: its third axis is x, along which nothing of a lid that is flat but for one point bulges.
+    let view = FreeformFrame::Axes {
+        x: Vec3::Y * 2.0,
+        y: Vec3::Z + Vec3::Y,
+    };
+    let flat = FreeformStroke::Transform(FreeformTransform {
+        frame: view,
+        motion: FreeformMotion::Scale {
+            axis: Some(Coordinate::Y),
+            factor: 0.0,
+        },
+        ..turn(net, middle.clone(), 0.0)
+    });
+    let turned = FreeformStroke::Transform(FreeformTransform {
+        frame: FreeformFrame::Rows,
+        radius: 1.0,
+        ..turn(net, middle.clone(), 0.05)
+    });
+    let mut shaped = |strokes: Vec<FreeformStroke>| {
+        set(
+            &mut part,
+            at,
+            FreeformParameters {
+                strokes,
+                ..plain.clone()
+            },
+        );
+        part.regenerate(at).expect("a lid shaped");
+        let report = part.state_after(at).expect("computed").freeform().expect("a report");
+        (report.report.faces[0].clone(), report.rows[0].clone())
+    };
+    // The second axis of the view is z: the bump of one of the 16 points spreads evenly over all.
+    let (face, rows) = shaped(vec![up.clone(), flat]);
+    let raised: Vec<f64> = face
+        .surface
+        .points()
+        .iter()
+        .zip(face.base.points())
+        .map(|(s, b)| s.z - b.z)
+        .collect();
+    for (k, z) in raised.iter().enumerate() {
+        let expected = if face.bound[k] { 0.0 } else { 1.0 / 16.0 };
+        assert!((z - expected).abs() < 1e-12, "control point {k}: {z}");
+    }
+    assert_eq!(face.stroke_kept, Some(1.0));
+    assert_eq!(rows.len(), raised.len());
+    let along = (face.surface.points()[6 + 2] - face.surface.points()[6]).normalized();
+    assert!(rows[6 + 1][1].dist(along.expect("a row")) < 1e-12);
+    // With a falloff the edges hold what follows.
+    let (face, _) = shaped(vec![up, turned]);
+    assert!(face.stroke_kept.is_some_and(|kept| kept > 0.0 && kept < 1.0));
+}
+
+#[test]
+fn a_turn_or_a_scaling_out_of_range_is_named() {
+    let net = space(3, 1);
+    let good = turn(net, vec![[1, 1]], 0.1);
+    let scaled = |factor| FreeformTransform {
+        motion: FreeformMotion::Scale { axis: None, factor },
+        ..good.clone()
+    };
+    let cases = [
+        turn(net, Vec::new(), 0.1),
+        turn(net, vec![[4, 0]], 0.1),
+        turn(net, vec![[1, 1]], f64::NAN),
+        turn(space(3, 2), vec![[1, 1]], 0.1),
+        FreeformTransform {
+            face: 1,
+            ..good.clone()
+        },
+        FreeformTransform {
+            at: [0, 4],
+            ..good.clone()
+        },
+        FreeformTransform {
+            centre: Some([4, 4]),
+            ..good.clone()
+        },
+        FreeformTransform {
+            radius: -1.0,
+            ..good.clone()
+        },
+        scaled(-0.5),
+        scaled(f64::INFINITY),
+    ];
+    for case in cases {
+        let (mut part, at) = freeform(&[Token::End], net, Vec::new(), Vec::new());
+        let own = parameters(&part, at);
+        let strokes = vec![FreeformStroke::Transform(case.clone())];
+        // The net is kept by its numbers, so that a stroke of another one does not change it.
+        set(&mut part, at, FreeformParameters { strokes, ..own });
+        let (_, error) = failure(&mut part, at);
+        assert!(
+            matches!(
+                error,
+                FeatureError::Parameter(ParameterError::InvalidStroke { stroke: 0 })
+            ),
+            "{case:?}: {error:?}"
+        );
+    }
 }

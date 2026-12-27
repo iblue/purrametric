@@ -2121,6 +2121,27 @@ pub enum FreeformStrokeSpec<R = NameId> {
         /// The move, as an entry; its `enabled` does not count.
         entry: FreeformEntrySpec<R>,
     },
+    /// Control points turned or stretched together about a centre.
+    Transform {
+        /// The index of the face in the faces of the feature.
+        face: u32,
+        /// The degree along U and V of the net it was made on.
+        degree: [u32; 2],
+        /// The spans along U and V of that net.
+        spans: [u32; 2],
+        /// The control points (i, j) of that net, i along U; at least one.
+        points: Vec<[u32; 2]>,
+        /// The axes of the motion.
+        frame: FreeformFrame<R>,
+        /// The control point whose axes count where those of the frame differ from one to the next.
+        at: [u32; 2],
+        /// The control point that is the centre; none for the middle of `points`.
+        centre: Option<[u32; 2]>,
+        /// The falloff in control points, not negative: the control points within it follow by a share that falls to 0.
+        radius: f64,
+        /// What happens to them.
+        motion: FreeformMotion,
+    },
     /// Control points brought to where the net runs evenly between the others.
     Even {
         /// The index of the face in the faces of the feature.
@@ -2135,6 +2156,33 @@ pub enum FreeformStrokeSpec<R = NameId> {
         part: FreeformEvening,
         /// The share of the way, from 0 to 1.
         share: f64,
+    },
+}
+
+/// What a stroke of a Freeform does to control points about a centre, in the axes of its frame.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export)]
+pub enum FreeformMotion {
+    /// They turn about an axis through the centre.
+    Turn {
+        /// The axis.
+        axis: Coordinate,
+        /// The angle in radians, counter-clockwise looking against the axis.
+        angle: f64,
+    },
+    /// They are stretched away from the centre.
+    Scale {
+        /// The axis along which alone they are, what lies at right angles to it staying; none for all directions alike.
+        axis: Option<Coordinate>,
+        /// The factor, not negative: 1 changes nothing, 0 flattens them into the plane through the centre at right angles
+        /// to the axis.
+        factor: f64,
     },
 }
 
@@ -2198,8 +2246,8 @@ pub struct FreeformEntrySpec<R = NameId> {
     pub enabled: bool,
 }
 
-/// The axes of the offset of an entry of a Freeform.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// The axes of the offset of an entry of a Freeform, or of a turn or a scaling.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -2212,6 +2260,17 @@ pub enum FreeformFrame<R = NameId> {
     World,
     /// At each control point: along U on the base net, across it, and its outward normal.
     Surface,
+    /// At each control point: the directions of the two rows of the net through it, along U and along V, as they run
+    /// before the edit, and the outward normal of the base net.
+    Rows,
+    /// Axes given as directions, e.g. those of the view: the first along `x`, the second at right angles to it in the
+    /// plane of both, on the side of `y`, the third x × y.
+    Axes {
+        /// The first direction; not zero.
+        x: [f64; 3],
+        /// The direction that gives the plane of the first two; not parallel to `x`.
+        y: [f64; 3],
+    },
     /// The x axis, the y axis and the normal of a plane.
     Plane {
         /// The plane.
@@ -2253,6 +2312,10 @@ pub struct FreeformFaceView {
     pub bound: Vec<bool>,
     /// Per control point the frame of the base net there: along U, across it, the outward normal, unit vectors.
     pub frames: Vec<[[f64; 3]; 3]>,
+    /// Per control point the axes along its rows: the directions of the row through it along U and of the one along V, as
+    /// they run through `nodes`, and the outward normal of the base net, unit vectors; the two directions need not stand
+    /// at right angles.
+    pub rows: Vec<[[f64; 3]; 3]>,
     /// The edges of the face in the order of its sides, with their conditions.
     pub edges: Vec<FreeformEdgeView>,
     /// Per entry of the definition what it moved; none for a disabled entry and one of another face.
@@ -2260,6 +2323,9 @@ pub struct FreeformFaceView {
     /// The layer and the strokes of the face as one layer of its net, which gives the same net in place of both; none
     /// where it has neither.
     pub layer: Option<FreeformLayerSpec>,
+    /// The share of the displacements of the last stroke that the bound control points leave, 0 to 1; none without a
+    /// stroke and for one that moves nothing.
+    pub stroke_kept: Option<f64>,
     /// The degree and spans of the net the face had before; none where its surface is no net.
     pub own: Option<NetSpace>,
     /// The largest distance of the new surface from the face before, in millimetres.
@@ -2356,9 +2422,9 @@ pub struct FreeformEntryView {
     pub kept: Option<f64>,
     /// It was made on a net the current one does not contain and is applied as the nearest field.
     pub replaced: bool,
-    /// The axes of its frame where they are the same at every control point: x, y and z of the world, or the x axis,
-    /// the y axis and the normal of its plane; none for the frame of the surface, which `frames` gives per control
-    /// point.
+    /// The axes of its frame where they are the same at every control point: x, y and z of the world, the x axis, the
+    /// y axis and the normal of its plane, or the axes given; none for the frame of the surface and that of the rows,
+    /// which differ per control point.
     pub axes: Option<[[f64; 3]; 3]>,
 }
 
