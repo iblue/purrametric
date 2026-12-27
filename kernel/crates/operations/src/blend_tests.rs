@@ -9662,6 +9662,51 @@ fn two_rims_that_end_on_a_loose_crease_end_in_one_corner_or_in_two_by_what_its_t
     }
 }
 
+#[test]
+fn a_corner_on_a_loose_crease_counts_the_tolerance_of_the_crease_once() {
+    // Both rims cross the crease 1.36·10⁻³ to 1.82·10⁻³ mm apart, too near for an edge of its tolerance of 1.9·10⁻⁴ or
+    // 4·10⁻⁴ mm. The corner in the middle holds both ends with half the way between them, and the crease lies in it as
+    // well: with the tolerance of the crease on top of that way it would need more than the largest local tolerance.
+    for (lean, known, r) in [
+        ((0.5, 0.05), 1.9e-4, 1.8),
+        ((0.02, 2.0), 1.9e-4, 1.3),
+        ((0.3, 0.3), 1.9e-4, 0.5),
+        ((0.1, 0.3), 4.0e-4, 1.3),
+        ((0.5, 0.05), 4.0e-4, 1.8),
+    ] {
+        let what = format!("{lean:?}, known to {known}, r = {r}");
+        let apart = apart_on_a_hollow_crease(lean, r);
+        assert!(
+            apart < 10.0 * known || apart / 2.0 + known > MAX_LOCAL_TOL,
+            "{what}: {apart}"
+        );
+        let (found, widest) = rounded_at_a_hollow_crease(lean, known, r);
+        assert_eq!(found, [20, 13], "{what}");
+        assert!(
+            widest <= apart / 2.0 + 2.0 * LINEAR_RESOLUTION,
+            "{what}: a corner of {widest}"
+        );
+    }
+}
+
+#[test]
+fn a_rim_along_a_loose_crease_ends_in_corners_that_hold_the_crease_or_the_way_to_it() {
+    // The rims cross the crease farther apart, and the larger tolerance of the crease and of the way from a corner to
+    // it is what each corner has.
+    for (lean, r, most) in [
+        ((0.2, 2.0), 0.3, 4.0e-4),
+        ((0.2, 6.0), 0.3, 4.0e-4),
+        ((0.2, 6.0), 0.5, 4.5e-4),
+    ] {
+        let (found, widest) = rounded_at_a_hollow_crease(lean, 4.0e-4, r);
+        assert_eq!(found, [21, 14], "{lean:?}, r = {r}");
+        assert!(
+            widest <= most + LINEAR_RESOLUTION,
+            "{lean:?}, r = {r}: a corner of {widest}"
+        );
+    }
+}
+
 /// Where the crease up the middle of the front in [`rounded_beside_a_slight_crease`] runs: from (10 + `below`, 5) at
 /// z = 0 to (10 + `above`, 5 + 10 · `lean`) at z = 10, with the tolerance `known`.
 #[derive(Clone, Copy, Debug)]

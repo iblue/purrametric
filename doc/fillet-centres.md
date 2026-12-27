@@ -340,7 +340,9 @@ Where no corner within the largest local tolerance holds the crossings one way, 
 
 One corner for near crossings is right because of what it leaves to the next operation. Between two corners stands an Edge as long as their distance d, and a later operation may widen them to a tenth of d before that Edge is too short. One corner in the middle takes d / 2 and what the crossings are known to, and leaves the rest of the largest local tolerance. For crossings 3 × 10⁻⁴ mm apart that is 3 × 10⁻⁵ mm against 8.4 × 10⁻⁴ mm. A round that grows also changes its topology only once this way.
 
-The middle matters most on a crease between two fitted Faces. Two rounds of 1 mm cross one that is known to 1.55 × 10⁻⁴ mm at places 8.7 × 10⁻⁴ mm apart. A corner on either crossing would need 1.02 × 10⁻³ mm to hold the other. The one between them needs 5.9 × 10⁻⁴ mm, and it lies within 10⁻⁷ mm of both rounds.
+The middle matters most on a crease between two fitted Faces. Two rounds of 1 mm cross one that is known to 1.55 × 10⁻⁴ mm at places 8.7 × 10⁻⁴ mm apart. A corner on either crossing would need 8.8 × 10⁻⁴ mm to hold the other. The one between them needs 4.5 × 10⁻⁴ mm, and it lies within 10⁻⁷ mm of both rounds.
+
+The tolerance of the crease is no part of these ways. A corner is the larger of what it needs for the crease and of what it needs for the ends of the two contacts, each of them its distance and what the contact is known to. The same holds along the stretch between two corners: a corner holds the end of the stretch by its distance and the tolerance of the stretch, and its own tolerance beside that, not on top of it. Two rounds of 1.8 mm that cross a crease known to 1.9 × 10⁻⁴ mm at places 1.76 × 10⁻³ mm apart are too near for an Edge of that tolerance. The corner between them needs 8.9 × 10⁻⁴ mm. With the tolerance of the crease on top of the way it would need 1.07 × 10⁻³ mm, more than a Vertex may have, and both rounds together would be refused.
 
 | The corner on the crease | The mitre |
 |---|---|
