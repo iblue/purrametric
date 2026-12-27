@@ -510,7 +510,8 @@ impl FreeformFeature {
             }
             FreeformError::NotConverged { face }
             | FreeformError::ToleranceNotReached { face, .. }
-            | FreeformError::NetNotOrdered { face, .. } => (error, world.face_name(face)),
+            | FreeformError::NetNotOrdered { face, .. }
+            | FreeformError::SidesNotOrdered { face } => (error, world.face_name(face)),
             FreeformError::Crosses { face, .. } => (error, world.face_name(face)),
             FreeformError::Folds { face, entry } => (
                 FreeformError::Folds {

@@ -68,6 +68,9 @@ pub enum NetSearchError<E> {
         /// where the rows of none are ordered.
         deviation: Option<f64>,
     },
+    /// As [`NetSearchError::NotOrdered`], but a net with fewer spans than the search starts from lies within the
+    /// tolerance with its rows ordered: the held sides ask for more spans than an ordered net has.
+    NotOrderedAtSides,
     /// The Surface could not be taken at the places of a count, or the fit of a net failed.
     Failed(E),
 }
@@ -206,8 +209,8 @@ impl NetSearch {
     ///
     /// # Errors
     /// [`NetSearchError::NotReached`] where no net lies within the tolerance, [`NetSearchError::NotOrdered`] where none
-    /// within it is ordered, [`NetSearchError::Failed`] with the first error of `fit`. The search then stands where it
-    /// stood.
+    /// within it is ordered, [`NetSearchError::NotOrderedAtSides`] where only one with fewer spans is than the search
+    /// stands at, [`NetSearchError::Failed`] with the first error of `fit`. The search then stands where it stood.
     ///
     /// # Cost
     /// A fit and the order of its net per net tried: one where the first passes. Otherwise about ten for the first two
@@ -250,10 +253,13 @@ impl NetSearch {
                 Ok(net(spans)?.filter(|base| self.passes(base)).map(|base| (spans, base)))
             })?;
             let Some(found) = ordered else {
-                // Fewer spans than the tolerance needs may be ordered: how near they come is what a wish can have.
+                // Fewer spans than the start may be ordered: how near they come is what a wish can have.
                 for level in (1..first).rev() {
-                    if net(self.together(level))?.is_some_and(|base| is_ordered(&base)) {
-                        break;
+                    let ordered = net(self.together(level))?.filter(is_ordered);
+                    match ordered.map(|base| self.is_near(&base)) {
+                        Some(true) => return Err(NetSearchError::NotOrderedAtSides),
+                        Some(false) => break,
+                        None => {}
                     }
                 }
                 return Err(NetSearchError::NotOrdered {
@@ -566,6 +572,24 @@ mod tests {
             );
             assert_eq!(search.space().spans[0], least, "the search stays where it stood");
         }
+    }
+
+    #[test]
+    fn a_net_ordered_and_near_below_the_start_is_told_apart_from_a_tolerance_that_is_too_fine() {
+        // One span meets the tolerance in order, every denser net is near and out of order.
+        let (kinked, quarter) = (Patch::kinked(), Patch::quarter());
+        let fit = |space: NetSpace| {
+            let from = if space.spans[0] > 1 { &kinked } else { &quarter };
+            let one = NetSpace { spans: [1, 1], ..space };
+            Ok::<_, FreeformFitError>(from.fit(one)?.map(|base| FreeformBase {
+                deviation: 1e-9,
+                ..base
+            }))
+        };
+        let mut search = kinked.search(wish(0.01));
+        search.raise(0, 4);
+        let missed = search.settled(fit).expect_err("no net from four spans on is ordered");
+        assert_eq!(missed, NetSearchError::NotOrderedAtSides);
     }
 
     #[test]
