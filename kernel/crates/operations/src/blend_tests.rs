@@ -6674,7 +6674,7 @@ fn a_round_of_an_edge_whose_faces_cross_each_other_is_two_blends_that_meet_where
         .volume;
     // The opening is largest at the caps, where the corner of the pentagon is farthest from x = 10.
     let e = world.edge(edge);
-    let largest = e.convexity(e.t0()).signed_angle().abs();
+    let largest = e.opening(e.t0()).abs();
     let blends = fillet(&mut world, body, &[(vec![edge], 1.0)])
         .expect("both pieces")
         .faces;
@@ -7639,6 +7639,37 @@ fn a_chain_goes_on_over_a_kink_as_far_as_its_propagation_takes_it_for_tangential
         };
         assert_eq!(rounds, if goes_on { 2 } else { 1 }, "{degrees}°, {propagation:?}");
         assert_valid_with_volume(&mut world, body, area * 10.0 - lost);
+    }
+}
+
+#[test]
+fn a_round_goes_over_an_edge_without_a_side_whichever_way_its_faces_turn() {
+    // The side faces turn by 10⁻⁴ rad at the kink of the rim, outwards or inwards: over a radius of 1 the edge between
+    // them has no side, whatever the sign of the angle, and the round goes over it as over a smooth one. The lost
+    // volume is that of a chain over a kink.
+    let r = 1.0;
+    let (wedge, moment) = ((1.0 - PI / 4.0) * r * r, (5.0 / 6.0 - PI / 4.0) * r * r * r);
+    for phi in [1e-4, -1e-4] {
+        for chosen in [1, 2] {
+            let mut world = World::new();
+            let (body, edge, area) = prism_with_a_kinked_rim(&mut world, phi);
+            let kink = edge_between(&world, body, Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 10.0));
+            let kink = world.edge(kink);
+            assert!(!kink.is_smooth() && kink.convexity(5.0, r).is_smooth(), "{phi}");
+            let far = Vec3::new(10.0 + 10.0 * cos(phi), 10.0 * sin(phi), 10.0);
+            let next = edge_between(&world, body, Vec3::new(10.0, 0.0, 10.0), far);
+            // Chosen alone the chain goes on by its propagation, chosen both it is the same.
+            let edges = [edge, next][..chosen].to_vec();
+            let result = fillet(&mut world, body, &[(edges, r)]).expect("the round");
+            let rounds = result
+                .faces
+                .iter()
+                .filter(|&&f| world.face(f).blend().is_some())
+                .count();
+            assert_eq!(rounds, 2, "{phi}, {chosen} chosen");
+            let lost = 20.0 * wedge + (tan(phi) - 2.0 * tan(phi / 2.0)) * moment;
+            assert_valid_with_volume_to(&mut world, body, area * 10.0 - lost, 1e-7);
+        }
     }
 }
 

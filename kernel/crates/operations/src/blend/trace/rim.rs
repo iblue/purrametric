@@ -1,49 +1,76 @@
 //! Ends of circular bands on a sheet. The two sides of the removed rim interval meet at the
-//! original chain Vertex. Each follows consecutive one-Lane Edges of its support to its own exit.
+//! original chain Vertex. Each follows consecutive one-Lane Edges to its own exit, those of its support and of Faces
+//! that go on smoothly from it for the ball: how a support is divided into Faces changes nothing about the end.
+//! A contact that goes on beside its rim has no exit, and the band no end that leaves the opening as it is.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use pm_face_algorithms::{Crossing, Transition};
-use pm_geometry::{PCurve, SurfaceEval};
-use pm_numerics::{Comparison, MODEL_SPACING, Range, classify, larger_tolerance, same_parameter, total_order_key};
-use pm_topology::{Direction, FaceRef, LaneId, LaneRef, VertexId, World};
+use pm_face_algorithms::{Crossing, FaceAlgorithmsEdgeRef, Transition};
+use pm_geometry::{PCurve, PCurveEval, SurfaceEval};
+use pm_numerics::{
+    Comparison, MODEL_SPACING, Range, clamp_exact, classify, larger_tolerance, same_parameter, total_order_key,
+};
+use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneId, LaneRef, VertexId, World};
 
 use super::{
-    BlendError, Builder, CapPoint, CapPointOn, CornerOn, PieceCap, PieceCaps, PieceEnd, SheetCurveKind, SheetUse,
-    TracedPiece,
+    BlendError, Builder, CapPoint, CapPointOn, CornerOn, PieceCap, PieceCaps, PieceEnd, SectionStop, SheetCurveKind,
+    SheetUse, TracedPiece, on_support,
 };
 
-/// A contiguous stretch of the sheet rim on one support. Established by walking its Loop from
-/// the Lane of the selected Edge. The direction is that of the Lane uses relative to the walk.
+/// A contiguous stretch of the sheet rim on one side of the selected Edge. Established by walking the Loops from
+/// the Lane of that Edge. The direction is that of the Lane uses relative to the walk.
 struct RimArm {
+    /// The one-Lane Edges of the stretch by their Lanes, with their place in the order of the walk.
     lanes: BTreeMap<LaneId, usize>,
+    /// The first of them.
+    first: Option<EdgeId>,
+    /// The Faces the walk runs along.
+    faces: BTreeSet<FaceId>,
     outward: bool,
 }
 
 impl RimArm {
-    /// The one-Lane Edges accessible from `v` on this side of the selected Edge. A paired Edge
-    /// ends the walk even if the same rim returns to this Face.
+    /// The one-Lane Edges accessible from `v` on the side of `lane`, the Lane of the selected Edge. Over a paired Edge
+    /// that is smooth for the ball of `radius` where the walk comes to it, the walk goes on along the Face beyond. Any
+    /// other paired Edge ends it, even if the same rim returns to this Face.
     ///
     /// # Cost
-    /// One search for the position of the Lane and O(n log n) for the n incident rim Lanes.
-    fn from_lane(world: &World, lane: LaneRef<'_>, v: VertexId) -> Self {
+    /// One search for the position of the Lane per Face and O(n log n) for the n Lanes walked.
+    fn from_lane(world: &World, lane: LaneRef<'_>, v: VertexId, radius: f64) -> Self {
         let outward = lane.end_vertex().is_some_and(|end| end.id() == v);
-        let boundary = lane.r#loop().data().lanes();
-        let start = lane.position();
-        let mut lanes = BTreeMap::new();
-        for step in 1..boundary.len() {
-            let at = if outward {
-                start + step
-            } else {
-                start + boundary.len() - step
+        let mut arm = Self {
+            lanes: BTreeMap::new(),
+            first: None,
+            faces: BTreeSet::from([lane.face().id()]),
+            outward,
+        };
+        let next = |lane: LaneRef<'_>| {
+            let boundary = lane.r#loop().data().lanes();
+            let step = if outward { 1 } else { boundary.len() - 1 };
+            world.lane(boundary[(lane.position() + step) % boundary.len()])
+        };
+        let mut walked = BTreeSet::from([lane.id()]);
+        let mut at = next(lane);
+        while walked.insert(at.id()) {
+            let edge = at.edge();
+            at = match at.partner() {
+                None => {
+                    arm.first.get_or_insert(edge.id());
+                    arm.lanes.insert(at.id(), arm.lanes.len());
+                    next(at)
+                }
+                Some(partner) => {
+                    let reached = if outward { at.range().0 } else { at.range().1 };
+                    if !edge.joins_smoothly_at(reached, radius) {
+                        break;
+                    }
+                    walked.insert(partner.id());
+                    arm.faces.insert(partner.face().id());
+                    next(partner)
+                }
             };
-            let id = boundary[at % boundary.len()];
-            if world.lane(id).partner().is_some() {
-                break;
-            }
-            lanes.insert(id, step);
         }
-        Self { lanes, outward }
+        arm
     }
 
     /// The first event reached from the chain Vertex on the old rim. Both ends of a band may
@@ -85,6 +112,22 @@ impl RimArm {
     }
 }
 
+/// Whether the chain of `piece` ends at its Vertex `v` on the open boundary of a sheet, with free Edges on both sides of
+/// its Edge, and the Face `beyond` carries on one of its supports there up to those free Edges, over Edges that are
+/// smooth for the ball. Such a Face closes nothing: the contact goes on over it until it leaves the sheet.
+///
+/// # Cost
+/// Two rim walks.
+pub(super) fn carries_on_to_the_rim(world: &World, piece: &TracedPiece, v: VertexId, beyond: FaceId) -> bool {
+    let arms = || {
+        world
+            .edge(piece.edge)
+            .lanes()
+            .map(|lane| RimArm::from_lane(world, lane, v, piece.radius))
+    };
+    arms().all(|arm| arm.first.is_some()) && arms().any(|arm| arm.faces.contains(&beyond))
+}
+
 /// A piece of a chain in travel order from an open end. Side indices and the parameter
 /// increase relative to the Edge of the piece, which may run either way along the chain.
 #[derive(Clone, Copy)]
@@ -94,8 +137,8 @@ struct Step {
 }
 
 impl Step {
-    /// The adjacent station along the same two supports. The joint can reverse both the
-    /// direction of travel and the order of the contacts.
+    /// The adjacent station along the same two supports, or along the same Edge on the supports before a change. The
+    /// joint can reverse both the direction of travel and the order of the contacts.
     fn next(self, pieces: &[TracedPiece], ends: &[[PieceEnd; 2]]) -> Option<Self> {
         let PieceEnd::Joint(piece, end) = ends[self.piece][1 - self.end] else {
             return None;
@@ -103,8 +146,32 @@ impl Step {
         let next = Self { piece, end };
         let a = &pieces[self.piece];
         let b = &pieces[piece];
-        let same = (0..2).all(|s| a.supports[s] == b.supports[self.side_on(next, s)]);
+        let same = a.edge == b.edge || (0..2).all(|s| a.supports[s] == b.supports[self.side_on(next, s)]);
         (same && b.has_cap_contacts()).then_some(next)
+    }
+
+    /// The first station from this one on that rolls on both Faces of its Edge: behind the changes of support at the
+    /// end of the chain. With the Lanes of that Edge on the two sides of the station this one is.
+    ///
+    /// # Cost
+    /// O(1) per piece passed.
+    fn at_the_edge<'w>(
+        mut self,
+        world: &'w World,
+        pieces: &[TracedPiece],
+        ends: &[[PieceEnd; 2]],
+    ) -> Option<(Self, [LaneRef<'w>; 2])> {
+        let start = self;
+        // An open chain has no cycle of joints.
+        loop {
+            let piece = &pieces[self.piece];
+            let edge = world.edge(piece.edge);
+            if let [Some(a), Some(b)] = piece.supports.map(|f| edge.lane_in(f)) {
+                let lanes = [a, b];
+                return Some((self, [0, 1].map(|side| lanes[start.side_on(self, side)])));
+            }
+            self = self.next(pieces, ends)?;
+        }
     }
 
     /// The side on another piece corresponding to this piece's side.
@@ -138,8 +205,9 @@ impl TracedPiece {
 }
 
 impl Builder<'_> {
-    /// Finds the actual exit along an arm, within the given piece. A hit on another rim
-    /// does not end this arm. The interior of the retained contact must point into the support.
+    /// Finds the actual exit along an arm, within the given piece. A hit on another rim does not end this arm, nor
+    /// does a hit at which the retained contact would lie outside the support: a rim that runs all around the sheet
+    /// comes to the contact at the other end of the chain as well.
     fn arm_exit(
         &mut self,
         (step, piece): (Step, &TracedPiece),
@@ -160,7 +228,7 @@ impl Builder<'_> {
             Transition::Leaving
         };
         if crossing.kind != expected {
-            return Err(BlendError::NoCap(v));
+            return Ok(None);
         }
         let (position, tol, on) = Self::crossing_site(face, piece.contact(side), crossing, entering);
         let on = match on {
@@ -172,13 +240,17 @@ impl Builder<'_> {
         Ok(Some((CapPoint { position, tol, on }, u)))
     }
 
-    /// Traces the unique section between two exits on the exposed boundary through `v`.
+    /// Traces the unique section between two exits on the exposed boundary through `v`. False where no free Edge
+    /// leaves `v` on either side of the chain.
     /// Measures the distance along the entire run before dividing the turn at its joints.
     /// The arm entering `v` gives the start of the replacement in travel order.
     ///
     /// # Errors
-    /// No cap for an incomplete or ambiguous pair or an unsupported section. The crossing and
-    /// fit failures of the contacts retain their incident Edge.
+    /// [`BlendError::SheetOpen`] where a contact goes on over its support beside the free Edges on its side.
+    /// [`BlendError::NoSection`] where it has left that support before the end of the chain already, over a rim that
+    /// runs along the band: the support is narrower than the blend.
+    /// [`BlendError::NoCap`] where a wall stands on one side only, for an ambiguous pair or an unsupported section.
+    /// The crossing and fit failures of the contacts retain their incident Edge.
     ///
     /// # Cost
     /// Two rim walks and, per visited piece, at most two crossing queries and one fit.
@@ -190,15 +262,36 @@ impl Builder<'_> {
     ) -> Result<bool, BlendError> {
         let world = self.world;
         let piece = &pieces[i];
-        let edge = world.edge(piece.edge);
-        let [Some(a), Some(b)] = piece.supports.map(|f| edge.lane_in(f)) else {
+        let start = Step { piece: i, end: k };
+        let Some((beside, lanes)) = start.at_the_edge(world, pieces, ends) else {
             return Ok(false);
         };
-        let arms = [a, b].map(|lane| RimArm::from_lane(world, lane, v));
+        let radius = self.chains[piece.chain].radius;
+        let arms = lanes.map(|lane| RimArm::from_lane(world, lane, v, radius));
         if arms.iter().all(|arm| arm.lanes.is_empty()) {
             return Ok(false);
         }
         let fail = || BlendError::NoCap(v);
+        let no_exit = |side: usize| match arms[side].first {
+            // A wall stands beside the support.
+            None => fail(),
+            Some(free) => {
+                let p = &pieces[beside.piece];
+                let own = start.side_on(beside, side);
+                let (lo, hi) = p.edge_range(world);
+                let at = clamp_exact(
+                    if beside.end == 0 { lo } else { hi },
+                    p.range.0,
+                    p.range.1,
+                    "the station of the Vertex, or the change of support before it, which is the end of the piece",
+                );
+                if on_support(world, (p.supports[own], p.contact(own).on_support.eval(at))) {
+                    BlendError::SheetOpen(v, free)
+                } else {
+                    BlendError::NoSection(p.edge, SectionStop::limit(at))
+                }
+            }
+        };
         if arms[0].outward == arms[1].outward || self.chains[piece.chain].section.constant_size().is_none() {
             return Err(fail());
         }
@@ -207,14 +300,13 @@ impl Builder<'_> {
         } else {
             Direction::Along
         };
-        let start = Step { piece: i, end: k };
         let mut exits = [
             self.arm_exit((start, piece), 0, &arms[0], v)?,
             self.arm_exit((start, piece), 1, &arms[1], v)?,
         ];
         let near = usize::from(exits[0].is_none());
         let far = 1 - near;
-        let mut a = exits[near].as_ref().ok_or_else(fail)?.1;
+        let mut a = exits[near].as_ref().ok_or_else(|| no_exit(near))?.1;
         let mut step = start;
         let mut path = Vec::new();
         // An open chain has no cycle of joints. The first fragment starts at the outer
@@ -230,7 +322,7 @@ impl Builder<'_> {
             if exits[far].is_some() {
                 break;
             }
-            step = step.next(pieces, ends).ok_or_else(fail)?;
+            step = step.next(pieces, ends).ok_or_else(|| no_exit(far))?;
             let next = &pieces[step.piece];
             a = [next.range.0, next.range.1][step.end];
             exits[far] = self.arm_exit((step, next), start.side_on(step, far), &arms[far], v)?;
@@ -345,9 +437,14 @@ impl Builder<'_> {
                 } else {
                     self.cap_corner(p, cap, s, k)
                 };
-                let other = self
-                    .corners
-                    .add(p.contact_point(1 - s, u), p.contact_tolerance(1 - s), CornerOn::Nothing);
+                let on = self.joint_site((i, p, 1 - k), (j, &pieces[j], l), 1 - s)?;
+                let contact = p.contact_point(1 - s, u);
+                let at = match on {
+                    CornerOn::Vertex(w) => self.world.vertex(w).point(),
+                    CornerOn::Edge(..) | CornerOn::Nothing => contact,
+                };
+                let bound = p.contact_tolerance(1 - s) + at.dist(contact);
+                let other = self.corners.add(at, bound, on);
                 let mut corners = [hit, other];
                 if s == 1 {
                     corners.reverse();
@@ -427,3 +524,7 @@ impl Builder<'_> {
         Some((corners, used))
     }
 }
+
+#[cfg(test)]
+#[path = "rim_tests.rs"]
+mod tests;

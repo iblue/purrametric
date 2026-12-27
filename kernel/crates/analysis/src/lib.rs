@@ -581,7 +581,8 @@ pub trait AnalysisWorld {
     fn check_faces(&self, faces: &[FaceId]) -> Vec<DeepCheckError>;
 
     /// The faces of a body, or of the whole world if `body` is empty, whose surface folds over itself inside them
-    /// ([`DeepCheckError::FaceFolds`]), in the order of their IDs. A face on an analytic surface never does.
+    /// ([`DeepCheckError::FaceFolds`]), in the order of their IDs. A face on an analytic surface never does; one on an
+    /// offset surface does where its distance has reached a centre of curvature of its base.
     ///
     /// A check of the faces of the result that the full check leaves out for its cost, since the full check
     /// runs at the end of every feature; the tests of parts ask it of every body they measure. A fold that collapses
@@ -589,11 +590,12 @@ pub trait AnalysisWorld {
     /// point) is not found: the place of the fold is no point inside the face there.
     ///
     /// # Cost
-    /// Per face on a surface that can fold ([`pm_geometry::Surface::can_fold`]) the cells of its (u, v) range down to where the normal cone
-    /// of each is narrower than a quarter turn (a handful on a regular face, about its area over h₀² for h₀ the size at
-    /// which the cone of every cell off a fold is that narrow), a normal cone and five normals per cell; along a fold
-    /// about two cells per halving down to the minimum size, up to the first fold. One layout of the face for its
-    /// range. At most (diagonal of the face in space / minimum size)² cells for a normal cone that never narrows.
+    /// Per face on a surface that can fold ([`pm_geometry::Surface::can_fold`]) the cells of its (u, v) range down to
+    /// where each is known to be regular, its normal cone narrower than a quarter turn or, on an offset surface, all of
+    /// it clear of the centres of curvature of the base (a handful on a regular face, about its area over h₀² for h₀
+    /// the size at which that holds for every cell off a fold), that question and at most five normals per cell; along
+    /// a fold about two cells per halving down to the minimum size, up to the first fold. One layout of the face for
+    /// its range. At most (diagonal of the face in space / minimum size)² cells for a normal cone that never narrows.
     fn fold_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError>;
 
     /// The part of [`AnalysisWorld::fold_check`] for `faces` alone: those of them whose surface folds over itself inside

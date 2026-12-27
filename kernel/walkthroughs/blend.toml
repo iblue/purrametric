@@ -504,6 +504,14 @@ part = "bugs/crossed-revolved-arc-segments-intersected-foot-of-a-cylinder-boss-e
 stops = [[6.0, "Built"], [8.0, "Operation.Blend.NoCap"]]
 
 [[case]]
+id = "sheet-open"
+title = "A round that ends at the open boundary of a sheet"
+group = "error"
+why = "The Edge ends where the sheet is open. Both contacts of the round of 2 come to the free Edges there, and the band ends in a free Edge between them. The Face above is wider from 3 beside the Edge on: the contact of the round of 4 lies within it there, and no Face closes the band."
+part = "fillet/round-r2-of-an-edge-of-a-sheet-beside-a-step-of-its-boundary"
+stops = [[2.0, "Built"], [4.0, "Operation.Blend.SheetOpen"]]
+
+[[case]]
 id = "wall-beyond-end"
 title = "A round of a pin in a bore a little beside it"
 group = "error"

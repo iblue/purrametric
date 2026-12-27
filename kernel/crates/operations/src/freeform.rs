@@ -1,7 +1,7 @@
 //! Rebuilding Faces as B-spline nets and editing their control points ([`crate::OperationsWorld::freeform`]): every
 //! chosen Face gets the net S = B + Π_V(D) of a chosen space over its square map, B the net nearest to the Face that
 //! meets the conditions of its held Edges ([`freeform_base`]) and D the edits ([`freeform_edited`]). The topology does
-//! not change: every Face, Edge and Vertex keeps its ID and name.
+//! not change, every Face, Edge and Vertex keeps its ID and name, unless a Face is cut (below).
 //!
 //! **The sides map** uses the four sides of the Face ([`SidesMap`]): its four sides ([`FaceAlgorithmsFaceRef::sides`])
 //! in the sense of its Loop, the first along the `direction` Edge, or along the pair of opposite sides over which the
@@ -32,6 +32,12 @@
 //! Faces 100 mm wide, with the largest tolerance an Edge may have, it allows 0.0006° where the limits allow 0.01°. The
 //! report names per Edge the orders it misses by the kernel's rule and by how much ([`FreeformEdge::missed`]).
 //!
+//! **Cuts** ([`FreeformSpec::split`]): a net has a continuous curvature, a side that runs from a line into an arc has
+//! not. Where in one direction no net up to the most spans meets the held sides, the Face is cut from the Vertices at
+//! which they jump to the opposite side ([`crate::freeform_split`]), and every piece gets a net. Both nets beside a cut
+//! are held to the tangent planes of the Face before the cut, turned about the cut into those of the sides at its ends
+//! ([`turn_along_cut`]), so they are tangent to each other.
+//!
 //! **Spans within a tolerance** ([`FreeformSpace::Tolerance`]): of the nets with equal spans that lie within the
 //! tolerance and whose rows are ordered, a Face gets the one with the fewest control points ([`NetSearch`]), from the
 //! counts on that leave a row free between held sides. Where the finished Faces show an Edge too far off or a missed
@@ -58,9 +64,9 @@ use pm_analysis::prelude::*;
 use pm_analysis::{ContinuityTolerances, MissedOrder};
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    EditEntry, EntryReport, FreeformBase, FreeformEditError, FreeformFitError, FreeformInput, FreeformPiece, NetSearch,
-    NetSearchError, NetSpace, NetWish, OtherSide, SquareLattice, freeform_base, freeform_edited, freeform_places,
-    passing_count,
+    CornerTurn, EditEntry, EntryReport, FreeformBase, FreeformEditError, FreeformFitError, FreeformInput,
+    FreeformPiece, NetSearch, NetSearchError, NetSpace, NetWish, OtherSide, SquareLattice, freeform_base,
+    freeform_edited, freeform_places, passing_count,
 };
 use pm_geometry::{
     Continuity, Curve, Frame2, JointKind, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidePiece, SidesMap,
@@ -74,6 +80,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, FaceId, Facing, LaneId, LaneRef, VertexId, World};
 
 use crate::CONVEXITY_SAMPLES;
+use crate::freeform_split::{Division, FaceCuts, SquareSides, divided};
 
 /// The most spans of a net per direction: a net of up to 61 × 61 control points at the highest degree, the size whose
 /// base fit stays within a second and at which a user still picks control points by hand.
@@ -109,6 +116,12 @@ pub const FREEFORM_JOINT_LIMITS: ContinuityTolerances = ContinuityTolerances {
 /// the nets with the fewest: half as many again. Later Features treat a smooth Edge better, but a user picks and reads
 /// control points by hand, and beyond that a net is worse for them than an angle nobody sees. A choice.
 const SMOOTH_POINTS_PERCENT: usize = 150;
+
+/// The space given where only the corners of the sides are asked about, which do not depend on it.
+const CORNER_SPACE: NetSpace = NetSpace {
+    degree: [1, 1],
+    spans: [1, 1],
+};
 
 /// The space asked for the nets of a Freeform.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,6 +206,9 @@ pub struct FreeformSpec {
     pub conditions: BTreeMap<EdgeId, Option<Continuity>>,
     /// The enabled edits, in the order of the list; only with one Face.
     pub edits: Vec<EditEntry>,
+    /// Whether a Face whose held sides no net follows, because their curvature jumps at a Vertex, is cut there into
+    /// pieces with a net each (see the module).
+    pub split: bool,
 }
 
 /// Why a Face has no square map.
@@ -235,6 +251,11 @@ pub enum FreeformError {
         /// The Edge.
         edge: EdgeId,
     },
+    /// The Face is cut into pieces with a net each, and the edits name the control points of one net.
+    EditsOnPieces {
+        /// The Face.
+        face: FaceId,
+    },
     /// The two rebuilt Faces of a held Edge fold back onto each other there: no common tangent plane.
     NoCommonTangentPlane {
         /// The Edge.
@@ -247,6 +268,14 @@ pub enum FreeformError {
     },
     /// A held Edge, or a Vertex at one, lies farther than [`MAX_LOCAL_TOL`] from the new Face.
     EdgeOff {
+        /// The Edge farthest off.
+        edge: EdgeId,
+        /// Its gap, in mm.
+        gap: f64,
+    },
+    /// As [`FreeformError::EdgeOff`], on a Face that is to be split where its sides jump and cannot be: sides jump in
+    /// both directions of the net, no net meets them in either, and cuts across both would cross.
+    EdgeOffBothWays {
         /// The Edge farthest off.
         edge: EdgeId,
         /// Its gap, in mm.
@@ -319,11 +348,27 @@ pub enum FreeformError {
     },
 }
 
+/// A cut that divided a Face into pieces with a net each.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FreeformCut {
+    /// The new Edge along it, without a name.
+    pub edge: EdgeId,
+    /// The Face it divides; the ID stays with one of the pieces.
+    pub face: FaceId,
+    /// The Vertices at which the curvature of a side of the Face jumps and from which the cut runs: one or two.
+    pub jumps: Vec<VertexId>,
+    /// The tangency of the two nets along it where they miss it by the kernel's rule: a sharp Edge where it is beyond
+    /// [`FREEFORM_JOINT_LIMITS`]. None where the Edge is smooth.
+    pub missed: Option<MissedOrder>,
+}
+
 /// The condition of an Edge of a rebuilt Face and how it is met.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FreeformEdge {
     /// The Edge.
     pub edge: EdgeId,
+    /// The Edge before the rebuild that it is a part of where a cut divided it; otherwise, and for a cut, itself.
+    pub whole: EdgeId,
     /// Its default condition (none: free).
     pub default: Option<Continuity>,
     /// The condition used (none: free).
@@ -358,8 +403,10 @@ pub struct FreeformFace {
 /// What a Freeform did.
 #[derive(Clone, Debug)]
 pub struct FreeformReport {
-    /// Per rebuilt Face, in the order of the spec.
+    /// Per rebuilt Face, in the order of the spec; a divided one with its pieces in the order along its cuts.
     pub faces: Vec<FreeformFace>,
+    /// The cuts of divided Faces, those of one in their order.
+    pub cuts: Vec<FreeformCut>,
     /// The Edges a condition was asked for that lie on no rebuilt Face.
     pub unused: Vec<EdgeId>,
 }
@@ -456,18 +503,6 @@ enum Square<'a> {
     Rectangle { frame: Frame2, bounds: Box2 },
 }
 
-/// The sides of the square that run along the direction `d` of the net: the one at the start of the other direction,
-/// then the one at its end.
-pub(crate) const fn sides_along(d: usize) -> [usize; 2] {
-    if d == 0 { [0, 2] } else { [3, 1] }
-}
-
-/// The place along its direction of the share `share` of side `side`, and the share of a place: the sides 0 and 1 run
-/// with their direction, 2 and 3 against it.
-pub(crate) fn turned(side: usize, share: f64) -> f64 {
-    if side < 2 { share } else { 1.0 - share }
-}
-
 /// Where the fits of a net take the points of its Face from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Points {
@@ -557,12 +592,7 @@ impl<'a> Chart<'a> {
         let read = || {
             let bends = [0, 1].map(|d| match &self.square {
                 Square::Rectangle { .. } => Vec::new(),
-                Square::Sides { map, .. } => {
-                    let along = sides_along(d).into_iter();
-                    along
-                        .flat_map(|side| map.shares(side).iter().map(move |&share| turned(side, share)))
-                        .collect()
-                }
+                Square::Sides { map, .. } => map.bends(d),
             });
             let lattice = SquareLattice::new(|ss, ts| self.grid(ss, ts), [&bends[0], &bends[1]]);
             lattice.ok().flatten()
@@ -623,12 +653,8 @@ impl<'a> Chart<'a> {
     /// Per held Edge that is to be tangent or more the angle at which the held sides at its ends part from the tangent
     /// plane it asks for ([`FreeformInput::corner_mismatch`]).
     fn corner_mismatches(&self) -> Vec<(EdgeId, f64)> {
-        // The corners do not depend on the space of the net.
-        let space = NetSpace {
-            degree: [1, 1],
-            spans: [1, 1],
-        };
-        let (Some(input), Square::Sides { edges, .. }) = (self.input(space, Points::Surface), &self.square) else {
+        let (Some(input), Square::Sides { edges, .. }) = (self.input(CORNER_SPACE, Points::Surface), &self.square)
+        else {
             return Vec::new();
         };
         let mut found = Vec::new();
@@ -638,6 +664,62 @@ impl<'a> Chart<'a> {
             }
         }
         found
+    }
+
+    /// The Edges of the Face along the sides of the square, where every one of them lies there and once; none otherwise.
+    fn whole_sides(&self) -> Option<SquareSides<'_>> {
+        let Square::Sides { map, pieces, edges, .. } = &self.square else {
+            return None;
+        };
+        let along: Vec<EdgeId> = edges.iter().flatten().copied().collect::<Option<_>>()?;
+        let distinct: BTreeSet<EdgeId> = along.iter().copied().collect();
+        if along.len() != self.edges.len() || distinct.len() != along.len() {
+            return None;
+        }
+        Some(SquareSides {
+            surface: self.surface,
+            map,
+            edges: [0, 1, 2, 3].map(|side| {
+                let held = pieces[side].iter().map(Option::is_some);
+                edges[side].iter().flatten().copied().zip(held).collect()
+            }),
+        })
+    }
+
+    /// Whether the Face is to be cut for nets of `space`, and where ([`FacePlan`]).
+    fn face_plan(&self, world: &World, space: FreeformSpace) -> FacePlan<'_> {
+        let Some(sides) = self.whole_sides() else {
+            return FacePlan::Whole;
+        };
+        let jump = [0, 1].map(|d| sides.jump_along(world, d));
+        if jump == [false, false] {
+            return FacePlan::Whole;
+        }
+        // Whether the sides are met does not depend on the distance asked of the rest of the net.
+        let Ok(search) = self.search(space.degree(), MAX_LOCAL_TOL, Points::Lattice) else {
+            return FacePlan::Whole;
+        };
+        let across = match [0, 1].map(|d| search.sides_met(d)) {
+            [false, true] => 0,
+            [true, false] => 1,
+            [false, false] if jump == [true, true] => return FacePlan::JumpsBothWays,
+            [true, true] | [false, false] => return FacePlan::Whole,
+        };
+        match sides.cuts(world, across) {
+            Ok(cuts) if !cuts.is_empty() => FacePlan::Cut(FaceCuts { sides, across, cuts }),
+            Ok(_) | Err(_) => FacePlan::Whole,
+        }
+    }
+
+    /// The side and the piece of the square that the Edge `edge` is.
+    fn place_of(&self, edge: EdgeId) -> Option<(usize, usize)> {
+        let Square::Sides { edges, .. } = &self.square else {
+            return None;
+        };
+        edges
+            .iter()
+            .enumerate()
+            .find_map(|(side, row)| Some((side, row.iter().position(|&own| own == Some(edge))?)))
     }
 
     /// The Edge of a held piece of a side.
@@ -742,6 +824,52 @@ impl<'a> Chart<'a> {
     }
 }
 
+/// Gives the nets on both sides of the cut `cut` the same smooth tangent planes along it
+/// ([`FreeformInput::smooth_planes`]), so that they are tangent to each other: those of the Face before the cut, turned
+/// at the ends into those of its sides. The sides jump there, and the tangent plane of the Face is not that of its sides
+/// in their Vertices: a net tangent to it would miss them. The angles are the means of those both nets ask for, which
+/// are the same but for the tolerances of the Vertices.
+fn smooth_along_cut(charts: &mut [Chart<'_>], cut: EdgeId) {
+    let places: Vec<(usize, usize, usize)> = charts
+        .iter()
+        .enumerate()
+        .filter_map(|(k, chart)| chart.place_of(cut).map(|(side, piece)| (k, side, piece)))
+        .collect();
+    let mut ends: Vec<[CornerTurn; 2]> = Vec::new();
+    for &(k, side, piece) in &places {
+        let input = charts[k]
+            .input(CORNER_SPACE, Points::Surface)
+            .expect("a cut lies on a side");
+        let [Some(start), Some(end)] = input.corner_turns(side, piece) else {
+            return;
+        };
+        let mut turns = [start, end];
+        turns.sort_by_key(|turn| total_order_key(turn.parameter));
+        ends.push(turns);
+    }
+    let Some(first) = ends.first() else {
+        return;
+    };
+    let turns = [0, 1].map(|k| CornerTurn {
+        parameter: first[k].parameter,
+        angle: ends.iter().map(|turns| turns[k].angle).sum::<f64>() / ends.len() as f64,
+    });
+    let (k, side, piece) = places[0];
+    let input = charts[k].input(CORNER_SPACE, Points::Surface);
+    let planes = input.expect("a cut lies on a side").smooth_planes(side, piece, turns);
+    let Some(planes) = planes.map(Arc::new) else {
+        return;
+    };
+    for (k, side, piece) in places {
+        if let Square::Sides { pieces, .. } = &mut charts[k].square {
+            let held = pieces[side][piece]
+                .as_mut()
+                .expect("a cut lies between two rebuilt Faces");
+            held.planes = Some(Arc::clone(&planes));
+        }
+    }
+}
+
 /// Resolve an Edge condition and the Surfaces it must follow. Include all neighbours in the lever.
 fn boundary_piece<'a>(
     lane: LaneRef<'a>,
@@ -771,11 +899,13 @@ fn boundary_piece<'a>(
     }
     let condition = FreeformEdge {
         edge: edge.id(),
+        whole: edge.id(),
         default,
         used,
         missed: Vec::new(),
     };
     let piece = used.map(|order| FreeformPiece {
+        planes: None,
         order: order.order(),
         curve: edge.curve(),
         tol: edge.tolerance(),
@@ -1211,8 +1341,8 @@ fn settle_tangency(world: &mut World, edge: EdgeId, order: Continuity, segments:
 
 /// The smooth flags of the held Edges that two Faces share, by the tangency rule, the orders each misses into the
 /// reports of its Faces, and the acceptance of their continuity (see the module). Of several Edges beyond the limits
-/// the one [`worst_missed`] is named.
-fn accept_continuity(world: &mut World, plans: &mut [Plan]) -> Result<(), Refusal> {
+/// the one [`worst_missed`] is named. An Edge of `sharp` may miss its tangency by more.
+fn accept_continuity(world: &mut World, plans: &mut [Plan], sharp: &BTreeSet<EdgeId>) -> Result<(), Refusal> {
     let mut found: BTreeMap<EdgeId, Vec<MissedOrder>> = BTreeMap::new();
     for plan in plans.iter() {
         for (planned, condition) in plan.lanes.iter().zip(&plan.report.edges) {
@@ -1230,7 +1360,10 @@ fn accept_continuity(world: &mut World, plans: &mut [Plan]) -> Result<(), Refusa
         condition.missed = found.get(&condition.edge).cloned().unwrap_or_default();
     }
     let beyond = |(&edge, missed): (&EdgeId, &Vec<MissedOrder>)| {
-        let refused = missed.iter().filter(|missed| !missed.is_within(&FREEFORM_JOINT_LIMITS));
+        let may_miss = |order: Continuity| order == Continuity::G1 && sharp.contains(&edge);
+        let refused = missed
+            .iter()
+            .filter(|missed| !may_miss(missed.order) && !missed.is_within(&FREEFORM_JOINT_LIMITS));
         worst_missed(refused.map(|&missed| (edge, missed)))
     };
     let beyond: Vec<(EdgeId, MissedOrder)> = found.iter().filter_map(beyond).collect();
@@ -1249,14 +1382,14 @@ fn accept_continuity(world: &mut World, plans: &mut [Plan]) -> Result<(), Refusa
 }
 
 /// Applies the plans to the World and accepts what their Edges show: their gaps and their continuity, which goes into
-/// the reports of the plans.
-fn accept(world: &mut World, plans: &mut [Plan]) -> Result<(), Refusal> {
+/// the reports of the plans and which the Edges `sharp` may miss.
+fn accept(world: &mut World, plans: &mut [Plan], sharp: &BTreeSet<EdgeId>) -> Result<(), Refusal> {
     for plan in plans.iter() {
         apply(world, plan);
     }
     let held = move_free_vertices(world, plans);
     take_gaps(world, plans, &held)?;
-    accept_continuity(world, plans)
+    accept_continuity(world, plans, sharp)
 }
 
 /// The Edges that no net of `charts` makes smooth by the kernel's rule, because its held sides contradict the tangency
@@ -1296,9 +1429,14 @@ struct JointSearch<'a> {
     edits: &'a [EditEntry],
     /// The outcome of every try by the spans of the nets it began with, and by those it settled at.
     ///
-    /// Invariant: the searches of all tries differ in nothing but their spans, so the spans decide the outcome.
-    /// Established by [`JointSearch::attempt`], whose searches all come from one start.
+    /// Invariant: the searches of all tries differ in nothing but their spans, and every try is accepted with the sharp
+    /// cuts of now, so the spans decide the outcome. Established by [`JointSearch::attempt`], whose searches all come
+    /// from one start, and by [`JointSearch::accepted`], which forgets them with every cut that becomes sharp.
     tried: BTreeMap<Vec<[usize; 2]>, Tried>,
+    /// The cuts between pieces of a Face.
+    cuts: &'a BTreeSet<EdgeId>,
+    /// Those of them that no count makes smooth.
+    sharp: BTreeSet<EdgeId>,
 }
 
 /// Where a joint search stands after a try: the counts it settled at, and the plans accepted there or why they are
@@ -1354,7 +1492,7 @@ impl JointSearch<'_> {
             .collect::<Result<Vec<_>, FreeformError>>()
             .map_err(Refusal::from);
         let result = plans.and_then(|mut plans| {
-            accept(&mut self.world.clone(), &mut plans)?;
+            accept(&mut self.world.clone(), &mut plans, &self.sharp)?;
             Ok(plans)
         });
         self.tried
@@ -1483,7 +1621,7 @@ impl JointSearch<'_> {
         let is_far = is_gap(&fault);
         let along = self.directions(edge, 0);
         // Where no count meets the sides by themselves, more spans do not bring the Edge nearer.
-        if is_far && along.iter().any(|&(k, _)| !searches[k].sides_met()) {
+        if is_far && along.iter().any(|&(k, d)| !searches[k].sides_met(d)) {
             return Err(fault);
         }
         let groups = if is_far {
@@ -1518,7 +1656,8 @@ impl JointSearch<'_> {
     }
 
     /// The first accepted try from the counts of `searches` on. The counts never fall from one Edge at fault to the
-    /// next, so the search ends.
+    /// next, so the search ends. A cut that no count brings within the limits becomes a sharp Edge at the counts from
+    /// which it was tried.
     ///
     /// # Errors
     /// What more spans do not cure: the fault of an Edge at the most spans tried, or that of a net.
@@ -1532,7 +1671,16 @@ impl JointSearch<'_> {
             let (FreeformError::EdgeOff { edge, .. } | FreeformError::ContinuityMissed { edge, .. }) = fault else {
                 return Err(fault);
             };
-            (searches, result) = self.cured(&searches, fault, edge)?;
+            (searches, result) = match self.cured(&searches, fault, edge) {
+                Err(FreeformError::ContinuityMissed { edge: missed, .. })
+                    if missed == edge && self.cuts.contains(&edge) =>
+                {
+                    self.sharp.insert(edge);
+                    self.tried.clear();
+                    self.attempt(searches)
+                }
+                tried => tried?,
+            };
         }
     }
 
@@ -1563,23 +1711,29 @@ impl JointSearch<'_> {
     }
 }
 
-/// See [`crate::OperationsWorld::freeform`].
-pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError> {
-    let rebuilt: BTreeSet<FaceId> = spec.faces.iter().copied().collect();
-    assert!(
-        !spec.faces.is_empty() && rebuilt.len() == spec.faces.len(),
-        "a Freeform rebuilds distinct Faces, at least one"
-    );
-    assert!(
-        spec.edits.is_empty() || spec.faces.len() == 1,
-        "edits name the control points of the net of one Face"
-    );
-    let charts = spec
-        .faces
+/// The charts of the Faces of `specs`, each with the spec it is rebuilt by.
+fn charts_of<'a>(world: &'a World, specs: &[(FaceId, FreeformSpec)]) -> Result<Vec<Chart<'a>>, FreeformError> {
+    let rebuilt: BTreeSet<FaceId> = specs.iter().map(|&(face, _)| face).collect();
+    specs
         .iter()
-        .map(|&face| Chart::new(world, face, spec, &rebuilt))
-        .collect::<Result<Vec<_>, _>>()?;
-    let corners = contradicted(world, &charts);
+        .map(|(face, spec)| Chart::new(world, *face, spec, &rebuilt))
+        .collect()
+}
+
+/// Rebuilds the Faces of `charts` in the World they were made from: finds the spans, applies the nets and accepts the
+/// result. The Edges `cuts` between pieces of one Face are held tangent within the limits of the acceptance where some
+/// count makes them so, and are sharp otherwise.
+///
+/// # Returns
+/// The World with the new Surfaces and the plans that made it.
+fn rebuilt(
+    world: &World,
+    charts: &[Chart<'_>],
+    spec: &FreeformSpec,
+    cuts: &BTreeSet<EdgeId>,
+) -> Result<(World, Vec<Plan>), FreeformError> {
+    let mut corners = contradicted(world, charts);
+    corners.retain(|edge, _| !cuts.contains(edge));
     // Those beyond the limits are refused; the others are accepted with their angle.
     let refused: BTreeMap<EdgeId, f64> = corners
         .iter()
@@ -1590,18 +1744,18 @@ pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<Freefor
         })
         .collect();
     // The nets of these spaces fitted to the Surfaces themselves and accepted in a copy of the World.
-    let made = |spaces: &[NetSpace]| {
+    let made = |spaces: &[NetSpace], sharp: &BTreeSet<EdgeId>| {
         let mut plans = charts
             .iter()
             .zip(spaces)
             .map(|(chart, &space)| chart.plan(&spec.edits, chart.fit(space, Points::Surface)?))
             .collect::<Result<Vec<_>, _>>()?;
         let mut work = world.clone();
-        accept(&mut work, &mut plans).map_err(|refusal| explained(refusal.error, &refused))?;
+        accept(&mut work, &mut plans, sharp).map_err(|refusal| explained(refusal.error, &refused))?;
         Ok((work, plans))
     };
     let (work, plans) = match spec.space {
-        FreeformSpace::Fixed(space) => made(&vec![space; charts.len()])?,
+        FreeformSpace::Fixed(space) => made(&vec![space; charts.len()], cuts)?,
         FreeformSpace::Tolerance { degree, tolerance } => {
             // More spans do not cure a contradiction at a corner: no search is begun.
             let worst = refused
@@ -1617,23 +1771,237 @@ pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<Freefor
                     .collect::<Result<Vec<_>, _>>()?;
                 let mut joint = JointSearch {
                     world,
-                    charts: &charts,
+                    charts,
                     points,
                     edits: &spec.edits,
                     tried: BTreeMap::new(),
+                    cuts,
+                    sharp: BTreeSet::new(),
                 };
                 let accepted = joint.accepted(searches)?;
                 let (searches, _) = joint.smoothed(accepted, &corners);
-                Ok(searches.iter().map(NetSearch::space).collect::<Vec<_>>())
+                let spaces: Vec<NetSpace> = searches.iter().map(NetSearch::space).collect();
+                Ok((spaces, joint.sharp))
             };
-            match made(&searched(Points::Lattice)?) {
+            let (spaces, sharp) = searched(Points::Lattice)?;
+            match made(&spaces, &sharp) {
                 Ok(made) => made,
                 // A net at the bound of an acceptance may pass on the points of the lattice and not on the Surface.
-                Err(_) => made(&searched(Points::Surface)?)?,
+                Err(_) => {
+                    let (spaces, sharp) = searched(Points::Surface)?;
+                    made(&spaces, &sharp)?
+                }
             }
         }
     };
-    *world = work;
+    let faces: Vec<FaceId> = charts.iter().map(|chart| chart.face).collect();
+    let bodies: BTreeSet<_> = faces.iter().map(|&face| work.face(face).body().id()).collect();
+    for body in bodies {
+        if let Some((face, other)) = work.body(body).crossing_faces_of(&faces) {
+            return Err(FreeformError::Crosses { face, other });
+        }
+    }
+    Ok((work, plans))
+}
+
+/// What becomes of a Face to rebuild before its net is fitted.
+enum FacePlan<'a> {
+    /// It stays whole: one net meets its held sides, they do not jump where none does, or no cut can be made. What its
+    /// net misses is refused as for any other Face.
+    Whole,
+    /// It stays whole although no net meets its held sides: they jump in both directions of the net, and cuts across
+    /// both would cross.
+    JumpsBothWays,
+    /// It is cut at the jumps of its sides ([`SquareSides::cuts`]) across the one direction of the net in which no count
+    /// up to the most meets them.
+    Cut(FaceCuts<'a>),
+}
+
+/// The World with the Faces of `charts` cut where their held sides jump, and what became of them; none where no Face is
+/// to be cut. With it the Faces that stay whole because their sides jump both ways ([`FacePlan`]).
+fn division(
+    world: &World,
+    charts: &[Chart<'_>],
+    space: FreeformSpace,
+) -> (Option<(World, Division)>, BTreeSet<FaceId>) {
+    let (mut found, mut both_ways) = (Vec::new(), BTreeSet::new());
+    for chart in charts {
+        let cuts = match chart.face_plan(world, space) {
+            FacePlan::Cut(cuts) => Some(cuts),
+            FacePlan::Whole => None,
+            FacePlan::JumpsBothWays => {
+                both_ways.insert(chart.face);
+                None
+            }
+        };
+        found.push((chart.face, cuts));
+    }
+    if found.iter().all(|(_, cuts)| cuts.is_none()) {
+        return (None, both_ways);
+    }
+    let mut work = world.clone();
+    let division = divided(&mut work, &found);
+    (Some((work, division)), both_ways)
+}
+
+/// The pieces of `division` rebuilt in `work`, the World with the cuts: every piece with the first direction and the
+/// conditions of its Face, the nets of two pieces tangent to each other.
+fn rebuilt_pieces(
+    work: &World,
+    spec: &FreeformSpec,
+    division: &Division,
+) -> Result<(World, Vec<Plan>, Vec<FreeformCut>), FreeformError> {
+    let mut conditions = spec.conditions.clone();
+    for split in &division.edges {
+        if let Some(&asked) = spec.conditions.get(&split.edge) {
+            conditions.extend(split.pieces.iter().map(|&piece| (piece, asked)));
+        }
+    }
+    let faces: Vec<FaceId> = division.pieces.iter().map(|&(face, _)| face).collect();
+    let specs: Vec<(FaceId, FreeformSpec)> = division
+        .pieces
+        .iter()
+        .map(|&(face, origin)| {
+            let spec = FreeformSpec {
+                faces: faces.clone(),
+                direction: origin.map_or(spec.direction, |origin| Some(origin.direction)),
+                conditions: conditions.clone(),
+                ..spec.clone()
+            };
+            (face, spec)
+        })
+        .collect();
+    let mut charts = charts_of(work, &specs)?;
+    let edges: BTreeSet<EdgeId> = division.cuts.iter().map(|cut| cut.edge).collect();
+    for &cut in &edges {
+        smooth_along_cut(&mut charts, cut);
+    }
+    let (world, mut plans) = rebuilt(work, &charts, spec, &edges)?;
+    for condition in plans.iter_mut().flat_map(|plan| &mut plan.report.edges) {
+        condition.whole = division.edge_before(condition.edge).unwrap_or(condition.edge);
+    }
+    let missed = |cut: EdgeId| {
+        let mut edges = plans.iter().flat_map(|plan| &plan.report.edges);
+        let edge = edges.find(|condition| condition.edge == cut);
+        let missed = &edge.expect("a cut lies between two rebuilt Faces").missed;
+        missed.iter().find(|missed| missed.order == Continuity::G1).copied()
+    };
+    let cuts = division.cuts.iter().map(|cut| FreeformCut {
+        edge: cut.edge,
+        face: cut.face,
+        jumps: cut.jumps.clone(),
+        missed: missed(cut.edge),
+    });
+    let cuts = cuts.collect();
+    Ok((world, plans, cuts))
+}
+
+/// The fault of the pieces of a divided Face told of the Faces and Edges before the cuts; none where it concerns a cut
+/// or the shape of a piece, which the World before has not: there the fault of the whole Face tells what is wrong.
+fn before_cuts(fault: FreeformError, division: &Division) -> Option<FreeformError> {
+    let whole = |face: FaceId| division.face_before(face);
+    let edge_before = |edge: EdgeId| division.edge_before(edge);
+    Some(match fault {
+        FreeformError::NoChart { .. }
+        | FreeformError::DirectionNotOnFace { .. }
+        | FreeformError::DirectionAmbiguous { .. }
+        | FreeformError::CornerOffTangent { .. }
+        | FreeformError::EditsOnPieces { .. } => return None,
+        FreeformError::NotConverged { face } => FreeformError::NotConverged { face: whole(face) },
+        FreeformError::ToleranceNotReached { face, deviation } => FreeformError::ToleranceNotReached {
+            face: whole(face),
+            deviation,
+        },
+        FreeformError::NetNotOrdered { face, deviation } => FreeformError::NetNotOrdered {
+            face: whole(face),
+            deviation,
+        },
+        FreeformError::SidesNotOrdered { face } => FreeformError::SidesNotOrdered { face: whole(face) },
+        FreeformError::Crosses { face, other } => FreeformError::Crosses {
+            face: whole(face),
+            other: whole(other),
+        },
+        FreeformError::Folds { face, entry } => FreeformError::Folds {
+            face: whole(face),
+            entry,
+        },
+        FreeformError::NotSymmetric { .. } => fault,
+        FreeformError::FreeOnSharedEdge { edge } => FreeformError::FreeOnSharedEdge {
+            edge: edge_before(edge)?,
+        },
+        FreeformError::NoCommonTangentPlane { edge } => FreeformError::NoCommonTangentPlane {
+            edge: edge_before(edge)?,
+        },
+        FreeformError::NoTarget { edge } => FreeformError::NoTarget {
+            edge: edge_before(edge)?,
+        },
+        FreeformError::EdgeOff { edge, gap } => FreeformError::EdgeOff {
+            edge: edge_before(edge)?,
+            gap,
+        },
+        FreeformError::EdgeOffBothWays { edge, gap } => FreeformError::EdgeOffBothWays {
+            edge: edge_before(edge)?,
+            gap,
+        },
+        FreeformError::ContinuityMissed { edge, order, measured } => FreeformError::ContinuityMissed {
+            edge: edge_before(edge)?,
+            order,
+            measured,
+        },
+    })
+}
+
+/// See [`crate::OperationsWorld::freeform`].
+pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError> {
+    let distinct: BTreeSet<FaceId> = spec.faces.iter().copied().collect();
+    assert!(
+        !spec.faces.is_empty() && distinct.len() == spec.faces.len(),
+        "a Freeform rebuilds distinct Faces, at least one"
+    );
+    assert!(
+        spec.edits.is_empty() || spec.faces.len() == 1,
+        "edits name the control points of the net of one Face"
+    );
+    let specs: Vec<(FaceId, FreeformSpec)> = spec.faces.iter().map(|&face| (face, spec.clone())).collect();
+    let charts = charts_of(world, &specs)?;
+    let (cut, both_ways) = if spec.split {
+        division(world, &charts, spec.space)
+    } else {
+        (None, BTreeSet::new())
+    };
+    // An Edge off a Face that could not be cut because its sides jump both ways is told as such.
+    let told = |fault: FreeformError| match fault {
+        FreeformError::EdgeOff { edge, gap }
+            if world
+                .edge(edge)
+                .lanes()
+                .any(|lane| both_ways.contains(&lane.face().id())) =>
+        {
+            FreeformError::EdgeOffBothWays { edge, gap }
+        }
+        fault => fault,
+    };
+    let mut done = None;
+    if let Some((work, division)) = cut {
+        if let (false, Some(cut)) = (spec.edits.is_empty(), division.cuts.first()) {
+            return Err(FreeformError::EditsOnPieces { face: cut.face });
+        }
+        done = match rebuilt_pieces(&work, spec, &division) {
+            Ok(done) => Some(done),
+            Err(fault) => match before_cuts(fault, &division) {
+                Some(fault) => return Err(told(fault)),
+                None => None,
+            },
+        };
+    }
+    let (work, plans, cuts) = match done {
+        Some(done) => done,
+        None => {
+            let (work, plans) = rebuilt(world, &charts, spec, &BTreeSet::new()).map_err(told)?;
+            (work, plans, Vec::new())
+        }
+    };
+    // An Edge that a cut divided keeps its ID for its first piece.
     let on_faces: BTreeSet<EdgeId> = plans
         .iter()
         .flat_map(|plan| plan.report.edges.iter().map(|e| e.edge))
@@ -1644,14 +2012,10 @@ pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<Freefor
         .filter(|edge| !on_faces.contains(edge))
         .copied()
         .collect();
-    let bodies: BTreeSet<_> = spec.faces.iter().map(|&face| world.face(face).body().id()).collect();
-    for body in bodies {
-        if let Some((face, other)) = world.body(body).crossing_faces_of(&spec.faces) {
-            return Err(FreeformError::Crosses { face, other });
-        }
-    }
+    *world = work;
     Ok(FreeformReport {
         faces: plans.into_iter().map(|plan| plan.report).collect(),
+        cuts,
         unused,
     })
 }

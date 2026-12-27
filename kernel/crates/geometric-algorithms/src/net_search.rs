@@ -85,7 +85,8 @@ pub struct NetSearch {
     spans: [usize; 2],
     /// Whether some count up to the most meets the lines of the Surface within the tolerance, in both directions.
     lines_met: bool,
-    sides_met: bool,
+    /// Per direction of the net whether some count meets the held sides along it.
+    sides_met: [bool; 2],
 }
 
 /// The lines of a Surface over the unit square along the direction `d` at the places `along`, one per place of
@@ -134,7 +135,7 @@ impl NetSearch {
             wish,
             spans: wish.least,
             lines_met: true,
-            sides_met: true,
+            sides_met: [true; 2],
         };
         for d in [0, 1] {
             let asked = SpanWish {
@@ -165,7 +166,7 @@ impl NetSearch {
                 };
                 let needed = fewest_spans(|places| lines_along(&grid, d, places, &sides), &asked)?;
                 search.spans[d] = needed.spans;
-                search.sides_met &= needed.is_met;
+                search.sides_met[d] = needed.is_met;
             }
         }
         Ok(search)
@@ -179,10 +180,13 @@ impl NetSearch {
         }
     }
 
-    /// Whether some count up to the most meets the held sides by a fit along them. Where none does, a net with more
-    /// spans does not cure an Edge that is too far off.
-    pub fn sides_met(&self) -> bool {
-        self.sides_met
+    /// Whether some count up to the most meets the held sides that run along the direction `d` by a fit along them.
+    /// Where none does, a net with more spans does not cure an Edge on them that is too far off.
+    ///
+    /// # Preconditions
+    /// `d` is 0 or 1.
+    pub fn sides_met(&self, d: usize) -> bool {
+        self.sides_met[d]
     }
 
     /// Raises the count of direction `d` to at least `spans`, for a fault that only the finished Face shows.
@@ -637,18 +641,19 @@ mod tests {
             held: [true, false, false, false],
             ..wish(0.01)
         });
-        assert!(arcs.sides_met() && arcs.space().spans[0] > free[0], "{arcs:?}");
+        assert!(arcs.sides_met(0) && arcs.space().spans[0] > free[0], "{arcs:?}");
         let straight = patch.search(NetWish {
             held: [false, true, false, true],
             ..wish(0.01)
         });
-        assert_eq!((straight.sides_met(), straight.space().spans), (true, free));
+        assert!(straight.sides_met(1));
+        assert_eq!(straight.space().spans, free);
         let few = patch.search(NetWish {
             held: [true; 4],
             most: [1, 1],
             ..wish(0.01)
         });
-        assert!(!few.sides_met());
+        assert_eq!([0, 1].map(|d| few.sides_met(d)), [false, true]);
     }
 
     #[test]

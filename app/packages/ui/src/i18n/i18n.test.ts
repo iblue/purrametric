@@ -324,6 +324,7 @@ describe('the codes of a chamfer', () => {
       'Operation.Blend.AngleMisses',
       'Operation.Blend.Overflow',
       'Operation.Blend.NoCap',
+      'Operation.Blend.SheetOpen',
       'Operation.Blend.WallBeyondEnd',
       'Operation.Blend.TakesAnotherEdge',
       'Operation.Blend.Unsupported.Strip',

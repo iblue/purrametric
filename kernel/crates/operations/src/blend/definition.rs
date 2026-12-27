@@ -501,8 +501,8 @@ impl Chosen {
     fn refused_by_its_angle(&self, world: &World, e: EdgeId) -> Option<BlendError> {
         let least = self.turns_too_little(world, e)?;
         let (chord, x) = (self.own.edge_chord()?, world.edge(e));
-        let samples = part_bounds(x.t0(), x.t1(), CONVEXITY_SAMPLES)
-            .filter(|&t| chord.lengths_at(x.convexity(t).signed_angle().abs()).is_none());
+        let samples =
+            part_bounds(x.t0(), x.t1(), CONVEXITY_SAMPLES).filter(|&t| chord.lengths_at(x.opening(t).abs()).is_none());
         let section = in_order_of_supports(&self.own, self.opening.convex, self.along);
         refusal(
             world,
@@ -523,7 +523,7 @@ impl Chosen {
         let x = world.edge(e);
         let beside_it = |chord: EdgeChord| {
             let at = if at_end { x.t1() } else { x.t0() };
-            chord.lengths_at(x.convexity(at).signed_angle().abs()).is_some()
+            chord.lengths_at(x.opening(at).abs()).is_some()
         };
         self.turns_too_little(world, e).is_some() && self.own.edge_chord().is_some_and(beside_it)
     }
@@ -702,10 +702,13 @@ impl<'a> Ball<'a> {
         let size = self.size_at(t);
         match self.width_on {
             None => size,
-            Some(edge) => match edge.convexity(t) {
-                Convexity::Convex(angle) | Convexity::Concave(angle) => BallSize::radius_of_width(size, angle),
-                Convexity::Smooth => f64::INFINITY,
-            },
+            Some(edge) => {
+                let angle = edge.opening(t).abs();
+                match classify(angle, ANGULAR_RESOLUTION) {
+                    Comparison::Greater => BallSize::radius_of_width(size, angle),
+                    Comparison::Less | Comparison::Within => f64::INFINITY,
+                }
+            }
         }
     }
 
@@ -740,7 +743,7 @@ impl<'a> Ball<'a> {
     /// # Cost
     /// That of [`Ball::at`].
     fn arc(&self, e: EdgeRef<'_>, t: f64) -> f64 {
-        let turn = e.convexity(t).signed_angle().abs();
+        let turn = e.opening(t).abs();
         match self.width_on {
             None => turn * self.at(t),
             Some(edge) => {
@@ -1513,7 +1516,7 @@ fn check_for(
 /// meets the edge:
 ///
 /// - Where two open samples next to each other open to different sides, the faces are tangent between them, and both
-///   contact curves meet the edge there: a root search on the signed angle of the opening ([`Convexity::signed_angle`])
+///   contact curves meet the edge there: a root search on the opening ([`FaceAlgorithmsEdgeRef::opening`])
 ///   finds the place, where it changes its sign. Samples that do not open are admitted between two such samples.
 /// - Where the sample at an end of the range does not open and the one next to it does, a contact curve meets the edge
 ///   between them, or at that end ([`meeting_near_end`]): inside the range at the place where it crosses the edge,
@@ -1614,7 +1617,7 @@ fn check(
             return Err(unsupported());
         }
     }
-    let signed = |t: f64| (e.convexity(t).signed_angle(), 0.0);
+    let signed = |t: f64| (e.opening(t), 0.0);
     let apart = |p: &Place, q: &Place| p.apart_from(q, largest);
     let ends = [Place::on(e, range.0, 0.0), Place::on(e, range.1, 0.0)];
     let mut runs_out: [Option<RunOut>; 2] = [None, None];
@@ -1731,7 +1734,7 @@ enum Meeting {
 ///
 /// | The faces at the end | The place |
 /// |---|---|
-/// | open to the other side | where the signed angle of the opening ([`Convexity::signed_angle`]) changes its sign ([`Meeting::Turns`]) |
+/// | open to the other side | where the opening ([`FaceAlgorithmsEdgeRef::opening`]) changes its sign ([`Meeting::Turns`]) |
 /// | tangent, no contact point beyond the edge where the ball is asked, or a chord measured from the edge, whose contact points lie nowhere beyond it | the end, where both contact curves meet ([`RunOut::Tangent`]) |
 /// | open to `convex`, no contact point beyond the edge there | the end, closed as [`closing`] says |
 /// | tangent or open to `convex`, a contact point beyond the edge where the ball is asked | where that contact curve crosses the edge ([`Meeting::Inside`]) |
@@ -1784,7 +1787,7 @@ fn meeting_near_end(
             Ordering::Greater | Ordering::Equal => Roots::find_in_from(f, b, a, 0.0),
         }
     };
-    let angle = |t: f64| e.convexity(t).signed_angle();
+    let angle = |t: f64| e.opening(t);
     let (asked, tangent) = match opening(e, end, ball.lever) {
         None if ball.chord.is_some() => return Ok(Meeting::AtEnd(RunOut::Tangent)),
         None => {
@@ -1920,15 +1923,16 @@ pub(super) fn ball_contacts(world: &World, edge: EdgeId, t: f64, radius: f64) ->
 /// The side the edge opens to at t, convex or not, with the angle of the opening. Empty where it does not open for
 /// the ball of radius `radius`: within the tolerance of the edge its band, the angle times the radius, how far apart
 /// its contact points lie, is zero, the contact points lie closer than it.
+///
+/// It is asked of the edge the blend is made on, and asks where its band runs out, not whether the edge has a side
+/// ([`FaceAlgorithmsEdgeRef::convexity`]). So it takes the tolerance of the edge itself and not the largest an edge may
+/// have: up to there the band has two contact curves that lie apart, and its end moves with the bound.
 fn opening(e: EdgeRef<'_>, t: f64, radius: f64) -> Option<(bool, f64)> {
-    let (convex, angle) = match e.convexity(t) {
-        Convexity::Convex(angle) => (true, angle),
-        Convexity::Concave(angle) => (false, angle),
-        Convexity::Smooth => return None,
-    };
-    match classify(angle * radius, e.tolerance()) {
-        Comparison::Greater => Some((convex, angle)),
-        Comparison::Less | Comparison::Within => None,
+    let opening = e.opening(t);
+    match classify(opening * radius, e.tolerance()) {
+        Comparison::Greater => Some((true, opening)),
+        Comparison::Less => Some((false, -opening)),
+        Comparison::Within => None,
     }
 }
 
@@ -2054,7 +2058,7 @@ fn continues_within(world: &World, a: End, b: End, v: VertexId, extent: impl Int
     }
     let (te, de) = ea.leaving_end(e_end);
     let (tf, df) = fa.leaving_end(f_end);
-    let phi = match (ea.convexity(te), fa.convexity(tf)) {
+    let phi = match (ea.convexity(te, extent.size()), fa.convexity(tf, extent.size())) {
         (Convexity::Convex(a), Convexity::Convex(_)) | (Convexity::Concave(a), Convexity::Concave(_)) => a,
         _ => return false,
     };
@@ -2073,7 +2077,7 @@ fn continues_within(world: &World, a: End, b: End, v: VertexId, extent: impl Int
         return true;
     }
     let (fe, ff) = (faces(ea), faces(fa));
-    let smooth_at_joint = |edge: EdgeRef<'_>| smooth_across(edge, edge.leaving(v).0, admitted);
+    let smooth_at_joint = |edge: EdgeRef<'_>| joins_across(edge, edge.leaving(v).0, admitted);
     // Across smooth edges at `v` from the faces of `e`: through more than one where an earlier round ends there, whose
     // pieces lie around the vertex between the support they left and the support they run on.
     let smooth_neighbours = |face: FaceId| {
@@ -2155,7 +2159,7 @@ fn meet_at_the_cross_section(world: &World, a: End, f: EdgeId, v: VertexId, exte
     let (e, at_end) = a;
     let (ea, fa) = (world.edge(e), world.edge(f));
     let (te, along) = ea.direction_at_end(at_end);
-    let convex = match ea.convexity(te) {
+    let convex = match ea.convexity(te, extent.size()) {
         Convexity::Convex(_) => true,
         Convexity::Concave(_) => false,
         Convexity::Smooth => return true,
@@ -2229,7 +2233,7 @@ fn meet_at_the_cross_section(world: &World, a: End, f: EdgeId, v: VertexId, exte
                     larger_exact(tx - step, far, "a place on an edge, kept within its range")
                 }
             };
-            if !smooth_for_ball(x, at, extent.size()) {
+            if !x.joins_smoothly_at(at, extent.size()) {
                 return false;
             }
         }
@@ -2295,49 +2299,35 @@ pub(super) fn ends_in_a_crease(world: &World, e: EdgeId, v: VertexId, radius: f6
                 return Across::Sharp;
             }
             let (t, _) = x.leaving(v);
-            match (smooth_for_ball(x, t, radius), x.convexity(t)) {
-                (true, _) => Across::Smooth,
-                (false, Convexity::Convex(a) | Convexity::Concave(a)) if slight(a) => Across::Creased,
-                // Not smooth for the ball and beyond a slight crease; a smooth convexity is smooth for every ball.
-                (false, _) => Across::Sharp,
+            if x.joins_smoothly_at(t, radius) {
+                Across::Smooth
+            } else if opens_within(x, t, CREASE_ANGLE) {
+                Across::Creased
+            } else {
+                Across::Sharp
             }
         })
         .collect();
     !across.is_empty() && !across.contains(&Across::Sharp) && across.contains(&Across::Creased)
 }
 
-/// Whether the blend may pass between the two supports of an Edge at `t` for the
-/// given angular bound. Only a pair of Lanes on distinct sides defines a crossing.
-fn smooth_across(edge: EdgeRef<'_>, t: f64, admitted: impl FnOnce(f64) -> bool) -> bool {
-    edge.is_smooth()
-        || (edge.lanes().count() == 2
-            && !edge.is_slit()
-            && match edge.convexity(t) {
-                Convexity::Smooth => true,
-                Convexity::Convex(angle) | Convexity::Concave(angle) => admitted(angle),
-            })
-}
-
-/// Whether `edge` is smooth at t for a ball of radius `radius`: by its stored flag, or where its faces open there by an
-/// angle that moves the contact points of the ball on them apart by no more than the largest local tolerance, opening
-/// times radius ([`MAX_LOCAL_TOL`]). Such an edge is no crease across a chain ([`ends_in_a_crease`]), and a contact
-/// point that a change of support puts on it lies on it up to that tolerance (`on_edge_within` of phase B).
+/// Whether the two faces of `edge` go on into each other at t but for a crease by an angle that is `admitted`, in
+/// radians: by its stored flag, or by the angle of its opening there. False for an edge with one lane and for a slit,
+/// which join no two sides.
 ///
 /// # Cost
-/// The flag, and without it the convexity of the edge at t.
-pub(super) fn smooth_for_ball(edge: EdgeRef<'_>, t: f64, radius: f64) -> bool {
-    smooth_across(edge, t, |angle| {
-        classify(angle * radius, MAX_LOCAL_TOL) != Comparison::Greater
-    })
+/// The flag, and without it the opening of the edge at t.
+fn joins_across(edge: EdgeRef<'_>, t: f64, admitted: impl FnOnce(f64) -> bool) -> bool {
+    edge.is_smooth() || (edge.lanes().count() == 2 && !edge.is_slit() && admitted(edge.opening(t).abs()))
 }
 
-/// Whether the two faces of `edge` go on into each other at t but for a crease of at most `angle`, in radians: by its
-/// stored flag, or where they open there by no more.
+/// Whether the two faces of `edge` go on into each other at t but for a crease of at most `angle`, in radians
+/// ([`joins_across`]).
 ///
 /// # Cost
-/// That of [`smooth_for_ball`].
+/// That of [`joins_across`].
 pub(super) fn opens_within(edge: EdgeRef<'_>, t: f64, angle: f64) -> bool {
-    smooth_across(edge, t, |opening| {
+    joins_across(edge, t, |opening| {
         compare_with_tolerance(opening, angle, ANGULAR_RESOLUTION) != Comparison::Greater
     })
 }
@@ -3340,9 +3330,9 @@ mod tests {
         let side = side_edge(&world, halves, vertex);
         world.edge_mut(side).set_smooth(false);
         let side = world.edge(side);
-        let opening = side.convexity(side.leaving(vertex).0);
+        let opening = side.opening(side.leaving(vertex).0);
         assert!(
-            matches!(opening, Convexity::Convex(a) if a > 1e-7 && a < 1e-6),
+            opening > 1e-7 && opening < 1e-6,
             "an opening far above the angular resolution, got {opening:?}"
         );
         assert!(continues(
@@ -4115,7 +4105,7 @@ mod tests {
             opening(e, before, CROSSED_ROUND).is_none(),
             "tangent within the tolerance"
         );
-        let lacking = e.convexity(before).signed_angle().abs();
+        let lacking = e.opening(before).abs();
         assert!((3e-4..run_out_opening()).contains(&lacking), "{lacking}");
         let met = meeting_near_end(e, (before, next), &ball, false);
         assert!(matches!(met, Ok(Meeting::Inside { tangent: true, .. })), "{met:?}");

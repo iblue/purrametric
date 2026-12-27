@@ -215,9 +215,10 @@ impl Pyramid {
             },
         ];
         let mut solid = Convex::new(self.corners.to_vec(), faces)?;
+        let size = Box3::from_points(self.corners.iter().map(|corner| corner.point)).diagonal();
         for (edge, t) in self.crossed(world)? {
             let edge = world.edge(edge);
-            let ends_there = match edge.convexity(t) {
+            let ends_there = match edge.convexity(t, size) {
                 Convexity::Convex(_) => op == BoolOp::Subtract,
                 Convexity::Concave(_) => op == BoolOp::Unite,
                 Convexity::Smooth => return None,
