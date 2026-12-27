@@ -2385,7 +2385,7 @@ fn rebuilt(world: &World, spec: &FreeformSpec) -> Result<(World, FreeformReport)
         charts.collect::<Result<Vec<_>, _>>()
     };
     let charts = charts_of(spec)?;
-    let (mut work, mut plans) = match spec.space {
+    let (work, mut plans) = match spec.space {
         FreeformSpace::Fixed(space) => made(world, &charts, &spec.edits, &vec![space; charts.len()], None)?,
         FreeformSpace::Tolerance { degree, tolerance } if spec.is_plain() => {
             sought(world, &charts, degree, tolerance)?.1
@@ -2410,7 +2410,7 @@ fn rebuilt(world: &World, spec: &FreeformSpec) -> Result<(World, FreeformReport)
             .copied()
             .filter(|&angle| is_beyond_limit(angle));
     }
-    measure_joints(&mut work, &mut plans);
+    measure_joints(&work, &mut plans);
     let on_faces: BTreeSet<EdgeId> = plans
         .iter()
         .flat_map(|plan| plan.report.edges.iter().map(|e| e.edge))
