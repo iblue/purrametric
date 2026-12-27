@@ -2606,6 +2606,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.CannotExtend':
     'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß kann helfen.',
   'error.Operation.Blend.NoCap': 'Die Verrundung oder Fase lässt sich bei {o0} nicht abschließen.',
+  'error.Operation.Blend.SheetOpen':
+    'Bei {o0} ist der Flächenkörper entlang {o1} offen, und die Verrundung oder Fase würde in der Öffnung eine Stufe hinterlassen. Ihn zuerst mit der angrenzenden Fläche zusammenfügen oder die Kante verrunden, bevor die Öffnung entsteht.',
   'error.Operation.Blend.WallBeyondEnd':
     'Bei {o0} muss die Verrundung oder Fase an {o1} enden, lässt sich dort aber nicht anschließen.',
   'error.Operation.Blend.CornerFailed': 'Die Ecke bei {o0} ließ sich nicht bauen.',
