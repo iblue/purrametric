@@ -50,8 +50,8 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    ChainPiece, Continuity, Curve, CurveEval, JointKind, KnotVector, NurbsError, NurbsSurface, PCurve, Place, Surface,
-    SurfaceEval,
+    ChainPiece, Continuity, Curve, CurveEval, GRADED_RATIO, JointKind, KnotVector, NurbsError, NurbsSurface, PCurve,
+    Place, Surface, SurfaceEval,
 };
 use pm_numerics::{
     Box2, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, asin, compare_exact, equal_exact, exceeds_local_tolerance,
@@ -451,13 +451,13 @@ fn axis_of(tangent: Vec2) -> usize {
 /// ([`Place::graded`]).
 ///
 /// Beside a joint line they are as narrow as the jump of the curvature there asks for from the start
-/// ([`JointLine::widest`]).
+/// ([`JointLine::widest`]), and beside the short sides of a strip as narrow as its width asks for ([`Setup::ends`]).
 ///
 /// Invariant: per axis `places` starts with one span per interval of the first grid and is graded, and `ends` are the
 /// parameters of its places. Established by [`Spans::new`], kept by [`Spans::halve`].
 struct Spans {
-    /// The span of the first grid, the larger of its two ways.
-    base: f64,
+    /// Per axis the span of the first grid.
+    base: [f64; 2],
     /// Per axis the knots of the first grid over its range, each once.
     breaks: [Vec<f64>; 2],
     /// Per axis the ends of the intervals, as places between those knots.
@@ -482,6 +482,14 @@ struct JointLine {
 /// intervals of the length h it is h² times that; a spline of a higher degree comes closer.
 const JOINT_MISS: f64 = 0.0052;
 
+/// How many widths of a strip long the interval beside its short side is at most. Longer ones spread what the long sides
+/// give way there over a length that grows with that of the strip. With one width the fill has to give way within less
+/// than its width and swings beside the end.
+const END_WIDTHS: f64 = 2.0;
+
+/// For the start and the end of an axis the widest interval there, where there is one ([`Setup::ends`]).
+type Ends = [Option<f64>; 2];
+
 impl JointLine {
     /// The widest interval beside the line for which the fill can meet the boundary within `tol`: it stays off by the
     /// jump times the square of the width, times [`JOINT_MISS`]. The miss fades over the intervals beyond, so none of
@@ -493,11 +501,12 @@ impl JointLine {
 
 impl Spans {
     /// The intervals of the grid `first`, those beside each of its joint `lines` (per axis) narrow enough to meet the
-    /// boundary there within `tol`, and graded. `base`: the span of the grid, the larger of its two ways.
+    /// boundary there within `tol`, those at the start and at the end of an axis no wider than `ends` says, where it does,
+    /// and graded. `base`: per axis the span of the grid.
     ///
     /// # Preconditions
     /// Every line is a knot of the grid inside its range.
-    fn new(base: f64, first: &Grid, lines: &[Vec<JointLine>; 2], tol: f64) -> Spans {
+    fn new(base: [f64; 2], first: &Grid, lines: &[Vec<JointLine>; 2], ends: [Ends; 2], tol: f64) -> Spans {
         let breaks = [0, 1].map(|axis| {
             let mut knots = first.range_knots(axis).to_vec();
             knots.dedup_by(|a, b| equal_exact(a, b, "the equal knots of one line"));
@@ -514,28 +523,41 @@ impl Spans {
         spans.grade();
         for (axis, lines) in lines.iter().enumerate() {
             for line in lines {
-                while spans.narrow_beside(axis, line.at, line.widest(tol)) {}
+                spans.narrow(axis, line.widest(tol), |spans| {
+                    let after = spans.holding(axis, line.at);
+                    assert!(after > 0, "a joint line inside the range");
+                    [after - 1, after]
+                });
+            }
+        }
+        for (axis, [start, end]) in ends.into_iter().enumerate() {
+            if let Some(widest) = start {
+                spans.narrow(axis, widest, |_| [0; 2]);
+            }
+            if let Some(widest) = end {
+                spans.narrow(axis, widest, |spans| [spans.ends[axis].len() - 2; 2]);
             }
         }
         spans
     }
 
-    /// Halve the intervals beside the knot at `x` that are wider than `widest`, and grade the rest towards them. Whether
-    /// any was halved.
-    fn narrow_beside(&mut self, axis: usize, x: f64, widest: f64) -> bool {
-        let ends = &self.ends[axis];
-        let after = self.holding(axis, x);
-        assert!(after > 0, "a joint line inside the range");
-        let wide = |index: usize| {
-            let reason = "an interval against the widest one a joint admits; both sides of the bound are admissible";
-            [after - 1, after].contains(&index)
-                && compare_exact(ends[index + 1] - ends[index], widest, reason) == Ordering::Greater
-        };
-        let halved = Place::halved(&self.places[axis], wide);
-        let any = halved.len() > self.places[axis].len();
-        self.places[axis] = halved;
-        self.grade();
-        any
+    /// Halve the intervals whose indices `which` gives until none of them is wider than `widest`, and grade the rest
+    /// towards them. `which` is asked again after every halving.
+    fn narrow(&mut self, axis: usize, widest: f64, which: impl Fn(&Spans) -> [usize; 2]) {
+        loop {
+            let (indices, ends) = (which(self), &self.ends[axis]);
+            let wide = |index: usize| {
+                let reason =
+                    "an interval against the widest one admitted there; both sides of the bound are admissible";
+                indices.contains(&index)
+                    && compare_exact(ends[index + 1] - ends[index], widest, reason) == Ordering::Greater
+            };
+            if !indices.into_iter().any(wide) {
+                return;
+            }
+            self.places[axis] = Place::halved(&self.places[axis], wide);
+            self.grade();
+        }
     }
 
     /// Establish that no interval is much wider than the one beside it.
@@ -573,7 +595,12 @@ impl Spans {
 
     /// The span at the point q of the domain for what runs along the axis.
     fn at(&self, q: Vec2, axis: usize) -> f64 {
-        self.base * self.share(axis, if axis == 0 { q.x } else { q.y })
+        self.base[axis] * self.share(axis, if axis == 0 { q.x } else { q.y })
+    }
+
+    /// The span of the first grid along the axis with the shorter ones.
+    fn shorter_base(&self) -> f64 {
+        self.base[0].min(self.base[1])
     }
 
     /// Halve the intervals that hold one of the `missed` points of the domain, each along its axis, where one may be
@@ -878,10 +905,10 @@ impl<'a> Setup<'a> {
         }
     }
 
-    /// The knot lines through the joints of the chain for a grid of spans `hs`: the u lines (u = x) and the v lines
+    /// The knot lines through the joints of the chain for a grid of spans `base` along each axis: the u lines (u = x) and the v lines
     /// (v = y), each ascending. A joint is a vertex where the chain runs on (it turns by at most
-    /// `Policy::joint_turn`) while its curvature jumps by more than the grid shows within the tolerance (|Δκ| · hs²
-    /// above it). No smooth surface tangent to the faces beside such a chain holds it there (its curvature along a
+    /// `Policy::joint_turn`) while its curvature jumps by more than the grid shows within the tolerance (|Δκ| times the
+    /// square of the span along the chain above it). No smooth surface tangent to the faces beside such a chain holds it there (its curvature along a
     /// direction cannot jump at a point): held to both, the fill needs freedom about the joint that the uniform grid
     /// gives it only at its finest. A joint's line runs across the chain: the u line where the chain runs more along u
     /// over the domain, else the v line. Lines of an axis within `Policy::joint_merge` spans of each other are one, at
@@ -890,7 +917,7 @@ impl<'a> Setup<'a> {
     ///
     /// # Cost
     /// Per piece two second derivatives of its curve, two points of it and two over the domain; sorting the lines.
-    fn joint_lines(&self, hs: f64) -> [Vec<JointLine>; 2] {
+    fn joint_lines(&self, base: [f64; 2]) -> [Vec<JointLine>; 2] {
         let (_, prev, _) = chain_order(self.loops);
         let (mut us, mut vs) = (Vec::new(), Vec::new());
         for j in 0..self.chain.len() {
@@ -900,13 +927,17 @@ impl<'a> Setup<'a> {
             let (Some((t_in, k_in)), Some((t_out, k_out))) = (self.bend(prev[j], true), self.bend(j, false)) else {
                 continue;
             };
-            if t_in.angle_to(t_out) > Policy::DEFAULT.joint_turn || (k_out - k_in).len() * hs * hs <= self.tol {
+            if t_in.angle_to(t_out) > Policy::DEFAULT.joint_turn {
                 continue;
             }
             // (its direction over the domain: a step into the piece, inside its range)
             let (a, b) = range(self.src, &self.chain[j]);
             let (at, step) = (self.uv_at(j, a), a + (b - a) * DIRECTION_STEP);
             let d = self.uv_at(j, step) - at;
+            let hs = base[usize::from(d.x.abs() <= d.y.abs())];
+            if (k_out - k_in).len() * hs * hs <= self.tol {
+                continue;
+            }
             let curve = self.src.curve(self.chain[j].edge);
             let length = (curve.eval(step) - curve.eval(a)).len();
             let jump = |along: f64| (k_out - k_in).len() * (length / along) * (length / along);
@@ -922,7 +953,7 @@ impl<'a> Setup<'a> {
                 })
             }
         }
-        [us, vs].map(|mut lines| {
+        [(us, base[0]), (vs, base[1])].map(|(mut lines, hs)| {
             lines.sort_by(|a, b| a.at.total_cmp(&b.at));
             let mut out: Vec<(f64, usize, f64)> = Vec::new();
             for JointLine { at, jump } in lines {
@@ -943,6 +974,45 @@ impl<'a> Setup<'a> {
         })
     }
 
+    /// Per axis how wide the intervals at its two ends may be, for a grid of spans `base` along each.
+    ///
+    /// The spans along a strip do not know how narrow it is ([`side_dims`]), but what happens at its short sides fades over
+    /// its width. So the first interval beside a short side is no longer than [`END_WIDTHS`] times the width: there the
+    /// long sides give way where an edge they meet at the corner does not agree with the faces beside them. Beside a
+    /// short side that is held to a face itself it is no more than [`GRADED_RATIO`] times as long as the spans across, as
+    /// no interval is beside its neighbour. Over a plane the spans are square, and round a band the first axis has no
+    /// ends.
+    ///
+    /// # Cost
+    /// O(pieces).
+    fn ends(&self, base: [f64; 2]) -> [Ends; 2] {
+        let extent = [self.hi.x - self.lo.x, self.hi.y - self.lo.y];
+        let long = usize::from(extent[0] <= extent[1]);
+        // the pieces at the start and at the end of the longer axis
+        let is_at = |piece: usize, end: usize| match &self.over {
+            Over::Plane => false,
+            Over::Band(band) => band.of_b(piece) == (end == 1),
+            Over::Rectangle(sides) => sides.side[piece] == [[3, 1], [0, 2]][long][end],
+        };
+        let mut ends = [[None; 2]; 2];
+        if matches!((&self.over, long), (Over::Plane, _) | (Over::Band(_), 0)) {
+            return ends;
+        }
+        ends[long] = [0, 1].map(|end| {
+            let mut held = self
+                .chain
+                .iter()
+                .enumerate()
+                .filter(|(_, fe)| fe.continuity > Continuity::G0);
+            Some(if held.any(|(piece, _)| is_at(piece, end)) {
+                GRADED_RATIO * base[1 - long]
+            } else {
+                END_WIDTHS * extent[1 - long]
+            })
+        });
+        ends
+    }
+
     /// Piece pi's point at its parameter t over the domain.
     fn uv_at(&self, pi: usize, t: f64) -> Vec2 {
         match &self.over {
@@ -952,10 +1022,24 @@ impl<'a> Setup<'a> {
         }
     }
 
-    /// The grid for a span count along the longer side (and a share of them across the shorter side; at most twice
-    /// the longest's spans in all).
+    /// The grid for a span count along the longer side: over a rectangle and a band, whose sides are lines of the grid,
+    /// each way its own ([`side_dims`]), over a plane, whose edges run oblique to the grid, of square spans
+    /// ([`grid_dims`]).
     fn dims(&self, spans: usize) -> (usize, usize) {
-        grid_dims(self.hi.x - self.lo.x, self.hi.y - self.lo.y, spans)
+        let (w, h) = (self.hi.x - self.lo.x, self.hi.y - self.lo.y);
+        match self.over {
+            Over::Plane => grid_dims(w, h, spans),
+            Over::Rectangle(_) | Over::Band(_) => side_dims(w, h, spans),
+        }
+    }
+
+    /// Per axis the span of the grid of nu × nv spans: over a plane both the longer one, since an edge takes them oblique.
+    fn base(&self, (nu, nv): (usize, usize)) -> [f64; 2] {
+        let (u, v) = ((self.hi.x - self.lo.x) / nu as f64, (self.hi.y - self.lo.y) / nv as f64);
+        match self.over {
+            Over::Plane => [u.max(v); 2],
+            Over::Rectangle(_) | Over::Band(_) => [u, v],
+        }
     }
 
     /// The spans along the longer side for a domain: over a plane, curvature and up, about a dozen spans per edge at
@@ -1094,6 +1178,18 @@ fn grid_dims(w: f64, h: f64, spans: usize) -> (usize, usize) {
     (((w / hs).ceil() as usize).max(2), ((h / hs).ceil() as usize).max(2))
 }
 
+/// The spans along u and along v of a grid over a rectangle w × h whose sides are lines of the grid, for a span count along
+/// its longer side: `spans` along that, and across the shorter side as many as spans of the same length take, a share
+/// of `spans` at the least (`Policy::spans_across`), at least two.
+///
+/// So the number of spans along a strip does not grow with how narrow it is: where its sides ask for more, the refinement
+/// adds them.
+fn side_dims(w: f64, h: f64, spans: usize) -> (usize, usize) {
+    let least = Policy::DEFAULT.spans_across * spans as f64 / SPANS_START as f64;
+    let count = |side: f64| ((spans as f64 * side / w.max(h)).max(least).ceil() as usize).max(2);
+    (count(w), count(h))
+}
+
 /// The diagonal of the box of points.
 fn diagonal(pts: &[Vec3]) -> f64 {
     let (mut lo, mut hi) = (
@@ -1118,15 +1214,14 @@ fn diagonal(pts: &[Vec3]) -> f64 {
 /// grid too, where a joint line lies close to an end of the range or to another one.
 fn refine(s: &Setup, guides: &Guides, position_rounds: usize, height: bool) -> Result<MeowFill, MeowFailure> {
     let (nu, nv) = s.dims(s.first_spans());
-    let (w, h) = (s.hi.x - s.lo.x, s.hi.y - s.lo.y);
-    let base = (w / nu as f64).max(h / nv as f64);
+    let base = s.base((nu, nv));
     let lines = s.joint_lines(base);
     let [us, vs] = lines
         .each_ref()
         .map(|lines| lines.iter().map(|line| line.at).collect::<Vec<f64>>());
     let seam = s.seam(&us);
     let first = || s.first_grid(nu, nv, &us, &vs, seam);
-    let mut spans = Spans::new(base, &first(), &lines, s.tol);
+    let mut spans = Spans::new(base, &first(), &lines, s.ends(base), s.tol);
     let largest = Grid::new(s.p, (0.0, 1.0), (0.0, 1.0), SPANS_MAX, SPANS_MAX).solve_work();
     let mut grid = spans.grid(first());
     let mut best: Option<(f64, Grid, Solved)> = None;
@@ -1246,6 +1341,8 @@ struct Fit<'a> {
     spans: &'a Spans,
     /// Per sample the span where it lies.
     hs: &'a [f64],
+    /// Per sample the share of the first grid's span that the one where it lies takes.
+    shares: &'a [f64],
     size: f64,
     /// Maximum number of position corrections with the same factorization.
     position_rounds: usize,
@@ -1335,7 +1432,8 @@ fn range(src: &MeowSource, fe: &FillEdge) -> (f64, f64) {
     if fe.forward { (ed.t0, ed.t1) } else { (ed.t1, ed.t0) }
 }
 
-/// The boundary samples along the chain (per span length), each with its edge parameter and the span where it lies.
+/// The boundary samples along the chain (per span length), each with its edge parameter, the span where it lies and the
+/// share of the first grid's span that one takes.
 /// Even in each piece's parameter on the first grid; where an interval along the piece has been halved, each of those
 /// is divided as often.
 fn samples_of(
@@ -1343,14 +1441,14 @@ fn samples_of(
     chain: &[FillEdge],
     uv_at: &dyn Fn(usize, f64) -> Vec2,
     spans: &Spans,
-) -> (Vec<Sample>, Vec<f64>, Vec<f64>) {
+) -> (Vec<Sample>, Vec<f64>, Vec<f64>, Vec<f64>) {
     let mut samples: Vec<Sample> = Vec::new();
     let mut ts: Vec<f64> = Vec::new();
     let mut hs: Vec<f64> = Vec::new();
+    let mut shares: Vec<f64> = Vec::new();
     for (pi, fe) in chain.iter().enumerate() {
         let (a, b) = range(src, fe);
         let len = src.length(fe.edge, a, b);
-        let m = ((len / spans.base * Policy::DEFAULT.samples_per_span).ceil() as usize).max(4);
         let nb = if fe.continuity > Continuity::G0 {
             src.beside(fe.edge)
         } else {
@@ -1363,6 +1461,8 @@ fn samples_of(
             let tangent = uv_at(pi, (t + step).clamp(lo, hi)) - uv_at(pi, (t - step).clamp(lo, hi));
             (uv_at(pi, t), axis_of(tangent))
         };
+        let own = spans.base[along((a + b) / 2.0).1];
+        let m = ((len / own * Policy::DEFAULT.samples_per_span).ceil() as usize).max(4);
         let params: Vec<f64> = (0..m)
             .flat_map(|i| {
                 let (q, axis) = along(a + (b - a) * (i as f64 + 0.5) / m as f64);
@@ -1403,9 +1503,10 @@ fn samples_of(
             ts.push(t);
             let (q, axis) = along(t);
             hs.push(spans.at(q, axis));
+            shares.push(spans.share(axis, if axis == 0 { q.x } else { q.y }));
         }
     }
-    (samples, ts, hs)
+    (samples, ts, hs, shares)
 }
 
 /// The solved fill: how far it misses its edges and how well it meets the faces beside (G1).

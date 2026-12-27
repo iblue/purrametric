@@ -210,7 +210,7 @@ impl Setup<'_> {
         let energy = FairingEnergy::new(height, area);
         let k0 = meow_energy(grid, poly, energy);
         // the samples along the chain; the first of each piece its vertex
-        let (samples, ts, hs) = samples_of(src, chain, &|pi, t| self.uv_at(pi, t), spans);
+        let (samples, ts, hs, shares) = samples_of(src, chain, &|pi, t| self.uv_at(pi, t), spans);
         if height && self.top > Continuity::G0 {
             let axis = dm.e1.cross(dm.e2);
             if samples
@@ -228,6 +228,7 @@ impl Setup<'_> {
             dm,
             spans,
             hs: &hs,
+            shares: &shares,
             size: self.size,
             position_rounds,
             aligned: !matches!(self.over, Over::Plane),
@@ -482,7 +483,7 @@ impl<'a> Meow<'a> {
         k0: Banded,
         energy: FairingEnergy,
     ) -> Meow<'a> {
-        let (src, samples, hs) = (f.src, f.samples, f.hs);
+        let (src, samples, hs, shares) = (f.src, f.samples, f.hs, f.shares);
         let spans: Vec<[f64; 3]> = (0..chain.len())
             .map(|pi| {
                 let own = || samples.iter().zip(hs).filter(|(s, _)| s.piece == pi).map(|(_, &h)| h);
@@ -505,9 +506,9 @@ impl<'a> Meow<'a> {
             .map(|pi| {
                 samples
                     .iter()
-                    .zip(hs)
+                    .zip(shares)
                     .filter(|(s, _)| s.piece == pi)
-                    .map(|(_, &h)| h / f.spans.base)
+                    .map(|(_, &share)| share)
                     .sum()
             })
             .collect();
@@ -559,7 +560,7 @@ impl<'a> Meow<'a> {
                 kink * if along[si] == 0.0 {
                     hs[si]
                 } else {
-                    len[s.piece] / count[s.piece] * (hs[si] / f.spans.base)
+                    len[s.piece] / count[s.piece] * shares[si]
                 },
             );
         }
@@ -1168,7 +1169,7 @@ impl Pull {
     /// length. So the strength means the same for a guide across a narrow
     /// ring and one along the middle of a wide patch.
     fn new(m: &Meow, guides: &Guides<'_>, area: f64, x: &[f64]) -> Pull {
-        let (grid, dm, hs, poly) = (m.f.grid, m.f.dm, m.f.spans.base, m.poly);
+        let (grid, dm, hs, poly) = (m.f.grid, m.f.dm, m.f.spans.shorter_base(), m.poly);
         let pts = guide_samples(guides, dm.o, Policy::DEFAULT.guide_spacing * hs);
         let strength = guides.strength.clamp(0.0, Policy::DEFAULT.guide_max);
         let pull = Policy::DEFAULT.guide_unit * strength / (1.0 - strength);

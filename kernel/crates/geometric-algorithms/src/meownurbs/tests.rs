@@ -363,6 +363,8 @@ fn a_grid_takes_the_middle_of_a_halved_interval_as_a_knot() {
     assert!((finer.solve_work() - work * 10.0 / 9.0).abs() < 1e-9 * work);
 }
 
+/// Ends of a grid that ask for nothing.
+const NO_ENDS: [Ends; 2] = [[None; 2]; 2];
 /// A grid without a joint.
 const NO_LINES: [Vec<JointLine>; 2] = [Vec::new(), Vec::new()];
 
@@ -375,7 +377,7 @@ fn the_intervals_beside_a_joint_are_as_narrow_as_its_jump_asks_for() {
             Grid::new(5, (0.0, 32.0), (0.0, 16.0), 4, 2)
         };
         let line = JointLine { at: 8.0, jump };
-        let spans = Spans::new(8.0, &grid, &[vec![line], Vec::new()], 1e-4);
+        let spans = Spans::new([8.0; 2], &grid, &[vec![line], Vec::new()], NO_ENDS, 1e-4);
         assert_eq!(spans.ends[1], [0.0, 8.0, 16.0], "the other axis stays");
         spans.ends[0].windows(2).map(|w| w[1] - w[0]).collect::<Vec<f64>>()
     };
@@ -401,7 +403,7 @@ fn the_intervals_beside_a_joint_are_as_narrow_as_its_jump_asks_for() {
 fn a_span_is_halved_once_for_every_halving_of_an_interval_that_holds_the_place() {
     // three intervals of 8 along u, two of 8 along v
     let first = || Grid::new(5, (0.0, 24.0), (0.0, 16.0), 3, 2);
-    let mut spans = Spans::new(8.0, &first(), &NO_LINES, 1e-4);
+    let mut spans = Spans::new([8.0; 2], &first(), &NO_LINES, NO_ENDS, 1e-4);
     let interval = |x: f64| spans.interval(0, spans.holding(0, x));
     assert_eq!(
         [0.0, 8.0, 15.0, 24.0].map(interval),
@@ -430,7 +432,7 @@ fn a_span_is_halved_once_for_every_halving_of_an_interval_that_holds_the_place()
 #[test]
 fn round_a_closed_grid_the_first_and_the_last_interval_are_neighbours() {
     let first = || Grid::closed_u(5, (0.0, 80.0), (0.0, 16.0), 10, 2);
-    let mut spans = Spans::new(8.0, &first(), &NO_LINES, 1e-4);
+    let mut spans = Spans::new([8.0; 2], &first(), &NO_LINES, NO_ENDS, 1e-4);
     for x in [1.0, 81.0] {
         assert!(spans.halve(&[(v2(x, 0.0), 0)], |_, _| true));
     }
@@ -612,6 +614,109 @@ fn a_banded_system_with_entries_of_very_different_size_is_solved() {
     k.add(1, 1, 0.1);
     k.add(1, 0, 0.1);
     assert_eq!(k.factor(), Err(pm_numerics::SolveError::Singular));
+}
+
+#[test]
+fn the_spans_along_a_strip_do_not_grow_with_how_narrow_it_is() {
+    // squares and rectangles not much longer than wide keep square spans
+    assert_eq!(side_dims(10.0, 10.0, 16), (16, 16));
+    assert_eq!(side_dims(10.0, 6.0, 16), (16, 10));
+    assert_eq!(side_dims(6.0, 10.0, 16), (10, 16));
+    // from there on as many across as the policy asks for, and always the same along
+    for narrow in [3.0, 1.0, 0.1, 1e-3] {
+        assert_eq!(side_dims(10.0, narrow, 16), (16, 6));
+        assert_eq!(side_dims(narrow, 10.0, 16), (6, 16));
+    }
+    // a finer first grid is finer both ways
+    assert_eq!(side_dims(10.0, 0.1, 32), (32, 12));
+}
+
+#[test]
+fn the_interval_at_an_end_is_as_narrow_as_that_end_asks_for() {
+    let grid = || Grid::new(5, (0.0, 64.0), (0.0, 1.0), 8, 2);
+    let widths = |ends: Ends| -> Vec<f64> {
+        let spans = Spans::new([8.0, 0.5], &grid(), &NO_LINES, [ends, [None; 2]], 1e-4);
+        spans.ends[0].windows(2).map(|w| w[1] - w[0]).collect()
+    };
+    let even = vec![8.0; 8];
+    assert_eq!(widths([None, None]), even);
+    assert_eq!(widths([Some(8.0), Some(100.0)]), even, "wide enough as they are");
+    assert_eq!(widths([Some(3.0), None])[..4], [2.0, 2.0, 4.0, 8.0]);
+    let both = widths([Some(4.0), Some(1.0)]);
+    assert_eq!(both[..3], [4.0, 4.0, 8.0]);
+    assert_eq!(both[both.len() - 5..], [8.0, 4.0, 2.0, 1.0, 1.0]);
+}
+
+/// A strip `length` long and 2 wide between the plane z = 0 and one that stands at 8° to it, held to both beyond position
+/// along its long sides and closed by straight ends, which contradict the second plane at both corners.
+fn strip_between_planes(length: f64, continuity: Continuity) -> MeowFill {
+    let tilt = 8.0_f64.to_radians();
+    let beside = |face: usize, origin: Vec3, normal: Vec3, along: bool| {
+        let frame = Frame::new(origin, normal, Vec3::X).expect("not parallel");
+        Some(MeowBeside {
+            face,
+            surface: Surface::Plane(Plane::new(frame)),
+            outward: true,
+            pcurve: PCurve::Line2(Line2::new(v2(0.0, 0.0), v2(1.0, 0.0))),
+            along,
+            tol: LINEAR_RESOLUTION,
+        })
+    };
+    let far = Vec3::Y * 2.0;
+    let mut near_side = segment(Vec3::ZERO, Vec3::X * length);
+    near_side.beside = beside(0, Vec3::ZERO, Vec3::Z, false);
+    let mut far_side = segment(far, far + Vec3::X * length);
+    let normal = Vec3::new(0.0, -pm_numerics::sin(tilt), pm_numerics::cos(tilt));
+    far_side.beside = beside(1, far, normal, true);
+    let src = MeowSource {
+        edges: vec![
+            near_side,
+            segment(Vec3::X * length, far + Vec3::X * length),
+            far_side,
+            segment(Vec3::ZERO, far),
+        ],
+    };
+    let piece = |edge: usize, forward: bool, continuity: Continuity| FillEdge {
+        edge,
+        forward,
+        continuity,
+        joins: true,
+        joint_tolerance: LINEAR_RESOLUTION,
+    };
+    let chain = vec![
+        piece(0, true, continuity),
+        piece(1, true, Continuity::G0),
+        piece(2, false, continuity),
+        piece(3, false, Continuity::G0),
+    ];
+    meow_fill(&src, &[chain], &Guides::NONE).expect("a strip")
+}
+
+#[test]
+fn a_strip_has_few_points_and_does_not_swing_beside_its_ends() {
+    for length in [50.0, 200.0, 800.0] {
+        let fill = strip_between_planes(length, Continuity::G1);
+        let s = &fill.surface;
+        let along = s.points().len() / 11;
+        assert!((21..=29).contains(&along), "{length} long: {along} points along it");
+        // the curvature along the strip goes from its value at the end to 0 and does not come back
+        let r = s.knot_range();
+        let curvature = |x: f64| {
+            let d = s.derivatives(r.min.x + x, r.min.y + 0.95 * (r.max.y - r.min.y), 2);
+            let f = d.fundamental_forms().expect("regular");
+            f.l / f.e
+        };
+        let values: Vec<f64> = (0..=400)
+            .map(|i| curvature(40.0_f64.min(0.5 * length) * i as f64 / 400.0))
+            .collect();
+        let largest = values.iter().fold(0.0_f64, |m, k| m.max(k.abs()));
+        let mut turns = 0;
+        for w in values.windows(3) {
+            let (rise, fall) = (w[1] - w[0], w[2] - w[1]);
+            turns += usize::from(rise * fall < 0.0 && rise.abs().max(fall.abs()) > 1e-3 * largest);
+        }
+        assert!(turns <= 2, "{length} long: the curvature along it turns {turns} times");
+    }
 }
 
 /// A field of control points on `grid` whose coordinates differ from point to point (each distinct control point once).

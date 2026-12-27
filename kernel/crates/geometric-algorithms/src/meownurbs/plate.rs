@@ -360,7 +360,13 @@ impl<'a> Plate<'a> {
     fn refine(&self) -> Result<MeowFill, MeowFailure> {
         let (nu, nv) = self.dims(SPANS_START);
         let first = || Grid::new(self.p, (self.lo.x, self.hi.x), (self.lo.y, self.hi.y), nu, nv);
-        let mut spans = Spans::new(self.base_span(), &first(), &[Vec::new(), Vec::new()], self.tol);
+        let mut spans = Spans::new(
+            [self.base_span(); 2],
+            &first(),
+            &[Vec::new(), Vec::new()],
+            [[None; 2]; 2],
+            self.tol,
+        );
         let largest = Grid::new(self.p, (0.0, 1.0), (0.0, 1.0), SPANS_MAX, SPANS_MAX).solve_work();
         let mut grid = spans.grid(first());
         let mut best: Option<(f64, Grid, Solved)> = None;
@@ -414,8 +420,8 @@ impl<'a> Plate<'a> {
     /// [`Plate::samples`] with `ends` in place of the pieces' starts: a dome holds G2 and up through the vertices where
     /// the chain runs on smoothly.
     fn samples_with_ends(&self, spans: &Spans, ends: &[Vec2]) -> (Vec<Sample>, Vec<f64>) {
-        let (mut samples, ts, _) = samples_of(self.src, &self.chain, &|i, t| self.uv_at(i, t), spans);
-        let reach = Policy::DEFAULT.corner_spans * spans.base;
+        let (mut samples, ts, _, _) = samples_of(self.src, &self.chain, &|i, t| self.uv_at(i, t), spans);
+        let reach = Policy::DEFAULT.corner_spans * spans.shorter_base();
         for s in &mut samples {
             let relaxed = self.corners.iter().any(|&q| q.dist(s.uv) < reach);
             let near_end = ends.iter().any(|&q| q.dist(s.uv) < reach);
@@ -478,7 +484,7 @@ impl<'a> Plate<'a> {
     /// tangent planes of faces beside an edge whose curvature jumps) then cost a little deviation there, not dents
     /// across the fill.
     fn solve_height(&self, grid: &Grid, spans: &Spans) -> Result<Solved, MeowFailure> {
-        let hs = spans.base;
+        let hs = spans.shorter_base();
         let (samples, ts) = self.samples(spans);
         let n = grid.scalar_count();
         let nrm = self.dm.e1.cross(self.dm.e2);
@@ -650,7 +656,7 @@ impl<'a> Plate<'a> {
     /// polynomial), integrated over sub-cells along a fine outline of the domain. The plane's parameters fold at the rim:
     /// no parameter correction, the samples stay on the edges' projections.
     fn solve_dome(&self, grid: &Grid, spans: &Spans) -> Result<Solved, MeowFailure> {
-        let hs = spans.base;
+        let hs = spans.shorter_base();
         let n = grid.unknowns();
         let top = self
             .chain
@@ -825,7 +831,7 @@ impl<'a> Plate<'a> {
     /// `corrections` rounds. Held in position only, no row couples the coordinates: one system of a third of the
     /// unknowns, solved for each of them.
     fn solve_full(&self, grid: &Grid, spans: &Spans, corrections: usize) -> Result<Solved, MeowFailure> {
-        let hs = spans.base;
+        let hs = spans.shorter_base();
         let n = grid.unknowns();
         let (mut samples, ts) = self.samples(spans);
         let free = samples.iter().all(|s| s.nb.is_none());
