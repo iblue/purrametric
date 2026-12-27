@@ -31,7 +31,7 @@ const STEPS = 6;
 /** How far a dragged control point has moved at least, in mm. */
 const MOVED_AT_LEAST = 1;
 
-/** How far apart two sheets may stand that count as joined here, in mm. */
+/** How far apart two sheets may stand that count as joined here, and two nets that count as the same, in mm. */
 const JOINED_WITHIN = 1e-6;
 
 /** What the test reads of the open Freeform page. */
@@ -119,6 +119,16 @@ function movedBetween(before: Net, after: Net): number {
   return Math.hypot(...to.map((value, axis) => value - (from[axis] ?? 0)));
 }
 
+/**
+ * The largest difference of a coordinate between two nets, in mm: a layer and the strokes it stands for make the same net
+ * up to rounding. Nets of different sizes are infinitely far apart.
+ */
+function farthestApart(one: Net, other: Net): number {
+  return one.nodes.length === other.nodes.length
+    ? Math.max(...one.nodes.map((value, at) => Math.abs(value - (other.nodes[at] ?? Number.POSITIVE_INFINITY))))
+    : Number.POSITIVE_INFINITY;
+}
+
 test('a sheet is aligned with another one and shaped at its net, all in one feature that opens again', async ({
   page,
   kernel,
@@ -155,10 +165,10 @@ test('a sheet is aligned with another one and shaped at its net, all in one feat
   expect(twice.gap).toBeLessThan(JOINED_WITHIN);
   await page.keyboard.press('Control+z');
   await settled(page);
-  expect((await net(page)).nodes).toEqual(once.nodes);
+  expect(farthestApart(once, await net(page))).toBeLessThan(JOINED_WITHIN);
   await page.keyboard.press('Control+y');
   await settled(page);
-  expect((await net(page)).nodes).toEqual(twice.nodes);
+  expect(farthestApart(twice, await net(page))).toBeLessThan(JOINED_WITHIN);
 
   // The tree holds one Freeform for all of it.
   await page.getByRole('button', { name: 'OK', exact: true }).first().click();
