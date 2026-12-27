@@ -42,8 +42,8 @@ use super::chord::refusal;
 use super::course::{Placed, Run, RunPlace, places_on};
 use super::trace::{Continuations, contact_offsets_at, contact_points_at, edge_blend, edge_support, support_lanes};
 use super::{
-    BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, ControlRef, CourseKind, CourseMarker, Lineage,
-    MixedOrder, SectionCourses,
+    BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, CROSSING_PARTS, ControlRef, CourseKind,
+    CourseMarker, Lineage, MixedOrder, SectionCourses,
 };
 use crate::imprint::{EdgePieces, EdgeSplit, split_edges};
 
@@ -1771,10 +1771,11 @@ enum Meeting {
 /// point beyond the edge nearer to the end tells nothing about the faces. That limit is theirs only if they are tangent
 /// there: what the angle they lack moves over the way from that place to the end stays within [`FIT_ACCURACY`].
 ///
-/// A section stays on its supports while both signed contact clearances are positive. Where one contact has
-/// passed the Edge at the place asked, bisect the smaller clearance between it and the open sample. Either contact
-/// can limit the band along that interval, including one that crosses back before the end. Bisection retains a
-/// sampled exit nearest the open side. An excursion between samples can still escape detection.
+/// A section stays on its supports while both signed contact clearances are positive. Where one contact has passed the
+/// edge at the place asked, the smaller clearance has a zero between it and the open sample. The contacts may cross the
+/// edge several times on that way, and the band comes from the open sample: the place is the crossing nearest to that.
+/// It is bisected before the first of [`CROSSING_PARTS`] + 1 stations from there at which a contact lies beyond the
+/// edge. A contact that goes beyond and comes back between two stations is not seen.
 ///
 /// # Errors
 /// [`BlendUnsupported::RunOut`] where no ball is found at the place asked, or the bisection meets a place without one;
@@ -1783,8 +1784,8 @@ enum Meeting {
 ///
 /// # Cost
 /// Where the faces open to the other side at the end, or are tangent there, a bisection on the opening, about 50
-/// openings. A cross section at the place asked, and where a contact point lies beyond the edge there a bisection down
-/// to the parameter resolution on both contacts together, about 50 sections.
+/// openings. A cross section at the place asked, and where a contact point lies beyond the edge there one per station up to
+/// the crossing and a bisection down to the parameter resolution on both contacts together, about 80 sections.
 fn meeting_near_end(
     e: EdgeRef<'_>,
     (end, next): (f64, f64),
@@ -1793,14 +1794,15 @@ fn meeting_near_end(
 ) -> Result<Meeting, BlendError> {
     let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(e.id()));
     let tol = e.tolerance();
-    // The zero between the samples of a function of the place, given its value at the end and at the sample next to it.
-    let zero_from = |f: &dyn Fn(f64) -> f64, (from, at_from): (f64, f64), at_next: f64| {
+    // The zero of a function of the place between two places on the way from the end to the sample next to it, each
+    // given with its value there.
+    let zero_from = |f: &dyn Fn(f64) -> f64, (from, at_from): (f64, f64), (to, at_to): (f64, f64)| {
         let f = |t: f64| (f(t), 0.0);
-        let (a, b) = ((from, (at_from, 0.0)), (next, (at_next, 0.0)));
+        let (a, b) = ((from, (at_from, 0.0)), (to, (at_to, 0.0)));
         match compare_exact(
             from,
-            next,
-            "a sample of a range and a place between it and the sample at its end, constructed in its order",
+            to,
+            "two places on the way from the end of a range to the sample next to it, constructed in its order",
         ) {
             Ordering::Less => Roots::find_in_from(f, a, b, 0.0),
             Ordering::Greater | Ordering::Equal => Roots::find_in_from(f, b, a, 0.0),
@@ -1820,7 +1822,7 @@ fn meeting_near_end(
                 return Ok(Meeting::AtEnd(RunOut::Tangent));
             }
             let finite = "the opening between two faces is finite";
-            let place = zero_from(&told, (end, at_end), at_next).expect(finite);
+            let place = zero_from(&told, (end, at_end), (next, at_next)).expect(finite);
             // What the faces lack to be tangent at the end, over the way to the place where the blend leaves for its
             // limit there: more than the fit resolves, and the limit is not theirs.
             let missed = angle(end).abs() * e.curve().eval(end).dist(e.curve().eval(place));
@@ -1828,12 +1830,16 @@ fn meeting_near_end(
                 Comparison::Less | Comparison::Within => (place, true),
                 Comparison::Greater => {
                     let open = |t: f64| ball.arc(e, t) - tol;
-                    (zero_from(&open, (end, open(end)), open(next)).expect(finite), true)
+                    (
+                        zero_from(&open, (end, open(end)), (next, open(next))).expect(finite),
+                        true,
+                    )
                 }
             }
         }
         Some((side, _)) if side != convex => {
-            let t = zero_from(&angle, (end, angle(end)), angle(next)).expect("the opening between two faces is finite");
+            let t = zero_from(&angle, (end, angle(end)), (next, angle(next)))
+                .expect("the opening between two faces is finite");
             return Ok(Meeting::Turns(t));
         }
         Some(_) => (end, false),
@@ -1857,8 +1863,24 @@ fn meeting_near_end(
     if classify(least(at_next), tol) != Comparison::Greater {
         return Err(unsupported());
     }
-    let clearance = |t: f64| clearances(e, t, ball.at(t), convex).map_or(f64::NAN, least);
-    let t = zero_from(&clearance, (asked, least(at_asked)), least(at_next)).map_err(|_| unsupported())?;
+    let clearance = |t: f64| clearances(e, t, ball.at(t), convex).map(least);
+    // From the open sample on, the last station with both contacts on their sides, up to the first with one beyond.
+    let mut open = (next, least(at_next));
+    let mut beyond = (asked, least(at_asked));
+    for t in part_bounds(next, asked, CROSSING_PARTS).take(CROSSING_PARTS).skip(1) {
+        let Ok(at) = clearance(t) else {
+            continue;
+        };
+        match Roots::sign(at) {
+            Ordering::Greater => open = (t, at),
+            Ordering::Equal => {}
+            Ordering::Less => {
+                beyond = (t, at);
+                break;
+            }
+        }
+    }
+    let t = zero_from(&|t| clearance(t).unwrap_or(f64::NAN), beyond, open).map_err(|_| unsupported())?;
     let [left, right] = clearances(e, t, ball.at(t), convex).map_err(|_| unsupported())?;
     if classify(least([left, right]), tol) != Comparison::Within {
         return Err(unsupported());
@@ -3221,7 +3243,7 @@ mod tests {
     use crate::OperationsWorld;
     use crate::blend::{NARROW_KINK, WIDE_KINK};
     use crate::blend_tests::pentagon_loft;
-    use crate::blend_tests::{RIDGE_TOL, SLOPE_RATE, block_with_a_slope_leaving_its_deck};
+    use crate::blend_tests::{RIDGE_TOL, SLOPE_RATE, block_with_a_slope, block_with_a_slope_leaving_its_deck};
 
     #[test]
     fn a_convex_blend_works_in_the_material_and_a_concave_one_beside_it() {
@@ -4228,6 +4250,37 @@ mod tests {
                 "{case}: {place:?} beside {at}"
             );
         }
+    }
+
+    #[test]
+    fn of_several_crossings_of_a_contact_the_band_ends_at_the_one_nearest_to_its_open_side() {
+        // The faces open by √(2·gap / r), at which a contact crosses the ridge, at 1.0, 1.6 and 2.0 mm: beyond the last
+        // the band has room, between the first two only an island of it.
+        const CROSSINGS: [f64; 3] = [1.0, 1.6, 2.0];
+        let (gap, radius, tilt) = (3.7e-7, 1.0, 2e-6);
+        let [a, b, c] = CROSSINGS;
+        let level = sqrt(2.0 * gap / radius);
+        let rate = (level - tilt) / (a * b * c);
+        let opening = [tilt, rate * (a * b + b * c + c * a), -rate * (a + b + c), rate];
+        let mut world = World::new();
+        let (_, ridge) = block_with_a_slope(&mut world, opening, gap, RIDGE_TOL);
+        let e = world.edge(ridge);
+        let at = |y: f64| e.curve().project(Vec3::new(0.0, y, 0.0), e.t0(), e.t1()).0;
+        let ball = Ball::constant(radius);
+        for (y, sign) in [
+            (1.3, Ordering::Greater),
+            (1.8, Ordering::Less),
+            (2.2, Ordering::Greater),
+        ] {
+            let [left, right] = clearances(e, at(y), radius, true).expect("a ball between the faces");
+            assert_eq!(left.min(right).total_cmp(&0.0), sign, "at {y}");
+        }
+        let met = meeting_near_end(e, (e.t0(), at(4.0)), &ball, true);
+        let Ok(Meeting::Inside { t, .. }) = met else {
+            panic!("a contact curve crosses the edge, got {met:?}");
+        };
+        let y = e.curve().eval(t).y;
+        assert!((y - c).abs() < 1e-2, "at {y}");
     }
 
     #[test]

@@ -10830,16 +10830,31 @@ fn a_round_from_a_wall_to_a_smooth_edge_is_the_same_in_whatever_order_the_faces_
     }
 }
 
-/// A block with a level deck over x from −5 to 0 and beside it a slope z = −x·([`SLOPE_TILT`] + [`SLOPE_RATE`]·y³) over
-/// x from 0 to 5, both over y from 0 to [`RIDGE_LENGTH`], 8 deep; and the ridge between them, a convex edge along y. At y = 0 the slope
-/// is tangent to the deck but for the tilt, and from there the two open like the third power of the distance, as a
-/// filled face does that goes on from a wall with its curvature. The surface of the deck is raised by `gap`: the ridge
-/// keeps its place, lies on the deck within its tolerance `tol`, and the intersection of the two surfaces passes beside
-/// it.
+/// The block of [`block_with_a_slope`] whose slope opens to the deck by [`SLOPE_TILT`] + [`SLOPE_RATE`]·y³: tangent to it
+/// at y = 0 but for the tilt, and from there open like the third power of the distance, as a filled face that goes on
+/// from a wall with its curvature.
 pub(crate) fn block_with_a_slope_leaving_its_deck(world: &mut World, gap: f64, tol: f64) -> (BodyId, EdgeId) {
+    block_with_a_slope(world, [SLOPE_TILT, 0.0, 0.0, SLOPE_RATE], gap, tol)
+}
+
+/// A block with a level deck over x from −5 to 0 and beside it a slope z = −x·θ(y) over x from 0 to 5, both over y from 0
+/// to [`RIDGE_LENGTH`], 8 deep; and the ridge between them, an edge along y. `opening` are the coefficients of θ, the
+/// tangent of the angle by which the two open, from that of y⁰ to that of y³. The surface of the deck is raised by
+/// `gap`: the ridge keeps its place, lies on the deck within its tolerance `tol`, and the intersection of the two
+/// surfaces passes beside it.
+pub(crate) fn block_with_a_slope(world: &mut World, opening: [f64; 4], gap: f64, tol: f64) -> (BodyId, EdgeId) {
     use pm_topology::Direction::{Against, Along};
+    const L: f64 = RIDGE_LENGTH;
     let p = Vec3::new;
-    let height = |x: f64, y: f64| -x * (SLOPE_TILT + SLOPE_RATE * y * y * y);
+    let [c0, c1, c2, c3] = opening;
+    // The Bézier coefficients of θ over the length of the ridge, the first and the last its values at the ends.
+    let openings = [
+        c0,
+        c0 + c1 * L / 3.0,
+        c0 + 2.0 * c1 * L / 3.0 + c2 * L * L / 3.0,
+        c0 + L * (c1 + L * (c2 + L * c3)),
+    ];
+    let height = |x: f64, y: f64| -x * if y == 0.0 { openings[0] } else { openings[3] };
     let vertices = vec![
         p(-5.0, 0.0, 0.0),
         p(-5.0, RIDGE_LENGTH, 0.0),
@@ -10862,17 +10877,7 @@ pub(crate) fn block_with_a_slope_leaving_its_deck(world: &mut World, gap: f64, t
     };
     let cubic = || Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("one span"));
     let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("one span"));
-    // The Bézier points of y³ over the length of the ridge: of the third power only the last lies off the deck.
-    let row = |x: f64| {
-        let flat = height(x, 0.0);
-        [
-            (0.0, flat),
-            (RIDGE_LENGTH / 3.0, flat),
-            (2.0 * RIDGE_LENGTH / 3.0, flat),
-            (RIDGE_LENGTH, height(x, RIDGE_LENGTH)),
-        ]
-        .map(|(y, z)| p(x, y, z))
-    };
+    let row = |x: f64| [0, 1, 2, 3].map(|k| p(x, L * k as f64 / 3.0, -x * openings[k]));
     let slope = NurbsSurface::new(linear, cubic(), [row(0.0), row(5.0)].concat(), Vec::new()).expect("regular");
     let rim = NurbsCurve::new(cubic(), row(5.0).to_vec(), Vec::new()).expect("regular");
     let mut edges: Vec<BoundaryEdge> = [

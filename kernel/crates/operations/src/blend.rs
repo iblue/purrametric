@@ -163,6 +163,13 @@ pub const BLEND_EXTENSION_LIMIT: f64 = 2.0;
 /// faces become tangent twice within an eighth of the edge, and a blend between them would lie below the minimum size.
 pub const CONVEXITY_SAMPLES: usize = 8;
 
+/// Into how many equal parts the way from the sample at which an edge opens to the place asked beside its end is
+/// divided, to find of several crossings of a contact curve the one nearest to that sample.
+///
+/// A choice: a contact that goes beyond the edge over a sixteenth of the way holds a station for certain, and the
+/// stations cost less than the bisection of the crossing that follows them.
+const CROSSING_PARTS: usize = 32;
+
 /// A chain of edges of the body that the blend treats as one: the given edges and, with propagation, the edges that
 /// continue them tangentially.
 #[derive(Clone, Debug, PartialEq)]

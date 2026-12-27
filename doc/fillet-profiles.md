@@ -140,6 +140,8 @@ The first row is the common one beside a fitted Face. A fill holds the tangent p
 | Neither | **across the Edge**, at the first place from there on where each contact lies at least twelve tolerances from the Edge, two above the minimum size, and the Faces open by at least 3·10⁻³, from where on a section tells where its contacts lie (`run_out_opening`) |
 | Neither, and there is no such place, or the section there stands off the Edge by more than the tolerance of the Edge | nowhere: `Unsupported.RunOut` |
 
+The contact Curves may cross the Edge several times before its end, because δ changes along it. The band comes from the open side, so the crossing nearest to that side counts. The stretch beyond it stays as it is, also where both contacts lie on their sides there once more.
+
 At an end across the Edge the section is two Edges of the band, on each Face one from the new Vertex to the contact. It stands off the Edge by w²/(8R) for its width w. While that is within the tolerance of the Edge, the band lies on both Faces and no end Face is missing. The rest of the Edge stays as it is.
 
 **No proof is left out for a thin section.** An error in the direction of a Face moves a point by that angle times the distance over which it acts. The [contact budget](fillet-curvature.md#contacts-between-stations) takes the shorter of the two lengths of a row of the fit for this distance ℓ, along the Edge and across it, and allows an angle of 3.3·10⁻⁶ mm / ℓ and a curvature of 6.7·10⁻⁶ mm / ℓ². The same bound holds for a thin section as for a wide one. What the other proofs of the fit ask beside such an end is described in [Beside a run-out](fillet-curvature.md#beside-a-run-out).
