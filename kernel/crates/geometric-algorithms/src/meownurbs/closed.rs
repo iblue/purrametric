@@ -46,7 +46,8 @@ pub(super) fn chains_of(next: &[usize]) -> Vec<(usize, usize)> {
 
 /// A chain by its length.
 pub(super) struct Lengths {
-    first: usize,
+    /// The place of the chain's first piece in the row of all.
+    pub(super) first: usize,
     /// Per piece where it starts and how long it is, as shares of the length of the chain.
     pieces: Vec<(f64, f64)>,
     /// The length of the chain.

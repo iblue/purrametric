@@ -442,6 +442,39 @@ fn a_span_is_halved_once_for_every_halving_of_an_interval_that_holds_the_place()
 }
 
 #[test]
+fn at_a_bend_the_spans_of_one_axis_are_no_more_than_twice_as_wide_as_those_of_the_other() {
+    let first = || Grid::new(5, (0.0, 24.0), (0.0, 16.0), 3, 2);
+    let narrowed = |at: Vec2, slight: f64| {
+        let bend = BentAt { at, slight };
+        let mut spans = Spans::new([8.0; 2], &first(), &NO_LINES, NO_ENDS, 1e-4).with_bends(vec![bend]);
+        for _ in 0..3 {
+            let miss = Miss { at, axis: 0, by: 2.0 };
+            assert!(spans.halve(&[miss], |_, _| true));
+        }
+        spans
+    };
+    let widths = |spans: &Spans, at: Vec2| [0, 1].map(|axis| spans.at(at, axis));
+    // inside an interval of each axis: spans of 1 along u beside one of 8 along v
+    let at = v2(9.5, 5.5);
+    let mut spans = narrowed(at, 0.0);
+    assert_eq!((widths(&spans, at), spans.uneven()), ([1.0, 8.0], 4.0));
+    spans.even();
+    assert_eq!((widths(&spans, at), spans.uneven()), ([1.0, 2.0], 0.0));
+    // on a knot of an axis the spans on both sides of it count
+    let at = v2(9.5, 8.0);
+    let mut spans = narrowed(at, 0.0);
+    spans.even();
+    assert_eq!([7.9, 8.1].map(|v| spans.at(v2(at.x, v), 1)), [2.0; 2]);
+    // a bend that stays within the tolerance over a span of 4 need not have a narrower one, and one over 8 none at all
+    let at = v2(9.5, 5.5);
+    let mut spans = narrowed(at, 4.0);
+    assert_eq!(spans.uneven(), 2.0);
+    spans.even();
+    assert_eq!(widths(&spans, at), [1.0, 4.0]);
+    assert_eq!(narrowed(at, 8.0).uneven(), 0.0);
+}
+
+#[test]
 fn round_a_closed_grid_the_first_and_the_last_interval_are_neighbours() {
     let first = || Grid::closed_u(5, (0.0, 80.0), (0.0, 16.0), 10, 2);
     let mut spans = Spans::new([8.0; 2], &first(), &NO_LINES, NO_ENDS, 1e-4);

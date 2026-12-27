@@ -58,7 +58,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, asin, compare_exact, equal_exact, exceeds_local_tolerance,
-    larger_exact, sqrt,
+    larger_exact, same_parameter, smaller_exact, sqrt,
 };
 
 use band::Band;
@@ -454,6 +454,11 @@ fn axis_of(tangent: Vec2) -> usize {
     usize::from(tangent.x.abs() <= tangent.y.abs())
 }
 
+/// The coordinate of a point of the domain by the axis (0: u, 1: v).
+fn coordinate(q: Vec2, axis: usize) -> f64 {
+    if axis == 0 { q.x } else { q.y }
+}
+
 /// The knot intervals of a fill's grid as its refinement divides them: those of the first grid, halved where the fill
 /// misses and where one is much wider than the one beside it, so that the control points lie evenly towards a narrow
 /// one ([`Place::graded`]).
@@ -474,6 +479,18 @@ struct Spans {
     ends: [Vec<f64>; 2],
     /// Whether the first axis is closed.
     closed: bool,
+    /// Where the rim has a bend that is taken out of it ([`Bends::joints`]).
+    bent: Vec<BentAt>,
+}
+
+/// A bend of the rim that is taken out of it, for the grid.
+#[derive(Clone, Copy)]
+struct BentAt {
+    /// Its point of the domain.
+    at: Vec2,
+    /// The width over which the bend raises the rim by no more than the tolerance: an interval up to that width need
+    /// not follow it.
+    slight: f64,
 }
 
 /// A knot line through a joint of the chain, where the curvature of the boundary jumps.
@@ -527,6 +544,7 @@ impl Spans {
             places,
             ends: [Vec::new(), Vec::new()],
             closed: first.period.is_some(),
+            bent: Vec::new(),
         };
         spans.grade();
         for (axis, lines) in lines.iter().enumerate() {
@@ -547,6 +565,68 @@ impl Spans {
             }
         }
         spans
+    }
+
+    /// These intervals, with the bends of the rim that they may be too wide for ([`Spans::uneven`]).
+    fn with_bends(mut self, bent: Vec<BentAt>) -> Spans {
+        self.bent = bent;
+        self
+    }
+
+    /// The intervals of the axis that x touches, by their indices: the same twice inside one, the two beside a knot.
+    fn touching(&self, axis: usize, x: f64) -> [usize; 2] {
+        let index = self.holding(axis, x);
+        let at_start = index > 0 && same_parameter(self.ends[axis][index], x);
+        [if at_start { index - 1 } else { index }, index]
+    }
+
+    /// The width of the narrower one of the intervals of the axis that the point q touches.
+    fn narrowest(&self, axis: usize, q: Vec2) -> f64 {
+        let widths = self.touching(axis, coordinate(q, axis)).map(|index| {
+            let (a, b) = self.interval(axis, index);
+            b - a
+        });
+        smaller_exact(widths[0], widths[1], "the narrower one of two intervals")
+    }
+
+    /// The widest interval of the axis admitted at a bend of the rim: [`BEND_ASPECT`] times the other axis's there, or
+    /// one that need not follow the bend.
+    fn widest_at(&self, bend: &BentAt, axis: usize) -> f64 {
+        let beside = BEND_ASPECT * self.narrowest(1 - axis, bend.at);
+        larger_exact(beside, bend.slight, "two widths that each admit the interval")
+    }
+
+    /// How many times too wide an interval at a bend of the rim is that is the most so ([`Spans::widest_at`]); 0 where
+    /// none is.
+    fn uneven(&self) -> f64 {
+        let excess = |bend: &BentAt| {
+            [0, 1].map(|axis| {
+                let widths = self.touching(axis, coordinate(bend.at, axis)).map(|index| {
+                    let (a, b) = self.interval(axis, index);
+                    b - a
+                });
+                larger_exact(widths[0], widths[1], "the wider one of two intervals") / self.widest_at(bend, axis)
+            })
+        };
+        self.bent
+            .iter()
+            .flat_map(excess)
+            .filter(|&by| compare_exact(by, 1.0, "a width against the widest one admitted").is_gt())
+            .fold(0.0, |a, b| larger_exact(a, b, "the worst of the widths"))
+    }
+
+    /// Halve intervals until none at a bend of the rim is too wide ([`Spans::uneven`]).
+    fn even(&mut self) {
+        // (an interval halved is no narrower than the one of the other axis it is halved for, so that the rounds end)
+        while self.uneven() > 0.0 {
+            for bend in self.bent.clone() {
+                for axis in 0..2 {
+                    self.narrow(axis, self.widest_at(&bend, axis), |spans| {
+                        spans.touching(axis, coordinate(bend.at, axis))
+                    });
+                }
+            }
+        }
     }
 
     /// Halve the intervals whose indices `which` gives until none of them is wider than `widest`, and grade the rest
@@ -650,6 +730,13 @@ impl Spans {
         first.with_knots(&new[0], &new[1])
     }
 }
+
+/// How many times as wide an interval of the one axis is at most as one of the other where the rim has a bend that is
+/// taken out of it. A bend fades into the fill over the same length across the rim as along it; where the grid follows
+/// it along the rim only, it fades across from one wide interval to the next, swinging to the other side in each. Two is
+/// the least ratio that halving can establish: half of an interval more than twice as wide as another one is still no
+/// narrower than that.
+const BEND_ASPECT: f64 = 2.0;
 
 /// The most of an interval's miss that reaches the one beside it. In a quintic spline through given values over even
 /// intervals a disturbance fades to 0.43 of itself from one interval to the next. In a fill it fades less, as its
@@ -1084,6 +1171,18 @@ impl<'a> Setup<'a> {
         (across(spans) >= (self.p + 1) as f64).then_some(spans)
     }
 
+    /// Where the rim has a bend that is taken out of it.
+    fn bent_at(&self) -> Vec<BentAt> {
+        let bent = |(piece, by): (usize, f64)| {
+            let fe = &self.chain[piece];
+            BentAt {
+                at: self.dm.at(self.src.curve(fe.edge).eval(range(self.src, fe).1)),
+                slight: self.tol / by.abs(),
+            }
+        };
+        self.bends.joints().map(bent).collect()
+    }
+
     /// Where the period of a band's grid starts: in the middle of the widest gap round the ring between the knot lines
     /// `us` of its joints, at 0 without any; None for a domain that is not closed.
     fn seam(&self, us: &[f64]) -> Option<f64> {
@@ -1205,8 +1304,8 @@ fn diagonal(pts: &[Vec3]) -> f64 {
 
 /// The place of a grid among those tried, the smaller the better, compared from the first number on: how far its fill
 /// `miss`es what is accepted, as a multiple of that, where every fill that is accepted counts the same; then how many
-/// times too wide its `widest` interval beside a rate of the curvature is; then the miss itself. So a narrower interval
-/// never outranks a fill that meets its edges.
+/// times too wide its `widest` interval beside a rate of the curvature or at a bend of the rim is; then the miss
+/// itself. So a narrower interval never outranks a fill that meets its edges.
 fn rank(miss: f64, widest: f64) -> [f64; 3] {
     [miss.max(1.0), widest, miss]
 }
@@ -1220,8 +1319,10 @@ fn rank(miss: f64, widest: f64) -> [f64; 3] {
 /// ([`finish`]), is halved along the axis the edge mainly runs along there ([`axis_of`]), where it may be
 /// ([`Setup::halves`]). An interval much wider than the one beside it is halved with it ([`Spans`]), on the first grid
 /// too, where a joint line lies close to an end of the range or to another one. An interval beside a side held to a
-/// rate of the curvature is halved while it is too wide for that rate ([`Solved::widest`]), and the best grid is the
-/// first by [`rank`].
+/// rate of the curvature is halved while it is too wide for that rate ([`Solved::widest`]). Once the fill misses
+/// nowhere, the intervals at the bends of the rim are halved until they are as wide one way as the other
+/// ([`Spans::even`]): not before, as a grid that is still to meet its edges needs its knots for that. The best grid is
+/// the first by [`rank`].
 fn refine(s: &Setup, guides: &Guides, position_rounds: usize, height: bool) -> Result<MeowFill, MeowFailure> {
     let (nu, nv) = s.dims(s.first_spans());
     let base = s.base((nu, nv));
@@ -1231,7 +1332,7 @@ fn refine(s: &Setup, guides: &Guides, position_rounds: usize, height: bool) -> R
         .map(|lines| lines.iter().map(|line| line.at).collect::<Vec<f64>>());
     let seam = s.seam(&us);
     let first = || s.first_grid(nu, nv, &us, &vs, seam);
-    let mut spans = Spans::new(base, &first(), &lines, s.ends(base), s.tol);
+    let mut spans = Spans::new(base, &first(), &lines, s.ends(base), s.tol).with_bends(s.bent_at());
     let largest = Grid::new(s.p, (0.0, 1.0), (0.0, 1.0), SPANS_MAX, SPANS_MAX).solve_work();
     let mut grid = spans.grid(first());
     let mut best: Option<([f64; 3], Grid, Solved)> = None;
@@ -1247,13 +1348,16 @@ fn refine(s: &Setup, guides: &Guides, position_rounds: usize, height: bool) -> R
         }
         // (the worst miss against what is accepted of it)
         let miss = (out.off / s.tol).max(out.g1 / Policy::DEFAULT.g1_fail);
-        let place = rank(miss, out.widest);
+        let place = rank(miss, out.widest.max(spans.uneven()));
         let halved = spans.halve(&out.missed, |axis, interval| s.halves(&grid, axis, interval));
         if best.as_ref().is_none_or(|b| place < b.0) {
             best = Some((place, grid, out));
         }
         if !halved {
-            break;
+            if spans.uneven() == 0.0 {
+                break;
+            }
+            spans.even();
         }
         grid = spans.grid(first());
         if grid.solve_work() > largest {

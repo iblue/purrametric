@@ -4,7 +4,7 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{KnotVector, NurbsCurve};
-use pm_numerics::{cos, sin, tan};
+use pm_numerics::{cos, sin, swings_above, tan};
 
 use super::bends::{Bends, taken_out};
 use super::spanned_tests::{edge, filled, in_position, segment};
@@ -112,6 +112,46 @@ fn a_notched_rim_that_is_filled_as_a_height_field_keeps_to_its_heights() {
     );
     let (lo, hi) = heights(&rim, &filled(&rim));
     assert!(lo > -0.05 && hi < 1.05, "a rim 0 to 1 high: {lo} to {hi}");
+}
+
+#[test]
+fn a_bend_fades_into_the_fill_without_a_line_of_swings() {
+    // a plate 5 wide and 2 deep with a gable at one end: one long side rises to 0.04 in its middle and falls again, so
+    // that it bends by 0.032 where it runs straight on
+    let corners = [
+        Vec3::ZERO,
+        Vec3::new(5.0, 0.0, 0.0),
+        Vec3::new(5.0, 2.0, 0.0),
+        Vec3::new(2.6, 2.0, 0.04),
+        Vec3::new(0.0, 2.0, 0.0),
+        Vec3::new(-1.0, 1.0, 0.0),
+    ];
+    let n = corners.len();
+    let rim = in_position(
+        (0..n)
+            .map(|i| (segment(corners[i], corners[(i + 1) % n]), true))
+            .collect(),
+    );
+    let fill = filled(&rim);
+    let loops = [rim.1.clone()];
+    let s = Setup::new(&rim.0, &loops).expect("a rim over the plane");
+    // how the fill curves the way the side runs, on the line from 0.2 inside of the joint to the side opposite
+    let curved: Vec<f64> = (0..=200)
+        .map(|i| {
+            let q = s.dm.at(Vec3::new(2.6, 1.8 * (1.0 - f64::from(i) / 200.0), 0.0));
+            let d = fill.surface.derivatives(q.x, q.y, 2);
+            let along = s.dm.direction(Vec3::X);
+            (d.at(2, 0) * (along.x * along.x)
+                + d.at(1, 1) * (2.0 * along.x * along.y)
+                + d.at(0, 2) * (along.y * along.y))
+                .z
+        })
+        .collect();
+    let swings = swings_above(&curved, 0.1);
+    assert!(
+        swings.is_empty(),
+        "the curvature swings back and forth by {swings:?}: {curved:?}"
+    );
 }
 
 #[test]

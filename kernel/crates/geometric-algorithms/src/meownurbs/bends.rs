@@ -132,6 +132,14 @@ impl Bends {
         self.bent.is_empty()
     }
 
+    /// The pieces that end at a joint with one, by their places in the row, each with what is taken out of the slope
+    /// there (never 0).
+    pub(super) fn joints(&self) -> impl Iterator<Item = (usize, f64)> {
+        self.bent
+            .iter()
+            .flat_map(|bent| bent.bends.iter().map(|&(joint, by)| (bent.lengths.first + joint, by)))
+    }
+
     /// The height over the plane that the bends make at the point of a piece at the parameter t of its edge: what is
     /// taken out of the rim there.
     ///

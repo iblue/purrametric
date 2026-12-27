@@ -61,6 +61,7 @@ Where the boundary turns over the plane by a small angle θ and bends across it 
 - **How much of a bend** is taken out goes by the turn alone: 1 − k with k = min(1, 2 · 2 sin(θ/2))². The share k left to the fill asks for a slope across the rim of twice the bend at most, and of less the smaller the turn is, down to none. From 29° on the fill follows the whole bend, so the corners of a polygon with up to twelve even sides are as they were.
 - **Along the rim** what is taken out of the height fades over an eighth of the length of the chain, by the place in arc length. The rim without a bend j curves by 4 j / L at most instead (L the length of the chain).
 - **The surface of the bends** is a height field that takes that height along the rim with the least ∫∫ |∇²h|² + τ |∇h|², τ one over the square of a span of the first grid. The bending alone would again make a dome (9 high instead of 28 at θ = 3°), the slope alone leaves the splines to ripple beside the rim. What it misses of the bends stays missed: the fill does not go after it.
+- **The grid is as fine across the rim as along it.** A bend fades over the same length both ways. Where the rim runs along an axis of the grid, only the spans along it are halved until the fill meets the bend (0.007 beside 0.22 in a fill 5 wide), and the bend then fades across from one wide span to the next, to the other side each time: a line of swings in the curvature that runs from the joint into the fill. So at a bend no span of one axis is more than twice as wide as one of the other, except where the bend moves the rim by less than the tolerance over the whole span. That is asked once the fill meets its rim and as far as the largest grid goes. Asked from the start it takes the knots a large fill needs to meet its rim: the eight pieces then missed it by 0.0018 instead of 0.0007.
 - **Only joints between two pieces held in position.** A face beside a piece held to it says how steep the fill stands there. Over a rectangle or a band every side is a straight line of the domain, a slope across it bends no rim, and there is nothing to trade: a ring of the same arcs over its band stays between its rims.
 
 | Five arcs risen by 0.5 round a circle of radius 50, θ at each joint | 0° | 0.5° | 1° | 3° | 10° | 20° | 28.9° | 29° | 40° | 70° |
@@ -72,6 +73,8 @@ Where the boundary turns over the plane by a small angle θ and bends across it 
 |---|---|---|---|---|
 | the fill lies at | 92.6 to 94.4 | 92.6 to 94.2 | 92.6 to 94.2 | 92.6 to 94.2 |
 | the same without the rule | 90.4 to 98.6 | 91.5 to 150 | 92.1 to 170 | 16.2 to 93.8 |
+
+The eight pieces reach the largest grid before they meet their rim everywhere, so their grid stays uneven at the joints: the curvature swings beside them in the four corners. Over 98 % of the fill the mean curvature lies between −0.0017 and 0.0018 per mm (without the rule for bends and with the pull of section 1: −0.0012 to 0.058), right at the joints it reaches 0.16 (0.13).
 
 The price is a second system of the same size on every grid, only for boundaries with such joints. The other pieces of a fill, and every fill without such a joint, are as they were.
 
