@@ -2059,6 +2059,183 @@ p.evaluate-legend {
 .measure-table td {
   font-variant-numeric: tabular-nums;
 }
+/* The X-Ray: the name of the object, sections with a copy button, tables of values and lists of objects and points. */
+.pm-sec-action {
+  margin-left: auto;
+  display: flex;
+}
+.pm-sec-head:has(.pm-sec-action)::after {
+  margin-left: 0;
+}
+.xray-object {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.xray-object strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--title);
+}
+.xray-copy svg {
+  width: 14px;
+  height: 14px;
+}
+.xray-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.xray-table caption {
+  text-align: left;
+  font-weight: 600;
+  padding-block: 2px;
+  color: var(--title);
+}
+.xray-table th {
+  text-align: left;
+  font-weight: 400;
+  color: var(--text-2);
+}
+.xray-table tbody th {
+  width: 42%;
+}
+.xray-table thead th {
+  text-align: right;
+  font-weight: 600;
+}
+.xray-table td {
+  text-align: right;
+}
+.xray-table th,
+.xray-table td {
+  padding: 2px 0;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.xray-table thead td {
+  width: 42%;
+}
+.xray-none {
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.4;
+}
+.virtual-list {
+  overflow-y: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.xray-links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.xray-links-label,
+.xray-loop {
+  color: var(--text-2);
+}
+.xray-loop,
+.xray-edge,
+.xray-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+}
+.xray-line {
+  margin: 0;
+  justify-content: space-between;
+}
+.xray-edge > .xray-link {
+  flex: 1;
+  min-width: 0;
+}
+.xray-link {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  padding: 1px 3px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.xray-link:hover {
+  background: var(--hover-soft);
+}
+.xray-joint {
+  flex: none;
+}
+.xray-joint-smooth {
+  color: var(--ok);
+}
+.xray-joint-open {
+  color: var(--warn);
+}
+.xray-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+}
+.xray-legend > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.xray-line-swatch {
+  width: 16px;
+  height: 3px;
+  border-radius: 1.5px;
+}
+.xray-point {
+  display: grid;
+  grid-template-columns: 24px 24px repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  padding: 0 3px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+.xray-point.weighted {
+  grid-template-columns: 24px 24px repeat(4, minmax(0, 1fr));
+}
+.xray-point.of-curve {
+  grid-template-columns: 30px repeat(3, minmax(0, 1fr));
+}
+.xray-point.of-curve.weighted {
+  grid-template-columns: 30px repeat(4, minmax(0, 1fr));
+}
+.xray-point-head {
+  height: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  cursor: default;
+}
+.xray-index {
+  color: var(--text-2);
+}
+.xray-point.picked {
+  background: var(--accent-soft);
+}
+.xray-point.hot {
+  background: var(--hover-soft);
+}
 /* The results of the continuity check: the counts by state, the copy button, the table of the edges. */
 .continuity-results {
   display: flex;

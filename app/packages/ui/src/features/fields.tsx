@@ -42,13 +42,17 @@ import { stepped, WheelSteps } from './stepping';
 export interface SectionProps {
   readonly title: MessageKey;
   readonly icon?: IconName;
+  /** Whether the section starts folded, for what is seldom looked at; by default it starts open. */
+  readonly folded?: boolean;
+  /** A control at the end of the title, e.g. a button that copies the section; a press on it does not fold. */
+  readonly action?: ReactNode;
   readonly children: ReactNode;
 }
 
 /** A titled group of fields that can be folded. */
-export function Section({ title, icon, children }: SectionProps) {
+export function Section({ title, icon, folded = false, action, children }: SectionProps) {
   const t = useTranslate();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(folded);
   return (
     <div className={`pm-sec${collapsed ? ' collapsed' : ''}`}>
       <div className="pm-sec-head" onClick={() => setCollapsed(!collapsed)}>
@@ -58,6 +62,11 @@ export function Section({ title, icon, children }: SectionProps) {
           </span>
         )}
         {t(title)}
+        {action !== undefined && (
+          <span className="pm-sec-action" onClick={(event) => event.stopPropagation()}>
+            {action}
+          </span>
+        )}
       </div>
       <div className="pm-sec-body">{children}</div>
     </div>

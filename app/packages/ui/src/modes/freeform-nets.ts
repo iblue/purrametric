@@ -17,7 +17,6 @@ import {
   nearestOnScreen,
   type OverlayContext,
   type ScreenPoint,
-  strokeScreenPath,
   type Vec3,
 } from '@purrametric/viewer/api';
 
@@ -49,6 +48,7 @@ import {
 import { paintHandles } from './manipulator-paint';
 import { changedComponents, draggedOffset, knobPlane, type OffsetDrag, shifting } from './offset-drag';
 import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR, MARK_LINE_WIDTH, paintKnob } from './knob';
+import { linesOf, strokeNetLines } from './net-lines';
 
 /** The net of a face as the kernel reports it. */
 export type FaceNet = Revived<FreeformFaceView>;
@@ -217,21 +217,6 @@ function sameHandle(a: NetHandle | null, b: NetHandle | null): boolean {
   }
 }
 
-/** The `count` points `at` gives for 0 to `count` − 1, without those it has none for. */
-function lineOf(count: number, at: (k: number) => Vec3 | undefined): readonly Vec3[] {
-  return Array.from({ length: count }, (_, k) => at(k)).filter((p): p is Vec3 => p !== undefined);
-}
-
-/** The rows along U and the columns along V of a net, each as its nodes in order. */
-function linesOf(net: FaceNet): readonly (readonly Vec3[])[] {
-  const [along, across] = net.counts;
-  const node = (i: number, j: number) => net.nodes[i * across + j];
-  return [
-    ...Array.from({ length: along }, (_, i) => lineOf(across, (j) => node(i, j))),
-    ...Array.from({ length: across }, (_, j) => lineOf(along, (i) => node(i, j))),
-  ];
-}
-
 /**
  * Draws the nets of the report: the rows and columns of every net with a knob at every control point, the bound ones
  * grey, the picked ones of the editable net in the colour of the selection, the one `hot` in the colour of the hover;
@@ -258,9 +243,7 @@ export function paintNets(
   context.lineWidth = MARK_LINE_WIDTH;
   context.strokeStyle = MARK_COLOR;
   for (const net of found.report.faces) {
-    for (const line of linesOf(net)) {
-      strokeScreenPath(context, line.map(project));
-    }
+    strokeNetLines(context, linesOf(net.counts), net.nodes.map(project));
   }
   for (const net of found.report.faces) {
     net.nodes.forEach((at, node) => {

@@ -15,7 +15,6 @@ import { MassPropertiesPanel } from './MassPropertiesPanel';
 import { PartTestsPanel } from './PartTestsPanel';
 import { panelStyle } from './panel-style';
 import { FeatureSettings } from './FeatureSettings';
-import { XRayPanel } from './XRayPanel';
 import { AppearancePanel } from './evaluate/AppearancePanel';
 import { CombPanel } from './evaluate/CombPanel';
 import { ContinuityPanel } from './evaluate/ContinuityPanel';
@@ -24,6 +23,7 @@ import { DraftPanel } from './evaluate/DraftPanel';
 import { InterferencePanel } from './evaluate/InterferencePanel';
 import { MeasurePanel } from './evaluate/MeasurePanel';
 import { SectionPanel } from './evaluate/SectionPanel';
+import { XRayPanel } from './evaluate/XRayPanel';
 import { ZebraPanel } from './evaluate/ZebraPanel';
 import { type EvaluateTool, shownEvaluateTool } from '../ui-store';
 

@@ -27,6 +27,7 @@ describe('parseEvaluateSettings', () => {
         draft: { angle: 2, pull: [0, 1] },
         comb: { density: 12.5, directions: 'w', lines: 3 },
         curvature: { quantity: 'volume', fixed: { mean: { min: 2, max: 1 }, gaussian: { min: -1, max: 1 } } },
+        xray: { net: false, mesh: 'yes' },
         continuity: { required: 'G4', tolerances: { gap: -1, angle: 0.01 }, segments: 3 },
       }),
     );
@@ -36,6 +37,7 @@ describe('parseEvaluateSettings', () => {
     expect(settings.draft).toEqual(d.draft);
     expect(settings.comb).toEqual({ ...d.comb, lines: 3 });
     expect(settings.curvature).toEqual({ ...d.curvature, fixed: { gaussian: { min: -1, max: 1 } } });
+    expect(settings.xray).toEqual({ net: false, mesh: false });
     expect(settings.continuity).toEqual({ ...d.continuity, tolerances: { ...d.continuity.tolerances, angle: 0.01 } });
   });
 });

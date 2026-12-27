@@ -2,19 +2,18 @@
 // direction, point) and, for two, the minimum distance between them with its foot points and components, their angle,
 // and the distances of parallel planes and of centres or axes. The kernel measures; the distance is certified by its
 // search. The distance is drawn between the foot points.
-import type { CurveKind, MeasureItemView, MeasurePairView, Revived, SurfaceKind } from '@purrametric/protocol';
+import type { MeasureItemView, MeasurePairView, Revived } from '@purrametric/protocol';
 import { type EvaluationQuery, viewObjects } from '@purrametric/store';
 import type { MarkStyle, Viewer } from '@purrametric/viewer/api';
 import { useEffect, useMemo } from 'react';
 
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../../context';
-import { UNIT_LABELS } from '../../features/fields';
-import { displayValue, type ExpressionUnit } from '../../features/expression';
 import { requestErrorMessage } from '../../i18n/errors';
 import { type Locale, type MessageKey, type Translate } from '../../i18n/i18n';
 import { evaluatedView } from '../../evaluate/views';
 import { MessageText } from '../MessageText';
 import { EvaluateFrame, SelectHint } from './EvaluateFrame';
+import { CURVE_LABELS, measureFormat, SURFACE_LABELS } from './measured';
 
 /** How many objects are measured: one alone, or two against each other. */
 const MEASURED_OBJECTS = 2;
@@ -37,75 +36,12 @@ const LABEL_PADDING_PX = 3;
 /** The height of the label's plate, in CSS pixels: the font's size and the padding. */
 const LABEL_HEIGHT_PX = 18;
 
-/** The labels of the kinds of surfaces. */
-const SURFACE_LABELS: Readonly<Record<SurfaceKind, MessageKey>> = {
-  plane: 'measure.surface.plane',
-  cylinder: 'measure.surface.cylinder',
-  cone: 'measure.surface.cone',
-  sphere: 'measure.surface.sphere',
-  torus: 'measure.surface.torus',
-  nurbs: 'measure.surface.nurbs',
-  extrusion: 'measure.surface.extrusion',
-  blend: 'measure.surface.blend',
-  sweep: 'measure.surface.sweep',
-  loft: 'measure.surface.loft',
-  guidedLoft: 'measure.surface.guidedLoft',
-  offset: 'measure.surface.offset',
-};
-
-/** The labels of the kinds of curves. */
-const CURVE_LABELS: Readonly<Record<CurveKind, MessageKey>> = {
-  line: 'measure.curve.line',
-  circle: 'measure.curve.circle',
-  ellipse: 'measure.curve.ellipse',
-  nurbs: 'measure.curve.nurbs',
-  onSurface: 'measure.curve.onSurface',
-};
-
 /** A row of the result: its label and its formatted value. */
 type Row = readonly [string, string];
 
-/**
- * The decimals of measured values in their units: a thousandth of a millimetre for lengths and points (the usual
- * resolution of a drawing), a hundredth of a degree for angles, a hundredth of a square millimetre for areas, a
- * thousandth of a factor and of a number of revolutions.
- */
-const DECIMALS: Readonly<Record<ExpressionUnit | 'area', number>> = {
-  length: 3,
-  angle: 2,
-  area: 2,
-  density: 3,
-  curvature: 4,
-  gaussianCurvature: 6,
-  percent: 1,
-  factor: 3,
-  revolutions: 3,
-};
-
-/** The decimals of the components of a unit vector (a normal, an axis, a direction): four, as a cosine reads. */
-const DIRECTION_DECIMALS = 4;
-
-/** Formats values of the result in their units, each with its fixed decimals. */
-function formatter(locale: Locale, t: Translate) {
-  const fixed = (value: number, decimals: number) =>
-    // Without a sign where the value rounds to zero, so that a component of a normal reads 0, not -0.
-    new Intl.NumberFormat(locale, {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
-      signDisplay: 'negative',
-    }).format(value);
-  const number = (value: number, unit: ExpressionUnit | 'area') =>
-    unit === 'area'
-      ? `${fixed(value, DECIMALS.area)} ${t('unit.mm2')}`
-      : `${fixed(displayValue(unit, value), DECIMALS[unit])} ${t(UNIT_LABELS[unit])}`;
-  const point = (value: readonly number[]) => value.map((c) => fixed(c, DECIMALS.length)).join(' · ');
-  const vector = (value: readonly number[]) => value.map((c) => fixed(c, DIRECTION_DECIMALS)).join(' · ');
-  return { number, point, vector };
-}
-
 /** The rows of one measured object. */
 function itemRows(item: Revived<MeasureItemView>, locale: Locale, t: Translate): Row[] {
-  const f = formatter(locale, t);
+  const f = measureFormat(locale, t);
   const rows: Row[] = [];
   const optional = (label: MessageKey, value: string | null) => {
     if (value !== null) {
@@ -137,7 +73,7 @@ function itemRows(item: Revived<MeasureItemView>, locale: Locale, t: Translate):
 
 /** The rows of a pair of measured objects. */
 function pairRows(pair: Revived<MeasurePairView>, locale: Locale, t: Translate): Row[] {
-  const f = formatter(locale, t);
+  const f = measureFormat(locale, t);
   const [dx, dy, dz] = pair.delta;
   const rows: Row[] = [
     [t('measure.distance'), f.number(pair.distance, 'length')],
@@ -177,7 +113,7 @@ function useDistanceDisplay(viewer: Viewer | null, pair: Revived<MeasurePairView
         { point: pair.to, style: FOOT_STYLE },
       ],
     });
-    const text = formatter(locale, t).number(pair.distance, 'length');
+    const text = measureFormat(locale, t).number(pair.distance, 'length');
     const removeLabel = viewer.addOverlay((overlay) => {
       const context = overlay.context;
       const middle = overlay.project([
