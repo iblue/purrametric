@@ -6,9 +6,11 @@
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use pm_analysis::ContinuityTolerances;
 use pm_analysis::prelude::*;
-use pm_geometry::{Circle, Continuity, Curve, CurveEval, Frame, KnotVector, Line, NurbsCurve, Surface, SurfaceEval};
+use pm_geometry::{
+    Circle, Continuity, ContinuityTolerances, Curve, CurveEval, Frame, KnotVector, Line, NurbsCurve, Surface,
+    SurfaceEval,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, cos, sin};
 use pm_oriented_geometry::prelude::*;

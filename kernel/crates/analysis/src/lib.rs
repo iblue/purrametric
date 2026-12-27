@@ -35,9 +35,8 @@ mod value_lattice;
 pub use body_mesh::{BodyMesh, BodyMeshError};
 pub use check::DeepCheckError;
 pub use continuity::{
-    CONTINUITY_CORNER_FACTOR, CONTINUITY_CURVATURE_FLOOR, CONTINUITY_NEAR_SMOOTH_ANGLE, CONTINUITY_NEAR_SMOOTH_PROBES,
-    CONTINUITY_RATE_FLOOR, CONTINUITY_REFINEMENT, CONTINUITY_WARN_FACTOR, ContinuitySample, ContinuityStatus,
-    ContinuityTolerances, EdgeContinuity, EdgeKind, MissedOrder, Worst,
+    CONTINUITY_CORNER_FACTOR, CONTINUITY_NEAR_SMOOTH_ANGLE, CONTINUITY_NEAR_SMOOTH_PROBES, CONTINUITY_REFINEMENT,
+    CONTINUITY_WARN_FACTOR, ContinuitySample, ContinuityStatus, EdgeContinuity, EdgeKind, MissedOrder, Worst,
 };
 pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
 pub use face_maps::{CURVATURE_MAP_TOLERANCE, CurvatureMap, CurvatureScale, NORMAL_MAP_TOLERANCE, NormalMap};
@@ -56,7 +55,7 @@ pub use value_lattice::{LATTICE_LEVELS, LATTICE_MAX_VALUES, Meshed, ValueLattice
 
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CombTooth, Continuity, ParameterAxis};
+use pm_geometry::{CombTooth, Continuity, ContinuityTolerances, ParameterAxis};
 use pm_numerics::{Box3, QuadratureTarget, SolveError, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, VertexRef, World};
