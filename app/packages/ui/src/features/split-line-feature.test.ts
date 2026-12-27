@@ -21,7 +21,7 @@ import {
 import { newTransformSketch } from './transform-sketch-feature';
 
 /** A split line along the Surface Sketch, and one awaiting its sketch. */
-const ALONG = { type: 'splitLine', sketch: SURFACE_SKETCH, line: null } as const;
+const ALONG = { type: 'splitLine', sketch: SURFACE_SKETCH } as const;
 const AWAITING = { ...ALONG, sketch: null } as const;
 /** A split line along a line in the middle of the face of the part, and one awaiting its face. */
 const ACROSS = { type: 'splitLine', sketch: null, line: { face: FACE, held: 'u', share: 0.5 } } as const;

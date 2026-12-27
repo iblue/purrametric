@@ -69,7 +69,7 @@ const SKETCH = optionalNameField<SplitLineSpec>(
 const FACE = optionalNameField<SplitLineSpec>(
   { id: 'face', label: 'splitLine.face', hint: 'splitLine.faceHint', kinds: ['face'] },
   (spec) => spec.line?.face ?? null,
-  (spec, face) => (spec.line === null ? spec : { ...spec, line: { ...spec.line, face } }),
+  (spec, face) => (spec.line === undefined ? spec : { ...spec, line: { ...spec.line, face } }),
 );
 
 /** The number of a split line along a surface: the place of the line. */
@@ -77,12 +77,12 @@ const PLACE: Revived<FeatureParameter> = { type: 'share' };
 
 /** Whether the feature has its sketch, or the face of its line. */
 export function complete({ sketch, line }: SplitLineSpec): boolean {
-  return line === null ? sketch !== null : line.face !== null;
+  return line === undefined ? sketch !== null : line.face !== null;
 }
 
 /** The parameters of a split line along the sketch `sketch`, none until picked. */
 function alongSketch(sketch: NameId | null): SplitLineSpec {
-  return { type: 'splitLine', sketch, line: null };
+  return { type: 'splitLine', sketch };
 }
 
 /** The parameters of a split line in the middle of `face`, none until picked, along the line of constant u. */
@@ -164,12 +164,12 @@ function SplitLinePage({ spec, change }: FeaturePageProps<'splitLine'>) {
     <Section title="splitLine.section" icon="splitLine">
       <ChoiceField
         label="splitLine.along"
-        value={line === null ? 'sketch' : 'line'}
+        value={line === undefined ? 'sketch' : 'line'}
         options={ALONG_OPTIONS}
         change={(along) => change(along === 'sketch' ? alongSketch(null) : alongLine(null))}
       />
-      <SelectionBox field={line === null ? SKETCH : FACE} spec={spec} change={change} />
-      {line !== null && <LineFields line={line} change={(changed) => change({ ...spec, line: changed })} />}
+      <SelectionBox field={line === undefined ? SKETCH : FACE} spec={spec} change={change} />
+      {line !== undefined && <LineFields line={line} change={(changed) => change({ ...spec, line: changed })} />}
     </Section>
   );
 }
@@ -179,8 +179,8 @@ export const SPLIT_LINE_FEATURE: FeatureModule<'splitLine'> = {
   kind: 'splitLine',
   icon: 'splitLine',
   label: 'token.SplitLine',
-  numbers: ({ line }) => (line === null ? [] : [PLACE]),
-  fields: ({ line }) => [line === null ? SKETCH : FACE],
+  numbers: ({ line }) => (line === undefined ? [] : [PLACE]),
+  fields: ({ line }) => [line === undefined ? SKETCH : FACE],
   previewable: complete,
   previewModes: true,
   kernelDecides: false,

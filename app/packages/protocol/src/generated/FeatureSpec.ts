@@ -803,10 +803,10 @@ propagate: boolean, } | { "type": "splitLine",
  */
 sketch: NameId | null, 
 /**
- * The line of the Surface of a Face to split along, instead of a sketch; absent in files written before a Split
- * Line could take one.
+ * The line of the Surface of a Face to split along, instead of a sketch. Left out without one, as in files
+ * written before a Split Line could take one, so that a kernel that knows no such line reads the feature.
  */
-line: SurfaceLine | null, } | { "type": "subd", 
+line?: SurfaceLine, } | { "type": "subd", 
 /**
  * Whether a face of the result may reach across the edges of the cage.
  */

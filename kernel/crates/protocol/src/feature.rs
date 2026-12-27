@@ -597,9 +597,10 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
     SplitLine {
         /// The sketch, on Faces or in a plane. None while a draft awaits it, and where the feature splits along `line`.
         sketch: Option<R>,
-        /// The line of the Surface of a Face to split along, instead of a sketch; absent in files written before a Split
-        /// Line could take one.
-        #[serde(default = "Option::default")]
+        /// The line of the Surface of a Face to split along, instead of a sketch. Left out without one, as in files
+        /// written before a Split Line could take one, so that a kernel that knows no such line reads the feature.
+        #[serde(default = "Option::default", skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         line: Option<SurfaceLine<R>>,
     },
     /// The bodies of the surface of a control cage: a solid where the cage closes, a sheet where it has a boundary. The

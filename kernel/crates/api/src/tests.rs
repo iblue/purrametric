@@ -15241,6 +15241,11 @@ fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_surviv
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
+    // The file does not tell that there is no line of a Surface: a kernel without such lines refuses an unknown field.
+    let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    let written = &file["features"][3]["spec"];
+    assert_eq!(written["type"], "splitLine");
+    assert!(written.get("line").is_none(), "{written}");
     let (opened, opened_views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(opened.features.len(), 4);
     assert!(matches!(opened.features[3].spec, FeatureSpec::SplitLine { .. }));
