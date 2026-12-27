@@ -22,6 +22,7 @@ mod columns;
 mod continuity;
 mod curvature;
 mod distance;
+mod face_maps;
 mod inquiry;
 mod mass;
 mod mesh;
@@ -29,6 +30,7 @@ mod nearest;
 mod surface_curvature;
 mod tessellate;
 mod traced;
+mod value_lattice;
 
 pub use body_mesh::{BodyMesh, BodyMeshError};
 pub use check::DeepCheckError;
@@ -38,6 +40,7 @@ pub use continuity::{
     ContinuityTolerances, EdgeContinuity, EdgeKind, Worst,
 };
 pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
+pub use face_maps::{CURVATURE_MAP_TOLERANCE, CurvatureMap, CurvatureScale, NORMAL_MAP_TOLERANCE, NormalMap};
 pub use inquiry::{PairMeasure, Shape};
 pub use mass::{BodyMeasure, MassProperties, MeasureError};
 pub use mesh::{BoundaryMesh, FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
@@ -49,6 +52,7 @@ pub use surface_curvature::{
 };
 pub use tessellate::{FINEST_BOUNDARY_CHORD, finer_boundary_chord};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
+pub use value_lattice::{LATTICE_LEVELS, LATTICE_MAX_VALUES, Meshed, ValueLattice, lattice_nodes};
 
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;

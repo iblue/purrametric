@@ -1132,7 +1132,7 @@ fn tight_rim_round() -> Surface {
 }
 
 /// A sheet of the one face [u0, u1] × [v0, v1] of `surface`, bounded by its parameter lines, everything named.
-fn rectangle_on(surface: Surface, (u0, u1): (f64, f64), (v0, v1): (f64, f64)) -> (World, FaceId) {
+pub(crate) fn rectangle_on(surface: Surface, (u0, u1): (f64, f64), (v0, v1): (f64, f64)) -> (World, FaceId) {
     let mut world = World::new();
     let shell = sheet(&mut world, 4);
     let line = |axis: ParameterAxis, at: f64| surface.parameter_line(axis, at).expect("a parameter line");

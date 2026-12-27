@@ -110,11 +110,10 @@ impl CurvatureQuantity {
         CurvatureQuantity::Radius,
     ];
 
-    /// The value of the quantity where the principal curvatures are `k1` ≥ `k2`.
+    /// The value of the quantity at a point.
     ///
     /// # Parameters
-    /// - `k1`: the larger principal curvature, in 1/mm.
-    /// - `k2`: the smaller one, in 1/mm.
+    /// - `curvatures`: the principal curvatures k1 ≥ k2 of the point, in 1/mm.
     ///
     /// # Returns
     /// The value in the unit of the quantity; the radius is infinite where both curvatures are 0.
@@ -128,7 +127,8 @@ impl CurvatureQuantity {
     /// assert_eq!(CurvatureQuantity::Gaussian.of([0.5, -0.25]), -0.125);
     /// assert_eq!(CurvatureQuantity::Radius.of([0.5, -0.25]), 2.0);
     /// ```
-    pub fn of(self, [k1, k2]: [f64; 2]) -> f64 {
+    pub fn of(self, curvatures: [f64; 2]) -> f64 {
+        let [k1, k2] = curvatures;
         match self {
             CurvatureQuantity::Gaussian => k1 * k2,
             CurvatureQuantity::Mean => (k1 + k2) / 2.0,
@@ -189,7 +189,7 @@ pub struct CurvatureRanges {
 ///
 /// # Preconditions
 /// The order of `d` is at least 2.
-fn curvature_from(face: FaceRef<'_>, d: &SurfaceDerivatives) -> Option<PointCurvature> {
+pub(crate) fn curvature_from(face: FaceRef<'_>, d: &SurfaceDerivatives) -> Option<PointCurvature> {
     let principal = d.fundamental_forms()?.principal();
     // The forms bend positive towards S_u × S_v; the face bulges out where it bends away from its outward
     // normal, which is S_u × S_v on an outward face.
@@ -252,6 +252,31 @@ fn percentile(values: &mut [(f64, f64)], share: f64) -> Option<f64> {
 }
 
 impl CurvatureRanges {
+    /// The range of one quantity.
+    ///
+    /// # Parameters
+    /// - `quantity`: the quantity.
+    ///
+    /// # Returns
+    /// Its range [lo, hi], in its unit.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::{CurvatureQuantity, CurvatureRanges};
+    ///
+    /// let ranges = CurvatureRanges::of(&[]);
+    /// assert_eq!(ranges.of_quantity(CurvatureQuantity::Mean), ranges.mean);
+    /// ```
+    pub fn of_quantity(&self, quantity: CurvatureQuantity) -> [f64; 2] {
+        match quantity {
+            CurvatureQuantity::Gaussian => self.gaussian,
+            CurvatureQuantity::Mean => self.mean,
+            CurvatureQuantity::Max => self.max,
+            CurvatureQuantity::Min => self.min,
+            CurvatureQuantity::Radius => self.radius,
+        }
+    }
+
     /// The automatic ranges over meshes with the curvatures of their points ([`crate::AnalysisFaceRef::mesh_curvatures`]):
     /// per quantity the [`CURVATURE_PERCENTILES`] of its values over the points where it is not flat (its curvature
     /// is above [`CURVATURE_FLAT`]; the Gaussian curvature is flat where one principal curvature is), weighted by the
