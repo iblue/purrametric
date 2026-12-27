@@ -1404,6 +1404,9 @@ impl Coded for BlendError {
             BlendError::NoCap(_) => {
                 data.segment("NoCap");
             }
+            BlendError::SheetOpen(..) => {
+                data.segment("SheetOpen");
+            }
             BlendError::WallBeyondEnd(..) => {
                 data.segment("WallBeyondEnd");
             }
@@ -3193,6 +3196,29 @@ mod tests {
         let view = error_view(&FeatureError::Operation(failure), &mut names);
         assert_eq!(view.code, "Operation.Blend.WallBeyondEnd");
         assert_eq!(view.objects, vec![names.id(&end), names.id(&face())]);
+        assert_eq!(view.position, Some([1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn an_end_in_the_opening_of_a_sheet_is_named_by_its_vertex_and_the_free_edge() {
+        let (end, free) = (
+            Name::numbered(None, Token::Point, 5),
+            Name::numbered(None, Token::Line, 6),
+        );
+        let error = BlendError::SheetOpen(
+            <pm_topology::VertexId as pm_arena::Id>::from_index(3),
+            <pm_topology::EdgeId as pm_arena::Id>::from_index(4),
+        );
+        let failure = OperationFailure {
+            operation: OperationKind::Blend,
+            error: OperationError::Blend(Box::new(error)),
+            objects: vec![end.clone(), free.clone()],
+            position: Some(Vec3::X),
+        };
+        let mut names = NameTable::new();
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Blend.SheetOpen");
+        assert_eq!(view.objects, vec![names.id(&end), names.id(&free)]);
         assert_eq!(view.position, Some([1.0, 0.0, 0.0]));
     }
 
