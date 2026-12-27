@@ -17,7 +17,7 @@
       "centroid": [
         -0.8101278779164534,
         6.007663729369709,
-        3.219624916982529e-12
+        3.2196221116400767e-12
       ],
       "min": [
         -36.80442116477272,
@@ -52,13 +52,13 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 44
+        "CurveEvaluations": 60
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 396,
+        "CurveEvaluations": 420,
         "CurveSurfaceIntersections": 24,
         "Projections": 24,
         "SurfaceEvaluations": 264
@@ -67,7 +67,7 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 44
+        "CurveEvaluations": 60
       }
     },
     {
@@ -75,14 +75,16 @@
       "counters": {
         "CandidatePairs": 17,
         "Classifications": 27,
-        "CurveEvaluations": 864,
+        "CurveEvaluations": 946,
         "CurveSurfaceIntersections": 44,
         "FaceIntersections": 4,
         "IsolationParts": 674,
         "LeafCopies": 7,
-        "Projections": 250,
+        "NewtonSolves": 13,
+        "NewtonSteps": 23,
+        "Projections": 244,
         "RootSteps": 4,
-        "SurfaceEvaluations": 477,
+        "SurfaceEvaluations": 525,
         "SurfaceIntersections": 4
       }
     },
@@ -90,12 +92,12 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 30,
-        "CurveEvaluations": 2395,
+        "CurveEvaluations": 2455,
         "CurveSurfaceIntersections": 120,
         "LeafCopies": 32,
         "Projections": 491,
         "RootSteps": 695,
-        "SurfaceEvaluations": 914
+        "SurfaceEvaluations": 998
       }
     },
     {
@@ -126,14 +128,14 @@
       "counters": {
         "CandidatePairs": 96,
         "Classifications": 2,
-        "CurveEvaluations": 908,
+        "CurveEvaluations": 934,
         "CurveSurfaceIntersections": 71,
         "LeafCopies": 14,
         "NewtonSolves": 96,
         "NewtonSteps": 82,
         "Projections": 130,
         "RootSteps": 645,
-        "SurfaceEvaluations": 2585
+        "SurfaceEvaluations": 2619
       }
     }
   ]
