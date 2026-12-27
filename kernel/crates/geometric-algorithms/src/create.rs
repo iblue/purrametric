@@ -2671,7 +2671,7 @@ mod tests {
         let plane = Surface::Plane(Plane::new(
             Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
         ));
-        let _ = fitted_surface(&plane, Box2::unbounded());
+        let _ = fitted_surface(&plane, Box2::unbounded(), FIT_ACCURACY);
     }
 
     /// The guide along the whole `curve` with its parameters at the sections, a chain of one piece over their hull.
