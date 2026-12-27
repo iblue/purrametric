@@ -2445,20 +2445,21 @@ fn a_face_at_rest_is_cut_by_the_side_beyond_a_vanished_round_on_either_side_of_i
 }
 
 #[test]
-fn a_vanished_round_is_refused_until_the_side_that_leans_over_a_face_at_rest_has_come_to_its_ring() {
+fn a_step_stands_beside_a_vanished_round_until_the_side_that_leans_over_a_face_at_rest_has_come_to_its_ring() {
     // The side of the disc leans in by the angle whose tangent is 0.1, and all but the foot moves inwards by t. The
     // round touches the foot at the radius of its centre and sweeps what lies above up to there. By less than its
     // radius a step stands over that ring, and something is left of the round above the step. By its radius nothing is
     // left of it, and the image of the side still passes the ring outside: up to the plane of the foot it would take a
-    // strip of the round with it. From the distance on at which it goes through the ring the round is covered.
+    // strip of the round with it. So the step stands up to where the side crosses it. From the distance on at which the
+    // side goes through the ring the round is covered.
     let lean: f64 = -0.1;
     let slope = sqrt(1.0 + lean * lean);
     let (sine, cosine) = (-lean / slope, 1.0 / slope);
     let mut world = World::new();
     let (body, foot) = disc_rounded_at_its_foot(&mut world, lean);
     let ring = 30.0 - 2.0 * (1.0 + sine) / cosine;
-    let over = world.face(foot).edges().next().expect("a rim").id();
-    assert!((world.edge(over).middle().length() - ring).abs() < 1e-9);
+    let over = world.face(foot).edges().next().expect("a rim");
+    assert!((over.middle().length() - ring).abs() < 1e-9);
     let moved = |t: f64| move |face: FaceId| if face == foot { 0.0 } else { -t };
     let radius = |y: f64, t: f64| 30.0 + lean * y - t * slope;
 
@@ -2479,12 +2480,14 @@ fn a_vanished_round_is_refused_until_the_side_that_leans_over_a_face_at_rest_has
 
     let through_the_ring = 2.0 * (1.0 + sine);
     for t in [2.0, 2.1, through_the_ring - 0.002] {
-        let refused = world.offset_solid(body, |face| FaceImage::offset(moved(t)(face)), keep);
-        assert_eq!(
-            refused,
-            Err(SolidOffsetError::UnevenWall(SkinFace::Step(over))),
-            "by {t}"
-        );
+        let [kept] = regular_offset(&mut world, body, moved(t))[..] else {
+            panic!("one solid by {t}");
+        };
+        let crossed = (radius(0.0, t) - ring) / -lean;
+        let expected = PI * ring * ring * crossed + frustum(ring, radius(25.0 - t, t), 25.0 - t - crossed);
+        let found = volume(&world, kept);
+        assert!(near(found, expected), "by {t}: {found} instead of {expected}");
+        assert_eq!(counts(&world, kept), (4, 3, 0), "by {t}");
     }
     for t in [through_the_ring, 2.25, 3.0] {
         let [kept] = regular_offset(&mut world, body, moved(t))[..] else {

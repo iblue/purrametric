@@ -78,6 +78,7 @@ use pm_topology::{BodyId, BodyKind, EdgeId, EdgeRef, FaceId, LaneRef, VertexId, 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod arranged;
 mod beside;
 mod built;
 mod corner;
@@ -109,6 +110,7 @@ mod swept;
 mod vertex;
 mod wall;
 
+pub(crate) use arranged::{Unarranged, arranged};
 pub(crate) use built::built;
 pub use image::FaceImage;
 use kind::{EdgeKind, kind_along};
@@ -205,8 +207,8 @@ pub enum SkinError {
     Unclosed(FaceId),
 }
 
-/// A face of a skin by what it comes from: what a failure names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A face of a skin by what it comes from: what a failure names. Ordered by the kind and then by the ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SkinFace {
     /// The image of this face.
     Image(FaceId),
@@ -310,6 +312,29 @@ impl Skin {
     pub(crate) fn folded(&self, world: &World) -> Option<FaceId> {
         let asked: Vec<(FaceId, FaceId)> = self.foldable_images(world).copied().collect();
         first_folded(world, &asked)
+    }
+
+    /// Why the skin is no body by its own faces; none where they hold. Every other question of the new body takes
+    /// points in its faces, and a face whose loops cross has no inside, so this one comes first.
+    ///
+    /// # Returns
+    /// [`SkinError::VertexSplits`] with the vertex at which the skin does not close ([`Skin::apart`]), else
+    /// [`SkinError::LoopsPass`] with a face whose loops bound no region ([`Skin::invalid_region`]), else
+    /// [`SkinError::SurfaceEnds`] with one that folds over itself inside its loops ([`Skin::folded`]).
+    ///
+    /// # Preconditions
+    /// `world` holds the skin as it was built.
+    ///
+    /// # Cost
+    /// That of [`Skin::invalid_region`] and of [`Skin::folded`].
+    pub(crate) fn unsound(&self, world: &World) -> Option<SkinError> {
+        if let Some(vertex) = self.apart {
+            return Some(SkinError::VertexSplits(vertex));
+        }
+        if let Some(face) = self.invalid_region(world) {
+            return Some(SkinError::LoopsPass(face));
+        }
+        self.folded(world).map(SkinError::SurfaceEnds)
     }
 
     /// The faces given whose image differs from the face as a point set ([`Skin::changed`]), each with its image, in

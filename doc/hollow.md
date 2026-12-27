@@ -60,7 +60,18 @@ The same rule in the plane builds the walls of thin features: the offsets of a c
 
 1. If R keeps the topology of B and does not penetrate itself (checks below), O is the solid that R bounds. A Face that keeps no region beside its neighbours is missing from it ([Faces that vanish](#faces-that-vanish)): then that solid stands only where [the proof](#the-proof-of-the-walls) does not refute it.
 2. If the boundary of B splits into cycles, ∂B = ∂B₀ ∓ ∂M, whose auxiliary faces cancel each other and are moved like the face on whose surface they lie, then R(B) = R(B₀) ∓ R(M) and w = w₀ ∓ w_M. Where R(B₀) and R(M) are embedded, O = O(B₀) ∖ O(M) or O(B₀) ∪ O(M), exactly and without assumption about the position of the two. The decomposition that is built is the features at inner loops. That holds for R. Where the image of a Face ends beside no other, O is not what R winds around, and no piece knows of the ends of another: a solid built this way stands only where [the proof](#the-proof-of-the-walls) does not refute it.
-3. What is neither embedded nor decomposable fails with the object at which R changes topology (validity), and where a solid was built but refuted, with the Face or the Edge at which its walls are uneven (`UnevenWall`).
+3. What is neither embedded nor decomposable, or whose pieces fail or are refuted, is built from the images of its Faces alone, divided where they meet, whatever becomes of the topology ([The offset by the arrangement of its raw images](#the-offset-by-the-arrangement-of-its-raw-images)).
+4. Where that gives nothing either, the offset fails with the object at which R changes topology (validity), and where a solid was built but refuted, with the Face or the Edge at which its walls are uneven (`UnevenWall`).
+
+The first of these ways whose offset stands is taken:
+
+| Way | Gives an offset where | The proof is asked |
+|---|---|---|
+| the skin of B | R keeps the topology of B, but for Faces that keep no region | where a Face is missing |
+| the pieces of B | the boundary of B splits at its shells and at features at inner Loops, and each piece has an offset | always |
+| the arrangement of the raw images | the images reach as far as O, and no two bounds of O lie on each other within their tolerances where they part | always |
+
+Each way builds the same offset where it builds one. The one before is taken because it needs less: a skin asks every Face about its neighbours alone, the arrangement every image about all others near it.
 
 **Features at inner loops.** A loop L of a face F that bounds a disc on the surface of F (every inner loop of a plane, on a periodic surface one that does not wind around it) is the foot of a feature M: the faces beyond L, collected via their edges up to faces they reach only at inner loops (the other end of a through hole). The kind follows from the edges of its feet:
 
@@ -70,13 +81,13 @@ The same rule in the plane builds the walls of thin features: the offsets of a c
 | all concave (boss or rib within the face) | protrusion | B₀ ∪ M | O(B₀) ∪ O(M) |
 | mixed or smooth | no feature | – | – |
 
-B₀ is B without the faces of M, each face with a foot closed over it. M is closed by caps: the pieces of the surfaces of the feet within the loops. Each face of M is moved as in B, each cap like the face of its foot, so that the caps cancel in R(B₀) ∓ R(M). It is decomposed when R(B) does not keep the topology at a face with inner loops (`LoopsPass`, `Crosses`): at all inner loops of B that are features. B₀ and each M are offset again by the same rule. If O is empty (a ring or a plate that is not thicker than 2t), the feature fails with `NoRoomForWalls`: nothing is hollowed out (reports 2026-11-26-234046 and -234137, "Shell 9 does nothing. Should error."; until 2026-11-27 the whole body stayed wall and the feature did nothing).
+B₀ is B without the faces of M, each face with a foot closed over it. M is closed by caps: the pieces of the surfaces of the feet within the loops. Each face of M is moved as in B, each cap like the face of its foot, so that the caps cancel in R(B₀) ∓ R(M). It is decomposed at all inner loops of B that are features. B₀ and each M are offset again by the same rule. If O is empty (a ring or a plate that is not thicker than 2t), the feature fails with `NoRoomForWalls`: nothing is hollowed out (reports 2026-11-26-234046 and -234137, "Shell 9 does nothing. Should error."; until 2026-11-27 the whole body stayed wall and the feature did nothing).
 
 **Names.** The wall of a face is called `Offset(Face)` after the face whose offset it is (token `Offset`); a face of O on an opened face is called `Side(Face)`. The faces of B keep their names, also the pieces of an opened face that remain boundary. The body keeps the name of B. Edges and vertices are named by the namer at the end of the feature. A query of CADFS for `OFFSET_FACE` of a face names the wall `Offset(Face)`, one for `OFFSET_EDGE` of an edge the edge between the walls (or wall and boundary) of the two faces of this edge.
 
 ## Validity of the offset
 
-The raw offset is built if it can keep the topology of B. The plan checks this before the World changes, and the offset is checked after building; what does not hold and cannot be decomposed is a clean failure with the object that shows it, never an invalid body for the Boolean:
+The raw offset is built if it can keep the topology of B. The plan checks this before the World changes, and the offset is checked after building; what does not hold is taken by its pieces or by the arrangement, and where these give nothing it is a clean failure with the object that shows it, never an invalid body for the Boolean:
 
 | Check | Error (`SkinError`) | Example |
 |---|---|---|
@@ -90,6 +101,66 @@ The raw offset is built if it can keep the topology of B. The plan checks this b
 | no two faces without a common edge intersect | `Crosses(Face, Face)` | cavity that grows into the wall |
 
 The side of a loop relative to another is read at the nearest point of the other loop: in a lane to its left, at a corner that turns toward the face, to the left of both lanes, at a corner that turns away from it, to the left of one of the two. A lane on whose line through the corner the point lies within the tolerances tells no side there: the point lies on its extension beyond the corner, and the other lane decides; on the lines of both, the point lies on the loop. (A ring with a bar through its wall: the end of the arc where the bar left the outer circle lies on the extension of the edge of the bar inside the hole, whose corner with the inner arc is the place of the inner loop nearest to it.) Checked are start and midpoint of each lane. A loop that crosses another between these points, and a loop the plan does not compare at all (one whose lanes all lay on a face that vanished, rebuilt from the new edges where the faces around that gap meet), are found once the offset is built: the skin of every solid asks every face that changed with the exact test of the full check, which for the offset of a whole solid is every face, before anything takes a point in a face ([local-face-operations.md](local-face-operations.md#the-solid-taken-by-its-features), "A skin holds only where the Loops of each of its Faces bound a region"). The old tutorial part shows why: a block with a boss whose top edges are rounded with 5, a pocket in the boss 10 from its sides, hollowed by 5 inward. The rounds vanish, and the top of the boss meets the offsets of the sides along new edges that lie on the offsets of the walls of the pocket: its two loops lie on each other, and the nested difference raised a bug at a point in that face. Asked, the skin fails with `LoopsPass`, and the offset is taken by its features: the pocket is a depression, taken out of the offset of the block with the boss, of which nothing of the boss is left beside it.
+
+## The offset by the arrangement of its raw images
+
+Module `skin/arranged` in `pm-operations`, the last of the ways of `offset_solid` ([Principle](#principle)): where the skin of the solid fails or is refuted, and so do its pieces.
+
+**Goal.** The offset O of a solid exists at every thickness; only its topology may differ from that of B. Where it differs, O is built without the question which Edge or Vertex of B becomes what.
+
+**Principle.** *Every point of the boundary of O lies on the image of a Face of B, or on the normals over an Edge at which one image goes farther than the next.* So O follows in five steps:
+
+1. **Raw offset** (`raw.rs`): the image of each Face, so large that together the images hold all of the boundary of O, whatever crosses whatever.
+2. **Arrangement** (`operations/src/arrangement`, the one of the Boolean): the raw images divided where they meet.
+3. **Choice**: a piece stays where O lies on one side of it and nothing of O on the other. It is cut wherever another image meets it, so one of its inner points tells it for all of it. Where O lies before the piece, on the side its normals point to, it stays turned round: a bar that stands on a plate near its side reaches over that side, and what reaches over lies on the image of the top of the plate from below.
+4. **Solids**: the pieces that stay, joined along the cuts, close to the solids of O, as many as it has parts. They are asked what every feature asks of its result; with a Face that is not valid they are refused.
+5. **Proof**: a piece was told at one point for all of it, which holds only as long as O ends at raw images alone. So the solids are asked like those of the other ways ([The proof of the walls](#the-proof-of-the-walls)).
+
+Which Faces vanish, which Edges move onto other Faces and which Vertices split follows from step 3 alone.
+
+The choice is made by the definition of the wall as a set of points ([The walls as a set of points](#the-walls-as-a-set-of-points)), not by the winding number of R: a bar offset by more than its diameter has its side turned inside out twice over, and R winds around its middle once again, though nothing of the bar is left. A piece is asked at one of its inner points, and at the next where that one is not told.
+
+### The raw offset
+
+Faces stay together where their images go on into each other over their common Edge: where they are tangent along it and move alike, where a step stands between them, where neither moves. Such a patch is one sheet, built by the skin. Over every other Edge the images part or cross, and each is taken as far as the ones beside it reach:
+
+| Loop of a Face | Its place in the raw offset |
+|---|---|
+| every Edge holds the Face to its patch | the image of the Loop |
+| no Edge does, and the Face lies inside the Loop | the outline of a box that holds the Face and all points at which the images beside it are met |
+| no Edge does, and it winds around the Surface | the ring at the end of that box, or nothing where the Surface closes there at a pole |
+| no Edge does, and it bounds a hole | nothing: the image covers it |
+| some Edges do | the image of the Loop, run on where the images meet beyond the Face or straight over its Edge |
+
+**A step beside a Face turned inside out** (`raw/step.rs`). Such a Face has no image, but it sweeps a wall: up to the centres about which it bends. Along a smooth Edge to a Face that stays these centres lie on the normals over the Edge, and where the image of no other Face comes past the Face turned inside out, that wall ends on them, as at a step between two images. So a step stands over the Edge, from the Edge itself up to the distance, and the choice keeps what bounds O of it. Beside a Face that moves there is none: its image goes on past the Face turned inside out ([The walls as a set of points](#the-walls-as-a-set-of-points), the first row).
+
+**The sheet of a patch** (`raw/sheet.rs`). The Lanes of a Loop between two Edges that hold are free: of the boundary of the image there it is known only that it lies beyond every point at which another image is met. So a Face is not grown by one length along all its free Edges, which fails where two of them run together, part, or end at a round; where it has to grow it is led around those points by straight sides in the parameter plane, run of Lanes by run.
+
+| Lanes of a free stretch | What bounds the Face there |
+|---|---|
+| the image beside each is met before it, or not at all | the Lanes |
+| Lanes that follow each other, beyond each of which, or straight over it, an image is met | the convex hull of the Lanes and of the points met beyond them, each farther out by a quarter of the thickness, from the start of the first Lane to the end of the last |
+| the same, where the hull goes around their start or end and the Edge that holds there does not run on out of the Face (the side below a round that stands on a ledge: from the foot of the round its Lanes turn by more than half a turn) | a line around the same points in the order of the Lanes that turns to the left alone, however far around |
+| all of them, and they close in one Vertex around a hole of the Face | nothing: the image covers the hole |
+| the one beside an Edge that holds and runs on out of the Face there | the hull as well, from the new end of that Edge; not around what lies on that Edge as it runs on, or beyond it: the image ends there |
+| the one beside an Edge that holds and runs on into the Face: the inner angle between the two is more than a half turn | a slit along that Edge back to the Vertex, and from there what the rows above say |
+| those between the two parts of an Edge that a hole cuts, both of which have to run on | an Edge that joins the parts: the images of the Faces on both its sides cover the hole up to it |
+
+Where the hull goes around a Vertex at which it should begin or end beside a Lane that stays, or comes to it through the Face, along that Lane or past it, it takes in that Lane too.
+
+All Edges that hold at one Vertex run on by one length: until they have crossed the images met beside the Vertex and come out of the hulls on all their Faces. Where the Faces on both sides of a free Lane are tangent at the Vertex, as two rounds are that end in a corner of the flat Face between them, their images touch in the image of the Vertex and go no farther there: the Lane asks nothing of the Edges that hold. The offset fails where such an Edge has no continuation on both of its Faces, would run on along a Lane that stays or comes around to its other end on a closed Curve, and where the hull reaches around the Surface or over a pole.
+
+At an Edge at which the images cross before they come over it, each ends on the normals of its Face there: what lies beyond is what the crossing cuts away. A raw image that does not reach far enough leaves the boundary open, which is found in step 4 and never built.
+
+### Images that coincide or touch
+
+| Position of two images | Found as | What stays |
+|---|---|---|
+| on each other, their normals to one side (the walls of two coplanar Faces) | coincident Faces | one piece, of the Face that comes first by its id |
+| on each other, their normals to opposite sides, O on both sides or on none (a gap or a plate of exactly twice the thickness) | coincident Faces | none |
+| on each other, their normals to opposite sides, O on one side | coincident Faces | one piece, of the Face that stays as it is, not of the one turned round |
+| one touches the other in a point or along a Curve | no cut, or a cut both sides of which are told alike | what an inner point of the piece tells, which lies away from the touch |
+| the image of a Face lies on a Face that rests | coincident Faces | as the first two rows: the Face that rests is its own image |
 
 ## The walls as a set of points
 
@@ -107,13 +178,15 @@ Which Faces drop out and how the pieces of a solid are combined follows from the
 
 The first row is the rule of the [Faces that vanish](#faces-that-vanish), said of points: a Face whose image keeps no region drops out, and the Faces beside it meet where their images cut. An opened Face beside a round of radius 2 and a wall of 3 behind the round: the wall is 3 thick up to the plane of the opening. Which Face is behind the round, the place of the round nearest to the point tells: a point past the centre of the round, beyond the Edge of the wall, lies nearest to the other Edge of the round; before the centre it lies over the round itself, whose image passes over it. Where the image of the next Face is turned inside out as well (two rounds in a row, the ball at a corner), the same is asked of that one.
 
+Far beyond an opening Edge, over one and a half thicknesses from it, the place of the point alone does not tell: the image of a bent Face can have met that of the Face across on the way and have left it again. So the way is followed, on the image itself as it lies when it passes over the point, from over the Edge to the point, and both images have to pass at every place of it. The straight line between the two would cut through what the image goes around: from the side of a bar around the bar to its far side.
+
 At a Vertex the Edges of the corner of the Face decide together: at a corner of the Face that looks outwards the image ends where either Edge ends it, at one that looks into the Face where both do. Two Edges that run on along each other from their Vertex meet about a cusp of the Face, which looks outwards, or about a slit, which looks into it: which of the two, the other Edge tells as far away as the wall is thick, where it has bent off into the Face or out of it. Past the tip of a cusp a point lies beyond both. Such a cusp ends the top of a ledge below a round, where the round goes on smoothly into the side of the part; past it the side counts instead of the round, as past every end of an opening Edge the Face onto which the one across goes on there over a smooth Edge. So do Edges in a row that are shorter than the wall is thick (`skin/outline.rs`): the image covers what they bound once each has gone as far out as the image goes on beyond it, and of three Edges the middle one tells which of its neighbours counts. Past the side of a notch in the outline of a Face it is the outline where the image of that side has come by; where that side stays it is the floor of the notch, and past that its other side, whose image closes the notch over. A Loop that lies near a point as a whole is opened at its corner farthest from the place of the Face nearest to the point: a hole past which the images of all its sides have come is gone, while the sides, each on the other side of its corners now, still bound it. An Edge that bends around so far that a place on it lies beyond the Edge it meets at the corner (the end of a cylinder cut open along two lines, which turns by more than a right angle past them) goes by neither: on the way from that place to a point nothing crosses the other Edge, so that this ends nothing there; and into the gap between the two ends of the bent Edge the image goes on from both of them, so that it ends there where both the Edges at these ends end it. An image that goes on over an opening Edge up to the mitre ends, where a closing Edge meets the opening one, at the image of the Face across the closing one: behind that image nothing of it is left but what that image passes over itself, its own Edges to the two Faces left aside. A bar that stands across the side of a plate reaches over it only from the image of the top of the plate on; behind the round wall of a notch in a drafted side and below its floor the image of the side holds the wall, though its foot lies in the mouth of the notch. A slower Face that leans over a faster one from an opening Edge ends its image over it as well, but only as far along the Edge as the slower Face goes: past an end of the Edge at which that Face goes on smoothly into one of another thickness, a step stands, and beyond it the slower image ends nothing (one plane of a chamfer around a rounded top that stays, while the cone beside it moves). Where more than three sharp Edges meet and the wall opens at all of them, Faces that do not lie side by side end each other's images as well (the pyramid, whose tip splits).
 
 A point counts as told only where every bound that decides lies more than `NEAR` (10⁻⁴ mm) from it, and it is asked five times as far before and behind a Face. Past an end of a bent Edge the line of the Edge is only its tangent: how far the Edge run on has left it there is known from its curvature at the end, and up to twice as far from the line nothing is told.
 
 ### The proof of the walls
 
-A skin that keeps an image of every Face is R itself, and nothing more is asked of it. A Face that keeps no region is left out of the skin, and that says nothing of its image: the round over an Edge that moves in by more than its radius leaves nothing behind, but the top of a boss that moves down past the foot of the boss bounds a pit below it, and the Face the boss stands on closes over the pit, with a wall there as thick as the boss is high. The pieces of a solid are offset each by itself, and none of them knows where the image of a Face ends beside those of another piece. So in these two cases the definition is asked (`skin/proof.rs`), at places spread over all that can bound O: where the wall can end beside no image, on all images, and on all Faces of the solid that was built. It is asked three-valued, and only what contradicts it is refused. A skin that is refuted is taken by its pieces like one that fails; where these give nothing, the place at which the skin is refuted is what is told.
+A skin that keeps an image of every Face is R itself, and nothing more is asked of it. A Face that keeps no region is left out of the skin, and that says nothing of its image: the round over an Edge that moves in by more than its radius leaves nothing behind, but the top of a boss that moves down past the foot of the boss bounds a pit below it, and the Face the boss stands on closes over the pit, with a wall there as thick as the boss is high. The pieces of a solid are offset each by itself, and none of them knows where the image of a Face ends beside those of another piece. So in these two cases the definition is asked (`skin/proof.rs`), at places spread over all that can bound O: where the wall can end beside no image, on all images, and on all Faces of the solid that was built. It is asked three-valued, and only what contradicts it is refused. The solids of the arrangement are asked as well: each piece of an image was told at one point for all of it. At a corner where three chamfers meet and a passed round ends, the place over the middle of the corner lies beyond the normals over the round, but the image of the corner bounds O on their other side: told at the one point, the piece is gone, and the wall there is thinner by what that image cuts off. An offset that is refuted is taken by the next way like one that fails; where none stands, the place at which the first was refuted is what is told.
 
 | Asked | Where | Refused as |
 |---|---|---|

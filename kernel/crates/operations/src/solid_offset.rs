@@ -5,10 +5,10 @@
 //!
 //! 1. Where the raw offset keeps the topology of the solid and runs into nothing, it bounds the offset: the skin of
 //!    the solid.
-//! 2. Wherever the skin fails, with any of its failures, the solid B is taken by what it is made of: decomposed into
-//!    pieces whose boundaries add up to that of B, so that their raw offsets add up to that of B, and so do the
-//!    winding numbers. Each piece is offset by the same rule, and the offsets are combined by the boolean, which finds
-//!    every edge and vertex between them anew: a change of topology where a piece meets the rest needs no rule.
+//! 2. Where that skin fails, the solid B is taken by what it is made of: decomposed into pieces whose boundaries add up
+//!    to that of B, so that their raw offsets add up to that of B, and so do the winding numbers. Each piece is taken
+//!    by its skin or by its own pieces, and the results are combined by the boolean, which finds every edge and vertex
+//!    between them anew: a change of topology where a piece meets the rest needs no rule.
 //!
 //! | Decomposition | Piece M | B | Offset |
 //! |---|---|---|---|
@@ -27,15 +27,19 @@
 //!    Every piece has fewer faces than the solid, so that taking the pieces by the same rule ends. A solid of several
 //!    shells is decomposed at its shells first, the outer shell then at its features.
 //!
-//! 3. Where the solid has no pieces, or a piece fails in turn, it fails with the failure of its own skin, which names
-//!    what the caller sees: the half ball with its flat face moved past its top has no piece with fewer faces.
+//! 3. Where the solid has no pieces, or a piece fails in turn, the offset is built from the raw images of the faces
+//!    alone, divided where they meet ([`crate::skin::arranged`]), whatever becomes of the topology. That is no way for
+//!    a local operation, in which a face moves the piece of the solid it belongs to and no other.
+//!
+//! 4. Where that gives nothing either, the solid fails with the failure of its own skin, which names what the caller
+//!    sees. Where an offset was built but refuted, it fails with the place at which it is not the offset.
 //!
 //! In two cases nothing in the way an offset was built tells that it is the raw offset regularized. A skin takes a face
 //! that keeps no region beside its neighbours out, whatever its image bounds elsewhere: that of the top of a boss that
 //! moves down past the foot of the boss bounds a pit below it. And how the image of a face ends beside those of another
 //! piece no one asks where pieces are combined. Such an offset stands only where the wall between the faces and their
 //! images does not refute it ([`crate::skin::refuted`]): a refuted skin is taken by its pieces like one that fails, and
-//! fails with the place at which it is none where they give nothing, as a refuted offset by pieces does.
+//! a refuted offset by pieces by the arrangement of its images.
 //!
 //! The pieces are temporary bodies of the world, removed once their offsets exist; the offset may be empty (a ring
 //! thinner than twice the distance) or fall into several solids.
@@ -64,7 +68,7 @@ use crate::boolean::{BoolOp, BooleanError};
 use crate::merge;
 use crate::patch;
 use crate::sides;
-use crate::skin::{self, FaceImage, Refuted, SkinCell, SkinError, SkinFace};
+use crate::skin::{self, FaceImage, Refuted, SkinCell, SkinError, SkinFace, Unarranged};
 
 /// Why a solid has no offset.
 #[derive(Clone, Debug, PartialEq)]
@@ -1120,8 +1124,9 @@ pub(crate) enum Extent {
 
 /// See [`crate::OperationsWorld::offset_solid`]: by the skin of the solid ([`by_skin`]), unless a face is missing from
 /// it and it is refuted ([`skin::refuted`]); where that gives nothing by the pieces of the solid ([`by_pieces`]),
-/// unless they are refuted. Where the pieces give nothing either, the place at which the skin is none is what is told,
-/// not what kept its pieces from being combined.
+/// unless they are refuted; and where they give nothing either by the arrangement of the raw images
+/// ([`skin::arranged`]). Where that gives nothing as well, the first place at which one of them is no offset is what is
+/// told, and where none is known what kept the pieces from being combined.
 pub(crate) fn offset_solid(
     world: &mut World,
     body: BodyId,
@@ -1140,13 +1145,14 @@ pub(crate) fn offset_solid(
             Err(SolidOffsetError::from(place))
         }
     };
-    let failure = match by_skin(world, body, &images, &name, reading)? {
-        Ok(skin) if skin.is_whole => return Ok(skin.solids),
-        Ok(skin) => match proven(world, skin.solids) {
+    let failure = match by_skin(world, body, &images, &name, reading) {
+        Ok(Ok(skin)) if skin.is_whole => return Ok(skin.solids),
+        Ok(Ok(skin)) => match proven(world, skin.solids) {
             Ok(solids) => return Ok(solids),
             Err(refuted) => refuted,
         },
-        Err(failure) => SolidOffsetError::Skin(failure),
+        Ok(Err(failure)) => SolidOffsetError::Skin(failure),
+        Err(failure) => failure,
     };
     let pieces = by_pieces(
         world,
@@ -1158,11 +1164,28 @@ pub(crate) fn offset_solid(
         Extent::Bounded,
         failure.clone(),
     );
-    let solids = pieces.map_err(|of_pieces| match failure {
-        SolidOffsetError::UnevenWall(_) => failure,
-        SolidOffsetError::Skin(_) | SolidOffsetError::Boolean(_) => of_pieces,
-    })?;
-    proven(world, solids)
+    let of_pieces = match pieces.and_then(|solids| proven(world, solids)) {
+        Ok(solids) => return Ok(solids),
+        Err(failure) => failure,
+    };
+    skin::arranged(world, body, &images, &name).map_err(|unarranged| {
+        let of_arrangement = match unarranged {
+            Unarranged::Refuted(place) => Some(SolidOffsetError::from(place)),
+            Unarranged::NotAWall
+            | Unarranged::NoImage(_)
+            | Unarranged::EndsBefore(_)
+            | Unarranged::Arrangement(_)
+            | Unarranged::Untold(_)
+            | Unarranged::Open(_)
+            | Unarranged::Unsound(_) => None,
+        };
+        let is_place = |failure: &SolidOffsetError| matches!(failure, SolidOffsetError::UnevenWall(_));
+        [Some(failure), Some(of_pieces.clone()), of_arrangement]
+            .into_iter()
+            .flatten()
+            .find(is_place)
+            .unwrap_or(of_pieces)
+    })
 }
 
 /// The image of every face of the solid `body` (`image`).

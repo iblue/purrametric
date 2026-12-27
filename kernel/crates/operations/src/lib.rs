@@ -2263,7 +2263,7 @@ pub trait OperationsWorld {
     /// ([`SkinCell`]).
     ///
     /// # Errors
-    /// [`SolidOffsetError::Skin`] with the failure of the skin of the solid where no decomposition helps: those of
+    /// [`SolidOffsetError::Skin`] with the failure of the skin of the solid where nothing else helps: those of
     /// [`OperationsWorld::offset_faces`], [`SkinError::Steps`] where the step face at a smooth edge between faces whose
     /// images part does not close, and [`SkinError::Crosses`] where the images of two faces apart cut each other;
     /// [`SolidOffsetError::Boolean`] where the boolean that combines the results of the pieces fails;
