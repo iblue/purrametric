@@ -161,7 +161,7 @@ manipulator: FrameView | null,
 /**
  * The connectors of a changed or inserted loft in the state before it, also if the loft fails after its
  * matching; none for other changes and other features, and where the state before the loft is not computed or
- * its sections cannot be matched.
+ * its sections cannot be matched. Boxed, because almost no reply has them.
  */
 connectors: LoftConnectorsView | null, 
 /**
