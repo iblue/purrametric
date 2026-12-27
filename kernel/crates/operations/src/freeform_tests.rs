@@ -710,7 +710,7 @@ fn a_face_of_five_corners_is_shaped_over_four_picked_ones() {
             "a corner of the net at {point:?}"
         );
     }
-    assert!(report.faces[0].deviation.largest.distance < 1e-9);
+    assert!(report.faces[0].deviation().largest.distance < 1e-9);
 }
 
 #[test]
@@ -731,16 +731,16 @@ fn every_face_takes_its_own_edits_and_reports_how_far_it_went() {
     // The four inner control points weigh 9/16 in the middle.
     for (face, height) in report.faces.iter().zip([0.8, 0.4]) {
         assert!(
-            (face.deviation.largest.distance - height * 9.0 / 16.0).abs() < 1e-6,
+            (face.deviation().largest.distance - height * 9.0 / 16.0).abs() < 1e-6,
             "{:?}",
-            face.deviation.largest
+            face.deviation().largest
         );
         assert_eq!((face.entries.len(), face.own), (1, None));
     }
     // Rebuilt once more, the Face has a net of its own, and that net is what it gives.
     let again = world.freeform(&spec(vec![top], [3, 3], [1, 1])).expect("rebuilt again");
     assert_eq!(again.faces[0].own, Some(space));
-    assert!(again.faces[0].deviation.largest.distance < 1e-9);
+    assert!(again.faces[0].deviation().largest.distance < 1e-9);
 }
 
 #[test]

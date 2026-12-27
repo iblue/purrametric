@@ -146,10 +146,17 @@ impl FreeformJoint {
 
     /// Whether the rows differ from those the Face gives them.
     fn is_set(&self) -> bool {
-        const TYPED: &str = "a number of the user against its default: no measured quantity";
         self.target.is_some()
-            || !equal_exact(&self.tension, &FreeformJoint::NONE.tension, TYPED)
-            || !equal_exact(&self.fullness, &FreeformJoint::NONE.fullness, TYPED)
+            || !equal_exact(
+                &self.tension,
+                &FreeformJoint::NONE.tension,
+                "a typed tension against its default",
+            )
+            || !equal_exact(
+                &self.fullness,
+                &FreeformJoint::NONE.fullness,
+                "a typed fullness against its default",
+            )
     }
 }
 

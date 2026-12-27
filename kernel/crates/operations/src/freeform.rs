@@ -358,9 +358,60 @@ pub struct FreeformFace {
     pub layer: Option<EditLayer>,
     /// The degree and spans of the net the Face had; none where it had another Surface.
     pub own: Option<NetSpace>,
+    /// The Surface the Face had and where the places of the net stand on it: what [`FreeformFace::deviation`] measures
+    /// against.
+    before: FaceBefore,
+}
+
+impl FreeformFace {
     /// How far the new Surface lies from the Face before, over the whole square: also where a rectangular net runs on
     /// beyond the trims of the Face.
-    pub deviation: FreeformDeviation,
+    ///
+    /// # Cost
+    /// That of [`FreeformDeviation::of`], at every call: the operation itself does not measure it.
+    pub fn deviation(&self) -> FreeformDeviation {
+        FreeformDeviation::of(&self.surface, &self.before.surface, &|s, t| self.before.map.point(s, t))
+    }
+
+    /// The largest distance of [`FreeformFace::deviation`] alone.
+    ///
+    /// # Cost
+    /// That of [`FreeformDistance::largest_of`], at every call.
+    pub fn largest_deviation(&self) -> FreeformDistance {
+        FreeformDistance::largest_of(&self.surface, &self.before.surface, &|s, t| self.before.map.point(s, t))
+    }
+}
+
+/// The Surface of a Face before its rebuild, with the map of the unit square of its net into the parameter plane.
+#[derive(Clone, Debug)]
+struct FaceBefore {
+    surface: Surface,
+    map: SquareMap,
+}
+
+/// The map of the unit square of a net into the parameter plane of the Surface it was made for.
+#[derive(Clone, Debug)]
+enum SquareMap {
+    /// Between the four sides of the Face.
+    Sides(SidesMap),
+    /// Onto the box `bounds` in the axes `frame`.
+    Box { frame: Frame2, bounds: Box2 },
+}
+
+impl SquareMap {
+    /// The parameters that the place (s, t) of the square stands for.
+    ///
+    /// # Preconditions
+    /// s and t lie in [0, 1].
+    fn point(&self, s: f64, t: f64) -> Vec2 {
+        match self {
+            SquareMap::Sides(map) => map.point(s, t),
+            SquareMap::Box { frame, bounds } => {
+                let size = bounds.max - bounds.min;
+                frame.global(bounds.min + Vec2::new(size.x * s, size.y * t))
+            }
+        }
+    }
 }
 
 /// The net with the fewest control points that stays within a tolerance of a Face.
@@ -699,7 +750,7 @@ fn sides_plan(
     };
     let edge_of = |side: usize, piece: usize| world.lane(side_lanes[turned(side)][piece]).edge().id();
     let base = freeform_base(&input).map_err(|error| fit_error(face, error, edge_of))?;
-    finish_plan(world, face, spec, edges, lanes, base, &|s, t| map.point(s, t))
+    finish_plan(world, face, spec, edges, lanes, base, SquareMap::Sides(map))
 }
 
 /// A held Lane on the side of a rectangle. Its interval increases along that side, and its reach
@@ -785,8 +836,7 @@ fn box_plan(
     if held.is_empty() {
         let base = FreeformBase::in_box(f.surface(), frame, bounds, spec.space, spec.softness)
             .map_err(|error| fit_error(face, error, |_, _| unreachable!("no held pieces on a free net")))?;
-        let on_surface = |s: f64, t: f64| frame.global(bounds.min + Vec2::new(size.x * s, size.y * t));
-        finish_plan(world, face, spec, edges, lanes, base, &on_surface)
+        finish_plan(world, face, spec, edges, lanes, base, SquareMap::Box { frame, bounds })
     } else {
         let [a, b, d, c] = bounds.corners().map(|p| frame.global(p));
         let corners = [a, b, c, d];
@@ -890,7 +940,7 @@ fn box_plan(
             edges[index].edge
         };
         let base = freeform_base(&input).map_err(|error| fit_error(face, error, edge_of))?;
-        finish_plan(world, face, spec, edges, lanes, base, &|s, t| map.point(s, t))
+        finish_plan(world, face, spec, edges, lanes, base, SquareMap::Sides(map))
     }
 }
 
@@ -910,7 +960,7 @@ fn fit_error(face: FaceId, error: FreeformFitError, edge_of: impl Fn(usize, usiz
     }
 }
 
-/// Apply control net edits after fitting and collect the resulting Face and its boundary. `on_surface` gives the
+/// Apply control net edits after fitting and collect the resulting Face and its boundary. `map` gives the
 /// parameters of the Face before that a place of the square stands for.
 fn finish_plan(
     world: &World,
@@ -919,7 +969,7 @@ fn finish_plan(
     edges: Vec<FreeformEdge>,
     lanes: Vec<PlannedLane>,
     base: FreeformBase,
-    on_surface: &dyn Fn(f64, f64) -> Vec2,
+    map: SquareMap,
 ) -> Result<Plan, FreeformError> {
     let edited = match spec.edits.get(&face) {
         None => None,
@@ -957,12 +1007,15 @@ fn finish_plan(
         direction: edges[0].edge,
         base: Arc::new(base.surface),
         bound: base.bound,
-        deviation: FreeformDeviation::of(&surface, before, on_surface),
         surface: Arc::new(surface),
         edges,
         entries,
         layer,
         own: NetSpace::of(before),
+        before: FaceBefore {
+            surface: before.clone(),
+            map,
+        },
     };
     Ok(Plan {
         report,
@@ -1161,11 +1214,13 @@ pub(crate) fn lightest_net(
     let finest = plan(world, face, &plain, &rebuilt)?;
     // The direction the finest net takes by default is the one every other net is measured in.
     plain.direction = Some(finest.report.direction);
-    let within = |plan: &Plan| {
-        let distances = [plan.report.deviation.largest.distance, largest_gap(world, plan)];
-        distances
-            .into_iter()
-            .all(|distance| compare_with_tolerance(distance, tolerance, LINEAR_RESOLUTION) != Comparison::Greater)
+    // The largest distance of the net of a plan from the Face, where the net and its held Edges stay within the tolerance.
+    let within = |plan: &Plan| -> Option<FreeformDistance> {
+        let near = |distance| compare_with_tolerance(distance, tolerance, LINEAR_RESOLUTION) != Comparison::Greater;
+        if !near(largest_gap(world, plan)) {
+            return None;
+        }
+        Some(plan.report.largest_deviation()).filter(|largest| near(largest.distance))
     };
     let fits = |u: usize, v: usize| -> Result<Option<LightestNet>, FreeformError> {
         let tried = FreeformSpec {
@@ -1173,17 +1228,17 @@ pub(crate) fn lightest_net(
             ..plain.clone()
         };
         match plan(world, face, &tried, &rebuilt) {
-            Ok(plan) => Ok(within(&plan).then_some(LightestNet {
+            Ok(plan) => Ok(within(&plan).map(|deviation| LightestNet {
                 space: tried.space,
                 direction: plan.report.direction,
-                deviation: plan.report.deviation.largest,
+                deviation,
             })),
             // A net too light for its held rows folds or has no unique fit: not light enough to fail, but no net.
             Err(FreeformError::Folds { .. } | FreeformError::NotConverged { .. }) => Ok(None),
             Err(error) => Err(error),
         }
     };
-    if !within(&finest) {
+    if within(&finest).is_none() {
         return Ok(None);
     }
     // The least space of each direction beside the finest of the other bounds the pairs from below.

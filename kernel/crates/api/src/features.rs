@@ -1005,7 +1005,8 @@ pub fn curve_preview_view(part: &Part, edit: &FeatureEdit, names: &NameTable) ->
 /// features, and where the Freeform fails. The Faces and Edges it names keep their IDs and names through the feature.
 ///
 /// # Cost
-/// O(control points) for the view: no rebuild.
+/// O(control points) and the measure of the distance from the Face before ([`pm_operations::FreeformFace::deviation`])
+/// per Face: no rebuild.
 pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTable) -> Option<FreeformView> {
     let at = edited_at(part, edit, names)?;
     let state = part.state_after(at)?;
@@ -1023,6 +1024,7 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
         .map(|(at, (face, frames))| {
             let points = |net: &pm_geometry::NurbsSurface| net.points().iter().map(|&p| p.into()).collect();
             let level = |condition: Option<pm_geometry::Continuity>| condition.map(level_view);
+            let deviation = face.deviation();
             FreeformFaceView {
                 face: id(world.face_name(face.face), names),
                 direction: id(world.edge_name(face.direction), names),
@@ -1067,10 +1069,9 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
                     .collect(),
                 layer: face.layer.as_ref().map(|layer| layer_spec(at, layer)),
                 own: face.own.map(space_view),
-                deviation: face.deviation.largest.distance,
-                deviation_at: face.deviation.largest.point.into(),
-                needles: face
-                    .deviation
+                deviation: deviation.largest.distance,
+                deviation_at: deviation.largest.point.into(),
+                needles: deviation
                     .needles
                     .iter()
                     .map(|needle| [needle.foot.into(), needle.point.into()])

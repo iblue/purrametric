@@ -58,6 +58,24 @@ pub struct FreeformDeviation {
     pub needles: Vec<FreeformDistance>,
 }
 
+impl FreeformDistance {
+    /// The largest distance found of `net` from `surface` alone, as [`FreeformDeviation::of`] tells it with the needles.
+    ///
+    /// # Preconditions
+    /// Those of [`FreeformDeviation::of`].
+    ///
+    /// # Cost
+    /// A foot on the Surface per place, 4 per control point, and at most 160 more for the search.
+    pub fn largest_of(
+        net: &NurbsSurface,
+        surface: &Surface,
+        on_surface: &dyn Fn(f64, f64) -> Vec2,
+    ) -> FreeformDistance {
+        let counts = [net.u_knots().count(), net.v_knots().count()];
+        largest_distance(counts, &|s, t| net.eval(s, t), surface, on_surface)
+    }
+}
+
 impl FreeformDeviation {
     /// The largest distance found of `net` from `surface` (see the module) and those of a grid of places, `on_surface`
     /// the parameters of the Surface a place (s, t) of the square stands for.
@@ -73,7 +91,7 @@ impl FreeformDeviation {
         let point = |s: f64, t: f64| net.eval(s, t);
         let parts = counts.map(|count| (DEVIATION_PLACES_PER_POINT * count).min(NEEDLE_PARTS));
         FreeformDeviation {
-            largest: largest_distance(counts, &point, surface, on_surface),
+            largest: FreeformDistance::largest_of(net, surface, on_surface),
             needles: grid(parts)
                 .map(|place| distance_at(place, &point, surface, on_surface))
                 .collect(),
@@ -188,6 +206,10 @@ mod tests {
         let over = |s: f64, t: f64| Vec2::new(3.0 * s, 3.0 * t);
         // The four inner points weigh (3/4)² in the middle.
         let found = FreeformDeviation::of(&bump(1.6, 0.0), &plane, &over);
+        assert_eq!(
+            FreeformDistance::largest_of(&bump(1.6, 0.0), &plane, &over),
+            found.largest
+        );
         let largest = found.largest;
         assert!((largest.distance - 0.9).abs() < 1e-6, "{largest:?}");
         assert!((largest.place - Vec2::new(0.5, 0.5)).length() < 1e-2, "{largest:?}");
