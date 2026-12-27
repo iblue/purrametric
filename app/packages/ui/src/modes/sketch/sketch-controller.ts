@@ -206,7 +206,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   let lastPointer: PointerInput | null = null;
   /**
    * The revision of the sketch the pointer was last looked up in by the active tool; none where it would find something
-   * else now, with another tool or other points to snap to.
+   * else now, with another tool, with other points to snap to or without the preview that the sketch showed then.
    */
   let lookedUpIn: number | null = null;
   /** The instance of the pattern whose page is open whose marker the pointer is on, or none. */
@@ -826,6 +826,8 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
    * Has the kernel preview what a click at the pointer would create, or end the preview if nothing. Not while an answer
    * is awaited: a batch would be previewed on top of itself, and its answer settles the preview. A preview the kernel
    * refuses ends too, or the one before it would stay at a position the pointer has left.
+   * Until the end of a preview is answered the sketch still shows it, e.g. a corner cut back: the pointer, which may be
+   * on that corner again and found none there, is taken once more on the sketch without it.
    */
   const syncPreview = () => {
     const open = sketch();
@@ -840,7 +842,12 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     previewed = wanted;
     if (!ops) {
       ui.setState({ sketchRefused: null });
-      void app.actions.endSketchPreview();
+      void app.actions.endSketchPreview().then(() => {
+        if (previewed === null) {
+          lookedUpIn = null;
+          viewer.requestPaint();
+        }
+      });
       return;
     }
     void app.actions.previewSketch(ops).then((result) => {
