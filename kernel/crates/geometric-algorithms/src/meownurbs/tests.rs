@@ -659,8 +659,9 @@ fn the_interval_at_an_end_is_as_narrow_as_that_end_asks_for() {
 }
 
 /// A strip `length` long and 2 wide between the plane z = 0 and one that stands at 8° to it, held to both beyond position
-/// along its long sides and closed by straight ends, which contradict the second plane at both corners.
-fn strip_between_planes(length: f64, continuity: Continuity) -> MeowFill {
+/// along its long sides and closed by straight ends, which contradict the second plane at both corners. Each end is
+/// divided into two Edges `parted` before the second plane.
+fn strip_between_planes(length: f64, continuity: Continuity, parted: Option<f64>) -> MeowFill {
     let tilt = 8.0_f64.to_radians();
     let beside = |face: usize, origin: Vec3, normal: Vec3, along: bool| {
         let frame = Frame::new(origin, normal, Vec3::X).expect("not parallel");
@@ -679,14 +680,6 @@ fn strip_between_planes(length: f64, continuity: Continuity) -> MeowFill {
     let mut far_side = segment(far, far + Vec3::X * length);
     let normal = Vec3::new(0.0, -pm_numerics::sin(tilt), pm_numerics::cos(tilt));
     far_side.beside = beside(1, far, normal, true);
-    let src = MeowSource {
-        edges: vec![
-            near_side,
-            segment(Vec3::X * length, far + Vec3::X * length),
-            far_side,
-            segment(Vec3::ZERO, far),
-        ],
-    };
     let piece = |edge: usize, forward: bool, continuity: Continuity| FillEdge {
         edge,
         forward,
@@ -694,12 +687,22 @@ fn strip_between_planes(length: f64, continuity: Continuity) -> MeowFill {
         joins: true,
         joint_tolerance: LINEAR_RESOLUTION,
     };
-    let chain = vec![
-        piece(0, true, continuity),
-        piece(1, true, Continuity::G0),
-        piece(2, false, continuity),
-        piece(3, false, Continuity::G0),
-    ];
+    let mut edges = vec![near_side, far_side];
+    let mut chain = vec![piece(0, true, continuity)];
+    let stops: Vec<f64> = [Some(0.0), parted.map(|gap| 2.0 - gap), Some(2.0)]
+        .into_iter()
+        .flatten()
+        .collect();
+    for w in stops.windows(2) {
+        edges.push(segment(Vec3::new(length, w[0], 0.0), Vec3::new(length, w[1], 0.0)));
+        chain.push(piece(edges.len() - 1, true, Continuity::G0));
+    }
+    chain.push(piece(1, false, continuity));
+    for w in stops.windows(2).rev() {
+        edges.push(segment(Vec3::new(0.0, w[0], 0.0), Vec3::new(0.0, w[1], 0.0)));
+        chain.push(piece(edges.len() - 1, false, Continuity::G0));
+    }
+    let src = MeowSource { edges };
     meow_fill(&src, &[chain], &Guides::NONE).expect("a strip")
 }
 
@@ -709,7 +712,7 @@ fn a_strip_has_few_points_and_does_not_swing_beside_its_ends() {
         .into_iter()
         .flat_map(|length| [(length, Continuity::G1), (length, Continuity::G2)])
     {
-        let fill = strip_between_planes(length, continuity);
+        let fill = strip_between_planes(length, continuity, None);
         let s = &fill.surface;
         let along = s.points().len() / 11;
         assert!((21..=29).contains(&along), "{length} long: {along} points along it");
@@ -758,6 +761,29 @@ fn a_strip_has_few_points_and_does_not_swing_beside_its_ends() {
                 "{length} long, {continuity:?}: {} off the plane at {x}",
                 off.len()
             );
+        }
+    }
+}
+
+#[test]
+fn a_strip_gives_way_alike_where_a_vertex_divides_its_short_sides() {
+    for continuity in [Continuity::G1, Continuity::G2] {
+        let whole = strip_between_planes(50.0, continuity, None).surface;
+        let r = whole.knot_range();
+        for gap in [1.0, 0.5, 0.2, 0.017] {
+            let parted = strip_between_planes(50.0, continuity, Some(gap)).surface;
+            for i in 0..=100 {
+                let x = r.min.x + 0.1 * f64::from(i);
+                let [a, b] = [&whole, &parted].map(|s| {
+                    let d = s.derivatives(x, r.max.y, 1);
+                    d.at(1, 0).cross(d.at(0, 1)).normalize()
+                });
+                let turned = a.cross(b).len();
+                assert!(
+                    turned < 0.1_f64.to_radians(),
+                    "{continuity:?}, a vertex {gap} before the corner: turned by {turned} at {x}"
+                );
+            }
         }
     }
 }

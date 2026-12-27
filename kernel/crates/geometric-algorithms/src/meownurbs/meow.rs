@@ -956,16 +956,17 @@ impl<'a> Meow<'a> {
                     return None;
                 }
                 let len = &self.len;
-                let widest = self
-                    .width_across(pi)
-                    .map_or(f64::MAX, |width| Policy::DEFAULT.relief_widths * width);
+                let width = self.width_across(pi);
                 let mut wid = [0.0; 2];
                 for (e, end) in [false, true].into_iter().enumerate() {
                     let other = self.met_at(pi, end);
                     // (the piece met there asking for this order where it cannot
                     // have it up to the vertex: both give way there)
                     let theirs = g_of(other) >= j && self.face_at(other, !end).is_some() && needs(other, !end);
-                    let lref = root(len[pi] * len[other]).min(widest);
+                    let lref = width.map_or_else(
+                        || root(len[pi] * len[other]),
+                        |width| root(len[pi] * width).min(Policy::DEFAULT.relief_widths * width),
+                    );
                     if needs(pi, end) {
                         wid[e] = (Policy::DEFAULT.relief * misfit[pi][e][0] * lref)
                             .max(Policy::DEFAULT.relief_min[j - 1] * lref)
