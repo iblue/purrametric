@@ -12,8 +12,8 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+use pm_face_algorithms::FaceExtent;
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Convexity, FaceExtent};
 use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveContinuation, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
@@ -25,6 +25,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
 use pm_trace::{Module, Span, Trace};
 
+use crate::CONVEXITY_SAMPLES;
 use crate::align::align_loops;
 
 /// See [`crate::OperationsWorld::merge_blended`].
@@ -227,8 +228,8 @@ impl Closing {
             world.raise_tolerance_bound(tol);
             world.vertex_mut(vertex).raise_tol(tol);
         }
-        let e = world.edge(self.keep);
-        let smooth = e.convexity((e.t0() + e.t1()) / 2.0) == Convexity::Smooth;
+        world.edge_mut(self.keep).set_smooth(false);
+        let smooth = world.edge(self.keep).joins_smoothly_along(CONVEXITY_SAMPLES);
         world.edge_mut(self.keep).set_smooth(smooth);
         align_loops(world, self.across);
         self.keep

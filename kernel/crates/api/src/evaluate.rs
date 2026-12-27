@@ -1,24 +1,27 @@
-//! The inspections of the Evaluate tab on the wire: measure, the direction of a pick, continuity, curvature combs and
-//! curvature maps. The one place where the answers of the analysis become views; every value is computed by the
+//! The inspections of the Evaluate tab on the wire: measure, the direction of a pick, continuity, curvature combs, and
+//! the maps of curvature and normals. The one place where the answers of the analysis become views; every value is computed by the
 //! analysis, here only names are resolved and numbers converted.
 
 use std::collections::BTreeSet;
 
 use pm_analysis::prelude::*;
 use pm_analysis::{
-    CURVATURE_FLAT, ContinuitySample, ContinuityStatus as KernelStatus, ContinuityTolerances, CurvatureRanges,
-    EdgeContinuity, EdgeKind, Element, OpenJoint, Tessellation,
+    CURVATURE_FLAT, ContinuitySample, ContinuityStatus as KernelStatus, CurvatureMap, CurvatureQuantity,
+    CurvatureScale, EdgeContinuity, EdgeKind, Element, Meshed, NormalMap, OpenJoint, Tessellation, ValueLattice,
 };
 use pm_face_algorithms::prelude::*;
 use pm_features::{Located, SketchPlace, State, SurfacePlacement};
-use pm_geometry::{CombTooth, Continuity as KernelLevel, CurveEval, ParameterAxis, Surface, SurfaceEval};
+use pm_geometry::{
+    CombTooth, Continuity as KernelLevel, ContinuityTolerances, CurveEval, ParameterAxis, Surface, SurfaceEval,
+};
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_protocol::measure::{
     CombPeakView, CombRunView, CombView, ContinuityLevel, ContinuitySampleView, ContinuityScope, ContinuityStatus,
     ContinuityTolerancesView, ContinuityView, ContinuityWorstView, CurvatureAtView, CurvatureMapView,
-    CurvatureRangesView, DirectionTarget, DirectionView, EdgeContinuityKind, EdgeContinuityView, FaceCurvatureView,
-    IsolineDirections, MeasureItemView, MeasurePairView, MeasureView, SurfaceKind,
+    CurvatureQuantityView, CurvatureRangesView, CurvatureScaleView, DirectionTarget, DirectionView, EdgeContinuityKind,
+    EdgeContinuityView, FaceValuesView, IsolineDirections, MeasureItemView, MeasurePairView, MeasureView,
+    NormalMapView, SurfaceKind,
 };
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_sketch::{EntityId, Sketch, SketchObject};
@@ -668,23 +671,18 @@ fn entity_comb(sketch: &Sketch, place: SketchPlace<'_>, entity: EntityId, densit
         .collect()
 }
 
-/// The principal curvatures at the points of the meshes the UI holds of the faces of `state` (all of them where
-/// `faces` is empty), with their automatic ranges ([`CurvatureRanges::of`]).
+/// The faces of `state` a map of the displayed meshes covers, each with its mesh of `held`, in the order of the state:
+/// those of `faces`, all of them where it is empty.
 ///
 /// # Errors
 /// [`Refusal::WrongState`] with `ViewHeld` if the UI holds no meshes of this state (`held` is none);
 /// [`Refusal::BadRequest`] for a number the session never gave or a name that is no face of `state`.
-///
-/// # Cost
-/// One evaluation of the second derivatives per point of the meshes, the ranges in O(p log p), and the copy of the
-/// curvatures into the envelope.
-pub fn curvature_map_view(
-    state: &State,
-    held: Option<&Tessellation>,
+fn meshed_faces<'a>(
+    state: &'a State,
+    held: Option<&'a Tessellation>,
     faces: &[NameId],
-    names: &mut NameTable,
-    writer: &mut EnvelopeWriter,
-) -> Result<CurvatureMapView, Refusal> {
+    names: &NameTable,
+) -> Result<Vec<Meshed<'a>>, Refusal> {
     let tessellation = held.ok_or(Refusal::WrongState("ViewHeld"))?;
     let world = state.world();
     let mut chosen = BTreeSet::new();
@@ -702,44 +700,110 @@ pub fn curvature_map_view(
             }
         }
     }
-    let mut measured = Vec::new();
-    for &b in state.bodies() {
-        for face in world.body(b).faces() {
-            if !(faces.is_empty() || chosen.contains(&face.id())) {
-                continue;
-            }
+    Ok(state
+        .bodies()
+        .iter()
+        .flat_map(|&b| world.body(b).faces())
+        .filter(|face| faces.is_empty() || chosen.contains(&face.id()))
+        .map(|face| {
             let mesh = tessellation
                 .face(face.id())
                 .expect("the tessellation the UI holds has a mesh of every face of its world");
-            measured.push((face, mesh.clone(), face.mesh_curvatures(mesh)));
-        }
-    }
-    let ranges = CurvatureRanges::of(
-        &measured
-            .iter()
-            .map(|(_, mesh, curvatures)| (mesh.as_ref(), curvatures.as_slice()))
-            .collect::<Vec<_>>(),
-    );
-    let faces = measured
-        .iter()
-        .map(|(face, _, curvatures)| {
-            let values: Vec<f64> = curvatures.iter().flatten().copied().collect();
-            FaceCurvatureView {
-                face: names.id(face.name()),
-                curvatures: writer.push_f32(&single(&values)),
-            }
+            (face, &**mesh)
         })
-        .collect();
+        .collect())
+}
+
+/// The values of a map over `faces`, one lattice per face, with their numbers in the envelope.
+fn face_values<const N: usize>(
+    faces: &[Meshed<'_>],
+    lattices: &[ValueLattice<N>],
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> Vec<FaceValuesView> {
+    faces
+        .iter()
+        .zip(lattices)
+        .map(|((face, _), lattice)| FaceValuesView {
+            face: names.id(face.name()),
+            levels: writer.push_u8(&lattice.levels),
+            values: writer.push_f32(&single(lattice.values.as_flattened())),
+        })
+        .collect()
+}
+
+/// The scale of colours `scale` of a request.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] unless its range is finite and rises.
+fn curvature_scale(scale: CurvatureScaleView) -> Result<CurvatureScale, Refusal> {
+    let quantity = match scale.quantity {
+        CurvatureQuantityView::Gaussian => CurvatureQuantity::Gaussian,
+        CurvatureQuantityView::Mean => CurvatureQuantity::Mean,
+        CurvatureQuantityView::Max => CurvatureQuantity::Max,
+        CurvatureQuantityView::Min => CurvatureQuantity::Min,
+        CurvatureQuantityView::Radius => CurvatureQuantity::Radius,
+    };
+    CurvatureScale::new(quantity, scale.range).ok_or_else(|| {
+        Refusal::BadRequest(format!(
+            "the range of a curvature map is finite and rises, got {:?}",
+            scale.range
+        ))
+    })
+}
+
+/// The principal curvatures over the meshes the UI holds of the faces of `state` (all of them where `faces` is empty),
+/// with their automatic ranges, dense enough for these and for `scale` ([`CurvatureMap::of`]).
+///
+/// # Errors
+/// [`Refusal::WrongState`] with `ViewHeld` if the UI holds no meshes of this state (`held` is none);
+/// [`Refusal::BadRequest`] for a number the session never gave, a name that is no face of `state`, or a range of
+/// `scale` that is not finite or does not rise.
+///
+/// # Cost
+/// That of [`CurvatureMap::of`] and the copy of the values into the envelope, 8 bytes each and one per triangle.
+pub fn curvature_map_view(
+    state: &State,
+    held: Option<&Tessellation>,
+    faces: &[NameId],
+    scale: Option<CurvatureScaleView>,
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> Result<CurvatureMapView, Refusal> {
+    let faces = meshed_faces(state, held, faces, names)?;
+    let map = CurvatureMap::of(&faces, scale.map(curvature_scale).transpose()?);
     Ok(CurvatureMapView {
-        faces,
+        faces: face_values(&faces, &map.faces, names, writer),
         ranges: CurvatureRangesView {
-            gaussian: ranges.gaussian,
-            mean: ranges.mean,
-            max: ranges.max,
-            min: ranges.min,
-            radius: ranges.radius,
+            gaussian: map.ranges.gaussian,
+            mean: map.ranges.mean,
+            max: map.ranges.max,
+            min: map.ranges.min,
+            radius: map.ranges.radius,
         },
         flat: CURVATURE_FLAT,
+    })
+}
+
+/// The normals over the meshes the UI holds of the faces of `state` (all of them where `faces` is empty)
+/// ([`NormalMap::of`]).
+///
+/// # Errors
+/// As for [`curvature_map_view`], without those of a scale.
+///
+/// # Cost
+/// That of [`NormalMap::of`] and the copy of the values into the envelope, 12 bytes each and one per triangle.
+pub fn normal_map_view(
+    state: &State,
+    held: Option<&Tessellation>,
+    faces: &[NameId],
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> Result<NormalMapView, Refusal> {
+    let faces = meshed_faces(state, held, faces, names)?;
+    let map = NormalMap::of(&faces);
+    Ok(NormalMapView {
+        faces: face_values(&faces, &map.faces, names, writer),
     })
 }
 

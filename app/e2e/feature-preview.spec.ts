@@ -1,7 +1,7 @@
 // Feature previews keep the sharp input shaded and pickable; the new faces of the proposal are a separate ghost over it.
 import { readFile } from 'node:fs/promises';
 
-import { appUrl, choosePreviewMode, expect, openFile, snapshot, test, viewShown } from './fixtures';
+import { appUrl, awaited, choosePreviewMode, expect, openFile, snapshot, test, viewShown } from './fixtures';
 
 /** A sparse scan across the fitted block crosses original and proposed edge projections. */
 const SCAN_HALF_WIDTH = 240;
@@ -20,18 +20,22 @@ test('None and Ghost keep the original input and only its edges can be picked', 
   await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
   const mode = page.getByRole('combobox', { name: 'Preview', exact: true });
   await expect(mode).toHaveText('Ghost');
-  const input = await page.evaluate(() => {
-    const state = window.purrametric?.store.getState();
-    if (state?.mode.kind !== 'editFeature' || state.mode.draft.preview.status !== 'shown')
-      throw new Error('a shown preview');
-    return {
-      source: state.mode.draft.reference,
-      faces: state.views.Base.faces.size,
-      edges: [...new Set([...state.views.Base.faces.values()].flatMap((face) => face.edges.map((edge) => edge.edge)))],
-      changed: state.mode.draft.preview.changedObjects.length,
-      previewFaces: state.views.Preview.faces.size,
-    };
-  });
+  const input = await awaited(() =>
+    page.evaluate(() => {
+      const state = window.purrametric?.store.getState();
+      if (state?.mode.kind !== 'editFeature') throw new Error('the page of the fillet');
+      const { preview, reference } = state.mode.draft;
+      if (preview.status !== 'shown') return null;
+      const faces = [...state.views.Base.faces.values()];
+      return {
+        source: reference,
+        faces: faces.length,
+        edges: [...new Set(faces.flatMap((face) => face.edges.map((edge) => edge.edge)))],
+        changed: preview.changedObjects.length,
+        previewFaces: state.views.Preview.faces.size,
+      };
+    }),
+  );
   expect(input.source).toBe('Base');
   expect(input.faces).toBe(6);
   expect(input.edges).toHaveLength(12);

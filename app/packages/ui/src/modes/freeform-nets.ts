@@ -440,7 +440,7 @@ export function freeformNetsController({ app, ui, viewer }: HandlesDependencies)
     click: HandDrag['click'],
   ): HandDrag | null => {
     const { picked, frame: axes, falloff } = tools();
-    const face = faceIndex(found, net);
+    const face = faceIndex(found.spec, net);
     if (picked === null || face === null) {
       return null;
     }

@@ -55,14 +55,17 @@ export function pageNets(state: Pick<AppState, 'mode'>): PageNets | null {
 
 /**
  * The index of the face of `net` among the faces of the parameters, by which strokes and entries name it; none for a
- * net of a report that has other faces than the parameters now.
+ * net that takes none (see `FreeformFaceView.editedAs`) and for one of a face the parameters do not have now.
  *
  * # Preconditions
  * None.
  */
-export function faceIndex(found: PageNets, net: FaceNet): number | null {
-  const at = found.report.faces.indexOf(net);
-  return at >= 0 && found.report.faces.length === found.spec.faces.length ? at : null;
+export function faceIndex(
+  { faces }: Pick<FreeformSpec, 'faces'>,
+  { editedAs }: Pick<FaceNet, 'editedAs'>,
+): number | null {
+  const at = editedAs === null ? -1 : faces.indexOf(editedAs);
+  return at < 0 ? null : at;
 }
 
 /**
@@ -114,7 +117,8 @@ export type SlideKind = 'tension' | 'fullness';
 
 /**
  * What a control point does: a free one moves where the user drags it; one of the second or third row of a held side
- * slides along the derivative across the edges of the side; another bound one stays where the edge holds it.
+ * slides along the derivative across the edges of the side; another bound one stays where the edge holds it, and one of
+ * a net that takes no edits where it is.
  */
 export type Role =
   | { readonly kind: 'free' }
@@ -128,6 +132,11 @@ export type Role =
     }
   | { readonly kind: 'held' };
 
+/** Whether a drag moves the control point `node`: no edge holds it, and the net takes edits. */
+function isFree({ bound, editedAs }: Pick<FaceNet, 'bound' | 'editedAs'>, node: number): boolean {
+  return editedAs !== null && bound[node] !== true;
+}
+
 /**
  * What the control point `node` of `net` does. Where the rows of two sides cross, the nearer side decides.
  *
@@ -135,7 +144,7 @@ export type Role =
  * `node` is an index of a node of `net`.
  */
 export function roleOf(net: FaceNet, node: number): Role {
-  if (net.bound[node] !== true) {
+  if (isFree(net, node)) {
     return { kind: 'free' };
   }
   const point = netPoint(net, node);
@@ -183,8 +192,8 @@ export function linesOf({ counts: [along, across] }: Pick<FaceNet, 'counts'>): r
  * # Preconditions
  * None.
  */
-export function freeOf(net: Pick<FaceNet, 'bound'>, nodes: readonly number[]): readonly number[] {
-  return nodes.filter((node) => net.bound[node] !== true);
+export function freeOf(net: Pick<FaceNet, 'bound' | 'editedAs'>, nodes: readonly number[]): readonly number[] {
+  return nodes.filter((node) => isFree(net, node));
 }
 
 /**
@@ -304,7 +313,7 @@ export function boxed(project: Projection, report: FreeformReport, { from, to }:
   let most: PickedPoints | null = null;
   for (const net of report.faces) {
     const inside = net.nodes.flatMap((at, node) => {
-      const seen = net.bound[node] === true ? null : project(at);
+      const seen = isFree(net, node) ? project(at) : null;
       return seen !== null && seen.x >= left && seen.x <= right && seen.y >= top && seen.y <= bottom ? [node] : [];
     });
     if (inside.length > (most?.nodes.length ?? 0)) {

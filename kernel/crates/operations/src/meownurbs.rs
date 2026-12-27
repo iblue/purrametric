@@ -467,6 +467,7 @@ fn as_net(world: &mut World, parts: &[Part], built: &Built, space: NetSpace) -> 
             | FreeformError::ToleranceNotReached { .. }
             | FreeformError::NetNotOrdered { .. }
             | FreeformError::SidesNotOrdered { .. } => unreachable!("the spans are given and not sought"),
+            FreeformError::EditsOnPieces { .. } => unreachable!("a fill is neither cut nor edited"),
             FreeformError::NoCommonTangentPlane { .. }
             | FreeformError::NoTarget { .. }
             | FreeformError::TargetRefused { .. }

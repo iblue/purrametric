@@ -22,6 +22,7 @@ mod columns;
 mod continuity;
 mod curvature;
 mod distance;
+mod face_maps;
 mod inquiry;
 mod mass;
 mod mesh;
@@ -29,30 +30,33 @@ mod nearest;
 mod surface_curvature;
 mod tessellate;
 mod traced;
+mod value_lattice;
 
 pub use body_mesh::{BodyMesh, BodyMeshError};
 pub use check::DeepCheckError;
 pub use continuity::{
-    CONTINUITY_BESIDE_SHARE, CONTINUITY_CORNER_FACTOR, CONTINUITY_CURVATURE_FLOOR, CONTINUITY_NEAR_SMOOTH_ANGLE,
-    CONTINUITY_NEAR_SMOOTH_PROBES, CONTINUITY_RATE_FLOOR, CONTINUITY_REFINEMENT, CONTINUITY_WARN_FACTOR,
-    ContinuitySample, ContinuityStatus, ContinuityTolerances, EdgeContinuity, EdgeKind, JointMismatch, MissedOrder,
-    OpenJoint, Worst,
+    CONTINUITY_BESIDE_SHARE, CONTINUITY_CORNER_FACTOR, CONTINUITY_NEAR_SMOOTH_ANGLE, CONTINUITY_NEAR_SMOOTH_PROBES,
+    CONTINUITY_REFINEMENT, CONTINUITY_WARN_FACTOR, ContinuitySample, ContinuityStatus, EdgeContinuity, EdgeKind,
+    JointMismatch, MissedOrder, OpenJoint, Worst,
 };
 pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
+pub use face_maps::{CURVATURE_MAP_TOLERANCE, CurvatureMap, CurvatureScale, NORMAL_MAP_TOLERANCE, NormalMap};
 pub use inquiry::{PairMeasure, Shape};
 pub use mass::{BodyMeasure, MassProperties, MeasureError};
 pub use mesh::{BoundaryMesh, FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
 pub use nearest::NearestPoint;
 pub use surface_curvature::{
-    CURVATURE_FLAT, CURVATURE_PERCENTILES, CURVATURE_POLE_ATTEMPTS, CURVATURE_POLE_STEP, CurvatureRanges,
-    PointCurvature, RADIUS_RANGE_OF_ONE_RADIUS, RADIUS_RANGE_WITHOUT_CURVATURE,
+    CURVATURE_FLAT, CURVATURE_PERCENTILES, CURVATURE_POLE_ATTEMPTS, CURVATURE_POLE_STEP,
+    CURVATURE_RANGE_WITHOUT_CURVATURE, CurvatureQuantity, CurvatureRanges, PointCurvature, RADIUS_RANGE_OF_ONE_RADIUS,
+    RADIUS_RANGE_WITHOUT_CURVATURE,
 };
 pub use tessellate::{FINEST_BOUNDARY_CHORD, finer_boundary_chord};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
+pub use value_lattice::{LATTICE_LEVELS, LATTICE_MAX_VALUES, Meshed, ValueLattice, lattice_nodes};
 
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CombTooth, Continuity, ParameterAxis};
+use pm_geometry::{CombTooth, Continuity, ContinuityTolerances, ParameterAxis};
 use pm_numerics::{Box3, QuadratureTarget, SolveError, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexRef, World};
@@ -149,7 +153,8 @@ pub trait AnalysisFaceRef {
     /// `uv` lies in the domain of the surface.
     ///
     /// # Cost
-    /// One evaluation of the second derivatives, one more per step off a pole.
+    /// One evaluation of the second derivatives; at a pole also the box of the range of the face
+    /// ([`OrientedFaceRef::uv_box`]) and one evaluation per step off it.
     fn curvature_at(self, uv: Vec2) -> Option<PointCurvature>;
 
     /// The principal curvatures (k1, k2) of the face at every point of `mesh`, in the order of its points, as
@@ -159,7 +164,7 @@ pub trait AnalysisFaceRef {
     /// `mesh` is a mesh of this face.
     ///
     /// # Cost
-    /// One evaluation of the second derivatives per point.
+    /// That of [`AnalysisFaceRef::curvature_at`] per point.
     fn mesh_curvatures(self, mesh: &FaceMesh) -> Vec<[f64; 2]>;
 
     /// The point of the surface of the face over its range nearest to `p` ([`GeometricAlgorithmsSurface::project`])
@@ -617,7 +622,8 @@ pub trait AnalysisWorld {
     fn check_faces(&self, faces: &[FaceId]) -> Vec<DeepCheckError>;
 
     /// The faces of a body, or of the whole world if `body` is empty, whose surface folds over itself inside them
-    /// ([`DeepCheckError::FaceFolds`]), in the order of their IDs. A face on an analytic surface never does.
+    /// ([`DeepCheckError::FaceFolds`]), in the order of their IDs. A face on an analytic surface never does; one on an
+    /// offset surface does where its distance has reached a centre of curvature of its base.
     ///
     /// A check of the faces of the result that the full check leaves out for its cost, since the full check
     /// runs at the end of every feature; the tests of parts ask it of every body they measure. A fold that collapses
@@ -625,11 +631,12 @@ pub trait AnalysisWorld {
     /// point) is not found: the place of the fold is no point inside the face there.
     ///
     /// # Cost
-    /// Per face on a surface that can fold ([`pm_geometry::Surface::can_fold`]) the cells of its (u, v) range down to where the normal cone
-    /// of each is narrower than a quarter turn (a handful on a regular face, about its area over h₀² for h₀ the size at
-    /// which the cone of every cell off a fold is that narrow), a normal cone and five normals per cell; along a fold
-    /// about two cells per halving down to the minimum size, up to the first fold. One layout of the face for its
-    /// range. At most (diagonal of the face in space / minimum size)² cells for a normal cone that never narrows.
+    /// Per face on a surface that can fold ([`pm_geometry::Surface::can_fold`]) the cells of its (u, v) range down to
+    /// where each is known to be regular, its normal cone narrower than a quarter turn or, on an offset surface, all of
+    /// it clear of the centres of curvature of the base (a handful on a regular face, about its area over h₀² for h₀
+    /// the size at which that holds for every cell off a fold), that question and at most five normals per cell; along
+    /// a fold about two cells per halving down to the minimum size, up to the first fold. One layout of the face for
+    /// its range. At most (diagonal of the face in space / minimum size)² cells for a normal cone that never narrows.
     fn fold_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError>;
 
     /// The part of [`AnalysisWorld::fold_check`] for `faces` alone: those of them whose surface folds over itself inside

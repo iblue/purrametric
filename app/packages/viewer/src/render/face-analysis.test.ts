@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ContourAnalysis, FaceAnalysis, Vec3, ZebraAnalysis } from '../api';
+import type { ContourAnalysis, FaceAnalysis, FaceValues, Vec3, ZebraAnalysis } from '../api';
 import { ViewerBug } from '../bug';
 import { fakeGl } from '../testing/fake-gl';
 import { cubeFrame, drawFrame } from '../testing/frames';
 import { near } from '../testing/matchers';
 import { CURVATURE_FLAT_LIMIT, curvaturePosition, curvatureValue } from './curvature';
 import { contourMeasures } from './contours';
-import { keepingValues, normalizedAnalysis, stripeAxis } from './face-analysis';
+import { keepingValues, latticesOf, normalizedAnalysis, stripeAxis } from './face-analysis';
 import { luminance } from './materials';
 import {
   CONTOUR_BANDS,
@@ -34,14 +34,30 @@ import { analysisFragment } from './shaders/analysis';
 import { SURFACE_FRAGMENT } from './shaders/surface';
 import { STRAIN_LEAST_LARGEST, strainPosition } from './strain';
 
+/** Values of a face of one triangle, each time new ones. */
+function faceValues(): FaceValues {
+  return { levels: new Uint8Array(1), values: new Float32Array(2) };
+}
+
 /** A curvature map of the mean curvature with the given values. */
-function curvatureMap(values: ReadonlyMap<number, Float32Array>): FaceAnalysis {
+function curvatureMap(values: ReadonlyMap<number, FaceValues>): FaceAnalysis {
   return { kind: 'curvature', quantity: 'mean', range: { min: -1, max: 1 }, bands: 0, values };
 }
 
+/** Zebra stripes on faces without normals of their own. */
+const ZEBRA: ZebraAnalysis = {
+  kind: 'zebra',
+  mode: 'view',
+  light: [0, 0, 1],
+  stripes: 16,
+  width: 0.5,
+  turned: false,
+  normals: new Map(),
+};
+
 describe('keepingValues', () => {
-  const sphere = new Float32Array(4);
-  const plane = new Float32Array(4);
+  const sphere = faceValues();
+  const plane = faceValues();
 
   it('keeps the values of a map built anew around the same arrays, with the settings of the new one', () => {
     const before = curvatureMap(new Map([[1, sphere]]));
@@ -65,11 +81,30 @@ describe('keepingValues', () => {
   });
 
   it('takes any other analysis as it is', () => {
-    const draft: FaceAnalysis = { kind: 'draft', pull: [0, 0, 1], angle: 0.1 };
+    const draft: FaceAnalysis = { kind: 'draft', pull: [0, 0, 1], angle: 0.1, normals: new Map() };
     expect(keepingValues(curvatureMap(new Map()), draft)).toBe(draft);
     const first = curvatureMap(new Map([[1, sphere]]));
     expect(keepingValues(null, first)).toBe(first);
     expect(keepingValues(draft, first)).toBe(first);
+  });
+
+  it('keeps the normals between stripes and draft, which both colour by them', () => {
+    const draft: FaceAnalysis = { kind: 'draft', pull: [0, 0, 1], angle: 0.1, normals: new Map([[1, sphere]]) };
+    const zebra: FaceAnalysis = { ...ZEBRA, normals: new Map([[1, sphere]]) };
+    const kept = keepingValues(draft, zebra);
+    expect(kept).toEqual(zebra);
+    expect(latticesOf(kept)?.values).toBe(draft.normals);
+    const other: FaceAnalysis = { ...ZEBRA, normals: new Map([[1, plane]]) };
+    expect(keepingValues(draft, other)).toBe(other);
+  });
+});
+
+describe('latticesOf', () => {
+  it('tells the values over the triangles and the numbers of each, none for a tint by points', () => {
+    const values = new Map([[1, faceValues()]]);
+    expect(latticesOf(curvatureMap(values))).toEqual({ values, components: 2 });
+    expect(latticesOf({ ...ZEBRA, normals: values })).toEqual({ values, components: 3 });
+    expect(latticesOf(tint(new Map(), 'length'))).toBeNull();
   });
 });
 
@@ -92,7 +127,7 @@ describe('keepingValues of a strain tint', () => {
     const before = tint(new Map([[1, values]]), 'length');
     const other = tint(new Map([[1, new Float32Array(4)]]), 'length');
     expect(keepingValues(before, other)).toBe(other);
-    expect(keepingValues(curvatureMap(new Map([[1, values]])), before)).toBe(before);
+    expect(keepingValues(curvatureMap(new Map([[1, faceValues()]])), before)).toBe(before);
   });
 });
 
@@ -249,14 +284,7 @@ describe('contourMeasures', () => {
 });
 
 describe('stripeAxis', () => {
-  const zebra: ZebraAnalysis = {
-    kind: 'zebra',
-    mode: 'world',
-    light: [0, 1, 0],
-    stripes: 8,
-    width: 0.5,
-    turned: false,
-  };
+  const zebra: ZebraAnalysis = { ...ZEBRA, mode: 'world', light: [0, 1, 0] };
   const front = { right: [1, 0, 0], up: [0, 0, 1], back: [0, -1, 0] } as const;
   const top = { right: [0, 1, 0], up: [-1, 0, 0], back: [0, 0, 1] } as const;
 
@@ -306,9 +334,10 @@ describe('normalizedAnalysis', () => {
       stripes: 8,
       width: 0.5,
       turned: false,
+      normals: new Map(),
     });
     expect(zebra.kind === 'zebra' ? zebra.light : null).toEqual(near([0, 0, 1]));
-    const draft = normalizedAnalysis({ kind: 'draft', pull: [2, 0, 0], angle: 0.1 });
+    const draft = normalizedAnalysis({ kind: 'draft', pull: [2, 0, 0], angle: 0.1, normals: new Map() });
     expect(draft.kind === 'draft' ? draft.pull : null).toEqual(near([1, 0, 0]));
     const curvature: FaceAnalysis = {
       kind: 'curvature',
@@ -321,12 +350,14 @@ describe('normalizedAnalysis', () => {
   });
 
   it('rejects a direction without length', () => {
-    expect(() => normalizedAnalysis({ kind: 'draft', pull: [0, 0, 0], angle: 0 })).toThrow(ViewerBug);
+    expect(() => normalizedAnalysis({ kind: 'draft', pull: [0, 0, 0], angle: 0, normals: new Map() })).toThrow(
+      ViewerBug,
+    );
   });
 });
 
 describe('the analyses of a renderer', () => {
-  const draft: FaceAnalysis = { kind: 'draft', pull: [0, 0, 1], angle: 0.05 };
+  const draft: FaceAnalysis = { kind: 'draft', pull: [0, 0, 1], angle: 0.05, normals: new Map() };
 
   it('keeps the shading of the faces until the variant of the analysis is ready, then colours them by it', () => {
     let ready = false;

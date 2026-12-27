@@ -1131,9 +1131,18 @@ A cut-off end is told by the sharp Edge between the two Faces: at a concave one 
 
 A point at the distance d above a place p of a Face belongs to the offset only if no other place of the Faces lies nearer to it. Let κ > 0 be the principal curvature of the Face at p towards the side of the offset, and 1/κ ≤ d. Along the direction of κ the distance from the point to the Face then has a maximum at p where 1/κ < d, so the places beside p lie nearer; where 1/κ = d, the points above the places along that direction fall together. So a Face with 1/κ ≤ d at each of its places has no part with an area on the offset, whatever the other Faces are; only at its rim, where it has no places beside one, it may hold single points or a line. If every Face is of that kind, nothing is left: `NothingLeft`.
 
-The kernel decides it where one curvature is the same everywhere (`GeometricAlgorithmsSurface::distance_to_centres`): the Cylinder, the Sphere, the tube of a Torus, a round of one radius, and the offsets of these. Any other Face leaves the question open, and the failure is that of the construction.
+The kernel decides it where it knows the first center over every place of the Face in closed form (`GeometricAlgorithmsSurface::offset_reach`), which lies at the distance
 
-The radius in the failure is the largest among the Faces. From that distance on nothing is left: that is proven. Below it, that Face alone has points on the offset; other Faces chosen with it may lie nearer to all of them, so for several Faces the radius is a bound and not the largest distance that works.
+| Surface | on the side of the axis or of the middle circle of the tube | on the other side |
+|---|---|---|
+| Cylinder, Sphere | the radius | none |
+| Cone | the radius at the place divided by the cosine of the half angle: on the axis | none |
+| Torus of the radii R and r | r, on the middle circle; on a lemon (R < 0) r + R / cos v, on the axis | −R / cos v − r on the inner half of a ring, on the axis; none on the outer half |
+| round of one radius | the radius, or less where the Edge it runs along bends more tightly | none, or not known |
+
+The largest of these over the Face is what the failure names. Any other Face leaves the question open, and the failure is that of the construction.
+
+From the distance in the failure on nothing is left: that is proven. Below it, that Face alone has points on the offset (for a round this is known only where the Edge bends less tightly than the ball); other Faces chosen with it may lie nearer to all of them, so for several Faces the distance is a bound and not the largest one that works.
 
 **The offset of a surface:** plane, cylinder, cone, sphere and torus have an offset of the same kind (exact). Every other surface (NURBS, extrusion, sweep, loft, blend) gets a fit: a NURBS with the parameters of the surface that hits S + d · n over the region of the face in the parameter plane (enlarged by the reach) within the accuracy of a fit; its deviation goes into the tolerance of the edges. This is the general case, the analytic ones are optimizations and are tested against it.
 

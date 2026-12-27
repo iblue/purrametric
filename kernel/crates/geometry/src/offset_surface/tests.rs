@@ -1,16 +1,18 @@
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use pm_numerics::{asin, sin_cos, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, asin, sin_cos, sqrt};
 
 use super::*;
 use crate::circle::Circle;
+use crate::cone::Cone;
 use crate::cylinder::Cylinder;
 use crate::ellipse::Ellipse;
 use crate::extrusion::ExtrusionSurface;
 use crate::frame::Frame;
 use crate::knots::KnotVector;
 use crate::line::Line;
-use crate::nurbs::NurbsCurve;
+use crate::loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
+use crate::nurbs::{NurbsCurve, NurbsCurve2};
 use crate::nurbs_surface::NurbsSurface;
 use crate::sweep_surface::{SweepSurface, Twist};
 use crate::test_support::*;
@@ -389,6 +391,52 @@ fn the_bounds_of_a_wall_are_finite_and_do_not_grow_with_its_height() {
     }
 }
 
+/// The side of a pocket sunk into a cone along its normals: the ruled surface from a curve on the cone inwards to the
+/// curve above it on the cone 0.5 inside. Both are cubics with a knot at the middle of u in the parameter planes of
+/// their cones.
+fn side_of_a_pocket_in_a_cone() -> Surface {
+    let along = |radius: f64| {
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+        let points = [(0.0, 0.0), (0.0, -0.3), (0.05, -0.8), (0.1, -1.0), (0.13, -1.0)]
+            .map(|(u, v)| Vec2::new(u, v))
+            .to_vec();
+        let pcurve = NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("regular");
+        let cone = Surface::Cone(Cone::new(frame(), radius, 0.1));
+        let map = SectionMap::Affine {
+            t_start: 0.0,
+            t_end: 1.0,
+        };
+        LoftSection::new(
+            Curve::Surface(Arc::new(SurfaceCurve::new(cone, PCurve::Nurbs2(Arc::new(pcurve))))),
+            map,
+        )
+    };
+    Surface::Loft(Arc::new(LoftSurface::new(
+        vec![along(7.0), along(7.5)],
+        LoftBlend::new(&[0.0, 1.0]),
+    )))
+}
+
+#[test]
+fn a_line_along_the_rulings_of_the_offset_of_a_wall_between_curves_on_cones_has_a_bound_of_its_speed() {
+    let o = offset(side_of_a_pocket_in_a_cone(), 2.5);
+    // Within a span of the sections and on their knot, over the wall and beyond its foot.
+    for u in [0.3, 0.5] {
+        let line = o.parameter_line(ParameterAxis::V, u).expect("a line");
+        for (low, high) in [(0.0, 1.0), (-1.0, 1.0)] {
+            let bound = line.derivative_bound(low, high).expect("a bound");
+            let fastest = (0..=16)
+                .map(|k| low + (high - low) * f64::from(k) / 16.0)
+                .map(|v| line.derivatives(v, 1).at(1).length())
+                .fold(0.0, f64::max);
+            assert!(
+                fastest <= bound && bound <= 1.1 * fastest,
+                "u = {u} from {low} to {high}: {fastest} against the bound {bound}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_region_with_a_piece_that_stays_unbounded_has_no_finite_bound() {
     // The rulings of a wall that leans meet the axis: at the apex S_v vanishes, and no lower bound of |S_u × S_v| over a
@@ -557,6 +605,35 @@ fn an_offset_short_of_the_centres_of_curvature_is_proven_regular() {
     // Outwards a cylinder has an offset by any distance, inwards by less than its radius.
     assert!(offset(extruded_circle(2.0), 30.0).is_regular_over(around));
     assert!(offset(extruded_circle(2.0), -1.9).is_regular_over(around));
+}
+
+#[test]
+fn one_look_at_a_piece_tells_whether_the_offset_is_regular_ends_at_its_middle_or_must_be_halved() {
+    let half_turn = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(PI, 1.0));
+    let [quarter, _] = ParameterAxis::U.halves(half_turn);
+    let at = |distance: f64, piece: Box2| offset(extruded_circle(2.0), distance).regularity_in(piece);
+    let open = |ends_at_middle: bool| Regularity::Open {
+        ends_at_middle,
+        halve: Some(ParameterAxis::U),
+    };
+    // The general case: clear of the axis by a half and proven over a small piece, not yet over a long one. The normal
+    // turns along the circle alone, however tall the piece is.
+    let small = Box2::new(Vec2::new(0.4, -1.0), Vec2::new(0.6, 1.0));
+    assert_eq!(at(-1.0, small), Regularity::Regular);
+    assert_eq!(at(-1.0, quarter), open(false));
+    // On the axis, beyond it, and nearer to it than the least size of a feature.
+    for distance in [-2.0, -3.0, -2.0 + 5.0 * LINEAR_RESOLUTION] {
+        assert_eq!(at(distance, small), open(true), "{distance}");
+    }
+    // The middle tells of itself alone: here it is clear, and an end of the piece is not. An ellipse of the half axes 4
+    // and 2 is bent by a radius of 1 at its vertex u = 0, by 2.2 at 0.5 and by 8 at π / 2.
+    let ellipse = Curve::Ellipse(Ellipse::new(frame(), 4.0, 2.0));
+    let side = Surface::Extrusion(Arc::new(ExtrusionSurface::new(ellipse, Vec3::Z)));
+    let inside = offset(side, -1.5);
+    let bent = |from: f64, to: f64| inside.regularity_in(Box2::new(Vec2::new(from, 0.0), Vec2::new(to, 1.0)));
+    assert_eq!(bent(0.0, 1.0), open(false));
+    assert_eq!(bent(0.0, 0.2), open(true));
+    assert_eq!(bent(0.8, 0.9), Regularity::Regular);
 }
 
 /// The side of a pipe of radius 31.75 bent about an axis 116.47 away, its circle leaning against the path by 0.128: on

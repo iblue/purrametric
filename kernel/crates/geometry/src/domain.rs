@@ -10,7 +10,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Box2, Comparison, Range, Vec2, compare_exact, compare_parameters, same_parameter};
+use pm_numerics::{Box2, Comparison, Range, Vec2, clamp_exact, compare_exact, compare_parameters, same_parameter};
 
 use crate::eval::SurfaceEval;
 use crate::line2::Line2;
@@ -137,6 +137,27 @@ impl ParameterAxis {
             Vec2::ZERO.with_component(self.other().index(), at),
             Vec2::ZERO.with_component(self.index(), 1.0),
         )
+    }
+
+    /// The halves of `piece` along this parameter, cut at its middle, in ascending order.
+    ///
+    /// # Preconditions
+    /// `piece` is not empty.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::ParameterAxis;
+    /// use pm_numerics::{Box2, Vec2};
+    ///
+    /// let [low, high] = ParameterAxis::V.halves(Box2::new(Vec2::ZERO, Vec2::new(1.0, 4.0)));
+    /// assert_eq!((low.max, high.min), (Vec2::new(1.0, 2.0), Vec2::new(0.0, 2.0)));
+    /// ```
+    pub fn halves(self, piece: Box2) -> [Box2; 2] {
+        let (low, high) = piece.split(self.index(), piece.center().component(self.index()));
+        [low, high]
     }
 
     /// The band of the parameter plane over `range` in this parameter, unbounded in the other: e.g. to cut a box at the
@@ -509,6 +530,51 @@ impl CurveDomain {
             end: None,
         }
     }
+
+    /// `t`, or the end of the domain it lies beyond by at most `slack`. For a place that comes to the end of a curve by
+    /// another way than the curve does, through a map from another parameter or as a length along a chain, and so lies
+    /// a rounding beside it: beyond an end of its data a curve is not evaluated.
+    ///
+    /// # Parameters
+    /// - `t`: the place, in the request this domain was computed for.
+    /// - `slack`: how far the place is known, at least 0, e.g. [`pm_numerics::parameter_resolution_at`] of it.
+    ///
+    /// # Returns
+    /// `t` itself where it lies in the domain or farther beyond, and where nothing of the request lies in the domain.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveDomain, DomainLimit};
+    /// use pm_numerics::Range;
+    ///
+    /// // A curve whose data end at 1, asked for the whole of its domain.
+    /// let range = Some(Range::new(f64::NEG_INFINITY, 1.0));
+    /// let domain = CurveDomain { range, start: None, end: Some(DomainLimit::EndOfData) };
+    /// assert_eq!(domain.end_within(1.0 + 1e-15, 1e-12), 1.0);
+    /// assert_eq!(domain.end_within(1.1, 1e-12), 1.1);
+    /// ```
+    pub fn end_within(&self, t: f64, slack: f64) -> f64 {
+        let Some(range) = self.range else {
+            return t;
+        };
+        let held = clamp_exact(
+            t,
+            range.lo(),
+            range.hi(),
+            "a parameter held in the range of a curve; a tie changes nothing",
+        );
+        match compare_exact(
+            (held - t).abs(),
+            slack,
+            "how far a parameter lies beyond an end, against its slack",
+        ) {
+            Ordering::Less | Ordering::Equal => held,
+            Ordering::Greater => t,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -536,6 +602,23 @@ mod tests {
             let nearly = along.with_component(across, on.component(across) + 0.1 * pm_numerics::PARAMETER_RESOLUTION);
             assert_eq!(axis.beyond_line(on, nearly), None, "{axis:?}");
         }
+    }
+
+    #[test]
+    fn the_halves_along_a_parameter_are_cut_at_its_middle_and_keep_the_other_range() {
+        let piece = Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(3.0, 8.0));
+        let halves = |axis: ParameterAxis| axis.halves(piece).map(|half| (half.min, half.max));
+        assert_eq!(
+            halves(ParameterAxis::U),
+            [(piece.min, Vec2::new(1.0, 8.0)), (Vec2::new(1.0, 2.0), piece.max)]
+        );
+        assert_eq!(
+            halves(ParameterAxis::V),
+            [(piece.min, Vec2::new(3.0, 5.0)), (Vec2::new(-1.0, 5.0), piece.max)]
+        );
+        // A piece without a width in the parameter is both its halves.
+        let line = Box2::new(Vec2::new(1.0, 0.0), Vec2::new(1.0, 4.0));
+        assert_eq!(ParameterAxis::U.halves(line), [line, line]);
     }
 
     #[test]
@@ -593,6 +676,26 @@ mod tests {
         // A request the surface does not reach at all is not whole.
         let beyond = Box2::new(Vec2::new(0.0, -9.0), Vec2::new(1.0, -8.0));
         assert!(!cone.domain(beyond).is_whole(beyond));
+    }
+
+    #[test]
+    fn a_place_a_rounding_beyond_an_end_of_a_curve_is_that_end() {
+        let ended = |range, start, end| CurveDomain { range, start, end };
+        let limit = Some(DomainLimit::EndOfData);
+        let data = ended(Some(Range::new(0.0, 1.0)), limit, limit);
+        assert_eq!(data.end_within(1.0 + 1e-10, 1e-9), 1.0);
+        assert_eq!(data.end_within(-1e-10, 1e-9), 0.0);
+        // Inside it stays, on an end too, and farther beyond.
+        for t in [0.0, 0.5, 1.0, 1.0 + 1e-8, -1e-8] {
+            assert_eq!(data.end_within(t, 1e-9), t);
+        }
+        // The domain over a request that reaches no farther than the slack about the place has the same end.
+        let near = ended(Some(Range::new(1.0 - 9e-10, 1.0)), None, limit);
+        assert_eq!(near.end_within(1.0 + 1e-10, 1e-9), 1.0);
+        // Where the request misses the domain there is no end to hold it at, and an unlimited one has none.
+        assert_eq!(ended(None, limit, None).end_within(1.0 + 1e-10, 1e-9), 1.0 + 1e-10);
+        let whole = CurveDomain::unlimited(f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(whole.end_within(7.0, 1e-9), 7.0);
     }
 
     #[test]

@@ -178,6 +178,7 @@ export const en = {
   'log.request.comb': 'Curvature combs',
   'log.request.curvatureMap': 'Curvature map',
   'log.request.lightestFreeform': 'Find the lightest net',
+  'log.request.normalMap': 'Normals of the faces',
   'log.request.curvatureAt': 'Curvature at a point',
   'log.request.interference': 'Interference detection',
   'log.request.interferenceRegion': 'Region of a pair of solids',
@@ -1459,6 +1460,13 @@ export const en = {
   'freeform.spansKept': 'A face shaped by hand keeps the spans its net had when it was first shaped.',
   'freeform.netFound': '{n0} × {n1} spans, {n2} × {n3} control points, at most {n4} mm from the face.',
   'freeform.netOf': '{o0}: {text}',
+  'freeform.split': 'Split where the sides change',
+  'freeform.splitInto': '{o0} is split into {n0} faces with a net each: no single net follows its sides.',
+  'freeform.cutSmooth': 'Split at {text}, where a side changes its curvature with a jump. The nets meet smoothly.',
+  'freeform.cutTangent':
+    'Split at {text}, where a side changes its curvature with a jump. The nets meet tangentially, up to {n0}° off.',
+  'freeform.cutSharp':
+    'Split at {text}, where a side changes its curvature with a jump. The new edge stays sharp: the nets meet at up to {n0}°.',
   'freeform.spansU': 'Spans U',
   'freeform.spansV': 'Spans V',
   'freeform.direction': 'Direction',
@@ -1467,6 +1475,8 @@ export const en = {
   'freeform.edges': 'Edges',
   'freeform.edgesHint': 'Click the tag of an edge to change its continuity. Free is offered on open edges only.',
   'freeform.free': 'Free',
+  'freeform.editsSplit':
+    'The control points of a split face cannot be moved. To shape it, switch off “Split where the sides change”: it then gets one net, and comes off its body where that net does not follow its sides.',
   'freeform.edits': 'Named moves',
   'freeform.entry': 'Move {n0}: {n1} control points',
   'freeform.frameWorld': 'World',
@@ -2173,6 +2183,8 @@ export const en = {
   'warning.Plane.CurvesNotFlat':
     'The picked curves are not quite flat. This is the plane nearest to them; they leave it by up to {n0} mm.',
   'warning.Mirror.ImageWithoutEffect': 'The mirror image is not made: there {o0} reaches no body.',
+  'warning.Loft.GuideEdgeTaken':
+    '{o0} of the guide no longer exists: its fillet or chamfer now takes the whole edge. The guide runs along that instead.',
   'warning.Freeform.ConditionUnused': 'The condition on {o0} is not used: no chosen face has this edge.',
   'warning.Freeform.EditsBound':
     'Entry {n0} moves nothing: the held edges bind all its control points. Use more spans.',
@@ -2181,6 +2193,8 @@ export const en = {
   'warning.Freeform.EditsReplaced': 'Entry {n0} was made on another net and is applied approximately.',
   'warning.Freeform.TakenOff':
     '{o0} came off its body and is a surface body of its own now: its net does not reach {o1}. A gap of up to {n0} mm is left there, and at most {n1} mm is allowed within a body. With more spans or a higher degree it can stay in the body.',
+  'warning.Freeform.TakenOffUncut':
+    '{o0} came off its body and is a surface body of its own now: its net does not reach {o1}. A gap of up to {n0} mm is left there, and at most {n1} mm is allowed within a body. The sides of the face run from straight into curved in both directions, so it cannot be split into strips either. To keep it in the body, split it with Split Line where one of the sides changes, and rebuild the parts one by one.',
   'warning.Freeform.ContinuityMissed.G0':
     'The net does not reach {o0}: a gap of up to {n0} mm is left. More spans or a higher degree can help.',
   'warning.Freeform.ContinuityMissed.G1':
@@ -2651,6 +2665,8 @@ export const en = {
     'The round or chamfer along {o0} does not fit beside {o1}, which lies between the same faces but is not selected, and would take it away too. Choose a smaller size, or select that edge as well.',
   'error.Operation.Blend.CannotExtend': 'A surface would have to grow beyond its end. A smaller size may help.',
   'error.Operation.Blend.NoCap': 'The round or chamfer cannot be closed at {o0}.',
+  'error.Operation.Blend.SheetOpen':
+    'At {o0} the surface body is open along {o1}, and the round or chamfer would leave a step in the opening. Knit it with the adjacent surface first, or round the edge before the opening is made.',
   'error.Operation.Blend.WallBeyondEnd':
     'At {o0} the round or chamfer has to end at {o1}, but it cannot be joined to it there.',
   'error.Operation.Blend.CornerFailed': 'The corner at {o0} could not be built.',
@@ -2825,6 +2841,8 @@ export const en = {
   'error.Operation.Freeform.DirectionAmbiguous':
     'Along which side of {o0} U runs is not decided. Pick an edge as the direction.',
   'error.Operation.Freeform.FreeOnSharedEdge': '{o0} is shared with another face and cannot be free.',
+  'error.Operation.Freeform.EditsOnPieces':
+    'No single net follows the sides of {o0}. It is split into several nets, whose control points cannot be moved yet. Delete the edits, or switch off “Split where the sides change”.',
   'error.Operation.Freeform.NoCommonTangentPlane':
     'The faces at {o0} have no common tangent plane to keep. Choose G0 for this edge.',
   'error.Operation.Freeform.NoTarget': 'The face beside {o0} cannot be measured along the edge to keep its continuity.',
@@ -2889,6 +2907,8 @@ export const en = {
     'The moved faces at {o0} and {o1} cut each other: the result would run through itself.',
   'error.Operation.Offset.LoopsPass': 'The edges of {o0} would pass each other: the face is moved too far.',
   'error.Operation.Offset.Unclosed': 'The faces around {o0} do not close the gap it leaves.',
+  'error.Operation.Offset.UnevenWall':
+    'At {o0} the walls would not have their thickness everywhere. The faces that would be needed there cannot be built yet.',
   'error.Operation.Offset.BlendInTheWay':
     '{o0} cannot yet be taken out and built again on the changed faces, so they are not changed.',
   'error.Operation.Offset.Blend': '{objects} cannot be built again on the changed faces: they no longer fit there.',

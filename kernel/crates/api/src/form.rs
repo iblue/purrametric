@@ -705,6 +705,7 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
                         },
                     })
                     .collect(),
+                split: p.split,
             }
         }
         Feature::Knit(f) => FeatureSpec::Knit {
@@ -2816,6 +2817,7 @@ pub(crate) fn feature_of<O: ReadObjects>(
             layers,
             symmetric,
             strokes,
+            split,
         } => {
             let faces = references(faces, "a Freeform rebuilds at least one face", read)?;
             let space = match spans {
@@ -2934,6 +2936,7 @@ pub(crate) fn feature_of<O: ReadObjects>(
                     layers,
                     symmetric,
                     strokes,
+                    split: *split,
                 },
             )))
         }

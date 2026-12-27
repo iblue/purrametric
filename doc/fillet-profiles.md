@@ -131,19 +131,6 @@ Let θ be the turn of the section, R the radius of its ball and w the distance o
 
 The first row is the common one beside a fitted Face. A fill holds the tangent plane of its neighbour within a tolerance and not exactly. The Edge between them keeps a small opening, and one contact Curve crosses the Edge a little before the point where both should meet it. The band ends there with a section of about a micrometre, and the short rest of the Edge stays as it is, with every section alike.
 
-**Between a Vertex and an Edge.** The Edge lies on its Faces within its tolerance. Where the Faces open by θ, their intersection may lie beside it by δ/θ, δ being how far they miss each other at the Edge. A contact Curve of a ball of radius R then crosses the Edge where θ = √(2δ/R), in a section √(2δR) wide. A Vertex holds that width up to the largest local tolerance less the tolerance of the Edge, and an Edge has at least ten tolerances of the Edge. Where the tolerance of the Edge is above about a tenth of the largest local one, the first bound lies below the second, and some widths have neither. The end then moves along the Edge:
-
-| The section where a contact Curve crosses the Edge | The band ends |
-|---|---|
-| A Vertex holds it | there, in the Vertex |
-| Long enough for an Edge | there, in an Edge on the Face of the other contact |
-| Neither | **across the Edge**, at the first place from there on where each contact lies at least twelve tolerances from the Edge, two above the minimum size, and the Faces open by at least 3·10⁻³, from where on a section tells where its contacts lie (`run_out_opening`) |
-| Neither, and there is no such place, or the section there stands off the Edge by more than the tolerance of the Edge | nowhere: `Unsupported.RunOut` |
-
-The contact Curves may cross the Edge several times before its end, because δ changes along it. The band comes from the open side, so the crossing nearest to that side counts. The stretch beyond it stays as it is, also where both contacts lie on their sides there once more.
-
-At an end across the Edge the section is two Edges of the band, on each Face one from the new Vertex to the contact. It stands off the Edge by w²/(8R) for its width w. While that is within the tolerance of the Edge, the band lies on both Faces and no end Face is missing. The rest of the Edge stays as it is.
-
 **No proof is left out for a thin section.** An error in the direction of a Face moves a point by that angle times the distance over which it acts. The [contact budget](fillet-curvature.md#contacts-between-stations) takes the shorter of the two lengths of a row of the fit for this distance ℓ, along the Edge and across it, and allows an angle of 3.3·10⁻⁶ mm / ℓ and a curvature of 6.7·10⁻⁶ mm / ℓ². The same bound holds for a thin section as for a wide one. What the other proofs of the fit ask beside such an end is described in [Beside a run-out](fillet-curvature.md#beside-a-run-out).
 
 ## How the signed-off rules take the profiles

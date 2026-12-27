@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import { draggedPage } from '../modes/dragged-page.fixture';
 import { type FreeformReport, freeformReportOf, type FreeformSpec, newFreeform, withEdge } from './freeform';
-import { EDGE_CHOICES, edgeView, NET, REPORT } from './freeform.fixture';
+import { EDGE_CHOICES, edgeView, NET, REPORT, SPLIT_REPORT } from './freeform.fixture';
 import { edgeTags, FACES, FREEFORM_FEATURE, missText, selectedFreeform } from './freeform-feature';
 import { faceMenu, FEATURES, shapingFeature, SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
@@ -112,7 +112,7 @@ describe('edgeTags', () => {
     }
     const spec = newFreeform([7]);
     const off = { ...edge, missed: [{ level: 'G0', value: 0.226 } as const] };
-    const report: FreeformReport = { faces: [{ ...NET, edges: [off, ...others] }] };
+    const report: FreeformReport = { ...REPORT, faces: [{ ...NET, edges: [off, ...others] }] };
     const { app } = draggedPage(spec, { freeform: report, freeformEdges: EDGE_CHOICES });
     const views = {
       ...app.store.getState().views,
@@ -131,6 +131,7 @@ describe('edgeTags', () => {
     }
     const spec = newFreeform([7]);
     const missing: FreeformReport = {
+      ...REPORT,
       faces: [{ ...NET, edges: [{ ...edge, missed: [{ level: 'G1', value: 0.01 }] }, ...others] }],
     };
     const { app } = draggedPage(spec, { freeform: missing, freeformEdges: EDGE_CHOICES });
@@ -156,6 +157,10 @@ describe('the field of the faces', () => {
     // Its row on the page still takes it off, and another face joins it.
     expect(FACES.remove(spec, { kind: 'name', name: 7 }).faces).toEqual([]);
     expect(FACES.pick(spec, other, { ...STATE, ...previewing(spec, REPORT) })?.faces).toEqual([7, 9]);
+  });
+
+  it('keeps a split face, whose nets the view shows under the names of its pieces', () => {
+    expect(FACES.pick(spec, face, { ...STATE, ...previewing(spec, SPLIT_REPORT) })).toEqual(spec);
   });
 
   it('takes a face off by a second click where it has no net or is not the only one', () => {

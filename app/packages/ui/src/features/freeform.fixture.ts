@@ -2,7 +2,7 @@
 // control point (i, j) at (10·j, 10·i, 0), with an edge along each side. As the kernel reports it, the edge 11 lies on
 // side 0 (the column 0) and is held with G2, so that three columns are bound; the edge 12 on side 1 (the last row) with
 // G0, which binds that row; the edges 13 on side 2 and 14 on side 3 are open and free.
-import type { ContinuityLevel } from '@purrametric/protocol';
+import type { ContinuityLevel, FreeformCutView, Revived } from '@purrametric/protocol';
 
 import type { EdgeChoice, EdgeView, FaceNet, FreeformReport } from './freeform';
 
@@ -47,6 +47,7 @@ export function netNodes(height: (i: number, j: number) => number = () => 0): Fa
 /** The net of the face 7. */
 export const NET: FaceNet = {
   face: 7,
+  editedAs: 7,
   direction: 11,
   degree: [NET_SIDE - 1, NET_SIDE - 1],
   spans: [1, 1],
@@ -76,4 +77,18 @@ export const EDGE_CHOICES: readonly EdgeChoice[] = NET.edges.map(({ edge, defaul
 }));
 
 /** The report of the one face. */
-export const REPORT: FreeformReport = { faces: [NET] };
+export const REPORT: FreeformReport = { faces: [NET], cuts: [] };
+
+/** The smooth cut `name` of the face `face`, from the vertex named one more. */
+export function cutView(face: number, name: number): Revived<FreeformCutView> {
+  return { face, edge: name, vertices: [name + 1], angle: null, sharp: false };
+}
+
+/** The report where the face 7 is split along the edge 30 into the pieces 20 and 21, which take no edits. */
+export const SPLIT_REPORT: FreeformReport = {
+  faces: [
+    { ...NET, face: 20, editedAs: null },
+    { ...NET, face: 21, editedAs: null },
+  ],
+  cuts: [cutView(7, 30)],
+};

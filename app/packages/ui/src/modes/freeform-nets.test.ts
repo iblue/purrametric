@@ -125,7 +125,7 @@ describe('picking', () => {
   it('a press on a line of the net picks the free control points on it', () => {
     // Ten times as wide, so that there is a line between the control points on the screen.
     const nodes = NET.nodes.map(([x, y, z]) => [10 * x, 10 * y, z] as const);
-    const page = open({ faces: [{ ...NET, nodes }] });
+    const page = open({ ...REPORT, faces: [{ ...NET, nodes }] });
     page.drag(pointerAt(350, 200));
     expect(page.picked()).toEqual([nodeAt(2, 3), nodeAt(2, 4), nodeAt(2, 5)]);
     page.handles.dispose();
@@ -194,7 +194,7 @@ describe('a drag of a control point', () => {
     const page = open();
     const layer = { face: 0, degree: [5, 5], spans: [1, 1], displacements: [[0, 0, 1]] } as const;
     page.drag(over(2, 3), pointerAt(40, 20));
-    await page.answer({ faces: [{ ...NET, layer }] });
+    await page.answer({ ...REPORT, faces: [{ ...NET, layer }] });
     expect(page.now()).toMatchObject({ layers: [layer], strokes: [] });
     page.app.actions.undoDraft();
     expect(page.now()).toEqual(newFreeform([7]));
@@ -401,7 +401,10 @@ describe('a slide', () => {
     const page = open();
     page.drag(over(2, 2), pointerAt(23, 20));
     expect(page.now().edges).toEqual([{ edge: 11, condition: 'G2', fullness: 0.3 }]);
-    const held = open({ faces: [{ ...NET, edges: [edgeView(11, 0, 'G0')], bound: NET.bound.map(() => true) }] });
+    const held = open({
+      ...REPORT,
+      faces: [{ ...NET, edges: [edgeView(11, 0, 'G0')], bound: NET.bound.map(() => true) }],
+    });
     held.drag(over(2, 1), pointerAt(15, 20));
     expect(held.now().edges).toEqual([]);
     page.handles.dispose();
@@ -424,7 +427,7 @@ describe('the open page', () => {
     page.drag(over(2, 3));
     await page.answer(REPORT);
     expect(page.picked()).toEqual([nodeAt(2, 3)]);
-    await page.answer({ faces: [{ ...NET, counts: [4, 9] }] });
+    await page.answer({ ...REPORT, faces: [{ ...NET, counts: [4, 9] }] });
     expect(page.picked()).toEqual([]);
     page.drag(over(2, 3));
     page.app.store.setState({ mode: { kind: 'model' } });

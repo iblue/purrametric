@@ -1,0 +1,102 @@
+{
+  "test": "bugs/hollow-16-of-a-loft-past-the-thickness-that-closes-its-waist",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 14,
+      "edges": 43,
+      "vertices": 30,
+      "genus": 2,
+      "volume": 360297.97903032694,
+      "area": 58353.584889155856,
+      "centroid": [
+        -0.9438656909235766,
+        -0.010926823073295852,
+        28.455677224837068
+      ],
+      "min": [
+        -110.10015385362202,
+        -86.84039578170588,
+        -22.92559296075097
+      ],
+      "max": [
+        111.88922605163636,
+        86.94990907943651,
+        68.96161915238541
+      ],
+      "faceNames": [
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Line 1))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Line 3))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Line 4))",
+        "Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 2 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 2, Sketch 2 / Line 4)",
+        "Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 68,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 60
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 1439,
+        "CurveSurfaceIntersections": 12,
+        "Projections": 20,
+        "QuadratureIntervals": 20,
+        "SurfaceEvaluations": 494
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "BandParts": 327,
+        "CandidatePairs": 577,
+        "Classifications": 5354,
+        "CurveEvaluations": 2018064,
+        "CurveSurfaceIntersections": 832,
+        "FaceIntersections": 56,
+        "IsolationParts": 30695,
+        "LeafCopies": 11,
+        "MarchingSteps": 1870,
+        "NewtonSolves": 83618,
+        "NewtonSteps": 193642,
+        "NotConverged": 493,
+        "Projections": 25443,
+        "QuadratureIntervals": 556,
+        "RootSteps": 2785,
+        "SubdivisionPairs": 38372,
+        "SurfaceEvaluations": 2530833,
+        "SurfaceIntersections": 74
+      }
+    }
+  ]
+}

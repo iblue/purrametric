@@ -62,6 +62,7 @@ export class AssemblyBuffers implements DrawnView {
   readonly states: SlotStateTexture;
   readonly threads: FloatTableTexture;
   readonly values = null;
+  readonly lattices = null;
   readonly regions = NO_TRIANGLES;
   readonly curves = NO_SEGMENTS;
   readonly faces: TriangleSource;

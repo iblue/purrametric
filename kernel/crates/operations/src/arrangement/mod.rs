@@ -86,8 +86,8 @@ pub(crate) struct Participant {
 
 /// The participants of one arrangement, indexed by [`ParticipantId`].
 ///
-/// Invariant: there are at least two; no face, edge or vertex belongs to two of them. Established by
-/// [`Participants::new`], which asserts it.
+/// Invariant: there are at least two, or one that is not embedded; no face, edge or vertex belongs to two of them.
+/// Established by [`Participants::new`], which asserts it.
 #[derive(Clone, Debug)]
 pub(crate) struct Participants {
     pub(crate) list: Vec<Participant>,
@@ -140,16 +140,17 @@ impl Participants {
     /// The participants of `specs`, in that order, each with the edges and vertices of its faces.
     ///
     /// # Preconditions
-    /// At least two specs; every face is live; faces of different specs share no edge and no vertex (e.g. they belong
-    /// to different bodies). Asserted but for liveness.
+    /// At least two specs, or one that is not embedded, whose faces are asked against each other; every face is live;
+    /// faces of different specs share no edge and no vertex (e.g. they belong to different bodies). Asserted but for
+    /// liveness.
     ///
     /// # Cost
     /// O(F log F) to sort the faces, edges and vertices of each participant, one pass over the edges and vertices of
     /// the faces, and one merge per two participants to assert that they are disjoint.
     pub(crate) fn new(world: &World, specs: Vec<ParticipantSpec>) -> Participants {
         assert!(
-            specs.len() >= 2,
-            "an arrangement has at least two participants, got {}",
+            specs.len() >= 2 || specs.iter().any(|spec| !spec.embedded),
+            "an arrangement has at least two participants, or one whose faces may meet each other, got {}",
             specs.len()
         );
         let list: Vec<Participant> = specs
@@ -184,6 +185,16 @@ impl Participants {
             }
         }
         Participants { list, near: None }
+    }
+
+    /// Whether three faces may meet away from the rims of all of them, in a point or along a line: with more than two
+    /// participants, or with one whose faces may cut each other. With two embedded ones a third face is always one of
+    /// the participant of one of the other two, which it meets on their common rim only.
+    ///
+    /// # Cost
+    /// A look at each of the first two participants.
+    pub(crate) fn third_faces_meet(&self) -> bool {
+        self.list.len() != 2 || self.list.iter().any(|p| !p.embedded)
     }
 
     /// These participants with the knowledge that only the pairs of faces of `near` may meet, `None` where nothing is

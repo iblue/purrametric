@@ -11,14 +11,17 @@ use pm_face_algorithms::test_support::{ROUND_RANGE, on_top, top_and_round};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
     Circle, Curve, CurveEval, Cylinder, DomainLimit, Frame, Line, Line2, NurbsCurve, PCurve, PCurveEval, Sphere,
-    SupportSide, Surface, SurfaceCurve,
+    SupportSide, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, asin, atan2, cos, part_bounds, sin, sqrt};
+use pm_numerics::{
+    FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, asin, atan2, cos, exceeds_local_tolerance, part_bounds, sin, sqrt,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, World};
 
 use crate::boolean_tests::{block, extruded_from, name_all, sheet_in, tube};
+use crate::extend::{RunOn, run_around, run_on};
 use crate::prelude::*;
 use crate::tests::{segment, sheet};
 use crate::{BoolOp, ExtendError, ProfileLoop, ProfileSegment};
@@ -465,7 +468,7 @@ pub(crate) fn capped_sheet(world: &mut World, limit: DomainLimit) -> BodyId {
         segment(corners[0], corners[1], 1),
         segment(corners[1], corners[2], 2),
         ProfileSegment {
-            curve: Curve::Nurbs(std::sync::Arc::new(cap.bounded([limit; 2]))),
+            curve: Curve::Nurbs(Arc::new(cap.bounded([limit; 2]))),
             t0: -5.0,
             t1: 5.0,
             direction: Direction::Against,
@@ -1132,6 +1135,100 @@ fn a_round_grows_beyond_the_data_of_its_blend_on_the_surface_over_a_larger_windo
         0.6 * per_radian < grown && grown < 0.75 * per_radian,
         "{grown} of {per_radian} per radian"
     );
+}
+
+/// Asserts that `edge` runs on by `by` on a curve that keeps to both of its faces and has the length of the edge and
+/// of what it runs on by.
+fn runs_on(world: &World, edge: EdgeId, by: [f64; 2]) -> RunOn {
+    let edge = world.edge(edge);
+    let on = run_on(edge, by).expect("the edge runs on");
+    let length = on.curve.length(on.ends[0], on.ends[1]).expect("converges");
+    assert!(near(length, edge.length() + by[0] + by[1]), "{length} for {by:?}");
+    for (end, (stays, own)) in by.iter().zip([edge.t0(), edge.t1()]).enumerate() {
+        assert!((on.ends[end] == own) == (*stays == 0.0), "{:?} for {by:?}", on.ends);
+    }
+    assert!(!exceeds_local_tolerance(on.deviation), "{}", on.deviation);
+    for (lane, pcurve) in edge.lanes().zip(&on.pcurves) {
+        let surface = lane.face().surface();
+        let larger = surface.with_data_over(pcurve.bounding_box(on.ends[0], on.ends[1]));
+        let surface = larger.as_ref().unwrap_or(surface);
+        for t in part_bounds(on.ends[0], on.ends[1], 16) {
+            let uv = pcurve.eval(t);
+            let off = surface.eval(uv.x, uv.y).dist(on.curve.eval(t));
+            assert!(off <= on.deviation + 1e-9, "{off} at {t}");
+        }
+    }
+    on
+}
+
+#[test]
+fn an_edge_between_two_faces_runs_on_along_both_by_the_length_asked_at_each_end() {
+    // Between two planes.
+    let mut world = World::new();
+    let (body, _) = two_sides(&mut world);
+    let between = edge_near(&world, body, Vec3::new(20.0, 0.0, 15.0));
+    let on = runs_on(&world, between, [2.0, 3.0]);
+    let mut ends = on.ends.map(|t| on.curve.eval(t));
+    ends.sort_by(|a, b| a.z.total_cmp(&b.z));
+    let first = world.edge(between).point(world.edge(between).t0()).z;
+    let wanted = if near(first, 0.0) { [-2.0, 33.0] } else { [-3.0, 32.0] };
+    assert!(ends[0].coincides(Vec3::new(20.0, 0.0, wanted[0]), 1e-9));
+    assert!(ends[1].coincides(Vec3::new(20.0, 0.0, wanted[1]), 1e-9));
+    runs_on(&world, between, [0.0, 3.0]);
+    runs_on(&world, between, [2.0, 0.0]);
+    // Between a plane and a blend surface whose data end with the edge.
+    let mut world = World::new();
+    let (body, _, _) = top_round_and_mantle(&mut world);
+    let (u0, u1) = ROUND_RANGE;
+    let with_top = edge_near(&world, body, on_top(4.0, 0.5 * (u0 + u1)));
+    runs_on(&world, with_top, [1.0, 2.0]);
+    // Around the tube of a round, up to three quarters of a turn.
+    let mut world = World::new();
+    let (_, between, ..) = round_in_halves(&mut world);
+    runs_on(&world, between, [1.0, 2.0]);
+    for by in [[0.0, 4.72], [1e5, 0.0]] {
+        let failed = run_on(world.edge(between), by).expect_err("more than the rest of the turn");
+        assert!(matches!(failed, ExtendError::CrossesItself(_)), "{failed:?} for {by:?}");
+    }
+}
+
+#[test]
+fn an_edge_on_a_closed_curve_runs_around_up_to_its_own_other_end() {
+    let mut world = World::new();
+    let (_, between, ..) = round_in_halves(&mut world);
+    let edge = world.edge(between);
+    for end in 0..2 {
+        let on = run_around(edge, end).expect("the curve is closed");
+        let own = [edge.t0(), edge.t1()];
+        assert_eq!(on.ends[1 - end], own[1 - end], "the other end stays");
+        let length = on.curve.length(on.ends[0], on.ends[1]).expect("converges");
+        assert!(near(length, TAU), "a whole turn around the tube of radius 1: {length}");
+        assert!(on.curve.eval(on.ends[0]).coincides(on.curve.eval(on.ends[1]), 1e-9));
+        assert!(!exceeds_local_tolerance(on.deviation), "{}", on.deviation);
+    }
+    // A straight edge comes around nowhere.
+    let mut world = World::new();
+    let (body, _) = two_sides(&mut world);
+    let straight = edge_near(&world, body, Vec3::new(20.0, 0.0, 15.0));
+    let failed = run_around(world.edge(straight), 1).expect_err("a line is not closed");
+    assert_eq!(failed, ExtendError::EdgeEnds(straight));
+}
+
+#[test]
+fn an_edge_runs_on_beyond_its_data_but_not_beyond_the_limit_of_its_curve() {
+    // The edge between two crossing cylinders ends with its data, which the intersection of the two carries on; where
+    // its curve would fold there it stays.
+    let mut world = World::new();
+    let (body, _) = crossed_halves(&mut world);
+    let between = crossing(&world, body);
+    runs_on(&world, between, [2.0, 3.0]);
+    let Curve::Nurbs(data) = world.edge(between).curve().clone() else {
+        panic!("two cylinders that cross askew meet in a curve without a closed form");
+    };
+    let folds = Arc::unwrap_or_clone(data).bounded([DomainLimit::Folds; 2]);
+    world.edge_mut(between).set_curve(Curve::Nurbs(Arc::new(folds)));
+    let failed = run_on(world.edge(between), [2.0, 3.0]).expect_err("the curve ends");
+    assert_eq!(failed, ExtendError::EdgeEnds(between));
 }
 
 #[test]

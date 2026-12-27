@@ -181,6 +181,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.comb': 'Krümmungskämme',
   'log.request.curvatureMap': 'Krümmungskarte',
   'log.request.lightestFreeform': 'Leichtestes Netz suchen',
+  'log.request.normalMap': 'Normalen der Flächen',
   'log.request.curvatureAt': 'Krümmung an einem Punkt',
   'log.request.interference': 'Kollisionsprüfung',
   'log.request.interferenceRegion': 'Bereich eines Paars von Volumenkörpern',
@@ -1498,6 +1499,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine von Hand geformte Fläche behält die Abschnitte, die ihr Netz hatte, als sie zuerst geformt wurde.',
   'freeform.netFound': '{n0} × {n1} Abschnitte, {n2} × {n3} Kontrollpunkte, höchstens {n4} mm von der Fläche entfernt.',
   'freeform.netOf': '{o0}: {text}',
+  'freeform.split': 'Teilen, wo sich die Seiten ändern',
+  'freeform.splitInto': '{o0} ist in {n0} Flächen mit je einem Netz geteilt: Kein einzelnes Netz folgt ihren Seiten.',
+  'freeform.cutSmooth':
+    'Geteilt an {text}, wo die Krümmung einer Seite springt. Die Netze gehen glatt ineinander über.',
+  'freeform.cutTangent':
+    'Geteilt an {text}, wo die Krümmung einer Seite springt. Die Netze schließen tangential an, mit bis zu {n0}° Abweichung.',
+  'freeform.cutSharp':
+    'Geteilt an {text}, wo die Krümmung einer Seite springt. Die neue Kante bleibt scharf: Die Netze treffen sich mit bis zu {n0}°.',
   'freeform.spansU': 'Abschnitte U',
   'freeform.spansV': 'Abschnitte V',
   'freeform.direction': 'Richtung',
@@ -1507,6 +1516,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.edgesHint':
     'Auf das Etikett einer Kante klicken, um ihre Stetigkeit zu ändern. Frei gibt es nur an offenen Kanten.',
   'freeform.free': 'Frei',
+  'freeform.editsSplit':
+    'Die Kontrollpunkte einer geteilten Fläche lassen sich nicht verschieben. Um sie zu formen, „Teilen, wo sich die Seiten ändern“ ausschalten: Dann bekommt sie ein Netz und löst sich aus ihrem Körper, wo dieses Netz ihren Seiten nicht folgt.',
   'freeform.edits': 'Benannte Bewegungen',
   'freeform.entry': 'Bewegung {n0}: {n1} Kontrollpunkte',
   'freeform.frameWorld': 'Welt',
@@ -2253,6 +2264,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.Plane.CurvesNotFlat':
     'Die gewählten Kurven sind nicht ganz eben. Dies ist die nächstliegende Ebene; sie weichen um bis zu {n0} mm von ihr ab.',
   'warning.Mirror.ImageWithoutEffect': 'Das Spiegelbild wird nicht angelegt: Dort erreicht {o0} keinen Körper.',
+  'warning.Loft.GuideEdgeTaken':
+    '{o0} der Leitkurve gibt es nicht mehr: Ihre Verrundung oder Fase nimmt jetzt die ganze Kante ein. Die Leitkurve läuft stattdessen an dieser entlang.',
   'warning.Freeform.ConditionUnused':
     'Die Bedingung an {o0} wird nicht verwendet: Keine gewählte Fläche hat diese Kante.',
   'warning.Freeform.EditsBound':
@@ -2262,6 +2275,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.Freeform.EditsReplaced': 'Eintrag {n0} wurde an einem anderen Netz gemacht und wird angenähert angewendet.',
   'warning.Freeform.TakenOff':
     '{o0} ist aus ihrem Körper gelöst und jetzt ein eigener Flächenkörper: Ihr Netz erreicht {o1} nicht. Dort bleibt eine Lücke von bis zu {n0} mm, erlaubt sind innerhalb eines Körpers höchstens {n1} mm. Mit mehr Abschnitten oder einem höheren Grad kann sie im Körper bleiben.',
+  'warning.Freeform.TakenOffUncut':
+    '{o0} ist aus ihrem Körper gelöst und jetzt ein eigener Flächenkörper: Ihr Netz erreicht {o1} nicht. Dort bleibt eine Lücke von bis zu {n0} mm, erlaubt sind innerhalb eines Körpers höchstens {n1} mm. Die Seiten der Fläche gehen in beiden Richtungen von gerade in gekrümmt über, deshalb lässt sie sich auch nicht in Streifen teilen. Damit sie im Körper bleibt, die Fläche mit einer Trennlinie teilen, wo sich eine der Seiten ändert, und die Teile einzeln neu aufbauen.',
   'warning.Freeform.ContinuityMissed.G0':
     'Das Netz erreicht {o0} nicht: Eine Lücke von bis zu {n0} mm bleibt. Mehr Abschnitte oder ein höherer Grad können helfen.',
   'warning.Freeform.ContinuityMissed.G1':
@@ -2772,6 +2787,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.CannotExtend':
     'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß kann helfen.',
   'error.Operation.Blend.NoCap': 'Die Verrundung oder Fase lässt sich bei {o0} nicht abschließen.',
+  'error.Operation.Blend.SheetOpen':
+    'Bei {o0} ist der Flächenkörper entlang {o1} offen, und die Verrundung oder Fase würde in der Öffnung eine Stufe hinterlassen. Ihn zuerst mit der angrenzenden Fläche zusammenfügen oder die Kante verrunden, bevor die Öffnung entsteht.',
   'error.Operation.Blend.WallBeyondEnd':
     'Bei {o0} muss die Verrundung oder Fase an {o1} enden, lässt sich dort aber nicht anschließen.',
   'error.Operation.Blend.CornerFailed': 'Die Ecke bei {o0} ließ sich nicht bauen.',
@@ -2965,6 +2982,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Freeform.DirectionAmbiguous':
     'Entlang welcher Seite von {o0} U läuft, ist nicht entschieden. Eine Kante als Richtung wählen.',
   'error.Operation.Freeform.FreeOnSharedEdge': '{o0} gehört auch zu einer anderen Fläche und kann nicht frei sein.',
+  'error.Operation.Freeform.EditsOnPieces':
+    'Kein einzelnes Netz folgt den Seiten von {o0}. Die Fläche ist in mehrere Netze geteilt, deren Kontrollpunkte sich noch nicht verschieben lassen. Die Änderungen löschen oder „Teilen, wo sich die Seiten ändern“ ausschalten.',
   'error.Operation.Freeform.NoCommonTangentPlane':
     'Die Flächen an {o0} haben keine gemeinsame Tangentialebene, die sich halten ließe. Für diese Kante G0 wählen.',
   'error.Operation.Freeform.NoTarget':
@@ -3032,6 +3051,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Offset.LoopsPass':
     'Die Kanten von {o0} würden aneinander vorbeilaufen: Die Fläche wird zu weit verschoben.',
   'error.Operation.Offset.Unclosed': 'Die Flächen um {o0} schließen die Lücke nicht, die sie hinterlässt.',
+  'error.Operation.Offset.UnevenWall':
+    'Bei {o0} hätten die Wände nicht überall ihre Dicke. Die Flächen, die dort nötig wären, lassen sich noch nicht bauen.',
   'error.Operation.Offset.BlendInTheWay':
     '{o0} lässt sich noch nicht herausnehmen und auf den geänderten Flächen neu aufbauen, deshalb werden sie nicht geändert.',
   'error.Operation.Offset.Blend':

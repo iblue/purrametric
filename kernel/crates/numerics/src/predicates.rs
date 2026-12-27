@@ -1,8 +1,10 @@
 //! Exact predicates in the plane: on which side of a line a point lies, and whether a point lies inside the circle
 //! through three others. Both decide by the sign of a determinant, and a wrong sign makes a triangulation
-//! inconsistent (e.g. flips that never end on four points of a circle, as every sampled circle delivers). Where a
-//! segment crosses a line, the share along it comes from the determinants that decide its ends' sides, so that it is
-//! never undefined or beyond the segment however close to the line the ends lie ([`crossing_share`]).
+//! inconsistent (e.g. flips that never end on four points of a circle, as every sampled circle delivers). What rests on
+//! the first alone is exact as well: the convex hull of points ([`convex_hull`]), and the line around points beside a
+//! way that turns to the left alone ([`left_turns`]). Where a segment crosses a line, the share along it comes from the
+//! determinants that decide its ends' sides, so that it is never undefined or beyond the segment however close to the
+//! line the ends lie ([`crossing_share`]).
 //!
 //! Adaptive: the determinant is first computed in `f64` with a bound of its rounding error; only if the value lies
 //! within the bound is it computed exactly as a sum of non-overlapping `f64` numbers (an expansion), whose sign is that
@@ -86,6 +88,97 @@ const DETERMINANT_PARTS: usize = 3 * TERM_PARTS;
 #[inline]
 pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> Ordering {
     orientation(a, b, c).0
+}
+
+/// The corners of the convex hull of `points` as indices into them, counterclockwise from the point of the smallest x,
+/// of several the one of the smallest y. A point on a side of the hull is no corner, and of equal points only the first
+/// can be one. Points that all lie on one line have two corners, the outermost, equal points one, and no points none.
+/// Exact.
+///
+/// # Preconditions
+/// The points are finite.
+///
+/// # Cost
+/// O(n log n) comparisons and O(n) orientations ([`orient`]); three allocations.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{Vec2, convex_hull};
+///
+/// // A square with its middle and the middle of a side: only the four corners are corners of the hull.
+/// let points = [(0.0, 0.0), (1.0, 1.0), (2.0, 0.0), (2.0, 2.0), (1.0, 0.0), (0.0, 2.0)].map(|(x, y)| Vec2::new(x, y));
+/// assert_eq!(convex_hull(&points), [0, 2, 3, 5]);
+/// ```
+pub fn convex_hull(points: &[Vec2]) -> Vec<usize> {
+    assert!(points.iter().all(|p| p.is_finite()), "a hull is one of finite points");
+    let mut order: Vec<usize> = (0..points.len()).collect();
+    order.sort_by(|&a, &b| lexicographic(points[a], points[b]).then(a.cmp(&b)));
+    order.dedup_by(|later, earlier| lexicographic(points[*later], points[*earlier]) == Ordering::Equal);
+    if order.len() < 3 {
+        return order;
+    }
+    // Below the points from left to right, then above them back, each time without the last, where the other begins.
+    let mut hull = left_turns(points, order.iter().copied());
+    hull.pop();
+    hull.extend(left_turns(points, order.iter().rev().copied()));
+    hull.pop();
+    hull
+}
+
+/// The order of two points by x, of the same x by y. Along a line it is the order of its points in one of its two
+/// directions. Exact.
+fn lexicographic(a: Vec2, b: Vec2) -> Ordering {
+    let reason = "the exact order of points along x and y, by which the points of a line follow each other";
+    compare_exact(a.x, b.x, reason).then(compare_exact(a.y, b.y, reason))
+}
+
+/// The corners of a line from the first point of `order` to the last that turns to the left alone, as the boundary of
+/// a convex region does, but may wind on farther than once around: the points of `points` one after the other, each in
+/// the place of the last corners before it for as long as the line would turn to the right there on its way to the
+/// point, or go straight on. A turn straight back is one to the left. The indices of the corners in `points`, the first
+/// and the last of `order` always among them. Exact.
+///
+/// Over points ordered by x it is the lower part of their convex hull ([`convex_hull`]). Over points on the right of a
+/// way, in its order, it goes around them as closely as such a line can, as long as the way does not run back beside
+/// itself.
+///
+/// # Preconditions
+/// The indices are those of points.
+///
+/// # Cost
+/// O(n) orientations ([`orient`]); one allocation.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{Vec2, left_turns};
+///
+/// // Around a square, from its middle on: the line winds on past the point above the middle.
+/// let points = [(0.0, 0.0), (0.0, 1.0), (-1.0, 1.0), (-1.0, 0.0), (-1.0, -1.0), (1.0, -1.0), (1.0, 2.0), (0.0, 2.0)];
+/// let points = points.map(|(x, y)| Vec2::new(x, y));
+/// assert_eq!(left_turns(&points, 0..points.len()), [0, 1, 2, 4, 5, 6, 7]);
+/// ```
+pub fn left_turns(points: &[Vec2], order: impl IntoIterator<Item = usize>) -> Vec<usize> {
+    let mut chain: Vec<usize> = Vec::new();
+    for next in order {
+        while let [.., a, b] = chain[..] {
+            let [a, b, to] = [a, b, next].map(|point| points[point]);
+            let goes = match orient(a, b, to) {
+                Ordering::Less => true,
+                Ordering::Greater => false,
+                // On the line through both: straight on, or back.
+                Ordering::Equal => {
+                    let (on, further) = (lexicographic(a, b), lexicographic(b, to));
+                    on == Ordering::Equal || further != on.reverse()
+                }
+            };
+            if !goes {
+                break;
+            }
+            chain.pop();
+        }
+        chain.push(next);
+    }
+    chain
 }
 
 /// The share t of the way from `a` to `b` at which the segment between them crosses the line through `p` and `q`: the
@@ -547,6 +640,98 @@ mod tests {
             orient(Vec2::new(1.0, 1.0), Vec2::new(1e15, 1e15), big),
             Ordering::Greater
         );
+    }
+
+    #[test]
+    fn the_hull_of_points_goes_around_them_with_turns_to_the_left_only() {
+        // Points of a circle and points inside it, in no order: the hull is the circle.
+        let on = |k: usize, r: f64| {
+            let (s, c) = crate::sin_cos(k as f64 * std::f64::consts::TAU / 12.0);
+            Vec2::new(r * c, r * s)
+        };
+        let points: Vec<Vec2> = (0..12).flat_map(|k| [on(7 * k % 12, 3.0), on(k, 2.0)]).collect();
+        let hull = convex_hull(&points);
+        assert_eq!(hull.len(), 12);
+        assert!(hull.iter().all(|&k| k % 2 == 0));
+        assert!(
+            (points[hull[0]] - on(6, 3.0)).length() < 1e-12,
+            "from the smallest x on"
+        );
+        for k in 0..12 {
+            let [a, b, c] = [k, k + 1, k + 2].map(|k| points[hull[k % 12]]);
+            assert_eq!(orient(a, b, c), Ordering::Greater);
+        }
+        for (k, p) in points.iter().enumerate() {
+            for (i, &a) in hull.iter().enumerate() {
+                let b = hull[(i + 1) % hull.len()];
+                assert!(k == a || k == b || orient(points[a], points[b], *p) == Ordering::Greater);
+            }
+        }
+    }
+
+    #[test]
+    fn the_hull_of_points_that_bound_no_area_is_their_ends() {
+        let on = |t: f64| Vec2::new(1.0 + 2.0 * t, 5.0 - t);
+        assert_eq!(convex_hull(&[on(1.0), on(3.0), on(0.0), on(2.0)]), [2, 1]);
+        let upright = |y: f64| Vec2::new(4.0, y);
+        assert_eq!(
+            convex_hull(&[upright(1.0), upright(-2.0), upright(7.0), upright(-2.0)]),
+            [1, 2]
+        );
+        assert_eq!(convex_hull(&[upright(1.0), upright(1.0)]), [0]);
+        assert_eq!(convex_hull(&[upright(1.0)]), [0]);
+        assert_eq!(convex_hull(&[]), [0; 0]);
+    }
+
+    #[test]
+    fn a_line_that_turns_to_the_left_alone_drops_what_lies_in_a_dent_and_winds_on_past_its_start() {
+        let corners = |points: &[(f64, f64)]| {
+            let points: Vec<Vec2> = points.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
+            left_turns(&points, 0..points.len())
+        };
+        // A dent in the lower side, and points on the sides.
+        assert_eq!(
+            corners(&[
+                (0.0, 0.0),
+                (2.0, 0.0),
+                (2.0, 3.0),
+                (4.0, 3.0),
+                (4.0, 0.0),
+                (6.0, 0.0),
+                (6.0, 2.0),
+                (6.0, 5.0)
+            ]),
+            [0, 5, 7]
+        );
+        // One and a half turns of a spiral: every corner stays, the hull of them is the last turn.
+        let spiral: Vec<Vec2> = (0..=18)
+            .map(|k| {
+                let (s, c) = crate::sin_cos(f64::from(k) * std::f64::consts::TAU / 12.0);
+                Vec2::new(c, s) * (1.0 + 0.1 * f64::from(k))
+            })
+            .collect();
+        assert_eq!(left_turns(&spiral, 0..19), (0..19).collect::<Vec<_>>());
+        assert!(!convex_hull(&spiral).contains(&0));
+        // Back along the way it came: the point where it turns stays, that of the first way on does not.
+        assert_eq!(corners(&[(0.0, 0.0), (0.0, -1.0), (0.0, -3.0), (0.0, -2.0)]), [0, 2, 3]);
+        assert_eq!(corners(&[(0.0, 0.0), (0.0, -3.0), (0.0, -2.0), (1.0, -2.0)]), [0, 1, 3]);
+        // Of equal points the last, but for the first of all.
+        assert_eq!(
+            corners(&[(0.0, 0.0), (0.0, 0.0), (1.0, 0.0), (1.0, 0.0), (1.0, 1.0)]),
+            [0, 3, 4]
+        );
+        assert_eq!(corners(&[(0.0, 0.0), (0.0, 0.0)]), [0, 1]);
+        assert_eq!(corners(&[(0.0, 0.0)]), [0]);
+        assert_eq!(corners(&[]), [0; 0]);
+    }
+
+    #[test]
+    fn a_point_a_rounding_beside_a_side_is_a_corner_only_on_the_outer_side() {
+        let (a, b, top) = (Vec2::new(0.5, 0.5), Vec2::new(24.0, 24.0), Vec2::new(0.0, 20.0));
+        let down = Vec2::new(12.0, f64::from_bits(12.0_f64.to_bits() - 1));
+        let up = Vec2::new(12.0, f64::from_bits(12.0_f64.to_bits() + 1));
+        assert_eq!(convex_hull(&[a, b, top, down]), [2, 0, 3, 1]);
+        assert_eq!(convex_hull(&[a, b, top, up]), [2, 0, 1]);
     }
 
     #[test]

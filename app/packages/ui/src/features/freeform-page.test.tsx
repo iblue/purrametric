@@ -26,6 +26,7 @@ const MISSED_ANGLE = 0.01;
 /** What the test kernel reports of the net of the face, without its control points: this page does not look at them. */
 const NO_NET: Omit<FreeformFaceView, 'edges'> = {
   face: FACE,
+  editedAs: FACE,
   direction: EDGE,
   counts: [0, 0],
   degree: [5, 5],
@@ -109,7 +110,7 @@ function answered(request: Request): ScriptedAnswer {
       ...given.body,
       views,
       part: { ...part, features, rollback: features.length },
-      freeform: fails ? null : { faces: [{ ...NO_NET, edges: [edge] }] },
+      freeform: fails ? null : { faces: [{ ...NO_NET, edges: [edge] }], cuts: [] },
       freeformEdges: [{ edge: EDGE, default: 'G1', used, side: 1 }],
     },
   };

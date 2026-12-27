@@ -30,6 +30,7 @@ import {
   reportedEdge,
   settled,
   spansMethod,
+  splitFaces,
   type Stroke,
   turnedDirection,
   withComponent,
@@ -45,7 +46,7 @@ import {
   withStroke,
 } from './freeform';
 import { draggedPage } from '../modes/dragged-page.fixture';
-import { EDGE_CHOICES, edgeView, NET, REPORT } from './freeform.fixture';
+import { cutView, EDGE_CHOICES, edgeView, NET, REPORT } from './freeform.fixture';
 
 const spec = newFreeform([7]);
 
@@ -69,6 +70,7 @@ describe('newFreeform and freeformComplete', () => {
       direction: null,
       edges: [],
       edits: [],
+      split: false,
     });
   });
 
@@ -192,10 +194,20 @@ describe('a turn or a scaling', () => {
   });
 });
 
+describe('splitFaces', () => {
+  it('lists each split face once with its cuts', () => {
+    expect(splitFaces([])).toEqual([]);
+    expect(splitFaces([cutView(7, 30), cutView(7, 32), cutView(9, 34)])).toEqual([
+      { face: 7, cuts: [cutView(7, 30), cutView(7, 32)] },
+      { face: 9, cuts: [cutView(9, 34)] },
+    ]);
+  });
+});
+
 describe('strokes and layers', () => {
   it('sum up into the layers the kernel reports, one per face that has one', () => {
     const stroked = withStroke(spec, { type: 'move', entry: moveOn(0) });
-    const reported: FreeformReport = { faces: [{ ...NET, layer: layerOn(0) }, NET] };
+    const reported: FreeformReport = { ...REPORT, faces: [{ ...NET, layer: layerOn(0) }, NET] };
     expect(isShaped(spec)).toBe(false);
     expect(isShaped(stroked)).toBe(true);
     const summed = settled(stroked, reported);

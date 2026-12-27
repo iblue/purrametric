@@ -9,13 +9,14 @@
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Contact, CurvePoint, PreparedPCurve};
-use pm_geometry::{Line2, PCurve, PCurveEval, Surface, SurfaceEval, periods_meeting};
+use pm_geometry::{CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval, periods_meeting};
+use std::cell::LazyCell;
 use std::cmp::Ordering;
 
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, Range, Vec2, atan2, classify as classify_value, compare_exact,
     compare_parameters, compare_with_tolerance, equal_exact, first_order_reach, is_tangent_within, larger_exact,
-    largest_exact, parameter_resolution_at, parameter_step, sin,
+    largest_exact, parameter_resolution_at, parameter_step, part_middles, sin,
 };
 use pm_topology::{Direction, Facing, LanePos};
 use pm_trace::{Counter, Module, Trace};
@@ -23,6 +24,16 @@ use pm_trace::{Counter, Module, Trace};
 use crate::lanes::LaneIndex;
 use crate::source::FaceSource;
 use crate::{CLASSIFY_MAX_RETRIES, CLASSIFY_RETRY_FRACTION, Containment, UV_CROSSING_TOL};
+
+/// Length up to which a path of the point-in-face test that crosses a lane beside the point is resolved at the finest
+/// tolerance, in the parameter plane. At the coarse one a path no longer than that tolerance meets the lane at both its
+/// ends, and one a few times as long still grazes what lies beside them; the ends of a path of more than ten times
+/// [`UV_CROSSING_TOL`] lie well apart.
+const SHORT_PATH: f64 = 10.0 * UV_CROSSING_TOL;
+
+/// How many tolerances of a vertex the start of a path keeps from it: the ends of the lanes that meet there lie within
+/// one of it, within a second their curves may still run past each other, and the third is for what they turn there.
+const CLEAR_OF_VERTEX: f64 = 3.0;
 
 /// See [`crate::FaceAlgorithmsFaceRef::classify`].
 pub(crate) fn classify<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> Containment {
@@ -96,9 +107,10 @@ pub(crate) fn lies_within<'w, S: FaceSource<'w>>(source: S, reach: Box2) -> Opti
 /// of a place beyond the box of the lanes.
 ///
 /// # Cost
-/// O(lanes × shifts by periods) intersections in the parameter plane per path; only where all coarse paths fail, two
-/// points per lane, one Lipschitz bound of the surface and the paths again ([`spatial_tolerance`]), and only where
-/// those fail too the paths once more ([`finest_tolerance`]).
+/// O(lanes × shifts by periods) intersections in the parameter plane per path, with an index only of the lanes near it
+/// and first along the shortest path; only where all coarse paths fail, two points per lane, one Lipschitz bound of the
+/// surface and the paths again ([`spatial_tolerance`]), and only where those fail too the paths once more
+/// ([`finest_tolerance`]).
 fn side_by_crossings<'w, S: FaceSource<'w>>(
     source: S,
     uv: Vec2,
@@ -112,24 +124,50 @@ fn side_by_crossings<'w, S: FaceSource<'w>>(
             &found[..]
         }
     };
+    // Every copy of the point by whole periods has the side of the point, since the lanes are taken at every shift: a
+    // path runs to the copy nearest to its start, the short way.
+    let path_from = |start: Vec2| (start, source.surface().unrolled(uv, start));
+    let side = |path: (Vec2, Vec2), reference: LanePos, tol: f64, openings: &[[Vec2; 2]]| {
+        crossing_sum(source, path, reference, (index, openings), tol).map(|sum| match sum {
+            0 => Ok(Containment::Inside),
+            -1 => Ok(Containment::Outside),
+            sum => Err(sum),
+        })
+    };
+    // A finer path may pass between two lanes at any vertex: every joint closes its loop.
+    let joints: LazyCell<Vec<[Vec2; 2]>, _> =
+        LazyCell::new(|| source.lanes().filter_map(|lane| joint(source, lane)).collect());
+    // The path from the place of a lane beside the point is short, crosses that lane squarely and meets few others.
+    // From the middle of a long lane the path to a point just beside it runs along the lane, within the tolerance of it
+    // over many of its spans, and is no clean crossing of it.
+    let range = || index.map_or_else(|| source.uv_box(), LaneIndex::face_range);
+    let beside = |index: &LaneIndex| {
+        index.nearest_first(uv).find_map(|reference| {
+            let path = path_from(start_beside(source, uv, reference, index)?);
+            match classify_value((path.1 - path.0).length(), SHORT_PATH) {
+                Comparison::Greater => side(path, reference, UV_CROSSING_TOL, openings),
+                Comparison::Less | Comparison::Within => side(path, reference, finest_tolerance(range(), uv), &joints),
+            }
+        })
+    };
+    if let Some(side) = index.and_then(beside) {
+        return side.map(Some);
+    }
     // When every move on the first lane is degenerate, the next lanes serve as references in turn: the left of every
     // lane is inside, and a point on the extension of a straight lane cannot be classified from that lane. With an
     // index the lanes nearest to the point come first, so that the path crosses few lanes.
-    let from = |reference: LanePos, tol: f64, openings: &[[Vec2; 2]]| -> Option<Result<Containment, i32>> {
+    let from = |reference: LanePos, tol: f64, openings: &[[Vec2; 2]]| {
         let edge = source.lane_edge(reference);
         let (t0, t1) = (edge.t0(), edge.t1());
         let middle = (t0 + t1) / 2.0;
         (0..=CLASSIFY_MAX_RETRIES).find_map(|attempt| {
             let t = middle + retry_steps(attempt) * CLASSIFY_RETRY_FRACTION * (t1 - t0);
-            let start = source.lane_pcurve(reference).eval(t);
-            // Every copy of the point by whole periods has the side of the point, since the lanes are taken at every
-            // shift: the path runs to the copy nearest to its start, the short way.
-            let end = source.surface().unrolled(uv, start);
-            match crossing_sum(source, (start, end), reference, (index, openings), tol)? {
-                0 => Some(Ok(Containment::Inside)),
-                -1 => Some(Ok(Containment::Outside)),
-                sum => Some(Err(sum)),
-            }
+            side(
+                path_from(source.lane_pcurve(reference).eval(t)),
+                reference,
+                tol,
+                openings,
+            )
         })
     };
     // A path can graze a vertex or a lane within the tolerance though the point is clear of the boundary in space, which
@@ -143,28 +181,25 @@ fn side_by_crossings<'w, S: FaceSource<'w>>(
     if let Some(side) = paths(UV_CROSSING_TOL, openings) {
         return side.map(Some);
     }
-    // A finer path may pass between two lanes at any vertex: every joint closes its loop. At the coarse tolerance they
-    // are the same paths.
-    let joints: Vec<[Vec2; 2]> = source.lanes().filter_map(|lane| joint(source, lane)).collect();
+    // At the coarse tolerance they are the same paths.
     let finer = |tol: f64| match compare_parameters(tol, UV_CROSSING_TOL) {
         Comparison::Less => paths(tol, &joints),
         Comparison::Within | Comparison::Greater => None,
     };
-    spatial_tolerance(source, uv)
+    spatial_tolerance(source.surface(), range(), uv)
         .and_then(finer)
-        .or_else(|| finer(finest_tolerance(source, uv)))
+        .or_else(|| finer(finest_tolerance(range(), uv)))
         .transpose()
 }
 
-/// The parameter tolerance that covers no more than the linear resolution in space around the boundary of `source` and
-/// `uv`; empty where the surface gives no bound for it. A fixed distance in the parameter plane can cover more than the
-/// edge tolerance in space: a Lipschitz bound L gives |S(p) − S(q)| ≤ L |p − q|, hence [`LINEAR_RESOLUTION`] / L.
+/// The parameter tolerance that covers no more than the linear resolution in space around the boundary of a face on
+/// `surface`, whose range is `lanes`, and `uv`; empty where the surface gives no bound for it. A fixed distance in the
+/// parameter plane can cover more than the edge tolerance in space: a Lipschitz bound L gives
+/// |S(p) − S(q)| ≤ L |p − q|, hence [`LINEAR_RESOLUTION`] / L.
 ///
 /// # Cost
 /// One Lipschitz bound of the surface over the box of the lanes and `uv`.
-fn spatial_tolerance<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> Option<f64> {
-    let surface = source.surface();
-    let lanes = source.uv_box();
+fn spatial_tolerance(surface: &Surface, lanes: Box2, uv: Vec2) -> Option<f64> {
     let domain = surface.domain(lanes.union(&Box2::from_points([uv]))).range;
     // Derivative bounds require a rectangle in the domain, which holds the point being classified. A surface
     // that ends where a face ends (the tip of a blend at a run-out) may have the box of the lanes reach beyond
@@ -182,17 +217,14 @@ fn spatial_tolerance<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> Option<f64> 
     }
 }
 
-/// The parameter resolution over the boundary of `source` and `uv` ([`parameter_resolution_at`]): the finest tolerance
-/// of a path.
+/// The parameter resolution over the boundary of a face, whose range is `lanes`, and `uv`
+/// ([`parameter_resolution_at`]): the finest tolerance of a path.
 ///
 /// A point just beyond a vertex needs it: every path to it from inside the face passes the vertex at a fraction of its
 /// distance from it, the sine of the angle between them, and near a corner between two lanes at a small angle that is
 /// a small fraction for all of them. The point can lie clear of the vertex in space while no path does.
-///
-/// # Cost
-/// The range of the face in the parameter plane.
-fn finest_tolerance<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> f64 {
-    let reach = source.uv_box().union(&Box2::from_points([uv]));
+fn finest_tolerance(lanes: Box2, uv: Vec2) -> f64 {
+    let reach = lanes.union(&Box2::from_points([uv]));
     parameter_resolution_at(largest_exact(
         [
             reach.min.x.abs(),
@@ -304,6 +336,46 @@ fn across_openings(
         .sum()
 }
 
+/// Where the path to `uv` starts that crosses `lane` squarely: the place of the lane where the distance from the point
+/// is least along it ([`PreparedPCurve::place_beside`]). None where that place is an end of the lane, from which a path
+/// may run along it, and where the left of the lane is not known to be inside the face there ([`is_left_inside`]).
+///
+/// # Cost
+/// That of [`PreparedPCurve::place_beside`] and of [`is_left_inside`].
+fn start_beside<'w, S: FaceSource<'w>>(source: S, uv: Vec2, lane: LanePos, index: &LaneIndex) -> Option<Vec2> {
+    let edge = source.lane_edge(lane);
+    let (t0, t1) = (edge.t0(), edge.t1());
+    let curve = source.lane_pcurve(lane);
+    let copy = source.surface().unrolled(uv, curve.eval((t0 + t1) / 2.0));
+    let place = index.curve(lane).place_beside(copy);
+    let is_end = |end: f64| equal_exact(&place, &end, "a place kept in a range, on an end of it or not");
+    (!is_end(t0) && !is_end(t1) && is_left_inside(source, lane, place, index)).then(|| curve.eval(place))
+}
+
+/// Whether the left of `lane` at the parameter `t` of its edge lies inside the face for certain: the place keeps
+/// [`CLEAR_OF_VERTEX`] from the vertices of the edge, and no lane of another edge comes within the tolerances of both
+/// edges. Nearer than that the lanes may run past each other or lie on each other, and what lies on the left of the one
+/// may lie on the right of the other. The other lane of the same edge runs along the same curve, and a path that starts
+/// there counts it as well ([`crossing_sum`]).
+///
+/// # Cost
+/// An evaluation of the edge and a projection onto every edge whose box holds the place.
+fn is_left_inside<'w, S: FaceSource<'w>>(source: S, lane: LanePos, t: f64, index: &LaneIndex) -> bool {
+    let edge = source.lane_edge(lane);
+    let at = edge.curve().eval(t);
+    let is_beyond = |distance: f64, reach: f64| match classify_value(distance, reach) {
+        Comparison::Greater => true,
+        Comparison::Within | Comparison::Less => false,
+    };
+    edge.vertices()
+        .all(|vertex| is_beyond(vertex.point().dist(at), CLEAR_OF_VERTEX * vertex.tolerance()))
+        && index.near_in_space(at, edge.tolerance()).all(|other| {
+            let beside = source.lane_edge(other);
+            let reach = || edge.tolerance() + beside.tolerance();
+            beside.id() == edge.id() || is_beyond(index.edge_curve(other).project(at).1, reach())
+        })
+}
+
 /// The move of the reference point at an attempt, in steps of [`CLASSIFY_RETRY_FRACTION`]: none, then alternately
 /// to both sides of the middle, one step and then two.
 fn retry_steps(attempt: usize) -> f64 {
@@ -343,7 +415,7 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
         }
     };
     match index {
-        Some(ix) => ix.near_in_space(x).for_each(&mut consider),
+        Some(ix) => ix.near_in_space(x, 0.0).for_each(&mut consider),
         None => source
             .lanes()
             .filter(|&lane| {
@@ -654,9 +726,10 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
             "a shift by whole periods, exactly 0 where there is none",
         );
         let on_lane = |t: f64| prepared.curve().eval(t) + shift;
-        // On a ring whose curve in the parameter plane winds (it ends one period on from its start), the end is the
-        // start of the next copy, which reports the same hit.
-        let wound = edge.is_ring() && !on_lane(t1).coincides(on_lane(t0), tol);
+        // On a ring whose curve in the parameter plane winds (it ends whole periods on from its start), the end is the
+        // start of the next copy, which reports the same hit. The ends of any other ring are one place, but only as
+        // near as its curve was fitted, which can be farther than `tol`.
+        let wound = edge.is_ring() && source.surface().turns_between(on_lane(t0), on_lane(t1)) != (0, 0);
         for p in &points {
             let at = p.position.xy() + shift;
             let near = |t: f64| on_lane(t).coincides(at, tol);
@@ -874,10 +947,7 @@ fn inner_points_on_lines<'w, S: FaceSource<'w>>(
     range: Box2,
     level_axis: usize,
 ) -> impl Iterator<Item = Vec2> {
-    let along = 1 - level_axis;
     let centre = (range.min + range.max) * 0.5;
-    let width = range.max.component(along) - range.min.component(along);
-    let direction = Vec2::ZERO.with_component(along, 1.0);
     let middles: Vec<f64> = source
         .lanes()
         .map(|lane| {
@@ -893,7 +963,6 @@ fn inner_points_on_lines<'w, S: FaceSource<'w>>(
     // A level taken before (the middles of two lanes at one height) would give its points again.
     let mut taken: Vec<f64> = Vec::new();
     levels.flat_map(move |level| {
-        let start = range.min.with_component(level_axis, level);
         let again = taken.iter().any(|t| {
             equal_exact(
                 t,
@@ -902,19 +971,91 @@ fn inner_points_on_lines<'w, S: FaceSource<'w>>(
             )
         });
         taken.push(level);
-        let mut cuts: Vec<f64> = vec![0.0, width];
-        let hits = if again {
-            None
-        } else {
-            for_each_hit(source, start, direction, width, None, UV_CROSSING_TOL, |hit| {
+        let line = LevelLine::new(range, level_axis, level);
+        // A line taken before gave its points already.
+        let mut pieces = if again { Vec::new() } else { line.pieces(source, None) };
+        // The longest first; the sort is stable, so that among pieces of one length the first along the line stays
+        // first.
+        pieces.sort_by(|a, b| {
+            compare_exact(
+                b.1 - b.0,
+                a.1 - a.0,
+                "lengths of pieces, the longest of which comes first; a tie keeps their order along the line",
+            )
+        });
+        pieces
+            .into_iter()
+            .map(move |(from, to)| line.at((from + to) / 2.0))
+            .filter(move |&point| classify(source, point) == Containment::Inside)
+    })
+}
+
+/// See [`crate::FaceAlgorithmsFaceRef::spread_points`].
+pub(crate) fn spread_points<'w, S: FaceSource<'w>>(source: S, lines: usize) -> impl Iterator<Item = Vec2> {
+    assert!(lines > 0, "points spread over a face lie on at least one line");
+    let index = LaneIndex::of(source);
+    let range = index.face_range();
+    part_middles(range.min.y, range.max.y, lines).flat_map(move |v| {
+        let line = LevelLine::new(range, 1, v);
+        line.pieces(source, Some(&index))
+            .into_iter()
+            .flat_map(|(from, to)| {
+                let share = (to - from) / line.length * lines as f64;
+                part_middles(from, to, (share.round() as usize).max(1))
+            })
+            .map(|t| line.at(t))
+            .filter(|&point| classify_in(source, point, Some(&index)) == Containment::Inside)
+            .collect::<Vec<Vec2>>()
+    })
+}
+
+/// A line of one constant coordinate across a range of (u, v), by its arc length from the lower end of the range on.
+#[derive(Clone, Copy)]
+struct LevelLine {
+    start: Vec2,
+    direction: Vec2,
+    length: f64,
+}
+
+impl LevelLine {
+    /// The line on which the coordinate `level_axis` (0 for u, 1 for v) is `level`, across `range`.
+    fn new(range: Box2, level_axis: usize, level: f64) -> LevelLine {
+        let along = 1 - level_axis;
+        LevelLine {
+            start: range.min.with_component(level_axis, level),
+            direction: Vec2::ZERO.with_component(along, 1.0),
+            length: range.max.component(along) - range.min.component(along),
+        }
+    }
+
+    /// The point at the arc length `t`.
+    fn at(&self, t: f64) -> Vec2 {
+        self.start + self.direction * t
+    }
+
+    /// The pieces of the line between its ends and its cuts with the lanes of the face, inside it and outside, in their
+    /// order, but for those not longer than [`UV_CROSSING_TOL`], which have no middle clear of their ends. None where
+    /// the line runs along a lane: there it has no pieces to tell apart. With an `index` of the lanes only those near
+    /// the line are asked, by their prepared curves.
+    ///
+    /// # Cost
+    /// The intersections of the line with the lanes.
+    fn pieces<'w, S: FaceSource<'w>>(&self, source: S, index: Option<&LaneIndex>) -> Vec<(f64, f64)> {
+        let mut cuts: Vec<f64> = vec![0.0, self.length];
+        let hits = for_each_hit(
+            source,
+            self.start,
+            self.direction,
+            self.length,
+            index,
+            UV_CROSSING_TOL,
+            |hit| {
                 cuts.push(hit.t);
                 Some(())
-            })
-        };
-        // A line that runs along a lane has no pieces to tell apart, and a line taken before gave its points already:
-        // neither gives a point.
+            },
+        );
         if hits.is_none() {
-            cuts.clear();
+            return Vec::new();
         }
         cuts.sort_by(|a, b| {
             compare_exact(
@@ -923,30 +1064,15 @@ fn inner_points_on_lines<'w, S: FaceSource<'w>>(
                 "arc lengths along one line, sorted exactly: a tolerance would not be transitive",
             )
         });
-        let mut pieces: Vec<(f64, f64)> = cuts
-            .windows(2)
-            .map(|w| (w[1] - w[0], (w[0] + w[1]) / 2.0))
-            // A piece not longer than the tolerance has no middle clear of its ends; the cuts are sorted, so no
-            // piece is negative.
-            .filter(|&(length, _)| match classify_value(length, UV_CROSSING_TOL) {
+        cuts.windows(2)
+            // The cuts are sorted, so no piece is negative.
+            .filter(|w| match classify_value(w[1] - w[0], UV_CROSSING_TOL) {
                 Comparison::Less | Comparison::Within => false,
                 Comparison::Greater => true,
             })
-            .collect();
-        // The longest first; the sort is stable, so that among pieces of one length the first along the line stays
-        // first.
-        pieces.sort_by(|a, b| {
-            compare_exact(
-                b.0,
-                a.0,
-                "lengths of pieces, the longest of which comes first; a tie keeps their order along the line",
-            )
-        });
-        pieces
-            .into_iter()
-            .map(move |(_, middle)| start + direction * middle)
-            .filter(move |&point| classify(source, point) == Containment::Inside)
-    })
+            .map(|w| (w[0], w[1]))
+            .collect()
+    }
 }
 
 /// The levels of coordinate `axis` that [`inner_point`] tries after the middle of the range and the middles of the

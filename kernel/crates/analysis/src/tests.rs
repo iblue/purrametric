@@ -9,8 +9,8 @@ use pm_geometric_algorithms::{GeometricAlgorithmsBlendSurface, GeometricAlgorith
 use pm_geometry::test_support::{same_value, same_vector};
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, Ellipse,
-    ExtrusionSurface, Frame, KnotVector, Law, Line, Line2, NormalSide, NurbsCurve, NurbsCurve2, NurbsSurface, PCurve,
-    ParameterAxis, Plane, Sphere, Surface, SurfaceCurve, SurfaceDerivatives, SurfaceEval, Torus,
+    ExtrusionSurface, Frame, KnotVector, Law, Line, Line2, NormalSide, NurbsCurve, NurbsCurve2, NurbsSurface,
+    OffsetSurface, PCurve, ParameterAxis, Plane, Sphere, Surface, SurfaceCurve, SurfaceDerivatives, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -1132,7 +1132,7 @@ fn tight_rim_round() -> Surface {
 }
 
 /// A sheet of the one face [u0, u1] × [v0, v1] of `surface`, bounded by its parameter lines, everything named.
-fn rectangle_on(surface: Surface, (u0, u1): (f64, f64), (v0, v1): (f64, f64)) -> (World, FaceId) {
+pub(crate) fn rectangle_on(surface: Surface, (u0, u1): (f64, f64), (v0, v1): (f64, f64)) -> (World, FaceId) {
     let mut world = World::new();
     let shell = sheet(&mut world, 4);
     let line = |axis: ParameterAxis, at: f64| surface.parameter_line(axis, at).expect("a parameter line");
@@ -1194,6 +1194,87 @@ fn the_fold_check_finds_a_face_that_folds_its_surface_and_no_fold_beside_it() {
     // The band about the shoulder lies before the fold.
     let (world, _) = rectangle_on(round, (-0.2, 0.2), (-0.5, 0.5));
     assert_eq!(world.fold_check(None), vec![]);
+}
+
+/// Whether the fold check finds the face [u0, u1] × [v0, v1] of the offset of `base` by `distance` folded.
+fn offset_folds(base: &Surface, distance: f64, u: (f64, f64), v: (f64, f64)) -> bool {
+    let offset = Surface::Offset(Arc::new(OffsetSurface::on(base.clone(), distance).expect("an offset")));
+    let (world, face) = rectangle_on(offset, u, v);
+    match world.fold_check(None)[..] {
+        [] => false,
+        [DeepCheckError::FaceFolds { face: folded, .. }] => folded == face,
+        ref other => panic!("a fold of the one face at most: {other:?}"),
+    }
+}
+
+/// `distance` along the normal of `surface` at (u, v) or against it, whichever leads towards `centre`.
+fn towards(surface: &Surface, (u, v): (f64, f64), centre: Vec3, distance: f64) -> f64 {
+    let ahead = (centre - surface.eval(u, v)).dot(surface.normal(u, v)) > 0.0;
+    if ahead { distance } else { -distance }
+}
+
+#[test]
+fn the_fold_check_finds_an_offset_past_the_axis_of_a_cylinder() {
+    // The side of a circle of radius 5 as an extrusion. Its offset is turned over everywhere past the axis, and no two
+    // of its normals point apart.
+    let circle = Curve::Circle(Circle::new(frame(0.0), 5.0));
+    let side = Surface::Extrusion(Arc::new(ExtrusionSurface::new(circle, Vec3::Z)));
+    let folds = |distance: f64| {
+        let inwards = towards(&side, (0.5, 0.0), Vec3::ZERO, distance);
+        offset_folds(&side, inwards, (0.1, 1.4), (0.0, 3.0))
+    };
+    assert!(!folds(3.0) && !folds(4.99), "short of the axis");
+    assert!(folds(5.0), "on the axis");
+    assert!(folds(7.0), "past the axis");
+    assert!(!folds(-7.0), "away from the axis");
+}
+
+#[test]
+fn the_fold_check_finds_an_offset_of_a_torus_past_one_of_its_two_centres() {
+    // A ring of radius 10 of a circle of radius 3, over its outer half (v around 0) and its inner half (v around π).
+    let ring = Torus::new(frame(0.0), 10.0, 3.0);
+    let fitted = |v: (f64, f64)| {
+        let breaks = |(from, to): (f64, f64)| (0..=8).map(|k| from + (to - from) * f64::from(k) / 8.0).collect();
+        let (surface, _) =
+            NurbsSurface::fit(breaks((0.0, 1.0)), breaks(v), [false; 2], |u, v| Ok(ring.eval(u, v))).expect("fits");
+        Surface::Nurbs(Arc::new(surface))
+    };
+    let circle_at = |u: f64| Vec3::new(10.0 * cos(u), 10.0 * sin(u), 0.0);
+    let outer = fitted((-1.0, 1.0));
+    let into = |distance: f64| {
+        let inwards = towards(&outer, (0.5, 0.0), circle_at(0.5), distance);
+        offset_folds(&outer, inwards, (0.1, 0.9), (-0.8, 0.8))
+    };
+    assert!(!into(2.0), "short of the centre of the circle");
+    assert!(into(4.0), "past it, and short of the axis of the ring");
+    let inner = fitted((PI - 1.0, PI + 1.0));
+    let out = |distance: f64| {
+        let outwards = -towards(&inner, (0.5, PI), circle_at(0.5), distance);
+        offset_folds(&inner, outwards, (0.1, 0.9), (PI - 0.8, PI + 0.8))
+    };
+    assert!(!out(6.0), "short of the axis of the ring, 7 from its inner side");
+    assert!(out(8.0), "past it");
+}
+
+#[test]
+fn the_fold_check_finds_the_tight_place_of_a_fitted_surface_inside_the_face_and_none_just_beyond_it() {
+    // The graph z = x² / 2 as a NURBS surface, bent along x by the radius (1 + x²) to the power of 1.5: by 2 at
+    // |x| = 0.76642, more tightly between.
+    let breaks = vec![-4.0, -2.0, 0.0, 2.0, 4.0];
+    let (bowl, _) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| {
+        Ok(Vec3::new(x, y, 0.5 * x * x))
+    })
+    .expect("fits");
+    let bowl = Surface::Nurbs(Arc::new(bowl));
+    let inwards = towards(&bowl, (0.0, 0.0), Vec3::Z, 2.0);
+    let folds = |x: (f64, f64)| offset_folds(&bowl, inwards, x, (-1.0, 1.0));
+    assert!(folds((-3.0, 3.0)), "the tight place in the middle of the face");
+    assert!(folds((0.76, 3.0)), "its rim within the face");
+    assert!(!folds((0.767, 3.0)), "its rim just beyond the face");
+    assert!(!folds((-3.0, -0.767)), "on the other side");
+    assert!(folds((-0.5, 0.5)), "wholly within the tight place");
+    // The other way there is no centre of curvature.
+    assert!(!offset_folds(&bowl, -inwards, (-3.0, 3.0), (-1.0, 1.0)));
 }
 
 #[test]

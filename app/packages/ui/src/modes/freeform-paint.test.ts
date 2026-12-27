@@ -78,7 +78,7 @@ describe('the needles', () => {
         ] as const,
       ],
     };
-    paintNeedles(overlay({ measureText: () => ({ width: 10 }) }), { faces: [NET, farther] }, (d, s) => {
+    paintNeedles(overlay({ measureText: () => ({ width: 10 }) }), { faces: [NET, farther], cuts: [] }, (d, s) => {
       labels.push([d, s]);
       return '';
     });

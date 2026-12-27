@@ -169,10 +169,11 @@ pub use blend_curvature::{
     RowProofs, SectionResidual, SpringJet, curvature_spring_ratio,
 };
 pub use blend_surface::{
-    ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BlendBuild, BlendCourse, BlendData, BlendDefinition,
-    BlendGuide, BlendRunOuts, BlendStart, BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CHORD_PLACE_REACH,
-    CrossSection, RunOutEnd, RunOutSection, RunOutStart, SectionCircle, SectionFit, SectionPoint, SectionProfile,
-    SectionRejection, SectionSolution, SectionStop, TUBE_CONE_HALVINGS, TUBE_PROOF_HALVINGS,
+    ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BesideRunOut, BlendBuild, BlendCourse, BlendData,
+    BlendDefinition, BlendGuide, BlendRunOuts, BlendStart, BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY,
+    CHORD_PLACE_REACH, ContactError, CrossSection, ModelledBall, RunOutEnd, RunOutSection, RunOutStart, SectionCircle,
+    SectionFit, SectionPoint, SectionProfile, SectionRejection, SectionSolution, SectionStop, TUBE_CONE_HALVINGS,
+    TUBE_PROOF_HALVINGS,
 };
 pub use blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_curve};
 pub use carried::CarriedParameters;
@@ -183,7 +184,10 @@ pub use circle2::Circle2;
 pub use coincidence::Coincidence;
 pub use comb::{COMB_END_INSET, COMB_LENGTH_CHORDS, COMB_MIN_TEETH_PER_SPAN, CombTooth};
 pub use cone::Cone;
-pub use continuity::Continuity;
+pub use continuity::{
+    CONTINUITY_CURVATURE_FLOOR, CONTINUITY_RATE_FLOOR, Continuity, ContinuityTolerances, JOINT_LIMITS, JointSide,
+    relative_curvature,
+};
 pub use curve::{
     Carrier, Continuation, Curve, CurveContinuation, CurvePlane, CurveSeparation, SEPARATION_ORDER, SpanLengths,
 };
@@ -270,7 +274,9 @@ pub use square_map::{
     square_corners,
 };
 pub use squared_distance::{SquaredDistance, SquaredPatchDistance};
-pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Surface};
+pub use surface::{
+    DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Regularity, Surface,
+};
 pub use surface_curve::{ContactBounds, SurfaceCurve, UnverifiedContact, UnverifiedInterval, Winding};
 pub use surface_graph::{GraphHeights, SurfaceGraph};
 pub use sweep_surface::{

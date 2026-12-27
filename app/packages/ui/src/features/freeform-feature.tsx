@@ -5,16 +5,23 @@
 // edge of another sheet. Its page has the faces, the tools of the hand, the net, a row per edge with its joint, and the
 // named moves; its tags in the 3D view step the conditions of the edges and say what they miss. The control points are
 // dragged in the 3D view (see `freeformNetsController`); a drag is no row of the page.
-import type { FreeformEvening, FreeformFrame, FreeformTargetPart, NameId } from '@purrametric/protocol';
+import type {
+  FreeformCutView,
+  FreeformEvening,
+  FreeformFrame,
+  FreeformTargetPart,
+  NameId,
+  Revived,
+} from '@purrametric/protocol';
 import { type App, type AppState, inputView, selectedFeature, type Spec, viewMiddle } from '@purrametric/store';
-import { useEffect, useId, useState } from 'react';
+import { Fragment, useEffect, useId, useState } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
 import { command, inModel } from '../commands/command';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { CONTINUITY_NAMES } from '../evaluate/settings';
-import { formatMeasures, formatNumber, type Locale, type MessageKey, translate } from '../i18n/i18n';
-import { freeOf, pickedNet, netPoint } from '../modes/freeform-net';
+import { formatMeasures, formatNumber, listText, type Locale, type MessageKey, translate } from '../i18n/i18n';
+import { faceIndex, freeOf, pickedNet, netPoint } from '../modes/freeform-net';
 import { MAX_SPLINE_DEGREE } from '../modes/sketch/tools';
 import type { UiState } from '../ui-store';
 import { displayValue, type ExpressionUnit, PERCENT_PER_SHARE } from './expression';
@@ -74,6 +81,7 @@ import {
   reportedEdge,
   type SpansMethod,
   spansMethod,
+  splitFaces,
   turnedDirection,
   withComponent,
   withCondition,
@@ -212,7 +220,9 @@ export const FACES: SelectionField<'freeform'> = {
   ...FACE_LIST,
   pick(spec, hit, state) {
     const next = FACE_LIST.pick(spec, hit, state);
-    const hasNet = freeformReportOf(state)?.faces.some(({ face }) => spec.faces.includes(face)) === true;
+    const report = freeformReportOf(state);
+    // A face that is split has its nets under the names of its pieces and is named by its cuts.
+    const hasNet = [...(report?.faces ?? []), ...(report?.cuts ?? [])].some(({ face }) => spec.faces.includes(face));
     return next !== null && next.faces.length === 0 && hasNet ? spec : next;
   },
 };
@@ -495,10 +505,11 @@ function ShapeSection({ spec, change }: Omit<SectionProps, 'failure'>) {
   const picked = tools.picked?.nodes.length ?? 0;
   /** Per face the free control points a tool acts on: the picked ones, or without any all of every face. */
   const reached = () =>
-    (report?.faces ?? []).flatMap((face, at) => {
+    (report?.faces ?? []).flatMap((face) => {
+      const at = faceIndex(spec, face);
       const nodes = net === null ? face.nodes.map((_, node) => node) : face === net ? (tools.picked?.nodes ?? []) : [];
       const points = freeOf(face, nodes).map((node) => netPoint(face, node));
-      return points.length === 0 ? [] : [{ face, at, points }];
+      return at === null || points.length === 0 ? [] : [{ face, at, points }];
     });
   const even = (part: FreeformEvening) =>
     change(
@@ -526,6 +537,7 @@ function ShapeSection({ spec, change }: Omit<SectionProps, 'failure'>) {
           ? t('freeform.shapeHint')
           : t(picked === 1 ? 'freeform.pickedHint.one' : 'freeform.pickedHint', { n0: picked })}
       </div>
+      {(report?.cuts.length ?? 0) > 0 && <div className="pm-note">{t('freeform.editsSplit')}</div>}
       <ChoiceField label="freeform.axes" value={tools.frame} options={HAND_AXES} change={(frame) => set({ frame })} />
       <ChoiceField
         label="freeform.centre"
@@ -692,8 +704,54 @@ function NetNote({ net, named }: { readonly net: FaceNet; readonly named: boolea
 }
 
 /**
+ * What the kernel reports of a cut: the vertices whose jump of the curvature it starts from, and the angle the nets
+ * meet at where the new edge is not smooth, with whether it is sharp. Hovering it emphasizes the new edge.
+ */
+function CutNote({ cut }: { readonly cut: Revived<FreeformCutView> }) {
+  const t = useTranslate();
+  const nameLabel = useNameLabel();
+  const { app } = useUiContext();
+  const locale = useUi((state) => state.locale);
+  const at = listText(locale, cut.vertices.map(nameLabel));
+  return (
+    <div
+      className="pm-note"
+      onPointerEnter={() => app.actions.setHover(cut.edge, true)}
+      onPointerLeave={() => app.actions.setHover(null)}
+    >
+      {cut.angle === null
+        ? t('freeform.cutSmooth', { text: at })
+        : t(cut.sharp ? 'freeform.cutSharp' : 'freeform.cutTangent', { text: at, n0: formatNumber(locale, cut.angle) })}
+    </div>
+  );
+}
+
+/**
+ * The rows of the splitting: whether a face is split where no single net follows its sides, and what the kernel
+ * reports of it, per split face into how many it comes apart and per cut where.
+ */
+function SplitRows({ spec, change }: Omit<SectionProps, 'failure'>) {
+  const t = useTranslate();
+  const nameLabel = useNameLabel();
+  const report = useAppState(freeformReportOf);
+  return (
+    <>
+      <CheckField label="freeform.split" checked={spec.split} change={(split) => change({ ...spec, split })} />
+      {splitFaces(report?.cuts ?? []).map(({ face, cuts }) => (
+        <Fragment key={face}>
+          <div className="pm-note">{t('freeform.splitInto', { o0: nameLabel(face), n0: cuts.length + 1 })}</div>
+          {cuts.map((cut) => (
+            <CutNote key={cut.edge} cut={cut} />
+          ))}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/**
  * The section of the net: the degree along U and V, the spans (see `SpansRows`), what the kernel reports of the net of
- * every face, how far a net may leave its face to run evenly, the lightest net, and how it lies on the face. What was
+ * every face, the splitting (see `SplitRows`), how far a net may leave its face to run evenly, the lightest net, and how it lies on the face. What was
  * shaped by hand holds for the net as it lies, so that this stands until the shaping is removed.
  */
 function NetRows({ spec, failure, change }: SectionProps) {
@@ -729,6 +787,7 @@ function NetRows({ spec, failure, change }: SectionProps) {
       {nets.map((net) => (
         <NetNote key={net.face} net={net} named={nets.length > 1} />
       ))}
+      <SplitRows spec={spec} change={change} />
       {own !== null && !isOwn && own.degree.every((degree) => degree <= MAX_SPLINE_DEGREE) && (
         <div className="pm-buttons">
           <ToolButton
@@ -1209,7 +1268,8 @@ export const FREEFORM_FEATURE: FeatureModule<'freeform'> = {
       label: 'freeform.rebuildFace',
       tip: 'tip.rebuildFace',
       enabled: inModel,
-      run: ({ app, ui, state }) => openPage(app, ui, FREEFORM_FEATURE, newFreeform(selectedFaces(state)), null),
+      run: ({ app, ui, state }) =>
+        openPage(app, ui, FREEFORM_FEATURE, { ...newFreeform(selectedFaces(state)), split: true }, null),
     }),
     command({
       id: 'editNet',

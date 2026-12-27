@@ -8,6 +8,7 @@
 import type {
   ContinuityLevel,
   FeatureParameter,
+  FreeformCutView,
   FreeformEdgeChoiceView,
   FreeformEdgeSpec,
   FreeformEdgeView,
@@ -122,7 +123,7 @@ export const COMPONENT_AXES: readonly { readonly c: Component; readonly axis: 'x
 
 /**
  * The parameters of a new Freeform of `faces`: nets of `FREEFORM_DEFAULT_DEGREE` within `FREEFORM_DEFAULT_TOLERANCE`,
- * the kernel's direction, every edge at its default, nothing moved.
+ * the kernel's direction, every edge at its default, nothing moved, no face split: a net per face, which can be shaped.
  *
  * # Preconditions
  * None.
@@ -136,6 +137,7 @@ export function newFreeform(faces: readonly NameId[]): FreeformSpec {
     direction: null,
     edges: [],
     edits: [],
+    split: false,
   };
 }
 
@@ -485,6 +487,23 @@ function pageCondition(condition: ContinuityLevel | null): Condition {
  */
 export function reportedEdge(report: FreeformReport | null, edge: NameId): EdgeView | null {
   return report?.faces.flatMap((face) => face.edges).find((reported) => reported.edge === edge) ?? null;
+}
+
+/** A face that is split, with its cuts in their order. */
+export interface SplitFace {
+  readonly face: NameId;
+  readonly cuts: readonly Revived<FreeformCutView>[];
+}
+
+/**
+ * The faces the kernel reports as split, in the order of their cuts, each with its own.
+ *
+ * # Preconditions
+ * None.
+ */
+export function splitFaces(cuts: readonly Revived<FreeformCutView>[]): readonly SplitFace[] {
+  const faces = [...new Set(cuts.map(({ face }) => face))];
+  return faces.map((face) => ({ face, cuts: cuts.filter((cut) => cut.face === face) }));
 }
 
 /**

@@ -320,6 +320,7 @@ describe('the codes of a chamfer', () => {
       'Operation.Blend.AngleMisses',
       'Operation.Blend.Overflow',
       'Operation.Blend.NoCap',
+      'Operation.Blend.SheetOpen',
       'Operation.Blend.WallBeyondEnd',
       'Operation.Blend.TakesAnotherEdge',
       'Operation.Blend.Unsupported.Strip',
@@ -369,6 +370,15 @@ describe('the codes of an Offset Surface', () => {
     for (const locale of LOCALES) {
       const text = DICTIONARIES[locale]['error.Operation.Offset.NothingLeft'];
       expect([locale, text.includes('{o0}'), text.includes('{n0}')]).toEqual([locale, true, true]);
+    }
+  });
+});
+
+describe('the codes of a Hollow', () => {
+  it('have a text in both languages that names where the walls are uneven', () => {
+    for (const locale of LOCALES) {
+      const text = DICTIONARIES[locale]['error.Operation.Offset.UnevenWall'];
+      expect([locale, text.includes('{o0}')]).toEqual([locale, true]);
     }
   });
 });

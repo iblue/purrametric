@@ -69,7 +69,7 @@ import { Toasts } from './Toasts';
 import { useCommandValue } from './use-commands';
 import { useViewSelector, ViewSelectorTag } from './ViewSelector';
 import { forgetCamera, restoredSketchOpened } from '../view-memory';
-import { useEvaluateDisplay } from '../evaluate/use-evaluate-display';
+import { useEvaluateDisplay, useViewsOfMap } from '../evaluate/use-evaluate-display';
 
 /** The inputs keys are typed into: every one but a check box, which only the space bar presses. */
 const TYPED = 'input:not([type="checkbox"]), textarea, select, [contenteditable]:not([contenteditable="false"])';
@@ -165,7 +165,7 @@ function useViewerState(viewer: Viewer | null) {
   );
   const hover = useAppState((state) => state.hover);
   const hoverReference = useAppState((state) => state.hoverReference);
-  const complete = useAppState((state) => state.views);
+  const complete = useViewsOfMap();
   const hiddenBodies = useAppState((state) => state.hiddenBodies);
   const views = useMemo(() => visibleViews(complete, hiddenBodies), [complete, hiddenBodies]);
   const flat = useAppState((state) => state.flat);

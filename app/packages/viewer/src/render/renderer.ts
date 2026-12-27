@@ -88,7 +88,7 @@ import {
 } from './palette';
 import { FULLSCREEN_VERTEX } from './shaders/common';
 import { BACKGROUND_FRAGMENT, FLAT_FRAGMENT, FLAT_VERTEX } from './shaders/flat';
-import { hasCornerValues } from './shaders/analysis';
+import { needsValues } from './shaders/analysis';
 import { LINE_FRAGMENT, LINE_VERTEX, STYLED_LINE_VERTEX } from './shaders/line';
 import { GHOST_FRAGMENT, GHOST_VERTEX, TRANSLUCENT_FRAGMENT, TRANSLUCENT_VERTEX } from './shaders/surface';
 import { UNIT_SLOT_STATES, UNIT_THREADS, unbindTextures } from './texture-units';
@@ -559,7 +559,8 @@ export class Renderer {
     if (shaded && active !== null && active.buffers.faces.count > 0 && active.faceBounds !== null) {
       let nearGlass: WebGLTexture | null = null;
       if (analysis !== null && analysisProgram !== null) {
-        const faces = { buffers: active.buffers, looks: this.faces.looks, values: active.buffers.values };
+        const { values, lattices } = active.buffers;
+        const faces = { buffers: active.buffers, looks: this.faces.looks, values, lattices };
         const overlap = this.faces.findOverlap(shading, active.buffers);
         this.analysis.draw(analysisProgram, analysis, shading, faces, 1, overlap);
       } else {
@@ -592,7 +593,7 @@ export class Renderer {
     if (frame.ghost !== null) {
       if (analysis !== null && analysisProgram !== null) {
         const ghost = frame.ghost;
-        const faces = { buffers: ghost, looks: this.faces.looks, values: ghost.values };
+        const faces = { buffers: ghost, looks: this.faces.looks, values: ghost.values, lattices: ghost.lattices };
         this.drawAnalysisGhost(
           ghost,
           () => {
@@ -835,8 +836,8 @@ export class Renderer {
 
   /**
    * The faces of the cage or the pieces of its surface (see `CageBuffers.shaded`), shaded as the faces of the model
-   * are, or in the analysis if one is shown (a curvature map and a strain tint need values per corner that these faces
-   * do not have: they keep their look), with the caps of a section.
+   * are, or in the analysis if one is shown (a curvature map and a strain tint need values that these faces do not have:
+   * they keep their look), with the caps of a section.
    *
    * # Cost
    * As for the faces of the model: three draws (shadow, occlusion, shading), with a section more; the shadow and the
@@ -850,9 +851,9 @@ export class Renderer {
     lighting: Lighting,
   ): DrawnModel {
     let nearGlass: WebGLTexture | null = null;
-    if (analysis !== null && analysisProgram !== null && !hasCornerValues(analysis.kind)) {
+    if (analysis !== null && analysisProgram !== null && !needsValues(analysis.kind)) {
       const overlap = this.faces.findOverlap(shading, set.faces);
-      const faces = { buffers: set.faces, looks: this.faces.looks, values: null };
+      const faces = { buffers: set.faces, looks: this.faces.looks, values: null, lattices: null };
       this.analysis.draw(analysisProgram, analysis, shading, faces, 1, overlap);
     } else {
       nearGlass = this.faces.draw(shading, set.faces, set.bounds, lighting);
@@ -995,6 +996,7 @@ export class Renderer {
     this.inFlight.length = 0;
     this.swatches.dispose();
     this.faces.dispose();
+    this.analysis.dispose();
     this.target.dispose();
     this.programs.dispose();
   }

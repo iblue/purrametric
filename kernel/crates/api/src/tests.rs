@@ -15731,6 +15731,7 @@ fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_
         layers: Vec::new(),
         symmetric: None,
         strokes: Vec::new(),
+        split: false,
     };
     let ReplyBody::Previewed {
         freeform,
@@ -15951,6 +15952,7 @@ fn a_freeform_brings_an_edge_to_another_sheet_sums_its_strokes_and_survives_the_
         layers,
         symmetric: None,
         strokes,
+        split: false,
     };
     let lift = FreeformStrokeSpec::Move {
         entry: FreeformEntrySpec {
@@ -16129,6 +16131,7 @@ fn the_lightest_net_of_a_face_is_sought_within_a_tolerance_and_changes_nothing()
                 plane: BasePlane::Right,
             }),
             strokes: Vec::new(),
+            split: false,
         },
         expressions: Vec::new(),
     };
@@ -16172,6 +16175,7 @@ fn a_freeform_within_a_tolerance_reports_the_spans_it_found_and_survives_the_fil
         layers: Vec::new(),
         symmetric: None,
         strokes: Vec::new(),
+        split: true,
     };
     let ReplyBody::Previewed { freeform, .. } = ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
@@ -16184,7 +16188,8 @@ fn a_freeform_within_a_tolerance_reports_the_spans_it_found_and_survives_the_fil
     };
     let view = freeform.expect("the nets of a Freeform");
     let face = &view.faces[0];
-    // A flat face held in position: one span each way, on the face.
+    // A flat face held in position: one span each way, on the face, and nothing to cut.
+    assert!(view.cuts.is_empty());
     assert_eq!((face.degree, face.spans, face.counts), ([5, 4], [1, 1], [6, 5]));
     assert!(face.base_deviation < 1e-9, "{}", face.base_deviation);
     let (inserted, _) = part(ui.send(RequestBody::Edit {
@@ -16202,11 +16207,15 @@ fn a_freeform_within_a_tolerance_reports_the_spans_it_found_and_survives_the_fil
         panic!("a file")
     };
     let (reopened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
-    let FeatureSpec::Freeform { spans, .. } = &reopened.features[2].spec else {
+    let FeatureSpec::Freeform { spans, split, .. } = &reopened.features[2].spec else {
         panic!("a Freeform: {:?}", reopened.features[2].spec)
     };
     let driven = FreeformSpans::Tolerance { tolerance: 0.02 };
-    assert_eq!(*spans, driven, "the driven tolerance");
+    assert_eq!(
+        (*spans, *split),
+        (driven, true),
+        "the driven tolerance and the choice to cut"
+    );
 }
 
 #[test]
@@ -16321,6 +16330,7 @@ fn a_turn_of_a_freeform_keeps_its_axes_in_the_file_and_axes_without_a_plane_are_
                 },
             },
         ],
+        split: false,
     };
     let insert = |spec: FeatureSpec| RequestBody::Edit {
         edit: FeatureEdit::Insert {

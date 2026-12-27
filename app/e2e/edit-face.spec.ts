@@ -2,7 +2,7 @@
 // reports it with the preview, and turned by a typed angle; the motion is confirmed and built.
 import { readFile } from 'node:fs/promises';
 
-import { appUrl, choose, clickFirstShown, expect, openFile, snapshot, test } from './fixtures';
+import { appUrl, awaited, choose, clickFirstShown, expect, openFile, snapshot, test } from './fixtures';
 import { dragArrowAlong, type Point } from './subd';
 
 /** The faces of the box. */
@@ -52,12 +52,12 @@ test('a face of a box is raised by an arrow of its manipulator and tilted by an 
   await expect.poll(async () => (await editing(page)).faces.length).toBe(1);
 
   // Nothing moves yet, and the kernel tells where the manipulator stands: at the middle of the face.
-  await expect.poll(async () => (await editing(page)).manipulator).not.toBeNull();
-  const before = await editing(page);
+  const { before, frame } = await awaited(async () => {
+    const now = await editing(page);
+    return now.manipulator === null ? null : { before: now, frame: now.manipulator };
+  });
   expect(before.shift).toEqual([0, 0, 0]);
   expect(before.status).toBe('ok');
-  const frame = before.manipulator;
-  if (frame === null) throw new Error('the frame of the manipulator');
 
   // The blue arrow points along the normal of the face: a drag along it shifts the face out of the material, in
   // whole millimetres, and the manipulator follows with the next preview.
@@ -75,7 +75,7 @@ test('a face of a box is raised by an arrow of its manipulator and tilted by an 
         : now.origin.map((value, i) => value - (frame.origin[i] ?? 0) - raised.shift[2] * (frame.z[i] ?? 0));
     })
     .toEqual([expect.closeTo(0, 6), expect.closeTo(0, 6), expect.closeTo(0, 6)]);
-  expect((await editing(page)).status).toBe('ok');
+  await expect.poll(async () => (await editing(page)).status).toBe('ok');
 
   // A turn about an axis in the face, typed.
   await page.getByRole('combobox', { name: 'Turn about', exact: true }).selectOption('x');

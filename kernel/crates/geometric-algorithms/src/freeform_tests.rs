@@ -2,13 +2,14 @@
 //! the conditions of held sides order by order, the control points held sides bind against what binding means, and
 //! entries expressed in the net, mirrored, bound and folding.
 
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, PI};
+use std::sync::Arc;
 
 use pm_geometry::{
-    Circle, Curve, Cylinder, Frame, KnotVector, Line, Line2, PCurve, Plane, SQUARE_SIDES, SidePiece, SidesMap,
-    SquareMapError, Surface, SurfaceEval,
+    Circle, Curve, Cylinder, Frame, KnotVector, Line, Line2, NurbsSurface, PCurve, Plane, SQUARE_SIDES, SidePiece,
+    SidesMap, SquareMapError, Surface, SurfaceEval, greville_abscissae,
 };
-use pm_numerics::{Vec2, Vec3, cos, sin};
+use pm_numerics::{Vec2, Vec3, cos, part_bounds, sin};
 
 use crate::SquareLattice;
 use crate::freeform::{
@@ -123,6 +124,7 @@ impl Face {
                 None => Vec::new(),
             };
             vec![orders[k].map(|order| FreeformPiece {
+                planes: None,
                 order,
                 curve: &self.edges[k],
                 tol: 1e-6,
@@ -509,6 +511,119 @@ fn a_corner_tells_how_far_its_held_sides_leave_the_plane_a_piece_asks_for() {
 }
 
 #[test]
+fn a_piece_whose_planes_are_turned_by_its_corners_no_longer_contradicts_the_sides() {
+    // The first side of the rectangle in z = 1 is held tangent to a plane tilted about it, both its neighbours in
+    // position. As it is the tilted plane bends the net out of z = 1; turned by the angles of the corners it is z = 1
+    // again, whichever way it is tilted.
+    let face = Face::rectangle();
+    let map = face.map();
+    let along = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)));
+    for tilt in [0.25_f64, -0.1] {
+        let normal = Vec3::new(0.0, -sin(tilt), cos(tilt));
+        let beside = Surface::Plane(Plane::new(Frame::new(Vec3::Z, normal, Vec3::X).expect("a frame")));
+        let mut pieces = face.pieces([Some(1), Some(0), None, Some(0)]);
+        pieces[0][0].as_mut().expect("held").others = vec![OtherSide {
+            surface: &beside,
+            pcurve: &along,
+            facing: 1.0,
+            left: true,
+        }];
+        let mut input = FreeformInput {
+            surface: &face.surface,
+            map: &map,
+            lattice: None,
+            space: NetSpace {
+                degree: [3, 3],
+                spans: [1, 2],
+            },
+            pieces,
+            lever: 5.0,
+            softness: 0.0,
+        };
+        let [Some(start), Some(end)] = input.corner_turns(0, 0) else {
+            panic!("a corner at either end");
+        };
+        assert_eq!((start.parameter, end.parameter), (0.0, 4.0));
+        // About the direction +x from the tilted plane back to z = 1: against the tilt.
+        assert!((start.angle + tilt).abs() < 1e-12 && (end.angle + tilt).abs() < 1e-12);
+        let bent = freeform_base(&input).expect("a net");
+        assert!(bent.deviation > 1e-3, "{}", bent.deviation);
+        let planes = input.smooth_planes(0, 0, [start, end]).expect("planes along a line");
+        input.pieces[0][0].as_mut().expect("held").planes = Some(Arc::new(planes));
+        assert!(input.corner_mismatch(0, 0).is_some_and(|angle| angle < 1e-12));
+        let flat = freeform_base(&input).expect("a net");
+        assert!(flat.deviation < 1e-12, "{}", flat.deviation);
+    }
+}
+
+#[test]
+fn smooth_planes_leave_out_the_short_waves_of_the_surface_they_come_from() {
+    // Beside the rectangle in z = 1 lies a Surface that waves across its first side: its normal swings by 0.02 rad, eight
+    // times along the side. A net with spans enough to follow the waves does so; with the smooth planes, which keep to
+    // the mean, the same net stays flat.
+    let face = Face::rectangle();
+    let map = face.map();
+    let waves = 8;
+    let knots = |spans: usize, end: f64| {
+        let breaks = (0..=spans).map(|k| end * k as f64 / spans as f64).collect::<Vec<_>>();
+        Arc::new(KnotVector::clamped(3, &breaks).expect("ascending breaks"))
+    };
+    let (along, across) = (knots(4 * waves, 4.0), knots(1, 1.0));
+    // Two rows on the side, then rows whose height alternates: the slope across the side does.
+    let places = greville_abscissae(3, along.knots(), false);
+    let points: Vec<Vec3> = places
+        .iter()
+        .flat_map(|&x| {
+            let slope = 0.02 * sin(2.0 * PI * waves as f64 * x / 4.0);
+            (0..across.count()).map(move |row| {
+                let y = row as f64 / 3.0;
+                Vec3::new(x, y, 1.0 + slope * y)
+            })
+        })
+        .collect();
+    let weights = vec![1.0; points.len()];
+    let beside = Surface::Nurbs(Arc::new(
+        NurbsSurface::new(along, across, points, weights).expect("a regular net"),
+    ));
+    let on_side = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)));
+    let mut pieces = face.pieces([Some(1), Some(0), None, Some(0)]);
+    pieces[0][0].as_mut().expect("held").others = vec![OtherSide {
+        surface: &beside,
+        pcurve: &on_side,
+        facing: 1.0,
+        left: true,
+    }];
+    let mut input = FreeformInput {
+        surface: &face.surface,
+        map: &map,
+        lattice: None,
+        space: NetSpace {
+            degree: [5, 5],
+            spans: [4 * waves, 1],
+        },
+        pieces,
+        lever: 5.0,
+        softness: 0.0,
+    };
+    let [Some(start), Some(end)] = input.corner_turns(0, 0) else {
+        panic!("a corner at either end");
+    };
+    let tilt = |input: &FreeformInput<'_>| {
+        let base = freeform_base(input).expect("a net");
+        let tilts = part_bounds(0.0, 1.0, 16 * waves).map(|s| {
+            let normal = base.surface.derivatives(s, 0.0, 1).normal().expect("regular");
+            normal.cross(Vec3::Z).length()
+        });
+        tilts.fold(0.0, f64::max)
+    };
+    let waved = tilt(&input);
+    let planes = input.smooth_planes(0, 0, [start, end]).expect("planes along a line");
+    input.pieces[0][0].as_mut().expect("held").planes = Some(Arc::new(planes));
+    let smooth = tilt(&input);
+    assert!(waved > 0.01 && smooth < 0.001, "{smooth} against {waved}");
+}
+
+#[test]
 fn the_places_are_four_per_control_point_of_a_span_with_the_ends_shared() {
     let places = crate::freeform::freeform_places(5, 3);
     assert_eq!(places.len(), 3 * (4 * 6 - 1) + 1);
@@ -784,6 +899,7 @@ fn a_side_with_a_target_comes_to_lie_on_it_with_its_tangent_and_curvature() {
     for (range, blend) in [([0.0, 3.0], 0), ([0.5, 2.0], 1), ([0.0, 3.0], 9)] {
         let mut pieces = face.pieces([None; 4]);
         pieces[1][0] = Some(FreeformPiece {
+            planes: None,
             order: 2,
             curve: &curve,
             tol: 1e-6,

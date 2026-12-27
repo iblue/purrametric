@@ -7,10 +7,12 @@
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use pm_analysis::ContinuityTolerances;
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::NetSpace;
-use pm_geometry::{Circle, Continuity, Curve, CurveEval, Frame, KnotVector, Line, NurbsCurve, Surface, SurfaceEval};
+use pm_geometry::{
+    Circle, Continuity, ContinuityTolerances, Curve, CurveEval, Frame, KnotVector, Line, NurbsCurve, Surface,
+    SurfaceEval,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, cos, sin};
 use pm_oriented_geometry::prelude::*;
@@ -21,7 +23,7 @@ use crate::prelude::*;
 use crate::{BesideEnd, BoundaryCurve, Faired, MeowCell, MeowError, MeowPiece, MeowSource, NetFailure, NetFill};
 
 /// Names the cells of a fill after their kind.
-fn named(cell: MeowCell<'_>) -> Name {
+pub(crate) fn named(cell: MeowCell<'_>) -> Name {
     match cell {
         MeowCell::Body => Name::numbered(None, Token::Body, 1),
         MeowCell::Face(_) => Name::numbered(None, Token::Face, 1),
@@ -61,7 +63,7 @@ fn whole(world: &World, edge: EdgeId, continuity: Continuity) -> MeowPiece {
 }
 
 /// The line from a to b as a piece of a sketch, named by n.
-fn line(a: Vec3, b: Vec3, n: u32) -> MeowPiece {
+pub(crate) fn line(a: Vec3, b: Vec3, n: u32) -> MeowPiece {
     let d = b - a;
     let len = d.length();
     MeowPiece {

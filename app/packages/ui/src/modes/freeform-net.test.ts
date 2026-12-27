@@ -3,7 +3,16 @@
 import { describe, expect, it } from 'vitest';
 
 import { newFreeform } from '../features/freeform';
-import { edgeView, NET, NET_SIDE, nodeAt, REPORT, ROW_AXES, SURFACE_AXES } from '../features/freeform.fixture';
+import {
+  edgeView,
+  NET,
+  NET_SIDE,
+  nodeAt,
+  REPORT,
+  ROW_AXES,
+  SURFACE_AXES,
+  SPLIT_REPORT,
+} from '../features/freeform.fixture';
 import type { HandAxes, HandCentre } from '../features/freeform-tools';
 import {
   boxed,
@@ -39,9 +48,11 @@ describe('the numbering of a net', () => {
     expect(lines[NET_SIDE + 1]?.nodes).toEqual([1, 7, 13, 19, 25, 31]);
   });
 
-  it('finds the place of a face among those of the parameters, none while the report has others', () => {
-    expect(faceIndex({ spec: newFreeform([7]), report: REPORT }, NET)).toBe(0);
-    expect(faceIndex({ spec: newFreeform([7, 8]), report: REPORT }, NET)).toBeNull();
+  it('finds the place of a face among those of the parameters, none for one they do not have and for a piece', () => {
+    expect(faceIndex(newFreeform([7]), NET)).toBe(0);
+    expect(faceIndex(newFreeform([8, 7]), NET)).toBe(1);
+    expect(faceIndex(newFreeform([8]), NET)).toBeNull();
+    expect(SPLIT_REPORT.faces.map((net) => faceIndex(newFreeform([7]), net))).toEqual([null, null]);
   });
 });
 
@@ -60,6 +71,16 @@ describe('roleOf', () => {
       sets: 'fullness',
       arm: [nodeAt(2, 0), nodeAt(2, 1)],
     });
+  });
+
+  it('holds every control point of a net that takes no edits but those that slide with an edge', () => {
+    const [piece] = SPLIT_REPORT.faces;
+    if (piece === undefined) {
+      throw new Error('a split face has pieces');
+    }
+    expect(roleOf(piece, nodeAt(2, 3))).toEqual({ kind: 'held' });
+    expect(roleOf(piece, nodeAt(2, 1))).toMatchObject({ kind: 'slide', sets: 'tension' });
+    expect(freeOf(piece, [nodeAt(2, 3), nodeAt(2, 4)])).toEqual([]);
   });
 
   it('gives a corner of two held sides to the nearer one', () => {

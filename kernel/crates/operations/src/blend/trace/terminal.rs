@@ -76,7 +76,7 @@ impl EdgeBlended {
         for (s, &face) in next.iter().enumerate() {
             if let Some(lane) = reached[s] {
                 let t = on_edge_within(lane.edge(), points[s], (LINEAR_RESOLUTION, radius))?;
-                if !smooth_for_ball(lane.edge(), t, radius) {
+                if !lane.edge().joins_smoothly_at(t, radius) {
                     return None;
                 }
                 contacts[s] = lane.pcurve().eval(t);

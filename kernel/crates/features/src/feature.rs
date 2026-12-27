@@ -1050,6 +1050,8 @@ impl Feature {
     ///
     /// # Cost
     /// That of [`OperationsWorld::freeform_edges`].
+    ///
+    /// [`OperationsWorld::freeform_edges`]: pm_operations::OperationsWorld::freeform_edges
     pub fn freeform_edges(&self, input: &State) -> Vec<(FreeformEdgeChoice, Option<Name>)> {
         let Feature::Freeform(freeform) = self else {
             return Vec::new();

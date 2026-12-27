@@ -4,6 +4,9 @@
 //! otherwise have four lanes before the choice. Stamping remembers for every new edge its counterpart in the other
 //! participant of its pair. Participants are stamped in the order of their indices.
 //!
+//! Where three faces meet along one line, two cuts or sections run there in each of them. A face gets one edge for all
+//! of them ([`Planned::edge_along`]), which is the counterpart of those of both others.
+//!
 //! Stamping has two halves, [`Stamping::plan`] and [`Stamping::imprint`], so that the operation can look at the edges
 //! planned for the faces before they are inserted: the boolean refuses a sheet tool whose cut edges end inside a face
 //! of a solid target.
@@ -19,28 +22,34 @@ use std::collections::{BTreeMap, BTreeSet};
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::Contact;
 use pm_geometry::{Curve, CurveEval, PCurve, representative_in};
-use pm_numerics::{DisjointSets, compare_exact};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, DisjointSets, classify, compare_exact, floored_tolerance, larger_tolerance,
+};
 use pm_topology::{Direction, EdgeId, FaceId, LaneRef, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
 use crate::OperationsWorld;
-use crate::arrangement::table::{Carrier, SectionPartner, Table};
+use crate::arrangement::table::{Carrier, Event, SectionPartner, Table};
 use crate::arrangement::{ArrangementError, Imprint, ParticipantId, Participants, face_names, inconsistent, names_at};
 use crate::imprint::{EdgeSplit, FreeNet, ImprintEdge, NoRing, try_imprint_face};
+use crate::ruled::on_side;
 
 /// An edge of one participant and its counterpart in another: the same cut piece, or an edge and the section on it.
 ///
 /// Invariant: the participant of `edges[0]` has an index not larger than that of `edges[1]`, the same for a cut between
 /// two faces of one participant (two pieces of the sheet of a blend, whose sewing builds its pairs itself until it
-/// stamps through this module). Established by [`Stamping::plan`], which pairs edges of different participants only.
+/// stamps through this module) and for the two halves of a slit of one (a raw image that runs on into itself).
+/// Established by [`Stamping::plan`], which pairs edges of different participants only, and by those who add the
+/// others.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct EdgePair {
     /// The two edges, the one of the participant with the smaller index first.
     pub(crate) edges: [EdgeId; 2],
     /// The edges run against each other.
     pub(crate) opposite: bool,
-    /// For an edge on an edge of another participant: the curve of the first edge on the faces of the second, by the
-    /// original face; empty where both edges share curve and range.
+    /// For two edges on different curves (an edge on an edge of another participant, or on the line of another cut):
+    /// the curve of the first edge on the faces of the second, by the original face; empty where both share curve and
+    /// range.
     pub(crate) pcurves: Vec<(FaceId, PCurve)>,
     /// The pair comes from a tangential cut piece: where both faces survive, the joined edge is smooth.
     pub(crate) tangential: bool,
@@ -255,12 +264,13 @@ impl Stamping {
     ) -> Result<Stamping, ArrangementError> {
         Trace::span(Span::ArrangementPlan, Module::Operations, || {
             let faces: Vec<bool> = participants.list.iter().map(|p| p.imprint == Imprint::Faces).collect();
+            let cut_ends = cut_ends(table);
             let mut group_vertex = Vec::with_capacity(participants.list.len());
             for (k, &imprinted) in faces.iter().enumerate() {
                 group_vertex.push(if imprinted {
                     // Where it takes part: with more than two participants a group is not one of each of them, and a
                     // vertex of a participant that has nothing there would be left without edges.
-                    group_vertices(world, table, k, |g| takes_part(table, g, k))
+                    group_vertices(world, table, k, |g| takes_part(table, &cut_ends, g, k))
                 } else {
                     // Not imprinted, the participant gets vertices only where its edges are split, so that none is left
                     // without edges.
@@ -290,12 +300,15 @@ impl Stamping {
                 group_vertex,
                 lonely: BTreeMap::new(),
             };
-            let mut imprints: Vec<BTreeMap<FaceId, Vec<ImprintEdge>>> = vec![BTreeMap::new(); participants.list.len()];
+            let mut planned = Planned {
+                imprints: vec![BTreeMap::new(); participants.list.len()],
+                lines_are_shared: participants.third_faces_meet(),
+            };
             for piece in table.pieces.iter().filter(|p| p.imprinted) {
                 let ends = piece
                     .ends
                     .map(|(s, e)| (table.group_of_event(s), table.group_of_event(e)));
-                let mut created: [Option<EdgeId>; 2] = [None, None];
+                let mut created: [Option<Run>; 2] = [None, None];
                 for (side, slot) in created.iter_mut().enumerate() {
                     let of = piece.of[side].0;
                     if !faces[of] {
@@ -308,33 +321,26 @@ impl Stamping {
                         ),
                         None => (None, None),
                     };
-                    let edge = world.add_edge(
-                        piece.curve.clone(),
-                        piece.t0,
-                        piece.t1,
-                        start,
-                        end,
-                        Some(piece.deviation),
-                        None,
-                    );
-                    *slot = Some(edge);
-                    let pcurve = piece.pcurves[side].clone();
-                    imprints[of]
-                        .entry(piece.faces[side])
-                        .or_default()
-                        .push(ImprintEdge { edge, pcurve });
+                    let line = Line {
+                        curve: &piece.curve,
+                        range: (piece.t0, piece.t1),
+                        ends: start.zip(end),
+                        deviation: piece.deviation,
+                    };
+                    *slot = Some(planned.edge_along(world, (of, piece.faces[side]), &line, &piece.pcurves[side]));
                 }
                 match created {
-                    [Some(a), Some(b)] => stamped.pairs.push(EdgePair {
-                        edges: [a, b],
-                        opposite: false,
-                        pcurves: Vec::new(),
-                        tangential: piece.contact == Contact::Tangential,
-                        deviation: piece.deviation,
-                    }),
+                    [Some(a), Some(b)] => {
+                        let on = [(piece.faces[1], Some(&piece.pcurves[1]))];
+                        let pair = counterparts(world, [a, b], &on, piece.deviation)?;
+                        stamped.pairs.push(EdgePair {
+                            tangential: piece.contact == Contact::Tangential,
+                            ..pair
+                        });
+                    }
                     _ => {
-                        for (side, edge) in created.into_iter().enumerate() {
-                            let Some(edge) = edge else {
+                        for (side, run) in created.into_iter().enumerate() {
+                            let Some(Run { edge, .. }) = run else {
                                 continue;
                             };
                             let other = 1 - side;
@@ -398,26 +404,28 @@ impl Stamping {
                                 ),
                                 None => (None, None),
                             };
-                            let new = world.add_edge(curve.clone(), t0, t1, start, end, Some(s.deviation), None);
-                            imprints[other].entry(*face).or_default().push(ImprintEdge {
-                                edge: new,
-                                pcurve: pcurve.clone(),
-                            });
-                            let mut edges = [p, new];
-                            if own > other {
-                                edges.swap(0, 1);
+                            let line = Line {
+                                curve: &curve,
+                                range: (t0, t1),
+                                ends: start.zip(end),
+                                deviation: s.deviation,
+                            };
+                            let new = planned.edge_along(world, (other, *face), &line, pcurve);
+                            if !faces[own] {
+                                stamped.lonely.insert(new.edge, Against::Edge(p));
+                                continue;
                             }
-                            if faces[own] {
-                                stamped.pairs.push(EdgePair {
-                                    edges,
-                                    opposite: false,
-                                    pcurves: Vec::new(),
-                                    tangential: false,
-                                    deviation: s.deviation,
-                                });
+                            let along = Run {
+                                edge: p,
+                                is_line: true,
+                                against: false,
+                            };
+                            let (edges, on) = if own > other {
+                                ([new, along], world.edge(p).faces().map(|f| (f.id(), None)).collect())
                             } else {
-                                stamped.lonely.insert(new, Against::Edge(p));
-                            }
+                                ([along, new], vec![(*face, Some(pcurve))])
+                            };
+                            stamped.pairs.push(counterparts(world, edges, &on, s.deviation)?);
                         }
                     }
                     SectionPartner::OnEdge {
@@ -490,7 +498,10 @@ impl Stamping {
                     }
                 }
             }
-            Ok(Stamping { stamped, imprints })
+            Ok(Stamping {
+                stamped,
+                imprints: planned.imprints,
+            })
         })
     }
 
@@ -553,13 +564,194 @@ pub(crate) fn pieces_between(world: &World, faces: &[FaceId], is_seam: impl Fn(E
     sets.groups_of(faces)
 }
 
-/// Whether the participant of the index `side` takes part in the group `g`: one of the events of the group lies on
-/// an object of it. The members of a group below the number of the events are those events.
-fn takes_part(table: &Table, g: usize, side: usize) -> bool {
-    table.groups.groups[g]
-        .members
-        .iter()
-        .any(|&member| member < table.events.len() && table.events[member].of.iter().any(|of| of.0 == side))
+/// What is stamped into a face: a piece of a cut, or a piece of an edge that lies on the face.
+struct Line<'a> {
+    curve: &'a Curve,
+    /// The range of the piece, which ascends.
+    range: (f64, f64),
+    /// The vertices of the participant of the face at its start and its end; none for a ring.
+    ends: Option<(VertexId, VertexId)>,
+    /// How far the piece may lie from the face and from what it is a cut or an edge of.
+    deviation: f64,
+}
+
+/// The edge of a participant along a [`Line`].
+///
+/// Invariant: one with the curve and the range of the line does not run against it. Established by [`Stamping::plan`]
+/// and [`Planned::edge_along`].
+#[derive(Clone, Copy)]
+struct Run {
+    edge: EdgeId,
+    /// Whether it has the curve and the range of the line; else only the same ends and the same points, within the
+    /// tolerances.
+    is_line: bool,
+    /// Whether it runs against the line.
+    against: bool,
+}
+
+/// The edges planned for the faces of the participants, while phase 5 makes them.
+///
+/// Invariant: `imprints` as in [`Stamping`]. Where `lines_are_shared`, no two edges of one face run along one line
+/// between the same two vertices. Established by [`Planned::edge_along`].
+struct Planned {
+    imprints: Vec<BTreeMap<FaceId, Vec<ImprintEdge>>>,
+    /// Whether several cuts or sections may run along one line of a face ([`Participants::third_faces_meet`]).
+    lines_are_shared: bool,
+}
+
+impl Planned {
+    /// The edge along `line` in the face `face` of the participant of the index `of`: the one that another cut or
+    /// section planned there along the same line, else a new one, whose curve on the surface of the face is `pcurve`.
+    ///
+    /// # Cost
+    /// Where lines are shared, a look at the ends of every edge planned for the face, and a projection onto each with
+    /// the same ends.
+    fn edge_along(&mut self, world: &mut World, (of, face): (usize, FaceId), line: &Line<'_>, pcurve: &PCurve) -> Run {
+        let edges = self.imprints[of].entry(face).or_default();
+        if self.lines_are_shared
+            && let Some(found) = edges.iter().find_map(|planned| line.shared_with(world, planned.edge))
+        {
+            return found;
+        }
+        let (start, end) = line.ends.unzip();
+        let (t0, t1) = line.range;
+        let edge = world.add_edge(line.curve.clone(), t0, t1, start, end, Some(line.deviation), None);
+        edges.push(ImprintEdge {
+            edge,
+            pcurve: pcurve.clone(),
+        });
+        Run {
+            edge,
+            is_line: true,
+            against: false,
+        }
+    }
+}
+
+impl Line<'_> {
+    /// `edge` as the edge along this line, where it is one: it has the same two ends and passes the middle of the line
+    /// within the tolerances of both. Two lines between the same two vertices, or two closed ones, that pass one point
+    /// of each other are one: where they crossed or touched, both would end.
+    ///
+    /// # Cost
+    /// A projection where the ends are the same.
+    fn shared_with(&self, world: &World, edge: EdgeId) -> Option<Run> {
+        let edge = world.edge(edge);
+        let ends = edge.start().zip(edge.end()).map(|(start, end)| (start.id(), end.id()));
+        let turned = |(start, end)| (end, start);
+        if ends != self.ends && ends.map(turned) != self.ends {
+            return None;
+        }
+        let middle = (self.range.0 + self.range.1) / 2.0;
+        let (t, off) = edge.project(self.curve.eval(middle));
+        if classify(off, edge.tolerance() + floored_tolerance(self.deviation)) == Comparison::Greater {
+            return None;
+        }
+        let against = match ends {
+            Some((start, end)) if start != end => ends != self.ends,
+            // Around a closed line the ends do not tell the direction, but the tangents there do: they are parallel.
+            _ => {
+                let [own, other] = [(self.curve, middle), (edge.curve(), t)]
+                    .map(|(curve, t)| curve.derivatives(t, 1).at(1).normalized());
+                let along = own
+                    .zip(other)
+                    .map(|(own, other)| own.side_within(other, 1.0, ANGULAR_RESOLUTION));
+                match along? {
+                    Comparison::Greater => false,
+                    Comparison::Less => true,
+                    Comparison::Within => return None,
+                }
+            }
+        };
+        Some(Run {
+            edge: edge.id(),
+            is_line: false,
+            against,
+        })
+    }
+}
+
+/// The edges `runs` along one line, that of the participant with the smaller index first, as counterparts that lie
+/// within `deviation` of the line, not tangential. `on`: the faces that the second edge lies in or bounds, each with
+/// the curve of the line on its surface where that is known.
+///
+/// # Errors
+/// [`ArrangementError::NoRing`] with a face on whose surface the first edge has no curve.
+///
+/// # Cost
+/// None where both edges have the curve of the line; else a comparison of their curves and, where they differ, a curve
+/// on a surface per face for which that of the first edge is not known.
+fn counterparts(
+    world: &World,
+    runs: [Run; 2],
+    on: &[(FaceId, Option<&PCurve>)],
+    deviation: f64,
+) -> Result<EdgePair, ArrangementError> {
+    let edges = runs.map(|run| run.edge);
+    let [first, second] = edges.map(|edge| world.edge(edge));
+    let mut pair = EdgePair {
+        edges,
+        opposite: runs[0].against != runs[1].against,
+        pcurves: Vec::new(),
+        tangential: false,
+        deviation,
+    };
+    if runs.iter().all(|run| run.is_line) || first.is_same_edge_as(second) {
+        return Ok(pair);
+    }
+    for &(face, known) in on {
+        let pcurve = match known.filter(|_| runs[0].is_line) {
+            Some(known) => known.clone(),
+            None => {
+                let range = (first.t0(), first.t1());
+                let (pcurve, off) = on_side(world.face(face).surface(), first.curve(), range, first.is_ring())
+                    .ok_or(ArrangementError::NoRing(face))?;
+                pair.deviation = larger_tolerance(pair.deviation, off);
+                pcurve
+            }
+        };
+        pair.pcurves.push((face, pcurve));
+    }
+    Ok(pair)
+}
+
+/// The groups at which the imprinted pieces of the cuts end, each with the index of either participant of the cut.
+///
+/// # Cost
+/// O(pieces · log pieces).
+fn cut_ends(table: &Table) -> BTreeSet<(usize, usize)> {
+    let imprinted = table.pieces.iter().filter(|piece| piece.imprinted);
+    imprinted
+        .filter_map(|piece| piece.ends.map(|(start, end)| (piece.of, [start, end])))
+        .flat_map(|(of, ends)| of.map(|of| ends.map(|end| (of.0, table.group_of_event(end)))))
+        .flatten()
+        .collect()
+}
+
+/// Whether the participant of the index `side` takes part in the group `g`: a cut of one of its faces ends there
+/// (`cut_ends`, [`cut_ends`]), or an event of the group lies on an edge or a vertex of it, or on a face of it that an
+/// edge or a vertex of another participant meets there. The members of a group below the number of the events are those
+/// events.
+///
+/// A cut between two other faces that passes through the interior of a face of it is not enough. The cuts of that face
+/// with the two end at the place as well, in the same group; but where the cut meets the face at a shallow angle, its
+/// place is found beside theirs, farther than the tolerances reach, and is a group in which nothing of the face ends.
+fn takes_part(table: &Table, cut_ends: &BTreeSet<(usize, usize)>, g: usize, side: usize) -> bool {
+    let meets = |event: &Event| {
+        (0..2).any(|j| {
+            event.of[j].0 == side
+                && match event.on[j] {
+                    Carrier::OnEdge(..) | Carrier::OnVertex(..) => true,
+                    Carrier::OnFace(..) => !matches!(event.on[1 - j], Carrier::OnCut(..)),
+                    Carrier::OnCut(..) => false,
+                }
+        })
+    };
+    cut_ends.contains(&(side, g))
+        || table.groups.groups[g]
+            .members
+            .iter()
+            .any(|&member| table.events.get(member).is_some_and(meets))
 }
 
 /// The vertex of every used group for the participant of the index `side`: its vertex in the group, its tolerance

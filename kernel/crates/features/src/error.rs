@@ -21,7 +21,7 @@ use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
     BandError, BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MAX_KNIT_TOLERANCE,
     MeowError, OffsetFacesError, ParameterCutError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError,
-    SkinError, SweepError, ThickenError,
+    SkinError, SkinFace, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -1075,6 +1075,9 @@ pub enum OperationError {
     OffsetFaces(OffsetFacesError),
     /// The skin of a solid in a local operation.
     Skin(SkinError),
+    /// The offset of a solid would leave a wall that has not the thickness everywhere, over this face of the solid or
+    /// beside this edge of it.
+    UnevenWall(SkinFace),
     /// A blend that a local operation takes out is not built again.
     Rebuild(RebuildError),
     /// Thickening a sheet.
@@ -1193,6 +1196,12 @@ pub enum FeatureWarning {
         /// The entities of the chain, sorted.
         entities: Vec<Name>,
     },
+    /// Loft: a blend has taken an edge of a guide whole, so it no longer exists; the guide runs along the edges of the
+    /// blend chosen beside it.
+    GuideEdgeTaken {
+        /// The edge.
+        edge: Name,
+    },
     /// Freeform: a condition is asked for an Edge that no chosen Face has; it is not used.
     ConditionUnused {
         /// The Edge.
@@ -1207,6 +1216,8 @@ pub enum FeatureWarning {
         edge: Name,
         /// By how much, in mm, before the net was shaped by hand.
         gap: f64,
+        /// Whether the Face was to be cut where its sides jump and could not be, because they jump in both directions.
+        jumps_both_ways: bool,
     },
     /// Freeform: the Faces at an Edge do not continue each other as its condition asks; the net is the nearest to it, and
     /// more control points across the Edge bring it nearer.

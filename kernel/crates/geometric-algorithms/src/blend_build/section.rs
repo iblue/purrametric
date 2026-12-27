@@ -4,8 +4,8 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{
-    BlendGuide, BlendStart, ConicArc, ContactPoint, CrossSection, DomainLimit, MIN_CHORD_WIDTH, SectionPoint,
-    SectionProfile, SectionSolution,
+    BesideRunOut, BlendGuide, BlendStart, ConicArc, ContactPoint, CrossSection, DomainLimit, MIN_CHORD_WIDTH,
+    SectionPoint, SectionProfile, SectionSolution,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, Jet3, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, SolveError, Vec2, Vec3,
@@ -44,21 +44,23 @@ impl Build<'_> {
 
     /// The derivative by u of the point of the fit of a solution ([`Self::fit_point`]): of the centre M, the vectors X
     /// and Y and the parameters of the contact points, in closed form from the solution: of the great circle of the
-    /// ball through both contact points with its second order ([`Self::accelerations`], [`Self::circle_rate`]; for a
-    /// width with the second derivative of its radius, [`Self::width_acceleration`]), of a chord
+    /// ball through both contact points with its second order ([`Self::ball_acceleration`], [`Self::circle_rate`]; for
+    /// a width with the second derivative of its radius, [`Self::width_acceleration`]), of a chord
     /// ([`Self::chord_rate`]) and of a conic ([`Self::conic_rate`]) from its first order.
     ///
     /// # Preconditions
     /// The solution has a cross section ([`Self::cross_section`]).
     ///
     /// # Errors
-    /// As for [`Self::accelerations`] on a circle and [`Self::chord_rate`] on a chord.
+    /// As for [`Self::ball_acceleration`] on a circle and [`Self::chord_rate`] on a chord.
     ///
     /// # Cost
-    /// That of [`Self::accelerations`] and a first derivative of the edge on a circle; O(1) on a chord and a conic.
+    /// That of [`Self::ball_acceleration`] and a first derivative of the edge on a circle; O(1) on a chord and a conic.
     pub(crate) fn section_rate(&self, s: &SectionSolution) -> Result<SectionPoint, SolveError> {
-        if let Some(limit) = self.run_out_at(s.u) {
-            return Ok(limit.rate);
+        if let Some(limit) = self.run_out_at(s.u)
+            && let BesideRunOut::Solved { rate, .. } = limit.beside
+        {
+            return Ok(rate);
         }
         match self.definition.profile() {
             SectionProfile::Chord => self.chord_rate(s),
@@ -72,8 +74,7 @@ impl Build<'_> {
                     },
                     None => *s,
                 };
-                let (_, ball_accel) = self.accelerations(&s)?;
-                Ok(self.circle_rate(&s, ball_accel))
+                Ok(self.circle_rate(&s, self.ball_acceleration(&s)?))
             }
         }
     }
@@ -81,26 +82,29 @@ impl Build<'_> {
     /// The point of the fit at a node and its derivative by u ([`Self::fit_point`], [`Self::section_rate`]) of the
     /// solution `s`. A node takes the motion of its own cross section wherever that resolves it
     /// ([`Self::resolves_its_motion`], by the residual its solve reached). Only where it does not, inside the stretch
-    /// from the anchor of a run-out ([`RunOutSection::anchor`]) to the end, the motion of the ball is modelled:
-    /// B′(u) = B′ₐ + B″ₐ·(u − uₐ) + Δ·((u − uₐ) / h)², h = t − uₐ, the quadratic with the velocity and the
-    /// acceleration of the ball at the anchor and the velocity of the limit at the end t, whose Δ = B′ₜ − B′ₐ − B″ₐ·h.
-    /// The centre, the contact points and their rates stay those of the solution. So the order in which the supports
-    /// touch at the end, which sets how long the stretch whose cross sections are not conditioned is, decides nothing:
-    /// a node there takes the model only where its own motion is not known.
+    /// from the anchor of a run-out whose cross sections are solved ([`BesideRunOut::Solved`]) to the end, the motion
+    /// of the ball is modelled: B′(u) = B′ₐ + B″ₐ·(u − uₐ) + Δ·((u − uₐ) / h)², h = t − uₐ, the quadratic with the
+    /// velocity and the acceleration of the ball at the anchor and the velocity of the limit at the end t, whose Δ =
+    /// B′ₜ − B′ₐ − B″ₐ·h. The centre, the contact points and their rates stay those of the solution. So the order in
+    /// which the supports touch at the end, which sets how long the stretch whose cross sections are not conditioned
+    /// is, decides nothing: a node there takes the model only where its own motion is not known.
     ///
     /// # Errors
     /// Those of [`Self::fit_point`] and [`Self::section_rate`].
     ///
     /// # Cost
-    /// That of [`Self::section_rate`]; inside the stretch of a run-out an evaluation of the system of the solution in
-    /// addition.
+    /// That of [`Self::section_rate`]; inside the stretch of such a run-out an evaluation of the system of the solution
+    /// in addition.
     pub(super) fn node(&self, s: &SectionSolution) -> Result<[SectionPoint; 2], SolveError> {
         let anchored = [self.definition.t0(), self.definition.t1()]
             .into_iter()
             .zip(self.data.run_outs())
             .find_map(|(end, limit)| {
                 let limit = limit.as_ref()?;
-                let (anchor, accel) = limit.anchor;
+                let BesideRunOut::Solved { anchor, .. } = limit.beside else {
+                    return None;
+                };
+                let (anchor, accel) = anchor;
                 // Strictly between the anchor and the end, by the fraction of the stretch: the end is the limit
                 // itself, the anchor a node of its own.
                 let h = end - anchor.u;
@@ -387,10 +391,11 @@ impl Build<'_> {
     /// The cross section of a solution: the great circle of its ball through both contact points ([`Self::circle_of`])
     /// with both contact points on their sides of its shoulder, on a chord the line through them and on a conic its arc
     /// between them ([`Self::chord_section`], [`Self::conic_section`]); where a spine guides the cross sections
-    /// ([`BlendGuide::Spine`]), with the contact points in their order around the circle, the left one first: the edge
-    /// lies on its supports only within its tolerance, and beside the run-out at which the spine ends the band is
-    /// narrower than that, so the point of the edge tells no side there. A chord measured from its edge has no circle:
-    /// its contact points lie on their sides where the edge lies beyond the chord ([`Self::edge_lies_beyond`]).
+    /// ([`BlendGuide::Spine`]), and where they are modelled beside a run-out ([`Self::beside_run_out`]), with the
+    /// contact points in their order around the circle, the left one first: the edge lies on its supports only within
+    /// its tolerance, and beside a run-out the band is narrower than that, so the point of the edge tells no side
+    /// there. A chord measured from its edge has no circle: its contact points lie on their sides where the edge lies
+    /// beyond the chord ([`Self::edge_lies_beyond`]).
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] where there is no circle ([`Self::circle_of`]), or the contact points lie on the
@@ -409,18 +414,20 @@ impl Build<'_> {
         // Each contact point on its side of the shoulder by more than the linear resolution along the circle (the
         // place times the radius); within it the point lies at the shoulder, and the sides are not decided, unless the
         // surface runs out, where both contact points come up to the shoulder.
-        let (left, right) = match self.definition.guide() {
-            BlendGuide::Edge => (
+        let edge_tells = matches!(self.definition.guide(), BlendGuide::Edge) && self.beside_run_out(s.u).is_none();
+        let (left, right) = if edge_tells {
+            (
                 classify(vl * rho, LINEAR_RESOLUTION),
                 classify(vr * rho, LINEAR_RESOLUTION),
-            ),
+            )
+        } else {
             // The width of the band along the circle, against the resolution as each side is: the left contact point
             // lies before the right one as it lies before the shoulder on the edge.
-            BlendGuide::Spine(_) => match classify((vr - vl) * rho, LINEAR_RESOLUTION) {
+            match classify((vr - vl) * rho, LINEAR_RESOLUTION) {
                 Comparison::Greater => (Comparison::Less, Comparison::Greater),
                 Comparison::Within => (Comparison::Within, Comparison::Within),
                 Comparison::Less => (Comparison::Greater, Comparison::Less),
-            },
+            }
         };
         // Only over the range of the surface, where its ends are known: a continuation beyond the far end of a surface
         // that runs out at its other end, where the supports become tangent once more, has no section there, like any
@@ -496,11 +503,32 @@ impl Build<'_> {
         ((left - centre) + (right - centre)) * 0.5
     }
 
+    /// The unit normal of the plane of the cross section of the solution `s`, along the motion of its ball: that of
+    /// N = B′ − r′·w ([`Self::lean`]).
+    ///
+    /// # Errors
+    /// Those of [`Self::lean`]; [`SolveError::NotConverged`] where N vanishes.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(super) fn facing(&self, s: &SectionSolution) -> Result<Vec3, SolveError> {
+        let n = match self.lean(s)? {
+            Some((w, _)) => s.ball_rate - w * s.radius_rate,
+            None => s.ball_rate,
+        };
+        let speed = n.length();
+        // Only a length of exactly zero leaves the plane no direction.
+        if compare_exact(speed, 0.0, "a length, not negative, whose zero alone has no direction") == Ordering::Equal {
+            return Err(SolveError::NotConverged);
+        }
+        Ok(n * (1.0 / speed))
+    }
+
     /// The circle of the cross section at the solution `s`, before its contact points are checked against the shoulder
     /// ([`Self::cross_section`]): the great circle of the ball through both contact points, about the centre of the
-    /// ball with its radius r, in the plane of the centre and the contact points, the cross section of the constant
-    /// blend with the radius at that place. That plane lies across N = B′ − r′·w ([`Self::lean`]), the motion of the
-    /// ball without its part along the contact normals, and across the motion itself where the radius does not change.
+    /// ball with its radius r, in the plane of the centre and the contact points ([`Self::facing`]), the cross section
+    /// of the constant blend with the radius at that place: across the motion of the ball without its part along the
+    /// contact normals, and across the motion itself where the radius does not change.
     /// Project the direction from the centre to the reference point into the section plane.
     /// On a regular spine the middle of the chord gives the bisector of the two radii.
     /// On the Edge and at a tangent run-out the reference is the point of the Edge at u.
@@ -521,16 +549,7 @@ impl Build<'_> {
             Comparison::Greater => {}
             Comparison::Less | Comparison::Within => return Err(SolveError::NotConverged),
         }
-        let n = match self.lean(s)? {
-            Some((w, _)) => s.ball_rate - w * s.radius_rate,
-            None => s.ball_rate,
-        };
-        let speed = n.length();
-        // Only a length of exactly zero leaves the plane no direction.
-        if compare_exact(speed, 0.0, "a length, not negative, whose zero alone has no direction") == Ordering::Equal {
-            return Err(SolveError::NotConverged);
-        }
-        let a = n * (1.0 / speed);
+        let a = self.facing(s)?;
         // The normal planes of a guide transport a constant ball forward
         // only at a minimum of the distance from the guide to its centre.
         // At a stationary inflection a fitted speed can have either sign.

@@ -1,5 +1,6 @@
 //! What a part measures: the answers to the measuring and inspecting requests of the tools of the UI's Evaluate tab
-//! (mass properties, measure, the direction of a pick, continuity, curvature combs and curvature maps).
+//! (mass properties, measure, the direction of a pick, continuity, curvature combs, and the maps of curvature and normals
+//! the faces are coloured by).
 //!
 //! Lengths are millimetres. A mass has the unit the density was given in: the request names a density as a mass per
 //! cubic millimetre in a unit of the UI's choice, and every mass and every moment of inertia of the answer comes in
@@ -8,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::envelope::F32Buffer;
+use crate::envelope::{F32Buffer, U8Buffer};
 use crate::feature::BasePlane;
 use crate::model::CurveKind;
 use crate::name::NameId;
@@ -405,16 +406,54 @@ pub struct CombView {
     pub peak: Option<CombPeakView>,
 }
 
-/// The curvatures of one face at the points of the mesh the UI holds of it.
+/// Values of a quantity of one face over the triangles of the mesh the UI holds of it, dense enough that what lies
+/// between them shows the face and not its triangles.
+///
+/// A triangle of level m > 0 has its sides divided into m parts, which cut it into m² small triangles, and the values at
+/// their corners and at the middles of their sides: the (2m + 1)(m + 1) points of a lattice with 2m steps along each
+/// side. The value at a place of a small triangle is that of the quadratic through its six points. A triangle of level 0
+/// has one value.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct FaceCurvatureView {
+pub struct FaceValuesView {
     /// The face.
     pub face: NameId,
-    /// The principal curvatures k1 ≥ k2 at each point of the mesh, in the order of its points: `k1, k2` per point,
-    /// in 1/mm, positive where the face bulges out of its material.
-    pub curvatures: F32Buffer,
+    /// The level of each triangle, in the order of the triangles of the mesh: 0 or a power of two up to 16.
+    pub levels: U8Buffer,
+    /// The values, one triangle after the other, of each its lattice row by row from corner 0 to corner 2, a row from
+    /// the side opposite corner 1 on towards corner 1; the point (a, b), a steps towards corner 1 and b towards corner 2,
+    /// stands at b(2m + 1) − b(b − 1)/2 + a. The numbers of one point stand together.
+    pub values: F32Buffer,
+}
+
+/// A quantity a curvature map colours by, made of the principal curvatures k1 ≥ k2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CurvatureQuantityView {
+    /// The Gaussian curvature k1 · k2.
+    Gaussian,
+    /// The mean curvature (k1 + k2) / 2.
+    Mean,
+    /// The larger principal curvature k1.
+    Max,
+    /// The smaller principal curvature k2.
+    Min,
+    /// The smallest radius 1 / max(|k1|, |k2|).
+    Radius,
+}
+
+/// The colours of a curvature map: the quantity and the values at the two ends of the colours.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CurvatureScaleView {
+    /// The quantity.
+    pub quantity: CurvatureQuantityView,
+    /// Its values `[lo, hi]` at the ends, finite and lo < hi, in the unit of the quantity as in
+    /// [`CurvatureRangesView`].
+    pub range: [f64; 2],
 }
 
 /// The automatic ranges of a curvature map, each `[lo, hi]`.
@@ -439,12 +478,24 @@ pub struct CurvatureRangesView {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CurvatureMapView {
-    /// The faces asked for, with the curvatures of the points of their meshes, in the order of the state.
-    pub faces: Vec<FaceCurvatureView>,
-    /// The automatic ranges over these faces: the 5th to the 95th percentile by area.
+    /// The faces asked for, in the order of the state, with their principal curvatures: `k1, k2` per point, k1 ≥ k2, in
+    /// 1/mm, positive where the face bulges out of its material.
+    pub faces: Vec<FaceValuesView>,
+    /// The automatic ranges over these faces: per quantity the 5th to the 95th percentile by area of the points where
+    /// it is not flat, a fixed range where every point is.
     pub ranges: CurvatureRangesView,
     /// The curvature below which a point counts as flat, in 1/mm: it has no radius.
     pub flat: f64,
+}
+
+/// The answer to [`crate::RequestBody::NormalMap`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NormalMapView {
+    /// The faces asked for, in the order of the state, with their unit normals out of the material: `x, y, z` per point.
+    /// What lies between the points is made a unit vector again.
+    pub faces: Vec<FaceValuesView>,
 }
 
 /// The answer to [`crate::RequestBody::CurvatureAt`].

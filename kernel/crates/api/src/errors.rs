@@ -29,14 +29,14 @@ use pm_features::{
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_fwpart::{Cause, Stop, TranslationError};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
-use pm_geometry::Continuity;
+use pm_geometry::{Continuity, JOINT_LIMITS};
 use pm_naming::{Name, NameError};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
 use pm_operations::{
-    BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_JOINT_LIMITS,
-    FREEFORM_MAX_SPANS, FreeformError, GroupError, ImportError, KnitError, LoftError, MeowError, NetFailure,
-    NoChartReason, OffsetFacesError, OpenEnd, ParameterCutError, PatchError, PipeCutError, PlanarError, ProfileError,
-    RebuildError, SkinError, SweepEnd, SweepError, TargetReason, ThickenError, Undecided,
+    BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_MAX_SPANS, FreeformError,
+    GroupError, ImportError, KnitError, LoftError, MeowError, NetFailure, NoChartReason, OffsetFacesError, OpenEnd,
+    ParameterCutError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd,
+    SweepError, TargetReason, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -985,6 +985,9 @@ impl Coded for OperationFailure {
             OperationError::OffsetFaces(OffsetFacesError::Skin(error)) | OperationError::Skin(error) => {
                 data.segment("Offset").segment(skin_segment(error));
             }
+            OperationError::UnevenWall(_) => {
+                data.segment("Offset").segment("UnevenWall");
+            }
             OperationError::Rebuild(error) => {
                 data.segment("Offset").segment(match error {
                     RebuildError::InTheWay(_) => "BlendInTheWay",
@@ -1142,6 +1145,9 @@ impl Coded for OperationFailure {
                     FreeformError::FreeOnSharedEdge { .. } => {
                         data.segment("FreeOnSharedEdge");
                     }
+                    FreeformError::EditsOnPieces { .. } => {
+                        data.segment("EditsOnPieces");
+                    }
                     FreeformError::NoCommonTangentPlane { .. } => {
                         data.segment("NoCommonTangentPlane");
                     }
@@ -1173,7 +1179,7 @@ impl Coded for OperationFailure {
                     }
                     FreeformError::ContinuityMissed { order, measured, .. } => {
                         let (level, measured) = level_number(order, measured);
-                        let (_, limit) = level_number(order, FREEFORM_JOINT_LIMITS.of(order));
+                        let (_, limit) = level_number(order, JOINT_LIMITS.of(order));
                         data.segment("ContinuityMissed")
                             .segment(level)
                             .number(measured)
@@ -1531,6 +1537,9 @@ impl Coded for BlendError {
             BlendError::NoCap(_) => {
                 data.segment("NoCap");
             }
+            BlendError::SheetOpen(..) => {
+                data.segment("SheetOpen");
+            }
             BlendError::WallBeyondEnd(..) => {
                 data.segment("WallBeyondEnd");
             }
@@ -1854,14 +1863,29 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             numbers: Vec::new(),
             position: None,
         },
+        FeatureWarning::GuideEdgeTaken { edge } => ErrorView {
+            code: "Loft.GuideEdgeTaken".to_string(),
+            objects: vec![names.id(edge)],
+            numbers: Vec::new(),
+            position: None,
+        },
         FeatureWarning::ConditionUnused { edge } => ErrorView {
             code: "Freeform.ConditionUnused".to_string(),
             objects: vec![names.id(edge)],
             numbers: Vec::new(),
             position: None,
         },
-        FeatureWarning::TakenOff { face, edge, gap } => ErrorView {
-            code: "Freeform.TakenOff".to_string(),
+        FeatureWarning::TakenOff {
+            face,
+            edge,
+            gap,
+            jumps_both_ways,
+        } => ErrorView {
+            code: match jumps_both_ways {
+                false => "Freeform.TakenOff",
+                true => "Freeform.TakenOffUncut",
+            }
+            .to_string(),
             objects: vec![names.id(face), names.id(edge)],
             numbers: vec![*gap, MAX_LOCAL_TOL],
             position: None,
@@ -2978,11 +3002,12 @@ mod tests {
     }
 
     #[test]
-    fn a_move_face_codes_its_offset_and_the_round_it_cannot_build_again_with_their_objects() {
+    fn the_offset_of_a_solid_and_the_round_it_cannot_build_again_are_coded_with_their_objects() {
         // The failures of a Move Face on the ball and the column: the moved faces no longer meet along an edge, the
-        // edges of a face pass each other, a round taken out cannot be built again. Each names its objects.
+        // edges of a face pass each other, a round taken out cannot be built again; and that of a Hollow whose wall is
+        // uneven. Each names its objects.
         use pm_arena::Id;
-        use pm_operations::{BlendError, RebuildError};
+        use pm_operations::{BlendError, RebuildError, SkinFace};
         use pm_topology::{EdgeId, FaceId, VertexId};
         let mut names = NameTable::new();
         let round = Name::numbered(None, Token::Fillet, 1);
@@ -3003,14 +3028,19 @@ mod tests {
                 "Operation.Offset.SurfaceEnds",
             ),
             (
+                OperationError::UnevenWall(SkinFace::Step(EdgeId::from_index(7))),
+                face(),
+                "Operation.Offset.UnevenWall",
+            ),
+            (
                 OperationError::OffsetFaces(OffsetFacesError::Skin(SkinError::SurfaceEnds(FaceId::from_index(0)))),
                 face(),
                 "Operation.Offset.SurfaceEnds",
             ),
             (
                 OperationError::Thicken(ThickenError::Skin(SkinError::Crosses(
-                    pm_operations::SkinFace::Image(FaceId::from_index(0)),
-                    pm_operations::SkinFace::Image(FaceId::from_index(0)),
+                    SkinFace::Image(FaceId::from_index(0)),
+                    SkinFace::Image(FaceId::from_index(0)),
                 ))),
                 face(),
                 "Operation.Thicken.LayersCross",
@@ -3337,6 +3367,29 @@ mod tests {
     }
 
     #[test]
+    fn an_end_in_the_opening_of_a_sheet_is_named_by_its_vertex_and_the_free_edge() {
+        let (end, free) = (
+            Name::numbered(None, Token::Point, 5),
+            Name::numbered(None, Token::Line, 6),
+        );
+        let error = BlendError::SheetOpen(
+            <pm_topology::VertexId as pm_arena::Id>::from_index(3),
+            <pm_topology::EdgeId as pm_arena::Id>::from_index(4),
+        );
+        let failure = OperationFailure {
+            operation: OperationKind::Blend,
+            error: OperationError::Blend(Box::new(error)),
+            objects: vec![end.clone(), free.clone()],
+            position: Some(Vec3::X),
+        };
+        let mut names = NameTable::new();
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Blend.SheetOpen");
+        assert_eq!(view.objects, vec![names.id(&end), names.id(&free)]);
+        assert_eq!(view.position, Some([1.0, 0.0, 0.0]));
+    }
+
+    #[test]
     fn an_unverified_boundary_does_not_claim_a_tolerance_violation() {
         let edge = <pm_topology::EdgeId as pm_arena::Id>::from_index(3);
         let interval = pm_geometric_algorithms::UnverifiedInterval {
@@ -3561,7 +3614,7 @@ mod tests {
     #[test]
     fn a_freeform_codes_its_failures_and_warnings_with_entries_numbered_from_one() {
         use pm_arena::Id;
-        use pm_geometry::Continuity;
+        use pm_geometry::{Continuity, JOINT_LIMITS};
         use pm_topology::{EdgeId, FaceId};
 
         let mut names = NameTable::new();
@@ -3646,7 +3699,7 @@ mod tests {
                     measured: std::f64::consts::FRAC_PI_2,
                 },
                 "Operation.Freeform.ContinuityMissed.G1",
-                vec![90.0, FREEFORM_JOINT_LIMITS.angle.to_degrees()],
+                vec![90.0, JOINT_LIMITS.angle.to_degrees()],
             ),
             (
                 FreeformError::ContinuityMissed {
@@ -3661,6 +3714,11 @@ mod tests {
                 FreeformError::SidesNotOrdered { face: face_id },
                 "Operation.Freeform.SidesNotOrdered",
                 vec![50.0],
+            ),
+            (
+                FreeformError::EditsOnPieces { face: face_id },
+                "Operation.Freeform.EditsOnPieces",
+                vec![],
             ),
             (
                 FreeformError::CornerOffTangent {
@@ -3742,6 +3800,11 @@ mod tests {
         }
         let view = warning_view(&FeatureWarning::PlaneNearCurves { deviation: 0.02 }, &mut names);
         assert_eq!((view.code.as_str(), view.numbers), ("Plane.CurvesNotFlat", vec![0.02]));
+        let view = warning_view(&FeatureWarning::GuideEdgeTaken { edge: face() }, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects),
+            ("Loft.GuideEdgeTaken", vec![names.id(&face())])
+        );
         let view = warning_view(&FeatureWarning::ConditionUnused { edge: face() }, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects),
@@ -3772,17 +3835,20 @@ mod tests {
             (view.code.as_str(), view.numbers),
             ("Freeform.CornerOffTangent", vec![90.0])
         );
-        let taken_off = FeatureWarning::TakenOff {
-            face: face(),
-            edge: Name::numbered(None, Token::Line, 1),
-            gap: 0.25,
-        };
-        let view = warning_view(&taken_off, &mut names);
-        let objects = vec![names.id(&face()), names.id(&Name::numbered(None, Token::Line, 1))];
-        assert_eq!(
-            (view.code.as_str(), view.objects, view.numbers),
-            ("Freeform.TakenOff", objects, vec![0.25, MAX_LOCAL_TOL])
-        );
+        for (jumps_both_ways, code) in [(false, "Freeform.TakenOff"), (true, "Freeform.TakenOffUncut")] {
+            let taken_off = FeatureWarning::TakenOff {
+                face: face(),
+                edge: Name::numbered(None, Token::Line, 1),
+                gap: 0.25,
+                jumps_both_ways,
+            };
+            let view = warning_view(&taken_off, &mut names);
+            let objects = vec![names.id(&face()), names.id(&Name::numbered(None, Token::Line, 1))];
+            assert_eq!(
+                (view.code.as_str(), view.objects, view.numbers),
+                (code, objects, vec![0.25, MAX_LOCAL_TOL])
+            );
+        }
         let view = warning_view(&FeatureWarning::NetBound { face: face() }, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects),

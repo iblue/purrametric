@@ -7,11 +7,11 @@
 //! - **G0**, the gap: the distance between the points of both lanes on their surfaces at t.
 //! - **G1**, the angle between the normals of both faces at t.
 //! - **G2**, the normal curvature of each face across the edge (in its tangent plane, perpendicular to the edge),
-//!   signed by its normal; judged by |κa − κb| / max(|κa|, |κb|, [`CONTINUITY_CURVATURE_FLOOR`]).
+//!   signed by its normal; judged by |κa − κb| / max(|κa|, |κb|, [`pm_geometry::CONTINUITY_CURVATURE_FLOOR`]).
 //! - **G3**, the rate of that curvature stepping into each face along the geodesic across the edge
 //!   ([`pm_geometry::SurfaceDerivatives::normal_curvature_rate`], from the third derivatives); a path across the edge
 //!   runs out of one face into the other, so the rates of a G3 joint add to 0, judged by |ra + rb| / max(|ra|, |rb|,
-//!   [`CONTINUITY_RATE_FLOOR`]).
+//!   [`pm_geometry::CONTINUITY_RATE_FLOOR`]).
 //!
 //! A sample is judged level by level from G0 up to the required one: the first level whose value exceeds its
 //! tolerance decides, a warning up to [`CONTINUITY_WARN_FACTOR`] times the tolerance, a failure beyond. An edge with one
@@ -23,12 +23,14 @@
 
 use std::cmp::Ordering;
 
-use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Continuity, CurveEval, MAX_DERIVATIVE_ORDER, PCurveEval, SurfaceEval};
+use pm_geometry::{
+    Continuity, ContinuityTolerances, CurveEval, JointSide, MAX_DERIVATIVE_ORDER, PCurveEval, SurfaceEval,
+    relative_curvature,
+};
 use pm_numerics::{
-    Box3, BoxTree, Extremum, SolveError, Transform, Vec3, agrees_to_order_within, atan2, compare_exact, gap_of_order,
+    Box3, BoxTree, Extremum, SolveError, Transform, Vec3, agrees_to_order_within, compare_exact, gap_of_order,
     larger_exact, largest_exact, part_bounds,
 };
 use pm_oriented_geometry::prelude::*;
@@ -38,15 +40,6 @@ use pm_trace::Module;
 use pm_trace::map_slots;
 
 use crate::AnalysisEdgeRef;
-
-/// The curvature below which the relative difference of G2 is taken against this instead of the curvatures
-/// themselves, in 1/mm: a radius of a metre. Two nearly flat faces differ relatively by much in curvatures nobody sees;
-/// beside this floor their difference counts as a share of a curvature that bends a part visibly.
-pub const CONTINUITY_CURVATURE_FLOOR: f64 = 1e-3;
-
-/// The rate of curvature below which the relative difference of G3 is taken against this instead, in 1/mm²: a
-/// curvature that changes by [`CONTINUITY_CURVATURE_FLOOR`] over a step of 100 mm.
-pub const CONTINUITY_RATE_FLOOR: f64 = 1e-5;
 
 /// How far beyond its tolerance a value is a warning rather than a failure: up to three times the tolerance, the
 /// band in which a joint is near enough to its aim to be a matter of the tolerance chosen.
@@ -73,33 +66,6 @@ pub const CONTINUITY_BESIDE_SHARE: f64 = 0.01;
 /// The width of the bracket at which the refinement of a maximum between two samples stops, as a share of the range
 /// of the edge: a millionth, far below the spacing of samples that a user tells apart.
 pub const CONTINUITY_REFINEMENT: f64 = 1e-6;
-
-/// The tolerances of the levels.
-///
-/// Invariant (checked by whoever takes them from a user, a precondition here): every tolerance is above 0 and finite.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ContinuityTolerances {
-    /// The largest gap of G0, in mm.
-    pub gap: f64,
-    /// The largest angle between the normals of G1, in rad.
-    pub angle: f64,
-    /// The largest relative difference of the curvatures of G2.
-    pub curvature: f64,
-    /// The largest relative difference of the rates of G3.
-    pub rate: f64,
-}
-
-impl ContinuityTolerances {
-    /// The tolerance of `level`.
-    pub fn of(&self, level: Continuity) -> f64 {
-        match level {
-            Continuity::G0 => self.gap,
-            Continuity::G1 => self.angle,
-            Continuity::G2 => self.curvature,
-            Continuity::G3 => self.rate,
-        }
-    }
-}
 
 /// An order of continuity that the two faces of an edge miss by the kernel's rule
 /// ([`crate::AnalysisEdgeRef::missed_continuity`]).
@@ -145,7 +111,7 @@ impl MissedOrder {
             order,
             mismatch,
             gap: gap_of_order(order.order() as u32, mismatch, lever),
-            value: relative(mismatch, a, b, CONTINUITY_CURVATURE_FLOOR),
+            value: relative_curvature(a, b),
         }
     }
 
@@ -153,8 +119,8 @@ impl MissedOrder {
     ///
     /// # Examples
     /// ```
-    /// use pm_analysis::{ContinuityTolerances, MissedOrder};
-    /// use pm_geometry::Continuity;
+    /// use pm_analysis::MissedOrder;
+    /// use pm_geometry::{Continuity, ContinuityTolerances};
     ///
     /// let tolerances = ContinuityTolerances { gap: 0.01, angle: 1e-3, curvature: 0.05, rate: 0.1 };
     /// let missed = MissedOrder { order: Continuity::G1, mismatch: 5e-4, gap: 0.02, value: 5e-4 };
@@ -162,7 +128,7 @@ impl MissedOrder {
     /// assert!(!MissedOrder { order: Continuity::G2, value: 0.2, ..missed }.is_within(&tolerances));
     /// ```
     pub fn is_within(&self, tolerances: &ContinuityTolerances) -> bool {
-        !exceeds(self.value, tolerances.of(self.order))
+        tolerances.holds(self.order, self.value)
     }
 
     /// Whether the edge would still miss the order with the tolerance `tol`.
@@ -299,86 +265,50 @@ pub struct OpenJoint {
     pub near_smooth: bool,
 }
 
-/// |`difference`| relative to the larger magnitude of `a` and `b`, at least `floor`.
-fn relative(difference: f64, a: f64, b: f64, floor: f64) -> f64 {
-    let scale = largest_exact(
-        [a.abs(), b.abs()],
-        floor,
-        "magnitudes and their floor, the largest of which scales a difference; a tie changes nothing",
-    );
-    difference.abs() / scale
-}
-
-/// What the face of a lane gives at a place of it.
-struct SideSample {
-    /// The point of its surface.
-    point: Vec3,
-    /// The normal of the face.
-    normal: Vec3,
-    /// The normal curvature across the lane signed by the normal, and its rate stepping into the face; none where the
-    /// surface has none (a pole) and where the sample is taken for lower orders only.
-    across: Option<(f64, f64)>,
-}
-
-impl SideSample {
-    /// The sample of `lane` at the parameter t of its edge for the orders up to `up_to`. Curvatures and rates take the
-    /// derivatives of the surface up to the third order: below G2 they are not computed, and none.
-    fn at(lane: LaneRef<'_>, t: f64, up_to: Continuity) -> SideSample {
-        let uv = lane.pcurve().eval(t);
-        SideSample {
-            point: lane.face().surface().eval(uv.x, uv.y),
-            normal: OrientedLaneRef::normal(lane, t),
-            across: match up_to {
-                Continuity::G0 | Continuity::G1 => None,
-                Continuity::G2 | Continuity::G3 => {
-                    // Across the edge in the tangent plane of the derivatives themselves, which stand for the face
-                    // beside the place of the curve.
-                    let own = lane.own_derivatives(t, MAX_DERIVATIVE_ORDER);
-                    own.normal().and_then(|n| {
-                        let across = n.cross(own.image(lane.uv_tangent(t))).normalized()?;
-                        own.normal_curvature_rate(n * lane.face().facing().normal_sign(), across)
-                    })
-                }
-            },
-        }
-    }
-
-    /// The same side seen from behind: its normal and what is signed by it turned over.
-    fn turned_over(self) -> SideSample {
-        SideSample {
-            normal: -self.normal,
-            across: self.across.map(|(curvature, rate)| (-curvature, -rate)),
-            ..self
-        }
+/// What the face of `lane` has at the parameter t of its edge for the orders up to `up_to`. The bend takes the
+/// derivatives of the surface up to the third order: below G2 it is not computed, and none.
+fn side_at(lane: LaneRef<'_>, t: f64, up_to: Continuity) -> JointSide {
+    let uv = lane.pcurve().eval(t);
+    JointSide {
+        point: lane.face().surface().eval(uv.x, uv.y),
+        normal: OrientedLaneRef::normal(lane, t),
+        bend: match up_to {
+            Continuity::G0 | Continuity::G1 => None,
+            Continuity::G2 | Continuity::G3 => {
+                // Across the edge in the tangent plane of the derivatives themselves, which stand for the face beside
+                // the place of the curve.
+                let own = lane.own_derivatives(t, MAX_DERIVATIVE_ORDER);
+                own.normal().and_then(|n| {
+                    let across = n.cross(own.image(lane.uv_tangent(t))).normalized()?;
+                    own.normal_curvature_rate(n * lane.face().facing().normal_sign(), across)
+                })
+            }
+        },
     }
 }
 
-/// The values of one sample at t for the orders up to `up_to` ([`SideSample::at`]), without its judgement and its place
-/// along the edge.
+/// The values of one sample at t for the orders up to `up_to` ([`side_at`]), without its judgement and its place along
+/// the edge.
 fn measure(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], t: f64, up_to: Continuity) -> ContinuitySample {
-    between(t, edge.point(t), lanes.map(|lane| SideSample::at(lane, t, up_to)))
+    between(t, edge.point(t), lanes.map(|lane| side_at(lane, t, up_to)))
 }
 
 /// The values of a sample at the parameter t and the point `point` of an edge from what its two sides give there,
 /// without its judgement and its place along the edge.
-fn between(t: f64, point: Vec3, [a, b]: [SideSample; 2]) -> ContinuitySample {
-    let (pa, na, ja) = (a.point, a.normal, a.across);
-    let (pb, nb, jb) = (b.point, b.normal, b.across);
-    let (curvatures, rates) = match (ja, jb) {
-        (Some((ka, ra)), Some((kb, rb))) => (Some([ka, kb]), Some([ra, rb])),
-        _ => (None, None),
-    };
+fn between(t: f64, point: Vec3, [a, b]: [JointSide; 2]) -> ContinuitySample {
+    let bends = a.bend.zip(b.bend);
+    let value = |level: Continuity| a.mismatch(&b, level);
     ContinuitySample {
         t,
         along: 0.0,
         point,
-        normal: (na + nb).normalized().unwrap_or(na),
-        gap: pa.dist(pb),
-        angle: atan2(na.cross(nb).length(), na.dot(nb)),
-        curvatures,
-        g2: curvatures.map(|[ka, kb]| relative(ka - kb, ka, kb, CONTINUITY_CURVATURE_FLOOR)),
-        rates,
-        g3: rates.map(|[ra, rb]| relative(ra + rb, ra, rb, CONTINUITY_RATE_FLOOR)),
+        normal: (a.normal + b.normal).normalized().unwrap_or(a.normal),
+        gap: value(Continuity::G0).expect("points have a distance"),
+        angle: value(Continuity::G1).expect("normals have an angle"),
+        curvatures: bends.map(|(a, b)| [a.0, b.0]),
+        g2: value(Continuity::G2),
+        rates: bends.map(|(a, b)| [a.1, b.1]),
+        g3: value(Continuity::G3),
         status: None,
     }
 }
@@ -610,7 +540,7 @@ fn against(lane: LaneRef<'_>, target: LaneRef<'_>, t: f64) -> ContinuitySample {
     let (edge, beside) = (lane.edge(), target.edge());
     let point = edge.point(t);
     let (nearest, _) = beside.curve().project(point, beside.t0(), beside.t1());
-    let other = SideSample::at(target, nearest, Continuity::G3);
+    let other = side_at(target, nearest, Continuity::G3);
     let runs = OrientedLaneRef::tangent(lane, t).dot(OrientedLaneRef::tangent(target, nearest));
     let other = match compare_exact(
         runs,
@@ -620,7 +550,7 @@ fn against(lane: LaneRef<'_>, target: LaneRef<'_>, t: f64) -> ContinuitySample {
         Ordering::Greater => other.turned_over(),
         Ordering::Less | Ordering::Equal => other,
     };
-    between(t, point, [SideSample::at(lane, t, Continuity::G3), other])
+    between(t, point, [side_at(lane, t, Continuity::G3), other])
 }
 
 /// See [`crate::AnalysisLaneRef::joint_mismatch_to`].
@@ -760,7 +690,7 @@ fn judged(
             Continuity::ALL
                 .into_iter()
                 .filter(|l| *l < level)
-                .all(|l| s.value(l).is_none_or(|v| !exceeds(v, tolerances.of(l))))
+                .all(|l| s.value(l).is_none_or(|v| tolerances.holds(l, v)))
         });
         let best = holding.filter_map(|(k, s)| s.value(level).map(|v| (k, v))).fold(
             None,
@@ -940,9 +870,6 @@ pub(crate) fn joins_near_smoothly(edge: EdgeRef<'_>) -> bool {
     let (t0, t1) = (edge.t0(), edge.t1());
     (0..CONTINUITY_NEAR_SMOOTH_PROBES).any(|k| {
         let t = t0 + (t1 - t0) * k as f64 / (CONTINUITY_NEAR_SMOOTH_PROBES - 1) as f64;
-        match edge.convexity(t) {
-            Convexity::Smooth => true,
-            Convexity::Convex(angle) | Convexity::Concave(angle) => !exceeds(angle, CONTINUITY_NEAR_SMOOTH_ANGLE),
-        }
+        !exceeds(edge.opening(t).abs(), CONTINUITY_NEAR_SMOOTH_ANGLE)
     })
 }

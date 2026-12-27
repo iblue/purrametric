@@ -14,6 +14,11 @@ export type FreeformFaceView = {
  */
 face: NameId, 
 /**
+ * The face of the definition by whose place entries, layers and strokes name this one; none for the pieces of a face
+ * that is cut and where a face of the definition stands for several, which take none.
+ */
+editedAs: NameId | null, 
+/**
  * The edge along which U runs.
  */
 direction: NameId, 
@@ -57,7 +62,8 @@ frames: Array<[[number, number, number], [number, number, number], [number, numb
  */
 rows: Array<[[number, number, number], [number, number, number], [number, number, number]]>, 
 /**
- * The edges of the face in the order of its sides, with their conditions.
+ * The edges of the face in the order of its sides, with their conditions, as the definition names them: a part of
+ * an edge that a cut divides is that edge. Without the cuts, which take no condition.
  */
 edges: Array<FreeformEdgeView>, 
 /**

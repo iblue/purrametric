@@ -25,11 +25,11 @@ use pm_sketch::{EntityId, EntityPiece, SketchContour, SketchError, SketchLoop, S
 use pm_topology::{BodyId, Direction, EdgeChain, EdgeId, FaceId, VertexId, World};
 
 use crate::copies::Creator;
-use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::error::{FeatureError, FeatureWarning, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::held_references::{feature_accessors, holds_references};
 use crate::plane_choice::PointChoice;
-use crate::reference::{Located, Need};
+use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{
     EdgeNames, OnFaces, ProfileNames, ProfileResult, Tool, marker, profile_contours, profile_sheet, resolve_profiles,
@@ -346,7 +346,9 @@ impl LoftFeature {
     ///    number of points than sections, or a point elsewhere: [`ParameterError::ConnectionNotOnSection`]. The point
     ///    becomes the parameter on the edge of the section in the world of that piece, which carries its curve.
     /// 6. **Guides:** every reference of a guide resolved with [`Need::One`] to an entity of a sketch, to an edge of
-    ///    the state or to a construction curve; a point of a sketch as a guide: [`ParameterError::GuideNotCurve`]. The
+    ///    the state or to a construction curve; a point of a sketch as a guide: [`ParameterError::GuideNotCurve`]. An
+    ///    edge that a blend has taken whole is left out where an edge of that blend is chosen beside it
+    ///    ([`Name::borders_blend_of`]), which runs along where it was: [`FeatureWarning::GuideEdgeTaken`]. The
     ///    entities of each sketch joined into chains at the points they share ([`pm_sketch::Sketch::paths`]) and
     ///    carried into space by the frame of their sketch, of the tolerance of the linear resolution, the accuracy to
     ///    which sketches are solved; the edges joined into chains at their vertices ([`World::edge_chains`]), of the
@@ -586,6 +588,20 @@ impl LoftFeature {
         Ok(LoftEnds { start, end })
     }
 
+    /// Whether guide `g`, an edge that no longer exists, was taken whole by a blend one of whose edges is another guide.
+    ///
+    /// A blend that stops short of an end of its edge leaves a piece of the edge there, and a guide along both is
+    /// chosen as the piece and the edge of the blend. Where the blend later reaches that end, the piece is gone and the
+    /// edge of the blend goes on in its place: the chain is whole without the piece. The other guide has to resolve on
+    /// its own, and the loft checks that every chain meets every section.
+    fn is_taken_by_a_blend(&self, g: usize) -> bool {
+        self.guides[g].kind() == EntityKind::Edge
+            && self
+                .guides
+                .iter()
+                .any(|other| other.name().borders_blend_of(self.guides[g].name()))
+    }
+
     /// The index of the first reference of the guides in the order of [`LoftFeature::references`].
     fn first_guide(&self) -> usize {
         self.profile.len()
@@ -599,8 +615,8 @@ impl LoftFeature {
     /// guide, in the order of its first reference.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a guide that does not resolve; [`ParameterError::GuideNotCurve`] for a point of a
-    /// sketch; [`FeatureError::Sketch`] with [`SketchError::LeavesFaces`] for an entity of a Surface Sketch whose image
+    /// [`FeatureError::Reference`] for a guide that does not resolve, but not for an edge a blend has taken whole beside
+    /// a chosen edge of that blend; [`ParameterError::GuideNotCurve`] for a point of a sketch; [`FeatureError::Sketch`] with [`SketchError::LeavesFaces`] for an entity of a Surface Sketch whose image
     /// leaves its Faces;
     /// [`ParameterError::GuidesBranch`] for three or more curves at one point; [`FeatureError::Sketch`] if an entity
     /// gives no valid curve.
@@ -614,7 +630,15 @@ impl LoftFeature {
         let mut edges: Vec<(EdgeId, usize)> = Vec::new();
         let mut curves: Vec<(u32, usize)> = Vec::new();
         for g in 0..self.guides.len() {
-            let resolution = ctx.resolve_among(first + g, &Self::GUIDE_KINDS, Need::One)?;
+            let resolution = match ctx.resolve_among(first + g, &Self::GUIDE_KINDS, Need::One) {
+                Err(FeatureError::Reference(_, ReferenceError::Lost)) if self.is_taken_by_a_blend(g) => {
+                    ctx.warn(FeatureWarning::GuideEdgeTaken {
+                        edge: self.guides[g].name().clone(),
+                    });
+                    continue;
+                }
+                resolution => resolution?,
+            };
             match resolution.hits[..] {
                 [Located::Curve(c)] => {
                     if !curves.iter().any(|&(other, _)| other == c) {

@@ -56,7 +56,6 @@ test('a loft between two sketches is opened, built again from picked regions, un
   const opened = await draftLoft(page);
   expect(opened.profile).toHaveLength(SECTIONS);
   expect(opened.start).not.toBeNull();
-  await previewShown(page);
   // Its connectors come with the preview, one per corner of the rectangles, none of them a connection.
   await expect.poll(() => previewedConnectors(page)).toEqual([null, null, null, null]);
   await expect(page.getByRole('button', { name: 'Reset connections', exact: true })).toBeDisabled();

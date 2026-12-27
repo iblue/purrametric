@@ -692,6 +692,139 @@ fn grown(lane: LaneRef<'_>, at: f64, beyond: f64, distance: f64, known: &mut Gro
     Ok(end)
 }
 
+/// An edge between two faces as it runs on beyond its ends along both of them ([`run_on`]).
+#[derive(Clone, Debug)]
+pub(crate) struct RunOn {
+    /// The curve of the edge, with more of it where its data end before the new ends.
+    pub(crate) curve: Curve,
+    /// The parameters of the new ends: that of an end which stays is its own.
+    pub(crate) ends: [f64; 2],
+    /// The curves of its lanes in the parameter planes of their faces, in the order of the lanes.
+    pub(crate) pcurves: [PCurve; 2],
+    /// The largest distance of the curve from the image of one of these.
+    pub(crate) deviation: f64,
+}
+
+/// The edge `edge` between two faces run on beyond its start by the length `by[0]` and beyond its end by `by[1]`, as an
+/// edge between two faces of a sheet grows (see the module), on one curve; where a length is 0 the end stays. The
+/// curves in the parameter planes may lie on more of the surfaces than the faces have data for
+/// ([`GeometricAlgorithmsSurface::with_data_over`]).
+///
+/// # Preconditions
+/// The edge has two lanes; the lengths are not negative.
+///
+/// # Errors
+/// [`ExtendError::EdgeEnds`] where the curve has no more data and no continuation, or where it leaves one of the two
+/// surfaces, along which only another curve goes on; [`ExtendError::CrossesItself`] where the edge would come around to
+/// its other end on a closed curve.
+///
+/// # Cost
+/// That of the growth of each end that moves ([`grown`]), and of a curve in the parameter plane per lane.
+pub(crate) fn run_on(edge: EdgeRef<'_>, by: [f64; 2]) -> Result<RunOn, ExtendError> {
+    let failed = ExtendError::EdgeEnds(edge.id());
+    let [first, second] = both_lanes(edge);
+    let mut growths = Growths::default();
+    let mut ends = [edge.t0(), edge.t1()];
+    for (end, beyond) in [-1.0, 1.0].into_iter().enumerate() {
+        if compare_exact(by[end], 0.0, "a length as given: 0 for an end that stays") == Ordering::Greater {
+            grown(first, ends[end], beyond, by[end], &mut growths)?;
+            let key = (edge.id(), end);
+            if growths.separate.contains_key(&key) {
+                return Err(failed);
+            }
+            ends[end] = growths.to[&key];
+        }
+    }
+    let along = growths.along.get(&edge.id());
+    let curve = along.map_or(edge.curve(), |along| &along.curve).clone();
+    let joined = along.and_then(|along| along.joined.as_ref());
+    along_both([first, second], curve, joined, ends)
+}
+
+/// The edge `edge` between two faces run on beyond its end `end` (0 at t0, 1 at t1) as by [`run_on`], over all that it
+/// leaves of its closed curve: up to its own other end.
+///
+/// # Preconditions
+/// The edge has two lanes.
+///
+/// # Errors
+/// [`ExtendError::EdgeEnds`] where its curve is not closed or has no data over the rest, or where it leaves one of the
+/// two surfaces there.
+///
+/// # Cost
+/// A curve in the parameter plane per lane.
+pub(crate) fn run_around(edge: EdgeRef<'_>, end: usize) -> Result<RunOn, ExtendError> {
+    let failed = ExtendError::EdgeEnds(edge.id());
+    let [first, second] = both_lanes(edge);
+    let curve = edge.curve().clone();
+    let period = curve.period().ok_or(failed)?;
+    let mut ends = [edge.t0(), edge.t1()];
+    let at = ends[end];
+    ends[end] = ends[1 - end] + [-period, period][end];
+    if !reaches(&curve, at, ends[end]) {
+        return Err(failed);
+    }
+    along_both([first, second], curve, None, ends)
+}
+
+/// The two lanes of an edge that runs on.
+///
+/// # Preconditions
+/// The edge has two lanes.
+fn both_lanes(edge: EdgeRef<'_>) -> [LaneRef<'_>; 2] {
+    let lanes: Vec<LaneRef<'_>> = edge.lanes().collect();
+    let &[first, second] = lanes.as_slice() else {
+        panic!(
+            "an edge that runs on along two faces has two lanes, got {}",
+            lanes.len()
+        );
+    };
+    [first, second]
+}
+
+/// The edge of the lanes `lanes` as it runs on along their faces on `curve` between the parameters `ends`: with the
+/// curves in the parameter planes that `joined` holds, where the curve has grown with them, and otherwise with those of
+/// the lanes, continued.
+///
+/// # Errors
+/// [`ExtendError::EdgeEnds`] where one of these has no continuation.
+fn along_both(
+    lanes: [LaneRef<'_>; 2],
+    curve: Curve,
+    joined: Option<&[(FaceId, PCurve); 2]>,
+    ends: [f64; 2],
+) -> Result<RunOn, ExtendError> {
+    let edge = lanes[0].edge();
+    let failed = ExtendError::EdgeEnds(edge.id());
+    let mut deviation = edge.tolerance();
+    let mut pcurves = Vec::with_capacity(2);
+    for (k, lane) in lanes.into_iter().enumerate() {
+        let surface = lane.face().surface();
+        let (pcurve, off) = match joined {
+            Some(joined) => {
+                let pcurve = joined[k].1.clone();
+                // The curve has grown on more of the surface than the face has.
+                let larger = surface.with_data_over(pcurve.bounding_box(ends[0], ends[1]));
+                let surface = larger.as_ref().unwrap_or(surface);
+                let off = curve.deviation_on_surface(surface, &pcurve, ends[0], ends[1]);
+                (pcurve, off)
+            }
+            None => curve
+                .continued_pcurve(surface, lane.pcurve(), (ends[0], ends[1]), edge.t0(), edge.tolerance())
+                .map_err(|_| failed)?,
+        };
+        deviation = larger_tolerance(deviation, off);
+        pcurves.push(pcurve);
+    }
+    let pcurves = <[PCurve; 2]>::try_from(pcurves).expect("one curve per lane");
+    Ok(RunOn {
+        curve,
+        ends,
+        pcurves,
+        deviation,
+    })
+}
+
 /// The curves `ask` gives up to a parameter beyond `at`, asked for as far as `reached` finds its place on them, with
 /// that place: first up to `at + step`, then each time [`REACH_GROWTH`] times as far, at most [`REACH_ATTEMPTS`] times.
 /// None where `ask` gives none on the way or the last do not hold the place.

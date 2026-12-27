@@ -60,6 +60,7 @@ mod assemble;
 pub(crate) mod regions;
 pub(crate) mod shared;
 
+pub(crate) use assemble::carries;
 use regions::Classes;
 
 use std::collections::{BTreeMap, BTreeSet};

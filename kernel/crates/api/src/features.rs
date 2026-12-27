@@ -2,6 +2,7 @@
 //! [`FeatureEdit`] changes a part, and where a part becomes a [`PartView`].
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pm_features::prelude::*;
@@ -12,7 +13,7 @@ use pm_features::{
     SurfacePlacement, copy_of, resolve_faces, seed_numbers,
 };
 use pm_geometric_algorithms::NetSpace;
-use pm_geometry::CarriedParameters;
+use pm_geometry::{CarriedParameters, JOINT_LIMITS};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Range, Vec2, Vec3, compare_exact};
 use pm_protocol::NameId;
@@ -20,9 +21,9 @@ use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ControlMarkerView, CurveFitView, CurvePreviewView, DeviationView,
     DirectionMarkerView, EditCurveView, EndCondition, ExtendEnd, ExtrudeExtent, FeatureSpec, FilletPreviewView,
-    FreeformEdgeChoiceView, FreeformEdgeView, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformJointView,
-    FreeformStrokeSpec, FreeformView, InstanceIndex, InstanceMarkerView, LightestNetView, LoftConnectorView,
-    LoftConnectorsView, MissedLevelView, MoveTargetView, NetSpace as WireNetSpace, OutlinePointView,
+    FreeformCutView, FreeformEdgeChoiceView, FreeformEdgeView, FreeformEntryView, FreeformFaceView, FreeformFrame,
+    FreeformJointView, FreeformStrokeSpec, FreeformView, InstanceIndex, InstanceMarkerView, LightestNetView,
+    LoftConnectorView, LoftConnectorsView, MissedLevelView, MoveTargetView, NetSpace as WireNetSpace, OutlinePointView,
     ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick, PointChoice,
     SeedParameterView, SketchResult, SpringView, SurfaceOrigin, TransformPlacement, TrimPieceView, Vary,
 };
@@ -30,7 +31,7 @@ use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, 
 use pm_protocol::sketch::FrameView;
 use pm_sketch::{Sketch, SketchSpace, SurfacePlace};
 use pm_subd::Cage;
-use pm_topology::FaceId;
+use pm_topology::{EdgeId, FaceId};
 
 use crate::errors::{Refusal, error_view, warning_view};
 use crate::evaluate::level_view;
@@ -800,7 +801,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         }
         None => {}
     }
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     found.retain(|id| seen.insert(*id));
     found
 }
@@ -1006,19 +1007,27 @@ pub fn curve_preview_view(part: &Part, edit: &FeatureEdit, names: &NameTable) ->
 
 /// The nets of the Freeform that `edit` inserts or replaces in `part` (the part with the edit applied), from the report
 /// its regeneration put into the state after it ([`pm_features::State::freeform`]); none for other edits and other
-/// features, and where the Freeform fails. The Faces and Edges are named as they are before the feature, as its
-/// definition names them: along a Face that came off its Body an Edge is two after it, neither of its old name.
+/// features, and where the Freeform fails. The Edges are named as they are before the feature, as its definition names
+/// them: along a Face that came off its Body an Edge is two after it, neither of its old name, and the parts of a
+/// divided one have its condition. Cuts are named as they are after it.
 ///
 /// # Cost
 /// O(control points) and the measure of the distance from the Face before ([`pm_operations::FreeformFace::deviation`])
 /// per Face: no rebuild.
 pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTable) -> Option<FreeformView> {
     let at = edited_at(part, edit, names)?;
-    let report = part.state_after(at)?.freeform()?;
-    let world = part.state_before(at)?.world();
+    let before = part.state_before(at)?.world();
+    let state = part.state_after(at)?;
+    let report = state.freeform()?;
+    let after = state.world();
     let id = |name: Option<pm_naming::Name>, names: &mut NameTable| {
         names.id(&name.expect("the faces and edges of a regenerated state are named"))
     };
+    let references = match &part.features()[at] {
+        Feature::Freeform(freeform) => &freeform.parameters().faces,
+        other => unreachable!("only a Freeform reports nets, not {:?}", other.kind()),
+    };
+    let cuts: BTreeSet<EdgeId> = report.report.cuts.iter().map(|cut| cut.edge).collect();
     let faces = report
         .report
         .faces
@@ -1029,9 +1038,15 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
             let points = |net: &pm_geometry::NurbsSurface| net.points().iter().map(|&p| p.into()).collect();
             let level = |condition: Option<pm_geometry::Continuity>| condition.map(level_view);
             let deviation = face.deviation();
+            // The first direction runs along the first Edge, which may be a cut or a part of a divided one.
+            let direction = match cuts.contains(&face.direction) {
+                true => after.edge_name(face.direction),
+                false => before.edge_name(face.edges[0].whole),
+            };
             FreeformFaceView {
-                face: id(world.face_name(face.face), names),
-                direction: id(world.edge_name(face.direction), names),
+                face: id(after.face_name(face.face), names),
+                edited_as: report.edited_by[at].map(|index| names.id(references[index].name())),
+                direction: id(direction, names),
                 counts: [face.surface.u_knots().count(), face.surface.v_knots().count()].map(wire_net),
                 degree: [face.surface.u_knots().degree(), face.surface.v_knots().degree()].map(wire_net),
                 spans: [face.surface.u_knots(), face.surface.v_knots()]
@@ -1045,11 +1060,12 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
                 edges: face
                     .edges
                     .iter()
+                    .filter(|e| !cuts.contains(&e.edge))
                     .map(|e| FreeformEdgeView {
-                        edge: id(world.edge_name(e.edge), names),
+                        edge: id(before.edge_name(e.whole), names),
                         default: level(e.default),
                         used: level(e.used),
-                        target: e.target.map(|target| id(world.edge_name(target), names)),
+                        target: e.target.map(|target| id(before.edge_name(target), names)),
                         side: e.side.map(wire_net),
                         joint: e.joint.map(|joint| FreeformJointView {
                             gap: joint.gap,
@@ -1083,7 +1099,10 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
                         })
                     })
                     .collect(),
-                layer: face.layer.as_ref().map(|layer| layer_spec(at, layer)),
+                layer: face.layer.as_ref().map(|layer| {
+                    let of = report.edited_by[at].expect("a face with a layer is named by a reference of its own");
+                    layer_spec(of, layer)
+                }),
                 stroke_kept: face.stroke_kept,
                 own: face.own.map(space_view),
                 deviation: deviation.largest.distance,
@@ -1096,7 +1115,19 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
             }
         })
         .collect();
-    Some(FreeformView { faces })
+    let cuts = report.report.cuts.iter().map(|cut| FreeformCutView {
+        face: id(before.face_name(cut.face), names),
+        edge: id(after.edge_name(cut.edge), names),
+        vertices: cut
+            .jumps
+            .iter()
+            .map(|&vertex| id(before.vertex_name(vertex), names))
+            .collect(),
+        angle: cut.missed.map(|missed| missed.value.to_degrees()),
+        sharp: cut.missed.is_some_and(|missed| !missed.is_within(&JOINT_LIMITS)),
+    });
+    let cuts = cuts.collect();
+    Some(FreeformView { faces, cuts })
 }
 
 /// The edges of the faces that the Freeform which `edit` inserts or replaces in `part` (the part with the edit applied)

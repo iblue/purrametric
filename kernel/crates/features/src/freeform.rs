@@ -12,6 +12,10 @@
 //! everything shaped by hand. The strokes are moves not yet summed: the report gives the layer and the strokes of a Face
 //! as one layer in the space of the net, with which whoever edits replaces both.
 //!
+//! Where a Face is cut into pieces with a net each, because no net follows its sides, the pieces share the name of the
+//! Face and the parts of a divided Edge that of the Edge, as after a split line. The Edge of a cut is named after the
+//! Face and the Vertices of the input from which it runs, so it keeps its name while they do.
+//!
 //! An entry names control points by their indices in the net it was made on, its space: while the net keeps that
 //! space, it moves the same control points whatever happens to the Face upstream; in another space it is expressed in
 //! the current one (exactly where that contains it, by least squares otherwise, with a warning). So does a layer,
@@ -316,6 +320,9 @@ pub struct FreeformParameters {
     pub layers: Vec<FreeformLayer>,
     /// The strokes, in the order they apply, after the layers.
     pub strokes: Vec<FreeformStroke>,
+    /// Whether a Face is cut into pieces with a net each where the curvature of its sides jumps so far that no net
+    /// follows them.
+    pub split: bool,
 }
 
 holds_references!(FreeformParameters {
@@ -342,6 +349,7 @@ impl FreeformParameters {
             symmetric: None,
             layers: Vec::new(),
             strokes: Vec::new(),
+            split: false,
         }
     }
 
@@ -377,12 +385,17 @@ pub struct FreeformFeature {
 /// What a regenerated Freeform reports for its page and its view: the report of the operation and, per Face, the
 /// frame of its base net at every control point.
 ///
-/// Invariant: one entry of `frames` and of `rows` per Face of `report`, one frame per control point of its net.
+/// Invariant: one entry of `edited_by`, `frames` and `rows` per rebuilt Face of `report`, one frame per control point
+/// of its net.
 /// Established by [`FreeformFeature::regenerate`], which puts it into the state it makes ([`crate::State::freeform`]).
 #[derive(Clone, Debug)]
 pub struct FreeformFeatureReport {
     /// What the operation did.
     pub report: FreeformReport,
+    /// Per Face the index of the reference of the feature by which entries, layers and strokes name it: that of the
+    /// first one that stands for this Face alone. None for the pieces of a Face that is cut and for the Faces of a
+    /// reference that stands for several, which take none.
+    pub edited_by: Vec<Option<usize>>,
     /// Per Face, row by row, the unit derivative of its base net along s, the outward normal × it and the outward
     /// normal.
     pub frames: Vec<Vec<[Vec3; 3]>>,
@@ -403,6 +416,15 @@ struct Resolved {
     spec: FreeformSpec,
     /// Per Face with edits the index of the entry of the feature for every entry the operation gets.
     entries: BTreeMap<FaceId, Vec<usize>>,
+    /// Per reference of the feature the Faces it stands for.
+    of_references: Vec<Vec<FaceId>>,
+}
+
+impl Resolved {
+    /// The index of the first reference that stands for `face` alone; none where each that finds it finds others too.
+    fn reference_to(&self, face: FaceId) -> Option<usize> {
+        self.of_references.iter().position(|found| found[..] == [face])
+    }
 }
 
 /// Checks the degree of a net or of an entry in both directions: from 1 to [`MAX_NURBS_DEGREE`].
@@ -467,7 +489,8 @@ impl FreeformFeature {
     /// The kinds of the planes of the frames and mirrors of the entries.
     pub const PLANE_KINDS: [EntityKind; 2] = PlaneChoice::KINDS;
 
-    /// The feature named `name` (e.g. Freeform 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
+    /// The feature named `name` (e.g. Freeform 1, drawn with [`crate::Part::new_feature_name`]), not suppressed, that
+    /// cuts no Face ([`FreeformFeature::with_split`]).
     ///
     /// # Returns
     /// The feature; nothing is resolved or checked before it regenerates.
@@ -559,7 +582,9 @@ impl FreeformFeature {
     ///    resolves them.
     /// 3. **Rebuilding** ([`OperationsWorld::freeform`]) with the enabled entries in their order, the layers and the
     ///    strokes. With a tolerance a net takes the fewest spans that meet it, until its Face has an edit: from then on it
-    ///    keeps the spans of the net the first one was made on, enabled or not ([`FreeformSpace::kept_by`]).
+    ///    keeps the spans of the net the first one was made on, enabled or not ([`FreeformSpace::kept_by`]). With
+    ///    [`FreeformParameters::split`] a Face whose sides no net follows is cut; an entry on one that is cut is
+    ///    refused ([`FreeformError::EditsOnPieces`]).
     /// 4. **Warning** for a condition on an Edge of no chosen Face ([`FeatureWarning::ConditionUnused`]), a Face that came
     ///    off its Body ([`FeatureWarning::TakenOff`]), an Edge of the others that misses its condition
     ///    ([`FeatureWarning::ContinuityMissed`]), an entry expressed by least squares
@@ -567,13 +592,14 @@ impl FreeformFeature {
     ///    ([`FeatureWarning::EditsBound`]) and a net without a control point that they leave free
     ///    ([`FeatureWarning::NetBound`]). An Edge whose tangency the sides beside it contradict is told as that instead
     ///    ([`FeatureWarning::CornerOffTangent`]). What the Edges of a Face that came off miss is told by the report alone.
-    /// 5. **Naming** as for an unknit: the sheets of the Faces that came off are `Body()` of the feature, and the two Edges
-    ///    an Edge became, their Vertices and the sheets are told apart by the Faces they lie at.
+    /// 5. **Naming** the Edge of a cut after its Face and the Vertices it runs from, and what came off as for an
+    ///    unknit: the sheets of the Faces that came off are `Body()` of the feature, and the two Edges an Edge became,
+    ///    their Vertices and the sheets are told apart by the Faces they lie at.
     /// 6. **Reporting** into the state it makes ([`crate::State::freeform`], [`FreeformFeatureReport`]): per Face the
     ///    base net, the bound control points, the new net, the conditions of its Edges, what each entry moved, the
-    ///    layer and the strokes as one layer, and the frames of the base net and the directions of the rows of the new
-    ///    one at its control points; per entry where it is
-    ///    among those in use and the axes of its frame where they are the same at every control point.
+    ///    layer and the strokes as one layer, the reference by which edits name it, and the frames of the base net and
+    ///    the directions of the rows of the new one at its control points; per entry where it is among those in use and
+    ///    the axes of its frame where they are the same at every control point.
     ///
     /// # Errors
     /// The parameter errors above; [`FeatureError::Reference`] for a reference that does not resolve;
@@ -610,8 +636,15 @@ impl FreeformFeature {
                 };
             }
         }
+        let is_cut = |face: FaceId| report.cuts.iter().any(|cut| cut.face == face);
+        let edited_by = report
+            .faces
+            .iter()
+            .map(|face| resolved.reference_to(face.face).filter(|_| !is_cut(face.face)))
+            .collect();
         ctx.state_mut().set_freeform(FreeformFeatureReport {
             report,
+            edited_by,
             frames,
             rows,
             entries,
@@ -663,11 +696,19 @@ impl FreeformFeature {
         let resolved = self.resolved(ctx)?;
         let spec = &resolved.spec;
         let creator = ctx.creator().clone();
+        let input = ctx.input();
         let report = ctx
             .operation(OperationKind::Freeform, |world| {
                 let report = world.freeform(spec)?;
                 for &sheet in &report.sheets {
                     world.body_mut(sheet).set_name(creator.created(Token::Body, Vec::new()));
+                }
+                for cut in &report.cuts {
+                    let named = |name: Option<Name>| name.expect("the Faces and Vertices of the input have names");
+                    let mut after = vec![named(input.world().face_name(cut.face))];
+                    after.extend(cut.jumps.iter().map(|&vertex| named(input.world().vertex_name(vertex))));
+                    let name = creator.created(Token::SplitLine, after);
+                    world.edge_mut(cut.edge).set_name(name);
                 }
                 Ok(report)
             })
@@ -677,11 +718,16 @@ impl FreeformFeature {
         let unused = report.unused.iter().filter_map(|&edge| world.edge_name(edge));
         warnings.extend(unused.map(|edge| FeatureWarning::ConditionUnused { edge }));
         warnings.extend(report.faces.iter().filter_map(|face| {
-            let EdgeMiss { edge, gap } = face.off?;
+            let EdgeMiss {
+                edge,
+                gap,
+                jumps_both_ways,
+            } = face.off?;
             Some(FeatureWarning::TakenOff {
                 face: world.face_name(face.face)?,
                 edge: world.edge_name(edge)?,
                 gap,
+                jumps_both_ways,
             })
         }));
         // An Edge between two rebuilt Faces stands in the reports of both, alike. One along which a Face came off is told
@@ -996,8 +1042,10 @@ impl FreeformFeature {
                 softness: parameters.softness,
                 edits,
                 kept,
+                split: parameters.split,
             },
             entries,
+            of_references,
         })
     }
 
@@ -1011,9 +1059,9 @@ impl FreeformFeature {
             own.copied().unwrap_or(self.parameters.edits.len())
         };
         let (error, object) = match error {
-            FreeformError::NoChart { face, .. } | FreeformError::DirectionAmbiguous { face } => {
-                (error, world.face_name(face))
-            }
+            FreeformError::NoChart { face, .. }
+            | FreeformError::DirectionAmbiguous { face }
+            | FreeformError::EditsOnPieces { face } => (error, world.face_name(face)),
             FreeformError::NotConverged { face }
             | FreeformError::CornersNotOnFace { face }
             | FreeformError::LayerFolds { face }
