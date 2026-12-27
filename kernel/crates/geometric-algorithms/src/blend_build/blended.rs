@@ -5,13 +5,16 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BallCurve, BlendBuild, BlendDefinition, BlendGuide, BlendRunOuts, BlendSection, BlendStart, BlendSupport,
-    BlendSurface, BlendSurfaceError, Blended, ContactCurve, Continuation, Curve, RunOutStart, SupportSide, Surface,
-    SurfaceCurve, SurfaceEval, Touch,
+    BlendSurface, BlendSurfaceError, Blended, ContactCurve, Continuation, Curve, RunOutStart, SectionStop, SupportSide,
+    Surface, SurfaceCurve, SurfaceEval, Touch,
 };
 use pm_numerics::{ANGULAR_RESOLUTION, Comparison, SolveError, Vec2, Vec3, classify, same_parameter};
 
 use super::edge_chord::{self, ContactCrossing};
-use crate::{GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurvatureStrip, GeometricAlgorithmsSurface};
+use crate::{
+    GeometricAlgorithmsBlendBuild, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurvatureStrip,
+    GeometricAlgorithmsSurface,
+};
 
 /// The body of [`GeometricAlgorithmsSurface::blend_opening`](crate::GeometricAlgorithmsSurface::blend_opening),
 /// which documents it.
@@ -38,7 +41,10 @@ pub(crate) fn blend_opening(
         curve: BallCurve::Curvature { shape, g3: false },
     } = section.as_ref()
     {
-        if !matches!((left, right), (BlendSupport::Surface(..), BlendSupport::Surface(..))) {
+        // Where its supports touch the band closes in a point, which its fit does not reach.
+        if matches!(start, BlendStart::RunOuts(r) if r.touches().iter().any(Option::is_some))
+            || !matches!((left, right), (BlendSupport::Surface(..), BlendSupport::Surface(..)))
+        {
             return Err(BlendSurfaceError::Unsupported);
         }
         // Only the size enters the offset equations. The section between
@@ -48,12 +54,17 @@ pub(crate) fn blend_opening(
             curve: BallCurve::Arc,
         });
         let definition = BlendDefinition::new(left.clone(), right.clone(), spring, edge.clone(), (t0, t1), start)?;
-        let definition = super::frames::framed(definition);
-        let fit = super::tip::curvature_strip(&definition, continuation, *shape)?;
+        let build = BlendBuild::new(super::frames::framed(definition), continuation)?;
+        let fit = build
+            .fitted_curvature_strips(*shape, &[])
+            .map_err(|why| BlendSurfaceError::NoSection(SectionStop::unresolved(t0, why)))?
+            .pop()
+            .expect("a single interval gives one curvature strip");
         let reference = fit.reference;
-        return Blended::with_curvature(definition, fit.into_data(), reference).map_err(super::unsolved(t0));
+        return Blended::with_curvature(build.definition().clone(), fit.into_data(), reference)
+            .map_err(super::unsolved(t0));
     }
-    // A conic shrinks with its chord like a curvature section, and closes where its supports touch.
+    // A conic shrinks with its chord, and closes where its supports touch.
     if let BlendSection::Ball {
         curve: BallCurve::Conic { .. },
         ..
@@ -464,7 +475,7 @@ impl GeometricAlgorithmsBlended for Blended {
 
     fn extended(&self, w0: f64, w1: f64) -> Blended {
         if let Some((definition, core, arc)) = self.curvature() {
-            let build = BlendBuild::new(super::tip::solved_definition(definition, None), None)
+            let build = BlendBuild::new(definition.clone(), None)
                 .expect("the accepted strip has a regular guide on the selection");
             if let Some(strip) = super::Build::of(&build).extend_curvature(core, *arc, [w0, w1]) {
                 return Blended::with_curvature(definition.clone(), strip, *arc).unwrap_or_else(|_| self.clone());

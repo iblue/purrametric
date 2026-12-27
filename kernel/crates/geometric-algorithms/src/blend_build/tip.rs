@@ -1,4 +1,4 @@
-//! The ends of a blend with a conic or a curvature-continuous section where its supports become tangent.
+//! The ends of a blend with a conic section where its supports become tangent.
 //!
 //! The supports open with an angle θ that vanishes there, and the cross section between the contact points of a ball of
 //! radius R has the chord w ≈ R · θ. Every section shrinks with its chord; only a circle keeps its curvature on the
@@ -23,10 +23,7 @@ use pm_geometry::{
 use pm_numerics::{Range, SolveError, Vec2, Vec3, compare_exact};
 
 use super::longitudinal::within;
-use super::{
-    Build, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild, GeometricAlgorithmsBlendSurface,
-    GeometricAlgorithmsCurvatureStrip,
-};
+use super::{Build, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurvatureStrip};
 
 /// The widest last section before a tip, as a multiple of [`MIN_CHORD_WIDTH`], the narrowest: the width falls with the
 /// distance or its square, so that halving the distance to the tip changes it by at most a factor of four, and a few
@@ -120,46 +117,6 @@ fn failed(at: f64) -> impl Fn(SectionRejection) -> BlendSurfaceError {
     move |why| BlendSurfaceError::NoSection(SectionStop::unresolved(at, why))
 }
 
-/// The curvature strip of `definition` over its whole range, with the share `shape` of its transitions: the fit of its
-/// cross sections ([`GeometricAlgorithmsBlendBuild::fitted_curvature_strips`]), closed in a pole at every end where the
-/// supports become tangent.
-///
-/// # Preconditions
-/// A ball of a radius between two Surfaces, guided by the Edge, in the frames of the solver.
-///
-/// # Errors
-/// [`BlendSurfaceError::NoSection`] with the reason: at a tangent end also where no section narrow enough is found, the
-/// chord does not vanish to the first or second order there, or the springs of the last row are not proven on the
-/// supports.
-///
-/// # Cost
-/// The fit; per tangent end some tens of solved sections, one row of controls and the contact proofs of that row.
-pub(super) fn curvature_strip(
-    definition: &BlendDefinition,
-    continuation: Option<Arc<dyn Continuation>>,
-    shape: f64,
-) -> Result<FittedCurvatureStrip, BlendSurfaceError> {
-    let fitted = |definition: BlendDefinition, continuation| -> Result<FittedCurvatureStrip, BlendSurfaceError> {
-        let at = definition.t0();
-        Ok(BlendBuild::new(definition, continuation)?
-            .fitted_curvature_strips(shape, &[])
-            .map_err(failed(at))?
-            .pop()
-            .expect("a single interval gives one curvature strip"))
-    };
-    if !runs_into_a_tip(definition) {
-        return fitted(definition.clone(), continuation);
-    }
-    let opened = BlendBuild::new(solved_definition(definition, None), continuation.clone())?;
-    let tips = Tips::of(definition, &opened)?;
-    let core = solved_definition(definition, Some(tips.solved.into()));
-    let fit = fitted(core, continuation)?;
-    Ok(FittedCurvatureStrip {
-        strip: tips.close(definition, fit.strip)?,
-        ..fit
-    })
-}
-
 /// The band of the conic `definition`, which has an end where its supports become tangent, over its range and at its
 /// other end up to `window` where that reaches further: the blend surface of its solved sections as a strip
 /// ([`CurvatureStrip::of_conic`]), closed in a pole at every such end.
@@ -169,11 +126,13 @@ pub(super) fn curvature_strip(
 /// solver, with a tangent end ([`runs_into_a_tip`]).
 ///
 /// # Errors
-/// As for [`curvature_strip`], and where the centres of the balls at the nodes of the blend surface do not give their
-/// path between them.
+/// [`BlendSurfaceError::NoSection`] with the reason: where no section narrow enough is found, the chord does not vanish
+/// to the first or second order at the end, the springs of the last row are not proven on the supports, or the centres
+/// of the balls at the nodes of the blend surface do not give their path between them.
 ///
 /// # Cost
-/// The blend surface, two solved sections per piece of its fit, and the closing rows as for [`curvature_strip`].
+/// The blend surface, two solved sections per piece of its fit, and per tangent end some tens of solved sections, one
+/// row of controls and the contact proofs of that row.
 pub(super) fn conic_band(
     definition: &BlendDefinition,
     continuation: Option<Arc<dyn Continuation>>,

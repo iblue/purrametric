@@ -3930,8 +3930,7 @@ impl Blended {
     /// # Parameters
     /// - `definition` supplies the rolling ball, Edge and solver frames.
     /// - `strip` is the accepted fit over the selected interval.
-    /// - `arc` is the reference profile at the lower end, of a strip that
-    ///   closes there ([`CurvatureStrip::closing_rows`]) that of its first section.
+    /// - `arc` is the reference profile at the lower end.
     ///
     /// # Preconditions
     /// The strip covers the entire selection. The moving section,

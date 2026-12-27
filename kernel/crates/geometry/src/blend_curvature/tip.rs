@@ -1,4 +1,4 @@
-//! Close a curvature strip in the point where its supports touch at an end of the Edge.
+//! Close the strip of a blend in the point where its supports touch at an end of the Edge.
 //!
 //! Towards such a point the cross sections shrink to it with the opening of the supports, and their shape tends to a
 //! limit: every place of the section keeps its share of the chord. So the row between the last section and the point
@@ -130,7 +130,8 @@ impl CurvatureStrip {
     /// still need their check against the supports.
     ///
     /// # Preconditions
-    /// An open strip of [`Self::interpolate`] or [`Self::of_conic`] without a pole at `end`, and a tip at a resolved distance beyond it.
+    /// An open strip of [`Self::interpolate`] or [`Self::of_conic`] without a pole at `end`, and a tip at a resolved
+    /// distance beyond it.
     ///
     /// # Errors
     /// [`SectionRejection::Fit`] over the row with [`SolveError::NotConverged`] where the last section does not tell
@@ -277,7 +278,7 @@ impl CurvatureStrip {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DomainLimit, Frame, KnotVector, NurbsError, Plane};
+    use crate::{DomainLimit, Frame, KnotVector, Plane};
     use pm_numerics::CORRECTOR_TARGET;
 
     /// The place of the tip of [`wedge`].
@@ -408,7 +409,7 @@ mod tests {
     }
 
     #[test]
-    fn a_net_limited_to_its_data_keeps_a_pole_and_has_one_inverse() {
+    fn a_net_limited_to_its_data_keeps_a_pole() {
         let floor = floor();
         let net = wedge(2, 0.5, 1.5, SpringOrder::Curvature)
             .closed_at(0, tip(&floor))
@@ -421,16 +422,5 @@ mod tests {
         let open = Some(DomainLimit::EndOfData);
         assert_eq!(sides, [Some(DomainLimit::Pole), open, open, open]);
         assert!(net.closes_over(Range::new(TIP, 0.5)) && !net.closes_over(Range::new(0.5, 1.5)));
-        // Two places of the net are one point only in the pole.
-        let [along, across] = crate::NurbsSurface::inverse_bounds(&[&*net]).unwrap();
-        assert!(along.is_finite() && across.is_finite());
-        // Collapsing the last section too leaves no direction across anywhere.
-        let flat = crate::NurbsSurface::new(
-            net.u_knots().clone(),
-            net.v_knots().clone(),
-            net.points().iter().map(|p| Vec3::X * p.x).collect(),
-            Vec::new(),
-        );
-        assert!(matches!(flat, Err(NurbsError::Singular(_))));
     }
 }

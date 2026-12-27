@@ -10,7 +10,7 @@ pub(crate) struct Tangents(pub(crate) [[Range; 3]; 2]);
 
 impl Tangents {
     fn over(span: &Patch) -> Self {
-        Self([true, false].map(|u| span.partial_directions(u)))
+        Self([true, false].map(|u| span.partial_ranges(u)))
     }
 
     pub(crate) fn union(self, other: Self) -> Self {
@@ -40,10 +40,6 @@ impl NurbsSurface {
     /// Upper bounds for |Δu| and |Δv| per unit spatial distance for
     /// any two points within linear resolution of one another. Across
     /// a period these apply to the shortest parameter distance.
-    /// Where the net closes in a pole at an end in u, two parameters of
-    /// the pole are one point, and the second bound holds for |Δv| times
-    /// the share, from 0 to 1, that the width of the net keeps between
-    /// the two points.
     ///
     /// # Preconditions
     /// One polynomial net or a nonempty sequence of open polynomial

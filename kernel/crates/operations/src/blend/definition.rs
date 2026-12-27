@@ -1462,8 +1462,13 @@ pub(super) fn chains_of_whole_edges(
 /// runs out, at the first place inside the range where the blend would run out, or else at the middle of the range. It
 /// keeps the distance of its contact points and would lie on the supports there.
 ///
+/// A curvature-continuous section runs out where one contact curve meets the edge. In a point where the supports are
+/// tangent ([`RunOut::Tangent`]) its band would close in a pole, which its fit does not reach; it is refused before the
+/// fit starts.
+///
 /// # Errors
-/// Those of [`check`]; [`BlendError::CourseWithoutLength`] where the ball did not find its radius at a place ([`Ball::at`]).
+/// Those of [`check`]; [`BlendUnsupported::RunOut`] for an end in a pole of a curvature-continuous section;
+/// [`BlendError::CourseWithoutLength`] where the ball did not find its radius at a place ([`Ball::at`]).
 fn check_for(
     section: &BlendSection,
     world: &World,
@@ -1477,7 +1482,15 @@ fn check_for(
         return Err(BlendError::CourseWithoutLength(edge));
     }
     if section.shrinks_where_tangent() {
-        return result;
+        return match result {
+            Ok(Checked::Opens(Opening { run_outs, .. }))
+                if matches!(section.ball_curve(), Some(pm_geometry::BallCurve::Curvature { .. }))
+                    && run_outs.contains(&Some(RunOut::Tangent)) =>
+            {
+                Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge)))
+            }
+            other => other,
+        };
     }
     match result {
         Ok(Checked::Opens(Opening {

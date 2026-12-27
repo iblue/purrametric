@@ -2638,35 +2638,6 @@ impl Patch {
             .map(|d| d.times(scale))
     }
 
-    /// The coordinate ranges of the directions of the partial derivative in u (`along_u`) or v: a box that holds, for
-    /// every place of the patch, the partial there up to a factor from 0 to 1.
-    ///
-    /// The partial is a convex combination of the differences of neighbouring controls. Those that vanish exactly only
-    /// shorten it, and are left out: where a side of the patch is a pole, the partial along it shrinks to 0, and the box
-    /// holds the direction in which it does so.
-    ///
-    /// # Returns
-    /// The box, that of [`Self::partial_ranges`] where no difference vanishes, and 0 where all do.
-    ///
-    /// # Preconditions
-    /// Those of [`Self::partial_ranges`].
-    ///
-    /// # Cost
-    /// One pass over adjacent pairs of controls, without allocation.
-    pub(crate) fn partial_directions(&self, along_u: bool) -> [Range; 3] {
-        let (degree, lo, hi, pairs) = self.partial_pairs(along_u);
-        let scale = Range::point(degree as f64).over(Range::point(hi).minus(Range::point(lo)));
-        pairs
-            .filter(|(a, b)| !equal_exact(a, b, "two controls of a collapsed side are one point, to the bit"))
-            .map(|(a, b)| {
-                let (a, b) = (Range::coordinates_of(a), Range::coordinates_of(b));
-                std::array::from_fn(|i| b[i].minus(a[i]))
-            })
-            .reduce(|a: [Range; 3], b| std::array::from_fn(|i| a[i].union(b[i])))
-            .unwrap_or([Range::point(0.0); 3])
-            .map(|d| d.times(scale))
-    }
-
     /// How far the patch extends along the normals of a plane at any fixed u at most: a bound of |(p − q) · n| for every
     /// two of its points p, q at one u and every normal n in `normals`.
     ///

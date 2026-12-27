@@ -6568,9 +6568,9 @@ fn crossed_cylinders(world: &mut World) -> (BodyId, EdgeId) {
 }
 
 #[test]
-fn every_section_of_a_ball_closes_in_the_point_where_its_walls_touch() {
-    // The contacts of every ball of a radius come together there. The band of the arc has a limit in that point, the
-    // conic and the curvature-continuous section end in it with a pole.
+fn an_arc_and_a_conic_close_in_the_point_where_their_walls_touch() {
+    // The contacts of every ball of a radius come together there. The band of the arc has a limit in that point, that of
+    // the conic ends in it with a pole.
     let round = |curve| {
         let mut world = World::new();
         let (body, edge) = crossed_cylinders(&mut world);
@@ -6596,8 +6596,7 @@ fn every_section_of_a_ball_closes_in_the_point_where_its_walls_touch() {
     let conic = |rho| pm_geometry::BallCurve::Conic {
         rho: Law::Constant(rho),
     };
-    let curvature = |shape| pm_geometry::BallCurve::Curvature { shape, g3: false };
-    for curve in [conic(0.3), conic(0.5), curvature(0.2), curvature(0.5), curvature(0.8)] {
+    for curve in [conic(0.2), conic(0.5), conic(0.8)] {
         let case = format!("{curve:?}");
         let other = round(curve);
         assert_eq!(other.0, counts, "{case}");
@@ -6605,6 +6604,19 @@ fn every_section_of_a_ball_closes_in_the_point_where_its_walls_touch() {
         // The same contacts, another curve between them: the same volume but for its bulge.
         assert!((other.2 / filled - 1.0).abs() < 0.5, "{case}: {} for {filled}", other.2);
     }
+}
+
+#[test]
+fn a_curvature_section_is_refused_where_its_walls_touch() {
+    // Its band would close in a pole there. The refusal is that of the check of the edge, before any band is fitted.
+    let mut world = World::new();
+    let (body, edge) = crossed_cylinders(&mut world);
+    let section = Arc::new(BlendSection::Ball {
+        size: pm_geometry::BallSize::Radius(Law::Constant(1.0)),
+        curve: pm_geometry::BallCurve::Curvature { shape: 0.5, g3: false },
+    });
+    let refused = blend_sections(&mut world, body, &[(vec![edge], section)], BlendOptions::default()).map(drop);
+    assert_eq!(refused, Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge))));
 }
 
 #[test]

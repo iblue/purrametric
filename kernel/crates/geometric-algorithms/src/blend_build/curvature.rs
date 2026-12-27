@@ -22,9 +22,7 @@ pub struct FittedCurvatureStrip {
     pub reference: pm_geometry::CurvatureArc,
     /// The polynomial Surface and PCurves on the two solver supports.
     pub strip: CurvatureStrip,
-    /// Position and reach over the rows between solved sections: the entire
-    /// longitudinal interval except a row that closes in a pole
-    /// ([`CurvatureStrip::closing_rows`]), which has the reach of its neighbour.
+    /// Position and reach over the entire longitudinal interval.
     pub bounds: CurvatureBounds,
 }
 
@@ -442,12 +440,7 @@ impl Build<'_> {
             return None;
         }
         let mut result = None;
-        let closes = core.closing_rows().map(|row| row.is_some());
         for (end, wanted) in window.into_iter().enumerate() {
-            // Nothing lies beyond the point in which the strip closes.
-            if closes[end] {
-                continue;
-            }
             let ahead = end == 1;
             for k in 1.. {
                 let current = result.as_ref().unwrap_or(core);

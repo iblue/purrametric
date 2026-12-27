@@ -1,4 +1,4 @@
-//! A curvature-continuous band up to the points where its supports touch, at one end of the Edge or at both.
+//! The band of a conic up to the points where its supports touch, at one end of the Edge or at both.
 
 use pm_numerics::{CORRECTOR_TARGET, FIT_ACCURACY, LINEAR_RESOLUTION, Vec3, part_bounds, sqrt};
 
@@ -34,15 +34,13 @@ fn between_tubes(tube: f64, ball: f64, curve: &BallCurve, (t0, t1): (f64, f64)) 
     Surface::blend_opening(&a, &b, &section, &edge, (t0, t1), true, start, None, None)
 }
 
-/// The largest gap of the band from its tubes, tilt against them and difference of the curvature across from that of
-/// the tubes at the springs, each of the latter two alone and as the length by which it moves the band over its width.
+/// The largest gap of the band from its tubes and tilt against them at the springs, the tilt alone and as the length by
+/// which it moves the band over its width.
 #[derive(Debug, Default)]
 struct Worst {
     gap: f64,
     tilt: f64,
-    bend: f64,
     tilted_by: f64,
-    bent_by: f64,
 }
 
 /// [`Worst`] at both springs of `band` between tubes of radius `tube` at u.
@@ -50,41 +48,30 @@ fn measured(band: &Blended, tube: f64, u: f64) -> Worst {
     let mut worst = Worst::default();
     let width = band.surface.eval(u, -1.0).dist(band.surface.eval(u, 1.0));
     for (v, axis) in [-1.0, 1.0].into_iter().zip(AXES) {
-        let d = band.surface.derivatives(u, v, 2);
-        let away = d.at(0, 0) - axis * d.at(0, 0).dot(axis);
+        let at = band.surface.eval(u, v);
+        let away = at - axis * at.dot(axis);
         let out = away * (1.0 / away.length());
         let normal = band.surface.normal(u, v);
-        let side = normal.dot(out).signum();
+        let tilt = normal.dist(out * normal.dot(out).signum());
         worst.gap = worst.gap.max((away.length() - tube).abs());
-        let tilt = normal.dist(out * side);
-        let speed = d.at(0, 1).dot(d.at(0, 1));
-        let across = d.at(0, 1) * (1.0 / sqrt(speed));
-        let wall = -(1.0 - across.dot(axis) * across.dot(axis)) / tube;
-        let bend = (d.at(0, 2).dot(normal) / speed * side - wall).abs();
         worst.tilt = worst.tilt.max(tilt);
-        worst.bend = worst.bend.max(bend);
         worst.tilted_by = worst.tilted_by.max(tilt * width);
-        worst.bent_by = worst.bent_by.max(bend * width * width / 2.0);
     }
     worst
 }
 
 #[test]
-fn a_section_closes_in_the_point_where_its_supports_touch() {
+fn a_conic_closes_in_the_point_where_its_supports_touch() {
     let half = PI / 2.0;
-    let blended = |shape| BallCurve::Curvature { shape, g3: false };
     let conic = |rho| BallCurve::Conic {
         rho: Law::Constant(rho),
     };
     for (tube, ball, curve, range) in [
-        (24.0, 2.0, blended(0.5), (-half, half)),
-        (24.0, 2.0, blended(0.2), (0.0, half)),
-        (24.0, 2.0, blended(0.8), (-half, 0.5)),
-        (24.0, 0.3, blended(0.5), (0.0, half)),
-        (7.25, 10.0, blended(0.5), (-half, half)),
-        (7.25, 20.0, blended(0.5), (0.0, half)),
         (24.0, 2.0, conic(0.5), (-half, half)),
+        (24.0, 2.0, conic(0.2), (0.0, half)),
+        (24.0, 2.0, conic(0.8), (-half, half)),
         (24.0, 0.3, conic(0.3), (0.0, half)),
+        (7.25, 20.0, conic(0.5), (0.0, half)),
         (7.25, 10.0, conic(0.7), (-half, 0.5)),
     ] {
         let case = format!("tubes of {tube}, ball of {ball}, {curve:?}, {range:?}");
@@ -93,8 +80,9 @@ fn a_section_closes_in_the_point_where_its_supports_touch() {
         let closing = strip.closing_rows();
         for (k, end) in [range.0, range.1].into_iter().enumerate() {
             assert_eq!(closing[k].is_some(), end.abs() == half, "{case}: {closing:?}");
-            let Some(row) = closing[k] else { continue };
-            println!("{case}: end {end}, last row {} long", (row.hi() - row.lo()) * tube);
+            if closing[k].is_none() {
+                continue;
+            }
             let point = Vec3::Z * (-end.signum() * tube);
             for v in [-1.0, 0.0, 1.0] {
                 assert!(
@@ -106,14 +94,9 @@ fn a_section_closes_in_the_point_where_its_supports_touch() {
             for share in SHARES {
                 let u = end + (middle - end) * share;
                 let worst = measured(&band, tube, u);
-                println!("  {share:e} {worst:?}");
+                println!("TMP {case} end {end:.2} at {share:e}: {worst:?}");
                 assert!(worst.gap < FIT_ACCURACY, "{case} at {share}: {worst:?}");
                 assert!(worst.tilted_by < LINEAR_RESOLUTION, "{case} at {share}: {worst:?}");
-                let bends = matches!(curve, BallCurve::Curvature { .. });
-                assert!(
-                    !bends || worst.bent_by < LINEAR_RESOLUTION,
-                    "{case} at {share}: {worst:?}"
-                );
             }
             // The normal goes on into the point, where it is that of both tubes.
             let normal = band.surface.normal(end, 0.0);
@@ -167,4 +150,14 @@ fn the_strip_of_a_conic_is_its_blend_surface() {
 fn an_arc_has_no_strip_of_a_conic() {
     let surface = on_the_rim(Arc::new(BlendSection::circular(Law::Constant(BALL))));
     let _ = CurvatureStrip::of_conic(&surface, some_centres(&surface));
+}
+
+#[test]
+fn a_curvature_section_is_refused_where_its_supports_touch() {
+    let half = PI / 2.0;
+    let curve = BallCurve::Curvature { shape: 0.5, g3: false };
+    for range in [(0.0, half), (-half, 0.5)] {
+        let refused = between_tubes(24.0, 2.0, &curve, range);
+        assert!(matches!(refused, Err(BlendSurfaceError::Unsupported)), "{range:?}");
+    }
 }
