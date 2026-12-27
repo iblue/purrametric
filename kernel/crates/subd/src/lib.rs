@@ -271,7 +271,6 @@ pub use ops::flatten::FlattenParameters;
 pub use ops::flip::FlipParameters;
 pub use ops::freeze::FreezeParameters;
 pub use ops::mirror::MirrorParameters;
-pub use ops::motion::{Motion, MotionMap};
 pub use ops::set_position::{Coordinate, SetPositionParameters};
 pub use ops::sharpness::SharpnessParameters;
 pub use ops::slide::{SlideParameters, SlideTarget};
@@ -283,6 +282,7 @@ pub use ops::straighten::StraightenParameters;
 pub use ops::transform::{TransformParameters, TransformSpace};
 pub use ops::unweld::UnweldParameters;
 pub use ops::weld::{WeldByDistanceParameters, WeldParameters, WeldTarget};
+pub use pm_geometry::{Motion, MotionMap};
 // The tools that edit the topology, the selection queries and the walks.
 pub use ops::bevel::BevelParameters;
 pub use ops::bridge::{BridgeParameters, BridgeSide};

@@ -4,6 +4,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
+use pm_geometry::Motion;
 use pm_numerics::compare_exact;
 
 use crate::builder::{Built, CageBuilder};
@@ -49,6 +50,17 @@ pub(crate) fn require_faces(cage: &Cage, faces: &[CageFaceId]) {
             cage.try_face(face).is_some(),
             "the operation names {face:?}, which the cage does not hold"
         );
+    }
+}
+
+/// Checks that the numbers of a motion are usable ([`Motion::is_usable`]).
+///
+/// # Errors
+/// [`CageError::ValueOutOfRange`] with [`Parameter::Motion`] otherwise.
+pub(crate) fn check_motion(motion: &Motion) -> Result<(), CageError> {
+    match motion.is_usable() {
+        true => Ok(()),
+        false => Err(CageError::ValueOutOfRange(Parameter::Motion)),
     }
 }
 

@@ -1,13 +1,14 @@
 //! Transform: vertices are moved, turned and scaled by a motion, with the neighbourhood following softly on request.
 
+use pm_geometry::Motion;
+
 use crate::builder::CageBuilder;
 use crate::cage::{Cage, Elements};
 use crate::error::CageError;
 use crate::ids::CageVertexId;
 use crate::ops::Outcome;
-use crate::ops::motion::Motion;
 use crate::ops::soft::SoftSelection;
-use crate::ops::support::{moved, require_edges, require_faces, require_vertices};
+use crate::ops::support::{check_motion, moved, require_edges, require_faces, require_vertices};
 use crate::source::GeometrySource;
 
 /// The space the motion of the tool Transform is given in: what its directions mean.
@@ -165,7 +166,7 @@ pub(crate) fn run(
     require_vertices(cage, vertices);
     require_edges(cage, edges);
     require_faces(cage, faces);
-    parameters.motion.check()?;
+    check_motion(&parameters.motion)?;
     let selected = cage.vertices_of(&parameters.elements);
     if selected.is_empty() {
         return Err(CageError::TooFewElements { needed: 1 });

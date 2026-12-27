@@ -1,16 +1,15 @@
-//! Motions: what the manipulator of the tool Transform and the tool Duplicate move points by.
+//! Motions with a weight: what moves chosen points of a cage or of a net, and by a share of it the points around them.
 
-use pm_geometry::Frame;
 use pm_numerics::{Transform, Vec3};
 
-use crate::error::{CageError, Parameter};
+use crate::frame::Frame;
 
 /// A motion of space: a translation, a rotation about an axis, or a scaling about a point along the axes of a frame.
 ///
 /// A motion can be weighted ([`Motion::weighted`]): the soft selection moves the vertices around the selection by the
 /// motion scaled by their weight. A weight of 1 is the motion, a weight of 0 leaves every point where it is.
 ///
-/// Invariant: none; [`Motion::check`] says whether the numbers are usable, and the tools that take a motion call it.
+/// Invariant: none; [`Motion::is_usable`] says whether the numbers are; whoever takes a motion from outside asks it.
 ///
 /// # Cost
 /// At most 160 bytes, `Copy`.
@@ -62,33 +61,24 @@ enum MapKind {
 }
 
 impl Motion {
-    /// Checks that the numbers of the motion are usable.
-    ///
-    /// # Errors
-    /// [`CageError::ValueOutOfRange`] with [`Parameter::Motion`] if a number is not finite, or the axis of a rotation
-    /// has no direction.
+    /// Whether the numbers of the motion are usable: every number is finite and the axis of a rotation has a direction.
     ///
     /// # Examples
     /// ```
+    /// use pm_geometry::Motion;
     /// use pm_numerics::Vec3;
-    /// use pm_subd::{CageError, Motion, Parameter};
     ///
-    /// assert_eq!(Motion::Translation { offset: Vec3::X }.check(), Ok(()));
+    /// assert!(Motion::Translation { offset: Vec3::X }.is_usable());
     /// let no_axis = Motion::Rotation { pivot: Vec3::ZERO, axis: Vec3::ZERO, angle: 1.0 };
-    /// assert_eq!(no_axis.check(), Err(CageError::ValueOutOfRange(Parameter::Motion)));
+    /// assert!(!no_axis.is_usable());
     /// ```
-    pub fn check(&self) -> Result<(), CageError> {
-        let usable = match *self {
+    pub fn is_usable(&self) -> bool {
+        match *self {
             Motion::Translation { offset } => offset.is_finite(),
             Motion::Rotation { pivot, axis, angle } => {
                 pivot.is_finite() && angle.is_finite() && axis.is_finite() && axis.normalized().is_some()
             }
             Motion::Scaling { frame, factors } => frame.origin().is_finite() && factors.iter().all(|f| f.is_finite()),
-        };
-        if usable {
-            Ok(())
-        } else {
-            Err(CageError::ValueOutOfRange(Parameter::Motion))
         }
     }
 
@@ -100,8 +90,8 @@ impl Motion {
     ///
     /// # Examples
     /// ```
+    /// use pm_geometry::Motion;
     /// use pm_numerics::Vec3;
-    /// use pm_subd::Motion;
     ///
     /// let shift = Motion::Translation { offset: Vec3::new(2.0, 0.0, 0.0) };
     /// assert_eq!(shift.weighted(0.25), Motion::Translation { offset: Vec3::new(0.5, 0.0, 0.0) });
@@ -135,13 +125,12 @@ impl Motion {
     /// - `frame`: the frame whose axes the coordinates refer to.
     ///
     /// # Preconditions
-    /// The motion passes [`Motion::check`]; the frame of a scaling has unit axes, perpendicular to each other.
+    /// The motion is usable ([`Motion::is_usable`]); the frame of a scaling has unit axes, perpendicular to each other.
     ///
     /// # Examples
     /// ```
-    /// use pm_geometry::Frame;
+    /// use pm_geometry::{Frame, Motion};
     /// use pm_numerics::Vec3;
-    /// use pm_subd::Motion;
     ///
     /// // The frame of a surface that faces along the x axis of the world: its z axis is the world x axis.
     /// let frame = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame");
@@ -177,14 +166,14 @@ impl Motion {
     /// The map of the motion.
     ///
     /// # Preconditions
-    /// The motion passes [`Motion::check`].
+    /// The motion is usable ([`Motion::is_usable`]).
     ///
     /// # Examples
     /// ```
     /// use std::f64::consts::FRAC_PI_2;
     ///
+    /// use pm_geometry::Motion;
     /// use pm_numerics::Vec3;
-    /// use pm_subd::Motion;
     ///
     /// // A quarter turn about the z axis through the point (1, 0, 0) takes the origin to (1, -1, 0).
     /// let turn = Motion::Rotation { pivot: Vec3::X, axis: Vec3::Z, angle: FRAC_PI_2 };
@@ -211,8 +200,8 @@ impl MotionMap {
     ///
     /// # Examples
     /// ```
+    /// use pm_geometry::Motion;
     /// use pm_numerics::Vec3;
-    /// use pm_subd::Motion;
     ///
     /// let map = Motion::Translation { offset: Vec3::new(0.0, 2.0, 0.0) }.map();
     /// assert_eq!(map.apply(Vec3::X), Vec3::new(1.0, 2.0, 0.0));
@@ -363,7 +352,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_that_are_no_numbers_or_an_axis_without_direction_fail_the_check() {
+    fn numbers_that_are_no_numbers_or_an_axis_without_direction_are_not_usable() {
         let bad = [
             Motion::Translation {
                 offset: Vec3::new(f64::NAN, 0.0, 0.0),
@@ -384,19 +373,12 @@ mod tests {
             },
         ];
         for motion in bad {
-            assert_eq!(
-                motion.check(),
-                Err(CageError::ValueOutOfRange(Parameter::Motion)),
-                "{motion:?}"
-            );
+            assert!(!motion.is_usable(), "{motion:?}");
         }
-        assert_eq!(
-            Motion::Scaling {
-                frame: Frame::WORLD,
-                factors: [0.0, -1.0, 1.0]
-            }
-            .check(),
-            Ok(())
-        );
+        let flattening = Motion::Scaling {
+            frame: Frame::WORLD,
+            factors: [0.0, -1.0, 1.0],
+        };
+        assert!(flattening.is_usable());
     }
 }
