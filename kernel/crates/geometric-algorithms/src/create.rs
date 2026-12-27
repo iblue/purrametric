@@ -15,14 +15,14 @@ use std::f64::consts::{PI, TAU};
 use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse2, ExtrusionSurface, Frame, Frame2,
     GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsCurve,
-    NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, PlaneHeight, SectionMap, Sinusoid2, Sphere,
-    Surface, SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Torus, fit_breaks, greville_abscissae,
+    NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, PlaneHeight, SectionMap, SidesMap, Sinusoid2,
+    Sphere, Surface, SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Torus, fit_breaks, greville_abscissae,
     periods_between, representative_from,
 };
 use pm_numerics::{
     Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Minimum, Placement, Range, SolveError, Vec2, Vec3, atan2,
     classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, part_bound,
-    same_parameter, sin_cos, smaller_exact,
+    part_bounds, same_parameter, sin_cos, smaller_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -2445,6 +2445,33 @@ pub(crate) fn fitted_surface(
         exact,
     )
     .map_err(|_| IntersectionError::NotConverged(surface.eval(region.center().x, region.center().y)))
+}
+
+/// The places per direction of the unit square at which [`fitted_between`] asks whether a map folds or leaves the
+/// domain of its surface before it fits: 17, sixteen steps. A question asked early, no proof: a map that folds between
+/// them gives a surface that is not regular, which the fit refuses. A choice.
+const MAP_PLACES: usize = 17;
+
+/// See [`crate::GeometricAlgorithmsSurface::fitted_between`].
+pub(crate) fn fitted_between(
+    surface: &Surface,
+    map: &SidesMap,
+    accuracy: f64,
+) -> Result<(NurbsSurface, f64), IntersectionError> {
+    let place = |s: f64, t: f64| {
+        let uv = map.point(s, t);
+        surface.eval(uv.x, uv.y)
+    };
+    let failed = || IntersectionError::NotConverged(place(0.5, 0.5));
+    let places: Vec<f64> = part_bounds(0.0, 1.0, MAP_PLACES - 1).collect();
+    map.grid(surface, &places, &places).map_err(|_| failed())?;
+    let breaks = |direction: usize| {
+        let mut bends = map.bends(direction);
+        bends.sort_by(|a, b| compare_exact(*a, *b, "places of the unit square, sorted"));
+        surface_fit_breaks(&bends, 0.0, 1.0)
+    };
+    NurbsSurface::fit_over_spans(breaks(0), breaks(1), [false; 2], accuracy, |s, t| Ok(place(s, t)))
+        .map_err(|_| failed())
 }
 
 /// The breaks of the fit of [`fitted_surface`] along one direction over [lo, hi]: the boundaries of the spans of the

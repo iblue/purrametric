@@ -17,7 +17,7 @@
 //! |---|---|
 //! | on a side | the piece of the side at the share, exactly |
 //! | inside | the Coons blend of the four sides |
-//! | the sides close in the parameter plane, the corners span an area, the Jacobian keeps its sign at every place asked | regular: [`SidesMap::check`] passes |
+//! | the sides close in the parameter plane, the corners span an area, the Jacobian keeps its sign at every place asked | regular: [`SidesMap::grid`] gives its points |
 //! | a side meets the next one only across a period of the Surface | [`SquareMapError::Wraps`] |
 //! | a side of no length, corners of no area | [`SquareMapError::Degenerate`] |
 //! | a place where the Jacobian is zero or of the other sign than the area of the corners | [`SquareMapError::Folds`] |
@@ -407,13 +407,52 @@ impl SidesMap {
     /// The four sides where the lines of (s, t) meet them, in square coordinates, with their derivatives by their
     /// square coordinate.
     fn side_points(&self, s: f64, t: f64) -> [(Vec2, Vec2); SQUARE_SIDES] {
-        let back = |(p, d): (Vec2, Vec2)| (p, d * -1.0);
-        [
-            self.sides[0].at(s),
-            self.sides[1].at(t),
-            back(self.sides[2].at(1.0 - s)),
-            back(self.sides[3].at(1.0 - t)),
-        ]
+        let ([bottom, top], [right, left]) = (self.along_s(s), self.along_t(t));
+        [bottom, right, top, left]
+    }
+
+    /// The sides t = 0 and t = 1 at s, with their derivatives by s.
+    fn along_s(&self, s: f64) -> [(Vec2, Vec2); 2] {
+        let (p, d) = self.sides[2].at(1.0 - s);
+        [self.sides[0].at(s), (p, d * -1.0)]
+    }
+
+    /// The sides s = 1 and s = 0 at t, with their derivatives by t.
+    fn along_t(&self, t: f64) -> [(Vec2, Vec2); 2] {
+        let (p, d) = self.sides[3].at(1.0 - t);
+        [self.sides[1].at(t), (p, d * -1.0)]
+    }
+
+    /// Whether the map keeps the orientation of the parameter plane, as it does where the sides run round a positive
+    /// area: the normal S_s × S_t of the Surface over the square then points along its normal S_u × S_v, else against
+    /// it.
+    ///
+    /// # Cost
+    /// The box of the corners and the joints of the sides.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Line2, PCurve, Plane, SidePiece, SidesMap, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// let around = |c: [Vec2; 4]| {
+    ///     let sides = [0, 1, 2, 3].map(|k| {
+    ///         let curve = PCurve::Line2(Line2::new(c[k], c[(k + 1) % 4] - c[k]));
+    ///         vec![SidePiece { curve, t0: 0.0, t1: 1.0, reversed: false }]
+    ///     });
+    ///     SidesMap::new(&plane, sides).expect("four sides")
+    /// };
+    /// let c = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, 1.0)];
+    /// assert!(around(c).keeps_orientation());
+    /// assert!(!around([c[0], c[3], c[2], c[1]]).keeps_orientation());
+    /// ```
+    pub fn keeps_orientation(&self) -> bool {
+        match classify(Vec2::signed_area(self.corners), PARAMETER_RESOLUTION * self.box_area()) {
+            Comparison::Greater => true,
+            Comparison::Less => false,
+            Comparison::Within => unreachable!("the corners of a map span an area"),
+        }
     }
 
     /// The corners at (0, 0), (1, 0), (1, 1), (0, 1), in the parameter plane of the Surface.
@@ -466,6 +505,46 @@ impl SidesMap {
         &self.sides[side].shares
     }
 
+    /// The places along the direction `direction` of the square (0 for s, 1 for t) at which one of the two sides along it
+    /// goes from one piece to the next, where the map may bend: side by side, those of a side as it runs; without 0
+    /// and 1.
+    ///
+    /// # Preconditions
+    /// `direction` < 2.
+    ///
+    /// # Cost
+    /// O(pieces), one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Line2, PCurve, Plane, SidePiece, SidesMap, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // The rectangle [0, 4] × [0, 1] of a plane, its side at t = 1 in two pieces that meet at (3, 1).
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// let piece = |from: Vec2, to: Vec2| {
+    ///     let length = (to - from).length();
+    ///     let curve = PCurve::Line2(Line2::new(from, (to - from) * (1.0 / length)));
+    ///     SidePiece { curve, t0: 0.0, t1: length, reversed: false }
+    /// };
+    /// let c = [Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(4.0, 1.0), Vec2::new(0.0, 1.0)];
+    /// let joint = Vec2::new(3.0, 1.0);
+    /// let top = vec![piece(c[2], joint), piece(joint, c[3])];
+    /// let sides = [vec![piece(c[0], c[1])], vec![piece(c[1], c[2])], top, vec![piece(c[3], c[0])]];
+    /// let map = SidesMap::new(&plane, sides).expect("four sides");
+    /// assert!((map.bends(0)[0] - 0.75).abs() < 1e-15);
+    /// assert!(map.bends(1).is_empty());
+    /// ```
+    pub fn bends(&self, direction: usize) -> Vec<f64> {
+        // The sides 0 and 1 run with their direction, 2 and 3 against it.
+        let inner = |side: usize| {
+            let shares = &self.sides[side].shares;
+            shares[1..shares.len() - 1].iter()
+        };
+        let with = inner(direction).copied();
+        with.chain(inner(direction + 2).map(|share| 1.0 - share)).collect()
+    }
+
     /// The curve in the parameter plane of the net of piece `piece` of side `side`: a segment of a line of the grid at
     /// the same parameter as the piece (side 0 on t = 0, side 1 on s = 1, side 2 on t = 1, side 3 on s = 0).
     ///
@@ -494,14 +573,18 @@ impl SidesMap {
         PCurve::Line2(Line2::new(origin, direction))
     }
 
-    /// Checks the map at the places of a grid of the square against the Surface: the Jacobian has the sign of the area
-    /// of the corners at every place (decided by [`classify`] at [`PARAMETER_RESOLUTION`] times the area of the box of
-    /// the sides), and the Surface is defined and regular over the box of the places up to the resolution of the
-    /// parameters ([`crate::Domain::covers`]).
+    /// The points of the parameter plane of the Surface at the places of a grid of the square, once the map is regular
+    /// there: the Jacobian has the sign of the area of the corners at every place (decided by [`classify`] at
+    /// [`PARAMETER_RESOLUTION`] times the area of the box of the sides), and the Surface is defined and regular over
+    /// the box of the places up to the resolution of the parameters ([`crate::Domain::covers`]).
     ///
     /// # Parameters
     /// - `surface`: the Surface of the Face.
     /// - `ss`, `ts`: the places of the grid along s and along t, in [0, 1].
+    ///
+    /// # Returns
+    /// The points row by row, those of one s together: that of (`ss[a]`, `ts[b]`) at a · `ts.len()` + b, the same as
+    /// [`SidesMap::point`] gives there.
     ///
     /// # Errors
     /// [`SquareMapError::Folds`] at the first place where the Jacobian is zero or of the other sign;
@@ -509,23 +592,48 @@ impl SidesMap {
     /// [`SquareMapError::OutsideSurface`] where it ends otherwise.
     ///
     /// # Cost
-    /// A point and the derivatives of the map per place, and the domain of the Surface once.
-    pub fn check(&self, surface: &Surface, ss: &[f64], ts: &[f64]) -> Result<(), SquareMapError> {
+    /// Two evaluations of curves in the parameter plane with their first derivatives per place along s and per place
+    /// along t, O(1) arithmetic per place of the grid, and the domain of the Surface once.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Line2, PCurve, Plane, SidePiece, SidesMap, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // The rectangle [0, 2] × [0, 1] of a plane.
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// let side = |from: Vec2, to: Vec2| {
+    ///     vec![SidePiece { curve: PCurve::Line2(Line2::new(from, to - from)), t0: 0.0, t1: 1.0, reversed: false }]
+    /// };
+    /// let c = [Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 1.0), Vec2::new(0.0, 1.0)];
+    /// let map = SidesMap::new(&plane, [side(c[0], c[1]), side(c[1], c[2]), side(c[2], c[3]), side(c[3], c[0])])
+    ///     .expect("four sides");
+    /// let grid = map.grid(&plane, &[0.0, 0.5], &[0.0, 0.5, 1.0]).expect("a regular map");
+    /// assert!((grid[4] - Vec2::new(1.0, 0.5)).length() < 1e-15);
+    /// ```
+    pub fn grid(&self, surface: &Surface, ss: &[f64], ts: &[f64]) -> Result<Vec<Vec2>, SquareMapError> {
         let scale = PARAMETER_RESOLUTION * self.box_area();
         let orientation = classify(Vec2::signed_area(self.corners), scale);
+        let across: Vec<_> = ts.iter().map(|&t| (t, self.along_t(t))).collect();
         let mut bounds = Box2::empty();
+        let mut points = Vec::with_capacity(ss.len() * ts.len());
         for &s in ss {
-            for &t in ts {
-                let [du, dv] = self.derivatives(s, t);
+            let [bottom, top] = self.along_s(s);
+            for &(t, [right, left]) in &across {
+                let at = [bottom, right, top, left];
+                let sides = at.map(|(p, _)| p);
+                let [du, dv] = coons_derivatives(s, t, sides, at.map(|(_, d)| d), self.corners);
                 if classify(du.cross(dv), scale) != orientation {
                     return Err(SquareMapError::Folds);
                 }
-                bounds = bounds.union(&Box2::from_point(self.point(s, t)));
+                let point = coons_point(s, t, sides, self.corners);
+                bounds = bounds.union(&Box2::from_point(point));
+                points.push(point);
             }
         }
         let domain = surface.domain(bounds);
         if domain.covers(bounds) {
-            return Ok(());
+            return Ok(points);
         }
         match domain.limits.iter().flatten().any(|&limit| limit == DomainLimit::Pole) {
             true => Err(SquareMapError::Pole),
@@ -678,7 +786,11 @@ mod tests {
             let [ds, dt] = map.derivatives(s, t);
             assert!((ds - Vec2::new(3.0, 0.0)).length() < 1e-14 && (dt - Vec2::new(0.0, 5.0)).length() < 1e-14);
         }
-        assert_eq!(map.check(&plane(), &[0.0, 0.5, 1.0], &[0.0, 0.5, 1.0]), Ok(()));
+        // The grid has the points of the map, those of one s together.
+        let (ss, ts) = ([0.0, 0.5, 1.0], [0.0, 0.25, 0.5, 1.0]);
+        let grid = map.grid(&plane(), &ss, &ts).expect("a regular map");
+        let single: Vec<Vec2> = ss.iter().flat_map(|&s| ts.map(|t| map.point(s, t))).collect();
+        assert_eq!(grid, single);
     }
 
     #[test]
@@ -693,7 +805,7 @@ mod tests {
             let c = [Vec2::ZERO, Vec2::X, Vec2::new(1.0, v), Vec2::new(0.0, v)];
             // The plane goes on beyond the end, so the sides have their lengths there too.
             let map = SidesMap::new(&plane(), quadrilateral(c)).expect("four sides");
-            map.check(&surface, &[0.0, 0.5, 1.0], &[0.0, 0.5, 1.0])
+            map.grid(&surface, &[0.0, 0.5, 1.0], &[0.0, 0.5, 1.0]).map(|_| ())
         };
         assert_eq!(up_to(1.0), Ok(()));
         assert_eq!(up_to(1.0 + 1e-14), Ok(()));
@@ -808,7 +920,7 @@ mod tests {
         sides[0] = vec![line(c[0], Vec2::new(2.0, 3.0)), line(Vec2::new(2.0, 3.0), c[1])];
         let map = SidesMap::new(&plane(), sides).expect("four sides");
         let places: Vec<f64> = (0..=8).map(|k| f64::from(k) / 8.0).collect();
-        assert_eq!(map.check(&plane(), &places, &places), Err(SquareMapError::Folds));
+        assert_eq!(map.grid(&plane(), &places, &places), Err(SquareMapError::Folds));
     }
 
     #[test]

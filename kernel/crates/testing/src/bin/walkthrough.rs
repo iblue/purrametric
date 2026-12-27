@@ -102,6 +102,7 @@ const BLEND_CODES: [&str; 36] = [
     "Operation.Blend.CannotRunOut",
     "Operation.Blend.AngleMisses",
     "Operation.Blend.NoCap",
+    "Operation.Blend.SheetOpen",
     "Operation.Blend.WallBeyondEnd",
     "Operation.Blend.CornerFailed",
     "Operation.Blend.Overflow",

@@ -50,7 +50,7 @@ use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
 use crate::piece_memo::PieceMemo;
 use crate::singularity::{Singularity, SingularityKind};
-use crate::surface::Surface;
+use crate::surface::{Regularity, Surface};
 use crate::surface_curve::SurfaceCurve;
 pub(crate) use regularity::{FormBounds, Variation};
 
@@ -383,14 +383,71 @@ impl OffsetSurface {
         self.base.held_at_ends(b)
     }
 
-    /// Whether the surface is proven regular over `region`, with the normal of its base: (1 − d·κ₁)(1 − d·κ₂) > 0 at
-    /// every point of it, and both factors positive ([`crate::Principal::clears`]).
+    /// What one look at `piece` tells of the regularity of the surface there, with the normal of its base:
+    /// (1 − d·κ₁)(1 − d·κ₂) > 0 at every point of it, and both factors positive.
     ///
-    /// On each smooth span require the remaining radii at the centre to clear the minimum feature size.
-    /// Over the entire piece prove the base regular and its first fundamental form G minus the distance times
-    /// its second form B positive definite. In a tangent basis orthonormal in G the eigenvalues are 1 − d·κᵢ.
-    /// Where the bound is inconclusive, halve along the direction contributing more to the relative change
-    /// of the tangent map, up to [`OFFSET_REGULARITY_HALVINGS`] times per span.
+    /// At the middle the remaining radii have to clear the minimum feature size ([`crate::Principal::clears`]). Over
+    /// the entire piece the base is proven regular and its first fundamental form G minus the distance times its second
+    /// form B positive definite. In a tangent basis orthonormal in G the eigenvalues are 1 − d·κᵢ.
+    ///
+    /// # Parameters
+    /// - `piece`: a piece of one smooth span of the base ([`SurfaceEval::span_regions`]).
+    ///
+    /// # Returns
+    /// [`Regularity::Open`] where the middle is not clear of a centre of curvature or the base has no normal there, and
+    /// where the bounds over the piece are too wide or the base has none: to be halved in the direction that
+    /// contributes more to the relative change of the tangent map.
+    ///
+    /// # Preconditions
+    /// `piece` is bounded, not empty and lies in the domain.
+    ///
+    /// # Cost
+    /// One evaluation of the base through order three and one set of higher derivative bounds.
+    ///
+    /// # Examples
+    /// ```
+    /// # use std::sync::Arc;
+    /// # use pm_geometry::{Circle, Curve, ExtrusionSurface, Frame, OffsetSurface, ParameterAxis, Regularity, Surface};
+    /// # use pm_numerics::{Box2, Vec2, Vec3};
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap();
+    /// # let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// # let base = Surface::Extrusion(Arc::new(ExtrusionSurface::new(circle, Vec3::Z)));
+    /// let piece = Box2::new(Vec2::ZERO, Vec2::new(0.1, 1.0));
+    /// let at = |distance| OffsetSurface::on(base.clone(), distance).unwrap().regularity_in(piece);
+    /// assert_eq!(at(-1.0), Regularity::Regular);
+    /// // Past the axis, 2 away. The bounds of a cylinder change along its circle alone.
+    /// let past = Regularity::Open {
+    ///     ends_at_middle: true,
+    ///     halve: Some(ParameterAxis::U),
+    /// };
+    /// assert_eq!(at(-3.0), past);
+    /// ```
+    pub fn regularity_in(&self, piece: Box2) -> Regularity {
+        let middle = piece.center();
+        let at = self.base.derivatives(middle.x, middle.y, MAX_DERIVATIVE_ORDER);
+        let ends_at_middle = at
+            .fundamental_forms()
+            .is_none_or(|forms| !forms.principal().clears(self.distance));
+        let Some(higher) = self.base.higher_derivative_bounds(piece) else {
+            return Regularity::Open {
+                ends_at_middle,
+                halve: None,
+            };
+        };
+        let (hu, hv) = half_widths(piece, middle);
+        let (bounds, change) = FormBounds::over(&at, higher, hu, hv);
+        if !ends_at_middle && bounds.is_some_and(|b| b.clears(self.distance)) {
+            return Regularity::Regular;
+        }
+        Regularity::Open {
+            ends_at_middle,
+            halve: change.axis(piece),
+        }
+    }
+
+    /// Whether the surface is proven regular over `region`, with the normal of its base: (1 − d·κ₁)(1 − d·κ₂) > 0 at
+    /// every point of it, and both factors positive. Each smooth span is proven at once or in halves
+    /// ([`OffsetSurface::regularity_in`]), up to [`OFFSET_REGULARITY_HALVINGS`] times.
     ///
     /// # Parameters
     /// - `region`: the region of the parameter plane the surface is used over.
@@ -428,30 +485,17 @@ impl OffsetSurface {
 
     /// [`OffsetSurface::is_regular_over`] over a piece of one span of the base, halved up to `halvings` times.
     fn is_regular_over_piece(&self, piece: Box2, halvings: usize) -> bool {
-        let middle = piece.center();
-        let at = self.base.derivatives(middle.x, middle.y, MAX_DERIVATIVE_ORDER);
-        let Some(forms) = at.fundamental_forms() else {
-            return false;
-        };
-        if !forms.principal().clears(self.distance) {
-            return false;
-        }
-        let Some(higher) = self.base.higher_derivative_bounds(piece) else {
-            return false;
-        };
-        let (hu, hv) = half_widths(piece, middle);
-        let (bounds, open) = FormBounds::over(&at, higher, hu, hv);
-        if bounds.is_some_and(|b| b.clears(self.distance)) {
-            return true;
-        }
-        if halvings == 0 {
-            return false;
-        }
-        open.halves(piece).is_some_and(|parts| {
-            parts
+        match self.regularity_in(piece) {
+            Regularity::Regular => true,
+            Regularity::Open {
+                ends_at_middle: false,
+                halve: Some(axis),
+            } if halvings > 0 => axis
+                .halves(piece)
                 .into_iter()
-                .all(|half| self.is_regular_over_piece(half, halvings - 1))
-        })
+                .all(|half| self.is_regular_over_piece(half, halvings - 1)),
+            Regularity::Open { .. } => false,
+        }
     }
 
     /// Bounds of the first and third partials over `region`. Intersection and classification searches on the same

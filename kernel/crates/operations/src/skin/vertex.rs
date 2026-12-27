@@ -489,7 +489,8 @@ pub(super) fn met_with(
 /// vertex splits ([`split_vertex_plan`]).
 ///
 /// # Errors
-/// [`SkinError::VertexSplits`] where the vertex has no point and splits by no rule; [`SkinError::OverlapsAtRim`] at a
+/// [`SkinError::VertexSplits`] where the vertex has no point and splits by no rule, or where its new edges end farther
+/// from its point than the largest local tolerance; [`SkinError::OverlapsAtRim`] at a
 /// vertex of the boundary where the offsets of two faces that cut into each other end apart; [`SkinError::EdgeLost`]
 /// where the branch of a new edge does not run through the image of the vertex (it ends before it); those of
 /// [`step_vertex_plan`].
@@ -525,37 +526,46 @@ pub(super) fn vertex_plan(
     }) = at.image
     {
         // Every curve at the vertex is an image, with the parameter of the old one, or a branch, which has to run
-        // through the image: there the foot of the image, within the tolerances of both.
+        // through the image: there the foot of the image, within the tolerances of both. The tolerance of the image
+        // covers the ends of all of them, up to the largest local one: normals that differ within the tolerance of the
+        // vertex move the ends of the edges apart by a little more than they were.
         let mut on = BTreeMap::new();
+        let mut covers = tol;
         for corner in &at.corners {
             for key in corner.ends(steps, gaps) {
                 if on.contains_key(&key) {
                     continue;
                 }
                 let plan = edges[&key.0];
-                let t = match plan.span {
-                    None if slides && !plan.curve.eval(plan.at[key.1]).coincides(image, tol + plan.tol) => {
+                let own = plan.at[key.1];
+                let gap = |t: f64| plan.curve.eval(t).dist(image);
+                let (t, off) = match plan.span {
+                    None if slides && classify(gap(own), tol + plan.tol) == Comparison::Greater => {
                         let (t, off) = plan.curve.project(image, plan.at[0], plan.at[1]);
                         if !passes(plan, off, tol) {
                             return Err(SkinError::EdgeLost(key.0.edge()));
                         }
-                        t
+                        (t, off)
                     }
-                    None => plan.at[key.1],
+                    None => (own, gap(own)),
                     Some(_) => {
                         let lost = SkinError::EdgeLost(key.0.edge());
                         let (t, off) = at_point(plan, key.1, image, None).ok_or(lost)?;
                         if !passes(plan, off, vertex.tolerance()) {
                             return Err(lost);
                         }
-                        t
+                        (t, off)
                     }
                 };
+                covers = larger_tolerance(covers, off);
+                if exceeds_local_tolerance(covers) {
+                    return Err(SkinError::VertexSplits(vertex.id()));
+                }
                 on.insert(key, (0, t));
             }
         }
         return Ok(VertexPlan {
-            points: vec![(image, tol)],
+            points: vec![(image, covers)],
             on,
             corners: Vec::new(),
             mitres: Vec::new(),

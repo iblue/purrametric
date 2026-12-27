@@ -10178,7 +10178,8 @@ fn support_beyond(
 /// that the extension does not meet caps nothing: the contact curve changes its support onto it as before the end, and
 /// where nothing else caps the end there, the end fails, with the reason why the chain does not go on where there is
 /// one ([`Chain::refused`]). Where the next edge was left out by choice the contact curve leaves its support there,
-/// whatever lies beyond ([`TracedPiece::square`]).
+/// whatever lies beyond ([`TracedPiece::square`]). On the open boundary of a sheet a face that carries its support on
+/// up to the free edges caps nothing either ([`rim::carries_on_to_the_rim`]): the contact changes its support onto it.
 ///
 /// # Errors
 /// [`BlendUnsupported::Vertex`] at the vertex where the chain ends, where the curvature of the support or of the face
@@ -10202,6 +10203,9 @@ fn caps_beyond_end(
     };
     if piece.square[k] {
         return Ok(true);
+    }
+    if rim::carries_on_to_the_rim(world, piece, v, beyond) {
+        return Ok(false);
     }
     let support = world.face(piece.supports[side]);
     let contact = piece.contact(side);
@@ -11142,19 +11146,7 @@ impl<'w> Builder<'w> {
                         // At an apex the contact points of both pieces on the side of the fold lie inside their common
                         // support or beyond the axis: no change of support.
                         PieceEnd::Joint(..) if at_apex == Some(side) => CornerOn::Nothing,
-                        PieceEnd::Joint(j, kj) => {
-                            let other = if k != kj { side } else { 1 - side };
-                            if self.beyond.contains(&(i, side)) || self.beyond.contains(&(j, other)) {
-                                // Beyond the end of the extension on this side (a cap or a mitre on a part before):
-                                // the corner of the free rims ends nothing on the body, and a change of support there
-                                // splits no smooth edge.
-                                CornerOn::Nothing
-                            } else {
-                                let (a, b) = (piece.contact_at_end(side, k), traced[j].contact_at_end(other, kj));
-                                support_change(self.world, a, b, p, (tol, piece.radius))
-                                    .ok_or_else(|| unjoined(self.world, (piece, k), (&traced[j], kj)))?
-                            }
-                        }
+                        PieceEnd::Joint(j, kj) => self.joint_site((i, piece, k), (j, &traced[j], kj), side)?,
                         PieceEnd::Section => sections[&(i, k)].on[side],
                         // Where the cross section is an edge on a support, its contact point there lies inside it.
                         PieceEnd::RunOut(_, Some(far)) if far == side => CornerOn::Nothing,
@@ -12027,9 +12019,21 @@ impl<'w> Builder<'w> {
                 let limits = ContactEnds::of(caps, side);
                 let (a, b) = limits.over(piece.range);
                 if compare_parameters(a, b) != Comparison::Less {
+                    // A contact that has left before the change of support where this piece begins has no part on it.
+                    if matches!(cap.points[side].on, CapPointOn::Joint(_)) {
+                        continue;
+                    }
                     return Ok(false);
                 }
-                let (lo, hi) = if k == 0 { (place, end) } else { (end, place) };
+                // A change of support beyond the Vertex divides the way to the cap: each piece answers for its own
+                // part, and the crossing at the change cuts nothing off.
+                let from = clamp_exact(
+                    end,
+                    piece.range.0,
+                    piece.range.1,
+                    "the end of the Edge, or the change of support beyond it, which is the end of the piece",
+                );
+                let (lo, hi) = if k == 0 { (place, from) } else { (from, place) };
                 let crossings = self.contact_crossings((i, piece), side)?;
                 if crossings
                     .iter()
@@ -14563,6 +14567,33 @@ impl<'w> Builder<'w> {
             .cut_onto(caps, support, start)
             .map(|found| Sought { found, short: None })
             .map_err(|(partner, why)| BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), partner, why))
+    }
+
+    /// Where the contact Curve on `side` of the piece `i` passes at its end `k` to that of the piece `j`, joined there
+    /// with its end `l`: on the Edge or at the Vertex between their supports where these differ ([`support_change`]).
+    /// On nothing beyond the end of the extension on this side (a cap or a mitre on a part before): the corner of the
+    /// free rims ends nothing on the Body, and a change of support there splits no smooth Edge.
+    ///
+    /// # Errors
+    /// That of [`unjoined`] where no Edge between the two supports runs through the place.
+    ///
+    /// # Cost
+    /// One pass over the Lanes of the support where the supports differ.
+    fn joint_site(
+        &self,
+        (i, piece, k): (usize, &TracedPiece, usize),
+        (j, joined, l): (usize, &TracedPiece, usize),
+        side: usize,
+    ) -> Result<CornerOn, BlendError> {
+        let other = if k != l { side } else { 1 - side };
+        if self.beyond.contains(&(i, side)) || self.beyond.contains(&(j, other)) {
+            return Ok(CornerOn::Nothing);
+        }
+        let u = [piece.range.0, piece.range.1][k];
+        let within = (piece.contact_tolerance(side), piece.radius);
+        let (a, b) = (piece.contact_at_end(side, k), joined.contact_at_end(other, l));
+        support_change(self.world, a, b, piece.contact_point(side, u), within)
+            .ok_or_else(|| unjoined(self.world, (piece, k), (joined, l)))
     }
 
     /// The crossings that can still split this contact Curve. The caller owns a copy

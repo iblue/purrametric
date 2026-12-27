@@ -27,7 +27,7 @@ import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '..
 import { CONTINUITY_LEVELS, CONTINUITY_NAMES } from '../evaluate/settings';
 import { formatNumber, type MessageKey } from '../i18n/i18n';
 import { MAX_SPLINE_DEGREE } from '../modes/sketch/tools';
-import { PERCENT_PER_SHARE } from './expression';
+import { displayValue, PERCENT_PER_SHARE } from './expression';
 import {
   CheckField,
   ChoiceField,
@@ -756,7 +756,46 @@ function NetRows({ spec, failure, change }: SectionProps) {
   );
 }
 
-/** The section of the edges: a row per edge of the rebuilt faces with its condition, once the kernel reports them. */
+/** The text of an edge that misses a level by a little; none for G0, whose gap the tolerance of the edge covers. */
+const MISSED_TEXTS: Readonly<Record<ContinuityLevel, MessageKey | null>> = {
+  G0: null,
+  G1: 'freeform.missed.G1',
+  G2: 'freeform.missed.G2',
+  G3: 'freeform.missed.G3',
+};
+
+/**
+ * What the page says of the levels an edge misses although the net is accepted, the lowest first: the text and the
+ * value in the unit it is read in, degrees for the angle and percent for the shares of the curvature and of its rate.
+ *
+ * # Preconditions
+ * None.
+ */
+export function missedNotes(
+  edge: Revived<FreeformEdgeView>,
+): readonly { readonly text: MessageKey; readonly value: number }[] {
+  return edge.missed.flatMap(({ level, value }) => {
+    const text = MISSED_TEXTS[level];
+    return text === null ? [] : [{ text, value: displayValue(level === 'G1' ? 'angle' : 'percent', value) }];
+  });
+}
+
+/** How far an edge misses the levels of its condition, a note per level (see `missedNotes`). */
+function MissedNotes({ edge }: { readonly edge: Revived<FreeformEdgeView> }) {
+  const t = useTranslate();
+  const nameLabel = useNameLabel();
+  const locale = useUi((state) => state.locale);
+  return missedNotes(edge).map(({ text, value }) => (
+    <div key={text} className="pm-note">
+      {t(text, { o0: nameLabel(edge.edge), n0: formatNumber(locale, value) })}
+    </div>
+  ));
+}
+
+/**
+ * The section of the edges: a row per edge of the rebuilt faces with its condition, once the kernel reports them, and
+ * below them how far those edges are off that the net does not meet to the kernel's own measure.
+ */
 function EdgeRows({ spec, change }: Omit<SectionProps, 'failure'>) {
   const t = useTranslate();
   const report = useAppState(freeformReportOf);
@@ -765,6 +804,9 @@ function EdgeRows({ spec, change }: Omit<SectionProps, 'failure'>) {
     <Section title="freeform.edges" icon="freeform">
       {edges.map((edge) => (
         <EdgeRow key={edge.edge} spec={spec} edge={edge} change={change} />
+      ))}
+      {edges.map((edge) => (
+        <MissedNotes key={edge.edge} edge={edge} />
       ))}
       <div className="pm-note">{t('freeform.edgesHint')}</div>
     </Section>

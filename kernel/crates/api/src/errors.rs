@@ -29,12 +29,13 @@ use pm_features::{
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_fwpart::{Cause, Stop, TranslationError};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
+use pm_geometry::Continuity;
 use pm_naming::{Name, NameError};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3};
 use pm_operations::{
-    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_MAX_SPANS, FreeformError, ImportError,
-    KnitError, LoftError, MeowError, NoChartReason, OffsetFacesError, PatchError, PipeCutError, PlanarError,
-    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
+    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_JOINT_LIMITS, FREEFORM_MAX_SPANS,
+    FreeformError, ImportError, KnitError, LoftError, MeowError, NoChartReason, OffsetFacesError, PatchError,
+    PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -45,6 +46,9 @@ use pm_topology::ImageError;
 use crate::form::wire_parameter;
 use crate::interference::InterferenceRefusal;
 use crate::names::NameTable;
+
+/// Percent per share: a unit conversion.
+const PERCENT: f64 = 100.0;
 
 /// The code and the data of an error while it is described.
 #[derive(Debug, Default)]
@@ -1072,7 +1076,18 @@ impl Coded for OperationFailure {
                         data.segment("EdgeOff").number(gap).number(MAX_LOCAL_TOL);
                     }
                     FreeformError::ContinuityMissed { order, measured, .. } => {
-                        data.segment("ContinuityMissed").index(order.order()).number(measured);
+                        // The angle in degrees, the relative differences in percent, as the user reads them.
+                        let limit = FREEFORM_JOINT_LIMITS.of(order);
+                        let (level, [measured, limit]) = match order {
+                            Continuity::G0 => unreachable!("a gap is an Edge too far off"),
+                            Continuity::G1 => ("G1", [measured, limit].map(f64::to_degrees)),
+                            Continuity::G2 => ("G2", [measured, limit].map(|share| share * PERCENT)),
+                            Continuity::G3 => ("G3", [measured, limit].map(|share| share * PERCENT)),
+                        };
+                        data.segment("ContinuityMissed")
+                            .segment(level)
+                            .number(measured)
+                            .number(limit);
                     }
                     FreeformError::CornerOffTangent { angle, .. } => {
                         // In degrees, as the user reads angles.
@@ -1105,6 +1120,9 @@ impl Coded for OperationFailure {
                     }
                     FreeformError::NetNotOrdered { deviation: None, .. } => {
                         data.segment("NetNeverOrdered").index(FREEFORM_MAX_SPANS);
+                    }
+                    FreeformError::SidesNotOrdered { .. } => {
+                        data.segment("SidesNotOrdered").index(FREEFORM_MAX_SPANS);
                     }
                     FreeformError::NotConverged { .. } => {
                         data.segment("NotConverged");
@@ -1382,6 +1400,9 @@ impl Coded for BlendError {
             }
             BlendError::NoCap(_) => {
                 data.segment("NoCap");
+            }
+            BlendError::SheetOpen(..) => {
+                data.segment("SheetOpen");
             }
             BlendError::WallBeyondEnd(..) => {
                 data.segment("WallBeyondEnd");
@@ -3170,6 +3191,29 @@ mod tests {
     }
 
     #[test]
+    fn an_end_in_the_opening_of_a_sheet_is_named_by_its_vertex_and_the_free_edge() {
+        let (end, free) = (
+            Name::numbered(None, Token::Point, 5),
+            Name::numbered(None, Token::Line, 6),
+        );
+        let error = BlendError::SheetOpen(
+            <pm_topology::VertexId as pm_arena::Id>::from_index(3),
+            <pm_topology::EdgeId as pm_arena::Id>::from_index(4),
+        );
+        let failure = OperationFailure {
+            operation: OperationKind::Blend,
+            error: OperationError::Blend(Box::new(error)),
+            objects: vec![end.clone(), free.clone()],
+            position: Some(Vec3::X),
+        };
+        let mut names = NameTable::new();
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Blend.SheetOpen");
+        assert_eq!(view.objects, vec![names.id(&end), names.id(&free)]);
+        assert_eq!(view.position, Some([1.0, 0.0, 0.0]));
+    }
+
+    #[test]
     fn an_unverified_boundary_does_not_claim_a_tolerance_violation() {
         let edge = <pm_topology::EdgeId as pm_arena::Id>::from_index(3);
         let interval = pm_geometric_algorithms::UnverifiedInterval {
@@ -3449,10 +3493,24 @@ mod tests {
                 FreeformError::ContinuityMissed {
                     edge,
                     order: Continuity::G1,
-                    measured: 0.5,
+                    measured: std::f64::consts::FRAC_PI_2,
                 },
-                "Operation.Freeform.ContinuityMissed",
-                vec![1.0, 0.5],
+                "Operation.Freeform.ContinuityMissed.G1",
+                vec![90.0, FREEFORM_JOINT_LIMITS.angle.to_degrees()],
+            ),
+            (
+                FreeformError::ContinuityMissed {
+                    edge,
+                    order: Continuity::G2,
+                    measured: 0.25,
+                },
+                "Operation.Freeform.ContinuityMissed.G2",
+                vec![25.0, 0.5],
+            ),
+            (
+                FreeformError::SidesNotOrdered { face: face_id },
+                "Operation.Freeform.SidesNotOrdered",
+                vec![50.0],
             ),
             (
                 FreeformError::CornerOffTangent {
