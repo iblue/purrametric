@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { type ConstraintKind, constraintOps } from './constraints';
 import { curveEnds, lookupSketch, type ViewGeometry } from './sketch-model';
-import { LINE_1, MODEL, TEST_OUTSIDE, TEST_SKETCH } from './sketch.fixture';
+import { LINE_1, MODEL, PARALLEL, TEST_OUTSIDE, TEST_SKETCH, withOwnOffset } from './sketch.fixture';
 
 /** The curves of the sketch of the tests of smoothness, which meet at their ends as named. */
 const SMOOTH = {
@@ -469,5 +469,23 @@ describe('constraintOps of a point in the middle of a curve', () => {
         expect([kind, curve, smooth(kind, [305, curve])]).toEqual([kind, curve, []]);
       }
     }
+  });
+});
+
+describe('the relations of an offset of curves of the sketch', () => {
+  const lookup = lookupSketch(withOwnOffset(), TEST_OUTSIDE);
+  const types = (kind: ConstraintKind, selection: readonly NameId[]) =>
+    constraintOps(kind, selection, lookup).map((op) => op.type === 'addConstraint' && op.constraint.type);
+
+  it('are those of the kind of each of its curves, as they move', () => {
+    expect(types('horizontal', [4])).toEqual(['horizontalLine']);
+    expect(types('parallel', [4, LINE_1])).toEqual(['parallel']);
+  });
+
+  it('are points on its freeform curve and nothing else', () => {
+    expect(types('pointOnCurve', [1, PARALLEL])).toEqual(['pointOnCurve']);
+    expect(types('midpoint', [1, PARALLEL])).toEqual([]);
+    expect(types('tangent', [PARALLEL, 4])).toEqual([]);
+    expect(types('curvatureContinuous', [PARALLEL, 4])).toEqual([]);
   });
 });

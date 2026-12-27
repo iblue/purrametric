@@ -216,7 +216,8 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             }
             SketchOp::Extend { entity, end, target } => nested.extend([*entity, *end, *target]),
             SketchOp::ShowHandle { entity, end } => nested.extend([*entity, *end]),
-            SketchOp::AddPoint { .. } | SketchOp::Derive { .. } => {}
+            // The sources of an offset are entities of the sketch.
+            SketchOp::AddPoint { .. } | SketchOp::OffsetEntities { .. } | SketchOp::Derive { .. } => {}
         }
         references.extend(nested.into_iter().map(|r| (r, DerivationKind::Convert)));
         references.extend(planes.into_iter().map(|r| (r, DerivationKind::Plane)));
@@ -480,6 +481,18 @@ impl<'a> Translation<'a> {
                 entities: self.sources(entities, at, ops)?,
                 line: r(line)?,
             },
+            SketchOp::OffsetEntities {
+                entities,
+                distance,
+                construction,
+            } => {
+                kernel_kind(DerivationKindSpec::Offset { distance: *distance })?;
+                SketchEdit::OffsetEntities {
+                    sources: self.sources(entities, at, ops)?,
+                    distance: *distance,
+                    construction: *construction,
+                }
+            }
             SketchOp::AddPattern {
                 seeds,
                 layout,
@@ -598,7 +611,7 @@ impl<'a> Translation<'a> {
                 }
                 if let (DerivationKind::Offset { distance, .. }, false) = (kind, old.own.is_empty()) {
                     return Ok(SketchEdit::SetOffsetDistance {
-                        derivation: SketchRef::Name(name),
+                        offset: SketchRef::Name(name),
                         distance,
                     });
                 }
@@ -711,7 +724,7 @@ impl<'a> Translation<'a> {
     fn sources(&self, sources: &[WireRef], at: usize, ops: &[SketchOp]) -> Result<Vec<SketchRef>, Refusal> {
         if sources.is_empty() {
             return Err(Refusal::BadRequest(format!(
-                "operation {at} repeats or mirrors nothing"
+                "operation {at} repeats, mirrors or offsets nothing"
             )));
         }
         sources
@@ -843,11 +856,10 @@ fn reference_image(scope: SketchScope<'_>, kind: DerivationKind, source: &Name) 
 }
 
 /// The edit that adds a derivation of `kind` from the objects named `sources` outside the sketch, with what it yields
-/// in the plane of the sketch now; an offset of entities of the sketch is found by the sketch itself.
+/// in the plane of the sketch now.
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] without sources, and for an offset of some of the sketch and some outside; those of
-/// [`SketchScope::references`] and [`SketchScope::yielded`].
+/// [`Refusal::BadRequest`] without sources; those of [`SketchScope::references`] and [`SketchScope::yielded`].
 fn derivation_edit(
     kind: DerivationKind,
     sources: &[Name],
@@ -856,19 +868,6 @@ fn derivation_edit(
 ) -> Result<SketchEdit, Refusal> {
     if sources.is_empty() {
         return Err(Refusal::BadRequest("a derivation without sources".to_string()));
-    }
-    let own = sources.iter().filter(|name| scope.sketch.object(name).is_ok()).count();
-    if let (DerivationKind::Offset { distance, .. }, true) = (kind, own > 0) {
-        if own < sources.len() {
-            return Err(Refusal::BadRequest(
-                "an offset of entities of the sketch and of objects outside it".to_string(),
-            ));
-        }
-        return Ok(SketchEdit::OffsetEntities {
-            distance,
-            entities: sources.iter().cloned().map(SketchRef::Name).collect(),
-            construction,
-        });
     }
     let references = scope.references(sources)?;
     let derived = scope.yielded(kind, &references, None)?;
@@ -1197,9 +1196,9 @@ pub fn snap_point_views(
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions but that
 /// of a spline or a conic, as many as its kind says for a shape but a conic, none for the operations that only change
-/// or remove; `Chamfer`, `Fillet`, `Mirror`, `AddPattern`, `SetPattern`, `Split`, `Trim`, `Extend` and `Derive` depend
-/// on the geometry, `ShowHandle` creates two or none, a spline and a conic added the legs they lack after themselves,
-/// and the edits of a spline's form the points and legs its new form takes.
+/// or remove; `Chamfer`, `Fillet`, `Mirror`, `OffsetEntities`, `AddPattern`, `SetPattern`, `Split`, `Trim`, `Extend`
+/// and `Derive` depend on the geometry, `ShowHandle` creates two or none, a spline and a conic added the legs they lack
+/// after themselves, and the edits of a spline's form the points and legs its new form takes.
 fn creates(op: &SketchOp) -> Option<u32> {
     match op {
         SketchOp::AddEntity {
@@ -1214,6 +1213,7 @@ fn creates(op: &SketchOp) -> Option<u32> {
         SketchOp::Chamfer { .. }
         | SketchOp::Fillet { .. }
         | SketchOp::Mirror { .. }
+        | SketchOp::OffsetEntities { .. }
         | SketchOp::AddPattern { .. }
         | SketchOp::SetPattern { .. }
         | SketchOp::DissolvePattern { .. } => None,
@@ -2072,10 +2072,12 @@ pub fn sketch_view(
             .map(|(_, d)| SketchDerivationView {
                 name: names.id(&d.name),
                 kind: kind_spec(d.kind),
-                sources: match &d.own[..] {
-                    [] => d.sources.iter().map(|r| names.id(r.name())).collect(),
-                    own => own.iter().map(|s| names.id(&sketch.entity(s.entity).name)).collect(),
-                },
+                sources: d.sources.iter().map(|r| names.id(r.name())).collect(),
+                own_sources: d
+                    .own
+                    .iter()
+                    .map(|source| names.id(&sketch.entity(source.entity).name))
+                    .collect(),
                 construction: d.construction,
                 held: d.held,
                 link: parts

@@ -19,7 +19,7 @@
 use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use pm_geometry::{ChainCarriage, ChainPiece, CurveChain, CurveEval, MAX_NURBS_DEGREE, PointChange};
 use pm_numerics::{
@@ -27,10 +27,10 @@ use pm_numerics::{
 };
 
 use crate::curve::{Degenerate, PlacedCurve, placed_curve};
-use crate::curve_change::{ArcChange, CurveChange, LaidCurve};
+use crate::curve_change::{ArcChange, CurveChange};
 use crate::entity::EntityGeometry;
-
 use crate::id::PatternId;
+use crate::own_nodes::lying_with_nodes;
 
 use super::Steps;
 use super::motion::{Derivative, Moved};
@@ -49,7 +49,11 @@ pub(crate) enum Reach {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Along<K> {
     /// The curve.
-    pub path: LaidCurve<K>,
+    pub path: Arc<EntityGeometry<K>>,
+    /// The places of the fit points, of a closed spline with the first repeated, that the nodes of a spline through
+    /// points belong to which has its own: they go with the points ([`pm_geometry::moved_nodes`]). None for every other
+    /// curve.
+    pub laid: Option<Arc<Vec<Vec3>>>,
     /// How far along it.
     pub reach: Reach,
     /// From the end of the curve towards its start.
@@ -67,11 +71,17 @@ impl<K: Copy> Along<K> {
     /// The same motion with every point named by `f`.
     pub fn map<Q>(&self, f: impl Fn(K) -> Q) -> Along<Q> {
         Along {
-            path: self.path.map(f),
+            path: Arc::new(self.path.map(|&k| f(k))),
+            laid: self.laid.clone(),
             reach: self.reach,
             reverse: self.reverse,
             turned: self.turned,
         }
+    }
+
+    /// The curve with its points where they lie `at`, the nodes of its own gone along.
+    fn lying(&self, at: impl Fn(K) -> Vec3) -> EntityGeometry<Vec3> {
+        lying_with_nodes(&self.path, self.laid.as_ref().map(|laid| laid.as_slice()), |&k| at(k))
     }
 
     /// The motion where its points lie `at`; none where they give no curve or one without a length.
@@ -79,7 +89,7 @@ impl<K: Copy> Along<K> {
     /// # Cost
     /// That of [`PlacedPath::new`] and [`PlacedPath::motion`].
     pub fn motion(&self, at: impl Fn(K) -> Vec3) -> Option<Transform> {
-        PlacedPath::new(&self.path.lying(at), self.reverse, self.turned)
+        PlacedPath::new(&self.lying(at), self.reverse, self.turned)
             .ok()?
             .motion(self.reach)
     }
@@ -102,7 +112,7 @@ impl<K: Copy> Along<K> {
 
     /// The path of `pattern` in `placed`, laid anew where it lies elsewhere there than with its points `at`.
     fn kept<'a>(&self, pattern: PatternId, at: impl Fn(K) -> Vec3, placed: &'a mut PlacedPaths) -> &'a mut KeptPath {
-        let geometry = self.path.lying(at);
+        let geometry = self.lying(at);
         let lies_there = |kept: &KeptPath| {
             equal_exact(
                 &kept.geometry,
@@ -435,6 +445,8 @@ impl PlacedPath {
         let forwards = compare_exact(from, to, "two parameters of one curve, in either order") != Ordering::Greater;
         let (lo, hi) = if forwards { (from, to) } else { (to, from) };
         let mut swept = match change {
+            // No pattern goes along one.
+            CurveChange::Ellipse(_) | CurveChange::EllipticalArc(_) | CurveChange::Conic(_) => return None,
             CurveChange::Arc(arc) => self.swept_around(arc, lo, hi),
             CurveChange::Controls { knots, .. } if knots.degree() > CUBIC => {
                 self.swept_through(&*RATE_PLACES, change, lo, hi)
@@ -442,7 +454,6 @@ impl PlacedPath {
             CurveChange::Line { .. } | CurveChange::Through(_) | CurveChange::Controls { .. } | CurveChange::Fixed => {
                 self.swept_through(&*CUBIC_PLACES, change, lo, hi)
             }
-            CurveChange::Conic(_) | CurveChange::Ellipse(_) => unreachable!("no pattern goes along a conic"),
         }?;
         if !forwards {
             for swept in &mut swept {
@@ -590,14 +601,13 @@ const CHANGE_SHARE: f64 = 1e-6;
 #[cfg(test)]
 mod tests {
     use std::f64::consts::FRAC_PI_2;
-    use std::sync::Arc;
 
     use pm_geometry::CubicEnds;
     use pm_numerics::sin_cos;
 
     use super::*;
     use crate::entity::{ArcEntity, ControlPointSplineEntity, InterpolatingSplineEntity, LineEntity};
-    use crate::pattern::motion::Axis;
+    use crate::pattern::Axis;
 
     /// A path by the places of its points, which its motions name by their index.
     struct Path {
@@ -611,10 +621,8 @@ mod tests {
     impl Path {
         fn along(&self, reach: Reach, reverse: bool, turned: bool) -> Along<usize> {
             Along {
-                path: LaidCurve {
-                    geometry: Arc::new(self.geometry.clone()),
-                    laid: self.laid.clone().map(Arc::new),
-                },
+                path: Arc::new(self.geometry.clone()),
+                laid: self.laid.clone().map(Arc::new),
                 reach,
                 reverse,
                 turned,

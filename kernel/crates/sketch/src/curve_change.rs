@@ -1,62 +1,18 @@
-//! How the curve of an entity changes with the points that give it: the derivatives of a place on it and of its rate by
-//! every coordinate of every point. A pattern along a curve and an offset of a curve lead a solve by them.
+//! How the curve of an entity changes with its points: what the equations of the points that follow a curve are led by,
+//! those of the instances of a pattern along it and those of an offset.
 //!
-//! A place is followed at the same share of the range of the curve, whose parameters may change with its points: of a
-//! line at the same share of its length, of an arc of its opening. The rate is that by the parameter as it was.
+//! A place of the curve is followed at the same parameter, on an arc at the same share of its opening. By every point of
+//! the entity the change of the place and that of the derivative by the parameter are a matrix each ([`PointChange`]).
 
 use std::cmp::Ordering;
-use std::sync::Arc;
 
-use pm_geometry::{Curve, CurveEval, InterpolationChange, KnotVector, NodeRule, PointChange, moved_nodes};
-use pm_numerics::{Mat3, Vec3, compare_exact, equal_exact, sin_cos};
+use pm_geometry::{Curve, CurveEval, Ellipse, InterpolationChange, KnotVector, NodeRule, PointChange};
+use pm_numerics::{Mat3, Vec3, compare_exact, sin_cos};
 
 use crate::curve::{PlacedCurve, spline_nodes};
 use crate::entity::{ArcEntity, ConicEntity, EntityGeometry, HANDLE_REACH};
 use crate::pattern::{Axis, Lead};
 use crate::quantity::apex_weight;
-
-/// The curve of an entity by the points it follows from, wherever these come to lie; `K` names a point.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct LaidCurve<K> {
-    /// The entity.
-    pub geometry: Arc<EntityGeometry<K>>,
-    /// The places of the fit points, of a closed spline with the first repeated, that the nodes of a spline through
-    /// points belong to which has its own: they go with the points ([`pm_geometry::moved_nodes`]). None for every other
-    /// curve.
-    pub laid: Option<Arc<Vec<Vec3>>>,
-}
-
-impl<K: Copy> LaidCurve<K> {
-    /// The points the curve follows from.
-    pub fn points(&self) -> Vec<K> {
-        self.geometry.points()
-    }
-
-    /// The same curve with every point named by `f`.
-    pub fn map<Q>(&self, f: impl Fn(K) -> Q) -> LaidCurve<Q> {
-        LaidCurve {
-            geometry: Arc::new(self.geometry.map(|&k| f(k))),
-            laid: self.laid.clone(),
-        }
-    }
-
-    /// The curve with its points where they lie `at`, the nodes of its own gone along.
-    pub fn lying(&self, at: impl Fn(K) -> Vec3) -> EntityGeometry<Vec3> {
-        let mut curve = self.geometry.map(|&k| at(k));
-        if let (EntityGeometry::InterpolatingSpline(spline), Some(laid)) = (&mut curve, &self.laid) {
-            let there: Vec<Vec3> = spline.chain().copied().collect();
-            let stays = equal_exact(
-                &there,
-                &**laid,
-                "places against those the nodes belong to: where none moved, the nodes stay to the last digit",
-            );
-            if let (false, Some(nodes)) = (stays, &spline.nodes) {
-                spline.nodes = Some(moved_nodes(nodes, laid, &there));
-            }
-        }
-        curve
-    }
-}
 
 /// How the curve of an entity changes with its points, in their order ([`EntityGeometry::points`]).
 pub(crate) enum CurveChange {
@@ -68,17 +24,22 @@ pub(crate) enum CurveChange {
     Through(Box<InterpolationChange>),
     /// A spline by so many control points, linear in them.
     Controls { knots: KnotVector, count: usize },
-    /// A conic, by the parameter of its rational quadratic.
-    Conic(Box<ConicEntity<Vec3>>),
-    /// An ellipse or an arc of one, by the angle of its parameter.
+    /// An ellipse, by the angle of its parametrization.
     Ellipse(Box<EllipseChange>),
+    /// An arc of an ellipse, by the same angle.
+    EllipticalArc(Box<EllipticalArcChange>),
+    /// A conic, by the parameter of its rational quadratic.
+    Conic(Box<ConicChange>),
     /// A curve of the model, which follows from no point.
     Fixed,
 }
 
 impl CurveChange {
-    /// The changes of the curve `placed` of `geometry`; none for an entity whose curve follows from more than its
-    /// points, a circle, and for one without a curve of its own.
+    /// The changes of the curve `placed` of `geometry`; none for an entity without a curve that follows from its points
+    /// alone, and for an arc whose points give no plane.
+    ///
+    /// # Cost
+    /// O(1); for a spline through n points O(n) and an allocation of that size, for one by control points its knots.
     pub(crate) fn of(geometry: &EntityGeometry<Vec3>, placed: &PlacedCurve) -> Option<CurveChange> {
         match geometry {
             EntityGeometry::Line(line) => Some(CurveChange::Line {
@@ -99,19 +60,19 @@ impl CurveChange {
                 knots: spline.knot_vector().ok()?,
                 count: spline.points.len(),
             }),
-            EntityGeometry::FixedCurve(_) => Some(CurveChange::Fixed),
-            EntityGeometry::Conic(conic) => Some(CurveChange::Conic(Box::new(*conic))),
-            EntityGeometry::Ellipse(ellipse) => {
-                let [center, major, minor] = [ellipse.center, ellipse.major, ellipse.minor];
-                Some(CurveChange::Ellipse(Box::new(EllipseChange::of(
-                    placed,
-                    [center, major, minor],
-                )?)))
+            EntityGeometry::Ellipse(e) => {
+                let change = EllipseChange::of(&placed.curve, [e.center, e.major, e.minor]);
+                Some(CurveChange::Ellipse(Box::new(change)))
             }
             EntityGeometry::EllipticalArc(arc) => {
-                let whole = EllipseChange::of(placed, [arc.center, arc.major, arc.minor])?;
-                Some(CurveChange::Ellipse(Box::new(whole.between_its_ends(placed))))
+                let change = EllipticalArcChange {
+                    ellipse: EllipseChange::of(&placed.curve, [arc.center, arc.major, arc.minor]),
+                    ends: [placed.t0, placed.t1],
+                };
+                Some(CurveChange::EllipticalArc(Box::new(change)))
             }
+            EntityGeometry::Conic(conic) => Some(CurveChange::Conic(Box::new(ConicChange::of(conic)))),
+            EntityGeometry::FixedCurve(_) => Some(CurveChange::Fixed),
             EntityGeometry::Point(_)
             | EntityGeometry::Circle(_)
             | EntityGeometry::Text(_)
@@ -126,8 +87,9 @@ impl CurveChange {
             CurveChange::Arc(_) => ARC_POINTS,
             CurveChange::Through(change) => change.count(),
             CurveChange::Controls { count, .. } => *count,
+            CurveChange::Ellipse(_) => ELLIPSE_POINTS,
+            CurveChange::EllipticalArc(_) => ELLIPTICAL_ARC_POINTS,
             CurveChange::Conic(_) => CONIC_POINTS,
-            CurveChange::Ellipse(ellipse) => ellipse.count(),
             CurveChange::Fixed => 0,
         }
     }
@@ -138,12 +100,12 @@ impl CurveChange {
         match self {
             CurveChange::Line { .. }
             | CurveChange::Arc(_)
-            | CurveChange::Conic(_)
             | CurveChange::Ellipse(_)
+            | CurveChange::EllipticalArc(_)
             | CurveChange::Fixed => vec![lo, hi],
-            CurveChange::Through(_) | CurveChange::Controls { .. } => match &placed.curve {
+            CurveChange::Through(_) | CurveChange::Controls { .. } | CurveChange::Conic(_) => match &placed.curve {
                 Curve::Nurbs(curve) => curve.speed_spans(lo, hi),
-                _ => unreachable!("the curve of a spline is a NURBS"),
+                _ => unreachable!("the curve of a spline and of a conic is a NURBS"),
             },
         }
     }
@@ -172,15 +134,16 @@ impl CurveChange {
                 }
                 changes
             }
-            CurveChange::Conic(conic) => conic_changes(conic, t).to_vec(),
-            CurveChange::Ellipse(ellipse) => ellipse.at(t),
+            CurveChange::Ellipse(ellipse) => ellipse.at(t).to_vec(),
+            CurveChange::EllipticalArc(arc) => arc.at(t).to_vec(),
+            CurveChange::Conic(conic) => conic.at(t).to_vec(),
             CurveChange::Fixed => Vec::new(),
         }
     }
 }
 
 /// The points of an arc: its centre, its start, its middle and its end, in the order of [`EntityGeometry::points`].
-pub(crate) const ARC_POINTS: usize = 4;
+const ARC_POINTS: usize = 4;
 
 /// How an arc changes with its points: by its angle θ from the start, C = c + cos θ q + sin θ (n × q), with q the way
 /// from the centre c to the start and n the unit normal of the plane through start, middle and end. A place is followed
@@ -253,282 +216,292 @@ impl ArcChange {
     }
 }
 
-/// The points of a conic: its start, its end, its apex and its shoulder, in the order of [`EntityGeometry::points`].
-const CONIC_POINTS: usize = 4;
-
-/// How a conic changes with its points at the parameter `t` of its rational quadratic
-/// C = (b₀ S + b₁ w A + b₂ E) / W with b = ((1 − t)², 2t (1 − t), t²) and W = b₀ + b₁ w + b₂: by S, E and A with their
-/// shares in it, and by the weight w of the apex, which follows from the shoulder ([`apex_weight`]), by b₁ (A − C) / W.
-fn conic_changes(conic: &ConicEntity<Vec3>, t: f64) -> [PointChange; CONIC_POINTS] {
-    let middle = conic.middle();
-    let (w, by_shoulder, by_median) = apex_weight(conic.shoulder - middle, conic.apex - middle);
-    let u = 1.0 - t;
-    let (basis, rates) = ([u * u, 2.0 * t * u, t * t], [-2.0 * u, 2.0 * (u - t), 2.0 * t]);
-    let one_over = 1.0 / (basis[0] + basis[1] * w + basis[2]);
-    let whole_rate = rates[0] + rates[1] * w + rates[2];
-    let weights = [1.0, w, 1.0];
-    let shares: [f64; 3] = std::array::from_fn(|i| basis[i] * weights[i] * one_over);
-    let share_rates: [f64; 3] = std::array::from_fn(|i| (rates[i] * weights[i] - shares[i] * whole_rate) * one_over);
-    let points = [conic.start, conic.apex, conic.end];
-    let sum = |by: &[f64; 3]| points.iter().zip(by).fold(Vec3::ZERO, |sum, (&p, &k)| sum + p * k);
-    let to_apex = conic.apex - sum(&shares);
-    let by_weight = to_apex * (basis[1] * one_over);
-    let by_weight_rate =
-        (to_apex * (rates[1] - basis[1] * whole_rate * one_over) - sum(&share_rates) * basis[1]) * one_over;
-    // The ends take half of the middle of the chord each, from which the shoulder and the apex are seen.
-    let of_ends = (by_shoulder + by_median) * -0.5;
-    let change = |k: Option<usize>, weight: Vec3| {
-        let (share, rate) = k.map_or((0.0, 0.0), |k| (shares[k], share_rates[k]));
-        PointChange {
-            place: Mat3::IDENTITY * share + Mat3::outer_product(by_weight, weight),
-            rate: Mat3::IDENTITY * rate + Mat3::outer_product(by_weight_rate, weight),
-        }
-    };
-    [
-        change(Some(0), of_ends),
-        change(Some(2), of_ends),
-        change(Some(1), by_median),
-        change(None, by_shoulder),
-    ]
+/// The change of a place that goes with a point by `place` and of the rate there by `rate`, both the same in every
+/// direction.
+fn alike(place: f64, rate: f64) -> PointChange {
+    PointChange {
+        place: Mat3::IDENTITY * place,
+        rate: Mat3::IDENTITY * rate,
+    }
 }
 
-/// The points that give an ellipse: its centre and the ends of its semi-axes, in the order of
-/// [`EntityGeometry::points`].
+/// The points of an ellipse: its centre and the ends of its semi-axes, in the order of [`EntityGeometry::points`].
 const ELLIPSE_POINTS: usize = 3;
 
-/// How an ellipse changes with its points: C = c + cos θ p + sin θ q, with p the longer semi-axis and q the shorter
-/// one, across p in the plane of the sketch and as long as the way to its point. Of an arc of it a place is followed at
-/// the same share of the opening.
+/// How an ellipse changes with its points: C = c + X a x + Y b y with X and Y the cosine and the sine of its angle, x the
+/// direction of the longer semi-axis from the centre c to its point, y the one across it, a the length of that semi-axis
+/// and b that of the other one, whose direction does not count. A place is followed at the same angle.
 pub(crate) struct EllipseChange {
-    /// p and q.
-    x: Vec3,
-    y: Vec3,
-    /// The change of p and of q with the centre and the ends of the semi-axes; that of c is the identity by the centre.
-    by_x: [Mat3; ELLIPSE_POINTS],
-    by_y: [Mat3; ELLIPSE_POINTS],
-    /// Of an arc the angles of its ends and the changes of these with each of its points; none for the whole ellipse.
-    ends: Option<EllipseEnds>,
-}
-
-/// The points of an arc of an ellipse, those of the ellipse and its start, its middle and its end.
-const ELLIPTICAL_ARC_POINTS: usize = ELLIPSE_POINTS + 3;
-
-/// The ends of an arc of an ellipse by its parameter, with their changes with every point.
-struct EllipseEnds {
-    range: (f64, f64),
-    by_start: [Vec3; ELLIPTICAL_ARC_POINTS],
-    by_end: [Vec3; ELLIPTICAL_ARC_POINTS],
+    ellipse: Ellipse,
+    /// The points at the ends of the longer and of the shorter semi-axis, by their positions in the order of the points.
+    axes: [usize; 2],
+    /// The direction from the centre to the end of the shorter semi-axis.
+    shorter: Vec3,
 }
 
 impl EllipseChange {
-    /// That of the ellipse `placed` with the `places` of its points; none where these give no axis.
-    fn of(placed: &PlacedCurve, places: [Vec3; ELLIPSE_POINTS]) -> Option<EllipseChange> {
-        const NONE: Mat3 = Mat3::ZERO;
-        let Curve::Ellipse(ellipse) = &placed.curve else {
-            unreachable!("the curve of an ellipse is one")
+    /// That of the ellipse `curve` with its centre and the ends of its semi-axes at `points`.
+    ///
+    /// # Preconditions
+    /// The curve is the ellipse of these points.
+    fn of(curve: &Curve, points: [Vec3; ELLIPSE_POINTS]) -> EllipseChange {
+        let Curve::Ellipse(ellipse) = curve else {
+            unreachable!("the curve of an ellipse and of an arc of one is an ellipse");
         };
-        let [center, major, minor] = places;
-        let frame = ellipse.frame();
-        let (along, across) = (frame.x(), frame.y());
-        let (longer, shorter, to_shorter) = match compare_exact(
-            (major - center).dot(along).abs(),
-            (minor - center).dot(along).abs(),
-            "which of two points that lie across from each other the frame was laid through: the one along it",
+        let [center, major, minor] = points;
+        let ways = [major - center, minor - center];
+        // The longer one runs along the x axis of the ellipse.
+        let x = ellipse.frame().x();
+        let along = ways.map(|way| way.cross(x).length());
+        let axes = match compare_exact(
+            along[0],
+            along[1],
+            "the semi-axis that is the x axis of the ellipse against the one across it",
         ) {
-            Ordering::Greater | Ordering::Equal => (1, 2, minor - center),
-            Ordering::Less => (2, 1, major - center),
+            Ordering::Less | Ordering::Equal => [0, 1],
+            Ordering::Greater => [1, 0],
         };
-        let outwards = to_shorter.normalized()?;
-        let turned = Mat3::cross_product(frame.z())
-            * (Mat3::IDENTITY - Mat3::outer_product(along, along))
-            * (ellipse.minor() / ellipse.major());
-        let grown = Mat3::outer_product(across, outwards);
-        let mut by_x = [NONE; ELLIPSE_POINTS];
-        let mut by_y = [NONE; ELLIPSE_POINTS];
-        (by_x[0], by_x[longer]) = (NONE - Mat3::IDENTITY, Mat3::IDENTITY);
-        (by_y[0], by_y[longer], by_y[shorter]) = (NONE - turned - grown, turned, grown);
-        Some(EllipseChange {
-            x: along * ellipse.major(),
-            y: across * ellipse.minor(),
-            by_x,
-            by_y,
-            ends: None,
-        })
-    }
-
-    /// That of the arc `placed` of the ellipse, whose ends stay on their points.
-    fn between_its_ends(mut self, placed: &PlacedCurve) -> EllipseChange {
-        let end = |t: f64, own: usize| {
-            // The angle of a place by its shares of the semi-axes, which is how the ends of the arc are measured.
-            let (sin, cos) = sin_cos(t);
-            let along = self.y * (cos / self.y.dot(self.y)) - self.x * (sin / self.x.dot(self.x));
-            let mut by: [Vec3; ELLIPTICAL_ARC_POINTS] = [Vec3::ZERO; ELLIPTICAL_ARC_POINTS];
-            for (by, change) in by.iter_mut().zip(self.at_angle(t)) {
-                *by = -(change.place.transposed() * along);
-            }
-            by[own] = along;
-            by
-        };
-        self.ends = Some(EllipseEnds {
-            range: (placed.t0, placed.t1),
-            by_start: end(placed.t0, ELLIPSE_POINTS),
-            by_end: end(placed.t1, ELLIPTICAL_ARC_POINTS - 1),
-        });
-        self
-    }
-
-    /// The derivative of the ellipse by its parameter at the angle `t`.
-    fn rate(&self, t: f64) -> Vec3 {
-        let (sin, cos) = sin_cos(t);
-        self.y * cos - self.x * sin
-    }
-
-    /// How many points the curve follows from.
-    fn count(&self) -> usize {
-        match self.ends {
-            None => ELLIPSE_POINTS,
-            Some(_) => ELLIPTICAL_ARC_POINTS,
+        EllipseChange {
+            ellipse: *ellipse,
+            axes: axes.map(|k| k + 1),
+            shorter: ways[axes[1]] * (1.0 / ellipse.minor()),
         }
     }
 
-    /// The changes at the fixed angle `t`, by the points of the whole ellipse.
-    fn at_angle(&self, t: f64) -> [PointChange; ELLIPSE_POINTS] {
-        let (sin, cos) = sin_cos(t);
-        std::array::from_fn(|k| {
-            let center = Mat3::IDENTITY * if k == 0 { 1.0 } else { 0.0 };
-            PointChange {
-                place: center + self.by_x[k] * cos + self.by_y[k] * sin,
-                rate: self.by_y[k] * cos - self.by_x[k] * sin,
-            }
-        })
+    /// The changes of a X x + b Y y with the centre and the ends of the two semi-axes, in the order of the points.
+    fn by_axes(&self, x_share: f64, y_share: f64) -> [Mat3; ELLIPSE_POINTS] {
+        let (frame, a, b) = (self.ellipse.frame(), self.ellipse.major(), self.ellipse.minor());
+        let (x, y) = (frame.x(), frame.y());
+        // The direction of the longer one turns by the part of a move across it, and y with it.
+        let turned = Mat3::outer_product(x, y) * (-y_share * b / a);
+        let mut by = [Mat3::IDENTITY; ELLIPSE_POINTS];
+        by[self.axes[0]] = Mat3::IDENTITY * x_share + turned;
+        by[self.axes[1]] = Mat3::outer_product(y, self.shorter) * y_share;
+        by[0] = Mat3::IDENTITY * 0.0 - by[1] - by[2];
+        by
     }
 
-    /// The changes at the parameter `t`, of an arc at the same share of its opening.
-    fn at(&self, t: f64) -> Vec<PointChange> {
-        let whole = self.at_angle(t);
-        let Some(ends) = &self.ends else {
-            return whole.to_vec();
-        };
+    /// The changes at the angle `t`.
+    fn at(&self, t: f64) -> [PointChange; ELLIPSE_POINTS] {
         let (sin, cos) = sin_cos(t);
-        let (onwards, inwards) = (self.rate(t), -(self.x * cos + self.y * sin));
-        let one_over = 1.0 / (ends.range.1 - ends.range.0);
-        let share = (t - ends.range.0) * one_over;
-        let changes = ends.by_start.iter().zip(&ends.by_end).enumerate();
-        changes
-            .map(|(k, (&by_start, &by_end))| {
-                let shifted = by_start * (1.0 - share) + by_end * share;
-                let wider = (by_end - by_start) * one_over;
-                let mut change = whole.get(k).copied().unwrap_or(PointChange {
-                    place: Mat3::IDENTITY * 0.0,
-                    rate: Mat3::IDENTITY * 0.0,
-                });
-                change.place = change.place + Mat3::outer_product(onwards, shifted);
-                change.rate = change.rate + Mat3::outer_product(inwards, shifted) + Mat3::outer_product(onwards, wider);
-                change
-            })
-            .collect()
+        let (places, rates) = (self.by_axes(cos, sin), self.by_axes(-sin, cos));
+        std::array::from_fn(|k| PointChange {
+            // The centre takes the place along.
+            place: if k == 0 { places[k] + Mat3::IDENTITY } else { places[k] },
+            rate: rates[k],
+        })
+    }
+}
+
+/// The points of an arc of an ellipse: those of the ellipse, its start, its middle and its end, in the order of
+/// [`EntityGeometry::points`].
+const ELLIPTICAL_ARC_POINTS: usize = 6;
+
+/// How an arc of an ellipse changes with its points: as its ellipse does, but that a place is followed at the same share
+/// of the way from the angle of the start to that of the end, each of which goes with its point.
+pub(crate) struct EllipticalArcChange {
+    ellipse: EllipseChange,
+    /// The angles of the ends.
+    ends: [f64; 2],
+}
+
+impl EllipticalArcChange {
+    /// The changes at the angle `t`.
+    fn at(&self, t: f64) -> [PointChange; ELLIPTICAL_ARC_POINTS] {
+        let ellipse = &self.ellipse.ellipse;
+        let (frame, a, b) = (ellipse.frame(), ellipse.major(), ellipse.minor());
+        // The angle of an end goes with the way of its point less that of the ellipse at a fixed angle.
+        let by_end = |t: f64| {
+            let (sin, cos) = sin_cos(t);
+            let gradient = frame.y() * (cos / b) - frame.x() * (sin / a);
+            let by_ellipse = self.ellipse.at(t).map(|by| by.place.transposed() * gradient * -1.0);
+            (by_ellipse, gradient)
+        };
+        let share = (t - self.ends[0]) / (self.ends[1] - self.ends[0]);
+        let ((axes_0, start), (axes_1, end)) = (by_end(self.ends[0]), by_end(self.ends[1]));
+        let (rate, bend) = (ellipse.derivative(t), frame.origin() - ellipse.eval(t));
+        let with_angle = |place: Mat3, along: Mat3, by: Vec3| PointChange {
+            place: place + Mat3::outer_product(rate, by),
+            rate: along + Mat3::outer_product(bend, by),
+        };
+        let nothing = Mat3::IDENTITY * 0.0;
+        let at_angle = self.ellipse.at(t);
+        let axis = |k: usize| {
+            let by = axes_0[k] * (1.0 - share) + axes_1[k] * share;
+            with_angle(at_angle[k].place, at_angle[k].rate, by)
+        };
+        [
+            axis(0),
+            axis(1),
+            axis(2),
+            with_angle(nothing, nothing, start * (1.0 - share)),
+            alike(0.0, 0.0),
+            with_angle(nothing, nothing, end * share),
+        ]
+    }
+}
+
+/// The points of a conic: its start, its end, its apex and its shoulder, in the order of [`EntityGeometry::points`].
+const CONIC_POINTS: usize = 4;
+
+/// How a conic changes with its points: C = (B₀ s + w B₁ a + B₂ e) / (B₀ + w B₁ + B₂) with the start s, the apex a, the
+/// end e, the Bernstein polynomials B of the degree 2 and the weight w, which follows from all four points
+/// ([`apex_weight`]).
+pub(crate) struct ConicChange {
+    /// The start, the end and the apex, in the order of the points.
+    corners: [Vec3; 3],
+    weight: f64,
+    /// The derivative of the weight by each point.
+    by_weight: [Vec3; CONIC_POINTS],
+}
+
+impl ConicChange {
+    /// That of `conic`.
+    fn of(conic: &ConicEntity<Vec3>) -> ConicChange {
+        let middle = (conic.start + conic.end) * 0.5;
+        let (weight, by_shoulder, by_median) = apex_weight(conic.shoulder - middle, conic.apex - middle);
+        let by_middle = (by_shoulder + by_median) * -0.5;
+        ConicChange {
+            corners: [conic.start, conic.end, conic.apex],
+            weight,
+            by_weight: [by_middle, by_middle, by_median, by_shoulder],
+        }
+    }
+
+    /// The changes at the parameter `t`.
+    fn at(&self, t: f64) -> [PointChange; CONIC_POINTS] {
+        let r = 1.0 - t;
+        // The Bernstein polynomials of the start, the end and the apex with their derivatives.
+        let (b, db) = ([r * r, t * t, 2.0 * t * r], [-2.0 * r, 2.0 * t, 2.0 * (r - t)]);
+        let w = self.weight;
+        let weights = [1.0, 1.0, w];
+        let sum = b[0] + b[1] + w * b[2];
+        let rise = db[0] + db[1] + w * db[2];
+        let shares: [f64; 3] = std::array::from_fn(|k| weights[k] * b[k] / sum);
+        let rates: [f64; 3] = std::array::from_fn(|k| (weights[k] * db[k] - shares[k] * rise) / sum);
+        let combined = |by: [f64; 3]| (0..3).fold(Vec3::ZERO, |all, k| all + self.corners[k] * by[k]);
+        let (place, rate) = (combined(shares), combined(rates));
+        let apex = self.corners[2];
+        let place_by_w = (apex - place) * (b[2] / sum);
+        let rate_by_w = ((apex - place) * db[2] - place_by_w * rise - rate * b[2]) * (1.0 / sum);
+        std::array::from_fn(|k| {
+            let by_corner = shares.get(k).zip(rates.get(k));
+            let direct = by_corner.map_or(alike(0.0, 0.0), |(&share, &rate)| alike(share, rate));
+            PointChange {
+                place: direct.place + Mat3::outer_product(place_by_w, self.by_weight[k]),
+                rate: direct.rate + Mat3::outer_product(rate_by_w, self.by_weight[k]),
+            }
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use pm_numerics::cos;
+
     use super::*;
     use crate::curve::placed_curve;
     use crate::entity::{EllipseEntity, EllipticalArcEntity};
 
-    /// The step of the difference quotients, and how closely the changes match them: the quotient is off by the square
-    /// of the step and by the rounding over it.
-    const STEP: f64 = 1e-6;
-    const NEAR: f64 = 1e-7;
+    /// The step by which the points are moved for a difference, in mm: its square, by which a central difference is
+    /// off, and the rounding over it are both about 1e-8.
+    const STEP: f64 = 1e-4;
 
-    /// Checks the changes of `geometry` with its points `at` against central differences, at the shares of its range.
-    fn assert_changes_are_differences(case: &str, geometry: &EntityGeometry<usize>, at: &[Vec3]) {
-        let placed = |at: &[Vec3]| {
-            let placed = placed_curve(&geometry.map(|&k| at[k])).ok().flatten();
-            placed.expect("a curve")
-        };
-        let was = placed(at);
-        let change = CurveChange::of(&geometry.map(|&k| at[k]), &was).expect("it follows from its points");
-        assert_eq!(change.count(), at.len(), "{case}");
-        for share in [0.0, 0.21, 0.5, 0.83, 1.0] {
-            let there = |at: &[Vec3]| {
-                let now = placed(at);
-                let t = now.t0 + (now.t1 - now.t0) * share;
-                // The rate by the parameter as it was, of which the range now has as much.
-                let rate = now.curve.derivative(t) * ((now.t1 - now.t0) / (was.t1 - was.t0));
-                (now.curve.eval(t), rate)
+    /// How far a derivative may lie from the difference.
+    const DIFFERENCE: f64 = 1e-6;
+
+    /// Compares the changes of the curve of `geometry` where its points, by their index, move along `moves` with the
+    /// difference of the curves through the points moved there and back.
+    fn compare(geometry: &EntityGeometry<Vec3>, moves: &[(usize, Vec3)]) {
+        let placed = placed_curve(geometry).expect("a curve").expect("a curve");
+        let change = CurveChange::of(geometry, &placed).expect("a curve that changes");
+        assert_eq!(change.count(), geometry.points().len());
+        for share in [0.0, 0.3, 0.8, 1.0] {
+            let at = |sign: f64| {
+                let mut k = 0;
+                let moved = geometry.map(|&p| {
+                    let by = moves
+                        .iter()
+                        .filter(|(of, _)| *of == k)
+                        .fold(Vec3::ZERO, |all, (_, by)| all + *by);
+                    k += 1;
+                    p + by * (sign * STEP)
+                });
+                let moved = placed_curve(&moved).expect("a curve").expect("a curve");
+                let t = moved.t0 + share * (moved.t1 - moved.t0);
+                (moved.curve.eval(t), moved.curve.derivative(t))
             };
-            let changes = change.at(was.t0 + (was.t1 - was.t0) * share);
-            assert_eq!(changes.len(), at.len(), "{case}");
-            for (k, change) in changes.iter().enumerate() {
-                for (axis, e) in [Vec3::X, Vec3::Y].into_iter().enumerate() {
-                    let moved = |h: f64| {
-                        let mut at = at.to_vec();
-                        at[k] = at[k] + e * h;
-                        there(&at)
-                    };
-                    let (plus, minus) = (moved(STEP), moved(-STEP));
-                    let place = (plus.0 - minus.0) * (0.5 / STEP);
-                    let rate = (plus.1 - minus.1) * (0.5 / STEP);
-                    let (by_place, by_rate) = (change.place.column(axis), change.rate.column(axis));
-                    assert!(
-                        by_place.coincides(place, NEAR) && by_rate.coincides(rate, NEAR),
-                        "{case} at {share} by point {k} along {axis}: {by_place:?} {by_rate:?}, not {place:?} {rate:?}"
-                    );
-                }
+            let (after, before) = (at(1.0), at(-1.0));
+            let changes = change.at(placed.t0 + share * (placed.t1 - placed.t0));
+            let (mut place, mut rate) = (Vec3::ZERO, Vec3::ZERO);
+            for &(k, by) in moves {
+                place = place + changes[k].place * by;
+                rate = rate + changes[k].rate * by;
+            }
+            let by_place = (after.0 - before.0) * (0.5 / STEP);
+            let by_rate = (after.1 - before.1) * (0.5 / STEP);
+            assert!(
+                place.dist(by_place) < DIFFERENCE,
+                "at {share}: {place:?} for {by_place:?}"
+            );
+            assert!(rate.dist(by_rate) < DIFFERENCE, "at {share}: {rate:?} for {by_rate:?}");
+        }
+    }
+
+    #[test]
+    fn a_conic_changes_with_each_of_its_points_as_its_curve_does() {
+        let (start, end, apex) = (Vec3::ZERO, Vec3::new(10.0, 1.0, 0.0), Vec3::new(4.0, 7.0, 0.0));
+        let middle = (start + end) * 0.5;
+        let conic = EntityGeometry::Conic(ConicEntity {
+            start,
+            end,
+            apex,
+            shoulder: middle + (apex - middle) * 0.6,
+        });
+        for k in 0..CONIC_POINTS {
+            compare(&conic, &[(k, Vec3::X)]);
+            compare(&conic, &[(k, Vec3::Y)]);
+        }
+    }
+
+    #[test]
+    fn an_ellipse_changes_with_each_of_its_points_as_its_curve_does() {
+        let center = Vec3::new(1.0, 2.0, 0.0);
+        let (long, short) = (Vec3::new(6.0, 1.0, 0.0), Vec3::new(-0.5, 3.0, 0.0));
+        // Either semi-axis the longer one.
+        for (u, v) in [(long, short), (short, long)] {
+            let ellipse = EntityGeometry::Ellipse(EllipseEntity {
+                center,
+                major: center + u,
+                minor: center + v,
+            });
+            for k in 0..ELLIPSE_POINTS {
+                compare(&ellipse, &[(k, Vec3::X)]);
+                compare(&ellipse, &[(k, Vec3::Y)]);
             }
         }
     }
 
     #[test]
-    fn a_conic_changes_with_its_points() {
-        // The middle of the chord is (10, 5); the shoulder lies 0.3 and 0.7 of the way from it to the apex.
-        for fullness in [0.3, 0.7] {
-            let apex = Vec3::new(4.0, 21.0, 0.0);
-            let middle = Vec3::new(10.0, 5.0, 0.0);
-            let at = [
-                Vec3::ZERO,
-                Vec3::new(20.0, 10.0, 0.0),
-                apex,
-                middle + (apex - middle) * fullness,
-            ];
-            let conic = ConicEntity {
-                start: 0,
-                end: 1,
-                apex: 2,
-                shoulder: 3,
-            };
-            assert_changes_are_differences("conic", &EntityGeometry::Conic(conic), &at);
-        }
-    }
-
-    #[test]
-    fn an_ellipse_and_an_arc_of_one_change_with_their_points() {
-        let center = Vec3::new(3.0, -2.0, 0.0);
-        let (long, short) = (Vec3::new(8.0, 6.0, 0.0), Vec3::new(-3.0, 4.0, 0.0));
-        let on = |angle: f64| {
-            let (sin, cos) = sin_cos(angle);
-            center + long * cos + short * sin
-        };
-        for (case, major, minor) in [("long first", long, short), ("short first", short, long)] {
-            let whole = EllipseEntity {
-                center: 0,
-                major: 1,
-                minor: 2,
-            };
-            let axes = [center, center + major, center + minor];
-            assert_changes_are_differences(case, &EntityGeometry::Ellipse(whole), &axes);
-            for ends in [[0.3, 1.1, 2.4], [2.4, 1.1, 0.3], [0.3, 3.0, 5.5]] {
-                let arc = EllipticalArcEntity {
-                    center: 0,
-                    major: 1,
-                    minor: 2,
-                    start: 3,
-                    mid: 4,
-                    end: 5,
-                };
-                let at = [axes.to_vec(), ends.map(on).to_vec()].concat();
-                assert_changes_are_differences(case, &EntityGeometry::EllipticalArc(arc), &at);
+    fn an_arc_of_an_ellipse_changes_with_each_of_its_points_as_its_curve_does() {
+        let center = Vec3::new(1.0, 2.0, 0.0);
+        let axes = [Vec3::new(6.0, 0.0, 0.0), Vec3::new(0.0, 3.0, 0.0)];
+        // Either semi-axis the longer one, and the arc in either sense.
+        for (u, v) in [(axes[0], axes[1]), (axes[1], axes[0])] {
+            let on = |angle: f64| center + u * cos(angle) + v * sin_cos(angle).0;
+            for angles in [[0.4, 1.3, 2.1], [2.1, 1.3, 0.4]] {
+                let arc = EntityGeometry::EllipticalArc(EllipticalArcEntity {
+                    center,
+                    major: center + u,
+                    minor: center + v,
+                    start: on(angles[0]),
+                    mid: on(angles[1]),
+                    end: on(angles[2]),
+                });
+                for k in 0..ELLIPTICAL_ARC_POINTS {
+                    compare(&arc, &[(k, Vec3::X)]);
+                    compare(&arc, &[(k, Vec3::Y)]);
+                }
             }
         }
     }

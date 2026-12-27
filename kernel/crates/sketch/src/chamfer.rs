@@ -74,13 +74,15 @@ impl Sketch {
         size: ChamferSize,
     ) -> Result<Vec<Name>, SketchError> {
         size.check()?;
+        let first_name = self.entity(first).name.clone();
         let corner = self.corner_at(corner)?;
         for &curve in &corner.curves {
             self.line(curve)?;
         }
-        let Some(side) = corner.curves.iter().position(|&line| line == first) else {
-            return Err(SketchError::WrongEntityKind(self.entity(first).name.clone()));
+        let Some(side) = corner.were.iter().position(|&line| line == first) else {
+            return Err(SketchError::WrongEntityKind(first_name));
         };
+        let first = corner.curves[side];
         let distances = self.chamfer_distances(&corner, side, size)?;
         let (mut at, mut places) = ([0.0; 2], [Vec3::ZERO; 2]);
         for (side, distance) in distances.into_iter().enumerate() {

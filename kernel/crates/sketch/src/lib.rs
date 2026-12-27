@@ -53,6 +53,7 @@
 mod analysis;
 mod arc_anew;
 mod before;
+mod behind;
 mod bridge;
 mod chamfer;
 mod conic_joint;
@@ -92,6 +93,7 @@ mod offset;
 mod order;
 mod own_nodes;
 mod own_offset;
+mod parallel;
 mod path;
 mod pattern;
 mod pieces;
@@ -230,8 +232,7 @@ pub use contours::SketchContour;
 pub use curve::{EntityCurve, NamedCurve};
 pub use curve_on_faces::CurveOnFaces;
 pub use derivation::{
-    Derivation, DerivationKind, Derived, DerivedAlias, DerivedEntity, DerivedKey, DerivedPoint, OffsetSides,
-    OffsetSource, Wholes,
+    Derivation, DerivationKind, Derived, DerivedAlias, DerivedEntity, DerivedKey, DerivedPoint, OffsetSides, Wholes,
 };
 pub use detach::CopyLoss;
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
@@ -250,6 +251,7 @@ pub use id::{ConstraintId, DerivationId, EntityId, PatternId, SketchObject, Sket
 pub use linked::Followed;
 pub use loops::{EntityPiece, SketchLoop, SketchSegment};
 pub use offset::AreaBeside;
+pub use own_offset::OffsetSource;
 pub use path::SketchPath;
 pub use pattern::{
     AngularDirection, AngularStep, CurveDirection, CurveSpacing, InstanceOf, LinearDirection, LinearStep,

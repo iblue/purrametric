@@ -1,6 +1,6 @@
 // The operations on a selection of the open sketch besides its constraints: deleting what can be deleted, showing the
 // handles of splines, raising the degree of splines and converting them, taking objects of the model before the sketch
-// into it (Convert Entities, Offset Entities, Intersection), and offsetting what is drawn in it.
+// into it (Convert Entities, Offset Entities, Intersection), and what an offset takes of the sketch itself.
 import type { DerivationKindSpec, NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
@@ -10,11 +10,18 @@ import {
   isLeg,
   isPlane,
   isEditable,
+  isCurveEntity,
   isFreeform,
+  isOfOwnEntities,
   letsGoOf,
   outsideKind,
   type SketchLookup,
 } from './sketch-model';
+
+/** The operation that deletes a derivation with what it made. */
+function derivationRemoval(derivation: NameId): Op {
+  return { type: 'removeDerivation', derivation: named(derivation) };
+}
 
 /**
  * The operations that delete the entities, constraints and points of the open sketch among the selection. An entity or
@@ -26,8 +33,9 @@ import {
  * ({@link isLeg}) needs neither of its points: it belongs to the spline and goes with them, so that a handle and the end
  * it is on are deleted on their own. The origin and objects of the model are not deleted.
  *
- * What depends on others comes before them (constraints, entities, derivations, points): an operation takes what depends
- * on its object along, which a later one could not name any more.
+ * What depends on others comes before them (constraints, offsets of entities of the sketch from the last one made on,
+ * as one can be taken from another, entities, the other derivations, points): an operation takes what depends on its
+ * object along, which a later one could not name any more.
  *
  * # Cost
  * O(selection · entities).
@@ -60,10 +68,16 @@ export function deletionOps(selection: readonly NameId[], lookup: SketchLookup):
     const goesAlong = on.length > 0 && staying.length === 0;
     return !goesAlong && staying.every(({ geometry }) => letsGoOf(points, geometry));
   };
+  const isOwn = (derivation: NameId): boolean => {
+    const view = lookup.derivation(derivation);
+    return view !== null && isOfOwnEntities(view);
+  };
+  const made = lookup.sketch.derivations.map(({ name }) => name).filter((name) => derivations.has(name) && isOwn(name));
   return [
     ...constraints,
+    ...made.toReversed().map(derivationRemoval),
     ...entities,
-    ...[...derivations].map((derivation): Op => ({ type: 'removeDerivation', derivation: named(derivation) })),
+    ...[...derivations].filter((derivation) => !isOwn(derivation)).map(derivationRemoval),
     ...[...points].filter(isDeletable).map((point): Op => ({ type: 'removePoint', point: named(point) })),
   ];
 }
@@ -156,22 +170,16 @@ export function derivationSources(
 }
 
 /**
- * What an offset takes among the selection: the curves of the sketch, which it then follows as they are drawn on, or
- * the objects outside it. None where the selection holds both, as one offset is of the one or of the other.
+ * The curves of the sketch among the selection that an offset takes: every one but the legs of splines and conics that
+ * are selected as well, which show their handles and are no part of their shape.
  *
  * # Cost
- * O(selection).
+ * O(selection²).
  */
-export function offsetSources(selection: readonly NameId[], lookup: SketchLookup): readonly NameId[] {
-  const outside = derivationSources(selection, lookup, 'offset');
-  const own = selection.filter((name) => {
-    const type = lookup.entity(name)?.geometry.type;
-    return type !== undefined && type !== 'point' && type !== 'text' && type !== 'fixedPlane';
-  });
-  if (own.length > 0) {
-    return outside.length > 0 ? [] : own;
-  }
-  return outside;
+export function offsetCurves(selection: readonly NameId[], lookup: SketchLookup): readonly NameId[] {
+  const curves = selection.filter((name) => isCurveEntity(lookup, name));
+  const selected = curves.flatMap((name) => lookup.entity(name) ?? []);
+  return selected.filter((entity) => !selected.some(({ geometry }) => isLeg(entity, geometry))).map(({ name }) => name);
 }
 
 /**

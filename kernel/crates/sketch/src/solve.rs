@@ -44,16 +44,15 @@ use crate::sight::{Pointer, Sights};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::system::System;
 
+/// How often a sketch is solved anew at most because an offset of its entities consists of something else after a solve
+/// ([`solve`]). A corner that turns the other way gets its arc or loses it once; where the sources go on turning after
+/// that, they have no place at which the offset stays.
+const RESETTLINGS: usize = 3;
+
 /// How often a solve goes on from its solution at most because the lengths that scale its rows grew
 /// ([`solve_with_signs`]). The lengths of a solution that lies near its start hardly change, so the second solve is
 /// the last one but where a spline unfolds from a point.
 const RESCALINGS: usize = 4;
-
-/// How often a solve goes on at most because an offset of entities of the sketch, computed anew where the solve ended,
-/// lies elsewhere than what hangs on its curve ([`solve_with_signs`]). The points of an offset are held to its entities
-/// in the solve, so that after the first time only what lies on a parallel without a closed form is left, and that is
-/// followed as by Newton's method: each time leaves about the square of what was off.
-const OFFSET_ROUNDS: usize = 8;
 
 /// A solved sketch with its system and the Jacobian at the solution, for the analysis.
 pub(crate) struct Solved {
@@ -65,6 +64,8 @@ pub(crate) struct Solved {
     is_followed: bool,
     /// How many entities of the user have no size left in it all the same, by the sizes they lose. Not asked in a drag.
     vanished: usize,
+    /// Whether an offset of entities of the sketch consists of something else than before ([`solve`]).
+    is_resettled: bool,
 }
 
 impl Solved {
@@ -77,6 +78,17 @@ impl Solved {
         let mut sketch = self.sketch;
         sketch.set_analysis(analysis);
         sketch
+    }
+
+    /// The sketch with the analysis it had before the solve, or a new one where the solve changed what it consists of.
+    ///
+    /// # Cost
+    /// O(1), or that of [`analyze`].
+    pub(crate) fn settled(self) -> Sketch {
+        match self.is_resettled {
+            true => self.analyzed(),
+            false => self.sketch,
+        }
     }
 }
 
@@ -124,6 +136,73 @@ pub enum DragPull {
     },
 }
 
+impl DragPull {
+    /// Whether what is pulled is in `sketch`.
+    fn is_there(&self, sketch: &Sketch) -> bool {
+        match *self {
+            DragPull::Point { point, .. } | DragPull::Line { point, .. } => sketch.try_point(point).is_some(),
+            DragPull::Radius { circle, .. } => sketch.try_entity(circle).is_some(),
+        }
+    }
+
+    /// The name of what is pulled in `sketch`.
+    ///
+    /// # Preconditions
+    /// It is in the sketch.
+    fn name_in(&self, sketch: &Sketch) -> Name {
+        match *self {
+            DragPull::Point { point, .. } | DragPull::Line { point, .. } => sketch.point(point).name.clone(),
+            DragPull::Radius { circle, .. } => sketch.entity(circle).name.clone(),
+        }
+    }
+}
+
+/// Solves `sketch` as [`solve_points`] says, and puts what the offsets of entities of the sketch yield beside the
+/// solved sources ([`Sketch::place_own_offsets`]).
+///
+/// The solved sources may give an offset other objects than it has, e.g. an arc at a corner that turned the other way.
+/// Then the offsets are settled ([`Sketch::settle_followers`]) and the sketch is solved once more from there, with what
+/// `drag` pulls still at its target.
+///
+/// # Errors
+/// Those of [`solve_points`] and of [`Sketch::settle_followers`]; [`SketchError::NotOffsettable`] with a source that
+/// has no parallel at the distance of its offset where the solve left it, or, where [`RESETTLINGS`] solves leave an
+/// offset that still changes, with its first source. In a drag also with the offset whose object `drag` pulls and that
+/// has it no more.
+///
+/// # Cost
+/// That of [`solve_points`] and that of [`Sketch::place_own_offsets`]; all of it once more per settling.
+pub(crate) fn solve(
+    sketch: &Sketch,
+    before: Before<'_>,
+    drag: &[DragPull],
+    diagnosis: Diagnosis,
+) -> Result<Solved, SketchError> {
+    let mut solved = solve_points(sketch, before, drag, diagnosis)?;
+    let offsets = sketch.own_offsets();
+    let Some(&first) = offsets.first() else {
+        return Ok(solved);
+    };
+    let mut signs = sketch.signs_since(before.solved);
+    for _ in 0..RESETTLINGS {
+        let followers: Vec<SketchPointId> = solved.system.followers().collect();
+        if solved.sketch.place_own_offsets(&followers, &signs)? {
+            return Ok(solved);
+        }
+        let mut settled = solved.sketch;
+        settled.settle_followers()?;
+        settled.release_relations();
+        if let Some(gone) = drag.iter().find(|pull| !pull.is_there(&settled)) {
+            return Err(SketchError::NotOffsettable(gone.name_in(sketch)));
+        }
+        solved = solve_points(&settled, (&settled).into(), drag, diagnosis)?;
+        solved.is_resettled = true;
+        signs = settled;
+    }
+    let source = sketch.derivation(first).own[0].entity;
+    Err(SketchError::NotOffsettable(sketch.entity(source).name.clone()))
+}
+
 /// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::after`]). The
 /// solution is the one closest to the stored state with what `drag` pulls at its target, weighted with
 /// [`DRAG_WEIGHT`]. Without a drag, where the solver finds no such solution or one in which an entity of the user
@@ -169,7 +248,7 @@ pub enum DragPull {
 /// an evaluation and a second one where the first tells nothing. That of [`Sketch::overturned_corners`] and, without a
 /// drag, of [`Sketch::hinges`]; where something was turned over or the solution was followed all of it once more per
 /// start that moves something; of a start that is left out, that of [`contradicts_itself`] alone.
-pub(crate) fn solve(
+fn solve_points(
     sketch: &Sketch,
     before: Before<'_>,
     drag: &[DragPull],
@@ -410,19 +489,11 @@ fn solve_from(
 /// they should where that length grew: with the points of a spline on each other a continuity holds however it runs on.
 /// So a solution is asked by the system of its own state, and where it is none there, the solve goes on from it.
 ///
-/// So it is with the offsets of entities of the sketch, which are computed anew where these come to lie
-/// ([`Sketch::bring_offsets`]): what hangs on a curve of one follows it there. They are brought up to date before the
-/// solve as well, as its equations are taken from them; where that fails, the entities may still come to lie where they
-/// have a parallel.
-///
 /// # Errors
-/// Those of [`solve`]; [`SketchError::NotConverged`] where [`RESCALINGS`] solves leave the lengths still growing, or
-/// [`OFFSET_ROUNDS`] what hangs on an offset still off it; those of [`Sketch::bring_offsets`] where the solution leaves
-/// an entity without its parallel.
+/// Those of [`solve`]; [`SketchError::NotConverged`] where [`RESCALINGS`] solves leave the lengths still growing.
 ///
 /// # Cost
-/// That of [`solve`], without its second start; with scaled rows a system is built and evaluated once more, and so it
-/// is with offsets of entities of the sketch, which are computed before and after.
+/// That of [`solve`], without its second start; with scaled rows a system is built and evaluated once more.
 fn solve_with_signs(
     sketch: &Sketch,
     was: &Sketch,
@@ -430,16 +501,7 @@ fn solve_with_signs(
     drag: &[DragPull],
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
-    let brought = sketch.own_offsets().next().is_some().then(|| {
-        let mut brought = sketch.clone();
-        let is_whole = brought.bring_offsets().is_ok();
-        is_whole.then_some(brought)
-    });
-    let start = brought.as_ref().and_then(Option::as_ref);
-    let mut solved = solve_at_scale(start.unwrap_or(sketch), was, before, drag, diagnosis)?;
-    if brought.is_some() {
-        solved = on_its_offsets(solved, drag)?;
-    }
+    let mut solved = solve_at_scale(sketch, was, before, drag, diagnosis)?;
     let mut rescaled = 0;
     while solved.system.is_scaled_by_state() {
         let system = System::new(&solved.sketch);
@@ -453,61 +515,8 @@ fn solve_with_signs(
         rescaled += 1;
         let there = solved.sketch;
         solved = solve_at_scale(&there, &there, (&there).into(), drag, Diagnosis::Worst)?;
-        if brought.is_some() {
-            solved = on_its_offsets(solved, drag)?;
-        }
     }
     Ok(solved)
-}
-
-/// `solved` with the offsets of entities of the sketch where these came to lie, and what hangs on them there.
-///
-/// # Errors
-/// Those of [`Sketch::bring_offsets`] and of [`solve`]; [`SketchError::NotConverged`] with the constraint that is
-/// farthest off after [`OFFSET_ROUNDS`].
-///
-/// # Cost
-/// The offsets and a system with one evaluation, and a solve more per round; the first is the last one where nothing
-/// but the ends of an offset is held.
-fn on_its_offsets(mut solved: Solved, drag: &[DragPull]) -> Result<Solved, SketchError> {
-    for round in 0..=OFFSET_ROUNDS {
-        let mut there = solved.sketch.clone();
-        there.bring_offsets()?;
-        let system = System::new(&there);
-        let signs = there.clone();
-        there.place_images(system.followers(), &signs);
-        let (residuals, jacobian) = system.evaluate(&system.start());
-        let largest = residuals.max_abs();
-        let target = match system.measures_lengths() {
-            true => SKETCH_METRIC_TARGET,
-            false => CONSTRAINT_TARGET,
-        };
-        let is_exact = compare_exact(
-            largest,
-            target,
-            "the largest residual against the target of a solve, as the solver compares them",
-        ) != Ordering::Greater;
-        if is_exact || (round == OFFSET_ROUNDS && is_met(largest)) {
-            return Ok(Solved {
-                sketch: there,
-                system,
-                jacobian,
-                ..solved
-            });
-        }
-        if round == OFFSET_ROUNDS {
-            return Err(SketchError::NotConverged(worst(&there, &system, &residuals)));
-        }
-        // What is dragged stays where the drag took it.
-        let pulls: Vec<DragPull> = drag.iter().map(|pull| there.pulled_there(pull)).collect();
-        let next = solve_at_scale(&there, &there, (&there).into(), &pulls, Diagnosis::Worst)?;
-        solved = Solved {
-            is_followed: solved.is_followed || next.is_followed,
-            vanished: solved.vanished.max(next.vanished),
-            ..next
-        };
-    }
-    unreachable!("the last round returns")
 }
 
 /// [`solve_with_signs`] with the rows scaled as `sketch` lies.
@@ -543,10 +552,6 @@ fn solve_at_scale(
         let start = sights.seen(&system.start());
         let mut anchor = start.clone();
         let mut weights = Vector::from_values(vec![1.0; n]);
-        // What follows entities of the sketch has no say in how these move.
-        for c in system.columns_of_offsets() {
-            weights[c] = LED_WEIGHT;
-        }
         for point in sketch.led_about_lines() {
             let c = system.point_column(point);
             for k in 0..system.dimension() {
@@ -591,6 +596,7 @@ fn solve_at_scale(
                 jacobian,
                 is_followed: false,
                 vanished: 0,
+                is_resettled: false,
             });
         }
         shoulders.weigh(&system, &anchor, &mut weights);
@@ -700,6 +706,7 @@ fn solve_at_scale(
                 Ok(Solved {
                     is_followed,
                     vanished,
+                    is_resettled: false,
                     ..solved
                 })
             }
@@ -763,6 +770,7 @@ fn solved(
             jacobian: solution.jacobian,
             is_followed: false,
             vanished: 0,
+            is_resettled: false,
         });
     };
     let system = System::after(&out, (&out).into(), pulled);
@@ -774,6 +782,7 @@ fn solved(
             jacobian,
             is_followed: false,
             vanished: 0,
+            is_resettled: false,
         }),
         false => Err(SketchError::Degenerate(sketch.entity(circle).name.clone())),
     }
@@ -875,29 +884,6 @@ impl Sketch {
         });
         let mut run_back = steps.filter(|&step| self.runs_back(step, signs));
         run_back.next().map(|step| &self.entity(step).name)
-    }
-
-    /// The pull that keeps what `pull` pulls where it is in this sketch.
-    fn pulled_there(&self, pull: &DragPull) -> DragPull {
-        match *pull {
-            DragPull::Point { point, sight, .. } => DragPull::Point {
-                point,
-                target: self.point(point).position,
-                sight,
-            },
-            DragPull::Line { point, along, .. } => DragPull::Line {
-                point,
-                through: self.point(point).position,
-                along,
-            },
-            DragPull::Radius { circle, target } => DragPull::Radius {
-                circle,
-                target: match &self.entity(circle).geometry {
-                    EntityGeometry::Circle(circle) => circle.radius,
-                    _ => target,
-                },
-            },
-        }
     }
 
     /// This sketch with what `drag` pulls at its target, and nothing else moved. A point that no solve moves stays
@@ -1002,6 +988,7 @@ impl Sketch {
     /// | point entity | its point to the pointer |
     /// | circle whose radius can change | its centre stays, its radius goes out to the pointer |
     /// | arc whose radius can change | its centre stays, its points go onto the radius out to the pointer in its plane ([`Pointer::on_plane`]) |
+    /// | parallel of a freeform curve in an offset of entities of the sketch | all points of the curve it is taken from move along with the pointer, by its way from `grab`, and it with them |
     /// | circle or arc whose radius the constraints hold, an arc without a plane, any other entity | all its points move along with the pointer, by its way from `grab` |
     ///
     /// Whether the constraints hold a radius is what the last analysis says ([`SketchAnalysis::is_radius_held`]).
@@ -1071,7 +1058,10 @@ impl Sketch {
         }
         let shift = self.placed(to.at() - grab);
         // A closed spline may name a point twice, which is pulled once.
-        let points: BTreeSet<SketchPointId> = geometry.points().into_iter().collect();
+        let points: BTreeSet<SketchPointId> = match self.parallel_along(e, self) {
+            Some(parallel) => parallel.source.points().into_iter().collect(),
+            None => geometry.points().into_iter().collect(),
+        };
         Ok(points.into_iter().map(|p| pull(p, at(p) + shift, sight)).collect())
     }
 }

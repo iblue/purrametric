@@ -292,7 +292,7 @@ impl Sketch {
             solved: start,
             laid: self,
         };
-        let solved = solve(start, before, pulls, Diagnosis::Worst)?.sketch;
+        let solved = solve(start, before, pulls, Diagnosis::Worst)?.settled();
         if let Some(curve) = solved.lost_curve(|id| self.entity_curve(id).is_ok()) {
             return Err(SketchError::Degenerate(curve.clone()));
         }
@@ -420,7 +420,7 @@ impl Sketch {
     /// cut and are not on their side any more ([`Sketch::overturned_corners`]).
     ///
     /// # Preconditions
-    /// Both have the same points, entities and constraints.
+    /// Both have the same points, entities and constraints, up to those of offsets of entities of the sketch.
     ///
     /// # Cost
     /// The sum of those three.

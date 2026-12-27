@@ -83,7 +83,7 @@ impl FramePlane {
 /// change and, except `drag`, analyse.
 ///
 /// # Cost
-/// 992 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
+/// 1000 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
 /// derivation, about 200 per pattern and an entry of the index per object, in nodes shared between versions.
 #[derive(Clone, Debug)]
 pub struct Sketch {
@@ -208,6 +208,7 @@ impl Sketch {
             name: origin_name.clone(),
             position: Vec3::ZERO,
             derivations: Vec::new(),
+            follows: false,
             copy: None,
             instance: None,
         });
@@ -226,6 +227,7 @@ impl Sketch {
                     }),
                     construction: true,
                     derivations: Vec::new(),
+                    follows: false,
                     copy: None,
                     instance: None,
                 });
@@ -408,6 +410,21 @@ impl Sketch {
             .get(name)
             .copied()
             .ok_or_else(|| SketchError::Unknown(name.clone()))
+    }
+
+    /// The name of the object with this ID; none where this sketch has none. IDs are never given twice, so it is the
+    /// same object as in a sketch that was changed from this one.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn known_as(&self, object: SketchObject) -> Option<&Name> {
+        match object {
+            SketchObject::Point(id) => self.try_point(id).map(|point| &point.name),
+            SketchObject::Entity(id) => self.try_entity(id).map(|entity| &entity.name),
+            SketchObject::Constraint(id) => self.constraints.try_get(id).map(|constraint| &constraint.name),
+            SketchObject::Derivation(id) => self.derivations.try_get(id).map(|derivation| &derivation.name),
+            SketchObject::Pattern(id) => self.patterns.try_get(id).map(|pattern| &pattern.name),
+        }
     }
 
     /// The names of the objects of this sketch that `before` has none of: its points, then its entities, its
@@ -663,17 +680,15 @@ impl Sketch {
     /// to the instance). Such a point stays when it is merged with another, and two of them cannot be merged.
     pub fn is_held(&self, id: SketchPointId) -> bool {
         let point = self.point(id);
-        id == self.origin || point.is_taken() || point.copy.is_some() || point.instance.is_some()
+        id == self.origin || point.is_derived() || point.copy.is_some() || point.instance.is_some()
     }
 
     /// True if no solve moves the point: the origin, a point of a derivation, which follows the model, or a copy of one
-    /// on another turn of a Surface Sketch; not that of an offset of entities of this sketch, which follows them. A
-    /// point that a constraint fixes is none: the constraint can go.
+    /// on another turn of a Surface Sketch. A point that a constraint fixes is none: the constraint can go.
     pub(crate) fn is_fixed(&self, id: SketchPointId) -> bool {
         let point = self.point(id);
         let original = point.copy.map_or(id, |copy| copy.of);
-        let point = self.point(original);
-        original == self.origin || (point.is_taken() && !self.follows_own(&point.derivations))
+        original == self.origin || self.point(original).is_taken()
     }
 
     /// True if no solve moves the entity: one of a derivation, a copy of one on another turn of a Surface Sketch, or a
@@ -685,8 +700,7 @@ impl Sketch {
             EntityGeometry::Line(line) => self.is_fixed(line.start) && self.is_fixed(line.end),
             _ => false,
         };
-        let entity = self.entity(original);
-        is_between_fixed || (entity.is_taken() && !self.follows_own(&entity.derivations))
+        is_between_fixed || self.entity(original).is_taken()
     }
 
     /// The points that a constraint fixes where they are. No solve moves them either as long as it is there
@@ -712,7 +726,7 @@ impl Sketch {
         }
         let point = self.point(id);
         match point.instance {
-            _ if point.is_taken() || point.copy.is_some() => Err(SketchError::Derived(point.name.clone())),
+            _ if point.is_derived() || point.copy.is_some() => Err(SketchError::Derived(point.name.clone())),
             Some(_) => Err(SketchError::FollowsSeed(point.name.clone())),
             None => Ok(()),
         }
@@ -727,7 +741,7 @@ impl Sketch {
         }
         let entity = self.entity(id);
         match entity.instance {
-            _ if entity.is_taken() || entity.copy.is_some() => Err(SketchError::Derived(entity.name.clone())),
+            _ if entity.is_derived() || entity.copy.is_some() => Err(SketchError::Derived(entity.name.clone())),
             Some(_) => Err(SketchError::FollowsSeed(entity.name.clone())),
             None => Ok(()),
         }
@@ -795,6 +809,7 @@ impl Sketch {
         let id = self.points.insert(SketchPoint {
             name: name.clone(),
             position: self.placed(position),
+            follows: self.is_of_own_offset(&derivations),
             derivations,
             copy: None,
             instance: None,
@@ -849,6 +864,7 @@ impl Sketch {
             geometry,
             construction,
             derivations: Vec::new(),
+            follows: false,
             copy: None,
             instance: None,
         });
@@ -987,7 +1003,9 @@ impl Sketch {
     /// user ([`Sketch::free_taken_point`]).
     pub(crate) fn set_point_derivations(&mut self, id: SketchPointId, derivations: Vec<DerivationId>) {
         assert!(!derivations.is_empty(), "a derived point belongs to a derivation");
-        self.points.get_mut(id).derivations = derivations;
+        let follows = self.is_of_own_offset(&derivations);
+        let point = self.points.get_mut(id);
+        (point.derivations, point.follows) = (derivations, follows);
     }
 
     /// Sets the derivations an entity belongs to, and whether it is construction geometry.
@@ -996,8 +1014,9 @@ impl Sketch {
     /// The entity and the derivations exist; at least one derivation.
     pub(crate) fn set_entity_derivations(&mut self, id: EntityId, derivations: Vec<DerivationId>, construction: bool) {
         assert!(!derivations.is_empty(), "a derived entity belongs to a derivation");
+        let follows = self.is_of_own_offset(&derivations);
         let entity = self.entities.get_mut(id);
-        entity.derivations = derivations;
+        (entity.derivations, entity.follows) = (derivations, follows);
         entity.construction = construction;
     }
 
@@ -1013,8 +1032,11 @@ impl Sketch {
     pub(crate) fn free_taken_point(&mut self, id: SketchPointId) {
         let name = self.new_entity_name(Token::SketchPoint);
         let point = self.points.get_mut(id);
-        assert!(point.is_taken(), "only a point of a derivation is let go of it");
-        point.derivations = Vec::new();
+        assert!(
+            !point.derivations.is_empty(),
+            "only a point of a derivation is let go of it"
+        );
+        (point.derivations, point.follows) = (Vec::new(), false);
         self.rename(vec![(SketchObject::Point(id), name)]);
     }
 
@@ -1029,8 +1051,11 @@ impl Sketch {
     /// That of [`Sketch::rename`] for one entity.
     pub(crate) fn free_taken_entity(&mut self, id: EntityId) {
         let entity = self.entities.get_mut(id);
-        assert!(entity.is_taken(), "only an entity of a derivation is let go of it");
-        entity.derivations = Vec::new();
+        assert!(
+            !entity.derivations.is_empty(),
+            "only an entity of a derivation is let go of it"
+        );
+        (entity.derivations, entity.follows) = (Vec::new(), false);
         let had = entity.name.clone();
         let name = self.piece_name(&had);
         self.rename(vec![(SketchObject::Entity(id), name)]);
@@ -1047,11 +1072,11 @@ impl Sketch {
     /// # Cost
     /// Two changes of the index per object; O(d log d) for the d determined objects of the analysis; with patterns
     /// O(points + entities) more ([`Sketch::names_of_instances`]).
-    pub(crate) fn rename(&mut self, names: Vec<(SketchObject, Name)>) {
+    pub(crate) fn rename(&mut self, mut names: Vec<(SketchObject, Name)>) {
         if names.is_empty() {
             return;
         }
-        let names = self.with_dependent_names(names);
+        names.extend(self.names_of_instances(&names));
         let mut renamed: BTreeMap<Name, Name> = BTreeMap::new();
         for (object, name) in &names {
             let old = match *object {
@@ -1071,7 +1096,6 @@ impl Sketch {
             );
             self.index.set(name, object);
         }
-        self.rename_released(&renamed);
         self.analysis.rename(&renamed);
     }
 
@@ -1349,7 +1373,7 @@ impl Sketch {
             let Some(point) = self.points.try_get(p) else {
                 continue;
             };
-            if p == self.origin || point.is_taken() || point.instance.is_some() {
+            if p == self.origin || point.is_derived() || point.instance.is_some() {
                 continue;
             }
             if point.copy.is_none() && self.entities_on_point(p).is_empty() && self.copies_of_point(p).is_empty() {

@@ -123,7 +123,7 @@ impl Sketch {
         let steps: Vec<EntityId> = self.pattern(id).layout.steps().copied().collect();
         self.remove_pattern_only(id);
         for step in steps {
-            if !self.is_needed_by_a_pattern(step) {
+            if !self.is_followed(step) {
                 self.delete_step(step);
             }
         }

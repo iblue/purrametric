@@ -32,13 +32,14 @@ import {
 } from '../modes/sketch/constraints';
 import { MODE_HISTORY } from '../modes/history';
 import { SPATIAL_TOOLS } from '../modes/sketch/tool-registry';
-import { OFFSET_PAGE, offsetDraft } from '../modes/sketch/dimensions';
+import { OFFSET_PAGE, offsetDraft, type OffsetSources } from '../modes/sketch/dimensions';
 import {
   convertSplineOps,
   derivationOps,
+  derivationSources,
+  offsetCurves,
   deletionOps,
   handleOps,
-  offsetSources,
   raiseDegreeOps,
 } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
@@ -422,10 +423,21 @@ function derivation(kind: DerivationKindSpec, { state, uiState }: CommandContext
   return lookup ? derivationOps(state.selection, lookup, kind, uiState.construction, componentOf) : [];
 }
 
-/** What an offset takes among the open sketch's selection. */
-function offsetSelection({ state }: CommandContext): readonly number[] {
+/** What an offset takes among the open sketch's selection: curves of the sketch and objects outside it. */
+function offsetSources({ state }: CommandContext): OffsetSources {
   const lookup = openLookup(state);
-  return lookup ? offsetSources(state.selection, lookup) : [];
+  return lookup
+    ? {
+        entities: offsetCurves(state.selection, lookup),
+        sources: derivationSources(state.selection, lookup, 'offset'),
+      }
+    : { entities: [], sources: [] };
+}
+
+/** Whether the open sketch's selection holds anything an offset takes. */
+function canOffset(context: CommandContext): boolean {
+  const { entities, sources } = offsetSources(context);
+  return entities.length + sources.length > 0;
 }
 
 const SKETCH_COMMANDS: readonly Command[] = [
@@ -625,11 +637,11 @@ const SKETCH_COMMANDS: readonly Command[] = [
     icon: 'offset',
     label: 'command.offsetEntities',
     tip: 'tip.offsetEntities',
-    enabled: (context) => inPlanarSketch(context) && offsetSelection(context).length > 0,
+    enabled: (context) => inPlanarSketch(context) && canOffset(context),
     run: (context) =>
       context.ui.setState({
         dimension: {
-          draft: offsetDraft(offsetSelection(context), context.uiState.construction),
+          draft: offsetDraft(offsetSources(context), context.uiState.construction),
           place: OFFSET_PAGE,
         },
       }),

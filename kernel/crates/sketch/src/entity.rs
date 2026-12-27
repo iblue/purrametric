@@ -53,6 +53,9 @@ pub struct SketchPoint {
     /// it: the solver holds it where they put it. Several where what they take shares it, e.g. a vertex and an edge
     /// that ends there; it goes with the last of them. Empty for a point of the sketch itself.
     pub derivations: Vec<DerivationId>,
+    /// Whether the one derivation of the point is an offset of entities of this sketch
+    /// ([`crate::Derivation::own`]): the point goes with them in every solve, and nothing outside holds it.
+    pub follows: bool,
     /// The point this one is the copy of on another turn of a Surface Sketch; none for every other point.
     pub copy: Option<TurnCopy<SketchPointId>>,
     /// The point this one repeats in an instance of a pattern; none for every other point.
@@ -60,9 +63,19 @@ pub struct SketchPoint {
 }
 
 impl SketchPoint {
-    /// Whether the point is taken from outside the sketch: a derivation yields it.
-    pub fn is_taken(&self) -> bool {
+    /// Whether the point belongs to a derivation, one from outside the sketch or an offset of its own entities: it is
+    /// where these put it, and no edit moves it on its own.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn is_derived(&self) -> bool {
         !self.derivations.is_empty()
+    }
+
+    /// Whether the point is taken from outside the sketch: a derivation yields it, and none of the sketch's own
+    /// entities.
+    pub fn is_taken(&self) -> bool {
+        !self.derivations.is_empty() && !self.follows
     }
 }
 
@@ -83,6 +96,9 @@ pub struct Entity {
     /// it: its points and its radius are held where they put them. Several where they take the same object, e.g. an
     /// edge alone and with the face it bounds; it goes with the last of them. Empty for an entity of the sketch itself.
     pub derivations: Vec<DerivationId>,
+    /// Whether the one derivation of the entity is an offset of entities of this sketch
+    /// ([`crate::Derivation::own`]): it goes with them in every solve, and nothing outside holds it.
+    pub follows: bool,
     /// The entity this one is the copy of on another turn of a Surface Sketch; none for every other entity. A copy has
     /// the kind of its original, the copies of its points on its turn and, for a circle, its radius; it is
     /// construction and no geometry of its own, only what relations name.
@@ -93,9 +109,19 @@ pub struct Entity {
 }
 
 impl Entity {
-    /// Whether the entity is taken from outside the sketch: a derivation yields it.
-    pub fn is_taken(&self) -> bool {
+    /// Whether the entity belongs to a derivation, one from outside the sketch or an offset of its own entities: it has
+    /// the shape these give it, and an edit that gives it another one makes it the user's first.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn is_derived(&self) -> bool {
         !self.derivations.is_empty()
+    }
+
+    /// Whether the entity is taken from outside the sketch: a derivation yields it, and none of the sketch's own
+    /// entities.
+    pub fn is_taken(&self) -> bool {
+        !self.derivations.is_empty() && !self.follows
     }
 }
 
