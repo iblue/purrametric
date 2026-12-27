@@ -24,8 +24,13 @@
 //! The tolerance of a held Edge becomes its gap, or how far the angle between its Faces parts them over their size where
 //! that makes it smooth ([`settle_tangency`]); that of a Vertex at a held Edge covers the ends there.
 //!
-//! **Accepted** is a result whose held Edges and their Vertices stay within [`MAX_LOCAL_TOL`], whose shared held Edges
-//! meet their orders within [`JOINT_LIMITS`], and in which no rebuilt Face cuts a Face of its Body
+//! **What an Edge bears.** A tolerance is at most [`MAX_LOCAL_TOL`], and an Edge is at least [`MIN_FEATURE_FACTOR`]
+//! times as long as the largest one it and its Vertices have ([`AnalysisEdgeRef::below_minimum_size`]). So a short Edge
+//! bears less: one of 0.004 mm at most 0.0004 mm. This holds for every tolerance a Freeform gives. A gap that an Edge
+//! does not bear asks for a nearer net; an angle that it does not bear leaves it an Edge that is not smooth.
+//!
+//! **Accepted** is a result in which every Edge bears the gaps of the held Edges and of their Vertices, whose shared
+//! held Edges meet their orders within [`JOINT_LIMITS`], and in which no rebuilt Face cuts a Face of its Body
 //! ([`FaceAlgorithmsBodyRef::crossing_faces_of`], which leaves out the Faces that share an Edge or a Vertex with it).
 //!
 //! **Smooth** in the World is an accepted Edge only by the tangency rule of the kernel, which is stricter: over two
@@ -56,7 +61,7 @@
 //! a rebuilt Face with the Faces that share an Edge or a Vertex with it.
 
 use std::cell::OnceCell;
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -73,8 +78,9 @@ use pm_geometry::{
     SidePiece, SidesMap, SquareMapError, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, agrees_to_order_within,
-    compare_parameters, compare_with_tolerance, exceeds_local_tolerance, same_parameter, total_order_key,
+    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3,
+    agrees_to_order_within, compare_exact, compare_parameters, compare_with_tolerance, exceeds_local_tolerance,
+    same_parameter, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, FaceId, Facing, LaneId, LaneRef, VertexId, World};
@@ -253,12 +259,15 @@ pub enum FreeformError {
         /// The Edge.
         edge: EdgeId,
     },
-    /// A held Edge, or a Vertex at one, lies farther than [`MAX_LOCAL_TOL`] from the new Face.
+    /// A held Edge, or a Vertex at one, lies farther from the new Face than the Edges there bear: than
+    /// [`MAX_LOCAL_TOL`], or than the length of a short one allows.
     EdgeOff {
-        /// The Edge farthest off.
+        /// The Edge whose gap is the largest multiple of what it may be.
         edge: EdgeId,
         /// Its gap, in mm.
         gap: f64,
+        /// The most the gap may be, in mm.
+        most: f64,
     },
     /// As [`FreeformError::EdgeOff`], on a Face that is to be split where its sides jump and cannot be: sides jump in
     /// both directions of the net, no net meets them in either, and cuts across both would cross.
@@ -267,6 +276,8 @@ pub enum FreeformError {
         edge: EdgeId,
         /// Its gap, in mm.
         gap: f64,
+        /// The most the gap may be, in mm.
+        most: f64,
     },
     /// A shared held Edge misses an order of its condition by more than [`JOINT_LIMITS`].
     ContinuityMissed {
@@ -1239,49 +1250,89 @@ impl From<FreeformError> for Refusal {
     }
 }
 
-/// Takes the gaps of the held Edges and of the Vertices `held` at them as their tolerances, where all of them stay
-/// below [`MAX_LOCAL_TOL`]. Otherwise every Edge that does not is at fault, the one farthest off the worst; a Vertex
-/// counts for the Edge with the largest gap among the held ones at it.
+/// The refusal of a result with the held Edges `off`, each as (Edge, gap, the most it may be), in any order and with
+/// repetitions; none where there are none. An Edge given twice counts with the gap that is the larger multiple of what
+/// it may be, and of all Edges the one with the largest multiple is the worst.
+fn too_far_off(off: impl IntoIterator<Item = (EdgeId, f64, f64)>) -> Option<Refusal> {
+    let mut faults: BTreeMap<EdgeId, (f64, FreeformError)> = BTreeMap::new();
+    for (edge, gap, most) in off {
+        let excess = gap / most;
+        let is_larger = faults
+            .get(&edge)
+            .is_none_or(|&(known, _)| total_order_key(known) < total_order_key(excess));
+        if is_larger {
+            faults.insert(edge, (excess, FreeformError::EdgeOff { edge, gap, most }));
+        }
+    }
+    let (worst, _) = farthest_off(faults.iter().map(|(&edge, &(excess, _))| (edge, excess)))?;
+    Some(Refusal {
+        error: faults[&worst].1,
+        edges: faults.into_iter().map(|(edge, (_, fault))| (edge, fault)).collect(),
+    })
+}
+
+/// Takes the gaps of the held Edges and of the Vertices `held` at them as their tolerances, where every Edge bears them
+/// (see the module): below [`MAX_LOCAL_TOL`], and no larger than the length of an Edge that has them allows, itself or
+/// in a Vertex at its end. Such an Edge may bound other Faces only and end in a Vertex of a rebuilt one.
+///
+/// Otherwise every Edge with a gap that is too large is at fault ([`too_far_off`]); a Vertex counts for the Edge with
+/// the largest gap among the held ones at it.
 fn take_gaps(world: &mut World, plans: &[Plan], held: &BTreeSet<VertexId>) -> Result<(), Refusal> {
     let edges: BTreeMap<EdgeId, f64> = plans
         .iter()
         .flat_map(|plan| plan.report.edges.iter().filter(|e| e.used.is_some()))
         .map(|condition| (condition.edge, world.edge(condition.edge).deviation()))
         .collect();
-    let vertices: BTreeMap<VertexId, f64> = held
+    // Per Vertex its gap and the Edge it counts for.
+    let vertices: BTreeMap<VertexId, (f64, Option<EdgeId>)> = held
         .iter()
-        .map(|&vertex| (vertex, world.vertex(vertex).deviation()))
+        .map(|&vertex| {
+            let around = world.vertex(vertex).edges().map(|edge| edge.id());
+            let farthest = farthest_off(around.filter_map(|edge| edges.get(&edge).map(|&own| (edge, own))));
+            (
+                vertex,
+                (world.vertex(vertex).deviation(), farthest.map(|(edge, _)| edge)),
+            )
+        })
         .collect();
-    let at_vertices = vertices.iter().filter_map(|(&vertex, &gap)| {
-        let around = world.vertex(vertex).edges().map(|edge| edge.id());
-        let (edge, _) = farthest_off(around.filter_map(|edge| edges.get(&edge).map(|&own| (edge, own))))?;
-        Some((edge, gap))
-    });
+    let of_edges = edges.iter().map(|(&edge, &gap)| (edge, gap));
+    let of_vertices = vertices.values().filter_map(|&(gap, edge)| Some((edge?, gap)));
     let is_off = |&(_, gap): &(EdgeId, f64)| match compare_with_tolerance(gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
         Comparison::Less => false,
         Comparison::Within | Comparison::Greater => true,
     };
-    let mut off: Vec<(EdgeId, f64)> = edges.iter().map(|(&edge, &gap)| (edge, gap)).collect();
-    off.extend(at_vertices);
-    off.retain(is_off);
-    if let Some((edge, gap)) = farthest_off(off.iter().copied()) {
-        // An Edge that is off itself and at a Vertex takes the larger gap: the later of two entries counts.
-        off.sort_by_key(|&(_, gap)| total_order_key(gap));
-        return Err(Refusal {
-            error: FreeformError::EdgeOff { edge, gap },
-            edges: off
-                .into_iter()
-                .map(|(edge, gap)| (edge, FreeformError::EdgeOff { edge, gap }))
-                .collect(),
-        });
+    let off = of_edges.chain(of_vertices).filter(is_off);
+    if let Some(refusal) = too_far_off(off.map(|(edge, gap)| (edge, gap, MAX_LOCAL_TOL))) {
+        return Err(refusal);
     }
-    for (edge, gap) in edges {
+    for (&edge, &gap) in &edges {
         world.edge_mut(edge).set_tol(gap);
     }
-    for (vertex, gap) in vertices {
+    for (&vertex, &(gap, _)) in &vertices {
         world.vertex_mut(vertex).raise_tol(gap);
     }
-    Ok(())
+    let around = vertices.keys().flat_map(|&vertex| world.vertex(vertex).edges());
+    let touched: BTreeSet<EdgeId> = around.map(|edge| edge.id()).chain(edges.keys().copied()).collect();
+    let too_short = touched.into_iter().filter_map(|edge| {
+        let most = world.edge(edge).below_minimum_size()? / MIN_FEATURE_FACTOR;
+        let own = edges.get(&edge).map(|&gap| (edge, gap));
+        let ends = world.edge(edge).vertices().filter_map(|vertex| {
+            let &(gap, edge) = vertices.get(&vertex.id())?;
+            Some((edge?, gap))
+        });
+        let (at_fault, gap) = farthest_off(own.into_iter().chain(ends))?;
+        // An Edge too short for a tolerance it had before is none the net can help.
+        let is_beyond = compare_exact(
+            gap,
+            most,
+            "a gap against the most the minimum size of an Edge leaves it, which is the rule checked",
+        ) == Ordering::Greater;
+        is_beyond.then_some((at_fault, gap, most))
+    });
+    match too_far_off(too_short) {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
 }
 
 /// Of the orders `missed` of Edges the one to name or to cure first: of the lowest order the one missed by the most, of
@@ -1299,7 +1350,7 @@ fn worst_missed(missed: impl IntoIterator<Item = (EdgeId, MissedOrder)>) -> Opti
 /// has one of two reasons:
 /// - **the gap**, how far the Edge lies from its Faces, which it has from [`take_gaps`];
 /// - **the turn**, angle times size, how far the Faces part by their angle: for an Edge held to G1 or more whose gap is
-///   less, where an Edge may hold it ([`MAX_LOCAL_TOL`]) and is smooth with it. It is an upper bound of the gap.
+///   less, where the Edge bears it (see the module) and is smooth with it. It is an upper bound of the gap.
 ///
 /// An Edge that is not smooth keeps the tolerance of its gap.
 fn settle_tangency(world: &mut World, edge: EdgeId, order: Continuity, segments: usize) -> Vec<MissedOrder> {
@@ -1316,7 +1367,8 @@ fn settle_tangency(world: &mut World, edge: EdgeId, order: Continuity, segments:
         world.edge_mut(edge).set_tol(tol);
     }
     world.edge_mut(edge).set_smooth(false);
-    let smooth = world.edge(edge).joins_smoothly_along(CONVEXITY_SAMPLES);
+    let bears = world.edge(edge).below_minimum_size().is_none();
+    let smooth = bears && world.edge(edge).joins_smoothly_along(CONVEXITY_SAMPLES);
     world.edge_mut(edge).set_smooth(smooth);
     match of_turn {
         Some(tol) if smooth => missed.retain(|missed| missed.is_missed_with(tol)),
@@ -1922,13 +1974,15 @@ fn before_cuts(fault: FreeformError, division: &Division) -> Option<FreeformErro
         FreeformError::NoTarget { edge } => FreeformError::NoTarget {
             edge: edge_before(edge)?,
         },
-        FreeformError::EdgeOff { edge, gap } => FreeformError::EdgeOff {
+        FreeformError::EdgeOff { edge, gap, most } => FreeformError::EdgeOff {
             edge: edge_before(edge)?,
             gap,
+            most,
         },
-        FreeformError::EdgeOffBothWays { edge, gap } => FreeformError::EdgeOffBothWays {
+        FreeformError::EdgeOffBothWays { edge, gap, most } => FreeformError::EdgeOffBothWays {
             edge: edge_before(edge)?,
             gap,
+            most,
         },
         FreeformError::ContinuityMissed { edge, order, measured } => FreeformError::ContinuityMissed {
             edge: edge_before(edge)?,
@@ -1958,13 +2012,13 @@ pub(crate) fn freeform(world: &mut World, spec: &FreeformSpec) -> Result<Freefor
     };
     // An Edge off a Face that could not be cut because its sides jump both ways is told as such.
     let told = |fault: FreeformError| match fault {
-        FreeformError::EdgeOff { edge, gap }
+        FreeformError::EdgeOff { edge, gap, most }
             if world
                 .edge(edge)
                 .lanes()
                 .any(|lane| both_ways.contains(&lane.face().id())) =>
         {
-            FreeformError::EdgeOffBothWays { edge, gap }
+            FreeformError::EdgeOffBothWays { edge, gap, most }
         }
         fault => fault,
     };
