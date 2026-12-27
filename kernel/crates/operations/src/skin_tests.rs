@@ -12,7 +12,7 @@ use pm_geometric_algorithms::{GeometricAlgorithmsBlendSurface, GeometricAlgorith
 use pm_geometry::test_support::blend_fixtures::{circular, seeds};
 use pm_geometry::{
     BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, DomainLimit, Ellipse, Frame,
-    KnotVector, Law, NormalSide, NurbsCurve, PCurveEval, Plane, Surface, SurfaceEval,
+    KnotVector, Law, Line2, NormalSide, NurbsCurve, NurbsSurface, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -354,6 +354,106 @@ fn a_vertex_does_not_hold_images_beyond_the_largest_local_tolerance() {
         matches!(failed, Err(OffsetFacesError::Skin(SkinError::VertexSplits(_)))),
         "{failed:?}"
     );
+}
+
+/// How far below the top the second of the walls of [`walls_that_part_along_their_crease`] comes off the crease.
+const PARTS_OVER: f64 = 1.0;
+
+/// The walls of [`creased_walls`] that turn by `angle`, the second one bent: at the crease it lies up to `off` beside
+/// it, comes back to it over the last [`PARTS_OVER`] below the top, and leans along it there by 3 · `off` /
+/// [`PARTS_OVER`]. Across the crease the walls turn by `angle` all the way, and the crease is known to `off`. The bend
+/// fades out up to the far side of the wall, whose other edges stay where they were.
+fn walls_that_part_along_their_crease(world: &mut World, angle: f64, off: f64) -> BodyId {
+    const HEIGHT: f64 = 30.0;
+    const LENGTH: f64 = 10.0;
+    let body = creased_walls(world, angle);
+    let (sin, cos) = sin_cos(angle);
+    let (along, outwards) = (Vec3::new(cos, sin, 0.0), Vec3::new(sin, -cos, 0.0));
+    let wall = face_facing(world, body, outwards);
+    // Outwards is the normal u × v of a surface whose u leads away from the crease and whose v leads up.
+    let way = match world.face(wall).facing() {
+        Facing::Outward => 1.0,
+        Facing::Inward => -1.0,
+    };
+    let knots = [0.0, 0.0, 0.0, 0.0, HEIGHT - PARTS_OVER, HEIGHT, HEIGHT, HEIGHT, HEIGHT];
+    // A cubic is z itself where its control values are the means of three knots in a row. The last but one is the only
+    // control value of the bend: the bend is 0 at the top, with its slope.
+    let bend = [0.0, 0.0, 0.0, off, 0.0];
+    let mut sides = [(0.0, 1.0), (way * LENGTH, 0.0)];
+    sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let points = sides.iter().flat_map(|&(u, share)| {
+        (0..bend.len()).map(move |i| {
+            let z = knots[i + 1..i + 4].iter().sum::<f64>() / 3.0;
+            along * (way * u) + Vec3::Z * z + outwards * (share * bend[i])
+        })
+    });
+    let clamped = |degree, values: &[f64]| Arc::new(KnotVector::new(degree, values.to_vec(), false).expect("clamped"));
+    let [first, last] = sides.map(|(u, _)| u);
+    let bent = NurbsSurface::new(
+        clamped(1, &[first, first, last, last]),
+        clamped(3, &knots),
+        points.collect(),
+        Vec::new(),
+    );
+    let place = |p: Vec3| Vec2::new(way * p.dot(along), p.z);
+    let lanes: Vec<_> = world
+        .face(wall)
+        .lanes()
+        .map(|lane| (lane.id(), lane.edge().id()))
+        .collect();
+    world
+        .face_mut(wall)
+        .set_surface(Surface::Nurbs(Arc::new(bent.expect("regular"))));
+    for (lane, edge) in lanes {
+        let line = world.edge(edge).curve();
+        let (from, to) = (place(line.eval(0.0)), place(line.eval(1.0)));
+        world
+            .lane_mut(lane)
+            .set_pcurve(PCurve::Line2(Line2::new(from, to - from)));
+    }
+    let crease = world.body(body).edges().find(|e| e.lanes().count() == 2);
+    let crease = crease.map(|e| e.id()).expect("the crease");
+    world.edge_mut(crease).set_tol(off);
+    world.edge_mut(crease).set_smooth(false);
+    name_all(world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "{angle}, {off}");
+    body
+}
+
+#[test]
+fn the_end_of_a_crease_holds_the_images_of_walls_that_lean_along_it() {
+    // The normal of the second wall leans along the crease by 3.6·10⁻⁴ at its upper end and by next to nothing 1 below
+    // it, while the walls turn across it by 10⁻⁵ only. What they lean moves the images of the crease along itself, so
+    // that it has its image at every distance. The two images of its upper end part by 3.6·10⁻⁴ times the distance,
+    // along the new crease: 7.2·10⁻⁴ at 2 and 1.8·10⁻³ at 5, where the new vertex holds both, and 2.9·10⁻³ at 8, more
+    // than twice what a vertex may hold.
+    for (distance, holds) in [(2.0, true), (5.0, true), (8.0, false)] {
+        for way in [1.0, -1.0] {
+            let mut world = World::new();
+            let body = walls_that_part_along_their_crease(&mut world, 1e-5, 1.2e-4);
+            let distance = way * distance;
+            let faces = faces_of(&world, body);
+            let made = world.clone().offset_faces(&faces, distance, |_| name(Token::Body, 9));
+            if !holds {
+                assert!(
+                    matches!(made, Err(OffsetFacesError::Skin(SkinError::VertexSplits(_)))),
+                    "{distance}: {made:?}"
+                );
+                continue;
+            }
+            let skin = skin_of(&mut world, body, distance);
+            let crease = world.body(skin).edges().find(|e| e.lanes().count() == 2);
+            let crease = crease.expect("the image of the crease");
+            for vertex in crease.vertices() {
+                assert!(vertex.tolerance() <= MAX_LOCAL_TOL);
+            }
+            let middle = crease.curve().eval((crease.t0() + crease.t1()) / 2.0);
+            assert!(
+                middle.coincides(Vec3::new(0.0, -distance, middle.z), 1e-4),
+                "{middle:?}"
+            );
+        }
+    }
 }
 
 /// A prism of 40 × 20 × 10 along a direction that leans by 0.1, whose front bends inwards by twice 0.1° at its middle,
@@ -2750,4 +2850,95 @@ fn the_image_of_an_edge_with_one_face_in_the_skin_is_not_smooth() {
         .collect();
     assert_eq!(edges.iter().filter(|&&(lanes, _)| lanes == 1).count(), 6);
     assert!(edges.iter().all(|&(_, smooth)| !smooth), "{edges:?}");
+}
+
+/// A column with a ridge along its side that sinks into it at both ends: the loft through three pentagons 10 apart,
+/// whose fifth corner lies on the side x = 10 at the foot and at the top and `out` beyond it in the middle (a groove
+/// for a negative one). The body and the edge along the ridge, at both ends of which its faces are tangent.
+pub(crate) fn ridged_column(world: &mut World, out: f64) -> (BodyId, pm_topology::EdgeId) {
+    use crate::loft::tests::{polygon, sheet};
+    let sections = [(10.0, 0.0), (10.0 + out, 10.0), (10.0, 20.0)].map(|(corner, z)| {
+        let pentagon = [(0.0, 0.0), (10.0, 0.0), (corner, 5.0), (10.0, 10.0), (0.0, 10.0)];
+        sheet(world, &[polygon(&pentagon, z)], z, false)
+    });
+    let body = world
+        .loft(
+            &sections,
+            crate::LoftEnds::NONE,
+            None,
+            &[],
+            &[],
+            crate::GuideInfluence::ToNextSharp,
+            name(Token::Body, 2),
+            crate::loft::operation_tests::namer(),
+        )
+        .expect("a loft of three pentagons");
+    for section in sections {
+        world.remove_body(section);
+    }
+    let edge = crate::blend_tests::edge_between(world, body, Vec3::new(10.0, 5.0, 0.0), Vec3::new(10.0, 5.0, 20.0));
+    (body, edge)
+}
+
+#[test]
+fn a_solid_whose_round_closes_in_a_point_at_both_ends_moves_in_by_less_than_its_radius_by_it_and_by_more() {
+    // The walls beside the ridge x = 10 + g(z) become tangent at its ends, with g(z) = 2·(1 − 1.5·t² + 0.5·|t|³) and
+    // t = (z − 10) / 10, the natural spline through the three corners. The round between them closes there in a point
+    // of the foot and of the top. All faces but the foot move inwards. By less than the
+    // radius a narrower round stays, which does not close at the foot: there the point on the normal of both walls
+    // leaves the plane of the foot, and beside it the walls open. By the radius and more the round vanishes, and the
+    // walls meet in a sharp edge from end to end, as without a round.
+    //
+    // By hand: the integral over y and z of the lower envelope of both walls x = 10 + g(z) · y / 5, mirrored at y = 5,
+    // moved along their normals, with the ball of the radius that is left rolled along between them; beyond its ends
+    // the ridge goes on straight.
+    let (sharp, rounded) = ((7, 15, 10), (8, 18, 12));
+    for (radius, by, by_hand, shape) in [
+        (0.0, 0.5, 1698.957214049, sharp),
+        (0.0, 1.0, 1327.963906392, sharp),
+        (0.0, 1.5, 1009.099239341, sharp),
+        (0.0, 2.0, 739.490029379, sharp),
+        (1.0, 0.3, 1862.525734414, rounded),
+        (1.0, 0.5, 1698.918081533, rounded),
+        (1.0, 1.0, 1327.963906392, sharp),
+        (1.0, 1.5, 1009.099239341, sharp),
+        (1.0, 2.0, 739.490029379, sharp),
+        (2.0, 0.5, 1698.604080699, rounded),
+        (2.0, 1.5, 1009.061531853, rounded),
+        (2.0, 2.0, 739.490029379, sharp),
+    ] {
+        let mut world = World::new();
+        let (body, ridge) = ridged_column(&mut world, 2.0);
+        name_all(&mut world);
+        if radius > 0.0 {
+            crate::blend_tests::fillet(&mut world, body, &[(vec![ridge], radius)]).expect("a round along the ridge");
+            assert_eq!(
+                counts(&world, body),
+                (8, 16, 10),
+                "it closes in the vertices of the ridge"
+            );
+            name_all(&mut world);
+        }
+        let foot = face_facing(&world, body, -Vec3::Z);
+        let image = |face: FaceId| match face == foot {
+            true => FaceImage::identity(),
+            false => FaceImage::offset(-by),
+        };
+        let moved = world.offset_solid(body, image, keep).expect("the solid moved inwards");
+        let [moved] = moved[..] else {
+            panic!("one solid, got {moved:?}");
+        };
+        name_all(&mut world);
+        assert_eq!(
+            world.deep_check(Some(moved)),
+            Vec::new(),
+            "round {radius} moved by {by}"
+        );
+        assert_eq!(counts(&world, moved), shape, "round {radius} moved by {by}");
+        let volume = volume(&world, moved);
+        assert!(
+            (volume - by_hand).abs() < 1e-4,
+            "round {radius} moved by {by}: {volume} against {by_hand}"
+        );
+    }
 }

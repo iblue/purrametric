@@ -15,6 +15,7 @@ use std::cmp::Ordering;
 use super::EDGE_PLACES;
 use super::beside::Beside;
 use super::edge::lever;
+use super::kind::PlaceImages;
 use super::loops::{SideLane, side_of};
 use super::moving::Moving;
 use super::needed::{Needed, face_plan, search_region, whole_domain};
@@ -131,7 +132,12 @@ impl MeetingSide {
 /// nearest to the place. A point counts only within the reach of both faces around the vanished face
 /// ([`reach_around`]): the box of each with the feet of the places of the edge across from it, widened by the room.
 /// Keep only the Points on the meeting side of the Lane. With the Points return the longest displacement of either
-/// Edge. A place with no reachable Point gives none. None of the Points is a touch.
+/// Edge. A place with no reachable Point gives none.
+///
+/// At a corner of a lens at which both edges end, the faces across them can be tangent: those a round lies between that
+/// closes there in a point. No point problem finds their images there. They touch at the image of the corner
+/// ([`PlaceImages::is_shared_touch`], within the tolerance of its vertex), and the new edge starts in that touch
+/// ([`Beside::tangent`]). None of the other Points is a touch.
 ///
 /// # Cost
 /// Per place of each edge a projection onto the other edge, one point at three distances and the first derivatives of
@@ -139,11 +145,32 @@ impl MeetingSide {
 pub(super) fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<Beside>>; 2], f64) {
     let side = MeetingSide::of(lanes, moving);
     let DrawnReach { places, room, reach } = DrawnReach::of(lanes, moving);
+    let smooth = lanes.iter().all(|lane| lane.edge().is_smooth());
     let found = [0, 1].map(|k| {
         let ring = lanes[k].edge();
+        // The vertex of a place at an end of this edge, where the other edge ends as well.
+        let corner = |place: usize| {
+            let end = match place {
+                0 => ring.start(),
+                EDGE_PLACES => ring.end(),
+                _ => None,
+            };
+            end.filter(|v| lanes[1 - k].edge().vertices().any(|of_other| of_other.id() == v.id()))
+        };
         places[k]
             .iter()
-            .map(|&(t, point, uv)| {
+            .enumerate()
+            .map(|(place, &(t, point, uv))| {
+                if let Some(vertex) = corner(place) {
+                    let images = PlaceImages::of_place(t, point, uv, moving);
+                    if images.is_shared_touch(smooth, moving, room, vertex.tolerance()) {
+                        return Some(Beside {
+                            position: images.points[0],
+                            uv: [0, 1].map(|face| moving[face].carry.point(uv[face])),
+                            tangent: true,
+                        });
+                    }
+                }
                 let across = Surface::Plane(Plane::across(
                     point,
                     ring.curve().derivatives(t, 1).at(1),
@@ -337,12 +364,13 @@ pub(super) fn drawn_region(a: &FacePlan, b: &FacePlan) -> Option<SearchRegion> {
 
 #[cfg(test)]
 mod tests {
+    use pm_numerics::sqrt;
     use pm_topology::{EdgeRef, FaceId, FaceRef, World};
 
     use super::*;
     use crate::skin::image::FaceImage;
 
-    /// The lanes of the faces across the two rings of the band `band`, each on its ring, the ring of the lower ID
+    /// The lanes of the faces across the two edges of the band `band`, each on its edge, the edge of the lower ID
     /// first.
     fn across_band(world: &World, band: FaceId) -> [LaneRef<'_>; 2] {
         let mut edges: Vec<EdgeRef<'_>> = world.face(band).lanes().map(|lane| lane.edge()).collect();
@@ -422,6 +450,62 @@ mod tests {
         let lanes = across_band(&world, side);
         let moving = lanes.map(|lane| Moving::of(lane.face(), &FaceImage::offset(-6.0)));
         assert_eq!(images_meet(lanes, [&moving[0], &moving[1]]), Some(false));
+    }
+
+    #[test]
+    fn the_new_edge_of_a_round_that_closed_in_a_point_starts_in_a_touch_at_the_image_of_that_point() {
+        // The round of radius 1 between two walls that become tangent at both ends of their ridge, the natural spline
+        // through (10, 0), (12, 10) and (10, 20) in x and z at y = 5: it closes in those ends, where the ridge rises
+        // and falls with the slope 0.3 and both walls have the normal (1, 0, ∓0.3) / √1.09. Moved inwards by 1.5 it
+        // vanishes, and the new edge between the walls starts and ends where they touch, 1.5 along those normals.
+        // Between its ends they cross.
+        let mut world = World::new();
+        let (body, ridge) = crate::skin_tests::ridged_column(&mut world, 2.0);
+        crate::boolean_tests::name_all(&mut world);
+        crate::blend_tests::fillet(&mut world, body, &[(vec![ridge], 1.0)]).expect("a round along the ridge");
+        let round = world
+            .body(body)
+            .faces()
+            .find(|f| f.blend().is_some())
+            .expect("the round")
+            .id();
+        assert_eq!(
+            world.face(round).lanes().count(),
+            2,
+            "it closes in the ends of the ridge"
+        );
+        let lanes = across_band(&world, round);
+        let moving = lanes.map(|lane| Moving::of(lane.face(), &FaceImage::offset(-1.5)));
+        let (found, _) = drawn_beside(lanes, [&moving[0], &moving[1]]);
+        let length = sqrt(1.09);
+        let touches = [(0.0, -0.3), (20.0, 0.3)]
+            .map(|(z, along)| Vec3::new(10.0, 5.0, z) - Vec3::new(1.0, 0.0, along) * (1.5 / length));
+        for (lane, places) in lanes.iter().zip(&found) {
+            let ends = [lane.edge().start(), lane.edge().end()].map(|v| v.expect("no ring").point().z > 10.0);
+            for (place, upper) in [(0, ends[0]), (EDGE_PLACES, ends[1])] {
+                let beside = places[place].as_ref().expect("the image of the corner");
+                assert!(beside.tangent, "a touch at {:?}", beside.position);
+                assert!(
+                    beside.position.coincides(touches[usize::from(upper)], 1e-6),
+                    "{:?} against {touches:?}",
+                    beside.position
+                );
+            }
+            let between: Vec<&Beside> = places[1..EDGE_PLACES].iter().flatten().collect();
+            assert!(!between.is_empty(), "the walls cross between the ends");
+            for beside in between {
+                assert!(!beside.tangent, "no touch at {:?}", beside.position);
+                assert!((beside.position.y - 5.0).abs() < 1e-6, "in the plane of symmetry");
+            }
+        }
+        // A wall that moves farther than the other touches it nowhere.
+        let apart = [lanes[0], lanes[1]]
+            .into_iter()
+            .zip([-1.5, -1.6])
+            .map(|(lane, by)| Moving::of(lane.face(), &FaceImage::offset(by)))
+            .collect::<Vec<_>>();
+        let (found, _) = drawn_beside(lanes, [&apart[0], &apart[1]]);
+        assert!(found.iter().flatten().flatten().all(|beside| !beside.tangent));
     }
 
     #[test]
