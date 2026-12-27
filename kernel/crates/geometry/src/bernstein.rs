@@ -1435,16 +1435,14 @@ impl<P: InnerProductSpace> Segment<P> {
     /// it has a direction everywhere ([`Segment::unproven_regularity`]).
     ///
     /// The coefficients of the derivative are the differences of neighbouring control points, which such a move changes
-    /// by 2 · `apart`, and by half as much with every halving. A part has a direction whatever the move where they lie
-    /// in a cone below π/2 with that as their noise; it is halved until it has one, or until all of its coefficients are
-    /// no longer than that.
+    /// by up to 2 · `apart`, and with them every value of the derivative: it vanishes where it comes that near to zero
+    /// ([`Segment::comes_near_zero`]).
     ///
     /// # Preconditions
     /// The piece is polynomial; `apart` > 0.
     ///
     /// # Cost
-    /// The cone of the coefficients, O(degree); per place where the piece turns sharply up to log₂(length / `apart`)
-    /// halvings of one or two parts each.
+    /// That of [`Segment::comes_near_zero`] for the derivative: O(degree) where the piece turns nowhere sharply.
     ///
     /// # Examples
     /// ```
@@ -1466,30 +1464,59 @@ impl<P: InnerProductSpace> Segment<P> {
             compare_exact(apart, 0.0, "a bound as given, checked as the precondition") == Ordering::Greater,
             "a piece stands still within a distance above 0, got {apart}"
         );
-        self.vanishes_within(2.0 * apart)
+        let (coefficients, n) = self.derivative_coefficients();
+        // The derivative of a point is zero.
+        n == 0
+            || Segment::polynomial(0.0, 1.0, &coefficients[..n]).comes_near_zero(2.0 * apart, self.coefficient_noise())
     }
 
-    /// [`Segment::stands_still_within`] of a piece whose coefficients of the derivative are moved by up to `change`.
-    fn vanishes_within(&self, change: f64) -> bool {
-        let (coefficients, n) = self.derivative_coefficients();
-        let coefficients = &coefficients[..n];
-        let is_longer = |c: &P| {
+    /// Whether a value of a polynomial piece lies within `near` of zero, up to `rounding`: a least distance between
+    /// `near` and `near` + `rounding` may be told either way.
+    ///
+    /// 1. It does if the value at an end of the piece does, the first or the last coefficient.
+    /// 2. It does not if all coefficients lie farther than `near` along one direction, that of their sum: every value
+    ///    is a mean of them.
+    /// 3. Otherwise both halves are asked. Their coefficients are means of those of the piece, so nothing cancels, and
+    ///    come together with every halving; once they lie within `rounding` of each other, 1 or 2 holds.
+    ///
+    /// # Preconditions
+    /// The piece is polynomial; `near` > 0; `rounding` is some roundings of the coefficients, 0 only for a constant.
+    ///
+    /// # Cost
+    /// O(degree) for a piece that keeps to one side of zero; per place where it comes near zero without coming within
+    /// `near` up to log₂(largest coefficient / `rounding`) halvings of one or two parts, O(degree²) each.
+    fn comes_near_zero(&self, near: f64, rounding: f64) -> bool {
+        let coefficients = &self.points[..=self.degree];
+        let is_beyond = |length: f64, bound: f64| {
             compare_exact(
-                sqrt(c.dot(*c)),
-                change,
-                "a length against the bound of its change: up to it the coefficient may be 0",
+                length,
+                bound,
+                "a length against a bound, which is one up to its rounding by the contract of this function",
             ) == Ordering::Greater
         };
-        if !coefficients.iter().any(is_longer) {
+        let ends = [coefficients[0], coefficients[self.degree]];
+        if ends.iter().any(|end| !is_beyond(sqrt(end.dot(*end)), near + rounding)) {
             return true;
         }
-        if coefficients.iter().all(is_longer) && coefficient_cone_within(coefficients.iter().copied(), change).is_some()
-        {
+        if self.degree == 0 {
             return false;
         }
-        let middle = (self.t0 + self.t1) / 2.0;
-        self.subdivided(self.t0, middle).vanishes_within(change / 2.0)
-            || self.subdivided(middle, self.t1).vanishes_within(change / 2.0)
+        let sum = coefficients.iter().fold(P::ZERO, |sum, &c| sum + c);
+        let length = sqrt(sum.dot(sum));
+        if coefficients.iter().all(|c| is_beyond(c.dot(sum), near * length)) {
+            return false;
+        }
+        self.subdivided(0.0, 0.5).over_unit().comes_near_zero(near, rounding)
+            || self.subdivided(0.5, 1.0).over_unit().comes_near_zero(near, rounding)
+    }
+
+    /// The same piece over the parameters [0, 1], whose middle is exact however often it is halved.
+    fn over_unit(self) -> Segment<P> {
+        Segment {
+            t0: 0.0,
+            t1: 1.0,
+            ..self
+        }
     }
 
     /// Every part of the piece whose regularity stays unproven ([`Segment::unproven_regularity`] finds the first),
@@ -3316,6 +3343,39 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_piece_whose_derivative_is_as_long_as_the_move_of_its_points_is_told() {
+        // A cubic whose last two control points lie 1.7 times the bound apart, 30 mm off the origin: at its end the
+        // derivative is within what a move of the points changes it by, and only there. Its control points, halved
+        // until they lie that near to each other, would be told apart by their rounding alone.
+        const APART: f64 = 1e-6;
+        let points = [
+            Vec3::new(-77.03671920937175, -86.1937015451255, 0.0),
+            Vec3::new(-58.20209089114375, -84.00236342010584, 0.0),
+            Vec3::new(11.89059468074455, 26.592979013633418, 0.0),
+            Vec3::new(26.768188164286343, -11.615422959495207, 0.0),
+            Vec3::new(26.768188016751555, -11.615424630971953, 0.0),
+        ];
+        let start = Vec3::new(-91.2277051252537, -87.84476935191593, 0.0);
+        let knots = [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.6940498126085068,
+            0.9211601175776796,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+        ];
+        let control = std::iter::once(start).chain(points).collect();
+        let knots = crate::KnotVector::new(3, knots.to_vec(), false).expect("a clamped cubic");
+        let curve = crate::NurbsCurve::new(std::sync::Arc::new(knots), control, Vec::new()).expect("regular");
+        assert!(curve.stands_still_within(APART));
+        assert!(!curve.stands_still_within(APART / 2.0));
     }
 
     #[test]
