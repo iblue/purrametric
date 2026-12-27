@@ -119,18 +119,17 @@
       "feature": "Fillet 23",
       "counters": {
         "BlendSections": 2892,
-        "Classifications": 28,
-        "CurveEvaluations": 52351,
+        "Classifications": 24,
+        "CurveEvaluations": 51964,
         "Fits": 59,
         "MarchingSteps": 142,
         "MatrixRounds": 3352,
-        "NewtonSolves": 6402,
-        "NewtonSteps": 4572,
+        "NewtonSolves": 6375,
+        "NewtonSteps": 4537,
         "NotConverged": 6,
-        "Projections": 1449,
-        "QuadratureIntervals": 184,
-        "RootSteps": 110,
-        "SurfaceEvaluations": 18447
+        "Projections": 1400,
+        "RootSteps": 98,
+        "SurfaceEvaluations": 18199
       }
     }
   ]
