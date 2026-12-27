@@ -48,7 +48,8 @@ bound: Array<boolean>,
  */
 frames: Array<[[number, number, number], [number, number, number], [number, number, number]]>, 
 /**
- * The edges of the face in the order of its sides, with their conditions.
+ * The edges of the face in the order of its sides, with their conditions, as the definition names them: a part of
+ * an edge that a cut divides is that edge. Without the cuts, which take no condition.
  */
 edges: Array<FreeformEdgeView>, 
 /**

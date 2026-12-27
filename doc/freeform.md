@@ -314,9 +314,47 @@ An Edge that no count up to `FREEFORM_MAX_SPANS` meets, even as a line on its ow
 
 A line that runs into an arc is smooth in its tangent, and its curvature jumps from zero to that of the arc. A spline of the kernel has a continuous curvature in its inside: `KnotVector` allows an inner knot at most the multiplicity degree − 2, and offset, intersection and every fit rely on it. So the row of a net along such an Edge can come near it but not have its jump. With uniform spans it does not come within `MAX_LOCAL_TOL`: along the held sides of a fill over lines and arcs (degree 5; a line of 30 mm, an arc of radius 22 and a line of 19 mm opposite an arc of radius 24 and a line) the gap is 0.0026 mm with 20 spans and 0.0012 mm with 50. More spans are no way out: the gap falls with the square of their length but depends on where in its span the jump lies, so it falls unevenly (that side alone, by its length: 0.0021 mm with 50, 0.0010 mm with 60, 0.0013 mm with 64), and nets that dense are no longer edited by hand. The Rebuild fails there with `EdgeOff` and names the Edge; set to free, if it is open, the Edge follows the net and the Rebuild holds the tolerance of the net.
 
-The knot rule is not loosened. A knot of multiplicity degree − 1 would hold the jump exactly, and every algorithm that reads a second derivative of a Surface would have to know on which side of that line it stands. What remains are two ways. The Face is to be split at the jumps, with nets that are tangent to each other along the new Edges (not built yet); small spans beside the jumps are rejected, because control points that lie up to 14 times nearer to each other than elsewhere cannot be edited by hand. The two in numbers:
+The knot rule is not loosened. A knot of multiplicity degree − 1 would hold the jump exactly, and every algorithm that reads a second derivative of a Surface would have to know on which side of that line it stands. The Face is split at the jumps instead, with nets that are tangent to each other along the new Edges (`operations/src/freeform_split.rs`).
 
-| | Split the Face at the jump | Small spans beside the jump (rejected) |
+**When.** The option `split` of the feature is on for a new Rebuild and off in a part stored before it. It acts only where, in exactly one direction of the net, no count up to `FREEFORM_MAX_SPANS` meets the held sides (step 1 of the search) and one of these sides jumps at a Vertex: by a curvature that takes the curve more than `MAX_LOCAL_TOL` from its continuation over the shorter of the two Edges. A Face that one net can follow is never split. The Face needs four sides on which every one of its Edges lies.
+
+| Case | What happens |
+|---|---|
+| a jump on one of two opposite sides | a cut from its Vertex to the other side, whose Edge gets a Vertex there |
+| a jump on each, at most a quarter of the side apart | one cut from Vertex to Vertex; of all pairs in the order of both sides the most, of those the nearest |
+| jumps left over beside pairs | a cut each, to the place on the other side that divides it between the neighbouring pairs as the jump divides its own; so no two cuts cross |
+| a cut that would end within 1 % of the side of a Vertex (half the shortest span) | it ends in that Vertex |
+| a strip between two cuts, or a cut and a corner, that is not wider than a twentieth of the Face (`NARROWEST_STRIP`; measured at its shorter extent, along the cuts or across them) | a cut is left out: at a corner the one beside it, of two cuts the one with the smaller jump of the curvature, of equal ones the one at the Vertex with the smaller ID. The others are placed again without its jumps, until no strip is narrow. The piece that keeps such a jump follows it with more spans, or is refused with `EdgeOff` |
+| jumps in both directions, neither of which is met | no split: the nets of cuts that cross would have to meet in a point. `EdgeOffBothWays`, which says so |
+| two Faces of one Rebuild whose cuts would end inside one common Edge | the later one stays whole and fails with `EdgeOff` |
+| entries on a Face that is split | `EditsOnPieces`: an entry names the control points of one net, and which piece it means is not part of it yet |
+| the pieces fail for a reason that lies on a cut or in the shape of a piece | the failure of the whole Face is told, which names an Edge the user knows; every other failure names the Face or the Edge before the cuts |
+
+**The curve of a cut** is the image of a straight line of the square under the sides map, fitted in the parameter plane. It lies inside the Face wherever the map does not fold.
+
+**The common tangent plane.** The fill is a spline too, so its own border only comes near the held sides, and beside a jump it does so in short waves: 0.0002 mm in position, but 0.0010 to 0.0016 rad in the normal. The held sides are exact, so at the end of a cut they span another tangent plane than the fill has there, and a net that follows the sides cannot be tangent to the fill at that corner, with any number of spans (case 20a). The two nets beside the cut can still be tangent to each other, since a line and an arc that run into each other have one tangent. Their common target is a field of planes along the cut (`SmoothPlanes`): those of the fill, turned about the cut at both ends by the angle that takes them into the plane of the sides (`FreeformInput::corner_turns`) and between them by an angle that changes evenly, and then smoothed to the degree 5 over the whole cut. The planes of the fill itself wave along the cut as they do beside its border, and a net that follows the waves takes spans for them: on the fill below 279 control points and up to 0.0099 mm from the Face, against 253 and 0.0068 mm with the smooth field. The cut is then a held Edge of order G1 like any other: the two nets are accepted where they meet within the limits of a joint (0.01°, section 7), and they take the spans that make the Edge smooth by the kernel's rule where those cost at most half as many control points again (`SMOOTH_POINTS_PERCENT`, [section](#spans-by-tolerance)). Where no count up to `FREEFORM_MAX_SPANS` brings the two nets within 0.01°, the cut stays a sharp Edge instead of a failure, and the page shows it with its angle.
+
+**Why no narrow strips.** A strip has at least six rows of control points across it. At a twentieth of the Face they lie as near to each other as those of one net with 20 spans, which is what a single net took for such a side (17 to 21 in the table below). A narrower strip crowds the control points more than the net it is to spare; on a report with a jump 3 % before the corner, one cut at the other jump and 1 + 4 spans give 165 control points without it.
+
+**The curvature jumps across a cut** where the sides jump, by as much as they do, and by less between its ends: two nets with one curvature there could follow the sides no better than one.
+
+**Names.** The pieces lead back to the name of the Face and the parts of a divided Edge to that of the Edge, as after a Split Line; the Face beside a divided Edge keeps its name and its Surface. A cut is named after the Face and the Vertices it runs from.
+
+**What a knot rule could do instead**, measured on two fills of reports, on one of their sides alone that nothing holds, to 0.01 mm. The spans it needs, by where the knots stand:
+
+| | a side with jumps at 0.45 and 0.97, opposite one arc | a side with jumps at 0.36 and 0.78, opposite one with a jump at 0.70 |
+|---|---|---|
+| equal spans | 17 (21 until the rows of the net are ordered) | 21 (23) |
+| a simple knot at each jump | 17 | 21 |
+| a triple knot at each jump, the highest the kernel allows at degree 5 | 10 | 12 |
+| knots placed freely | 6, from 0.02 to 0.40 long | 12 |
+| the Face cut at the jumps | 1 + 1 + 1 | 1 + 1 + 1 + 1 |
+
+A knot at the jump alone gives nothing: the curvature stays continuous there. Every rule that gains something puts short spans beside the jumps, and with them the crowded rows that the split avoids. For a side that nothing holds the 17 to 21 spans stay: the split acts only where no net meets a held side.
+
+The other way, small spans beside the jumps, is rejected, because control points that lie up to 14 times nearer to each other than elsewhere cannot be edited by hand. The two in numbers, measured before the split was built:
+
+| | Split the Face at the jump (built) | Small spans beside the jump (rejected) |
 |---|---|---|
 | What the user gets | several Faces, each with its own even net, and between them new Edges | one Face with one net, whose rows crowd towards every jump |
 | The fill above (jumps at two places of one side and one of the other) | 3 Faces with 1 × 2, 1 × 2 and 1 × 8 spans: 42 + 42 + 78 = 162 control points | 34 × 2 spans: 273 control points; about 8 even spans along the side, those at the three jumps halved four times |
@@ -329,9 +367,17 @@ The knot rule is not loosened. A knot of multiplicity degree − 1 would hold th
 | Stored part | an entry has to name the piece it belongs to | the spans of a net, and the space of an entry, are no longer two numbers: both need the places of the lines, or the depth of the halving, in their stored form. Two numbers go on to mean uniform spans, so that a stored part tells the two apart by the form |
 | Another algorithm | the split along the lines that join a jump with its counterpart, or with the same share, on the opposite side; what holds two rebuilt Faces together at their Edge exists (section 2) | the halving in `NetSpace`, in `freeform_places` and in the refinement of an entry |
 
-The nets of the split are those of the kernel: a Surface Sketch with two lines on the fill, a Split Line and a Rebuild of the three pieces with the new Edges set to G0. The net with small spans is that of a prototype beside the kernel, a least-squares fit per direction with exact ends.
+The nets of the split in this table are those of a Surface Sketch with two lines on the fill, a Split Line and a Rebuild of the three pieces with the new Edges set to G0. The net with small spans is that of a prototype beside the kernel, a least-squares fit per direction with exact ends.
 
-**Why the new Edges are not tangent.** The fill is a spline too, so its own border only comes near the held sides, and beside a jump it does so in short waves: 0.0002 mm in position, but 0.0010 to 0.0016 rad in the normal. The held sides are exact, so at the corner of a piece they span another tangent plane than the fill has there, and a net that follows the sides cannot be tangent to the fill at that corner, with any number of spans (`CornerOffTangent`, case 20a). Two rebuilt pieces could be tangent to each other, since a line and an arc that run into each other have one tangent: their common target would have to be the plane of their held sides at the corner instead of the mean of the two input Faces (section 2).
+**As built, with tangent cuts**, on the same fill (report 213718, lines into arcs of the radii 24 and 22 mm): 3 Faces with 1 × 8, 2 × 8 and 2 × 7 spans, 78 + 91 + 84 = 253 control points, at most 0.0068 mm from the Face. The held Edge that no net met before (0.00113 mm with 50 spans) is met to 0.0001 mm, the side of the Face along the cuts to 0.0006 mm, every other Edge to 0.0002 mm. The jumps of the sides are 1/24 = 0.042 and 1/22 = 0.045 per mm. The curvature across the cuts, in 1/mm:
+
+| | The cut between two jumps | The cut from a jump to a divided Edge |
+|---|---|---|
+| angle between the nets, largest | 0.0075° | 0.0064° |
+| jump of the curvature at an end with a jump of the side | 0.039 and 0.030 | 0.051: the 0.045 of the side, seen across a cut that meets it at 71° instead of 90° (divided by cos² 19°) |
+| at the end without one | – | below 0.001 |
+| at a tenth of the cut from such an end | 0.007 and 0.008 | 0.009 |
+| between | at most 0.004 | at most 0.003 |
 
 ### Functions reused
 
@@ -390,7 +436,7 @@ The nets of the split are those of the kernel: a Surface Sketch with two lines o
 **`OperationsWorld::freeform`.**
 
 - Preconditions (violated = bug): the Faces are distinct Faces of Bodies of the World; the parameters are in their ranges (the feature checked them); edits only with one Face; every node of an entry inside its space.
-- Postconditions: every rebuilt Face has a regular, non-rational `NurbsSurface` of the degree asked and of the spans asked or chosen, over its square map; the IDs and names of every object are unchanged; held Edges keep their curves, with tolerances at most `MAX_LOCAL_TOL`, and meet their order within the limits of a joint (section 7) outside the reliefs; the gap of a held Edge is that of the base net B, whatever the edits; free Edges lie on the new Surface exactly; the Body passes the full check; the rebuilt Face crosses no other Face of the Body; the result does not depend on the order of the Faces or on the memo.
+- Postconditions: every rebuilt Face has a regular, non-rational `NurbsSurface` of the degree asked and of the spans asked or chosen, over its square map; the IDs and names of every object are unchanged, but for the pieces, cuts and divided Edges of a Face that is split; held Edges keep their curves, with tolerances at most `MAX_LOCAL_TOL`, and meet their order within the limits of a joint (section 7) outside the reliefs; the gap of a held Edge is that of the base net B, whatever the edits; free Edges lie on the new Surface exactly; the Body passes the full check; the rebuilt Face crosses no other Face of the Body; the result does not depend on the order of the Faces or on the memo.
 - Errors (`FreeformError`, each a code with data, no text):
 
 | Variant | Data | When |
@@ -404,6 +450,7 @@ The nets of the split are those of the kernel: a Surface Sketch with two lines o
 | `EdgeOff` | edge, gap | section 6 |
 | `ContinuityMissed` | edge, order, measured | section 7 |
 | `CornerOffTangent` | edge, angle | section 7 |
+| `EditsOnPieces` | face | entries on a Face that is split ([section](#held-sides-whose-curvature-jumps)) |
 | `ToleranceNotReached` | face, deviation (of the nearest net) | section 7 |
 | `NetNotOrdered` | face, deviation (of the nearest ordered net; optional) | section 7 |
 | `SidesNotOrdered` | face | ordered nets lie within the tolerance, but have too few spans to follow the held Edges |
@@ -630,7 +677,7 @@ For H held intervals, ordering costs O(H log H) time and O(H) space. A free rect
 
 Not built in this stage, each a point of its own:
 
-- **Held sides whose curvature jumps** ([section](#held-sides-whose-curvature-jumps)): the choice between the two ways.
+- **Entries on a Face that is split** ([section](#held-sides-whose-curvature-jumps)): an entry has to name its piece.
 - **Held trims on a box map**, images requiring a change of Edge parameter, `extend` and `shrink` off.
 - **The tube map** (`NoChart { reason: Tube }`, open point 4).
 - **Edges held through spans** (open point 1): on the sides map every held Edge lies on a side.

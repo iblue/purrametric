@@ -633,6 +633,7 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
                         enabled: e.enabled,
                     })
                     .collect(),
+                split: f.splits(),
             }
         }
         Feature::Knit(f) => FeatureSpec::Knit {
@@ -2570,6 +2571,7 @@ pub(crate) fn feature_of<O: ReadObjects>(
             direction,
             edges,
             edits,
+            split,
         } => {
             let faces = references(faces, "a Freeform rebuilds at least one face", read)?;
             let index = |n: u32| usize::try_from(n).expect("a number on the wire fits an index");
@@ -2614,20 +2616,23 @@ pub(crate) fn feature_of<O: ReadObjects>(
                     })
                 })
                 .collect::<Result<Vec<_>, Refusal>>()?;
-            Ok(Feature::Freeform(FreeformFeature::new(
-                name,
-                faces,
-                match spans {
-                    FreeformSpans::Fixed(spans) => space(degree, spans).into(),
-                    FreeformSpans::Tolerance { tolerance } => FreeformSpace::Tolerance {
-                        degree: degree.map(index),
-                        tolerance: *tolerance,
+            Ok(Feature::Freeform(
+                FreeformFeature::new(
+                    name,
+                    faces,
+                    match spans {
+                        FreeformSpans::Fixed(spans) => space(degree, spans).into(),
+                        FreeformSpans::Tolerance { tolerance } => FreeformSpace::Tolerance {
+                            degree: degree.map(index),
+                            tolerance: *tolerance,
+                        },
                     },
-                },
-                direction,
-                edges,
-                edits,
-            )))
+                    direction,
+                    edges,
+                    edits,
+                )
+                .with_split(*split),
+            ))
         }
         FeatureSpec::Knit {
             bodies,

@@ -568,11 +568,47 @@ impl CurveChain {
         self.pieces[(joint + n - 1) % n].joint_with(&self.pieces[joint], tol)
     }
 
-    /// The parameters of the chain at the joints where its curvature jumps, ascending: the second derivatives of the
-    /// pieces on both sides of the joint (the curvature vectors, at the speed 1 of the chain there) differ by Δ with
-    /// Δ · ℓ² / 2 above `tol`, ℓ the length of the shorter piece, the distance by which a curve that kept the curvature
-    /// of one side would leave the other over that piece. A line into an arc jumps, two arcs of one circle do not. A
-    /// joint where the pieces do not join tangentially ([`CurveChain::corner`]) is no concern of this question.
+    /// By how much the curvature changes at a joint, in 1/mm: the length Δ of the difference between the second
+    /// derivatives of the pieces on both sides of it (the curvature vectors, at the speed 1 of the chain there). A line
+    /// into an arc of radius r has 1 / r, two arcs of one circle have none. At a joint where the pieces do not join
+    /// tangentially ([`CurveChain::corner`]) the value means nothing.
+    ///
+    /// # Preconditions
+    /// A joint between two pieces: `joint` below the number of pieces, and 0 only in a closed chain of several.
+    ///
+    /// # Cost
+    /// Two second derivatives.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::PI;
+    /// use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, Frame, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let line = ChainPiece::new(Curve::Line(Line::new(Vec3::new(-5.0, 0.0, 0.0), Vec3::X)), 0.0, 5.0, false);
+    /// let frame = Frame::new(Vec3::new(0.0, 4.0, 0.0), Vec3::Z, -Vec3::Y).expect("not parallel");
+    /// let arc = ChainPiece::new(Curve::Circle(Circle::new(frame, 4.0)), 0.0, PI, false);
+    /// let chain = CurveChain::new(vec![line, arc], false);
+    /// assert!((chain.curvature_jump(1) - 0.25).abs() < 1e-12);
+    /// ```
+    pub fn curvature_jump(&self, joint: usize) -> f64 {
+        let n = self.pieces.len();
+        assert!(
+            joint < n && (joint > 0 || (self.closed && n > 1)),
+            "joint {joint} of a chain of {n} pieces lies between two of them"
+        );
+        let before = (joint + n - 1) % n;
+        let end = self.maps[before].from + self.maps[before].width;
+        let left = self.piece_derivatives(before, end, 2).at(2);
+        let right = self.piece_derivatives(joint, self.maps[joint].from, 2).at(2);
+        left.dist(right)
+    }
+
+    /// The parameters of the chain at the joints where its curvature jumps, ascending: it changes there by a Δ
+    /// ([`CurveChain::curvature_jump`]) with Δ · ℓ² / 2 above `tol`, ℓ the length of the shorter piece, the distance by
+    /// which a curve that kept the curvature of one side would leave the other over that piece. A line into an arc
+    /// jumps, two arcs of one circle do not. A joint where the pieces do not join tangentially
+    /// ([`CurveChain::corner`]) is no concern of this question.
     ///
     /// # Parameters
     /// - `tol`: the tolerance of the chain, e.g. the linear resolution for a chain of entities of a sketch.
@@ -585,18 +621,14 @@ impl CurveChain {
         let mut jumps: Vec<f64> = (1..=joints)
             .map(|j| j % n)
             .filter(|&j| {
-                let i = (j + n - 1) % n;
-                let (before, after) = (self.maps[i], self.maps[j]);
-                let left = self.piece_derivatives(i, before.from + before.width, 2).at(2);
-                let right = self.piece_derivatives(j, after.from, 2).at(2);
                 let length = |p: &ChainPiece| p.length().unwrap_or(f64::INFINITY);
                 let shorter = smaller_exact(
-                    length(&self.pieces[i]),
+                    length(&self.pieces[(j + n - 1) % n]),
                     length(&self.pieces[j]),
                     "lengths of two pieces, the shorter of which is the lever; a tie changes nothing",
                 );
                 // A length is not negative; within the tolerance the curvature goes on across the joint.
-                match classify(left.dist(right) * shorter * shorter / 2.0, tol) {
+                match classify(self.curvature_jump(j) * shorter * shorter / 2.0, tol) {
                     Comparison::Less | Comparison::Within => false,
                     Comparison::Greater => true,
                 }

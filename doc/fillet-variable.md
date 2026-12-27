@@ -107,7 +107,7 @@ Why this rule:
 
 Every construction after the run is formed that today takes "the radius" of a chain takes the value of the course at the place of its ball:
 
-- the gap of a joint and `smooth_for_ball`: the opening times the radius at the Vertex or at the place;
+- the gap of a joint and the [side of an Edge](edge-side.md): the opening times the radius at the Vertex or at the place;
 - the cap points P: the first place of the walked Edge at which the ball that touches the support there also touches the other support, the ball being the one of its own place;
 - the points X and Y of a mitre: the ball of each blend at the place where it touches the other's support;
 - the sphere corner: one ball that is the ball of every blend at its place.

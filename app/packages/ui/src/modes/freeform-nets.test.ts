@@ -70,15 +70,18 @@ const NET: FaceNet = {
 };
 
 /** The report of the one face. */
-const REPORT: FreeformReport = { faces: [NET] };
+const REPORT: FreeformReport = { faces: [NET], cuts: [] };
 
 /** The page of one face without entries. */
 const FOUND: PageNets = { spec: newFreeform([7]), report: REPORT };
 
 describe('editableNet', () => {
-  it('is the net of the one face of the draft, none with several', () => {
+  it('is the net of the one face of the draft, none with several and none of a split face', () => {
     expect(editableNet(FOUND)).toBe(NET);
-    expect(editableNet({ spec: newFreeform([7, 8]), report: { faces: [NET, NET] } })).toBeNull();
+    const two: FreeformReport = { ...REPORT, faces: [NET, NET] };
+    expect(editableNet({ spec: newFreeform([7, 8]), report: two })).toBeNull();
+    const split: FreeformReport = { ...two, cuts: [{ face: 7, edge: 30, vertices: [31], angle: null, sharp: false }] };
+    expect(editableNet({ spec: newFreeform([7]), report: split })).toBeNull();
   });
 });
 
@@ -125,7 +128,7 @@ describe('netFrame', () => {
         { ...entry, frame: { type: 'plane' as const, plane: { type: 'base' as const, plane: 'Front' as const } } },
       ],
     };
-    const reported: FreeformReport = { faces: [{ ...NET, entries: [planeAxes] }] };
+    const reported: FreeformReport = { ...REPORT, faces: [{ ...NET, entries: [planeAxes] }] };
     expect(netFrame({ spec: plane, report: reported }, reported.faces[0] ?? NET, [4])?.axes).toEqual(planeAxes.axes);
   });
 });

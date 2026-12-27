@@ -1433,6 +1433,13 @@ export const en = {
   'freeform.spansKept': 'The net keeps the spans it had when its first control point was moved.',
   'freeform.netFound': '{n0} × {n1} spans, {n2} × {n3} control points, at most {n4} mm from the face.',
   'freeform.netOf': '{o0}: {text}',
+  'freeform.split': 'Split where the sides change',
+  'freeform.splitInto': '{o0} is split into {n0} faces with a net each: no single net follows its sides.',
+  'freeform.cutSmooth': 'Split at {text}, where a side changes its curvature with a jump. The nets meet smoothly.',
+  'freeform.cutTangent':
+    'Split at {text}, where a side changes its curvature with a jump. The nets meet tangentially, up to {n0}° off.',
+  'freeform.cutSharp':
+    'Split at {text}, where a side changes its curvature with a jump. The new edge stays sharp: the nets meet at up to {n0}°.',
   'freeform.spansU': 'Spans U',
   'freeform.spansV': 'Spans V',
   'freeform.direction': 'Direction',
@@ -1448,6 +1455,8 @@ export const en = {
   'freeform.editsHint':
     'Pick control points of the net (Shift adds, Alt a row, Alt + Shift a column) and drag the arrows.',
   'freeform.editsOneFace': 'Edits move the control points of one face: pick a single face to edit its net.',
+  'freeform.editsSplit':
+    'The control points of a split face cannot be moved yet. To move them, switch off “Split where the sides change”.',
   'freeform.entry': 'Entry {n0}: {n1} control points',
   'freeform.frame': 'Frame',
   'freeform.frameWorld': 'World',
@@ -2041,6 +2050,8 @@ export const en = {
   'warning.Plane.CurvesNotFlat':
     'The picked curves are not quite flat. This is the plane nearest to them; they leave it by up to {n0} mm.',
   'warning.Mirror.ImageWithoutEffect': 'The mirror image is not made: there {o0} reaches no body.',
+  'warning.Loft.GuideEdgeTaken':
+    '{o0} of the guide no longer exists: its fillet or chamfer now takes the whole edge. The guide runs along that instead.',
   'warning.Freeform.ConditionUnused': 'The condition on {o0} is not used: no chosen face has this edge.',
   'warning.Freeform.EditsBound':
     'Entry {n0} moves nothing: the held edges bind all its control points. Use more spans.',
@@ -2635,11 +2646,15 @@ export const en = {
   'error.Operation.Freeform.DirectionAmbiguous':
     'Along which side of {o0} U runs is not decided. Pick an edge as the direction.',
   'error.Operation.Freeform.FreeOnSharedEdge': '{o0} is shared with another face and cannot be free.',
+  'error.Operation.Freeform.EditsOnPieces':
+    'No single net follows the sides of {o0}. It is split into several nets, whose control points cannot be moved yet. Delete the edits, or switch off “Split where the sides change”.',
   'error.Operation.Freeform.NoCommonTangentPlane':
     'The faces at {o0} have no common tangent plane to keep. Choose G0 for this edge.',
   'error.Operation.Freeform.NoTarget': 'The face beside {o0} cannot be measured along the edge to keep its continuity.',
   'error.Operation.Freeform.EdgeOff':
     'The net cannot reach {o0}: it stays up to {n0} mm away from the edge, and at most {n1} mm is allowed. More spans or a higher degree can help. An open edge can also be set to Free: the net then need not follow it.',
+  'error.Operation.Freeform.EdgeOffBothWays':
+    'No net reaches {o0}: it stays up to {n0} mm away from the edge, and at most {n1} mm is allowed. The sides of the face run from straight into curved in both directions, so the face cannot be split into strips either. Split it yourself with Split Line where one of the sides changes, and rebuild the parts one by one. An open edge can also be set to Free.',
   'error.Operation.Freeform.ContinuityMissed.G1':
     'The net is not tangent at {o0}: it is {n0}° off the face beside it, and at most {n1}° is allowed. More spans or a higher degree can help, or set this edge to G0 to hold it in position only.',
   'error.Operation.Freeform.ContinuityMissed.G2':
