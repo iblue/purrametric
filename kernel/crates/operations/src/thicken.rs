@@ -152,6 +152,14 @@ impl<'p> Layer<'p> {
         }
     }
 
+    /// The tolerance of the point `point` of the images of `vertex`, within which the images of the edges end there.
+    fn tolerance(&self, world: &World, vertex: VertexId, point: usize) -> f64 {
+        match self.plan {
+            Some(plan) => plan.point_tolerance(vertex, point),
+            None => world.vertex(vertex).tolerance(),
+        }
+    }
+
     /// The mitres of the skin at `vertex` ([`Plan::mitres`]); none for the sheet itself.
     fn mitres(&self, vertex: VertexId) -> &'p [Mitre] {
         self.plan.map_or(&[], |plan| plan.mitres(vertex))
@@ -182,6 +190,8 @@ struct Run {
     direction: Direction,
     curve: Curve,
     range: (f64, f64),
+    /// Within which the images of the edges at its two ends meet it: the larger of the tolerances of its two points.
+    tol: f64,
 }
 
 /// A line along the normal of a vertex of the boundary that runs along a boundary edge of the sheet itself, which is a
@@ -471,11 +481,21 @@ impl<'p> Layers<'p> {
                 (curve.clone(), range, direction)
             }
         };
+        // By the layer, in front and behind, the point of the vertex at an end of the link.
+        let ends = match link {
+            Link::Line(_, points) => [0, 1].map(|layer| (layer, points[layer])),
+            Link::Skin(vertex, layer, corner) => {
+                let plan = self.skins[layer].plan.expect("a layer with a new edge is a skin");
+                plan.corner(vertex, corner).0.map(|point| (layer, point))
+            }
+        };
+        let [first, second] = ends.map(|(layer, point)| self.skins[layer].tolerance(world, link.vertex(), point));
         Some(Run {
             link,
             direction,
             curve,
             range,
+            tol: larger_tolerance(first, second),
         })
     }
 }
@@ -573,9 +593,9 @@ impl SidePlan {
 ///
 /// # Errors
 /// Those of `closing`; [`ThickenError::SidesDoNotClose`] where a link at a vertex lies off the side by more than the
-/// larger of the tolerances of the edge and of the vertex; [`ThickenError::SideFails`] where an image does not lie on
-/// the side, the side faces no side of the sheet, or the edge starts and ends at one vertex that marks a place of it:
-/// another edge of the boundary passes it as well, or the edge does not run on across it
+/// larger of the tolerances of the edge and of the images of the vertex it joins; [`ThickenError::SideFails`] where an
+/// image does not lie on the side, the side faces no side of the sheet, or the edge starts and ends at one vertex that
+/// marks a place of it: another edge of the boundary passes it as well, or the edge does not run on across it
 /// ([`EdgeRef::repeats_over_range`]).
 fn side_plan(
     lane: LaneRef<'_>,
@@ -620,13 +640,10 @@ fn side_plan(
             .iter()
             .flat_map(|(vertex, runs)| runs.iter().map(move |run| (*vertex, run)))
     };
-    // A link starts at the image of its vertex, which is known within the tolerance of the vertex: that of another edge
-    // may be coarser than the one of this edge.
+    // A link runs between images of its vertex, which the images of the edge meet within the tolerances of those: that
+    // of another edge at the vertex may be coarser than the one of this edge.
     let links: Vec<SideClosing<'_>> = runs()
-        .map(|(vertex, run)| {
-            let known = larger_tolerance(tol, edge.world().vertex(vertex).tolerance());
-            (&run.curve, run.range, known)
-        })
+        .map(|(_, run)| (&run.curve, run.range, larger_tolerance(tol, run.tol)))
         .collect();
     // The face faces away from the sheet: against the direction into the face of the edge, at the middle of the side.
     let facing = |surface: &Surface, uv: Vec2| {

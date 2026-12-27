@@ -15,7 +15,7 @@ use pm_geometry::{Curve, CurveEval, Frame, Line, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{
     Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, classify, compare_with_tolerance,
-    floored_tolerance,
+    floored_tolerance, larger_tolerance,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -467,13 +467,15 @@ pub(super) fn through(
                 },
             ];
             let side = side_plan(lane, images, |v, _| {
-                let (low, high) = (work.vertex(centres.vertices[&v]).point(), work.vertex(v).point());
-                let (line, length) = Line::from_to(low, high).ok_or(ThickenError::SidesDoNotClose(v))?;
+                let [low, high] = [centres.vertices[&v], v].map(|v| work.vertex(v));
+                let (line, length) =
+                    Line::from_to(low.point(), high.point()).ok_or(ThickenError::SidesDoNotClose(v))?;
                 Ok(vec![Run {
                     link: Link::Line(v, [0, 0]),
                     direction: Direction::Along,
                     curve: Curve::Line(line),
                     range: (0.0, length),
+                    tol: larger_tolerance(low.tolerance(), high.tolerance()),
                 }])
             })
             .ok()?;

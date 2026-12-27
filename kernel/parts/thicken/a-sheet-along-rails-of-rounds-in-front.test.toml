@@ -1,0 +1,26 @@
+description = "A lofted sheet along two rails that are edges of rounds, whose corners lie up to 3.5e-4 beside the ends of the arcs of its rim, is thickened by 1 in front of it: the sides close at the images of its corners."
+
+# Checked by hand: the sheet has the area A = 2191.5296, and over it the mean curvature adds up to 46.609 and the
+# Gaussian one to 0.571, by a sum over a grid on its Faces. A wall of thickness d in front has the volume
+# A d − 46.609 d² + 0.571 d³ / 3 = 2145.112 for d = 1, 3e-3 from the measured one, the error of the grid. 4 Faces in
+# front, 4 behind and one on each of the 10 sides, of the 13 Edges less the 3 inside.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 53
+vertices = 33
+genus = 0
+area = 53789.89751887837
+
+[[bodies]]
+name = "Loft 4 · Body()"
+shells = 1
+faces = 18
+edges = 36
+vertices = 20
+genus = 0
+volume = 2145.1145180569915
+area = 4475.439727163086
+centroid = [7.682372012990296, -53.31192943992956, 36.40471450440935]
