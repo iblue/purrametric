@@ -792,6 +792,7 @@ pub trait FaceAlgorithmsFaceRef {
     /// use pm_geometry::{Frame, Sphere, Surface};
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::Vec3;
+    /// use pm_oriented_geometry::prelude::*;
     /// use pm_topology::{BodyKind, Facing, World};
     ///
     /// // A whole sphere about the origin: on two lines, one on either side of the equator, two points each.
