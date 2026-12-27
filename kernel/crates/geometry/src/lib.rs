@@ -220,8 +220,8 @@ pub use guided_loft_surface::{GuidedLoftSurface, LoftAnchor, LoftGuidance, LoftG
 pub use interpolation::{CubicEnds, INTERPOLATION_DEGREE, centripetal_nodes, moved_nodes};
 pub use interpolation_change::{InterpolationChange, NodeRule, PointChange};
 pub use knots::{
-    BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE, clamp_ends, insert_knot,
-    insert_periodic_knot, remove_knot,
+    BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE, clamp_ends, grouped_knots,
+    insert_knot, insert_periodic_knot, remove_knot,
 };
 pub use line::Line;
 pub use line2::Line2;

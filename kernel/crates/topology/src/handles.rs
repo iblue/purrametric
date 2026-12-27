@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Box3, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, larger_tolerance, largest_tolerance,
-    same_parameter,
+    Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, compare_with_tolerance,
+    larger_tolerance, largest_tolerance, same_parameter,
 };
 
 use crate::check::euler_terms;
@@ -34,6 +34,17 @@ pub enum GenusError {
     Characteristic(i64),
     /// The decision whether this loop of winding (0, 0) bounds its face from outside was left open.
     UndecidedLoop(LoopId),
+}
+
+/// How much of the patch of its NURBS surface, the rectangle of the knots, a face covers ([`FaceRef::patch_cover`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatchCover {
+    /// The whole patch: the boundary of the face is that of the patch.
+    Whole,
+    /// A part of the patch, trimmed by its loops.
+    Trimmed,
+    /// The face reaches beyond the patch, onto the extension of the surface.
+    Beyond,
 }
 
 /// Reading handle of a body.
@@ -520,6 +531,66 @@ impl<'w> FaceRef<'w> {
             lane.partner().is_none_or(|other| other.face().id() != self.id())
                 && lane.start_vertex().is_none_or(|v| starts.insert(v.id()))
         })
+    }
+
+    /// How much of the patch of its NURBS surface the face covers. It is the whole patch where every lane runs along a
+    /// side of the rectangle of the knots, within the change of the parameters that covers the tolerance of its edge at
+    /// its ends ([`Surface::parameter_reach`]); a periodic direction has no sides, so that the whole patch has a ring
+    /// at each end of the other, and a side that is a pole has no lane. Empty for every other surface, which has no
+    /// patch.
+    ///
+    /// # Cost
+    /// O(lanes): per lane its box in the parameter plane and two evaluations of the first derivatives.
+    pub fn patch_cover(self) -> Option<PatchCover> {
+        let Surface::Nurbs(net) = self.surface() else {
+            return None;
+        };
+        let patch = net.knot_range();
+        let (period_u, period_v) = net.periods();
+        let mut cover = PatchCover::Whole;
+        for lane in self.lanes() {
+            let covered = lane.uv_box();
+            let reach = self
+                .surface()
+                .parameter_reach([lane.start_uv(), lane.end_uv()], lane.edge().tolerance());
+            let mut on_side = false;
+            for (periodic, lo, hi, first, last, reach) in [
+                (
+                    period_u.is_some(),
+                    patch.min.x,
+                    patch.max.x,
+                    covered.min.x,
+                    covered.max.x,
+                    reach.x,
+                ),
+                (
+                    period_v.is_some(),
+                    patch.min.y,
+                    patch.max.y,
+                    covered.min.y,
+                    covered.max.y,
+                    reach.y,
+                ),
+            ] {
+                if periodic {
+                    continue;
+                }
+                let starts = compare_with_tolerance(first, lo, reach);
+                let ends = compare_with_tolerance(last, hi, reach);
+                if starts == Comparison::Less || ends == Comparison::Greater {
+                    return Some(PatchCover::Beyond);
+                }
+                let along_start =
+                    starts == Comparison::Within && compare_with_tolerance(last, lo, reach) == Comparison::Within;
+                let along_end =
+                    ends == Comparison::Within && compare_with_tolerance(first, hi, reach) == Comparison::Within;
+                on_side |= along_start || along_end;
+            }
+            if !on_side {
+                cover = PatchCover::Trimmed;
+            }
+        }
+        Some(cover)
     }
 
     /// The largest tolerance of the edges of the face, at least the linear resolution: how far the boundary of the

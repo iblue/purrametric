@@ -7,7 +7,8 @@ use std::sync::Arc;
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{
     Circle, Circle2, Cone, Curve, CurveEval, Cylinder, ExtrusionSurface, Frame, Frame2, KnotVector, Line, Line2,
-    NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
+    NurbsCurve, NurbsCurve2, NurbsSurface, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval,
+    Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -5088,4 +5089,71 @@ fn preconditions_of_collapsing_an_edge_are_bugs() {
         edges[1],
         "a tolerance above the bound",
     );
+}
+
+/// A face on the bilinear NURBS patch over [0, 1]² of the plane z = 0, bounded by the straight edges between
+/// `corners` in the parameter plane, which are the points of the plane, counterclockwise.
+fn face_on_a_patch(corners: &[Vec2], tol: Option<f64>) -> (World, FaceId) {
+    let knots = Arc::new(KnotVector::clamped_uniform(1, 1).expect("valid knots"));
+    let points = vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::X + Vec3::Y];
+    let patch = NurbsSurface::new(Arc::clone(&knots), knots, points, Vec::new()).expect("a regular patch");
+    let mut world = World::new();
+    let body = world.add_body(BodyKind::Sheet, name(1));
+    let shell = world.add_shell(body);
+    let place = |p: Vec2| Vec3::new(p.x, p.y, 0.0);
+    let vertices: Vec<VertexId> = corners
+        .iter()
+        .map(|&p| world.add_vertex(place(p), None, None))
+        .collect();
+    let lanes = (0..corners.len())
+        .map(|i| {
+            let k = (i + 1) % corners.len();
+            let along = corners[k] - corners[i];
+            let (length, along) = (along.length(), along.normalized().expect("corners apart"));
+            let line = Curve::Line(Line::new(place(corners[i]), place(along)));
+            LaneSpec {
+                edge: world.add_edge(line, 0.0, length, Some(vertices[i]), Some(vertices[k]), tol, None),
+                direction: Direction::Along,
+                pcurve: PCurve::Line2(Line2::new(corners[i], along)),
+            }
+        })
+        .collect();
+    let surface = Surface::Nurbs(Arc::new(patch));
+    let face = world.add_face(shell, surface, Facing::Outward, name(2), None, vec![LoopSpec { lanes }]);
+    (world, face)
+}
+
+/// The corners of the rectangle [u0, u1] × [0, 1], counterclockwise.
+fn rectangle(u0: f64, u1: f64) -> [Vec2; 4] {
+    [(u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0)].map(|(u, v)| Vec2::new(u, v))
+}
+
+#[test]
+fn a_face_covers_the_whole_patch_a_part_of_it_or_reaches_beyond_it() {
+    let cover = |corners: &[Vec2], tol: Option<f64>| {
+        let (world, face) = face_on_a_patch(corners, tol);
+        world.face(face).patch_cover()
+    };
+    assert_eq!(cover(&rectangle(0.0, 1.0), None), Some(PatchCover::Whole));
+    assert_eq!(cover(&rectangle(0.0, 0.5), None), Some(PatchCover::Trimmed));
+    assert_eq!(cover(&rectangle(-0.5, 1.0), None), Some(PatchCover::Beyond));
+    // A corner cut off: four sides run along the patch, one across it.
+    let mut cut = rectangle(0.0, 1.0).to_vec();
+    cut.splice(2..3, [Vec2::new(1.0, 0.5), Vec2::new(0.5, 1.0)]);
+    assert_eq!(cover(&cut, None), Some(PatchCover::Trimmed));
+    // An edge that ends short of the patch by less than its tolerance lies on its side, with the resolution it does not.
+    let short = 1.0 - 0.5 * MAX_LOCAL_TOL;
+    assert_eq!(
+        cover(&rectangle(0.0, short), Some(MAX_LOCAL_TOL)),
+        Some(PatchCover::Whole)
+    );
+    assert_eq!(cover(&rectangle(0.0, short), None), Some(PatchCover::Trimmed));
+}
+
+#[test]
+fn only_a_nurbs_surface_has_a_patch_to_cover() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let face = world.body(body).faces().next().expect("a cube has faces");
+    assert_eq!(face.patch_cover(), None);
 }

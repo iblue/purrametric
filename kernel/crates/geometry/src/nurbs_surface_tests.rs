@@ -1781,3 +1781,38 @@ fn a_pole_with_both_derivatives_zero_still_fails_the_regularity_proof() {
     let surface = NurbsSurface::new(clamped(2, &[]), clamped(1, &[]), points, vec![]);
     assert!(matches!(surface, Err(NurbsError::Singular(_))));
 }
+
+#[test]
+fn a_surface_closes_where_its_first_and_last_row_are_the_same_points_or_its_knots_repeat() {
+    // Periodic in u, open in v.
+    assert!(tube().closes(ParameterAxis::U));
+    assert!(!tube().closes(ParameterAxis::V));
+    // The rows of a quarter of a cylinder are apart in both directions.
+    assert!(!quarter_cylinder().closes(ParameterAxis::U));
+    assert!(!quarter_cylinder().closes(ParameterAxis::V));
+    // A clamped band along a closed curve of degree 4 closes in u, the same band the other way round in v.
+    let corners = [Vec3::X, Vec3::Y, -Vec3::X, -Vec3::Y, Vec3::X];
+    let around = clamped(4, &[]);
+    let rows = corners.iter().flat_map(|&p| [p, p + Vec3::Z]).collect();
+    let band = NurbsSurface::new(Arc::clone(&around), clamped(1, &[]), rows, vec![]).expect("a regular band");
+    assert!(band.closes(ParameterAxis::U) && !band.closes(ParameterAxis::V));
+    let columns = [0.0, 1.0]
+        .into_iter()
+        .flat_map(|z| corners.map(|p| p + Vec3::Z * z))
+        .collect();
+    let band = NurbsSurface::new(clamped(1, &[]), around, columns, vec![]).expect("a regular band");
+    assert!(!band.closes(ParameterAxis::U) && band.closes(ParameterAxis::V));
+}
+
+#[test]
+fn a_seam_of_the_same_points_with_other_weights_is_still_two_rows() {
+    let corners = [Vec3::X, Vec3::Y, -Vec3::X, -Vec3::Y, Vec3::X];
+    let rows: Vec<Vec3> = corners.iter().flat_map(|&p| [p, p + Vec3::Z]).collect();
+    let band = |last: f64| {
+        let weights = vec![1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, last];
+        NurbsSurface::new(clamped(4, &[]), clamped(1, &[]), rows.clone(), weights).expect("a regular band")
+    };
+    assert!(band(1.0).closes(ParameterAxis::U));
+    // The weight 2 at one end of the seam moves the points between its ends.
+    assert!(!band(2.0).closes(ParameterAxis::U));
+}
