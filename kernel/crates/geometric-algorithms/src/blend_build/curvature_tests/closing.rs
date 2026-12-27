@@ -40,7 +40,12 @@ fn supports(power: usize, sign: f64) -> [Surface; 2] {
 
 /// The curvature-continuous band of [`supports`] along the whole edge.
 fn band(power: usize, sign: f64) -> Result<Blended, BlendSurfaceError> {
-    let [left, right] = supports(power, sign);
+    band_between(supports(power, sign), sign, BALL)
+}
+
+/// The curvature-continuous band on a ball of this radius between two supports that meet in the x axis as those of
+/// [`supports`] do, along the whole edge.
+fn band_between([left, right]: [Surface; 2], sign: f64, ball: f64) -> Result<Blended, BlendSurfaceError> {
     let range = if sign > 0.0 { (0.0, LENGTH) } else { (-LENGTH, 0.0) };
     let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
     let at = sign * LENGTH / 2.0;
@@ -50,7 +55,7 @@ fn band(power: usize, sign: f64) -> Result<Blended, BlendSurfaceError> {
         ends: if sign > 0.0 { [touch, None] } else { [None, touch] },
     });
     let section = Arc::new(BlendSection::Ball {
-        size: BallSize::Radius(Law::Constant(BALL)),
+        size: BallSize::Radius(Law::Constant(ball)),
         curve: BallCurve::Curvature { shape: 0.5, g3: false },
     });
     let [left, right] = [left, right].map(|s| BlendSupport::Surface(s, NormalSide::Positive));
@@ -167,5 +172,50 @@ fn supports_that_open_with_the_third_power_of_the_way_are_refused() {
         Err(BlendSurfaceError::NoSection(_)) => {}
         Err(why) => panic!("{why:?}"),
         Ok(_) => panic!("a band whose second derivatives vanish in its pole"),
+    }
+}
+
+/// The surface z = [`SLOPE`] · x / [`LENGTH`] · y − `bend` · y² / 2 over x from 0 to [`LENGTH`].
+fn bent(bend: f64) -> Surface {
+    let half = LENGTH;
+    let points = [0.0, LENGTH]
+        .into_iter()
+        .flat_map(|x| {
+            let slope = SLOPE * x / LENGTH;
+            // The blossom of the parabola at (−half, −half), (−half, half) and (half, half).
+            [(-half, -half), (-half, half), (half, half)]
+                .map(|(a, b)| Vec3::new(x, (a + b) / 2.0, slope * (a + b) / 2.0 - bend * a * b / 2.0))
+        })
+        .collect();
+    let knots = |degree, knots| Arc::new(KnotVector::new(degree, knots, false).unwrap());
+    let along = knots(1, vec![0.0, 0.0, LENGTH, LENGTH]);
+    let across = knots(2, vec![-half, -half, -half, half, half, half]);
+    Surface::Nurbs(Arc::new(NurbsSurface::new(along, across, points, vec![]).unwrap()))
+}
+
+/// On a wall that bends away from a ball more than twenty times as large as its radius of 2/3 mm, the sections beside
+/// the point have no enclosure over a piece however short: the band is refused there, before a row of it is fitted, over
+/// a piece shorter than any part of a row.
+#[test]
+fn supports_between_which_the_last_sections_have_no_enclosure_are_refused_at_the_closing_row() {
+    let plane = || supports(1, 1.0)[1].clone();
+    match band_between([bent(1.5), plane()], 1.0, 17.0) {
+        Err(BlendSurfaceError::NoSection(stop)) => match stop.rejection {
+            Some(SectionRejection::Fit {
+                interval,
+                deviation: None,
+                ..
+            }) => {
+                assert!(interval.0 < 0.1 && interval.1 - interval.0 < 1e-6, "{interval:?}");
+            }
+            other => panic!("{other:?}"),
+        },
+        Err(why) => panic!("{why:?}"),
+        Ok(_) => panic!("a band whose last sections are not enclosed"),
+    }
+    // The same ball on a wall that bends less, and a smaller one.
+    for (bend, ball) in [(0.1, 17.0), (0.2, 5.0)] {
+        let built = band_between([bent(bend), plane()], 1.0, ball);
+        assert!(built.is_ok(), "bend {bend}, ball {ball}: {:?}", built.err());
     }
 }

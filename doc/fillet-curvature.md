@@ -796,10 +796,11 @@ The row is as long as the walls take to open by that angle. Walls that open by 0
 
 **What is proven on it.** Both contact Curves lie on their walls within 3.3·10⁻⁶ mm over the whole row. Every other place of the row between them lies within the same distance of both walls, by bounds of its height over each wall. The true sections lie between the walls too, so the row passes them by no more. No curvature is claimed there.
 
-**What is refused.** Both with `Unsupported.RunOut`:
+**What is refused.** All with `Unsupported.RunOut`:
 
 - Walls that open with the third power of the way or slower. The width of the sections then falls with that power, so all columns of the net arrive in the point with the same first and the same second derivative. The tangent plane at a pole follows from these two alone, and there is none.
 - An Edge along which no section is wider than the one the row begins at.
+- Walls beside which the last sections cannot be [enclosed](#moving-sections-on-the-guided-lofts), over a piece however short. This happens where a wall bends away from a ball many times as large: a wall of the radius 1.5 mm and a ball of 17 mm. No row up to there could be proven, but the fit would only find out after it has proven all rows before, in minutes. So the question comes before the fit. It decides nothing about sections farther from the end: where only those have no enclosure, the fit still runs up to them.
 
 **What does not work yet on a Body with such a Face.** The Body is checked, measured, exported, unknit and knit, and a hole through the point builds. Three things are refused that mostly build beside the band of a circle. Their causes have not been examined:
 

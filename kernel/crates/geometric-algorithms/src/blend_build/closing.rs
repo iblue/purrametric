@@ -10,7 +10,7 @@ use pm_geometry::{
 };
 use pm_numerics::{Box2, ContactBudget, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, Vec3, compare_exact};
 
-use super::Build;
+use super::{BLEND_MARCH_HALVINGS, Build};
 use crate::departure::within_heights;
 
 /// How far the halvings may leave the last section below the width it may
@@ -24,6 +24,12 @@ const CLOSING_WIDTH_SPREAD: f64 = 2.0;
 /// both take the mean: the springs then lie beside the contacts by up to a
 /// tenth of this part of half the width.
 const LINEAR_PART: f64 = 1.0 / 16.0;
+
+/// The part of the length of the closing row over which the sections before it have to be enclosed: a halving proof
+/// ([`BLEND_MARCH_HALVINGS`]) of a row shorter by as much again. The rows of a fit get shorter toward the thin end, but
+/// not a thousand times shorter than the row that follows them, so that no part of theirs that a proof can come to is
+/// as short.
+const RESOLVED_PART: f64 = 1.0 / (1u64 << (2 * BLEND_MARCH_HALVINGS)) as f64;
 
 /// Whether a section between springs `width` apart on a ball of this
 /// radius is thin enough to be followed by a closing row. The normals of
@@ -43,7 +49,8 @@ impl Build<'_> {
     /// The parameter of the last prescribed section before the run-out
     /// `limit` and the point in which a closing row ends there: the section
     /// is thin enough for it ([`may_close`]) and one [`CLOSING_WIDTH_SPREAD`]
-    /// times as wide is not.
+    /// times as wide is not. The sections before it, of the share `shape`,
+    /// can be enclosed there, without which no fit up to them is proven.
     ///
     /// # Preconditions
     /// The supports open at the start of the build.
@@ -51,13 +58,14 @@ impl Build<'_> {
     /// # Errors
     /// [`SectionRejection::Layout`] where the first section is as thin
     /// already, [`SectionRejection::Solve`] where no place between is
-    /// resolved or a support has no tangent plane at the touch, and the
-    /// failure of a march.
+    /// resolved or a support has no tangent plane at the touch,
+    /// [`SectionRejection::Fit`] where the sections right before the last one
+    /// have no enclosure, and the failure of a march.
     ///
     /// # Cost
     /// A march and a section per halving, about as many as the width at the
-    /// start halves down to the last one.
-    pub(super) fn closing(&self, limit: &RunOutSection) -> Result<(f64, CurvatureTouch), SectionRejection> {
+    /// start halves down to the last one, and one enclosure of the sections.
+    pub(super) fn closing(&self, shape: f64, limit: &RunOutSection) -> Result<(f64, CurvatureTouch), SectionRejection> {
         let end = limit.solution.u;
         let width = |s: &SectionSolution| s.contacts[0].dist(s.contacts[1]);
         let at = self.start_parameter();
@@ -85,7 +93,44 @@ impl Build<'_> {
                 break section;
             }
         };
+        self.resolved_before(shape, &last, end)?;
         Ok((last.u, self.touch(limit, &last)?))
+    }
+
+    /// Asks for an enclosure of the sections over a piece before the section `last`, on the side away from the run-out
+    /// at `end` and [`RESOLVED_PART`] of the way to it long.
+    ///
+    /// # Errors
+    /// [`SectionRejection::Fit`] over the piece where there is none, and the failure of a march.
+    fn resolved_before(&self, shape: f64, last: &SectionSolution, end: f64) -> Result<(), SectionRejection> {
+        let before = last.u + (last.u - end) * RESOLVED_PART;
+        let piece = Range::spanning(before, last.u);
+        let reject = SectionRejection::Fit {
+            interval: piece.ends(),
+            error: SolveError::NotConverged,
+            deviation: None,
+        };
+        let Some(middle) = piece.resolved_middle() else {
+            return Err(reject);
+        };
+        let at = |u: f64| {
+            self.march_trailed(last, u, None, None)
+                .map_err(|failure| failure.rejection())
+        };
+        let mut sections = [*last, at(middle)?, at(before)?];
+        if compare_exact(
+            before,
+            last.u,
+            "the piece goes away from the run-out by its construction",
+        ) == Ordering::Less
+        {
+            sections.reverse();
+        }
+        if self.definition.row_proofs().encloses(shape, sections) {
+            Ok(())
+        } else {
+            Err(reject)
+        }
     }
 
     /// The point of a run-out as the end of a closing row behind the

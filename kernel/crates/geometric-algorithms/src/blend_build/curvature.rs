@@ -188,7 +188,7 @@ impl GeometricAlgorithmsBlendBuild for BlendBuild {
         let definition = self.definition();
         let mut closings = [None; 2];
         for (closing, limit) in closings.iter_mut().zip(self.data().run_outs()) {
-            *closing = limit.as_ref().map(|limit| build.closing(limit)).transpose()?;
+            *closing = limit.as_ref().map(|limit| build.closing(shape, limit)).transpose()?;
         }
         let last_section = |end: usize, given: f64| closings[end].map_or(given, |(at, _)| at);
         let mut ends = Vec::with_capacity(joints.len() + 2);
