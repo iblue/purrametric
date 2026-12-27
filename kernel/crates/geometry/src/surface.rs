@@ -759,8 +759,8 @@ impl Surface {
     /// `uv` is a finite place on the surface; `tol` is not negative.
     ///
     /// # Cost
-    /// That of [`Surface::grown_range`] and one call to [`Surface::joints_in`]; where a line passes, the test for a
-    /// pole.
+    /// Nothing on an analytic surface ([`Surface::is_analytic`]), which has no such line. Otherwise that of
+    /// [`Surface::grown_range`] and one call to [`Surface::joints_in`]; where a line passes, the test for a pole.
     ///
     /// # Examples
     /// ```
@@ -784,6 +784,9 @@ impl Surface {
     /// assert_eq!(on(0.99), Vec2::new(0.99, 0.4));
     /// ```
     pub fn on_joints_within(&self, uv: Vec2, order: usize, tol: f64) -> Vec2 {
+        if self.is_analytic() {
+            return uv;
+        }
         let lines = self.joints_in(self.grown_range(Box2::from_point(uv), tol), order);
         if lines.is_empty() {
             return uv;

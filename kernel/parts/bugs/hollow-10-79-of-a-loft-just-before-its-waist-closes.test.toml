@@ -1,4 +1,4 @@
-description = "A Loft from two overlapping circles to a rectangle, hollowed by 10.79 with both ends open. The walls at the waist, where the circles cross, leave 0.034 between them at the lower end; from 10.798 on they close it."
+description = "A Loft from two overlapping circles to a rectangle, hollowed by 10.79 with both ends open. The walls at the waist, where the circles cross, leave 0.043 between them at the lower end; from 10.808 on they close it."
 # Computed apart from the kernel, from the images of the six ruled sides cut where neighbours cross: the wall has
 # 253,228.9880 mm³.
 
