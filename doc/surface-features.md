@@ -373,7 +373,7 @@ A section is what the regions chosen in one sketch form, one profile with its ho
 | copy of an edge of the last section | `EndEdge(Entity)` |
 | side edges, vertices | implicit |
 
-The operation is `loft_surface` (built as `loft_sheets`, merged with `loft_curves` into one entry once sections of edges came, see below): the loft of the solid without caps, then the splitting of the sheet into bodies by shells (`sheet_bodies`), because the chain of the outer contours and each chain of holes share no edge without caps. `LoftError::Reverses` stays: the side faces must leave the first and the last section toward one side, because from that follows where their front side lies (away from the enclosed area, as for the solid).
+The operation is `loft_surface` (built as `loft_sheets`, merged with `loft_curves` into one entry once sections of edges came, see below): the loft of the solid without caps, then the splitting of the sheet into bodies by shells (`sheet_bodies`), because the chain of the outer contours and each chain of holes share no edge without caps. `LoftError::Reverses` is a failure of a solid alone: a cap lies in the plane of its section, so the side faces must leave that plane to one side. A sheet has no cap. Its side faces may leave a section to both sides of its plane, as a wall between two curves that bulges out past them does; what they must be is regular (`LoftError::Folds`) and free of crossings (`LoftError::CrossesItself`). Where they leave the first section to one side, the front lies as on the solid, away from the enclosed area; where they leave it to both, it lies as if they left it to the side the course of the loft goes to.
 
 #### Open sections
 

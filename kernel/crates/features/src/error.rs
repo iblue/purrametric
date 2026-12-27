@@ -980,8 +980,8 @@ pub enum OperationError {
     Profile(ProfileError),
     /// A sweep.
     Sweep(SweepError),
-    /// A loft.
-    Loft(LoftError),
+    /// A loft; boxed for the reason of the boolean: its errors name a guide, a section and a place.
+    Loft(Box<LoftError>),
     /// A boolean; boxed, because its error is the largest and would make every result of a feature larger.
     Boolean(Box<BooleanError>),
     /// A blend; boxed for the reason of the boolean.

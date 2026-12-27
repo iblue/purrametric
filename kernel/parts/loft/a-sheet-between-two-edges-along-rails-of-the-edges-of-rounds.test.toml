@@ -1,0 +1,15 @@
+description = "The wall of a shell as a lofted sheet: from the edge of a spline to a straight edge, along two rails that are chains of edges of rounds, two and three of them."
+
+# Checked by measurement: the edges of the sheet lie on the two sections and on the five rail edges to within 4.1e-6, the
+# largest at the arc of radius 24, and on their faces to within 8.9e-6, both below the tolerances of the edges of 9e-5.
+# The sheet has a face per stretch between the joints of the rails, at 1.471, 27.972 and 49.688 of its height 49.993,
+# so 4 faces, 2 + 4 + 4 + 3 = 13 edges and 5 · 2 = 10 vertices.
+
+[[bodies]]
+name = "Loft 4 · Body()"
+shells = 1
+faces = 4
+edges = 13
+vertices = 10
+genus = 0
+area = 2191.5296467628773

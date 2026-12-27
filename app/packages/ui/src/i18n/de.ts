@@ -2373,9 +2373,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die offene Kette von {o0} passt in beiden Richtungen zum Querschnitt davor: Ihre Enden liegen von dessen Enden ' +
     'beide Male gleich weit entfernt. Eine Leitkurve durch die Enden der Querschnitte hinzufügen.',
   'error.Operation.Loft.Reverses.Start':
-    'Die Ausformung verlässt den ersten Querschnitt zu beiden Seiten; der Körper würde sich auf sich selbst falten.',
+    'Der Volumenkörper lässt sich bei {o0} nicht mit einer ebenen Fläche schließen: Ab der markierten Stelle gehen ' +
+    'die Seiten der Ausformung teils nach vorn und teils nach hinten von ihm weg oder laufen in seiner Ebene. Den ' +
+    'Querschnitt drehen oder die Leitkurven so ändern, dass alle zur selben Seite weggehen, oder unter „Erzeugt“ ' +
+    '„Fläche“ wählen, die keine Endfläche braucht.',
   'error.Operation.Loft.Reverses.End':
-    'Die Ausformung verlässt den letzten Querschnitt zu beiden Seiten; der Körper würde sich auf sich selbst falten.',
+    'Der Volumenkörper lässt sich bei {o0} nicht mit einer ebenen Fläche schließen: Ab der markierten Stelle kommen ' +
+    'die Seiten der Ausformung teils von der einen und teils von der anderen Seite an oder laufen in seiner Ebene. ' +
+    'Den Querschnitt drehen oder die Leitkurven so ändern, dass alle von derselben Seite ankommen, oder unter ' +
+    '„Erzeugt“ „Fläche“ wählen, die keine Endfläche braucht.',
   'error.Operation.Loft.PointTooNear.Start':
     'Der erste Punkt liegt zu nahe an der Ebene von {o0}. Ihn von der Ebene des Querschnitts wegbewegen.',
   'error.Operation.Loft.PointTooNear.End':
@@ -2387,7 +2393,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Ausformung endet in einem Punkt, aber {o0} hat Löcher, die sich nicht in einem Punkt schließen können. Die ' +
     'Löcher oder den Punkt entfernen.',
   'error.Operation.Loft.Folds':
-    'Eine Seitenfläche der Ausformung faltet sich (Stück {n0}). Die Querschnitte oder den Start der Zuordnung ändern.',
+    'Eine Seitenfläche der Ausformung faltet sich an der markierten Stelle (Stück {n0}). Dort die Querschnitte oder ' +
+    'die Leitkurven ändern, oder den Start der Zuordnung.',
   'error.Operation.Loft.NotConverged': 'Eine Seitenfläche der Ausformung ließ sich nicht berechnen (Stück {n0}).',
   'error.Operation.Loft.CrossesItself': 'Die Ausformung durchdringt sich selbst.',
   'error.Operation.Loft.ConnectionsCross':
@@ -2400,8 +2407,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Loft.GuideMeetsSectionTwice':
     'Die Leitkurve {rest} trifft den äußeren Rand des Querschnitts in {o0} mehr als einmal oder läuft an ihm entlang.',
   'error.Operation.Loft.GuideReverses':
-    'Die Leitkurve {objects} durchläuft die Querschnitte nicht in ihrer Reihenfolge: Sie trifft sie in einer anderen ' +
-    'Reihenfolge oder kehrt zwischen ihnen um.',
+    'Die Leitkurve {rest} trifft die Querschnitte in einer anderen Reihenfolge, als die Ausformung sie durchläuft: ' +
+    '{o0} (markiert) trifft sie nicht nach dem Querschnitt, der in der Liste davor steht. Die Querschnitte in die ' +
+    'Reihenfolge bringen, in der die Leitkurve sie trifft.',
+  'error.Operation.Loft.GuideTurnsBack':
+    'Die Ausformung müsste an der markierten Stelle entlang der Leitkurve {objects} zurücklaufen: Entlang der ' +
+    'Leitkurve liegen manche Querschnitte viel weiter auseinander als andere. Wo sie weit auseinanderliegen, einen ' +
+    'Querschnitt hinzufügen, oder wo sie dicht liegen, einen entfernen.',
   'error.Operation.Loft.GuideCorner':
     'Die Leitkurve hat eine Ecke, wo {o0} auf {o1} trifft. Die Kurven einer Leitkurve müssen tangential ineinander ' +
     'übergehen.',

@@ -641,22 +641,64 @@ impl SurfaceCurve {
     /// By the mean value theorem C′(t) lies within B₂ · |t − m| of C′(m) at the
     /// middle m, B₂ the bound of |C″| over the range ([`CurveEval::derivative_bounds_to_fourth`]), so in the cube about
     /// C′(m) of half the width B₂ · (t1 − t0) / 2. It shrinks with the range, linearly about a derivative that does not
-    /// vanish, which a box from a cone of directions and a bound of the speed never does. Empty where the range is not
-    /// finite or the curve has no bound of C″ over it.
+    /// vanish, which a box from a cone of directions and a bound of the speed never does. Over a range of a single
+    /// parameter it is C′ there, whatever the bounds. A range within the parameter resolution, e.g. a parameter with
+    /// the rounding of its computation, takes the bounds over the spans about it
+    /// ([`SurfaceCurve::bounds_about_a_sliver`]): it has no region of the surface of its own. Empty where the range is
+    /// not finite or the curve has no bound of C″ over it.
     ///
     /// # Cost
-    /// One evaluation of the first derivative and the bounds of the derivatives of the curve over the range.
+    /// One evaluation of the first derivative and the bounds of the derivatives of the curve over the range, or over
+    /// the spans about it.
     fn mean_value_derivative_box(&self, t0: f64, t1: f64) -> Option<(f64, Box3)> {
         if !is_finite_range(t0, t1) {
             return None;
         }
-        let [first, second, _, _] = self.derivative_bounds_to_fourth(t0, t1)?;
+        if compare_exact(t0, t1, "the ends of a range: the same number for a single parameter") == Ordering::Equal {
+            let there = self.derivatives(t0, 1).at(1);
+            return Some((UpperBound::length(there).value(), Box3::from_point(there)));
+        }
+        let [first, second] = if is_sliver(t0, t1) {
+            self.bounds_about_a_sliver(t0, t1)?
+        } else {
+            let [first, second, _, _] = self.derivative_bounds_to_fourth(t0, t1)?;
+            [first, second]
+        };
         let reach = (second * UpperBound::new((t1 - t0) / 2.0)).value();
         if !reach.is_finite() {
             return None;
         }
         let middle = self.derivatives((t0 + t1) / 2.0, 1).at(1);
         Some((first.value(), Box3::from_point(middle).expanded(reach)))
+    }
+
+    /// The bounds of |C′| and |C″| over a range within the parameter resolution: the larger ones of those over the span
+    /// that holds t0 and the span that holds t1 ([`CurveEval::span_at`]), one span unless a joint lies between them.
+    /// Every range that holds [t0, t1] bounds the curve over it. A span is held within the length 1 + |t| about the
+    /// range, the scale of the parameter resolution, so that one without end has bounds too. Empty where the curve has
+    /// none over a span, e.g. beyond the end of the data of its surface, or where a further span lies between the two.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite and equal within the parameter resolution.
+    ///
+    /// # Cost
+    /// Two spans and the bounds of the derivatives over them.
+    fn bounds_about_a_sliver(&self, t0: f64, t1: f64) -> Option<[UpperBound; 2]> {
+        let near = Range::new(t0 - (1.0 + t0.abs()), t1 + (1.0 + t1.abs()));
+        let over = |(lo, hi): (f64, f64)| {
+            let (lo, hi) = Range::new(lo, hi).meet_exact(near)?.ends();
+            let [first, second, _, _] = self.derivative_bounds_to_fourth(lo, hi)?;
+            Some([first, second])
+        };
+        let (before, after) = (self.span_at(t0), self.span_at(t1));
+        if compare_exact(before.1, t1, "the end of the span of t0 against t1, both of one curve") != Ordering::Less {
+            return over(before);
+        }
+        if compare_exact(after.0, before.1, "ends of the spans of one curve") == Ordering::Greater {
+            return None;
+        }
+        let ([a, b], [c, d]) = (over(before)?, over(after)?);
+        Some([a.larger(c), b.larger(d)])
     }
 
     /// The region of the parameter plane over which the surface bounds the curve over [t0, t1]: the box the curve
@@ -1532,7 +1574,8 @@ mod tests {
         check_curve_derivatives, check_curve_transform, motion,
     };
     use crate::{
-        Circle2, Cone, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve, NurbsCurve2, Plane, Sphere, Torus,
+        Circle2, Cone, Cylinder, Frame, Frame2, KnotVector, Line2, LoftBlend, LoftSection, LoftSurface, NurbsCurve,
+        NurbsCurve2, Plane, SectionMap, Sphere, Torus,
     };
 
     #[test]
@@ -2531,12 +2574,6 @@ mod tests {
         let clipped = curve.derivative_box(-1.0, 4.0);
         assert!(local.min.x < clipped.min.x && local.max.x > clipped.max.x);
         assert_eq!(clipped, derivative_box_from(NormalCone::all(), Some(speed)));
-        let t = 0.25;
-        assert!(curve.mean_value_derivative_box(t, t).is_none());
-        assert_eq!(
-            curve.derivative_box(t, t),
-            derivative_box_from(NormalCone::all(), curve.derivative_bound(t, t))
-        );
     }
 
     #[test]
@@ -2997,6 +3034,76 @@ mod tests {
             assert!(line.evaluated_at(t), "at {t}");
         }
         assert!(!line.evaluated_at(held.hi() + BEYOND_THE_DATA));
+    }
+
+    #[test]
+    fn a_surface_along_a_curve_is_evaluated_over_the_range_of_the_curve_it_is_made_of() {
+        // The held range of the curve stops short of its end t = 10 at the end of the data of the round. A chain and a
+        // loft that run along it up to there are evaluated up to there, and no farther.
+        let on = curve_along_the_end_of_the_round();
+        let short = on.held_range().expect("held on the round").hi();
+        let curve = Curve::Surface(Arc::new(on));
+        assert_eq!(curve.held_about(0.0, 5.0).hi(), short, "it reaches as far as is proven");
+        assert_eq!(curve.held_about(0.0, 10.0), Range::new(0.0, 10.0));
+        for reversed in [false, true] {
+            let piece = crate::ChainPiece::new(curve.clone(), 0.0, 10.0, reversed);
+            let chain = crate::CurveChain::new(vec![piece], false);
+            let held = chain.held_range();
+            for s in [chain.range().0, chain.range().1] {
+                assert_eq!(held.holds(s), Placement::Within, "{held:?} at {s}");
+            }
+        }
+        let line = Curve::Line(crate::Line::new(Vec3::new(0.0, 0.0, 9.0), Vec3::X));
+        let sections = vec![
+            LoftSection::new(
+                curve,
+                SectionMap::Affine {
+                    t_start: 10.0,
+                    t_end: 0.0,
+                },
+            ),
+            LoftSection::new(
+                line,
+                SectionMap::Affine {
+                    t_start: 0.0,
+                    t_end: 9.0,
+                },
+            ),
+        ];
+        let loft = Surface::Loft(Arc::new(LoftSurface::new(sections, LoftBlend::new(&[0.0, 1.0]))));
+        assert!(loft.evaluated_at(Vec2::new(0.0, 0.5)) && loft.evaluated_at(Vec2::new(1.0, 0.5)));
+        assert!(!loft.evaluated_at(Vec2::new(-0.1, 0.5)));
+    }
+
+    /// The largest distance of the derivative box over a parameter with its rounding from the derivative there. The
+    /// curves of the test bend by a few units per parameter, so over a few roundings the box grows by about that many.
+    const BOX_AT_A_PARAMETER: f64 = 1e-12;
+
+    #[test]
+    fn the_box_of_the_derivatives_at_a_parameter_with_its_rounding_is_the_derivative_there() {
+        // A range of one parameter, or of one widened by its rounding, has no region of the surface to bound C″ over,
+        // yet C′ is one vector there: inside a span, at the knot t = 2 of a curve of two pieces, where the range lies
+        // in both, and at the start of the data.
+        let line = Line2::new(Vec2::new(1.0, 0.4), Vec2::new(0.6, 0.1));
+        let points = |t: f64| std::array::from_fn(|k| line.eval(t + 2.0 * k as f64 / 5.0));
+        let joined =
+            NurbsCurve2::from_c2_quintics(&[0.0, 2.0, 4.0], &[points(0.0), points(2.0)], None).expect("regular");
+        for curve in [
+            helix(),
+            curve_along_the_end_of_the_round(),
+            SurfaceCurve::new(round_with_data_over_ten(), PCurve::Nurbs2(Arc::new(joined))),
+        ] {
+            for t in [0.5_f64, 2.0, 3.0] {
+                let there = curve.derivative(t);
+                assert_eq!(curve.derivative_box(t, t), Box3::from_point(there), "{curve} at {t}");
+                for (t0, t1) in [(t.next_down(), t.next_up()), (t, t.next_up()), (t.next_down(), t)] {
+                    let over = curve.derivative_box(t0, t1);
+                    assert!(over.contains(there), "{curve} at {t}");
+                    let far = over.corners().into_iter().map(|p| p.dist(there)).fold(0.0, f64::max);
+                    assert!(far <= BOX_AT_A_PARAMETER, "{curve} at {t}: {far:e}");
+                }
+            }
+        }
     }
 
     #[test]

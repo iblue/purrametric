@@ -787,8 +787,8 @@ fn the_span_widths_in_v_are_those_of_the_spans_of_the_surface_and_the_same_from_
 fn a_guide_runs_monotone_unless_it_turns_back_between_sections() {
     let blend = LoftBlend::new(&[0.0, 1.6, 4.0]);
     let along = |middle: f64| guide(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), vec![0.0, middle, 4.0]);
-    assert!(along(1.6).runs_monotone(&blend));
-    assert!(!along(4.5).runs_monotone(&blend));
+    assert_eq!(along(1.6).turns_back(&blend), None);
+    assert!(along(4.5).turns_back(&blend).is_some());
 }
 
 #[test]

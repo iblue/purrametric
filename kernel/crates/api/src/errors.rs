@@ -1205,18 +1205,23 @@ impl Coded for LoftError {
                     .number(f64::from(*guide))
                     .number(f64::from(*section));
             }
-            LoftError::GuideReverses(guide) => {
-                data.segment("GuideReverses").number(f64::from(*guide));
+            LoftError::GuideReverses { guide, section, .. } => {
+                data.segment("GuideReverses")
+                    .number(f64::from(*guide))
+                    .number(f64::from(*section));
+            }
+            LoftError::GuideTurnsBack { guide, .. } => {
+                data.segment("GuideTurnsBack").number(f64::from(*guide));
             }
             LoftError::GuideCorner { guide, joint } => {
                 data.segment("GuideCorner")
                     .number(f64::from(*guide))
                     .number(f64::from(*joint));
             }
-            LoftError::Reverses(end) => {
+            LoftError::Reverses { end, .. } => {
                 data.segment("Reverses").segment(end_segment(*end));
             }
-            LoftError::Folds(piece) => {
+            LoftError::Folds { piece, .. } => {
                 data.segment("Folds").number(f64::from(*piece));
             }
             LoftError::NotConverged(piece) => {
@@ -2902,7 +2907,7 @@ mod tests {
         let failure = |error, objects| {
             FeatureError::Operation(OperationFailure {
                 operation: OperationKind::Loft,
-                error: OperationError::Loft(error),
+                error: OperationError::Loft(Box::new(error)),
                 objects,
                 position: None,
             })
@@ -2915,12 +2920,27 @@ mod tests {
         assert_eq!(view.numbers, vec![1.0]);
         assert_eq!(view.objects, vec![names.id(&sketch)]);
         let view = error_view(
-            &failure(LoftError::Reverses(SweepEnd::End), vec![sketch.clone()]),
+            &failure(
+                LoftError::Reverses {
+                    end: SweepEnd::End,
+                    at: Vec3::ZERO,
+                },
+                vec![sketch.clone()],
+            ),
             &mut names,
         );
         assert_eq!(view.code, "Operation.Loft.Reverses.End");
         assert!(view.numbers.is_empty());
-        let view = error_view(&failure(LoftError::Folds(3), Vec::new()), &mut names);
+        let view = error_view(
+            &failure(
+                LoftError::Folds {
+                    piece: 3,
+                    at: Vec3::ZERO,
+                },
+                Vec::new(),
+            ),
+            &mut names,
+        );
         assert_eq!((view.code.as_str(), view.numbers), ("Operation.Loft.Folds", vec![3.0]));
         let view = error_view(
             &FeatureError::Parameter(ParameterError::SectionNotConnected { sketch: sketch.clone() }),
@@ -2972,10 +2992,24 @@ mod tests {
             &mut names,
         );
         assert_eq!(view.code, "Operation.Loft.GuideMeetsSectionTwice");
-        let view = error_view(&failure(LoftError::GuideReverses(2), Vec::new()), &mut names);
+        let at = Vec3::ZERO;
+        let reverses = LoftError::GuideReverses {
+            guide: 2,
+            section: 1,
+            at,
+        };
+        let view = error_view(&failure(reverses, Vec::new()), &mut names);
         assert_eq!(
             (view.code.as_str(), view.numbers),
-            ("Operation.Loft.GuideReverses", vec![2.0])
+            ("Operation.Loft.GuideReverses", vec![2.0, 1.0])
+        );
+        let view = error_view(
+            &failure(LoftError::GuideTurnsBack { guide: 2, at }, Vec::new()),
+            &mut names,
+        );
+        assert_eq!(
+            (view.code.as_str(), view.numbers),
+            ("Operation.Loft.GuideTurnsBack", vec![2.0])
         );
         let view = error_view(
             &FeatureError::Parameter(ParameterError::GuideNotCurve { guide: guide.clone() }),

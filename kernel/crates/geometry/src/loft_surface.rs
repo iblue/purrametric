@@ -1211,17 +1211,16 @@ impl LoftSection {
     }
 
     /// The range of u beyond which the section is not evaluated: the ends of the curve beyond which it is not
-    /// ([`CurveEval::held_range`]) mapped back to u, unbounded where the curve goes on. An end of the curve beyond the
-    /// image of the regular range of the map is held at the end of that image, where the domain
-    /// of the section ends before it. Empty where the curve is held nowhere; a point is held everywhere.
+    /// ([`Curve::held_about`] the image of [0, 1], over which a section is evaluated) mapped back to u, unbounded where
+    /// the curve goes on. An end of the curve beyond the image of the regular range of the map is held at the end of
+    /// that image, where the domain of the section ends before it. A point is held everywhere.
     ///
     /// # Cost
     /// O(1) where the held range of the curve is.
-    pub fn held_range(&self) -> Option<Range> {
+    pub fn held_range(&self) -> Range {
         match &self.shape {
             SectionShape::Piece(p) => p.held_range(),
-            SectionShape::Straight(_) => Some(Range::ALL),
-            SectionShape::Point(_) => Some(Range::new(f64::NEG_INFINITY, f64::INFINITY)),
+            SectionShape::Straight(_) | SectionShape::Point(_) => Range::ALL,
         }
     }
 
@@ -1881,8 +1880,9 @@ impl CurvePiece {
     }
 
     /// See [`LoftSection::held_range`].
-    fn held_range(&self) -> Option<Range> {
-        let held = self.curve.held_range()?;
+    fn held_range(&self) -> Range {
+        let over = Range::spanning(self.map.t_start(), self.map.t_end());
+        let held = self.curve.held_about(over.lo(), over.hi());
         let back = |t: f64, beyond: f64| {
             if t.is_finite() {
                 self.map.inverse(self.held(t))
@@ -1890,11 +1890,11 @@ impl CurvePiece {
                 beyond
             }
         };
-        Some(if self.map.is_increasing() {
+        if self.map.is_increasing() {
             Range::new(back(held.lo(), f64::NEG_INFINITY), back(held.hi(), f64::INFINITY))
         } else {
             Range::new(back(held.hi(), f64::NEG_INFINITY), back(held.lo(), f64::INFINITY))
-        })
+        }
     }
 }
 
@@ -3032,7 +3032,7 @@ impl LoftSurface {
     /// O(sections).
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
         self.sections.iter().fold(b, |b, section| {
-            b.intersection(&ParameterAxis::U.held_band(section.held_range()))
+            b.intersection(&ParameterAxis::U.band(section.held_range()))
         })
     }
 }
