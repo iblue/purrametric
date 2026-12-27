@@ -12,6 +12,10 @@
 //! edge, the edge is split there; each piece that opens to one side is blended and runs out at the place, and a piece
 //! beyond a place where one contact curve alone crosses the edge stays as it is. A run-out is no joint: pieces that
 //! meet at it end there each for itself, and a chain does not go on through it.
+//!
+//! Where the cross section at the place where one contact curve crosses the edge is wider than a vertex holds and shorter
+//! than an edge may be, the band ends before that place, across the edge: at the first place from there on at which each
+//! half of the cross section is long enough for an edge ([`place_across`]).
 
 use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
@@ -38,8 +42,8 @@ use super::chord::refusal;
 use super::course::{Placed, Run, RunPlace, places_on};
 use super::trace::{Continuations, contact_offsets_at, contact_points_at, edge_blend, edge_support, support_lanes};
 use super::{
-    BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, ControlRef, CourseKind, CourseMarker, Lineage,
-    MixedOrder, SectionCourses,
+    BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, CROSSING_PARTS, ControlRef, CourseKind,
+    CourseMarker, Lineage, MixedOrder, SectionCourses,
 };
 use crate::imprint::{EdgePieces, EdgeSplit, split_edges};
 
@@ -293,6 +297,11 @@ pub(super) enum RunOut {
     /// than the minimum size: it is an edge of the blend on this face, the support of the other contact curve, from
     /// the vertex up to that contact point.
     Section(FaceId),
+    /// No contact curve meets the edge there: one does so beyond it, where no vertex holds the cross section and it is
+    /// too short for an edge. The cross section here lies on both supports within the tolerance of the edge and passes
+    /// the vertex: it is two edges of the blend, on each support one from the vertex up to the contact point
+    /// ([`ends_across`]).
+    Across,
 }
 
 /// What phase A found out about an edge that opens to one side: that side, and how the blend runs out at its ends.
@@ -333,6 +342,8 @@ struct Place {
     /// The tolerance needed to hold a collapsed section at this place. Zero where both contact curves
     /// meet the Edge there or where the band closes in an end Edge.
     held: f64,
+    /// Whether no contact curve meets the edge there and the band ends across it ([`RunOut::Across`]).
+    across: bool,
 }
 
 impl Place {
@@ -345,6 +356,7 @@ impl Place {
             t,
             point: e.curve().eval(t),
             held,
+            across: false,
         }
     }
 
@@ -1529,6 +1541,9 @@ fn check_for(
 /// part of the range beyond it does not count for the side: a place of both contact curves, or of one where the faces
 /// are tangent at that end. A place that near the one before is that one. A ring opens to one side at every sample.
 ///
+/// A place where one contact curve crosses the edge with a cross section that no vertex holds and that is too short for
+/// an edge ([`closes`]) is moved along the edge into the range, to where the band ends across it ([`place_across`]).
+///
 /// # Errors
 /// [`BlendError::LaminarEdge`], [`BlendError::SlitEdge`]; [`BlendError::SmoothEdge`] for an edge stored as smooth or
 /// without opening at every sample; [`BlendError::TooSmall`] for a radius not surely above the minimum size;
@@ -1536,7 +1551,8 @@ fn check_for(
 /// (the faces touch and part again, or a contact curve crosses the edge and back) or over more than the sample at an
 /// end, where a ring does not open to one side at every sample, where no sample opens beyond the places near the ends,
 /// where a contact curve alone meets the edge not surely farther than the minimum size from an end where the faces
-/// open, and where the ball beside the end is not found.
+/// open, where it does so with a cross section that closes no band and the band ends nowhere across the edge, and where
+/// the ball beside the end is not found.
 ///
 /// # Cost
 /// [`CONVEXITY_SAMPLES`] openings and the curvatures of both supports across the edge there, and a cross section of the
@@ -1627,6 +1643,8 @@ fn check(
         if let Some(side) = sides[end] {
             if is_point(e, side.width) {
                 runs_out[k] = Some(RunOut::Point);
+            } else if ends_across(e, samples[end].0, ball, side.convex, side.width) {
+                runs_out[k] = Some(RunOut::Across);
             }
             continue;
         }
@@ -1638,7 +1656,11 @@ fn check(
             Meeting::Inside { t, width, tangent } => {
                 let place = Place::where_one_meets(e, t, width);
                 if apart(&ends[k], &place) {
-                    alone[k] = Some(place);
+                    alone[k] = Some(if closes(e, width) || ball.chord.is_some() {
+                        place
+                    } else {
+                        place_across(e, (t, range), k, ball, convex).ok_or_else(unsupported)?
+                    });
                 } else if tangent {
                     // Within the minimum size of the end the place is that end: where the faces are tangent there,
                     // both contact curves meet the edge there and the band closes in the point.
@@ -1749,10 +1771,11 @@ enum Meeting {
 /// point beyond the edge nearer to the end tells nothing about the faces. That limit is theirs only if they are tangent
 /// there: what the angle they lack moves over the way from that place to the end stays within [`FIT_ACCURACY`].
 ///
-/// A section stays on its supports while both signed contact clearances are positive. Where one contact has
-/// passed the Edge at the place asked, bisect the smaller clearance between it and the open sample. Either contact
-/// can limit the band along that interval, including one that crosses back before the end. Bisection retains a
-/// sampled exit nearest the open side. An excursion between samples can still escape detection.
+/// A section stays on its supports while both signed contact clearances are positive. Where one contact has passed the
+/// edge at the place asked, the smaller clearance has a zero between it and the open sample. The contacts may cross the
+/// edge several times on that way, and the band comes from the open sample: the place is the crossing nearest to that.
+/// It is bisected before the first of [`CROSSING_PARTS`] + 1 stations from there at which a contact lies beyond the
+/// edge. A contact that goes beyond and comes back between two stations is not seen.
 ///
 /// # Errors
 /// [`BlendUnsupported::RunOut`] where no ball is found at the place asked, or the bisection meets a place without one;
@@ -1761,8 +1784,8 @@ enum Meeting {
 ///
 /// # Cost
 /// Where the faces open to the other side at the end, or are tangent there, a bisection on the opening, about 50
-/// openings. A cross section at the place asked, and where a contact point lies beyond the edge there a bisection down
-/// to the parameter resolution on both contacts together, about 50 sections.
+/// openings. A cross section at the place asked, and where a contact point lies beyond the edge there one per station up to
+/// the crossing and a bisection down to the parameter resolution on both contacts together, about 80 sections.
 fn meeting_near_end(
     e: EdgeRef<'_>,
     (end, next): (f64, f64),
@@ -1771,14 +1794,15 @@ fn meeting_near_end(
 ) -> Result<Meeting, BlendError> {
     let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(e.id()));
     let tol = e.tolerance();
-    // The zero between the samples of a function of the place, given its value at the end and at the sample next to it.
-    let zero_from = |f: &dyn Fn(f64) -> f64, (from, at_from): (f64, f64), at_next: f64| {
+    // The zero of a function of the place between two places on the way from the end to the sample next to it, each
+    // given with its value there.
+    let zero_from = |f: &dyn Fn(f64) -> f64, (from, at_from): (f64, f64), (to, at_to): (f64, f64)| {
         let f = |t: f64| (f(t), 0.0);
-        let (a, b) = ((from, (at_from, 0.0)), (next, (at_next, 0.0)));
+        let (a, b) = ((from, (at_from, 0.0)), (to, (at_to, 0.0)));
         match compare_exact(
             from,
-            next,
-            "a sample of a range and a place between it and the sample at its end, constructed in its order",
+            to,
+            "two places on the way from the end of a range to the sample next to it, constructed in its order",
         ) {
             Ordering::Less => Roots::find_in_from(f, a, b, 0.0),
             Ordering::Greater | Ordering::Equal => Roots::find_in_from(f, b, a, 0.0),
@@ -1798,7 +1822,7 @@ fn meeting_near_end(
                 return Ok(Meeting::AtEnd(RunOut::Tangent));
             }
             let finite = "the opening between two faces is finite";
-            let place = zero_from(&told, (end, at_end), at_next).expect(finite);
+            let place = zero_from(&told, (end, at_end), (next, at_next)).expect(finite);
             // What the faces lack to be tangent at the end, over the way to the place where the blend leaves for its
             // limit there: more than the fit resolves, and the limit is not theirs.
             let missed = angle(end).abs() * e.curve().eval(end).dist(e.curve().eval(place));
@@ -1806,12 +1830,16 @@ fn meeting_near_end(
                 Comparison::Less | Comparison::Within => (place, true),
                 Comparison::Greater => {
                     let open = |t: f64| ball.arc(e, t) - tol;
-                    (zero_from(&open, (end, open(end)), open(next)).expect(finite), true)
+                    (
+                        zero_from(&open, (end, open(end)), (next, open(next))).expect(finite),
+                        true,
+                    )
                 }
             }
         }
         Some((side, _)) if side != convex => {
-            let t = zero_from(&angle, (end, angle(end)), angle(next)).expect("the opening between two faces is finite");
+            let t = zero_from(&angle, (end, angle(end)), (next, angle(next)))
+                .expect("the opening between two faces is finite");
             return Ok(Meeting::Turns(t));
         }
         Some(_) => (end, false),
@@ -1835,8 +1863,24 @@ fn meeting_near_end(
     if classify(least(at_next), tol) != Comparison::Greater {
         return Err(unsupported());
     }
-    let clearance = |t: f64| clearances(e, t, ball.at(t), convex).map_or(f64::NAN, least);
-    let t = zero_from(&clearance, (asked, least(at_asked)), least(at_next)).map_err(|_| unsupported())?;
+    let clearance = |t: f64| clearances(e, t, ball.at(t), convex).map(least);
+    // From the open sample on, the last station with both contacts on their sides, up to the first with one beyond.
+    let mut open = (next, least(at_next));
+    let mut beyond = (asked, least(at_asked));
+    for t in part_bounds(next, asked, CROSSING_PARTS).take(CROSSING_PARTS).skip(1) {
+        let Ok(at) = clearance(t) else {
+            continue;
+        };
+        match Roots::sign(at) {
+            Ordering::Greater => open = (t, at),
+            Ordering::Equal => {}
+            Ordering::Less => {
+                beyond = (t, at);
+                break;
+            }
+        }
+    }
+    let t = zero_from(&|t| clearance(t).unwrap_or(f64::NAN), beyond, open).map_err(|_| unsupported())?;
     let [left, right] = clearances(e, t, ball.at(t), convex).map_err(|_| unsupported())?;
     if classify(least([left, right]), tol) != Comparison::Within {
         return Err(unsupported());
@@ -1876,8 +1920,8 @@ fn closing(e: EdgeRef<'_>, clearance: [f64; 2], convex: bool) -> RunOut {
 /// Whether a cross section of the width `width` on the edge `e` is a point: not surely longer than the minimum size
 /// ([`MIN_FEATURE_FACTOR`] times the largest tolerance of the edge and its vertices), it is no object of its own, and a
 /// vertex holds it, whose tolerance encloses the width and the tolerance of the edge: the width surely below
-/// [`MAX_LOCAL_TOL`] by the largest tolerance. A cross section that no vertex can hold closes as an end edge also where
-/// it is shorter than the minimum size: the model holds that edge, not that point.
+/// [`MAX_LOCAL_TOL`] by the largest tolerance. A cross section that no vertex can hold is an edge where it is long enough
+/// for one ([`closes`]).
 ///
 /// # Cost
 /// O(1).
@@ -1894,6 +1938,182 @@ pub(super) fn is_point(e: EdgeRef<'_>, width: f64) -> bool {
         Comparison::Within | Comparison::Greater => false,
     };
     small && held
+}
+
+/// Whether a cross section of the width `width` where one contact curve meets the edge `e` closes the band: in a point
+/// ([`is_point`]), or as an edge, not surely shorter than the minimum size of one ([`MIN_FEATURE_FACTOR`] times the
+/// tolerance of `e`, which its vertex on `e` has at least). Between the two lie the widths that no vertex holds and that
+/// are too short for an edge: only an edge of a tolerance above about a tenth of [`MAX_LOCAL_TOL`] has them.
+///
+/// # Cost
+/// O(1).
+fn closes(e: EdgeRef<'_>, width: f64) -> bool {
+    let is_edge = match compare_with_tolerance(width, MIN_FEATURE_FACTOR * e.tolerance(), FIT_ACCURACY) {
+        Comparison::Greater | Comparison::Within => true,
+        Comparison::Less => false,
+    };
+    is_point(e, width) || is_edge
+}
+
+/// The vertex of the edge `e` at the parameter `t` where that is one of its ends; none inside it and on a ring.
+///
+/// # Cost
+/// O(1).
+fn vertex_at(e: EdgeRef<'_>, t: f64) -> Option<VertexRef<'_>> {
+    if same_parameter(t, e.t0()) {
+        e.start()
+    } else if same_parameter(t, e.t1()) {
+        e.end()
+    } else {
+        None
+    }
+}
+
+/// By how many of its largest tolerances each half of a cross section across the edge ([`place_across`]) is longer than
+/// the minimum size: one for the comparison with it, and one for what the contact points and the station of the cross
+/// section move the ends of its edges.
+const ACROSS_MARGIN: f64 = 2.0;
+
+/// How well the cross section of the ball at t on the edge `e`, whose faces open to `convex`, can end the band across
+/// the edge, as the smaller of two ratios, at least 1 where it can:
+///
+/// - the opening against the least one at which a cross section tells where its contact points lie
+///   ([`run_out_opening`]);
+/// - the distance of the nearer contact point from the edge, on its side, against the minimum size of an edge from there
+///   to the edge, with [`ACROSS_MARGIN`].
+///
+/// 0 where the edge does not open to `convex`, and where no ball touches both supports.
+///
+/// # Cost
+/// An opening and a cross section, about a dozen Newton solves.
+fn room_across(e: EdgeRef<'_>, t: f64, ball: &Ball<'_>, convex: bool) -> f64 {
+    let Some((side, angle)) = opening(e, t, ball.lever) else {
+        return 0.0;
+    };
+    let Ok([left, right]) = clearances(e, t, ball.at(t), convex) else {
+        return 0.0;
+    };
+    if side != convex {
+        return 0.0;
+    }
+    let least = (MIN_FEATURE_FACTOR + ACROSS_MARGIN) * e.largest_tolerance();
+    let shorter = smaller_exact(left, right, "the nearer of two contact points; a tie changes nothing");
+    smaller_exact(
+        angle / run_out_opening(),
+        shorter / least,
+        "the lower envelope of two ratios, independent of which attains it",
+    )
+}
+
+/// Whether the cross section `width` wide of a ball of radius `radius` stands off the supports of the edge `e` by no
+/// more than the tolerance of the edge: its arc passes the edge at width² / (8 · radius), the height of an arc of that
+/// width, and nowhere lies farther from a support. No face can stand on such an arc, and the arc is a curve on both
+/// supports.
+///
+/// # Cost
+/// O(1).
+fn lies_on_its_supports(e: EdgeRef<'_>, width: f64, radius: f64) -> bool {
+    match classify(width * width / (8.0 * radius), e.tolerance()) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    }
+}
+
+/// The place where the band of the ball ends across the edge `e`, whose faces open to `convex`, where its cross section
+/// at the place `t`, where one contact curve crosses the edge before the end `k` (0 the start, 1 the end) of `range`,
+/// closes no band ([`closes`]): the first place from t to the other end of the range at which [`room_across`] is 1, among
+/// [`CONVEXITY_SAMPLES`] over that way and between them. Up to there the edge stays as it is. The band at the place lies
+/// on its supports within the tolerance of the edge ([`lies_on_its_supports`]), so that nothing ends abruptly.
+///
+/// # Returns
+/// Empty where the edge opens to the other side before a sample has room for such a cross section, where none has or t
+/// itself has, where the cross section at the place stands off its supports by more than the tolerance of the edge, and
+/// where the place is not surely apart from both ends of the range ([`Place::apart_from`]).
+///
+/// # Cost
+/// A cross section per sample up to the place, and a bisection down to the parameter resolution, about 50 more.
+fn place_across(
+    e: EdgeRef<'_>,
+    (t, range): (f64, (f64, f64)),
+    k: usize,
+    ball: &Ball<'_>,
+    convex: bool,
+) -> Option<Place> {
+    let spare = |t: f64| room_across(e, t, ball, convex) - 1.0;
+    let roomy = |t: f64| Roots::sign(spare(t)) == Ordering::Greater;
+    let (lo, hi) = if k == 0 { (t, range.1) } else { (range.0, t) };
+    let mut samples: Vec<f64> = part_bounds(lo, hi, CONVEXITY_SAMPLES - 1).collect();
+    if k == 1 {
+        samples.reverse();
+    }
+    let first = samples.iter().position(|&t| roomy(t))?;
+    let turns = |t: f64| opening(e, t, ball.lever).is_some_and(|(side, _)| side != convex);
+    if first == 0 || samples[..first].iter().any(|&t| turns(t)) {
+        return None;
+    }
+    let (narrow, wide) = (samples[first - 1], samples[first]);
+    let (lo, hi) = if k == 0 { (narrow, wide) } else { (wide, narrow) };
+    let at = Roots::find_in(|t| (spare(t), 0.0), lo, hi, 0.0).ok()?;
+    let [left, right] = clearances(e, at, ball.at(at), convex).ok()?;
+    let place = Place {
+        across: true,
+        ..Place::on(e, at, 0.0)
+    };
+    let apart = |t: f64| Place::on(e, t, 0.0).apart_from(&place, e.largest_tolerance());
+    (lies_on_its_supports(e, left + right, ball.at(at)) && apart(range.0) && apart(range.1)).then_some(place)
+}
+
+/// Whether the band of the ball ends across the edge `e` at `t`, an end of the range it is built over, where the faces
+/// open to `convex` and its cross section is `width` wide ([`RunOut::Across`]). Inside the edge it does not; at a vertex
+/// of the edge where all of this holds:
+///
+/// - the edge goes on beyond the vertex as another edge between the same two faces, and nothing else ends there;
+/// - on that edge one contact curve crosses the edge where the cross section closes no band ([`closes`]);
+/// - the cross section at the vertex lies on its supports within the tolerance of the edge
+///   ([`lies_on_its_supports`]), and each half of it is surely longer than the minimum size.
+///
+/// Phase A splits an edge at such a place ([`place_across`]); the vertex tells it also in a later round of the
+/// operation. Beyond the vertex the ball is taken with the size it has there.
+///
+/// # Cost
+/// O(1) where the cross section stands off its supports, as at nearly every end; otherwise that of
+/// [`meeting_near_end`].
+fn ends_across(e: EdgeRef<'_>, t: f64, ball: &Ball<'_>, convex: bool, width: f64) -> bool {
+    if ball.chord.is_some() || !lies_on_its_supports(e, width, ball.at(t)) {
+        return false;
+    }
+    let Some(v) = vertex_at(e, t) else {
+        return false;
+    };
+    let mut others = v.edges().filter(|x| x.id() != e.id());
+    let (Some(beyond), None) = (others.next(), others.next()) else {
+        return false;
+    };
+    if beyond.is_ring() || beyond.lanes().count() != 2 || !beyond.faces().all(|f| e.lane_in(f.id()).is_some()) {
+        return false;
+    }
+    let largest = larger_tolerance(e.tolerance(), v.tolerance());
+    let halves = clearances(e, t, ball.at(t), convex).is_ok_and(|clearance| {
+        clearance
+            .iter()
+            .all(|&c| compare_with_tolerance(c, MIN_FEATURE_FACTOR * largest, largest) == Comparison::Greater)
+    });
+    let carried = Ball::constant(ball.at(t));
+    let at_v = beyond.leaving(v.id()).0;
+    let far = if same_parameter(at_v, beyond.t0()) {
+        beyond.t1()
+    } else {
+        beyond.t0()
+    };
+    let runs_on = opening(beyond, far, carried.lever)
+        .and_then(|opens| carried.side(beyond, far, opens))
+        .is_some();
+    halves
+        && !runs_on
+        && matches!(
+            meeting_near_end(beyond, (far, at_v), &carried, convex),
+            Ok(Meeting::Inside { width, .. }) if !closes(beyond, width)
+        )
 }
 
 /// How far each contact point of the ball of radius `radius` at t lies from the edge `e`, whose faces open to `convex`,
@@ -2562,7 +2782,7 @@ fn continuation(
     let from_start = !at_end;
     let mut range = (edge.t0(), edge.t1());
     let mut cut = None;
-    let opening = loop {
+    let mut opening = loop {
         match check_for(
             &blended.own,
             world,
@@ -2591,6 +2811,9 @@ fn continuation(
             }
         }
     };
+    if cut.is_some_and(|place: Place| place.across) {
+        opening.run_outs[usize::from(from_start)] = Some(RunOut::Across);
+    }
     if !runs_out_cleanly(world, f, range, &blended.own, &opening) {
         return Err(BlendError::Unsupported(BlendUnsupported::RunOut(f)));
     }
@@ -3013,13 +3236,14 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{BlendSection, Law, SupportSide, SurfaceEval};
-    use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec3};
+    use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec3, cbrt, sqrt};
     use pm_topology::{BodyId, EdgeId, World};
 
     use super::*;
     use crate::OperationsWorld;
     use crate::blend::{NARROW_KINK, WIDE_KINK};
     use crate::blend_tests::pentagon_loft;
+    use crate::blend_tests::{RIDGE_TOL, SLOPE_RATE, block_with_a_slope, block_with_a_slope_leaving_its_deck};
 
     #[test]
     fn a_convex_blend_works_in_the_material_and_a_concave_one_beside_it() {
@@ -3965,8 +4189,142 @@ mod tests {
         let _ = closing(world.edge(edge), [0.5, 0.5], true);
     }
 
+    /// The one place where the check of the edge `edge` over its whole range finds that the ball of the radius
+    /// `radius` runs out inside it.
+    fn run_out_inside(world: &World, edge: EdgeId, radius: f64) -> Place {
+        let e = world.edge(edge);
+        let found = check(world, edge, (e.t0(), e.t1()), &Ball::constant(radius), None);
+        match found.unwrap_or_else(|error| panic!("the radius {radius}: {error:?}")) {
+            Checked::RunsOutAt { places, .. } if places.len() == 1 => places[0],
+            found => panic!("the radius {radius}: {found:?}"),
+        }
+    }
+
+    /// The place on the ridge of [`block_with_a_slope_leaving_its_deck`] where a contact curve of the ball of the
+    /// radius `radius` crosses it, with the width of the cross section there: the surfaces are `gap` apart at the
+    /// ridge, so that the ball that stands over it with one contact touches both where they open by √(2·gap / radius).
+    fn crossing(gap: f64, radius: f64) -> (f64, f64) {
+        let angle = sqrt(2.0 * gap / radius);
+        (cbrt(angle / SLOPE_RATE), radius * angle)
+    }
+
     #[test]
-    fn a_cross_section_no_vertex_can_hold_closes_as_an_end_edge_also_within_the_minimum_size() {
+    fn a_band_ends_across_its_edge_where_no_vertex_holds_its_cross_section_and_it_is_too_short_for_an_edge() {
+        for (gap, radius) in [(3.7e-7, 1.0), (3.7e-7, 1.5), (3.7e-7, 3.0), (1e-6, 0.4), (1e-6, 1.0)] {
+            let case = format!("gap {gap}, radius {radius}");
+            let mut world = World::new();
+            let (_, ridge) = block_with_a_slope_leaving_its_deck(&mut world, gap, RIDGE_TOL);
+            let e = world.edge(ridge);
+            let ball = Ball::constant(radius);
+            let (at, width) = crossing(gap, radius);
+            assert!(!closes(e, width), "{case}: {width}");
+            // The first place from there on with room for two edges, each longer than the least one.
+            let place = run_out_inside(&world, ridge, radius);
+            assert!(place.across && place.point.y > at, "{case}: {place:?} beyond {at}");
+            assert!((room_across(e, place.t, &ball, true) - 1.0).abs() < 1e-6, "{case}");
+            assert!(room_across(e, place.t - 1e-3, &ball, true) < 1.0, "{case}");
+            let [left, right] = clearances(e, place.t, radius, true).expect("a ball between the faces");
+            for half in [left, right] {
+                assert!(half > MIN_FEATURE_FACTOR * RIDGE_TOL, "{case}: {half}");
+            }
+            assert!(lies_on_its_supports(e, left + right, radius), "{case}");
+            // From an end where the band has room there is no such place, nor on the side to which the edge opens nowhere.
+            let range = (e.t0(), e.t1());
+            assert!(place_across(e, (e.t1(), range), 1, &ball, true).is_none(), "{case}");
+            assert!(place_across(e, (place.t, range), 0, &ball, false).is_none(), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_band_whose_cross_section_a_vertex_holds_or_an_edge_makes_ends_where_the_contact_crosses_the_edge() {
+        // Below what a vertex holds beside the tolerance of the edge, 0.83e-3, and above the least edge, 1.7e-3.
+        for (gap, radius) in [(3.7e-7, 0.5), (3.7e-7, 0.8), (1e-6, 0.3), (1e-6, 1.6), (3.7e-6, 1.0)] {
+            let case = format!("gap {gap}, radius {radius}");
+            let mut world = World::new();
+            let (_, ridge) = block_with_a_slope_leaving_its_deck(&mut world, gap, RIDGE_TOL);
+            let (at, width) = crossing(gap, radius);
+            assert!(closes(world.edge(ridge), width), "{case}: {width}");
+            let place = run_out_inside(&world, ridge, radius);
+            assert!(
+                !place.across && (place.point.y - at).abs() < 1e-2,
+                "{case}: {place:?} beside {at}"
+            );
+        }
+    }
+
+    #[test]
+    fn of_several_crossings_of_a_contact_the_band_ends_at_the_one_nearest_to_its_open_side() {
+        // The faces open by √(2·gap / r), at which a contact crosses the ridge, at 1.0, 1.6 and 2.0 mm: beyond the last
+        // the band has room, between the first two only an island of it.
+        const CROSSINGS: [f64; 3] = [1.0, 1.6, 2.0];
+        let (gap, radius, tilt) = (3.7e-7, 1.0, 2e-6);
+        let [a, b, c] = CROSSINGS;
+        let level = sqrt(2.0 * gap / radius);
+        let rate = (level - tilt) / (a * b * c);
+        let opening = [tilt, rate * (a * b + b * c + c * a), -rate * (a + b + c), rate];
+        let mut world = World::new();
+        let (_, ridge) = block_with_a_slope(&mut world, opening, gap, RIDGE_TOL);
+        let e = world.edge(ridge);
+        let at = |y: f64| e.curve().project(Vec3::new(0.0, y, 0.0), e.t0(), e.t1()).0;
+        let ball = Ball::constant(radius);
+        for (y, sign) in [
+            (1.3, Ordering::Greater),
+            (1.8, Ordering::Less),
+            (2.2, Ordering::Greater),
+        ] {
+            let [left, right] = clearances(e, at(y), radius, true).expect("a ball between the faces");
+            assert_eq!(left.min(right).total_cmp(&0.0), sign, "at {y}");
+        }
+        let met = meeting_near_end(e, (e.t0(), at(4.0)), &ball, true);
+        let Ok(Meeting::Inside { t, .. }) = met else {
+            panic!("a contact curve crosses the edge, got {met:?}");
+        };
+        let y = e.curve().eval(t).y;
+        assert!((y - c).abs() < 1e-2, "at {y}");
+    }
+
+    #[test]
+    fn a_band_that_stands_off_its_supports_does_not_end_across_its_edge() {
+        // At the least opening θ the arc of a ball of radius r passes the edge at about r·θ²/8: for r = 20 at 2.3e-5.
+        for (tol, ends) in [(LINEAR_RESOLUTION, false), (RIDGE_TOL, true)] {
+            let mut world = World::new();
+            let (_, ridge) = block_with_a_slope_leaving_its_deck(&mut world, 0.0, tol);
+            let e = world.edge(ridge);
+            let place = place_across(e, (e.t0(), (e.t0(), e.t1())), 0, &Ball::constant(20.0), true);
+            assert_eq!(place.is_some(), ends, "with the tolerance {tol}");
+        }
+    }
+
+    #[test]
+    fn an_end_across_the_edge_is_told_by_the_rest_of_the_edge_beyond_its_vertex() {
+        // At the same place the rest of the edge beyond the vertex tells it only for a radius whose cross section closes
+        // no band there.
+        for (radius, across) in [(1.0, true), (0.8, false)] {
+            let mut world = World::new();
+            let (_, ridge) = block_with_a_slope_leaving_its_deck(&mut world, 3.7e-7, RIDGE_TOL);
+            let place = run_out_inside(&world, ridge, 1.0);
+            let ball = Ball::constant(radius);
+            let width = |e: EdgeRef<'_>, t: f64| {
+                let [left, right] = clearances(e, t, radius, true).expect("a ball between the faces");
+                left + right
+            };
+            // Inside the edge there is no vertex, and at its open end others meet it.
+            let e = world.edge(ridge);
+            assert!(!ends_across(e, place.t, &ball, true, width(e, place.t)));
+            assert!(!ends_across(e, e.t1(), &ball, true, width(e, e.t1())));
+            let v = world.add_vertex(place.point, None, None);
+            let upper = world.split_edge(ridge, place.t, v).expect("two pieces");
+            let upper = world.edge(upper);
+            let told = ends_across(upper, place.t, &ball, true, width(upper, place.t));
+            assert_eq!(told, across, "the radius {radius}");
+            // From the rest the edge goes on with room for the band: that end is a joint.
+            let rest = world.edge(ridge);
+            assert!(!ends_across(rest, place.t, &ball, true, width(rest, place.t)));
+        }
+    }
+
+    #[test]
+    fn a_cross_section_no_vertex_can_hold_closes_only_where_it_is_long_enough_for_an_edge() {
         // An edge whose tolerance puts its minimum size above the largest local tolerance, which no vertex exceeds.
         let tol = 2e-4;
         let mut world = World::new();
@@ -3977,14 +4335,16 @@ mod tests {
         assert!(minimum > MAX_LOCAL_TOL, "the minimum size of the test, {minimum}");
         let right = support_lanes(e, true)[1].face().id();
         // Surely below the bound with the tolerance of the edge: a vertex holds it, a point.
-        assert_eq!(closing(e, [0.0, MAX_LOCAL_TOL - 2.0 * tol], true), RunOut::Point);
-        // At the bound within the tolerance, and above it up to the minimum size: no vertex holds it, an end edge.
-        assert_eq!(closing(e, [0.0, MAX_LOCAL_TOL], true), RunOut::Section(right));
-        assert_eq!(
-            closing(e, [0.0, (MAX_LOCAL_TOL + minimum) / 2.0], true),
-            RunOut::Section(right)
-        );
+        let held = MAX_LOCAL_TOL - 2.0 * tol;
+        assert!(closes(e, held));
+        assert_eq!(closing(e, [0.0, held], true), RunOut::Point);
+        // At the bound within the tolerance, and above it up to the minimum size: no vertex holds it, and it is too short
+        // for an edge.
+        for width in [MAX_LOCAL_TOL, (MAX_LOCAL_TOL + minimum) / 2.0] {
+            assert!(!is_point(e, width) && !closes(e, width), "{width}");
+        }
         // Surely longer than the minimum size: an end edge, as on every edge.
+        assert!(closes(e, minimum) && closes(e, 2.0 * minimum));
         assert_eq!(closing(e, [0.0, 2.0 * minimum], true), RunOut::Section(right));
     }
 
@@ -3996,6 +4356,7 @@ mod tests {
             t: x,
             point: Vec3::new(x, 0.0, 0.0),
             held,
+            across: false,
         };
         let end = at(0.0, 0.0);
         // A place that holds nothing beyond the tolerance of the edge: the minimum size of the edge decides.

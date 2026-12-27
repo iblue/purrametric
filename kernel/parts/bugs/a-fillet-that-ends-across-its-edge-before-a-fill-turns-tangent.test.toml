@@ -1,0 +1,16 @@
+# By hand: the body before the fillet has the volume 791424.926 mm³. A round of the radius r takes r²·(tan(θ/2) − θ/2) of
+# every cross section, θ the angle by which the faces open, over the two edges 2.598 and 0.297 mm³ for r = 1 mm: that
+# leaves 791422.031 mm³. The fillet has one face per edge. At its end across the edge a vertex of the edge holds two
+# edges of the fillet, one on each face, and the rest of the edge.
+description = "A fillet of 1 mm on the edge between a fill and the flat face below it. The two open like the third power of the distance from the corner of the wall, and the edge lies on them within 1.7e-4 mm. Where a contact curve crosses the edge the fillet is 0.87 micrometres wide: more than a vertex holds beside that tolerance and less than the 1.7 an edge needs. The fillet ends across the edge farther on, where its section is long enough, and the rest of the edge stays sharp."
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 15
+edges = 40
+vertices = 27
+genus = 0
+volume = 791422.0318854023
+area = 59301.700504445675
+centroid = [20.081582386374684, -0.5426914346078533, 28.80793591497523]

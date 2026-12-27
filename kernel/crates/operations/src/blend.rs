@@ -73,9 +73,11 @@
 //!   no joint. Where an edge leaves the intersection of its faces within its tolerance, one contact curve crosses it
 //!   while the supports still open: phase A splits the edge there, the stretch beyond stays sharp, and the piece ends
 //!   at the cross section through the new vertex, closed in a point within the minimum size, otherwise by its cross
-//!   curve as an edge on the other support. An opening that vanishes inside an edge without changing its sign, or over
-//!   more than an end, a contact curve that crosses the edge and back, and one that meets it alone within the minimum
-//!   size of a vertex stay [`BlendUnsupported::RunOut`].
+//!   curve as an edge on the other support. Where no vertex holds that cross section and it is too short for an edge,
+//!   the piece ends at the first place before it where the cross section is long enough, across the edge: in two edges
+//!   from the new vertex to the contact points, one on each support. An opening that vanishes inside an edge without
+//!   changing its sign, or over more than an end, a contact curve that crosses the edge and back, and one that meets it
+//!   alone within the minimum size of a vertex stay [`BlendUnsupported::RunOut`].
 //! - **Folds:** a band that folds over itself is trimmed only where it folds beyond the axis of a folded blend, a
 //!   lemon torus, a sphere or a cone between two joints of its chain (an arc more tightly curved than the blend is
 //!   wide): the band ends at its apex on the axis and the blends beside it meet each other beyond it
@@ -160,6 +162,13 @@ pub const BLEND_EXTENSION_LIMIT: f64 = 2.0;
 /// The opening between G1 faces is smooth along the edge; two zeros between neighbouring samples would mean that the
 /// faces become tangent twice within an eighth of the edge, and a blend between them would lie below the minimum size.
 pub const CONVEXITY_SAMPLES: usize = 8;
+
+/// Into how many equal parts the way from the sample at which an edge opens to the place asked beside its end is
+/// divided, to find of several crossings of a contact curve the one nearest to that sample.
+///
+/// A choice: a contact that goes beyond the edge over a sixteenth of the way holds a station for certain, and the
+/// stations cost less than the bisection of the crossing that follows them.
+const CROSSING_PARTS: usize = 32;
 
 /// A chain of edges of the body that the blend treats as one: the given edges and, with propagation, the edges that
 /// continue them tangentially.
