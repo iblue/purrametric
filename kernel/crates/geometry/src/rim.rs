@@ -1,8 +1,9 @@
 //! The side of a surface its derivatives are taken from at a place on or beside a line across which they jump.
 //!
 //! A Face often ends on such a line: on the end of the knots of its NURBS, beyond which the extension continues the
-//! surface with C2 only, or on a knot inside it. The curve of the Edge in the parameter plane is the line only up to
-//! the tolerance of the Edge and wanders to both sides of it. The derivatives of the surface at the places of that
+//! surface with C2 only, or on a knot inside it. The curve of the Edge lies within the tolerance of the Edge from that
+//! line and from its curve in the parameter plane, so the latter wanders to both sides of the line by up to the sum of
+//! the two. The derivatives of the surface at the places of that
 //! curve are then in turn those of the Face and those of what lies beyond it: a third derivative that jumps to and fro
 //! along an Edge on which that of the Face is smooth. Whoever asks for the derivatives of a Face along its Edge asks
 //! for them at the place this module gives.
@@ -25,10 +26,10 @@ impl Surface {
     /// | The line, seen from `uv` along `way` | The parameter across it |
     /// |---|---|
     /// | none within `reach` | that of `uv` |
-    /// | through `uv`, or ahead within `reach` | on the far side of the line ([`crate::Singularity::sides`]), of several lines the last |
+    /// | through `uv`, or ahead within `reach` | on its far side ([`crate::Singularity::sides`]), of several the last |
     /// | behind `uv` | that of `uv`, which lies on the side asked for |
     /// | `way` runs along it | that of `uv`: `way` borders on both sides |
-    /// | `way` has no part in the tangent plane (it is zero, or square to the surface within [`ANGULAR_RESOLUTION`]) | that of `uv`: no side is asked for |
+    /// | `way` is zero or square to the surface ([`ANGULAR_RESOLUTION`]) | that of `uv`: no side is asked for |
     ///
     /// So the derivatives at the place are the limits from the side asked for, up to their change over two parameter
     /// resolutions. On a pole within `reach` the parameter that says nothing about the point ([`Surface::pole_axis`])
@@ -97,14 +98,15 @@ impl Surface {
     /// - `pcurve`: the curve in the parameter plane of this surface.
     /// - `t`: its parameter.
     /// - `left`: whether the side asked for lies to the left of the curve, u to the right and v up.
-    /// - `reach`: how far the curve may lie from the line it stands for, in mm.
+    /// - `tol`: the tolerance of the edge, in mm: how far its curve may lie from `pcurve`, and as far from the line of
+    ///   the surface it runs along. A line within the sum of both counts.
     /// - `order`: the highest order of the derivatives that will be asked for.
     ///
     /// # Returns
     /// The place; that of the curve itself where the surface is singular or the curve stands still.
     ///
     /// # Preconditions
-    /// The curve lies on the surface at `t`; `reach` ≥ 0; `order` ≥ 1.
+    /// The curve lies on the surface at `t`; `tol` ≥ 0; `order` ≥ 1.
     ///
     /// # Cost
     /// The curve at `t`; for a surface that is not analytic its first derivatives, and that of
@@ -120,7 +122,7 @@ impl Surface {
     /// let edge = PCurve::Line2(Line2::new(Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0)));
     /// assert_eq!(plane.beside_curve(&edge, 2.0, true, 1e-5, C2_JOINT_ORDER), Vec2::new(2.0, 1.0));
     /// ```
-    pub fn beside_curve(&self, pcurve: &PCurve, t: f64, left: bool, reach: f64, order: usize) -> Vec2 {
+    pub fn beside_curve(&self, pcurve: &PCurve, t: f64, left: bool, tol: f64, order: usize) -> Vec2 {
         if self.is_analytic() {
             return pcurve.eval(t);
         }
@@ -129,7 +131,7 @@ impl Surface {
         let at = self.derivatives(uv.x, uv.y, 1);
         // Left of the curve in the parameter plane is left of its image, seen from the side of S_u × S_v.
         let way = at.at(1, 0).cross(at.at(0, 1)).cross(at.image(on.at(1)));
-        self.side_ahead(uv, &at, if left { way } else { -way }, reach, order)
+        self.side_ahead(uv, &at, if left { way } else { -way }, 2.0 * tol, order)
     }
 
     /// [`Surface::side_towards`] with the first derivatives `at` at `uv`, on a surface that is not analytic.
@@ -236,8 +238,9 @@ mod tests {
                 let on = match left {
                     Some(left) => {
                         let on = curve.eval(t);
-                        let reach = 3.0 * WANDER * surface.derivatives(on.x, on.y, 1).at(0, 1).length();
-                        surface.beside_curve(curve, t, left, reach, C2_JOINT_ORDER)
+                        // The curve wanders farther than one tolerance and less far than the sum of two.
+                        let tol = 0.75 * WANDER * surface.derivatives(on.x, on.y, 1).at(0, 1).length();
+                        surface.beside_curve(curve, t, left, tol, C2_JOINT_ORDER)
                     }
                     None => curve.eval(t),
                 };
@@ -349,7 +352,8 @@ mod tests {
 
     #[test]
     fn the_place_at_a_pole_keeps_the_parameter_that_says_nothing_there() {
-        // A fan about the origin: its side v = 0 is one point, and u = 1 a knot across which its third derivative jumps.
+        // A fan about the origin: its side v = 0 is one point, and u = 1 a knot across which its third derivative
+        // jumps.
         let around =
             Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0], false).expect("knots"));
         let out = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
