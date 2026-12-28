@@ -177,10 +177,13 @@ A tool sunk into a block from their common Edge has its front on the same side o
 |---|---|
 | cross | None is needed |
 | touch, and their distance follows the second order around it | The ball around a crossing of two branches |
-| touch to a higher order, and a circle up to half the region is decided | The zone. Pairs inside are dropped, and a candidate inside is the end |
+| touch, no ball holds, and neither eigenvalue of the second order is flat across the region | No zone. The end is a crossing or a touch as any other: the search finds the branches beside it, and the second order joins them there |
+| touch to a higher order (an eigenvalue is flat across the region), and a circle up to half the region is decided | The zone. Pairs inside are dropped, and a candidate inside is the end |
 | touch, and no circle is decided | No zone. The Surfaces lie on each other or stay undecided |
 
 A second branch that leaves the end crosses the circle, is found beyond it and is followed to the end. Where its trace stops inside the zone short of the end, the place stays an undecided region and the Boolean fails with `NotConverged`: how the branches join there is not known.
+
+The third row is the foot of a round boss that touches the side of its block: its Fillet runs out to a point where the round touches the side, with a curvature difference of 1/r across the Edge and one of the order of 1/R along it. The bands beside that point are too narrow for a ball, but the second order says that two branches cross there. Whether a circle is decided is no substitute for this question: only places over both ranges are asked, and where the direction in which the surfaces part last lies beyond a range, a circle is decided about an ordinary crossing as well.
 
 The circle starts at the minimum size of the search and doubles. It is asked in 32 directions, and between two of them where a range ends, where the distance changes its sign and where it turns round towards zero. This is evidence from samples, as for the ball around a crossing. It costs two feet and two normals per sample, only at an end of a known branch where the Surfaces touch and no ball holds.
 
