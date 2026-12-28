@@ -2064,6 +2064,12 @@ export const en = {
   'warning.Freeform.NetBound':
     'The held edges bind every control point of the net of {o0}: none is left to move. Use more spans, or hold the edges with a lower continuity.',
   'warning.Freeform.EditsReplaced': 'Entry {n0} was made on another net and is applied approximately.',
+  'warning.Meow.GapClosedAlongRim':
+    'The chosen boundary was open by {n0} mm, from an end of {o0} to an end of {o1}. The fill closes it along the rim between them.',
+  'warning.Meow.GapClosedByLine':
+    'The chosen boundary was open by {n0} mm, from an end of {o0} to an end of {o1}. A straight line closes it, and the fill follows that line. For a smooth fill, let the two ends meet.',
+  'warning.Meow.GapClosedByVertex':
+    'The chosen boundary was open by {n0} mm, from an end of {o0} to an end of {o1}. The fill joins the two ends in one point with a tolerance as wide as the gap.',
   'warning.Rib.PartlyOpen':
     'Beside the curves {objects}, the bodies do not close off every part of the rib: the open parts are left out.',
   'warning.Sweep.SelfIntersecting':
@@ -2646,6 +2652,8 @@ export const en = {
   'error.Operation.Meow.NotClosed.OnPiece':
     'The boundary stays open: {o1} goes on past the end of {o0}. Pick only the piece of it up to there.',
   'error.Operation.Meow.NotAChain': '{objects} meet at one point. A boundary cannot branch.',
+  'error.Operation.Meow.OverGap':
+    'The chosen boundary is open by {n0} mm, from an end of {o0} to an end of {o1}. The fill closes this gap by itself and fails with it: {error} Let the two ends meet.',
   'error.Operation.Meow.TooManyChains':
     'The pieces form more than two closed loops. A fill closes one loop, or the ring between two.',
   'error.Operation.Meow.NoDomain':

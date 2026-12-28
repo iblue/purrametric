@@ -13,6 +13,10 @@
 //!   feature = "Extrude 1"
 //!   error = "Parameter.LengthNotPositive"
 //!
+//!   [[warns]]                     # the feature must be built and say this, with this code
+//!   feature = "MeowNURBS 1"
+//!   warning = "Meow.GapClosedByLine"
+//!
 //!   [[bodies]]                    # per body of the last computed state, by the text of its name
 //!   name = "Extrude 1 · Body()"
 //!   faces = 6                     # also shells, edges, vertices and genus
@@ -93,6 +97,13 @@ pub enum Expectation {
         feature: String,
         /// The code of the error, e.g. `Parameter.LengthNotPositive`.
         error: String,
+    },
+    /// The feature with this name must be built and say a warning of this code. Other warnings are not looked at.
+    Warns {
+        /// The text of the name of the feature, e.g. `MeowNURBS 1`.
+        feature: String,
+        /// The code of the warning, e.g. `Meow.GapClosedByLine`.
+        warning: String,
     },
     /// Exactly so many objects of the kind in the body.
     Count {
@@ -212,6 +223,8 @@ struct TestFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     fails: Option<FailsFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    warns: Vec<WarnsFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bodies: Vec<BodyFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     budget: Option<toml::Table>,
@@ -223,6 +236,14 @@ struct TestFile {
 struct FailsFile {
     feature: String,
     error: String,
+}
+
+/// An expected warning as written.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct WarnsFile {
+    feature: String,
+    warning: String,
 }
 
 /// The expectations of one body as written.
@@ -273,7 +294,7 @@ impl SwingsFile {
 }
 
 impl TestFile {
-    /// The expectations in the order of the file: the failure, then per body its counts, genus, names and figures.
+    /// The expectations in the order of the file: the failure, the warnings, then per body its counts, genus, names and figures.
     fn expectations(self) -> Vec<Expectation> {
         let mut list = Vec::new();
         if let Some(f) = self.fails {
@@ -282,6 +303,10 @@ impl TestFile {
                 error: f.error,
             });
         }
+        list.extend(self.warns.into_iter().map(|w| Expectation::Warns {
+            feature: w.feature,
+            warning: w.warning,
+        }));
         for b in self.bodies {
             let counts = [
                 (CountedKind::Shell, b.shells),
@@ -438,6 +463,7 @@ pub fn proposed_expectations(description: &str, snapshot: &Snapshot) -> Result<S
     let file = TestFile {
         description: description.to_string(),
         fails,
+        warns: Vec::new(),
         bodies,
         budget: None,
     };
@@ -532,6 +558,7 @@ mod tests {
         fs::write(
             dir.join("extrude/blind/box.test.toml"),
             "description = \"a box\"\n[fails]\nfeature = \"Extrude 1\"\nerror = \"Parameter.LengthNotPositive\"\n\
+             [[warns]]\nfeature = \"Sketch 1\"\nwarning = \"X.Y\"\n\
              [[bodies]]\nname = \"B\"\nfaces = 6\nvertices = 8\ngenus = 0\nvolume = 1.5\ncentroid = [1.0, 2.0, 3.0]\n\
              curvature_swings.along_v = 2\n",
         )
@@ -553,6 +580,10 @@ mod tests {
                 Expectation::Fails {
                     feature: "Extrude 1".to_string(),
                     error: "Parameter.LengthNotPositive".to_string()
+                },
+                Expectation::Warns {
+                    feature: "Sketch 1".to_string(),
+                    warning: "X.Y".to_string()
                 },
                 Expectation::Count {
                     body: body(),

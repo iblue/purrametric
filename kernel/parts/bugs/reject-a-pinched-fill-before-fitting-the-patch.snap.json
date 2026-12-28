@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 29,
     "name": "MeowNurbs 3",
-    "error": "Operation.Meow.NoDomain"
+    "error": "Operation.Meow.OverGap.Operation.Meow.NoDomain"
   },
   "bodies": [
     {

@@ -10,7 +10,7 @@
 //! | 1 Pieces | every edge with its curve, range, ends and its lane where it bounds one face; every curve with its ends |
 //! | 2 Slivers | gaps between the chosen edges along the boundary of their body, too short to pick, are taken in |
 //! | 3 Chains | the pieces joined at their ends, with an overhanging Edge trimmed at a unique terminal of another chain |
-//! | 4 Closing | one open chain closes by a short portion of a free Edge or a line between its ends |
+//! | 4 Closing | one open chain closes by a short portion of a free Edge or a line between its ends; every gap closed here or in step 2 is reported ([`ClosedGap`]) |
 //! | 5 Direction | every chain runs against the lane of its first edge that bounds one face (the fill continues it) |
 //! | 6 Plane | a planar chain whose faces beside the plane keeps the continuity of, without guides, is a planar face |
 //! | 7 The fill | the surface by meowNURBS or the thin plate, then per piece its curve on the surface, and the sheet |
@@ -32,19 +32,19 @@ use std::cmp::Ordering;
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowFailure, MeowSource as SolverSource,
+    FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowEdgeKind, MeowFailure, MeowSource as SolverSource,
 };
 use pm_geometry::Continuity;
 use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec3, compare_exact, compare_with_tolerance,
-    exceeds_local_tolerance, is_sliver, larger_tolerance,
+    exceeds_local_tolerance, is_sliver, larger_tolerance, largest_tolerance, total_order_key,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
 use crate::align::aligned;
-use crate::chains::{Chained, Corners, OpenEnd, PieceEnd};
+use crate::chains::{Chained, Corners, OpenEnd, PieceEnd, meet};
 use crate::planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide, planar_faces};
 
 /// The strength of the guides where none is given: about half of the way to a guide that runs along the middle of
@@ -109,6 +109,39 @@ pub enum MeowCell<'a> {
     Edge(&'a Name),
 }
 
+/// A fill: its sheet and what closes its boundary beside the pieces it was given.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeowSheet {
+    /// The sheet.
+    pub body: BodyId,
+    /// The gaps of the given boundary, in the order of the chain.
+    pub gaps: Vec<ClosedGap>,
+}
+
+/// A gap between two pieces of a boundary that the fill closes by itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClosedGap {
+    /// The sources of the pieces whose ends the gap parts, the same one twice for the two ends of one piece.
+    pub between: [Name; 2],
+    /// Where the first of the two ends.
+    pub at: Vec3,
+    /// The length of what closes the gap, in mm.
+    pub length: f64,
+    /// What closes it.
+    pub closing: GapClosing,
+}
+
+/// What closes a gap of a boundary ([`ClosedGap`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GapClosing {
+    /// The free rim of a body between the two ends.
+    Rim,
+    /// A straight line from one end to the other.
+    Line,
+    /// Nothing between the two ends: they share a Vertex whose tolerance spans the gap, at most [`MAX_LOCAL_TOL`].
+    Vertex,
+}
+
 /// Why a meowNURBS fill is not built.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MeowError {
@@ -118,8 +151,11 @@ pub enum MeowError {
     NotAChain(Vec<Name>),
     /// The pieces form more than two closed chains.
     TooManyChains,
-    /// The surface could not be built.
+    /// The surface could not be built through the given boundary.
     Fill(MeowFailure),
+    /// The surface could not be built through the boundary the fill closed itself: the shortest gap it closed, since the
+    /// one that was not meant is the short one, and why.
+    OverGap(Box<ClosedGap>, MeowFailure),
 }
 
 /// Boundary edges between two of a fill's edges belong to its chain when together they are shorter than this share
@@ -169,6 +205,11 @@ impl End {
         (corners.unique(foot.piece_end()) == Some(corner)).then_some((t, foot))
     }
 
+    /// How far apart this end and the end `other` lie that it follows in a chain.
+    fn apart(&self, other: &End) -> f64 {
+        self.point.dist(other.point)
+    }
+
     /// The end as the chains of a boundary take it.
     fn piece_end(&self) -> PieceEnd {
         PieceEnd {
@@ -205,10 +246,32 @@ struct Part {
     continuity: Continuity,
     /// The start and the end along the curve.
     ends: [End; 2],
-    /// The edge, where the piece is one, and its lane where it bounds exactly one face.
-    edge: Option<EdgeId>,
-    lane: Option<(FaceId, Direction, PCurve)>,
+    kind: PartKind,
 }
+
+/// What a part of the boundary is: a chosen piece, or one the fill adds to close a gap between two of them.
+#[derive(Clone, Debug)]
+enum PartKind {
+    /// A chosen curve.
+    Curve,
+    /// A chosen edge.
+    Edge(PartEdge),
+    /// An edge of the free rim of a body, or a portion of one, that closes a gap.
+    Rim(PartEdge),
+    /// A straight line that closes a gap.
+    Line,
+}
+
+/// The edge a part runs along.
+#[derive(Clone, Debug)]
+struct PartEdge {
+    edge: EdgeId,
+    /// Its lane, where it bounds exactly one face.
+    lane: Option<PartLane>,
+}
+
+/// The lane of an edge: the face it bounds, its direction and its curve there.
+type PartLane = (FaceId, Direction, PCurve);
 
 impl Part {
     /// The part as a curve of a boundary.
@@ -220,6 +283,38 @@ impl Part {
             tol: self.tol,
             source: self.source.clone(),
         }
+    }
+
+    /// The edge with its lane, where the part is one.
+    fn on_edge(&self) -> Option<&PartEdge> {
+        match &self.kind {
+            PartKind::Edge(on) | PartKind::Rim(on) => Some(on),
+            PartKind::Curve | PartKind::Line => None,
+        }
+    }
+
+    /// The edge, where the part is one.
+    fn edge(&self) -> Option<EdgeId> {
+        self.on_edge().map(|on| on.edge)
+    }
+
+    /// The lane of the edge, where it bounds exactly one face.
+    fn lane(&self) -> Option<&PartLane> {
+        self.on_edge()?.lane.as_ref()
+    }
+
+    /// What of a gap the part closes; none for a chosen piece.
+    fn closing(&self) -> Option<GapClosing> {
+        match self.kind {
+            PartKind::Curve | PartKind::Edge(_) => None,
+            PartKind::Rim(_) => Some(GapClosing::Rim),
+            PartKind::Line => Some(GapClosing::Line),
+        }
+    }
+
+    /// The length of the part, 0 where its curve has none that converges.
+    fn length(&self) -> f64 {
+        self.curve.length(self.t0, self.t1).unwrap_or(0.0)
     }
 }
 
@@ -247,7 +342,7 @@ pub(crate) fn fill(
     pieces: &[MeowPiece],
     faired: Faired<'_>,
     mut name: impl FnMut(MeowCell<'_>) -> Name,
-) -> Result<BodyId, MeowError> {
+) -> Result<MeowSheet, MeowError> {
     assert!(!pieces.is_empty(), "a fill is bounded by at least one piece");
     let (guides, strength): (&[MeowGuide], f64) = match faired {
         Faired::MeowNurbs { guides, strength } => (guides, strength),
@@ -276,20 +371,25 @@ pub(crate) fn fill(
     };
     if chains.len() == 1
         && !guided.any()
-        && let Some(sheet) = planar(world, &parts, &chains[0], &mut name)?
+        && let Some(sheet) = planar(world, &parts, &chains[0], &mut name).map_err(|error| match error {
+            MeowError::Fill(failure) => failed_over(gaps_of(&parts, &chains), failure),
+            other => other,
+        })?
     {
-        return Ok(sheet);
+        return Ok(MeowSheet {
+            body: sheet,
+            gaps: gaps_of(&parts, &chains),
+        });
     }
+    let chains = without_short_line(&mut parts, chains);
+    let gaps = gaps_of(&parts, &chains);
     // The solver's source: one edge per part, with its face beside.
     let mut faces: Vec<FaceId> = Vec::new();
     let src = SolverSource {
         edges: parts
             .iter()
-            .map(|part| MeowEdge {
-                curve: part.curve.clone(),
-                t0: part.t0,
-                t1: part.t1,
-                beside: part.lane.as_ref().map(|(face, direction, pcurve)| {
+            .map(|part| {
+                let beside = part.lane().map(|(face, direction, pcurve)| {
                     let index = faces.iter().position(|f| f == face).unwrap_or_else(|| {
                         faces.push(*face);
                         faces.len() - 1
@@ -303,7 +403,17 @@ pub(crate) fn fill(
                         along: *direction == Direction::Along,
                         tol: part.tol,
                     }
-                }),
+                });
+                MeowEdge {
+                    curve: part.curve.clone(),
+                    t0: part.t0,
+                    t1: part.t1,
+                    kind: match part.kind {
+                        PartKind::Curve | PartKind::Edge(_) => MeowEdgeKind::Chosen { beside },
+                        PartKind::Rim(_) => MeowEdgeKind::Rim { beside },
+                        PartKind::Line => MeowEdgeKind::Line,
+                    },
+                }
             })
             .collect(),
     };
@@ -313,33 +423,102 @@ pub(crate) fn fill(
             (0..chain.len())
                 .map(|k| {
                     let (part, forward) = chain[k];
-                    // the joint at its start: its start and the end of the part before it in the chain
-                    let (before, before_forward) = chain[(k + chain.len() - 1) % chain.len()];
-                    let (start, end) = (
-                        parts[part].ends[usize::from(!forward)],
-                        parts[before].ends[usize::from(before_forward)],
-                    );
+                    let (end, start) = joint(&parts, chain, k);
                     FillEdge {
                         edge: part,
                         forward,
-                        continuity: if parts[part].lane.is_some() {
+                        continuity: if parts[part].lane().is_some() {
                             parts[part].continuity
                         } else {
                             Continuity::G0
                         },
                         joins: true,
-                        joint_tolerance: larger_tolerance(start.tol, end.tol),
+                        joint_tolerance: largest_tolerance([start.tol, end.tol, start.apart(&end)]),
                     }
                 })
                 .collect()
         })
         .collect();
-    let fill = match faired {
+    let filled = match faired {
         Faired::MeowNurbs { .. } => pm_geometric_algorithms::meow_fill(&src, &loops, &guided),
         Faired::ThinPlate => pm_geometric_algorithms::thin_plate_fill(&src, &loops),
     }
-    .map_err(MeowError::Fill)?;
-    built(world, &parts, &chains, fill, &mut name)
+    .and_then(|fill| built(world, &parts, &chains, fill, &mut name));
+    match filled {
+        Ok(body) => Ok(MeowSheet { body, gaps }),
+        Err(failure) => Err(failed_over(gaps, failure)),
+    }
+}
+
+/// The error of a fill that fails with `failure` through a boundary whose gaps `gaps` it closed itself: over the
+/// shortest of them, or the failure alone where there are none.
+fn failed_over(gaps: Vec<ClosedGap>, failure: MeowFailure) -> MeowError {
+    let shortest = gaps.into_iter().min_by_key(|gap| total_order_key(gap.length));
+    shortest.map_or(MeowError::Fill(failure), |gap| {
+        MeowError::OverGap(Box::new(gap), failure)
+    })
+}
+
+/// The joint where the part `k` of `chain` starts: the end of the part before it, and its start.
+fn joint(parts: &[Part], chain: &Chain, k: usize) -> (End, End) {
+    let (part, forward) = chain[k];
+    let (before, before_forward) = chain[(k + chain.len() - 1) % chain.len()];
+    (
+        parts[before].ends[usize::from(before_forward)],
+        parts[part].ends[usize::from(!forward)],
+    )
+}
+
+/// The chains without the line that closes a gap, where one Vertex holds both of its ends: the line is no longer than
+/// [`MAX_LOCAL_TOL`]. A curved fill meets its Edges within tolerances of that size, so the Vertices at the ends of such a
+/// line would lie on each other. A longer line stays: no Vertex may take in both ends.
+fn without_short_line(parts: &mut Vec<Part>, mut chains: Vec<Chain>) -> Vec<Chain> {
+    let line = parts.len() - 1;
+    if !matches!(parts[line].kind, PartKind::Line) || exceeds_local_tolerance(parts[line].length()) {
+        return chains;
+    }
+    parts.pop();
+    for chain in &mut chains {
+        chain.retain(|&(part, _)| part != line);
+    }
+    chains
+}
+
+/// The gaps of the given boundary that the fill closes: per run of added parts of a chain between two chosen ones the
+/// pieces it runs from and to, where it starts and how long it is, and every joint of two chosen parts whose ends do not
+/// meet by the rule of the chains ([`meet`]), which a Vertex closes.
+///
+/// Every chain holds a chosen part, since a part is only added between the ends of chosen ones.
+fn gaps_of(parts: &[Part], chains: &[Chain]) -> Vec<ClosedGap> {
+    let mut gaps = Vec::new();
+    for chain in chains {
+        let n = chain.len();
+        for before in (0..n).filter(|&k| parts[chain[k].0].closing().is_none()) {
+            let run: Vec<(usize, bool)> = (1..n)
+                .map(|step| chain[(before + step) % n])
+                .take_while(|&(part, _)| parts[part].closing().is_some())
+                .collect();
+            let next = (before + run.len() + 1) % n;
+            let (length, closing) = match run.first().and_then(|&(part, _)| parts[part].closing()) {
+                Some(closing) => (run.iter().map(|&(part, _)| parts[part].length()).sum(), closing),
+                None => {
+                    let (end, start) = joint(parts, chain, next);
+                    if meet(end.piece_end(), start.piece_end()) {
+                        continue;
+                    }
+                    (end.apart(&start), GapClosing::Vertex)
+                }
+            };
+            let (from, forward) = chain[before];
+            gaps.push(ClosedGap {
+                between: [from, chain[next].0].map(|part| parts[part].source.clone()),
+                at: parts[from].ends[usize::from(forward)].point,
+                length,
+                closing,
+            });
+        }
+    }
+    gaps
 }
 
 /// The part of a piece.
@@ -361,8 +540,7 @@ fn part_of(world: &World, piece: &MeowPiece) -> Part {
                 source: c.source.clone(),
                 continuity,
                 ends: [end(c.t0), end(c.t1)],
-                edge: None,
-                lane: None,
+                kind: PartKind::Curve,
             }
         }
     }
@@ -405,8 +583,18 @@ fn edge_part(world: &World, edge: EdgeId, (t0, t1): (f64, f64), source: Name, co
         source,
         continuity,
         ends: [end(e.start(), t0, e.t0()), end(e.end(), t1, e.t1())],
-        edge: Some(edge),
-        lane,
+        kind: PartKind::Edge(PartEdge { edge, lane }),
+    }
+}
+
+/// The part a gap is closed with along the edge `edge` of a free rim, over the range `range` of its curve, made of
+/// `source` and asked for `continuity`.
+fn rim_part(world: &World, edge: EdgeId, range: (f64, f64), source: Name, continuity: Continuity) -> Part {
+    let part = edge_part(world, edge, range, source, continuity);
+    let on = part.on_edge().expect("a part along an edge").clone();
+    Part {
+        kind: PartKind::Rim(on),
+        ..part
     }
 }
 
@@ -429,9 +617,8 @@ fn with_slivers(world: &World, parts: &mut Vec<Part>) -> Option<f64> {
     if loose.is_empty() {
         return None;
     }
-    let length = |p: &Part| p.curve.length(p.t0, p.t1).unwrap_or(0.0);
-    let reach = SLIVER_REL * parts.iter().map(length).sum::<f64>();
-    let chosen: Vec<EdgeId> = parts.iter().filter_map(|p| p.edge).collect();
+    let reach = SLIVER_REL * parts.iter().map(Part::length).sum::<f64>();
+    let chosen: Vec<EdgeId> = parts.iter().filter_map(Part::edge).collect();
     let mut bodies: Vec<BodyId> = chosen
         .iter()
         .filter_map(|&e| world.edge(e).lanes().next().map(|lane| lane.face().body().id()))
@@ -473,7 +660,7 @@ fn with_slivers(world: &World, parts: &mut Vec<Part>) -> Option<f64> {
                                 .cloned()
                                 .unwrap_or_else(|| parts[from].source.clone());
                             let whole = (world.edge(e).t0(), world.edge(e).t1());
-                            parts.push(edge_part(world, e, whole, source, continuity));
+                            parts.push(rim_part(world, e, whole, source, continuity));
                         }
                         break;
                     }
@@ -484,7 +671,7 @@ fn with_slivers(world: &World, parts: &mut Vec<Part>) -> Option<f64> {
             for &(e, l) in &free {
                 let edge = world.edge(e);
                 let (s, t) = (edge.start().map(|x| x.id()), edge.end().map(|x| x.id()));
-                let taken = parts.iter().any(|p| p.edge == Some(e));
+                let taken = parts.iter().any(|p| p.edge() == Some(e));
                 if (s == Some(at) || t == Some(at)) && len + l <= reach && !way.contains(&e) && !taken {
                     let other = if s == Some(at) { t } else { s };
                     if let Some(other) = other {
@@ -513,7 +700,7 @@ fn trim_overhangs(parts: &mut [Part], chains: &[Chained], corners: &Corners) -> 
     let mut cuts = Vec::new();
     for (a, &(chain, i, at_end)) in loose.iter().enumerate() {
         let part = &parts[i];
-        if part.edge.is_none() || chains[chain].steps.len() == 1 {
+        if part.edge().is_none() || chains[chain].steps.len() == 1 {
             continue;
         }
         for (b, &(other, j, side)) in loose.iter().enumerate() {
@@ -578,7 +765,7 @@ fn closing_sliver(
         };
         let target = parts[j].ends[usize::from(other)];
         for edge in world.vertex(v).edges() {
-            if edge.lanes().count() != 1 || parts.iter().any(|p| p.edge == Some(edge.id())) {
+            if edge.lanes().count() != 1 || parts.iter().any(|p| p.edge() == Some(edge.id())) {
                 continue;
             }
             let Some((t, _)) = target.interior_foot(
@@ -603,7 +790,7 @@ fn closing_sliver(
             }
             let name = edge.name().cloned().unwrap_or_else(|| parts[i].source.clone());
             let continuity = parts[i].continuity.min(parts[j].continuity);
-            found = Some((edge_part(world, edge.id(), range, name, continuity), along == from_last));
+            found = Some((rim_part(world, edge.id(), range, name, continuity), along == from_last));
         }
     }
     found
@@ -651,8 +838,7 @@ fn chains_of(world: &World, parts: &mut Vec<Part>, reach: Option<f64>) -> Result
                 source,
                 continuity: Continuity::G0,
                 ends: [p, q],
-                edge: None,
-                lane: None,
+                kind: PartKind::Line,
             });
             closed.push((parts.len() - 1, true));
             Ok(vec![closed])
@@ -665,7 +851,7 @@ fn chains_of(world: &World, parts: &mut Vec<Part>, reach: Option<f64>) -> Result
 fn directed(parts: &[Part], chain: Chain) -> Chain {
     let first = chain
         .iter()
-        .find_map(|&(part, forward)| parts[part].lane.as_ref().map(|lane| (lane.1, forward)));
+        .find_map(|&(part, forward)| parts[part].lane().map(|lane| (lane.1, forward)));
     match first {
         Some((direction, forward)) if (direction == Direction::Along) == forward => {
             chain.iter().rev().map(|&(part, forward)| (part, !forward)).collect()
@@ -689,7 +875,7 @@ fn oriented(parts: &[Part], mut chains: Vec<Chain>) -> Vec<Chain> {
         })
     };
     let (a, b) = (area(&pts[0]), area(&pts[1]));
-    let fixed = |chain: &Chain| chain.iter().any(|&(part, _)| parts[part].lane.is_some());
+    let fixed = |chain: &Chain| chain.iter().any(|&(part, _)| parts[part].lane().is_some());
     let reverse = |chain: &Chain| -> Chain { chain.iter().rev().map(|&(part, forward)| (part, !forward)).collect() };
     let (outer, inner) = if a.length() >= b.length() { (0, 1) } else { (1, 0) };
     let normal = if fixed(&chains[outer]) || !fixed(&chains[inner]) {
@@ -748,7 +934,7 @@ fn planar(
     }
     let keeps = chain.iter().all(|&(part, _)| {
         let p = &parts[part];
-        let Some((face, _, pcurve)) = &p.lane else { return true };
+        let Some((face, _, pcurve)) = p.lane() else { return true };
         if p.continuity == Continuity::G0 {
             return true;
         }
@@ -771,7 +957,7 @@ fn planar(
     }
     let curves: Vec<BoundaryCurve> = chain.iter().map(|&(part, _)| parts[part].as_curve()).collect();
     let against = chain.iter().enumerate().find_map(|(k, &(part, _))| {
-        parts[part].lane.as_ref().map(|lane| AgainstCurve {
+        parts[part].lane().map(|lane| AgainstCurve {
             curve: k,
             direction: lane.1,
         })
@@ -805,7 +991,7 @@ fn built(
     chains: &[Chain],
     fill: pm_geometric_algorithms::MeowFill,
     name: &mut impl FnMut(MeowCell<'_>) -> Name,
-) -> Result<BodyId, MeowError> {
+) -> Result<BodyId, MeowFailure> {
     let surface = Surface::Nurbs(std::sync::Arc::new(fill.surface));
     let mut gap = GAP_MARGIN * fill.deviation;
     // the curves on the fill, per part
@@ -816,11 +1002,12 @@ fn built(
             // Periodic over one period of the curve; a part that closes on itself on a curve without a period (a
             // closed B-spline) runs over its whole range and gets a curve in the parameter plane that ends where it
             // starts, up to the winding.
-            let closed = chain.len() == 1 && p.curve.period().is_some();
+            let (end, start) = joint(parts, chain, 0);
+            let closed = chain.len() == 1 && p.curve.period().is_some() && meet(end.piece_end(), start.piece_end());
             let (pcurve, deviation) = p
                 .curve
                 .pcurve_on(&surface, p.t0, p.t1, closed)
-                .map_err(|_| MeowError::Fill(MeowFailure::Surface))?;
+                .map_err(|_| MeowFailure::Surface)?;
             pcurves[part] = Some((pcurve, GAP_MARGIN * deviation));
         }
     }
@@ -840,7 +1027,7 @@ fn built(
                 *tol = part
                     .curve
                     .verified_on_surface(&surface, pcurve, part.t0, part.t1, allowed)
-                    .map_err(|_| MeowError::Fill(MeowFailure::OffEdges))?;
+                    .map_err(|_| MeowFailure::OffEdges)?;
                 gap = larger_tolerance(gap, *tol);
             }
         }
@@ -857,12 +1044,12 @@ fn built(
         // the vertex at the start of each part of the chain, none for one part that closes on itself without one
         let vertices: Vec<Option<VertexId>> = (0..n)
             .map(|k| {
-                let (part, forward) = chain[k];
-                let end = parts[part].ends[usize::from(!forward)];
-                if n == 1 && end.vertex.is_none() {
+                let (end, start) = joint(parts, chain, k);
+                if n == 1 && start.vertex.is_none() && meet(end.piece_end(), start.piece_end()) {
                     return None;
                 }
-                Some(world.add_vertex(end.point, Some(end.tol.max(gap).max(LINEAR_RESOLUTION)), None))
+                let tol = largest_tolerance([start.tol, start.apart(&end), gap, LINEAR_RESOLUTION]);
+                Some(world.add_vertex(start.point, Some(tol), None))
             })
             .collect();
         let mut lanes = Vec::with_capacity(n);
@@ -872,7 +1059,7 @@ fn built(
             let (pcurve, laid_tolerance) = pcurves[part].clone().expect("laid");
             let (from, to) = (vertices[k], vertices[(k + 1) % n]);
             let (start, end) = if forward { (from, to) } else { (to, from) };
-            let tol = pm_numerics::largest_tolerance([p.tol, laid_tolerance, gap, LINEAR_RESOLUTION]);
+            let tol = largest_tolerance([p.tol, laid_tolerance, gap, LINEAR_RESOLUTION]);
             let edge = world.add_edge(
                 p.curve.clone(),
                 p.t0,
@@ -896,7 +1083,7 @@ fn built(
     let face = world.add_face(shell, surface, facing, name(MeowCell::Face(&sources)), None, specs);
     if !world.check_faces(&[face]).is_empty() {
         world.remove_body(body);
-        return Err(MeowError::Fill(MeowFailure::Invalid));
+        return Err(MeowFailure::Invalid);
     }
     Ok(body)
 }

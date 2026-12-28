@@ -117,8 +117,8 @@ interface Wrapper {
  * a mirror, and the seed feature), the row of a table of variables whose expression has the wrapped error, in an
  * assembly the component pattern whose direction failed, the component mirror whose plane is lost, the component around
  * a part edited in context from which something cannot be taken, the feature of the part or the derivation of its sketch
- * that lost what it took from the assembly, and the mate whose reference failed, and the pair
- * of solids whose classification by the Boolean failed in an interference detection.
+ * that lost what it took from the assembly, the mate whose reference failed, the pair of solids whose classification by
+ * the Boolean failed in an interference detection, and the gap of a boundary that a fill closed itself before it failed.
  */
 const WRAPPERS: readonly Wrapper[] = [
   { own: 'Instance', wraps: null, key: 'error.Instance', objects: 1, numbers: 2 },
@@ -135,6 +135,13 @@ const WRAPPERS: readonly Wrapper[] = [
     key: 'error.Interference.Undecided',
     objects: 0,
     numbers: 0,
+  },
+  {
+    own: 'Operation.Meow.OverGap',
+    wraps: 'Operation.Meow',
+    key: 'error.Operation.Meow.OverGap',
+    objects: 2,
+    numbers: 1,
   },
 ];
 

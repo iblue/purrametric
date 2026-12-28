@@ -55,6 +55,11 @@ fn reach(a: f64, b: f64) -> f64 {
     larger_tolerance(reach, LINEAR_RESOLUTION)
 }
 
+/// Whether the ends `a` and `b` join by themselves: within the [`reach`] of the two.
+pub(crate) fn meet(a: PieceEnd, b: PieceEnd) -> bool {
+    a.point.coincides(b.point, reach(a.tol, b.tol))
+}
+
 /// Whether `end` meets the corner `corner` whose first end has the tolerance `first`: within the [`reach`] of the two.
 fn meets(corner: &Corner, first: f64, end: PieceEnd) -> bool {
     corner.point.coincides(end.point, reach(end.tol, first))
@@ -587,6 +592,19 @@ mod tests {
                 assert!((tol_of_corner - gap).abs() < 1e-12, "{tol_of_corner}");
             }
         }
+    }
+
+    #[test]
+    fn two_ends_meet_within_the_reach_of_their_tolerances() {
+        let end = |x: f64, tol: f64| PieceEnd { point: p(x, 0.0), tol };
+        assert!(meet(end(0.0, 0.0), end(0.5 * LINEAR_RESOLUTION, 0.0)));
+        assert!(!meet(end(0.0, 0.0), end(2.0 * LINEAR_RESOLUTION, 0.0)));
+        assert!(meet(end(0.0, 2e-4), end(3e-4, 2e-4)));
+        let beyond = 2.0 * MAX_LOCAL_TOL;
+        assert!(
+            !meet(end(0.0, beyond), end(beyond, beyond)),
+            "at most what a vertex holds"
+        );
     }
 
     #[test]
