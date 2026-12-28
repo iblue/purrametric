@@ -983,10 +983,29 @@ const BESIDE_ACCURACY: f64 = LINEAR_RESOLUTION / 10.0;
 
 /// The nearest and the farthest distance from 0 of what reaches from the height `lo` to the height `hi`, continuously.
 fn distances(lo: f64, hi: f64) -> [f64; 2] {
-    let why = "the ends of a range of heights, between which every height is reached; a tie changes nothing";
-    let above = larger_exact(lo, 0.0, why);
-    let below = larger_exact(-hi, 0.0, why);
-    [larger_exact(above, below, why), larger_exact(lo.abs(), hi.abs(), why)]
+    // How far 0 lies below the range, and above it.
+    let above = larger_exact(
+        lo,
+        0.0,
+        "the lower end of a range against 0, where a tie changes nothing",
+    );
+    let below = larger_exact(
+        -hi,
+        0.0,
+        "the upper end of a range against 0, where a tie changes nothing",
+    );
+    [
+        larger_exact(
+            above,
+            below,
+            "the distances of 0 below and above a range, of which one is 0",
+        ),
+        larger_exact(
+            lo.abs(),
+            hi.abs(),
+            "the distances of both ends of a range, where a tie changes nothing",
+        ),
+    ]
 }
 
 /// The curves among `sources`, in their order.
@@ -1219,10 +1238,20 @@ impl State {
                     Source::Curve(c) => c.curve.extent_along_tightly(c.t0, c.t1, frame.z(), BESIDE_ACCURACY),
                 };
                 let [near, far] = distances(lo - level, hi - level);
-                let why = "distances shown to the user, of which the outermost count; a tie changes nothing";
                 beside = Some(match beside {
                     None => [near, far],
-                    Some([nearest, farthest]) => [smaller_exact(nearest, near, why), larger_exact(farthest, far, why)],
+                    Some([nearest, farthest]) => [
+                        smaller_exact(
+                            nearest,
+                            near,
+                            "distances shown to the user, where a tie changes nothing",
+                        ),
+                        larger_exact(
+                            farthest,
+                            far,
+                            "distances shown to the user, where a tie changes nothing",
+                        ),
+                    ],
                 });
             }
         }
