@@ -112,12 +112,12 @@
 //!   the hints `touching` because Q has an eigenvalue zero, the pair falls away in the capsule about the point along
 //!   the null direction instead (see [`Capsule`]); a start or a candidate in a capsule is one isolated touch with its
 //!   point, a point `Touching`, whatever its second order says.
-//! - Where a branch of `known` along which the surfaces cross ends in a touch about which the gradient of their
-//!   distance does not follow the second order, no ball holds: the front of a wall that runs out without curvature,
-//!   against the slanted wall below the same edge. The pairs are dropped in a zone about that end instead, the first
-//!   circle about it on which the surfaces are farther apart than the tolerance or cross cleanly at every place over
-//!   both ranges (see [`EndZone`]). A candidate in it is the end and no point of its own; where a traced branch stops
-//!   in it short of the end, the place is an undecided region.
+//! - Where a branch of `known` along which the surfaces cross ends in a touch at which Q has an eigenvalue that is flat
+//!   across the region, no ball holds: the front of a wall that runs out without curvature, against the slanted wall
+//!   below the same edge. The pairs are dropped in a zone about that end instead, the first circle about it on which
+//!   the surfaces are farther apart than the tolerance or cross cleanly at every place over both ranges (see
+//!   [`EndZone`]). A candidate in it is the end and no point of its own; where a traced branch stops in it short of the
+//!   end, the place is an undecided region.
 //! - A branch learns the zone of touch at an end where it runs into a crossing while it is traced, not when the
 //!   crossing is resolved: the pieces of its last chunk need it, because the corrector fails within the zone.
 //! - A seed in a zone of touch (see [`Search::in_touch_zone`]) is no seed: tangent and curvature of the intersection
@@ -6000,7 +6000,7 @@ impl<'s> Search<'s> {
     /// - a [`Ball`] ([`Search::verified_ball`]) where their normals are parallel or it lies in a zone of touch
     ///   ([`Search::in_touch_zone`]), and the gradient of their distance follows its second order about it;
     /// - otherwise an [`EndZone`] ([`Search::end_zone`]) where a branch of `known` along which the surfaces cross ends
-    ///   at the point, about the point itself;
+    ///   at the point and an eigenvalue of Q is flat across the region there, about the point itself;
     /// - otherwise a [`Capsule`] ([`Search::verified_capsule`]) where the point is one of the hints `touching`;
     ///
     /// none where the zone has no extent. All reach up to half the diagonal of the space of the region. Each with its
@@ -6060,13 +6060,21 @@ impl<'s> Search<'s> {
 
     /// The zone about the end `p` of a known branch at which both surfaces touch (see [`EndZone`]), up to `limit`: the
     /// first of the circles about p, from the least size of a piece ([`Search::min_size`]) on and [`MODEL_GROWTH`]
-    /// times as wide each time, on which every place is decided ([`Search::decided_around`]). None where no circle up
-    /// to the limit is: the surfaces stay within the tolerance of each other along a way across the region, and the end
+    /// times as wide each time, on which every place is decided ([`Search::decided_around`]).
+    ///
+    /// None where neither eigenvalue of the second order at p is flat across the region ([`Search::flat_across`]): the
+    /// second order tells there how the surfaces part, and the end is a crossing or a touch as any other, whose
+    /// branches step 5 joins, also where no ball holds about it. None as well where no circle up to the limit is
+    /// decided: the surfaces stay within the tolerance of each other along a way across the region, and the end
     /// explains nothing.
     ///
     /// # Cost
-    /// [`Search::decided_around`] per circle, at most log₂(`limit` / min_size) + 1.
+    /// The second order at p; where it is flat, [`Search::decided_around`] per circle, at most
+    /// log₂(`limit` / min_size) + 1.
     fn end_zone(&self, p: &GuidePoint, limit: f64) -> Option<EndZone> {
+        if !self.flat_across(self.separation(p).0) {
+            return None;
+        }
         let ([e1, e2], _) = self.second_order(p)?;
         let heights = self.heights(p);
         let mut radius = self.min_size();
@@ -16057,25 +16065,24 @@ mod tests {
         assert!(!x.regions.is_empty() || !x.uncertain.is_empty(), "{x:?}");
     }
 
-    #[test]
-    fn branches_that_leave_the_end_of_a_known_one_are_found_and_joined_at_it() {
-        // The graph z = x (x² − y²) meets the ground in the lines x = 0 and x = ±y, which cross at the origin, where it
-        // touches the ground to the third order. Of the six halves x = 0, y ≥ 0 is known; the zone about its end hides
-        // none of the others.
+    /// The graph z = `height`(x, y), a polynomial of degree three at most in each, over [−1, 1]², as a, and the ground
+    /// z = 0 as b, both over x in [−1, 1] and y in [`from`, 1]. With the line x = 0, y ≥ 0, which they must share, as
+    /// the known branch and its ends as the points of the hints.
+    fn graph_and_ground(height: impl Fn(f64, f64) -> f64, from: f64) -> (Surface, Surface, SearchRegion, Hints) {
         let breaks = vec![-1.0, 0.0, 1.0];
         let (graph, _) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| {
-            Ok(Vec3::new(x, y, x * (x * x - y * y)))
+            Ok(Vec3::new(x, y, height(x, y)))
         })
         .expect("a smooth graph");
         let (a, b) = (
             Surface::Nurbs(Arc::new(graph)),
             Surface::Plane(Plane::new(Frame::WORLD)),
         );
-        let range = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0));
+        let range = Box2::new(Vec2::new(-1.0, from), Vec2::new(1.0, 1.0));
         let region = SearchRegion {
             uv_a: range,
             uv_b: range,
-            space: Box3::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0)),
+            space: Box3::new(Vec3::new(-1.0, from, -1.0), Vec3::new(1.0, 1.0, 1.0)),
         };
         let half = || PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y));
         let hints = Hints {
@@ -16092,6 +16099,45 @@ mod tests {
             }],
             ..Hints::default()
         };
+        (a, b, region, hints)
+    }
+
+    #[test]
+    fn a_crossing_at_the_end_of_a_known_branch_about_which_no_ball_holds_joins_its_branches() {
+        // The graph z = x (x − y/4 − 40 y²) meets the ground in the lines x = 0 and x = y/4 + 40 y², which cross at the
+        // origin by the second order. Along the eigenvector of the smaller eigenvalue, about −1/32, the third order
+        // outweighs the second within the zone of the crossing, so that no ball holds. The ranges begin at y = 0 and
+        // leave out one side of that direction.
+        let bent = |y: f64| y / 4.0 + 40.0 * y * y;
+        let (a, b, region, hints) = graph_and_ground(|x, y| x * (x - bent(y)), 0.0);
+        let search = Search::new(&a, &b, &region, &hints, TOL).expect("a search");
+        assert!(search.ends_a_crossing(&hints, 0));
+        assert!(
+            search.point_zones(&hints).is_empty(),
+            "{:?}",
+            search.point_zones(&hints)
+        );
+        let x = a.intersect(&b, &region, &hints, TOL).expect("a result");
+        assert!(x.uncertain.is_empty() && x.regions.is_empty(), "{x:?}");
+        assert_eq!(x.branches.len(), 2, "{:?}", x.branches);
+        for branch in &x.branches {
+            let BranchEnds::Open(first, last) = branch.ends else {
+                panic!("a branch from the origin: {branch:?}");
+            };
+            assert!(first == 0 || last == 0, "{branch:?}");
+            for t in [branch.t0, (branch.t0 + branch.t1) / 2.0, branch.t1] {
+                let p = branch.curve.eval(t);
+                assert!(p.x.abs() < TOL || (p.x - bent(p.y)).abs() < 2.0 * TOL, "{p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn branches_that_leave_the_end_of_a_known_one_are_found_and_joined_at_it() {
+        // The graph z = x (x² − y²) meets the ground in the lines x = 0 and x = ±y, which cross at the origin, where it
+        // touches the ground to the third order. Of the six halves x = 0, y ≥ 0 is known; the zone about its end hides
+        // none of the others.
+        let (a, b, region, hints) = graph_and_ground(|x, y| x * (x * x - y * y), -1.0);
         let search = Search::new(&a, &b, &region, &hints, TOL).expect("a search");
         assert!(matches!(
             search.point_zones(&hints).as_slice(),
