@@ -296,6 +296,41 @@ A piece whose own vertex is compatible, but which meets a piece that gives way t
 
 Over a rectangle every edge runs along a line of the grid: the boundary row of control points carries the position, the rows next to it the derivatives across, as exactly as the patch's own rows. The fill is not trimmed. Over a plane the edges run oblique to the grid and are met in least squares at samples, and the face is trimmed.
 
+#### The light net in place of the refined fill
+
+The refined grid is as fine as its hardest boundary asks for, and it starts at 16 spans. Many chains with four corners need far less: between two straight sides and two that are one curve moved, a net of two rows is the surface.
+
+**Rule: over a rectangle without guides a fixed list of light nets is tried beside the refined fill, from few control points to many, and the first that passes everything below is taken. If none does, the refined fill stays as it is.** The refined fill is always computed; it is the measure.
+
+- **The list.** Along each direction degree 1, 3 and 5 with one interval and degree 5 with two, four and eight: 2, 4, 6, 7, 9 and 13 control points, in the 31 pairs with at most 81 of them. Nine by nine is what holds the rate of the curvature at all four sides; no condition asks for more. The eight intervals follow a side whose curvature changes several times along it. A side whose curvature jumps, as from a line to an arc, has no curve of the list within the tolerance and keeps the refined fill. Every net is solved once with a fixed number of rounds, counted and not timed, so the result is the same on every machine. No net gets more knots than the list gives it.
+- **The corners.** Beside a held side the curve of a crossing side has the derivatives of that side at the corner, up to the order held: it runs across the held side there, and no inner control point can turn it at the corner. A free fit of a side of 35 mm by eight intervals lies within 2·10⁻⁵ mm of it and still has a curvature of 2·10⁻⁴ /mm at an end that is straight, 30 times what G2 allows.
+- **What it has to pass**, in this order:
+
+| Reason to refuse | Measured by | Limit |
+|---|---|---|
+| Gap | the distance of the net's border from the four sides, square to them | the tolerance of the fill |
+| Fold | the proof of regularity when the surface is built | proven regular |
+| G1, G2, G3, up to what each Edge asks for | how two Surfaces part at a joint (`JointSide::mismatch`) | `JOINT_LIMITS` |
+| Another surface | the distance from the refined fill between points at the same U and V: at every pair of its knots, at least 32 × 32 places | 0.002 of the width, the shorter mean length of two opposite sides |
+| Unrest | ∫ \|∇h\|² dA, the change of the curvature over the area (h the second fundamental form) | 1.01 times that of the refined fill |
+
+- **Three-valued.** A value within a thousandth of its limit does not pass, a distance within a twentieth.
+- **No turn of the choice shows.** Where the outline changes slightly, or a guide gets its first bit of strength, the choice may turn from one net to the other. Since both lie within 0.002 of the width of each other whenever the light one is taken, no point of it moves by more than that, by construction. It is the same limit that a choice between two nets has everywhere. The places are dense enough: both nets meet the sides far closer than that, so they differ by the way they cross the fill, and where their difference swings five times across it, 32 steps miss the top of a swing by at most 3 %.
+- **U and V stay too.** The net is fitted at the parameters of the refined fill, and the distance is taken at the same U and V. What is stored refers to them: the origin of a Surface Sketch is kept as (u, v) on its Face, and an entry of a Freeform names control points of a net that is laid along U and V. A net fitted freely, each point to its foot on the side, needs fewer control points (12 instead of about 26 on a real part), but its lines run elsewhere on the same Surface: on a real part by 1 % of the width.
+- **A condition that is missed refuses the net.** It never bends the net further.
+- **Two nets with as many control points** are looked at together and the calmer one is taken, since which of them comes first depends on where the chain starts. Where neither is calmer, neither is taken.
+
+**The 1 % is a choice, not a derivation.** The exact surface between two straight sides and two alike is not the calmest one through them: a fine net leaves it by a fraction of a micrometre between its sides and gains a ten-thousandth. "Not above the refined fill" would therefore refuse the exact surface itself. A hundredth shows in no reflection, and a net with a small part of the control points is worth it. With half of it the parts below get the same nets, with twice as much two more of them.
+
+Measured on the 260 fills of 105 parts, against the refined fill: 37 get a light net, seven different ones. The 1 % and the distance are far from being used up.
+
+| Asked for along the sides | Control points before | Light net | Fills | Farthest from the refined fill | Change of the curvature |
+|---|---|---|---|---|---|
+| G2, G0, G2, G0 (a real part beside the 105) | 336 | 26 | 1 | 0.00035 mm | × 1.0001 |
+| G0 | 336 | 36 | 9 | 0.0054 mm, 0.00015 of the width | × 1.0020 |
+| G1 | 399 | 36 | 1 | 0.00009 mm | × 0.998 |
+| G0 | 231 or 420 | 12 or 14 | 27 | 0.00006 mm | × 0.957 to 0.999 |
+
 ### 5. What is accepted
 
 **Rule: a fill is accepted when it meets its conditions within their tolerances, wherever no relief applies, and when it does not fold. Otherwise the feature fails with the piece where it misses.**
@@ -601,6 +636,18 @@ A pass takes one decomposition per set of rows. What the energy counts from and 
 15. **A narrow step of the curvature on the knot line of a joint.** Where a line of a side meets an arc, the curvature of the fill is continuous over the knot line there, but within 0.1 mm of it the Gaussian curvature can change by about 2 % of its range over the fill, which a map of the curvature shows as a small ragged spot.
 16. **A fine ripple stays beside a bent joint where the largest grid is reached before its spans are even** (section "The bends no smooth surface follows"). It takes a rim held in position only that runs straight on over the plane and bends across it. Seen on the fill of eight pieces, 88 wide, whose rim bends by 0.03 to 0.08 (as a slope) at its joints: the mean curvature swings back and forth in a checkered pattern in the four corners, by up to 0.16 per mm right at the joints, while 98 % of the fill stays within 0.002 per mm. The rim itself is met within 0.0007 mm. In smaller fills even spans take the ripple away; whether a larger grid would do so here is not tested.
 17. **Weak ripples at the narrow ends of a fill.** A fill of seven edges, 14 mm in size, held to the tangent plane at two of them and running out into a narrow tip at each end (the part `keep-a-tangent-fill-regular-beyond-a-seven-edge-opening`), shows weak ripples of the curvature at both tips. They were there before the present rules, in the same places and a little narrower. The cause is not known.
+
+## What a full solver in its place taught
+
+A solver that was to replace the refined fill altogether was built and given up (December 2026). It looked for the net of the fewest control points that makes ∫ \|∇h\|² least under the conditions along the sides, and added spans until every condition held. The light net above is the part of it that was worth keeping. Before anyone starts it again:
+
+- **A condition without a limit on its cost wrecks the fill.** Where a side asks for something the outline contradicts, the search paid any price for it. One real outline with G3 had an exact net of 12 control points in G1 and G2; the search went on for G3 and ended at an unrest of 1405 against 0.12 for the refined fill. That is why a missed condition refuses a light net instead of bending it.
+- **Parameters slide.** The energy of the surface does not say how the lines of the net run in it, so the points drift within the surface. It takes a second, weaker energy over the parameters to hold them, and that one moves the shape as well.
+- **The choice between nets jumps.** When an outline changes slowly, the net with the fewest points changes at some moment, and the surface with it: 0.17 mm square to the surface and 1.7 mm along it on two sides whose joints drift apart, 0.11 mm on a strip held in G3.
+- **Easing the conditions at corners made it worse**, by 4 to 17 times in the measurements of that time. A corner whose sides contradict each other needs a rule for what gives way (section 3), not a weaker weight.
+- **The surface the sides span is only a good start where it is itself calm.** Between 0.6 and 2.8 times the unrest of the fill it helped, on folding outlines it had more than 4600 times as much and pulled the fill into the fold.
+- **An energy has to be summed between all knots,** also those of a surface that is subtracted from it. Across a knot the rate of the curvature has a kink, and places laid for a smooth function miss it.
+- **It took too long:** 0.4 to 4.2 s on the real parts against 0.02 to 0.10 s for the refined fill, for a gain in unrest of 5 to 6 % on two parts and a loss on two others.
 
 ## What the earlier implementation decided case by case
 

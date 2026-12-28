@@ -57,6 +57,10 @@ pub enum Counter {
     /// and extended, and where an exact contact point is asked for; none while it is evaluated or cut, whose answers
     /// come from its fit.
     BlendSections,
+    /// Geometry: nets of a few control points that were tried in place of a fill.
+    LightNets,
+    /// Geometry: linear systems solved for the inner control points of these nets, one per round.
+    LightNetSolves,
     /// Numerics: calls of Newton.
     NewtonSolves,
     /// Numerics: steps of Newton, over all calls.
@@ -106,6 +110,8 @@ impl Counter {
         Counter::CurveEvaluations,
         Counter::Fits,
         Counter::BlendSections,
+        Counter::LightNets,
+        Counter::LightNetSolves,
         Counter::NewtonSolves,
         Counter::NewtonSteps,
         Counter::NotConverged,
@@ -152,6 +158,8 @@ impl Counter {
             Counter::CurveEvaluations => "CurveEvaluations",
             Counter::Fits => "Fits",
             Counter::BlendSections => "BlendSections",
+            Counter::LightNets => "LightNets",
+            Counter::LightNetSolves => "LightNetSolves",
             Counter::NewtonSolves => "NewtonSolves",
             Counter::NewtonSteps => "NewtonSteps",
             Counter::NotConverged => "NotConverged",

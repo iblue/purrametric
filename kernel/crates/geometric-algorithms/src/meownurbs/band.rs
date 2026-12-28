@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use pm_geometry::CurveEval;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance, same_parameter};
 
-use super::domain::{length_table, table_at};
+use super::domain::{length_table, parameter_at, table_at};
 use super::support::V3;
 use super::{FillEdge, MeowFailure, MeowSource};
 
@@ -127,24 +127,6 @@ impl ByLength {
                     "distances measured the same way; of equal ones either is the nearest",
                 )
             })
-    }
-}
-
-/// The parameter at the share `share` of a piece's table of (parameter, share), linear between its entries.
-///
-/// # Preconditions
-/// The table has at least two entries and its shares rise from 0 to 1; `share` lies in [0, 1].
-fn parameter_at(table: &[(f64, f64)], share: f64) -> f64 {
-    let n = table.len();
-    let i = table
-        .partition_point(|q| {
-            compare_exact(q.1, share, "shares of one table, which rise from entry to entry") == Ordering::Less
-        })
-        .clamp(1, n - 1);
-    let ((t0, s0), (t1, s1)) = (table[i - 1], table[i]);
-    match compare_exact(s1, s0, "two shares of one table as computed: equal ones are no step") {
-        Ordering::Greater => t0 + (t1 - t0) * (share - s0) / (s1 - s0),
-        Ordering::Less | Ordering::Equal => t0,
     }
 }
 

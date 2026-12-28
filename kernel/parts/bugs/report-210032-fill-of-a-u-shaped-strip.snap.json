@@ -71,21 +71,21 @@
       "vertices": 12,
       "genus": 0,
       "volume": 0.0,
-      "area": 394.4052906280846,
+      "area": 394.4052904199774,
       "centroid": [
-        -7.945564052093983,
-        -14.753732500791365,
-        59.47451467339465
+        -7.945564047782312,
+        -14.753732546659485,
+        59.48311293157619
       ],
       "min": [
-        -36.5042312934474,
-        -25.468934484582018,
-        53.868572612455615
+        -36.5042312855231,
+        -25.468934576318233,
+        53.868572617814316
       ],
       "max": [
-        20.61310318925943,
-        -4.038530517000713,
-        65.0804567343337
+        20.613103189958473,
+        -4.038530517000739,
+        65.09765324533805
       ],
       "faceNames": [
         "MeowNurbs 1 · Face(Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 1), Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 2), Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 2›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 3›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 4›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 5›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 6›, Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 1›, Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 2›, Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 3›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1› ‹SpatialSketch 1: Piece, Around(SpatialSketch 1 / SketchPoint 1, Vertex(Extrude 1 · Side(Sketch 1 / Circle 1), Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 2›))›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1› ‹SpatialSketch 1: Piece, Around(SpatialSketch 1 / SketchPoint 2, Vertex(Extrude 1 · Side(Sketch 1 / Circle 1), Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 3›))›)"
@@ -116,11 +116,11 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 890,
+        "CurveEvaluations": 898,
         "CurveSurfaceIntersections": 34,
         "Projections": 78,
         "RootSteps": 76,
-        "SurfaceEvaluations": 300
+        "SurfaceEvaluations": 308
       }
     },
     {
@@ -225,14 +225,14 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 59523,
+        "CurveEvaluations": 58507,
         "Fits": 12,
-        "MatrixRounds": 1059,
-        "NewtonSolves": 3484,
-        "NewtonSteps": 5109,
-        "Projections": 152,
-        "QuadratureIntervals": 816,
-        "SurfaceEvaluations": 31825
+        "MatrixRounds": 818,
+        "NewtonSolves": 3076,
+        "NewtonSteps": 4810,
+        "Projections": 144,
+        "QuadratureIntervals": 1632,
+        "SurfaceEvaluations": 27339
       }
     }
   ]

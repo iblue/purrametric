@@ -114,9 +114,9 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 5779,
+        "CurveEvaluations": 10507,
         "Fits": 4,
-        "MatrixRounds": 64,
+        "MatrixRounds": 122,
         "NewtonSolves": 568,
         "NewtonSteps": 942,
         "Projections": 28,

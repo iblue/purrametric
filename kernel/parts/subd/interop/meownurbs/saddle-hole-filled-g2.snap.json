@@ -88,7 +88,7 @@
       "vertices": 4,
       "genus": 0,
       "volume": 0.0,
-      "area": 2.464185698859559,
+      "area": 2.46418569885956,
       "centroid": [
         -2.3052343686746166,
         3.6120833543919426,
@@ -128,14 +128,16 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 4996,
+        "CurveEvaluations": 9750,
         "Fits": 4,
-        "MatrixRounds": 38,
+        "LightNetSolves": 132,
+        "LightNets": 11,
+        "MatrixRounds": 1092,
         "NewtonSolves": 176,
         "NewtonSteps": 179,
         "Projections": 20,
-        "QuadratureIntervals": 16,
-        "SurfaceEvaluations": 2879
+        "QuadratureIntervals": 64,
+        "SurfaceEvaluations": 23078
       }
     }
   ]
