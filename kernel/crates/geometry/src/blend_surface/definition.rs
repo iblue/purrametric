@@ -11,7 +11,7 @@ use super::{
     BlendDefinition, BlendGuide, BlendRunOuts, BlendStart, BlendSurfaceError, GivenSupport, RunOutEnd, RunOutStart,
     SectionCircle, SectionPoint, SectionProfile, SectionShape, chunk_end_of,
 };
-use crate::blend::{BlendSection, BlendSupport, ContactPoint};
+use crate::blend::{BallCurve, BallSize, BlendSection, BlendSupport, ContactPoint};
 use crate::curve::Curve;
 use crate::eval::{CurveEval, SurfaceEval};
 use crate::sphere::Sphere;
@@ -258,7 +258,8 @@ impl BlendDefinition {
     /// solves the sections before such an end asks for this definition, which has no limit there.
     ///
     /// # Preconditions
-    /// The blend runs out and is guided by its Edge. `range` lies in [t0, t1] and holds the place of the start, inside
+    /// The blend runs out and is guided by its Edge, and its section is constant: a course runs over the whole range, and
+    /// would run over the part instead. `range` lies in [t0, t1] and holds the place of the start, inside
     /// or at an end where the blend does not run out.
     ///
     /// # Cost
@@ -268,6 +269,7 @@ impl BlendDefinition {
             panic!("a blend that runs out, got {:?}", self.start);
         };
         assert!(matches!(self.guide, BlendGuide::Edge), "a blend guided by its Edge");
+        assert!(self.section.is_constant(), "a section without a course along the Edge");
         let order = |a, b| compare_exact(a, b, "ends of the parts of one Edge and its start, as given");
         let at = run_outs.start.at();
         assert!(
@@ -287,6 +289,33 @@ impl BlendDefinition {
                 ..run_outs
             }),
             closed: false,
+            ..self.clone()
+        }
+    }
+
+    /// The blend of the same ball with its arc between the contacts. The balls and their contacts do not depend on the
+    /// curve between them, and only the arc has a cross section where the contacts fall together: whoever solves the
+    /// balls up to such an end asks for this definition.
+    ///
+    /// # Preconditions
+    /// The section is a ball given by its radius.
+    ///
+    /// # Cost
+    /// A copy of the definition and of the law of the radius.
+    pub fn with_arc(&self) -> BlendDefinition {
+        let BlendSection::Ball {
+            size: size @ BallSize::Radius(_),
+            ..
+        } = self.section.as_ref()
+        else {
+            panic!("a ball given by its radius, got {:?}", self.section);
+        };
+        BlendDefinition {
+            section: Arc::new(BlendSection::Ball {
+                size: size.clone(),
+                curve: BallCurve::Arc,
+            }),
+            profile: SectionProfile::Circle,
             ..self.clone()
         }
     }
@@ -698,6 +727,10 @@ mod tests {
         let touch = RunOutEnd::Tangent([Vec2::ZERO; 2]);
         let closes = ends_at(radius(), touch).expect("a conic up to where its supports touch");
         assert_eq!(closes.run_out_ends(), [None, Some(touch)]);
+        // The same blend with the arc of its ball, as if it had been asked for.
+        let arc = closes.with_arc();
+        assert_eq!((arc.profile(), arc.start()), (SectionProfile::Circle, closes.start()));
+        assert_eq!(**arc.section(), BlendSection::circular(Law::Constant(2.0)));
         for (size, end) in [
             (BallSize::Width(Law::Constant(2.0)), RunOutEnd::Meets),
             (BallSize::Width(Law::Constant(2.0)), touch),

@@ -6675,75 +6675,42 @@ fn ball_section(radius: f64, curve: pm_geometry::BallCurve) -> Arc<BlendSection>
 }
 
 #[test]
-fn a_conic_closes_in_the_point_where_its_walls_touch() {
-    /// How far the ratio of two filled volumes may lie from that of the areas of their sections: these lie at different
-    /// distances from the Edge, which bends with the radius 5 of the walls under a ball of 1.
-    const SPREAD: f64 = 0.05;
-    // The contacts of every ball of a radius come together there. The band of the arc has a limit in that point, that of
-    // the conic ends in it with a pole.
-    let round = |curve| {
-        let mut world = World::new();
-        let (body, edge) = crossed_cylinders(&mut world);
-        let before = world.body(body).mass_properties(1e-6).expect("converges").volume;
-        let ball = Arc::new(BlendSection::Ball {
-            size: pm_geometry::BallSize::Radius(Law::Constant(1.0)),
-            curve,
-        });
-        let sets = [(vec![edge], ball)];
-        blend_sections(&mut world, body, &sets, BlendOptions::default()).unwrap_or_else(|why| panic!("{why:?}"));
-        let problems = world.check_topology(pm_topology::CheckScope::Operation);
-        assert!(problems.is_empty(), "{problems:?}");
-        let body = world.body(body);
-        let shortest = body
-            .edges()
-            .map(|e| e.curve().length(e.t0(), e.t1()).expect("a regular edge"))
-            .fold(f64::INFINITY, f64::min);
-        let counts = [body.faces().count(), body.edges().count(), body.vertices().count()];
-        let volume = body.mass_properties(1e-6).expect("converges").volume;
-        (counts, shortest, volume - before)
-    };
-    let (counts, shortest, _) = round(pm_geometry::BallCurve::Arc);
-    let conic = |rho: f64| {
-        let other = round(pm_geometry::BallCurve::Conic {
-            rho: Law::Constant(rho),
-        });
-        assert_eq!(other.0, counts, "{rho}");
-        assert!((other.1 - shortest).abs() < 0.1, "{rho}: {} for {shortest}", other.1);
-        other.2
-    };
-    // The conic cuts from the triangle of its contacts and its apex, on the side of the apex, the share
-    // ∫ 2 t (1 − t) / D² dt over [0, 1] with D = (1 − t)² + 2 ω t (1 − t) + t², ω = ρ / (1 − ρ), whatever the angle.
-    let share = |rho: f64| {
-        const STEPS: usize = 1000;
-        let weight = rho / (1.0 - rho);
-        let term = |i: usize| {
-            let t = (i as f64 + 0.5) / STEPS as f64;
-            let product = t * (1.0 - t);
-            let lower = 1.0 + 2.0 * (weight - 1.0) * product;
-            2.0 * product / (lower * lower)
-        };
-        (0..STEPS).map(term).sum::<f64>() / STEPS as f64
-    };
-    let parabola = conic(0.5);
-    for rho in [0.2, 0.8] {
-        let (ratio, expected) = (conic(rho) / parabola, share(rho) / share(0.5));
-        assert!((ratio / expected - 1.0).abs() < SPREAD, "{rho}: {ratio} for {expected}");
-    }
-}
-
-#[test]
-fn an_arc_and_a_curvature_continuous_band_close_in_the_point_where_their_walls_touch() {
+fn the_bands_of_an_arc_a_conic_and_a_curvature_continuous_section_close_in_the_point_where_their_walls_touch() {
     // The contacts of every ball of a radius come together there. The volumes are an integral of their own over the
     // planes of the cross sections, which stand across the path of the centre of the ball: an ellipse in the plane
-    // between both axes. The bands are no larger than 19, and the curvature-continuous one is fitted.
-    let allowed = 19.0 * pm_numerics::FIT_ACCURACY;
+    // between both axes. The bands are no larger than 25, and all but that of the arc are fitted.
+    let allowed = 25.0 * pm_numerics::FIT_ACCURACY;
+    let conic = |rho| pm_geometry::BallCurve::Conic {
+        rho: Law::Constant(rho),
+    };
     let curves = [
         pm_geometry::BallCurve::Arc,
         pm_geometry::BallCurve::Curvature { shape: 0.5, g3: false },
+        conic(0.2),
+        conic(0.5),
+        conic(0.8),
     ];
     for (radius, added) in [
-        (1.0, [1.336_309_713, 0.796_466_957]),
-        (0.5, [0.336_043_453, 0.201_668_461]),
+        (
+            1.0,
+            [
+                1.336_309_713,
+                0.796_466_957,
+                2.327_655_472,
+                1.104_424_708,
+                0.280_799_468,
+            ],
+        ),
+        (
+            0.5,
+            [
+                0.336_043_453,
+                0.201_668_461,
+                0.584_140_887,
+                0.276_941_977,
+                0.066_519_618,
+            ],
+        ),
     ] {
         for (curve, added) in curves.iter().zip(added) {
             let mut world = World::new();
