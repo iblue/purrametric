@@ -5,8 +5,8 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{
-    BlendSupport, CurvatureStrip, CurvatureTouch, LayoutError, RunOutSection, SectionRejection, SectionSolution,
-    SupportSide, SurfaceEval, UnverifiedContact,
+    BlendSupport, CurvatureStrip, CurvatureTouch, LayoutError, NormalSide, RunOutSection, SectionRejection,
+    SectionSolution, SupportSide, Surface, SurfaceEval, UnverifiedContact,
 };
 use pm_numerics::{Box2, ContactBudget, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, Vec3, compare_exact};
 
@@ -24,6 +24,10 @@ const CLOSING_WIDTH_SPREAD: f64 = 2.0;
 /// both take the mean: the springs then lie beside the contacts by up to a
 /// tenth of this part of half the width.
 const LINEAR_PART: f64 = 1.0 / 16.0;
+
+/// How far a closing row may lie from either support: the allowance of a contact for its position, a third of the
+/// linear resolution.
+const AT_SUPPORT: f64 = LINEAR_RESOLUTION / 3.0;
 
 /// The part of the length of the closing row over which the sections before it have to be enclosed: a halving proof
 /// ([`BLEND_MARCH_HALVINGS`]) of a row shorter by as much again. The rows of a fit get shorter toward the thin end, but
@@ -228,7 +232,6 @@ impl Build<'_> {
     ) -> Result<CurvatureStrip, SectionRejection> {
         let closed = strip.closed_at(end, touch)?;
         let row = closed.closing_row(end).expect("the strip was closed at this end");
-        let allowed = LINEAR_RESOLUTION / 3.0;
         for side in [SupportSide::Left, SupportSide::Right] {
             let i = side.index();
             let BlendSupport::Surface(wall, sigma) = self.definition.support_at(i) else {
@@ -244,24 +247,38 @@ impl Build<'_> {
                 &pm_geometry::PCurve::Nurbs2(closed.springs[i].clone()),
                 row.lo(),
                 row.hi(),
-                Range::point(allowed),
+                Range::point(AT_SUPPORT),
             )
             .map_err(|miss| SectionRejection::Spring {
                 side,
                 failure: UnverifiedContact::Position(miss),
             })?;
-            let region = Box2::new(Vec2::new(row.lo(), -1.0), Vec2::new(row.hi(), 1.0));
-            let inward = -sigma.sign();
-            let graph = super::curvature_fit::row_graph(&closed, wall, inward, i, row, UpperBound::new(allowed));
-            graph
-                .ok_or(crate::UnverifiedClearance { region, bounds: None })
-                .and_then(|graph| within_heights(&graph, &closed.net, region, allowed))
-                .map_err(|miss| SectionRejection::Departure {
-                    side,
-                    region: miss.region,
-                    bounds: miss.bounds,
-                })?;
+            row_at_support(&closed, (wall, *sigma), i, row).map_err(|miss| SectionRejection::Departure {
+                side,
+                region: miss.region,
+                bounds: miss.bounds,
+            })?;
         }
         Ok(closed)
     }
+}
+
+/// Shows that the closing `row` of the strip `closed` lies between its springs within a third of the linear resolution
+/// of the `support` of the spring `i`, a Surface with the side the ball lies on.
+///
+/// # Returns
+/// The number of cells the proof took ([`within_heights`]).
+///
+/// # Errors
+/// [`crate::UnverifiedClearance`] with the first place that is not shown to lie there.
+pub(super) fn row_at_support(
+    closed: &CurvatureStrip,
+    (wall, side): (&Surface, NormalSide),
+    i: usize,
+    row: Range,
+) -> Result<usize, crate::UnverifiedClearance> {
+    let region = Box2::new(Vec2::new(row.lo(), -1.0), Vec2::new(row.hi(), 1.0));
+    let graph = super::curvature_fit::row_graph(closed, wall, -side.sign(), i, row, UpperBound::new(AT_SUPPORT))
+        .ok_or(crate::UnverifiedClearance { region, bounds: None })?;
+    within_heights(&graph, &closed.net, region, AT_SUPPORT)
 }

@@ -169,17 +169,17 @@
         "BandParts": 70,
         "BlendSections": 885,
         "Classifications": 24,
-        "CurveEvaluations": 291937,
+        "CurveEvaluations": 61115,
         "CurveSurfaceIntersections": 58,
         "Fits": 4,
         "LeafCopies": 52,
         "MatrixRounds": 1048,
-        "NewtonSolves": 42247,
-        "NewtonSteps": 81019,
+        "NewtonSolves": 4302,
+        "NewtonSteps": 5098,
         "NotConverged": 21,
-        "Projections": 1371,
+        "Projections": 1384,
         "RootSteps": 235,
-        "SurfaceEvaluations": 288653,
+        "SurfaceEvaluations": 57274,
         "SurfaceIntersections": 1
       }
     }

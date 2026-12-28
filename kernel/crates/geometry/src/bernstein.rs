@@ -1799,14 +1799,6 @@ impl<P: VectorSpace> Segment<P> {
     {
         let n = self.degree;
         let span = (self.t0, self.t1);
-        let of_moved = |coefficients: &[[Range; D]], by: [Range; D]| {
-            with_places::<SEGMENT_CAPACITY, _, _>(coefficients.len(), [Range::point(0.0); D], |moved| {
-                for (moved, c) in moved.iter_mut().zip(coefficients) {
-                    *moved = std::array::from_fn(|d| c[d].plus(by[d]));
-                }
-                norms(moved)
-            })
-        };
         let by = ranges_of(shift);
         let mut bounds = [[UpperBound::ZERO; K]; M];
         let set = |bounds: &mut [[UpperBound; K]; M], k: usize, values: [UpperBound; M]| {
@@ -1817,7 +1809,7 @@ impl<P: VectorSpace> Segment<P> {
         let points = self.point_ranges();
         if !self.rational {
             derivative_coefficient_ranges::<D, K>(&points[..=n], span, part, |k, c| {
-                let values = if k == 0 { of_moved(c, by) } else { norms(c) };
+                let values = if k == 0 { norms_of_moved(c, by, norms) } else { norms(c) };
                 set(&mut bounds, k, values);
             });
             return bounds;
@@ -1826,57 +1818,118 @@ impl<P: VectorSpace> Segment<P> {
         for (slot, &w) in weights.iter_mut().zip(&self.weights[..=n]) {
             *slot = [Range::point(w)];
         }
-        // The projected points of the part, H / w on ranges, and the least weight there.
-        let mut projected = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
-        let mut lightest = f64::INFINITY;
-        let mut cut_weights = [Range::point(1.0); SEGMENT_CAPACITY];
-        derivative_coefficient_ranges::<1, 1>(&weights[..=n], span, part, |_, c| {
-            for (slot, w) in cut_weights.iter_mut().zip(c) {
-                *slot = w[0];
-                lightest = smaller_exact(
-                    lightest,
-                    w[0].lo(),
-                    "weights of one piece, the lightest of which bounds it; a tie changes nothing",
-                );
-            }
-        });
-        derivative_coefficient_ranges::<D, 1>(&points[..=n], span, part, |_, c| {
-            for ((slot, h), w) in projected.iter_mut().zip(c).zip(&cut_weights) {
-                *slot = std::array::from_fn(|d| h[d].over(*w));
-            }
-        });
-        let projected = &projected[..=n];
-        set(&mut bounds, 0, of_moved(projected, by));
         let centre = self.subdivided(part.0, part.1).hull().fold(P::ZERO, |sum, p| sum + p) * (1.0 / (n + 1) as f64);
-        let centre = ranges_of(centre);
-        // G = H − c w on ranges.
-        let mut centred = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
-        for (slot, (h, w)) in centred.iter_mut().zip(points[..=n].iter().zip(&weights[..=n])) {
-            *slot = std::array::from_fn(|d| h[d].minus(centre[d].times(w[0])));
-        }
-        let lightest = LowerBound::new(lightest);
-        let mut about = [[UpperBound::ZERO; K]; M];
-        let negative: [Range; D] = std::array::from_fn(|d| Range::point(0.0).minus(centre[d]));
-        set(&mut about, 0, of_moved(projected, negative));
-        let mut changes = [UpperBound::ZERO; K];
-        derivative_coefficient_ranges::<1, K>(&weights[..=n], span, part, |k, c| {
-            changes[k] = magnitude_of(c);
-        });
-        let mut centred_bounds = [[UpperBound::ZERO; K]; M];
-        derivative_coefficient_ranges::<D, K>(&centred[..=n], span, part, |k, c| {
-            set(&mut centred_bounds, k, norms(c));
-        });
-        for i in 0..M {
-            for m in 1..K {
-                let carried: UpperBound = (1..=m)
-                    .map(|k| UpperBound::new(binomial(m, k)) * (changes[k] * about[i][m - k]))
-                    .sum();
-                about[i][m] = (centred_bounds[i][m] + carried).over(lightest);
-                bounds[i][m] = about[i][m];
-            }
-        }
-        bounds
+        quotient_bounds(
+            &points[..=n],
+            &weights[..=n],
+            (span, part),
+            (ranges_of(centre), by),
+            norms,
+        )
     }
+}
+
+/// The largest of the `coefficients`, each moved by `by`, in each of the seminorms `norms`.
+fn norms_of_moved<const D: usize, const M: usize>(
+    coefficients: &[[Range; D]],
+    by: [Range; D],
+    norms: impl Fn(&[[Range; D]]) -> [UpperBound; M],
+) -> [UpperBound; M] {
+    with_places::<SEGMENT_CAPACITY, _, _>(coefficients.len(), [Range::point(0.0); D], |moved| {
+        for (moved, c) in moved.iter_mut().zip(coefficients) {
+            *moved = std::array::from_fn(|d| c[d].plus(by[d]));
+        }
+        norms(moved)
+    })
+}
+
+/// The bounds of [`Segment::derivative_bounds_over`] for a rational piece H / w, from the ranges of its homogeneous
+/// points and of its weights.
+///
+/// # Parameters
+/// - `points`, `weights`: the Bernstein coefficients of H and of w, each a range that holds the exact one.
+/// - `span`, `part`: the range of the piece and the part of it the bounds hold over.
+/// - `centre`, `by`: the point c about which the quotient is taken, any point, best one amid the piece, and the vector
+///   by which the value is moved for its own bound (entry 0).
+/// - `norms`: as there.
+///
+/// # Preconditions
+/// Those of [`Segment::derivative_bounds_over`]; as many weights as points, all positive.
+///
+/// # Cost
+/// That of [`Segment::derivative_bounds_over`].
+fn quotient_bounds<const D: usize, const K: usize, const M: usize>(
+    points: &[[Range; D]],
+    weights: &[[Range; 1]],
+    (span, part): ((f64, f64), (f64, f64)),
+    (centre, by): ([Range; D], [Range; D]),
+    norms: impl Fn(&[[Range; D]]) -> [UpperBound; M] + Copy,
+) -> [[UpperBound; K]; M] {
+    let n = points.len() - 1;
+    let mut bounds = [[UpperBound::ZERO; K]; M];
+    let set = |bounds: &mut [[UpperBound; K]; M], k: usize, values: [UpperBound; M]| {
+        for (b, v) in bounds.iter_mut().zip(values) {
+            b[k] = v;
+        }
+    };
+    // The projected points of the part, H / w on ranges, and the least weight there.
+    let mut projected = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
+    let mut lightest = f64::INFINITY;
+    let mut cut_weights = [Range::point(1.0); SEGMENT_CAPACITY];
+    derivative_coefficient_ranges::<1, 1>(weights, span, part, |_, c| {
+        for (slot, w) in cut_weights.iter_mut().zip(c) {
+            *slot = w[0];
+            lightest = smaller_exact(
+                lightest,
+                w[0].lo(),
+                "weights of one piece, the lightest of which bounds it; a tie changes nothing",
+            );
+        }
+    });
+    derivative_coefficient_ranges::<D, 1>(points, span, part, |_, c| {
+        for ((slot, h), w) in projected.iter_mut().zip(c).zip(&cut_weights) {
+            *slot = std::array::from_fn(|d| h[d].over(*w));
+        }
+    });
+    let projected = &projected[..=n];
+    set(&mut bounds, 0, norms_of_moved(projected, by, norms));
+    // G = H − c w on ranges.
+    let mut centred = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
+    for (slot, (h, w)) in centred.iter_mut().zip(points.iter().zip(weights)) {
+        *slot = std::array::from_fn(|d| h[d].minus(centre[d].times(w[0])));
+    }
+    let lightest = LowerBound::new(lightest);
+    let mut about = [[UpperBound::ZERO; K]; M];
+    let negative: [Range; D] = std::array::from_fn(|d| Range::point(0.0).minus(centre[d]));
+    set(&mut about, 0, norms_of_moved(projected, negative, norms));
+    let mut changes = [UpperBound::ZERO; K];
+    derivative_coefficient_ranges::<1, K>(weights, span, part, |k, c| {
+        changes[k] = magnitude_of(c);
+    });
+    let mut centred_bounds = [[UpperBound::ZERO; K]; M];
+    derivative_coefficient_ranges::<D, K>(&centred[..=n], span, part, |k, c| {
+        set(&mut centred_bounds, k, norms(c));
+    });
+    for i in 0..M {
+        for m in 1..K {
+            let carried: UpperBound = (1..=m)
+                .map(|k| UpperBound::new(binomial(m, k)) * (changes[k] * about[i][m - k]))
+                .sum();
+            about[i][m] = (centred_bounds[i][m] + carried).over(lightest);
+            bounds[i][m] = about[i][m];
+        }
+    }
+    bounds
+}
+
+/// The factor between the k-th derivative of a polynomial of degree n over the range and the k-th differences of its
+/// Bernstein coefficients: n!/(n − k)! / widthᵏ, multiplied out factor by factor, on ranges rounded outward.
+///
+/// # Preconditions
+/// k ≤ n; the range has a width.
+fn difference_factor(n: usize, k: usize, (lo, hi): (f64, f64)) -> Range {
+    let width = Range::point(hi).minus(Range::point(lo));
+    ((n - k + 1)..=n).fold(Range::point(1.0), |f, m| f.times(Range::point(m as f64).over(width)))
 }
 
 /// Bounds of the mixed partial derivatives of a patch, entry [i][j] of ∂uⁱ ∂vʲ, up to the order
@@ -1899,6 +1952,11 @@ pub struct Patch {
     pub(crate) points: [Vec3; PATCH_CAPACITY],
     pub(crate) weights: [f64; PATCH_CAPACITY],
     pub(crate) rational: bool,
+    /// Whether the patch is known to have the same weights in every row, up to the rounding of the cuts that made it:
+    /// they change only along v. Its derivatives along u then have the denominator w(v) as well, which bounds them
+    /// more tightly ([`Patch::higher_derivative_bounds`]). Set by a surface whose control points are weighted so, and
+    /// kept by a cut; false says nothing.
+    pub(crate) weights_only_across: bool,
 }
 
 /// The projected points H / w of the coefficients `points` with their `weights`; the points as they stand where there
@@ -2004,6 +2062,7 @@ impl Patch {
             points: [Vec3::ZERO; PATCH_CAPACITY],
             weights: [1.0; PATCH_CAPACITY],
             rational,
+            weights_only_across: false,
         }
     }
 
@@ -2323,11 +2382,6 @@ impl Patch {
         );
         let (p, q) = (self.degree_u, self.degree_v);
         let r = self.region;
-        // n!/(n − k)! / widthᵏ, multiplied out factor by factor, on ranges rounded outward.
-        let factor = |n: usize, k: usize, lo: f64, hi: f64| {
-            let width = Range::point(hi).minus(Range::point(lo));
-            ((n - k + 1)..=n).fold(Range::point(1.0), |f, m| f.times(Range::point(m as f64).over(width)))
-        };
         // The orders of the derivatives in each direction, 0 to the fourth; the bound of (i, j) at i · ORDERS + j.
         const ORDERS: usize = NEXT_DERIVATIVE_ORDER + 1;
         let mut bounds = [UpperBound::ZERO; ORDERS * ORDERS];
@@ -2375,8 +2429,8 @@ impl Patch {
                         .take(p - i + 1)
                         .flat_map(|row| row[..=q - j].iter().copied()),
                 );
-                let scale = factor(p, i, r.min.x, r.max.x)
-                    .times(factor(q, j, r.min.y, r.max.y))
+                let scale = difference_factor(p, i, (r.min.x, r.max.x))
+                    .times(difference_factor(q, j, (r.min.y, r.max.y)))
                     .largest_magnitude();
                 bounds[i * ORDERS + j] = largest * UpperBound::new(scale);
             }
@@ -2397,7 +2451,8 @@ impl Patch {
     /// largest distance of a projected point from c (S is their convex combination, the weights being positive), and
     /// A_α = (|∂^α G| + Σ C(α, β) |∂^β w| A_{α−β}) / w_min, the derivatives of the polynomials G and w bounded by their
     /// coefficients ([`Patch::coefficient_derivative_bounds`]) and w_min the lightest weight. Every quantity on ranges
-    /// rounded outward or as an [`UpperBound`].
+    /// rounded outward or as an [`UpperBound`]. Rational with weights that change only along v: row by row
+    /// ([`Patch::bounds_by_rows`]).
     ///
     /// # Preconditions
     /// The region has a width in both directions.
@@ -2426,6 +2481,9 @@ impl Patch {
                 Range::coordinates_of(self.points[k])
             });
             return taken(&bounds);
+        }
+        if self.weights_only_across {
+            return taken(&self.bounds_by_rows(highest));
         }
         let count = self.places();
         let projected = |k: usize| Range::coordinates_of(self.points[k]).map(|h| h.over(Range::point(self.weights[k])));
@@ -2470,6 +2528,66 @@ impl Patch {
             }
         }
         taken(&about)
+    }
+
+    /// Bounds of |∂uᵃ ∂vᵇ S| over the patch for a + b ≤ `highest`, the others 0, of a rational patch whose weights
+    /// change only along v.
+    ///
+    /// The denominator w(v) does not depend on u. So S = Σᵢ Bᵢ(u) Hᵢ(v) / w(v) with the row Hᵢ of the homogeneous
+    /// points, and ∂uᵃ S is the same sum of the rows of the a-th differences along u, times p!/(p − a)! / Δuᵃ: a convex
+    /// combination of rational curves in v, each bounded about its own centroid ([`quotient_bounds`]). A derivative
+    /// across the patch so depends on the width of its rows and not on their distance from one another, by which a
+    /// bound about one centre of the whole patch grows with the length of the patch along u.
+    ///
+    /// # Preconditions
+    /// The patch is rational and has [`Patch::weights_only_across`]; `highest` ≤ [`NEXT_DERIVATIVE_ORDER`]. The region
+    /// has a width in both directions.
+    ///
+    /// # Cost
+    /// [`quotient_bounds`] for each row of the differences of the orders 0 to `highest`, at most 5 (p + 1); no
+    /// allocation.
+    fn bounds_by_rows(&self, highest: usize) -> MixedBounds {
+        const ORDERS: usize = NEXT_DERIVATIVE_ORDER + 1;
+        assert!(
+            self.rational && self.weights_only_across,
+            "the weights of the patch change only along v"
+        );
+        let (p, across) = (self.degree_u, self.degree_v + 1);
+        let r = self.region;
+        let (along_u, along_v) = ((r.min.x, r.max.x), (r.min.y, r.max.y));
+        let mut weights = [[Range::point(1.0); 1]; SEGMENT_CAPACITY];
+        for (slot, &w) in weights.iter_mut().zip(&self.weights[..across]) {
+            *slot = [Range::point(w)];
+        }
+        let weights = &weights[..across];
+        let still = [Range::point(0.0); 3];
+        let mut rows = [still; PATCH_CAPACITY];
+        for (slot, &h) in rows.iter_mut().zip(&self.points[..self.places()]) {
+            *slot = Range::coordinates_of(h);
+        }
+        let mut bounds: MixedBounds = [[UpperBound::ZERO; ORDERS]; ORDERS];
+        for (a, bounds) in bounds.iter_mut().enumerate().take(p.min(highest) + 1) {
+            if a > 0 {
+                for k in 0..(p - a + 1) * across {
+                    rows[k] = std::array::from_fn(|d| rows[k + across][d].minus(rows[k][d]));
+                }
+            }
+            let scale = UpperBound::new(difference_factor(p, a, along_u).largest_magnitude());
+            for row in rows.chunks_exact(across).take(p - a + 1) {
+                let sum = row.iter().zip(weights).fold([0.0; 3], |sum, (h, w)| {
+                    std::array::from_fn(|d| sum[d] + h[d].middle() / w[0].middle())
+                });
+                let centre = sum.map(|x| Range::point(x / across as f64));
+                let [of_row] =
+                    quotient_bounds::<3, ORDERS, 1>(row, weights, (along_v, along_v), (centre, still), |vectors| {
+                        [length_of(vectors)]
+                    });
+                for (bound, of_row) in bounds.iter_mut().zip(of_row).take(highest - a + 1) {
+                    *bound = bound.larger(of_row * scale);
+                }
+            }
+        }
+        bounds
     }
 
     /// The column j (all i) as a segment in u.
@@ -2574,6 +2692,7 @@ impl Patch {
         out.degree_u = self.degree_u;
         out.degree_v = self.degree_v;
         out.rational = self.rational;
+        out.weights_only_across = self.weights_only_across;
         let across = self.degree_v + 1;
         let count = (self.degree_u + 1) * across;
         let (points, weights) = (&mut out.points[..count], &mut out.weights[..count]);
@@ -4275,6 +4394,78 @@ mod tests {
                         bound.value()
                     );
                 }
+            }
+        }
+    }
+
+    /// A rational patch of degree (5, 2) over [0, 1] × [−1, 1], `length` long and one wide, with the weights 1,
+    /// `middle`, 1 in every row, and with an S-shaped path along u.
+    fn long_patch(length: f64, middle: f64) -> Patch {
+        let mut p = Patch::new(5, 2, Box2::new(Vec2::new(0.0, -1.0), Vec2::new(1.0, 1.0)), true);
+        p.weights_only_across = true;
+        for i in 0..=5 {
+            for (j, w) in [1.0, middle, 1.0].into_iter().enumerate() {
+                let k = p.index(i, j);
+                let along = i as f64 / 5.0;
+                let x = Vec3::new(
+                    length * along,
+                    j as f64 / 2.0,
+                    0.1 * f64::from(j == 1) + 0.3 * along * along,
+                );
+                (p.points[k], p.weights[k]) = (x * w, w);
+            }
+        }
+        p
+    }
+
+    #[test]
+    fn the_bounds_by_rows_hold_the_derivatives_and_do_not_grow_with_the_length_of_the_patch() {
+        for middle in [0.11, 0.25, 1.0, 4.0, 9.0] {
+            let p = long_patch(100.0, middle);
+            let part = Box2::new(Vec2::new(0.3, -0.2), Vec2::new(0.6, 0.1));
+            for p in [p, p.subdivided(part)] {
+                let general = Patch {
+                    weights_only_across: false,
+                    ..p
+                };
+                let r = p.region();
+                let (rows, whole) = (p.higher_derivative_bounds(true), general.higher_derivative_bounds(true));
+                // Across the patch, where the length counts in the general bound alone.
+                assert!(
+                    rows.third[0].value() <= whole.third[0].value() * (1.0 + 1e-9),
+                    "{middle}"
+                );
+                assert!(
+                    rows.fourth[0].value() <= whole.fourth[0].value() * (1.0 + 1e-9),
+                    "{middle}"
+                );
+                for k in 0..=8 {
+                    for l in 0..=8 {
+                        let u = r.min.x + (r.max.x - r.min.x) * k as f64 / 8.0;
+                        let v = r.min.y + (r.max.y - r.min.y) * l as f64 / 8.0;
+                        for (i, (d, bound)) in p.fourth_derivatives_at(u, v).iter().zip(rows.fourth).enumerate() {
+                            // The derivative at a point is rounded, by its size and that of the points.
+                            let slack = 1e-9 * (d.length() + 100.0);
+                            assert!(
+                                d.length() <= bound.value() + slack,
+                                "{middle}, entry {i} at ({u}, {v}): {} against {}",
+                                d.length(),
+                                bound.value()
+                            );
+                        }
+                    }
+                }
+            }
+            // A straight path along the patch adds the same to every point of a row, and nothing across it.
+            let across = |length: f64| {
+                let bounds = long_patch(length, middle).higher_derivative_bounds(true);
+                [bounds.third[0].value(), bounds.fourth[0].value()]
+            };
+            for (long, short) in across(100.0).into_iter().zip(across(1.0)) {
+                assert!(
+                    (long - short).abs() <= 1e-9 * (1.0 + short),
+                    "{middle}: {long} against {short}"
+                );
             }
         }
     }

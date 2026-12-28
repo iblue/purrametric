@@ -7,8 +7,8 @@ use std::sync::Arc;
 use pm_numerics::{ANGULAR_RESOLUTION, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3, sin_cos, sqrt};
 
 use crate::test_support::{
-    check_surface_bounds, check_surface_derivative_bounds, check_surface_derivatives, check_surface_transform, motion,
-    reflection,
+    check_higher_derivative_bounds, check_surface_bounds, check_surface_derivative_bounds, check_surface_derivatives,
+    check_surface_transform, motion, reflection,
 };
 use crate::{
     Curve, CurveEval, DomainLimit, Frame, KnotVector, MAX_DERIVATIVE_ORDER, NurbsError, NurbsSurface, ParameterAxis,
@@ -1802,4 +1802,32 @@ fn a_pole_with_both_derivatives_zero_still_fails_the_regularity_proof() {
     let points = vec![Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::X, Vec3::Y];
     let surface = NurbsSurface::new(clamped(2, &[]), clamped(1, &[]), points, vec![]);
     assert!(matches!(surface, Err(NurbsError::Singular(_))));
+}
+
+/// Across several spans the pieces are cut out of the net, which rounds their weights: that they change only along v is
+/// known from the net, and the bounds hold for whole pieces, parts of them and all of the surface.
+#[test]
+fn the_higher_derivatives_of_a_surface_weighted_only_along_v_lie_within_their_bounds() {
+    let (u, v) = (clamped(5, &[0.3, 0.3, 0.3, 0.7]), clamped(2, &[]));
+    let (nu, nv) = (u.count(), v.count());
+    for middle in [0.11, 0.3, 4.1, 9.0] {
+        let points = (0..nu)
+            .flat_map(|i| {
+                (0..nv).map(move |j| {
+                    let bump = f64::from(j == 1) * (0.4 + 0.1 * (i % 3) as f64);
+                    Vec3::new(3.0 * i as f64, j as f64, bump + 0.05 * (i * i) as f64)
+                })
+            })
+            .collect();
+        let weights = [0.9, middle, 1.3].repeat(nu);
+        let surface = NurbsSurface::new(u.clone(), v.clone(), points, weights).expect("a regular band");
+        for (from, to) in [
+            (Vec2::ZERO, Vec2::new(1.0, 1.0)),
+            (Vec2::ZERO, Vec2::new(0.3, 1.0)),
+            (Vec2::new(0.35, 0.2), Vec2::new(0.6, 0.45)),
+            (Vec2::new(0.71, 0.5), Vec2::new(0.72, 0.51)),
+        ] {
+            check_higher_derivative_bounds(&surface, Box2::new(from, to));
+        }
+    }
 }
