@@ -7,8 +7,10 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import type { CameraState, Vec3 } from '@purrametric/viewer/api';
 
+import { DEFAULT_EVALUATE_SETTINGS } from '../packages/ui/src/evaluate/settings';
 import { cameraBasis } from '../packages/viewer/src/camera/camera';
 import { curvaturePosition } from '../packages/viewer/src/render/curvature';
+import { stripeAxis } from '../packages/viewer/src/render/face-analysis';
 import { CURVATURE_RAMP, ZEBRA_DARK, ZEBRA_LIGHT } from '../packages/viewer/src/render/palette';
 
 import { appUrl, awaited, choose, expect, snapshot, test, viewShown } from './fixtures';
@@ -192,19 +194,29 @@ function placeOnRamp(color: Vec3): number {
   return place;
 }
 
-/** The smooth step from 0 at `from` to 1 at `to`. */
-function smoothStep(from: number, to: number, x: number): number {
-  const s = Math.min(1, Math.max(0, (x - from) / (to - from)));
-  return s * s * (3 - 2 * s);
+/** The light of the view, towards which the zebra shader leaves a colour as it is, in the axes of the view. */
+const VIEW_LIGHT: Vec3 = [-0.35, 0.55, 0.75];
+
+/** The share of its colour that the zebra shader leaves a face turned away from that light. */
+const LEAST_SHADE = 0.78;
+
+/** How far a tone may lie from that of a stripe and be the stripe's: the rounding of a byte and of the normal. */
+const TONE_LIMIT = 0.02;
+
+/** The factor on the colour of a stripe where the surface has the normal `n` in the axes of the view. */
+function shade(n: Vec3): number {
+  const towards = dot(n, VIEW_LIGHT) / Math.hypot(...VIEW_LIGHT);
+  return LEAST_SHADE + (1 - LEAST_SHADE) * (0.5 + 0.5 * towards);
 }
 
-/** How bright a reflected stripe is at `t`, in stripes, from 0 (dark) to 1 (light), as the zebra shader has it. */
-function stripe(t: number): number {
-  const [dark, edge] = [0.5, 0.04];
-  const f = t - Math.floor(t);
-  const rising = smoothStep(dark - edge, dark + edge, f);
-  const light = rising * (1 - smoothStep(1 - edge, 1 + edge, f)) + (1 - smoothStep(-edge, edge, f));
-  return Math.min(1, Math.max(0, light));
+/**
+ * How far `place`, counted in stripes, lies from the light half around every whole number, or from the dark half between
+ * them; 0 within it.
+ */
+function shiftInto(tone: 'light' | 'dark', place: number): number {
+  const fromLight = Math.abs(place - Math.round(place));
+  const edge = (1 - DEFAULT_EVALUATE_SETTINGS.zebra.width) / 2;
+  return Math.max(0, tone === 'light' ? fromLight - edge : edge - fromLight);
 }
 
 test('a curvature map shows the curvature of the surface at every pixel', async ({ page, kernel }) => {
@@ -228,15 +240,25 @@ test('zebra stripes lie where the normals of the surface put them', async ({ pag
   await page.getByLabel('Number of stripes', { exact: true }).fill(String(STRIPES));
   const pixels = await samples(page);
   expect(pixels.length).toBeGreaterThan(LEAST_PIXELS);
-  const misses = pixels.map(({ color, normal: [x, y, z] }) => {
-    const shown = (color[1] - ZEBRA_DARK[1]) / (ZEBRA_LIGHT[1] - ZEBRA_DARK[1]);
-    // The view direction reflected at the surface: 2 (n · z) n − z.
-    const angle = Math.atan2(2 * z * y, Math.hypot(2 * z * x, 2 * z * z - 1));
-    const t = (angle * STRIPES) / Math.PI;
-    // The least shift of the stripes with which the pixel has its colour, within the rounding of a byte.
-    const shifts = Array.from({ length: 501 }, (_, k) => k / 1000);
-    return shifts.find((d) => [t - d, t + d].some((place) => Math.abs(stripe(place) - shown) < 0.02)) ?? 1;
+  // The room the sheet mirrors stands in the world; the light of the view shades its stripes.
+  const { right, up, back } = cameraBasis(CAMERA);
+  const axis = stripeAxis(
+    { ...DEFAULT_EVALUATE_SETTINGS.zebra, kind: 'zebra', normals: new Map() },
+    { right, up, back },
+  );
+  const misses = pixels.flatMap(({ color, normal }) => {
+    const shown = (color[1] / shade(normal) - ZEBRA_DARK[1]) / (ZEBRA_LIGHT[1] - ZEBRA_DARK[1]);
+    // An edge of a stripe runs through the pixel: how far it lies from the middle is not in the colour alone.
+    if (shown > TONE_LIMIT && shown < 1 - TONE_LIMIT) return [];
+    // The view direction mirrored at the surface, 2 (n · z) n − z, in the axes of the view.
+    const [x, y, z] = normal;
+    const mirrored: Vec3 = [2 * z * x, 2 * z * y, 2 * z * z - 1];
+    const along = dot(mirrored, [dot(axis, right), dot(axis, up), dot(axis, back)]);
+    const place = (Math.asin(Math.min(1, Math.max(-1, along))) * STRIPES) / Math.PI;
+    return [shiftInto(shown < TONE_LIMIT ? 'dark' : 'light', place)];
   });
+  // Of the pixels some lie on an edge, most in one stripe.
+  expect(misses.length).toBeGreaterThan(pixels.length / 2);
   expect(Math.max(...misses)).toBeLessThan(STRIPE_LIMIT);
 });
 
