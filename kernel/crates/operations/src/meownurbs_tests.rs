@@ -17,7 +17,7 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec3, cos, sin};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, EdgeId, World};
 
-use crate::boolean_tests::tube;
+use crate::boolean_tests::{name_all, tube};
 use crate::prelude::*;
 use crate::{BesideEnd, BoundaryCurve, GapClosing, MeowCell, MeowError, MeowPiece, MeowSource};
 
@@ -664,4 +664,75 @@ fn the_tangent_cap_of_a_tube_by_the_thin_plate_is_its_dome_and_knits_to_it_tange
     let measured = measured[0].as_ref().expect("measured");
     let angle = measured.max[1].expect("the angle is measured");
     assert!(angle < tolerances().angle, "the dome leaves the tube at {angle} rad");
+}
+
+#[test]
+fn a_planar_boundary_whose_ends_cross_beside_their_gap_closes_in_one_vertex() {
+    // The last side of the triangle runs through the first one 0.002 mm beside the corner and ends 2.6e-4 mm below it.
+    let (cross, slope) = (0.002, 0.13);
+    let corners = [
+        Vec3::ZERO,
+        Vec3::new(10.0, 0.0, 0.0),
+        Vec3::new(10.0, slope * (10.0 - cross), 0.0),
+    ];
+    let end = Vec3::new(0.0, -slope * cross, 0.0);
+    let boundary = [
+        line(corners[0], corners[1], 1),
+        line(corners[1], corners[2], 2),
+        line(corners[2], end, 3),
+    ];
+    for thin_plate in [false, true] {
+        let mut world = World::new();
+        let sheet = if thin_plate {
+            world.thin_plate_fill(&boundary, named)
+        } else {
+            world.meow_fill(&boundary, &[], 0.0, named)
+        }
+        .expect("the pieces share their end");
+        let [gap] = &sheet.gaps[..] else {
+            panic!("{:?}", sheet.gaps)
+        };
+        assert_eq!(gap.closing, GapClosing::Vertex);
+        assert!((gap.length - slope * cross).abs() < LINEAR_RESOLUTION);
+        let body = world.body(sheet.body);
+        assert_eq!((body.edges().count(), body.vertices().count()), (3, 3));
+        // Nothing is trimmed: the Edge ends where its piece does.
+        assert!(
+            body.edges()
+                .any(|e| e.curve().eval(e.t1()).coincides(end, LINEAR_RESOLUTION))
+        );
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(sheet.body)), vec![]);
+
+        // The sheet is taken on: it joins one that stands on its first side, and becomes a wall.
+        let below = [
+            Vec3::ZERO,
+            Vec3::new(10.0, 0.0, 0.0),
+            Vec3::new(10.0, 0.0, -5.0),
+            Vec3::new(0.0, 0.0, -5.0),
+        ];
+        let around: Vec<MeowPiece> = (0..4)
+            .map(|k| line(below[k], below[(k + 1) % 4], 10 + k as u32))
+            .collect();
+        let upright = world.meow_fill(&around, &[], 0.0, |cell| match cell {
+            MeowCell::Face(_) => Name::numbered(None, Token::Face, 2),
+            other => named(other),
+        });
+        let upright = upright.expect("a rectangle").body;
+        name_all(&mut world);
+        let mut knitted = world.clone();
+        let joined = knitted
+            .knit(&[sheet.body, upright], false, None)
+            .expect("they share a side");
+        assert_eq!(knitted.body(joined.body).edges().count(), 6);
+        name_all(&mut knitted);
+        assert_eq!(knitted.deep_check(Some(joined.body)), vec![]);
+        let wall = world
+            .thicken(sheet.body, 1.0, 0.0, crate::thicken_tests::cell)
+            .expect("a wall");
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(wall.body)), vec![]);
+        let volume = world.body(wall.body).mass_properties(1e-6).expect("converges").volume;
+        assert!((volume - 5.0 * slope * (10.0 - cross)).abs() < 0.01, "{volume}");
+    }
 }

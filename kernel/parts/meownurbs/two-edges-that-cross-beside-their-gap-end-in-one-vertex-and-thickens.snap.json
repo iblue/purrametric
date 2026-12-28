@@ -1,0 +1,476 @@
+{
+  "test": "meownurbs/two-edges-that-cross-beside-their-gap-end-in-one-vertex-and-thickens",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 25,
+      "edges": 64,
+      "vertices": 40,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 54070.697906269575,
+      "centroid": [
+        7.105427357601002e-15,
+        60.00098311361315,
+        -1.4210854715202004e-14
+      ],
+      "min": [
+        -83.32482368734688,
+        0.0,
+        -78.14851348783893
+      ],
+      "max": [
+        83.32482368734689,
+        120.0019662272263,
+        78.1485134878389
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 3 · Side(Sketch 3 / Arc 1)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 1)) ‹Mirror 1 · Copy(TrimSurface 1): Twin, Rank 2›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Extrude 1 · EndEdge(Sketch 1 / Arc 1)), MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 1)) ‹Mirror 1 · Copy(TrimSurface 1): Twin, Rank 2›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 2) ‹Knit 1: Piece, Around(Mirror 3 · Copy(Extrude 3 · Side(Sketch 3 / Arc 1)))›), Mirror 4 · Copy(MeowNurbs 2 · Face(Extrude 3 · EndEdge(Sketch 3 / Arc 1), Mirror 2 · Copy(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4)), MeowNurbs 1 · Copy(Sketch 4 / Line 1), Edge(Extrude 1 · Side(Sketch 1 / Arc 1)), Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4) ‹Knit 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Arc 1))›, Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 1›)))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Extrude 1 · EndEdge(Sketch 1 / Arc 1)), MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4) ‹Knit 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Arc 1))›), MeowNurbs 2 · Face(Extrude 3 · EndEdge(Sketch 3 / Arc 1), Mirror 2 · Copy(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4)), MeowNurbs 1 · Copy(Sketch 4 / Line 1), Edge(Extrude 1 · Side(Sketch 1 / Arc 1)), Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4) ‹Knit 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Arc 1))›, Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 1›))›",
+        "Fillet 1 · Blend(Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 1›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · EndEdge(Sketch 1 / Arc 1))), MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2))›",
+        "Fillet 1 · Blend(Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 1›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4))), MeowNurbs 2 · Face(Extrude 3 · EndEdge(Sketch 3 / Arc 1), Mirror 2 · Copy(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4)), MeowNurbs 1 · Copy(Sketch 4 / Line 1), Edge(Extrude 1 · Side(Sketch 1 / Arc 1)), Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4) ‹Knit 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Arc 1))›, Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 1›))›",
+        "Fillet 1 · Blend(Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 2›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · EndEdge(Sketch 1 / Arc 1))), MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2))›",
+        "Fillet 1 · Blend(Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 2›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 2)) ‹Knit 1: Piece, Around(Mirror 3 · Copy(Extrude 3 · Side(Sketch 3 / Arc 1)))›), Mirror 4 · Copy(MeowNurbs 2 · Face(Extrude 3 · EndEdge(Sketch 3 / Arc 1), Mirror 2 · Copy(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4)), MeowNurbs 1 · Copy(Sketch 4 / Line 1), Edge(Extrude 1 · Side(Sketch 1 / Arc 1)), Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4) ‹Knit 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Arc 1))›, Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 1›)))›",
+        "Fillet 1 · Blend(Extrude 1 · EndEdge(Sketch 1 / Arc 1))",
+        "Fillet 1 · Blend(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 2) ‹Knit 1: Piece, Around(Mirror 3 · Copy(Extrude 3 · Side(Sketch 3 / Arc 1)))›)",
+        "Fillet 1 · Blend(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 2) ‹Knit 1: Piece›)",
+        "Fillet 1 · Blend(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4) ‹Knit 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Arc 1))›)",
+        "Fillet 1 · Blend(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4) ‹Knit 1: Piece›)",
+        "Fillet 1 · Blend(Extrude 3 · SideEdge(Sketch 3 / SketchPoint 2))",
+        "Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · EndEdge(Sketch 1 / Arc 1)))",
+        "Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 2)) ‹Knit 1: Piece, Around(Mirror 3 · Copy(Extrude 3 · Side(Sketch 3 / Arc 1)))›)",
+        "Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 2)) ‹Knit 1: Piece›)",
+        "Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4)))",
+        "MeowNurbs 2 · Face(Extrude 3 · EndEdge(Sketch 3 / Arc 1), Mirror 2 · Copy(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4)), MeowNurbs 1 · Copy(Sketch 4 / Line 1), Edge(Extrude 1 · Side(Sketch 1 / Arc 1)), Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4) ‹Knit 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Arc 1))›, Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 1›)",
+        "MeowNurbs 3 · Face(Extrude 1 · StartEdge(Sketch 1 / Arc 1), Extrude 3 · StartEdge(Sketch 3 / Arc 1), Mirror 2 · Copy(Extrude 1 · StartEdge(Sketch 1 / Arc 1)), Mirror 3 · Copy(Extrude 3 · StartEdge(Sketch 3 / Arc 1)))",
+        "Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))",
+        "Mirror 3 · Copy(Extrude 3 · Side(Sketch 3 / Arc 1))",
+        "Mirror 4 · Copy(MeowNurbs 2 · Face(Extrude 3 · EndEdge(Sketch 3 / Arc 1), Mirror 2 · Copy(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4)), MeowNurbs 1 · Copy(Sketch 4 / Line 1), Edge(Extrude 1 · Side(Sketch 1 / Arc 1)), Extrude 1 · SideEdge(Sketch 1 / SketchPoint 4) ‹Knit 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Arc 1))›, Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 1›))"
+      ]
+    },
+    {
+      "name": "Extrude 2 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 2696.2040039643043,
+      "centroid": [
+        -44.09395991600959,
+        104.94336158543602,
+        -28.5
+      ],
+      "min": [
+        -59.150598330573835,
+        89.8867231708719,
+        -57.0
+      ],
+      "max": [
+        -29.037321501445337,
+        120.00000000000014,
+        0.0
+      ],
+      "faceNames": [
+        "Extrude 2 · Side(Sketch 2 / Arc 1)"
+      ]
+    },
+    {
+      "name": "Mirror 1 · Copy(Extrude 2 · Body())",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 2696.2040039643043,
+      "centroid": [
+        44.09395991600959,
+        104.94336158543602,
+        -28.5
+      ],
+      "min": [
+        29.037321501445337,
+        89.8867231708719,
+        -57.0
+      ],
+      "max": [
+        59.150598330573835,
+        120.00000000000014,
+        0.0
+      ],
+      "faceNames": [
+        "Mirror 1 · Copy(Extrude 2 · Side(Sketch 2 / Arc 1))"
+      ]
+    },
+    {
+      "name": "Extrude 4 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 3731.2570471647855,
+      "centroid": [
+        4.227361836584009e-6,
+        126.00000000000017,
+        0.00011758860417643291
+      ],
+      "min": [
+        -29.03729379376973,
+        119.99999000000014,
+        -31.375939129135617
+      ],
+      "max": [
+        29.037302248493404,
+        132.0000100000002,
+        31.37617430634397
+      ],
+      "faceNames": [
+        "Extrude 4 · Side(EditCurve 1)"
+      ]
+    },
+    {
+      "name": "MeowNurbs 5 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 71.26030867151968,
+      "area": 258.81985349483904,
+      "centroid": [
+        0.00031833944441668293,
+        120.50000000000233,
+        32.11190182849071
+      ],
+      "min": [
+        -29.037735717116547,
+        119.99999873259925,
+        31.375893357321594
+      ],
+      "max": [
+        29.03744824596905,
+        121.00000046500537,
+        33.21515374973952
+      ],
+      "faceNames": [
+        "MeowNurbs 5 · Face(Extrude 4 · SideEdge(EditCurve 1 · End()), Edge(Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · EndEdge(Sketch 1 / Arc 1))), MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2)), Edge(MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2), Fillet 1 · Blend(Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 1›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · EndEdge(Sketch 1 / Arc 1))), MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2))›), Edge(MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2), Fillet 1 · Blend(Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 2›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · EndEdge(Sketch 1 / Arc 1))), MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2))›))",
+        "Thicken 1 · Front(MeowNurbs 5 · Face(Extrude 4 · SideEdge(EditCurve 1 · End()), Edge(Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · EndEdge(Sketch 1 / Arc 1))), MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2)), Edge(MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2), Fillet 1 · Blend(Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 1›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · EndEdge(Sketch 1 / Arc 1))), MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2))›), Edge(MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2), Fillet 1 · Blend(Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 2›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · EndEdge(Sketch 1 / Arc 1))), MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2))›)))",
+        "Thicken 1 · Side(MeowNurbs 5 · Copy(Edge(Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · EndEdge(Sketch 1 / Arc 1))), MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2))))",
+        "Thicken 1 · Side(MeowNurbs 5 · Copy(Edge(MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2), Fillet 1 · Blend(Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 1›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · EndEdge(Sketch 1 / Arc 1))), MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2))›)))",
+        "Thicken 1 · Side(MeowNurbs 5 · Copy(Edge(MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2), Fillet 1 · Blend(Edge(Mirror 2 · Copy(Extrude 1 · Side(Sketch 1 / Arc 1))) ‹Mirror 2: Twin, Rank 2›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Mirror 2 · Copy(Extrude 1 · EndEdge(Sketch 1 / Arc 1))), MeowNurbs 1 · Face(Sketch 4 / Line 1, Sketch 4 / Line 3, Sketch 4 / Arc 1, Sketch 4 / Arc 2))›)))",
+        "Thicken 1 · Side(MeowNurbs 5 · Copy(Extrude 4 · SideEdge(EditCurve 1 · End())))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 67,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 8,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 1,
+        "MatrixRounds": 30
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 67,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "TrimSurface 1",
+      "counters": {
+        "CandidatePairs": 8,
+        "Classifications": 4,
+        "CurveEvaluations": 426,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 1,
+        "IsolationParts": 306,
+        "LeafCopies": 7,
+        "MarchingSteps": 32,
+        "NewtonSolves": 58,
+        "NewtonSteps": 66,
+        "Projections": 17,
+        "RootSteps": 60,
+        "SubdivisionPairs": 1,
+        "SurfaceEvaluations": 711,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Mirror 1",
+      "counters": {
+        "CandidatePairs": 8,
+        "Classifications": 5,
+        "CurveEvaluations": 736,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 1,
+        "IsolationParts": 205,
+        "LeafCopies": 12,
+        "MarchingSteps": 32,
+        "NewtonSolves": 57,
+        "NewtonSteps": 66,
+        "Projections": 19,
+        "RootSteps": 60,
+        "SubdivisionPairs": 1,
+        "SurfaceEvaluations": 965,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Mirror 2",
+      "counters": {
+        "CurveEvaluations": 586,
+        "SurfaceEvaluations": 562
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 67,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Mirror 3",
+      "counters": {
+        "CurveEvaluations": 60,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "CandidatePairs": 80,
+        "Classifications": 20,
+        "CurveEvaluations": 2496,
+        "CurveSurfaceIntersections": 36,
+        "LeafCopies": 41,
+        "Projections": 863,
+        "RootSteps": 36,
+        "SurfaceEvaluations": 286
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 168,
+        "Projections": 37
+      }
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 185,
+        "Projections": 8,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Knit 2",
+      "counters": {
+        "BandParts": 36,
+        "CandidatePairs": 56,
+        "Classifications": 12,
+        "CurveEvaluations": 4211,
+        "CurveSurfaceIntersections": 32,
+        "LeafCopies": 22,
+        "NewtonSolves": 21,
+        "NewtonSteps": 42,
+        "Projections": 626,
+        "QuadratureIntervals": 64,
+        "RootSteps": 65,
+        "SurfaceEvaluations": 1892
+      }
+    },
+    {
+      "feature": "MeowNurbs 2",
+      "counters": {
+        "CurveEvaluations": 12928,
+        "Fits": 6,
+        "MatrixRounds": 393,
+        "NewtonSolves": 1749,
+        "NewtonSteps": 2482,
+        "NotConverged": 3,
+        "Projections": 74,
+        "QuadratureIntervals": 128,
+        "RootSteps": 6,
+        "SurfaceEvaluations": 14981
+      }
+    },
+    {
+      "feature": "Mirror 4",
+      "counters": {
+        "CurveEvaluations": 983,
+        "NewtonSolves": 4,
+        "NewtonSteps": 8,
+        "Projections": 14,
+        "RootSteps": 3,
+        "SurfaceEvaluations": 842
+      }
+    },
+    {
+      "feature": "MeowNurbs 3",
+      "counters": {
+        "CurveEvaluations": 202,
+        "Projections": 26,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Knit 3",
+      "counters": {
+        "CandidatePairs": 80,
+        "Classifications": 8,
+        "CurveEvaluations": 1400,
+        "CurveSurfaceIntersections": 36,
+        "LeafCopies": 17,
+        "NewtonSolves": 5,
+        "NewtonSteps": 10,
+        "Projections": 404,
+        "RootSteps": 39,
+        "SurfaceEvaluations": 140
+      }
+    },
+    {
+      "feature": "Knit 5",
+      "counters": {
+        "BandParts": 98,
+        "CandidatePairs": 208,
+        "Classifications": 19,
+        "CurveEvaluations": 49904,
+        "CurveSurfaceIntersections": 59,
+        "Fits": 7,
+        "LeafCopies": 49,
+        "MatrixRounds": 571,
+        "NewtonSolves": 7834,
+        "NewtonSteps": 11588,
+        "Projections": 7350,
+        "QuadratureIntervals": 128,
+        "RootSteps": 87,
+        "SurfaceEvaluations": 40782
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 2309,
+        "Classifications": 136,
+        "CurveEvaluations": 61906,
+        "CurveSurfaceIntersections": 194,
+        "Fits": 64,
+        "IsolationParts": 728,
+        "LeafCopies": 110,
+        "MarchingSteps": 128,
+        "MatrixRounds": 4161,
+        "NewtonSolves": 6770,
+        "NewtonSteps": 3904,
+        "Projections": 6329,
+        "QuadratureIntervals": 40,
+        "RootSteps": 1571,
+        "SurfaceEvaluations": 113464,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "EditCurve 1",
+      "counters": {
+        "CurveEvaluations": 364,
+        "MatrixRounds": 4,
+        "NewtonSolves": 58,
+        "NewtonSteps": 16,
+        "Projections": 36,
+        "QuadratureIntervals": 1,
+        "Rebuilds": 1
+      }
+    },
+    {
+      "feature": "Extrude 4",
+      "counters": {
+        "CurveEvaluations": 122,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "DeleteFace 3",
+      "counters": {
+        "CurveEvaluations": 4737,
+        "CurveSurfaceIntersections": 6,
+        "LeafCopies": 15,
+        "NewtonSolves": 226,
+        "NewtonSteps": 157,
+        "Projections": 1000,
+        "RootSteps": 135,
+        "SurfaceEvaluations": 4137
+      }
+    },
+    {
+      "feature": "MeowNurbs 5",
+      "counters": {
+        "CurveEvaluations": 1685,
+        "Fits": 2,
+        "MatrixRounds": 10,
+        "NewtonSolves": 80,
+        "NewtonSteps": 44,
+        "Projections": 256,
+        "QuadratureIntervals": 14,
+        "RootSteps": 30,
+        "SurfaceEvaluations": 1401
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "CurveEvaluations": 3057,
+        "CurveSurfaceIntersections": 8,
+        "Fits": 2,
+        "LeafCopies": 7,
+        "MatrixRounds": 8,
+        "NewtonSolves": 87,
+        "NewtonSteps": 52,
+        "Projections": 420,
+        "QuadratureIntervals": 4,
+        "RootSteps": 48,
+        "SurfaceEvaluations": 3056
+      }
+    }
+  ]
+}
