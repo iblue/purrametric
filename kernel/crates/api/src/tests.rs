@@ -17,9 +17,9 @@ use pm_protocol::feature::{
     LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView,
     OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
     PlaneMiddle, PlanePick, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild,
-    ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide,
-    ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
-    Vary,
+    ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin,
+    SweepOrientation, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
@@ -10045,23 +10045,27 @@ fn a_rectangle_revolves_about_its_side_into_a_cylinder_and_survives_the_file() {
 
 #[test]
 fn a_rectangle_swept_along_a_line_of_another_sketch_is_a_block_and_survives_the_file() {
-    swept_through_the_file(0.0, None);
+    swept_through_the_file(0.0, None, SweepOrientation::FollowsPath);
 }
 
 #[test]
 fn a_twisted_sweep_survives_the_file_with_its_twist() {
-    swept_through_the_file(0.7, None);
+    swept_through_the_file(0.7, None, SweepOrientation::FollowsPath);
 }
 
 #[test]
 fn a_sweep_with_a_direction_chosen_survives_the_file_with_it() {
     // The line has a direction of its own and keeps it; the one chosen is kept for curves in space.
-    swept_through_the_file(0.0, Some(AxisChoice::Base { axis: BaseAxis::Z }));
+    swept_through_the_file(
+        0.0,
+        Some(AxisChoice::Base { axis: BaseAxis::Z }),
+        SweepOrientation::FollowsPath,
+    );
 }
 
-/// A rectangle swept along a line of another sketch with the twist `twist` and the direction `direction`: a block of
-/// six faces, saved and opened again with the same spec; a twist of 0 and no direction are not written.
-fn swept_through_the_file(twist: f64, direction: Option<AxisChoice>) {
+/// A rectangle swept along a line of another sketch with the twist `twist` and the direction `direction`, moved as
+/// `orientation` says: a block of six faces, saved and opened again with the same spec. Returns the file.
+fn swept_through_the_file(twist: f64, direction: Option<AxisChoice>, orientation: SweepOrientation) -> String {
     let mut ui = Ui::new();
     let (region, _) = rectangle_on_top(&mut ui);
     let (with_path, _) = part(ui.send(RequestBody::Edit {
@@ -10107,6 +10111,7 @@ fn swept_through_the_file(twist: f64, direction: Option<AxisChoice>) {
             operation: ToolOperation::NewBody,
         },
         direction,
+        orientation,
     };
     let (swept, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -10126,22 +10131,45 @@ fn swept_through_the_file(twist: f64, direction: Option<AxisChoice>) {
     let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
     assert_eq!(file["features"][2]["spec"]["twist"], serde_json::json!(twist));
     assert_eq!(!file["features"][2]["spec"]["direction"].is_null(), direction.is_some());
-    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
     assert_eq!(opened.features[2].status, FeatureStatus::Ok);
     let FeatureSpec::Sweep {
         twist: reopened,
         direction: chosen,
+        orientation: moved,
         ..
     } = &opened.features[2].spec
     else {
         panic!("a sweep")
     };
-    assert_eq!(*reopened, twist);
+    assert_eq!((*reopened, *moved), (twist, orientation));
     assert_eq!(
         *chosen, direction,
         "a base axis names nothing, so the sessions agree on it"
     );
     assert_eq!(views[0].bodies[0].faces.len(), 6);
+    content
+}
+
+#[test]
+fn a_sweep_that_keeps_the_direction_of_its_profile_survives_the_file_and_a_file_without_the_choice_turns_it() {
+    let content = swept_through_the_file(0.0, None, SweepOrientation::Kept);
+    let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    let spec = file["features"][2]["spec"].as_object_mut().expect("the sweep");
+    assert_eq!(spec.remove("orientation"), Some(serde_json::json!("kept")));
+    let content = file.to_string();
+    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[2].status, FeatureStatus::Ok);
+    assert!(matches!(
+        opened.features[2].spec,
+        FeatureSpec::Sweep {
+            orientation: SweepOrientation::FollowsPath,
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -11431,6 +11459,7 @@ fn a_wire_swept_along_a_helix_is_a_spring_and_one_thicker_than_the_pitch_fails()
             operation: ToolOperation::NewBody,
         },
         direction: None,
+        orientation: SweepOrientation::FollowsPath,
     };
     let swept = insert(&mut ui, sweep(region));
     assert!(
@@ -11527,6 +11556,7 @@ fn a_sweep_along_a_spline_that_crosses_itself_names_the_spline() {
                 operation: ToolOperation::NewBody,
             },
             direction: None,
+            orientation: SweepOrientation::FollowsPath,
         },
     );
     let FeatureStatus::Failed { error } = &failed.features[failed.features.len() - 1].status else {

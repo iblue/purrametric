@@ -415,8 +415,8 @@ pub(crate) fn project_sweep(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Bo
                 Comparison::Less | Comparison::Within => return (start, d0),
                 Comparison::Greater => {}
             }
-            // Only a profile in the normal plane through the spine makes its station a foot on the spine.
-            // Otherwise a converged foot can be on the far side of the swept profile.
+            // Only a profile in the normal plane through the spine, turned with it, makes its station a foot on the
+            // spine. Otherwise a converged foot can be on the far side of the swept profile.
             let spine = s.spine().derivatives(s.at(), 1);
             let tangent = spine.at(1).normalized().expect("the spine of a Sweep has a tangent");
             let height = spine.at(0).dot(tangent);
@@ -425,7 +425,7 @@ pub(crate) fn project_sweep(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Bo
                 Comparison::Within => true,
                 Comparison::Less | Comparison::Greater => false,
             };
-            if in_plane(low) && in_plane(high) {
+            if s.motion().follows() && in_plane(low) && in_plane(high) {
                 return (start, d0);
             }
         }
@@ -2203,9 +2203,28 @@ mod tests {
         }
     }
 
+    /// The circle of [`sweeps`] moved along the circle and the ellipse without turning, as far as the spine crosses its
+    /// plane.
+    fn translational_sweeps() -> Vec<(Surface, Box2)> {
+        use pm_geometry::{SweepMotion, SweepSurface};
+        [4, 8]
+            .map(|k| {
+                let (turning, range) = sweeps().swap_remove(k);
+                let Surface::Sweep(sweep) = &turning else {
+                    unreachable!("a sweep")
+                };
+                let motion = SweepMotion::translating(sweep.spine().clone(), sweep.at());
+                let moved = SweepSurface::along(sweep.profile().clone(), motion);
+                let v1 = range.max.y.min(1.2);
+                let range = b(range.min.x, range.max.x, 0.0, v1);
+                (Surface::Sweep(std::sync::Arc::new(moved)), range)
+            })
+            .into()
+    }
+
     #[test]
     fn a_sweep_projects_from_its_cross_sections_as_the_general_way_does() {
-        for (s, range) in sweeps() {
+        for (s, range) in sweeps().into_iter().chain(translational_sweeps()) {
             let Surface::Sweep(sweep) = &s else {
                 unreachable!("a sweep")
             };

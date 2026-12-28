@@ -7,10 +7,10 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, OrientedBox, PARAMETER_RESOLUTION, Quadrature, Range,
-    SolveError, Transform, UpperBound, Vec2, Vec3, binomial, clamp_exact, classify, compare_exact, compare_parameters,
-    equal_exact, is_sliver, larger_exact, parameter_resolution_at, parameter_step, part_bounds, same_parameter,
-    smaller_exact,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, OrientedBox, PARAMETER_RESOLUTION, Quadrature,
+    QuadratureTarget, Range, SolveError, Transform, UpperBound, Vec2, Vec3, binomial, clamp_exact, classify,
+    compare_exact, compare_parameters, equal_exact, is_sliver, larger_exact, parameter_resolution_at, parameter_step,
+    part_bounds, same_parameter, smaller_exact,
 };
 
 use crate::analytic_box::box3;
@@ -408,6 +408,17 @@ pub trait SurfaceEval {
     /// A box in space that surely contains the image of `region`: conservative and deterministic. On a [`Surface`]
     /// the box of an empty region is empty; a type is only asked for one that is not.
     fn bounding_box(&self, region: Box2) -> Box3;
+
+    /// As [`SurfaceEval::bounding_box`], for telling whether the image of `region` lies within the linear resolution
+    /// of something: the box of a type that grows its box by that resolution is here grown by the rounding of its
+    /// coordinates only. A type without such a growth, and one that is built from the boxes of its curves, gives its
+    /// bounding box.
+    ///
+    /// # Cost
+    /// That of [`SurfaceEval::bounding_box`].
+    fn tight_box(&self, region: Box2) -> Box3 {
+        self.bounding_box(region)
+    }
 
     /// A cone that surely contains every normal over `region`: conservative and deterministic. Over a region of no
     /// width in one direction, a line of the parameter plane along which an edge of a face runs, it holds the normals
@@ -1426,40 +1437,24 @@ impl DerivativeEnclosures {
     }
 }
 
-/// Integrates the speed of a regular path over its smooth spans with a length target per chord.
+/// The length of a path: the integral of its speed over its smooth spans, each to the parameter resolution times its
+/// length, but not finer than [`MODEL_SPACING`], the rounding of the points themselves. A span whose ends are one point
+/// has the length of its loop, and one along which the path stands still has none.
 ///
 /// # Preconditions
-/// The breaks are ordered. Each span with identical endpoints has zero length.
+/// The breaks are ascending and finite; the speed is nowhere negative.
 ///
 /// # Errors
 /// [`SolveError::NotConverged`] if the quadrature fails to meet the target on a span.
 ///
 /// # Cost
-/// Two point evaluations and one adaptive quadrature per span, no intermediate path allocation.
-pub(crate) fn length_over_spans(
-    spans: &[f64],
-    point: impl Fn(f64) -> Vec3,
-    speed: impl Fn(f64) -> f64,
-) -> Result<f64, SolveError> {
-    let mut length = 0.0;
-    for w in spans.windows(2) {
-        let chord = point(w[0]).dist(point(w[1]));
-        if compare_exact(
-            chord,
-            0.0,
-            "a length as computed: only a span whose ends are one point is skipped, a short one has the floor",
-        ) == Ordering::Equal
-        {
-            continue;
-        }
-        let target = larger_exact(
-            PARAMETER_RESOLUTION * chord,
-            MODEL_SPACING,
-            "a target and its floor, the larger of which the quadrature meets; a tie changes nothing",
-        );
-        length += Quadrature::integrate(&speed, w[0], w[1], target)?;
-    }
-    Ok(length)
+/// One adaptive quadrature per span.
+pub(crate) fn length_over_spans(spans: &[f64], speed: impl Fn(f64) -> f64) -> Result<f64, SolveError> {
+    let target = QuadratureTarget::relative_or_absolute(PARAMETER_RESOLUTION, MODEL_SPACING);
+    spans
+        .windows(2)
+        .map(|w| Quadrature::integrate(&speed, w[0], w[1], target))
+        .sum()
 }
 
 /// A curve t → (x, y, z).
@@ -1650,6 +1645,27 @@ pub trait CurveEval {
     /// A box that surely contains the curve over [t0, t1]: conservative and deterministic.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3;
 
+    /// As [`CurveEval::bounding_box`], for telling whether the curve over [t0, t1] lies within the linear resolution
+    /// of something: grown by the rounding of its coordinates only, where the bounding box is grown by that
+    /// resolution.
+    ///
+    /// # Cost
+    /// That of [`CurveEval::bounding_box`], without what it keeps.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveEval, NurbsCurve};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    ///
+    /// // A flat arc: its bounding box is as thick as twice the linear resolution, its tight box has no thickness.
+    /// let arc = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0), Vec3::new(2.0, 0.0, 0.0)]).expect("an arc");
+    /// assert!(arc.bounding_box(0.0, 1.0).max.z >= LINEAR_RESOLUTION);
+    /// assert!(arc.tight_box(0.0, 1.0).max.z < LINEAR_RESOLUTION / 1e3);
+    /// ```
+    fn tight_box(&self, t0: f64, t1: f64) -> Box3 {
+        self.bounding_box(t0, t1)
+    }
+
     /// A box that surely contains the curve over [t0, t1], a part of one of its spans, for telling that part apart
     /// from another curve: tighter than [`CurveEval::bounding_box`] where a type can box a part of a piece cheaply
     /// (the cut parts of a curve on a surface, see [`crate::SurfaceCurve`]), otherwise that box.
@@ -1740,10 +1756,10 @@ pub trait CurveEval {
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError>;
 
     /// The arc length over [t0, t1] by the quadrature of |C′| per span, each with the target parameter resolution
-    /// times the length of its chord: [`CurveEval::length`] of the curves without a closed form, and the general case
-    /// against which a closed form is tested. The target is at least [`MODEL_SPACING`]: on a span a micrometre long far
-    /// from the origin the relative target would fall below the rounding of the points themselves. The spans are cut
-    /// where the curve turns round ([`CurveEval::speed_spans`]).
+    /// times its length: [`CurveEval::length`] of the curves without a closed form, and the general case against which a
+    /// closed form is tested. The target is at least [`MODEL_SPACING`]: on a span a micrometre long far from the origin
+    /// the relative target would fall below the rounding of the points themselves. The spans are cut where the curve
+    /// turns round ([`CurveEval::speed_spans`]); one that closes counts in full.
     ///
     /// # Preconditions
     /// The range is finite.
@@ -1755,7 +1771,7 @@ pub trait CurveEval {
     /// One allocation for the spans, the evaluations of the derivative that the quadrature needs per span.
     fn quadrature_length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
         let spans = self.speed_spans(t0, t1);
-        length_over_spans(&spans, |t| self.eval(t), |t| self.derivative(t).length())
+        length_over_spans(&spans, |t| self.derivative(t).length())
     }
 
     /// The boundaries of the parts of [t0, t1] over which the speed |C′| is integrated, ascending, with t0 and t1: the
@@ -1774,9 +1790,9 @@ pub trait CurveEval {
     }
 
     /// The arc length over [t0, t1] and the first moment of the arc about the origin, ∫ C·|C′| dt: the centroid of the
-    /// arc by its length times that length, which sums over the curves of a chain. By the quadrature per span of |C′|
-    /// and of (C − C(start of the span))·|C′| over the chord of the span, a length like the first, so that one target
-    /// serves all four: that of [`CurveEval::quadrature_length`].
+    /// arc by its length times that length, which sums over the curves of a chain. By one quadrature per span of |C′|
+    /// and of (C − C(start of the span))·|C′| over an estimate of the length of the span ([`Quadrature::kronrod`]): a
+    /// length like the first, so that one target serves all four, that of [`CurveEval::quadrature_length`].
     ///
     /// # Returns
     /// The length and the moment; both 0 for a range whose spans are points.
@@ -1788,7 +1804,8 @@ pub trait CurveEval {
     /// [`SolveError::NotConverged`] if the quadrature does not reach its target on a span.
     ///
     /// # Cost
-    /// One allocation for the spans, an evaluation of the point and of the derivative per node of the quadrature.
+    /// One allocation for the spans, 15 evaluations of the derivative per span for the estimate, and one of the point and
+    /// of the derivative per node of the quadrature.
     ///
     /// # Examples
     /// ```
@@ -1802,32 +1819,26 @@ pub trait CurveEval {
     /// assert!((moment * (1.0 / length) - Vec3::new(3.0, 0.0, 0.0)).length() < 1e-12);
     /// ```
     fn length_moment(&self, t0: f64, t1: f64) -> Result<(f64, Vec3), SolveError> {
-        let spans = self.speed_spans(t0, t1);
+        let target = QuadratureTarget::relative_or_absolute(PARAMETER_RESOLUTION, MODEL_SPACING);
         let (mut length, mut moment) = (0.0, Vec3::ZERO);
-        for w in spans.windows(2) {
-            let from = self.eval(w[0]);
-            let chord = from.dist(self.eval(w[1]));
-            if compare_exact(
-                chord,
-                0.0,
-                "a length as computed: only a span whose ends are one point is skipped, a short one has the floor",
-            ) == Ordering::Equal
-            {
+        for span in self.speed_spans(t0, t1).windows(2) {
+            let estimate = Quadrature::kronrod(|t| self.derivative(t).length(), span[0], span[1]);
+            if equal_exact(
+                &estimate,
+                &0.0,
+                "a sum of speeds as computed: only a span along which the curve stands still has none",
+            ) {
                 continue;
             }
+            let from = self.eval(span[0]);
             let weighted = |t: f64| {
                 let speed = self.derivative(t).length();
-                let offset = (self.eval(t) - from) * (speed / chord);
+                let offset = (self.eval(t) - from) * (speed / estimate);
                 [speed, offset.x, offset.y, offset.z]
             };
-            let target = larger_exact(
-                PARAMETER_RESOLUTION * chord,
-                MODEL_SPACING,
-                "a target and its floor, the larger of which the quadrature meets; a tie changes nothing",
-            );
-            let [arc, x, y, z] = Quadrature::integrate(weighted, w[0], w[1], target)?;
+            let [arc, x, y, z] = Quadrature::integrate(weighted, span[0], span[1], target)?;
             length += arc;
-            moment = moment + from * arc + Vec3::new(x, y, z) * chord;
+            moment = moment + from * arc + Vec3::new(x, y, z) * estimate;
         }
         Ok((length, moment))
     }
@@ -2176,6 +2187,14 @@ mod tests {
             let line = Box2::new(start, start + rise);
             assert_eq!(s.span_regions(line).collect::<Vec<_>>(), [line]);
         }
+    }
+
+    #[test]
+    fn a_path_that_stands_still_has_no_length_and_one_that_closes_in_a_span_has_that_of_its_loop() {
+        assert_eq!(length_over_spans(&[0.0, 1.0, 2.0], |_| 0.0), Ok(0.0));
+        let circle = Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 3.0);
+        let length = length_over_spans(&[0.0, TAU], |t| circle.derivative(t).length()).expect("converges");
+        assert!((length - 3.0 * TAU).abs() < 1e-10);
     }
 
     #[test]
