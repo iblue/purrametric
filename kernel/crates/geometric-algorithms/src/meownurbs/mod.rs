@@ -41,6 +41,7 @@ mod closed;
 mod course;
 mod domain;
 mod dome;
+mod light;
 mod meow;
 mod plate;
 mod policy;
@@ -348,23 +349,37 @@ pub struct MeowFill {
 /// maximum local tolerance may repeat the refinement once with twice the position corrections.
 /// A reflex corner on a single projected boundary can add a scalar height fit before the spatial fit.
 /// Its projected coordinates are fixed, so one factorization handles all orders together.
+/// Of a chain with four corners and no guides a net of a few control points takes the place of the fill where it is as
+/// good ([`Setup::light_net`]): at most 31 of them, with at most 147 unknowns each.
 pub fn meow_fill(src: &MeowSource, loops: &[Vec<FillEdge>], guides: &Guides) -> Result<MeowFill, MeowFailure> {
     assert!(
         !loops.is_empty() && loops.iter().all(|l| !l.is_empty()),
         "a fill is bounded by chains of at least one piece each"
     );
     let s = Setup::new(src, loops)?;
+    let fill = refined_fill(&s, guides)?;
+    if guides.any() {
+        return Ok(fill);
+    }
+    Ok(s.light_net(&fill).unwrap_or(fill))
+}
+
+/// The fill of `s` on a grid that is refined until it meets its pieces.
+///
+/// # Errors
+/// [`MeowFailure`] where no fill is built.
+fn refined_fill(s: &Setup, guides: &Guides) -> Result<MeowFill, MeowFailure> {
     if s.turns_outward()
-        && let Ok(fill) = refine(&s, guides, POSITION_ROUNDS, true)
+        && let Ok(fill) = refine(s, guides, POSITION_ROUNDS, true)
         && !exceeds_local_tolerance(fill.deviation)
     {
         return Ok(fill);
     }
-    let fill = refine(&s, guides, POSITION_ROUNDS, false)?;
+    let fill = refine(s, guides, POSITION_ROUNDS, false)?;
     if s.top == Continuity::G0 && exceeds_local_tolerance(fill.deviation) {
         // Position residuals determine which spans to halve. Correct them further before marking
         // on every grid, including the first one, and keep only a fit inside the model limit.
-        if let Ok(corrected) = refine(&s, guides, POSITION_ROUNDS + POSITION_ROUNDS, false)
+        if let Ok(corrected) = refine(s, guides, POSITION_ROUNDS + POSITION_ROUNDS, false)
             && !exceeds_local_tolerance(corrected.deviation)
         {
             return Ok(corrected);
@@ -1885,6 +1900,8 @@ const BOX_SAMPLES: usize = 16;
 mod bends_tests;
 #[cfg(test)]
 mod closed_tests;
+#[cfg(test)]
+mod light_tests;
 #[cfg(test)]
 mod place_tests;
 #[cfg(test)]

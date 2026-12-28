@@ -184,7 +184,7 @@ The two directions need not stand at right angles.
 
 ## Patches
 
-A fill of four sides with a **chosen net** (degree and spans, at least 1 each) is the light patch of class A work: its rows meet the conditions of its sides as far as the net allows, its other control points lie nearest to the fill without a chosen net (which is the fairest), and what it misses is reported. It is a choice of meowNURBS ([meownurbs.md](meownurbs.md)) and not a feature of its own: the boundary, its conditions and its names are the same.
+A fill of four sides with a **chosen net** (degree and spans, at least 1 each) is the light patch of class A work: its rows meet the conditions of its sides as far as the net allows, its other control points lie nearest to the fill without a chosen net (the fairest one, or a light net that is at most 1 % less fair and wins only where no net is chosen), and what it misses is reported. It is a choice of meowNURBS ([meownurbs.md](meownurbs.md)) and not a feature of its own: the boundary, its conditions and its names are the same.
 
 | Case | Result |
 |---|---|

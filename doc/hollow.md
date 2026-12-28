@@ -237,9 +237,27 @@ There is no choice among branches, because only the one arises.
 | sharp, one of the faces with distance 0 (boundary of an opening) | five | the branch through it |
 | sharp, no point between the ends (the offsets do not meet next to the edge) | none | `EdgeLost` |
 | sharp, the offsets touch at the point instead of intersecting | – | `EdgeLost` |
-| sharp, the branch leaves the region between two known points (the edge moves differently in between than at its points) | – | what follows fails at `VertexSplits` or `EdgeLost` |
+| sharp, the branch leaves the region of a Face short of a known end (the edge moves differently between its points than at them) | five | the region of that Face grows and the branch is followed anew ([Where the branch leaves its region](#where-the-branch-leaves-its-region)) |
 
 The search remains the general case against which `branch_near` is tested. Offset Surface and Thicken use the same `skin`.
+
+### Where the branch leaves its region
+
+The region of a Face is told by five places of each Edge. Where two Faces cross at a small angle, the new Edge can move much farther between the places than at them: at the slanted end of a tube, cut at 40 degrees, up to 2.2 times the thickness between them and 1.2 times at them. The branch followed there ends on the border of the region, although both surfaces go on.
+
+*Rule: a branch that ends where only the region ends, short of an end of its Edge, has left the region if every one of the five places has a point. The region of the Face whose border it ended on grows, only the offset of that Face is made again, and the branch is followed anew.* A place without a point tells that the offsets have parted there, and the branch ends or runs away however large the region is: in `offset-a-face-of-a-cut-bin` a round and a cylinder no longer meet at the middle of their Edge, and both ends of the branch run down the cylinder for ever. A state of its own tells it (`PlannedEdge::leaves`), apart from a surface that ends and from an Edge that is lost. Any other Edge on that Face is followed again only where the offset over the larger region is another surface, as a fitted one can be.
+
+Whether a branch stops short of an end is told by the feet of the two known ends on it, in the direction of the branch (`left_at` in `skin/edge`):
+
+| The feet of the two ends | Short |
+|---|---|
+| an end lies beside the branch, its foot at an end of the branch | at that end of the branch |
+| both on the branch against the order of the Edge, the place it was followed from after both or before both | at the end of the branch beyond that place: the branch nearly closes, and one end of the Edge is reached the other way around |
+| both on the branch in the order of the Edge, the place beside both | nowhere: the new Edge keeps a part of the old one beside that place |
+| both on the branch against the order of the Edge, the place between them | nowhere: the Edge has collapsed |
+
+The bound comes from the crossing. Two offsets that move by at most d and cross at the angle α meet within d / sin α of where they were. The place of the crossing is known to the linear resolution over sin α, which must not exceed the largest local tolerance, so no crossing is determined below sin α = 1/100 (`open_sine`); there the new Edge is the curve between its two images (`EdgeKind::Bisector`) and nothing is followed. The room of a Face doubles up to 100 times the largest distance, at most seven times. A Face stays as it is at that bound, where its offset does not reach farther, and where it is made one with another over a band and would leave the surface they share; the plan then goes on with what it has.
+
 
 ### Sliding contacts
 
@@ -663,6 +681,8 @@ Measured with `library run --out` over the 445 parts, on main with this branch: 
 5. **Extend across a fold of the loft** (report 213439): the natural continuation of the loft folds about a quarter to half a turn beyond the circular arc (S_u → 0, where circle and line run against each other). Extend finds this correctly (`CrossesItself`), but only after 3.4 s: the geodesics of length 64 approach the fold with tiny steps (du/ds ≈ 1/|S_u|), and the fit of the boundary curve needs about 4000 of them. No geodesic crosses the fold, so a check in the path does not apply; a fold check before the fit does not know the region of the face yet. Clean would be that the domain of a loft ends where its surface folds (S_u × S_v = 0 in the continuation), like `DomainLimit::Folds` for the map of a section. Then the geodesic would end at the fold, and Extend would fail quickly with `SurfaceEnds(face, Folds)` instead of `CrossesItself`. This costs a search for roots of S_u × S_v in `LoftSurface::domain` and hits Extend, Boolean and blend on every loft beyond its sections; to be decided is whether the kind of error may change and what `domain` may cost.
 6. **Offset close to a center of curvature** (report 223109: hexagon, swept twisted along an arc 5.7 mm beside the path, hollow outward). We build up to 3.1 mm; 3.2 to 3.4 fail cleanly with `VertexSplits`, from 3.5 with `SurfaceEnds` (the offset is no longer proven over the face itself). In between, the center of curvature lies closer to the new edge than an eighth of the room, the offset keeps no room, and the new edge runs out of its region. A finer search of the room (ten halvings) ends at 3.2 and 3.3 in a kernel bug further back and is not taken over. Clean would be the order vertex, edge, face here too: trace the edge on the offsets along its curve and carry out the proof of the surface only over the region that the new loops bound, instead of over a box that is estimated before the edges.
 7. **A plan that fails runs all its rounds first.** A skin plan goes round by round, with each gap it finds made part of the next, and that it fails is seen only in the last of them. Every round intersects the images anew. In `hollow-of-a-box-below-a-disc-that-stands-on-a-rod-through-it` the plan of the solid and that of a piece fail either way and the pieces build the Body; since two Vertices that meet leave a gap they fail three and two rounds later, and the Hollow takes 624 marching steps instead of 192.
+8. **A Vertex whose three offsets meet twice** (`VertexSplits`). Two bent tubes on a flat bottom, one end slanted by 40 degrees, hollowed outside (the part of `hollow-2-of-bent-tubes-past-the-line-between-their-bottom-and-an-end`): walls of 0.15 to 7 mm build, 7.5 and 8 mm fail. The offsets of the bottom and of the end meet in a line that passes through the offset of the tube at two points, 45 mm apart at 7.5 mm. Each corner seeks its point on its own (`corner_point`), from another start, and some arrive at the other one. The point is a property of the Vertex and not of the Face that asks: all corners of the same three Faces have to take one point, the one the Vertex moves to as the thickness grows from zero, followed along the way its three normals give. Where the two points meet and vanish the solid has no such corner any more, and the error has to name that size.
+9. **Thin walls** (`Boolean.IntersectionFailed.NotConverged`). The same part fails inside at 0.001, 0.01, 0.1 and 0.15 mm and builds from 0.2 mm, outside it fails at 0.001, 0.01 and 0.1 mm and builds from 0.15 mm. An intersection in the Boolean does not converge; which pair of Faces it is, and why, is not known yet.
 
 ## Errors of the feature
 

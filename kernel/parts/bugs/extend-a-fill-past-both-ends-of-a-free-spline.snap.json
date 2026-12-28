@@ -67,20 +67,20 @@
         "BandParts": 44,
         "BlendSections": 3103,
         "Classifications": 628,
-        "CurveEvaluations": 309466,
+        "CurveEvaluations": 308997,
         "CurveSurfaceIntersections": 548,
         "Fits": 62,
         "IsolationParts": 4034,
         "LeafCopies": 43,
-        "MarchingSteps": 3867,
+        "MarchingSteps": 3845,
         "MatrixRounds": 4084,
-        "NewtonSolves": 51799,
-        "NewtonSteps": 52884,
+        "NewtonSolves": 51738,
+        "NewtonSteps": 52826,
         "NotConverged": 98,
-        "Projections": 31819,
-        "RootSteps": 63138,
-        "SurfaceEvaluations": 365041,
-        "SurfaceIntersections": 38
+        "Projections": 31799,
+        "RootSteps": 63135,
+        "SurfaceEvaluations": 364681,
+        "SurfaceIntersections": 34
       }
     },
     {
@@ -128,7 +128,7 @@
       "counters": {
         "BlendSections": 1462,
         "Classifications": 51,
-        "CurveEvaluations": 88004,
+        "CurveEvaluations": 88201,
         "CurveSurfaceIntersections": 98,
         "Fits": 35,
         "IsolationParts": 339,
@@ -161,14 +161,16 @@
     {
       "feature": "MeowNurbs 3",
       "counters": {
-        "CurveEvaluations": 8126,
+        "CurveEvaluations": 16902,
         "Fits": 4,
-        "MatrixRounds": 76,
+        "LightNetSolves": 48,
+        "LightNets": 4,
+        "MatrixRounds": 538,
         "NewtonSolves": 840,
         "NewtonSteps": 1071,
         "Projections": 112,
-        "QuadratureIntervals": 136,
-        "SurfaceEvaluations": 15398
+        "QuadratureIntervals": 544,
+        "SurfaceEvaluations": 30734
       }
     },
     {
@@ -180,7 +182,7 @@
     {
       "feature": "ExtendSurface 1",
       "counters": {
-        "CurveEvaluations": 2892,
+        "CurveEvaluations": 2912,
         "Fits": 5,
         "LeafCopies": 33,
         "MatrixRounds": 1397,
@@ -189,7 +191,7 @@
         "NotConverged": 14,
         "Projections": 344,
         "RootSteps": 66,
-        "SurfaceEvaluations": 420451
+        "SurfaceEvaluations": 420491
       }
     }
   ]

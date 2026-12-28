@@ -71,21 +71,21 @@
       "vertices": 4,
       "genus": 0,
       "volume": 0.0,
-      "area": 520.5270764961043,
+      "area": 520.5271505914241,
       "centroid": [
-        -13.05586885585369,
-        12.196867593852701,
-        55.1797725613598
+        -13.055868698533677,
+        12.19653621763333,
+        55.28229714623761
       ],
       "min": [
-        -30.098295146056884,
-        6.696850398052132,
-        44.60554960766194
+        -30.09830580671664,
+        6.696188775221233,
+        44.605550997062004
       ],
       "max": [
-        3.9865574343495043,
-        17.69688478965327,
-        65.75399551505765
+        3.986568409649285,
+        17.696883660045426,
+        65.95904329541322
       ],
       "faceNames": [
         "MeowNurbs 1 · Face(SpatialSketch 2 / Line 1, SpatialSketch 2 / Line 2, Sweep 2 · EndEdge(Sketch 1 / Arc 1), Edge(OffsetSurface 1 · Face(Sweep 2 · Side(Sketch 1 / Arc 1, SpatialSketch 1 / ControlPointSpline 1))) ‹OffsetSurface 1: Twin, Rank 4›)"
@@ -214,15 +214,16 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 14011,
+        "CurveEvaluations": 24137,
         "Fits": 4,
-        "MatrixRounds": 135,
-        "NewtonSolves": 781,
-        "NewtonSteps": 1098,
+        "LightNets": 1,
+        "MatrixRounds": 114,
+        "NewtonSolves": 620,
+        "NewtonSteps": 990,
         "Projections": 85,
-        "QuadratureIntervals": 72,
+        "QuadratureIntervals": 288,
         "RootSteps": 12,
-        "SurfaceEvaluations": 12421
+        "SurfaceEvaluations": 16748
       }
     },
     {
@@ -234,14 +235,14 @@
     {
       "feature": "MeowNurbs 2",
       "counters": {
-        "CurveEvaluations": 47345,
+        "CurveEvaluations": 69293,
         "Fits": 4,
-        "MatrixRounds": 979,
+        "MatrixRounds": 1037,
         "NewtonSolves": 2460,
         "NewtonSteps": 3634,
         "Projections": 132,
-        "QuadratureIntervals": 246,
-        "SurfaceEvaluations": 49093
+        "QuadratureIntervals": 738,
+        "SurfaceEvaluations": 63655
       }
     },
     {
@@ -261,14 +262,14 @@
     {
       "feature": "MeowNurbs 3",
       "counters": {
-        "CurveEvaluations": 67130,
+        "CurveEvaluations": 89102,
         "Fits": 4,
-        "MatrixRounds": 1335,
+        "MatrixRounds": 1393,
         "NewtonSolves": 2768,
         "NewtonSteps": 4298,
         "Projections": 130,
-        "QuadratureIntervals": 400,
-        "SurfaceEvaluations": 65658
+        "QuadratureIntervals": 880,
+        "SurfaceEvaluations": 80244
       }
     }
   ]

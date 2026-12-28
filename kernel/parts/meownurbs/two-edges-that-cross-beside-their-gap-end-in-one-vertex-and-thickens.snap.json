@@ -324,14 +324,14 @@
     {
       "feature": "MeowNurbs 2",
       "counters": {
-        "CurveEvaluations": 12928,
+        "CurveEvaluations": 17656,
         "Fits": 6,
-        "MatrixRounds": 393,
+        "MatrixRounds": 433,
         "NewtonSolves": 1749,
         "NewtonSteps": 2482,
         "NotConverged": 3,
         "Projections": 74,
-        "QuadratureIntervals": 128,
+        "QuadratureIntervals": 512,
         "RootSteps": 6,
         "SurfaceEvaluations": 14981
       }
@@ -386,7 +386,7 @@
         "Projections": 7350,
         "QuadratureIntervals": 128,
         "RootSteps": 87,
-        "SurfaceEvaluations": 40782
+        "SurfaceEvaluations": 40722
       }
     },
     {
@@ -451,9 +451,9 @@
         "NewtonSolves": 80,
         "NewtonSteps": 44,
         "Projections": 256,
-        "QuadratureIntervals": 14,
+        "QuadratureIntervals": 15,
         "RootSteps": 30,
-        "SurfaceEvaluations": 1401
+        "SurfaceEvaluations": 1393
       }
     },
     {
@@ -469,7 +469,7 @@
         "Projections": 420,
         "QuadratureIntervals": 4,
         "RootSteps": 48,
-        "SurfaceEvaluations": 3056
+        "SurfaceEvaluations": 3048
       }
     }
   ]

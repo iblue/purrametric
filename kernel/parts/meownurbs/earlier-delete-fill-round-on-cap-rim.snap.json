@@ -102,7 +102,7 @@
       "counters": {
         "BlendSections": 4714,
         "Classifications": 130,
-        "CurveEvaluations": 140447,
+        "CurveEvaluations": 140463,
         "CurveSurfaceIntersections": 197,
         "Fits": 138,
         "IsolationParts": 230,
@@ -114,7 +114,7 @@
         "NotConverged": 97,
         "Projections": 8147,
         "RootSteps": 1235,
-        "SurfaceEvaluations": 147652,
+        "SurfaceEvaluations": 147664,
         "SurfaceIntersections": 2
       }
     },
@@ -134,36 +134,38 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 8386,
+        "CurveEvaluations": 13114,
         "Fits": 4,
-        "MatrixRounds": 130,
+        "MatrixRounds": 188,
         "NewtonSolves": 1061,
         "NewtonSteps": 1220,
         "Projections": 112,
-        "QuadratureIntervals": 296,
+        "QuadratureIntervals": 1184,
         "RootSteps": 4,
-        "SurfaceEvaluations": 19357
+        "SurfaceEvaluations": 30549
       }
     },
     {
       "feature": "MeowNurbs 2",
       "counters": {
-        "CurveEvaluations": 5742,
+        "CurveEvaluations": 13294,
         "Fits": 4,
-        "MatrixRounds": 24,
+        "LightNetSolves": 10,
+        "LightNets": 10,
+        "MatrixRounds": 928,
         "NewtonSolves": 356,
         "NewtonSteps": 454,
         "Projections": 136,
-        "QuadratureIntervals": 48,
-        "SurfaceEvaluations": 8637
+        "QuadratureIntervals": 192,
+        "SurfaceEvaluations": 17197
       }
     },
     {
       "feature": "MeowNurbs 3",
       "counters": {
-        "CurveEvaluations": 5491,
+        "CurveEvaluations": 10219,
         "Fits": 4,
-        "MatrixRounds": 70,
+        "MatrixRounds": 128,
         "NewtonSolves": 451,
         "NewtonSteps": 656,
         "Projections": 54,
@@ -173,14 +175,16 @@
     {
       "feature": "MeowNurbs 4",
       "counters": {
-        "CurveEvaluations": 5818,
+        "CurveEvaluations": 13370,
         "Fits": 4,
-        "MatrixRounds": 24,
+        "LightNetSolves": 10,
+        "LightNets": 10,
+        "MatrixRounds": 928,
         "NewtonSolves": 370,
         "NewtonSteps": 450,
         "Projections": 136,
-        "QuadratureIntervals": 48,
-        "SurfaceEvaluations": 8721
+        "QuadratureIntervals": 192,
+        "SurfaceEvaluations": 17281
       }
     },
     {

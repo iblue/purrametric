@@ -269,7 +269,12 @@ const SECTION: f64 = 10.0;
 
 /// The patch of a torus about the z axis whose section, of the radius [`SECTION`], runs from the angle `v0` to `v1`
 /// at `major` from the axis and turns by `turn`; of a sphere for `major` 0. All sides held in `continuity`.
-fn turned_patch(major: f64, turn: f64, (v0, v1): (f64, f64), continuity: Continuity) -> (MeowSource, Vec<FillEdge>) {
+pub(super) fn turned_patch(
+    major: f64,
+    turn: f64,
+    (v0, v1): (f64, f64),
+    continuity: Continuity,
+) -> (MeowSource, Vec<FillEdge>) {
     let frame = || Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
     let held = |curve: Circle, (t0, t1): (f64, f64), pcurve: Line2, along: bool| MeowEdge {
         kind: MeowEdgeKind::Chosen {
@@ -1065,7 +1070,7 @@ fn a_side_that_meets_the_next_at_a_shallow_corner_needs_no_knot_line_there() {
 
 /// The side of a rectangle in the plane of y and z at `x`: a line of the length `first` along y, an arc of `radius`
 /// that turns by `turn` toward z, and a line of the length `last`; and its end.
-fn line_arc_line(x: f64, first: f64, (radius, turn): (f64, f64), last: f64) -> (Vec<MeowEdge>, Vec3) {
+pub(super) fn line_arc_line(x: f64, first: f64, (radius, turn): (f64, f64), last: f64) -> (Vec<MeowEdge>, Vec3) {
     let corner = Vec3::new(x, first, 0.0);
     let round = arc(corner + Vec3::Z * radius, radius, -FRAC_PI_2, turn - FRAC_PI_2);
     let from = round.curve.eval(round.t1);
@@ -1074,14 +1079,23 @@ fn line_arc_line(x: f64, first: f64, (radius, turn): (f64, f64), last: f64) -> (
     (vec![segment(start, corner), round, segment(from, end)], end)
 }
 
-/// The fill between two sides that run from y = 0 to their ends, and the two lines between these; the first side lies
-/// at x = 0.
-fn between_sides(one: (Vec<MeowEdge>, Vec3), two: (Vec<MeowEdge>, Vec3), x: f64) -> MeowFill {
+/// The boundary of two sides that run from y = 0 to their ends, and the two lines between these; the first side lies at
+/// x = 0.
+pub(super) fn outline_between(
+    one: (Vec<MeowEdge>, Vec3),
+    two: (Vec<MeowEdge>, Vec3),
+    x: f64,
+) -> (MeowSource, Vec<FillEdge>) {
     let mut edges: Vec<(MeowEdge, bool)> = one.0.into_iter().map(|edge| (edge, true)).collect();
     edges.push((segment(one.1, two.1), true));
     edges.extend(two.0.into_iter().rev().map(|edge| (edge, false)));
     edges.push((segment(Vec3::ZERO, Vec3::new(x, 0.0, 0.0)), false));
-    filled(&in_position(edges))
+    in_position(edges)
+}
+
+/// The fill of [`outline_between`].
+fn between_sides(one: (Vec<MeowEdge>, Vec3), two: (Vec<MeowEdge>, Vec3), x: f64) -> MeowFill {
+    filled(&outline_between(one, two, x))
 }
 
 #[test]

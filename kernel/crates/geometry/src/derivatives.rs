@@ -432,6 +432,51 @@ impl SurfaceDerivatives {
         Some((curvature, dn.dot(a) + n.dot(third + b * 2.0)))
     }
 
+    /// |∇h|², the square of how much the curvature changes from place to place, in 1/mm⁴: h is the second fundamental
+    /// form, ∇h its covariant derivative, and the square that of its components in an orthonormal frame of the tangent
+    /// plane. It depends on the surface alone, not on its parameters or on its facing; it is 0 on planes, spheres and
+    /// cylinders of revolution, and on an extrusion the square of the rate of the curvature of the profile.
+    ///
+    /// ∇h is symmetric in its three places (the equations of Codazzi), so ∇h(d, d, d), which is the rate of the normal
+    /// curvature in the direction d ([`SurfaceDerivatives::normal_curvature_rate`]), says all of it: in a frame (e₁, e₂)
+    /// it is c₀ x³ + 3 c₁ x² y + 3 c₂ x y² + c₃ y³ for d = (x, y), and |∇h|² = c₀² + 3 c₁² + 3 c₂² + c₃².
+    ///
+    /// ## Algorithm
+    /// 1. The rates along e₁ and e₂ are c₀ and c₃.
+    /// 2. Those along the two diagonals are (±c₀ + 3 c₁ ± 3 c₂ + c₃) / 2√2, whose sum and difference give c₁ and c₂.
+    ///
+    /// # Returns
+    /// None where the normal vanishes (a pole) or a direction has no resolved change of the parameters.
+    ///
+    /// # Preconditions
+    /// `order` = [`MAX_DERIVATIVE_ORDER`].
+    ///
+    /// # Cost
+    /// Four times [`SurfaceDerivatives::normal_curvature_rate`]; no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Sphere, SurfaceEval, Torus};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let change = |d: pm_geometry::SurfaceDerivatives| d.squared_curvature_change().expect("regular");
+    /// assert!(change(Sphere::new(frame, 2.0).derivatives(0.3, 0.4, 3)) < 1e-20);
+    /// assert!(change(Torus::new(frame, 5.0, 2.0).derivatives(0.3, 0.4, 3)) > 1e-6);
+    /// ```
+    pub fn squared_curvature_change(&self) -> Option<f64> {
+        let normal = self.normal()?;
+        let first = self.at(1, 0).normalized()?;
+        let second = normal.cross(first);
+        let rate = |direction: Vec3| Some(self.normal_curvature_rate(normal, direction.normalized()?)?.1);
+        let (c0, c3) = (rate(first)?, rate(second)?);
+        let (rising, falling) = (rate(first + second)?, rate(second - first)?);
+        let root = sqrt(2.0);
+        let c1 = (root * (rising + falling) - c3) / 3.0;
+        let c2 = (root * (rising - falling) - c0) / 3.0;
+        Some(c0 * c0 + 3.0 * (c1 * c1 + c2 * c2) + c3 * c3)
+    }
+
     /// How much the normal curvature in the unit tangent direction `direction` changes at most when that direction is
     /// turned within the tangent plane by the angle `turn`: |dκ_n/dφ| · turn + (κ₁ − κ₂) · turn². In the basis of
     /// `direction` and the unit vector perpendicular to it in the tangent plane, with δ and δ⊥ their parameters, the
@@ -1455,6 +1500,49 @@ impl CurveDerivatives {
         Some(d2.perpendicular_to(t) * (1.0 / d1.dot(d1)))
     }
 
+    /// The derivatives of the same curve by its length s instead of its parameter, up to the same order: the unit tangent
+    /// T, the curvature vector κ and its rate. With the speed v = |C′| and its derivatives v′ and v″ by the parameter
+    /// they follow from C″ = v² κ + v′ T and C‴ = v³ κ′ + 3 v v′ κ + v″ T. Empty where C′ vanishes.
+    ///
+    /// # Preconditions
+    /// The order lies between 1 and 3.
+    ///
+    /// # Cost
+    /// Constant time without allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, CurveEval, Frame};
+    /// use pm_numerics::Vec3;
+    /// // A circle of radius 2 at the angle 0: by its length it turns back with 1/2, and that turns with 1/4.
+    /// let circle = Curve::Circle(Circle::new(Frame::WORLD, 2.0));
+    /// let by_length = circle.derivatives(0.0, 3).by_length().expect("a circle moves");
+    /// assert!(by_length.at(1).coincides(Vec3::Y, 1e-14));
+    /// assert!(by_length.at(2).coincides(Vec3::X * -0.5, 1e-14));
+    /// assert!(by_length.at(3).coincides(Vec3::Y * -0.25, 1e-14));
+    /// ```
+    pub fn by_length(&self) -> Option<CurveDerivatives> {
+        assert!(
+            (1..=3).contains(&self.order),
+            "the derivatives by the length are known for the orders 1 to 3, got {}",
+            self.order
+        );
+        let tangent = self.at(1).normalized()?;
+        let [_, speed, speed_rate, speed_second] = self.arc_length(0.0, self.order);
+        let mut by_length = CurveDerivatives::new(self.order);
+        by_length.set(0, self.at(0));
+        by_length.set(1, tangent);
+        if self.order >= 2 {
+            let bend = (self.at(2) - tangent * speed_rate) * (1.0 / (speed * speed));
+            by_length.set(2, bend);
+            if self.order == 3 {
+                let rest = self.at(3) - bend * (3.0 * speed * speed_rate) - tangent * speed_second;
+                by_length.set(3, rest * (1.0 / (speed * speed * speed)));
+            }
+        }
+        Some(by_length)
+    }
+
     /// The signed curvature about `axis`: (C′ × C″) · axis / |C′|³, positive where the curve bends counterclockwise
     /// seen from the tip of `axis`. For a curve in a plane with the unit normal `axis` it is the curvature with its
     /// sign, the length of [`CurveDerivatives::curvature`]. Empty where C′ vanishes.
@@ -1568,6 +1656,79 @@ impl PCurveDerivatives {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The derivatives at (0.4, 0.3) of the graph z = f(x, y) with x = u + a v and y = b v + c u², f = x³/9 + x y² / 7.
+    fn graph(a: f64, b: f64, c: f64, (x, y): (f64, f64)) -> SurfaceDerivatives {
+        use crate::{KnotVector, NurbsSurface, SurfaceEval};
+        // One Bézier patch of degree 6 over [0, 1]² through the graph, fitted at as many places as it has points.
+        let knots = std::sync::Arc::new(KnotVector::clamped_uniform(6, 1).expect("one span"));
+        let at = |u: f64, v: f64| {
+            let (x, y) = (u + a * v, b * v + c * u * u);
+            Vec3::new(x, y, x * x * x / 9.0 + x * y * y / 7.0)
+        };
+        let mut square = pm_numerics::Matrix::zeros(7, 7);
+        for i in 0..7 {
+            let basis = knots.basis(i as f64 / 6.0, 0);
+            (0..7).for_each(|r| square[(i, r)] = basis.at(0, r));
+        }
+        let mut squared = pm_numerics::Matrix::zeros(7, 7);
+        for (i, j) in (0..7).flat_map(|i| (0..7).map(move |j| (i, j))) {
+            squared[(i, j)] = (0..7).map(|k| square[(k, i)] * square[(k, j)]).sum();
+        }
+        let factored = squared.cholesky().expect("the places settle the points");
+        let through = |values: Vec<Vec3>| -> Vec<Vec3> {
+            let right: Vec<Vec3> = (0..7)
+                .map(|r| (0..7).fold(Vec3::ZERO, |sum, i| sum + values[i] * square[(i, r)]))
+                .collect();
+            factored.solve_points(&right)
+        };
+        let rows: Vec<Vec<Vec3>> = (0..7)
+            .map(|i| through((0..7).map(|j| at(i as f64 / 6.0, j as f64 / 6.0)).collect()))
+            .collect();
+        let columns: Vec<Vec<Vec3>> = (0..7)
+            .map(|j| through(rows.iter().map(|row| row[j]).collect()))
+            .collect();
+        let points = (0..7)
+            .flat_map(|i| columns.iter().map(move |column| column[i]))
+            .collect();
+        let surface = NurbsSurface::new(knots.clone(), knots, points, Vec::new()).expect("a graph is regular");
+        // The parameters of the place (x, y).
+        let (mut u, mut v) = (x, y);
+        for _ in 0..60 {
+            (u, v) = (x - a * v, (y - c * u * u) / b);
+        }
+        surface.derivatives(u, v, 3)
+    }
+
+    #[test]
+    fn the_change_of_the_curvature_belongs_to_the_surface_and_not_to_its_parameters() {
+        let straight = graph(0.0, 1.0, 0.0, (0.4, 0.3))
+            .squared_curvature_change()
+            .expect("regular");
+        let oblique = graph(0.3, 1.2, 0.2, (0.4, 0.3))
+            .squared_curvature_change()
+            .expect("regular");
+        assert!(straight > 0.1, "{straight}");
+        assert!((straight - oblique).abs() < 1e-6 * straight, "{straight} {oblique}");
+    }
+
+    #[test]
+    fn the_change_of_the_curvature_of_a_torus_is_the_known_one() {
+        use crate::{Frame, SurfaceEval, Torus};
+        // Along the circle of latitude the curvature is cos v / w with w = R + r cos v and along the section 1/r. The
+        // only components that do not vanish are the three alike of the derivative along the section of that of the
+        // latitude: (cos v / w)′ / r = −R sin v / (r w²).
+        let (major, minor, v) = (5.0, 2.0, 0.7);
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let d = Torus::new(frame, major, minor).derivatives(0.3, v, 3);
+        let wide = major + minor * pm_numerics::cos(v);
+        let component = major * pm_numerics::sin(v) / (minor * wide * wide);
+        let change = d.squared_curvature_change().expect("regular");
+        assert!(
+            (change - 3.0 * component * component).abs() < 1e-12 * change,
+            "{change}"
+        );
+    }
 
     #[test]
     fn the_acceleration_of_a_curve_on_a_surface_inverts_the_chain_rule() {
@@ -1871,6 +2032,37 @@ mod tests {
         let k = d.curvature().expect("C′ does not vanish");
         assert!((k - Vec3::new(-1.0 / 3.0, 0.0, 0.0)).length() < 1e-15);
         assert_eq!(CurveDerivatives::new(2).curvature(), None);
+    }
+
+    #[test]
+    fn the_derivatives_by_the_length_do_not_depend_on_the_speed() {
+        // (t, t², t³) at t = 1, and the same curve run by t = 1 + w + w² + w³ at w = 0
+        let (d1, d2, d3) = (
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(0.0, 2.0, 6.0),
+            Vec3::new(0.0, 0.0, 6.0),
+        );
+        let (t1, t2, t3) = (1.0, 2.0, 6.0);
+        let derivatives = |values: [Vec3; 3]| {
+            let mut d = CurveDerivatives::new(3);
+            values
+                .into_iter()
+                .enumerate()
+                .for_each(|(k, value)| d.set(k + 1, value));
+            d.by_length().expect("C′ does not vanish")
+        };
+        let one = derivatives([d1, d2, d3]);
+        let other = derivatives([
+            d1 * t1,
+            d2 * (t1 * t1) + d1 * t2,
+            d3 * (t1 * t1 * t1) + d2 * (3.0 * t1 * t2) + d1 * t3,
+        ]);
+        for order in 1..=3 {
+            assert!((one.at(order) - other.at(order)).length() < 1e-14, "order {order}");
+        }
+        // the unit tangent, and the curvature vector square to it
+        assert!((one.at(1).length() - 1.0).abs() < 1e-15 && one.at(1).dot(one.at(2)).abs() < 1e-15);
+        assert!(CurveDerivatives::new(3).by_length().is_none());
     }
 
     #[test]

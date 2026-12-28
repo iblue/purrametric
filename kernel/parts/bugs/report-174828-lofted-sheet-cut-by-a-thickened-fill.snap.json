@@ -73,7 +73,7 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 3997,
+        "CurveEvaluations": 4319,
         "MatrixRounds": 90,
         "QuadratureIntervals": 23,
         "SurfaceEvaluations": 540
@@ -115,13 +115,13 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 32211,
+        "CurveEvaluations": 36939,
         "Fits": 4,
-        "MatrixRounds": 754,
+        "MatrixRounds": 812,
         "NewtonSolves": 4113,
         "NewtonSteps": 5789,
         "Projections": 65,
-        "QuadratureIntervals": 288,
+        "QuadratureIntervals": 576,
         "SurfaceEvaluations": 31731
       }
     },
@@ -135,7 +135,7 @@
         "Projections": 196,
         "QuadratureIntervals": 532,
         "RootSteps": 39,
-        "SurfaceEvaluations": 48998
+        "SurfaceEvaluations": 46990
       }
     },
     {

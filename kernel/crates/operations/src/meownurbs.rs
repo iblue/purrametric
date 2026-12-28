@@ -16,10 +16,11 @@
 //! | 7 The fill | the surface by meowNURBS or the thin plate, then per piece its curve on the surface, and the sheet |
 //! | 8 The net | with a chosen net, the surface rebuilt as that net, held to the pieces with their continuity |
 //!
-//! With a chosen net step 6 is left out, as the face is to lie on the net. The fill of step 7 meets the boundary as well
-//! as a fine net can and is the fairest there is; the chosen net is the one nearest to it whose rows along the boundary
-//! continue the faces beside ([`crate::freeform`]), with U along the first piece. Four pieces meet at its corners; of
-//! another number of pieces the corners of the loop part the sides.
+//! With a chosen net step 6 is left out, as the face is to lie on the net. The fill of step 7 is the fairest on a fine
+//! grid, or a net of few control points that is as good ([`pm_geometric_algorithms::meow_fill`]); whichever it is, the
+//! face lies on the chosen net, the one nearest to that fill whose rows along the boundary continue the faces beside
+//! ([`crate::freeform`]), with U along the first piece. Four pieces meet at its corners; of another number of pieces the
+//! corners of the loop part the sides.
 //!
 //! The world is changed only from step 6 on, and a fill that is no valid face or has no such net is removed again.
 //!

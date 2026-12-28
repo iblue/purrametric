@@ -300,6 +300,47 @@ fn a_light_net_joins_two_sheets_tangent_and_keeps_its_boundary() {
 }
 
 #[test]
+fn a_chosen_net_wins_over_the_light_net_the_fill_takes_by_itself() {
+    // Two straight sides and two that are one curve moved: a light net passes everything.
+    let mut world = World::new();
+    let wave = |y: f64, n| {
+        let at = |x, z| Vec3::new(x, y, z);
+        cubic([at(0.0, 0.0), at(10.0, 4.0), at(20.0, 4.0), at(30.0, 0.0)], n)
+    };
+    let pieces = [
+        wave(0.0, 1),
+        line(Vec3::new(30.0, 0.0, 0.0), Vec3::new(30.0, 20.0, 0.0), 2),
+        wave(20.0, 3),
+        line(Vec3::new(0.0, 20.0, 0.0), Vec3::ZERO, 4),
+    ];
+    let space = |world: &World, body| {
+        let face = world.body(body).faces().next().expect("a face");
+        NetSpace::of(face.surface()).expect("a net")
+    };
+    let faired = Faired::MeowNurbs {
+        guides: &[],
+        strength: 0.0,
+    };
+    let by_itself = world.meow_fill(&pieces, &[], 0.0, named).expect("a fill").body;
+    let light = space(&world, by_itself);
+    // At most 13 control points along each direction, as no light net has more.
+    assert!(
+        [0, 1].iter().all(|&axis| light.degree[axis] + light.spans[axis] <= 13),
+        "{light:?}"
+    );
+    // Finer than any light net along U, and of a degree none has along V.
+    let chosen = NetSpace {
+        degree: [5, 2],
+        spans: [12, 3],
+    };
+    let fill = world
+        .net_fill(&pieces, faired, chosen, named)
+        .expect("a fill on the net");
+    assert_eq!(fill.missed, []);
+    assert_eq!(space(&world, fill.body), chosen);
+}
+
+#[test]
 fn a_net_too_light_for_its_boundary_fails_with_the_piece_and_leaves_nothing() {
     let mut world = World::new();
     let at = |x: f64, z: f64| Vec3::new(x, 0.0, z);

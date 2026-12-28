@@ -75,7 +75,8 @@ use pm_cache::Cache;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, Range, Transform, UpperBound,
     Vec2, Vec3, bernstein_product, binomial, classify, compare_exact, compare_parameters, compare_with_tolerance,
-    equal_exact, larger_exact, part_bound, same_parameter, smaller_exact, smallest_exact, total_order_key,
+    equal_exact, gauss_legendre, larger_exact, part_bound, same_parameter, smaller_exact, smallest_exact,
+    total_order_key,
 };
 
 use crate::approximation::HigherDerivativeBounds;
@@ -907,6 +908,60 @@ impl NurbsSurface {
     /// it.
     pub fn knot_range(&self) -> Box2 {
         Self::knot_box(&self.u_knots, &self.v_knots)
+    }
+
+    /// ∫ |∇h|² dA over the whole range of the knots, in 1/mm²: how much the curvature of the surface changes over its own
+    /// area ([`SurfaceDerivatives::squared_curvature_change`]), whatever its parameters. It is 0 for planes, spheres and
+    /// cylinders of revolution, and a surface twice as large has a quarter of it.
+    ///
+    /// # Parameters
+    /// - `nodes`: the nodes of Gauss per knot interval and direction. The integrand is no polynomial: the more a surface
+    ///   turns within an interval, the more it takes.
+    ///
+    /// # Returns
+    /// None where a place has no curvature.
+    ///
+    /// # Preconditions
+    /// `nodes` ≥ 1.
+    ///
+    /// # Cost
+    /// `nodes`² evaluations of the third derivatives per pair of knot intervals.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{KnotVector, NurbsSurface};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let span = Arc::new(KnotVector::clamped_uniform(1, 1).expect("one span"));
+    /// let corners = [(0.0, 0.0), (0.0, 5.0), (9.0, 0.0), (9.0, 5.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    /// let plane = NurbsSurface::new(span.clone(), span, corners.to_vec(), Vec::new()).expect("a patch");
+    /// assert!(plane.curvature_variation(4).expect("regular") < 1e-20);
+    /// ```
+    pub fn curvature_variation(&self, nodes: usize) -> Option<f64> {
+        let (us, vs) = self.spans(self.knot_range());
+        let (x, w) = gauss_legendre(nodes);
+        let places = |breaks: &[f64]| -> Vec<(f64, f64)> {
+            let within = |ends: &[f64]| {
+                let (middle, half) = ((ends[0] + ends[1]) / 2.0, (ends[1] - ends[0]) / 2.0);
+                x.iter()
+                    .zip(&w)
+                    .map(|(x, w)| (middle + half * x, half * w))
+                    .collect::<Vec<_>>()
+            };
+            breaks.windows(2).flat_map(within).collect()
+        };
+        let (us, vs) = (places(&us), places(&vs));
+        let mut sum = 0.0;
+        for &(u, along_u) in &us {
+            for &(v, along_v) in &vs {
+                let d = self.derivatives(u, v, MAX_DERIVATIVE_ORDER);
+                let area = d.at(1, 0).cross(d.at(0, 1)).length();
+                sum += d.squared_curvature_change()? * area * along_u * along_v;
+            }
+        }
+        Some(sum)
     }
 
     fn knot_box(u: &KnotVector, v: &KnotVector) -> Box2 {
