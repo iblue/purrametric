@@ -2589,6 +2589,8 @@ export const en = {
   'error.Operation.Thicken.SurfaceEnds':
     'The surface of {o0} has no offset at this thickness: it reaches its centre of curvature, or the surface ends.',
   'error.Operation.Thicken.Collapses': '{o0} would keep no length: the thickness is too large for the faces beside it.',
+  'error.Operation.Thicken.VertexEnds':
+    'The three faces at {o0} no longer meet in a point once they have moved by {n0} mm. Choose a smaller thickness.',
   'error.Operation.Thicken.VertexSplits':
     'The offset faces no longer meet in one point at {o0}: a new edge would have to appear there.',
   'error.Operation.Thicken.OverlapsAtRim':
@@ -2725,6 +2727,8 @@ export const en = {
   'error.Operation.Offset.SurfaceEnds':
     'The surface of {o0} cannot be moved this far: it would reach its centre of curvature, or the surface ends.',
   'error.Operation.Offset.Collapses': '{o0} would keep no length: the faces beside it are moved too far.',
+  'error.Operation.Offset.VertexEnds':
+    'The three faces at {o0} no longer meet in a point once they have moved by {n0} mm. Choose a smaller distance.',
   'error.Operation.Offset.VertexSplits':
     'The moved faces no longer meet in one point at {o0}: a new edge would have to appear there.',
   'error.Operation.Offset.OverlapsAtRim':

@@ -936,7 +936,10 @@ impl Coded for OperationFailure {
                     PatchError::Skin(SkinError::SurfaceEnds(_)) => "SurfaceEnds",
                     PatchError::Skin(SkinError::Collapses(_)) => "Collapses",
                     PatchError::Skin(
-                        SkinError::VertexSplits(_) | SkinError::OverlapsAtRim(_) | SkinError::Unclosed(_),
+                        SkinError::VertexSplits(_)
+                        | SkinError::VertexEnds { .. }
+                        | SkinError::OverlapsAtRim(_)
+                        | SkinError::Unclosed(_),
                     ) => "DoesNotClose",
                     PatchError::Skin(SkinError::EdgeLost(_)) => "EdgeEnds",
                     PatchError::Skin(SkinError::Steps(_)) => "Steps",
@@ -948,6 +951,7 @@ impl Coded for OperationFailure {
                 data.segment("Offset").segment("NothingLeft").number(*reach);
             }
             OperationError::OffsetFaces(OffsetFacesError::Skin(error)) | OperationError::Skin(error) => {
+                skin_numbers(error, data);
                 data.segment("Offset").segment(skin_segment(error));
             }
             OperationError::UnevenWall(_) => {
@@ -973,8 +977,12 @@ impl Coded for OperationFailure {
                 });
             }
             OperationError::Thicken(error) => {
-                if let ThickenError::FacesPart { angle, .. } = error {
-                    data.number(*angle);
+                match error {
+                    ThickenError::FacesPart { angle, .. } => {
+                        data.number(*angle);
+                    }
+                    ThickenError::Skin(error) => skin_numbers(error, data),
+                    ThickenError::SidesDoNotClose(_) | ThickenError::SideFails(_) => {}
                 }
                 data.segment("Thicken").segment(match error {
                     // The two images of one face, on the two sides of the sheet.
@@ -1373,12 +1381,20 @@ impl Coded for LoftError {
     }
 }
 
+/// Appends the numbers of a failure of a skin: how far its faces have moved when a vertex is gone, in mm.
+fn skin_numbers(error: &SkinError, data: &mut ErrorData) {
+    if let SkinError::VertexEnds { at, .. } = error {
+        data.number(*at);
+    }
+}
+
 /// The segment of the code of a failure of a skin, behind that of the operation that took the skin.
 fn skin_segment(error: &SkinError) -> &'static str {
     match error {
         SkinError::SurfaceEnds(_) => "SurfaceEnds",
         SkinError::Collapses(_) => "Collapses",
         SkinError::VertexSplits(_) => "VertexSplits",
+        SkinError::VertexEnds { .. } => "VertexEnds",
         SkinError::OverlapsAtRim(_) => "OverlapsAtRim",
         SkinError::EdgeLost(_) => "EdgeLost",
         SkinError::Steps(_) => "Steps",
@@ -2997,6 +3013,39 @@ mod tests {
             let view = error_view(&FeatureError::Operation(failure), &mut names);
             assert_eq!(view.code, code);
             assert_eq!(view.objects, vec![names.id(&object)], "{code}");
+        }
+    }
+
+    #[test]
+    fn a_vertex_that_is_gone_on_the_way_tells_how_far_its_faces_had_moved() {
+        use pm_arena::Id;
+        use pm_topology::VertexId;
+
+        let error = SkinError::VertexEnds {
+            vertex: VertexId::from_index(4),
+            at: 1.25,
+        };
+        for (operation, error, code) in [
+            (
+                OperationKind::OffsetFaces,
+                OperationError::OffsetFaces(OffsetFacesError::Skin(error)),
+                "Operation.Offset.VertexEnds",
+            ),
+            (
+                OperationKind::Thicken,
+                OperationError::Thicken(ThickenError::Skin(error)),
+                "Operation.Thicken.VertexEnds",
+            ),
+        ] {
+            let mut names = NameTable::new();
+            let failure = OperationFailure {
+                operation,
+                error,
+                objects: vec![face()],
+                position: None,
+            };
+            let view = error_view(&FeatureError::Operation(failure), &mut names);
+            assert_eq!((view.code.as_str(), view.numbers), (code, vec![1.25]));
         }
     }
 

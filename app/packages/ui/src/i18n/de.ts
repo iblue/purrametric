@@ -2714,6 +2714,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Thicken.SurfaceEnds':
     'Die Fläche von {o0} hat bei dieser Dicke keinen Offset: Sie erreicht ihren Krümmungsmittelpunkt, oder die Fläche endet.',
   'error.Operation.Thicken.Collapses': '{o0} behielte keine Länge: Die Dicke ist zu groß für die Flächen daneben.',
+  'error.Operation.Thicken.VertexEnds':
+    'Die drei Flächen an {o0} treffen sich nicht mehr in einem Punkt, sobald sie um {n0} mm verschoben sind. Wähle eine geringere Dicke.',
   'error.Operation.Thicken.VertexSplits':
     'Die versetzten Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
   'error.Operation.Thicken.OverlapsAtRim':
@@ -2862,6 +2864,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Offset.SurfaceEnds':
     'Die Fläche von {o0} lässt sich nicht so weit verschieben: Sie erreichte ihren Krümmungsmittelpunkt, oder die Fläche endet.',
   'error.Operation.Offset.Collapses': '{o0} behielte keine Länge: Die Flächen daneben werden zu weit verschoben.',
+  'error.Operation.Offset.VertexEnds':
+    'Die drei Flächen an {o0} treffen sich nicht mehr in einem Punkt, sobald sie um {n0} mm verschoben sind. Wähle einen kleineren Abstand.',
   'error.Operation.Offset.VertexSplits':
     'Die verschobenen Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
   'error.Operation.Offset.OverlapsAtRim':

@@ -183,10 +183,9 @@ pub(super) fn beside(
             })
         })
         .collect();
-    let follows = |image: &Moving| image.on_own && !matches!(image.surface, Surface::Blend(_));
     let interior = 1..EDGE_PLACES;
     let lost = points[interior.clone()].iter().flatten().all(|place| place.tangent);
-    if lost && follows(a) && follows(b) {
+    if lost && a.is_followed() && b.is_followed() {
         let followed = |k: usize| {
             let uv = images[k].uv;
             let place = edge.curve().eval(part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k));
