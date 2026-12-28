@@ -42,7 +42,17 @@ How a remaining gap between the two loose ends of the only open chain is closed 
 | farther than the maximum local tolerance | a straight segment, or the short free rim between the ends | warning |
 | any of these gaps, and the fill cannot be built | | error that names the shortest gap, its length and the two pieces, and then the reason |
 
-A segment shorter than the maximum local tolerance cannot stand in a curved fill: the Edges lie on the fill within tolerances of that size, so the Vertices at both ends of the segment would lie on each other. A planar boundary meets its plane exactly and keeps the segment.
+A segment shorter than the maximum local tolerance cannot stand in a curved fill: the Edges lie on the fill within tolerances of that size, so the Vertices at both ends of the segment would lie on each other. A planar fill follows the same rule, so that what closes a gap does not depend on whether its boundary happens to lie in a plane.
+
+**Two pieces that cross right beside such a gap.** Whether a planar boundary meets itself is asked in one place for every contour in a plane: planar surfaces and fills, extrusions of open contours, and drafted ends. Two pieces that follow each other in the contour share their corner:
+
+| The two ends at the corner | A crossing beside the corner |
+|---|---|
+| meet within the linear resolution | the contour crosses itself: it is refused, however close to the corner the crossing lies |
+| lie apart, and from the crossing to the corner both pieces stay within that distance of each other and are shorter than the shortest Edge of that tolerance (ten times the distance) | belongs to the common end: the Vertex spans the distance and holds both pieces over the whole stretch; both Edges keep their full length |
+| lie apart, and the pieces leave each other by more somewhere before the corner, or the stretch is as long as such an Edge or longer | the contour crosses itself: it is refused. A longer stretch encloses a region that Edges can represent |
+
+The limit is the measured distance of the two ends, never the most a Vertex may have.
 
 **Whatever closes a gap by itself is said.** Every gap the fill closes between two selected pieces, along a free rim, as a straight segment or by a Vertex, is a warning of the feature with its length, the two pieces whose ends it joins and the place, however short it is: the step it makes shows in the fill. In the fill and in its solver an added piece is of a kind of its own (`MeowEdgeKind`), so that no rule takes it for a side that was selected. A planar surface adds nothing: its boundary closes or fails.
 

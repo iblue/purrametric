@@ -1,0 +1,5 @@
+description = "The part of a user in which a Face is deleted and filled again in its plane. Two of the four Edges cross 0.002 mm before their common corner and end 0.00023 mm apart. The fill, which joins them in one Vertex, is thickened by 1 mm."
+
+[[warns]]
+feature = "MeowNurbs 5"
+warning = "Meow.GapClosedByVertex"

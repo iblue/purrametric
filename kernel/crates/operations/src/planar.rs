@@ -16,7 +16,8 @@
 //! | 7 The faces | per outer contour a sheet of one face with its holes ([`built`]) |
 //!
 //! Loops that are known as such (the loops of the regions of a sketch) enter at step 3 with their corners; curves that
-//! are still loose (curves of sketches, edges of bodies) are chained first.
+//! are still loose (curves of sketches, edges of bodies) are chained first, unless who gives them knows their loop
+//! ([`planar_face_of_loop`]).
 //!
 //! The steps are also the order of the errors: a curve off the plane fails at step 1, before chains and areas are
 //! looked at. The world is changed only at step 7, after everything is decided.
@@ -25,16 +26,17 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{CurveIntersection, CurveOverlap, CurvePoint, PlanarLoop, PlanarPiece};
+use pm_geometric_algorithms::{CurveIntersection, CurveOverlap, CurvePoint, DistanceCheck, PlanarLoop, PlanarPiece};
 use pm_geometry::{Curve, CurveEval, CurvePart, CurvesPlane, Frame, Line, PCurve, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{
-    Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_with_tolerance, larger_tolerance,
-    same_parameter,
+    Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3, classify, compare_exact, compare_with_tolerance,
+    larger_tolerance, same_parameter,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
 use crate::chains::{Corner, Corners, OpenEnd, PieceEnd};
+use crate::extend::ordered;
 use crate::profile::ProfileLoop;
 
 /// Straight Edges shared by polygonal Faces of a single Shell. Each unordered pair of Vertices has
@@ -158,16 +160,7 @@ impl BoundaryCurve {
     /// ```
     pub fn plane_of(curves: &[BoundaryCurve], planes: &[Plane]) -> Result<Plane, PlanarError> {
         assert!(!curves.is_empty(), "the plane of curves is that of at least one");
-        let pieces: Vec<Piece> = curves
-            .iter()
-            .map(|curve| Piece {
-                curve: curve.curve.clone(),
-                t0: curve.t0,
-                t1: curve.t1,
-                tol: curve.tol,
-                source: curve.source.clone(),
-            })
-            .collect();
+        let pieces: Vec<Piece> = curves.iter().map(Piece::of).collect();
         let side = PlanarSide {
             planes: planes.to_vec(),
             against: None,
@@ -243,6 +236,17 @@ struct Piece {
 }
 
 impl Piece {
+    /// The piece of the curve `curve` of a boundary.
+    fn of(curve: &BoundaryCurve) -> Piece {
+        Piece {
+            curve: curve.curve.clone(),
+            t0: curve.t0,
+            t1: curve.t1,
+            tol: curve.tol,
+            source: curve.source.clone(),
+        }
+    }
+
     /// The piece as a curve of a boundary.
     ///
     /// # Cost
@@ -272,6 +276,22 @@ struct Ring {
 }
 
 impl Ring {
+    /// The loop of `steps` with a corner where each starts; one piece over a whole period of a closed curve has none.
+    /// Its area and box are still to be found ([`turned`]).
+    fn of(pieces: &[Piece], steps: Vec<(usize, bool)>, corners: Vec<Corner>) -> Ring {
+        let p = &pieces[steps[0].0];
+        let whole = steps.len() == 1
+            && p.curve
+                .period()
+                .is_some_and(|period| same_parameter(p.t1 - p.t0, period));
+        Ring {
+            steps,
+            corners: if whole { Vec::new() } else { corners },
+            area: 0.0,
+            bounding_box: Box3::empty(),
+        }
+    }
+
     /// The same loop run the other way.
     fn reversed(&self) -> (Vec<(usize, bool)>, Vec<Corner>) {
         let steps = self.steps.iter().rev().map(|&(piece, back)| (piece, !back)).collect();
@@ -376,19 +396,8 @@ fn chained(pieces: &[Piece], loose: std::ops::Range<usize>) -> Result<Vec<Ring>,
     Ok(chains
         .into_iter()
         .map(|chain| {
-            let steps: Vec<(usize, bool)> = chain.steps.iter().map(|&(piece, back)| (first + piece, back)).collect();
-            // One piece over a whole period of a closed curve is a ring without a corner.
-            let p = &pieces[steps[0].0];
-            let whole = steps.len() == 1
-                && p.curve
-                    .period()
-                    .is_some_and(|period| same_parameter(p.t1 - p.t0, period));
-            Ring {
-                steps,
-                corners: if whole { Vec::new() } else { chain.corners },
-                area: 0.0,
-                bounding_box: Box3::empty(),
-            }
+            let steps = chain.steps.iter().map(|&(piece, back)| (first + piece, back)).collect();
+            Ring::of(pieces, steps, chain.corners)
         })
         .collect())
 }
@@ -477,6 +486,81 @@ pub(crate) enum Meeting<'a> {
     Overlap(&'a CurveOverlap),
 }
 
+impl CurveSpan<'_> {
+    /// The end of the range at `point`: the one that lies nearer to it, the start where both lie alike.
+    fn end_at(&self, point: Vec3) -> f64 {
+        let [start, end] = [self.t0, self.t1].map(|t| self.curve.eval(t).dist(point));
+        match compare_exact(
+            end,
+            start,
+            "the distances of the two ends of a span from its corner, of which the nearer one ends there",
+        ) {
+            Ordering::Less => self.t1,
+            Ordering::Equal | Ordering::Greater => self.t0,
+        }
+    }
+
+    /// The largest distance of the section between the parameters `from` and `to` from the section `other` of another
+    /// span, up to `limit`.
+    fn section_off(&self, (from, to): (f64, f64), other: (&CurveSpan<'_>, (f64, f64)), limit: f64) -> DistanceCheck {
+        let (onto, (s0, s1)) = other;
+        self.curve.max_distance_to_piece(onto.curve, from, to, s0, s1, limit)
+    }
+}
+
+impl SpanJoint {
+    /// Whether the meeting `hit` of the spans `a` and `b`, which follow each other here, belongs to their common end:
+    /// their ends lie apart, and from the meeting to these ends both spans stay within the distance of the ends of each
+    /// other and run shorter than the shortest Edge of that tolerance ([`MIN_FEATURE_FACTOR`]). The Vertex at the corner
+    /// spans that distance, so it holds the two spans together over the whole stretch.
+    ///
+    /// Where the ends meet within the linear resolution there is no distance to span, and every meeting beside the
+    /// corner counts. At the ends themselves the spans lie at the limit of the distance; a stretch that reaches it
+    /// elsewhere within the linear resolution is held as well. A stretch as long as the shortest Edge, within the linear
+    /// resolution, bounds a region of its own, as a longer one does: Edges can represent it.
+    ///
+    /// # Cost
+    /// Four evaluations; where the ends lie apart, the length of either section, and where both are short enough the
+    /// largest distance of either from the other ([`GeometricAlgorithmsCurve::max_distance_to_piece`]).
+    fn holds_until(&self, a: &CurveSpan<'_>, b: &CurveSpan<'_>, hit: &CurvePoint) -> bool {
+        // A span that follows itself meets itself at t < s: the stretches run to its start and to its end.
+        let (end_a, end_b) = if self.first == self.second {
+            (a.t0, b.t1)
+        } else {
+            (a.end_at(self.point), b.end_at(self.point))
+        };
+        let apart = a.curve.eval(end_a).dist(b.curve.eval(end_b));
+        match classify(apart, LINEAR_RESOLUTION) {
+            Comparison::Greater => {}
+            Comparison::Less | Comparison::Within => return false,
+        }
+        let section = |t: f64, end: f64| ordered(t, end);
+        let (over_a, over_b) = (section(hit.t, end_a), section(hit.s, end_b));
+        let short = |span: &CurveSpan<'_>, (from, to): (f64, f64)| {
+            let length = span.curve.length(from, to);
+            length.is_ok_and(|length| {
+                match compare_with_tolerance(length, MIN_FEATURE_FACTOR * apart, LINEAR_RESOLUTION) {
+                    Comparison::Less => true,
+                    Comparison::Within | Comparison::Greater => false,
+                }
+            })
+        };
+        if !(short(a, over_a) && short(b, over_b)) {
+            return false;
+        }
+        let limit = apart + LINEAR_RESOLUTION;
+        [
+            a.section_off(over_a, (b, over_b), limit),
+            b.section_off(over_b, (a, over_a), limit),
+        ]
+        .into_iter()
+        .all(|off| match off {
+            DistanceCheck::Within(_) => true,
+            DistanceCheck::Exceeds(..) => false,
+        })
+    }
+}
+
 /// The first two spans that meet elsewhere than where they follow each other in a loop (`joints`), or the first span
 /// that meets itself: they cross, touch or lie on each other where `counts` says that the meeting counts, or their
 /// intersection cannot be decided. `counts` is asked with the indices of the two spans (the same twice for a span
@@ -485,6 +569,15 @@ pub(crate) enum Meeting<'a> {
 /// follow each other may cross again right beside their corner, which the intersection in space can take for one
 /// meeting), and every span with itself ([`GeometricAlgorithmsCurve::self_crossings`]), closed where a joint has it
 /// follow itself, within the sum of the tolerances of the two, at least the linear resolution.
+///
+/// Two spans that follow each other meet at their corner within the tolerances, and wherever the distance of their ends
+/// holds them together from there to the corner ([`SpanJoint::holds_until`]).
+///
+/// | The ends of the two spans at the corner | The stretch from a meeting to the ends | The meeting |
+/// |---|---|---|
+/// | meet within the linear resolution | any | counts |
+/// | lie apart | within that distance of each other, and shorter than the shortest Edge | belongs to the corner |
+/// | lie apart | farther from each other somewhere, or as long as such an Edge | counts |
 ///
 /// # Returns
 /// The indices of the two spans, the smaller first, the same twice for a span that meets itself; none if no two meet
@@ -495,7 +588,8 @@ pub(crate) enum Meeting<'a> {
 ///
 /// # Cost
 /// O(n²) boxes for n spans, an intersection of two curves per pair whose boxes meet, and the self-crossings of every
-/// span: none for a line, a circle or an ellipse.
+/// span: none for a line, a circle or an ellipse. A meeting of two spans beside a corner at which their ends lie apart
+/// takes the largest distance of two sections more.
 pub(crate) fn first_meeting(
     spans: &[CurveSpan<'_>],
     joints: &[SpanJoint],
@@ -504,10 +598,11 @@ pub(crate) fn first_meeting(
 ) -> Option<(usize, usize)> {
     let boxes: Vec<Box3> = spans.iter().map(|s| s.curve.bounding_box(s.t0, s.t1)).collect();
     let met = |i: usize, j: usize, found: &CurveIntersection, tol: f64| {
-        let at_joint = |point: Vec3| {
+        let at_joint = |hit: &CurvePoint| {
             joints.iter().any(|joint| {
                 ((joint.first, joint.second) == (i, j) || (joint.first, joint.second) == (j, i))
-                    && joint.point.coincides(point, tol + joint.tol)
+                    && (joint.point.coincides(hit.position, tol + joint.tol)
+                        || joint.holds_until(&spans[i], &spans[j], hit))
             })
         };
         found
@@ -517,7 +612,7 @@ pub(crate) fn first_meeting(
             || found
                 .points
                 .iter()
-                .any(|hit| !at_joint(hit.position) && counts(i, j, Meeting::Point(hit)))
+                .any(|hit| !at_joint(hit) && counts(i, j, Meeting::Point(hit)))
     };
     for i in 0..spans.len() {
         let a = &spans[i];
@@ -724,22 +819,66 @@ pub(crate) fn planar_faces(
         });
     }
     let loose = pieces.len()..pieces.len() + curves.len();
-    pieces.extend(curves.iter().map(|curve| Piece {
-        curve: curve.curve.clone(),
-        t0: curve.t0,
-        t1: curve.t1,
-        tol: curve.tol,
-        source: curve.source.clone(),
-    }));
-    let named = |index: usize| pieces[index].source.clone();
-    // A plane with a normal still to be turned where the side is told by a curve a loop runs against.
+    pieces.extend(curves.iter().map(Piece::of));
     let (plane, against) = plane_of(&pieces, &side)?;
     rings.extend(chained(&pieces, loose.clone())?);
+    let against = against.map(|against| AgainstCurve {
+        curve: loose.start + against.curve,
+        ..against
+    });
+    faces_within(world, plane, against, &pieces, rings, &mut name)
+}
+
+/// The planar face of one loop that is known as such: `curves` in the direction of travel, each with whether it is run
+/// against its curve and with the corner where it starts. The corners tell which ends lie together, however far from
+/// each other the tolerances of the curves let them lie; the rest is that of [`crate::OperationsWorld::planar_faces`].
+///
+/// # Returns
+/// The sheet of the face.
+///
+/// # Preconditions
+/// At least one curve; both ends at every corner lie within its tolerance of its point.
+///
+/// # Errors
+/// Those of [`crate::OperationsWorld::planar_faces`] for curves that are chained.
+///
+/// # Cost
+/// That of [`crate::OperationsWorld::planar_faces`] without the search for the chains.
+pub(crate) fn planar_face_of_loop(
+    world: &mut World,
+    side: PlanarSide,
+    curves: &[(BoundaryCurve, bool, Corner)],
+    mut name: impl FnMut(PlanarCell<'_>) -> Name,
+) -> Result<BodyId, PlanarError> {
+    assert!(!curves.is_empty(), "a loop has at least one curve");
+    let pieces: Vec<Piece> = curves.iter().map(|(curve, ..)| Piece::of(curve)).collect();
+    let (plane, against) = plane_of(&pieces, &side)?;
+    let steps = curves.iter().enumerate().map(|(k, &(_, back, _))| (k, back)).collect();
+    let corners = curves.iter().map(|&(.., corner)| corner).collect();
+    let ring = Ring::of(&pieces, steps, corners);
+    let sheets = faces_within(world, plane, against, &pieces, vec![ring], &mut name)?;
+    Ok(sheets[0])
+}
+
+/// Steps 3 to 7: the faces that the loops `rings` of `pieces` bound in `plane`, whose normal is still to be turned
+/// where the side is told by a piece a loop runs against (`against`, the index of the piece).
+///
+/// # Errors
+/// [`PlanarError::Crosses`], [`PlanarError::NoArea`], [`PlanarError::NotPlanar`].
+fn faces_within(
+    world: &mut World,
+    plane: Plane,
+    against: Option<AgainstCurve>,
+    pieces: &[Piece],
+    mut rings: Vec<Ring>,
+    name: &mut impl FnMut(PlanarCell<'_>) -> Name,
+) -> Result<Vec<BodyId>, PlanarError> {
+    let named = |index: usize| pieces[index].source.clone();
     let (along, normal) = (plane.frame().x(), plane.frame().z());
-    if let Some((first, second)) = crossing(&pieces, &rings, normal) {
+    if let Some((first, second)) = crossing(pieces, &rings, normal) {
         return Err(PlanarError::Crosses(named(first), named(second)));
     }
-    turned(&pieces, &mut rings, normal)?;
+    turned(pieces, &mut rings, normal)?;
     // Per ring the rings that contain it: their number is its depth, the smallest of them its parent.
     let mut around: Vec<Vec<usize>> = vec![Vec::new(); rings.len()];
     for outer in 0..rings.len() {
@@ -756,7 +895,7 @@ pub(crate) fn planar_faces(
             if !larger {
                 continue;
             }
-            match contains(&pieces, &rings[outer], &rings[inner], along, normal) {
+            match contains(pieces, &rings[outer], &rings[inner], along, normal) {
                 Some(true) => around[inner].push(outer),
                 Some(false) => {}
                 None => {
@@ -781,11 +920,10 @@ pub(crate) fn planar_faces(
     let hole = |ring: usize| around[ring].len() % 2 == 1;
     // Seen from the side the faces face, an outer contour runs counterclockwise and a hole clockwise.
     let flipped = against.is_some_and(|AgainstCurve { curve, direction }| {
-        let index = loose.start + curve;
         let (ring, &(_, reversed)) = rings
             .iter()
             .enumerate()
-            .find_map(|(r, ring)| ring.steps.iter().find(|step| step.0 == index).map(|step| (r, step)))
+            .find_map(|(r, ring)| ring.steps.iter().find(|step| step.0 == curve).map(|step| (r, step)))
             .expect("every loose curve is a piece of a loop");
         let runs = if reversed != hole(ring) {
             Direction::Against
@@ -800,7 +938,7 @@ pub(crate) fn planar_faces(
     } else {
         plane
     };
-    let pcurves = laid(&pieces, &rings, &plane)?;
+    let pcurves = laid(pieces, &rings, &plane)?;
     let mut sheets = Vec::new();
     for outer in (0..rings.len()).filter(|&ring| !hole(ring)) {
         let mut sources: Vec<Name> = rings[outer].steps.iter().map(|&(piece, _)| named(piece)).collect();
@@ -808,9 +946,9 @@ pub(crate) fn planar_faces(
         sources.dedup();
         let sheet = world.add_body(BodyKind::Sheet, name(PlanarCell::Body));
         let shell = world.add_shell(sheet);
-        let mut specs = vec![built(world, &rings[outer], flipped, &pieces, &pcurves, &mut name)];
+        let mut specs = vec![built(world, &rings[outer], flipped, pieces, &pcurves, name)];
         for inner in (0..rings.len()).filter(|&ring| hole(ring) && parent(ring) == Some(outer)) {
-            specs.push(built(world, &rings[inner], !flipped, &pieces, &pcurves, &mut name));
+            specs.push(built(world, &rings[inner], !flipped, pieces, &pcurves, name));
         }
         world.add_face(
             shell,
