@@ -2360,11 +2360,9 @@ impl BlendSurface {
     /// ```
     pub fn centre_length(&self, start: f64, end: f64) -> Result<f64, SolveError> {
         let spans = self.knots(start, end);
-        crate::eval::length_over_spans(
-            &spans,
-            |u| self.placement.apply_point(self.shape_at(u).centre),
-            |u| self.placement.apply_vector(self.shaped(u, 1)[1].centre).length(),
-        )
+        crate::eval::length_over_spans(&spans, |u| {
+            self.placement.apply_vector(self.shaped(u, 1)[1].centre).length()
+        })
     }
 
     /// The fitted cross section at u as a circle in the space of the definition, without the placement: what
