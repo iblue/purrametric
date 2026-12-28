@@ -1,0 +1,19 @@
+description = "A G0 fill of three lines of a sketch and the edge of a rebuilt face, a curve on its net that lies in the plane of the lines, is the flat face between them. The part is reduced: the rebuilt face has no layers of its net."
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 1365.6082200732294
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 5505.420364838998

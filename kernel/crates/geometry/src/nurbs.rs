@@ -2558,6 +2558,22 @@ impl NurbsCurve {
         points[0].coincides(points[points.len() - 1], LINEAR_RESOLUTION)
     }
 
+    /// The hulls of the pieces over [t0, t1], united in their order; unbounded where a ray reaches to infinity.
+    ///
+    /// # Cost
+    /// O(degree) per knot interval of the range.
+    fn hull_box(&self, t0: f64, t1: f64) -> Box3 {
+        let mut b = Box3::empty();
+        let reach = self.hull_points(t0, t1, |p| b = b.union(&Box3::from_points([p])));
+        match reach {
+            Reach::Bounded => b,
+            Reach::Unbounded => {
+                let inf = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+                Box3::new(inf * -1.0, inf)
+            }
+        }
+    }
+
     /// The squared distance from the curve over `part` as a polynomial of its parameter ([`SquaredDistance`]), the
     /// fraction s of which is the parameter lo + (hi − lo) · s; none where `part` crosses a knot, over which it is no
     /// single polynomial.
@@ -2808,16 +2824,17 @@ impl CurveEval for NurbsCurve {
         self.boxes
             .space
             .get_or_build((total_order_key(t0), total_order_key(t1)), || {
-                let mut b = Box3::empty();
-                let reach = self.hull_points(t0, t1, |p| b = b.union(&Box3::from_points([p])));
-                match reach {
-                    Reach::Bounded => b.expanded(LINEAR_RESOLUTION),
-                    Reach::Unbounded => Box3::new(
-                        Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
-                        Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
-                    ),
-                }
+                self.hull_box(t0, t1).expanded(LINEAR_RESOLUTION)
             })
+    }
+
+    /// The hulls of the pieces, united in their order and grown by the resolution of their largest coordinate;
+    /// unbounded where a ray reaches to infinity.
+    ///
+    /// # Cost
+    /// O(degree) per knot interval of the range.
+    fn tight_box(&self, t0: f64, t1: f64) -> Box3 {
+        self.hull_box(t0, t1).grown_by_rounding()
     }
 
     /// The spans of the range ([`Nurbs::spans`]) and the box of each, as the default gives them, kept per range
