@@ -1,0 +1,5 @@
+description = "The outline of a wall between two pipes, whose last line ends 0.0373 mm beside its first arc, across the rim: the fill closes the step by a line and is refused over it. The error names the gap."
+
+[fails]
+feature = "MeowNurbs 1"
+error = "Operation.Meow.OverGap.Operation.Meow.Surface"

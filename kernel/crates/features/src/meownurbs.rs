@@ -22,7 +22,7 @@ use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, compare_exact};
 use pm_operations::prelude::*;
 use pm_operations::{
-    BoundaryCurve, Faired, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource, MissedPiece, NetFailure,
+    BoundaryCurve, Faired, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSheet, MeowSource, MissedPiece, NetFailure,
 };
 use pm_sketch::SketchError;
 
@@ -213,7 +213,8 @@ impl MeowNurbsFeature {
     /// 3. **The guides:** every reference resolved the same way, each hit its curve between its ends.
     /// 4. **The fill** ([`OperationsWorld::meow_fill`], by the thin plate [`OperationsWorld::thin_plate_fill`], on a
     ///    chosen net [`OperationsWorld::net_fill`]): a sheet `Body()` of one face `Face(sources of its boundary)`; every
-    ///    edge is `Copy(source)`. What a chosen net misses is a warning per piece.
+    ///    edge is `Copy(source)`. A gap of the boundary that the fill closed by itself is a warning, and so is what a
+    ///    chosen net misses per piece.
     /// 5. **Naming** at the end of the feature, as for every feature: the vertices.
     ///
     /// # Errors
@@ -324,14 +325,18 @@ impl MeowNurbsFeature {
             },
             Fairing::ThinPlate => Faired::ThinPlate,
         };
+        let whole = |sheet: MeowSheet| (sheet.gaps, Vec::new());
         let filled = ctx.operation(OperationKind::MeowFill, |world| match (self.net, self.fairing) {
-            (Some(net), _) => world.net_fill(&pieces, faired, net, name).map(|fill| fill.missed),
-            (None, Fairing::MeowNurbs) => world.meow_fill(&pieces, &guides, strength, name).map(|_| Vec::new()),
-            (None, Fairing::ThinPlate) => world.thin_plate_fill(&pieces, name).map(|_| Vec::new()),
+            (Some(net), _) => world
+                .net_fill(&pieces, faired, net, name)
+                .map(|fill| (fill.gaps, fill.missed)),
+            (None, Fairing::MeowNurbs) => world.meow_fill(&pieces, &guides, strength, name).map(whole),
+            (None, Fairing::ThinPlate) => world.thin_plate_fill(&pieces, name).map(whole),
         });
-        let missed = filled.map_err(|error| {
+        let (gaps, missed) = filled.map_err(|error| {
             let (objects, position) = match &error {
                 MeowError::NotClosed(open) => (open.sources().into_iter().cloned().collect(), Some(open.at)),
+                MeowError::OverGap(gap, _) => (gap.between.to_vec(), Some(gap.at)),
                 MeowError::NotAChain(sources) => (sources.clone(), None),
                 MeowError::Net(NetFailure::OffPiece { source, .. }) => (source.iter().cloned().collect(), None),
                 MeowError::TooManyChains | MeowError::Fill(_) | MeowError::Net(_) => (Vec::new(), None),
@@ -343,6 +348,9 @@ impl MeowNurbsFeature {
                 position,
             })
         })?;
+        for gap in gaps {
+            ctx.warn(FeatureWarning::BoundaryGapClosed(gap));
+        }
         for MissedPiece {
             source,
             order,

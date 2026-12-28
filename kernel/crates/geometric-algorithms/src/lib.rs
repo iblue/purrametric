@@ -143,8 +143,8 @@ pub use image::CurveImage;
 pub use march::IntersectionContinuation;
 pub use meeting::{AtDistance, LiftedCurve, LiftedPoint, MeetingPoint};
 pub use meownurbs::{
-    Fairing, FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowFailure, MeowFill, MeowSource, meow_fill,
-    thin_plate_fill,
+    Fairing, FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowEdgeKind, MeowFailure, MeowFill, MeowSource,
+    meow_fill, thin_plate_fill,
 };
 pub use net_search::{NetSearch, NetSearchError, NetWish};
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};

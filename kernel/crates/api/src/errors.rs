@@ -33,10 +33,10 @@ use pm_geometry::{Continuity, JOINT_LIMITS};
 use pm_naming::{Name, NameError};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_operations::{
-    BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ExtendError, FREEFORM_MAX_SPANS, FreeformError,
-    GroupError, ImportError, KnitError, LoftError, MeowError, NetFailure, NoChartReason, OffsetFacesError, OpenEnd,
-    ParameterCutError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd,
-    SweepError, TargetReason, ThickenError, Undecided,
+    BandError, BesideEnd, BlendError, BlendUnsupported, BooleanError, ClosedGap, ExtendError, FREEFORM_MAX_SPANS,
+    FreeformError, GapClosing, GroupError, ImportError, KnitError, LoftError, MeowError, NetFailure, NoChartReason,
+    OffsetFacesError, OpenEnd, ParameterCutError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError,
+    SkinError, SweepEnd, SweepError, TargetReason, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -1247,16 +1247,12 @@ impl Coded for OperationFailure {
                     MeowError::TooManyChains => {
                         data.segment("TooManyChains");
                     }
-                    MeowError::Fill(failure) => {
-                        data.segment(match failure {
-                            MeowFailure::NoDomain => "NoDomain",
-                            MeowFailure::Singular => "Singular",
-                            MeowFailure::ContinuityNotMet => "ContinuityNotMet",
-                            MeowFailure::Folds => "Folds",
-                            MeowFailure::Surface => "Surface",
-                            MeowFailure::Invalid => "Invalid",
-                            MeowFailure::OffEdges => "OffEdges",
-                        });
+                    MeowError::Fill(failure) => failure.describe(data),
+                    MeowError::OverGap(gap, failure) => {
+                        // The code of the failure follows whole, as of an error that is wrapped.
+                        data.segment("OverGap").number(gap.length);
+                        data.segment("Operation").segment("Meow");
+                        failure.describe(data);
                     }
                 }
             }
@@ -1293,6 +1289,20 @@ impl Coded for OpenEnd {
                 data.segment("OnPiece");
             }
         }
+    }
+}
+
+impl Coded for MeowFailure {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment(match self {
+            MeowFailure::NoDomain => "NoDomain",
+            MeowFailure::Singular => "Singular",
+            MeowFailure::ContinuityNotMet => "ContinuityNotMet",
+            MeowFailure::Folds => "Folds",
+            MeowFailure::Surface => "Surface",
+            MeowFailure::Invalid => "Invalid",
+            MeowFailure::OffEdges => "OffEdges",
+        });
     }
 }
 
@@ -1811,7 +1821,8 @@ impl Coded for CheckFailure {
     }
 }
 
-/// The warning `warning` as data, as an error of the kernel without a place: a code with the objects it names. The
+/// The warning `warning` as data, as an error of the kernel: a code with the objects it names and, where it has one, its
+/// place. The
 /// text comes from the UI, as for an error, under `warning.<code>`.
 pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorView {
     match warning {
@@ -1868,6 +1879,22 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             objects: vec![names.id(edge)],
             numbers: Vec::new(),
             position: None,
+        },
+        FeatureWarning::BoundaryGapClosed(ClosedGap {
+            between,
+            at,
+            length,
+            closing,
+        }) => ErrorView {
+            code: match closing {
+                GapClosing::Rim => "Meow.GapClosedAlongRim",
+                GapClosing::Line => "Meow.GapClosedByLine",
+                GapClosing::Vertex => "Meow.GapClosedByVertex",
+            }
+            .to_string(),
+            objects: between.iter().map(|source| names.id(source)).collect(),
+            numbers: vec![*length],
+            position: Some([at.x, at.y, at.z]),
         },
         FeatureWarning::ConditionUnused { edge } => ErrorView {
             code: "Freeform.ConditionUnused".to_string(),
@@ -3805,6 +3832,44 @@ mod tests {
         }
         let view = warning_view(&FeatureWarning::PlaneNearCurves { deviation: 0.02 }, &mut names);
         assert_eq!((view.code.as_str(), view.numbers), ("Plane.CurvesNotFlat", vec![0.02]));
+        let other = Name::numbered(None, Token::Line, 1);
+        for (closing, code) in [
+            (GapClosing::Rim, "Meow.GapClosedAlongRim"),
+            (GapClosing::Line, "Meow.GapClosedByLine"),
+            (GapClosing::Vertex, "Meow.GapClosedByVertex"),
+        ] {
+            let gap = ClosedGap {
+                between: [face(), other.clone()],
+                at: Vec3::new(1.0, 2.0, 3.0),
+                length: 0.04,
+                closing,
+            };
+            let view = warning_view(&FeatureWarning::BoundaryGapClosed(gap), &mut names);
+            assert_eq!(
+                view,
+                ErrorView {
+                    code: code.to_string(),
+                    objects: vec![names.id(&face()), names.id(&other)],
+                    numbers: vec![0.04],
+                    position: Some([1.0, 2.0, 3.0]),
+                }
+            );
+        }
+        let gap = ClosedGap {
+            between: [face(), other],
+            at: Vec3::ZERO,
+            length: 0.005,
+            closing: GapClosing::Line,
+        };
+        let failure = OperationFailure {
+            operation: OperationKind::MeowFill,
+            objects: gap.between.to_vec(),
+            position: Some(gap.at),
+            error: OperationError::Meow(MeowError::OverGap(Box::new(gap), MeowFailure::OffEdges)),
+        };
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Meow.OverGap.Operation.Meow.OffEdges");
+        assert_eq!((view.objects.len(), view.numbers), (2, vec![0.005]));
         let view = warning_view(&FeatureWarning::GuideEdgeTaken { edge: face() }, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects),

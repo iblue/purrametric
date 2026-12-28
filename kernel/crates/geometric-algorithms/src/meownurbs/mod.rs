@@ -129,7 +129,44 @@ impl MeowBeside {
     }
 }
 
-/// An edge of a fill's source: a range of a curve and the face beside it, where it has one face.
+/// What an edge of a fill's source is: a piece the caller chose, or one added to close the boundary between two chosen
+/// pieces. An added piece bounds the fill like any other, but it is none of the sides the caller asked for: it is as
+/// short as the gap it closes.
+#[derive(Clone, Debug)]
+pub enum MeowEdgeKind {
+    /// A chosen piece, with the face beside it where it has exactly one.
+    Chosen {
+        /// The face beside.
+        beside: Option<MeowBeside>,
+    },
+    /// Added along the free rim of a body, from one chosen piece to the next.
+    Rim {
+        /// The face beside.
+        beside: Option<MeowBeside>,
+    },
+    /// Added as the straight line between the ends of two chosen pieces; no face lies beside it.
+    Line,
+}
+
+impl MeowEdgeKind {
+    /// The face beside, where the edge has exactly one.
+    pub fn beside(&self) -> Option<&MeowBeside> {
+        match self {
+            MeowEdgeKind::Chosen { beside } | MeowEdgeKind::Rim { beside } => beside.as_ref(),
+            MeowEdgeKind::Line => None,
+        }
+    }
+
+    /// Whether the edge was added to close the boundary.
+    pub fn is_added(&self) -> bool {
+        match self {
+            MeowEdgeKind::Chosen { .. } => false,
+            MeowEdgeKind::Rim { .. } | MeowEdgeKind::Line => true,
+        }
+    }
+}
+
+/// An edge of a fill's source: a range of a curve, and what it is.
 ///
 /// Invariant: `t0` < `t1`. Established by the caller.
 #[derive(Clone, Debug)]
@@ -140,8 +177,8 @@ pub struct MeowEdge {
     pub t0: f64,
     /// End of the range.
     pub t1: f64,
-    /// The face beside, where the edge has exactly one.
-    pub beside: Option<MeowBeside>,
+    /// Whether it was chosen or closes the boundary, with the face beside.
+    pub kind: MeowEdgeKind,
 }
 
 /// What a fill is made from: the edges its pieces name.
@@ -172,7 +209,7 @@ impl MeowSource {
 
     /// The face beside edge e.
     fn beside(&self, e: usize) -> Option<&MeowBeside> {
-        self.edges[e].beside.as_ref()
+        self.edges[e].kind.beside()
     }
 
     /// Whether the piece is held beyond position: asked for G1 or more, with a face beside.

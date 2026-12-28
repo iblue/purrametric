@@ -17,7 +17,9 @@ fn moved(src: &MeowSource, by: Vec3) -> MeowSource {
     let mut src = src.clone();
     for edge in &mut src.edges {
         edge.curve = edge.curve.transformed(&by);
-        if let Some(beside) = &mut edge.beside {
+        if let MeowEdgeKind::Chosen { beside: Some(beside) } | MeowEdgeKind::Rim { beside: Some(beside) } =
+            &mut edge.kind
+        {
             beside.surface = beside.surface.transformed(&by);
         }
     }

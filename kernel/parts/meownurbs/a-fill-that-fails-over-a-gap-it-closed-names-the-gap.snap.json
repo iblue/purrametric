@@ -1,0 +1,23 @@
+{
+  "test": "meownurbs/a-fill-that-fails-over-a-gap-it-closed-names-the-gap",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 1,
+    "name": "MeowNurbs 1",
+    "error": "Operation.Meow.OverGap.Operation.Meow.Folds"
+  },
+  "bodies": [],
+  "counters": [
+    {
+      "feature": "SpatialSketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 418059,
+        "QuadratureIntervals": 44
+      }
+    }
+  ]
+}

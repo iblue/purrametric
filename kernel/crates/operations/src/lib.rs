@@ -103,8 +103,8 @@ pub use loft::{
     SheetConnection, SheetGuide,
 };
 pub use meownurbs::{
-    Faired, MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource, MissedPiece, NetFailure,
-    NetFill,
+    ClosedGap, Faired, GapClosing, MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSheet,
+    MeowSource, MissedPiece, NetFailure, NetFill,
 };
 pub use mutual_trim::{FaceSide, KeptPieces, SheetDivision, SheetPiece};
 pub use parameter_cut::ParameterCutError;
@@ -284,12 +284,14 @@ pub trait OperationsWorld {
 
     /// A meowNURBS fill: a sheet body of one face on the fairest NURBS surface through the closed boundary of
     /// `pieces` (one closed chain, or two for the ring between them), meeting the face beside each boundary edge of a
-    /// sheet with the continuity asked for, drawn toward `guides` by `strength` (0 to 1); returns the sheet.
+    /// sheet with the continuity asked for, drawn toward `guides` by `strength` (0 to 1); returns the sheet
+    /// with the gaps of the boundary it closed by itself.
     ///
     /// The Edges of the fill keep the Curves of the pieces, so Knit joins the fill with the sheets beside it.
     /// Between open chains a terminal Edge can be shortened to the unique loose end on its interior when its
     /// other end is attached. The source Edge stays whole. A single open chain closes along a short portion
-    /// of an adjacent free Edge when unique and otherwise by a straight segment.
+    /// of an adjacent free Edge when unique and otherwise by a straight segment. Whatever closes a gap between two given
+    /// pieces is reported ([`MeowSheet::gaps`]).
     ///
     /// # Parameters
     /// - `pieces`: the boundary, edges of bodies and curves, in any order and direction.
@@ -308,12 +310,12 @@ pub trait OperationsWorld {
         guides: &[MeowGuide],
         strength: f64,
         name: impl FnMut(MeowCell<'_>) -> Name,
-    ) -> Result<BodyId, MeowError>;
+    ) -> Result<MeowSheet, MeowError>;
 
     /// A fill by the thin plate, the default fairing of the earlier application's fill: a sheet body of one face through
     /// the closed boundary of `pieces` as [`OperationsWorld::meow_fill`] makes it, its surface of one chain the fill of
     /// least bending, of two the band of profiles from rim to rim ([`pm_geometric_algorithms::thin_plate_fill`]); it
-    /// takes no guides. Returns the sheet.
+    /// takes no guides. Returns the sheet with the gaps it closed.
     ///
     /// # Parameters
     /// - `pieces`: the boundary, edges of bodies and curves, in any order and direction.
@@ -328,7 +330,7 @@ pub trait OperationsWorld {
         &mut self,
         pieces: &[MeowPiece],
         name: impl FnMut(MeowCell<'_>) -> Name,
-    ) -> Result<BodyId, MeowError>;
+    ) -> Result<MeowSheet, MeowError>;
 
     /// The light patch: the fill of [`OperationsWorld::meow_fill`] or [`OperationsWorld::thin_plate_fill`] (`faired`) on
     /// a net of the chosen space `net` in place of the fine one the fill is solved on. The rows of the net along the
@@ -3885,16 +3887,16 @@ impl OperationsWorld for World {
         guides: &[MeowGuide],
         strength: f64,
         name: impl FnMut(MeowCell<'_>) -> Name,
-    ) -> Result<BodyId, MeowError> {
-        meownurbs::fill(self, pieces, Faired::MeowNurbs { guides, strength }, None, name).map(|fill| fill.body)
+    ) -> Result<MeowSheet, MeowError> {
+        meownurbs::fill(self, pieces, Faired::MeowNurbs { guides, strength }, None, name).map(MeowSheet::from)
     }
 
     fn thin_plate_fill(
         &mut self,
         pieces: &[MeowPiece],
         name: impl FnMut(MeowCell<'_>) -> Name,
-    ) -> Result<BodyId, MeowError> {
-        meownurbs::fill(self, pieces, Faired::ThinPlate, None, name).map(|fill| fill.body)
+    ) -> Result<MeowSheet, MeowError> {
+        meownurbs::fill(self, pieces, Faired::ThinPlate, None, name).map(MeowSheet::from)
     }
 
     fn net_fill(
