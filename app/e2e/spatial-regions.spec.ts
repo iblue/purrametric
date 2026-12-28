@@ -59,12 +59,15 @@ test('a flat contour of a 3D sketch is picked and extruded, upward at first', as
   await clickObject(page, region);
   await expect.poll(async () => (await snapshot(page)).preview).toBe('none');
   await clickObject(page, region);
+  // The contour lies clear of the block, so there is nothing to add it to.
+  await page.getByRole('radio', { name: 'New body', exact: true }).click();
   await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
   await page.locator('.pm-ok').click();
   await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
   await settled(page);
   const extruded = await snapshot(page);
   expect(extruded.features.at(-1)).toMatchObject({ type: 'extrude', status: 'ok', length: LENGTH });
+  expect(extruded.bodies).toBe(2);
   expect(extruded.top).toBeCloseTo(HEIGHT + LENGTH, 5);
   expect(extruded.notices).toEqual([]);
 });
