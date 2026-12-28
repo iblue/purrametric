@@ -52,9 +52,9 @@ use pm_numerics::{
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
 use crate::align::aligned;
-use crate::chains::{Chained, Corners, OpenEnd, PieceEnd, meet};
+use crate::chains::{Chained, Corner, Corners, OpenEnd, PieceEnd, meet};
 use crate::freeform::{EdgeJoint, FreeformError, FreeformSpec, JointTarget, farthest_off, freeform};
-use crate::planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide, planar_faces};
+use crate::planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide, planar_face_of_loop};
 
 /// The strength of the guides where none is given: about half of the way to a guide that runs along the middle of
 /// the fill.
@@ -420,6 +420,8 @@ pub(crate) fn fill(
     };
     let chains: Vec<Chain> = chains.into_iter().map(|chain| directed(&parts, chain)).collect();
     let chains = oriented(&parts, chains);
+    let chains = without_short_line(&mut parts, chains);
+    let gaps = gaps_of(&parts, &chains);
     let guides: Vec<GuideCurve> = guides
         .iter()
         .map(|g| GuideCurve {
@@ -435,19 +437,17 @@ pub(crate) fn fill(
     if net.is_none()
         && chains.len() == 1
         && !guided.any()
-        && let Some(sheet) = planar(world, &parts, &chains[0], &mut name).map_err(|error| match error {
-            MeowError::Fill(failure) => failed_over(gaps_of(&parts, &chains), failure),
-            other => other,
-        })?
+        && let Some(flat) = planar(world, &parts, &chains[0], &mut name)
     {
-        return Ok(NetFill {
-            body: sheet,
-            gaps: gaps_of(&parts, &chains),
-            missed: Vec::new(),
-        });
+        return match flat {
+            Ok(body) => Ok(NetFill {
+                body,
+                gaps,
+                missed: Vec::new(),
+            }),
+            Err(failure) => Err(failed_over(gaps, failure)),
+        };
     }
-    let chains = without_short_line(&mut parts, chains);
-    let gaps = gaps_of(&parts, &chains);
     // The solver's source: one edge per part, with its face beside.
     let mut faces: Vec<FaceId> = Vec::new();
     let src = SolverSource {
@@ -636,8 +636,8 @@ fn joint(parts: &[Part], chain: &Chain, k: usize) -> (End, End) {
 }
 
 /// The chains without the line that closes a gap, where one Vertex holds both of its ends: the line is no longer than
-/// [`MAX_LOCAL_TOL`]. A curved fill meets its Edges within tolerances of that size, so the Vertices at the ends of such a
-/// line would lie on each other. A longer line stays: no Vertex may take in both ends.
+/// [`MAX_LOCAL_TOL`]. So near to each other the ends lie in one place for the kernel, whether the fill is a plane or
+/// curved; a curved one meets its Edges within tolerances of that size anyway. A longer line stays: no Vertex may take in both ends.
 fn without_short_line(parts: &mut Vec<Part>, mut chains: Vec<Chain>) -> Vec<Chain> {
     let line = parts.len() - 1;
     if !matches!(parts[line].kind, PartKind::Line) || exceeds_local_tolerance(parts[line].length()) {
@@ -1082,7 +1082,7 @@ fn planar(
     parts: &[Part],
     chain: &Chain,
     name: &mut impl FnMut(MeowCell<'_>) -> Name,
-) -> Result<Option<BodyId>, MeowError> {
+) -> Option<Result<BodyId, MeowFailure>> {
     let pts = chain_points(parts, chain);
     let centre = pts.iter().fold(Vec3::ZERO, |s, &p| s + p) * (1.0 / pts.len() as f64);
     let normal = (0..pts.len())
@@ -1090,13 +1090,13 @@ fn planar(
             s + (pts[i] - centre).cross(pts[(i + 1) % pts.len()] - centre)
         })
         .normalized();
-    let Some(normal) = normal else { return Ok(None) };
+    let normal = normal?;
     let size = pts.iter().fold(0.0f64, |m, p| m.max(p.dist(centre)));
     if pts
         .iter()
         .any(|p| (*p - centre).dot(normal).abs() > PLANAR_REL * size.max(1.0))
     {
-        return Ok(None);
+        return None;
     }
     let keeps = chain.iter().all(|&(part, _)| {
         let p = &parts[part];
@@ -1119,9 +1119,20 @@ fn planar(
         })
     });
     if !keeps {
-        return Ok(None);
+        return None;
     }
-    let curves: Vec<BoundaryCurve> = chain.iter().map(|&(part, _)| parts[part].as_curve()).collect();
+    let curves: Vec<(BoundaryCurve, bool, Corner)> = chain
+        .iter()
+        .enumerate()
+        .map(|(k, &(part, forward))| {
+            let (end, start) = joint(parts, chain, k);
+            let corner = Corner {
+                point: end.point,
+                tol: end.apart(&start),
+            };
+            (parts[part].as_curve(), !forward, corner)
+        })
+        .collect();
     let against = chain.iter().enumerate().find_map(|(k, &(part, _))| {
         parts[part].lane().map(|lane| AgainstCurve {
             curve: k,
@@ -1132,19 +1143,15 @@ fn planar(
         planes: Vec::new(),
         against,
     };
-    let sheets = planar_faces(world, side, &[], &curves, |cell| match cell {
+    let sheet = planar_face_of_loop(world, side, &curves, |cell| match cell {
         PlanarCell::Body => name(MeowCell::Body),
         PlanarCell::Face(sources) => name(MeowCell::Face(sources)),
         PlanarCell::Edge(source) => name(MeowCell::Edge(source)),
-    })
-    .map_err(|error| match error {
-        PlanarError::NotClosed(open) => MeowError::NotClosed(open),
-        PlanarError::NotAChain(sources) => MeowError::NotAChain(sources),
-        PlanarError::Crosses(..) | PlanarError::NoArea(_) | PlanarError::NotPlanar(_) => {
-            MeowError::Fill(MeowFailure::NoDomain)
-        }
-    })?;
-    Ok(sheets.first().copied())
+    });
+    Some(sheet.map_err(|error| match error {
+        PlanarError::Crosses(..) | PlanarError::NoArea(_) | PlanarError::NotPlanar(_) => MeowFailure::NoDomain,
+        PlanarError::NotClosed(_) | PlanarError::NotAChain(_) => unreachable!("the chain is closed"),
+    }))
 }
 
 /// The sheet of the fill: a vertex per joint of a chain, an edge per part with its curve on the fill, the lanes in the

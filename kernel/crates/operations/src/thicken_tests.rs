@@ -42,7 +42,7 @@ fn counts(world: &World, body: BodyId) -> (usize, usize, usize) {
 
 /// The names of the cells of a thickened sheet: the faces in front `Front(source)`, those behind `Back(source)`, the
 /// sides `Side(source)` or `Side()`.
-fn cell(cell: ThickenCell<'_>) -> Name {
+pub(crate) fn cell(cell: ThickenCell<'_>) -> Name {
     let feature = name(Token::Thicken, 1);
     match cell {
         ThickenCell::Front(source) => Name::created(feature, Token::Front, vec![source.clone()]),
