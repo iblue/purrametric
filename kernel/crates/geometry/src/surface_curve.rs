@@ -1458,6 +1458,11 @@ impl CurveEval for SurfaceCurve {
     ///
     /// # Cost
     /// For a range asked before a lookup, O(log n) in the n ranges kept; otherwise that of the computation.
+    /// That of the surface over the box of the curve in the parameter plane.
+    fn tight_box(&self, t0: f64, t1: f64) -> Box3 {
+        self.surface.tight_box(self.pcurve.bounding_box(t0, t1))
+    }
+
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
         let key = (total_order_key(t0), total_order_key(t1));
         self.boxes.get_or_build(key, || self.box_over(t0, t1))

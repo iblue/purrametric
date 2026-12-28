@@ -43,6 +43,13 @@ pub struct ExtrusionSurface {
 }
 
 impl ExtrusionSurface {
+    /// The box of the surface over `region` from `profile`, a box of its profile over the range of u: moved along the
+    /// range of v.
+    fn swept_box(&self, profile: Box3, region: Box2) -> Box3 {
+        let ranges = std::array::from_fn(|k| Range::new(profile.min.component(k), profile.max.component(k)));
+        box3(plus3(ranges, sweep3(self.direction, region.min.y, region.max.y)))
+    }
+
     /// The extrusion of `profile` along `direction`.
     ///
     /// # Preconditions
@@ -280,9 +287,11 @@ impl SurfaceEval for ExtrusionSurface {
     /// The box of the profile over [u0, u1], swept along v·d for v in [v0, v1]: the Minkowski sum of the box with the
     /// segment from v0·d to v1·d, exact for the box of the profile.
     fn bounding_box(&self, region: Box2) -> Box3 {
-        let profile = self.profile.bounding_box(region.min.x, region.max.x);
-        let ranges = std::array::from_fn(|k| Range::new(profile.min.component(k), profile.max.component(k)));
-        box3(plus3(ranges, sweep3(self.direction, region.min.y, region.max.y)))
+        self.swept_box(self.profile.bounding_box(region.min.x, region.max.x), region)
+    }
+
+    fn tight_box(&self, region: Box2) -> Box3 {
+        self.swept_box(self.profile.tight_box(region.min.x, region.max.x), region)
     }
 
     /// The extent of the profile over [u0, u1] along d ([`CurveEval::extent_along`]) plus that of the segment from

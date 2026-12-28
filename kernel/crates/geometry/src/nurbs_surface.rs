@@ -1719,6 +1719,34 @@ impl NurbsSurface {
         Some(self.kept_interval(su, sv))
     }
 
+    /// The hulls of the pieces over `region`, united; unbounded where a ray reaches to infinity.
+    ///
+    /// # Cost
+    /// The points of the patches of the pieces, for whole pieces only at the first ask ([`NurbsSurface::kept_hull`]).
+    fn hull_box(&self, region: Box2) -> Box3 {
+        let [au, av] = self.axes();
+        let mut b = Box3::empty();
+        let mut unbounded = false;
+        au.pieces(region.min.x, region.max.x, |pu| {
+            av.pieces(region.min.y, region.max.y, |pv| {
+                if !pu.is_bounded() || !pv.is_bounded() {
+                    unbounded = true;
+                    return;
+                }
+                let hull = || Box3::from_points(self.patch(&pu, &pv).hull());
+                b = b.union(&match self.kept_hull(&pu, &pv) {
+                    Some(kept) => *kept.get_or_build(hull),
+                    None => hull(),
+                });
+            });
+        });
+        if unbounded {
+            let inf = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+            return Box3::new(inf * -1.0, inf);
+        }
+        b
+    }
+
     /// Where the box of the Bézier points of the pieces `pu` × `pv` is kept: for a pair of whole knot intervals with
     /// its values ([`KeptSpan::hull`]), for a pair of the parts the spans divide the intervals into likewise
     /// ([`KeptSpan::parts`]); nowhere for any other piece, one the region cuts elsewhere, a transition or a ray.
@@ -2738,27 +2766,12 @@ impl SurfaceEval for NurbsSurface {
     /// The hulls of the pieces over `region`, united and grown by the linear resolution for the rounding of the
     /// extraction; unbounded where a ray reaches to infinity.
     fn bounding_box(&self, region: Box2) -> Box3 {
-        let [au, av] = self.axes();
-        let mut b = Box3::empty();
-        let mut unbounded = false;
-        au.pieces(region.min.x, region.max.x, |pu| {
-            av.pieces(region.min.y, region.max.y, |pv| {
-                if !pu.is_bounded() || !pv.is_bounded() {
-                    unbounded = true;
-                    return;
-                }
-                let hull = || Box3::from_points(self.patch(&pu, &pv).hull());
-                b = b.union(&match self.kept_hull(&pu, &pv) {
-                    Some(kept) => *kept.get_or_build(hull),
-                    None => hull(),
-                });
-            });
-        });
-        if unbounded {
-            let inf = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
-            return Box3::new(inf * -1.0, inf);
-        }
-        b.expanded(LINEAR_RESOLUTION)
+        self.hull_box(region).expanded(LINEAR_RESOLUTION)
+    }
+
+    /// The hulls of the pieces over `region`, united and grown by the resolution of their largest coordinate.
+    fn tight_box(&self, region: Box2) -> Box3 {
+        self.hull_box(region).grown_by_rounding()
     }
 
     /// The range of the hulls of the pieces over `region` along d, grown like the bounding box; unbounded where a ray
