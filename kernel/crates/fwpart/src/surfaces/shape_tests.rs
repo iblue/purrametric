@@ -5,6 +5,7 @@
 
 use pm_analysis::prelude::*;
 use pm_naming::Token;
+use pm_numerics::Vec2;
 use pm_topology::BodyKind;
 use serde_json::{Value, json};
 
@@ -215,8 +216,9 @@ fn fill_without_bridge() -> Value {
 
 #[test]
 fn an_old_fill_whose_curves_leave_a_corner_bridged_is_closed_there() {
-    // The fill closes the gap of 0.34 µm by a line of its own, where the old fill joined the two ends; thickened by 1,
-    // both kernels give 200.0017 mm³.
+    // The fill joins the two ends 0.34 µm apart in one Vertex, as the old fill did. Between the ends the boundary has no
+    // Edge, so the area is known up to the triangle over the gap, at most half of the gap times the diagonal of the
+    // rectangle. With the gap closed by a line the solid, thickened by 1, has 200.0017 mm³.
     let features = vec![
         bridged_rectangle(),
         fill_without_bridge(),
@@ -228,7 +230,9 @@ fn an_old_fill_whose_curves_leave_a_corner_bridged_is_closed_there() {
     let translation = translate(features).expect("translated");
     assert!(translation.result.is_ok(), "{:?}", translation.result);
     let got = volume(&translation);
-    assert!(within(got, 200.001_699_93, 1e-6), "{got}");
+    let gap = Vec2::new(0.00034, 0.000_042_3).length();
+    let sliver = gap * Vec2::new(20.0, 10.0).length() / 2.0;
+    assert!((got - 200.0017).abs() <= sliver, "{got}");
 }
 
 /// The open box of the knits with a tolerance: the walls `F2` over the rectangle of 20 by 10 in the plane front, 5
