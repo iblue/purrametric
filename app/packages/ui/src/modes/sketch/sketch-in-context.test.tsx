@@ -17,7 +17,7 @@ import {
 } from '../../assembly/assembly.fixture';
 import { barCommand, renderShell, ViewerDouble } from '../../components/shell.fixture';
 import { type MessageKey, type MessageParams, translate } from '../../i18n/i18n';
-import { pointerAt, pointOn, withSketch } from './sketch-shell.fixture';
+import { lineBetween, pointerAt, pointOn, withSketch } from './sketch-shell.fixture';
 
 afterEach(cleanup);
 
@@ -203,6 +203,66 @@ describe('The links of the sketch to other components', () => {
     expect(button.hasAttribute('disabled')).toBe(true);
     const follows = t('sketch.link.followsFrom', { component: 'Bracket<2>', place: 'Bracket (2, 1)' });
     expect(screen.getByText(follows)).toBeTruthy();
+  });
+
+  it('say how far what is converted lies beside the plane, for its image and for a constraint on it', async () => {
+    const converted = derivation({ sources: [4711], beside: [0.0373, 0.0373] });
+    const constraint = {
+      name: 62,
+      constraint: { type: 'pointOnCurve', point: 61, curve: 1 },
+      dimension: null,
+    } as const;
+    const { app } = await sketchInContext(SURROUNDINGS, [converted]);
+    act(() =>
+      app.store.setState(({ sketch }) => ({
+        sketch: sketch && { ...sketch, constraints: [...sketch.constraints, constraint] },
+      })),
+    );
+    // Shown with the digits every number is shown with.
+    const text = t('sketch.beside', { distance: '0.037' });
+    expect(screen.queryByText(text)).toBeNull();
+    act(() => app.actions.select([62]));
+    expect(await screen.findByText(text)).toBeTruthy();
+    act(() => app.actions.select([]));
+    expect(screen.queryByText(text)).toBeNull();
+    act(() => app.actions.select([61]));
+    expect(await screen.findByText(text)).toBeTruthy();
+  });
+
+  it('say it for a line that starts at a point of the image, and not for what holds its other end', async () => {
+    const { app } = await sketchInContext(SURROUNDINGS, [derivation({ sources: [4711], beside: [0.0373, 0.0373] })]);
+    const { points, entity } = lineBetween(63, [61, [5, 5]], [62, [5, 15]]);
+    const upright = {
+      name: 64,
+      constraint: { type: 'perpendicular', curveA: 63, curveB: 1 },
+      dimension: null,
+    } as const;
+    const held = { name: 65, constraint: { type: 'pointOnCurve', point: 62, curve: 1 }, dimension: null } as const;
+    act(() =>
+      app.store.setState(({ sketch }) => ({
+        sketch: sketch && {
+          ...sketch,
+          points: [...sketch.points, ...points.slice(1)],
+          entities: [...sketch.entities, { ...entity, polylines: [] }],
+          constraints: [...sketch.constraints, upright, held],
+        },
+      })),
+    );
+    const text = t('sketch.beside', { distance: '0.037' });
+    act(() => app.actions.select([63]));
+    expect(await screen.findByText(text)).toBeTruthy();
+    act(() => app.actions.select([]));
+    expect(screen.queryByText(text)).toBeNull();
+    act(() => app.actions.select([64]));
+    expect(await screen.findByText(text)).toBeTruthy();
+    act(() => app.actions.select([65]));
+    expect(screen.queryByText(text)).toBeNull();
+  });
+
+  it('give the nearest and the farthest distance where they differ', async () => {
+    const { app } = await sketchInContext(SURROUNDINGS, [derivation({ sources: [4711], beside: [0, 1.25] })]);
+    act(() => app.actions.select([61]));
+    expect(await screen.findByText(t('sketch.besideRange', { nearest: '0', farthest: '1.25' }))).toBeTruthy();
   });
 
   it('of an offset to curves of the sketch itself is broken from the selection as well', async () => {

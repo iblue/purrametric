@@ -91,7 +91,7 @@ use pm_geometry::{
 use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_with_tolerance, larger_exact, part_bounds, same_parameter, total_order_key,
+    compare_exact, compare_with_tolerance, larger_exact, part_bounds, same_parameter, smaller_exact, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
@@ -977,6 +977,37 @@ enum Source {
     Point(DerivedKey, Vec3),
 }
 
+/// How far short of the true one a distance from the plane of a sketch may fall that is shown to the user
+/// ([`State::beside_plane`]): a tenth of the linear resolution, below which two places are one for the kernel.
+const BESIDE_ACCURACY: f64 = LINEAR_RESOLUTION / 10.0;
+
+/// The nearest and the farthest distance from 0 of what reaches from the height `lo` to the height `hi`, continuously.
+fn distances(lo: f64, hi: f64) -> [f64; 2] {
+    // How far 0 lies below the range, and above it.
+    let above = larger_exact(
+        lo,
+        0.0,
+        "the lower end of a range against 0, where a tie changes nothing",
+    );
+    let below = larger_exact(
+        -hi,
+        0.0,
+        "the upper end of a range against 0, where a tie changes nothing",
+    );
+    [
+        larger_exact(
+            above,
+            below,
+            "the distances of 0 below and above a range, of which one is 0",
+        ),
+        larger_exact(
+            lo.abs(),
+            hi.abs(),
+            "the distances of both ends of a range, where a tie changes nothing",
+        ),
+    ]
+}
+
 /// The curves among `sources`, in their order.
 fn curves_among(sources: &[Source]) -> impl Iterator<Item = &CurveSource> {
     sources.iter().filter_map(|source| match source {
@@ -1182,6 +1213,54 @@ impl State {
         in_use: &[SourceInUse],
     ) -> Result<Derived, FeatureError> {
         self.derived_into(kind, hits, frame, space, Target::on(None, &[]), in_use)
+    }
+
+    /// How far the objects `hits` lie beside the plane z = 0 of `frame`, into which `Convert` projects them: the nearest
+    /// and the farthest distance of their points and curves, a curve over the range of its piece only. The nearest is 0
+    /// where a curve crosses the plane.
+    ///
+    /// # Returns
+    /// [nearest, farthest], each reached by the objects within [`BESIDE_ACCURACY`]; none where everything lies in the
+    /// plane within the linear resolution, and for no objects.
+    ///
+    /// # Errors
+    /// Those of [`State::derived`] for an entity of a Surface Sketch that has no image in space.
+    ///
+    /// # Cost
+    /// Per curve that of [`Curve::extent_along_tightly`].
+    pub fn beside_plane(&self, hits: &[Located], frame: &Frame) -> Result<Option<[f64; 2]>, FeatureError> {
+        let level = frame.origin().dot(frame.z());
+        let mut beside: Option<[f64; 2]> = None;
+        for &hit in hits {
+            for source in self.sources_of(hit, Target::Space)? {
+                let (lo, hi) = match source {
+                    Source::Point(_, at) => (at.dot(frame.z()), at.dot(frame.z())),
+                    Source::Curve(c) => c.curve.extent_along_tightly(c.t0, c.t1, frame.z(), BESIDE_ACCURACY),
+                };
+                let [near, far] = distances(lo - level, hi - level);
+                beside = Some(match beside {
+                    None => [near, far],
+                    Some([nearest, farthest]) => [
+                        smaller_exact(
+                            nearest,
+                            near,
+                            "distances shown to the user, where a tie changes nothing",
+                        ),
+                        larger_exact(
+                            farthest,
+                            far,
+                            "distances shown to the user, where a tie changes nothing",
+                        ),
+                    ],
+                });
+            }
+        }
+        Ok(
+            beside.filter(|&[_, farthest]| match classify(farthest, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => false,
+                Comparison::Greater => true,
+            }),
+        )
     }
 
     /// What a derivation yields laid into `target` ([`State::derived`]), with the wholes of the objects `in_use`, by

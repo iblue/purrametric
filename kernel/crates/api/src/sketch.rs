@@ -6,6 +6,7 @@
 //! in a model view at the quality its request asks for, in the open sketch at the default ([`default_quality`]).
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -34,8 +35,8 @@ use pm_protocol::sketch::{
 };
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, ChamferSize, CircleEntity, ConicEntity, Constraint, ControlPointSplineEntity,
-    CopyLoss, CurveOnFaces, DerivationId, DerivationKind, Derived, DerivedPoint, DimensionGeometry, EllipseEntity,
-    EllipticalArcEntity, Entity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane,
+    CopyLoss, CurveOnFaces, Derivation, DerivationId, DerivationKind, Derived, DerivedPoint, DimensionGeometry,
+    EllipseEntity, EllipticalArcEntity, Entity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane,
     GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, OffsetSides, PointEntity,
     Pointer, Region, SegmentEnd, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve,
     SnapKind, SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
@@ -2014,6 +2015,38 @@ pub struct SketchViewParts<'a> {
     pub around: Option<&'a Surroundings>,
     /// What a Surface Sketch adds; none for a sketch in a plane or in space.
     pub surface: Option<SurfaceViewParts<'a>>,
+    /// How far what the derivations take lies beside the plane of the sketch ([`BesidePlane`]).
+    pub beside: &'a BesidePlane,
+}
+
+/// How far what a derivation takes lies beside the plane of the open sketch, nearest and farthest, by the names of its
+/// sources ([`beside_key`]); none where it lies in the plane. Kept by the sources and not by the derivation, whose name
+/// another one gets once a step of the history is taken back.
+pub type BesidePlane = BTreeMap<Vec<Name>, Option<[f64; 2]>>;
+
+/// The key of a derivation in [`BesidePlane`], the names of its sources; none for one that has no distance from the
+/// plane: of another kind than `Convert`, held, or without sources.
+fn beside_key(derivation: &Derivation) -> Option<Vec<Name>> {
+    let measured = derivation.kind == DerivationKind::Convert && !derivation.held && !derivation.sources.is_empty();
+    measured.then(|| derivation.sources.iter().map(|source| source.name().clone()).collect())
+}
+
+/// Measures into `beside` what the derivations of the sketch of `scope` take that is not in it yet: those of `Convert`
+/// that follow their sources, in a planar sketch on no Faces.
+///
+/// # Cost
+/// Per derivation a lookup; per new one that of [`State::beside_plane`].
+pub(crate) fn measure_beside(scope: SketchScope<'_>, beside: &mut BesidePlane) {
+    if scope.faces.is_some() || scope.sketch.space() == SketchSpace::Spatial {
+        return;
+    }
+    for (_, derivation) in scope.sketch.derivations() {
+        if let Some(key) = beside_key(derivation) {
+            beside
+                .entry(key)
+                .or_insert_with(|| scope.beside_plane(&derivation.sources));
+        }
+    }
 }
 
 /// What the view of an open Surface Sketch is drawn on.
@@ -2173,6 +2206,7 @@ pub fn sketch_view(
                         component: names.ids(link.component.names()),
                         from: link.from.map(|from| names.ids(from.names())),
                     }),
+                beside: beside_key(d).and_then(|key| parts.beside.get(&key).copied().flatten()),
             })
             .collect(),
         patterns: pattern_views(sketch, names),

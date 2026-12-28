@@ -1259,6 +1259,53 @@ fn the_images_of_the_pieces_of_an_entity_keep_their_ranks_when_a_line_of_an_earl
 }
 
 #[test]
+fn what_lies_beside_the_plane_of_a_sketch_is_measured_nearest_and_farthest_over_its_range() {
+    // A block of height 5 on Top.
+    let block = block();
+    let state = block.part.state_after(1).expect("computed");
+    let ground = BasePlane::Top.frame(false);
+    let raised = |z: f64| pm_geometry::Frame::new(Vec3::Z * z, Vec3::Z, Vec3::X).expect("a frame");
+    let world = state.world();
+    let edges = || world.edges().iter().map(|(id, _)| id);
+    let measured =
+        |frame: &pm_geometry::Frame, edge| state.beside_plane(&[Located::Edge(edge)], frame).expect("an edge");
+    let close = |found: Option<[f64; 2]>, expected: [f64; 2]| {
+        let found = found.expect("beside the plane");
+        found
+            .iter()
+            .zip(expected)
+            .all(|(a, b)| (a - b).abs() <= LINEAR_RESOLUTION)
+    };
+    let mut counted = [0; 3];
+    for edge in edges() {
+        let [a, b] = [world.edge(edge).start(), world.edge(edge).end()].map(|v| v.expect("open").point().z);
+        let from_ground = measured(&ground, edge);
+        if near(a, 0.0) && near(b, 0.0) {
+            counted[0] += 1;
+            assert_eq!(from_ground, None, "it lies in the plane");
+        } else if near(a, b) {
+            counted[1] += 1;
+            assert!(close(from_ground, [5.0, 5.0]) && close(measured(&raised(5.0 + 0.0373), edge), [0.0373; 2]));
+        } else {
+            counted[2] += 1;
+            assert!(
+                close(from_ground, [0.0, 5.0]) && close(measured(&raised(2.0), edge), [0.0, 3.0]),
+                "crosses it"
+            );
+            assert!(close(measured(&raised(7.0), edge), [2.0, 7.0]), "all on one side");
+        }
+    }
+    assert_eq!(counted, [4, 4, 4]);
+    // Several objects together: the nearest and the farthest of all.
+    let all: Vec<Located> = edges().map(Located::Edge).collect();
+    assert!(close(
+        state.beside_plane(&all, &raised(7.0)).expect("edges"),
+        [2.0, 7.0]
+    ));
+    assert_eq!(state.beside_plane(&[], &ground).expect("nothing to measure"), None);
+}
+
+#[test]
 fn converting_the_top_face_gives_its_outline_as_a_region_on_it() {
     let mut block = block();
     let top_face = face_reference(&block.part, 1, Token::End);
