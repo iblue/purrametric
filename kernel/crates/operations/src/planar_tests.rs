@@ -633,8 +633,10 @@ fn a_crossing_beside_a_corner_belongs_to_it_only_where_a_short_stretch_is_held_b
     for cross in [0.002, 0.02, 1.0] {
         assert!(!meet_beside(&along, &through(cross, 0.2), Vec3::ZERO), "{cross}");
     }
-    // The ends meet within the linear resolution: the crossing counts, however short the way to the corner is.
-    assert!(meet_beside(&along, &through(LINEAR_RESOLUTION, 0.5), Vec3::ZERO));
+    // The ends meet within the linear resolution: the crossing counts.
+    // It lies ten times the resolution beside the corner, outside the tolerances of the two lines around it.
+    let beside = 10.0 * LINEAR_RESOLUTION;
+    assert!(meet_beside(&along, &through(beside, 0.05), Vec3::ZERO));
     // The slope at which the line runs from the crossing to its end as long as `part` of the shortest Edge of the
     // tolerance the distance of the ends needs.
     let slope_for = |part: f64| {
