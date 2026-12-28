@@ -1335,7 +1335,7 @@ fn a_face_with_an_edge_brought_to_a_target_is_not_cut() {
     // A flat Face that ends where the straight side at x = 0 lies, which is brought to its Edge there.
     let corners = [(0.0, 0.0), (0.0, 30.0), (-20.0, 30.0), (-20.0, 0.0)].map(|(x, z)| Vec3::new(x, 0.0, z));
     let around = [(0, 1), (1, 2), (2, 3), (3, 0)].map(|(a, b)| line(corners[a], corners[b], 10 + a as u32));
-    let beside = world.meow_fill(&around, &[], 0.0, named).expect("a flat fill");
+    let beside = world.meow_fill(&around, &[], 0.0, named).expect("a flat fill").body;
     let at = |edges: Vec<EdgeId>, x: f64| {
         let mut found = edges.into_iter().filter(|&edge| {
             let mut vertices = world.edge(edge).vertices();
