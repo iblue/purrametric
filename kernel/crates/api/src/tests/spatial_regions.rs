@@ -58,7 +58,10 @@ fn drawn(corners: &[[f64; 3]]) -> Drawn {
     let open_positions = positions(&envelope, &header["result"]["body"]["sketch"]["regions"]);
     let (reply, header, envelope) = ui.send_raw(RequestBody::FinishSketch { quality: None });
     let (_, views) = part(body(reply));
-    let at = views.iter().position(|v| v.kind == ViewKind::Main).expect("the main view");
+    let at = views
+        .iter()
+        .position(|v| v.kind == ViewKind::Main)
+        .expect("the main view");
     Drawn {
         open,
         open_positions,
@@ -80,7 +83,10 @@ fn a_flat_contour_of_a_3d_sketch_has_a_region_where_it_lies_in_both_views() {
     for positions in [&down.open_positions, &down.main_positions] {
         assert_eq!(positions.len(), 12);
         let at = positions.as_chunks::<3>().0;
-        assert!(at.iter().all(|p| (p[2] - 7.0).abs() < 1e-6 && p[1] >= 0.0), "{positions:?}");
+        assert!(
+            at.iter().all(|p| (p[2] - 7.0).abs() < 1e-6 && p[1] >= 0.0),
+            "{positions:?}"
+        );
     }
     assert!(open[0].in_sketch_profile && shown.regions[0].in_sketch_profile);
     assert!(!open[0].starts_reversed && shown.regions[0].starts_reversed);

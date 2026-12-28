@@ -10,7 +10,12 @@
   "counters": [
     {
       "feature": "SpatialSketch 1",
-      "counters": {}
+      "counters": {
+        "CurveEvaluations": 974,
+        "NewtonSolves": 111,
+        "NewtonSteps": 84,
+        "Projections": 151
+      }
     },
     {
       "feature": "MeowNurbs 1",

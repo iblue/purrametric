@@ -51,7 +51,13 @@ test('a flat contour of a 3D sketch is picked and extruded, upward at first', as
     throw new Error('the contour bounds a region');
   }
   expect(others).toEqual([]);
+  // The sketch that was closed stays selected with its region, which the new feature takes.
+  expect((await snapshot(page)).selection).toEqual([region]);
   await page.getByRole('button', { name: 'Extrude', exact: true }).click();
+  await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
+  // Picked in the view the region leaves the profile, and picked once more it is back.
+  await clickObject(page, region);
+  await expect.poll(async () => (await snapshot(page)).preview).toBe('none');
   await clickObject(page, region);
   await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
   await page.locator('.pm-ok').click();

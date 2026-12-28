@@ -223,7 +223,10 @@ fn a_contour_that_leaves_its_plane_fails_the_feature_with_the_distance() {
     // Opened, the contour is lost as in a planar sketch; flat again, the feature is back.
     part.replace(at, drawn(&name, &[], &[&flat]).0);
     let failure = part.regenerate(at).expect_err("an open chain");
-    assert!(matches!(failure.error, FeatureError::Reference(0, ReferenceError::Lost)));
+    assert!(matches!(
+        failure.error,
+        FeatureError::Reference(0, ReferenceError::Lost)
+    ));
     part.replace(at, drawn(&name, &[&flat], &[]).0);
     part.regenerate(at).expect("flat again");
 }

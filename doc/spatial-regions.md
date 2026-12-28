@@ -66,7 +66,15 @@ A feature whose region is gone because its contour left the plane fails with `Re
 
 For n curves on cycles in p planes with s curves each: the arrangement of all curves in space, whose pairs come from a tree over their boxes; per plane the search for its curves, each against the plane in O(1) for a line or an arc, and a plane through all of them, O(s), per curve that is not in it at first; per pair of planes a test in O(1) that tells most apart; per plane the arrangement of its curves. Without a closed curve nothing is searched.
 
-MEASURED
+Measured in the release profile on lattices of lines along x, y and z, in which every line lies in two planes:
+
+| Lines | Regions | Arrangement in space | In all |
+|---|---|---|---|
+| 54 | 36 | 0.4 ms | 1.3 ms |
+| 540 | 450 | 3.2 ms | 15.7 ms |
+| 1944 | 1728 | 12.2 ms | 86.7 ms |
+
+The arrangement in space is made for every spatial sketch, also for one that turns out to be an open path, since only it tells whether curves that cross between their ends close a contour. For a path of a few curves with a spline that is on the order of a hundred Newton solves and a thousand evaluations of the curves.
 
 ## Open points
 
