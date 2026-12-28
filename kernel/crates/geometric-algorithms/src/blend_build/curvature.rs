@@ -4,14 +4,22 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use super::{BLEND_MARCH_HALVINGS, Build, curvature_fit::Ends, longitudinal::within};
+use super::curvature_fit::{Ends, Spring, StationDemand};
+use super::{Build, longitudinal::within};
 use pm_geometry::{
-    BlendBuild, BlendGuide, CurvatureStrip, KeptContacts, NurbsSurface, Patch, SectionRejection, SectionSolution,
+    BlendBuild, BlendGuide, BlendSurfaceError, CurvatureStrip, KeptContacts, NurbsSurface, Patch, SectionRejection,
+    SectionSolution, SectionStop, SupportSide,
 };
 use pm_numerics::{PARAMETER_RESOLUTION, Range, SolveError, UpperBound, compare_exact, equal_exact, total_order_key};
 use pm_trace::Refined;
 
 pub use pm_geometry::CurvatureBounds;
+
+/// How often the proof of a row halves an interval before the row is turned down: down to a millionth of its length.
+/// Where a band runs out in a point, its cross sections shrink with the way to that point, and the intervals on which
+/// they can be proven with them. A level more costs a few proofs ([`pm_trace::refine_slots`]), a fit with shorter rows
+/// those of all rows.
+pub(super) const ROW_PROOF_HALVINGS: usize = 20;
 
 /// A fitted strip and the checks on its accepted polynomial rows.
 /// [`GeometricAlgorithmsBlendBuild::fitted_curvature_strips`] obtains
@@ -55,26 +63,31 @@ impl FittedCurvatureStrip {
     /// # }
     /// ```
     pub fn into_data(self) -> CurvatureStrip {
-        let CurvatureStrip {
-            net,
-            centres,
-            springs,
-            contacts,
-            ..
-        } = self.strip;
-        let mut region = net.knot_range();
-        let range = self.bounds.transverse_range();
-        region.min.y = range.lo();
-        region.max.y = range.hi();
-        let limited = std::sync::Arc::unwrap_or_clone(net).limited_to_data(region);
-        CurvatureStrip {
-            motion: Some(self.bounds),
-            contacts,
-            net: limited.into(),
-            centres,
-            springs,
-        }
+        let whole = longitudinal_range(&self.strip);
+        let prescribed = self.strip.prescribed();
+        self.strip.with_proof(prescribed, self.bounds).confined_to(whole)
     }
+}
+
+/// The parameters u from the first to the last knot of `strip`.
+fn longitudinal_range(strip: &CurvatureStrip) -> Range {
+    let (lo, hi) = strip.net.u_knots().range();
+    Range::new(lo, hi)
+}
+
+/// What the rows of a fitted strip beyond its Edge rest on ([`crate::GeometricAlgorithmsBlended::extended`]).
+///
+/// The sheet of a blend reaches far beyond the Edge, so that whatever ends the blend cuts it, and its Faces keep little
+/// of that reach. A proof of every row costs more than all the rest of such a blend.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RowsBeyond {
+    /// They are measured at their stations and owe the proof. Whoever keeps a Face on one of them has it proven first
+    /// ([`crate::GeometricAlgorithmsBlended::proven_over`]).
+    #[default]
+    Owed,
+    /// Each is proven with its fit. A row that finds no proof is divided, and where that does not help the strip ends
+    /// before its chunk.
+    Proven,
 }
 
 /// Checks that need the ball solve and the definition, independent of the
@@ -165,7 +178,7 @@ pub trait GeometricAlgorithmsBlendBuild {
     /// For n rows and m transverse patches per row, store n station
     /// solutions and one row of m patches. Each trial interval needs
     /// one march to its midpoint and one comparison against all m patches.
-    /// The bisection stack is bounded by [`BLEND_MARCH_HALVINGS`].
+    /// The bisection stack is bounded by [`ROW_PROOF_HALVINGS`].
     ///
     /// # Examples
     /// ```
@@ -250,7 +263,9 @@ impl GeometricAlgorithmsBlendBuild for BlendBuild {
             ),
             "the strip must cover the entire selection"
         );
-        build.check_rows(net, Range::new(range.0, range.1), shape, None)
+        let mut knots = vec![range.0];
+        knots.extend(net.u_knots().intervals().map(|(_, _, b)| b));
+        build.check_rows(net, shape, None, &[knots])
     }
 }
 
@@ -334,6 +349,11 @@ impl Trials {
     }
 }
 
+/// The strip of the one smooth interval that a chunk is fitted on.
+fn chunk_of(mut nets: Vec<super::curvature_fit::Net>) -> CurvatureStrip {
+    nets.pop().expect("a single interval gives one net").strip
+}
+
 impl Build<'_> {
     /// Fit a core or continuation with the same row and spring checks; the contact proofs of its trials go into
     /// `contacts`, which its strips share ([`CurvatureStrip::contacts`]).
@@ -346,23 +366,34 @@ impl Build<'_> {
     ) -> Result<(Vec<super::curvature_fit::Net>, Vec<CurvatureBounds>), SectionRejection> {
         let trials = std::sync::Mutex::new(std::collections::BTreeMap::new());
         let proofs = self.definition.row_proofs();
-        let (nets, checks) = self.curvature_fit(shape, limits, ends, contacts, |net, interval| {
-            let at = pm_numerics::total_order_key(net.strip.centres.range().0);
-            Trials::check(&trials, at, &net.strip, Range::new(interval.0, interval.1), || {
-                let mut row = Vec::new();
-                net.verify_motion(self, interval, &mut row, |patches, samples| {
-                    proofs.section_error(patches, shape, samples, Some(&net.strip.centres), within)
+        let (nets, checks) = self.curvature_fit(
+            shape,
+            limits,
+            ends,
+            contacts,
+            StationDemand::Position,
+            |net, interval| {
+                net.check_contacts(interval)?;
+                let at = pm_numerics::total_order_key(net.strip.centres.range().0);
+                Trials::check(&trials, at, &net.strip, Range::new(interval.0, interval.1), || {
+                    let mut row = Vec::new();
+                    net.verify_motion(self, interval, &mut row, |patches, samples| {
+                        proofs.section_error(patches, shape, samples, Some(&net.strip.centres), within)
+                    })
                 })
-            })
-        })?;
+            },
+        )?;
         Ok((nets, checks))
     }
 
-    /// Check the final controls of the rows over `rows` after any change of
-    /// basis or of domain.
+    /// Check the final controls after any change of basis or of domain, on the rows of the net between the consecutive
+    /// knots in u of each of the `stretches`.
     ///
     /// # Preconditions
-    /// `rows` starts and ends at knots of `net`.
+    /// At least one stretch, each of at least two knots in increasing order.
+    ///
+    /// # Errors
+    /// The first failed march, or the first row without a proof.
     ///
     /// # Cost
     /// The proofs of the rows side by side on the threads of the pool ([`pm_trace::map_slots_until`]), a row of
@@ -370,24 +401,15 @@ impl Build<'_> {
     fn check_rows(
         &self,
         net: &NurbsSurface,
-        rows: Range,
         shape: f64,
         centres: Option<&pm_geometry::Pieces<pm_numerics::Vec3>>,
+        stretches: &[Vec<f64>],
     ) -> Result<CurvatureBounds, SectionRejection> {
-        let mut breaks = vec![rows.lo()];
-        let ends = net.u_knots().intervals().map(|(_, _, b)| b);
-        breaks.extend(ends.filter(|&b| {
-            let above = |x: f64, y: f64| {
-                compare_exact(
-                    x,
-                    y,
-                    "a knot against the ends of the prescribed rows, knots of the same net",
-                ) == Ordering::Greater
-            };
-            above(b, rows.lo()) && !above(b, rows.hi())
-        }));
-        let stations = self.curvature_stations(&breaks)?;
-        let pairs: Vec<[SectionSolution; 2]> = stations.windows(2).map(|pair| [pair[0], pair[1]]).collect();
+        let mut pairs: Vec<[SectionSolution; 2]> = Vec::new();
+        for knots in stretches {
+            let stations = self.curvature_stations(knots)?;
+            pairs.extend(stations.windows(2).map(|pair| [pair[0], pair[1]]));
+        }
         let proofs = self.definition.row_proofs();
         // The rows are independent proofs: side by side on the threads of the pool, up to the first that fails in
         // their order, whose rejection is that of the rows one after the other.
@@ -410,60 +432,118 @@ impl Build<'_> {
             let bounds = bounds?;
             all = Some(all.map_or(bounds, |previous| previous.combined(bounds)));
         }
-        Ok(all.expect("the selected interval has at least one row"))
+        Ok(all.expect("the stretches hold at least one row"))
     }
 
-    /// March from the original spring solve, hold the outer jet, then
-    /// check the actual controls of the union, including the old rows.
+    /// `strip` with its rows over `within` proven on the controls as they are, whole rows
+    /// ([`CurvatureStrip::unproven_rows`]): their motion, and both contacts with the supports as a fit proves them. Its
+    /// proven rows stay one stretch: the rows between them and `within` are proven too. A proof it carries counts as
+    /// long as its bounds fit the budgets.
+    ///
+    /// # Preconditions
+    /// The strip is open, belongs to this definition and holds `within`.
+    ///
+    /// # Errors
+    /// The first failed march, or the first row without a proof.
+    ///
+    /// # Cost
+    /// That of [`Self::check_rows`] for the rows without a proof, and their contact proofs that the strip does not
+    /// keep.
+    fn with_rows_proven(
+        &self,
+        strip: CurvatureStrip,
+        shape: f64,
+        within: Range,
+    ) -> Result<CurvatureStrip, SectionRejection> {
+        let within = strip.proven.map_or(within, |proven| proven.rows.union(within));
+        let kept = strip.proven.filter(|proven| CheckedRows::accepts(&proven.motion));
+        let strip = CurvatureStrip { proven: kept, ..strip };
+        let owed = strip.unproven_rows(within);
+        let (Some(first), Some(last)) = (owed.first(), owed.last()) else {
+            return Ok(strip);
+        };
+        let rows = Range::new(first[0], last[last.len() - 1]);
+        let motion = self.check_rows(&strip.net, shape, Some(&strip.centres), &owed)?;
+        let springs = Spring::both(&strip, [0, 1].map(|i| self.definition.support_at(i).surface()))?;
+        let intervals: Vec<(f64, f64)> = owed
+            .iter()
+            .flat_map(|knots| knots.windows(2))
+            .map(|w| (w[0], w[1]))
+            .collect();
+        let touching = pm_trace::map_slots_until(
+            pm_trace::Module::GeometricAlgorithms,
+            &intervals,
+            |&interval| Spring::check_contacts(&springs, &strip, interval),
+            Result::is_err,
+        );
+        touching.into_iter().collect::<Result<(), _>>()?;
+        Ok(strip.with_proof(rows, motion))
+    }
+
+    /// Fit the chunk over `ends` beyond the end `end` of `strip` from the original spring solve, holding the outer jet
+    /// of the strip, and join both. The inverse is checked on the controls of the union; with [`RowsBeyond::Proven`] so
+    /// are the motion of all rows and both contacts, with [`RowsBeyond::Owed`] the motion of the rows that were proven
+    /// before.
+    ///
+    /// # Errors
+    /// The first check that fails. A chunk whose stations miss what later proofs ask of them
+    /// ([`StationDemand::LaterProof`]) is fitted with its proofs and fails only where these do.
     fn continued_strip(
         &self,
         strip: &CurvatureStrip,
         reference: pm_geometry::CurvatureArc,
         end: usize,
         ends: [f64; 2],
-    ) -> Result<CurvatureStrip, pm_geometry::BlendSurfaceError> {
-        use super::GeometricAlgorithmsCurvatureStrip;
-        use pm_geometry::{BlendSurfaceError, SectionStop, SupportSide};
+        rows: RowsBeyond,
+    ) -> Result<CurvatureStrip, BlendSurfaceError> {
         let boundary = strip.boundary(end);
         let mut limits = Ends::initial(false);
         limits.joins[1 - end] = Some(&boundary);
-        let failed = |why| BlendSurfaceError::NoSection(SectionStop::unresolved(boundary.u, why));
         let shape = reference.shape();
-        let (mut spans, checks) = self
-            .fit_and_check(shape, limits, &ends, &strip.contacts)
-            .map_err(failed)?;
-        let mut span = spans.pop().expect("a single interval gives one span");
-        span.strip.motion = checks.into_iter().reduce(CurvatureBounds::combined);
-        let strip = strip.continued_by(&span.strip, end).map_err(failed)?;
-        NurbsSurface::inverse_bounds(&[strip.net.as_ref()])
-            .map_err(|(a, b)| failed(SectionRejection::Inverse { patches: [a, b] }))?;
-        let bounds = match strip.motion.filter(CheckedRows::accepts) {
-            Some(bounds) => bounds,
-            None => self
-                .check_rows(&strip.net, strip.prescribed(), shape, Some(&strip.centres))
-                .map_err(failed)?,
+        let failed = |why| BlendSurfaceError::NoSection(SectionStop::unresolved(boundary.u, why));
+        let with_proofs = || -> Result<CurvatureStrip, SectionRejection> {
+            let (nets, checks) = self.fit_and_check(shape, limits, &ends, &strip.contacts)?;
+            let motion = checks.into_iter().reduce(CurvatureBounds::combined);
+            let motion = motion.expect("the accepted chunk has at least one row");
+            Ok(chunk_of(nets).with_proof(Range::new(ends[0], ends[1]), motion))
         };
-        let data = FittedCurvatureStrip {
-            reference,
-            strip,
-            bounds,
+        let chunk = match rows {
+            RowsBeyond::Proven => with_proofs(),
+            RowsBeyond::Owed => {
+                let demand = StationDemand::LaterProof;
+                match self.curvature_fit(shape, limits, &ends, &strip.contacts, demand, |_, _| Ok(())) {
+                    Ok((nets, _)) => Ok(chunk_of(nets)),
+                    Err(SectionRejection::Fit { .. }) => with_proofs(),
+                    Err(why) => Err(why),
+                }
+            }
+        };
+        let joined = strip.continued_by(&chunk.map_err(failed)?, end).map_err(failed)?;
+        NurbsSurface::inverse_bounds(&[joined.net.as_ref()])
+            .map_err(|(a, b)| failed(SectionRejection::Inverse { patches: [a, b] }))?;
+        let whole = longitudinal_range(&joined);
+        match rows {
+            RowsBeyond::Proven => {
+                let proven = self.with_rows_proven(joined, shape, whole).map_err(failed)?;
+                self.delivered(proven, whole)
+            }
+            RowsBeyond::Owed => {
+                let before = strip.proven.expect("a strip goes on from proven rows").rows;
+                let kept = self.with_rows_proven(joined, shape, before).map_err(failed)?;
+                Ok(kept.confined_to(whole))
+            }
         }
-        .into_data();
-        let (lo, hi) = data.net.u_knots().range();
-        for side in [SupportSide::Left, SupportSide::Right] {
-            data.verified_spring(self.definition, side, Range::new(lo, hi))?;
-        }
-        Ok(data)
     }
 
     /// Advance in the prescribed chunks while both the guide and the
-    /// verified strip continue. A failed trial leaves the previous
-    /// verified end available to the caller.
+    /// verified strip continue, with what `rows` asks of each chunk. A failed trial leaves the previous
+    /// end available to the caller.
     pub(super) fn extend_curvature(
         &self,
         core: &CurvatureStrip,
         reference: pm_geometry::CurvatureArc,
         window: [f64; 2],
+        rows: RowsBeyond,
     ) -> Option<CurvatureStrip> {
         use pm_geometry::CurveEval;
         if self.definition.is_closed() {
@@ -491,7 +571,7 @@ impl Build<'_> {
                 if !super::needs_extension(ahead, next, at) {
                     break;
                 }
-                let Ok(strip) = self.continued_strip(current, reference, end, [range.lo(), range.hi()]) else {
+                let Ok(strip) = self.continued_strip(current, reference, end, [range.lo(), range.hi()], rows) else {
                     break;
                 };
                 result = Some(strip);
@@ -501,6 +581,70 @@ impl Build<'_> {
             }
         }
         result
+    }
+
+    /// The strip that a Face over `needed` keeps: every row under it proven, and beyond it the rows that hold a part of
+    /// `room`, at each end as far as they find a proof one after the other. Its Surface ends with the last proven row,
+    /// so that nothing built on it later reaches another.
+    ///
+    /// # Preconditions
+    /// The strip is open and belongs to this definition, with its core proven. `needed` meets its longitudinal range.
+    ///
+    /// # Errors
+    /// The first row under `needed` without a proof, or a spring that does not hold on the strip as it is delivered.
+    ///
+    /// # Cost
+    /// The proofs of the rows that have none yet, those of `needed` side by side.
+    pub(super) fn proven_over(
+        &self,
+        strip: &CurvatureStrip,
+        reference: pm_geometry::CurvatureArc,
+        needed: Range,
+        room: Range,
+    ) -> Result<CurvatureStrip, BlendSurfaceError> {
+        let whole = longitudinal_range(strip);
+        let held = |range: Range| range.meet_exact(whole).expect("a Face lies on its strip");
+        let failed = |why| BlendSurfaceError::NoSection(SectionStop::unresolved(needed.lo(), why));
+        let shape = reference.shape();
+        let mut proven = self
+            .with_rows_proven(strip.clone(), shape, held(needed))
+            .map_err(failed)?;
+        let rows = proven.proven.expect("the core of a strip is proven").rows;
+        for knots in proven.unproven_rows(rows.union(held(room))) {
+            let mut outwards: Vec<Range> = knots.windows(2).map(|row| Range::new(row[0], row[1])).collect();
+            if !equal_exact(&knots[0], &rows.hi(), "the rows ahead begin where the proven ones end") {
+                outwards.reverse();
+            }
+            for row in outwards {
+                let Ok(wider) = self.with_rows_proven(proven.clone(), shape, row) else {
+                    break;
+                };
+                proven = wider;
+            }
+        }
+        let rows = proven.proven.expect("the core of a strip is proven").rows;
+        self.delivered(proven, rows)
+    }
+
+    /// `strip` cut to `rows` and the rows that close it in a point, which stay its ends, both its springs proven there
+    /// on the controls as they are: the contacts of a row whose motion was proven on another basis are asked again.
+    ///
+    /// # Preconditions
+    /// `rows` lie in the strip, their motion is proven, and they adjoin its closing rows.
+    ///
+    /// # Errors
+    /// As for [`super::GeometricAlgorithmsCurvatureStrip::verified_spring`].
+    ///
+    /// # Cost
+    /// The contact proofs of the rows that the strip does not keep.
+    fn delivered(&self, strip: CurvatureStrip, rows: Range) -> Result<CurvatureStrip, BlendSurfaceError> {
+        use super::GeometricAlgorithmsCurvatureStrip;
+        let closing = [0, 1].into_iter().filter_map(|end| strip.closing_row(end));
+        let rows = closing.fold(rows, Range::union);
+        for side in [SupportSide::Left, SupportSide::Right] {
+            strip.verified_spring(self.definition, side, rows)?;
+        }
+        Ok(strip.confined_to(rows))
     }
 
     /// March a regular Edge-guided chunk from the prescribed start: from an end of the chunk to the other, or from a
@@ -549,7 +693,7 @@ impl Build<'_> {
 
     /// Bisect only the proof interval. Its original patches stay fixed. An interval is proven from its ends and the
     /// station marched from its left end to its middle; one that is not proven is halved at that station, down to
-    /// [`BLEND_MARCH_HALVINGS`] halvings. Each accepted interval contributes once to the aggregate bounds, and is
+    /// [`ROW_PROOF_HALVINGS`] halvings. Each accepted interval contributes once to the aggregate bounds, and is
     /// handed to `accepted`, in the order of the row.
     ///
     /// # Preconditions
@@ -559,8 +703,9 @@ impl Build<'_> {
     /// The first failed march or a remaining unverified interval in the order of the row.
     ///
     /// # Cost
-    /// One march and one enclosure per interval of the bisection, those of one depth side by side on the threads of
-    /// the pool ([`pm_trace::refine_slots`]).
+    /// One march and one enclosure per interval of the bisection, a few of those that wait side by side on the threads
+    /// of the pool ([`pm_trace::refine_slots`]); a row with a place that finds no proof is given up after as many
+    /// steps as it may be halved.
     pub(super) fn verify_row(
         &self,
         row: &[Patch],
@@ -589,7 +734,7 @@ impl Build<'_> {
                 let bounds = enclose(row, samples);
                 match bounds.filter(CheckedRows::accepts) {
                     Some(part) => Refined::Done((samples, part)),
-                    None if depth == BLEND_MARCH_HALVINGS => Refined::Fails(reject(bounds.map(|b| b.position.value()))),
+                    None if depth == ROW_PROOF_HALVINGS => Refined::Fails(reject(bounds.map(|b| b.position.value()))),
                     None => Refined::Split(vec![(l, m, depth + 1), (m, h, depth + 1)]),
                 }
             },

@@ -1,0 +1,13 @@
+# The volume is that to which the volumes go as the boss moves up to the side: 108180.36784 at 0.05 mm from it, 108179.91734 at 0.01 mm, 108179.81612 at 0.001 mm.
+description = "Cut a pocket into a block with a round boss whose wall touches the side of the block and whose foot is rounded: the Fillet runs out to a point where it touches the side."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 20
+edges = 52
+vertices = 34
+genus = 0
+volume = 108179.80487877334
+area = 17193.183356890317
+centroid = [0.5330270983530975, -0.008842511933648137, 12.712367243519921]
