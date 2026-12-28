@@ -178,6 +178,57 @@ A regular sweep that meets itself does so on its boundary first, a side with a s
 | a segment meets itself, or a cap meets its own segment | `MeetsItself` with that segment, refused |
 | none meets itself, but two neighbouring segments meet, or a cap meets the segment beside its own | `MeetsItself` with both; the feature unites the pieces of the path and warns, as it does where segments meet that do not join |
 
+### 9. A profile that keeps its direction
+
+*The page offers it as the orientation "Keeps its direction" (`SweepOrientation::Kept`); the default is the frame of principle 1 (`SweepOrientation::FollowsPath`).*
+
+**The principle: the sweep is the sum of two curves.** A point C(u) of the profile and a place T(w) of the path give S(u, w) = C(u) + T(w) − T(w₀), with w₀ where the profile lies. Nothing turns, so S has no mixed derivative, S_u is the tangent of the profile and S_w that of the path wherever one looks along the other curve. Three things follow, and they are what the choice is for:
+
+- **Joints inherit their order.** Where two pieces of the path meet with equal tangents and curvatures, every pair of side Faces beside that joint does, and the same holds for two segments of the profile. No fit, no Fillet and no condition between the two directions is involved. A profile that turns with the path loses that at every point off the path (section 1a).
+- **The volume is the area of the profile times the height of the path over its plane** (Cavalieri), not the length of the path.
+- **A corner of the path needs no mitre.** The copy of the profile at the corner is the profile itself, moved there, from both sides: the side Faces of both pieces end on it, in the plane of the profile, whatever the angle and whether the pieces are straight or curved. Only a path that runs straight back is refused (`PathCorner`), as with frames.
+
+**The Surfaces are as simple as they are** (`GeometricAlgorithmsCurve::sweep_along` with `SweepMotion::translating`):
+
+| Edge of the profile | Piece of the path | Surface | Cost |
+|---|---|---|---|
+| line | line | Plane | constant |
+| line | a curve in a plane that contains the direction of the line | Plane, the curve as its PCurve | the curve once per side |
+| line | circular arc across the line | Cylinder | constant |
+| line | any other curve | Extrusion of the piece of the path along the line | that curve once |
+| any curve | line | what Extrude builds: Cylinder or Extrusion | that curve once |
+| B-spline | B-spline | NURBS Surface: the knots and degrees of both curves, the points P_i + Q_j − T(w₀) | n · m points for n and m of the curves; for a single-span quintic along another one 6 × 6 |
+| B-spline, one of them with weights | B-spline | the same with the weights a_i · b_j | as above, four numbers per point |
+| circle or ellipse | circle, ellipse or B-spline (and the other way round), or a Curve on a Surface | the sum itself: a Sweep Surface whose motion does not turn (`Binormal::Still`) | the two curves; an evaluation is one of each and an addition |
+
+Why the last row is no rational NURBS Surface: a circle is a rational quadratic only in pieces of less than half a turn, and in a parameter that is not its angle. A whole circle would bring knots of multiplicity two into a Surface that has every derivative, and a Face of an arc would no longer have the parametrization of its Edge. The motion that does not turn costs no Surface type of its own: it is the Sweep Surface without its frame, so all bounds and enclosures are those of the two curves added up. The NURBS form is taken only where the bound of its regularity holds over the whole Face; otherwise the sum is taken as well.
+
+**When the sum is a sweep at all** (`operations/src/sweep/kept.rs`). A point must arise once, and the tangents of both curves must never run along each other. Two cases give both, and every other path is refused:
+
+| | Condition | What it serves |
+|---|---|---|
+| A | The path crosses the plane of the profile one way: the height over it grows, or falls, all along the path. The height of a point then tells its place on the path. | solids, walls, sheets |
+| B | The path lies in a plane, does not meet itself, and every contour crosses that plane one way. The height over the plane of the path then tells the place on the contour. | sheets only: a contour around an area does not run one way |
+
+In case B the path may run along the plane of the profile, turn back through it (an arch) and close. The conditions are decided by the cones of the tangents, halved where a cell is not clear, with the resolution of a Point at the lever of the size of the profile. They are sufficient and not necessary: an open contour whose tangents never run along those of the path may still be refused where neither curve crosses the plane of the other one way.
+
+| Path | Solid or wall | Sheet |
+|---|---|---|
+| rises, with or without bends and corners | built | built |
+| runs along the plane of the profile somewhere, also in one point (the end of a quarter arc) | `AlongProfile` with the piece | built in case B, otherwise `AlongProfile` |
+| the next piece runs back through the plane of the profile | `Reverses` with that piece | the same |
+| closed | `ClosedPath`: it must come back through the plane | in case B a tube without ends, otherwise `AlongProfile` or `Reverses` |
+| in a plane and meets itself | does not arise in case A | `MeetsItself` with the two pieces |
+| one straight piece | the sweep of principle 1, to the last bit: a translation either way | the same, within its plane as in section 3a |
+
+What sections 7 and 8 do for frames is not needed: there is no frame, and a path of case A cannot come back to itself. Wherever a contour of the profile meets itself, the sheet does (`CrossesItself` with the two Edges).
+
+**Twist and direction do not apply.** Both say how the frame turns. The page does not show them for this orientation, choosing it sets the twist to 0 and drops the direction, and the kernel drops both from any request (`SweepFeature::with_orientation`), so a file never holds a number without a meaning.
+
+**File and protocol.** `orientation` of the spec of a sweep is `"followsPath"` or `"kept"`; a file without it holds a sweep that turns with the path, as every file written before. `keepProfileOrientation` of CADFS is translated to it.
+
+**The example it is built for:** two walls joined by one quintic whose first and last three control points lie on the walls, along a line, a quintic with ends of equal curvature and a ramp. It gives 9 Faces: 5 Planes, 3 Extrusions and one NURBS Surface of 6 × 6 points. The part test [a front of class A](../kernel/parts/sweep/a-front-of-class-a-that-keeps-its-direction-along-a-bend-and-a-ramp.test.toml) holds it as a solid; what is measured at its joints is under History.
+
 ## Cases
 
 | Case | Result | Error |
@@ -210,7 +261,7 @@ A regular sweep that meets itself does so on its boundary first, a side with a s
 | B-spline with weights or without (a spline, a conic) turning about an axis in its plane | a NURBS Surface: along the curve exactly the curve with its weights, across it the spline of the turn ([sketch-spline.md](sketch-spline.md)); a pole at an end on the axis | `Unsupported` if regularity away from the pole fails |
 | ellipse off the axis (or another Edge without an analytic surface of revolution) turning about an axis in its plane | sweep surface along a circle about the axis | `Unsupported`, where an Edge of another kind reaches the axis (there the surface would not be regular) |
 | path of edges of a body | open | not translated in the translator |
-| `keepProfileOrientation` (the profile keeps its direction in space) | open | not translated in the translator |
+| `keepProfileOrientation` (the profile keeps its direction in space) | the sum of the profile and the path (section 9) | `AlongProfile`, `Reverses`, `ClosedPath` for a solid, `PathCorner` where the path runs back; for sheets also `MeetsItself` |
 
 ### Revolving a curve to the axis
 
@@ -263,7 +314,7 @@ The cells stay what they are (`SweepCell`): the copy of an edge at a mitre is `E
 - **Paths of edges:** the frame according to principle 1 runs over pieces in different planes; open are references of the path to edges of bodies (`CAP_EDGE` in the translator), their chain and the naming of their side faces.
 - **Curves on Surfaces that are their own spine but no helix about their direction** (a helix along another direction, a line or a circle on a cylinder): they have their higher derivatives and are their own spine, and the motion refuses them (`UnsupportedPath`). The general case is the one of a NURBS piece: the frame by the direction or the frame that does not turn; only a helix about its direction is the screw whose turns are proven apart. That needs the check of the screw (`helix_of`) to take the direction of the frame as well, since a helix carried about another direction is no screw. Until then a 3D sketch converts such an Edge into its fit, a NURBS curve the sweep takes, while a Surface Sketch hands it on as it is.
 - **The shape deviation of a fitted path:** the lever of a profile point times the angle between the frames of the fit and of the curve is not bounded by a check; a bound would take the angle of the tangents and of the curvature vectors of the fit at its places of measurement.
-- **`keepProfileOrientation`:** a translation along the curve, whose surface (translational surface) the geometry does not have yet.
+- **A profile that keeps its direction, beyond the two cases of section 9:** a solid whose path turns back through the plane of its profile would be the union of the pieces between the turns, whose side Surfaces are not regular where the tangent of the path lies in that of the profile; a sheet of curves in no plane, or along a path in no plane that runs along their plane, needs a proof that the tangents of the two curves never run along each other.
 
 ## History
 
@@ -277,3 +328,4 @@ The cells stay what they are (`SweepCell`): the copy of an edge at a mitre is `E
   | a spiral of a fifth of a turn per point, one reference after the other | refused (`UnsupportedPath`) | 24, 77 and 572 ms |
 
   Three things decided the cost of the check. Asking the Surfaces of two parts that lie beside each other along the path costs most, so the sections are asked first. The proof that a section lies between two parts first compared bounds of J with the way of the points; it needed ever shorter parts the nearer the profile came to the centre of a bend, refused bends into which the profile fitted with a hundredth to spare and took up to 48 s for one. The side to which the path runs from the plane of the section needs no such bound. And whether a straight edge folds is told by its ends (rule 3), where the search took up to 19 s for a square with a side near the centre of a sharp bend.
+- 12-27: a profile that keeps its direction (section 9). Measured on the front of class A of that section, two walls of 76.93 and 130.45 mm, at 32 places of each of the 12 inner Edges: a gap of at most 1.1 · 10⁻¹⁴ mm, an angle of at most 3.1 · 10⁻¹⁵ rad and curvatures that differ by at most 8.8 · 10⁻¹² 1/mm. Built from two lofts with guides and a knit, the same front measured curvatures within 5 · 10⁻⁹ 1/mm. The block behind the front has 618318.49955057 mm³, its area times the height of 62 mm to the last digits. The outlines drawn by hand at z = 25.9 and z = 62 for those lofts are the outline on the ground moved by the path, exactly.

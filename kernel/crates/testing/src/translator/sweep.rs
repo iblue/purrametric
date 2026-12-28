@@ -2,6 +2,7 @@
 //! path of entities of another sketch, through the same tool features as an extrude or a revolve
 //! ([`Builder::sweep`]).
 
+use pm_features::SweepOrientation;
 use pm_naming::{Name, Reference};
 
 use super::{
@@ -17,9 +18,9 @@ impl Builder<'_> {
     /// - `profiles`: regions of sketches ([`Builder::regions`]); `path`: lines, arcs and ellipses of a sketch, named
     ///   one by one or as all curves of the sketch ([`Builder::path`]), which the kernel's sweep follows as one chain.
     /// - `operationType` and the scope of the operation as for an extrude ([`Builder::sweep`]).
-    /// - `bodyType` only `SOLID`, the default; `keepProfileOrientation` only false, the default, so that the profile
-    ///   turns with the path. The parameters of a surface (`surfaceProfiles`, `surfaceOperationType`) are ignored for a
-    ///   solid.
+    /// - `bodyType` only `SOLID`, the default; `keepProfileOrientation` as the orientation of the kernel's sweep: false,
+    ///   the default, turns the profile with the path. The parameters of a surface (`surfaceProfiles`,
+    ///   `surfaceOperationType`) are ignored for a solid.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for a parameter or a value the kernel does not have, each with its own
@@ -39,7 +40,7 @@ impl Builder<'_> {
             let supported = match key.as_str() {
                 "profiles" | "path" | "operationType" | "surfaceProfiles" | "surfaceOperationType" => true,
                 "bodyType" => matches!(value, Expr::Name(n) if n.ends_with(".SOLID") || n.ends_with(".SURFACE")),
-                "keepProfileOrientation" => *value == Expr::Bool(false),
+                "keepProfileOrientation" => matches!(value, Expr::Bool(_)),
                 "defaultScope" => *value == Expr::Bool(true),
                 _ => false,
             };
@@ -51,7 +52,12 @@ impl Builder<'_> {
             }
         }
         let path = self.path(map.get("path").ok_or_else(|| syntax("the path of a sweep"))?)?;
-        self.sweep(id, map, &Sweep::Path { path })
+        let orientation = if map.get("keepProfileOrientation") == Some(&Expr::Bool(true)) {
+            SweepOrientation::Kept
+        } else {
+            SweepOrientation::FollowsPath
+        };
+        self.sweep(id, map, &Sweep::Path { path, orientation })
     }
 
     /// The criteria of a `MID_CAP_EDGE` of the sweep `id`: the copy of an edge of the profile on the mitre at a corner
@@ -203,21 +209,28 @@ mod tests {
     }
 
     #[test]
-    fn a_path_of_edges_of_a_body_or_a_profile_that_keeps_its_orientation_is_unsupported() {
+    fn a_path_of_edges_of_a_body_is_unsupported() {
         let edge = "makeQuery(id + \"F9.opExtrude\", \"CAP_EDGE\", EDGE, {})";
         assert!(matches!(
             translate(&swept(edge, "")).err(),
             Some(TranslationError::Unsupported(reason)) if reason.starts_with("sweep path")
         ));
-        assert_eq!(
-            translate(&swept(
-                "sQuery(id + \"F0.wireOp\", EDGE, \"E0\")",
-                ", \"keepProfileOrientation\" : true"
-            ))
-            .err(),
-            Some(TranslationError::Unsupported(
-                "sweep keepProfileOrientation true".to_string()
-            ))
+    }
+
+    #[test]
+    fn a_profile_that_keeps_its_orientation_is_moved_along_the_path_without_turning() {
+        // The path goes 30 along y and 10 aside: only the way along the normal of the profile fills a volume.
+        let program = swept(
+            "sQuery(id + \"F0.wireOp\", EDGE, \"E0\")",
+            ", \"keepProfileOrientation\" : true",
+        )
+        .replace("\"end\": v(0, 30) * mm", "\"end\": v(10, 30) * mm");
+        let translation = translate(&program).expect("translated");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.as_ref().err().map(|f| &f.error)
         );
+        assert_volumes(&translation, &[CYLINDER]);
     }
 }

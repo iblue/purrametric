@@ -1,0 +1,19 @@
+description = "Two walls that meet in a corner of Top, joined by one quintic of control points 21.25, 13.5 and 6.7 mm from the corner on each wall, swept without turning along a line up to z = 23.7, a quintic to z = 25.9 and a ramp to z = 62 on Right."
+
+# Checked by hand: the profile is moved without turning, so the volume is its area times the height of the path. The area
+# is the rectangle 130.44722975 x 76.93043105 and what the quintic adds in the corner, 62.48258929 by the integral of its
+# Bernstein coefficients: 10097.84420358 · 62 = 626066.34062200. The centroid is that of the area, moved by the mean of
+# the shift of the path along y over its height, at half the height: (47.4032335, 14.3037381, 31). A profile turned with
+# the path would have the length of the path in place of its height. Five Edges bound the profile and three pieces make
+# the path: 15 sides and 2 caps, less 4, for the two walls along x = const contain the path's direction, so that the three
+# pieces of each lie in one plane and are one Face; 35 Edges less the 4 between those pieces; 20 - 31 + 13 = 2.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 13
+edges = 31
+vertices = 20
+genus = 0
+volume = 626066.340621997
+centroid = [47.403233458313046, 14.303738077743938, 31.0]

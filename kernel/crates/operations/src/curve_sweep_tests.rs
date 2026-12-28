@@ -34,7 +34,7 @@ fn point(n: u32) -> Name {
 }
 
 /// The closed contour of a loop: the same segments and corners.
-fn closed(lp: &ProfileLoop) -> ProfileContour {
+pub(crate) fn closed(lp: &ProfileLoop) -> ProfileContour {
     ProfileContour {
         segments: lp.segments.clone(),
         corners: lp.corners.clone(),
@@ -43,7 +43,7 @@ fn closed(lp: &ProfileLoop) -> ProfileContour {
 }
 
 /// The open polyline through `corners` in the ground plane, its ends named after the points 1 and 2.
-fn polyline(corners: &[Vec3]) -> ProfileContour {
+pub(crate) fn polyline(corners: &[Vec3]) -> ProfileContour {
     let segments = (0..corners.len() - 1)
         .map(|i| segment(corners[i], corners[i + 1], i as u32 + 1))
         .collect();
@@ -55,23 +55,23 @@ fn polyline(corners: &[Vec3]) -> ProfileContour {
 }
 
 /// The curves of `contours` on the ground plane.
-fn curves(world: &mut World, contours: &[ProfileContour]) -> CurveProfile {
+pub(crate) fn curves(world: &mut World, contours: &[ProfileContour]) -> CurveProfile {
     world.curve_profile(ground(), contours).expect("a valid profile")
 }
 
 /// What is counted of a sheet: its faces, edges, vertices and the edges of its boundary, those with one lane.
-type Counts = (usize, usize, usize, usize);
+pub(crate) type Counts = (usize, usize, usize, usize);
 
 /// The sheets of a sweep of curves, checked.
-struct Sheets {
-    world: World,
-    bodies: Vec<BodyId>,
+pub(crate) struct Sheets {
+    pub(crate) world: World,
+    pub(crate) bodies: Vec<BodyId>,
 }
 
 impl Sheets {
     /// Removes the profile, checks the topology, names and deep-checks the result, and tessellates every sheet: each
     /// is a sheet of one shell whose mesh has its area within a percent.
-    fn checked(mut world: World, profile: CurveProfile, bodies: Vec<BodyId>) -> Sheets {
+    pub(crate) fn checked(mut world: World, profile: CurveProfile, bodies: Vec<BodyId>) -> Sheets {
         world.remove_curve_profile(profile);
         assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
         name_edges_and_vertices(&mut world);
@@ -100,7 +100,7 @@ impl Sheets {
     }
 
     /// The counts of sheet `i`.
-    fn counts(&self, i: usize) -> Counts {
+    pub(crate) fn counts(&self, i: usize) -> Counts {
         let body = self.world.body(self.bodies[i]);
         let boundary = body.edges().filter(|e| e.data().lane_count() == 1).count();
         (
@@ -112,12 +112,12 @@ impl Sheets {
     }
 
     /// The area of sheet `i`.
-    fn area(&self, i: usize) -> f64 {
+    pub(crate) fn area(&self, i: usize) -> f64 {
         self.world.body(self.bodies[i]).area(1e-10).expect("converges")
     }
 
     /// Whether sheet `i` is closed.
-    fn closedness(&self, i: usize) -> Closedness {
+    pub(crate) fn closedness(&self, i: usize) -> Closedness {
         let body = self.world.body(self.bodies[i]);
         body.outer_shell().expect("a shell").closedness()
     }

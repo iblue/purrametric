@@ -1244,6 +1244,12 @@ impl Coded for SweepError {
             SweepError::Reverses(segment) => {
                 data.segment("Reverses").number(f64::from(*segment));
             }
+            SweepError::AlongProfile(segment) => {
+                data.segment("AlongProfile").number(f64::from(*segment));
+            }
+            SweepError::ClosedPath => {
+                data.segment("ClosedPath");
+            }
             SweepError::Folds(segment) => {
                 data.segment("Folds").number(f64::from(*segment));
             }

@@ -17,7 +17,7 @@ use pm_numerics::{
     Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact, compare_with_tolerance,
     larger_tolerance,
 };
-use pm_operations::{BoolOp, SweepError, SweepPath};
+use pm_operations::{BoolOp, SweepError, SweepOrientation, SweepPath};
 use pm_sketch::{EntityId, SketchContour, SketchPath, SketchProfile, SketchSpace};
 use pm_topology::BodyId;
 
@@ -35,12 +35,13 @@ use crate::tool::{
 };
 
 /// The profile of a planar sketch swept along a chain of Curves and Edges, carried in the
-/// place relative to the path in which it is drawn and twisted about it, mitred at the corners between straight pieces.
+/// place relative to the path in which it is drawn and twisted about it, mitred at the corners between straight pieces;
+/// or moved along the path without turning it ([`SweepFeature::orientation`]).
 ///
-/// Invariant: at least one reference of the profile and one path reference. Established by [`SweepFeature::new`]. The
-/// twist
-/// is finite; this is checked when the feature regenerates, as the angles of a revolution are, so that a violation
-/// fails there and not where the feature is built.
+/// Invariant: at least one reference of the profile and one path reference, established by [`SweepFeature::new`]; a
+/// profile that keeps its direction has no twist (0) and no direction for its frames, established by
+/// [`SweepFeature::with_orientation`]. The twist is finite; this is checked when the feature regenerates, as the angles
+/// of a revolution are, so that a violation fails there and not where the feature is built.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SweepFeature {
     header: FeatureHeader,
@@ -49,6 +50,7 @@ pub struct SweepFeature {
     twist: f64,
     result: ProfileResult,
     direction: Option<AxisChoice>,
+    orientation: SweepOrientation,
 }
 
 feature_accessors!(
@@ -93,19 +95,61 @@ impl SweepFeature {
             twist,
             result,
             direction: None,
+            orientation: SweepOrientation::FollowsPath,
         }
     }
 
     /// The same sweep with the direction `direction` gives for the segments of the path without a direction of their
     /// own (see [`SweepFeature::direction`]); none for the frame that does not turn about the path there.
+    ///
+    /// # Preconditions
+    /// The profile turns with the path ([`SweepFeature::orientation`]), or `direction` is none.
     pub fn with_direction(self, direction: Option<AxisChoice>) -> SweepFeature {
+        assert!(
+            direction.is_none() || self.orientation == SweepOrientation::FollowsPath,
+            "a profile that keeps its direction has no frame to direct"
+        );
         SweepFeature { direction, ..self }
     }
 
-    /// The numbers the sweep has, to read or write: the angle of its twist, and the thicknesses of a wall
-    /// ([`crate::ThinWall`]).
+    /// The same sweep with the profile moved as `orientation` says. One that keeps its direction in space has neither a
+    /// twist nor a direction for its frames: both are dropped.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{ProfileResult, SweepFeature, SweepOrientation};
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let named = |token| Name::numbered(None, token, 1);
+    /// let reference = |kind| Reference::restore(kind, named(Token::Line));
+    /// let sweep = SweepFeature::new(
+    ///     named(Token::Sweep),
+    ///     vec![reference(EntityKind::Region)],
+    ///     vec![reference(EntityKind::SketchEntity)],
+    ///     1.0,
+    ///     ProfileResult::Surface,
+    /// );
+    /// assert_eq!(sweep.with_orientation(SweepOrientation::Kept).twist(), 0.0);
+    /// ```
+    pub fn with_orientation(self, orientation: SweepOrientation) -> SweepFeature {
+        match orientation {
+            SweepOrientation::FollowsPath => SweepFeature { orientation, ..self },
+            SweepOrientation::Kept => SweepFeature {
+                orientation,
+                twist: 0.0,
+                direction: None,
+                ..self
+            },
+        }
+    }
+
+    /// The numbers the sweep has, to read or write: the angle of its twist where the profile turns with the path, and
+    /// the thicknesses of a wall ([`crate::ThinWall`]).
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
-        let mut numbers = vec![(FeatureParameter::Twist, NumberSlot::angle(&mut self.twist))];
+        let mut numbers = Vec::new();
+        if self.orientation == SweepOrientation::FollowsPath {
+            numbers.push((FeatureParameter::Twist, NumberSlot::angle(&mut self.twist)));
+        }
         if let ProfileResult::Thin { wall, .. } = &mut self.result {
             numbers.extend(wall.numbers());
         }
@@ -128,7 +172,13 @@ impl SweepFeature {
         &self.path
     }
 
-    /// The whole angle of the twist over the path, in radians.
+    /// Whether the profile turns with the path or keeps its direction in space, so that every point of it runs along
+    /// the path moved to it.
+    pub fn orientation(&self) -> SweepOrientation {
+        self.orientation
+    }
+
+    /// The whole angle of the twist over the path, in radians; 0 for a profile that keeps its direction.
     pub fn twist(&self) -> f64 {
         self.twist
     }
@@ -163,7 +213,8 @@ impl SweepFeature {
     ///    curve in space the direction of [`SweepFeature::direction`], else none, the frame that does not turn about
     ///    the path), and the twist as a rate: the whole angle over the length of the path, the sum of the lengths of
     ///    its spines; on a closed path without corners on top of the least twist that brings the profile back unturned
-    ///    by the frames, which in space turn about the path as they go round ([`SweepPath::frames_closed`]).
+    ///    by the frames, which in space turn about the path as they go round ([`SweepPath::frames_closed`]). A profile
+    ///    that keeps its direction ([`SweepFeature::orientation`]) needs neither: its path is [`SweepPath::kept`].
     /// 4. **Start:** the profile begins its way where the path meets the plane of the profile nearest to the profile
     ///    (the middle of the box of its loops or contours; the plane of curves of a spatial sketch or of edges is read
     ///    from them, see the module): at an end of an open path or a point between two entities
@@ -456,7 +507,8 @@ impl SweepFeature {
     /// or without regions its first chain of curves) arrives without twist (a closed path
     /// from the profile once around back to it, wherever its segments start), so that the
     /// point at an angle lies where the twist carries that point. None if that point lies on the path there (within
-    /// the linear resolution): it does not move on a circle.
+    /// the linear resolution): it does not move on a circle; and none for a profile that keeps its direction, which has
+    /// no twist.
     ///
     /// # Errors
     /// Those of resolving the regions and the path, and of forming the profiles, as for
@@ -465,6 +517,9 @@ impl SweepFeature {
     /// # Cost
     /// The resolution of the regions and the path and the place at the end of the path, O(segments).
     pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
+        if self.orientation == SweepOrientation::Kept {
+            return Ok(Vec::new());
+        }
         let chosen = self.resolve_profile(ctx)?;
         let (path, place) = self.path_chain(ctx)?;
         // The profile of a solid is one of regions of a planar sketch, whose curves are those of its contours.
@@ -526,7 +581,11 @@ impl SweepFeature {
         let path = begun_in_plane(path, &place, frame, bounds);
         let chosen = self.chosen_direction(ctx)?;
         let failure = |entities: &[Name], error: SweepError| path_failure(OperationKind::Sweep, error, entities);
-        let sweep_path = swept_path(&path, &place, twist, chosen).map_err(|e| failure(&path.entities, e))?;
+        let swept = |path: &SketchPath| match self.orientation {
+            SweepOrientation::FollowsPath => swept_path(path, &place, twist, chosen),
+            SweepOrientation::Kept => SweepPath::kept(path.chain.transformed(&place)),
+        };
+        let sweep_path = swept(&path).map_err(|e| failure(&path.entities, e))?;
         let crossing =
             crossing_of_profile(&sweep_path, &path.entities, frame, bounds).map_err(FeatureError::Parameter)?;
         Ok(match crossing {
@@ -538,7 +597,7 @@ impl SweepFeature {
             None => {
                 let path = nearest_end_first(path, &place, frame, bounds);
                 PlacedPath {
-                    path: swept_path(&path, &place, twist, chosen).map_err(|e| failure(&path.entities, e))?,
+                    path: swept(&path).map_err(|e| failure(&path.entities, e))?,
                     entities: path.entities,
                     crossing: None,
                 }
