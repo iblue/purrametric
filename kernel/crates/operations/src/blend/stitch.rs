@@ -6169,6 +6169,11 @@ impl SewCut {
     /// The ball of the band touches the wall at the joint as well. Where it crosses the wall there, as a ball does that
     /// touches a smaller round from inside, it cannot roll on, and the joint is none.
     ///
+    /// The cut lies on both Surfaces within its tolerance, and so its tangent in their common tangent plane only within
+    /// that tolerance over the cut: beside a touch the points between the last node of a traced branch and its end are
+    /// corrected by nothing. The rates are those of the direction the tangent has in the plane. A tangent that leaves
+    /// the plane by more than the tolerance belongs to no cut of the two Surfaces, and the joint is none.
+    ///
     /// # Preconditions
     /// The cut joins this wall to its band, and `j` is 0 for the start or 1 for the end.
     ///
@@ -6182,10 +6187,20 @@ impl SewCut {
         let piece = &traced.pieces[self.piece];
         let wall = world.face(face);
         let sign = traced.sheet.pieces[self.piece].facing.normal_sign();
+        let tol = self.deviation + LINEAR_RESOLUTION;
+        let chord = self.curve.eval(self.t0).dist(self.curve.eval(self.t1));
+        let reach = pm_numerics::smaller_exact(
+            chord,
+            piece.radius,
+            "both the cut chord and the ball radius bound the lever",
+        );
         let along = |surface: &Surface, uv: Vec2, sign: f64| {
             let d = surface.derivatives(uv.x, uv.y, 2);
             let shape = d.oriented_normal_by(sign)?;
-            let velocity = d.resolved_parameters_of(tangent)?;
+            if !tangent.is_perpendicular_within(shape.n, reach, tol) {
+                return None;
+            }
+            let velocity = d.resolved_parameters_of(tangent.perpendicular_to(shape.n).normalized()?)?;
             Some((shape.n, shape.rate(velocity)))
         };
         let Some((side, ds)) = along(
@@ -6198,7 +6213,6 @@ impl SewCut {
         let Some((normal, dn)) = along(wall.surface(), self.on_other.eval(t), wall.facing().normal_sign()) else {
             return false;
         };
-        let tol = self.deviation + LINEAR_RESOLUTION;
         if !side.is_parallel_within(normal, piece.radius, tol)
             || ball_crosses(wall, self.on_other.eval(t), piece.convex, piece.radius)
         {
@@ -6208,12 +6222,6 @@ impl SewCut {
         // vanishes at parallel normals. Approach the end from inside the interval.
         let change = ds - dn * normal.dot(side);
         let departure = change.dot(normal.cross(tangent)) * if j == 0 { 1.0 } else { -1.0 };
-        let chord = self.curve.eval(self.t0).dist(self.curve.eval(self.t1));
-        let reach = pm_numerics::smaller_exact(
-            chord,
-            piece.radius,
-            "both the cut chord and the ball radius bound the lever",
-        );
         let left = match pm_numerics::classify(departure * reach * reach, tol) {
             Comparison::Less => true,
             Comparison::Greater => false,
@@ -7583,6 +7591,65 @@ mod tests {
         assert_eq!(filled(3.8, 3.8), Some((true, false)), "in the solid at the edge");
         assert_eq!(filled(4.2, 3.5), Some((true, false)), "in the solid behind one face");
         assert_eq!(filled(6.5, 4.2), None, "beside the triangle");
+    }
+
+    #[test]
+    fn a_cut_tells_its_side_at_a_touch_by_its_direction_in_the_tangent_plane() {
+        // The round along the top edge of the cube at y = 0 touches the top along y = 2, a post along y under the top
+        // touches it along x = 5: both touch in (5, 2, 10). Beside it the round falls off by (2 − y)² / 4 and the post
+        // by (x − 5)² / 6, so they cut along x − 5 = ± √(3/2) · (2 − y).
+        const ROUND: f64 = 2.0;
+        const POST: f64 = 3.0;
+        const LONG: f64 = 0.2;
+        let mut world = World::new();
+        let body = crate::boolean_tests::cube(&mut world);
+        let axis = Frame::new(Vec3::new(5.0, -2.0, 10.0 - POST), Vec3::Y, Vec3::Z).expect("not parallel");
+        let post = crate::boolean_tests::column_on(&mut world, 2, axis, POST, 14.0);
+        let edge = edge_from(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+        let (traced, _) = traced_with_its_corners(&world, body, (vec![edge], &[]), ROUND);
+        let face = face_on(&world, post, |s| matches!(s, Surface::Cylinder(_)));
+        let surfaces = [
+            traced.pieces[0].blended.surface.clone(),
+            world.face(face).surface().clone(),
+        ];
+        let touch = Vec3::new(5.0, ROUND, 10.0);
+        // The cut from the touch on in the direction (`across`, −1) of the plane, and whether it tells its side at the
+        // touch if its tangent there leaves the plane by `off`; run away from the touch or into it.
+        let tells = |across: f64, off: f64, into: bool| {
+            let along = Vec3::new(across, -1.0, 0.0).normalized().expect("a direction");
+            let (from, way) = if into {
+                (touch + along * LONG, -along)
+            } else {
+                (touch, along)
+            };
+            let [on_piece, on_other] = surfaces.each_ref().map(|s| {
+                let uv = s.uv_of(touch, Vec2::ZERO).expect("a closed form");
+                let rate = s.derivatives(uv.x, uv.y, 1).parameters_of(way).expect("regular");
+                PCurve::Line2(Line2::new(if into { uv - rate * LONG } else { uv }, rate))
+            });
+            let tangent = (way + Vec3::Z * off).normalized().expect("a direction");
+            let cut = SewCut {
+                other: SewOther::Face(face),
+                on_piece,
+                on_other,
+                surfaces: surfaces.clone(),
+                ..cut(Curve::Line(Line::new(from, tangent)), 0.0, LONG, None)
+            };
+            cut.resolves_touch(&world, &traced, face, usize::from(into))
+        };
+        let across = pm_numerics::sqrt(POST / ROUND);
+        for (across, into) in [(across, false), (across, true), (-across, false), (-across, true)] {
+            assert!(tells(across, 0.0, into), "in the plane: {across}, {into}");
+            // The direction of a cut between two points of its data: far more than a rounding out of the plane, but the
+            // cut stays within its tolerance of it.
+            for off in [1e-7, -1e-5] {
+                assert!(tells(across, off, into), "{off} out of the plane: {across}, {into}");
+            }
+            // A direction that leads the cut out of the plane by more than its tolerance is that of no cut of the two.
+            assert!(!tells(across, 1e-2, into), "{across}, {into}");
+        }
+        // Along the top line of the post the surfaces do not part to either side.
+        assert!(!tells(0.0, 0.0, false));
     }
 
     #[test]

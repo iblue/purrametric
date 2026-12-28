@@ -6774,6 +6774,44 @@ fn an_arc_and_a_curvature_continuous_band_close_in_the_point_where_their_walls_t
     }
 }
 
+#[test]
+fn a_curvature_continuous_round_closes_in_the_point_where_a_post_touches_the_top_it_rolls_on() {
+    // A block 40 long, 30 deep and 20 high, and through it a post of radius 8 whose top line lies on the top of the
+    // block, from 5 before its front to 5 behind its back. The round along the front edge of the top leaves the top
+    // with the third power of the way, the post with the second one: they cut in the two arms of a cusp, whose point is
+    // where the round touches the top line of the post, and each arm ends there. The smaller the round, the further its
+    // arms turn on their last way into that point. What the round takes is an integral of its own over the length of
+    // the edge: the area between the round and the top at x, as far as it lies above the post.
+    const POST: f64 = 8.0;
+    let curve = pm_geometry::BallCurve::Curvature { shape: 0.5, g3: false };
+    for (radius, taken) in [
+        (0.5, 1.256_890_901),
+        (1.0, 4.912_092_860),
+        (1.2, 7.019_715_426),
+        (1.5, 10.855_352_109),
+        (1.8, 15.485_782_493),
+        (2.0, 19.007_129_889),
+        (2.2, 22.871_410_209),
+        (2.5, 29.302_898_439),
+        (3.0, 41.687_839_014),
+    ] {
+        let mut world = World::new();
+        let block = boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0));
+        let axis = Frame::new(Vec3::new(20.0, -5.0, 20.0 - POST), Vec3::Y, Vec3::X).expect("not parallel");
+        let post = boolean_tests::column_on(&mut world, 2, axis, POST, 40.0);
+        let body = world.boolean(block, &[post], BoolOp::Unite).expect("the union").bodies[0];
+        name_all(&mut world);
+        let touch = Vec3::new(20.0, 0.0, 20.0);
+        let halves =
+            [Vec3::new(0.0, 0.0, 20.0), Vec3::new(40.0, 0.0, 20.0)].map(|p| edge_between(&world, body, p, touch));
+        let sets = [(halves.to_vec(), ball_section(radius, curve.clone()))];
+        blend_sections(&mut world, body, &sets, BlendOptions::default())
+            .unwrap_or_else(|error| panic!("a ball of {radius}: {error:?}"));
+        let before = 40.0 * 30.0 * 20.0 + PI * POST * POST * 10.0;
+        assert_valid_with_volume(&mut world, body, before - taken);
+    }
+}
+
 /// A block of 10 × 8 under the plane y = 0, 5 deep in front of the plane z = 0, and behind it 5 more whose top falls away
 /// from that plane by 4 (x / 10)^`power` over its depth: ruled at every x, from the x axis to a line, a parabola
 /// or a cubic. The edge on the x axis opens from nothing at the origin, by the angle with the tangent
