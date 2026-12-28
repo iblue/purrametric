@@ -53,6 +53,7 @@ use pm_numerics::{
 mod blended;
 mod chunks;
 mod closing;
+mod conic_band;
 mod contact;
 mod curvature;
 mod curvature_fit;
@@ -264,6 +265,12 @@ pub(crate) fn defined(
     definition: BlendDefinition,
     continuation: Option<Arc<dyn Continuation>>,
 ) -> Result<BlendSurface, BlendSurfaceError> {
+    // Only a circle has a limit where its supports touch; the band of a conic closes there as a strip ([`conic_band`]).
+    if !definition.profile().is_circle()
+        && matches!(definition.start(), BlendStart::RunOuts(r) if r.touches().iter().any(Option::is_some))
+    {
+        return Err(BlendSurfaceError::Unsupported);
+    }
     let definition = frames::framed(definition);
     let (t0, t1) = (definition.t0(), definition.t1());
     let start = *definition.start();

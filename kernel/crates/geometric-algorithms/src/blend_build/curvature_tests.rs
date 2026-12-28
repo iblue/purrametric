@@ -13,6 +13,7 @@ use crate::prelude::*;
 
 mod closing;
 mod thin;
+mod tip;
 mod transverse;
 
 /// The radius of the ball of the blend.

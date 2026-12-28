@@ -1152,7 +1152,6 @@ impl BlendDefinition {
         );
         let on_curve = matches!(left, BlendSupport::Curve(_)) || matches!(right, BlendSupport::Curve(_));
         let runs_out = matches!(start, BlendStart::RunOuts(_));
-        let touches = matches!(start, BlendStart::RunOuts(ends) if ends.touches().iter().any(Option::is_some));
         let (profile, offset_scale) = match section.as_ref() {
             BlendSection::Ball {
                 size: BallSize::Radius(_),
@@ -1164,15 +1163,15 @@ impl BlendDefinition {
                 curve: BallCurve::Arc,
             } if !runs_out => (SectionProfile::Circle, [1.0, 1.0]),
             // A conic of a ρ that varies changes its shape in its frame along the edge: no profile. Nor has a conic a
-            // cross section where the supports touch and the contact points fall together, or on a curve, which gives
-            // no tangent for its apex.
+            // cross section on a curve, which gives no tangent for its apex. Where the supports touch, its strip
+            // closes in a pole, and the sections up to there are solved ([`BlendDefinition::opened_within`]).
             BlendSection::Ball {
                 size,
                 curve: BallCurve::Conic { rho },
             } if rho.is_constant()
                 && !on_curve
                 && match size {
-                    BallSize::Radius(_) => !touches,
+                    BallSize::Radius(_) => true,
                     BallSize::Width(_) => !runs_out,
                 } =>
             {

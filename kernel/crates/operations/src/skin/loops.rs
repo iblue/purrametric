@@ -30,6 +30,19 @@ pub(super) struct SideLane<'a> {
     pub(super) tol: f64,
 }
 
+impl<'w> SideLane<'w> {
+    /// The lane `lane` on its edge as the world holds it.
+    fn of(lane: LaneRef<'w>) -> SideLane<'w> {
+        SideLane {
+            curve: lane.edge().curve(),
+            pcurve: lane.pcurve(),
+            range: (lane.edge().t0(), lane.edge().t1()),
+            along: lane.direction() == Direction::Along,
+            tol: lane.edge().tolerance(),
+        }
+    }
+}
+
 impl SideLane<'_> {
     /// Translation by whole periods that places the start nearest to the end of the preceding Lane.
     fn shift_after(&self, surface: &Surface, at: Vec2) -> Vec2 {
@@ -362,16 +375,6 @@ pub(super) fn loop_sides<'w>(
     let gaps = &plan.gaps;
     let face_plan = &plan.faces[index[&face.id()]].1;
     let along = |direction: Direction| direction == Direction::Along;
-    // A lane on its old edge.
-    let old_lane = |lane: LaneRef<'w>| -> SideLane<'w> {
-        SideLane {
-            curve: lane.edge().curve(),
-            pcurve: lane.pcurve(),
-            range: (lane.edge().t0(), lane.edge().t1()),
-            along: along(lane.direction()),
-            tol: lane.edge().tolerance(),
-        }
-    };
     // A lane on its new edge, the one whose plan holds the lane; none for an empty ring.
     let new_lane = |lane: LaneRef<'_>| {
         let at = plan
@@ -414,7 +417,7 @@ pub(super) fn loop_sides<'w>(
             gaps.met_cause(pair[0].edge())
                 .expect("a ring of a met pair has the cause of the pair")
         };
-        let old = (*pair).map(old_lane);
+        let old = (*pair).map(SideLane::of);
         let new = (*pair).map(|lane| {
             if empty.contains(&lane.edge().id()) {
                 None
@@ -453,7 +456,7 @@ pub(super) fn loop_sides<'w>(
     }
     let old: Vec<Vec<SideLane<'_>>> = loops
         .iter()
-        .map(|lanes| lanes.iter().map(|&lane| old_lane(lane)).collect())
+        .map(|lanes| lanes.iter().map(|&lane| SideLane::of(lane)).collect())
         .collect();
     let new: Vec<Vec<SideLane<'_>>> = loops
         .iter()
@@ -568,6 +571,48 @@ fn sides_kept(
     (kept, left)
 }
 
+/// Whether `face` lies between the two arcs `arcs` of a loop of it between two vertices, a lens, or around them, the
+/// surface about a lens-shaped hole: whether the middle of each arc ([`ARC_MIDDLE`]) lies on the face's side of the
+/// other, or each away from it ([`side_of`]). None where one lies so and the other not, which is no corner of one
+/// kind, or a middle lies on the other arc within the tolerances.
+///
+/// # Cost
+/// Two projections onto curves.
+fn is_lens(face: FaceRef<'_>, arcs: &[SideLane<'_>; 2]) -> Option<bool> {
+    let side = |own: usize| {
+        let arc = &arcs[own];
+        side_of(
+            std::slice::from_ref(&arcs[1 - own]),
+            face.surface(),
+            face.facing().normal_sign(),
+            arc.curve.eval(arc.at(ARC_MIDDLE)),
+            arc.tol,
+        )
+    };
+    match [side(0), side(1)] {
+        [Ordering::Greater, Ordering::Greater] => Some(true),
+        [Ordering::Less, Ordering::Less] => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether one loop of `face` is a lens between the edges `edges` ([`is_lens`]): it has two lanes, one on each. None
+/// where no loop has these two lanes, or it is told neither a lens nor a hole.
+///
+/// # Cost
+/// O(lanes of the face) and that of [`is_lens`].
+pub(super) fn is_lens_between(face: FaceRef<'_>, edges: [EdgeId; 2]) -> Option<bool> {
+    let lanes = face.loops().find_map(|lane_loop| {
+        let mut lanes = lane_loop.lanes();
+        let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
+            return None;
+        };
+        let on = [a.edge().id(), b.edge().id()];
+        (on == edges || on == [edges[1], edges[0]]).then_some([a, b])
+    })?;
+    is_lens(face, &lanes.map(SideLane::of))
+}
+
 /// The two rings of a loop of `face` between a met pair, read by the rule of a met pair: whether the face was the lens
 /// between their old arcs `old` (each side lay on the face's side of the other) or the surface around a lens-shaped
 /// hole (each lay away from it), and per ring whether it bounds the face on its image `face_plan`: where it lies on the
@@ -590,24 +635,10 @@ fn ring_pair(
     old: &[SideLane<'_>; 2],
     new: &[Option<SideLane<'_>>; 2],
 ) -> Option<(bool, [bool; 2])> {
-    let (sign, new_sign) = (face.facing().normal_sign(), face_plan.facing.normal_sign());
-    let before = |own: usize| {
-        let arc = &old[own];
-        let side = side_of(
-            std::slice::from_ref(&old[1 - own]),
-            face.surface(),
-            sign,
-            arc.curve.eval(arc.at(ARC_MIDDLE)),
-            arc.tol,
-        );
-        (side != Ordering::Equal).then_some(side)
-    };
-    let was = [before(0)?, before(1)?];
-    let lens = match was {
-        [Ordering::Greater, Ordering::Greater] => true,
-        [Ordering::Less, Ordering::Less] => false,
-        _ => return None,
-    };
+    let new_sign = face_plan.facing.normal_sign();
+    let lens = is_lens(face, old)?;
+    // Each arc lay on the face's side of the other around a lens, and away from it around a hole.
+    let was = if lens { Ordering::Greater } else { Ordering::Less };
     let bounds = |own: usize| {
         let Some(ring) = &new[own] else {
             return Some(false);
@@ -627,7 +658,7 @@ fn ring_pair(
                 ring.tol,
             ) {
                 Ordering::Equal => return None,
-                side if side == was[own] => kept = true,
+                side if side == was => kept = true,
                 Ordering::Less | Ordering::Greater => changed = true,
             }
         }

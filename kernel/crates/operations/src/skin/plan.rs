@@ -191,6 +191,13 @@ impl EdgePlan {
         }
     }
 
+    /// One turn of the new curve from the parameter `from`, ascending, for a branch that closes while the edge does not
+    /// ([`EdgePlan::around`]); none for any other curve.
+    pub(super) fn once_around(&self, from: f64) -> Option<(f64, f64)> {
+        let ((lo, hi), _) = self.span.zip(self.around)?;
+        Some((from, from + (hi - lo)))
+    }
+
     /// The tolerance of the intersection between its final ends. The error of a fitted branch is
     /// measured against its guide. On a trimmed span the distance between its Curve and a PCurve
     /// lifted onto the Face can exceed that estimate. In that case bound the distance over the
@@ -518,6 +525,13 @@ mod tests {
     use std::f64::consts::TAU;
 
     use super::*;
+
+    #[test]
+    fn a_branch_that_closes_while_its_edge_does_not_goes_once_around_from_any_parameter() {
+        assert_eq!(on_a_circle(Some(1.0), false).once_around(0.5), Some((0.5, 0.5 + TAU)));
+        assert_eq!(on_a_circle(Some(1.0), true).once_around(-0.5), Some((-0.5, TAU - 0.5)));
+        assert_eq!(on_a_circle(None, false).once_around(0.5), None);
+    }
 
     /// The plan of an edge on the unit circle about z, a branch over one period from 0, followed from `around` where
     /// the branch closes while the edge does not.

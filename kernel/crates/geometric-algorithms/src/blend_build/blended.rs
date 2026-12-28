@@ -62,6 +62,23 @@ pub(crate) fn blend_opening(
         return Blended::with_curvature(build.definition().clone(), fit.into_data(), reference)
             .map_err(super::unsolved(t0));
     }
+    // A conic shrinks with its chord, and closes where its supports touch.
+    if let BlendSection::Ball {
+        curve: BallCurve::Conic { .. },
+        ..
+    } = section.as_ref()
+        && matches!(start, BlendStart::RunOuts(r) if r.touches().iter().any(Option::is_some))
+    {
+        let definition = BlendDefinition::new(
+            left.clone(),
+            right.clone(),
+            section.clone(),
+            edge.clone(),
+            (t0, t1),
+            start,
+        )?;
+        return super::conic_band::conic_band(&super::frames::framed(definition), continuation, [t0, t1]);
+    }
     let surface = BlendSurface::new_continued(
         left.clone(),
         right.clone(),
@@ -515,6 +532,9 @@ impl GeometricAlgorithmsBlended for Blended {
             }
             return self.clone();
         }
+        if let Some((definition, _)) = self.fitted() {
+            return super::conic_band::conic_band(definition, None, [w0, w1]).unwrap_or_else(|_| self.clone());
+        }
         match &self.surface {
             Surface::Blend(b) => self.with_extension(b.extended(w0, w1)),
             _ => self.clone(),
@@ -551,7 +571,7 @@ impl GeometricAlgorithmsBlended for Blended {
     }
 
     fn ball_and_contacts(&self, u: f64) -> Result<(Vec3, [Vec3; 2]), BlendSurfaceError> {
-        if let Some((_, strip, _)) = self.curvature() {
+        if let Some((_, strip)) = self.fitted() {
             strip.check_station(u)?;
             let contacts = [-1.0, 1.0].map(|v| strip.net.eval(u, v));
             return Ok((strip.centre(u), contacts));
@@ -569,7 +589,7 @@ impl GeometricAlgorithmsBlended for Blended {
     }
 
     fn centre_at(&self, u: f64) -> Vec3 {
-        if let Some((_, strip, _)) = self.curvature() {
+        if let Some((_, strip)) = self.fitted() {
             return strip
                 .check_station(u)
                 .map_or(self.reference_centre(), |()| strip.centre(u));
@@ -582,7 +602,7 @@ impl GeometricAlgorithmsBlended for Blended {
     }
 
     fn start_places(&self, u: f64) -> Option<[Vec2; 2]> {
-        if let Some((definition, strip, _)) = self.curvature() {
+        if let Some((definition, strip)) = self.fitted() {
             strip.check_station(u).ok()?;
             return Some([0, 1].map(|i| definition.given_place(i, strip.springs[i].eval(u))));
         }
@@ -628,7 +648,7 @@ impl GeometricAlgorithmsBlended for Blended {
             self.touch(side).and_then(Touch::point).is_none(),
             "the contact curve of a side whose contact point is a pole is a point, which the callers leave out"
         );
-        if let Some((definition, strip, _)) = self.curvature() {
+        if let Some((definition, strip)) = self.fitted() {
             return strip.verified_spring(definition, side, Range::new(u0, u1));
         }
         if let Some(b) = self.procedural() {

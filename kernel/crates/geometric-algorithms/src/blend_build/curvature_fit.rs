@@ -11,7 +11,8 @@ use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve, GeometricAlgori
 use pm_geometry::{BlendDefinition, BlendSurfaceError, ContactCurve, ParameterAxis, SectionStop, SupportSide};
 use pm_geometry::{
     CurvatureBoundary, CurvatureStation, CurvatureStrip, CurveEval, KeptContacts, KeptProjections, Line2, NormalSide,
-    NurbsSurface, PCurve, PCurveEval, Patch, SectionRejection, SectionSolution, Surface, SurfaceCurve, SurfaceEval,
+    NurbsSurface, PCurve, PCurveEval, Patch, SectionRejection, SectionSolution, SpringOrder, Surface, SurfaceCurve,
+    SurfaceEval,
 };
 use pm_numerics::{
     Box2, Comparison, ContactBudget, FIT_ACCURACY, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, equal_exact,
@@ -494,6 +495,7 @@ pub(super) struct Spring {
     pub band: SurfaceCurve,
     pub support: SurfaceCurve,
     pub side: NormalSide,
+    pub order: SpringOrder,
 }
 
 impl Spring {
@@ -519,6 +521,7 @@ impl Spring {
             band: SurfaceCurve::new(surface, curve),
             support: SurfaceCurve::new(support.clone(), PCurve::Nurbs2(on)),
             side,
+            order: strip.order,
         })
     }
 
@@ -556,7 +559,11 @@ impl Spring {
     /// through any subdivision of its contact proof.
     pub(super) fn budget(&self, span: Range) -> Option<ContactBudget> {
         let steps = [span.reach_from(span.lo()), UpperBound::new(1.0)];
-        ContactBudget::over(self.band.tangent_lengths(span, steps)?, LINEAR_RESOLUTION)
+        let budget = ContactBudget::over(self.band.tangent_lengths(span, steps)?, LINEAR_RESOLUTION)?;
+        Some(match self.order {
+            SpringOrder::Normal => budget.first_order(),
+            SpringOrder::Curvature => budget,
+        })
     }
 
     /// The part of the budget of the row over `span` that the differential contact takes at the place `u` in it

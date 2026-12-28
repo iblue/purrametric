@@ -175,9 +175,33 @@ fn halves(strip: &NurbsSurface, r: Box2, heights: Option<pm_geometry::GraphHeigh
             "relative sizes of two bounds to schedule a split, either partition suffices on a tie",
         ) == Ordering::Less,
     );
+    halved(r, axis)
+}
+
+/// The two halves of the cell `r` along the coordinate `axis`. None where no parameter is resolved between its sides.
+fn halved(r: Box2, axis: usize) -> Option<[Box2; 2]> {
     let interval = Range::new(r.min.component(axis), r.max.component(axis));
     let (left, right) = r.split(axis, interval.resolved_middle()?);
     Some([left, right])
+}
+
+/// The two halves of a cell `r` that has no height enclosure, cut across the direction whose own derivative of the
+/// order of the remainder moves the strip more over the cell, by the bounds `higher` over it: what keeps the lift of
+/// the cell from the chart is that remainder, which the other cut would leave as it is. None where the cell cannot be
+/// cut there, or has no finite bounds.
+fn halves_of_remainder(r: Box2, higher: &HigherDerivativeBounds) -> Option<[Box2; 2]> {
+    let partials = higher.remainder_order()?;
+    let order = partials.len() - 1;
+    let delta = r.max - r.min;
+    let moved = |bound: UpperBound, step: f64| (0..order).fold(bound, |moved, _| moved.scaled(step)).value();
+    let axis = usize::from(
+        compare_exact(
+            moved(partials[order], delta.x),
+            moved(partials[0], delta.y),
+            "relative sizes of two bounds to schedule a split, either partition suffices on a tie",
+        ) == Ordering::Less,
+    );
+    halved(r, axis)
 }
 
 /// One of the two transverse paths, from the spring to a domain limit.
@@ -346,15 +370,20 @@ impl GeometricAlgorithmsSurfaceGraph for SurfaceGraph<'_> {
 /// neither the bounds nor a further cut settle within [`FIT_MAX_PATCHES`]
 /// cells.
 ///
+/// # Returns
+/// The number of cells it took.
+///
 /// # Cost
-/// One height enclosure per cell, the higher partials of the strip once per
-/// knot interval across.
+/// One height enclosure per cell and the higher partials of the strip over
+/// it. Those over a whole row would serve every cell of it, but beside a
+/// pole the partials across fall with the distance from it, and those of a
+/// rational strip are the closer the less its weights change over the cell.
 pub(crate) fn within_heights(
     graph: &SurfaceGraph<'_>,
     strip: &NurbsSurface,
     region: Box2,
     allowed: f64,
-) -> Result<(), UnverifiedClearance> {
+) -> Result<usize, UnverifiedClearance> {
     let mut cells = 0;
     for (_, lo, hi) in strip.v_knots().intervals() {
         let Some(span) = Range::new(lo, hi).meet_exact(Range::new(region.min.y, region.max.y)) else {
@@ -372,8 +401,8 @@ pub(crate) fn within_heights(
             region: whole,
             bounds: None,
         })?;
-        let mut pending = vec![whole];
-        while let Some(r) = pending.pop() {
+        let mut pending = vec![(whole, higher)];
+        while let Some((r, higher)) = pending.pop() {
             cells += 1;
             let heights = graph.height(strip, r, &higher);
             let part = UnverifiedClearance {
@@ -391,10 +420,16 @@ pub(crate) fn within_heights(
             if cells + pending.len() >= FIT_MAX_PATCHES {
                 return Err(part);
             }
-            pending.extend(halves(strip, r, heights).ok_or(part)?);
+            let halves = match heights {
+                Some(_) => halves(strip, r, heights),
+                None => halves_of_remainder(r, &higher),
+            };
+            for half in halves.ok_or(part)? {
+                pending.push((half, strip.tight_higher_derivative_bounds(half).ok_or(part)?));
+            }
         }
     }
-    Ok(())
+    Ok(cells)
 }
 
 /// Check the same exit conditions with a fixed projection throughout

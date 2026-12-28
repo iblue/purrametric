@@ -1581,7 +1581,9 @@ pub(super) fn chains_as_told(
 /// A section that shrinks runs out where one contact curve meets the edge. In a point where the supports are tangent
 /// ([`RunOut::Tangent`]) it does so where its band closes in that point ([`BlendSection::closes_in_a_point`]). A
 /// curvature-continuous band closes only where the supports open linearly or with the square of the way; one along
-/// supports that open more slowly passes here and is refused with the same code when it is built.
+/// supports that open more slowly passes here and is refused with the same code when it is built. That of a conic is
+/// made of sections solved from both supports, and is refused in a blend that closes at ends which they do not tell
+/// ([`TangentEnds::Closed`]).
 ///
 /// # Errors
 /// Those of [`check`]; [`BlendUnsupported::RunOut`] for a tangent end of a section whose band closes in no point;
@@ -1600,9 +1602,10 @@ fn check_for(
         return Err(BlendError::CourseWithoutLength(edge));
     }
     if section.shrinks_where_tangent() {
+        let untold_conic = rule.closes() && matches!(section.ball_curve(), Some(BallCurve::Conic { .. }));
         return match result {
             Ok(Checked::Opens(Opening { run_outs, .. }))
-                if !section.closes_in_a_point() && run_outs.contains(&Some(RunOut::Tangent)) =>
+                if run_outs.contains(&Some(RunOut::Tangent)) && (!section.closes_in_a_point() || untold_conic) =>
             {
                 Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge)))
             }

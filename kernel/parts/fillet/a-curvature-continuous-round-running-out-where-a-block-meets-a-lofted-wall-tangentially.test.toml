@@ -1,0 +1,12 @@
+description = "The edge between a lofted wall and a block extruded onto it, which ends where both become tangent, with a curvature-continuous section of a ball of r = 2: its band closes there in a point."
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 19
+genus = 0
+volume = 796553.43203003
+area = 60180.50032975891
+centroid = [19.56129300863189, -0.18776838514640204, 28.797744710503373]

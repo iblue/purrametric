@@ -260,6 +260,9 @@ pub struct CurvatureBoundary {
     pub u: f64,
     /// Common clamped transverse basis of the three rows.
     pub basis: Arc<KnotVector>,
+    /// The weight of each transverse control, the same in every row;
+    /// empty for a polynomial strip.
+    pub weights: Vec<f64>,
     /// Control rows in order of increasing transverse parameter.
     pub rows: Join<Vec<Vec3>>,
     /// Centre of the rolling ball and its first two derivatives.
@@ -268,14 +271,28 @@ pub struct CurvatureBoundary {
     pub images: [Join<Vec2>; 2],
 }
 
+/// How closely the band of a strip meets its supports along the springs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpringOrder {
+    /// With the normal of the support: a conic, whose curvature at its
+    /// ends is its own.
+    Normal,
+    /// With the normal and the curvature of the support.
+    Curvature,
+}
+
 /// A candidate biquintic Surface, the rolling centres and the two
 /// spring PCurves on the solver supports. [`Self::interpolate`] uses
 /// the same station grid throughout. Agreement between stations
 /// needs a separate check.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurvatureStrip {
-    /// Polynomial Surface with the springs at v = −1 and +1.
+    /// Surface with the springs at v = −1 and +1, quintic along u.
+    /// Polynomial, or for a conic rational and quadratic in v with
+    /// weights that change only across v.
     pub net: Arc<NurbsSurface>,
+    /// How the net meets the supports at the springs.
+    pub order: SpringOrder,
     /// Path of the spring ball. The centre may be stationary.
     pub centres: Arc<Pieces<Vec3>>,
     /// Fitted support coordinates in order of increasing v. Open
@@ -488,6 +505,7 @@ impl CurvatureStrip {
                 Ok([s.ball, s.ball_rate])
             })?;
             strips.push(Self {
+                order: SpringOrder::Curvature,
                 proven: None,
                 contacts: Arc::default(),
                 centres: Arc::new(Pieces::from_bezier(ts.to_vec(), &path)),
@@ -585,7 +603,10 @@ impl CurvatureStrip {
             controls.push(NurbsCurve::across_join(a[i - count], a[i], width, next_width));
         }
         controls.extend_from_slice(&b[2 * count..]);
-        let net = NurbsSurface::new(along, v.clone(), controls, Vec::new()).map_err(Interpolation)?;
+        // The weights change only across v, and are those of every row.
+        let weights = self.boundary(end).weights;
+        let weights = weights.repeat(along.count());
+        let net = NurbsSurface::new(along, v.clone(), controls, weights).map_err(Interpolation)?;
         // The joined strip ends with its data, as each of its parts.
         let data = net.knot_range();
         let net = net.limited_to_data(data);
@@ -610,6 +631,7 @@ impl CurvatureStrip {
         let in_order = if end == 1 { own.zip(new) } else { new.zip(own) };
         let proven = in_order.and_then(|(a, b)| a.joined(b)).or(own).or(new);
         Ok(Self {
+            order: self.order,
             proven,
             contacts: Arc::clone(&self.contacts),
             net: Arc::new(net),
@@ -802,6 +824,7 @@ impl CurvatureStrip {
 
     /// The strip closed in a point at one end by a single row, from its
     /// last prescribed section there to the place where the supports touch.
+    /// A strip with weights keeps them in the row.
     ///
     /// Every control column runs on with its value, first and second
     /// derivative and arrives in the point. Its rate there lies between
@@ -910,7 +933,9 @@ impl CurvatureStrip {
             .flat_map(|i| row.iter().map(move |column| column[i]))
             .collect();
         let along = KnotVector::c2_quintics(&breaks, false).map_err(Interpolation)?;
-        let net = NurbsSurface::new(Arc::new(along), from.basis.clone(), points, Vec::new()).map_err(Interpolation)?;
+        // The weights change only across v: each control runs on as a polynomial of its own.
+        let weights = from.weights.repeat(along.count());
+        let net = NurbsSurface::new(Arc::new(along), from.basis.clone(), points, weights).map_err(Interpolation)?;
         let spring = |i: usize| {
             let way = closing_way(length, from.images[i], touch.images[i]);
             let piece = closing_points(length, &way, touch.images[i]);
@@ -921,6 +946,7 @@ impl CurvatureStrip {
         let centres = closing_points(length, &closing_way(length, from.centre, touch.centre), touch.centre);
         let row = Self {
             net: Arc::new(net),
+            order: self.order,
             springs: [spring(0)?, spring(1)?],
             centres: Arc::new(Pieces::from_bezier(breaks.clone(), &[centres])),
             proven: None,
@@ -1192,6 +1218,13 @@ impl CurvatureStrip {
             centre: [point, rate, acceleration],
             u,
             basis: self.net.v_knots().clone(),
+            weights: self
+                .net
+                .weights()
+                .iter()
+                .copied()
+                .take(self.net.v_knots().count())
+                .collect(),
             rows,
             images,
         }
@@ -1438,6 +1471,29 @@ mod tests {
         }
     }
 
+    /// [`around_a_room`] as it is, and with its controls weighted across v alone, as those of a conic are.
+    fn plain_and_weighted() -> [CurvatureStrip; 2] {
+        let plain = around_a_room();
+        let across = plain.net.v_knots().clone();
+        let weights: Vec<f64> = (0..across.count())
+            .map(|j| 1.0 - 0.5 * f64::from(u8::from(j > 0 && j + 1 < across.count())))
+            .collect();
+        let net = NurbsSurface::new(
+            plain.net.u_knots().clone(),
+            across,
+            plain.net.points().to_vec(),
+            weights.repeat(plain.net.u_knots().count()),
+        );
+        let net = net.expect("a regular net");
+        let data = net.knot_range();
+        let weighted = CurvatureStrip {
+            net: Arc::new(net.limited_to_data(data)),
+            order: SpringOrder::Normal,
+            ..plain.clone()
+        };
+        [plain, weighted]
+    }
+
     /// The point in which [`around_a_room`] is closed at the end `end`: `ahead` beyond it on the way of the middle
     /// between both contacts, each contact with the rate that leads there straight.
     fn touch_beyond(strip: &CurvatureStrip, end: usize, ahead: f64) -> CurvatureTouch {
@@ -1458,10 +1514,9 @@ mod tests {
 
     #[test]
     fn a_strip_closed_in_a_point_has_one_more_row_that_joins_it_with_two_derivatives() {
-        let strip = around_a_room();
-        let (lo, hi) = strip.net.u_knots().range();
-        assert_eq!(strip.prescribed(), Range::new(lo, hi));
-        for end in [0, 1] {
+        for (strip, end) in plain_and_weighted().into_iter().flat_map(|s| [(s.clone(), 0), (s, 1)]) {
+            let (lo, hi) = strip.net.u_knots().range();
+            assert_eq!(strip.prescribed(), Range::new(lo, hi));
             assert!(!strip.closes(end));
             assert_eq!(strip.closing_row(end), None);
             let touch = touch_beyond(&strip, end, 0.25);
@@ -1493,13 +1548,14 @@ mod tests {
     fn contacts_that_arrive_with_one_rate_end_in_the_tangent_plane_of_the_touch() {
         // Without the term of the fifth degree the columns of a wide section end with second derivatives of many
         // heights over this plane.
-        let strip = around_a_room();
-        let mut touch = touch_beyond(&strip, 1, 0.25);
-        touch.rates = [(touch.rates[0] + touch.rates[1]) * 0.5; 2];
-        let closed = strip.closed_at(1, &touch).expect("a regular row");
-        for v in [-1.0, -0.25, 0.5, 1.0] {
-            let normal = closed.net.normal(touch.u, v);
-            assert!(normal.cross(touch.normal).length() < 1e-9, "at {v}: {normal:?}");
+        for strip in plain_and_weighted() {
+            let mut touch = touch_beyond(&strip, 1, 0.25);
+            touch.rates = [(touch.rates[0] + touch.rates[1]) * 0.5; 2];
+            let closed = strip.closed_at(1, &touch).expect("a regular row");
+            for v in [-1.0, -0.25, 0.5, 1.0] {
+                let normal = closed.net.normal(touch.u, v);
+                assert!(normal.cross(touch.normal).length() < 1e-9, "at {v}: {normal:?}");
+            }
         }
     }
 

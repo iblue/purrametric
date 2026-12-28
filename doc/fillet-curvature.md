@@ -796,6 +796,8 @@ The row is as long as the walls take to open by that angle. Walls that open by 0
 
 **What is proven on it.** Both contact Curves lie on their walls within 3.3·10⁻⁶ mm over the whole row. Every other place of the row between them lies within the same distance of both walls, by bounds of its height over each wall. The true sections lie between the walls too, so the row passes them by no more. No curvature is claimed there.
 
+The proof halves the row into cells, each with bounds of the higher derivatives over itself. Bounds of the whole row would not do: beside the pole the derivatives across fall with the distance from it, and a cell there would never get an enclosure. For a conic the weights of the net change only across the band. Every row of its control points is then a rational Curve in v with the same denominator, bounded about its own middle (`Patch::bounds_by_rows` in [`bernstein.rs`](../kernel/crates/geometry/src/bernstein.rs)). So the bounds across follow the width of the band and not its length. A wall takes at most about a hundred cells for any rho from 0.1 to 0.9, also with a small ball and on a long shallow run-out.
+
 **What is refused.** All with `Unsupported.RunOut`:
 
 - Walls that open with the third power of the way or slower. The width of the sections then falls with that power, so all columns of the net arrive in the point with the same first and the same second derivative. The tangent plane at a pole follows from these two alone, and there is none.

@@ -217,7 +217,8 @@ impl CurvatureFit {
     /// longitudinal derivative, oriented with increasing u at either end.
     ///
     /// # Preconditions
-    /// `net` comes from [`Self::surface`] on an open grid.
+    /// `net` comes from [`Self::surface`] on an open grid, or is the net of a
+    /// conic, whose weights change only across v.
     /// `end` is 0 for the start or 1 for the finish.
     ///
     /// # Cost
@@ -241,13 +242,18 @@ impl CurvatureFit {
     pub fn end_rows(net: &NurbsSurface, end: usize) -> Join<Vec<Vec3>> {
         let along = net.u_knots();
         assert!(
-            !along.is_periodic() && !net.is_rational() && end < 2,
-            "a held section is one end of an open polynomial strip"
+            !along.is_periodic() && end < 2,
+            "a held section is one end of an open strip"
         );
         let (lo, hi) = along.range();
         let controls = net.line_controls(crate::ParameterAxis::V, [lo, hi][end], 2);
         let width = net.v_knots().count();
-        let row = |k| (0..width).map(|j| controls(j as isize, k).0).collect();
+        // A weight that does not change along u divides every derivative of its control alike.
+        let row = |k| {
+            (0..width)
+                .map(|j| controls(j as isize, k).0 * (1.0 / controls(j as isize, 0).1))
+                .collect()
+        };
         let start = end * (along.count() - 1) * width;
         [net.points()[start..start + width].to_vec(), row(1), row(2)]
     }

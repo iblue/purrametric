@@ -6732,18 +6732,42 @@ fn ball_section(radius: f64, curve: pm_geometry::BallCurve) -> Arc<BlendSection>
 }
 
 #[test]
-fn an_arc_and_a_curvature_continuous_band_close_in_the_point_where_their_walls_touch() {
+fn the_bands_of_an_arc_a_conic_and_a_curvature_continuous_section_close_in_the_point_where_their_walls_touch() {
     // The contacts of every ball of a radius come together there. The volumes are an integral of their own over the
     // planes of the cross sections, which stand across the path of the centre of the ball: an ellipse in the plane
-    // between both axes. The bands are no larger than 19, and the curvature-continuous one is fitted.
-    let allowed = 19.0 * pm_numerics::FIT_ACCURACY;
+    // between both axes. The bands are no larger than 25, and all but that of the arc are fitted.
+    let allowed = 25.0 * pm_numerics::FIT_ACCURACY;
+    let conic = |rho| pm_geometry::BallCurve::Conic {
+        rho: Law::Constant(rho),
+    };
     let curves = [
         pm_geometry::BallCurve::Arc,
         pm_geometry::BallCurve::Curvature { shape: 0.5, g3: false },
+        conic(0.2),
+        conic(0.5),
+        conic(0.8),
     ];
     for (radius, added) in [
-        (1.0, [1.336_309_713, 0.796_466_957]),
-        (0.5, [0.336_043_453, 0.201_668_461]),
+        (
+            1.0,
+            [
+                1.336_309_713,
+                0.796_466_957,
+                2.327_655_472,
+                1.104_424_708,
+                0.280_799_468,
+            ],
+        ),
+        (
+            0.5,
+            [
+                0.336_043_453,
+                0.201_668_461,
+                0.584_140_887,
+                0.276_941_977,
+                0.066_519_618,
+            ],
+        ),
     ] {
         for (curve, added) in curves.iter().zip(added) {
             let mut world = World::new();
@@ -6901,15 +6925,21 @@ fn a_curvature_continuous_band_does_not_close_where_its_walls_open_with_the_thir
 }
 
 #[test]
-fn a_conic_does_not_run_out_in_the_point_where_its_walls_touch() {
-    let mut world = World::new();
-    let (body, edge) = crossed_cylinders(&mut world);
-    let conic = pm_geometry::BallCurve::Conic {
-        rho: Law::Constant(0.5),
-    };
-    let sets = [(vec![edge], ball_section(1.0, conic))];
-    let refused = blend_sections(&mut world, body, &sets, BlendOptions::default()).map(drop);
-    assert_eq!(refused, Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge))));
+fn a_conic_whose_rho_varies_or_whose_ends_are_closed_untold_is_refused_where_its_walls_touch() {
+    use pm_geometry::Sample;
+    let varying = Law::linear(Sample { at: 0.0, value: 0.3 }, Sample { at: 1.0, value: 0.6 });
+    for (rho, tangent_ends) in [(varying, None), (Law::Constant(0.5), Some(TangentEnds::Closed))] {
+        let mut world = World::new();
+        let (body, edge) = crossed_cylinders(&mut world);
+        let conic = pm_geometry::BallCurve::Conic { rho };
+        let sets = [(vec![edge], ball_section(1.0, conic))];
+        let options = BlendOptions {
+            tangent_ends,
+            ..BlendOptions::default()
+        };
+        let refused = blend_sections(&mut world, body, &sets, options).map(drop);
+        assert_eq!(refused, Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge))));
+    }
 }
 
 /// How the edge between two crossed cylinders that [`cylinders_cut_beside_their_touch`] leaves lies on their walls.

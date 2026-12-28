@@ -7056,7 +7056,7 @@ fn behind_caps(piece: &super::trace::TracedPiece, x: Vec3) -> bool {
 fn ball_sector(piece: &super::trace::TracedPiece, x: Vec3) -> Option<BallSector> {
     let (a, b) = piece.range;
     let range = Range::new(a, b);
-    if let Some((_, strip, _)) = piece.blended.curvature() {
+    if let Some((_, strip)) = piece.blended.fitted() {
         let region = piece
             .blended
             .surface_region(piece.range, piece.blended.contact_places());

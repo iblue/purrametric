@@ -1,0 +1,14 @@
+# Checked against the outline: A = 278.5398 mm² is the area of the profile of the wall, 25 mm the length of the wall and
+# 37 mm the height of the tower: 25 · A + 37 · 1.001² · A = 17290.0909 mm³, and one shell of both.
+description = "Add an upright tower on the foot of a wall with a quarter round, over an outline 1.001 times as large. The arc of the wall starts 0.01 mm before that of the tower and lies on the wall edge of the tower within the tolerance there."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 17290.090865413193
+area = 5254.889266261565
+centroid = [5.216245570651177, -5.981186174511907, 6.014909011010171]

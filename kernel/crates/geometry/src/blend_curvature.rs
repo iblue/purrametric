@@ -43,13 +43,14 @@ use crate::surface::Surface;
 
 pub(crate) mod moving;
 
+mod conic;
 mod contacts;
 mod projection;
 mod strip;
 pub use contacts::KeptContacts;
 pub use moving::RowProofs;
 pub use projection::{CurvatureFit, KeptProjections, SectionResidual};
-pub use strip::{CurvatureBoundary, CurvatureBounds, CurvatureStrip, CurvatureTouch, ProvenRows};
+pub use strip::{CurvatureBoundary, CurvatureBounds, CurvatureStrip, CurvatureTouch, ProvenRows, SpringOrder};
 
 /// The nodes of the Gauss–Legendre rule over a transition. The tangent of a transition turns by at most shape · θ < π
 /// over it, a quadratic of the arc length, and a rule of 16 nodes integrates the sine and the cosine of such a

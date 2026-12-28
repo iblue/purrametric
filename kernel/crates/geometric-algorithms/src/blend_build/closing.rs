@@ -5,8 +5,8 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{
-    BlendSupport, CurvatureStrip, CurvatureTouch, LayoutError, RunOutSection, SectionRejection, SectionSolution,
-    SupportSide, SurfaceEval, UnverifiedContact,
+    BlendSupport, CurvatureStrip, CurvatureTouch, LayoutError, NormalSide, RunOutSection, SectionRejection,
+    SectionSolution, SupportSide, Surface, SurfaceEval, UnverifiedContact,
 };
 use pm_numerics::{
     Box2, ContactBudget, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, Vec3, compare_exact, larger_exact,
@@ -28,6 +28,10 @@ const CLOSING_WIDTH_SPREAD: f64 = 2.0;
 /// both take the mean: the springs then lie beside the contacts by up to a
 /// tenth of this part of half the width.
 const LINEAR_PART: f64 = 1.0 / 16.0;
+
+/// How far a closing row may lie from either support: the allowance of a contact for its position, a third of the
+/// linear resolution.
+const AT_SUPPORT: f64 = LINEAR_RESOLUTION / 3.0;
 
 /// The part of the length of the closing row over which the sections before it have to be enclosed: the shortest
 /// interval that the proof of a row comes to ([`ROW_PROOF_HALVINGS`]), of a row a thousand times (2 to the
@@ -64,16 +68,34 @@ impl Build<'_> {
     /// The supports open at the start of the build.
     ///
     /// # Errors
+    /// Those of [`Self::thin_section`] and [`Self::touch`], and
+    /// [`SectionRejection::Fit`] where the sections right before the last one
+    /// have no enclosure.
+    ///
+    /// # Cost
+    /// That of [`Self::thin_section`] and one enclosure of the sections.
+    pub(super) fn closing(&self, shape: f64, limit: &RunOutSection) -> Result<(f64, CurvatureTouch), SectionRejection> {
+        let last = self.thin_section(limit)?;
+        self.resolved_before(shape, &last, limit.solution.u)?;
+        Ok((last.u, self.touch(limit, &last)?))
+    }
+
+    /// The last section before the run-out `limit` that is prescribed: thin
+    /// enough for a closing row behind it ([`may_close`]), while one
+    /// [`CLOSING_WIDTH_SPREAD`] times as wide is not.
+    ///
+    /// # Preconditions
+    /// The supports open at the start of the build.
+    ///
+    /// # Errors
     /// [`SectionRejection::Layout`] where the first section is as thin
     /// already, [`SectionRejection::Solve`] where no place between is
-    /// resolved or a support has no tangent plane at the touch,
-    /// [`SectionRejection::Fit`] where the sections right before the last one
-    /// have no enclosure, and the failure of a march.
+    /// resolved, and the failure of a march.
     ///
     /// # Cost
     /// A march and a section per halving, about as many as the width at the
-    /// start halves down to the last one, and one enclosure of the sections.
-    pub(super) fn closing(&self, shape: f64, limit: &RunOutSection) -> Result<(f64, CurvatureTouch), SectionRejection> {
+    /// start halves down to the last one.
+    pub(super) fn thin_section(&self, limit: &RunOutSection) -> Result<SectionSolution, SectionRejection> {
         let end = limit.solution.u;
         let width = |s: &SectionSolution| s.contacts[0].dist(s.contacts[1]);
         let at = self.start_parameter();
@@ -83,7 +105,7 @@ impl Build<'_> {
             return Err(SectionRejection::Layout { at, error });
         }
         let mut thin = end;
-        let last = loop {
+        loop {
             let between = Range::spanning(wide.u, thin)
                 .resolved_middle()
                 .ok_or(SectionRejection::Solve {
@@ -98,11 +120,9 @@ impl Build<'_> {
             } else if may_close(width(&section) * CLOSING_WIDTH_SPREAD, section.radius) {
                 thin = between;
             } else {
-                break section;
+                return Ok(section);
             }
-        };
-        self.resolved_before(shape, &last, end)?;
-        Ok((last.u, self.touch(limit, &last)?))
+        }
     }
 
     /// Asks for an enclosure of the sections over a piece before the section `last`, on the side away from the run-out
@@ -154,7 +174,11 @@ impl Build<'_> {
     /// # Errors
     /// [`SectionRejection::Solve`] where a support has no tangent plane
     /// at the touch.
-    fn touch(&self, limit: &RunOutSection, last: &SectionSolution) -> Result<CurvatureTouch, SectionRejection> {
+    pub(super) fn touch(
+        &self,
+        limit: &RunOutSection,
+        last: &SectionSolution,
+    ) -> Result<CurvatureTouch, SectionRejection> {
         let s = &limit.solution;
         let mean = |pair: [Vec3; 2]| (pair[0] + pair[1]) * 0.5;
         let linear = s.contact_rates[0].dist(s.contact_rates[1]) * (s.u - last.u).abs();
@@ -223,7 +247,6 @@ impl Build<'_> {
     ) -> Result<CurvatureStrip, SectionRejection> {
         let closed = strip.closed_at(end, touch)?;
         let row = closed.closing_row(end).expect("the strip was closed at this end");
-        let allowed = LINEAR_RESOLUTION / 3.0;
         for side in [SupportSide::Left, SupportSide::Right] {
             let i = side.index();
             let BlendSupport::Surface(wall, sigma) = self.definition.support_at(i) else {
@@ -239,24 +262,38 @@ impl Build<'_> {
                 &pm_geometry::PCurve::Nurbs2(closed.springs[i].clone()),
                 row.lo(),
                 row.hi(),
-                Range::point(allowed),
+                Range::point(AT_SUPPORT),
             )
             .map_err(|miss| SectionRejection::Spring {
                 side,
                 failure: UnverifiedContact::Position(miss),
             })?;
-            let region = Box2::new(Vec2::new(row.lo(), -1.0), Vec2::new(row.hi(), 1.0));
-            let inward = -sigma.sign();
-            let graph = super::curvature_fit::row_graph(&closed, wall, inward, i, row, UpperBound::new(allowed));
-            graph
-                .ok_or(crate::UnverifiedClearance { region, bounds: None })
-                .and_then(|graph| within_heights(&graph, &closed.net, region, allowed))
-                .map_err(|miss| SectionRejection::Departure {
-                    side,
-                    region: miss.region,
-                    bounds: miss.bounds,
-                })?;
+            row_at_support(&closed, (wall, *sigma), i, row).map_err(|miss| SectionRejection::Departure {
+                side,
+                region: miss.region,
+                bounds: miss.bounds,
+            })?;
         }
         Ok(closed)
     }
+}
+
+/// Shows that the closing `row` of the strip `closed` lies between its springs within a third of the linear resolution
+/// of the `support` of the spring `i`, a Surface with the side the ball lies on.
+///
+/// # Returns
+/// The number of cells the proof took ([`within_heights`]).
+///
+/// # Errors
+/// [`crate::UnverifiedClearance`] with the first place that is not shown to lie there.
+pub(super) fn row_at_support(
+    closed: &CurvatureStrip,
+    (wall, side): (&Surface, NormalSide),
+    i: usize,
+    row: Range,
+) -> Result<usize, crate::UnverifiedClearance> {
+    let region = Box2::new(Vec2::new(row.lo(), -1.0), Vec2::new(row.hi(), 1.0));
+    let graph = super::curvature_fit::row_graph(closed, wall, -side.sign(), i, row, UpperBound::new(AT_SUPPORT))
+        .ok_or(crate::UnverifiedClearance { region, bounds: None })?;
+    within_heights(&graph, &closed.net, region, AT_SUPPORT)
 }

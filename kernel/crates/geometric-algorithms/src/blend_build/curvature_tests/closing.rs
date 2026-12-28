@@ -15,15 +15,20 @@ const LENGTH: f64 = 10.0;
 /// The slope of the raised support at the open end of the edge.
 const SLOPE: f64 = 0.4;
 
-/// The surface z = m(|x|) · y, left of the x axis, and the plane z = 0, with m = [`SLOPE`] · (|x| / [`LENGTH`])^`power`,
-/// over x from 0 to `sign` · [`LENGTH`], both with the normal upwards. They meet in the x axis and touch in the origin.
+/// [`sloped`] with the slope [`SLOPE`] at the open end.
 fn supports(power: usize, sign: f64) -> [Surface; 2] {
+    sloped(SLOPE, power, sign)
+}
+
+/// The surface z = m(|x|) · y, left of the x axis, and the plane z = 0, with m = `open` · (|x| / [`LENGTH`])^`power`,
+/// over x from 0 to `sign` · [`LENGTH`], both with the normal upwards. They meet in the x axis and touch in the origin.
+fn sloped(open: f64, power: usize, sign: f64) -> [Surface; 2] {
     let ends = if sign > 0.0 { [0.0, LENGTH] } else { [-LENGTH, 0.0] };
     let half = LENGTH;
     let slope = |i: usize| {
         // The Bézier values of x^power, all 0 but the one at the open end.
-        let open = if sign > 0.0 { i == power } else { i == 0 };
-        if open { SLOPE } else { 0.0 }
+        let at_the_open_end = if sign > 0.0 { i == power } else { i == 0 };
+        if at_the_open_end { open } else { 0.0 }
     };
     let along: Vec<f64> = [vec![ends[0]; power + 1], vec![ends[1]; power + 1]].concat();
     let across = vec![-half, -half, half, half];
@@ -39,14 +44,22 @@ fn supports(power: usize, sign: f64) -> [Surface; 2] {
     [Surface::Nurbs(Arc::new(raised)), Surface::Plane(Plane::new(frame))]
 }
 
+/// The curvature-continuous section of these tests.
+const CURVATURE: BallCurve = BallCurve::Curvature { shape: 0.5, g3: false };
+
 /// The curvature-continuous band of [`supports`] along the whole edge.
 fn band(power: usize, sign: f64) -> Result<Blended, BlendSurfaceError> {
-    band_between(supports(power, sign), sign, BALL)
+    band_between(supports(power, sign), sign, BALL, CURVATURE)
 }
 
-/// The curvature-continuous band on a ball of this radius between two supports that meet in the x axis as those of
+/// The band with the section `curve` on a ball of this radius between two supports that meet in the x axis as those of
 /// [`supports`] do, along the whole edge.
-fn band_between([left, right]: [Surface; 2], sign: f64, ball: f64) -> Result<Blended, BlendSurfaceError> {
+fn band_between(
+    [left, right]: [Surface; 2],
+    sign: f64,
+    ball: f64,
+    curve: BallCurve,
+) -> Result<Blended, BlendSurfaceError> {
     let range = if sign > 0.0 { (0.0, LENGTH) } else { (-LENGTH, 0.0) };
     let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
     let at = sign * LENGTH / 2.0;
@@ -57,7 +70,7 @@ fn band_between([left, right]: [Surface; 2], sign: f64, ball: f64) -> Result<Ble
     });
     let section = Arc::new(BlendSection::Ball {
         size: BallSize::Radius(Law::Constant(ball)),
-        curve: BallCurve::Curvature { shape: 0.5, g3: false },
+        curve,
     });
     let [left, right] = [left, right].map(|s| BlendSupport::Surface(s, NormalSide::Positive));
     Surface::blend_opening(&left, &right, &section, &edge, range, true, start, None, None)
@@ -79,10 +92,16 @@ fn heights(power: usize, p: Vec3) -> [f64; 2] {
 #[test]
 fn a_band_closes_in_the_point_where_its_supports_touch() {
     let allowed = LINEAR_RESOLUTION / 3.0;
-    for (power, sign) in [(1, 1.0), (1, -1.0), (2, 1.0), (2, -1.0)] {
-        let case = format!("power {power}, sign {sign}");
-        let band = band(power, sign).unwrap_or_else(|why| panic!("{case}: {why:?}"));
-        let (_, strip, _) = band.curvature().expect("a curvature band");
+    let conic = |rho| BallCurve::Conic {
+        rho: Law::Constant(rho),
+    };
+    let curves = [CURVATURE, conic(0.2), conic(0.5), conic(0.8)];
+    let walls = [(1, 1.0), (1, -1.0), (2, 1.0), (2, -1.0)];
+    for ((power, sign), curve) in walls.into_iter().flat_map(|wall| curves.iter().map(move |c| (wall, c))) {
+        let case = format!("{curve:?}, power {power}, sign {sign}");
+        let band = band_between(supports(power, sign), sign, BALL, curve.clone())
+            .unwrap_or_else(|why| panic!("{case}: {why:?}"));
+        let (_, strip) = band.fitted().expect("a band on a strip");
         let end = usize::from(sign < 0.0);
         assert!(strip.closes(end) && !strip.closes(1 - end), "{case}");
         let row = strip.closing_row(end).expect("a closing row");
@@ -126,6 +145,40 @@ fn a_band_closes_in_the_point_where_its_supports_touch() {
                 let tilt = strip.net.normal(u, v).cross(wall).length();
                 assert!(tilt * width(u) < allowed, "{case} at {u}, {v}: tilted by {tilt}");
             }
+        }
+    }
+}
+
+/// The proof that the row lies at its supports takes a number of cells of the same order for every ρ: the weights of a
+/// conic other than the parabola of ρ = 1/2 change across the band, which its bounds follow cell by cell.
+#[test]
+fn the_row_of_a_conic_is_shown_to_lie_at_its_supports_in_few_cells_for_any_rho() {
+    /// The most cells for one support: twice what the hardest case takes, a section of ρ = 0.9 between supports that
+    /// open with the square of the way, and far below the limit of the proof ([`FIT_MAX_PATCHES`]).
+    const MOST_CELLS: usize = 250;
+    // Supports that open linearly and with the square of the way, a small ball on the same walls, and walls that open
+    // so slowly that the row is some hundred times as long as wide.
+    for (case, open, power, ball) in [
+        ("linear", SLOPE, 1, BALL),
+        ("square", SLOPE, 2, BALL),
+        ("small ball", SLOPE, 1, 0.05),
+        ("shallow", 0.01, 1, BALL),
+    ] {
+        for rho in [0.1, 0.2, 0.5, 0.8, 0.9] {
+            let curve = BallCurve::Conic {
+                rho: Law::Constant(rho),
+            };
+            let band = band_between(sloped(open, power, 1.0), 1.0, ball, curve)
+                .unwrap_or_else(|why| panic!("{case}, rho {rho}: {why:?}"));
+            let (definition, strip) = band.fitted().expect("a band on a strip");
+            let row = strip.closing_row(0).expect("a closing row");
+            let cells = [0, 1].map(|i| {
+                let BlendSupport::Surface(wall, side) = definition.support_at(i) else {
+                    panic!("two Surfaces")
+                };
+                super::super::closing::row_at_support(strip, (wall, *side), i, row).expect("proven when it was built")
+            });
+            assert!(cells.iter().all(|&n| n <= MOST_CELLS), "{case}, rho {rho}: {cells:?}");
         }
     }
 }
@@ -220,7 +273,7 @@ fn bent(bend: f64) -> Surface {
 #[test]
 fn supports_between_which_the_last_sections_have_no_enclosure_are_refused_at_the_closing_row() {
     let plane = || supports(1, 1.0)[1].clone();
-    match band_between([bent(1.5), plane()], 1.0, 17.0) {
+    match band_between([bent(1.5), plane()], 1.0, 17.0, CURVATURE) {
         Err(BlendSurfaceError::NoSection(stop)) => match stop.rejection {
             Some(SectionRejection::Fit {
                 interval,
@@ -236,7 +289,7 @@ fn supports_between_which_the_last_sections_have_no_enclosure_are_refused_at_the
     }
     // The same ball on a wall that bends less, and a smaller one.
     for (bend, ball) in [(0.1, 17.0), (0.2, 5.0)] {
-        let built = band_between([bent(bend), plane()], 1.0, ball);
+        let built = band_between([bent(bend), plane()], 1.0, ball, CURVATURE);
         assert!(built.is_ok(), "bend {bend}, ball {ball}: {:?}", built.err());
     }
 }

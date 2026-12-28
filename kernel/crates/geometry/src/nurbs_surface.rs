@@ -308,9 +308,12 @@ pub struct NurbsSurface {
     points: Vec<Vec3>,
     weights: Vec<f64>,
     core: Domain,
-    /// Sides where the first two control rows each reduce to a point with one weight. The normal
+    /// Sides where the first two control rows each reduce to a point, with weights of the same ratios. The normal
     /// numerator has a second factor of the distance from that side, verified at construction.
     second_order_poles: [bool; 4],
+    /// Whether the surface is rational with the same weights in every row of its control points, to the bit: they change
+    /// only along v. Established at construction, and handed to its patches ([`Patch`]).
+    weights_only_across: bool,
     transitions: [[Option<f64>; 2]; 2],
     regular: Cache<RegularRange>,
     /// Per pair of knot intervals what the bounds over a region take from it, its piece in Bernstein form, the values
@@ -558,24 +561,21 @@ impl NurbsSurface {
             poles[SurfaceSide::VMax.index()] = one_point(&points, (0..nu).map(|i| i * nv + nv - 1));
         }
         // A constant inner row makes the transverse derivative constant along a collapsed side. With weights the
-        // quotient still varies along that side, unless those of both rows are constant as well.
+        // quotient still varies along that side, unless they have the same ratios in both rows.
         let mut second_order_poles = [false; 4];
         let row = |i: usize| (0..nv).map(move |j| i * nv + j);
         let column = |j: usize| (0..nu).map(move |i| i * nv + j);
         if u_knots.degree() >= 2 {
             for (side, [outer, inner]) in [(0, [0, 1]), (1, [nu - 1, nu - 2])] {
-                second_order_poles[side] = poles[side]
-                    && one_point(&points, row(inner))
-                    && one_weight(&weights, row(outer))
-                    && one_weight(&weights, row(inner));
+                second_order_poles[side] =
+                    poles[side] && one_point(&points, row(inner)) && same_shares(&weights, row(outer), row(inner));
             }
         }
         if v_knots.degree() >= 2 {
             for (side, [outer, inner]) in [(2, [0, 1]), (3, [nv - 1, nv - 2])] {
                 second_order_poles[side] = poles[side]
                     && one_point(&points, column(inner))
-                    && one_weight(&weights, column(outer))
-                    && one_weight(&weights, column(inner));
+                    && same_shares(&weights, column(outer), column(inner));
             }
         }
         let transitions = [
@@ -586,6 +586,14 @@ impl NurbsSurface {
             range: Self::knot_box(&u_knots, &v_knots),
             limits: poles.map(|pole| pole.then_some(DomainLimit::Pole)),
         };
+        let weights_only_across = !weights.is_empty()
+            && weights.chunks_exact(nv).all(|row| {
+                equal_exact(
+                    row,
+                    &weights[..nv],
+                    "weights as given: the denominator is a function of v alone where all rows have the same",
+                )
+            });
         let surface = NurbsSurface {
             u_knots,
             v_knots,
@@ -593,6 +601,7 @@ impl NurbsSurface {
             weights,
             core,
             second_order_poles,
+            weights_only_across,
             transitions,
             regular: Cache::new(),
             spans: Cache::new(),
@@ -1007,7 +1016,8 @@ impl NurbsSurface {
         b.intersection(&self.core.bounds())
     }
 
-    fn pole(&self, side: usize) -> bool {
+    /// Whether the side of the index `side` ([`SurfaceSide::index`]) is one point.
+    pub(crate) fn pole(&self, side: usize) -> bool {
         self.core.limits[side] == Some(DomainLimit::Pole)
     }
 
@@ -1482,6 +1492,7 @@ impl NurbsSurface {
                 .collect()
         });
         let mut patch = Patch::new(p, q, region, rational);
+        patch.weights_only_across = self.weights_only_across;
         for (at, &(point, weight)) in kept.iter().enumerate() {
             patch.points[at] = point;
             patch.weights[at] = weight;
@@ -1514,6 +1525,7 @@ impl NurbsSurface {
     fn extract_into(&self, su: usize, sv: usize, patch: &mut Patch) {
         let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
         let rational = self.is_rational();
+        patch.weights_only_across = self.weights_only_across;
         let first = su as isize - p as isize;
         // The p + 1 rows of control points the piece reads, each extracted along v; the others are not built.
         let mut rows: [Option<Segment<Vec3>>; MAX_NURBS_DEGREE + 1] = [const { None }; MAX_NURBS_DEGREE + 1];
@@ -2555,18 +2567,19 @@ fn one_point(points: &[Vec3], mut indices: impl Iterator<Item = usize>) -> bool 
     })
 }
 
-/// True if the control points at `indices` have one weight, as those of a surface that is not rational (`weights`
-/// empty) do.
-fn one_weight(weights: &[f64], mut indices: impl Iterator<Item = usize>) -> bool {
+/// True if the weights of two neighbouring control rows have the same ratios to one another, as those of a surface that
+/// is not rational (`weights` empty) do: the shares of the controls at a place along the rows are then the same in both.
+fn same_shares(weights: &[f64], outer: impl Iterator<Item = usize>, inner: impl Iterator<Item = usize>) -> bool {
     if weights.is_empty() {
         return true;
     }
-    let first = weights[indices.next().expect("a row has control points")];
-    indices.all(|i| {
+    let mut pairs = outer.zip(inner).map(|(o, i)| (weights[o], weights[i]));
+    let (first_outer, first_inner) = pairs.next().expect("a row has control points");
+    pairs.all(|(o, i)| {
         equal_exact(
-            &weights[i],
-            &first,
-            "weights as given: the derivative across a pole is constant along it only where they are one exactly",
+            &(o * first_inner),
+            &(i * first_outer),
+            "weights as given: the derivative across a pole is constant along it only where their ratios are the same",
         )
     })
 }
@@ -3163,6 +3176,7 @@ impl SurfaceEval for NurbsSurface {
             weights: self.weights.clone(),
             core: self.core,
             second_order_poles: self.second_order_poles,
+            weights_only_across: self.weights_only_across,
             transitions: self.transitions,
             regular: match self.regular.get() {
                 Some(&r) => Cache::with_value(r),
