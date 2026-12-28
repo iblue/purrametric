@@ -7,9 +7,9 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Cylinder, Frame, Plane, Sphere, Surface};
+use pm_geometry::{Curve, CurveEval, Cylinder, Frame, KnotVector, NurbsSurface, Plane, Sphere, Surface};
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, sin};
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, atan, sin, tan, tan_degrees};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Direction, FaceId, FaceRef, Facing, World};
 
@@ -1126,5 +1126,119 @@ fn a_wall_over_a_crease_without_a_side_closes_beside_its_shared_vertices() {
         // Between the images the wall lacks or has twice a wedge of the angle over the thickness: 30 · 3·10⁻⁴ · 2² / 2.
         let volume = volume(&world, solid);
         assert!((volume - expected).abs() < 0.03, "{angle}: {volume} for {expected}");
+    }
+}
+
+/// The width and the length of either face of [`ground_and_patch`].
+const SIDE: f64 = 10.0;
+
+/// Two faces that face up along a fold at x = 0, z = 0 from y = 0 to [`SIDE`]: the square ground to x = −[`SIDE`], and to
+/// x = [`SIDE`] the patch z = x · (a + b · y) that rises there to `rise` at y = 0 and at y = [`SIDE`]. Along the fold the
+/// tangent of the angle between the two is a + b · y.
+pub(crate) fn ground_and_patch(world: &mut World, rise: [f64; 2]) -> BodyId {
+    let level = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let ground = flat(world, level, &[(-SIDE, 0.0), (0.0, 0.0), (0.0, SIDE), (-SIDE, SIDE)], 1);
+    let linear = std::sync::Arc::new(KnotVector::new(1, vec![0.0, 0.0, SIDE, SIDE], false).expect("valid knots"));
+    let points = vec![
+        Vec3::ZERO,
+        Vec3::new(0.0, SIDE, 0.0),
+        Vec3::new(SIDE, 0.0, rise[0]),
+        Vec3::new(SIDE, SIDE, rise[1]),
+    ];
+    let patch = NurbsSurface::new(linear.clone(), linear, points, Vec::new()).expect("regular");
+    let corners = [(0.0, 0.0), (SIDE, 0.0), (SIDE, SIDE), (0.0, SIDE)].map(|(u, v)| Vec2::new(u, v));
+    let patch = world
+        .surface_sheet(
+            Surface::Nurbs(std::sync::Arc::new(patch)),
+            &[corners.to_vec()],
+            Facing::Outward,
+            name(Token::Face, 2),
+            name(Token::Body, 2),
+        )
+        .expect("corners apart");
+    world.knit(&[ground, patch], false, None).expect("the fold").body
+}
+
+/// The volume of the wall of the thickness `d` over [`ground_and_patch`] with the same `rise`, in front of it for a
+/// positive `side` and behind it for a negative one: over a face d · ∫ (1 − H · d + K · d² / 3) dA with its mean and its
+/// Gaussian curvature towards that side, less, or behind plus, what the two walls share over the fold where the patch
+/// rises, d² · tan(θ / 2) per length at the angle θ. By the rule of the midpoint, whose error is of the second order.
+fn wall_over_ground_and_patch(rise: [f64; 2], d: f64, side: f64) -> f64 {
+    let (a, b) = (rise[0] / SIDE, (rise[1] - rise[0]) / (SIDE * SIDE));
+    let parts = 400;
+    let step = SIDE / f64::from(parts);
+    let mut volume = SIDE * SIDE * d;
+    for j in 0..parts {
+        let slope = a + b * (f64::from(j) + 0.5) * step;
+        volume -= side * d * d * tan(atan(slope) / 2.0) * step;
+        for i in 0..parts {
+            let x = (f64::from(i) + 0.5) * step;
+            // z_x = a + b y, z_y = b x, z_xy = b: with w² = 1 + z_x² + z_y² and dA = w dx dy, 2 H = −2 z_x z_y b / w³
+            // and K = −b² / w⁴.
+            let w2 = 1.0 + slope * slope + b * b * x * x;
+            let w = pm_numerics::sqrt(w2);
+            let mean = -slope * b * x * b / (w2 * w);
+            let gauss = -b * b / (w2 * w2);
+            volume += d * (1.0 - side * mean * d + gauss * d * d / 3.0) * w * step * step;
+        }
+    }
+    volume
+}
+
+/// How far the volume of a wall over [`ground_and_patch`] may lie from the one computed: its two skins, of 200 mm² each,
+/// lie within the linear resolution of where they should, and a vertex that holds two images moves the end of an edge by
+/// up to the largest local tolerance, which cuts a sliver of a thousandth of a cubic millimetre at most.
+const WALL_VOLUME: f64 = 400.0 * LINEAR_RESOLUTION;
+
+#[test]
+fn two_faces_at_a_small_constant_angle_thicken_to_either_side() {
+    // 0.4° and 0.01°, either way, and none at all: from an angle at which the skins part at the fold by more than a
+    // vertex holds to one at which they do not part at all.
+    for degrees in [0.4, 0.01, 0.0, -0.01, -0.4] {
+        let rise = [SIDE * tan_degrees(degrees).expect("far from a right angle"); 2];
+        for d in [0.2, 1.0, 5.0] {
+            for (front, behind, side) in [(d, 0.0, 1.0), (0.0, d, -1.0)] {
+                let mut world = World::new();
+                let sheet = ground_and_patch(&mut world, rise);
+                let solid = thickened(&mut world, sheet, front, behind);
+                let (found, expected) = (volume(&world, solid), wall_over_ground_and_patch(rise, d, side));
+                assert!(
+                    (found - expected).abs() < WALL_VOLUME,
+                    "{degrees}° by {d} to {side}: {found} for {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn two_faces_whose_angle_passes_zero_along_their_edge_thicken_to_either_side() {
+    // From −0.0005 rad to 0.0005 rad, once in the middle of the edge and once near an end of it.
+    for rise in [[-0.005, 0.005], [-0.001, 0.005]] {
+        for d in [0.2, 1.0, 2.0] {
+            for (front, behind, side) in [(d, 0.0, 1.0), (0.0, d, -1.0)] {
+                let mut world = World::new();
+                let sheet = ground_and_patch(&mut world, rise);
+                let solid = thickened(&mut world, sheet, front, behind);
+                let (found, expected) = (volume(&world, solid), wall_over_ground_and_patch(rise, d, side));
+                assert!(
+                    (found - expected).abs() < WALL_VOLUME,
+                    "{rise:?} by {d} to {side}: {found} for {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn two_faces_whose_angle_opens_from_nearly_none_along_their_edge_thicken_where_they_part() {
+    // From 0.012 rad to 0.8 rad: the crossing is determined all along. Behind the sheet the walls part at both ends.
+    let rise = [0.12, 10.0];
+    for d in [0.2, 1.0] {
+        let mut world = World::new();
+        let sheet = ground_and_patch(&mut world, rise);
+        let solid = thickened(&mut world, sheet, 0.0, d);
+        let (found, expected) = (volume(&world, solid), wall_over_ground_and_patch(rise, d, -1.0));
+        assert!((found - expected).abs() < WALL_VOLUME, "by {d}: {found} for {expected}");
     }
 }

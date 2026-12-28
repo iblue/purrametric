@@ -22,6 +22,7 @@
 //! | The edge at the vertex | What ends it |
 //! |---|---|
 //! | its faces have one normal there | the image of the vertex, which both faces share; where the normals differ by the little that an edge stored as smooth may have, and the images with them, the middle of the images ([`middle_of`]); beside an edge that is cut (below) its tip, where this edge runs in the plane across that one |
+//! | its faces are so near to tangent there that the crossing of their offsets is not determined ([`EdgeKind::Bisector`]), and the images of the vertex lie as near to each other as one vertex holds | the middle of the images, as where the normals agree; one of the next two, in the plane of the two normals in place of the one across the edge, where the images lie farther apart, and at the boundary of a sheet where the edge is the only one of the vertex between two faces and both boundary edges are flat beside it and end at the tip, so that no face of the wall comes to be there |
 //! | its faces part: the tip lies beyond the edge, seen from either face | the tip; each face ends in the plane across the edge from there on, up to its image of the vertex or to the tip of its other edge where that lies in the same plane |
 //! | its faces cut into each other: the tip lies before the edge | at the boundary of a sheet the end of the first of its two faces that ends (below); at the end of a step this rule gives none |
 //!
@@ -75,15 +76,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometry::{Curve, CurveEval, Line, PCurveEval, Plane, Surface};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_parameters, exceeds_local_tolerance, floored_tolerance,
-    larger_exact, larger_tolerance, part_bounds,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_parameters, exceeds_local_tolerance,
+    floored_tolerance, larger_exact, larger_tolerance, part_bounds,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, FaceId, Facing, LaneRef, VertexId};
 
-use super::beside::KnownEdges;
+use super::beside::{Beside, KnownEdges};
 use super::gap::{Gaps, Node};
-use super::kind::EdgeKind;
+use super::kind::{EdgeKind, FACES_OF_A_JOIN};
 use super::lanes::{Corner, end_of, own_end};
 use super::moving::Moving;
 use super::needed::whole_domain;
@@ -238,7 +239,10 @@ impl FanEnds<'_> {
 /// each other, with the images `images` of the vertex on their faces: the image where it is one on both faces, the
 /// point of the new edge in the plane across the old one there (`known`) for an edge whose faces have different
 /// normals. None where an edge between two corners is a step, or a gap draws another edge into it or it into another,
-/// where the images on faces with one normal differ, or the offsets do not meet in the plane across the edge.
+/// where the images on faces with one normal differ, or the offsets do not meet in the plane across the edge. At an edge
+/// whose crossing is open there ([`Beside::open`](super::beside::Beside::open)) and whose two images one vertex holds,
+/// the tip ends it only where `holds_tip` says of it that the vertex ends there without a face as narrow as the images
+/// lie apart, and the images otherwise.
 ///
 /// # Preconditions
 /// An image per corner; the corners follow each other around the one vertex of `node`.
@@ -251,6 +255,7 @@ pub(super) fn joints(
     images: &[Vec3],
     gaps: &Gaps,
     known: KnownEdges<'_>,
+    holds_tip: impl Fn(&Joint) -> bool,
 ) -> Option<Vec<Joint>> {
     let KnownEdges { kinds, places, .. } = known;
     let mut joints = Vec::with_capacity(corners.len());
@@ -262,7 +267,9 @@ pub(super) fn joints(
         let tol = node.tolerance() + edge.tolerance();
         let place = match kinds[&edge.id()] {
             EdgeKind::Image => None,
-            EdgeKind::Sharp => Some(places[&edge.id()][own_end(pair[0].out, false) * EDGE_PLACES]?),
+            EdgeKind::Bisector | EdgeKind::Sharp => {
+                Some(places[&edge.id()][own_end(pair[0].out, false) * EDGE_PLACES]?)
+            }
             EdgeKind::Step | EdgeKind::Slide(_) => return None,
         };
         let Some(place) = place.filter(|place| !place.tangent) else {
@@ -272,28 +279,61 @@ pub(super) fn joints(
             joints.push(Joint::Shared);
             continue;
         };
-        // How far the tip lies from the image of the vertex into each of the two faces.
-        let ends = [(pair[0].out, false), (pair[1].into, true)];
-        let into = [0, 1].map(|k| {
-            let (lane, entering) = ends[k];
-            let inward = lane.inward(end_of(lane, entering)).normalized()?;
-            Some(classify((place.position - images[k]).dot(inward), tol))
-        });
-        let lane = pair[0].out;
-        let at = end_of(lane, false);
-        // The lane leaves the vertex along the edge: against it lies what is beyond the edge.
-        let across = Plane::across(
-            edge.curve().eval(at),
-            -lane.tangent(at),
-            OrientedLaneRef::normal(lane, at),
-        )?;
-        joints.push(Joint::Tip {
-            point: place.position,
-            across,
-            into: [into[0]?, into[1]?],
+        let tip = tip_beyond(
+            [(pair[0].out, false), (pair[1].into, true)],
+            [images[0], images[1]],
+            &place,
+            tol,
+        );
+        let is_held = place.open && !exceeds_local_tolerance(images[0].dist(images[1]) * 0.5);
+        joints.push(if is_held {
+            tip.filter(&holds_tip).unwrap_or(Joint::Shared)
+        } else {
+            tip?
         });
     }
     Some(joints)
+}
+
+/// The tip `place` of the edge of the two lanes `ends`, one in each of its faces with whether it arrives at the vertex,
+/// with the plane across the edge there and where the tip lies in it, seen from the images `images` of the vertex on the
+/// two faces within `tol` ([`Joint::Tip`]). None where the edge has no direction there or the images do not tell the
+/// plane.
+///
+/// # Cost
+/// Three tangents and a normal.
+fn tip_beyond(ends: [(LaneRef<'_>, bool); 2], images: [Vec3; 2], place: &Beside, tol: f64) -> Option<Joint> {
+    // How far the tip lies from the image of the vertex into each of the two faces.
+    let into = [0, 1].map(|k| {
+        let (lane, entering) = ends[k];
+        let inward = lane.inward(end_of(lane, entering)).normalized()?;
+        Some(classify((place.position - images[k]).dot(inward), tol))
+    });
+    let (lane, entering) = ends[0];
+    let at = end_of(lane, entering);
+    // The lane leaves the vertex along the edge: against it lies what is beyond the edge.
+    let (vertex, beyond, normal) = (
+        lane.edge().curve().eval(at),
+        -lane.tangent(at),
+        OrientedLaneRef::normal(lane, at),
+    );
+    let across = if place.open {
+        // The plane both normals lie in: between two faces that nearly share theirs a small error of either turns it
+        // out of the plane across the edge by more than the images lie apart.
+        let turned = (images[0] - vertex).cross(images[1] - vertex).normalized()?;
+        match classify(turned.dot(beyond.normalized()?), ANGULAR_RESOLUTION) {
+            Comparison::Greater => Plane::across(vertex, turned, normal)?,
+            Comparison::Less => Plane::across(vertex, -turned, normal)?,
+            Comparison::Within => return None,
+        }
+    } else {
+        Plane::across(vertex, beyond, normal)?
+    };
+    Some(Joint::Tip {
+        point: place.position,
+        across,
+        into: [into[0]?, into[1]?],
+    })
 }
 
 /// Per corner of a fan the one image of the vertex for all faces around it whose joints share theirs
@@ -350,7 +390,25 @@ pub(super) fn rim_ends<'w>(
         .into_iter()
         .map(|(image, _)| image)
         .collect();
-    let Some(mut joints) = joints(node, corners, &images, gaps, known) else {
+    let outer = [(corners[0].into, true), (corners[corners.len() - 1].out, false)];
+    // The boundary edge at either end of the fan where it is flat beside the tip `tip` and its plane.
+    let flat_at = |end: usize, across: &Plane, tip: Vec3| {
+        let (lane, entering) = outer[end];
+        flat_beside(node, lane, entering, &moving[index[&lane.face().id()]], across, tip)
+    };
+    // Both sides of the wall lie in the plane across the edge and end at the tip: over the edge where its faces part, in
+    // front of it where they cut into each other.
+    let holds_tip = |joint: &Joint| {
+        let Joint::Tip { point, across, .. } = joint else {
+            return false;
+        };
+        corners.len() == FACES_OF_A_JOIN
+            && [0, 1].into_iter().all(|end| {
+                let flat = flat_at(end, across, *point);
+                flat.is_some_and(|flat| flat.runs_on != joint.is_cut())
+            })
+    };
+    let Some(mut joints) = joints(node, corners, &images, gaps, known, holds_tip) else {
         return Ends::Corners;
     };
     for joint in &mut joints {
@@ -365,14 +423,8 @@ pub(super) fn rim_ends<'w>(
             [Comparison::Less, Comparison::Greater] | [Comparison::Greater, Comparison::Less] => return Ends::Corners,
         }
     }
-    let outer = [
-        (corners[0].into, true, joints.first()),
-        (corners[corners.len() - 1].out, false, joints.last()),
-    ];
-    let beside = outer.map(|(lane, entering, joint)| match joint {
-        Some(Joint::Tip { point, across, .. }) => {
-            flat_beside(node, lane, entering, &moving[index[&lane.face().id()]], across, *point)
-        }
+    let beside = [(0, joints.first()), (1, joints.last())].map(|(end, joint)| match joint {
+        Some(Joint::Tip { point, across, .. }) => flat_at(end, across, *point),
         Some(Joint::Shared | Joint::InPlane { .. }) | None => None,
     });
     // What the face before the edge `k` does beyond the plane across the cut edge with the tip `tip` (`side` 0), or the
@@ -668,7 +720,7 @@ pub(super) fn step_ends<'w>(
         .into_iter()
         .map(|(image, _)| image)
         .collect();
-    let joints = joints(node, &corners, &images, gaps, known)?;
+    let joints = joints(node, &corners, &images, gaps, known, |_| false)?;
     let mut tips = joints.iter().enumerate().filter_map(|(k, joint)| match joint {
         Joint::Tip { point, across, into } => Some((k, *point, across, into)),
         Joint::Shared | Joint::InPlane { .. } => None,

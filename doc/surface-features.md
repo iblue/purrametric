@@ -1060,7 +1060,7 @@ Where the free rim meets a circular round whose offset shrinks to a Point, [the 
 | boundary edge | one side face between its two images |
 | vertex of the boundary | an edge between its two images: the segment between them. It lies on both adjacent side faces, otherwise the thicken fails (`SidesDoNotClose`) |
 | vertex of the boundary at a sharp edge | the wall over the edge ends in the plane across it, with what [the end of a sharp Edge](edge-ends.md#the-wall-between-the-offsets) puts there |
-| edge in the interior, vertex in the interior | nothing of their own: they occur in both skins |
+| edge in the interior, vertex in the interior | nothing of their own: they occur in both skins; an Edge between nearly tangent Faces by the [table of its Curves](nearly-tangent-edges.md) |
 
 When a Vertex on the sheet boundary cannot close, a free rim can already have collapsed. At a known corner, take the parameter of its meeting on the free Edge only if the image reaches that Point within the two tolerances. The other end must have one common image at the original parameter. A reversed or unresolved interval in Curve order then identifies the lost Edge, even if a different corner has no meeting. If several such Edges collapse at this Vertex, report the lowest Edge ID. Without this evidence retain the failure at the Vertex. The extra pass visits the Lanes of a failed open fan and needs no additional storage.
 

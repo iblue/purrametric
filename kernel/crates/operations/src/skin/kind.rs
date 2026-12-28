@@ -1,13 +1,14 @@
 //! What the new curve of an edge of a skin is ([`EdgeKind`]): by the images of its places under its two faces, and at
 //! its ends by the images of the edges around them.
 
+use pm_analysis::AnalysisEdgeRef;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::PROJECTION_TARGET;
-use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
+use pm_geometry::{CurveEval, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, exceeds_local_tolerance,
-    larger_exact, part_bound, part_bounds,
+    ANGULAR_RESOLUTION, Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, classify,
+    compare_exact, crossing_zone, exceeds_local_tolerance, floored_tolerance, larger_exact, part_bound, part_bounds,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, LaneId, LaneRef, World};
@@ -46,8 +47,20 @@ pub(super) enum EdgeKind {
     /// An image on each image of its two faces, whose images of it differ and whose normals there agree: an offset of
     /// two faces tangent along it by different distances.
     Step,
+    /// The curve between its two images ([`BisectorCurve`](pm_geometric_algorithms::BisectorCurve)): across a crease
+    /// between two faces offset by one distance that are tangent at a place of it within its tolerance and part
+    /// elsewhere, where the crossing of the offsets is not determined ([`crease_kind`]).
+    Bisector,
     /// The branch of the intersection of the images of its two faces that continues it.
     Sharp,
+}
+
+impl EdgeKind {
+    /// Whether the new edge lies beside the images of the old one under its two faces, where the images of the faces
+    /// cross.
+    pub(super) fn is_beside_images(self) -> bool {
+        matches!(self, EdgeKind::Bisector | EdgeKind::Sharp)
+    }
 }
 
 /// How the two faces of a place of an edge take it: where each image puts the place, and how far the farther of the
@@ -330,7 +343,7 @@ pub(super) fn free_crease_end(
 /// | one face at rest (the identity), the other moved on steps ([`FaceImage::on_steps`](super::image::FaceImage::on_steps)), the step standing at a place ([`PlaceImages::step_stands`]) | – | [`EdgeKind::Step`] |
 /// | agree at every place | the image surfaces touch at every place ([`PlaceImages::touch`]) | [`EdgeKind::Image`] |
 /// | agree at every place | the image surfaces cross at a place | [`EdgeKind::Sharp`]; [`EdgeKind::Image`] where the stored curves hold the new edge (below) |
-/// | differ at a crease | – | the ends decide for a closing crease or one touching throughout its interior; otherwise [`EdgeKind::Sharp`] ([`crease_kind`]) |
+/// | differ at a crease | – | [`EdgeKind::Image`], [`EdgeKind::Bisector`] or [`EdgeKind::Sharp`] ([`crease_kind`]) |
 /// | the moved Lane slides on the stationary Face | agree along both the old and new contact | [`EdgeKind::Slide`] |
 /// | differ at a place | agree at every place, the same direction over the lever of the edge ([`PlaceImages::along`]) | [`EdgeKind::Step`] |
 /// | differ at a place | differ at a place | [`EdgeKind::Sharp`] |
@@ -512,29 +525,30 @@ fn crease_places(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], [a, b]: [&Moving; 2
         .collect()
 }
 
-/// The kind of the crease `edge` ([`is_crease`]) between the faces of `lanes` under `moving`, with the images of its
-/// places `places` ([`PlaceImages::along`]). The ends decide where both agree or where every
-/// interior place agrees and the offsets touch ([`edge_kinds`]). A ring, a crease with a
-/// transverse interior and separated ends, or one whose plan cannot hold its image is sharp.
-/// Across a crease at the angle α the images of a place under the two
-/// faces part by d · sin α, but the image under either face lies on the offset of the other within d · (1 − cos α) and
-/// the bend of that offset over the parting: second order. So the image is the new edge where the crease closes at
-/// its ends: where they keep one image of their vertices ([`keeps_end`]), as between the pieces of a round, which are
-/// tangent to the supports at the ends of their edge. Where the faces part at an end as along the edge, as two planes
-/// creased by 0.003 rad do, and around a ring, which closes nowhere, the image ends nowhere the offsets meet, and they
-/// are intersected. A crease that closes is still cut where its plan does not hold the image
-/// ([`Stop::Cut`](super::planned::Stop::Cut)): its curve on the other face, that of the feet of its points
-/// ([`feet_of`](super::edge::feet_of)), lies off the image by more than a plan may hold ([`exceeds_local_tolerance`]),
-/// or is not found. Its tolerance is that of its plan, and so is the decision. The tolerance of the plan holds each of
-/// four distances whose sum bounds how far the exact image under the first face lies from the exact offset of the
-/// second ([`CREASE_PLAN_TERMS`]): so where that distance exceeds four times what a plan may hold at one of the places
-/// of the crease ([`crease_places`]), either way, no plan holds it, and it is cut before one is made. The tolerance of
-/// the image and the zone of the crossing ([`crossing_zone`](pm_numerics::crossing_zone)) part at small angles in
-/// opposite directions: of two pieces of a round that part along their edge by 0.003 rad, offset by 2, the image lies
-/// 1.2·10⁻⁵ from the other offset, while their crossing is determined to 0.005 only by offsets within 2·10⁻⁵.
+/// The kind of the crease `edge` ([`is_crease`]) between the faces `lanes` of it under their movements, with the images
+/// of its places `places` ([`PlaceImages::along`]); none where it keeps its image, which its plan decides
+/// ([`edge_kinds`]).
+///
+/// Across a crease at the angle α the images of a place under the two faces part by d · sin α, but the image under
+/// either face lies on the offset of the other within d · (1 − cos α) and the bend of that offset over the parting:
+/// second order. The image is **held** where one of the two lies off the other offset by no more than a plan may hold
+/// at every place ([`crease_places`]): the tolerance of the plan holds each of four distances whose sum bounds that one
+/// ([`CREASE_PLAN_TERMS`]), so beyond four times the largest local tolerance no plan holds it. A place is **open**
+/// where the crossing of the offsets is not determined ([`is_open_at`]).
+///
+/// | Image | Ends | Places | Kind |
+/// |---|---|---|---|
+/// | held | keep one image of their vertices each | any | none: the image, cut where its plan does not hold it after all |
+/// | held | part, or the edge is a ring | one is open, or the angle changes its sign between two | [`EdgeKind::Bisector`] |
+/// | not held | any | one whose images part is open, or the angle changes its sign between two | [`EdgeKind::Bisector`] |
+/// | any other | | | [`EdgeKind::Sharp`] |
+///
+/// The pieces of a round close at the ends of their edge, where they are tangent to its supports. Two planes creased by
+/// 0.003 rad part at the ends as in the middle, and their crossing is determined.
 ///
 /// # Cost
-/// One pass over the places and, for a candidate image, [`crease_places`] either way.
+/// [`crease_places`] either way, per place two normals and the second derivatives of both surfaces, and [`parted_by`]
+/// where the tolerance of the edge leaves the crossing open at a place; between two planes two normals of one place.
 pub(super) fn crease_kind(
     edge: EdgeRef<'_>,
     lanes: [LaneRef<'_>; 2],
@@ -553,13 +567,83 @@ pub(super) fn crease_kind(
                 .any(|place| exceeds_local_tolerance(place.off / CREASE_PLAN_TERMS))
         })
     };
-    let touches_inside = !closes
-        && edge.start().is_some()
-        && places[1..EDGE_PLACES]
-            .iter()
-            .all(|p| p.agree() && p.touch(edge.is_smooth(), [a, b], p.lever, LINEAR_RESOLUTION));
-    ((!closes && !touches_inside) || (unheld(lanes, [a, b]) && unheld([lanes[1], lanes[0]], [b, a])))
-        .then_some(EdgeKind::Sharp)
+    let held = !(unheld(lanes, [a, b]) && unheld([lanes[1], lanes[0]], [b, a]));
+    if held && closes {
+        return None;
+    }
+    // Where the images of a place agree, the crossing runs through that image however open it is.
+    // Two planes have one angle and no curvature: one place tells of all, and nothing turns over.
+    let is_flat = lanes
+        .iter()
+        .all(|lane| matches!(lane.face().surface(), Surface::Plane(_)));
+    let asked = if is_flat { &places[..1] } else { places };
+    let opens = |known: f64| {
+        let mut parting = asked.iter().filter(|place| held || !place.agree());
+        parting.any(|place| is_open_at(lanes, place.t, known))
+    };
+    // The tolerance of an edge bounds how far its lanes lie from it: a crossing it does not open, nothing measured does.
+    let open =
+        (!is_flat && turns_over(edge, lanes)) || (opens(floored_tolerance(edge.tolerance())) && opens(parted_by(edge)));
+    Some(if open { EdgeKind::Bisector } else { EdgeKind::Sharp })
+}
+
+/// How far the two faces of `edge` are known to lie from each other along it, in mm: how far the curves of its lanes
+/// lie from its own ([`AnalysisEdgeRef::deviation`]), at least the linear resolution. Not the tolerance of the edge,
+/// which may be larger than what its faces need: an edge takes that of what it was knitted or trimmed with, and its
+/// faces meet along it as exactly as before.
+///
+/// # Cost
+/// That of [`AnalysisEdgeRef::deviation`].
+pub(super) fn parted_by(edge: EdgeRef<'_>) -> f64 {
+    floored_tolerance(edge.deviation())
+}
+
+/// The sine of the angle between two faces at which the crossing of their offsets begins to be determined, where the
+/// faces are known to `known` ([`parted_by`]): they part by that over the largest local tolerance
+/// ([`first_order_reach`](pm_numerics::first_order_reach)). At a smaller one the curve found as their crossing may lie
+/// farther from the true one than a body holds.
+pub(super) fn open_sine(known: f64) -> f64 {
+    known / MAX_LOCAL_TOL
+}
+
+/// Whether the crossing of the offsets of the two faces of `lanes`, the two lanes of an edge, by one distance is open
+/// at the place `t` of the edge: they part so slowly across it that they stay within `known`, how far the faces are
+/// known ([`parted_by`]), of each other farther than the largest local tolerance ([`crossing_zone`], with the sine of
+/// the angle between them and the difference of their curvatures across the edge).
+///
+/// # Cost
+/// Two normals, a tangent and the second derivatives of both surfaces.
+pub(super) fn is_open_at(lanes: [LaneRef<'_>; 2], t: f64, known: f64) -> bool {
+    let [na, nb] = lanes.map(|lane| OrientedLaneRef::normal(lane, t));
+    let sine = na.cross(nb).length();
+    // The lanes run against each other: the curvatures across them add up to how the faces part.
+    let bends = lanes.map(|lane| lane.normal_curvature_across(t));
+    let parting = bends[0].zip(bends[1]).map_or(0.0, |(a, b)| a + b);
+    match crossing_zone(MAX_LOCAL_TOL, sine, parting, known) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    }
+}
+
+/// Whether the two faces of `lanes`, the lanes of `edge`, are tangent between two of its places ([`EDGE_PLACES`] parts
+/// with both ends), where the angle between them changes its sign.
+///
+/// # Cost
+/// Per place two normals and a tangent.
+fn turns_over(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2]) -> bool {
+    let (mut opens, mut closes) = (false, false);
+    for t in part_bounds(edge.t0(), edge.t1(), EDGE_PLACES) {
+        let [na, nb] = lanes.map(|lane| OrientedLaneRef::normal(lane, t));
+        let Some(along) = lanes[0].tangent(t).normalized() else {
+            continue;
+        };
+        match classify(na.cross(nb).dot(along), ANGULAR_RESOLUTION) {
+            Comparison::Greater => opens = true,
+            Comparison::Less => closes = true,
+            Comparison::Within => {}
+        }
+    }
+    opens && closes
 }
 
 /// Whether `edge` is a crease ([`is_crease`]) between two faces of the skin (`index` by their IDs) under `moving`.
@@ -631,7 +715,7 @@ mod tests {
     use super::*;
     use crate::skin::SkinError;
     use crate::skin::beside::Reaching;
-    use crate::skin::edge::edge_plan;
+    use crate::skin::edge::{KnownPoints, edge_plan};
     use crate::skin::image::FaceImage;
     use crate::skin::needed::face_plan;
     use crate::skin::plan::FacePlan;
@@ -663,6 +747,32 @@ mod tests {
         );
         // With both walls at rest nothing measures an angle, and the edge is no smooth one.
         assert!(!shared([0.0, 0.0]).contains(&true));
+    }
+
+    #[test]
+    fn a_crossing_determined_along_an_edge_stays_one_whatever_tolerance_the_edge_has_taken() {
+        // A plane against a patch, 10 long: from 0.012 rad to 0.8 rad, where the crossing is determined all along, and
+        // from −0.0005 rad to 0.0005 rad, where the angle passes zero. The tolerance of an edge knitted to a coarser
+        // one says nothing of how its faces lie, which meet along it exactly. Over 5 the images of the second part at
+        // its ends by 0.0025, more than an edge may be off, so it has a side over the distance.
+        let distance = 5.0;
+        for (rise, kind) in [([0.12, 10.0], EdgeKind::Sharp), ([-0.005, 0.005], EdgeKind::Bisector)] {
+            for tol in [LINEAR_RESOLUTION, 0.1 * MAX_LOCAL_TOL] {
+                let mut world = World::new();
+                let sheet = crate::thicken_tests::ground_and_patch(&mut world, rise);
+                let edge = world.body(sheet).edges().find(|edge| edge.lanes().count() == 2);
+                let edge = edge.expect("the fold").id();
+                world.edge_mut(edge).raise_tol(tol);
+                let edge = world.edge(edge);
+                let faces: Vec<FaceId> = world.body(sheet).faces().map(|f| f.id()).collect();
+                let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
+                let moving: Vec<Moving> = faces
+                    .iter()
+                    .map(|&f| Moving::of(world.face(f), &FaceImage::offset(distance)))
+                    .collect();
+                assert_eq!(kind_along(edge, &index, &moving), Some(kind), "{rise:?} at {tol}");
+            }
+        }
     }
 
     #[test]
@@ -730,7 +840,15 @@ mod tests {
             })
             .collect();
         let along = Reaching { edge, grown: None };
-        let planned = edge_plan(along, &lanes, EdgeKind::Image, &index, &plans, [&[], &[]], false);
+        let planned = edge_plan(
+            along,
+            &lanes,
+            EdgeKind::Image,
+            &index,
+            &plans,
+            KnownPoints::default(),
+            false,
+        );
         match planned {
             Ok(planned) => {
                 let tol = planned.iter().fold(0.0, |most, (_, plan)| {
@@ -775,7 +893,15 @@ mod tests {
                 .collect();
             let along = Reaching { edge, grown: None };
             let lanes = lanes_in(edge, &index);
-            edge_plan(along, &lanes, EdgeKind::Image, &index, &plans, [&[], &[]], false)
+            edge_plan(
+                along,
+                &lanes,
+                EdgeKind::Image,
+                &index,
+                &plans,
+                KnownPoints::default(),
+                false,
+            )
         };
         for held in [[true, true], [true, false], [false, true]] {
             let tol = planned(held).expect("the image")[0].1.tol;

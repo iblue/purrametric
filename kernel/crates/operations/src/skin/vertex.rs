@@ -120,6 +120,29 @@ pub(super) struct VertexPoints<'w> {
 }
 
 impl VertexPoints<'_> {
+    /// The points the new edges between two images ([`EdgeKind::Bisector`]) at the vertex may end at: those of the
+    /// corners such an edge ends, and every point three of its faces meet in.
+    ///
+    /// # Cost
+    /// O(corners · points).
+    pub(super) fn ends_beside(
+        &self,
+        kinds: &BTreeMap<EdgeId, EdgeKind>,
+        steps: &BTreeSet<EdgeId>,
+        gaps: &Gaps,
+    ) -> Vec<(EdgeId, Vec3)> {
+        let mut ends = Vec::new();
+        for (corner, point) in self.corners.iter().zip(&self.points) {
+            for (image, _) in corner.ends(steps, gaps) {
+                if kinds.get(&image.edge()) == Some(&EdgeKind::Bisector) {
+                    ends.extend(point.iter().map(|found| (image.edge(), found.position)));
+                    ends.extend(self.triples.values().map(|triple| (image.edge(), triple.position)));
+                }
+            }
+        }
+        ends
+    }
+
     /// At a failed open fan, a free rim can already have passed its far end. One corner
     /// fixes the near parameter on the rim image and the common image at the other Vertex
     /// keeps the original parameter. A missing meeting at another corner does not affect
@@ -782,7 +805,8 @@ pub(super) fn middle_of(places: &[Vec3]) -> Option<(Vec3, f64)> {
 }
 
 /// The plan where the corners end at points within `reach` of one point ([`middle_of`]) and every new edge runs through
-/// it: past it no farther than a corner lies from it, besides `tol`, the tolerance of the old vertex, and its own. With
+/// it: past it no farther than a corner lies from it or a corner was measured to lie from the new curves
+/// ([`CornerPoint::apart`]), besides `tol`, the tolerance of the old vertex, and its own. With
 /// `refine`, locate free ends on the actual intersection curves. Each image retains its parameter from the corner that
 /// found it. Each branch uses the foot of the common point. The new vertex takes the tolerance that holds the ends of
 /// all its edges, at least `tol`; none where it exceeds the largest local tolerance ([`exceeds_local_tolerance`]).
@@ -842,7 +866,13 @@ fn one_point(
     if classify(apart, larger_tolerance(tol, reach)) == Comparison::Greater {
         return None;
     }
-    let held = larger_tolerance(tol, apart);
+    // Curves known without the offsets pass a point nearest all of them as far as that point was measured to lie off.
+    let passed = at
+        .points
+        .iter()
+        .flatten()
+        .fold(apart, |most, found| larger_tolerance(most, found.apart));
+    let held = larger_tolerance(tol, passed);
     let mut tol = tol;
     let mut on = BTreeMap::new();
     for corner in &at.corners {

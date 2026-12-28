@@ -103,6 +103,7 @@ mod reach;
 mod rim;
 #[cfg(test)]
 mod rule_tests;
+mod shallow;
 mod shells;
 mod split;
 mod step;

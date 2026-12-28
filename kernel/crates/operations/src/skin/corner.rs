@@ -5,9 +5,9 @@ use crate::extend::grown_until;
 use crate::merge;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
-use pm_geometric_algorithms::{AtDistance, MeetingPoint};
-use pm_geometry::{CurveContinuation, CurveEval, PCurveEval, Plane, Surface};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, classify};
+use pm_geometric_algorithms::{AtDistance, LiftedPoint, MeetingPoint, PROJECTION_TARGET};
+use pm_geometry::{CurveContinuation, CurveEval, PCurveEval, Plane, Surface, SurfaceEval};
+use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, classify};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, FaceId, LaneRef};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +19,8 @@ use super::gap::{Gaps, Node};
 use super::kind::{EdgeKind, FACES_OF_A_JOIN};
 use super::lanes::{Corner, at_vertex_of, ends_between, image_key, lane_beyond, lanes_of_new_edge, own_end};
 use super::moving::Moving;
+use super::plan::Image;
+use super::shallow::shallow_corner;
 
 /// Where a corner of a face of a skin ends: the point at which its two new edges meet on the offset of the face.
 pub(super) struct CornerPoint {
@@ -31,6 +33,9 @@ pub(super) struct CornerPoint {
     /// The edges whose curves had to grow across the end of their data to reach the point, with the grown curves; empty
     /// where the curves the edges have hold it.
     pub(super) grown: Vec<(EdgeId, CurveContinuation)>,
+    /// How far the point lies from the new curves it is the point of: 0 where they meet in it, and the largest distance
+    /// from one of them where they are known without the offsets and pass each other ([`shallow_corner`]).
+    pub(super) apart: f64,
 }
 
 /// The point at which the corner `corner` of a face of the skin at `vertex` ends ([`CornerPoint`]), from the old
@@ -88,6 +93,9 @@ pub(super) fn corner_point(
     moving: &[Moving],
     known: KnownEdges<'_>,
 ) -> Option<CornerPoint> {
+    if let Some(point) = shallow_corner(node, corner, gaps, index, moving, known) {
+        return Some(point);
+    }
     let KnownEdges { kinds, places, grown } = known;
     let none = BTreeSet::new();
     // The vertex the lane that arrives ends at: one of the node.
@@ -103,7 +111,7 @@ pub(super) fn corner_point(
     };
     // The lane beyond the new edge of lane k, with the parameter of the vertex on its own edge.
     let beyond = |k: usize| {
-        (kinds[&keys[k].0.edge()] == EdgeKind::Sharp).then(|| {
+        kinds[&keys[k].0.edge()].is_beside_images().then(|| {
             let other = lane_beyond(lanes[k], index, gaps);
             let at = if other.edge().id() == lanes[k].edge().id() {
                 at_vertex(k)
@@ -153,6 +161,28 @@ pub(super) fn corner_point(
             Some((found, foot(&along, found.t)))
         })?;
         Some((found, at, Some((edge.id(), curves))))
+    };
+    // Whether the crossing of the offsets of the two faces of a new edge is open at its end `at`.
+    let is_open = |(image, at): (Image, usize)| {
+        kinds[&image.edge()] == EdgeKind::Bisector
+            && places
+                .get(&image.edge())
+                .and_then(|found| found[at * EDGE_PLACES])
+                .is_some_and(|place| place.open)
+    };
+    // The place where the curve between the two images of the edge of `pair`, its lanes, reaches the distance `side`,
+    // from its end `end`, with its feet on the base surfaces of the two faces.
+    let bisector_reaches = |pair: [LaneRef<'_>; 2], end: usize, side: AtDistance<'_>| {
+        let edge = pair[0].edge();
+        let curve = Moving::bisector(pair.map(of), pair.map(|lane| lane.pcurve()));
+        let found = curve.reaching(side, [edge.t0(), edge.t1()][end]).ok()?;
+        let foot = |lane: LaneRef<'_>| {
+            let face = of(lane);
+            let near = face.carry.point(lane.pcurve().eval([edge.t0(), edge.t1()][end]));
+            let region = face.surface.domain(Box2::unbounded()).range;
+            face.surface.foot(found.position, near, region, PROJECTION_TARGET).ok()
+        };
+        Some((found, [foot(pair[0])?, foot(pair[1])?]))
     };
     // Whether the offset of the face of `other` cuts the end of the image of lane k off: the face of the corner lies
     // before the face of `other` at a concave edge between the two and behind it at a convex one, and the image of the
@@ -252,6 +282,7 @@ pub(super) fn corner_point(
                     at: [Some(t), Some(s)],
                     feet,
                     grown: Vec::new(),
+                    apart: 0.0,
                 });
             }
             let reach = |k: usize| {
@@ -280,6 +311,7 @@ pub(super) fn corner_point(
                     (beyond_into, second.foot),
                 ],
                 grown: first_grown.into_iter().chain(second_grown).collect(),
+                apart: 0.0,
             })
         }
         (None, None) => Some(CornerPoint {
@@ -287,6 +319,7 @@ pub(super) fn corner_point(
             at: [Some(at_vertex(0)), Some(at_vertex(1))],
             feet: vec![(corner.face, own.carry.point(here))],
             grown: Vec::new(),
+            apart: 0.0,
         }),
         (None, Some((other, at_other))) | (Some((other, at_other)), None) => {
             let kept = usize::from(beyond(0).is_some());
@@ -296,7 +329,34 @@ pub(super) fn corner_point(
             if joins && apart_along_step([lane_beyond(lanes[kept], index, gaps).face().id(), other.face().id()]) {
                 return None;
             }
-            let (found, own_foot, grown) = reaches(kept, other, at_other)?;
+            let (image, at_end) = keys[1 - kept];
+            let (found, own_foot, grown) = if is_open((image, at_end)) {
+                // The faces are too near to tangent for the image to tell where it reaches the offset of the other: it
+                // meets the new edge in the plane along the edge and between the two images.
+                let end = places.get(&image.edge())?[at_end * EDGE_PLACES]?;
+                let along = lanes[1 - kept].tangent(at_vertex(1 - kept)).normalized()?;
+                let between = own.normal_of(here) + of(other).normal_of(other.pcurve().eval(at_other));
+                let through = Surface::Plane(Plane::across(end.position, along.cross(between), along)?);
+                let in_plane = AtDistance {
+                    surface: &through,
+                    distance: 0.0,
+                    near: Vec2::ZERO,
+                };
+                let (found, own_foot, grown) = image_reaches(lanes[kept], ends[kept], in_plane, false)?;
+                let lane = lanes_of_new_edge(lanes[1 - kept].edge(), index, gaps)
+                    .iter()
+                    .position(|lane| lane.face().id() == other.face().id())?;
+                (
+                    LiftedPoint {
+                        foot: end.uv[lane],
+                        ..found
+                    },
+                    own_foot,
+                    grown,
+                )
+            } else {
+                reaches(kept, other, at_other)?
+            };
             let mut at = [None, None];
             at[kept] = Some(found.t);
             Some(CornerPoint {
@@ -304,6 +364,7 @@ pub(super) fn corner_point(
                 at,
                 feet: vec![(corner.face, own_foot), (other.face().id(), found.foot)],
                 grown: grown.into_iter().collect(),
+                apart: 0.0,
             })
         }
         (Some((first, at_first)), Some((second, at_second))) => {
@@ -334,6 +395,7 @@ pub(super) fn corner_point(
                     at: [None, None],
                     feet: vec![(faces[0], found.feet[0]), (faces[1], found.feet[1])],
                     grown: Vec::new(),
+                    apart: 0.0,
                 });
             }
             if apart_along_step([faces[1], faces[2]]) {
@@ -374,6 +436,7 @@ pub(super) fn corner_point(
                                 (faces[k], found.feet[2]),
                             ],
                             grown: Vec::new(),
+                            apart: 0.0,
                         });
                     }
                     EdgeKind::Image => {
@@ -383,6 +446,19 @@ pub(super) fn corner_point(
                             at: [None, None],
                             feet: vec![(faces[i], own_foot), (faces[k], found.foot)],
                             grown: grown.into_iter().collect(),
+                            apart: 0.0,
+                        });
+                    }
+                    EdgeKind::Bisector if !is_open((image, at_end)) => {}
+                    EdgeKind::Bisector => {
+                        let other = lane_beyond(lane, index, gaps);
+                        let (found, feet) = bisector_reaches([lane, other], end, sides[k])?;
+                        return Some(CornerPoint {
+                            position: found.position,
+                            at: [None, None],
+                            feet: vec![(faces[i], feet[0]), (faces[j], feet[1]), (faces[k], found.foot)],
+                            grown: Vec::new(),
+                            apart: 0.0,
                         });
                     }
                     EdgeKind::Step | EdgeKind::Slide(_) => {}
@@ -413,6 +489,7 @@ pub(super) fn corner_point(
                         (faces[2], found.feet[2]),
                     ],
                     grown: Vec::new(),
+                    apart: 0.0,
                 })
             })
         }
