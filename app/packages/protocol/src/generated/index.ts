@@ -247,6 +247,7 @@ export * from './PropagatesOver';
 export * from './ProtocolVersion';
 export * from './QuantityView';
 export * from './RebuildMethod';
+export * from './RegionGapView';
 export * from './RegionMeshView';
 export * from './RegionView';
 export * from './Reply';

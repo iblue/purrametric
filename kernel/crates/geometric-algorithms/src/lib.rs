@@ -138,7 +138,7 @@ pub use freeform_edits::{
 };
 pub use image::CurveImage;
 pub use march::IntersectionContinuation;
-pub use meeting::{AtDistance, LiftedCurve, LiftedPoint, MeetingPoint};
+pub use meeting::{AtDistance, BisectorCurve, EdgeImage, LiftedCurve, LiftedPoint, MeetingPoint};
 pub use meownurbs::{
     Fairing, FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowEdgeKind, MeowFailure, MeowFill, MeowSource,
     meow_fill, thin_plate_fill,

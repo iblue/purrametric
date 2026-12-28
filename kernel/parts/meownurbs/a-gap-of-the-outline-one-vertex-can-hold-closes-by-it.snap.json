@@ -37,12 +37,17 @@
   "counters": [
     {
       "feature": "SpatialSketch 1",
-      "counters": {}
+      "counters": {
+        "CurveEvaluations": 970,
+        "NewtonSolves": 111,
+        "NewtonSteps": 84,
+        "Projections": 146
+      }
     },
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 16249,
+        "CurveEvaluations": 16233,
         "Fits": 8,
         "MatrixRounds": 798,
         "NewtonSolves": 2225,

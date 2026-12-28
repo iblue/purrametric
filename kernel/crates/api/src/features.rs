@@ -1241,7 +1241,12 @@ impl<'a> Input<'a> {
         let state = self.state()?;
         let held = references.into_iter().find(|reference| reference.name() == name);
         Ok(held
-            .filter(|reference| reference.resolve(state, Need::Many) != Err(ReferenceError::Lost))
+            .filter(|reference| {
+                !matches!(
+                    reference.resolve(state, Need::Many),
+                    Err(ReferenceError::Lost | ReferenceError::NotFlat { .. })
+                )
+            })
             .cloned())
     }
 

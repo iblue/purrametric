@@ -305,6 +305,17 @@ pub trait AnalysisEdgeRef {
     /// the third order besides.
     fn missed_continuity(self, required: Continuity, segments: usize) -> Vec<MissedOrder>;
 
+    /// The place of the edge at which its two faces turn most against each other: its parameter and the angle between the
+    /// normals there, in rad from 0 to π, over the samples of [`AnalysisEdgeRef::missed_continuity`]; the first of
+    /// equal ones. None for an edge without two lanes.
+    ///
+    /// # Preconditions
+    /// `segments` ≥ 1.
+    ///
+    /// # Cost
+    /// Per sample both normals.
+    fn sharpest_place(self, segments: usize) -> Option<(f64, f64)>;
+
     /// The curvature comb of the curve of the edge over its range ([`pm_geometry::Curve::comb`]): about `density`
     /// teeth, one run per span.
     ///
@@ -974,6 +985,10 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
 
     fn missed_continuity(self, required: Continuity, segments: usize) -> Vec<MissedOrder> {
         continuity::missed_continuity(self, required, segments)
+    }
+
+    fn sharpest_place(self, segments: usize) -> Option<(f64, f64)> {
+        continuity::sharpest_place(self, segments)
     }
 
     fn joins_near_smoothly(self) -> bool {

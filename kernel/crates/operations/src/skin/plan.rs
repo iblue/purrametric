@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::SkinError;
+use super::free_end::FreeEnd;
 use super::gap::Gaps;
 use super::image::Carry;
 use super::mitre::Mitre;
@@ -299,6 +300,9 @@ pub(super) struct VertexPlan {
     /// The mitres over the edges between faces that part there, in the order of the fan of its corners
     /// ([`super::mitre`]).
     pub(super) mitres: Vec<Mitre>,
+    /// What stands free at a vertex of the boundary where the wall over one face of an edge ends before the other
+    /// ([`super::free_end`]); none anywhere else.
+    pub(super) free_end: Option<FreeEnd>,
 }
 
 impl VertexPlan {
@@ -335,8 +339,8 @@ impl VertexPlan {
 ///
 /// Invariant: `ends` are two different points of the vertex; the curve runs from the first to the second over `range`.
 /// It has two faces in `faces` and `steps` together, or one, with a mitre beside it or as a free edge. Established by
-/// [`step_vertex_plan`](super::step::step_vertex_plan), [`split_vertex_plan`](super::split::split_vertex_plan) and
-/// [`mitred_plan`](super::mitre::mitred_plan).
+/// [`step_vertex_plan`](super::step::step_vertex_plan), [`split_vertex_plan`](super::split::split_vertex_plan),
+/// [`mitred_plan`](super::mitre::mitred_plan) and [`free_end_plan`](super::free_end::free_end_plan).
 pub(super) struct CornerPlan {
     pub(super) ends: [usize; 2],
     pub(super) curve: Curve,
@@ -445,6 +449,23 @@ impl Plan {
     /// The vertex is one of the faces the plan was made for.
     pub(crate) fn mitres(&self, vertex: VertexId) -> &[Mitre] {
         &self.vertex_plan(vertex).mitres
+    }
+
+    /// What stands free at the vertex `vertex` of the boundary of the faces, where the wall over one face of an edge
+    /// ends before that over the other ([`FreeEnd`]); none anywhere else.
+    ///
+    /// # Preconditions
+    /// The vertex is one of the faces the plan was made for.
+    pub(crate) fn free_end(&self, vertex: VertexId) -> Option<&FreeEnd> {
+        self.vertex_plan(vertex).free_end.as_ref()
+    }
+
+    /// The first vertex of the plan at which the wall of the skin has a flap ([`super::free_end::Flap`]): a part of the
+    /// offset of a face beyond the skin the plan builds, which only a wall holds. None where the skin is the whole
+    /// offset.
+    pub(crate) fn flap(&self) -> Option<VertexId> {
+        let has_flap = |plan: &VertexPlan| plan.free_end.as_ref().is_some_and(|free| free.flap.is_some());
+        self.vertices.iter().find(|(_, plan)| has_flap(plan)).map(|&(id, _)| id)
     }
 
     /// The new edge `corner` between two points of the vertex `vertex`: its two points, by their indices, in the

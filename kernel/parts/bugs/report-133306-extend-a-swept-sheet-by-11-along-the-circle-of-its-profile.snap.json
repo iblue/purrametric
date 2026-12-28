@@ -13,7 +13,7 @@
       "vertices": 4,
       "genus": 0,
       "volume": 0.0,
-      "area": 1548.100408633998,
+      "area": 1548.1004086339979,
       "centroid": [
         -28.47745372761093,
         33.81804800931476,
@@ -37,39 +37,44 @@
   "counters": [
     {
       "feature": "SpatialSketch 1",
-      "counters": {}
+      "counters": {
+        "CurveEvaluations": 1238,
+        "NewtonSolves": 138,
+        "NewtonSteps": 180,
+        "Projections": 157
+      }
     },
     {
       "feature": "Sketch 1",
       "counters": {
         "GaussNewtonSteps": 1,
-        "LeafCopies": 2
+        "LeafCopies": 3,
+        "MatrixRounds": 7
       }
     },
     {
       "feature": "Sweep 1",
       "counters": {
         "BandParts": 3,
-        "CurveEvaluations": 2148,
+        "CurveEvaluations": 2150,
         "CurveSurfaceIntersections": 1,
-        "NewtonSolves": 27,
-        "Projections": 61,
-        "QuadratureIntervals": 21,
+        "NewtonSolves": 28,
+        "Projections": 62,
+        "QuadratureIntervals": 18,
         "RootSteps": 2,
-        "SurfaceEvaluations": 294
+        "SurfaceEvaluations": 322
       }
     },
     {
       "feature": "ExtendSurface 1",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 8310,
-        "LeafCopies": 4,
-        "NewtonSolves": 58,
+        "CurveEvaluations": 8265,
+        "LeafCopies": 14,
+        "NewtonSolves": 60,
         "NewtonSteps": 6,
-        "Projections": 118,
-        "QuadratureIntervals": 7,
-        "SurfaceEvaluations": 3069
+        "Projections": 121,
+        "SurfaceEvaluations": 3171
       }
     }
   ]

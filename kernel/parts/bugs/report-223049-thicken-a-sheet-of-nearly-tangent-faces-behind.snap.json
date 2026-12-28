@@ -1,0 +1,770 @@
+{
+  "test": "bugs/report-223049-thicken-a-sheet-of-nearly-tangent-faces-behind",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 4 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 29,
+      "edges": 77,
+      "vertices": 50,
+      "genus": 0,
+      "volume": 8247.823828340554,
+      "area": 16932.021947514673,
+      "centroid": [
+        5.451774241873058,
+        -14.343281337893355,
+        43.532847813295696
+      ],
+      "min": [
+        1.1290342503371553,
+        -80.21404850462285,
+        -4.511393708787453
+      ],
+      "max": [
+        14.279774118106749,
+        54.23716956846465,
+        74.14735300834501
+      ],
+      "faceNames": [
+        "Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))",
+        "MeowNurbs 5 · Face(Edge(MeowNurbs 3 · Face(Sketch 14 / Line 1, SpatialSketch 3 / Line 1, SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›)) ‹Sketch 15: Piece, Around(Sketch 15 / SketchPoint 1, Sketch 15 / Convert 1 · Mid(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›))), Vertex(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹SplitLine 2: Twin, Around(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)))›)›, Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin› ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))›)), Edge(MeowNurbs 4 · Face(MeowNurbs 3 · Copy(SpatialSketch 3 / Line 1), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 2›)), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›)) ‹Sketch 15: Piece, Around(Sketch 15 / SketchPoint 1, Sketch 15 / Convert 1 · Mid(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›))), Vertex(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹SplitLine 2: Twin, Around(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 2›)))›)›, Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 1›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 1›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 1›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin› ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹SplitLine 3: Twin, Rank 2›)›)), Edge(Merged(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))), Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹SplitLine 3: Twin, Rank 2›)), Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹TrimSurface 4: Twin, Rank 1›, Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹TrimSurface 4: Twin, Rank 2›, Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹TrimSurface 4: Twin, Rank 3›, Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹TrimSurface 4: Twin, Around(MeowNurbs 3 · Face(Sketch 14 / Line 1, SpatialSketch 3 / Line 1, SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›)) ‹Sketch 15: Piece, Around(Sketch 15 / SketchPoint 1, Sketch 15 / Convert 1 · Mid(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›))), Vertex(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹SplitLine 2: Twin, Around(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)))›)›, Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin› ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))›))›, Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹TrimSurface 4: Twin, Around(MeowNurbs 4 · Face(MeowNurbs 3 · Copy(SpatialSketch 3 / Line 1), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 2›)), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›)) ‹Sketch 15: Piece, Around(Sketch 15 / SketchPoint 1, Sketch 15 / Convert 1 · Mid(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›))), Vertex(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹SplitLine 2: Twin, Around(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 2›)))›)›, Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 1›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 1›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 1›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin› ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹SplitLine 3: Twin, Rank 2›)›))›)",
+        "MeowNurbs 6 · Face(SpatialSketch 4 / Line 1, SpatialSketch 4 / Line 2, Edge(Merged(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))), Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹SplitLine 3: Twin, Rank 2›)), Merged(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)) ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))›, Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)) ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹SplitLine 3: Twin, Rank 2›)›) ‹Sketch 16: Piece, Around(Sketch 16 / SketchPoint 1, Vertex(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))), Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1)), Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 1›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 1›))›, Merged(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)) ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))›, Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)) ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹SplitLine 3: Twin, Rank 2›)›) ‹Sketch 16: Piece, Around(Sketch 16 / SketchPoint 1, Vertex(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))), Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1)), Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›))›)",
+        "MeowNurbs 7 · Face(Extrude 8 · StartEdge(Sketch 18 / InterpolatingSpline 1), MeowNurbs 6 · Copy(SpatialSketch 4 / Line 1), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)), Edge(MeowNurbs 3 · Face(Sketch 14 / Line 1, SpatialSketch 3 / Line 1, SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›)) ‹Sketch 15: Piece, Around(Sketch 15 / SketchPoint 1, Sketch 15 / Convert 1 · Mid(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›))), Vertex(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹SplitLine 2: Twin, Around(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)))›)›, Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin› ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))›)), Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›)",
+        "Mirror 1 · Copy(MeowNurbs 7 · Face(Extrude 8 · StartEdge(Sketch 18 / InterpolatingSpline 1), MeowNurbs 6 · Copy(SpatialSketch 4 / Line 1), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)), Edge(MeowNurbs 3 · Face(Sketch 14 / Line 1, SpatialSketch 3 / Line 1, SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›)) ‹Sketch 15: Piece, Around(Sketch 15 / SketchPoint 1, Sketch 15 / Convert 1 · Mid(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›))), Vertex(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹SplitLine 2: Twin, Around(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)))›)›, Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin› ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))›)), Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›))",
+        "PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)",
+        "PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›",
+        "Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))",
+        "Thicken 5 · Back(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))))",
+        "Thicken 5 · Back(MeowNurbs 5 · Face(Edge(MeowNurbs 3 · Face(Sketch 14 / Line 1, SpatialSketch 3 / Line 1, SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›)) ‹Sketch 15: Piece, Around(Sketch 15 / SketchPoint 1, Sketch 15 / Convert 1 · Mid(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›))), Vertex(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹SplitLine 2: Twin, Around(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)))›)›, Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin› ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))›)), Edge(MeowNurbs 4 · Face(MeowNurbs 3 · Copy(SpatialSketch 3 / Line 1), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 2›)), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›)) ‹Sketch 15: Piece, Around(Sketch 15 / SketchPoint 1, Sketch 15 / Convert 1 · Mid(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›))), Vertex(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹SplitLine 2: Twin, Around(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 2›)))›)›, Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 1›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 1›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 1›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin› ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹SplitLine 3: Twin, Rank 2›)›)), Edge(Merged(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))), Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹SplitLine 3: Twin, Rank 2›)), Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹TrimSurface 4: Twin, Rank 1›, Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹TrimSurface 4: Twin, Rank 2›, Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹TrimSurface 4: Twin, Rank 3›, Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹TrimSurface 4: Twin, Around(MeowNurbs 3 · Face(Sketch 14 / Line 1, SpatialSketch 3 / Line 1, SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›)) ‹Sketch 15: Piece, Around(Sketch 15 / SketchPoint 1, Sketch 15 / Convert 1 · Mid(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›))), Vertex(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹SplitLine 2: Twin, Around(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)))›)›, Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin› ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))›))›, Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹TrimSurface 4: Twin, Around(MeowNurbs 4 · Face(MeowNurbs 3 · Copy(SpatialSketch 3 / Line 1), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 2›)), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›)) ‹Sketch 15: Piece, Around(Sketch 15 / SketchPoint 1, Sketch 15 / Convert 1 · Mid(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›))), Vertex(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹SplitLine 2: Twin, Around(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 2›)))›)›, Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 1›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 1›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 1›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin› ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹SplitLine 3: Twin, Rank 2›)›))›))",
+        "Thicken 5 · Back(MeowNurbs 6 · Face(SpatialSketch 4 / Line 1, SpatialSketch 4 / Line 2, Edge(Merged(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))), Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹SplitLine 3: Twin, Rank 2›)), Merged(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)) ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))›, Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)) ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹SplitLine 3: Twin, Rank 2›)›) ‹Sketch 16: Piece, Around(Sketch 16 / SketchPoint 1, Vertex(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))), Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1)), Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 1›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 1›))›, Merged(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)) ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))›, Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)) ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹SplitLine 3: Twin, Rank 2›)›) ‹Sketch 16: Piece, Around(Sketch 16 / SketchPoint 1, Vertex(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))), Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1)), Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›))›))",
+        "Thicken 5 · Back(MeowNurbs 7 · Face(Extrude 8 · StartEdge(Sketch 18 / InterpolatingSpline 1), MeowNurbs 6 · Copy(SpatialSketch 4 / Line 1), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)), Edge(MeowNurbs 3 · Face(Sketch 14 / Line 1, SpatialSketch 3 / Line 1, SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›)) ‹Sketch 15: Piece, Around(Sketch 15 / SketchPoint 1, Sketch 15 / Convert 1 · Mid(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›))), Vertex(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹SplitLine 2: Twin, Around(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)))›)›, Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin› ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))›)), Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›))",
+        "Thicken 5 · Back(Mirror 1 · Copy(MeowNurbs 7 · Face(Extrude 8 · StartEdge(Sketch 18 / InterpolatingSpline 1), MeowNurbs 6 · Copy(SpatialSketch 4 / Line 1), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)), Edge(MeowNurbs 3 · Face(Sketch 14 / Line 1, SpatialSketch 3 / Line 1, SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)), SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›)) ‹Sketch 15: Piece, Around(Sketch 15 / SketchPoint 1, Sketch 15 / Convert 1 · Mid(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 1›))), Vertex(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›) ‹SplitLine 2: Twin, Around(SplitLine 2 · SplitLine(Sketch 12 / Offset 1 · Projected(Edge(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›)) ‹TrimSurface 2: Twin, Rank 3›)))›)›, Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›, Edge(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1)))) ‹TrimSurface 3: Twin› ‹SplitLine 3: Piece, Around(Extrude 5 · Side(Sweep 2 · StartEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))›)), Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin, Around(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))), Rank 2›, Edge(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1))) ‹TrimSurface 3: Twin, Rank 2›)))",
+        "Thicken 5 · Back(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))",
+        "Thicken 5 · Back(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹SplitLine 2: Twin, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))›)",
+        "Thicken 5 · Back(Sweep 2 · Side(SpatialSketch 2 / ControlPointSpline 1, Extrude 3 · EndEdge(Sketch 7 / Line 1)))",
+        "Thicken 5 · Side(Edge(Extrude 4 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Sweep 2 · EndEdge(Extrude 3 · EndEdge(Sketch 7 / Line 1))))) ‹TrimSurface 3: Twin›)",
+        "Thicken 5 · Side(Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 1›)",
+        "Thicken 5 · Side(Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹Thicken 5: Twin, Around(Thicken 5 · Side(Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 3›), Thicken 5 · Side(PlanarSurface 2 · Copy(Sketch 4 / Line 4) ‹TrimSurface 2: Piece, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))› ‹SplitLine 2: Piece, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›))›))›",
+        "Thicken 5 · Side(Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›) ‹Thicken 5: Twin, Around(Thicken 5 · Side(PlanarSurface 2 · Copy(Sketch 4 / Line 1)), Thicken 5 · Side(Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 1›))›",
+        "Thicken 5 · Side(Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 3›)",
+        "Thicken 5 · Side(MeowNurbs 7 · Copy(Extrude 8 · StartEdge(Sketch 18 / InterpolatingSpline 1)))",
+        "Thicken 5 · Side(Mirror 1 · Copy(MeowNurbs 7 · Copy(Extrude 8 · StartEdge(Sketch 18 / InterpolatingSpline 1))))",
+        "Thicken 5 · Side(PlanarSurface 1 · Copy(Sketch 1 / Arc 1))",
+        "Thicken 5 · Side(PlanarSurface 2 · Copy(Sketch 4 / Line 1))",
+        "Thicken 5 · Side(PlanarSurface 2 · Copy(Sketch 4 / Line 2))",
+        "Thicken 5 · Side(PlanarSurface 2 · Copy(Sketch 4 / Line 3))",
+        "Thicken 5 · Side(PlanarSurface 2 · Copy(Sketch 4 / Line 4) ‹TrimSurface 2: Piece, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2))› ‹SplitLine 2: Piece, Around(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2), PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›))›)",
+        "Thicken 5 · Side(PlanarSurface 2 · Copy(Sketch 4 / Line 4) ‹TrimSurface 2: Piece› ‹SplitLine 2: Piece, Around(PlanarSurface 2 · Face(Sketch 4 / Line 1, Sketch 4 / Line 2, Sketch 4 / Line 3, Sketch 4 / Line 4, Edge(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2)) ‹TrimSurface 1: Twin, Rank 2›))›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 76,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 226,
+        "Projections": 20,
+        "SurfaceEvaluations": 60
+      }
+    },
+    {
+      "feature": "Freeform 1",
+      "counters": {
+        "CurveEvaluations": 347,
+        "LeafCopies": 4,
+        "MatrixRounds": 36,
+        "NewtonSolves": 21,
+        "NewtonSteps": 50,
+        "Projections": 55,
+        "SurfaceEvaluations": 1171
+      }
+    },
+    {
+      "feature": "ExtendSurface 2",
+      "counters": {
+        "CurveEvaluations": 2325,
+        "Fits": 2,
+        "LeafCopies": 16,
+        "MatrixRounds": 887,
+        "NewtonSolves": 46,
+        "NewtonSteps": 75,
+        "Projections": 136,
+        "RootSteps": 32,
+        "SurfaceEvaluations": 423265
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 212,
+        "Projections": 21
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 830,
+        "CurveSurfaceIntersections": 29,
+        "Projections": 65,
+        "SurfaceEvaluations": 278
+      }
+    },
+    {
+      "feature": "TrimSurface 1",
+      "counters": {
+        "CandidatePairs": 6,
+        "Classifications": 11,
+        "CurveEvaluations": 1595,
+        "CurveSurfaceIntersections": 3,
+        "FaceIntersections": 3,
+        "IsolationParts": 382,
+        "LeafCopies": 15,
+        "MarchingSteps": 54,
+        "NewtonSolves": 276,
+        "NewtonSteps": 469,
+        "Projections": 164,
+        "RootSteps": 85,
+        "SubdivisionPairs": 19,
+        "SurfaceEvaluations": 4445,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "LeafCopies": 14
+      }
+    },
+    {
+      "feature": "Plane 2",
+      "counters": {
+        "CurveEvaluations": 8
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 15,
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "PlanarSurface 2",
+      "counters": {
+        "CurveEvaluations": 523,
+        "NewtonSolves": 6,
+        "NewtonSteps": 2,
+        "Projections": 21,
+        "SurfaceEvaluations": 247
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "BandParts": 18,
+        "CandidatePairs": 28,
+        "CurveEvaluations": 1459,
+        "CurveSurfaceIntersections": 4,
+        "LeafCopies": 19,
+        "NewtonSolves": 95,
+        "NewtonSteps": 161,
+        "Projections": 144,
+        "RootSteps": 7,
+        "SurfaceEvaluations": 1769
+      }
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {
+        "CurveEvaluations": 60
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 510,
+        "CurveSurfaceIntersections": 16,
+        "Projections": 31,
+        "RootSteps": 7,
+        "SurfaceEvaluations": 208
+      }
+    },
+    {
+      "feature": "TrimSurface 2",
+      "counters": {
+        "CandidatePairs": 7,
+        "Classifications": 11,
+        "CurveEvaluations": 537,
+        "CurveSurfaceIntersections": 4,
+        "FaceIntersections": 3,
+        "IsolationParts": 337,
+        "LeafCopies": 23,
+        "NewtonSolves": 31,
+        "NewtonSteps": 33,
+        "Projections": 86,
+        "RootSteps": 5,
+        "SurfaceEvaluations": 237,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "LeafCopies": 10
+      }
+    },
+    {
+      "feature": "Plane 3",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 7",
+      "counters": {
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 8",
+      "counters": {
+        "LeafCopies": 3
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 80,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 9",
+      "counters": {
+        "LeafCopies": 3
+      }
+    },
+    {
+      "feature": "SplitLine 1",
+      "counters": {
+        "Classifications": 14,
+        "CurveEvaluations": 655,
+        "CurveSurfaceIntersections": 4,
+        "LeafCopies": 48,
+        "Projections": 218,
+        "SurfaceEvaluations": 94
+      }
+    },
+    {
+      "feature": "DeleteFace 3",
+      "counters": {
+        "CurveEvaluations": 23,
+        "LeafCopies": 47,
+        "SurfaceEvaluations": 13
+      }
+    },
+    {
+      "feature": "SpatialSketch 2",
+      "counters": {
+        "LeafCopies": 3
+      }
+    },
+    {
+      "feature": "Sweep 2",
+      "counters": {
+        "BandParts": 1,
+        "CurveEvaluations": 825,
+        "CurveSurfaceIntersections": 1,
+        "NewtonSolves": 1,
+        "NewtonSteps": 2,
+        "Projections": 54,
+        "QuadratureIntervals": 4,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 198
+      }
+    },
+    {
+      "feature": "DeleteFace 4",
+      "counters": {
+        "LeafCopies": 17
+      }
+    },
+    {
+      "feature": "SurfaceSketch 1",
+      "counters": {
+        "Classifications": 1,
+        "CurveEvaluations": 109690,
+        "Fits": 4,
+        "LeafCopies": 3,
+        "MatrixRounds": 292,
+        "NewtonSolves": 20,
+        "Projections": 100,
+        "SurfaceEvaluations": 54489
+      }
+    },
+    {
+      "feature": "Extrude 4",
+      "counters": {
+        "CurveEvaluations": 72,
+        "Projections": 4,
+        "QuadratureIntervals": 1,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Knit 2",
+      "counters": {
+        "CandidatePairs": 28,
+        "CurveEvaluations": 3054,
+        "CurveSurfaceIntersections": 4,
+        "LeafCopies": 16,
+        "NewtonSolves": 50,
+        "NewtonSteps": 34,
+        "Projections": 262,
+        "SurfaceEvaluations": 1120
+      }
+    },
+    {
+      "feature": "Sketch 11",
+      "counters": {
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "PlanarSurface 3",
+      "counters": {
+        "CurveEvaluations": 254,
+        "Projections": 14,
+        "SurfaceEvaluations": 108
+      }
+    },
+    {
+      "feature": "Sketch 12",
+      "counters": {
+        "CurveEvaluations": 26,
+        "LeafCopies": 3
+      }
+    },
+    {
+      "feature": "DeleteFace 5",
+      "counters": {
+        "LeafCopies": 7
+      }
+    },
+    {
+      "feature": "SurfaceSketch 2",
+      "counters": {
+        "Classifications": 1,
+        "CurveEvaluations": 109702,
+        "Fits": 4,
+        "LeafCopies": 3,
+        "MatrixRounds": 292,
+        "NewtonSolves": 32,
+        "Projections": 100,
+        "SurfaceEvaluations": 54489
+      }
+    },
+    {
+      "feature": "Extrude 5",
+      "counters": {
+        "CurveEvaluations": 67,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Knit 3",
+      "counters": {
+        "CandidatePairs": 28,
+        "CurveEvaluations": 3386,
+        "CurveSurfaceIntersections": 4,
+        "LeafCopies": 18,
+        "NewtonSolves": 54,
+        "NewtonSteps": 32,
+        "Projections": 296,
+        "SurfaceEvaluations": 1420
+      }
+    },
+    {
+      "feature": "SplitLine 2",
+      "counters": {
+        "Classifications": 22,
+        "CurveEvaluations": 1642,
+        "CurveSurfaceIntersections": 7,
+        "LeafCopies": 32,
+        "NewtonSolves": 31,
+        "NewtonSteps": 33,
+        "Projections": 537,
+        "RootSteps": 3,
+        "SurfaceEvaluations": 306
+      }
+    },
+    {
+      "feature": "DeleteFace 6",
+      "counters": {
+        "CurveEvaluations": 81,
+        "LeafCopies": 29,
+        "Projections": 2,
+        "SurfaceEvaluations": 47
+      }
+    },
+    {
+      "feature": "Sketch 13",
+      "counters": {
+        "CurveEvaluations": 76,
+        "LeafCopies": 3
+      }
+    },
+    {
+      "feature": "Extrude 6",
+      "counters": {
+        "CurveEvaluations": 450,
+        "CurveSurfaceIntersections": 16,
+        "Projections": 14,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 192
+      }
+    },
+    {
+      "feature": "TrimSurface 3",
+      "counters": {
+        "CandidatePairs": 16,
+        "Classifications": 28,
+        "CurveEvaluations": 2867,
+        "CurveSurfaceIntersections": 12,
+        "FaceIntersections": 8,
+        "IsolationParts": 609,
+        "LeafCopies": 25,
+        "MarchingSteps": 32,
+        "NewtonSolves": 118,
+        "NewtonSteps": 86,
+        "Projections": 91,
+        "RootSteps": 16,
+        "SubdivisionPairs": 2,
+        "SurfaceEvaluations": 1326,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "DeleteFace 7",
+      "counters": {
+        "CurveEvaluations": 38,
+        "LeafCopies": 41,
+        "SurfaceEvaluations": 26
+      }
+    },
+    {
+      "feature": "DeleteFace 8",
+      "counters": {
+        "LeafCopies": 7
+      }
+    },
+    {
+      "feature": "Plane 4",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 14",
+      "counters": {
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Sketch 15",
+      "counters": {
+        "CurveEvaluations": 2,
+        "LeafCopies": 4
+      }
+    },
+    {
+      "feature": "Sketch 16",
+      "counters": {
+        "LeafCopies": 3
+      }
+    },
+    {
+      "feature": "SplitLine 3",
+      "counters": {
+        "Classifications": 12,
+        "CurveEvaluations": 393,
+        "CurveSurfaceIntersections": 4,
+        "LeafCopies": 21,
+        "Projections": 52,
+        "SurfaceEvaluations": 138
+      }
+    },
+    {
+      "feature": "SpatialSketch 3",
+      "counters": {
+        "CurveEvaluations": 1,
+        "LeafCopies": 3
+      }
+    },
+    {
+      "feature": "MeowNurbs 3",
+      "counters": {
+        "CurveEvaluations": 17563,
+        "Fits": 8,
+        "MatrixRounds": 584,
+        "NewtonSolves": 1807,
+        "NewtonSteps": 2246,
+        "Projections": 94,
+        "QuadratureIntervals": 909,
+        "SurfaceEvaluations": 16333
+      }
+    },
+    {
+      "feature": "MeowNurbs 4",
+      "counters": {
+        "CurveEvaluations": 17590,
+        "Fits": 8,
+        "MatrixRounds": 585,
+        "NewtonSolves": 1813,
+        "NewtonSteps": 2261,
+        "Projections": 95,
+        "QuadratureIntervals": 1048,
+        "SurfaceEvaluations": 16519
+      }
+    },
+    {
+      "feature": "Knit 4",
+      "counters": {
+        "BandParts": 32,
+        "CandidatePairs": 272,
+        "Classifications": 16,
+        "CurveEvaluations": 13696,
+        "CurveSurfaceIntersections": 57,
+        "Fits": 2,
+        "LeafCopies": 72,
+        "MatrixRounds": 386,
+        "NewtonSolves": 1280,
+        "NewtonSteps": 1485,
+        "Projections": 857,
+        "RootSteps": 96,
+        "SurfaceEvaluations": 23429
+      }
+    },
+    {
+      "feature": "Sketch 17",
+      "counters": {
+        "CurveEvaluations": 60
+      }
+    },
+    {
+      "feature": "Extrude 7",
+      "counters": {
+        "CurveEvaluations": 427,
+        "CurveSurfaceIntersections": 16,
+        "Projections": 22,
+        "SurfaceEvaluations": 176
+      }
+    },
+    {
+      "feature": "TrimSurface 4",
+      "counters": {
+        "BandParts": 16,
+        "CandidatePairs": 29,
+        "Classifications": 40,
+        "CurveEvaluations": 4243,
+        "CurveSurfaceIntersections": 25,
+        "FaceIntersections": 11,
+        "IsolationParts": 308,
+        "LeafCopies": 113,
+        "MarchingSteps": 64,
+        "NewtonSolves": 392,
+        "NewtonSteps": 302,
+        "Projections": 690,
+        "RootSteps": 183,
+        "SubdivisionPairs": 7,
+        "SurfaceEvaluations": 4499,
+        "SurfaceIntersections": 11
+      }
+    },
+    {
+      "feature": "DeleteFace 9",
+      "counters": {
+        "LeafCopies": 10
+      }
+    },
+    {
+      "feature": "MeowNurbs 5",
+      "counters": {
+        "CurveEvaluations": 82958,
+        "Fits": 8,
+        "MatrixRounds": 47,
+        "NewtonSolves": 568,
+        "NewtonSteps": 595,
+        "Projections": 52,
+        "QuadratureIntervals": 5951,
+        "SurfaceEvaluations": 14422
+      }
+    },
+    {
+      "feature": "Knit 5",
+      "counters": {
+        "BandParts": 46,
+        "CandidatePairs": 134,
+        "Classifications": 4,
+        "CurveEvaluations": 7103,
+        "CurveSurfaceIntersections": 23,
+        "FaceIntersections": 1,
+        "LeafCopies": 13,
+        "NewtonSolves": 657,
+        "NewtonSteps": 549,
+        "Projections": 1416,
+        "RootSteps": 360,
+        "SubdivisionPairs": 23,
+        "SurfaceEvaluations": 4744,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "DeleteFace 10",
+      "counters": {
+        "CurveEvaluations": 798,
+        "LeafCopies": 29,
+        "Projections": 2,
+        "SurfaceEvaluations": 1000
+      }
+    },
+    {
+      "feature": "SpatialSketch 4",
+      "counters": {
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "MeowNurbs 6",
+      "counters": {
+        "CurveEvaluations": 29001,
+        "Fits": 5,
+        "LightNetSolves": 240,
+        "LightNets": 31,
+        "MatrixRounds": 1428,
+        "NewtonSolves": 319,
+        "NewtonSteps": 273,
+        "Projections": 49,
+        "SurfaceEvaluations": 19557
+      }
+    },
+    {
+      "feature": "Plane 5",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 18",
+      "counters": {
+        "LeafCopies": 3,
+        "MatrixRounds": 2
+      }
+    },
+    {
+      "feature": "Extrude 8",
+      "counters": {
+        "CurveEvaluations": 220,
+        "MatrixRounds": 10,
+        "QuadratureIntervals": 6,
+        "SurfaceEvaluations": 88
+      }
+    },
+    {
+      "feature": "MeowNurbs 7",
+      "counters": {
+        "CurveEvaluations": 16615,
+        "Fits": 6,
+        "MatrixRounds": 338,
+        "NewtonSolves": 1359,
+        "NewtonSteps": 2089,
+        "Projections": 41,
+        "QuadratureIntervals": 336,
+        "SurfaceEvaluations": 12645
+      }
+    },
+    {
+      "feature": "Sketch 19",
+      "counters": {
+        "LeafCopies": 3
+      }
+    },
+    {
+      "feature": "Plane 6",
+      "counters": {}
+    },
+    {
+      "feature": "Mirror 1",
+      "counters": {
+        "CurveEvaluations": 778,
+        "SurfaceEvaluations": 754
+      }
+    },
+    {
+      "feature": "DeleteFace 11",
+      "counters": {
+        "LeafCopies": 9
+      }
+    },
+    {
+      "feature": "Knit 6",
+      "counters": {
+        "BandParts": 68,
+        "CandidatePairs": 308,
+        "Classifications": 3,
+        "CurveEvaluations": 43359,
+        "CurveSurfaceIntersections": 61,
+        "Fits": 11,
+        "LeafCopies": 106,
+        "MatrixRounds": 347,
+        "NewtonSolves": 7085,
+        "NewtonSteps": 7068,
+        "Projections": 4430,
+        "RootSteps": 729,
+        "SurfaceEvaluations": 61754
+      }
+    },
+    {
+      "feature": "Subd 1",
+      "counters": {}
+    },
+    {
+      "feature": "Thicken 5",
+      "counters": {
+        "Classifications": 756,
+        "CurveEvaluations": 110536,
+        "CurveSurfaceIntersections": 52,
+        "FaceIntersections": 2,
+        "Fits": 33,
+        "IsolationParts": 1606,
+        "LeafCopies": 20,
+        "MarchingSteps": 92,
+        "MatrixRounds": 9840,
+        "NewtonSolves": 44861,
+        "NewtonSteps": 80844,
+        "NotConverged": 2,
+        "Projections": 5457,
+        "QuadratureIntervals": 1319,
+        "RootSteps": 415,
+        "SubdivisionPairs": 11,
+        "SurfaceEvaluations": 669215,
+        "SurfaceIntersections": 4
+      }
+    }
+  ]
+}

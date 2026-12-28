@@ -11,6 +11,8 @@
 //! | an edge of a body | the curve of the edge between its vertices, with its tolerance |
 //! | a piece of an edge | the curve of the edge over the range of the piece, with the tolerance of the edge |
 
+use std::sync::Arc;
+
 use pm_geometry::Plane;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_operations::prelude::*;
@@ -22,6 +24,7 @@ use crate::feature::FeatureHeader;
 use crate::held_references::feature_accessors;
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
+use crate::state::SketchEntry;
 use crate::tool::{EdgeNames, profile_loops};
 
 /// Planar faces bounded by chosen curves.
@@ -141,7 +144,8 @@ impl PlanarSurfaceFeature {
             }
         }
         // The regions per sketch, in the order the sketches are first hit; the loose curves in the order chosen.
-        let mut regions: Vec<(u32, Vec<Name>)> = Vec::new();
+        // Regions of a spatial sketch are a group per plane, with the first of them by its index.
+        let mut regions: Vec<(u32, u32, Vec<Name>)> = Vec::new();
         let mut curves: Vec<BoundaryCurve> = Vec::new();
         // What tells the side: the planes of the chosen sketches, in the order the sketches are first hit, and the
         // first lane of the first chosen edge.
@@ -156,10 +160,17 @@ impl PlanarSurfaceFeature {
                 sketches.push(sketch);
             }
             match hit {
-                Located::Region(sketch, _) => match regions.iter_mut().find(|(s, _)| *s == sketch) {
-                    Some((_, names)) => names.push(source),
-                    None => regions.push((sketch, vec![source])),
-                },
+                Located::Region(sketch, r) => {
+                    let of_sketch = &state.sketch_at(sketch).regions;
+                    let plane_of = |r: u32| &of_sketch[r as usize];
+                    let joined = regions
+                        .iter_mut()
+                        .find(|(s, first, _)| *s == sketch && plane_of(*first).shares_plane(plane_of(r)));
+                    match joined {
+                        Some((_, _, names)) => names.push(source),
+                        None => regions.push((sketch, r, vec![source])),
+                    }
+                }
                 Located::SketchEntity(..) | Located::SketchPiece(..) | Located::Curve(_) => {
                     let pieces = state
                         .curve_pieces(hit)?
@@ -190,16 +201,26 @@ impl PlanarSurfaceFeature {
                 ),
             }
         }
-        let side = PlanarSide {
-            planes: sketches
-                .iter()
-                .map(|&sketch| Plane::new(*state.sketch_at(sketch).sketch.frame()))
-                .collect(),
-            against,
-        };
+        // The sketch each group of regions lies in: a spatial one laid into their plane.
+        let mut placed: Vec<(u32, Arc<SketchEntry>, &[Name])> = Vec::new();
+        for (sketch, _, names) in &regions {
+            let laid = state.sketch_at(*sketch).in_plane_of(names, &[]);
+            let entry = laid
+                .map_err(FeatureError::Sketch)?
+                .map_or_else(|| state.shared_sketch(*sketch), Arc::new);
+            placed.push((*sketch, entry, names));
+        }
+        // Of a spatial sketch the planes of its regions come before the plane z = 0 of its frame, which the contours of
+        // its curves are measured by.
+        let mut planes: Vec<Plane> = Vec::new();
+        for &sketch in &sketches {
+            let of_regions = placed.iter().filter(|(s, _, _)| *s == sketch);
+            planes.extend(of_regions.map(|(_, entry, _)| Plane::new(*entry.sketch.frame())));
+            planes.push(Plane::new(*state.sketch_at(sketch).sketch.frame()));
+        }
+        let side = PlanarSide { planes, against };
         let mut loops: Vec<ProfileLoop> = Vec::new();
-        for (sketch, names) in &regions {
-            let entry = state.sketch_at(*sketch);
+        for (_, entry, names) in &placed {
             let place = entry.sketch.frame().to_world();
             for profile in entry.sketch.profiles(names).map_err(FeatureError::Sketch)? {
                 loops.extend(profile_loops(&profile.loops, &place));

@@ -1,10 +1,7 @@
 {
   "test": "bugs/offset-the-rim-at-a-shallow-mirrored-join",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 31,
-    "name": "OffsetSurface 1",
-    "error": "Operation.Offset.OverlapsAtRim"
+    "type": "built"
   },
   "bodies": [
     {
@@ -42,6 +39,37 @@
         "Mirror 3 · Copy(Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / InterpolatingSpline 2)))",
         "Mirror 3 · Copy(Mirror 2 · Copy(MeowNurbs 5 · Face(Sweep 2 · StartEdge(Sketch 3 / Arc 1), Mirror 1 · Copy(Loft 1 · StartEdge(Sketch 1 / Arc 2)), Mirror 1 · Copy(Loft 1 · EndEdge(Sketch 2 / Line 2)), Edge(Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / InterpolatingSpline 2)), Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))))",
         "PlanarSurface 3 · Face(Loft 1 · EndEdge(Sketch 2 / Line 2), Loft 1 · EndEdge(Sketch 2 / InterpolatingSpline 2), Mirror 1 · Copy(Loft 1 · EndEdge(Sketch 2 / Line 2)), Mirror 1 · Copy(Loft 1 · EndEdge(Sketch 2 / InterpolatingSpline 2)), Mirror 3 · Copy(Loft 1 · EndEdge(Sketch 2 / Line 2)), Mirror 3 · Copy(Loft 1 · EndEdge(Sketch 2 / InterpolatingSpline 2)), Mirror 3 · Copy(Mirror 1 · Copy(Loft 1 · EndEdge(Sketch 2 / Line 2))), Mirror 3 · Copy(Mirror 1 · Copy(Loft 1 · EndEdge(Sketch 2 / InterpolatingSpline 2))))"
+      ]
+    },
+    {
+      "name": "OffsetSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 3,
+      "edges": 15,
+      "vertices": 13,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 8498.114765007573,
+      "centroid": [
+        5.878474082365784,
+        1.9691992937734888,
+        20.152049336416443
+      ],
+      "min": [
+        -69.2776092808595,
+        -60.866079255649815,
+        -2.127759839822722
+      ],
+      "max": [
+        81.03455744559106,
+        64.80447784319679,
+        42.43185851265561
+      ],
+      "faceNames": [
+        "OffsetSurface 1 · Face(MeowNurbs 5 · Face(Sweep 2 · StartEdge(Sketch 3 / Arc 1), Mirror 1 · Copy(Loft 1 · StartEdge(Sketch 1 / Arc 2)), Mirror 1 · Copy(Loft 1 · EndEdge(Sketch 2 / Line 2)), Edge(Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / InterpolatingSpline 2)), Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))",
+        "OffsetSurface 1 · Face(MeowNurbs 6 · Face(Loft 1 · StartEdge(Sketch 1 / Line 3), Loft 1 · EndEdge(Sketch 2 / InterpolatingSpline 2), Mirror 3 · Copy(Loft 1 · StartEdge(Sketch 1 / Line 3)), Mirror 3 · Copy(Loft 1 · EndEdge(Sketch 2 / InterpolatingSpline 2)), Edge(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / InterpolatingSpline 2), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)), Edge(Mirror 3 · Copy(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / InterpolatingSpline 2)), Mirror 3 · Copy(Mirror 2 · Copy(MeowNurbs 5 · Face(Sweep 2 · StartEdge(Sketch 3 / Arc 1), Mirror 1 · Copy(Loft 1 · StartEdge(Sketch 1 / Arc 2)), Mirror 1 · Copy(Loft 1 · EndEdge(Sketch 2 / Line 2)), Edge(Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / InterpolatingSpline 2)), Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))))))",
+        "OffsetSurface 1 · Face(Mirror 2 · Copy(MeowNurbs 5 · Face(Sweep 2 · StartEdge(Sketch 3 / Arc 1), Mirror 1 · Copy(Loft 1 · StartEdge(Sketch 1 / Arc 2)), Mirror 1 · Copy(Loft 1 · EndEdge(Sketch 2 / Line 2)), Edge(Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / InterpolatingSpline 2)), Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))))"
       ]
     }
   ],
@@ -385,15 +413,18 @@
     {
       "feature": "OffsetSurface 1",
       "counters": {
-        "CurveEvaluations": 679,
-        "IsolationParts": 436,
-        "MarchingSteps": 94,
-        "NewtonSolves": 826,
-        "NewtonSteps": 1091,
-        "Projections": 45,
-        "RootSteps": 102,
-        "SurfaceEvaluations": 28888,
-        "SurfaceIntersections": 2
+        "CurveEvaluations": 11753,
+        "Fits": 12,
+        "IsolationParts": 466,
+        "MarchingSteps": 81,
+        "MatrixRounds": 404,
+        "NewtonSolves": 1915,
+        "NewtonSteps": 3357,
+        "Projections": 375,
+        "QuadratureIntervals": 256,
+        "RootSteps": 174,
+        "SurfaceEvaluations": 45532,
+        "SurfaceIntersections": 5
       }
     }
   ]
