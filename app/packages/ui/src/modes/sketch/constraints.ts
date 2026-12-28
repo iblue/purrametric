@@ -19,6 +19,7 @@ import {
   isLinkedParallel,
   isPlane,
   isRound,
+  isSpline,
   type OpConstraint,
   outsideKind,
   sharedEnd,
@@ -87,7 +88,10 @@ interface Parts {
   readonly rounds: readonly NameId[];
   /** Lines, circles and arcs. */
   readonly curves: readonly NameId[];
-  /** The curves that take nothing but a point on them, wherever they run: ellipses, arcs of them and conics. */
+  /**
+   * The curves that take nothing but a point on them, wherever they run: ellipses, arcs of them, conics and splines.
+   * What a conic or a spline takes at its ends is told apart from this (see `smoothAtEnd`, `atSplineEnd`).
+   */
   readonly pointOnly: readonly NameId[];
   /**
    * The curves the sketch has as they are (fixed curves), of the sketch or outside it (see `outsideKind`): they
@@ -129,7 +133,10 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
       pointOnly.push(name);
     } else if (geometry?.type === 'fixedCurve' || kind === 'fixedCurve') {
       fixedCurves.push(name);
-    } else if ((geometry && (isElliptical(geometry) || geometry.type === 'conic')) || kind === 'ellipse') {
+    } else if (
+      (geometry && (isElliptical(geometry) || geometry.type === 'conic' || isSpline(geometry))) ||
+      kind === 'ellipse'
+    ) {
       pointOnly.push(name);
     } else {
       other = true;
@@ -163,8 +170,8 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  *   control points with any curve that continues there (see `continuesAtEnd`); G3 includes G2,
  *   and G2 includes tangency, so the user picks one level;
  * - equal radius, concentric: two or more circles or arcs, each related to one of them;
- * - point on curve: one or more points and a curve, an ellipse, a conic or a fixed curve among them, of the sketch or
- *   outside it, each point on the curve, where the curve or every point can move;
+ * - point on curve: one or more points and a curve of any kind, an ellipse, a conic, a spline or a fixed curve among
+ *   them, of the sketch or outside it, each point on the curve, where the curve or every point can move;
  * - pierce: a point of the sketch and one curve outside it of any kind (an edge, a curve of an earlier sketch, a
  *   construction curve), which becomes the point where the curve pierces the plane of the sketch (the kernel takes the
  *   nearest, and refuses a curve that pierces it nowhere);
@@ -495,8 +502,8 @@ function conditions(
   lookup: SketchLookup,
 ): readonly OpConstraint[] {
   const { points, lines, rounds, curves, pointOnly, fixedCurves, planes, other, fixed } = parts(selection, lookup);
-  // An ellipse and the linked parallel of a freeform curve take a point and nothing else, a fixed curve also a point in
-  // its middle, a plane points and lines on it.
+  // An ellipse, a conic, a spline and the linked parallel of a freeform curve take a point and nothing else here, a
+  // fixed curve also a point in its middle, a plane points and lines on it.
   if (
     other ||
     selection.length === 0 ||

@@ -1,0 +1,13 @@
+# Checked against the solid sewn from the same Faces without a union: same Faces, Edges, Vertices, volume and area.
+description = "Add a Loft on the top of a block over the same outline, leaning along the wall. The front of both runs out of the wall without curvature, so the two front Faces share an Edge and touch at one end of it."
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 9
+edges = 20
+vertices = 13
+genus = 0
+volume = 532086.1317147786
+area = 43701.54028782398
+centroid = [47.33617945964353, 7.220973829055284, 27.702982603060192]
