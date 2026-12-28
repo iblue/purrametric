@@ -49,7 +49,7 @@ use pm_api::{BugFile, BugId, BugSink, TraceLevel, TraceRecord, TraceSink, monoto
 use pm_errors::Bug;
 use pm_features::{Feature, FeatureError, FeatureFailure, Part, State};
 use pm_geometric_algorithms::Flattening;
-use pm_naming::{NameBody, Token};
+use pm_naming::{Link, Name, NameBody, Token};
 use pm_numerics::{MAX_LOCAL_TOL, MEASURE_ACCURACY, Transform, Vec3, compare_exact};
 use pm_operations::OperationsWorld;
 use pm_oriented_geometry::prelude::*;
@@ -1027,7 +1027,8 @@ fn checked_body(state: &State, b: BodyId) -> (Option<BodySnapshot>, Vec<TestFail
 
 /// The pairs of different faces of the body across one of its edges that merging after a boolean would have made one
 /// ([`OperationsWorld::merges_faces`]), each once, in the order of their IDs. An edge that a Split Line made is none of
-/// them: the feature splits faces on purpose and leaves the pieces side by side on one surface.
+/// them, nor is one between the images of the pieces it made: the feature splits faces on purpose and leaves the pieces
+/// side by side on one surface, and what is made from them later stays as divided.
 fn side_by_side_on_one_surface(world: &World, body: BodyRef<'_>) -> Vec<[FaceId; 2]> {
     let mut pairs: Vec<[FaceId; 2]> = body
         .edges()
@@ -1035,10 +1036,12 @@ fn side_by_side_on_one_surface(world: &World, body: BodyRef<'_>) -> Vec<[FaceId;
         .filter_map(|e| {
             let mut faces = e.faces();
             let (a, b) = (faces.next()?, faces.next()?);
-            (a.id() != b.id() && world.merges_faces(a.id(), b.id())).then(|| {
-                let (a, b) = (a.id().min(b.id()), a.id().max(b.id()));
-                [a, b]
-            })
+            (a.id() != b.id() && !are_split_apart(a.name(), b.name()) && world.merges_faces(a.id(), b.id())).then(
+                || {
+                    let (a, b) = (a.id().min(b.id()), a.id().max(b.id()));
+                    [a, b]
+                },
+            )
         })
         .collect();
     pairs.sort_unstable();
@@ -1058,6 +1061,30 @@ fn is_split_line(edge: EdgeRef<'_>) -> bool {
             }
         )
     })
+}
+
+/// True if a Split Line divided the face from which the faces of these names come, and they come from different pieces:
+/// the names are the same without their links, and one holds a link of a Split Line that the other does not. Pieces that
+/// another feature made of one piece hold the same links of the Split Line.
+fn are_split_apart(a: &Name, b: &Name) -> bool {
+    let split = |name: &Name| -> Vec<Link> {
+        name.links_within()
+            .into_iter()
+            .filter(|link| {
+                matches!(
+                    link.feature().body(),
+                    NameBody::Numbered {
+                        kind: Token::SplitLine,
+                        ..
+                    }
+                )
+            })
+            .cloned()
+            .collect()
+    };
+    let (of_a, of_b) = (split(a), split(b));
+    let differ = of_a.iter().any(|link| !of_b.contains(link)) || of_b.iter().any(|link| !of_a.contains(link));
+    differ && a.root() == b.root()
 }
 
 /// The approved snapshot at `path`, none if the test has none yet.
@@ -1643,6 +1670,34 @@ mod tests {
             None,
         );
         assert!(!is_split_line(world.edge(unnamed)));
+    }
+
+    #[test]
+    fn images_of_the_pieces_of_a_split_line_may_lie_side_by_side_but_not_pieces_of_one_of_them() {
+        use pm_naming::{Evidence, Key, LinkKind};
+        let feature = |token, n| Name::numbered(None, token, n);
+        let piece = |name: &Name, by: Name, rank| {
+            let key = Key {
+                evidence: Evidence::around(Vec::new()),
+                rank,
+                ambiguous: false,
+            };
+            Name::linked(name.clone(), Link::new(LinkKind::Piece, by, key, None))
+        };
+        let image = |name: Name| Name::created(feature(Token::Thicken, 1), Token::Back, vec![name]);
+        let side = Name::created(feature(Token::Extrude, 1), Token::Side, vec![]);
+        let end = Name::created(feature(Token::Extrude, 1), Token::End, vec![]);
+        let split = |name: &Name, rank| piece(name, feature(Token::SplitLine, 1), rank);
+        let cut = |name: &Name, rank| piece(name, feature(Token::Extrude, 2), rank);
+        // One piece may keep the name of the whole.
+        assert!(are_split_apart(&image(side.clone()), &image(split(&side, 1))));
+        assert!(are_split_apart(&image(split(&side, 1)), &image(split(&side, 2))));
+        assert!(are_split_apart(&split(&side, 1), &split(&side, 2)));
+        // Pieces another feature made, of the whole or of one piece of the Split Line.
+        assert!(!are_split_apart(&image(cut(&side, 1)), &image(cut(&side, 2))));
+        assert!(!are_split_apart(&cut(&split(&side, 1), 1), &cut(&split(&side, 1), 2)));
+        // Another face.
+        assert!(!are_split_apart(&image(end), &image(split(&side, 1))));
     }
 
     #[test]
